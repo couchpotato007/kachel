@@ -10,8 +10,10 @@
 #   at 300 ms close (click the clock), then 250 ms for the slide out.
 #   RUN_ARGS go to `kachel run`, before the path of the bar.
 # Output: one line per group (slide = the frames whose surfaces name a panel; all = every frame of the loop): count, median,
-# p95 and max of cpu_us and wall_us, and the panel layouts that were full and reused. Wayland adds the loop's frames per
-# second and cpu_percent of the shell process (an upper bound on lavapipe, which draws on the CPU). Then the thresholds of
+# p95 and max of cpu_us and wall_us, median and p95 of present_us (the CPU time of the presents, #128) and of build_us
+# (cpu_us - present_us, the rest of the frame), and the panel layouts that were full and reused. The slide line also counts
+# the bar entries that were presented and skipped (#128). Wayland adds the loop's frames per second and cpu_percent of the
+# shell process; when the script chose lavapipe, that is an upper bound, as lavapipe draws on the CPU. Then the thresholds of
 # #126 (2000 us per frame, 5 % CPU) with `over` or `under`.
 set -euo pipefail
 
@@ -24,6 +26,7 @@ usage() {
 bin=$1
 shift
 mode=headless
+lavapipe=0
 cycles=40
 if [ $# -gt 0 ] && [ "$1" != -- ]; then
   mode=$1
@@ -107,6 +110,7 @@ if [ "$mode" = headless ]; then
   unset NIRI_SOCKET WAYLAND_DISPLAY
   if [ -n "${KACHEL_LAVAPIPE_ICD:-}" ]; then
     export VK_ICD_FILENAMES=$KACHEL_LAVAPIPE_ICD
+    lavapipe=1
   fi
   KACHEL_FRAME_LOG="$log" "$bin" run --headless --no-reload --backend=jit --inspect-socket "$sock" \
     --fake time=clock.json --fake niri=niri.json "${run_args[@]}" "$repo/examples/bar" \
@@ -117,6 +121,7 @@ else
   unset VK_ICD_FILENAMES
   if [ -n "${KACHEL_LAVAPIPE_ICD:-}" ] && [ ! -e /dev/dri ]; then
     export VK_ICD_FILENAMES=$KACHEL_LAVAPIPE_ICD
+    lavapipe=1
   fi
   KACHEL_FRAME_LOG="$log" "$bin" run --no-reload --backend=jit --inspect-socket "$sock" \
     "${run_args[@]}" "$repo/examples/bar" >"$work/shell.out" 2>"$work/shell.err" &
@@ -190,9 +195,13 @@ BEGIN { while ((getline x < marks) > 0) m[++k] = x }
   if (c == 0) next
   wall = $0; sub(/.*"wall_us":/, "", wall); sub(/,.*/, "", wall)
   cpu = $0; sub(/.*"cpu_us":/, "", cpu); sub(/,.*/, "", cpu)
+  pres = $0; sub(/.*"present_us":/, "", pres); sub(/,.*/, "", pres)
+  build = cpu - pres
   frames_all++
   print wall > (out "/all.wall")
   print cpu > (out "/all.cpu")
+  print pres > (out "/all.present")
+  print build > (out "/all.build")
   s = $0
   while (match(s, /"name":"panel-[0-9]*","layout":"(full|reused)"/)) {
     t = substr(s, RSTART, RLENGTH)
@@ -203,6 +212,14 @@ BEGIN { while ((getline x < marks) > 0) m[++k] = x }
     slide_cycle[c]++
     print wall > (out "/slide.wall")
     print cpu > (out "/slide.cpu")
+    print pres > (out "/slide.present")
+    print build > (out "/slide.build")
+    s = $0
+    while (match(s, /"name":"bar-[^"]*","layout":"[a-z]*","presented":(true|false)/)) {
+      t = substr(s, RSTART, RLENGTH)
+      if (t ~ /"presented":true$/) { bar_presented++ } else { bar_skipped++ }
+      s = substr(s, RSTART + RLENGTH)
+    }
     s = $0
     while (match(s, /"name":"panel-[0-9]*","layout":"(full|reused)"/)) {
       t = substr(s, RSTART, RLENGTH)
@@ -213,7 +230,7 @@ BEGIN { while ((getline x < marks) > 0) m[++k] = x }
 }
 END {
   for (i = 1; i < k; i++) print i, slide_cycle[i] + 0 > (out "/cycles")
-  print frames_all + 0, full_all + 0, reused_all + 0, full_slide + 0, reused_slide + 0 > (out "/counts")
+  print frames_all + 0, full_all + 0, reused_all + 0, full_slide + 0, reused_slide + 0, bar_presented + 0, bar_skipped + 0 > (out "/counts")
 }' "$log"
 
 # Each cycle must show a slide: fewer than 5 slide frames in a cycle means the slide did not happen.
@@ -235,21 +252,27 @@ stats() {
     }'
 }
 
-read -r frames_all full_all reused_all full_slide reused_slide <"$work/counts"
+read -r frames_all full_all reused_all full_slide reused_slide bar_presented bar_skipped <"$work/counts"
 read -r n_slide slide_cpu_med slide_cpu_p95 slide_cpu_max < <(stats <"$work/slide.cpu" 2>/dev/null || echo "0 - - -")
 read -r _ slide_wall_med slide_wall_p95 slide_wall_max < <(stats <"$work/slide.wall" 2>/dev/null || echo "0 - - -")
+read -r _ slide_pres_med slide_pres_p95 _ < <(stats <"$work/slide.present" 2>/dev/null || echo "0 - - -")
+read -r _ slide_build_med slide_build_p95 _ < <(stats <"$work/slide.build" 2>/dev/null || echo "0 - - -")
 read -r n_all all_cpu_med all_cpu_p95 all_cpu_max < <(stats <"$work/all.cpu")
 read -r _ all_wall_med all_wall_p95 all_wall_max < <(stats <"$work/all.wall")
+read -r _ all_pres_med all_pres_p95 _ < <(stats <"$work/all.present" 2>/dev/null || echo "0 - - -")
+read -r _ all_build_med all_build_p95 _ < <(stats <"$work/all.build" 2>/dev/null || echo "0 - - -")
 
-echo "slide frames=$n_slide cpu_us median=$slide_cpu_med p95=$slide_cpu_p95 max=$slide_cpu_max wall_us median=$slide_wall_med p95=$slide_wall_p95 max=$slide_wall_max panel_layouts full=$full_slide reused=$reused_slide"
-echo "all frames=$n_all cpu_us median=$all_cpu_med p95=$all_cpu_p95 max=$all_cpu_max wall_us median=$all_wall_med p95=$all_wall_p95 max=$all_wall_max panel_layouts full=$full_all reused=$reused_all"
+echo "slide frames=$n_slide cpu_us median=$slide_cpu_med p95=$slide_cpu_p95 max=$slide_cpu_max wall_us median=$slide_wall_med p95=$slide_wall_p95 max=$slide_wall_max present_us median=$slide_pres_med p95=$slide_pres_p95 build_us median=$slide_build_med p95=$slide_build_p95 bar_entries presented=$bar_presented skipped=$bar_skipped panel_layouts full=$full_slide reused=$reused_slide"
+echo "all frames=$n_all cpu_us median=$all_cpu_med p95=$all_cpu_p95 max=$all_cpu_max wall_us median=$all_wall_med p95=$all_wall_p95 max=$all_wall_max present_us median=$all_pres_med p95=$all_pres_p95 build_us median=$all_build_med p95=$all_build_p95 panel_layouts full=$full_all reused=$reused_all"
 
 cpu_percent=""
 if [ "$mode" = wayland ]; then
   cpu_percent=$(awk -v d="$((end_ticks - start_ticks))" -v t="$ticks" -v s="$start_time" -v e="$end_time" \
     'BEGIN { el = e - s; printf "%.2f", (d / t) / el * 100 }')
   fps=$(awk -v n="$frames_all" -v s="$start_time" -v e="$end_time" 'BEGIN { printf "%.1f", n / (e - s) }')
-  echo "wayland loop: frames_per_second=$fps cpu_percent=$cpu_percent (lavapipe draws on the CPU: an upper bound)"
+  note=""
+  if [ "$lavapipe" = 1 ]; then note=" (lavapipe draws on the CPU: an upper bound)"; fi
+  echo "wayland loop: frames_per_second=$fps cpu_percent=$cpu_percent$note"
 fi
 
 verdict() { awk -v v="$1" -v limit="$2" 'BEGIN { print (v + 0 > limit) ? "over" : "under" }'; }

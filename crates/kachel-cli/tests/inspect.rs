@@ -395,6 +395,17 @@ fn the_frame_log_names_the_sliding_panel_and_adds_no_line_while_nothing_moves() 
             assert!(line["t"].is_i64(), "{backend}: t is an integer: {line}");
             assert!(line["wall_us"].is_f64() && line["cpu_us"].is_f64(), "{backend}: the timings are numbers: {line}");
             assert!(line["surfaces"].is_array(), "{backend}: surfaces is a list: {line}");
+            let (present, cpu) = (line["present_us"].as_f64(), line["cpu_us"].as_f64());
+            assert!(
+                present.is_some_and(|p| p >= 0.0 && p <= cpu.unwrap_or(0.0)),
+                "{backend}: present_us is part of cpu_us: {line}"
+            );
+            for surface in line["surfaces"].as_array().into_iter().flatten() {
+                assert!(
+                    surface["presented"].is_boolean(),
+                    "{backend}: each surface says whether it was presented: {line}"
+                );
+            }
         }
         assert!(lines.iter().any(|line| presents(line, "panel-1")), "{backend}: a frame of the slide names panel-1");
 
