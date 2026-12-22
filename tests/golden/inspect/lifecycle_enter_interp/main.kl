@@ -1,0 +1,30 @@
+import "kachel/shell"
+
+-- Two boxes glide in when an `if` shows them: one with the default `Ease(150ms)`, one with its base motion for the translate
+-- and its block's own motion for the opacity (M6, ADR 0077).
+component Bar({output})
+  state open = false
+  Row {
+    padding = 4px, gap = 4px,
+    Box {
+      id = "toggle", width = 40px, height = 30px, paint = [Fill(#334155ff)],
+      on_click = fn()
+        open = not open
+      end,
+    },
+    if open then
+      Box { id = "plain", width = 40px, height = 30px, paint = [Fill(#3b82f6ff)], starting = { opacity = 0.0 } },
+    end,
+    if open then
+      Box {
+        id = "own", width = 40px, height = 30px, paint = [Fill(#3b82f6ff)],
+        translate_y = 0px ~ Linear(200ms),
+        starting = { translate_y = -10px, opacity = 0.0 ~ Linear(100ms) },
+      },
+    end,
+  }
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 40px}, Bar {output = "HEADLESS-1"})
+end

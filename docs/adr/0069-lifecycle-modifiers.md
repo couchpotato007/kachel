@@ -5,6 +5,7 @@ motion work of M5 (#106). Builds on the transitions of ADR 0067, the animated bi
 ADR 0033 and the regions (`if`, `match`, `for`) of ADR 0022 to ADR 0024.
 
 The syntax is amended by ADR 0076 and ADR 0077 (M6).
+With blocks (M6-08) a returning node's runs have kind `starting`.
 
 ## Context
 A transition animates a value that changes on a node that stays. An `if` that shows a panel, or a `for` that removes an

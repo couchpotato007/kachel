@@ -1,0 +1,3 @@
+# Reduce Motion: the item is in place at once and fades in instead; its color still runs.
+step:3 #item bounds.y = 5
+step:7 #item exiting = true

@@ -942,6 +942,7 @@ fn paint_arg_drivers(node: &Node) -> Vec<ArgDriver> {
 
 /// The run of a field: a transition of a colour (`Transition`), a tween or a spring of a driver (ADR 0068). `Enter` and
 /// `Exit` are the runs of the `starting` and `exiting` values of a node (#112): a transition of the node's own group.
+/// `EnterSpring` and `ExitSpring` are the same runs with a spring of a lifecycle block's driver (M6-08).
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Run {
     Transition(Tween),
@@ -949,34 +950,36 @@ enum Run {
     Spring(Spring),
     Enter(Tween),
     Exit(Tween),
+    EnterSpring(Spring),
+    ExitSpring(Spring),
 }
 
 impl Run {
     fn shown(&self, now: i64) -> Value {
         match self {
             Run::Transition(t) | Run::Tween(t) | Run::Enter(t) | Run::Exit(t) => t.at(now),
-            Run::Spring(s) => s.shown(now),
+            Run::Spring(s) | Run::EnterSpring(s) | Run::ExitSpring(s) => s.shown(now),
         }
     }
 
     fn done(&self, now: i64) -> bool {
         match self {
             Run::Transition(t) | Run::Tween(t) | Run::Enter(t) | Run::Exit(t) => now >= t.end(),
-            Run::Spring(s) => s.settled(now),
+            Run::Spring(s) | Run::EnterSpring(s) | Run::ExitSpring(s) => s.settled(now),
         }
     }
 
     fn start_value(&self) -> Value {
         match self {
             Run::Transition(t) | Run::Tween(t) | Run::Enter(t) | Run::Exit(t) => t.from,
-            Run::Spring(s) => s.from,
+            Run::Spring(s) | Run::EnterSpring(s) | Run::ExitSpring(s) => s.from,
         }
     }
 
     fn target_value(&self) -> Value {
         match self {
             Run::Transition(t) | Run::Tween(t) | Run::Enter(t) | Run::Exit(t) => t.to,
-            Run::Spring(s) => s.to,
+            Run::Spring(s) | Run::EnterSpring(s) | Run::ExitSpring(s) => s.to,
         }
     }
 
@@ -984,7 +987,9 @@ impl Run {
     fn progress(&self, now: i64) -> f64 {
         let fraction = match self {
             Run::Transition(t) | Run::Tween(t) | Run::Enter(t) | Run::Exit(t) => t.fraction(now),
-            Run::Spring(s) => (s.elapsed_ms(now) as f64 / s.duration_ms as f64).min(1.0),
+            Run::Spring(s) | Run::EnterSpring(s) | Run::ExitSpring(s) => {
+                (s.elapsed_ms(now) as f64 / s.duration_ms as f64).min(1.0)
+            }
         };
         (fraction * 1000.0).round() / 1000.0
     }
@@ -994,16 +999,18 @@ impl Run {
             Run::Transition(_) => "transition",
             Run::Tween(_) => "tween",
             Run::Spring(_) => "spring",
-            Run::Enter(_) => "starting",
-            Run::Exit(_) => "exiting",
+            Run::Enter(_) | Run::EnterSpring(_) => "starting",
+            Run::Exit(_) | Run::ExitSpring(_) => "exiting",
         }
     }
 
-    /// Whether the run is the one `drive` asks for: a transition for no driver, a tween or a spring for its driver.
+    /// Whether the run is the one `drive` asks for: a transition for no driver, a tween or a spring for its driver. A
+    /// lifecycle run goes on while its target holds, whatever the driver (M6-08).
     fn driven_by(&self, drive: Option<Driver>) -> bool {
         matches!(
             (self, drive),
-            (Run::Transition(_) | Run::Enter(_) | Run::Exit(_), None)
+            (Run::Transition(_), None)
+                | (Run::Enter(_) | Run::Exit(_) | Run::EnterSpring(_) | Run::ExitSpring(_), _)
                 | (Run::Tween(_), Some(Driver::Tween { .. }))
                 | (Run::Spring(_), Some(Driver::Spring { .. }))
         )
@@ -1106,7 +1113,8 @@ impl Motion {
     }
 
     /// Writes the values shown at `now_ms` into the folded values of `root`, which `layout` has set, and records the runs
-    /// on each node. A node seen for the first time takes its values without animating, unless its style has a `starting`
+    /// on each node. The fields of a `starting` or `exiting` block glide with the block's `~`, else the property's own
+    /// motion, else `Ease(150ms)` (M6-08). A node seen for the first time takes its values without animating, unless its style has a `starting`
     /// modifier (its glide in); a node that is not in `root` any more is forgotten, unless it has an `exiting` modifier:
     /// then it stays as a ghost (#112). Returns whether a run is still going.
     pub fn step(&mut self, root: &mut Node, now_ms: i64) -> bool {
@@ -1192,6 +1200,17 @@ fn ghost_of(last: LastNode, now: i64, reduced: bool) -> Option<Ghost> {
     let normal = State { hovered: last.node.hovered, pressed: last.node.pressed, starting: false, exiting: false };
     let normal_opacity =
         style::of_state(element_root(&last.node), last.inherit, normal).and_then(|f| Field::Opacity.get(&f.computed));
+    // A lifecycle block (M6-08): the `exiting` driver of every field, computed before the node is moved.
+    let blocks = element_root(&last.node).props.iter().any(|(l, _)| &**l == "exiting");
+    let exit_drivers: Vec<(Field, Driver)> = if blocks {
+        let base = field_drivers(element_root(&last.node));
+        Field::ALL
+            .iter()
+            .map(|&f| (f, lifecycle_driver(element_root(&last.node), ModifierKind::Exiting, f, &base)))
+            .collect()
+    } else {
+        Vec::new()
+    };
     let mut node = last.node;
     let folded = element_root_mut(&mut node).folded.as_mut()?;
     let t = folded.computed.transition;
@@ -1219,7 +1238,13 @@ fn ghost_of(last: LastNode, now: i64, reduced: bool) -> Option<Ghost> {
         if geometry_changes && field == Field::Opacity && !sets_opacity {
             continue;
         }
-        if t.groups & group_of(field) != 0 && t.duration_ms > 0 {
+        if blocks {
+            let driver = exit_drivers.iter().find(|(f, _)| *f == field).map_or(LIFECYCLE_DEFAULT, |(_, d)| *d);
+            match lifecycle_run(from, to, driver, now, field, true) {
+                Some(run) => props.push((field, Prop { target: to, run: Some(run) })),
+                None => field.set(&mut folded.computed, to),
+            }
+        } else if t.groups & group_of(field) != 0 && t.duration_ms > 0 {
             let run =
                 Run::Exit(Tween { from, to, start_ms: now + t.delay_ms, duration_ms: t.duration_ms, easing: t.easing });
             props.push((field, Prop { target: to, run: Some(run) }));
@@ -1373,6 +1398,9 @@ fn field_named(name: &str) -> Option<Field> {
 /// One node of a frame and its children (see `Motion::step`): the runs of its fields are recorded in `pass`, and the node is
 /// kept as an exit when it has an `exiting` modifier (#112).
 ///
+/// A node with a `starting` or `exiting` block runs its lifecycle fields with the block's motion, else the property's own,
+/// else `LIFECYCLE_DEFAULT` (M6-08).
+///
 /// The content of a popup or a panel is not visited with the surface that holds it: it is a surface of its own, with its own
 /// motion, which knows its pointer (#125). Only its root is, so that it can leave as a ghost. `is_root` is true for the root
 /// of the surface that is stepped.
@@ -1411,6 +1439,13 @@ fn visit(
     });
     node.paint_shown = None;
     node.paint_run = None;
+    // A lifecycle block (M6-08): its `starting` drivers of every field, which its entering and returning runs use.
+    let blocks = node.props.iter().any(|(l, _)| &**l == "starting" || &**l == "exiting");
+    let starting_drives: Vec<(Field, Driver)> = if blocks {
+        Field::ALL.iter().map(|&f| (f, lifecycle_driver(node, ModifierKind::Starting, f, &drives))).collect()
+    } else {
+        Vec::new()
+    };
     if let Some(folded) = node.folded.as_mut() {
         let c: &mut Computed = &mut folded.computed;
         let t = c.transition;
@@ -1450,9 +1485,23 @@ fn visit(
                     easing: Easing::Out,
                     delay_ms: 0,
                 };
+                let starting = starting_drives.iter().find(|(f, _)| *f == field).map_or(LIFECYCLE_DEFAULT, |(_, d)| *d);
                 match (before, entering) {
                     (None, _) if fades_in && field == Field::Opacity && drive.is_none() => {
                         enter(Value::Length(0.0), fresh, fade, now, field, &mut animations)
+                    }
+                    (None, Some(from)) if blocks => match lifecycle_run(from, fresh, starting, now, field, false) {
+                        Some(run) => begin(run, now, field, &mut animations),
+                        None => Prop { target: fresh, run: None },
+                    },
+                    // A node that returns while its ghost runs glides from what the ghost shows (M6-08, ADR 0077).
+                    (Some(b), _)
+                        if blocks && b.target != fresh && matches!(b.run, Some(Run::Exit(_) | Run::ExitSpring(_))) =>
+                    {
+                        match lifecycle_run(b.shown(now), fresh, starting, now, field, false) {
+                            Some(run) => begin(run, now, field, &mut animations),
+                            None => Prop { target: fresh, run: None },
+                        }
                     }
                     (None, Some(from)) if t.groups & group_of(field) != 0 && t.duration_ms > 0 => {
                         enter(from, fresh, t, now, field, &mut animations)
@@ -1529,6 +1578,11 @@ fn clear_surface_content(node: &mut Node) {
 /// `to` on the transition of the node. It is listed with kind `starting`.
 fn enter(from: Value, to: Value, t: Transition, now: i64, field: Field, out: &mut Vec<Animation>) -> Prop {
     let run = Run::Enter(Tween { from, to, start_ms: now + t.delay_ms, duration_ms: t.duration_ms, easing: t.easing });
+    begin(run, now, field, out)
+}
+
+/// Lists `run` in `out` as the animation of `field` and returns the prop that holds it.
+fn begin(run: Run, now: i64, field: Field, out: &mut Vec<Animation>) -> Prop {
     out.push(Animation {
         field: Some(field),
         property: Cow::Borrowed(field.name()),
@@ -1537,7 +1591,57 @@ fn enter(from: Value, to: Value, t: Transition, now: i64, field: Field, out: &mu
         progress: run.progress(now),
         kind: run.kind(),
     });
-    Prop { target: to, run: Some(run) }
+    Prop { target: run.target_value(), run: Some(run) }
+}
+
+/// The motion of a lifecycle block's field without any `~` (ADR 0077): `Ease(150ms)`.
+pub const LIFECYCLE_DEFAULT: Driver = Driver::Tween { duration_ms: 150, easing: Easing::Default, delay_ms: 0 };
+
+/// The driver of a field in a lifecycle run (M6-08, ADR 0077): the first `~` of the block `kind` (`starting` or `exiting`)
+/// for the field, else the node's own driver of it (`base`), else `LIFECYCLE_DEFAULT`.
+fn lifecycle_driver(node: &Node, kind: ModifierKind, field: Field, base: &[(Field, Driver)]) -> Driver {
+    drivers(&node.props)
+        .iter()
+        .find_map(|(site, driver)| match site {
+            Site::Modifier(k, name) if *k == kind && prop_fields(name).contains(&field) => Some(*driver),
+            _ => None,
+        })
+        .or_else(|| base.iter().find(|(f, _)| *f == field).map(|(_, d)| *d))
+        .unwrap_or(LIFECYCLE_DEFAULT)
+}
+
+/// The run of a lifecycle field (M6-08) from `from` to `to` with `driver`: `Enter` or `Exit` for a tween, `EnterSpring` or
+/// `ExitSpring` for a spring. `None` when the driver's duration is 0 or less: the field jumps.
+fn lifecycle_run(from: Value, to: Value, driver: Driver, now: i64, field: Field, exit: bool) -> Option<Run> {
+    match driver {
+        Driver::Tween { duration_ms, easing, delay_ms } => {
+            if duration_ms <= 0 {
+                return None;
+            }
+            let tween = Tween { from, to, start_ms: now + delay_ms, duration_ms, easing };
+            Some(if exit { Run::Exit(tween) } else { Run::Enter(tween) })
+        }
+        Driver::Spring { duration_ms, bounce, delay_ms } => {
+            if duration_ms <= 0 {
+                return None;
+            }
+            let goal = coords(to);
+            let from_c = coords(from);
+            let x0: [f64; 4] = std::array::from_fn(|i| from_c[i] - goal[i]);
+            let spring = Spring {
+                goal,
+                x0,
+                v0: [0.0; 4],
+                start_ms: now + delay_ms,
+                duration_ms,
+                bounce,
+                colour: field.is_color(),
+                from,
+                to,
+            };
+            Some(if exit { Run::ExitSpring(spring) } else { Run::EnterSpring(spring) })
+        }
+    }
 }
 
 /// The state of one field after `now` (ADR 0067, ADR 0068). A first sight takes the target. A changed target starts a run

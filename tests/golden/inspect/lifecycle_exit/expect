@@ -1,0 +1,13 @@
+step:2 #item bounds.x = 48
+step:2 #after bounds.x = 92
+# 100 ms into the exit: the ghost keeps its place; its opacity is halfway with the block's Linear(200ms).
+step:5 #item exiting = true
+step:5 #item computed.opacity = 0.5
+step:5 #after bounds.x = 92
+# Opened again 100 ms in: the node starts from the ghost's 0.5 with its own Linear(100ms); 50 ms later it is at 0.75.
+step:8 #item computed.opacity = 0.75
+# Settled: back in place.
+step:10 #item bounds.x = 48
+step:10 #after bounds.x = 92
+step:5 #item animations[0].kind = "exiting"
+step:8 #item animations[1].kind = "starting"

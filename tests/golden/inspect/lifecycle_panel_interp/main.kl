@@ -1,0 +1,28 @@
+import "kachel/shell"
+
+-- A panel that slides in from the right and out again: its base motion carries the `starting` and `exiting` values (M6).
+component Bar({output})
+  state open = false
+  Row {
+    padding = 4px,
+    Box {
+      id = "toggle", width = 40px, height = 30px, paint = [Fill(#334155ff)],
+      on_click = fn()
+        open = not open
+      end,
+    },
+    if open then
+      Panel {
+        id = "panel", position = TopRight, margin = 4px, width = 100px, height = 100px, paint = [Fill(#1e293bff)],
+        translate_x = 0px ~ Linear(200ms),
+        starting = { translate_x = 100px },
+        exiting = { translate_x = 100px },
+        Text { text = "panel" },
+      },
+    end,
+  }
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 40px}, Bar {output = "HEADLESS-1"})
+end

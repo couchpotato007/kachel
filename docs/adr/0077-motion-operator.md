@@ -38,6 +38,10 @@ the lifecycle modifiers, which need a transition beside them. What moves and how
   an interruption starts from what is shown (M6-07).
 - The arguments that glide are `Fill`'s color and a border's width and color; their motion wins in a glide, a cross-fade uses
   the stack's (M6-07c).
+- A lifecycle field glides with the block's `~`, else the property's own motion, else `Ease(150ms)`; a node that returns while
+  its ghost runs glides from what the ghost shows with the `starting` motion (M6-08).
+- Reduce Motion: colours and opacity run, geometry jumps, and a lifecycle change of geometry fades the opacity over 150 ms
+  (ADR 0068); a paint stack's run is always a cross-fade over its driver's duration (M6-07).
 
 ## Alternatives
 - A block `animate = { width = bouncy }` beside the properties, as in Slint: two places to read for one value.

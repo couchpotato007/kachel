@@ -1,0 +1,4 @@
+# Without Reduce Motion: the translate is halfway in, then halfway out on the ghost.
+step:3 #item painted.y = 0
+step:7 #item exiting = true
+step:7 #item painted.y = 0
