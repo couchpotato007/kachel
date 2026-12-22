@@ -1,7 +1,0 @@
-component Dup()
-  Column {
-    for s in ["a", "a"] key s do
-      Text { text = s },
-    end,
-  }
-end

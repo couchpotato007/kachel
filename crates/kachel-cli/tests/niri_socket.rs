@@ -306,7 +306,7 @@ fn events_that_cannot_be_applied_are_skipped_with_a_warning() {
     }
 }
 
-/// The Workspaces component of the render golden (`tests/golden/render/niri_unknown_event`).
+/// The Workspaces component of the render golden (`tests/golden/render/services_advance`).
 const COMPONENT: &str = r#"import "kachel/niri"
 import "std/array"
 

@@ -1,2 +1,0 @@
-main.kl:2:12: error[E0320]: int cannot be iterated; for works on arrays, ranges and maps
-  label at 2:12: not iterable

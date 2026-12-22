@@ -28,9 +28,11 @@ the effort goes into services, i.e. the connections to niri, D-Bus, PipeWire, CL
 - **Stay inside the working directory:** run cargo through `.agent-notes/dev.sh [-C WORKTREE] cargo ...` (untracked; it puts
   `CARGO_HOME`, `CARGO_TARGET_DIR`, `TMPDIR` and `XDG_CACHE_HOME` under the checkout and holds a lock, so only one cargo runs).
   Worktrees go to `.worktrees/`, work orders and notes to `.agent-notes/` (both untracked, listed in `.git/info/exclude`).
-- **Golden cases check behaviour, not snapshots (ADR 0080):** a new case checks the few values that show its behaviour with
-  an `expect` file (`out.json #id bounds.x = 33`) and ids on those nodes. Full snapshots only in the `*_format` cases, PNGs
-  only for a kind of paint, `check/` cases one per code with their stdout. Blessing never writes `expect`.
+- **Golden cases are cut by theme (ADR 0080):** new behaviour becomes an expectation in the fitting theme case (`expect`:
+  `out.json #id bounds.x = 33`, `step:NAME #id painted.x = 164`), with an id on the node and a comment that names the
+  behaviour. A new case only for a new theme, or when a process of its own is needed (a panic, a start error, other flags,
+  an error that hides another). Full snapshots only in the `*_format` cases, PNGs only for a kind of paint; in `check/`
+  the variants of a code share a program. Every case runs on both execution backends. Blessing never writes `expect`.
 - Commit only when the user asks.
 
 ## Agent skills

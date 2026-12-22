@@ -1,0 +1,26 @@
+constraints.kl:15:13: error[E0310]: string does not support +
+  label at 7:16: num required by this +
+  note: use .. to concatenate strings
+  fix: replace + with ..
+constraints.kl:21:9: error[E0310]: string does not support +
+  note: use .. to concatenate strings
+  fix: replace + with ..
+constraints.kl:31:21: error[E0310]: fn(int) -> int does not support serde
+  note: a JSON value cannot hold a function, a range, a regex or a map whose keys are not strings
+constraints.kl:37:21: error[E0310]: Map[int, string] does not support serde
+  note: a JSON value cannot hold a function, a range, a regex or a map whose keys are not strings
+constraints.kl:42:21: error[E0310]: Regex does not support serde
+  note: a JSON value cannot hold a function, a range, a regex or a map whose keys are not strings
+constraints.kl:48:33: error[E0310]: float does not support hash
+constraints.kl:56:9: error[E0310]: Map[int, string] does not support <
+  label at 56:11: ord required by this <
+constraints.kl:61:9: error[E0310]: {x: int} does not support <
+  label at 61:22: ord required by this <
+constraints.kl:66:9: error[E0310]: {x: int} does not support <
+  label at 66:17: ord required by this <
+constraints.kl:71:9: error[E0310]: Range does not support <
+  label at 71:21: ord required by this <
+constraints.kl:76:9: error[E0310]: () does not support <
+  label at 76:12: ord required by this <
+constraints.kl:83:9: error[E0310]: Regex does not support ==
+  label at 83:11: eq required by this ==

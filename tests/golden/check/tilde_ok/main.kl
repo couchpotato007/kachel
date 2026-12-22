@@ -1,3 +1,0 @@
-component C({open})
-  Box { width = if open then 200px else 100px end ~ Bouncy, opacity = 0.5 ~ Ease(150ms), color = #ffffffff ~ Delay(50ms, Linear(100ms)), paint = [Fill(#000000ff)] ~ Smooth }
-end

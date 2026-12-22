@@ -1,0 +1,8 @@
+# An event for a workspace that does not exist (id 99) at 300 ms is not applied: the fake niri reports it on stderr (W0003,
+# see the stderr file). Focus stays on workspace 1 until the known event.
+# The known event at 500 ms (WorkspaceActivated id 2, focused) is applied by the frame at 1000 ms: workspace 2 has focus
+# (#5e81ac) and workspace 1 does not (#333333).
+out.json #workspaces children[0].props.text = "1"
+out.json #workspaces children[0].props.paint = [{"Fill": "#333333ff"}]
+out.json #workspaces children[1].props.text = "2"
+out.json #workspaces children[1].props.paint = [{"Fill": "#5e81acff"}]

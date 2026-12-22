@@ -1,2 +1,0 @@
-main.kl:5:6: error[E0202]: test "same" is already defined
-  label at 1:6: first defined here

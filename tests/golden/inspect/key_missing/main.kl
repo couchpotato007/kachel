@@ -1,9 +1,0 @@
-import "kachel/shell"
-
-component Bar({output})
-  Text { text = "keys" }
-end
-
-pub fn main()
-  shell.bar({output = "HEADLESS-1", anchor = Top, height = 60px}, Bar {output = "HEADLESS-1"})
-end

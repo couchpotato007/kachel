@@ -1,0 +1,14 @@
+run: pending
+run: done 0 hi
+
+all: end
+last three: end
+all: a
+all: b
+all: a
+all: b
+all: end
+last three: b
+last three: a
+last three: b
+last three: end

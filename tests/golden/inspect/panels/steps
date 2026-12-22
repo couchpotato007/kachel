@@ -1,0 +1,24 @@
+# Nine positions, one panel per keyboard mode, a popup in a panel, a named panel, and the dismissable panels are all open
+# in the first tree.
+start: inspect --socket {socket} --json tree
+# Escape: the plain panel (no handler) is dismissed; the held panel handles Escape in its on_key and stays.
+esc_plain: inspect --socket {socket} --json key surface=panel-15 key=Escape
+esc_held: inspect --socket {socket} --json key surface=panel-16 key=Escape
+esc_tree: inspect --socket {socket} --json tree
+# A click outside the grabbing panels closes them, and is consumed: the tap does not count.
+tap_outside: inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/17/0
+tap_tree: inspect --socket {socket} --json tree
+# With nothing open, the next click counts.
+tap_again: inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/16/0
+tap_done: inspect --socket {socket} --json tree
+# A panel without `on_dismiss` does not grab: the click counts and the panel stays.
+count_click: inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/17/0
+count_tree: inspect --socket {socket} --json tree
+# The on-demand panel takes a click inside it, and its on_key handles the key (the handler is the root, path 0).
+kb_click: inspect --socket {socket} click surface=panel-11 x=10 y=10
+kb_key: inspect --socket {socket} --json key surface=panel-11 key=a text=a
+# A toggled panel: the first click opens it as a surface of its own, the second click closes it.
+toggle_click: inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/15/0
+toggle_open: inspect --socket {socket} --json tree
+toggle_close: inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/15/0
+toggle_closed: inspect --socket {socket} --json tree

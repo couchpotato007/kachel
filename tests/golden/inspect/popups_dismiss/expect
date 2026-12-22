@@ -1,0 +1,44 @@
+# Band 0: the menu's popup opens below its box (y 39) and grabs, because it has an `on_dismiss`.
+step:b0_open_tree . surfaces.popup-1.position = {"x": 0, "y": 39}
+step:b0_open_tree . surfaces.popup-1.grab = true
+# Escape: nothing handles it, so the grabbing menu is dismissed (the key reports which popup it dismissed).
+step:b0_escape . handled_by = null
+step:b0_escape . dismissed = "popup-1"
+step:b0_closed . surfaces.popup-1 = absent
+# The keep popup's box handles Escape: the box (`0/0`) takes it, nothing is dismissed and the popup stays.
+step:b0_keep_escape . handled_by = "0/0"
+step:b0_keep_escape . dismissed = absent
+step:b0_kept . surfaces.popup-2.position = {"x": 36, "y": 39}
+step:b0_kept . surfaces.popup-2.grab = true
+# A click outside the grabbing keep popup dismisses it, and is consumed: `tap` did not run, so `taps` is still empty.
+step:b0_dismissed . surfaces.popup-2 = absent
+step:b0_dismissed . surfaces.bar-HEADLESS-1.root.state.taps = ""
+
+# Band 1: a grabbing popup below its box (y 99), dismissed by the click on `tap`, which does not run.
+step:b1_open_tree . surfaces.popup-3.position = {"x": 0, "y": 99}
+step:b1_open_tree . surfaces.popup-3.grab = true
+step:b1_dismissed . surfaces.popup-3 = absent
+step:b1_dismissed . surfaces.bar-HEADLESS-1.root.state.taps = ""
+# With nothing open, the same click runs `tap`: `taps` is "x".
+step:b1_tapped . surfaces.bar-HEADLESS-1.root.state.taps = "x"
+
+# Band 2: nested grabbing popups. The inner popup (popup-5) is parented to the outer one (popup-4), and placed Right of its box.
+step:b2_inner_tree . surfaces.popup-4.position = {"x": 0.5, "y": 159}
+step:b2_inner_tree . surfaces.popup-5.parent = "popup-4"
+step:b2_inner_tree . surfaces.popup-5.position = {"x": 44, "y": -4}
+step:b2_inner_tree . surfaces.popup-5.grab = true
+# A click on the outer box, outside the inner popup, dismisses only the inner one: the log has "i".
+step:b2_box_tree . surfaces.popup-5 = absent
+step:b2_box_tree . surfaces.popup-4.grab = true
+step:b2_box_tree . surfaces.bar-HEADLESS-1.root.state.log = "i"
+# A click on the bar dismisses both, the inner one first: the log is "iio" (the earlier "i", then the inner "i", then the outer "o").
+step:b2_done . surfaces.popup-4 = absent
+step:b2_done . surfaces.popup-5 = absent
+step:b2_done . surfaces.bar-HEADLESS-1.root.state.log = "iio"
+
+# Band 3: a tooltip has no `on_dismiss`, so it does not grab. It opens below its box (y 219), clamped to the left edge.
+step:b3_open_tree . surfaces.popup-7.position = {"x": 0, "y": 219}
+step:b3_open_tree . surfaces.popup-7.grab = false
+# The click on `tap2` runs its handler (`taps2` is "x") and the tooltip stays open.
+step:b3_tapped . surfaces.bar-HEADLESS-1.root.state.taps2 = "x"
+step:b3_tapped . surfaces.popup-7.grab = false

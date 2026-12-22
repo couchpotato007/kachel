@@ -1,4 +1,0 @@
-assign_captured.kl:4:5: error[E0206]: cannot assign to `count`: closures capture by value
-  label at 4:5: assigned inside a closure
-  label at 2:7: `count` is declared with var here
-  note: a closure gets a copy of `count`; return the new value instead

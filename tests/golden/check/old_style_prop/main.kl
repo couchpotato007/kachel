@@ -1,3 +1,0 @@
-component Old()
-  Box { background = #ff0000, Text { text = "hi" } }
-end

@@ -1,0 +1,25 @@
+props.kl:4:19: error[E0306]: `Box` has no prop `colr`
+  label at 4:19: not a prop of this element
+  note: did you mean `color`?
+  fix: rename the prop to `color`
+props.kl:10:9: error[E0306]: `Box` has no prop `background`
+  label at 10:9: not a prop of this element
+props.kl:17:34: error[E0306]: `Panel` has no prop `margin_x`
+  label at 17:34: not a prop of this element
+  note: did you mean `margin`?
+  fix: rename the prop to `margin`
+props.kl:24:9: error[E0306]: `Box` has no prop `paddng`
+  label at 24:9: not a prop of this element
+  note: did you mean `padding`?
+  fix: rename the prop to `padding`
+props.kl:24:23: error[E0306]: `Box` has no prop `radus`
+  label at 24:23: not a prop of this element
+  note: did you mean `radius`?
+  fix: rename the prop to `radius`
+props.kl:30:24: error[E0306]: prop `padding` is set twice
+  label at 30:24: set again here
+props.kl:36:9: error[E0306]: `Box` has no prop `style`
+  label at 36:9: not a prop of this element
+  note: the look is written as properties (`padding`, `radius`, `paint`, ...): see `kachel doc guide styles`
+props.kl:42:22: error[E0306]: `Text` has no prop `gap`
+  label at 42:22: not a prop of this element

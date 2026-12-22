@@ -1,3 +1,0 @@
-component C()
-  Box { hover = { padding = #ffffffff } }
-end

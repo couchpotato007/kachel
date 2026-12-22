@@ -1,0 +1,94 @@
+import "kachel/shell"
+import "kachel/palette" as p
+
+-- Lifecycle (ADR 0069, 0077): elements and components enter and leave, the first frame of a node runs its
+-- `starting`, and a leaving node keeps its paint. Each section is a row of the column with its own toggle, so the
+-- sections do not move one another.
+component Panel()
+  Box { id = "comp_box", padding = 8px, opacity = 1.0 ~ Ease(200ms), paint = [Fill(p.slate_700)], exiting = { opacity = 0.0 } }
+end
+
+component Bar({output})
+  state open_if = false
+  state show_exit = true
+  state show_comp = true
+  state open_a = false
+  state show_b = true
+  state open_c = false
+  Column { padding = 4px, gap = 4px,
+    -- A box built by an `if` on the click: it starts from its `starting` values.
+    Row { gap = 4px,
+      Text { id = "toggle_if", text = "if", on_click = fn() open_if = not open_if end },
+      if open_if then
+        Box {
+          id = "enter_if_box", padding = 8px, translate_y = 0px ~ Ease(200ms), opacity = 1.0 ~ Ease(200ms),
+          paint = [Fill(p.slate_700)], starting = { opacity = 0.0, translate_y = -8px },
+        },
+      end,
+    },
+    -- A box that leaves with an `if`: it stays as a ghost while it fades out.
+    Row { gap = 4px,
+      Text { id = "toggle_exit", text = "exit", on_click = fn() show_exit = not show_exit end },
+      if show_exit then
+        Box { id = "exit_box", padding = 8px, opacity = 1.0 ~ Ease(200ms), paint = [Fill(p.slate_700)], exiting = { opacity = 0.0 } },
+      end,
+    },
+    -- A component that leaves: its element glides in the layout and fades out.
+    Row { gap = 4px,
+      Text { id = "toggle_comp", text = "comp", on_click = fn() show_comp = not show_comp end },
+      if show_comp then Panel {} end,
+    },
+    -- Elements that enter together, with a `starting` value and with its own motion.
+    Row { gap = 4px,
+      Box { id = "toggle_a", width = 40px, height = 30px, paint = [Fill(#334155ff)], on_click = fn() open_a = not open_a end },
+      if open_a then
+        Box { id = "plain", width = 40px, height = 30px, paint = [Fill(#3b82f6ff)], starting = { opacity = 0.0 } },
+      end,
+      if open_a then
+        Box {
+          id = "own", width = 40px, height = 30px, paint = [Fill(#3b82f6ff)],
+          translate_y = 0px ~ Linear(200ms),
+          starting = { translate_y = -10px, opacity = 0.0 ~ Linear(100ms) },
+        },
+      end,
+    },
+    -- An element that leaves and keeps its place beside the next box.
+    Row { gap = 4px,
+      Box { id = "toggle_b", width = 40px, height = 30px, paint = [Fill(#334155ff)], on_click = fn() show_b = not show_b end },
+      if show_b then
+        Box {
+          id = "item", width = 40px, height = 30px, paint = [Fill(#3b82f6ff)], on_click = fn() open_c = true end,
+          opacity = 1.0 ~ Linear(100ms),
+          exiting = { opacity = 0.0 ~ Linear(200ms), translate_y = 10px },
+        },
+      end,
+      Box { id = "after_b", width = 40px, height = 30px, paint = [Fill(#334155ff)] },
+    },
+    -- The paint of a node that enters and of a node that leaves: a border grows from nothing, a fill fades out in red.
+    Row { gap = 4px,
+      Box { id = "toggle_c", width = 40px, height = 30px, paint = [Fill(#334155ff)], on_click = fn() open_c = not open_c end },
+      if open_c then
+        Box {
+          id = "item_p", width = 40px, height = 30px,
+          paint = [Fill(#0000ffff), Border(4px, #ffffffff)] ~ Linear(200ms),
+          starting = { paint = [Fill(#0000ffff), Border(0px, #ffffffff)] },
+          exiting = { paint = [Fill(#ff0000ff)] },
+        },
+      end,
+      if open_c then
+        Box { id = "plain_p", width = 40px, height = 30px, paint = [Fill(#ffffffff)], starting = { paint = [Fill(#ffffff00)] } },
+      end,
+    },
+    -- A box that is there from the first frame: its `starting` run starts in the first tree.
+    Row { gap = 4px,
+      Box {
+        id = "boot", width = 40px, height = 30px, paint = [Fill(#334155ff)], opacity = 1.0 ~ Ease(200ms),
+        starting = { opacity = 0.0 },
+      },
+    },
+  }
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 240px}, Bar {output = "HEADLESS-1"})
+end

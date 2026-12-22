@@ -1,3 +1,0 @@
-component C()
-  Text { text = "a", hover = { text = "b" } }
-end

@@ -8,7 +8,7 @@ import "std/array"
 component Bar({output})
   Row { padding = 4px, gap = 6px,
     for ws in niri.workspaces |> array.filter(fn(w) w.output == Some(output) end) key ws.id do
-      Text { text = "{ws.idx}", id = "ws-{ws.idx}", on_click = fn() niri.focus_workspace(ws.id) end },
+      Text { text = "{ws.idx}", id = "ws-{ws.id}", on_click = fn() niri.focus_workspace(ws.id) end },
     end,
     if niri.workspaces |> array.any(fn(w) w.is_focused and w.output == Some(output) end) then
       Panel {

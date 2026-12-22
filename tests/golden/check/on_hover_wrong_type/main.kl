@@ -1,6 +1,0 @@
-component Bar()
-  Column {
-    on_hover = fn(n) n + 1 end,
-    Text { text = "bar" },
-  }
-end

@@ -1,1 +1,0 @@
-run --backend=interp --headless --inspect-socket {socket} --fake time=clock.json main.kl

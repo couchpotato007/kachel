@@ -1,1 +1,1 @@
-run --headless --fake time=clock.json main.kl
+run --headless --snapshot out --fake time=clock.json main.kl

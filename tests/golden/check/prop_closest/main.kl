@@ -1,3 +1,0 @@
-component Pad()
-  Box { paddng = 4px, radus = 2px, Text { text = "hi" } }
-end

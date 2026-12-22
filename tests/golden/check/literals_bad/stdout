@@ -1,0 +1,13 @@
+literals.kl:4:14: error[E0107]: invalid escape sequence `\q`
+literals.kl:6:14: error[E0107]: invalid unicode escape `\u{110000}`
+literals.kl:12:11: error[E0102]: invalid float literal `1.`: a `.` needs a digit after it
+literals.kl:14:11: error[E0102]: integer literal out of range `99999999999999999999`
+literals.kl:16:11: error[E0102]: invalid number literal `0x`
+literals.kl:24:11: error[E0110]: duration `1.5ms` is not a whole number of milliseconds
+literals.kl:26:11: error[E0110]: duration `0.0005s` is not a whole number of milliseconds
+literals.kl:28:11: error[E0110]: duration `99999999999999999s` is out of range
+literals.kl:37:11: error[E0109]: unknown unit `pt` on number `8pt`: the units are px, ms and s
+literals.kl:39:11: error[E0109]: unknown unit `em` on number `3em`: the units are px, ms and s
+literals.kl:47:15: error[E0111]: malformed color `#fff`: write `#` and 6 or 8 hex digits
+literals.kl:49:14: error[E0111]: malformed color `#ggggggg`: write `#` and 6 or 8 hex digits
+literals.kl:51:13: error[E0111]: malformed color `#12345`: write `#` and 6 or 8 hex digits

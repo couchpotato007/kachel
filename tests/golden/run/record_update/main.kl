@@ -1,9 +1,0 @@
-pub fn main()
-  let p = {x = 1.0, y = 2.0}
-  let q = {p with x = 10.0}
-  print(q)
-  print(p)
-  var r = {x = 0.5, y = 0.5}
-  r = {r with y = 2.5}
-  print(r)
-end

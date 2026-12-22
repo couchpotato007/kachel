@@ -1,0 +1,10 @@
+try.kl:13:15: error[E0322]: try needs a function that returns Option or Result
+  label at 13:15: `try` is used here
+  note: `try` returns early from a function; a top-level `let` and a `test` block are not functions
+try.kl:17:11: error[E0322]: try needs a function that returns Option or Result
+  label at 17:11: `try` is used here
+  label at 15:19: this annotation gives the return type int
+  note: the function must return Option[_]
+try.kl:8:11: error[E0322]: try needs a function that returns Option or Result
+  label at 8:11: `try` is used here
+  note: `try` returns early from a function; a top-level `let` and a `test` block are not functions

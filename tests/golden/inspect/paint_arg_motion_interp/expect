@@ -1,9 +1,0 @@
-# 50 ms: the border has done an eighth of its 400 ms, the fill half of its own 100 ms.
-step:3 #b paint_shown[1].layer.Border.widths = [2.5, 2.5, 2.5, 2.5]
-step:3 #b animations[0].property = "paint[0].color"
-step:3 #b animations[1].property = "paint[1].width"
-# 100 ms: the fill has arrived with its own motion, the border is a quarter of the way.
-step:5 #b paint_shown[0].layer = {"Fill": "#ff0000ff"}
-step:5 #b paint_shown[1].layer.Border.widths = [3, 3, 3, 3]
-# Settled.
-step:7 #b props.paint[0] = {"Fill": "#ff0000ff"}

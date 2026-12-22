@@ -1,3 +1,0 @@
-component Twice()
-  Box { padding = 4px, padding = 2px }
-end

@@ -1,4 +1,0 @@
-# panel_dismiss_escape (#125): an unhandled Escape closes a panel with on_dismiss; an Escape that its on_key handles does not.
-inspect --socket {socket} --json key surface=panel-2 key=Escape
-inspect --socket {socket} --json key surface=panel-1 key=Escape
-inspect --socket {socket} tree

@@ -1,0 +1,20 @@
+try on Option, both halves: Some(2)
+try on Option, second half fails: None
+try on Result, Ok: Ok(8)
+try on Result, Err: Err("not positive")
+pipe into print, array: [9, 2, 3]
+chained pipes with add: 17
+pipe to len: 1
+pipe binds looser than +: 6
+pipe to a parenthesised call: 11
+or_else on Some does not call fallback: Some(1)
+fallback was called
+or_else on None calls fallback: Some(2)
+or_else on None with a lambda returning None: None
+parsed numbers, with None for x: [Some(3), Some(1), None, Some(2)]
+sorted descending: [3, 2, 1]
+sum, then absolute value: 6
+stars joined: *** * **
+reversed, first two: [2, 1]
+trimmed and upper: DONE
+sort_by keeps equal keys in input order: [(1, "b"), (1, "d"), (2, "a"), (2, "c")]

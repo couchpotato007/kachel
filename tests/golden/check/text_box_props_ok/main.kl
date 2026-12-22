@@ -1,3 +1,0 @@
-component C()
-  Text { text = "x", on_click = fn() end, padding_x = 4px, margin = 2px, min_width = 20px, grow = 1, radius = 3px, paint = [Fill(#000000ff)] ~ Smooth, hover = { paint = [Fill(#ffffffff)] } }
-end

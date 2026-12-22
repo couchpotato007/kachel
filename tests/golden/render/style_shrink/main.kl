@@ -1,9 +1,0 @@
-import "kachel/palette" as p
-
-component Shrink()
-  Row { padding = 4px, width = 240px, paint = [Fill(p.slate_200)],
-    Box { width = 160px, height = 16px, paint = [Fill(p.red_500)] },
-    Box { width = 160px, height = 16px, shrink = 0, paint = [Fill(p.blue_500)] },
-    Box { width = 160px, height = 16px, paint = [Fill(p.green_500)] },
-  }
-end

@@ -1,1 +1,0 @@
-render main.kl --component Set --size 260x200 --out out.png

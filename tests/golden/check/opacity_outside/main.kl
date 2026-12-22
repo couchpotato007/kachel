@@ -1,3 +1,0 @@
-component C()
-  Box { opacity = 1.5 }
-end

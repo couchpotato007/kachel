@@ -1,7 +1,0 @@
-pub fn main()
-  let a = 1.
-  let b = 99999999999999999999
-  let c = 0x
-  let d = 1_000
-  print(d)
-end

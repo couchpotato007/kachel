@@ -1,0 +1,37 @@
+# Band 0: Escape. The menu's popup has no handler for Escape, so Escape dismisses it.
+b0_open: inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/0/0/0
+b0_open_tree: inspect --socket {socket} --json tree
+b0_escape: inspect --socket {socket} --json key surface=popup-1 key=Escape
+b0_closed: inspect --socket {socket} --json tree
+# The keep popup's box handles Escape, so Escape keeps it open.
+b0_keep_open: inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/0/1/0
+b0_keep_click: inspect --socket {socket} click surface=popup-2 node=0/0
+b0_keep_escape: inspect --socket {socket} --json key surface=popup-2 key=Escape
+b0_kept: inspect --socket {socket} --json tree
+# A click outside the grabbing keep popup dismisses it and is consumed: `tap` does not run.
+b0_outside_click: inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/1/1
+b0_dismissed: inspect --socket {socket} --json tree
+# Band 1: a click outside the grabbing menu dismisses it, and is consumed.
+b1_open: inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/1/0/0
+b1_open_tree: inspect --socket {socket} --json tree
+b1_outside: inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/1/1
+b1_dismissed: inspect --socket {socket} --json tree
+# The next click, with nothing open, runs `tap`.
+b1_tap: inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/1/1
+b1_tapped: inspect --socket {socket} --json tree
+# Band 2: nested popups. A click inside the outer popup on the inner text opens the inner one.
+b2_open: inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/2/0/0
+b2_inner: inspect --socket {socket} click surface=popup-4 node=0/0/0
+b2_inner_tree: inspect --socket {socket} --json tree
+# A click on the outer popup's box, outside the inner popup, dismisses the inner one only.
+b2_box: inspect --socket {socket} click surface=popup-4 node=0/0
+b2_box_tree: inspect --socket {socket} --json tree
+# The inner one opens again, and a click on the bar dismisses both, inner first.
+b2_inner_again: inspect --socket {socket} click surface=popup-4 node=0/0/0
+b2_bar: inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/2/1
+b2_done: inspect --socket {socket} --json tree
+# Band 3: a tooltip does not grab: a click on `tap2` runs and the tooltip stays open.
+b3_open: inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/3/0/0
+b3_open_tree: inspect --socket {socket} --json tree
+b3_tap: inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/3/1
+b3_tapped: inspect --socket {socket} --json tree

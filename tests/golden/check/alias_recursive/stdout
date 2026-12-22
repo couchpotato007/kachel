@@ -1,7 +1,0 @@
-main.kl:1:33: error[E0216]: recursive type alias `Chain`
-  label at 1:6: `Chain` refers to `Chain`
-  note: use an enum for recursive data
-main.kl:4:13: error[E0216]: recursive type alias `Ping`
-  label at 3:6: `Ping` refers to `Pong`
-  label at 4:6: `Pong` refers to `Ping`
-  note: use an enum for recursive data

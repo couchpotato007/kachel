@@ -1,0 +1,24 @@
+fn half(n: int): Option[int]
+  if n % 2 == 0 then Some(n / 2) else None end
+end
+
+-- E0322: `try` in a test block: a test is not a function that returns early
+test "try needs a function"
+  -- E0322: this `try` is inside the test block, which is no function
+  let v = try half(2)
+  print(v)
+end
+
+-- E0322: `try` at top level: a top-level let is no function either
+let quarter = try half(4)
+
+fn plain(n: int): int
+  -- E0322: `try` in a function that returns an int, not an Option or a Result
+  let h = try half(n)
+  h
+end
+
+pub fn main()
+  print(quarter)
+  print(plain(4))
+end

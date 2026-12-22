@@ -1,0 +1,11 @@
+# At 1200 ms the fill changes at 1000 ms with a 500 ms linear transition (0.4 of the way): the target is in the props, the
+# shown fill is the glide between the two colours, and the animation lists the paint's colour as it moves.
+out.json #fade props.paint = [{"Fill": "#5e81acff"}]
+out.json #fade paint_shown[0].layer = {"Fill": "#445161ff"}
+out.json #fade paint_run.mode = "glide"
+out.json #fade paint_run.progress = 0.4
+out.json #fade paint_run.kind = "tween"
+out.json #fade animations[0].property = "paint[0].color"
+out.json #fade animations[0].from = "#333333ff"
+out.json #fade animations[0].to = "#5e81acff"
+out.json #fade animations[0].progress = 0.4

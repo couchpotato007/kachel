@@ -3,9 +3,11 @@
 Last update: 2026-12-22
 
 ## Where we are
-M1 to M5 are done and merged into `main`. M6 "Look and motion" (#130) is implemented on `m6-look-and-motion` (PR #148) and waits for
-the user's review and merge; its section below has the details. The next milestone is M7 "Freedom" (SPEC 13): the render thread
-(ADR 0078), custom shaders, images and fonts (ADR 0079). #85 (the JIT within 2x of C) stays open without a milestone.
+M1 to M6 are done and merged into `main` (M6 "Look and motion", #130, PR #148). The test overhaul (#150, tickets #152-#162,
+integration branch `test-overhaul`), which cuts the golden suite by theme (ADR 0080), is done; its pull request waits for the
+user's merge. Next: #163, then M7
+"Freedom" (#151, SPEC 13): the render thread (ADR 0078), custom shaders, images and fonts (ADR 0079). #85 (the JIT within 2x of
+C) stays open without a milestone.
 
 ## M1 and M2 done
 M2 "First bar" (spec issue #16, tickets #17–#32) is done and merged into `main` (PR #33, integration branch `m2-first-bar`;
@@ -117,7 +119,7 @@ Progress on `m4-styles-gpu` (strictly one ticket after another; work orders in `
   user's measurement on niri with a real GPU (budget 40 MB).
 - #102 (M4-11b) implemented, ADR 0064 (proposed): `Computed::layout_eq` (exhaustive; paint fields are background,
   color, border_color, radius, opacity) lets a frame with the same tree shape and layout values copy the previous bounds
-  instead of running taffy; `--json tree` shows `layout: full|reused` per surface (golden `inspect/paint_only_frames`);
+  instead of running taffy; `--json tree` shows `layout: full|reused` per surface (golden `inspect/layout_reuse`);
   text measurements are cached per Shell (`kachel_render::Measure`, 4096 entries). Hover frame of the sample bar
   (release, median of 50): 29.3 µs reused, 37.7 µs full. Open: the user's CPU check on niri (at most 0.6 % moving).
 - #99 (M4-12) done: tiny-skia, the CPU paint path, `KACHEL_RENDERER`, the shm path on Wayland, the cross-check and the
@@ -129,7 +131,7 @@ Progress on `m4-styles-gpu` (strictly one ticket after another; work orders in `
 - #100 (M4-13) done: a read-only review of the branch (Haiku, `/home/dev/.cache/kachel-m4-notes/review-m4.md`) found
   that a frame the GPU cannot draw panicked (`--size 10x10 --scale 0.01`, a side over the device limit, text over the
   glyph atlas): now E0029 with goldens `render/frame_too_small`, `render/frame_too_large`; stale CPU-path comments
-  reworded; golden `render/style_margins` covers `m mx my mr mb shrink border_r`, the last utilities no golden used.
+  reworded; golden `render/layout_box` covers `m mx my mr mb shrink border_r`, the last utilities no golden used.
   LANGUAGE.md: themes are packages of constants, the margin list, E0029 (1047 lines). Release numbers (lavapipe,
   headless): sample bar compile JIT 30.5 ms, interpreter 16.8 ms (median of 5); reload of `bar.kl` JIT 28 ms,
   interpreter 18 ms; idle VmRSS JIT 13.9 MB, interpreter 14.9 MB. Known gaps are in the comment on #87.
@@ -226,6 +228,13 @@ Progress on `m5-motion-panels` (strictly one ticket after another; work orders i
   hovering the clock shows the seconds and a tooltip with the long date; the clock click also opens a calendar at the top
   right, which Escape, a click elsewhere or a second click on the clock closes.
 
+## Test overhaul
+Spec issue #150, tickets #152-#162, integration branch `test-overhaul`: the golden suite is cut by theme (ADR 0080). 655 cases became
+343; `render/`, `inspect/` and `run/` went from 354 to 147, `check/` from 187 to 82. A case checks named values with `expect`; the
+harness refuses a whole scene outside a `*_format` case and runs every case on both backends. `docs/test-overhaul/` maps every old
+case to the one that covers it now and compares the line coverage: no line is lost. Found on the way: #163 (a state
+written in a binding panics the renderer in a nested component), which comes next.
+
 ## M6 implemented
 M6 "Look and motion" was settled with the user in a grilling session (2026-12-22): spec issue #130, tickets #131-#147 (M6-00 to
 M6-14, the migration M6-09 split into a, b and c; milestone M6, native "blocked by" dependencies), integration branch
@@ -235,7 +244,7 @@ the value with `~` (ADR 0077), a retained render tree in M6 and its own thread i
 fonts in M7 "Freedom" (ADR 0079). `kachel/style`, `kachel/motion` and `Button` go away. "Editor and theming" is now M8, the later
 milestones moved by two (SPEC 13). The "Details" sections of ADR 0076-0078 are proposed by Claude, for review. The
 code, LANGUAGE.md and the guides use the new form since #140 and #141; the slide's budget for M6 is 7 % CPU (the user, ADR 0078).
-Progress on `m6-look-and-motion` (strictly one ticket after another; draft PR #148; work orders in `.agent-notes/`, untracked):
+Progress on `m6-look-and-motion` (strictly one ticket after another; PR #148, merged; work orders in `.agent-notes/`, untracked):
 - #131 (M6-00) done: on niri a slide frame is 1.62 ms, 0.93 ms of it presents; the user keeps 5 % CPU for a slide that moves
   one surface (ADR 0078), so the sample bar's date stops gliding with the calendar in #144.
 - #132 (M6-01) done: `on_click`, `padding`, `radius`, `paint = [Fill(c)]` on `Row`/`Column`/`Box`, prelude `Paint`, E0328

@@ -1,0 +1,24 @@
+blocks.kl:5:17: error[E0333]: `hover` takes a block of properties
+  label at 5:17: not a block
+  note: write the properties it changes: `hover = { color = #ffffff }`
+blocks.kl:11:19: error[E0334]: `on_click` cannot change in a modifier
+  label at 11:19: not allowed in `hover`
+  note: a modifier block holds look and layout properties; handlers, `id`, `text`, `place`, `style` and other modifiers are not allowed
+blocks.kl:16:19: error[E0334]: `id` cannot change in a modifier
+  label at 16:19: not allowed in `hover`
+  note: a modifier block holds look and layout properties; handlers, `id`, `text`, `place`, `style` and other modifiers are not allowed
+blocks.kl:21:19: error[E0334]: `pressed` cannot change in a modifier
+  label at 21:19: not allowed in `hover`
+  note: a modifier block holds look and layout properties; handlers, `id`, `text`, `place`, `style` and other modifiers are not allowed
+blocks.kl:26:25: error[E0334]: `place` cannot change in a modifier
+  label at 26:25: not allowed in `hover`
+  note: a modifier block holds look and layout properties; handlers, `id`, `text`, `place`, `style` and other modifiers are not allowed
+blocks.kl:31:32: error[E0334]: `text` cannot change in a modifier
+  label at 31:32: not allowed in `hover`
+  note: a modifier block holds look and layout properties; handlers, `id`, `text`, `place`, `style` and other modifiers are not allowed
+blocks.kl:36:22: error[E0334]: `hover` cannot change in a modifier
+  label at 36:22: not allowed in `starting`
+  note: a modifier block holds look and layout properties; handlers, `id`, `text`, `place`, `style` and other modifiers are not allowed
+blocks.kl:36:63: error[E0334]: `on_click` cannot change in a modifier
+  label at 36:63: not allowed in `exiting`
+  note: a modifier block holds look and layout properties; handlers, `id`, `text`, `place`, `style` and other modifiers are not allowed

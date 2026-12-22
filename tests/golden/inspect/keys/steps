@@ -1,0 +1,12 @@
+# Before any click nothing has focus, so a key starts at the root: only the Column sees it, and nothing handles it.
+key_none: key surface=bar-HEADLESS-1 key=a
+# The click on the text focuses the box (the nearest ancestor with `on_key`), so the next keys start there.
+click: inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/0/0
+click_tree: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+# Down is handled by the box, so the Column does not see it.
+key_down: key surface=bar-HEADLESS-1 key=Down
+# Escape is not handled by the box: it bubbles up to the Column, which handles it.
+key_escape: key surface=bar-HEADLESS-1 key=Escape
+# A key with ctrl that nobody handles: the Column sees the modifier.
+key_ctrl: key surface=bar-HEADLESS-1 key=x mods=ctrl text=x
+end_tree: inspect --socket {socket} --json tree surface=bar-HEADLESS-1

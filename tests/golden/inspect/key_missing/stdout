@@ -1,3 +1,0 @@
-$ key surface=bar-HEADLESS-1
-error[E0025]: `key` must be a string
-exit 1

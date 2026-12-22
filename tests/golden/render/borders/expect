@@ -1,0 +1,40 @@
+# Border widths: each box keeps its 40x24 size and its place whatever the width (1, 2, 4, 8 and an odd 5), so the border
+# takes no room. The line is drawn inside the box.
+out.json #w_1 bounds = {"x": 8, "y": 8, "w": 40, "h": 24}
+out.json #w_1 props.paint = [{"Border": [1, "#38bdf8ff"]}]
+out.json #w_2 bounds = {"x": 56, "y": 8, "w": 40, "h": 24}
+out.json #w_2 props.paint = [{"Border": [2, "#ef4444ff"]}]
+out.json #w_4 bounds = {"x": 104, "y": 8, "w": 40, "h": 24}
+out.json #w_4 props.paint = [{"Border": [4, "#22c55eff"]}]
+out.json #w_8 bounds = {"x": 152, "y": 8, "w": 40, "h": 24}
+out.json #w_8 props.paint = [{"Border": [8, "#f59e0bff"]}]
+out.json #w_5 bounds = {"x": 8, "y": 180, "w": 40, "h": 24}
+out.json #w_5 props.paint = [{"Border": [5, "#f1f5f9ff"]}]
+# A box with no paint takes the same room: nothing is drawn and the layout does not change.
+out.json #no_paint bounds = {"x": 56, "y": 180, "w": 40, "h": 24}
+# Padding beside a border: the padding makes the room, so the 4px border of the last box has its text 6px in on each side
+# and the box grows by the text plus 12.
+out.json #w_pad computed.padding = [6, 6, 6, 6]
+out.json #w_pad_text bounds.x = 206
+out.json #w_pad_text bounds.y = 14
+# One side at a time: each box draws only the sides it names, with its own width.
+out.json #s_top props.paint = [{"BorderTop": [1, "#f59e0bff"]}]
+out.json #s_right props.paint = [{"BorderRight": [3, "#f59e0bff"]}]
+out.json #s_bottom props.paint = [{"BorderBottom": [1, "#38bdf8ff"]}]
+out.json #s_left props.paint = [{"BorderLeft": [1, "#38bdf8ff"]}]
+# Two sides together, and per-side padding: the text starts at the left and top padding (4 and 5), and each side has its own value.
+out.json #s_tr props.paint = [{"BorderTop": [1, "#f59e0bff"]}, {"BorderRight": [3, "#f59e0bff"]}]
+out.json #s_bl props.paint = [{"BorderBottom": [1, "#38bdf8ff"]}, {"BorderLeft": [1, "#38bdf8ff"]}]
+out.json #s_pad computed.padding = [5, 7, 4, 4]
+out.json #s_pad_text bounds = {"x": 300, "y": 65, "w": 16, "h": 18}
+# A rounded border keeps its radius, and the text starts after the 10px padding.
+out.json #rounded props.paint = [{"Border": [2, "#ef4444ff"]}]
+out.json #rounded computed.radius = 8
+out.json #rounded_text bounds.x = 18
+out.json #rounded_text bounds.y = 130
+# A border takes no room, so the text of a bordered box without padding sits at the box's corner.
+out.json #border_text bounds = {"x": 104, "y": 180, "w": 40, "h": 40}
+out.json #border_text_text bounds.x = 104
+out.json #border_text_text bounds.y = 180
+# Two sides over a fill: the fill and both sides are listed in the order written.
+out.json #sides_fill props.paint = [{"Fill": "#334155ff"}, {"BorderTop": [2, "#ef4444ff"]}, {"BorderLeft": [6, "#22c55eff"]}]

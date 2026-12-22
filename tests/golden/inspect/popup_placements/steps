@@ -1,2 +1,0 @@
-# popup_placements (#118): four popups on a bottom bar. Below flips above; the others sit where the positioner puts them.
-inspect --socket {socket} --json tree

@@ -1,3 +1,0 @@
-main.kl:6:15: error[E0301]: expected Result[int, int], found Result[int, string]
-  label at 5:19: Result[int, int] expected because of this annotation
-  label at 6:15: string because of this value

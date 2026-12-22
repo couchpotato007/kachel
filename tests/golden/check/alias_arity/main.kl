@@ -1,9 +1,0 @@
-type Pair[a] = {first: a, second: a}
-
-fn first(p: Pair): int
-  1
-end
-
-pub fn main()
-  print(first({first = 1, second = 2}))
-end

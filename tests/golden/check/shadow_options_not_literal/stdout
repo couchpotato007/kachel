@@ -1,2 +1,0 @@
-main.kl:3:25: error[E0301]: expected {blur: Length, color: Color, spread: Length, x: Length, y: Length}, found {y: Length}
-  label at 2:11: {y: Length} because of this record

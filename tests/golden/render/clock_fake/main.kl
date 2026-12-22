@@ -1,4 +1,0 @@
-import "std/time"
-component Clock({size = 32px})
-  Text { text = time.format(time.now(1s), "%H:%M:%S"), size = size, color = #ebcb8b }
-end

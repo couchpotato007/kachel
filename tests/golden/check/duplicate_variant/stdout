@@ -1,4 +1,0 @@
-duplicate_variant.kl:3:3: error[E0202]: variant `Dot` is already defined
-  label at 2:3: first defined here
-duplicate_variant.kl:11:3: error[E0202]: `Circle` is already defined
-  label at 6:4: `Circle` is defined here

@@ -1,3 +1,0 @@
-component C()
-  Box { hover = { id = "x" } }
-end

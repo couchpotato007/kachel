@@ -2493,7 +2493,7 @@ end
     }
 
     /// A button opens a panel that holds a popup the backend refuses, and two texts of a `for` with the same id (#127).
-    /// No literal is duplicated, so `check` is silent (as in `duplicate_id_runtime`).
+    /// No literal is duplicated, so `check` is silent (as in `inspect/find`).
     const REFUSED_POPUP_PROGRAM: &str = r#"import "kachel/shell"
 
 component Bar({output})

@@ -1,3 +1,0 @@
-# panel_positions (#120): nine panels, one per Position, open at once. The output is 1920 x 1080: each panel's place is checked
-# by hand against the rule (corners and edges keep the margin, middles are centred).
-inspect --socket {socket} --json tree

@@ -1,0 +1,93 @@
+import "kachel/shell"
+import "kachel/palette" as p
+
+-- Panels on a bar of a 1920 x 1080 output. Each panel is a surface of its own (panel-N). In order: the nine positions
+-- (corners and edges keep `margin`, middles are centred); the three keyboard modes; a popup inside a panel, and a panel
+-- with named properties on the panel and its popup; a toggled panel; the dismissal of panels by Escape and by a click
+-- outside them; and a panel without `on_dismiss`, which does not grab.
+component Bar({output})
+  state plain = true
+  state held = true
+  state open = true
+  state taps = 0
+  state counts = 0
+  state shown = false
+  Column { padding = 4px,
+    -- Positions, one panel each, all open at once.
+    Text { text = "bar" },
+    Panel { position = TopLeft, margin = 8px, Text { text = "tl" } },
+    Panel { position = TopCenter, Text { text = "tc" } },
+    Panel { position = TopRight, margin = 8px, Text { text = "tr" } },
+    Panel { position = MiddleLeft, margin = 8px, Text { text = "ml" } },
+    Panel { position = Middle, Text { text = "mm" } },
+    Panel { position = MiddleRight, margin = 8px, Text { text = "mr" } },
+    Panel { position = BottomLeft, margin = 8px, Text { text = "bl" } },
+    Panel { position = BottomCenter, Text { text = "bc" } },
+    Panel { position = BottomRight, margin = 8px, Text { text = "br" } },
+    -- Keyboard modes: the mode is in the tree; the on-demand panel handles every key in its on_key.
+    Panel { position = TopLeft, keyboard = Never, Text { text = "never" } },
+    Panel { position = TopCenter, keyboard = OnDemand, on_key = fn(k) true end,
+      padding = 16px, paint = [Fill(p.slate_700)], Text { text = "on demand" } },
+    Panel { position = TopRight, keyboard = Exclusive, Text { text = "exclusive" } },
+    -- A popup inside a panel is a surface of the panel, with the panel as its parent.
+    Panel { position = TopRight, margin = 4px,
+      Box {
+        Text { text = "menu" },
+        Popup { placement = Below, Text { text = "menu", padding = 8px, paint = [Fill(p.slate_700)] } },
+      },
+    },
+    -- Named properties on a panel and on its popup: padding, radius and paint; a popup at least 80 px wide.
+    Panel { position = TopRight, margin = 4px, padding = 6px, radius = 6px, paint = [Fill(#1e293bff)],
+      Box {
+        Text { text = "named" },
+        Popup { placement = Below, padding = 8px, min_width = 80px, paint = [Fill(#334155ff)],
+          Text { text = "named" },
+        },
+      },
+    },
+    -- A toggled panel: a click on its text opens it, the next click closes it.
+    Box {
+      Text { text = "toggle", on_click = fn() shown = not shown end },
+    },
+    if shown then
+      Panel { position = TopRight, margin = 4px, padding = 16px, paint = [Fill(p.slate_700)], Text { text = "toggled" } },
+    end,
+    -- Escape closes a panel with `on_dismiss` that its keys do not handle; the other one handles Escape and stays.
+    if plain then
+      Panel { position = TopLeft, keyboard = OnDemand,
+        on_dismiss = fn() plain = false end,
+        Text { text = "plain" },
+      },
+    end,
+    if held then
+      Panel { position = TopRight, keyboard = OnDemand,
+        on_key = fn(k) k.name == "Escape" end,
+        on_dismiss = fn() held = false end,
+        Text { text = "held" },
+      },
+    end,
+    -- A click outside a panel with `on_dismiss` closes it and is consumed: `taps` does not count.
+    Row { padding = 4px,
+      Text { text = "tap", on_click = fn() taps = taps + 1 end },
+      Text { text = "{taps}" },
+    },
+    if open then
+      Panel { position = TopRight, keyboard = OnDemand,
+        on_dismiss = fn() open = false end,
+        Text { text = "panel" },
+      },
+    end,
+    -- A panel without `on_dismiss` does not grab: a click on `count` counts and the panel stays.
+    Row { padding = 4px,
+      Text { text = "count", on_click = fn() counts = counts + 1 end },
+      Text { text = "{counts}" },
+    },
+    Panel { position = TopRight, keyboard = OnDemand,
+      Text { text = "stays" },
+    },
+  }
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 60px}, Bar {output = "HEADLESS-1"})
+end

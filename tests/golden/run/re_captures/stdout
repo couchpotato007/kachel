@@ -1,7 +1,0 @@
-Some([Some("yes:Home WiFi:78:WPA2"), Some("yes"), Some("Home WiFi"), Some("78"), Some("WPA2")])
-Some(map{"active": "yes", "ssid": "Home WiFi", "signal": "78", "security": "WPA2"})
-None
-Some([Some("b"), None, Some("b")])
-Some(map{})
-Some(map{"key": "width"})
-Some([Some("height=40"), Some("height"), Some("40")])

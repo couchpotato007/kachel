@@ -1,3 +1,0 @@
-$ inspect --socket {socket} find text=clo
-bar-HEADLESS-1 0/0/0 Text id="clock" text="clock 12:00"
-bar-HEADLESS-1 0/0/2 Text text="clock"

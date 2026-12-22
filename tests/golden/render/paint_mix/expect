@@ -1,2 +1,0 @@
-# The stack takes no room: the box keeps its size.
-out.json #mix bounds = {"x": 16, "y": 20, "w": 80, "h": 40}

@@ -1,7 +1,0 @@
-pub fn main()
-  let lo = -9223372036854775807 - 1
-  for i in range(lo, 9223372036854775807) do
-    print(i)
-    break
-  end
-end

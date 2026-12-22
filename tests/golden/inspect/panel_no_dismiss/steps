@@ -1,4 +1,0 @@
-# panel_no_dismiss (#125): without on_dismiss an outside click is not consumed: it counts, and the panel stays.
-inspect --socket {socket} --json click surface=bar-HEADLESS-1 node=0/0/0
-inspect --socket {socket} state.get path=Bar
-inspect --socket {socket} tree

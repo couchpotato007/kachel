@@ -138,29 +138,49 @@ fn annotated_run_cases_check_and_run_the_same() {
     assert!(failures.is_empty(), "{} annotate round trip(s) failed:\n\n{}", failures.len(), failures.join("\n\n"));
 }
 
+/// One function that has a signature (`fib`) and one that lacks it (`main`).
+const FIB: &str = "fn fib(n: int): int
+  if n < 2 then
+    return n
+  end
+  fib(n - 1) + fib(n - 2)
+end
+
+pub fn main()
+  print(fib(10))
+end
+";
+
+/// A fresh directory of the test's own with `FIB` as `fib.kl`.
+fn fib_dir(name: &str) -> PathBuf {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("annotate_roundtrip").join(name);
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).expect("create the test directory");
+    fs::write(dir.join("fib.kl"), FIB).expect("write fib.kl");
+    dir
+}
+
 /// `--dry-run` changes no file: the copy's bytes are the same afterwards.
 #[test]
 fn dry_run_changes_nothing() {
-    let case = Path::new(RUN_ROOT).join("fib");
-    let work = copy_case(&case, "dry_run_changes_nothing");
-    let target = target_of(&work);
-    let before = fs::read(work.join(&target)).expect("the case file");
-    let out = kachel(&work, &["annotate", "--dry-run", &target]);
+    let work = fib_dir("dry_run_changes_nothing");
+    let target = "fib.kl";
+    let before = fs::read(work.join(target)).expect("the case file");
+    let out = kachel(&work, &["annotate", "--dry-run", target]);
     assert_eq!(exit_code(&out), 0, "dry run exits 0");
     assert!(String::from_utf8_lossy(&out.stdout).contains("would annotate"), "a text list is printed");
-    assert_eq!(fs::read(work.join(&target)).expect("the case file"), before, "dry run changes no file");
+    assert_eq!(fs::read(work.join(target)).expect("the case file"), before, "dry run changes no file");
 }
 
 /// The writing mode writes the inferred signatures and reports the counts.
 #[test]
 fn writing_mode_annotates_the_file() {
-    let case = Path::new(RUN_ROOT).join("fib");
-    let work = copy_case(&case, "writing_mode_annotates_the_file");
-    let target = target_of(&work);
-    let out = kachel(&work, &["annotate", &target]);
+    let work = fib_dir("writing_mode_annotates_the_file");
+    let target = "fib.kl";
+    let out = kachel(&work, &["annotate", target]);
     assert_eq!(exit_code(&out), 0, "annotate exits 0");
     assert_eq!(String::from_utf8_lossy(&out.stdout), "annotated 1 functions in 1 files\n");
-    let text = fs::read_to_string(work.join(&target)).expect("the case file");
+    let text = fs::read_to_string(work.join(target)).expect("the case file");
     assert!(text.contains(": ()"), "the unit return type is written: {text}");
 }
 

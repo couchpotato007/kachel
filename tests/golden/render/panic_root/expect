@@ -1,0 +1,6 @@
+# A division by zero in the root component: the root keeps its own node, and its child is the Error node (no id), with
+# the code, the message and the place in main.kl. The exit code stays 0 despite the panic (see the stderr file).
+out.json . root.children[0].props.component = "Root"
+out.json . root.children[0].props.code = "E0502"
+out.json . root.children[0].props.message = "division by zero"
+out.json . root.children[0].props.at = "main.kl:2:19"

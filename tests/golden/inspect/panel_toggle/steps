@@ -1,7 +1,0 @@
-# panel_toggle (#120): the first click opens the panel as surface `panel-1`; the second click closes it, and it is gone.
-inspect --socket {socket} --json tree
-inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/0/0
-inspect --socket {socket} --json tree
-inspect --socket {socket} screenshot surface=panel-1 --out panel-1.png
-inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/0/0
-inspect --socket {socket} --json tree

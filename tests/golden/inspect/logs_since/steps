@@ -1,5 +1,0 @@
-# {socket} is the socket of the shell (ADR 0031). `since` gives the entries after a sequence number; `next` is what to pass next.
-inspect --socket {socket} click surface=bar-HEADLESS-1 x=1 y=1
-inspect --socket {socket} --json logs
-inspect --socket {socket} --json logs since=1
-inspect --socket {socket} --json logs since=2

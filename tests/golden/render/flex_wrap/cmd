@@ -1,1 +1,0 @@
-render main.kl --component Wrapping --size 240x220 --out out.png

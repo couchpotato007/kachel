@@ -1,3 +1,0 @@
-enum_fn_payload.kl:6:9: error[E0316]: functions cannot be compared
-  label at 6:19: eq required by this ==
-  label at 6:14: fn(int) -> int because of this argument

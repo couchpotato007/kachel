@@ -1,7 +1,0 @@
-# A click on a placed box (`place = BottomRight` in a Box) runs its handler: the count shows in the state and in the tree.
-inspect --socket {socket} tree
-inspect --socket {socket} pointer surface=bar-HEADLESS-1 x=140 y=40 action=move
-inspect --socket {socket} pointer surface=bar-HEADLESS-1 action=down
-inspect --socket {socket} pointer surface=bar-HEADLESS-1 action=up
-inspect --socket {socket} state.get path=Card
-inspect --socket {socket} pointer surface=bar-HEADLESS-1 action=leave

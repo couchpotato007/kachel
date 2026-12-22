@@ -1,2 +1,0 @@
-# popup_align (#118): three popups below their Boxes, aligned Start, Center and End with a 4 px offset.
-inspect --socket {socket} --json tree

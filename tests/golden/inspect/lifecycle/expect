@@ -1,0 +1,86 @@
+# First frame (ADR 0069, #112): a node in the first tree already runs its `starting` (kind starting, progress 0).
+step:first #boot animations[0].kind = "starting"
+step:first #boot animations[0].progress = 0.0
+step:first #boot computed.opacity = 0.0
+step:first_100 #boot animations[0].progress = 0.5
+step:first_100 #boot computed.opacity = 0.7756
+
+# Element built by an `if` on the click frame: it starts from its `starting` values (opacity 0, 8 px above its
+# place at y 5). 100 ms in, the Ease is at 0.7756 (the value of the old snapshot `enter_first_frame`), so the box is
+# 1.7955 px above its place (the translate is -8 px at progress 0 and 0 at the end).
+step:if_first #enter_if_box animations[0].kind = "starting"
+step:if_first #enter_if_box animations[1].kind = "starting"
+step:if_first #enter_if_box computed.opacity = 0.0
+step:if_first #enter_if_box painted.y = -3
+step:if_100 #enter_if_box computed.opacity = 0.7756
+step:if_100 #enter_if_box painted.y = 3.2045
+step:if_end #enter_if_box animations = absent
+step:if_end #enter_if_box computed.opacity = 1.0
+
+# Element that leaves in an `if`: a ghost (`exiting`) with the node's own exit, at its place. 100 ms in it is half-way
+# (opacity 0.2244 is the value of the old snapshot `exit_toggle_quick`, 0.5 of its Ease run). A pointer over it hits nothing.
+step:exit_first #exit_box exiting = true
+step:exit_first #exit_box animations[0].kind = "exiting"
+step:exit_first #exit_box animations[0].progress = 0.0
+step:exit_100 #exit_box bounds.x = 34
+step:exit_100 #exit_box computed.opacity = 0.2244
+step:exit_100 #exit_box animations[0].progress = 0.5
+step:exit_hit #exit_box hovered = false
+step:exit_end #exit_box . = absent
+
+# Component that leaves: its body box runs the exit (the component node itself has no id, so its `exiting` flag is not
+# addressed here), at 0.2244 half-way, and nothing hovers it.
+step:comp_first #comp_box animations[0].kind = "exiting"
+step:comp_100 #comp_box computed.opacity = 0.2244
+step:comp_100 #comp_box animations[0].progress = 0.5
+step:comp_hit #comp_box hovered = false
+step:comp_end #comp_box . = absent
+
+# Two elements that enter together: `plain` fades in with the default Ease(150ms), and `own` has its opacity
+# half-way with its block's Linear(100ms), its translate 7.5 px below its place 69 px at 50 ms (a quarter of its
+# 10 px start, from -10 px to 0), so painted.y = 69 - 7.5 = 61.5. At 100 ms the opacity has arrived and the translate
+# is at -5 px: painted.y = 64. The settled elements have no run.
+step:a_50 #plain animations[0].kind = "starting"
+step:a_50 #plain animations[0].progress = 0.333
+step:a_50 #own computed.opacity = 0.5
+step:a_50 #own painted.y = 61.5
+step:a_100 #plain animations[0].progress = 0.667
+step:a_100 #own painted.y = 64
+step:a_end #own bounds.x = 92
+step:a_end #own bounds.y = 69
+step:a_end #own animations = absent
+step:a_end #plain animations = absent
+
+# An element that leaves beside `after_b`: the ghost keeps its place (x 48) and fades to 0.5 at 100 ms (Linear 200 ms).
+# Back 50 ms later, it starts from the ghost's 0.5 with its own Linear(100ms): 0.75. `after_b` never moves.
+step:b_100 #item exiting = true
+step:b_100 #item computed.opacity = 0.5
+step:b_100 #item bounds.x = 48
+step:b_100 #item animations[0].kind = "exiting"
+step:b_100 #after_b bounds.x = 92
+# Its translate has no motion of its own, so it takes the default Ease(150ms): 9.2 of 10 px below its place 103 at 100 ms. A
+# click there reaches no handler, though the box has an `on_click`.
+step:b_100 #item painted.y = 112.2078
+step:b_ghost_click . clicked = null
+step:b_back_50 #item exiting = absent
+step:b_back_50 #item computed.opacity = 0.75
+step:b_back_50 #item animations[0].kind = "starting"
+step:b_end #item computed.opacity = 1.0
+step:b_end #item animations = absent
+step:b_end #item bounds.x = 48
+step:b_end #after_b bounds.x = 92
+
+# The paint of an entering node: the border grows from nothing (2 px at 100 ms of the 200 ms run) and the plain fill
+# fades in with the default Ease(150ms), progress 0.667 at 100 ms. Settled, no run is left.
+step:c_100 #item_p paint_shown[1].layer.Border.widths = [2, 2, 2, 2]
+step:c_100 #plain_p animations[0].progress = 0.667
+step:c_end #item_p animations = absent
+step:c_end #plain_p animations = absent
+
+# The paint of a leaving node, half-way out: the ghost cross-fades from its two layers to the red fill (both at half alpha).
+step:c_out_100 #item_p exiting = true
+step:c_out_100 #item_p paint_shown[0].alpha = 0.5
+step:c_out_100 #item_p paint_shown[1].alpha = 0.5
+step:c_out_100 #item_p paint_shown[2].layer = {"Fill": "#ff0000ff"}
+step:c_out_100 #item_p paint_shown[2].alpha = 0.5
+step:c_out_end #item_p . = absent

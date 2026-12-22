@@ -1,37 +1,55 @@
+-- Shadows: the steps from a flat one to a coloured one, the options and their defaults, and a stack of every kind of
+-- paint. Each section is one placed child of the root, so no section moves another. Paints take no room: the boxes keep
+-- their size and place whatever the shadows around them.
 import "kachel/palette" as p
 
--- Every shadow step on a light background, and a coloured one (#113, ADR 0070): white boxes with the enough room around them
--- for the blur.
 component Shadows()
-  Row { padding = 32px, gap = 32px, align = Center, paint = [Fill(p.slate_100)],
-    Box { width = 80px, height = 80px, radius = 8px, paint = [Shadow({y = 1px, color = #0000000d}), Fill(p.white)] },
-    Box {
-      width = 80px, height = 80px, radius = 8px,
-      paint = [Shadow({y = 1px, blur = 2px, color = #0000000d}), Fill(p.white)],
+  Box {
+    width = 900px, height = 200px, paint = [Fill(p.slate_100)],
+
+    -- Every shadow step on a light background, and a coloured one, on white boxes with enough room around them for the
+    -- blur. Regression: shadow steps on a light background and a coloured one (#113, ADR 0070).
+    Row { id = "steps", place = TopLeft, x = 0px, y = 0px, padding = 24px, gap = 24px, align = Center, paint = [Fill(p.slate_100)],
+      Box { id = "step_1", width = 80px, height = 80px, radius = 8px,
+        paint = [Shadow({y = 1px, color = #0000000d}), Fill(p.white)] },
+      Box { id = "step_2", width = 80px, height = 80px, radius = 8px,
+        paint = [Shadow({y = 1px, blur = 2px, color = #0000000d}), Fill(p.white)] },
+      Box { id = "step_3", width = 80px, height = 80px, radius = 8px,
+        paint = [Shadow({y = 1px, blur = 2px, spread = -1px, color = #0000001a}), Shadow({y = 1px, blur = 3px, color = #0000001a}), Fill(p.white)] },
+      Box { id = "step_4", width = 80px, height = 80px, radius = 8px,
+        paint = [Shadow({y = 2px, blur = 4px, spread = -2px, color = #0000001a}), Shadow({y = 4px, blur = 6px, spread = -1px, color = #0000001a}), Fill(p.white)] },
+      Box { id = "step_5", width = 80px, height = 80px, radius = 8px,
+        paint = [Shadow({y = 4px, blur = 6px, spread = -4px, color = #0000001a}), Shadow({y = 10px, blur = 15px, spread = -3px, color = #0000001a}), Fill(p.white)] },
+      Box { id = "step_6", width = 80px, height = 80px, radius = 8px,
+        paint = [Shadow({y = 8px, blur = 10px, spread = -6px, color = #0000001a}), Shadow({y = 20px, blur = 25px, spread = -5px, color = #0000001a}), Fill(p.white)] },
+      Box { id = "step_7", width = 80px, height = 80px, radius = 8px,
+        paint = [Shadow({y = 25px, blur = 50px, spread = -12px, color = #00000040}), Fill(p.white)] },
+      Box { id = "step_blue", width = 80px, height = 80px, radius = 8px,
+        paint = [Shadow({y = 4px, blur = 6px, spread = -4px, color = #2563eb80}), Shadow({y = 10px, blur = 15px, spread = -3px, color = #2563eb80}), Fill(p.white)] },
     },
-    Box {
-      width = 80px, height = 80px, radius = 8px,
-      paint = [Shadow({y = 1px, blur = 2px, spread = -1px, color = #0000001a}), Shadow({y = 1px, blur = 3px, color = #0000001a}), Fill(p.white)],
+
+    -- Options: a shadow written with some options takes 0 for the others, and the colour defaults to #00000040. The third box
+    -- sets only the colour, so its y, blur and spread are 0.
+    Row { id = "options", place = TopLeft, x = 24px, y = 130px, gap = 24px, align = Start,
+      Box { id = "opt_some", width = 40px, height = 40px, paint = [Shadow({y = 4px, blur = 8px}), Fill(#f8fafcff)] },
+      Box { id = "opt_none", width = 40px, height = 40px, paint = [Shadow({}), Fill(#f8fafcff)] },
+      Box { id = "opt_color", width = 40px, height = 40px, paint = [Shadow({color = #2563eb80}), Fill(#f8fafcff)] },
     },
-    Box {
-      width = 80px, height = 80px, radius = 8px,
-      paint = [Shadow({y = 2px, blur = 4px, spread = -2px, color = #0000001a}), Shadow({y = 4px, blur = 6px, spread = -1px, color = #0000001a}), Fill(p.white)],
+
+    -- A stack of every kind of paint, drawn from the first entry to the last: a shadow, a gradient, a half-transparent fill,
+    -- a border on one side and a full border. The box keeps its 80x40 size: no paint takes room.
+    Box { id = "mix", place = TopLeft, x = 320px, y = 130px, width = 80px, height = 40px, radius = 8px,
+      paint = [
+        Shadow({x = 0px, y = 2px, blur = 6px, spread = 1px, color = #00000080}),
+        Gradient(ToBottomRight, [#1e3a8aff, #3b82f6ff, #93c5fdff]),
+        Fill(#ffffff20),
+        BorderBottom(3px, #fbbf24ff),
+        Border(1px, #0f172aff),
+      ],
     },
-    Box {
-      width = 80px, height = 80px, radius = 8px,
-      paint = [Shadow({y = 4px, blur = 6px, spread = -4px, color = #0000001a}), Shadow({y = 10px, blur = 15px, spread = -3px, color = #0000001a}), Fill(p.white)],
-    },
-    Box {
-      width = 80px, height = 80px, radius = 8px,
-      paint = [Shadow({y = 8px, blur = 10px, spread = -6px, color = #0000001a}), Shadow({y = 20px, blur = 25px, spread = -5px, color = #0000001a}), Fill(p.white)],
-    },
-    Box {
-      width = 80px, height = 80px, radius = 8px,
-      paint = [Shadow({y = 25px, blur = 50px, spread = -12px, color = #00000040}), Fill(p.white)],
-    },
-    Box {
-      width = 80px, height = 80px, radius = 8px,
-      paint = [Shadow({y = 4px, blur = 6px, spread = -4px, color = #2563eb80}), Shadow({y = 10px, blur = 15px, spread = -3px, color = #2563eb80}), Fill(p.white)],
-    },
+
+    -- A shadow under a fill: the shadow is drawn first and the fill covers the box itself.
+    Box { id = "under", place = TopLeft, x = 460px, y = 130px, width = 40px, height = 40px, radius = 6px,
+      paint = [Shadow({x = 0px, y = 4px, blur = 8px, spread = 0px, color = #000000aa}), Fill(#f8fafcff)] },
   }
 end

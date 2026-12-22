@@ -1,0 +1,36 @@
+sum of the incremented list: 10
+zs through the alias after inc: 3
+sum of inc(zs): 6
+first of inc(zs): 3
+first of an empty list: 7
+cut at 10, where the 0 returns Nil: 2
+cut of keep at 5: 9
+copy of keep, unchanged: 10
+cut of one node above the limit: 7
+cross(0): 1
+literal_cross(): 2
+even(10, "b"): 2
+even(3, "a"): 1
+tail call with a temporary in a match arm: false
+tail call with a temporary in a match arm: false
+tail call with a temporary in a match arm: false
+count(10, "a"): 2
+count(0, "a"): 1
+sqrt(-1.0): NaN
+sqrt(-0.0): -0.0
+sqrt(nan): NaN
+sqrt(inf): inf
+floor(-0.5): -1.0
+floor(-0.0): -0.0
+ceil(-0.5): -0.0
+ceil(0.5): 1.0
+trunc(-0.5): -0.0
+trunc(nan): NaN
+fabs(-0.0): 0.0
+fabs(nan): NaN
+floor(inf): inf
+ceil(-inf): -inf
+sqrt(2.0) * sqrt(2.0): 2.0000000000000004
+floor(2.5) + ceil(2.5): 5.0
+floor(-2.5) == -3.0: true
+sqrt as frame 20000: 2.0

@@ -1,7 +1,0 @@
-fn first(o: Option[int, int]): int
-  0
-end
-
-pub fn main()
-  print(first(Some(1)))
-end

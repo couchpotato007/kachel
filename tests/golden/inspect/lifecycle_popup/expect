@@ -1,5 +1,0 @@
-# Halfway out, with the default Ease(150ms): the opacity and the paint both leave.
-step:5 #popup exiting = true
-step:5 #popup animations[0].progress = 0.5
-step:5 #popup paint_run.mode = "glide"
-step:5 #popup paint_run.progress = 0.5

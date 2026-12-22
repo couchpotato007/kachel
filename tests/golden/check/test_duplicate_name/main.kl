@@ -1,7 +1,0 @@
-test "same"
-  print(1)
-end
-
-test "same"
-  print(2)
-end

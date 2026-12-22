@@ -1,0 +1,209 @@
+-- Functions: annotated and unannotated generic functions, closures and lambdas (capture, returned, local, let-bound),
+-- recursion and mutual recursion in both definition orders, top-level order, and enums and tuples inside generic code.
+
+-- Annotated generics, one with a where constraint.
+fn ident_annotated(x: a): a
+  x
+end
+
+fn pair_up(x: a, y: b): (a, b)
+  (x, y)
+end
+
+fn max2(a: a, b: a): a where ord a
+  if a > b then a else b end
+end
+
+-- An unannotated generic function.
+fn ident(x) x end
+
+-- Higher order: a function returned from a function, passed as an argument, and returned from a closure.
+fn adder(n: int): fn(int) -> int
+  fn(x: int): int
+    x + n
+  end
+end
+
+fn twice(f: fn(int) -> int, x: int): int
+  f(f(x))
+end
+
+-- Mutual recursion, the even check defined first.
+fn is_even(n)
+  if n == 0 then
+    true
+  else
+    is_odd(n - 1)
+  end
+end
+
+fn is_odd(n)
+  if n == 0 then
+    false
+  else
+    is_even(n - 1)
+  end
+end
+
+-- Mutual recursion, the odd check defined first.
+fn is_odd_b(n)
+  if n == 0 then
+    false
+  else
+    is_even_b(n - 1)
+  end
+end
+
+fn is_even_b(n)
+  if n == 0 then
+    true
+  else
+    is_odd_b(n - 1)
+  end
+end
+
+fn fib(n: int): int
+  if n < 2 then
+    return n
+  end
+  fib(n - 1) + fib(n - 2)
+end
+
+-- Top-level values are initialised in dependency order, also through the body of a function that reads a later one.
+let order_a = order_b + 1
+let order_b = order_c * 2
+let order_c = 5
+
+fn base(): int
+  total
+end
+
+let total = 7
+let doubled = base() * 2
+
+-- Enums in generic code: a payload takes the type of the call, literal and variant patterns bind the parts of a payload,
+-- and `try` in a lambda of a generic function returns None from the lambda.
+enum Pair[a, b]
+  Both(a, b)
+  Single(a)
+  Nothing
+end
+
+fn describe(p)
+  match p
+    Both(x, 0) => "zero with {x}"
+    Both(x, n) => "{n} with {x}"
+    Single(x) => "single {x}"
+    Nothing => "nothing"
+  end
+end
+
+fn half(n: int): Option[int]
+  if n % 2 == 0 then Some(n / 2) else None end
+end
+
+fn quarter_of(x, n)
+  let f = fn(m: int)
+    let h = try half(m)
+    Some((x, h))
+  end
+  f(n)
+end
+
+-- A generalised global enum with a payload: Some([]) takes the element type of each use.
+let empty_some = Some([])
+
+fn ints_of(o: Option[[int]]): [int]
+  match o
+    Some(xs) => append(xs, 1)
+    None => []
+  end
+end
+
+fn words_of(o: Option[[string]]): [string]
+  match o
+    Some(xs) => append(xs, "x")
+    None => []
+  end
+end
+
+-- A tuple and a record built inside lambdas of generic functions: the lambdas take the types of their frame.
+fn wrap(x)
+  let f = fn() (x, 1) end
+  f()
+end
+
+fn move(p, dx)
+  let g = fn() {p with x = p.x + dx} end
+  let t = fn() (p.x, {p with x = 0}.x) end
+  (g(), t())
+end
+
+pub fn main()
+  print("annotated generic identity on int: {ident_annotated(1)}")
+  print("annotated generic identity on string: {ident_annotated("s")}")
+  print("pair_up of an int and a string: {show(pair_up(1, "t"))}")
+  print("where ord constraint, max: {max2(3, 7)}")
+  print("unannotated generic identity on int: {ident(1)}")
+  print("unannotated generic identity on string: {ident("a")}")
+
+  -- A closure keeps the variables it captured: it sees the value at its creation.
+  var n = 1
+  let show_n = fn() n end
+  n = 2
+  print("closure keeps the value at creation: {show_n()}")
+  print("variable after the assignment: {n}")
+
+  let add3 = adder(3)
+  print("closure returned from a function: {add3(1)}")
+  print("twice applies a returned closure: {twice(add3, 10)}")
+  print("twice with an inline lambda: {twice(fn(x: int): int x * 2 end, 5)}")
+  let nested = fn(a: int): fn() -> int
+    fn(): int a * 2 end
+  end
+  print("closure returned from a closure, called: {nested(21)()}")
+  let lam = fn(n: int): int
+    var total = 0
+    total += n
+    total
+  end
+  print("lambda with a local var: {lam(4)}")
+
+  -- A lambda bound with let and no annotation takes any type at each use.
+  let pair_id = fn(x) x end
+  print("let-bound lambda on int: {pair_id(1)}")
+  print("let-bound lambda on string: {pair_id("b")}")
+
+  print("fib(0): {fib(0)}")
+  print("fib(1): {fib(1)}")
+  print("fib(10): {fib(10)}")
+  print("fib(20): {fib(20)}")
+  print("and and not: {1 == 1 and not false}")
+
+  print("even defined first, is_even(10): {is_even(10)}")
+  print("even defined first, is_odd(7): {is_odd(7)}")
+  print("odd defined first, is_even_b(10): {is_even_b(10)}")
+  print("odd defined first, is_odd_b(7): {is_odd_b(7)}")
+
+  print("top-level values in dependency order, order_a: {order_a}")
+  print("top-level value read by a function, doubled: {doubled}")
+
+  print("describe a zero payload: {describe(Both("a", 0))}")
+  print("describe a non-zero payload: {describe(Both("a", 7))}")
+  print("describe a single: {describe(Single("s"))}")
+  print("describe nothing: {describe(Nothing)}")
+  print("try inside a lambda, Some: {show(quarter_of("q", 8))}")
+  print("try inside a lambda, int payload: {show(quarter_of(3, 6))}")
+  print("try inside a lambda, None: {show(quarter_of(3, 7))}")
+
+  print("global Some([]) as [int]: {show(ints_of(empty_some))}")
+  print("global Some([]) as [string]: {show(words_of(empty_some))}")
+  print("global Some([]) as [int] again: {show(ints_of(empty_some))}")
+
+  let (a, b) = wrap("hi")
+  print("tuple from a lambda in a generic function: {a} {b}")
+  let (q, pair) = move({x = 1, y = "a"}, 5)
+  let (c, d) = pair
+  print("record moved by a lambda: {q.x} {q.y}")
+  print("tuple from a lambda in a generic function, parts: {c} {d}")
+end

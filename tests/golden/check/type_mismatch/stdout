@@ -1,4 +1,0 @@
-mismatch.kl:2:16: error[E0301]: expected int, found bool
-  label at 2:10: int expected because of this annotation
-mismatch.kl:3:6: error[E0301]: expected bool, found int
-  label at 3:3: bool expected because of this `if`

@@ -1,6 +1,0 @@
-fn f(a: int): fn(int) -> int
-  fn(x) x + a end
-end
-pub fn main()
-  print(1 |> (f(10)))
-end

@@ -3,7 +3,7 @@ import "std/time"
 -- A box whose colour changes at each second: the change at 1000 ms starts a 500 ms transition.
 component Fade()
   Box {
-    padding = 16px,
+    id = "fade", padding = 16px,
     paint = [Fill(if time.format(time.now(1s), "%S") == "00" then #333333 else #5e81ac end)] ~ Linear(500ms),
   }
 end

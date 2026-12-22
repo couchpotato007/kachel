@@ -1,3 +1,0 @@
-component Label({text = "default", color = #00ff00, size = 20px})
-  Text { text, color = color, size = size }
-end

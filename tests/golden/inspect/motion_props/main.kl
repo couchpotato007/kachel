@@ -1,0 +1,56 @@
+import "kachel/shell"
+import "kachel/palette" as p
+
+-- Motion of properties (ADR 0067, 0068): sizes, offsets, opacity, paint arguments, a delay and a spring. The
+-- click on `curve` opens the state, so the width motions of `curve`, `late` and `spring` run together.
+-- The hover motions run on their own Texts, one hover at a time.
+component Bar({output})
+  state open = false
+  Row { padding = 4px, gap = 4px,
+    -- A width with a curve: 100 px to 200 px over 200 ms.
+    Box {
+      id = "curve", height = 10px, paint = [Fill(#3b82f6ff)],
+      width = if open then 200px else 100px end ~ Linear(200ms),
+      on_click = fn() open = not open end,
+    },
+    -- The same width, delayed by 100 ms.
+    Box {
+      id = "late", height = 10px, paint = [Fill(#22c55eff)],
+      width = if open then 200px else 100px end ~ Delay(100ms, Linear(200ms)),
+    },
+    -- A width with the bouncy spring.
+    Box {
+      id = "spring", height = 10px, paint = [Fill(#ef4444ff)],
+      width = if open then 200px else 100px end ~ Bouncy,
+    },
+    -- A value that is not animated: its first value shows at once, without a run.
+    Box {
+      id = "first", width = 120px ~ Smooth, height = 10px,
+      paint = [Fill(p.sky_500 ~ EaseOut(200ms))],
+    },
+    -- Opacity on hover: 1 to 0.5 over 200 ms.
+    Text {
+      id = "fade", text = "fade", padding = 8px, opacity = 1.0 ~ Ease(200ms), paint = [Fill(p.slate_700)],
+      hover = { opacity = 0.5 },
+    },
+    -- A translate on hover: 0 to -4 px over 200 ms; the layout is reused.
+    Text {
+      id = "lift", text = "lift", padding = 8px, translate_y = 0px ~ Ease(200ms), paint = [Fill(p.slate_700)],
+      hover = { translate_y = -4px },
+    },
+    -- A padding on hover: a layout value, so the layout runs again on each frame.
+    Text {
+      id = "grow", text = "grow", padding = 8px ~ Ease(200ms), paint = [Fill(p.slate_700)],
+      hover = { padding = 16px },
+    },
+    -- A colour on hover after a delay of 100 ms.
+    Text {
+      id = "delay", text = "delay", padding = 8px, paint = [Fill(p.slate_700)] ~ Delay(100ms, Ease(200ms)),
+      hover = { paint = [Fill(p.sky_500)] },
+    },
+  }
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 60px}, Bar {output = "HEADLESS-1"})
+end

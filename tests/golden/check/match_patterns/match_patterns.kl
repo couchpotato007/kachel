@@ -1,0 +1,54 @@
+-- Section E0401: a match that does not cover every value.
+enum Shape
+  Circle(float)
+  Rect(float, float)
+end
+
+fn sign(n: int): int
+  -- E0401: the guarded arms do not cover their values, so the match is missing `_`
+  match n
+    x if x > 0 => 1
+    x if x < 0 => -1
+    0 => 0
+  end
+end
+
+fn area(s: Shape): float
+  -- E0401: the only arm is `Circle`, so `Rect(_, _)` is missing
+  match s
+    Circle(r) => r
+  end
+end
+
+fn radius(o: Option[Shape]): float
+  -- E0401: the arms cover `Some(Circle)` only, so `Some(Rect(_, _))` is missing
+  match o
+    Some(Circle(r)) => r
+    None => 0.0
+  end
+end
+
+fn sign_text(n: int): string
+  -- E0401: the literal arms do not cover every int, so `_` is missing
+  match n
+    -1 => "minus one"
+    0 => "zero"
+  end
+end
+
+-- Section E0402: a refutable pattern in a let.
+fn let_refutable()
+  let o = Some(1)
+  -- E0402: `let Some(x) = o` fails for `None`, so it is not a let pattern
+  let Some(x) = o
+  print(x)
+end
+
+-- Section W0001: an arm that no value reaches.
+fn f(n: int): int
+  match n
+    _ => 0
+    -- W0001: the arm `1` is after `_`, so no value reaches it
+    1 => 1
+  end
+end

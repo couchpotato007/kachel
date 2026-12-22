@@ -1,0 +1,40 @@
+-- Section E0316: a function value has no `eq` and no `ord`, so it cannot be compared.
+fn inc(x: int): int
+  x + 1
+end
+
+fn payload_some()
+  -- E0316: `Some(inc)` holds a function, and `==` needs `eq` on it
+  print(Some(inc) == Some(inc))
+end
+
+fn field_function()
+  let a = {n = 1, f = inc}
+  -- E0316: the record has a function field, so `==` on the record needs `eq` on it
+  print(a == a)
+end
+
+fn direct_compare()
+  -- E0316: `inc` is a function, and `==` needs `eq` on it
+  print(inc == inc)
+  -- E0316: `inc` is a function, and `<` needs `ord` on it
+  print(inc < inc)
+end
+
+-- E0316: the variant `Link` holds a function, so the enum `Chain` has no `eq`
+enum Chain
+  Link(step: fn(int) -> int, next: Chain)
+  Stop
+end
+
+fn enum_compare()
+  -- E0316: `Stop == Stop` compares a `Chain`, which holds a function
+  print(Stop == Stop)
+end
+
+fn same(a, b) a == b end
+
+fn scheme_compare()
+  -- E0316: `same` compares its arguments, and `inc` is a function, so no `eq`
+  print(same(inc, inc))
+end

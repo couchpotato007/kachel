@@ -1,0 +1,15 @@
+# A key with an unknown modifier is E0033, and no key is delivered (#115).
+! key surface=bar-HEADLESS-1 key=Escape mods=hyper
+# A key request without `key` is an error, as any missing string is (#115).
+! key surface=bar-HEADLESS-1
+# `find` without `type`, `text` or `id` is an invalid request (exit 1, the message names the criteria).
+! inspect --socket {socket} find surface=bar-HEADLESS-1
+# A pointer request for a node that does not exist, an unknown action, and a surface that is not open (ADR 0031).
+! inspect --socket {socket} pointer surface=bar-HEADLESS-1 node=0/9 action=move
+! inspect --socket {socket} pointer surface=bar-HEADLESS-1 node=0/0/0 action=jump
+! inspect --socket {socket} pointer surface=bar-NOPE x=1 y=1 action=move
+# A method that does not exist.
+! inspect --socket {socket} no_such_method
+# The click adds an element (the revision moves from 1 to 2); a click that still names revision 1 is refused (E0034).
+inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/0 revision=1
+! inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/0 revision=1

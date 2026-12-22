@@ -1,3 +1,0 @@
-pub fn main()
-  print(range(0, 1) < range(0, 2))
-end

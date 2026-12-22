@@ -1,0 +1,52 @@
+# Fill and border of one stack with their own motions: at 50 ms the border has done an eighth of its 400 ms, and the
+# fill runs its own 100 ms (both runs are listed).
+step:t50 #arg paint_shown[1].layer.Border.widths = [2.5, 2.5, 2.5, 2.5]
+step:t50 #arg animations[0].property = "paint[0].color"
+step:t50 #arg animations[1].property = "paint[1].width"
+step:end #arg props.paint[0] = {"Fill": "#ff0000ff"}
+
+# Colour, gradient and stack at 100 ms: the ease-out colour is at #2494d0 and the three gradient stops are on their way
+# (the values of the old snapshots `tween_color` and `gradient_tween` at the same time).
+step:t100 #tween paint_shown[0].layer.Fill = "#2494d0ff"
+step:t100 #gradient paint_shown[0].layer.Gradient.stops = ["#2494d0ff", "#9c5fe0ff", "#60b776ff"]
+step:t100 #gradient paint_shown[0].layer.Gradient.direction = 2
+# The border of `glide` is half-way from 2 px to 6 px (4 px) at 100 ms of its 200 ms run.
+step:t100 #glide paint_shown[1].layer.Border.widths = [4, 4, 4, 4]
+# The stacks of `fade_stack` cross-fade at half alpha: the old gradient is half shown, the new fill is half shown.
+step:t100 #fade_stack paint_shown[0].alpha = 0.5
+step:t100 #fade_stack paint_shown[0].layer.Gradient.stops = ["#0000ffff", "#00ff00ff"]
+step:t100 #fade_stack paint_shown[1].layer = {"Fill": "#ff0000ff"}
+step:t100 #fade_stack paint_shown[1].alpha = 0.5
+
+# Settled: the runs are gone.
+step:end #tween animations = absent
+step:end #gradient animations = absent
+step:end #glide animations = absent
+
+# The shadow on hover: at 100 ms the layers are half-way from no shadow to the hover shadow. The colour is the
+# value of the old snapshot `transition_shadow` at the same time (alpha 0.078, the Ease at its midpoint), the offsets
+# are the same in both stacks, so they do not move.
+step:lift_mid #lift paint_shown[0].layer.Shadow.color = "#00000014"
+step:lift_mid #lift paint_shown[0].layer.Shadow.y = 4
+step:lift_mid #lift paint_shown[1].layer.Shadow.color = "#00000014"
+step:lift_end #lift animations = absent
+
+# The colour on hover: 0 at the first frame, the value of the old snapshot `transition_hover_fade` at 100 ms, then the end.
+step:fade_start #fade paint_shown[0].layer.Fill = "#334155ff"
+step:fade_mid #fade paint_shown[0].layer.Fill = "#2494d0ff"
+step:fade_end #fade animations = absent
+
+# The label of the entry row: 50 ms into the 100 ms fast run, the label is half-way (mixed in OKLab, so not the sRGB
+# midpoint); at 100 ms it has arrived. The leave runs 400 ms, and 200 ms into it the label is half-way again.
+step:entry_mid #label computed.color = "#636363ff"
+step:entry_in #label computed.color = "#ffffffff"
+step:leave_mid #label computed.color = "#636363ff"
+step:leave_end #label computed.color = "#000000ff"
+step:leave_end #entry animations = absent
+
+# Reversed 100 ms after the settled state: the glide's border is half-way from 6 px back to 2 px (4 px), and the
+# stack ends as the plain one again (the value of the old `stack_glide` snapshot at the same moment, 4 px).
+step:back_100 #glide paint_shown[1].layer.Border.widths = [4, 4, 4, 4]
+step:back_100 #fade_stack paint_run.mode = "fade"
+step:back_end #glide animations = absent
+step:back_end #fade_stack paint_run = absent

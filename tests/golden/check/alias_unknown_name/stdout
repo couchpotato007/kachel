@@ -1,2 +1,0 @@
-main.kl:1:15: error[E0215]: unknown type name `Missing`
-  label at 1:15: no enum of this name

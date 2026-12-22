@@ -1,8 +1,0 @@
-pub fn main()
-  var count = 0
-  let next = fn()
-    count += 1
-    count
-  end
-  print(next())
-end

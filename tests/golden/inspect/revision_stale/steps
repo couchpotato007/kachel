@@ -1,6 +1,0 @@
-# A click that adds an element changes the structure (revision 2). A click with revision 1 is then refused (E0034) and not performed.
-inspect --socket {socket} --json find id=go
-inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/0 revision=1
-! inspect --socket {socket} --json click surface=bar-HEADLESS-1 node=0/0/0 revision=1
-! inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/0 revision=1
-inspect --socket {socket} state.get path=Bar

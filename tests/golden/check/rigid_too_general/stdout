@@ -1,2 +1,0 @@
-main.kl:2:3: error[E0318]: the annotation says `a` can be any type, but this requires int
-  label at 1:13: `a` is declared here

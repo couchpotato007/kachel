@@ -11,7 +11,8 @@ pub struct Expectation {
     /// `Some(id)` for `#id`, `None` for `.` (the document's root).
     pub node: Option<String>,
     pub path: Vec<Seg>,
-    pub value: Value,
+    /// `None` for the word `absent`: the path leads nowhere (`#id paint_run = absent`), or no node has the id (`#id . = absent`).
+    pub value: Option<Value>,
     /// The line as written, for messages.
     pub text: String,
 }
@@ -20,7 +21,8 @@ pub struct Expectation {
 pub enum Target {
     File(String),
     Stdout,
-    Step(usize),
+    /// `step:NAME`, the step that the `steps` file names.
+    Step(String),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -52,22 +54,32 @@ pub fn parse(text: &str) -> Result<Vec<Expectation>, String> {
             },
         };
         let path = parse_path(path, line)?;
-        let value =
-            serde_json::from_str(value_text).map_err(|e| format!("expect line {line}: the value is not JSON: {e}"))?;
+        let value = match value_text.trim() {
+            "absent" => None,
+            json => Some(
+                serde_json::from_str(json).map_err(|e| format!("expect line {line}: the value is not JSON: {e}"))?,
+            ),
+        };
         out.push(Expectation { line, target, node, path, value, text: trimmed.to_string() });
     }
     Ok(out)
+}
+
+/// Whether `word` can name a step: letters, digits, `_` and `-`, the first one a letter.
+pub fn is_step_name(word: &str) -> bool {
+    word.starts_with(|c: char| c.is_ascii_alphabetic())
+        && word.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'))
 }
 
 fn parse_target(word: &str, line: usize) -> Result<Target, String> {
     if word == "stdout" {
         return Ok(Target::Stdout);
     }
-    if let Some(n) = word.strip_prefix("step:") {
-        return match n.parse::<usize>() {
-            Ok(n) if n >= 1 => Ok(Target::Step(n)),
-            _ => Err(format!("expect line {line}: `{word}` is not a step number from 1")),
-        };
+    if let Some(name) = word.strip_prefix("step:") {
+        if is_step_name(name) {
+            return Ok(Target::Step(name.to_string()));
+        }
+        return Err(format!("expect line {line}: `{word}` names no step (`step:NAME`, the name starts with a letter)"));
     }
     Ok(Target::File(word.to_string()))
 }
@@ -76,6 +88,10 @@ fn parse_target(word: &str, line: usize) -> Result<Target, String> {
 fn parse_path(text: &str, line: usize) -> Result<Vec<Seg>, String> {
     let bad = || format!("expect line {line}: bad path `{text}`");
     let mut out = Vec::new();
+    // The node itself, for `#id . = absent`.
+    if text == "." {
+        return Ok(out);
+    }
     for part in text.split('.') {
         let key_end = part.find('[').unwrap_or(part.len());
         let key = &part[..key_end];
@@ -166,14 +182,24 @@ pub fn same(expected: &Value, actual: &Value) -> bool {
 pub fn check(e: &Expectation, doc: &Value) -> Result<(), String> {
     let found = || -> Result<(), String> {
         let node = match &e.node {
-            None => doc,
-            Some(id) => find_node(doc, id)?,
+            None => Ok(doc),
+            Some(id) => find_node(doc, id),
         };
-        let actual = at_path(node, &e.path)?;
-        if same(&e.value, actual) {
+        let Some(value) = &e.value else {
+            // A path is absent only on a node that is there: a wrong id must not pass. `.` asks for the node itself.
+            return match (node, e.path.is_empty()) {
+                (Err(reason), true) if reason.starts_with("no node") => Ok(()),
+                (node, _) => match at_path(node?, &e.path) {
+                    Ok(actual) => Err(format!("expected nothing, got {actual}")),
+                    Err(_) => Ok(()),
+                },
+            };
+        };
+        let actual = at_path(node?, &e.path)?;
+        if same(value, actual) {
             Ok(())
         } else {
-            Err(format!("expected {}, got {}", e.value, actual))
+            Err(format!("expected {value}, got {actual}"))
         }
     };
     found().map_err(|reason| format!("  expect line {}: `{}`: {}", e.line, e.text, reason))
@@ -186,15 +212,15 @@ mod tests {
 
     #[test]
     fn parses_a_full_line() {
-        let parsed = parse("step:5 #moved painted.x = 164\n").unwrap();
+        let parsed = parse("step:half #moved painted.x = 164\n").unwrap();
         assert_eq!(parsed.len(), 1);
         let e = &parsed[0];
         assert_eq!(e.line, 1);
-        assert_eq!(e.target, Target::Step(5));
+        assert_eq!(e.target, Target::Step("half".into()));
         assert_eq!(e.node.as_deref(), Some("moved"));
         assert_eq!(e.path, vec![Seg::Key("painted".into()), Seg::Key("x".into())]);
-        assert_eq!(e.value, json!(164));
-        assert_eq!(e.text, "step:5 #moved painted.x = 164");
+        assert_eq!(e.value, Some(json!(164)));
+        assert_eq!(e.text, "step:half #moved painted.x = 164");
     }
 
     #[test]
@@ -217,7 +243,10 @@ mod tests {
     #[test]
     fn targets_stdout_and_steps() {
         assert_eq!(parse("stdout . a = 1").unwrap()[0].target, Target::Stdout);
-        assert!(parse("step:0 . a = 1").is_err());
+        // A step is addressed by its name only (ADR 0080): a number would move with every step added before it.
+        assert!(parse("step:5 . a = 1").unwrap_err().contains("`step:5` names no step"));
+        assert_eq!(parse("step:half-way . a = 1").unwrap()[0].target, Target::Step("half-way".into()));
+        assert!(parse("step:2nd . a = 1").is_err());
     }
 
     #[test]
@@ -256,6 +285,18 @@ mod tests {
         assert!(!same(&json!({"x": 1, "y": 2}), &json!({"x": 1})));
         assert!(!same(&json!([1, 2]), &json!([1, 2, 3])));
         assert!(same(&json!({"x": 1, "y": [2]}), &json!({"y": [2.001], "x": 1})));
+    }
+
+    #[test]
+    fn absent_wants_no_value_at_the_path_or_no_node_with_the_id() {
+        let doc = json!({"id": "a", "bounds": {"x": 1}});
+        let run = |line: &str| check(&parse(line).unwrap()[0], &doc);
+        assert!(run("out.json #a paint_run = absent").is_ok());
+        assert!(run("out.json #b . = absent").is_ok());
+        assert!(run("out.json #a bounds = absent").unwrap_err().contains("expected nothing, got"));
+        assert!(run("out.json #a . = absent").unwrap_err().contains("expected nothing, got"));
+        // A path below a node that is not there is a mistake in the case, not an absence.
+        assert!(run("out.json #b bounds = absent").unwrap_err().contains("no node with id `b`"));
     }
 
     #[test]

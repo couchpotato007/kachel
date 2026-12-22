@@ -1,0 +1,34 @@
+is_some of Some: true
+is_some of None: false
+is_none of Some: false
+is_none of None: true
+unwrap of Some: x
+unwrap_or on None: 5
+unwrap_or on Some: 2
+map on Some: Some(6)
+map on None: None
+and_then keeps a Some: Some(2)
+and_then turns a Some into None: None
+or_else on Some keeps it: Some(1)
+or_else on None calls the function: Some(2)
+or_else on None with None: None
+to_result of Some: Ok(1)
+to_result of None: Err("boom")
+is_ok of Ok: true
+is_ok of Err: false
+is_err of Ok: false
+is_err of Err: true
+unwrap of Ok: 3
+unwrap_or on Err: 0
+unwrap_or on Ok: 3
+map on Ok: Ok(6)
+map on Err: Err("bad")
+map_err on Err: Err("bad!")
+map_err on Ok: Ok(3)
+and_then on Ok with a passing check: Ok(3)
+and_then on Ok with a failing check: Err("small")
+and_then on Err: Err("bad")
+ok of Ok: Some(3)
+ok of Err: None
+err of Err: Some("bad")
+err of Ok: None

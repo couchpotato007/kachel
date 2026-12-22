@@ -1,0 +1,10 @@
+props.kl:4:29: error[E0301]: expected Length, found Color
+props.kl:11:16: error[E0301]: expected fn(bool) -> (), found fn(int) -> int
+  label at 11:26: int because of this operand
+props.kl:20:14: error[E0301]: expected fn({alt: bool, ctrl: bool, name: string, shift: bool, super: bool, text: string}) -> bool, found fn({alt: bool, ctrl: bool, name: string, shift: bool, super: bool, text: string}) -> ()
+  label at 20:20: () because of this body
+props.kl:30:18: error[E0301]: expected Keyboard, found string
+props.kl:41:19: error[E0301]: expected Placement, found string
+props.kl:51:25: error[E0301]: expected {blur: Length, color: Color, spread: Length, x: Length, y: Length}, found {y: Length}
+  label at 49:11: {y: Length} because of this record
+props.kl:57:24: error[E0301]: expected Motion, found int

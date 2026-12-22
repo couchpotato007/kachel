@@ -1,6 +1,0 @@
-import "std/array"
-
-pub fn main()
-  let xs = [1] |> array.insert(0, "x")
-  print(xs)
-end

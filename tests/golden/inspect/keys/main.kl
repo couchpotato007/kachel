@@ -1,0 +1,35 @@
+import "kachel/shell"
+import "kachel/palette" as p
+
+-- Keys on a bar: a Column that sees every key it gets (the root takes keys when nothing is focused), holding a Box that
+-- handles Down and passes other keys up, and a Text in the Box. A click on the Text focuses the Box, so keys start there.
+-- Each handler records what it saw in the state of the bar.
+component Bar({output})
+  state column_keys = 0
+  state column_ctrl = false
+  state box_keys = 0
+  state last = ""
+  Column { padding = 4px,
+    on_key = fn(k)
+      column_keys = column_keys + 1
+      column_ctrl = k.ctrl
+      last = k.name
+      k.name == "Escape"
+    end,
+    Box { padding = 4px, paint = [Fill(p.slate_700)],
+      on_key = fn(k)
+        if k.name == "Down" then
+          box_keys = box_keys + 1
+          true
+        else
+          false
+        end
+      end,
+      Text { text = "go", on_click = fn() last = "clicked" end, padding = 8px },
+    },
+  }
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 60px}, Bar {output = "HEADLESS-1"})
+end

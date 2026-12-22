@@ -1,0 +1,16 @@
+calls.kl:22:13: error[E0315]: wrong number of type arguments for `Pair`: expected 1, found 0
+  label at 22:13: 1 argument expected
+calls.kl:31:12: error[E0315]: wrong number of type arguments for `Map`: expected 2, found 1
+  label at 31:12: 2 arguments expected
+calls.kl:36:12: error[E0315]: wrong number of type arguments for `Option`: expected 1, found 2
+  label at 36:12: 1 argument expected
+calls.kl:41:16: error[E0315]: wrong number of type arguments for `Range`: expected 0, found 1
+  label at 41:16: 0 arguments expected
+calls.kl:46:16: error[E0315]: wrong number of type arguments for `Option`: expected 1, found 2
+  label at 46:16: 1 argument expected
+calls.kl:8:9: error[E0302]: expected 2 arguments, found 1
+calls.kl:14:16: error[E0303]: called value is not a function, found int
+calls.kl:57:12: error[E0320]: int cannot be iterated; for works on arrays, ranges and maps
+  label at 57:12: not iterable
+calls.kl:66:9: error[E0321]: only an array can be indexed, found int
+  label at 66:9: this value is not an array

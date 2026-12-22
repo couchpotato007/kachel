@@ -1,3 +1,0 @@
-component C({open})
-  Box { width = 100px, paint = [Gradient(Down ~ Smooth, [#000000ff, #ffffffff])] }
-end

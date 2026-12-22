@@ -1,4 +1,0 @@
-pub fn main()
-  print(1 + 1.0)
-  print(2.5 * 2)
-end

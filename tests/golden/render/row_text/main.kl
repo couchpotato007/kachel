@@ -1,6 +1,0 @@
-component Greeting({name = "world"})
-  Row { gap = 6px,
-    Text { text = "Hello" },
-    Text { text = name, color = #ff0000 },
-  }
-end

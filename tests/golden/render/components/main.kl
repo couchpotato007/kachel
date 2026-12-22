@@ -1,0 +1,102 @@
+-- Components: defaults, nesting with a destructured prop and a typed default, generic props, a component of a package,
+-- `if`, `for` and `match` among the children, a dynamic function called from a component, and state with no `--state`.
+-- Each section is one placed child of the root, so no section moves another. Every node that is checked has an id, and a
+-- component used once gets its id from its own body.
+import "ui"
+
+-- A prop default: with no arguments, the text is "default", the colour green and the size 20px.
+component Label({text = "default", color = #00ff00, size = 20px})
+  Text { text, color = color, size = size }
+end
+
+-- A function that returns an Element: it wraps the element it is given in a padded Row.
+fn pad(e: Element): Element
+  Row { padding = 2px, e }
+end
+
+-- A destructured prop with a type and a default for `right`. Its Labels take the defaults, and the second overrides the colour.
+component Pair({left, right = "r"}: {left: string, right: string})
+  Row { id = "pair", gap = 4px, Label { text = left }, Label { text = right, color = #ff8800 } }
+end
+
+-- A prop without a type is generic: each use site gives its type (SPEC 6.2, ADR 0044). The three Shows are used at
+-- int, string and bool.
+component Show({v})
+  Text { text = "value {v}" }
+end
+
+component Shows()
+  Column { id = "generic",
+    Show { v = 1 },
+    Show { v = "two" },
+    Show { v = true },
+  }
+end
+
+-- `if`, `for` and `match` among the children: which branch shows, the rows of a keyed loop, and the first arm that matches.
+component Panel({on = true, mode = 2, rows = [{name = "alpha", n = 1}, {name = "beta", n = 2}, {name = "gamma", n = 3}]})
+  Box { padding = 8px, radius = 8px, paint = [Fill(#2e3440)],
+    Column { gap = 6px,
+      if on then
+        Text { text = "on", color = #a3be8c },
+      elseif mode == 2 then
+        Text { text = "mode two" },
+      else
+        Text { text = "off" },
+      end,
+      for r in rows key r.name do
+        Row { gap = 8px,
+          Text { text = r.name },
+          Text { text = "{r.n}", color = #ebcb8b },
+        },
+      end,
+      match mode
+        1 => Text { text = "one" }
+        2 => Text { text = "two", color = #88c0d0 }
+        n if n > 2 => Text { text = "big" }
+        _ => Text { text = "other" }
+      end,
+    },
+  }
+end
+
+-- A state that starts from its prop default when no `--state` flag is given.
+component Counter({start = 0})
+  state count = start
+  derived doubled = count * 2
+  Column { id = "counter", gap = 4px,
+    Text { text = "{count}" },
+    Text { text = "{doubled}" },
+    Text {
+      text = "up", on_click = fn() count = count + 1 end, padding = 4px, radius = 4px, color = #ffffff,
+      paint = [Fill(#333333)],
+    },
+  }
+end
+
+-- A dynamic (generic, recursive) function, called from a component: the nested tuple of the two recursive calls.
+fn wrap(n: int, x: a): string
+  if n == 0 then show(x) else wrap(n - 1, (x, n)) end
+end
+
+component Dynamic({n = 2})
+  Text { id = "dynamic", text = wrap(n, "s") }
+end
+
+pub component Main()
+  Box {
+    width = 520px, height = 360px,
+
+    Row { id = "defaults", place = TopLeft, x = 0px, y = 0px, Label {} },
+    Row { id = "pair_slot", place = TopLeft, x = 0px, y = 40px, pad(Pair { left = "a" }) },
+    Row { id = "generic_slot", place = TopLeft, x = 200px, y = 0px, Shows {} },
+    Row { id = "shelf", place = TopLeft, x = 0px, y = 60px, gap = 6px,
+      ui.Badge { label = "ok" },
+      ui.Badge { label = "new", color = #a3be8c },
+    },
+    Row { id = "panel_on", place = TopLeft, x = 0px, y = 100px, Panel { on = true, mode = 2 } },
+    Row { id = "panel_off", place = TopLeft, x = 200px, y = 100px, Panel { on = false, mode = 1 } },
+    Row { id = "counter_row", place = TopLeft, x = 0px, y = 240px, Counter {} },
+    Row { id = "dynamic_slot", place = TopLeft, x = 200px, y = 240px, Dynamic { n = 2 } },
+  }
+end

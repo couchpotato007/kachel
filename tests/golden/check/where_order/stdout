@@ -1,2 +1,0 @@
-where_order.kl:4:16: error[E0301]: expected int, found fn(a, b) -> bool where num a, ord a, eq b
-  label at 4:10: int expected because of this annotation

@@ -1,0 +1,42 @@
+-- Section E0313: a field name given twice in one record.
+fn f(p: {x: int, x: float}): int
+  0
+end
+
+fn duplicate_literal()
+  -- E0313: the field `x` is given twice in this record literal
+  let a = {x = 1, x = 2}
+  print(a)
+end
+
+fn duplicate_pattern()
+  -- E0313: the field `y` is bound twice in this record pattern
+  let {y, y} = {y = 1}
+  print(y)
+end
+
+-- Section E0312: a field read or updated that the record does not have.
+fn x_of(p)
+  p.x
+end
+
+fn missing_field()
+  let p = {y = 1.0}
+  -- E0312: `p` is a record with `y` only, and `x` is read from it by `x_of`
+  print(x_of(p))
+end
+
+fn missing_field_update()
+  let p = {x = 1.0, y = 2.0}
+  -- E0312: `z` is not a field of `p`, so the update `{p with z = 1}` has no field to change
+  let q = {p with z = 1}
+  print(q)
+end
+
+-- Section E0314: an update that changes the type of a field.
+fn update_changes_type()
+  let p = {x = 1.0, y = 2.0}
+  -- E0314: `x` is a float in `p`, and the update writes a string
+  let q = {p with x = "s"}
+  print(q)
+end
