@@ -52,8 +52,25 @@ run; the headless present costs nothing, so `cpu_us` is the work of the frame it
 | before M6-11 (fb7137d) | 753 / 748 | 1061 / 998 | 1945 / 1922 |
 | after M6-12 (81c9738) | 24.4 / 24.4 | 303 / 300 | 1375 / 1374 |
 
-The slow frames that are left are program frames (opening and closing the panel). The bar is still drawn in every slide frame, as
-its date glides with the calendar until #144. The numbers on niri follow there.
+The slow frames that are left are program frames (opening and closing the panel). The bar was still drawn in every slide frame, as
+its date glided with the calendar until #144.
+
+## Measurement with the render tree, on niri (M6-13, #144)
+The user's niri (Intel Iris Xe), release binaries, 2026-12-22, `scripts/panel-motion.sh BIN wayland 15`, the two binaries in turn, both
+with the bar of #144 (its date does not glide):
+
+| binary | cpu_us median | present_us median | build_us median | bar presented / skipped | cpu % |
+|--------|---------------|-------------------|-----------------|-------------------------|-------|
+| before M6-11 (fb7137d) | 2191 / 2045 | 1358 / 1253 | 827 / 585 | 201 / 194, 206 / 192 | 13.1 / 11.8 |
+| M6-13 (7ec2547) | 1244 / 1250 | 1129 / 1133 | 111 / 109 | 15 / 43, 15 / 45 | 7.5 / 7.6 |
+
+- A panel that leaves no longer makes its bar run (#144), so the slide presents one surface, in both directions.
+- Idle: 0.0 to 0.1 % CPU, 26.0 MB VmRSS (`scripts/idle-memory.sh BIN 2 wayland`).
+- **The slide is over the 5 %.** Fewer inspector requests do not change that (7.4 %). What is left is the present of one surface: about
+  1.13 ms at 47 frames a second. Its parts, from a build with timings (means of about 415 frames, 36 texts): shaping the texts 0.22 ms,
+  preparing their glyphs 0.20 ms, encoding 0.17 ms, submitting 0.41 ms, taking and presenting the surface texture 0.12 ms.
+- The texts are shaped and prepared again in every frame, although none of them changes in a slide.
+- To reach 5 % a frame has to cost about 0.8 ms in all. The next step is decided with the user (#144).
 
 ## Measurement before the render tree (M6-00, #131)
 Three runs of `scripts/panel-motion.sh BIN wayland` (40 cycles each) on the user's niri (Intel Iris Xe), release binary at

@@ -242,7 +242,9 @@ Progress on `m6-look-and-motion` (strictly one ticket after another; draft PR #1
   pointer and focus of a surface, and the program hands over the shape of the tree and the data of the changed nodes only (`Handed`). The frame log shows the touched `nodes`.
   Headless slide frame of the calendar: 0.76 ms before, 0.56 ms after (median, release).
 - #143 (M6-12) done: hover, press, focus and running motions are drawn from the render tree without the program (`Motion::advance`, the three reasons
-  for a frame in ADR 0078). Headless slide frame of the calendar: 0.75 ms before M6-11, 0.024 ms now (median, release). Next: #144 on niri.
+  for a frame in ADR 0078). Headless slide frame of the calendar: 0.75 ms before M6-11, 0.024 ms now (median, release).
+- #144 (M6-13) open: the sample bar has a badge (`place`) and a still date, a sliding panel presents one surface. On niri the slide takes 7.5 % CPU
+  (12.5 % before M6-11), over the 5 %; idle 0.0 %, 26 MB. What is left is the GPU present (ADR 0078); the next step is the user's decision.
 - #141 (M6-10) done in four steps: `Button`, `style`, `kachel/style`, `kachel/motion`, the folding of utilities and the transitions are removed;
   retired codes E0328, E0514, E0515, W0008. Sample bar (release, medians, before -> after): compile JIT 66.9 -> 46.2 ms, interpreter 22.9 -> 7.3 ms;
   reload JIT 28.5 -> 28 ms, interpreter 22.5 -> 7 ms; stripped binary 26.8 -> 26.5 MB.
