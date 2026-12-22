@@ -370,6 +370,9 @@ pub(crate) struct Open {
     pub(crate) pass: LayoutPass,
     /// The transitions of the surface (ADR 0067): their colours, and whether one still runs after the last frame.
     pub(crate) motion: Motion,
+    /// The surface is presented on its next draw even when its draw list did not change (#128): it was moved or resized in
+    /// place, and the compositor then waits for a commit. A present that the backend took clears it.
+    pub(crate) must_present: bool,
 }
 
 impl Open {
@@ -831,6 +834,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             laid_out_at: None,
             pass: LayoutPass::Full,
             motion: Motion::new(self.reduced_motion),
+            must_present: false,
         });
         // A generation that resumed the inspector of the last one has its socket already (#122): it opens no second one.
         if let Some((path, hold_clock)) = self.inspect_path.take().filter(|_| self.inspector.is_none()) {
@@ -1078,6 +1082,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
                     laid_out_at: None,
                     pass: LayoutPass::Full,
                     motion: Motion::new(self.reduced_motion),
+                    must_present: false,
                 });
                 Some(self.open.len() - 1)
             }
@@ -1118,6 +1123,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             open.origin = position;
         }
         open.desc = child;
+        open.must_present = true;
         true
     }
 
@@ -1144,6 +1150,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         };
         if moved {
             open.origin = (parent_origin.0 + position.0, parent_origin.1 + position.1);
+            open.must_present = true;
             let scope = open.scope;
             self.tree.damage(scope);
         }
@@ -1171,6 +1178,54 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         self.compositor_dismissed.push(surface);
         if let Some(scope) = self.open.iter().find(|open| open.id == parent).map(|open| open.scope) {
             self.tree.damage(scope);
+        }
+    }
+
+    /// Presents the draw list `list` of the open surface at `index`, which was laid out by `pass` at `size` (#128). A list that
+    /// is the list of the last frame, at the same size and scale, is not presented when the surface has no motion running and
+    /// no move or resize asks for a commit (`must_present`): then the frame is logged as not presented, and the frame count, the
+    /// cached frame and the damage are kept. Returns Some(true) when it was presented, Some(false) when it was skipped, and None
+    /// when the backend did not take it: its scope is damaged, or its error is kept, and the caller stops.
+    fn present_drawn(
+        &mut self,
+        index: usize,
+        list: &DrawList,
+        size: (f32, f32, f32),
+        pass: LayoutPass,
+    ) -> Option<bool> {
+        let open = &self.open[index];
+        let unchanged = !open.must_present
+            && !open.motion.is_running()
+            && open.laid_out_at == Some(size)
+            && open.last.as_ref().is_some_and(|(_, last)| last == list);
+        if unchanged {
+            if let Some(log) = self.frame_log.as_mut() {
+                log.drawn(&open.name, pass, false);
+            }
+            return Some(false);
+        }
+        let id = open.id;
+        match present_timed(&mut self.backend, &mut self.frame_log, id, list, &mut self.fonts) {
+            Ok(true) => {
+                self.frame_presented = true;
+                let open = &mut self.open[index];
+                open.frames += 1;
+                open.frame = None;
+                open.must_present = false;
+                if let Some(log) = self.frame_log.as_mut() {
+                    log.drawn(&open.name, pass, true);
+                }
+                Some(true)
+            }
+            Ok(false) => {
+                let scope = self.open[index].scope;
+                self.tree.damage(scope);
+                None
+            }
+            Err(e) => {
+                self.render_error.get_or_insert(e);
+                None
+            }
         }
     }
 
@@ -1204,26 +1259,12 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         paint(&node, &mut painter);
         let list = painter.finish();
         let id = self.open[index].id;
-        match present_timed(&mut self.backend, &mut self.frame_log, id, &list, &mut self.fonts) {
-            Ok(true) => self.frame_presented = true,
-            Ok(false) => {
-                let scope = self.open[index].scope;
-                self.tree.damage(scope);
-                return;
-            }
-            Err(e) => {
-                self.render_error.get_or_insert(e);
-                return;
-            }
+        if self.present_drawn(index, &list, (width, height, scale), pass).is_none() {
+            return;
         }
         note_duplicate_ids(&mut self.warned_ids, &self.open[index].name, &node);
-        if let Some(log) = self.frame_log.as_mut() {
-            log.drawn(&self.open[index].name, pass, true);
-        }
         let open = &mut self.open[index];
-        open.frames += 1;
         open.show(node, list);
-        open.frame = None;
         open.laid_out_at = Some((width, height, scale));
         open.pass = pass;
         let (desc, origin) = (open.desc.clone(), open.origin);
@@ -1303,26 +1344,14 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             };
             paint(&node, &mut painter);
             let list = painter.finish();
-            match present_timed(&mut self.backend, &mut self.frame_log, open.id, &list, &mut self.fonts) {
-                Ok(true) => self.frame_presented = true,
-                Ok(false) => {
-                    self.tree.damage(scope);
-                    continue;
-                }
-                Err(e) => {
-                    self.render_error.get_or_insert(e);
-                    continue;
-                }
+            if self.present_drawn(at, &list, (width, height, scale), pass).is_none() {
+                continue;
             }
+            let open = &mut self.open[at];
             note_duplicate_ids(&mut self.warned_ids, &open.name, &node);
-            if let Some(log) = self.frame_log.as_mut() {
-                log.drawn(&open.name, pass, true);
-            }
-            open.frames += 1;
             let requests = popups_of(&node, width, height);
             let (id, origin, desc) = (open.id, open.origin, open.desc.clone());
             open.show(node, list);
-            open.frame = None;
             open.laid_out_at = Some((width, height, scale));
             open.pass = pass;
             // The popups of the surface are drawn after it, whenever it is drawn (#118).
@@ -2121,6 +2150,222 @@ end
         });
     }
 
+    /// A bar with a button that opens a panel which slides in (ADR 0067), beside the bar (#128).
+    const SLIDE_PROGRAM: &str = r#"import "kachel/shell"
+import "kachel/style" as s
+
+component Bar({output})
+  state open = false
+  Row { style = [s.p(1)],
+    Button { id = "toggle", text = "panel", on_click = fn() open = not open end },
+    if open then
+      Panel { position = TopRight, margin = 4px,
+        style = [s.bg(s.slate_700), s.p(4), s.transition_all, s.duration_200,
+          s.starting([s.opacity(0), s.translate_y(-2)]), s.exiting([s.opacity(0), s.translate_y(-2)])],
+        Text { text = "sliding" } },
+    end,
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 30px}, Bar {output = o.name}) end)
+end
+"#;
+
+    /// A bar with a button whose hover transition waits 150 ms before it starts (#128).
+    const DELAY_PROGRAM: &str = r#"import "kachel/shell"
+import "kachel/style" as s
+
+component Bar({output})
+  Button {
+    text = "delay",
+    style = [s.p(2), s.transition_colors, s.duration_200, s.delay(150ms), s.ease_linear, s.bg(#333333), s.hover([s.bg(#5e81ac)])],
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 30px}, Bar {output = o.name}) end)
+end
+"#;
+
+    /// A bar with a button that moves a panel from the left to the right, and a button that sets a state to the value it has
+    /// (#128). The panel's content does not change when it moves.
+    const MOVE_PROGRAM: &str = r#"import "kachel/shell"
+import "kachel/style" as s
+
+component Bar({output})
+  state right = false
+  Row { style = [s.p(1)],
+    Button { text = "move", on_click = fn() right = not right end },
+    Button { text = "same", on_click = fn() right = true end },
+    Panel { position = if right then TopRight else TopLeft end, style = [s.w_px(80px), s.h_px(40px)],
+      Text { text = "p" } },
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 30px}, Bar {output = o.name}) end)
+end
+"#;
+
+    /// A headless backend that also moves a surface in place when the shell asks (ADR 0073), as a compositor does for a
+    /// panel, and gives the events the test queues (#128).
+    struct Movable {
+        inner: Headless,
+        queued: Rc<std::cell::RefCell<Vec<BackendEvent>>>,
+    }
+
+    impl SurfaceBackend for Movable {
+        fn open(&mut self, desc: &SurfaceDesc) -> Result<SurfaceId, String> {
+            self.inner.open(desc)
+        }
+
+        fn close(&mut self, id: SurfaceId) {
+            self.inner.close(id);
+        }
+
+        fn ready(&self, id: SurfaceId) -> Option<(f32, f32)> {
+            self.inner.ready(id)
+        }
+
+        fn present(&mut self, id: SurfaceId, list: &DrawList, fonts: &mut FontSystem) -> Result<bool, RenderError> {
+            self.inner.present(id, list, fonts)
+        }
+
+        fn resize(&mut self, id: SurfaceId, desc: &SurfaceDesc) -> bool {
+            self.inner.sizes.insert(id, (desc.width, desc.height));
+            true
+        }
+
+        fn take_events(&mut self) -> Vec<BackendEvent> {
+            std::mem::take(&mut self.queued.borrow_mut())
+        }
+    }
+
+    /// Runs `program` on a `Movable` backend, then calls `check` with the shell and the queue of its events (#128).
+    fn with_movable(
+        name: &str,
+        program: &str,
+        check: impl FnOnce(&mut Shell<'_, '_, Movable>, &Rc<std::cell::RefCell<Vec<BackendEvent>>>),
+    ) {
+        let dir = std::env::temp_dir().join(format!("kachel-{name}-{}", std::process::id()));
+        fs::create_dir_all(&dir).expect("a directory");
+        let file = dir.join("main.kl");
+        fs::write(&file, program).expect("the program is written");
+        let queued = Rc::new(std::cell::RefCell::new(Vec::new()));
+        let backend = Movable { inner: Headless::default(), queued: Rc::clone(&queued) };
+        with_program_on(std::slice::from_ref(&file), FAKE, backend, |shell| check(shell, &queued));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// A press and a release at the centre of `at` on `surface`, as the backend reports them (#128).
+    fn click_centre(
+        shell: &mut Shell<'_, '_, Movable>,
+        queued: &Rc<std::cell::RefCell<Vec<BackendEvent>>>,
+        surface: SurfaceId,
+        at: Bounds,
+    ) {
+        let (x, y) = (at.x + at.w / 2.0, at.y + at.h / 2.0);
+        queued.borrow_mut().extend([
+            BackendEvent::Pointer { surface, action: PointerAction::Down, x, y },
+            BackendEvent::Pointer { surface, action: PointerAction::Up, x, y },
+        ]);
+        shell.apply_backend_events();
+        shell.frame();
+    }
+
+    /// The number of frames the backend presented on `id` (#128).
+    fn presented(shell: &Shell<'_, '_, Movable>, id: SurfaceId) -> u64 {
+        shell.backend().inner.presented(id)
+    }
+
+    /// A panel that slides in beside a still bar: every frame of the slide presents the panel, and the bar at most once
+    /// (#128). The bar's draw list does not change while the panel slides.
+    #[test]
+    fn a_panel_sliding_beside_a_still_bar_presents_the_bar_once_and_the_panel_every_frame() {
+        with_movable("slide-beside", SLIDE_PROGRAM, |shell, queued| {
+            let bar = shell.open[0].id;
+            let at = first_button(&shell.open[0].last.as_ref().expect("a frame").0).expect("a button");
+            click_centre(shell, queued, bar, at);
+            assert_eq!(shell.open.len(), 2, "the panel opened");
+            let panel = shell.open[1].id;
+            let bar_start = presented(shell, bar);
+            let mut steps = 0;
+            while shell.open[1].motion.is_running() {
+                assert!(steps < 100, "the slide settles");
+                shell.tree.runtime().advance(16).expect("a fake clock");
+                let before = presented(shell, panel);
+                shell.frame();
+                assert_eq!(presented(shell, panel), before + 1, "the panel is presented on each frame of its slide");
+                steps += 1;
+            }
+            assert!(steps >= 5, "the panel slides over several frames: {steps}");
+            assert!(presented(shell, bar) - bar_start <= 1, "the bar is presented at most once while the panel slides");
+        });
+    }
+
+    /// A transition with a delay is presented during the delay too, since its motion runs: the frames go on until it has
+    /// finished (#128). An unchanged draw list is not presented unless its motion runs.
+    #[test]
+    fn a_transition_with_a_delay_is_presented_during_the_delay_and_finishes() {
+        with_movable("delay-presents", DELAY_PROGRAM, |shell, _| {
+            let b = first_button(&shell.open[0].last.as_ref().expect("a frame").0).expect("a button");
+            let (x, y) = (b.x + b.w / 2.0, b.y + b.h / 2.0);
+            let id = shell.open[0].id;
+            shell.pointer_event(id, PointerAction::Move, x, y);
+            shell.frame();
+            assert!(shell.open[0].motion.is_running(), "the hover starts the transition");
+            let mut elapsed = 0;
+            let mut during_delay = 0;
+            let mut steps = 0;
+            while shell.open[0].motion.is_running() {
+                assert!(steps < 1_000, "the transition settles");
+                shell.tree.runtime().advance(16).expect("a fake clock");
+                elapsed += 16;
+                let before = presented(shell, id);
+                shell.frame();
+                assert_eq!(presented(shell, id), before + 1, "a frame of the transition is presented at {elapsed} ms");
+                if elapsed <= 150 {
+                    during_delay += 1;
+                }
+                steps += 1;
+            }
+            assert!(during_delay >= 1, "a frame is presented during the delay");
+            assert!(elapsed >= 200 + 150, "the transition ends after its delay and duration: {elapsed} ms");
+        });
+    }
+
+    /// A panel moved in place, with the same content, is presented, since the compositor waits for a commit (#128).
+    #[test]
+    fn a_panel_moved_in_place_with_an_unchanged_list_is_presented() {
+        with_movable("moved-panel", MOVE_PROGRAM, |shell, queued| {
+            let bar = shell.open[0].id;
+            let at = first_button(&shell.open[0].last.as_ref().expect("a frame").0).expect("a button");
+            let panel = shell.open[1].id;
+            let before = presented(shell, panel);
+            click_centre(shell, queued, bar, at);
+            assert_eq!(shell.open[1].id, panel, "the panel is moved in place, not opened again");
+            assert!(matches!(shell.open[1].kind.position(), Some((x, _)) if x > 0.0), "the panel moved to the right");
+            assert_eq!(presented(shell, panel), before + 1, "the moved panel is presented once");
+        });
+    }
+
+    /// A state change that paints the same draw list presents nothing (#128): the frame is drawn, and not presented.
+    #[test]
+    fn a_state_change_that_paints_the_same_presents_nothing() {
+        with_movable("same-paint", MOVE_PROGRAM, |shell, queued| {
+            let bar = shell.open[0].id;
+            let at = buttons(&shell.open[0].last.as_ref().expect("a frame").0)[1];
+            let before = (presented(shell, bar), shell.open[0].frames);
+            click_centre(shell, queued, bar, at);
+            assert_eq!(
+                (presented(shell, bar), shell.open[0].frames),
+                before,
+                "a redraw with the same list is not presented, and no frame is counted"
+            );
+        });
+    }
+
     fn texts(node: &Node) -> Vec<String> {
         let mut out = Vec::new();
         if let Kind::Text { text } = &node.kind {
@@ -2128,6 +2373,18 @@ end
         }
         for child in &node.children {
             out.extend(texts(child));
+        }
+        out
+    }
+
+    /// The bounds of the buttons of `node`, in tree order (#128).
+    fn buttons(node: &Node) -> Vec<Bounds> {
+        let mut out = Vec::new();
+        if matches!(node.kind, Kind::Button { .. }) {
+            out.push(node.bounds);
+        }
+        for child in &node.children {
+            out.extend(buttons(child));
         }
         out
     }

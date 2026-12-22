@@ -994,6 +994,8 @@ fn visit(
     let first_sight = !prev.contains_key(&*ident);
     let previous: &[(Field, Prop)] = prev.get(&*ident).map_or(&[], Vec::as_slice);
     let drives = field_drivers(node);
+    // The content of a popup or a panel that is not the root is drawn by its own surface (#128).
+    let own_surface = node.kind.is_own_surface() && !is_root;
     // The values a node glides in from (#112): its style folded in the `starting` state, on its first frame only.
     let from_values: Option<Computed> = if first_sight && node_has_modifier(node, Some(ModifierKind::Starting)) {
         let state = State { hovered: node.hovered, pressed: node.pressed, starting: true, exiting: false };
@@ -1060,14 +1062,16 @@ fn visit(
             }
             props.push((field, prop));
         }
-        if props.iter().any(|(_, p)| p.run.is_some()) {
+        // The runs of a popup or a panel that is not the root are the run of its own surface (#128): they do not make the
+        // surface that holds it running, so that it is not presented again while only the popup moves.
+        if !own_surface && props.iter().any(|(_, p)| p.run.is_some()) {
             pass.running = true;
         }
         child_color = Some(c.color);
         child_inherit = folded.inherit;
     }
     node.animations = animations;
-    if node.kind.is_own_surface() && !is_root {
+    if own_surface {
         pass.next.insert(ident.to_string(), props);
         return;
     }
