@@ -167,8 +167,8 @@ The scene of a surface has `"reduced_motion": true` at its top level (`kachel in
 the key is absent when Reduce Motion is off. To try it on the sample bar on niri, run
 `KACHEL_REDUCED_MOTION=1 kachel run examples/bar`: the calendar no longer slides in, it fades, and the colours still fade.
 
-To test it headless, give a golden case an `env` file with `KACHEL_REDUCED_MOTION=1`. `tests/golden/inspect/reduced_motion_on`
-runs the same shell as `reduced_motion_off` and differs from it only by that file.
+To test it headless, give a golden case an `env` file with `KACHEL_REDUCED_MOTION=1`. `tests/golden/inspect/reduced_motion`
+is such a case; the same motions without that file are checked in `tests/golden/inspect/motion_props` and `lifecycle`.
 
 ## The frame clock
 

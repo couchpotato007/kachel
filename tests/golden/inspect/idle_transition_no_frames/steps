@@ -1,5 +1,0 @@
-# {socket} is the socket of the shell (ADR 0031); the clock is the held fake clock of the file.
-# Nothing changes: ten seconds of fake time draw no frame, so the frame count of the bar stays the same.
-inspect --socket {socket} --json tree surface=bar-HEADLESS-1
-advance 10s
-inspect --socket {socket} --json tree surface=bar-HEADLESS-1

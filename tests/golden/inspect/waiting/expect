@@ -1,0 +1,17 @@
+# `wait` on an idle shell answers at once (ADR 0067): nothing waited.
+step:wait_idle . waited = 0
+
+# `wait` after the hover answers when the 300 ms colour transition is over. It answers at the first frame after the end
+# (304 ms of fake time here; the old snapshot only said "at least 300"; the 4 ms is the frame step of the fake clock,
+# not checked on its own).
+step:wait_done . waited = 304
+
+# After the wait the colour has arrived and nothing runs (the hover is still on).
+step:after_wait #fade animations = absent
+step:after_wait #fade hovered = true
+step:after_wait #fade paint_shown = absent
+
+# Idle time draws no frame: the frame count of the bar is the same before and after ten seconds. The number 38 is
+# the measured count of this run; what is checked is that it does not change while idle.
+step:idle_before . surfaces.bar-HEADLESS-1.frames = 38
+step:idle_after . surfaces.bar-HEADLESS-1.frames = 38
