@@ -1,0 +1,13 @@
+# --state sets the state of each instance: Counter's count is 5, so the value shows 5 and the derived doubled shows 10.
+out.json #counter children[0].props.text = "5"
+out.json #counter children[1].props.text = "10"
+# The "up" Text binds on_click to the state.
+out.json #counter children[2].props.on_click = true
+# Panel's count is 4: the Badge shows "count: 4" (the Text is a child of the Badge), the even branch shows, not the odd.
+out.json #panel children[0].children[0].props.text = "count: 4"
+out.json #panel children[1].props.text = "even"
+# The keyed for over the derived list gives items 4 and 5, in order.
+out.json #panel children[2].props.text = "item 4"
+out.json #panel children[3].props.text = "item 5"
+# The "+" text binds on_click.
+out.json #panel children[4].props.on_click = true
