@@ -1,0 +1,4 @@
+{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"find","arguments":{"id":"go"}}}
+{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"click","arguments":{"surface":"bar-HEADLESS-1","node":"0/0/0","revision":1}}}
+{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"click","arguments":{"surface":"bar-HEADLESS-1","node":"0/0/0","revision":1}}}
+{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"state_get","arguments":{"path":"Bar"}}}
