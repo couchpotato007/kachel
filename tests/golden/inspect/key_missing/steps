@@ -1,2 +1,0 @@
-# A key request without `key` is an error, as any missing string is (#115).
-! key surface=bar-HEADLESS-1

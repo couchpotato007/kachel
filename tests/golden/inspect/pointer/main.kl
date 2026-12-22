@@ -1,0 +1,97 @@
+import "kachel/shell"
+import "kachel/palette" as p
+
+-- The pointer on one bar with six bands of 60 px, top to bottom. Each band shows one behaviour: a click on a box
+-- without a button (band 0), a click on a box placed at the bottom right (band 1), a text with hover and pressed paint
+-- (band 2), the `hover` blocks of a row and a box (band 3), the `on_hover` of a row and two boxes (band 4), and a box
+-- moved by `translate_x` (band 5). Each handler counts in the state of the bar.
+component Bar({output})
+  state clicks = 0
+  state placed = 0
+  state presses = 0
+  state log = ""
+  state moved = 0
+  Column { align = Stretch,
+    -- Band 0: a click on a box runs its handler, with no button given.
+    Row { height = 60px,
+      Box {
+        width = 120px, height = 40px, padding = 8px, paint = [Fill(#334155ff)],
+        on_click = fn()
+          clicks = clicks + 1
+        end,
+        Text { id = "count", text = "clicks {clicks}" },
+      },
+    },
+    -- Band 1: a box placed at the bottom right of a box is hit where it is painted.
+    Row { height = 60px,
+      Box { width = 200px, height = 60px,
+        Box {
+          id = "placed", width = 120px, height = 40px, padding = 8px, place = BottomRight, paint = [Fill(#334155ff)],
+          on_click = fn()
+            placed = placed + 1
+          end,
+          Text { id = "placed_label", text = "placed {placed}" },
+        },
+      },
+    },
+    -- Band 2: a text button. Its hover and pressed paint are shown while the pointer is over it or holds it.
+    Row { height = 60px, padding = 4px,
+      Text {
+        id = "button", text = "presses {presses}",
+        on_click = fn()
+          presses = presses + 1
+        end,
+        padding = 8px, paint = [Fill(p.slate_700)], hover = { paint = [Fill(p.slate_500)] },
+        pressed = { paint = [Fill(p.slate_300)] },
+      },
+    },
+    -- Band 3: `hover` of a row changes its paint and the colour its text inherits; `pressed` wins over `hover` on a box.
+    Row { height = 60px, padding = 4px, gap = 8px,
+      Row {
+        id = "entry", width = 120px, padding = 8px, color = #94a3b8ff, paint = [Fill(#1e293bff)],
+        hover = { paint = [Fill(#316ac5ff)], color = #ffffffff },
+        Text { id = "label", text = "entry" },
+      },
+      Box {
+        id = "press", width = 80px, padding = 8px, paint = [Fill(#334155ff)],
+        hover = { paint = [Fill(#475569ff)] },
+        pressed = { paint = [Fill(#0f172aff)], scale = 0.9 },
+        on_click = fn()
+        end,
+        Text { text = "press" },
+      },
+    },
+    -- Band 4: `on_hover` of a row and of two boxes in it.
+    Row { height = 60px, padding = 4px,
+      on_hover = fn(h)
+        if h then log = log .. "row:in " else log = log .. "row:out " end
+      end,
+      Box { id = "a", width = 40px, height = 40px,
+        on_hover = fn(h)
+          if h then log = log .. "a:in " else log = log .. "a:out " end
+        end,
+      },
+      Box { id = "b", width = 40px, height = 40px,
+        on_hover = fn(h)
+          if h then log = log .. "b:in " else log = log .. "b:out " end
+        end,
+      },
+    },
+    -- Band 5: a box moved 60 px right by `translate_x` is hit and hovered where it is drawn, not where its layout is.
+    Row { height = 60px, padding = 4px,
+      Box { width = 100px, padding = 8px, align = Center, paint = [Fill(p.slate_700)], Text { text = "plain" } },
+      Box {
+        id = "moved", width = 100px, padding = 8px, align = Center, translate_x = 60px, paint = [Fill(p.slate_700)],
+        hover = { paint = [Fill(p.slate_500)] },
+        on_click = fn()
+          moved = moved + 1
+        end,
+        Text { id = "moved_label", text = "moved {moved}" },
+      },
+    },
+  }
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 360px}, Bar {output = "HEADLESS-1"})
+end

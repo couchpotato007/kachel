@@ -1,2 +1,0 @@
-# The duplicate is reported on stderr of the shell once per run, and `tree` gives the surface its `warnings`.
-inspect --socket {socket} --json tree surface=bar-HEADLESS-1

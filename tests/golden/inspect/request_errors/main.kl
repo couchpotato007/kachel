@@ -1,0 +1,17 @@
+import "kachel/shell"
+
+-- A bar with one text that adds an element on its click: a click with a revision read before it is refused once the tree
+-- has changed. The requests below are wrong on purpose; each one's error text is the exact text of the inspector.
+component Bar({output})
+  state shown = false
+  Row {
+    Text { text = "go", id = "go", on_click = fn() shown = true end },
+    if shown then
+      Text { text = "shown" },
+    end,
+  }
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 40px}, Bar {output = "HEADLESS-1"})
+end

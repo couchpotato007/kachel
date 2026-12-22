@@ -1,2 +1,0 @@
-$ inspect --socket {socket} find id=go
-bar-HEADLESS-1 0/0/1 Text id="go" text="go"

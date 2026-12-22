@@ -1,4 +1,0 @@
-# A pointer move that only hovers does not change the revision: it stays 1.
-inspect --socket {socket} --json find id=go
-inspect --socket {socket} pointer surface=bar-HEADLESS-1 node=0/0/0 action=move
-inspect --socket {socket} --json find id=go

@@ -1,8 +1,0 @@
-$ inspect --socket {socket} click surface=bar-HEADLESS-1 x=1 y=1
-clicked 0/0
-$ inspect --socket {socket} --json logs
-{"entries":[{"seq":1,"time":1797674400000,"stream":"out","text":"starting"},{"seq":2,"time":1797674400000,"stream":"out","text":"clicked 1"}],"next":2}
-$ inspect --socket {socket} --json logs since=1
-{"entries":[{"seq":2,"time":1797674400000,"stream":"out","text":"clicked 1"}],"next":2}
-$ inspect --socket {socket} --json logs since=2
-{"entries":[],"next":2}

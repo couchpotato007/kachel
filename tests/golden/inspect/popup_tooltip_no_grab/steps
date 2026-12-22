@@ -1,6 +1,0 @@
-# popup_tooltip_no_grab (#118): a popup without on_dismiss does not grab; the click on the bar runs and the tooltip stays.
-inspect --socket {socket} --json click surface=bar-HEADLESS-1 node=0/0/0/0
-inspect --socket {socket} --json click surface=bar-HEADLESS-1 node=0/0/1
-inspect --socket {socket} state.get path=Bar
-inspect --socket {socket} tree
-inspect --socket {socket} --json tree surface=popup-1

@@ -1,0 +1,20 @@
+# A hover does not change the structure: the revision is 1 and the text is the start text.
+step:rev_start . revision = 1
+step:rev_start . matches[0].text = "a"
+step:rev_hover . revision = 1
+
+# A text that a click changes is no change of structure: the revision stays 1, and the click with it ran (the text is "b").
+step:rev_tick #clock props.text = "03"
+step:rev_tick . revision = 1
+step:rev_text . revision = 1
+step:rev_text . matches[0].text = "b"
+
+# The click that adds an element changes the structure: the revision is 2, and the new element is found.
+step:rev_added . revision = 2
+step:rev_added . matches[0].text = "shown"
+
+# The stale click (revision 1) is refused with E0034, which names the current revision, and its handler did not run: the state is unchanged after the refusal.
+step:stale_click . error.data.code = "E0034"
+step:stale_click . error.data.revision = 2
+step:stale_tree . revision = 2
+step:stale_tree . surfaces.bar-HEADLESS-1.root.state.label = "b"

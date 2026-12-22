@@ -1,8 +1,0 @@
-# popup_dismiss_escape (#118): Escape dismisses an unhandled popup; a popup whose on_key handles Escape stays.
-inspect --socket {socket} --json click surface=bar-HEADLESS-1 node=0/0/0/0
-inspect --socket {socket} --json key surface=popup-1 key=Escape
-inspect --socket {socket} tree
-inspect --socket {socket} --json click surface=bar-HEADLESS-1 node=0/0/1/0
-inspect --socket {socket} --json click surface=popup-2 node=0/0
-inspect --socket {socket} --json key surface=popup-2 key=Escape
-inspect --socket {socket} tree

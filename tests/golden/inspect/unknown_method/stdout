@@ -1,3 +1,0 @@
-$ inspect --socket {socket} no_such_method
-error[E0025]: no method `no_such_method`
-exit 1

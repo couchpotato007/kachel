@@ -83,7 +83,13 @@ fn parse_step(line: &str) -> Step<'_> {
         _ => (None, trimmed),
     };
     match rest.strip_prefix("! ") {
-        Some(command) => Step { name, fails: true, command: command.trim_start() },
+        Some(command) => {
+            let command = command.trim_start();
+            // `! NAME: COMMAND` would run `NAME:` as the command: that always fails, so the step would pass and check nothing.
+            let misplaced = command.split_once(": ").is_some_and(|(word, _)| expect::is_step_name(word));
+            assert!(!misplaced, "the name of a step comes before the `!` (`NAME: ! COMMAND`): `{trimmed}`");
+            Step { name, fails: true, command }
+        }
         None => Step { name, fails: false, command: rest },
     }
 }
@@ -429,6 +435,13 @@ mod tests {
         assert_eq!(parse_step(&format!("gone: ! {tree}")), Step { name: Some("gone"), fails: true, command: tree });
         // Text with a colon in an argument is no name.
         assert_eq!(parse_step("inspect find text=a: b").name, None);
+    }
+
+    /// Regression: `! NAME: COMMAND` ran `NAME:` as the command, and its failure passed for the expected one (#157).
+    #[test]
+    #[should_panic(expected = "the name of a step comes before the `!`")]
+    fn a_name_after_the_bang_is_refused() {
+        parse_step("! gone: inspect --socket {socket} tree");
     }
 
     /// A case directory with the given files, for a test of the harness itself.

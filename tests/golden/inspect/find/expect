@@ -1,0 +1,32 @@
+# `find` by id gives the one Text with the id `go` (path 0/0/0/1 under the Row of the first row).
+step:by_id . matches = [{"surface": "bar-HEADLESS-1", "path": "0/0/0/1", "type": "Text", "id": "go", "text": "go"}]
+
+# `find` by text is a substring match: the element with the id `clock` and the plain text `clock`, in tree order.
+step:by_text . matches[0].path = "0/0/0/0"
+step:by_text . matches[1].path = "0/0/0/2"
+step:by_text . matches[2] = absent
+
+# `find` by type finds every Text of the surface: the four of the first row and the two items of the second.
+step:by_type . matches[0].path = "0/0/0/0"
+step:by_type . matches[3].path = "0/0/0/3"
+step:by_type . matches[4].path = "0/0/1/0"
+step:by_type . matches[5].path = "0/0/1/1"
+step:by_type . matches[6] = absent
+
+# Both criteria must match: the Text with the id `clock` is found, not the other one that says `clock`.
+step:combined . matches = [{"surface": "bar-HEADLESS-1", "path": "0/0/0/0", "type": "Text", "id": "clock", "text": "clock 12:00"}]
+
+# No node has the id `missing`: no match.
+step:none . matches = []
+
+# An id that two elements share at run time: `find` lists both, in tree order.
+step:dup_find . matches[0].path = "0/0/1/0"
+step:dup_find . matches[1].path = "0/0/1/1"
+step:dup_find . matches[2] = absent
+# The surface carries the warning (code W0015, the id, the two paths), so the duplicate is seen by an agent too.
+step:dup_tree . surfaces.bar-HEADLESS-1.warnings = [{"code": "W0015", "id": "row", "paths": ["0/0/1/0", "0/0/1/1"]}]
+
+# The scene shows the id on the two nodes that have one, and on the text without one it is absent.
+step:scene #clock props.text = "clock 12:00"
+step:scene #go props.text = "go"
+step:scene . surfaces.bar-HEADLESS-1.root.children[0].children[0].children[2].id = absent

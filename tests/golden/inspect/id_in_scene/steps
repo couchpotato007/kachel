@@ -1,2 +1,0 @@
-# The scene shows `id` on the node that has one (#121). Two elements have an id; the third has none and shows none.
-inspect --socket {socket} --json tree surface=bar-HEADLESS-1

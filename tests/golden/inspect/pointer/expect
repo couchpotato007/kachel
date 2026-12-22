@@ -1,0 +1,75 @@
+# Band 0: the pointer over a box and its text makes both hovered; the press holds the box, the release clicks it.
+step:box_move . hovered = ["0", "0/0", "0/0/0", "0/0/0/0", "0/0/0/0/0"]
+step:box_down . pressed = "0/0/0/0"
+step:box_up . clicked = "0/0/0/0"
+step:box_up . pressed = null
+# The handler of a box with `on_click` and no button ran once: the text shows the count.
+step:box_tree #count props.text = "clicks 1"
+step:box_leave . hovered = []
+
+# Band 1: a placed box is hit where it is painted. It is placed at the bottom right of its 200x60 parent, so its box is
+# x 80..200 and y 80..120 (not at its layout place).
+step:placed_move . hovered = ["0", "0/0", "0/0/1", "0/0/1/0", "0/0/1/0/0", "0/0/1/0/0/0"]
+step:placed_down . pressed = "0/0/1/0/0"
+step:placed_up . clicked = "0/0/1/0/0"
+step:placed_tree #placed bounds = {"x": 80, "y": 80, "w": 120, "h": 40}
+step:placed_tree #placed_label props.text = "placed 1"
+step:placed_tree #count props.text = "clicks 1"
+step:placed_leave . hovered = []
+
+# Band 2: a text button. Hover paint (modifier 0) while the pointer is over it, pressed paint (modifier 1) while it is held,
+# and the handler counts one press on release. The same button addressed by its node path counts a second press.
+step:button_move . hovered = ["0", "0/0", "0/0/2", "0/0/2/0"]
+step:button_hover #button modifiers[0].active = true
+step:button_hover #button modifiers[0].props.paint = [{"Fill": "#64748bff"}]
+step:button_hover #button modifiers[1].active = false
+step:button_hover #button props.text = "presses 0"
+step:button_pressed #button pressed = true
+step:button_pressed #button modifiers[1].active = true
+step:button_pressed #button modifiers[1].props.paint = [{"Fill": "#cbd5e1ff"}]
+step:button_up . clicked = "0/0/2/0"
+step:button_tree #button props.text = "presses 1"
+step:button_tree #button modifiers[1].active = false
+step:button_tree #button modifiers[0].active = true
+step:button_leave . hovered = []
+step:node_move . hovered = ["0", "0/0", "0/0/2", "0/0/2/0"]
+step:node_down . pressed = "0/0/2/0"
+step:node_up . clicked = "0/0/2/0"
+step:node_tree #button props.text = "presses 2"
+
+# Band 3: `hover` of a row changes its paint and the colour its text inherits. A box's `pressed` wins over its `hover`: the
+# scale is shown (80 px wide, 72 px while held), and the row under the pointer is no longer hovered.
+step:entry_tree #entry modifiers[0].active = true
+step:entry_tree #entry modifiers[0].props.paint = [{"Fill": "#316ac5ff"}]
+step:entry_tree #label computed.color = "#ffffffff"
+step:press_pressed #press modifiers[0].active = true
+step:press_pressed #press modifiers[1].active = true
+step:press_pressed #press painted.w = 72
+step:press_pressed #entry modifiers[0].active = false
+step:press_pressed #label computed.color = "#94a3b8ff"
+step:press_up . clicked = "0/0/3/1"
+step:press_tree #press modifiers[1].active = false
+step:press_tree #press painted = absent
+step:press_tree #press bounds.w = 80
+step:press_tree #press modifiers[0].active = true
+step:press_leave . hovered = []
+
+# Band 4: `on_hover` of the row and of its two boxes, in order. Entering `a` enters the row too; moving from `a` to `b`
+# leaves `a` and enters `b`; a point in the row outside both boxes only leaves `b`; leaving the bar leaves the row.
+# Regression: `on_hover` of a row and of its boxes is called in this order (#117).
+step:hover_a_log . surfaces.bar-HEADLESS-1.root.state.log = "row:in a:in "
+step:hover_b . hovered = ["0", "0/0", "0/0/4", "0/0/4/1"]
+step:hover_b_log . surfaces.bar-HEADLESS-1.root.state.log = "row:in a:in a:out b:in "
+step:hover_row . hovered = ["0", "0/0", "0/0/4"]
+step:hover_row_log . surfaces.bar-HEADLESS-1.root.state.log = "row:in a:in a:out b:in b:out "
+step:hover_leave . hovered = []
+step:hover_end_log . surfaces.bar-HEADLESS-1.root.state.log = "row:in a:in a:out b:in b:out row:out "
+
+# Band 5: a box moved 60 px right by `translate_x` lays out at x 104 and is drawn at x 164. A click at x 130 (its layout
+# place) misses; one at x 230 (where it is drawn) hits and runs its handler, and the pointer hovers it there.
+# Regression: a moved box is hit and hovered where it is drawn, not where its layout box is (#111).
+step:tr_miss_tree #moved bounds.x = 104
+step:tr_miss_tree #moved painted.x = 164
+step:tr_miss_tree #moved_label props.text = "moved 0"
+step:tr_hit_tree #moved_label props.text = "moved 1"
+step:tr_hover #moved hovered = true

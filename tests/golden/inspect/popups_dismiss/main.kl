@@ -1,0 +1,89 @@
+import "kachel/shell"
+import "kachel/palette" as p
+
+-- Dismissal of popups on a top bar, one band of 60 px per behaviour: Escape (band 0), a click outside a grabbing popup
+-- (band 1), nested grabbing popups (band 2) and a tooltip that does not grab (band 3). A popup with an `on_dismiss` grabs.
+component Bar({output})
+  state menu = false
+  state keep = false
+  state outside = false
+  state taps = ""
+  state outer = false
+  state inner = false
+  state log = ""
+  state tip = false
+  state taps2 = ""
+  Column { align = Stretch,
+    -- Band 0: Escape dismisses a menu whose popup does not handle it; a popup whose content handles Escape stays.
+    Row { height = 60px, padding = 4px,
+      Box {
+        Text { text = "menu", on_click = fn() menu = true end },
+        if menu then
+          Popup { placement = Below, on_dismiss = fn() menu = false end,
+            Text { text = "menu", padding = 8px, radius = 4px, paint = [Fill(p.slate_700)] },
+          },
+        end,
+      },
+      Box {
+        Text { text = "keep", on_click = fn() keep = true end },
+        if keep then
+          Popup { placement = Below, on_dismiss = fn() keep = false end,
+            Box { on_key = fn(k) k.name == "Escape" end,
+              Text { text = "keep", padding = 8px, radius = 4px, paint = [Fill(p.slate_700)] },
+            },
+          },
+        end,
+      },
+    },
+    -- Band 1: a click outside a grabbing popup dismisses it and is consumed: `tap` does not run; the next click runs it.
+    Row { height = 60px, padding = 4px,
+      Box {
+        Text { text = "outside", on_click = fn() outside = not outside end },
+        if outside then
+          Popup { placement = Below, on_dismiss = fn() outside = false end,
+            Text { text = "outside", padding = 8px, radius = 4px, paint = [Fill(p.slate_700)] },
+          },
+        end,
+      },
+      Text { id = "tap", text = "tap", on_click = fn() taps = taps .. "x" end },
+      Text { id = "taps", text = taps },
+    },
+    -- Band 2: nested grabbing popups. A click inside the outer one dismisses only the inner one; a click on the bar dismisses
+    -- both, the inner first. The log is the order of the dismissals: "i" for the inner, "o" for the outer.
+    Row { height = 60px, padding = 4px,
+      Box {
+        Text { text = "outer", on_click = fn() outer = true end },
+        if outer then
+          Popup { placement = Below, on_dismiss = fn() outer = false log = log .. "o" end,
+            Box { padding = 4px, paint = [Fill(p.slate_700)],
+              Text { text = "inner", on_click = fn() inner = true end },
+              if inner then
+                Popup { placement = Right, on_dismiss = fn() inner = false log = log .. "i" end,
+                  Text { text = "inner menu", padding = 8px, radius = 4px, paint = [Fill(p.slate_700)] },
+                },
+              end,
+            },
+          },
+        end,
+      },
+      Text { id = "log", text = log },
+    },
+    -- Band 3: a tooltip is a popup without `on_dismiss`: it does not grab, so the click on `tap2` runs and the tooltip stays.
+    Row { height = 60px, padding = 4px,
+      Box {
+        Text { text = "info", on_click = fn() tip = not tip end },
+        if tip then
+          Popup { placement = Below,
+            Text { text = "tooltip", padding = 8px, radius = 4px, paint = [Fill(p.slate_700)] },
+          },
+        end,
+      },
+      Text { id = "tap2", text = "tap", on_click = fn() taps2 = taps2 .. "x" end },
+      Text { id = "taps2_text", text = taps2 },
+    },
+  }
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 240px}, Bar {output = "HEADLESS-1"})
+end
