@@ -30,3 +30,25 @@ advance 300ms
 inspect --socket {socket} pointer surface=bar-HEADLESS-1 node=0/0/7 action=move
 settle
 entered: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+# The pointer enters `kach` (#194, a Kachel effect): its hover effect glides the amount from 0 to 1 on a 200 ms motion.
+inspect --socket {socket} pointer surface=bar-HEADLESS-1 node=0/0/9 action=move
+advance 50ms
+kach50: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+advance 150ms
+kach_end: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+# A press in the margin of `kach`, outside its box, is no press on it: its handler does not run.
+inspect --socket {socket} click surface=bar-HEADLESS-1 x=470 y=30
+kach_margin: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+# A press on the box runs its handler.
+inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/9
+kach_clicked: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+# `lit` goes on: `kborn` starts from its Kachel `starting` effect (amount 0) and glides to 1 on a 200 ms motion.
+inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/0
+advance 50ms
+kborn50: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+advance 150ms
+kborn_end: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+# `lit` goes off: the ghost of `kborn` glides its amount to 0 from what it showed, with its margin of 6px at once.
+inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/0
+advance 50ms
+kborn_left50: inspect --socket {socket} --json tree surface=bar-HEADLESS-1

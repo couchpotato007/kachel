@@ -51,7 +51,10 @@ component Workspaces({output})
     -- Hover: the same box with a stronger glow. The strength glides on the hover motion (ADR 0083, #193).
     Box { id = "kachel-demo", width = 60px, height = 22px, radius = 6px, paint = [Fill(#334155ff),
       Shader(highlight, {strength = 0.6, tint = #38bdf8ff})],
-      hover = { paint = [Fill(#334155ff), Shader(highlight, {strength = 1.0, tint = #38bdf8ff})] ~ Ease(300ms) } },
+      -- An effect (#194): the picture as it is at rest; on hover it is mirrored, over 300 ms.
+      effect = Shader(mirror, {amount = 0.0}),
+      hover = { paint = [Fill(#334155ff), Shader(highlight, {strength = 1.0, tint = #38bdf8ff})] ~ Ease(300ms),
+        effect = Shader(mirror, {amount = 1.0}) ~ Ease(300ms) } },
   }
 end
 
@@ -107,6 +110,12 @@ component Clock({format = "%H:%M", color = #ffffff})
     if hovering then LongDate {} end,
     if show_date then Calendar { close = fn() show_date = false end } end,
   }
+end
+
+-- The effect of the demo box (#194): `amount` 0 is the picture as it is, 1 the picture mirrored at its middle.
+fn mirror(input, p: {amount: float})
+  let mirrored = input.content(vec2(input.size.x - input.pos.x, input.pos.y))
+  input.content(input.pos) * (1.0 - p.amount) + mirrored * p.amount
 end
 
 -- The top-edge glow of the demo box, as `gloss.wgsl` draws it: a Kachel function (ADR 0083).

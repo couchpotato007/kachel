@@ -48,3 +48,31 @@ step:entered #hov effect.params.amount = 1.0
 step:entered #hov animations = absent
 # A margin below 0 counts as 0px: the effect of `neg` has no margin.
 step:rest #neg effect.margin = 0.0
+# The Kachel effect `kach` (#194) glides its amount in `hover` like the WGSL ones: 0.25 at 50 ms, 1.0 at the end; its
+# function is named and it has no file.
+step:kach50 #kach effect.function = "glow"
+step:kach50 #kach effect.file = absent
+step:kach50 #kach effect.params.amount = 0.25
+step:kach50 #kach animations[0].property = "effect.amount"
+step:kach50 #kach animations[0].progress = 0.25
+step:kach_end #kach effect.params.amount = 1.0
+step:kach_end #kach animations = absent
+# The box of `kach` has the bounds of `kach_plain`, which has no effect: the effect does not move the layout.
+step:kach_clicked #kach bounds.w = 60.0
+step:kach_clicked #kach bounds.h = 30.0
+step:kach_clicked #kach_plain bounds.w = 60.0
+step:kach_clicked #kach_plain bounds.h = 30.0
+step:kach_clicked #kach bounds.x = 473.0
+step:kach_clicked #kach_plain bounds.x = 537.0
+# A press in the margin of `kach` does not run its handler; a press on the box does.
+step:kach_margin #kach_text props.text = "none"
+step:kach_clicked #kach_text props.text = "hit"
+# `kborn` (#194) starts from its Kachel `starting` effect and glides to its own, then leaves as a ghost with `exiting`.
+step:kborn50 #kborn effect.function = "glow"
+step:kborn50 #kborn effect.params.amount = 0.25
+step:kborn50 #kborn effect.margin = 4.0
+step:kborn_end #kborn effect.params.amount = 1.0
+step:kborn_end #kborn animations = absent
+step:kborn_left50 #kborn effect.params.amount = 0.75
+step:kborn_left50 #kborn effect.margin = 6.0
+step:kborn_left50 #kborn animations[0].property = "effect.amount"

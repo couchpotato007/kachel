@@ -112,9 +112,14 @@ pub fn generate(program: &Program, shader: &ShaderFunction) -> Result<String, Ve
     if !gen.refusals.is_empty() {
         return Err(finish(shader, gen.refusals));
     }
-    let root_name = root_name.expect("a function without refusals has a name");
+    // A root without a name has no refusal of its own yet: it is refused here, not by a panic.
+    let Some(root_name) = root_name else {
+        let span = gen.cur.span.clone();
+        gen.refuse(&span, "this function cannot run on the GPU".into());
+        return Err(finish(shader, gen.refusals));
+    };
     let (input, params) = gen.entry_types(root);
-    let entry = gen.entry(&root_name, &input, params.as_ref());
+    let entry = gen.entry(shader.use_name(), &root_name, &input, params.as_ref());
     let mut text = String::new();
     for s in &gen.structs {
         text.push_str(s);
@@ -279,6 +284,18 @@ fn is_literal(e: &Expr) -> bool {
     )
 }
 
+/// Whether a value of this type has no WGSL value at all: a function value (`content`), or a record or tuple whose
+/// members all are such values. WGSL has no empty struct, so such a value is dropped like `content`: no parameter,
+/// no binding, no argument (ADR 0083, point 5).
+fn no_value(ty: &Ty) -> bool {
+    match ty {
+        Ty::Fn(..) => true,
+        Ty::Record(fields, _) => !fields.is_empty() && fields.iter().all(|(_, t)| no_value(t)),
+        Ty::Tuple(items) => !items.is_empty() && items.iter().all(no_value),
+        _ => false,
+    }
+}
+
 /// The zero of a type of the input: a value that is not read.
 fn zero(t: &Ty) -> String {
     match t {
@@ -351,9 +368,14 @@ impl Gen<'_> {
             Ty::Bool => "bool".into(),
             Ty::Color => "vec4f".into(),
             Ty::Vec(n) => format!("vec{n}f"),
+            Ty::Record(..) | Ty::Tuple(..) if no_value(ty) => return None,
             Ty::Record(fields, _) => {
                 let mut typed = Vec::new();
                 for (label, t) in fields {
+                    // A function value is `content`, which has no field in the struct (ADR 0083, point 5).
+                    if no_value(t) {
+                        continue;
+                    }
                     typed.push((field_name(label), self.wgsl_ty(t)?));
                 }
                 self.struct_of(typed)
@@ -361,6 +383,10 @@ impl Gen<'_> {
             Ty::Tuple(items) => {
                 let mut typed = Vec::new();
                 for (i, t) in items.iter().enumerate() {
+                    // A function value is `content`: its item has no member, and the other items keep their index.
+                    if no_value(t) {
+                        continue;
+                    }
                     typed.push((format!("f{i}"), self.wgsl_ty(t)?));
                 }
                 self.struct_of(typed)
@@ -409,7 +435,18 @@ impl Gen<'_> {
             Ty::Record(fields, _) => {
                 let mut parts = Vec::new();
                 for (_, t) in fields {
-                    parts.push(self.zero_value(t)?);
+                    if !no_value(t) {
+                        parts.push(self.zero_value(t)?);
+                    }
+                }
+                self.ctor(ty, parts)
+            }
+            Ty::Tuple(items) => {
+                let mut parts = Vec::new();
+                for t in items {
+                    if !no_value(t) {
+                        parts.push(self.zero_value(t)?);
+                    }
                 }
                 self.ctor(ty, parts)
             }
@@ -454,6 +491,10 @@ impl Gen<'_> {
         let saved_vars = std::mem::replace(&mut self.vars, assigned_slots(&func.body));
         let mut sig = Vec::new();
         for (k, p) in params.iter().enumerate().take(func.params) {
+            if no_value(p) {
+                // `content` is the only function value on the GPU: the parameter is the name it has in the body.
+                continue;
+            }
             match self.wgsl_ty(p) {
                 Some(t) => sig.push(format!("v{k}: {t}")),
                 None => {
@@ -507,7 +548,7 @@ impl Gen<'_> {
     /// The entry `paint(in: Input, p: Params)`: it builds the function's records from the input and the parameters,
     /// and calls the root. A field of the input the function does not read is not passed (`0.0`, as the input is
     /// zero): only the fields of the input record are read, so `time` and `pointer` are read only when used.
-    fn entry(&mut self, root: &str, input: &Ty, params: Option<&Ty>) -> String {
+    fn entry(&mut self, entry_name: &str, root: &str, input: &Ty, params: Option<&Ty>) -> String {
         let input_ty = match self.wgsl_ty(input) {
             Some(_) => input.clone(),
             None => Ty::Record(Vec::new(), None),
@@ -516,6 +557,9 @@ impl Gen<'_> {
         let mut value_of = Vec::new();
         if let Ty::Record(fields, _) = &input_ty {
             for (label, t) in fields {
+                if no_value(t) {
+                    continue;
+                }
                 value_of.push(if self.reads.contains(label) { format!("in.{label}") } else { zero(t) });
             }
         }
@@ -549,7 +593,7 @@ impl Gen<'_> {
             }
             sig.push_str(", p: Params");
         }
-        format!("{struct_text}\nfn paint({sig}) -> vec4f {{\n    return {root}({});\n}}\n", args.join(", "))
+        format!("{struct_text}\nfn {entry_name}({sig}) -> vec4f {{\n    return {root}({});\n}}\n", args.join(", "))
     }
 
     /// The value of an expression, as a name or a literal; `None` for a value of unit type, or a refusal.
@@ -567,6 +611,20 @@ impl Gen<'_> {
             ExprKind::Color(c) => Some(premultiplied(*c)),
             ExprKind::Unit => None,
             // The value now: a later operand may assign the slot (`x + (if c then x = 5.0 x else 0.0 end)`).
+            ExprKind::Local(_) | ExprKind::Field { .. } | ExprKind::TupleItem { .. } if no_value(&e.ty) => {
+                if let ExprKind::Field { base, label } = &e.kind {
+                    if self.input.as_ref() == Some(&base.ty) {
+                        self.reads.insert(label.to_string());
+                    } else {
+                        // Another record holds the function: its base is evaluated, so what is wrong in it is refused.
+                        self.expr(base)?;
+                    }
+                }
+                if let ExprKind::TupleItem { base, .. } = &e.kind {
+                    self.expr(base)?;
+                }
+                Some("content".into())
+            }
             ExprKind::Local(slot) if self.vars.contains(slot) => Some(self.bind(format!("v{slot}"))),
             ExprKind::Local(slot) => Some(format!("v{slot}")),
             ExprKind::Instance(_) => self.refuse(&e.span, "a function value cannot run on the GPU".into()),
@@ -585,11 +643,20 @@ impl Gen<'_> {
                 let member = if matches!(base.ty, Ty::Record(..)) { field_name(label) } else { label.to_string() };
                 Some(self.bind(format!("{b}.{member}")))
             }
+            // A record of function values only is no value on the GPU: its members are evaluated, for their refusals.
+            ExprKind::Record(fields) if no_value(&e.ty) => {
+                for (_, v) in fields {
+                    self.expr(v)?;
+                }
+                Some("content".into())
+            }
             ExprKind::Record(fields) => {
-                let values: Vec<&Expr> = fields.iter().map(|(_, v)| v).collect();
                 let mut parts = Vec::new();
-                for v in values {
-                    parts.push(self.expr(v)?);
+                for (_, v) in fields {
+                    let value = self.expr(v)?;
+                    if !no_value(&v.ty) {
+                        parts.push(value);
+                    }
                 }
                 let text = self.ctor(&e.ty, parts)?;
                 Some(self.bind(text))
@@ -617,6 +684,13 @@ impl Gen<'_> {
                 if let ExprKind::Builtin(b) = callee.kind {
                     return self.builtin(e, b, args);
                 }
+                if matches!(callee.ty, Ty::Fn(..)) && !matches!(callee.kind, ExprKind::Instance(_)) {
+                    // The callee is evaluated: a `content` name is the picture, and a lambda or an `if` between
+                    // function values is refused there (ADR 0083, point 2).
+                    let callee_text = self.expr(callee)?;
+                    let parts = self.values(args)?;
+                    return Some(self.bind(format!("{callee_text}({})", parts.join(", "))));
+                }
                 let ExprKind::Instance(i) = callee.kind else {
                     return self.refuse(&e.span, "a call of this kind cannot run on the GPU".into());
                 };
@@ -639,6 +713,12 @@ impl Gen<'_> {
             }
             ExprKind::Native { native, args, .. } => self.native(e, native, args),
             ExprKind::Global(g) => self.global(e, *g),
+            ExprKind::Tuple(items) if no_value(&e.ty) => {
+                for v in items {
+                    self.expr(v)?;
+                }
+                Some("content".into())
+            }
             ExprKind::Tuple(items) => {
                 let parts = self.values(items)?;
                 let text = self.ctor(&e.ty, parts)?;
@@ -665,7 +745,10 @@ impl Gen<'_> {
     fn values(&mut self, args: &[Expr]) -> Option<Vec<String>> {
         let mut out = Vec::new();
         for a in args {
-            out.push(self.expr(a)?);
+            let value = self.expr(a)?;
+            if !no_value(&a.ty) {
+                out.push(value);
+            }
         }
         Some(out)
     }
@@ -673,6 +756,16 @@ impl Gen<'_> {
     fn stmt(&mut self, s: &Stmt) -> Option<()> {
         match s {
             Stmt::Let { slot, value } => {
+                if no_value(&value.ty) {
+                    // The value is `content` itself: a name, with nothing to bind. A `var` cannot hold it (ADR 0083).
+                    // The refusal does not end the block: later violations of the function are reported too.
+                    if self.vars.contains(slot) {
+                        self.refuse(&value.span, "a function value cannot be assigned on the GPU".into());
+                    } else {
+                        self.expr(value);
+                    }
+                    return Some(());
+                }
                 let v = self.expr(value);
                 if let Some(v) = v {
                     // A slot that is assigned is a `var`; any other stays a `let`.
@@ -686,6 +779,10 @@ impl Gen<'_> {
                 Some(())
             }
             Stmt::Assign { slot, value } => {
+                if no_value(&value.ty) {
+                    self.refuse(&value.span, "a function value cannot be assigned on the GPU".into());
+                    return Some(());
+                }
                 let v = self.expr(value)?;
                 self.push(format!("v{slot} = {v};"));
                 Some(())
@@ -847,6 +944,10 @@ impl Gen<'_> {
         match pat {
             MatchPat::Wild => Some(()),
             MatchPat::Bind(slot) => {
+                if no_value(ty) {
+                    // A function value is `content`: the name is read as `content` where it is used, nothing is bound.
+                    return Some(());
+                }
                 let wty = self.wgsl_ty(ty)?;
                 let keyword = if self.vars.contains(slot) { "var" } else { "let" };
                 binds.push(format!("{keyword} v{slot}: {wty} = {value};"));

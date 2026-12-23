@@ -5109,7 +5109,7 @@ impl<'a> Checker<'a> {
     /// The input of a shader function at its call: every field of the record is a field of the input with the
     /// type the input has (`input_field_ty`); `content` is E0345 in a paint, and an unknown field or a wrong type is E0345
     /// naming the field. The open row is closed. Returns false after an error.
-    fn check_input(&mut self, input: &Ty, name: &str, call: Range<usize>, decl: Range<usize>) -> bool {
+    fn check_input(&mut self, input: &Ty, name: &str, call: Range<usize>, decl: Range<usize>, use_: Use) -> bool {
         let reason = Reason { span: decl.clone(), origin: None, desc: "the input of the shader" };
         let (fields, tail) = match self.shallow(input) {
             Ty::Var(v) => {
@@ -5134,7 +5134,7 @@ impl<'a> Checker<'a> {
         };
         let mut ok = true;
         for (label, found) in &fields {
-            if label == "content" {
+            if label == "content" && use_ == Use::Paint {
                 ok = false;
                 self.push(
                     "E0345",
@@ -5230,18 +5230,6 @@ impl<'a> Checker<'a> {
         };
         let not_shader =
             format!("`{name}` is no shader function: a shader takes `(input)` or `(input, p)` and returns a Vec4");
-        if use_ == Use::Effect {
-            self.error(
-                "E0345",
-                format!("`{name}` cannot be an `effect` yet: a shader function as an effect comes with #194"),
-                path_arg.span.clone(),
-                vec![],
-            );
-            if let Some(record) = record {
-                self.expr(record);
-            }
-            return paint_ty;
-        }
         if !matches!(params.len(), 1 | 2) || !self.returns_vec4(&ret, &decl_at) {
             let label = if matches!(params.len(), 1 | 2) {
                 let shown = self.shallow(&ret);
@@ -5258,7 +5246,7 @@ impl<'a> Checker<'a> {
 
         // The input (ADR 0083, point 2): each field of the function's input record must be a field of the input
         // with its known type; an open row is closed, so the call asks for no more than the function reads.
-        let input_ok = self.check_input(&params[0], &name, path_arg.span.clone(), decl_at.clone());
+        let input_ok = self.check_input(&params[0], &name, path_arg.span.clone(), decl_at.clone(), use_);
         if !input_ok {
             if let Some(record) = record {
                 self.expr(record);

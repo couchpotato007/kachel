@@ -396,6 +396,68 @@ fn effect(in: Input, p: Params) -> vec4f {
   The content of an effect is drawn again only when it changes: a parameter that glides does not draw it again.
 - E0340 names a file that is not of kind effect, and E0339 a call in another form.
 
+### Effects written in Kachel
+
+`effect = Shader(NAME, PARAMS, {margin = LENGTH})` with a top-level function NAME draws the element with Kachel code, as
+a paint does (ADR 0083, #194). The function takes `(input, p)` and returns a premultiplied `Vec4`. Its input has the
+members of a paint's input and `content`, the picture that a WGSL effect reads with `content(pos)`: `input.content(p)`
+samples it at a point, in logical pixels from the box's top-left corner. A helper may be given `input.content` or the
+whole input:
+
+```kachel check
+fn sample(f, pos)
+  f(pos)
+end
+
+fn fade(input, p: {amount: float})
+  let picture: Vec4 = sample(input.content, input.pos)
+  picture * p.amount
+end
+
+component Fade()
+  Box {
+    width = 120px, height = 60px, radius = 12px, paint = [Fill(#1e293bff)],
+    effect = Shader(fade, {amount = 0.8}, {margin = 12px}),
+  }
+end
+```
+
+- The margin, the drawing and the opacity work as for an effect of a file, above. Layout and hit testing do not change;
+  `hover`, `starting`, `exiting` and nesting work as they do for a file.
+- The input is typed by the `Shader` call, as a paint's is; a function that no call in the program uses takes
+  `input: EffectInput`.
+- `content` exists only in an effect. A paint that reads it is E0345, at the call, with a note at the read.
+- On the GPU `content` is the only function value: a named function or a lambda that is handed to a helper is E0346,
+  and so is an `if` between function values. A call of `content` samples the picture; any other call of a function value
+  is refused.
+- `kachel test` runs the function as an ordinary function, so a test can give it a `content` of its own, a lambda:
+
+```kachel check
+fn fade(input, p: {amount: float})
+  input.content(input.pos) * p.amount
+end
+
+component Fade()
+  Box { width = 10px, height = 10px, effect = Shader(fade, {amount = 0.5}, {margin = 4px}) }
+end
+
+test "a fade halves a picture of its own"
+  let input = {pos = vec2(1.0, 2.0), size = vec2(10.0, 10.0), scale = 1.0, time = 0.0, pointer = vec2(0.0, 0.0),
+    content = fn(q: Vec2): Vec4 vec4(0.5, 0.25, 0.0, 1.0) end}
+  assert(fade(input, {amount = 0.5}) == vec4(0.25, 0.125, 0.0, 0.5))
+end
+```
+
+```kachel error=E0345
+fn fade(input, p: {amount: float})
+  input.content(input.pos) * p.amount
+end
+
+component Paint()
+  Box { width = 10px, height = 10px, paint = [Shader(fade, {amount = 1.0})] }
+end
+```
+
 ### Images
 
 `Image(PATH)`, or `Image(PATH, {slice = LENGTH, fit = FIT})`, draws a PNG or an SVG file in the box, as one entry of the

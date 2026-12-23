@@ -41,3 +41,28 @@ end
 component Glides()
   Box { paint = [Shader(gloss, {strength = 0.5 ~ Smooth, tint = #38bdf8ff ~ Smooth})] }
 end
+
+-- A Kachel function as an effect (#194): `content` is the picture the effect samples, and the input has it as a
+-- function value. Unannotated, and as `EffectInput`, the two forms take the same effect.
+fn fade(input, p: {amount: float})
+  input.content(input.pos) * p.amount
+end
+
+fn fading(input: EffectInput, p: {amount: float})
+  input.content(input.pos) * (p.amount * input.size.x / input.size.x)
+end
+
+-- A helper that gets `content` as a function value calls it (ADR 0083, point 5).
+fn sample(f, pos)
+  f(pos)
+end
+
+fn helped(input, p: {amount: float})
+  sample(input.content, input.pos) * p.amount
+end
+
+component Effects()
+  Box { effect = Shader(fade, {amount = 0.5}, {margin = 12px}) }
+  Box { effect = Shader(fading, {amount = 0.5 ~ Smooth}, {margin = 0px}) }
+  Box { effect = Shader(helped, {amount = 0.5}) }
+end
