@@ -80,6 +80,9 @@ pub struct Program {
     /// The top-level lets that are sources: a global whose initializer is the native read of a zero-argument source
     /// (ADR 0027). Each read of the global is a read of the source, and its initializer never runs.
     pub sources: Vec<(usize, Native)>,
+    /// The compiled shader files of the program, by the path as written in `Shader(PATH)` (M7, ADR 0079). They are the
+    /// files that were checked: a run draws them and reads no file of its own.
+    pub shaders: std::collections::BTreeMap<String, std::sync::Arc<kachel_shader::Compiled>>,
 }
 
 impl Program {

@@ -1129,7 +1129,7 @@ impl<'s, 'a> Tree<'s, 'a> {
                 let data = (all || changed).then(|| {
                     Arc::new(NodeData {
                         kind: builtin_kind(*kind, &values),
-                        look: Look::of(&values),
+                        look: Look::of(&values, &self.program.shaders),
                         id: id_of(&values),
                         handlers: handlers_of(&values),
                     })

@@ -640,8 +640,11 @@ mod effective_tests {
     fn a_hover_block_lays_its_fields_over_the_props_while_hovered() {
         let props: Vec<(Rc<str>, Owned)> =
             vec![("padding".into(), length(4.0)), ("hover".into(), block(&[("padding", 6.0)]))];
-        assert_eq!(padding_of(&effective_props(&Look::of(&props), state(false, false))), Some(4.0));
-        assert_eq!(padding_of(&effective_props(&Look::of(&props), state(true, false))), Some(6.0));
+        assert_eq!(
+            padding_of(&effective_props(&Look::of(&props, &Default::default()), state(false, false))),
+            Some(4.0)
+        );
+        assert_eq!(padding_of(&effective_props(&Look::of(&props, &Default::default()), state(true, false))), Some(6.0));
     }
 
     /// With both blocks setting `padding` (6 and 8), hovered and pressed gives 8: `pressed` wins over `hover`.
@@ -652,15 +655,15 @@ mod effective_tests {
             ("hover".into(), block(&[("padding", 6.0)])),
             ("pressed".into(), block(&[("padding", 8.0)])),
         ];
-        assert_eq!(padding_of(&effective_props(&Look::of(&props), state(true, true))), Some(8.0));
-        assert_eq!(padding_of(&effective_props(&Look::of(&props), state(true, false))), Some(6.0));
+        assert_eq!(padding_of(&effective_props(&Look::of(&props, &Default::default()), state(true, true))), Some(8.0));
+        assert_eq!(padding_of(&effective_props(&Look::of(&props, &Default::default()), state(true, false))), Some(6.0));
     }
 
     /// A field the node does not have is pushed; a node without an active block borrows its props.
     #[test]
     fn a_field_the_node_lacks_is_added_and_no_block_means_no_copy() {
         let props: Vec<(Rc<str>, Owned)> = vec![("hover".into(), block(&[("gap", 3.0)]))];
-        let look = Look::of(&props);
+        let look = Look::of(&props, &Default::default());
         let laid = effective_props(&look, state(true, false));
         assert_eq!(opt_length(&laid, "gap"), Some(3.0));
         assert!(matches!(effective_props(&look, state(false, false)), Cow::Borrowed(_)));
@@ -695,14 +698,14 @@ mod effective_tests {
             ("exiting".into(), float_block(&[("opacity", 0.5)])),
         ];
         let idle = State::default();
-        assert_eq!(opacity_of(&effective_props(&Look::of(&props), idle)), Some(1.0));
+        assert_eq!(opacity_of(&effective_props(&Look::of(&props, &Default::default()), idle)), Some(1.0));
         let starting = State { starting: true, ..State::default() };
-        assert_eq!(opacity_of(&effective_props(&Look::of(&props), starting)), Some(0.0));
+        assert_eq!(opacity_of(&effective_props(&Look::of(&props, &Default::default()), starting)), Some(0.0));
         let exiting = State { exiting: true, ..State::default() };
-        assert_eq!(opacity_of(&effective_props(&Look::of(&props), exiting)), Some(0.5));
+        assert_eq!(opacity_of(&effective_props(&Look::of(&props, &Default::default()), exiting)), Some(0.5));
         let hovered_starting = State { hovered: true, starting: true, ..State::default() };
         assert_eq!(
-            opacity_of(&effective_props(&Look::of(&props), hovered_starting)),
+            opacity_of(&effective_props(&Look::of(&props, &Default::default()), hovered_starting)),
             Some(0.0),
             "starting wins over hover"
         );

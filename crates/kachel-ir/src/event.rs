@@ -1099,6 +1099,7 @@ mod tests {
             tests: Vec::new(),
             components: Vec::new(),
             sources: Vec::new(),
+            shaders: Default::default(),
         }
     }
 

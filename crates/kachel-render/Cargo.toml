@@ -11,5 +11,7 @@ png = "0.18"
 wgpu = "30"
 glyphon = "0.12"
 pollster = "0.4"
+# The compiled shaders of `Shader` paints (M7, ADR 0079): the WGSL text and the offsets of the parameter block.
+kachel-shader = { path = "../kachel-shader" }
 # The Vulkan loader is opened before wgpu, to report a missing library as E0030 (ADR 0065).
 libloading = "0.8"

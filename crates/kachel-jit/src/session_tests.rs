@@ -311,6 +311,7 @@ fn signal_program() -> Program {
         tests: Vec::new(),
         components: Vec::new(),
         sources: Vec::new(),
+        shaders: Default::default(),
     }
 }
 

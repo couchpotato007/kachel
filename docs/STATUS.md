@@ -1,15 +1,18 @@
 # Status
 
-Last update: 2026-12-22
+Last update: 2026-12-23
 
 ## Where we are
-M1 to M6 are done and merged into `main` (M6 "Look and motion", #130, PR #148). The test overhaul (#150, tickets #152-#162,
-integration branch `test-overhaul`), which cuts the golden suite by theme (ADR 0080), is done and merged (PR #164). #163 is
-fixed (PR #165). Now: M7 "Freedom" (#151, tickets #166-#182 as M7-01 to M7-17, integration branch `m7-freedom`, strictly one
-after another; SPEC 10.8): the render thread (ADR 0078), custom shaders, images and fonts (ADR 0079). Done: #166 (the open details), #167 (the program side and the render
-side exchange messages only), #168 (on a display the render side has its own thread, `kachel-ui/src/link.rs`: motion, hover and
-press go on while a handler is busy), #169 (a request waits for a running handler, a panic and a reload while a handler is busy, sway runs), #170 (a moving panel is drawn once as a texture and then moved, ADR 0078; frame log field `texture`). Next: #171. #85 (the JIT within 2x
-of C) stays open without a milestone.
+M1 to M6 are done and merged into `main` (M6 "Look and motion", #130, PR #148). The test overhaul (#150, tickets
+#152-#162, integration branch `test-overhaul`), which cuts the golden suite by theme (ADR 0080), is done and merged (PR
+#164). #163 is fixed (PR #165). Now: M7 "Freedom" (#151, tickets #166-#182 as M7-01 to M7-17, integration branch
+`m7-freedom`, strictly one after another; SPEC 10.8): the render thread (ADR 0078), custom shaders, images and fonts
+(ADR 0079). Done: #166 (the open details), #167 (the program side and the render side exchange messages only), #168 (on
+a display the render side has its own thread, `kachel-ui/src/link.rs`: motion, hover and press go on while a handler is
+busy), #169 (a request waits for a running handler, a panic and a reload while a handler is busy, sway runs), #170 (a
+moving panel is drawn once as a texture and then moved, ADR 0078; frame log field `texture`), #171 (`Shader(PATH,
+PARAMS)` is checked against its WGSL file and drawn as a paint, ADR 0079; render golden `render/shaders`). Next: #172.
+#85 (the JIT within 2x of C) stays open without a milestone.
 
 ## M1 and M2 done
 M2 "First bar" (spec issue #16, tickets #17–#32) is done and merged into `main` (PR #33, integration branch `m2-first-bar`;

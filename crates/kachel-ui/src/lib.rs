@@ -671,7 +671,33 @@ fn scene_value(value: &Owned) -> Json {
     if reach.closure || reach.regex {
         return Json::String(format!("<{}>", value.info().ty()));
     }
+    if contains_paint(value.info().ty()) {
+        return paint_scene_value(value);
+    }
     to_json_value(value)
+}
+
+/// Whether a value of type `ty` holds a `Paint` (directly, in an array, or in a record field).
+fn contains_paint(ty: &Ty) -> bool {
+    match ty {
+        Ty::Enum { name, .. } => name == "Paint",
+        Ty::Array(elem) => contains_paint(elem),
+        Ty::Record(fields, _) => fields.iter().any(|(_, field)| contains_paint(field)),
+        _ => false,
+    }
+}
+
+/// A value that holds paints, encoded as the scene shows it (ADR 0079): a `Shader` paint in its scene form, the other
+/// paints and the rest of the value as `to_json_value` encodes them.
+fn paint_scene_value(value: &Owned) -> Json {
+    match value.info().ty() {
+        Ty::Enum { name, .. } if name == "Paint" => paint::shader_scene(value).unwrap_or_else(|| to_json_value(value)),
+        Ty::Array(_) => Json::Array(value.elements().iter().map(scene_value).collect()),
+        Ty::Record(fields, _) => {
+            Json::Object(fields.iter().map(|(label, _)| (label.clone(), scene_value(&value.field(label)))).collect())
+        }
+        _ => to_json_value(value),
+    }
 }
 
 /// The result of rendering one component: the PNG bytes, the scene JSON, and the panics that replaced a component by an

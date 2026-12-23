@@ -86,26 +86,55 @@ struct Input {
 }
 ";
 
-/// The entry points, added once the parameter struct is known: they pass the parameters to the user's function, if it
-/// takes any (`params`); a shader without parameters takes only `in`.
+/// The entry points, added once the parameter struct is known: the box is a quad over the rectangle `kachel_draw.rect`
+/// (device pixels), and the fragment stage calls the user's function with the `Input` of the pixel, multiplies the
+/// colour by the coverage of the rounded box and by the opacity. The colour is premultiplied, so the blend is `over`. A
+/// shader without parameters (`params` is `None`) takes only `in`, and has no parameter block.
 fn stages(fn_name: &str, params: Option<&str>) -> String {
     let (binding, call_args) = match params {
-        Some(p) => (format!("@group(0) @binding(0) var<uniform> kachel_params: {p};\n\n"), "kachel_in, kachel_params"),
+        Some(p) => (format!("@group(0) @binding(1) var<uniform> kachel_params: {p};\n\n"), "kachel_in, kachel_params"),
         None => (String::new(), "kachel_in"),
     };
     format!(
         "\
-{binding}@vertex
+struct KachelDraw {{
+    rect: vec4f,
+    style: vec4f,
+    surface: vec4f,
+}}
+
+@group(0) @binding(0) var<uniform> kachel_draw: KachelDraw;
+{binding}fn kachel_sdf(p: vec2f, half: vec2f, r: f32) -> f32 {{
+    let q = abs(p) - half + vec2f(r, r);
+    return length(max(q, vec2f(0.0, 0.0))) + min(max(q.x, q.y), 0.0) - r;
+}}
+
+@vertex
 fn kachel_vertex(@builtin(vertex_index) index: u32) -> @builtin(position) vec4f {{
-    let x = f32(index & 1u) * 4.0 - 1.0;
-    let y = f32(index >> 1u) * 4.0 - 1.0;
-    return vec4f(x, y, 0.0, 1.0);
+    var corners = array<vec2f, 6>(
+        vec2f(0.0, 0.0), vec2f(1.0, 0.0), vec2f(0.0, 1.0),
+        vec2f(0.0, 1.0), vec2f(1.0, 0.0), vec2f(1.0, 1.0),
+    );
+    let px = kachel_draw.rect.xy + corners[index] * kachel_draw.rect.zw;
+    let ndc = vec2f(px.x / kachel_draw.surface.x * 2.0 - 1.0, 1.0 - px.y / kachel_draw.surface.y * 2.0);
+    return vec4f(ndc, 0.0, 1.0);
 }}
 
 @fragment
 fn kachel_fragment(@builtin(position) at: vec4f) -> @location(0) vec4f {{
-    let kachel_in = Input(at.xy, vec2f(0.0), 1.0, 0.0, vec2f(0.0));
-    return {fn_name}({call_args});
+    // `style`: x the radius, y the opacity, z the scale (device pixels per logical pixel).
+    let scale = kachel_draw.style.z;
+    let kachel_in = Input(
+        (at.xy - kachel_draw.rect.xy) / scale,
+        kachel_draw.rect.zw / scale,
+        scale,
+        0.0,
+        vec2f(-10000.0, -10000.0),
+    );
+    let center = kachel_draw.rect.xy + kachel_draw.rect.zw * 0.5;
+    let d = kachel_sdf(at.xy - center, kachel_draw.rect.zw * 0.5, kachel_draw.style.x);
+    let coverage = clamp(0.5 - d, 0.0, 1.0);
+    return {fn_name}({call_args}) * (coverage * kachel_draw.style.y);
 }}
 "
     )
@@ -617,5 +646,16 @@ fn paint(in: Input, p: Params) -> vec4f {
         assert!(c.params.is_empty());
         assert_eq!(c.params_size, 0);
         assert!(!c.wgsl.contains("kachel_params"), "no uniform block without parameters");
+    }
+
+    /// The renderer binds the draw block at group 0, binding 0, and the parameter block at binding 1 (ADR 0079).
+    #[test]
+    fn the_draw_block_is_binding_0_and_the_parameters_binding_1() {
+        let with = ok(GLOSS).wgsl;
+        assert!(with.contains("@group(0) @binding(0) var<uniform> kachel_draw: KachelDraw;"));
+        assert!(with.contains("@group(0) @binding(1) var<uniform> kachel_params: Params;"));
+        let without = ok("fn paint(in: Input) -> vec4f { return vec4f(in.pos.x); }\n").wgsl;
+        assert!(without.contains("@binding(0) var<uniform> kachel_draw"));
+        assert!(!without.contains("@binding(1)"), "no parameter block without parameters");
     }
 }

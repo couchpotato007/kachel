@@ -7,6 +7,8 @@ use std::sync::Arc;
 
 use cosmic_text::{Attrs, Buffer, CacheKeyFlags, Family, FontSystem, Metrics, Shaping, Weight, Wrap};
 
+use kachel_shader::{Compiled, ParamTy};
+
 use crate::FONT_FAMILY;
 
 /// The smallest font size that is laid out and painted, in logical pixels: a text of size 0 has no line (ADR 0023).
@@ -114,6 +116,11 @@ pub enum Command {
     /// The layer `layer` drawn at `offset` (device pixels, whole pixels) with `opacity` (0 to 1), blended over what is
     /// drawn before it. Two layers are equal when they are the same `Arc`, or when their lists are equal.
     Layer { layer: Arc<Layer>, offset: [i32; 2], opacity: f32 },
+    /// A `Shader` paint of the rectangle `rect` (`[x, y, w, h]`) with corners of `radius`: the compiled file `shader`
+    /// is drawn with the parameter block `params` (the bytes of `shader_params`, empty without parameters), and its
+    /// colour is multiplied by `opacity` (0 to 1). Two commands are equal when their files have the same hash (ADR
+    /// 0079).
+    Shader { rect: [f32; 4], radius: f32, shader: Arc<Compiled>, params: Vec<u8>, opacity: f32 },
 }
 
 impl PartialEq for Command {
@@ -142,9 +149,56 @@ impl PartialEq for Command {
                 Command::Layer { layer: a, offset: oa, opacity: pa },
                 Command::Layer { layer: b, offset: ob, opacity: pb },
             ) => oa == ob && pa == pb && (Arc::ptr_eq(a, b) || **a == **b),
+            (
+                Command::Shader { rect: a, radius: ra, shader: sa, params: pa, opacity: oa },
+                Command::Shader { rect: b, radius: rb, shader: sb, params: pb, opacity: ob },
+            ) => a == b && ra == rb && sa.hash == sb.hash && pa == pb && oa == ob,
             _ => false,
         }
     }
+}
+
+/// The value of one parameter of a shader, as a `ShaderArg` gives it: a `float` or a `Length` (logical pixels) for an
+/// `f32`, an `int` for an `i32`, a `bool` for a `u32` (0 or 1), a `Color` (straight RGBA) for a `vec4f`.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ShaderValue {
+    Float(f32),
+    Length(f32),
+    Int(i64),
+    Bool(bool),
+    Color([u8; 4]),
+}
+
+/// The parameter block of a shader: each argument at its offset in the compiled `Params` struct (native-endian, as the
+/// GPU reads it), a colour premultiplied in sRGB. The block is padded to a multiple of 16 bytes; a shader without
+/// parameters has none. An argument the file does not have is left out; a missing one is zero.
+pub fn shader_params(shader: &Compiled, args: &[(String, ShaderValue)]) -> Vec<u8> {
+    if shader.params.is_empty() {
+        return Vec::new();
+    }
+    let mut bytes = vec![0u8; (shader.params_size as usize).next_multiple_of(16)];
+    for param in &shader.params {
+        let Some((_, value)) = args.iter().find(|(name, _)| *name == param.name) else {
+            continue;
+        };
+        let at = param.offset as usize;
+        let mut put = |offset: usize, v: &[u8]| bytes[offset..offset + v.len()].copy_from_slice(v);
+        match (param.ty, value) {
+            (ParamTy::F32, ShaderValue::Float(v) | ShaderValue::Length(v)) => put(at, &v.to_ne_bytes()),
+            (ParamTy::I32, ShaderValue::Int(v)) => put(at, &(*v as i32).to_ne_bytes()),
+            (ParamTy::U32, ShaderValue::Bool(v)) => put(at, &u32::from(*v).to_ne_bytes()),
+            (ParamTy::Color, ShaderValue::Color(c)) => {
+                let alpha = f32::from(c[3]) / 255.0;
+                for (k, channel) in c.iter().enumerate() {
+                    let v = if k == 3 { alpha } else { f32::from(*channel) / 255.0 * alpha };
+                    put(at + 4 * k, &v.to_ne_bytes());
+                }
+            }
+            // The compiled file and the value are checked together: another pair is not a parameter of the file.
+            _ => {}
+        }
+    }
+    bytes
 }
 
 /// What a surface paints: its size in device pixels, its scale, its background (straight RGBA) and the commands in paint
@@ -226,6 +280,21 @@ impl<'a> Painter<'a> {
         self.list.commands.push(Command::Layer { layer, offset, opacity });
     }
 
+    /// Records a `Shader` paint of the rectangle `rect` (`[x, y, w, h]`, logical pixels) with corners of `radius`,
+    /// drawn with the compiled file `shader` and the arguments `args` (by name, as the file's `Params` has them) (ADR
+    /// 0079). The colour is multiplied by `opacity` (0 to 1).
+    pub fn shader(
+        &mut self,
+        rect: [f32; 4],
+        radius: f32,
+        shader: Arc<Compiled>,
+        args: &[(String, ShaderValue)],
+        opacity: f32,
+    ) {
+        let params = shader_params(&shader, args);
+        self.list.commands.push(Command::Shader { rect, radius, shader, params, opacity });
+    }
+
     /// The recorded list of commands.
     pub fn finish(self) -> DrawList {
         self.list
@@ -269,5 +338,61 @@ mod measure_tests {
         }
         assert!(measure.sizes.len() < MEASURE_LIMIT, "the cache holds at most the limit: {}", measure.sizes.len());
         assert_eq!(measure.misses(), MEASURE_LIMIT as u64 + 1);
+    }
+}
+
+#[cfg(test)]
+mod shader_tests {
+    use super::*;
+    use kachel_shader::{compile, Use};
+
+    const PARAMS: &str = "struct Params {\n    strength: f32,\n    tint: vec4f,\n}\n\n\
+                          fn paint(in: Input, p: Params) -> vec4f {\n    return p.tint * p.strength;\n}\n";
+
+    fn shader(text: &str) -> Arc<kachel_shader::Compiled> {
+        Arc::new(compile(text, Use::Paint).expect("a valid shader"))
+    }
+
+    fn f32_at(bytes: &[u8], at: usize) -> f32 {
+        f32::from_ne_bytes(bytes[at..at + 4].try_into().expect("four bytes"))
+    }
+
+    /// The parameter block holds each value at its offset in the compiled struct; a colour is premultiplied in sRGB.
+    #[test]
+    fn parameters_are_written_at_the_offsets_of_the_compiled_struct() {
+        let bytes = shader_params(
+            &shader(PARAMS),
+            &[("strength".into(), ShaderValue::Float(0.5)), ("tint".into(), ShaderValue::Color([255, 0, 0, 128]))],
+        );
+        assert_eq!(bytes.len(), 32);
+        assert_eq!(f32_at(&bytes, 0), 0.5);
+        let alpha = 128.0 / 255.0;
+        let tint: Vec<f32> = (16..32).step_by(4).map(|at| f32_at(&bytes, at)).collect();
+        assert_eq!(tint, [alpha, 0.0, 0.0, alpha]);
+    }
+
+    /// An `i32` takes an int, a `u32` a bool (0 or 1), an `f32` a length in logical pixels.
+    #[test]
+    fn an_int_a_bool_and_a_length_are_written_as_their_types() {
+        let text = "struct Params {\n    n: i32,\n    flag: u32,\n    width: f32,\n}\n\
+                    fn paint(in: Input, p: Params) -> vec4f { return vec4f(p.width); }\n";
+        let bytes = shader_params(
+            &shader(text),
+            &[
+                ("n".into(), ShaderValue::Int(-3)),
+                ("flag".into(), ShaderValue::Bool(true)),
+                ("width".into(), ShaderValue::Length(12.5)),
+            ],
+        );
+        assert_eq!(bytes.len(), 16, "the block is padded to a multiple of 16 bytes");
+        assert_eq!(i32::from_ne_bytes(bytes[0..4].try_into().expect("four bytes")), -3);
+        assert_eq!(u32::from_ne_bytes(bytes[4..8].try_into().expect("four bytes")), 1);
+        assert_eq!(f32_at(&bytes, 8), 12.5);
+    }
+
+    /// A shader without parameters has no parameter block.
+    #[test]
+    fn a_shader_without_parameters_has_no_block() {
+        assert!(shader_params(&shader("fn paint(in: Input) -> vec4f { return vec4f(1.0); }\n"), &[]).is_empty());
     }
 }

@@ -34,6 +34,7 @@ pub fn lower(analysis: &Analysis) -> Program {
         tests: Vec::new(),
         components: Vec::new(),
         sources: Vec::new(),
+        shaders: analysis.shaders.clone(),
     };
     for _ in 0..analysis.item_count {
         program.functions.push(placeholder(""));
