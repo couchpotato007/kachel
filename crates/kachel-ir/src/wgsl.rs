@@ -12,7 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use kachel_shader::Use;
 use kachel_std::{FloatOp, MathOp, Native};
 
-use crate::mono::{monomorphize_typed, MonoProgram};
+use crate::mono::{monomorphize_shader, MonoProgram};
 use crate::{BinOp, Builtin, EnumDef, Expr, ExprKind, FnId, Literal, MatchPat, PathStep, Program, Stmt, Ty};
 use kachel_diag::Span;
 
@@ -84,7 +84,7 @@ fn finish(shader: &ShaderFunction, refusals: Vec<Refusal>) -> Vec<Refusal> {
 /// The WGSL of one shader function, or the refusals that stop it. The text holds what `kachel-shader` does not append:
 /// the structs, the functions and the entry `paint`.
 pub fn generate(program: &Program, shader: &ShaderFunction) -> Result<String, Vec<Refusal>> {
-    let mono = monomorphize_typed(program, &[(shader.function, Some(shader.callee.clone()))]);
+    let mono = monomorphize_shader(program, shader.function, &shader.callee);
     let Some(&(_, root)) = mono.entries.iter().find(|(f, _)| *f == shader.function) else {
         return Err(Vec::new());
     };
@@ -101,6 +101,7 @@ pub fn generate(program: &Program, shader: &ShaderFunction) -> Result<String, Ve
         cur: Func::new(String::new(), body_span),
         round: false,
         noise: false,
+        pow: false,
         reads: BTreeSet::new(),
         input: match &mono.instances[root].func.ty {
             Ty::Fn(params, _) => params.first().cloned(),
@@ -127,6 +128,10 @@ pub fn generate(program: &Program, shader: &ShaderFunction) -> Result<String, Ve
     }
     if gen.round {
         text.push_str(ROUND);
+        text.push('\n');
+    }
+    if gen.pow {
+        text.push_str(POW);
         text.push('\n');
     }
     if gen.noise {
@@ -183,6 +188,31 @@ const ROUND: &str = "fn kl_round(x: f32) -> f32 {
 }
 ";
 
+/// `pow` of Kachel has a value for a negative base with a whole exponent, NaN for any other exponent, and 1 for the
+/// exponent 0. WGSL's `pow` is `exp2(y * log2(x))`, which leaves a base of 0 or less to the driver (#198).
+const POW: &str = "fn kl_pow(x: f32, y: f32) -> f32 {
+    if (y == 0.0f) {
+        return 1.0f;
+    }
+    if (x > 0.0f) {
+        return pow(x, y);
+    }
+    let odd = abs(y) % 2.0f == 1.0f;
+    if (x == 0.0f) {
+        if (y > 0.0f) {
+            return select(0.0f, x, odd);
+        }
+        return 1.0f / select(abs(x), x, odd);
+    }
+    if (y != trunc(y)) {
+        let zero = x - x;
+        return zero / zero;
+    }
+    let size = pow(-x, y);
+    return select(size, -size, odd);
+}
+";
+
 /// The state of the function being emitted: its lines, its temporaries, its file, and its body's span (where a refusal
 /// that has no expression of its own is reported).
 struct Func {
@@ -218,6 +248,8 @@ struct Gen<'a> {
     round: bool,
     /// Whether `math.noise` is used: its helpers are emitted once.
     noise: bool,
+    /// Whether `math.pow` is used: its helper is emitted once.
+    pow: bool,
     /// The labels of the input record that some emitted code reads: the entry passes only these (ADR 0083, `time` and
     /// `pointer` are read only when a function reads them).
     reads: BTreeSet<String>,
@@ -251,9 +283,11 @@ fn field_name(label: &str) -> String {
     format!("f_{label}")
 }
 
-/// The float literal of an `f32`: all the digits it needs, with the `f` suffix.
+/// The float literal of an `f32`: all the digits it needs, with the `f` suffix. `None` for a value that is not finite in
+/// 32 bits.
 fn float_text(v: f64) -> Option<String> {
-    v.is_finite().then(|| format!("{:?}f", v as f32))
+    let v = v as f32;
+    v.is_finite().then(|| format!("{v:?}f"))
 }
 
 /// The literal of an `i32`. WGSL has no literal for the smallest one.
@@ -605,7 +639,7 @@ impl Gen<'_> {
             },
             ExprKind::Float(v) | ExprKind::Length(v) => match float_text(*v) {
                 Some(text) => Some(text),
-                None => self.refuse(&e.span, "a number that is not finite cannot run on the GPU".into()),
+                None => self.refuse(&e.span, "a float literal outside 32 bits cannot run on the GPU".into()),
             },
             ExprKind::Bool(b) => Some(b.to_string()),
             ExprKind::Color(c) => Some(premultiplied(*c)),
@@ -660,6 +694,10 @@ impl Gen<'_> {
                 }
                 let text = self.ctor(&e.ty, parts)?;
                 Some(self.bind(text))
+            }
+            // The smallest `i32`: its literal without the minus has no place in 32 bits.
+            ExprKind::Neg(x) if matches!(x.kind, ExprKind::Int(v) if v == -i64::from(i32::MIN)) => {
+                Some(int_text(i32::MIN))
             }
             ExprKind::Neg(x) => {
                 let v = self.expr(x)?;
@@ -1091,7 +1129,15 @@ impl Gen<'_> {
             _ => return self.refuse(&e.span, "this operator cannot run on the GPU".into()),
         };
         let mut l = self.expr(lhs)?;
-        let r = self.expr(rhs)?;
+        let mut r = self.expr(rhs)?;
+        // naga refuses an int `/` and `%` by a zero it can see, also through a `let`; from a `var` it is a value of the
+        // run, where `x / 0` is `x` and `x % 0` is `0` (#198). A literal other than 0 needs none.
+        let int_division = matches!(op, BinOp::Div | BinOp::Rem) && matches!(rhs.ty, Ty::Int);
+        if int_division && !matches!(rhs.kind, ExprKind::Int(v) if v != 0) {
+            let t = self.temp();
+            self.push(format!("var {t} = {r};"));
+            r = t;
+        }
         // Two literals would be folded by naga, which refuses `1.0 / 0.0` as a constant: the left one is bound to a
         // `var` first (ADR 0083, point 2 of the compiler).
         if is_literal(lhs) && is_literal(rhs) {
@@ -1218,7 +1264,10 @@ impl Gen<'_> {
                 self.round = true;
                 format!("kl_round({x})")
             }
-            (FloatOp::Pow, [x, y]) => format!("pow({x}, {y})"),
+            (FloatOp::Pow, [x, y]) => {
+                self.pow = true;
+                format!("kl_pow({x}, {y})")
+            }
             (FloatOp::Atan2, [y, x]) => format!("atan2({y}, {x})"),
             (FloatOp::Sqrt, [x]) => format!("sqrt({x})"),
             (FloatOp::Floor, [x]) => format!("floor({x})"),
@@ -1234,19 +1283,20 @@ impl Gen<'_> {
         Some(self.bind(text))
     }
 
-    /// The other natives of `std/math` in the subset: `is_nan`, `is_finite`, the wrapping integer arithmetic (WGSL
+    /// The other natives of `std/math` in the subset: `is_nan` and `is_finite` (tests of the bits: a driver may take a float
+    /// for a number, and then `x != x` is always false), the wrapping integer arithmetic (WGSL
     /// wraps an `i32` as well) and `noise` (`NOISE`).
     fn math(&mut self, e: &Expr, math: MathOp, args: &[Expr]) -> Option<String> {
         let text = match (math, args) {
             (MathOp::IsNan, [x]) => {
                 let v = self.expr(x)?;
                 let v = self.opaque(x, v);
-                format!("{v} != {v}")
+                format!("(bitcast<u32>({v}) & 2147483647u) > 2139095040u")
             }
             (MathOp::IsFinite, [x]) => {
                 let v = self.expr(x)?;
                 let v = self.opaque(x, v);
-                format!("abs({v}) <= 3.4028235e38f")
+                format!("(bitcast<u32>({v}) & 2139095040u) != 2139095040u")
             }
             (MathOp::Noise, [x]) => {
                 self.noise = true;
@@ -1299,13 +1349,33 @@ pub fn check(text: &str, shader: &ShaderFunction, program: &Program) -> Result<k
 /// refusals are returned (E0346 for the subset, E0026 for WGSL that naga refuses). A program without shader functions
 /// is not lowered here.
 pub fn attach_shader_functions(analysis: &mut kachel_sema::Analysis) -> Vec<Refusal> {
+    attach(analysis).0
+}
+
+/// `attach_shader_functions` and `lower` in one, for a caller that needs both on one thread (a reload): the program is
+/// lowered once (#198). The program has errors if there are refusals, and is not to be run.
+pub fn lower_with_shaders(analysis: &mut kachel_sema::Analysis) -> Result<Program, Vec<Refusal>> {
+    let (refusals, lowered) = attach(analysis);
+    if !refusals.is_empty() {
+        return Err(refusals);
+    }
+    let Some(mut program) = lowered else {
+        return Ok(crate::lower(analysis));
+    };
+    // The only part of the program that the shaders change (see `lower`).
+    program.shaders = analysis.shaders.clone();
+    Ok(program)
+}
+
+/// The refusals, and the program if it was lowered for them: with the shaders it had before.
+fn attach(analysis: &mut kachel_sema::Analysis) -> (Vec<Refusal>, Option<Program>) {
     // A program that did not check is not lowered: its names may not resolve (the commands still report its errors).
     if analysis.diagnostics.iter().any(|d| d.severity == kachel_diag::Severity::Error) {
-        return Vec::new();
+        return (Vec::new(), None);
     }
     let has_functions = analysis.packages.iter().any(|p| p.model.shader_calls.values().any(|c| c.function.is_some()));
     if !has_functions {
-        return Vec::new();
+        return (Vec::new(), None);
     }
     let program = crate::lower(analysis);
     let mut refusals: Vec<Refusal> = Vec::new();
@@ -1329,7 +1399,7 @@ pub fn attach_shader_functions(analysis: &mut kachel_sema::Analysis) -> Vec<Refu
             }
         }
     }
-    refusals
+    (refusals, Some(program))
 }
 
 /// The shader functions of an analysed program, in a fixed order: by name (which numbers the functions), then

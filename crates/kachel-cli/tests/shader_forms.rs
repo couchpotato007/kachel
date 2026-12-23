@@ -10,7 +10,7 @@ const CASE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/golden/rend
 
 /// The forms of the grid, in the order of its boxes: box `k` is at column `k % 6` and row `k / 6` of 48 pixels, from
 /// (8, 8), and is 40 by 40.
-const FORMS: [&str; 18] = [
+const FORMS: [&str; 21] = [
     "f0_helper",
     "f1_other_package",
     "f2_generic_float",
@@ -29,6 +29,9 @@ const FORMS: [&str; 18] = [
     "f15_negative_div_rem",
     "f16_round_half",
     "f17_record_equal",
+    "f18_pow_negative",
+    "f19_pow_zero",
+    "f20_not_a_number",
 ];
 
 /// The width, the height and the RGBA bytes of a PNG.
@@ -50,7 +53,7 @@ fn every_form_of_a_shader_draws_what_the_cpu_computes() {
     let status = Command::new(env!("CARGO_BIN_EXE_kachel"))
         .current_dir(CASE)
         .env("VK_ICD_FILENAMES", icd)
-        .args(["render", "main.kl", "--component", "Grid", "--size", "300x150", "--out"])
+        .args(["render", "main.kl", "--component", "Grid", "--size", "300x198", "--out"])
         .arg(&picture)
         .status()
         .expect("kachel starts");

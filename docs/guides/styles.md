@@ -304,10 +304,10 @@ What differs from the CPU:
 - Integers are 32-bit on the GPU and wrap there; the CPU works in 64 bits and panics on overflow (E0501), as it does
   for a `/` or `%` by zero (E0502). On the GPU `x / 0` is `x` and `x % 0` is `0`.
 - `int(x)` saturates on the GPU, and gives 0 for NaN; the CPU panics for NaN or a value outside 64 bits.
-- `is_finite` on the GPU tests the `f32` range. `math.noise` runs in `f32` and gives 0 outside it; its values agree with
-  the CPU to rounding (a few 10^-7).
+- A `float` has 32 bits on the GPU; a literal outside them is E0346, as an `int` literal is. `is_finite` tests the `f32`
+  range. `math.noise` runs in `f32` and gives 0 outside it; its values agree with the CPU to rounding (a few 10^-7).
 - A loop must end: one that never does hangs the GPU. Only `while true` without a `break` or `return` is refused (E0346).
-- `round` rounds half away from zero on both sides.
+- `round` rounds half away from zero on both sides, and `pow` takes a negative base with a whole exponent on both.
 
 ### Shaders from WGSL files
 

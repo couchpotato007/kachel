@@ -123,7 +123,11 @@ Open: the user looks at the bar and the XP taskbar on niri.
 #197 (M8-13): the paper shell `examples/paper`, with all shaders in Kachel: notes that unfold and tear (golden `inspect/paper`,
 ADR 0083 "Built (#197)"). A popup or a panel that returns while it leaves glides back instead of jumping (ADR 0077).
 Open: the user accepts the look on niri.
-Next: #198.
+#198 (M8-14): the review of M8: `math.pow` and `math.is_nan` of a shader have the values of the CPU, a visible int division by zero, the
+smallest int and a float literal outside 32 bits no longer end in E0026 or a wrong refusal, and a shader compiles only what it reaches; a
+reload of the bar takes 76 ms (JIT) and 35 ms (interpreter), before 84 to 89 and 61 to 64 (ADR 0083 "Built (#198)").
+Open, all on the user's niri: the look of the bar, the XP taskbar and the paper shell; CPU and memory at idle without shaders (M7: 47.2 MB,
+0.0 to 0.1 %); the CPU use of the tear. Then the pull request to `main`.
 
 ## M1 and M2 done
 M2 "First bar" (spec issue #16, tickets #17–#32) is done and merged into `main` (PR #33, integration branch `m2-first-bar`;

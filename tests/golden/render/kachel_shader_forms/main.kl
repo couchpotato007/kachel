@@ -163,8 +163,30 @@ fn f17_record_equal(input)
   vec4(same, 0.5, 0.5, 1.0)
 end
 
+-- A negative base: WGSL leaves `pow` of it open, the CPU has a value for a whole exponent and NaN for any other.
+fn f18_pow_negative(input)
+  let x = input.pos.x / input.size.x * 2.0 - 1.0
+  let n = math.floor(input.pos.y / 10.0) + 1.0
+  let other = if math.is_nan(math.pow(-1.0 - input.pos.x, 0.5)) then 1.0 else 0.0 end
+  vec4(math.pow(x, n) * 0.5 + 0.5, math.pow(x, 3.0) * 0.5 + 0.5, other, 1.0)
+end
+
+-- `pow(0, 0)` is 1, `pow(0, y)` is 0.
+fn f19_pow_zero(input)
+  let zero = input.pos.x - input.pos.x
+  vec4(math.pow(zero, zero) * 0.5, math.pow(zero, 2.0) + 0.25, math.pow(input.pos.x, zero) * 0.75, 1.0)
+end
+
+-- A driver may take a float for a number, so `x != x` is no test for NaN there.
+fn f20_not_a_number(input)
+  let r = math.sqrt(input.pos.x - 20.0)
+  let nan = if math.is_nan(r) then 1.0 else 0.0 end
+  let finite = if math.is_finite(r) then 1.0 else 0.0 end
+  vec4(nan, finite, 0.5, 1.0)
+end
+
 component Grid()
-  Box { width = 300px, height = 150px,
+  Box { width = 300px, height = 198px,
     Box { id = "f0", place = TopLeft, x = 8px, y = 8px, width = 40px, height = 40px, paint = [Shader(f0_helper)] },
     Box { id = "f1", place = TopLeft, x = 56px, y = 8px, width = 40px, height = 40px, paint = [Shader(f1_other_package)] },
     Box { id = "f2", place = TopLeft, x = 104px, y = 8px, width = 40px, height = 40px, paint = [Shader(f2_generic_float)] },
@@ -183,6 +205,9 @@ component Grid()
     Box { id = "f15", place = TopLeft, x = 152px, y = 104px, width = 40px, height = 40px, paint = [Shader(f15_negative_div_rem)] },
     Box { id = "f16", place = TopLeft, x = 200px, y = 104px, width = 40px, height = 40px, paint = [Shader(f16_round_half)] },
     Box { id = "f17", place = TopLeft, x = 248px, y = 104px, width = 40px, height = 40px, paint = [Shader(f17_record_equal)] },
+    Box { id = "f18", place = TopLeft, x = 8px, y = 152px, width = 40px, height = 40px, paint = [Shader(f18_pow_negative)] },
+    Box { id = "f19", place = TopLeft, x = 56px, y = 152px, width = 40px, height = 40px, paint = [Shader(f19_pow_zero)] },
+    Box { id = "f20", place = TopLeft, x = 104px, y = 152px, width = 40px, height = 40px, paint = [Shader(f20_not_a_number)] },
   }
 end
 
@@ -254,4 +279,13 @@ test "every form matches its picture at three pixels of its box"
   print(show(17, f17_record_equal, 8.0, 8.0))
   print(show(17, f17_record_equal, 20.0, 20.0))
   print(show(17, f17_record_equal, 33.0, 27.0))
+  print(show(18, f18_pow_negative, 8.0, 8.0))
+  print(show(18, f18_pow_negative, 20.0, 20.0))
+  print(show(18, f18_pow_negative, 33.0, 27.0))
+  print(show(19, f19_pow_zero, 8.0, 8.0))
+  print(show(19, f19_pow_zero, 20.0, 20.0))
+  print(show(19, f19_pow_zero, 33.0, 27.0))
+  print(show(20, f20_not_a_number, 8.0, 8.0))
+  print(show(20, f20_not_a_number, 20.0, 20.0))
+  print(show(20, f20_not_a_number, 33.0, 27.0))
 end

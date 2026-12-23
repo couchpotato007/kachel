@@ -1,7 +1,7 @@
 # 0084: Vector types, mixed arithmetic and noise
 
-Date: 2026-12-23 · Status: accepted (decided by the user in the M8 grilling session). To be implemented in M8. The points
-under "Details" are proposed (decided by Claude, for review).
+Date: 2026-12-23 · Status: accepted (decided by the user in the M8 grilling session). Implemented in M8. The points
+under "Details" are proposed (decided by Claude, for review) and say what was built.
 
 ## Context
 Shaders written in Kachel (ADR 0083) are unreadable without vectors. ADR 0005 refuses user-defined `+` on vectors, and the

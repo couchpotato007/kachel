@@ -52,7 +52,7 @@ pub use shell::{Anchor, SurfaceEvent, SurfaceRequest};
 pub use signal::NodeId;
 pub use signature::{builtin_signature, native_type_args, native_type_tys, runs_on_words};
 pub use watch::FileWatch;
-pub use wgsl::{attach_shader_functions, generate as generate_wgsl, Refusal, ShaderFunction};
+pub use wgsl::{attach_shader_functions, generate as generate_wgsl, lower_with_shaders, Refusal, ShaderFunction};
 pub use words::install_enum_defs;
 pub use words::{
     element_or_region, function_of, owned_bool, owned_int, owned_record, owned_signal, owned_str, owned_unit,
