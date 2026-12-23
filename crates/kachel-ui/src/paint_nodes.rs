@@ -100,6 +100,9 @@ fn paint_box(node: &Node, painter: &mut Painter, c: &Computed, opacity: f32) {
             PaintItem::Shadow { x, y, blur, spread, color } => {
                 painter.shadow(rect, c.radius * s, [x * s, y * s], blur * s, spread * s, scaled(*color, opacity));
             }
+            PaintItem::Shader { shader, args, .. } => {
+                painter.shader(rect, c.radius * s, shader.clone(), args, opacity);
+            }
         }
     }
 }

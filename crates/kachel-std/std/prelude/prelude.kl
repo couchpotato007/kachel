@@ -79,7 +79,8 @@ pub enum Direction
 end
 
 --- What is painted in an element's box, from the first entry to the last (M6, ADR 0076): a fill, a linear gradient through
---- evenly spaced colors, a border on all sides or one side, a shadow outside the box. Paints take no room in the layout.
+--- evenly spaced colors, a border on all sides or one side, a shadow outside the box, and a shader from a WGSL file
+--- (M7, ADR 0079). Paints take no room in the layout.
 --- The order of the variants is fixed: the UI reads them by tag.
 pub enum Paint
   Fill(Color)
@@ -90,9 +91,22 @@ pub enum Paint
   BorderBottom(Length, Color)
   BorderLeft(Length, Color)
   Shadow({x: Length, y: Length, blur: Length, spread: Length, color: Color})
+  Shader(string, [ShaderArg])
 end
 
---- How a property glides to a new value (M6, ADR 0077): the springs `Smooth`, `Snappy` and `Bouncy` (500 ms, bounce 0.0,
+--- One parameter of a shader paint, as the checker passes it: the name of a member of the shader's `Params` and its
+--- value. Written by `Shader(PATH, PARAMS)` only; the user does not write this value. The order of the variants is
+--- fixed: the UI reads them by tag.
+pub enum ShaderArg
+  FloatArg(string, float)
+  LengthArg(string, Length)
+  IntArg(string, int)
+  BoolArg(string, bool)
+  ColorArg(string, Color)
+end
+
+--- How a property glides to a new value (M6, ADR 0077): the springs `Smooth`, `Snappy` and `Bouncy` (500 ms, bounce
+--- 0.0,
 --- 0.15, 0.3) or a spring of its own, a curve over a duration, or a motion after a delay. The order of the variants is
 --- fixed: the UI reads them by tag.
 pub enum Motion

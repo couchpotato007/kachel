@@ -77,6 +77,21 @@ pub(crate) enum Step {
         offset: [i32; 2],
         opacity: f32,
     },
+    /// A `Shader` paint: one step, drawn over its box (ADR 0079).
+    Shader(ShaderDraw),
+}
+
+/// One `Shader` paint in device pixels: its box `rect`, the radius of its corners, its opacity, the scale of the list
+/// (device pixels per logical pixel, so the shader reads `pos` and `size` in logical pixels), its compiled file and its
+/// parameter block.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct ShaderDraw {
+    pub(crate) rect: [f32; 4],
+    pub(crate) radius: f32,
+    pub(crate) opacity: f32,
+    pub(crate) scale: f32,
+    pub(crate) shader: Arc<kachel_shader::Compiled>,
+    pub(crate) params: Vec<u8>,
 }
 
 /// The geometry of a list: the steps in paint order, in device pixels (a radius is clamped to half the smaller side
@@ -179,6 +194,17 @@ pub(crate) fn plan(list: &DrawList) -> Vec<Step> {
             }
             Command::Layer { layer, offset, opacity } => {
                 steps.push(Step::Layer { layer: layer.clone(), offset: *offset, opacity: *opacity });
+            }
+            Command::Shader { rect: [x, y, w, h], radius, shader, params, opacity } => {
+                let r = radius.clamp(0.0, (w.min(*h) / 2.0).max(0.0));
+                steps.push(Step::Shader(ShaderDraw {
+                    rect: [x * s, y * s, w * s, h * s],
+                    radius: r * s,
+                    opacity: *opacity,
+                    scale: s,
+                    shader: shader.clone(),
+                    params: params.clone(),
+                }));
             }
             Command::Text { text, x, y, size, weight, color } => {
                 let size = size.max(MIN_TEXT_SIZE);
@@ -330,6 +356,80 @@ pub struct Gpu {
     layers: HashMap<(usize, wgpu::TextureFormat), LayerTexture>,
     /// The number of layer textures drawn so far (tests).
     layer_draws: u64,
+    /// The pipeline of each shader file, per texture format (ADR 0079), made at its first use.
+    shader_pipelines: HashMap<(u64, wgpu::TextureFormat), ShaderPipeline>,
+    /// The frames rendered so far; a shader pipeline unused for `SHADER_IDLE_FRAMES` frames is dropped.
+    frame: u64,
+}
+
+/// A pipeline of a `Shader` file in one texture format, with the frame it was last used in.
+struct ShaderPipeline {
+    pipeline: wgpu::RenderPipeline,
+    used: u64,
+}
+
+/// The frames a shader pipeline is kept after its last use (ADR 0079).
+const SHADER_IDLE_FRAMES: u64 = 256;
+
+/// The uniform of a `Shader` draw, as `KachelDraw` in the generated WGSL: the box in device pixels, `style` (the radius
+/// in device pixels, the opacity, the scale), and the surface size in device pixels, as three vectors of four f32.
+fn shader_draw_bytes(draw: &ShaderDraw, width: u32, height: u32) -> Vec<u8> {
+    let rect = draw.rect;
+    let style = [draw.radius, draw.opacity, draw.scale, 0.0];
+    let surface = [width as f32, height as f32, 0.0, 0.0];
+    [rect, style, surface].iter().flatten().flat_map(|v| v.to_ne_bytes()).collect()
+}
+
+/// The blend of a premultiplied colour over what is drawn (the quads' blend).
+fn premultiplied_blend() -> wgpu::BlendState {
+    let over = wgpu::BlendComponent {
+        src_factor: wgpu::BlendFactor::One,
+        dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
+        operation: wgpu::BlendOperation::Add,
+    };
+    wgpu::BlendState { color: over, alpha: over }
+}
+
+impl ShaderPipeline {
+    /// The pipeline of a compiled file: its vertex stage draws the box, its fragment stage paints it (ADR 0079). The
+    /// layout is derived from the shader, so a file without parameters has no parameter block.
+    fn new(
+        device: &wgpu::Device,
+        shader: &kachel_shader::Compiled,
+        format: wgpu::TextureFormat,
+        used: u64,
+    ) -> ShaderPipeline {
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("shader"),
+            source: wgpu::ShaderSource::Wgsl(shader.wgsl.as_str().into()),
+        });
+        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("shader"),
+            layout: None,
+            vertex: wgpu::VertexState {
+                module: &module,
+                entry_point: Some("kachel_vertex"),
+                compilation_options: Default::default(),
+                buffers: &[],
+            },
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: &module,
+                entry_point: Some("kachel_fragment"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format,
+                    blend: Some(premultiplied_blend()),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            multiview_mask: None,
+            cache: None,
+        });
+        ShaderPipeline { pipeline, used }
+    }
 }
 
 /// The texture of one layer in one texture format, kept while the layer is alive (ADR 0078, M7-05). The `Weak` keeps
@@ -548,6 +648,8 @@ impl Gpu {
             layer_pipeline_layout,
             layers: HashMap::new(),
             layer_draws: 0,
+            shader_pipelines: HashMap::new(),
+            frame: 0,
         })
     }
 
@@ -681,6 +783,7 @@ impl Gpu {
     ) -> Result<(), crate::RenderError> {
         self.shaped.begin_frame();
         self.free_layers();
+        self.frame += 1;
         // Each layer of the list is drawn into its texture first, unless its texture is kept (ADR 0078, M7-05).
         for command in &list.commands {
             if let Command::Layer { layer, .. } = command {
@@ -689,7 +792,11 @@ impl Gpu {
                 }
             }
         }
-        self.draw_list(list, fs, view, format)
+        let drawn = self.draw_list(list, fs, view, format);
+        // A shader pipeline that no list used for `SHADER_IDLE_FRAMES` frames is dropped (ADR 0079).
+        let frame = self.frame;
+        self.shader_pipelines.retain(|_, pipeline| frame - pipeline.used < SHADER_IDLE_FRAMES);
+        drawn
     }
 
     /// Drops the textures of the layers that are gone (no `Arc` of them is alive). `render_into` does this before each
@@ -833,6 +940,46 @@ impl Gpu {
             }
         }
 
+        // The pipeline of each shader, made at its first use; one bind group per shader step, in paint order (ADR
+        // 0079).
+        let frame = self.frame;
+        for step in &steps {
+            if let Step::Shader(draw) = step {
+                let pipeline = self
+                    .shader_pipelines
+                    .entry((draw.shader.hash, format))
+                    .or_insert_with(|| ShaderPipeline::new(&self.device, &draw.shader, format, frame));
+                pipeline.used = frame;
+            }
+        }
+        let mut shader_binds: Vec<wgpu::BindGroup> = Vec::new();
+        for step in &steps {
+            if let Step::Shader(draw) = step {
+                let layout = self.shader_pipelines[&(draw.shader.hash, format)].pipeline.get_bind_group_layout(0);
+                let uniform = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: Some("shader draw"),
+                    contents: &shader_draw_bytes(draw, w, h),
+                    usage: wgpu::BufferUsages::UNIFORM,
+                });
+                let parameters = (!draw.params.is_empty()).then(|| {
+                    self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                        label: Some("shader parameters"),
+                        contents: &draw.params,
+                        usage: wgpu::BufferUsages::UNIFORM,
+                    })
+                });
+                let mut entries = vec![wgpu::BindGroupEntry { binding: 0, resource: uniform.as_entire_binding() }];
+                if let Some(parameters) = &parameters {
+                    entries.push(wgpu::BindGroupEntry { binding: 1, resource: parameters.as_entire_binding() });
+                }
+                shader_binds.push(self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("shader"),
+                    layout: &layout,
+                    entries: &entries,
+                }));
+            }
+        }
+
         let globals = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("globals"),
             contents: &quad_bytes_of_vector([w as f32, h as f32, 0.0, 0.0]),
@@ -849,7 +996,7 @@ impl Gpu {
             .iter()
             .filter_map(|step| match step {
                 Step::Quads(quads) => Some(quads.as_slice()),
-                Step::Text(_) | Step::Layer { .. } => None,
+                Step::Text(_) | Step::Layer { .. } | Step::Shader(_) => None,
             })
             .flatten()
             .copied()
@@ -882,6 +1029,7 @@ impl Gpu {
             let mut run_index = 0;
             let mut first_quad = 0;
             let mut layer_index = 0;
+            let mut shader_index = 0;
             for step in &steps {
                 match step {
                     Step::Quads(quads) => {
@@ -909,6 +1057,13 @@ impl Gpu {
                             .render(&target.atlas, &self.viewport, &mut pass)
                             .map_err(|e| crate::RenderError::Text(e.to_string()))?;
                         run_index += 1;
+                    }
+                    Step::Shader(draw) => {
+                        let pipeline = &self.shader_pipelines[&(draw.shader.hash, format)].pipeline;
+                        pass.set_pipeline(pipeline);
+                        pass.set_bind_group(0, &shader_binds[shader_index], &[]);
+                        pass.draw(0..6, 0..1);
+                        shader_index += 1;
                     }
                 }
             }
@@ -1080,6 +1235,7 @@ mod tests {
                 Step::Text(runs) if runs.len() == 1 => "text",
                 Step::Text(_) => "many texts",
                 Step::Layer { .. } => "layer",
+                Step::Shader(_) => "shader",
             })
             .collect();
         assert_eq!(kinds, ["quad", "text", "quad"]);
@@ -1315,6 +1471,92 @@ mod tests {
 }
 
 #[cfg(test)]
+mod shader_draw_tests {
+    use super::*;
+    use crate::paint::Layer;
+    use crate::with_gpu;
+    use kachel_shader::{compile, Use};
+
+    const SIZE: u32 = 20;
+
+    /// A shader that paints opaque red everywhere in its box.
+    fn red() -> Arc<kachel_shader::Compiled> {
+        Arc::new(
+            compile("fn paint(in: Input) -> vec4f { return vec4f(1.0, 0.0, 0.0, 1.0); }\n", Use::Paint).expect("valid"),
+        )
+    }
+
+    fn shader_command(opacity: f32) -> Command {
+        Command::Shader { rect: [2.0, 2.0, 12.0, 12.0], radius: 0.0, shader: red(), params: Vec::new(), opacity }
+    }
+
+    fn surface(commands: Vec<Command>) -> DrawList {
+        DrawList { width: SIZE, height: SIZE, scale: 1.0, background: [0; 4], commands }
+    }
+
+    fn on_lavapipe<R>(f: impl FnOnce(&mut Gpu) -> Result<R, RenderError>) -> Result<R, RenderError> {
+        crate::use_lavapipe();
+        with_gpu(Gpu::new, f)
+    }
+
+    fn pixel_of(pixels: &[u8], x: u32, y: u32) -> [u8; 4] {
+        let i = ((y * SIZE + x) * 4) as usize;
+        pixels[i..i + 4].try_into().expect("four bytes")
+    }
+
+    /// A shader is one step of its own, between the quads around it, in paint order.
+    #[test]
+    fn a_shader_is_one_step_between_the_quads_around_it() {
+        let rect = Command::Rect { rect: [0.0, 0.0, 5.0, 5.0], radius: 0.0, color: [0, 0, 0, 255] };
+        let list = surface(vec![rect.clone(), shader_command(1.0), rect]);
+        let kinds: Vec<&str> = plan(&list)
+            .iter()
+            .map(|step| match step {
+                Step::Quads(_) => "quads",
+                Step::Shader(_) => "shader",
+                Step::Text(_) => "text",
+                Step::Layer { .. } => "layer",
+            })
+            .collect();
+        assert_eq!(kinds, ["quads", "shader", "quads"]);
+    }
+
+    /// The fragment stage paints the box with the colour of the shader, premultiplied, and the opacity of the command.
+    #[test]
+    fn a_shader_paints_its_box_premultiplied_by_its_opacity() {
+        let mut fs = crate::font_system();
+        on_lavapipe(|gpu| {
+            let frame = gpu.render(&surface(vec![shader_command(0.5)]), &mut fs)?;
+            let inside = pixel_of(&frame.pixels, 8, 8);
+            assert!(
+                inside[0].abs_diff(128) <= 1 && inside[1] == 0 && inside[2] == 0 && inside[3].abs_diff(128) <= 1,
+                "{inside:?}"
+            );
+            assert_eq!(pixel_of(&frame.pixels, 0, 0), [0; 4], "nothing outside the box");
+            Ok(())
+        })
+        .expect("the GPU draws");
+    }
+
+    /// A shader inside a layer is drawn as it is drawn directly.
+    #[test]
+    fn a_shader_inside_a_layer_is_drawn_as_it_is_drawn_directly() {
+        let mut fs = crate::font_system();
+        let content = surface(vec![shader_command(1.0)]);
+        on_lavapipe(|gpu| {
+            let direct = gpu.render(&content, &mut fs)?.pixels;
+            let layer = Arc::new(Layer { list: content.clone() });
+            let layered =
+                gpu.render(&surface(vec![Command::Layer { layer, offset: [0, 0], opacity: 1.0 }]), &mut fs)?.pixels;
+            let worst = direct.iter().zip(&layered).map(|(a, b)| a.abs_diff(*b)).max().unwrap_or(0);
+            assert!(worst <= 1, "the layer draws the shader as its list does: {worst}");
+            Ok(())
+        })
+        .expect("the GPU draws");
+    }
+}
+
+#[cfg(test)]
 mod layer_tests {
     use super::*;
     use crate::paint::{Layer, Painter};
@@ -1462,6 +1704,7 @@ mod layer_tests {
                 Step::Quads(_) => "quads",
                 Step::Text(_) => "text",
                 Step::Layer { .. } => "layer",
+                Step::Shader(_) => "shader",
             })
             .collect();
         assert_eq!(kinds, ["quads", "layer", "quads"]);

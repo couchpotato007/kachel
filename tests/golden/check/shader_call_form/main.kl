@@ -1,0 +1,9 @@
+-- E0339: the path is a computed value, and `Shader` is used without its call.
+component Computed()
+  let name = "gloss.wgsl"
+  Box { paint = [Shader(name, {strength = 0.5, tint = #ff0000ff})] }
+end
+
+component Bare()
+  Box { paint = [Shader] }
+end

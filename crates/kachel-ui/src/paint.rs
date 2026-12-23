@@ -2,7 +2,12 @@
 //! tag, as the other prelude enums are. The paints are drawn in the box from the first to the last; they take no room in the
 //! layout.
 
-use kachel_ir::Owned;
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use kachel_ir::{text_of, Owned};
+use kachel_render::paint::ShaderValue;
+use kachel_shader::Compiled;
 use serde_json::{json, Value as Json};
 
 use crate::look::Plain;
@@ -20,7 +25,13 @@ pub enum PaintItem {
     Border { widths: [f32; 4], color: [u8; 4] },
     /// `Shadow({x, y, blur, spread, color})`, outside the box.
     Shadow { x: f32, y: f32, blur: f32, spread: f32, color: [u8; 4] },
+    /// `Shader(PATH, PARAMS)` (M7, ADR 0079): the compiled file `shader` of the path `file`, drawn with `args`, the
+    /// values of its parameters by name.
+    Shader { file: String, shader: Arc<Compiled>, args: Vec<(String, ShaderValue)> },
 }
+
+/// The compiled shader files of a program, by the path as written in `Shader(PATH)` (ADR 0079).
+pub type Shaders = BTreeMap<String, Arc<Compiled>>;
 
 /// The renderer's direction of each variant of the prelude's `Direction`, in order: `Up` 0 -> 0, `Down` 1 -> 4, `ToLeft` 2 -> 6,
 /// `ToRight` 3 -> 2, `ToTopLeft` 4 -> 7, `ToTopRight` 5 -> 1, `ToBottomLeft` 6 -> 5, `ToBottomRight` 7 -> 3.
@@ -46,7 +57,9 @@ pub fn same_shape(a: &[PaintItem], b: &[PaintItem]) -> bool {
         && a.iter().zip(b).all(|(x, y)| match (x, y) {
             (PaintItem::Fill(_), PaintItem::Fill(_))
             | (PaintItem::Border { .. }, PaintItem::Border { .. })
-            | (PaintItem::Shadow { .. }, PaintItem::Shadow { .. }) => true,
+            | (PaintItem::Shadow { .. }, PaintItem::Shadow { .. })
+            // Gliding between shader paints is not done yet (#172): the new paint is shown at once.
+            | (PaintItem::Shader { .. }, PaintItem::Shader { .. }) => true,
             (PaintItem::Gradient { stops: s, .. }, PaintItem::Gradient { stops: t, .. }) => s.len() == t.len(),
             _ => false,
         })
@@ -101,12 +114,58 @@ pub fn layer_json(item: &PaintItem) -> Json {
         PaintItem::Shadow { x, y, blur, spread, color } => {
             json!({"Shadow": {"x": x, "y": y, "blur": blur, "spread": spread, "color": hex(*color)}})
         }
+        PaintItem::Shader { file, args, .. } => shader_json(file, args),
+    }
+}
+
+/// The scene form of a shader paint (ADR 0079): `{"Shader": {"file", "params", "state"}}`, the parameters by name. The
+/// scene of a layer and the props of the scene use this one function.
+pub fn shader_json(file: &str, args: &[(String, ShaderValue)]) -> Json {
+    let params: serde_json::Map<String, Json> =
+        args.iter().map(|(name, value)| (name.clone(), value_json(value))).collect();
+    json!({"Shader": {"file": file, "params": params, "state": "ready"}})
+}
+
+/// The scene form of a `Paint` value that is a `Shader` (tag 8, as `paint_one` reads it), or `None` for another paint.
+pub(crate) fn shader_scene(value: &Owned) -> Option<Json> {
+    if value.tag() != 8 {
+        return None;
+    }
+    let payload = value.payload();
+    let file = text_of(payload.first()?)?.to_string();
+    let list = payload.get(1)?;
+    let args: Vec<(String, ShaderValue)> = (0..list.array_len()).filter_map(|i| shader_arg(&list.element(i))).collect();
+    Some(shader_json(&file, &args))
+}
+
+/// A shader parameter as the scene shows it: a number, a bool, or a colour as the other paints show it.
+fn value_json(value: &ShaderValue) -> Json {
+    match value {
+        ShaderValue::Float(v) | ShaderValue::Length(v) => json!(v),
+        ShaderValue::Int(v) => json!(v),
+        ShaderValue::Bool(v) => json!(v),
+        ShaderValue::Color(c) => json!(hex(*c)),
     }
 }
 
 /// The paints of a `[Paint]` value, in order. A value that is not a `Paint` is left out.
-pub(crate) fn paints(list: &Owned) -> Vec<PaintItem> {
-    (0..list.array_len()).filter_map(|i| paint_one(&list.element(i))).collect()
+pub(crate) fn paints(list: &Owned, shaders: &Shaders) -> Vec<PaintItem> {
+    (0..list.array_len()).filter_map(|i| paint_one(&list.element(i), shaders)).collect()
+}
+
+/// One `ShaderArg` value (M7, ADR 0079): its name and its value, read by its tag (the order of `ShaderArg`).
+fn shader_arg(value: &Owned) -> Option<(String, ShaderValue)> {
+    let payload = value.payload();
+    let name = text_of(payload.first()?)?.to_string();
+    let scalar = payload.get(1)?.words()[0];
+    let arg = match value.tag() {
+        0 => ShaderValue::Float(f64::from_bits(scalar) as f32),
+        1 => ShaderValue::Length(f64::from_bits(scalar) as f32),
+        2 => ShaderValue::Int(scalar as i64),
+        3 => ShaderValue::Bool(scalar != 0),
+        _ => ShaderValue::Color((scalar as u32).to_le_bytes()),
+    };
+    Some((name, arg))
 }
 
 /// A `Length` payload as pixels.
@@ -121,7 +180,7 @@ fn color(value: &Owned) -> [u8; 4] {
 
 /// One `Paint` value, read by its tag. The payloads are read as the other prelude values are: a `Length` is its float bits, a
 /// `Color` its word, a `Direction` its tag, a list its elements, a record its fields.
-fn paint_one(value: &Owned) -> Option<PaintItem> {
+fn paint_one(value: &Owned, shaders: &Shaders) -> Option<PaintItem> {
     let payload = value.payload();
     match value.tag() {
         0 => Some(PaintItem::Fill(color(payload.first()?))),
@@ -153,6 +212,13 @@ fn paint_one(value: &Owned) -> Option<PaintItem> {
                 color: color(&record.field("color")),
             })
         }
+        8 => {
+            let file = text_of(payload.first()?)?.to_string();
+            let shader = shaders.get(&file)?.clone();
+            let list = payload.get(1)?;
+            let args = (0..list.array_len()).filter_map(|i| shader_arg(&list.element(i))).collect();
+            Some(PaintItem::Shader { file, shader, args })
+        }
         _ => None,
     }
 }
@@ -182,7 +248,17 @@ mod tests {
             .collect();
         assert_eq!(
             variants,
-            ["Fill", "Gradient", "Border", "BorderTop", "BorderRight", "BorderBottom", "BorderLeft", "Shadow"],
+            [
+                "Fill",
+                "Gradient",
+                "Border",
+                "BorderTop",
+                "BorderRight",
+                "BorderBottom",
+                "BorderLeft",
+                "Shadow",
+                "Shader"
+            ],
             "the paint arms of `paint_one` must match the variants of `Paint`"
         );
     }
@@ -234,5 +310,43 @@ mod tests {
             "`DIRECTIONS` must follow the variants of `Direction`"
         );
         assert_eq!(super::DIRECTIONS, [0, 4, 6, 2, 7, 1, 5, 3]);
+    }
+}
+
+#[cfg(test)]
+mod shader_tests {
+    use super::*;
+    use kachel_render::paint::ShaderValue;
+    use kachel_shader::{compile, Use};
+
+    fn gloss() -> PaintItem {
+        let text = "struct Params {\n    strength: f32,\n    tint: vec4f,\n}\n\
+                    fn paint(in: Input, p: Params) -> vec4f { return p.tint * p.strength; }\n";
+        PaintItem::Shader {
+            file: "gloss.wgsl".into(),
+            shader: Arc::new(compile(text, Use::Paint).expect("a valid shader")),
+            args: vec![
+                ("strength".into(), ShaderValue::Float(0.5)),
+                ("tint".into(), ShaderValue::Color([255, 0, 0, 128])),
+            ],
+        }
+    }
+
+    /// A shader is shown with its file, its parameters by name (colours as the other paints show them) and its state.
+    #[test]
+    fn a_shader_is_shown_with_its_file_parameters_and_state() {
+        assert_eq!(
+            layer_json(&gloss()),
+            json!({"Shader": {"file": "gloss.wgsl", "params": {"strength": 0.5, "tint": "#ff000080"},
+                "state": "ready"}})
+        );
+    }
+
+    /// Gliding between shader paints of the same file is not done yet (M7-06, #172): the new paint is shown at once.
+    #[test]
+    fn two_shader_paints_jump_to_the_new_one() {
+        let (a, b) = (gloss(), gloss());
+        assert!(same_shape(std::slice::from_ref(&a), std::slice::from_ref(&b)));
+        assert_eq!(glide(std::slice::from_ref(&a), std::slice::from_ref(&b), 0.5), vec![b]);
     }
 }

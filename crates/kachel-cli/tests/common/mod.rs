@@ -111,6 +111,27 @@ pub fn check_blocks(label: &str, text: &str, dir: &std::path::Path) -> Vec<Strin
     let blocks = blocks(text);
     let stem: String = label.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect();
     let mut failures = Vec::new();
+    // The files of a guide live in a directory of their own, so that `Shader("NAME")` finds the `wgsl file=NAME` block
+    // of the same guide and no other guide's file of that name.
+    let dir = dir.join(&stem);
+    std::fs::create_dir_all(&dir).expect("the guide directory");
+    let mut written: Vec<String> = Vec::new();
+    for block in &blocks {
+        let words: Vec<&str> = block.info.split_whitespace().collect();
+        if words.first() != Some(&"wgsl") {
+            continue;
+        }
+        // A `wgsl` block without `file=` is documentation only; with it, its text is the file of that name.
+        let Some(name) = words.iter().find_map(|w| w.strip_prefix("file=")) else {
+            continue;
+        };
+        if written.iter().any(|w| w == name) {
+            failures.push(format!("{label}:{}: `{name}` is written by two `wgsl` blocks", block.line));
+            continue;
+        }
+        std::fs::write(dir.join(name), &block.body).expect("write the shader file");
+        written.push(name.to_string());
+    }
     for (i, block) in blocks.iter().enumerate() {
         let words: Vec<&str> = block.info.split_whitespace().collect();
         if words.first() != Some(&"kachel") {

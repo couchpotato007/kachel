@@ -659,6 +659,7 @@ mod tests {
             tests: Vec::new(),
             components: Vec::new(),
             sources: Vec::new(),
+            shaders: Default::default(),
         }
     }
 
@@ -1057,6 +1058,7 @@ mod tests {
             tests: Vec::new(),
             components: Vec::new(),
             sources: Vec::new(),
+            shaders: Default::default(),
         }
     }
 
@@ -1451,6 +1453,7 @@ mod tests {
             tests: Vec::new(),
             components: Vec::new(),
             sources: Vec::new(),
+            shaders: Default::default(),
         };
         let mono = kachel_ir::monomorphize(&program, &[]);
         let compiled = Compiled::compile(&mono).expect("the program compiles");
@@ -1885,6 +1888,7 @@ mod tests {
             tests: Vec::new(),
             components: Vec::new(),
             sources: Vec::new(),
+            shaders: Default::default(),
         };
         let caller_start = kachel_rt::live_objects();
         let mono = kachel_ir::monomorphize(&program, &[]);
@@ -2186,6 +2190,7 @@ mod tests {
             tests: Vec::new(),
             components: Vec::new(),
             sources: Vec::new(),
+            shaders: Default::default(),
         }
     }
 

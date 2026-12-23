@@ -1296,6 +1296,118 @@ Corrected: no motion on the property that does not glide.
 ",
     },
     CodeInfo {
+        code: "E0336",
+        title: "a shader file cannot be read",
+        explain: "\
+E0336: a shader file cannot be read
+
+`Shader(PATH, PARAMS)` names a `.wgsl` file relative to the project root, as an import names a package. The file is
+missing, unreadable, or not UTF-8: the reason follows the message, and the error is at the path. The call still has
+the type `Paint`, so the rest of the program is checked.
+
+Wrong: `gloss.wgsl` is not in the project.
+
+    component Panel()
+      Box { paint = [Shader(\"gloss.wgsl\", {strength = 0.5})] }
+    end
+
+Corrected: the file is in the project root, with the spelling of the call.
+",
+    },
+    CodeInfo {
+        code: "E0337",
+        title: "a WGSL error in a shader file",
+        explain: "\
+E0337: a WGSL error in a shader file
+
+The shader file is not valid WGSL, or naga's validation refuses it: a syntax error, an unknown type, a type that does
+not match. The error is reported in the `.wgsl` file, at its line and column in that file (Kachel's own declarations
+come after the file's text, so its lines stay). Reported once per file, however many calls name it.
+
+Wrong: a missing `;` is not a WGSL expression.
+
+    fn paint(in: Input, p: Params) -> vec4f {
+      let gloss = p.strength +;
+      return p.tint * gloss;
+    }
+
+Corrected: the expression is complete.
+
+    fn paint(in: Input, p: Params) -> vec4f {
+      let gloss = p.strength;
+      return p.tint * gloss;
+    }
+",
+    },
+    CodeInfo {
+        code: "E0338",
+        title: "a shader parameter is missing, unknown or of the wrong type",
+        explain: "\
+E0338: a shader parameter is missing, unknown or of the wrong type
+
+The record of `Shader(PATH, PARAMS)` must give every field of the file's `Params` struct, with the type the field
+takes: `f32` a `float` or a `Length`, `i32` an `int`, `u32` a `bool`, `vec4f` a `Color`. A field the struct does not
+have is named with the closest name. A missing parameter is reported at the record (at the call when there is no
+record).
+
+Wrong: `strenght` is not a parameter of the file, and `strength` takes a float, not a Color.
+
+    component Panel()
+      Box { paint = [Shader(\"gloss.wgsl\", {strength = #ff0000ff, strenght = 1.0})] }
+    end
+
+Corrected: the names and types of `Params`.
+
+    component Panel()
+      Box { paint = [Shader(\"gloss.wgsl\", {strength = 0.5, tint = #ff0000ff})] }
+    end
+",
+    },
+    CodeInfo {
+        code: "E0339",
+        title: "a shader call is written in a form that is not allowed",
+        explain: "\
+E0339: a shader call is written in a form that is not allowed
+
+`Shader` takes a string literal without interpolation as its path, optionally a record literal as its parameters, and
+it is always called: `Shader(\"file.wgsl\")` or `Shader(\"file.wgsl\", {...})`. A computed path, a parameter that is
+not a record literal, the wrong number of arguments and a bare `Shader` are refused.
+
+Wrong: the path is a variable, and `Shader` is not called.
+
+    component Panel()
+      let name = \"gloss.wgsl\"
+      Box { paint = [Shader(name, {strength = 0.5, tint = #ff0000ff})] }
+    end
+
+Corrected: the path is written in the call.
+
+    component Panel()
+      Box { paint = [Shader(\"gloss.wgsl\", {strength = 0.5, tint = #ff0000ff})] }
+    end
+",
+    },
+    CodeInfo {
+        code: "E0340",
+        title: "a shader file is not of the kind it is used as",
+        explain: "\
+E0340: a shader file is not of the kind it is used as
+
+A file used by `Shader` in a paint has the function `paint`, and no `effect`; in an effect it has `effect`, and no
+`paint`. Also refused: a binding (`@group`, `@binding`), an entry point (`@vertex`, `@fragment`, `@compute`), a name
+Kachel uses (`Input`, `content`, any `kachel_*` name), and a `paint` whose signature is not `fn paint(in: Input, p:
+Params) -> vec4f`. The error names the function or the declaration in the `.wgsl` file.
+
+Wrong: the file has only `effect`, and it is used as a paint.
+
+    fn effect(in: Input, p: Params) -> vec4f { ... }
+
+Corrected: a paint has the function `paint`.
+
+    fn paint(in: Input, p: Params) -> vec4f { ... }
+",
+    },
+    CodeInfo {
         code: "E0310",
         title: "type does not support operator",
         explain: "\

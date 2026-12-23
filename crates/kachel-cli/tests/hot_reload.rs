@@ -24,6 +24,8 @@ const CLOCK: &str = r#"{"start": "2026-12-19T10:00:00Z", "until": "2026-12-19T10
 const EXAMPLE_MAIN: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/bar/main.kl"));
 const EXAMPLE_BAR: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/bar/bar.kl"));
 const EXAMPLE_CALENDAR: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/bar/calendar.kl"));
+/// The shader file of the example bar (ADR 0079): the bar draws its gloss from it, so a scratch copy needs it too.
+const EXAMPLE_GLOSS: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/bar/gloss.wgsl"));
 
 /// A scratch directory of one test on one backend. Its name is short: a Unix socket path has a length limit.
 fn scratch(name: &str, backend: &str) -> PathBuf {
@@ -63,6 +65,18 @@ const CALL_REFUSED: &str = "  let n = refused()\n";
 fn text_bar(text: &str) -> String {
     bar(&format!("component Bar()\n  Text {{ text = \"{text}\" }}\nend\n"), "Bar {}")
 }
+
+/// A bar with a grey box, and after its fill `extra` (a paint, written with its leading comma, or nothing).
+fn shader_bar(extra: &str) -> String {
+    bar(
+        &format!("component Bar()\n  Box {{ id = \"badge\", width = 40px, height = 20px, paint = [Fill(#111111ff){extra}] }}\nend\n"),
+        "Bar {}",
+    )
+}
+
+/// The file of a shader paint that an edit adds: a tint times a strength, as the `Params` of the file say.
+const ADDED_SHADER: &str = "struct Params {\n    strength: f32,\n    tint: vec4f,\n}\n\n\
+                            fn paint(in: Input, p: Params) -> vec4f {\n    return p.tint * p.strength;\n}\n";
 
 /// A bar whose one text is the seconds of the clock, which the clock updates (as the ticker of the event loop tests does).
 fn seconds_bar() -> String {
@@ -216,12 +230,32 @@ impl Shell {
         }
         texts
     }
+
+    /// The `Shader` paints of the surfaces in the tree, in the scene form (`{file, params, state}`, ADR 0079).
+    fn shaders(&self) -> Vec<Json> {
+        let tree = self.call("tree", json!({}));
+        let mut shaders = Vec::new();
+        for scene in tree["surfaces"].as_object().into_iter().flat_map(|s| s.values()) {
+            collect_shaders(&scene["root"], &mut shaders);
+        }
+        shaders
+    }
 }
 
 impl Drop for Shell {
     fn drop(&mut self) {
         let _ = self.child.kill();
         let _ = self.child.wait();
+    }
+}
+
+/// The `Shader` values of a scene node and its children, as `Shell::shaders` gives them.
+fn collect_shaders(node: &Json, out: &mut Vec<Json>) {
+    if let Some(shader) = node.pointer("/props/paint").and_then(Json::as_array) {
+        out.extend(shader.iter().filter_map(|paint| paint.get("Shader").cloned()));
+    }
+    for child in node["children"].as_array().into_iter().flatten() {
+        collect_shaders(child, out);
     }
 }
 
@@ -263,6 +297,24 @@ fn an_edit_of_a_text_shows_in_the_next_tree(backend: &str) {
     shell.reload();
 
     assert_eq!(shell.texts(), vec!["two".to_string()], "the next tree shows the edit");
+}
+
+/// An edit of `main.kl` that adds a shader paint of a file that no program used before is shown after the reload (ADR 0079).
+/// The reload reads the program and the file it names; the file is not watched (#173).
+fn a_shader_added_by_an_edit_is_shown_after_the_reload(backend: &str) {
+    let dir = scratch("shader", backend);
+    let shell = Shell::start(&dir, &shader_bar(""), backend);
+    assert!(shell.shaders().is_empty(), "no shader before the edit");
+
+    fs::write(dir.join("added.wgsl"), ADDED_SHADER).expect("the shader file is written");
+    shell.edit(&shader_bar(", Shader(\"added.wgsl\", {strength = 0.5, tint = #ff0000ff})"));
+    shell.reload();
+
+    assert_eq!(
+        shell.shaders(),
+        vec![json!({"file": "added.wgsl", "params": {"strength": 0.5, "tint": "#ff0000ff"}, "state": "ready"})],
+        "the next tree shows the new shader with its file and parameters"
+    );
 }
 
 /// A bar with a `Counter` (whose state line is `state`) and a text `label` below it.
@@ -493,6 +545,7 @@ fn a_reload_of_one_file_of_the_example_bar_is_fast(backend: &str) {
     let dir = scratch("example_bar", backend);
     fs::write(dir.join("bar.kl"), EXAMPLE_BAR).expect("bar.kl is written");
     fs::write(dir.join("calendar.kl"), EXAMPLE_CALENDAR).expect("calendar.kl is written");
+    fs::write(dir.join("gloss.wgsl"), EXAMPLE_GLOSS).expect("gloss.wgsl is written");
     let shell = Shell::start(&dir, EXAMPLE_MAIN, backend);
     assert_eq!(shell.status()["ms"], Json::Null, "no reload has run yet");
 
@@ -518,6 +571,7 @@ fn a_reload_compiles_only_what_the_edit_changes(backend: &str) {
     let dir = scratch("compiled", backend);
     fs::write(dir.join("bar.kl"), EXAMPLE_BAR).expect("bar.kl is written");
     fs::write(dir.join("calendar.kl"), EXAMPLE_CALENDAR).expect("calendar.kl is written");
+    fs::write(dir.join("gloss.wgsl"), EXAMPLE_GLOSS).expect("gloss.wgsl is written");
     let shell = Shell::start(&dir, EXAMPLE_MAIN, backend);
     assert_eq!(shell.status()["compiled"], Json::Null, "no reload has run yet");
     // A comment after the code changes no instance.
@@ -803,4 +857,5 @@ on_both_backends!(
     a_reload_of_one_file_of_the_example_bar_is_fast,
     scripted_niri_events_and_the_fake_log_go_on_across_a_reload,
     a_reload_compiles_only_what_the_edit_changes,
+    a_shader_added_by_an_edit_is_shown_after_the_reload,
 );

@@ -6,7 +6,7 @@ use std::rc::Rc;
 use kachel_ir::{Owned, Ty};
 
 use crate::motion::Driver;
-use crate::paint::{self, PaintItem};
+use crate::paint::{self, PaintItem, Shaders};
 use crate::style::{Easing, ModifierKind};
 
 /// The value of a look property.
@@ -109,7 +109,7 @@ pub fn label_of(name: &str) -> Option<&'static str> {
 }
 
 /// The look value of a prop `label` of the program value `value`, by its type. A type the look does not hold is `None`.
-pub fn plain(label: &str, value: &Owned) -> Option<Plain> {
+pub fn plain(label: &str, value: &Owned, shaders: &Shaders) -> Option<Plain> {
     match value.info().ty() {
         Ty::Length => Some(Plain::Length(f64::from_bits(value.words()[0]) as f32)),
         Ty::Color => Some(Plain::Color((value.words()[0] as u32).to_le_bytes())),
@@ -117,7 +117,7 @@ pub fn plain(label: &str, value: &Owned) -> Option<Plain> {
         Ty::Float => Some(Plain::Float(f64::from_bits(value.words()[0]) as f32)),
         Ty::Bool => Some(Plain::Bool(value.words()[0] != 0)),
         Ty::Enum { .. } => Some(Plain::Tag(value.tag())),
-        Ty::Array(_) if label == "paint" => Some(Plain::Paint(paint::paints(value))),
+        Ty::Array(_) if label == "paint" => Some(Plain::Paint(paint::paints(value, shaders))),
         _ => None,
     }
 }
@@ -133,7 +133,7 @@ impl Look {
 
     /// The look of an element with the props `props`, read from their program values. The motions are the `$motion:`
     /// props.
-    pub fn of(props: &[(Rc<str>, Owned)]) -> Look {
+    pub fn of(props: &[(Rc<str>, Owned)], shaders: &Shaders) -> Look {
         let mut look = Look { motions: drivers(props), ..Look::default() };
         for (name, value) in props {
             if let Some((_, kind)) = BLOCKS.iter().find(|(block, _)| **block == **name) {
@@ -141,14 +141,14 @@ impl Look {
                 if let Ty::Record(fields, _) = value.info().ty() {
                     for (field, _) in fields {
                         let Some(label) = label_of(field) else { continue };
-                        if let Some(look_value) = plain(label, &value.field(field)) {
+                        if let Some(look_value) = plain(label, &value.field(field), shaders) {
                             block.push((label, look_value));
                         }
                     }
                 }
                 look.blocks.push((*kind, block));
             } else if let Some(label) = label_of(name) {
-                if let Some(look_value) = plain(label, value) {
+                if let Some(look_value) = plain(label, value, shaders) {
                     look.props.push((label, look_value));
                 }
             }
@@ -315,7 +315,7 @@ mod tests {
     fn a_block_keeps_its_own_properties() {
         let props: Vec<(Rc<str>, Owned)> =
             vec![("hover".into(), block(&[("padding", 6.0), ("nope", 1.0)])), ("pressed".into(), length(3.0))];
-        let look = Look::of(&props);
+        let look = Look::of(&props, &Default::default());
         assert_eq!(look.blocks.len(), 2);
         assert_eq!(look.blocks[0], (ModifierKind::Hover, vec![("padding", Plain::Length(6.0))]));
         assert_eq!(look.blocks[1], (ModifierKind::Pressed, Vec::new()));

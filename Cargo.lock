@@ -877,6 +877,7 @@ dependencies = [
  "kachel-diag",
  "kachel-rt",
  "kachel-sema",
+ "kachel-shader",
  "kachel-std",
  "kachel-syntax",
  "libc",
@@ -911,6 +912,7 @@ dependencies = [
  "cosmic-text",
  "fontdb",
  "glyphon",
+ "kachel-shader",
  "libloading",
  "png",
  "pollster",
@@ -934,9 +936,17 @@ name = "kachel-sema"
 version = "0.1.0"
 dependencies = [
  "kachel-diag",
+ "kachel-shader",
  "kachel-std",
  "kachel-syntax",
  "serde",
+]
+
+[[package]]
+name = "kachel-shader"
+version = "0.1.0"
+dependencies = [
+ "naga",
 ]
 
 [[package]]
@@ -960,6 +970,7 @@ dependencies = [
  "kachel-render",
  "kachel-rt",
  "kachel-sema",
+ "kachel-shader",
  "libc",
  "niri-ipc",
  "serde_json",

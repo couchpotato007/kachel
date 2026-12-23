@@ -97,6 +97,7 @@ the layout, a border neither: `padding` makes the room.
 | `Border(width, color)` | a border inside the box, on all sides |
 | `BorderTop`, `BorderRight`, `BorderBottom`, `BorderLeft` `(width, color)` | a border on one side |
 | `Shadow({x, y, blur, spread, color})` | a shadow outside the box; nothing of it shows under the box |
+| `Shader(PATH)`, `Shader(PATH, PARAMS)` | the box drawn by a WGSL file, with its parameters (ADR 0079) |
 
 - The `Direction` of a gradient is `Up`, `Down`, `ToLeft`, `ToRight`, `ToTopLeft`, `ToTopRight`, `ToBottomLeft` or
   `ToBottomRight`.
@@ -124,6 +125,63 @@ component Panes()
   }
 end
 ```
+
+
+### Shaders
+
+`Shader(PATH)` or `Shader(PATH, PARAMS)` draws the box with a WGSL file of the project. PATH is relative to the project
+root; an absolute path, or one that leaves the root with `..`, is E0336. The parameters are a record, each member given
+once and by name:
+
+```kachel check
+component Glow()
+  Box {
+    width = 120px, height = 60px, radius = 12px,
+    paint = [Fill(#1e293bff), Shader("gloss.wgsl", {strength = 0.6, tint = #38bdf8ff}), Border(1px, #e2e8f0ff)],
+  }
+end
+```
+
+```wgsl file=gloss.wgsl
+struct Params {
+    strength: f32,
+    tint: vec4f,
+}
+
+// A highlight that is strongest at the top of the box and fades to nothing at the bottom.
+fn paint(in: Input, p: Params) -> vec4f {
+    let gloss = p.strength * (1.0 - in.pos.y / in.size.y);
+    return p.tint * gloss;
+}
+```
+
+The file has the function `fn paint(in: Input, p: Params) -> vec4f`. `Params` is a struct whose members have
+these types:
+
+| WGSL member | Kachel value |
+| --- | --- |
+| `f32` | a `float`, or a `Length` (logical pixels) |
+| `i32` | an `int` |
+| `u32` | a `bool` (0 or 1 in the shader) |
+| `vec4f` | a `Color` |
+
+A file without parameters is `fn paint(in: Input) -> vec4f`, written `Shader(PATH)`. `Input` has these members:
+
+- `pos`: the position in the box, in logical pixels from its top-left corner;
+- `size`: the size of the box in logical pixels;
+- `scale`: device pixels per logical pixel;
+- `time`: 0 for now (animation comes with #172);
+- `pointer`: far away from the surface for now (the pointer comes with #172).
+
+Colours reach the shader premultiplied, and the element's opacity and rounded corners apply to the result. A shader
+paint does not glide yet: another file or other values are shown at once (#172). A change of the file while the shell
+runs is not watched yet (#173); an edit of the program that names it is reloaded.
+
+- E0336: a shader file cannot be read.
+- E0337: a WGSL error in a shader file.
+- E0338: a shader parameter is missing, unknown or of the wrong type.
+- E0339: a shader call is written in a form that is not allowed.
+- E0340: a shader file is not of the kind it is used as.
 
 ## Opacity and transforms
 

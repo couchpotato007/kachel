@@ -616,7 +616,7 @@ fn gliding_args(item: &PaintItem) -> &'static [&'static str] {
     match item {
         PaintItem::Fill(_) => &["color"],
         PaintItem::Border { .. } => &["width", "color"],
-        PaintItem::Gradient { .. } | PaintItem::Shadow { .. } => &[],
+        PaintItem::Gradient { .. } | PaintItem::Shadow { .. } | PaintItem::Shader { .. } => &[],
     }
 }
 
@@ -1984,7 +1984,7 @@ mod tests {
 
     /// A box whose colour is `color`, with the props `props` (its motion), and no children.
     fn node(color: [u8; 4], props: Vec<(Rc<str>, Owned)>) -> Node {
-        let look = Look::of(&props);
+        let look = Look::of(&props, &Default::default());
         let computed = Computed { color, ..style::NONE };
         let folded = style::Folded { computed, inherited: Vec::new(), inherit: style::Inherit::default() };
         let data = crate::NodeData { kind: Kind::Box, look, id: None, handlers: crate::Handlers::default() };
@@ -2227,7 +2227,7 @@ mod tests {
     /// A text `ident` with an `exiting` block that fades it to 0.5 (as a golden lifecycle case writes it) and no
     /// children.
     fn leaving_text(ident: &str) -> Node {
-        let look = Look::of(&[(label("exiting"), float_block(&[("opacity", 0.5)]))]);
+        let look = Look::of(&[(label("exiting"), float_block(&[("opacity", 0.5)]))], &Default::default());
         let data = crate::NodeData {
             kind: Kind::Text { text: ident.to_string() },
             look,
@@ -2313,7 +2313,7 @@ mod driver_tests {
 
     /// A box with the props `props`, hovered and pressed as given. It has no style and no children.
     fn boxed(props: Vec<(Rc<str>, Owned)>, hovered: bool, pressed: bool) -> Node {
-        let look = Look::of(&props);
+        let look = Look::of(&props, &Default::default());
         let data = crate::NodeData { kind: crate::Kind::Box, look, id: None, handlers: crate::Handlers::default() };
         let mut node = Node::new(Arc::from("0"), Arc::new(data), Vec::new());
         node.hovered = hovered;

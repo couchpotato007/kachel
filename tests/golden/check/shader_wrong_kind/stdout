@@ -1,0 +1,2 @@
+effect_only.wgsl:5:4: error[E0340]: no `paint` function; `effect` is for effects
+both.wgsl:9:4: error[E0340]: a shader file has either `paint` or `effect`, not both

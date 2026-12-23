@@ -93,7 +93,7 @@ fn read_source(path: &Path) -> Result<String, String> {
 }
 
 /// Joins display path pieces with `/`, skipping empty pieces.
-fn join_display(parts: &[&str]) -> String {
+pub(crate) fn join_display(parts: &[&str]) -> String {
     parts.iter().filter(|p| !p.is_empty()).map(|p| p.trim_end_matches('/')).collect::<Vec<_>>().join("/")
 }
 
@@ -118,7 +118,7 @@ fn kl_files(dir: &Path) -> io::Result<Vec<(String, Result<String, String>)>> {
 }
 
 /// Normalises an import path to a relative path with `/` separators, without `.` pieces.
-fn normal_path(path: &str) -> String {
+pub(crate) fn normal_path(path: &str) -> String {
     let mut parts: Vec<String> = Vec::new();
     for c in Path::new(path).components() {
         match c {

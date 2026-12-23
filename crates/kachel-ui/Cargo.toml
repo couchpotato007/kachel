@@ -8,6 +8,7 @@ calloop = "0.14"
 kachel-diag = { path = "../kachel-diag" }
 kachel-ir = { path = "../kachel-ir" }
 kachel-render = { path = "../kachel-render" }
+kachel-shader = { path = "../kachel-shader" }
 niri-ipc = "26.4"
 serde_json = { version = "1", features = ["preserve_order"] }
 libc = "0.2"

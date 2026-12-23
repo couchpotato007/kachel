@@ -61,6 +61,16 @@ fn paint(in: Input, p: Params) -> vec4f {
 - **Hot reload.** The watcher also follows the `.wgsl` files the program names. An error keeps the running version, as an error in a
   `.kl` file does (ADR 0034).
 
+- **Choices of the first implementation (M7-06, decided by Claude, for review).** An unsupported type in `Params` is
+  E0340 at the field. `Params` is the second argument; `fn paint(in: Input)` alone is the form without parameters, and a
+  record field given to it is E0338. A shader file is read once per analysis, and its error (E0337, E0340) is reported
+  once, in that file. A path that is absolute or leaves the project root with `..` is not read: E0336 at the call.
+  Imports accept `..`; `Shader` does not. The drawing (M7-06): a shader is one paint step with its own pipeline per file
+  and texture format, made at first use and dropped after 256 frames unused. Its uniform holds the box in device pixels,
+  the radius, the opacity, the scale and the surface size; its parameters are a second uniform (binding 1), absent
+  without parameters. A parameter block is padded to 16 bytes. A shader paint in a layer is drawn as it is drawn
+  directly. Gliding between shader paints (#172) is not done.
+
 ## Details of effects (M7, proposed)
 - `effect` is a property of every element that is not a surface, and takes a `Shader(...)` written directly. It is allowed in the
   modifier blocks. Between two effects of the same file the parameters glide; another file is switched at once.
