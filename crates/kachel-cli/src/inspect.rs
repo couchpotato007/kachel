@@ -47,12 +47,17 @@ pub fn inspect_command(args: InspectArgs) -> ExitCode {
         let message = "a METHOD is missing: `inspect METHOD [key=value ...]`";
         return crate::cli::usage("inspect", ErrorKind::MissingRequiredArgument, message);
     };
-    if method == "screenshot" && out.is_none() {
-        eprintln!("error[E0024]: `screenshot` writes its PNG to a file: give it `--out FILE`");
+    if (method == "screenshot" || method == "record") && out.is_none() {
+        eprintln!("error[E0024]: `{method}` writes its PNG to a file: give it `--out FILE`");
         return ExitCode::from(1);
     }
-    // A `wait` may run for its whole `timeout` before it answers (#122), so the read waits that long too.
-    let patience = if method == "wait" { params.get("timeout").and_then(Json::as_u64).unwrap_or(5_000) } else { 0 };
+    // A `wait` may run for its whole `timeout` before it answers (#122), so the read waits that long too. A `record` takes
+    // its frames on a software renderer, which may need two minutes (ADR 0085).
+    let patience = match method.as_str() {
+        "wait" => params.get("timeout").and_then(Json::as_u64).unwrap_or(5_000),
+        "record" => RECORD_PATIENCE_MS,
+        _ => 0,
+    };
     let request = json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": Json::Object(params)});
     let answer = resolve_socket(socket, pid).and_then(|path| call(&path, &request, patience));
     let response = match answer {
@@ -152,6 +157,9 @@ fn live_sockets(dir: &Path) -> Vec<PathBuf> {
     found
 }
 
+/// How long a `record` may take before its answer, in ms (ADR 0085): many frames on a software renderer.
+const RECORD_PATIENCE_MS: u64 = 120_000;
+
 /// Sends the request on the socket and reads the answer line, within 30 s and `patience` ms more (a `wait` answers after its
 /// timeout, #122). A socket that does not answer is E0013.
 pub(crate) fn call(path: &Path, request: &Json, patience: u64) -> Result<Json, Failure> {
@@ -216,6 +224,7 @@ fn show(method: &str, result: &Json, out: Option<&Path>) -> Result<String, Failu
             None => "clicked nothing\n".to_string(),
         },
         "state.set" => "ok\n".to_string(),
+        "record" => film_text(result, out)?,
         "clock.advance" => format!("advanced {}\n", result["advanced"]),
         "fake.log" => result.as_array().into_iter().flatten().map(|action| format!("{action}\n")).collect(),
         // One line per entry: `out` or `err`, then the text (#122). `--json` also gives `seq`, `time` and `next`.
@@ -229,6 +238,30 @@ fn show(method: &str, result: &Json, out: Option<&Path>) -> Result<String, Failu
             .collect(),
         _ => format!("{result}\n"),
     })
+}
+
+/// The text of a `record` (ADR 0085): the film strip is written to `out`, and one line tells its duration, frame times and
+/// surfaces. Nothing that changed writes no file.
+fn film_text(result: &Json, out: Option<&Path>) -> Result<String, Failure> {
+    if result["changed"].as_bool() == Some(false) {
+        return Ok("nothing changed\n".to_string());
+    }
+    let path = out.expect("the caller checked --out");
+    let bytes = kachel_ui::unbase64(result["png"].as_str().unwrap_or(""))
+        .ok_or_else(|| fail("E0013", "the film strip is not base64".into()))?;
+    fs::write(path, &bytes).map_err(|e| fail("E0013", format!("cannot write {}: {e}", path.display())))?;
+    let frames: Vec<String> = result["frames"].as_array().into_iter().flatten().map(|t| format!("{t}")).collect();
+    let surfaces: Vec<&str> =
+        result["surfaces"].as_array().into_iter().flatten().filter_map(|s| s["surface"].as_str()).collect();
+    Ok(format!(
+        "wrote {} ({}x{}): {} ms, frames at {} ms, changed: {}\n",
+        path.display(),
+        result["w"],
+        result["h"],
+        result["duration"],
+        frames.join(" "),
+        surfaces.join(", ")
+    ))
 }
 
 /// One line per node, indented by depth: `Type [x,y wxh] text=...` (the scene JSON of `kachel render`, ADR 0031).

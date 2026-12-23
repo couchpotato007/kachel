@@ -2771,6 +2771,26 @@ animation really is long.
 ",
     },
     CodeInfo {
+        code: "E0036",
+        title: "`record` needs a fake clock",
+        explain: "\
+E0036: `record` needs a fake clock: run with `--fake time=FILE`
+
+`record` (ADR 0085) takes the frames of an animation from the fake clock: the clock moves only when the inspector moves it,
+so the same action gives the same film strip on every run. On a real clock the shell moves on by itself, and the frames
+would differ from one run to the next. The action is not performed: nothing changes, and the error comes before it.
+
+Wrong: a shell started without a fake clock, and `record` on it.
+
+    inspect record do=click surface=bar-DP-1 node=0/0/2 --out strip.png
+
+Corrected: start the shell with a fake clock, and record on that.
+
+    kachel run --headless --inspect-socket PATH --fake time=clock.json main.kl
+    inspect record do=click surface=bar-HEADLESS-1 node=0/0/2 --out strip.png
+",
+    },
+    CodeInfo {
         code: "W0009",
         title: "shell.bar with a height below 1px",
         explain: "\

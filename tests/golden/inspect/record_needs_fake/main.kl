@@ -1,0 +1,5 @@
+import "kachel/shell"
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 30px}, Text { text = "bar" })
+end

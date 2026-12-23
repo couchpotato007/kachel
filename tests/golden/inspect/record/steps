@@ -1,0 +1,25 @@
+# The panel is closed at the start. Each click toggles it, so the steps alternate: open, close, open, close, open.
+# Opening a panel by a click: the frame before the click, the fade of the panel (200 ms) and the frame at rest, 12 frames.
+# `--json` gives the answer; it writes no file, but `--out` is still needed (as for `screenshot`): nothing.png must not exist.
+open_json: inspect --socket {socket} --json record do=click surface=bar-HEADLESS-1 node=0/0/0/0 --out nothing.png
+# Closing it: the panel stays in the strip while it fades out, until it is gone (`exiting`). The picture is written (text output).
+close_png: inspect --socket {socket} record do=click surface=bar-HEADLESS-1 node=0/0/0/0 --out close.png
+# Opening it again, from the same state: the same picture, byte for byte, as open-again.png.
+open_png: inspect --socket {socket} record do=click surface=bar-HEADLESS-1 node=0/0/0/0 --out open.png
+# The panel at rest, drawn by `screenshot` after the recording: its pixels are the last cell of open.png (the lists drawn later).
+panel_rest: inspect --socket {socket} screenshot surface=panel-2 --out panel-rest.png
+close_json: inspect --socket {socket} --json record do=click surface=bar-HEADLESS-1 node=0/0/0/0 --out nothing.png
+open_again: inspect --socket {socket} record do=click surface=bar-HEADLESS-1 node=0/0/0/0 --out open-again.png
+# A popup, with 4 frames: before, between and at rest.
+menu_four: inspect --socket {socket} --json record do=click surface=bar-HEADLESS-1 node=0/0/0/1/0 frames=4 --out nothing.png
+# A label that changes at once has no motion: two frames, before and after, both at 0 ms.
+label: inspect --socket {socket} --json record do=state.set path=Bar name=label value="two" --out nothing.png
+# A colour that eases (200 ms) with the state set by `do`, with 4 frames: before, two between and at rest.
+tone: inspect --socket {socket} --json record do=state.set path=Bar name=tone value=true frames=4 --out nothing.png
+# A click that changes nothing: `changed` is false, no picture is written.
+nothing: inspect --socket {socket} --json record do=click surface=bar-HEADLESS-1 node=0/0/0/4 --out nothing.png
+# Refused before anything is done: more than 48 frames, and an unknown action (nothing.png must not exist).
+! inspect --socket {socket} record do=click surface=bar-HEADLESS-1 node=0/0/0/0 frames=49 --out nothing.png
+! inspect --socket {socket} record do=wiggle --out nothing.png
+# A flicker that never rests: its motion ends with E0032 after 60 s of fake time, as `settle` does. Last, as it keeps running.
+! inspect --socket {socket} record do=state.set path=Bar name=flicker value=true --out nothing.png

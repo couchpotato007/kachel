@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use kachel_ir::Anchor;
-use kachel_render::{Frame, RenderError};
+use kachel_render::{DrawList, Frame, RenderError};
 
 use crate::backend::{PointerAction, SurfaceDesc, SurfaceId};
 use crate::layout::LayoutPass;
@@ -146,6 +146,10 @@ pub(crate) enum Question {
     Picture { surface: String, node: Option<String> },
     /// Input on a surface, as a pointer or a keyboard makes it: `Answer::Input`.
     Input { surface: String, input: Input },
+    /// The draw list of each surface shown, as it was drawn last: `Answer::Lists` (`record`, ADR 0085).
+    Lists,
+    /// The picture of a draw list, drawn now: `Answer::Drawn` (`record`, ADR 0085).
+    Draw { list: DrawList },
 }
 
 /// Input of the inspector.
@@ -171,6 +175,14 @@ pub(crate) enum Answer {
     Surfaces(Result<Vec<Shown>, RenderError>),
     Picture(Result<Frame, AskError>),
     Input(Result<InputDone, AskError>),
+    Lists(Vec<Listed>),
+    Drawn(Result<Frame, RenderError>),
+}
+
+/// A surface and its draw list as it was drawn last (ADR 0085): what `record` samples.
+pub(crate) struct Listed {
+    pub(crate) name: String,
+    pub(crate) list: DrawList,
 }
 
 /// Why a question has no answer.

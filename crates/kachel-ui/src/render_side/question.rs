@@ -8,7 +8,7 @@ use kachel_render::{crop, Frame, RenderError};
 use super::input::path_in;
 use super::{frame_of, RenderSide};
 use crate::backend::SurfaceBackend;
-use crate::message::{Answer, AskError, Question, Shown};
+use crate::message::{Answer, AskError, Listed, Question, Shown};
 use crate::{kind_of, node_id, Node};
 
 /// The structure of a tree for the revision (#121): per node in pre-order its `ident`, its type, its id, whether it exits, and
@@ -33,7 +33,17 @@ impl<B: SurfaceBackend> RenderSide<B> {
             Question::Surfaces { frames } => Answer::Surfaces(self.shown(frames)),
             Question::Picture { surface, node } => Answer::Picture(self.picture(&surface, node.as_deref())),
             Question::Input { surface, input } => Answer::Input(self.input(&surface, input).map_err(AskError::Invalid)),
+            Question::Lists => Answer::Lists(self.listed()),
+            Question::Draw { list } => Answer::Drawn(kachel_render::render(&list, &mut self.fonts)),
         }
+    }
+
+    /// The draw list of each surface that has one, in the order the surfaces were opened (ADR 0085).
+    fn listed(&self) -> Vec<Listed> {
+        self.open
+            .iter()
+            .filter_map(|open| open.view.list().map(|list| Listed { name: open.name.clone(), list: list.clone() }))
+            .collect()
     }
 
     /// The hash of the structure the revision follows (#121): per open surface in order, its id, its name and the shape of its
