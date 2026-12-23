@@ -167,12 +167,14 @@ fn case_command(dir: &Path, args: &[String]) -> Command {
     // Every case runs with the leak check (ADR 0054, point 6): a run that ends with a heap object alive exits with 70.
     // Every case also runs the aarch64 cross check (ADR 0059, point 3): a failing lowering is an unexpected stderr line.
     // Every process draws on the GPU, the lavapipe of the devshell (ADR 0037): a developer's shell does not decide.
+    // The system fonts are those of the case's `env` file (M7-14): the fonts of the developer's machine are not read.
     command
         .args(args)
         .env("KACHEL_LEAK_CHECK", "1")
         .env("KACHEL_JIT_CROSS_CHECK", "1")
         .env_remove("NIRI_SOCKET")
         .env_remove("WAYLAND_DISPLAY")
+        .env_remove("KACHEL_FONT_DIRS")
         .env("VK_ICD_FILENAMES", lavapipe_icd())
         .current_dir(dir);
     if let Ok(env) = fs::read_to_string(dir.join("env")) {

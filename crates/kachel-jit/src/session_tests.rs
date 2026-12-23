@@ -307,6 +307,7 @@ fn signal_program() -> Program {
         global_count: 0,
         inits: Vec::new(),
         fonts: None,
+        system_fonts: std::sync::Arc::default(),
         unknown_fonts: Vec::new(),
         main: None,
         enums: Vec::new(),

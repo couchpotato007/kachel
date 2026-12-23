@@ -1,0 +1,18 @@
+# The scene shows the family each text is drawn in and the system families that filled in (`computed.font_fallback`, in the
+# order of first use, only when there are any). The picture shows the same: the Japanese and the emoji in their system faces.
+out.json #face computed.font = "Kachel Sans"
+out.json #face computed.font_fallback = absent
+out.json #cjk computed.font = "Kachel Sans"
+out.json #cjk computed.font_fallback = ["Kachel CJK"]
+out.json #bold computed.font = "Kachel CJK"
+out.json #bold computed.font_weight = 700
+out.json #bold computed.font_fallback = ["Kachel Emoji"]
+out.json #emoji computed.font_fallback = ["Kachel Emoji"]
+out.json #bundled computed.font = "DejaVu Sans"
+out.json #bundled computed.font_fallback = ["Kachel CJK"]
+out.json #missing computed.font_fallback = absent
+# An emoji that the bundled font has is drawn in the colour face as well (`outline`), so all emoji of a text look alike.
+out.json #outline computed.font_fallback = ["Kachel Emoji"]
+# The variable font takes the weight of its text: the picture shows a regular and a bold pair of characters.
+out.json #var computed.font_fallback = ["Kachel Var"]
+out.json #var_bold computed.font_fallback = ["Kachel Var"]

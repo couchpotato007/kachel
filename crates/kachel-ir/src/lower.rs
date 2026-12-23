@@ -39,6 +39,7 @@ pub fn lower(analysis: &Analysis) -> Program {
         root_dir: analysis.root_dir.clone(),
         fonts: analysis.fonts.clone(),
         unknown_fonts: analysis.unknown_fonts.clone(),
+        system_fonts: analysis.system_fonts.clone(),
     };
     for _ in 0..analysis.item_count {
         program.functions.push(placeholder(""));

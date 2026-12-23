@@ -1,0 +1,7 @@
+main.kl:9:29: warning[W0018]: the font `Kachel Snas` is not in the project
+  label at 9:29: no font file of this family in fonts/
+  note: did you mean `Kachel Sans`?
+  note: the bundled font is used instead
+main.kl:13:29: warning[W0018]: the font `Liberation Sans` is not in the project
+  label at 13:29: no font file of this family in fonts/
+  note: the bundled font is used instead

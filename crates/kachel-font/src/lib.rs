@@ -1,17 +1,37 @@
 //! The fonts of a project: the faces of `fonts/*.ttf` and `fonts/*.otf`, found by family name and weight (M7-13, ADR
 //! 0079).
 
+pub mod coverage;
+pub mod plan;
+pub mod system;
+
+pub use system::System;
+
 use std::path::{Path, PathBuf};
 
 /// One face of a font file: its family (the name in the file), its weight (400 is regular, 700 bold), whether it is
-/// italic, and the file it is in with its index in that file.
+/// italic, and the file it is in with its index in that file. A face of a system font is `mapped`: its file is mapped,
+/// not read into memory, so that a package that replaces the file by a rename does not hold memory of its own (M7-14).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Face {
     pub family: String,
+    /// The weight that the file states: for a variable font, that of its default instance.
     pub weight: u16,
+    /// The lowest and the highest weight that the face can draw: the `wght` axis of a variable font, else `weight` twice.
+    pub weights: (u16, u16),
     pub italic: bool,
     pub path: PathBuf,
     pub index: u32,
+    pub mapped: bool,
+    /// Whether the face has colour glyphs (a CBDT, sbix, COLR or SVG table): the faces that draw emoji first (M7-14).
+    pub color: bool,
+}
+
+impl Face {
+    /// The weight in which this face draws a text of the weight `wanted`: the nearest one that it has.
+    pub fn weight_for(&self, wanted: u16) -> u16 {
+        wanted.clamp(self.weights.0, self.weights.1)
+    }
 }
 
 /// A file of `fonts/` that cannot be read as a font, with the reason.
@@ -37,27 +57,34 @@ impl Catalogue {
             Ok(entries) => entries.filter_map(|entry| entry.ok().map(|entry| entry.path())).collect(),
             Err(_) => return Catalogue::default(),
         };
-        files.retain(|path| {
-            path.is_file()
-                && path
-                    .extension()
-                    .and_then(|ext| ext.to_str())
-                    .is_some_and(|ext| ext.eq_ignore_ascii_case("ttf") || ext.eq_ignore_ascii_case("otf"))
-        });
+        files.retain(|path| path.is_file() && is_font_file(path));
         files.sort_by(|a, b| a.file_name().cmp(&b.file_name()));
         let mut catalogue = Catalogue::default();
         for path in files {
             let file = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
             match read_faces(&path) {
-                Ok(faces) => catalogue.faces.extend(faces.into_iter().map(|(family, weight, italic)| Face {
-                    family,
-                    weight,
-                    italic,
-                    path: path.clone(),
-                    index: 0,
-                })),
+                Ok(faces) => catalogue.faces.extend(faces),
                 Err(reason) => catalogue.broken.push(Broken { file, reason }),
             }
+        }
+        catalogue
+    }
+
+    /// The faces of the font files below each of `dirs` (subdirectories included), in the order of the directories and,
+    /// within a directory, of the names of its entries: a subdirectory's files come where its name falls. Every face of
+    /// a collection is listed, and each face is `mapped`. A file that cannot be read as a font is skipped: a system
+    /// directory holds files that are not fonts, and nothing reports them. M7-14.
+    pub fn from_dirs(dirs: &[PathBuf]) -> Catalogue {
+        let mut files = Vec::new();
+        for dir in dirs {
+            collect_font_files(dir, &mut files, 0);
+        }
+        let mut catalogue = Catalogue::default();
+        for path in files {
+            // A file that cannot be mapped or parsed is skipped: nothing reports it (M7-14).
+            let Ok(data) = map_file(&path) else { continue };
+            let Ok(faces) = faces_of(&data, &path, true) else { continue };
+            catalogue.faces.extend(faces);
         }
         catalogue
     }
@@ -75,9 +102,9 @@ impl Catalogue {
         let upright = faces.iter().any(|face| !face.italic);
         let mut candidates: Vec<&Face> = faces.into_iter().filter(|face| face.italic != upright).collect();
         // The order of CSS font matching (CSS Fonts 4, font-weight): the first face in this order wins, and a weight
-        // with a face of its own wins at once.
+        // with a face of its own wins at once. A variable font counts with the weight it would draw.
         let order = |face: &&Face| -> (u8, i32) {
-            let w = i32::from(face.weight);
+            let w = i32::from(face.weight_for(weight));
             let target = i32::from(weight);
             if (400..=500).contains(&target) {
                 if (target..=500).contains(&w) {
@@ -127,17 +154,87 @@ impl Catalogue {
 
 /// The family, weight and style of each face of a font file, or the reason it is not a font. The family is the
 /// typographic one (name ID 16) when the file has it, else the family name (ID 1).
-fn read_faces(path: &Path) -> Result<Vec<(String, u16, bool)>, String> {
+fn read_faces(path: &Path) -> Result<Vec<Face>, String> {
     let data = std::fs::read(path).map_err(|err| format!("cannot be read: {err}"))?;
-    let face = ttf_parser::Face::parse(&data, 0).map_err(|err| format!("not a font: {err}"))?;
-    let name = |id: u16| {
-        face.names()
-            .into_iter()
-            .filter(|record| record.name_id == id)
-            .find_map(|record| record.to_string().filter(|text| !text.is_empty()))
-    };
-    let family = name(16).or_else(|| name(1)).ok_or_else(|| "the font has no family name".to_string())?;
-    Ok(vec![(family, face.weight().to_number(), face.is_italic())])
+    faces_of(&data, path, false)
+}
+
+/// The family, weight, style and colour of every face of the font data: one face, or each face of a collection in its
+/// order.
+fn faces_of(data: &[u8], path: &Path, mapped: bool) -> Result<Vec<Face>, String> {
+    let count = ttf_parser::fonts_in_collection(data).unwrap_or(1);
+    let mut faces = Vec::new();
+    for index in 0..count {
+        let face = ttf_parser::Face::parse(data, index).map_err(|err| format!("not a font: {err}"))?;
+        let name = |id: u16| {
+            face.names()
+                .into_iter()
+                .filter(|record| record.name_id == id)
+                .find_map(|record| record.to_string().filter(|text| !text.is_empty()))
+        };
+        let family = name(16).or_else(|| name(1)).ok_or_else(|| "the font has no family name".to_string())?;
+        let tables = face.tables();
+        let color = tables.cbdt.is_some() || tables.sbix.is_some() || tables.colr.is_some() || tables.svg.is_some();
+        let weight = face.weight().to_number();
+        let axis = face.variation_axes().into_iter().find(|axis| axis.tag == ttf_parser::Tag::from_bytes(b"wght"));
+        let weights = axis.map_or((weight, weight), |axis| {
+            let bound = |value: f32| value.clamp(1.0, 1000.0) as u16;
+            (bound(axis.min_value), bound(axis.max_value).max(bound(axis.min_value)))
+        });
+        faces.push(Face {
+            family,
+            weight,
+            weights,
+            italic: face.is_italic(),
+            path: path.to_path_buf(),
+            index,
+            mapped,
+            color,
+        });
+    }
+    Ok(faces)
+}
+
+/// Whether the file name has a font extension (`ttf`, `otf`, `ttc`, `otc`, in any case).
+fn is_font_file(path: &Path) -> bool {
+    path.extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| ["ttf", "otf", "ttc", "otc"].iter().any(|known| ext.eq_ignore_ascii_case(known)))
+}
+
+/// The font files below `dir`, subdirectories included, in the order of the names of their entries (a subdirectory's
+/// files come where its name falls). Symbolic links are followed; a depth of 16 stops a cycle.
+fn collect_font_files(dir: &Path, out: &mut Vec<PathBuf>, depth: u32) {
+    if depth > 16 {
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    let mut paths: Vec<PathBuf> = entries.flatten().map(|entry| entry.path()).collect();
+    paths.sort();
+    for path in paths {
+        if path.is_dir() {
+            collect_font_files(&path, out, depth + 1);
+        } else if path.is_file() && is_font_file(&path) {
+            out.push(path);
+        }
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The number of files this thread has mapped: a test reads it to see which faces are mapped (test only).
+    pub(crate) static MAPPED_FILES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// The bytes of a file, mapped rather than read: a system font is large, and only the tables that are read get pages.
+pub(crate) fn map_file(path: &Path) -> std::io::Result<memmap2::Mmap> {
+    #[cfg(test)]
+    MAPPED_FILES.with(|count| count.set(count.get() + 1));
+    let file = std::fs::File::open(path)?;
+    // SAFETY: the map lives only while the names are read. A file truncated in place while mapped can fault the
+    // process; packages replace system fonts by a rename, which leaves the mapped file intact. Nothing is written
+    // through the map.
+    unsafe { memmap2::Mmap::map(&file) }
 }
 
 #[cfg(test)]
@@ -161,7 +258,16 @@ mod tests {
     }
 
     fn face(family: &str, weight: u16, italic: bool) -> Face {
-        Face { family: family.into(), weight, italic, path: PathBuf::from(format!("{family}-{weight}.ttf")), index: 0 }
+        Face {
+            family: family.into(),
+            weight,
+            weights: (weight, weight),
+            italic,
+            path: PathBuf::from(format!("{family}-{weight}.ttf")),
+            index: 0,
+            mapped: false,
+            color: false,
+        }
     }
 
     fn catalogue(faces: Vec<Face>) -> Catalogue {
@@ -292,5 +398,83 @@ mod tests {
         assert_eq!(catalogue.similar("Kachel Mono", 1), ["Kachel Mono"], "an exact name is its own similar name");
         assert_eq!(catalogue.similar("Arial", 3), Vec::<&str>::new(), "a far name has no similar one");
         assert!(catalogue.similar("Kachel Sans Serif Pro", 3).is_empty(), "a long name with extra words is not a typo");
+    }
+
+    #[test]
+    fn a_face_with_colour_glyphs_is_a_colour_face() {
+        let dir = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/golden/system-fonts"));
+        let catalogue = Catalogue::from_dirs(&[dir]);
+        let colour: Vec<(&str, bool)> = catalogue.faces().iter().map(|f| (f.family.as_str(), f.color)).collect();
+        assert_eq!(
+            colour,
+            [
+                ("Kachel CJK", false),
+                ("Kachel CJK", false),
+                ("Kachel CJK", false),
+                ("Kachel Emoji", true),
+                ("Kachel Sans", false),
+                ("Kachel Var", false),
+            ],
+            "the CBDT table of Noto Color Emoji makes its face a colour face"
+        );
+    }
+
+    /// The system test fonts of `tests/golden/system-fonts` (`scripts/make-system-test-fonts.sh`): "Kachel Sans", the
+    /// two faces of "Kachel CJK" in one collection, "Kachel Emoji", and the variable "Kachel Var". Read as they are, by family name and weight.
+    #[test]
+    fn the_system_test_fonts_are_read_with_their_families_and_faces() {
+        let dir = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/golden/system-fonts"));
+        let catalogue = Catalogue::from_dirs(&[dir]);
+        let faces: Vec<(&str, u16, u32, bool)> =
+            catalogue.faces().iter().map(|f| (f.family.as_str(), f.weight, f.index, f.mapped)).collect();
+        assert_eq!(
+            faces,
+            [
+                ("Kachel CJK", 700, 0, true),
+                ("Kachel CJK", 400, 0, true),
+                ("Kachel CJK", 700, 1, true),
+                ("Kachel Emoji", 400, 0, true),
+                ("Kachel Sans", 400, 0, true),
+                ("Kachel Var", 100, 0, true),
+            ],
+            "the directory's files in the order of their names; every face of the collection; each mapped"
+        );
+        assert!(catalogue.broken().is_empty(), "system directories are not reported");
+        assert_eq!(catalogue.find("kachel cjk"), Some("Kachel CJK"));
+    }
+
+    /// Subdirectories count, a collection is read face by face, and files that are not fonts are skipped without a
+    /// report.
+    #[test]
+    fn a_system_directory_is_read_below_its_subdirectories_and_skips_what_is_not_a_font() {
+        let root = std::env::temp_dir().join(format!("kachel-font-{}-dirs", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let fonts = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/golden/system-fonts");
+        std::fs::create_dir_all(root.join("deep/er")).unwrap();
+        std::fs::copy(format!("{fonts}/KachelCJK.ttc"), root.join("deep/er/Collection.TTC")).unwrap();
+        std::fs::copy(format!("{fonts}/KachelSans-Regular.ttf"), root.join("sans.ttf")).unwrap();
+        std::fs::write(root.join("README.txt"), "not a font").unwrap();
+        std::fs::write(root.join("broken.otf"), "not a font either").unwrap();
+        let catalogue = Catalogue::from_dirs(&[root.clone()]);
+        let names: Vec<(&str, u32)> = catalogue.faces().iter().map(|f| (f.family.as_str(), f.index)).collect();
+        assert_eq!(names, [("Kachel CJK", 0), ("Kachel CJK", 1), ("Kachel Sans", 0)]);
+        assert!(catalogue.broken().is_empty());
+        let none = Catalogue::from_dirs(&[root.join("missing")]);
+        assert!(none.faces().is_empty(), "a missing directory is empty");
+    }
+
+    /// A variable font has every weight of its range: it is the nearest face for each of them, whatever its default is.
+    #[test]
+    fn a_variable_face_has_every_weight_of_its_range() {
+        let dir = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/golden/system-fonts"));
+        let system = Catalogue::from_dirs(&[dir]);
+        let variable = system.nearest("Kachel Var", 400).expect("the variable face");
+        assert_eq!((variable.weight, variable.weights), (100, (100, 900)));
+        let mut thin = variable.clone();
+        thin.family = "Mixed".into();
+        let bold = Face { family: "Mixed".into(), weight: 300, weights: (300, 300), ..thin.clone() };
+        let mixed = Catalogue { faces: vec![bold, thin], broken: Vec::new() };
+        assert_eq!(mixed.nearest("Mixed", 400).expect("a face").weights, (100, 900), "400 is in the range");
+        assert_eq!(mixed.nearest("Mixed", 300).expect("a face").weights, (300, 300), "the first of two that have it");
     }
 }

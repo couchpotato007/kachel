@@ -1,0 +1,30 @@
+-- System fonts (M7-14, ADR 0079). The directory of the case's environment (`env`) holds the system fonts: "Kachel Sans", the
+-- two faces of "Kachel CJK" in one collection, "Kachel Emoji", and the variable "Kachel Var" (`scripts/make-system-test-fonts.sh`). A text draws in its
+-- family; a character that the family lacks is drawn in a system face that has it, in the order of the text's runs. A
+-- character no face has is the box of the bundled font. Each text has an id.
+component System()
+  Box { width = 360px, height = 250px, paint = [Fill(#0f172aff)],
+    Column { id = "lines", padding = 8px, gap = 6px, font = "Kachel Sans", color = #e2e8f0ff, size = 18px,
+      -- The family is found by its name, and its letters are the Liberation Sans ones: no fallback is needed.
+      Text { id = "face", text = "Sans abc 0123" },
+      -- The three Japanese characters are missing from Kachel Sans: one run, drawn in Kachel CJK.
+      Text { id = "cjk", text = "Sans 日本語 abc" },
+      -- Weight 700 takes a bold face of the family (the bold file sorts first, but the text has the bold weight). The emoji
+      -- is missing from the family and is drawn in Kachel Emoji.
+      Text { id = "bold", text = "CJK 日本語 😀", font = "Kachel CJK", weight = 700 },
+      -- Two emoji have colour bitmaps in Kachel Emoji; the letters before them stay in the text's own family.
+      Text { id = "emoji", text = "Emoji 😀 🚀" },
+      -- The bundled font takes the characters it lacks from a system face as well.
+      Text { id = "bundled", text = "Bundled 日本", font = "" },
+      -- An emoji that the bundled font has as an outline is drawn in the colour face too, so that all emoji look alike.
+      Text { id = "outline", text = "Bundled 😀 🚀", font = "" },
+      -- The weight of a text is drawn by a variable font, whose own default is the thin 100: regular, then bold.
+      Row { gap = 8px,
+        Text { id = "var", text = "変化" },
+        Text { id = "var_bold", text = "変化", weight = 700 },
+      },
+      -- No face has U+10FFFD: it is the box of the bundled font, with no fallback recorded.
+      Text { id = "missing", text = "x\u{10FFFD}y" },
+    },
+  }
+end

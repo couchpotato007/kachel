@@ -15,8 +15,11 @@ mod shaders;
 mod types;
 
 use fonts::FontFiles;
+
 use images::ImageFiles;
 use kachel_diag::{span_of, Diagnostic, Label, Severity};
+/// Which system fonts a run may look at (M7-14); see `analyze_with`.
+pub use kachel_font::system::Policy;
 use kachel_std::{JsonOp, Native};
 use kachel_syntax::ast::{File, NodeId};
 use shaders::ShaderFiles;
@@ -309,7 +312,9 @@ pub struct Analysis {
     /// The fonts of the project's `fonts/` directory, when a program uses `font` (M7-13, ADR 0079): a run finds its
     /// faces here.
     pub fonts: Option<kachel_font::Catalogue>,
-    /// The literal font names that no face of the project has, which the checker warned about (W0018).
+    /// The system fonts of the run (M7-14): read when a name or a character first needs them.
+    pub system_fonts: Arc<kachel_font::System>,
+    /// The literal font names that no face of the project or the system has, which the checker warned about (W0018).
     pub unknown_fonts: Vec<String>,
     /// The project root: the directory that relative paths of `Shader` and `Image` are relative to (#175).
     pub root_dir: PathBuf,
@@ -333,13 +338,19 @@ enum State {
 /// Parses, resolves and type-checks the packages of the arguments and everything they import. A
 /// package with syntax errors is not type-checked, and neither is a package that imports one.
 pub fn analyze(args: &[Arg]) -> io::Result<Analysis> {
-    analyze_roots(args, &[])
+    analyze_with(args, Policy::Machine)
+}
+
+/// `analyze` with the system fonts of `policy` (M7-14): a headless run looks at `KACHEL_FONT_DIRS` only, so its check
+/// and its run find the same fonts.
+pub fn analyze_with(args: &[Arg], policy: Policy) -> io::Result<Analysis> {
+    analyze_roots(args, &[], policy)
 }
 
 /// Analyses the embedded standard package `path` (such as `std/str`) and everything it imports. The root of
 /// the result is that package; the queries use it to list a standard package without a project.
 pub fn analyze_std(path: &str) -> io::Result<Analysis> {
-    analyze_roots(&[], &[path])
+    analyze_roots(&[], &[path], Policy::Machine)
 }
 
 /// The note of E0207 for an import of a package that was removed (M6-141): what to write instead.
@@ -353,14 +364,16 @@ fn removed_package_note(path: &str) -> Option<String> {
     }
 }
 
-fn analyze_roots(args: &[Arg], std_roots: &[&str]) -> io::Result<Analysis> {
+fn analyze_roots(args: &[Arg], std_roots: &[&str], policy: Policy) -> io::Result<Analysis> {
     let loaded = load::load(args, std_roots)?;
     let mut pkgs = loaded.packages;
     let mut diagnostics = loaded.unreadable;
     // The shader files are read and checked once for the whole analysis (M7, ADR 0079).
     let shader_files = RefCell::new(ShaderFiles::default());
     let image_files = RefCell::new(ImageFiles::default());
-    let font_files = RefCell::new(FontFiles::default());
+    let system =
+        Arc::new(kachel_font::System::new(kachel_font::system::system_dirs(|name| std::env::var(name).ok(), policy)));
+    let font_files = RefCell::new(FontFiles::new(system.clone()));
     let files_checked = pkgs.iter().filter(|p| !p.std).map(|p| p.files.len()).sum();
     let root_dir = loaded.roots.first().map(|&r| pkgs[r].root_dir.clone()).unwrap_or_default();
 
@@ -521,7 +534,7 @@ fn analyze_roots(args: &[Arg], std_roots: &[&str]) -> io::Result<Analysis> {
     let root = loaded.roots.first().and_then(|&r| checked_index[r]);
     let shader_files = shader_files.into_inner();
     diagnostics.extend(shader_files.diags.iter().cloned());
-    let (font_catalogue, unknown_fonts) = font_files.into_inner().into_parts();
+    let (font_catalogue, system_fonts, unknown_fonts) = font_files.into_inner().into_parts();
     // W0019 (M7-13): a file of `fonts/` that cannot be read as a font, once per file, at the start of the file.
     for broken in font_catalogue.iter().flat_map(|catalogue| catalogue.broken()) {
         diagnostics.push(Diagnostic {
@@ -544,6 +557,7 @@ fn analyze_roots(args: &[Arg], std_roots: &[&str]) -> io::Result<Analysis> {
         shaders: shader_files.compiled(),
         images: image_files.into_inner().decoded(),
         fonts: font_catalogue,
+        system_fonts,
         unknown_fonts,
         root_dir,
         packages: checked,

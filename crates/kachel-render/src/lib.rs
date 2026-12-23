@@ -7,7 +7,9 @@ pub mod paint;
 mod image;
 
 pub use gpu::Gpu;
-pub use paint::{line_height, text_size, Command, DrawList, Measure, Painter, TextFace};
+pub use paint::{
+    line_height, text_faces, text_size, text_size_pieces, Command, DrawList, Measure, Painter, Pieces, TextFace,
+};
 
 pub use cosmic_text::FontSystem;
 
@@ -220,6 +222,17 @@ pub const FONT_DATA_BOLD: &[u8] = include_bytes!("../fonts/DejaVuSans-Bold.ttf")
 /// The family name of the bundled face, as stored in the font.
 pub const FONT_FAMILY: &str = "DejaVu Sans";
 
+/// The character coverage of the bundled faces: the regular one, and the bold one when `bold` (M7-14). Read once.
+pub fn bundled_coverage(bold: bool) -> std::sync::Arc<kachel_font::coverage::Coverage> {
+    static FACES: OnceLock<[std::sync::Arc<kachel_font::coverage::Coverage>; 2]> = OnceLock::new();
+    let faces = FACES.get_or_init(|| {
+        let regular = kachel_font::coverage::of_bytes(FONT_DATA, 0).unwrap_or_default();
+        let bold = kachel_font::coverage::of_bytes(FONT_DATA_BOLD, 0).unwrap_or_default();
+        [std::sync::Arc::new(regular), std::sync::Arc::new(bold)]
+    });
+    faces[usize::from(bold)].clone()
+}
+
 /// A rendered surface: `width` x `height` device pixels, premultiplied RGBA8, row-major, without padding.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Frame {
@@ -306,18 +319,25 @@ const FILE_FAMILY: &str = "kachel-file:";
 ///
 /// The face is in the database under a family name of its own, made from its file, and as an upright face of normal
 /// width: so a text gets exactly this file, also when its family is named like the bundled one or has only an italic
-/// face. Its bytes are kept in memory and not mapped: a mapped file that is written over ends the process. The database
-/// clears the match cache of the font system (cosmic-text `db_mut`), so a match made before a load is not kept.
-pub fn typeface(fs: &mut FontSystem, face: Option<&kachel_font::Face>) -> Option<TextFace> {
+/// face. A project face is read into memory, so the file may change later. A system face (`mapped`) is loaded by its
+/// path with `load_font_file`, which keeps the file as the source of the face and maps it: a package replaces a system
+/// font by a rename, which leaves the mapping intact. The database clears the match cache of the font system
+/// (cosmic-text `db_mut`), so a match made before a load is not kept.
+pub fn typeface(fs: &mut FontSystem, face: Option<&kachel_font::Face>, weight: u16) -> Option<TextFace> {
     let face = face?;
     let family = format!("{FILE_FAMILY}{}#{}", face.path.display(), face.index);
     let loaded = fs.db().faces().find(|info| info.families.iter().any(|(name, _)| *name == family)).map(|info| info.id);
     let id = match loaded {
         Some(id) => id,
         None => {
-            let bytes = std::fs::read(&face.path).ok()?;
+            // A system face is mapped (its file is not a memory of this process); a project face is read.
             let mut file = fontdb::Database::new();
-            file.load_font_data(bytes);
+            if face.mapped {
+                file.load_font_file(&face.path).ok()?;
+            } else {
+                let bytes = std::fs::read(&face.path).ok()?;
+                file.load_font_data(bytes);
+            }
             let mut info = file.faces().find(|info| info.index == face.index)?.clone();
             info.families = vec![(family.clone(), fontdb::Language::English_UnitedStates)];
             info.style = fontdb::Style::Normal;
@@ -326,7 +346,8 @@ pub fn typeface(fs: &mut FontSystem, face: Option<&kachel_font::Face>) -> Option
             fs.db_mut().push_face_info(info)
         }
     };
-    Some(TextFace { family, weight: face.weight, id })
+    // A variable font draws the weight that the text asks for, a static one its own.
+    Some(TextFace { family, weight: face.weight_for(weight), id })
 }
 
 /// Forgets the faces that were read from project files: a new generation of the program reads them again, as they may

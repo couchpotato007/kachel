@@ -5,12 +5,14 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use cosmic_text::{Attrs, Buffer, CacheKeyFlags, Family, FontSystem, Metrics, Shaping, Weight, Wrap};
+use cosmic_text::{
+    Attrs, BorrowedWithFontSystem, Buffer, CacheKeyFlags, Family, FontSystem, Metrics, Shaping, Weight, Wrap,
+};
 
 use kachel_image::{Fit, Picture};
 use kachel_shader::{Compiled, ParamTy};
 
-use crate::FONT_FAMILY;
+use crate::{bundled_coverage, typeface, FONT_FAMILY};
 
 /// The smallest font size that is laid out and painted, in logical pixels: a text of size 0 has no line (ADR 0023).
 pub const MIN_TEXT_SIZE: f32 = 1.0;
@@ -49,6 +51,62 @@ pub(crate) fn attrs_in(face: Option<&TextFace>, weight: i64) -> Attrs<'_> {
     }
 }
 
+/// The faces of one text (M7-14, ADR 0079): runs `(end, face)` in order, where `end` is the byte after a run and `face`
+/// is the face that draws it (`None`: the bundled font). A text in one face is one run.
+pub type Pieces = Vec<(usize, Option<TextFace>)>;
+
+/// The pieces of a text drawn in one face.
+pub(crate) fn single(text: &str, face: Option<TextFace>) -> Pieces {
+    vec![(text.len(), face)]
+}
+
+/// The pieces of `text` in its primary face `face` and the system fonts `system` for the characters the face lacks
+/// (M7-14): `kachel_font::plan` decides the runs, and each run that a system face draws is loaded with `typeface`. A
+/// text that the primary face covers, or a catalogue without faces, is one run in the primary face, as before.
+pub fn text_faces(
+    fs: &mut FontSystem,
+    text: &str,
+    face: Option<&kachel_font::Face>,
+    weight: i64,
+    system: &kachel_font::System,
+) -> Pieces {
+    let wanted = u16::try_from(weight.clamp(1, 1000)).unwrap_or(400);
+    if text.is_empty() {
+        return single(text, typeface(fs, face, wanted));
+    }
+    // The coverage of the primary face: the face's file, or the bundled face of the weight that draws the text.
+    let named = face.and_then(kachel_font::coverage::of_face);
+    let bundled = named.is_none();
+    let primary = named.unwrap_or_else(|| bundled_coverage(face_weight(weight) == Weight::BOLD));
+    let mut pieces: Pieces = Vec::new();
+    for (end, pick) in kachel_font::plan::text_plan(text, &primary, bundled, system, wanted) {
+        let drawn = match pick {
+            None => typeface(fs, face, wanted),
+            Some(system_face) => typeface(fs, Some(system_face), wanted),
+        };
+        pieces.push((end, drawn));
+    }
+    pieces
+}
+
+/// Shapes `text` into `buffer` in its pieces: one run is the attributes of its face; several runs are spans of their
+/// own.
+pub(crate) fn set_pieces(buffer: &mut BorrowedWithFontSystem<'_, Buffer>, text: &str, pieces: &Pieces, weight: i64) {
+    match pieces.as_slice() {
+        [(_, face)] => buffer.set_text(text, &attrs_in(face.as_ref(), weight), Shaping::Advanced, None),
+        _ => {
+            let mut start = 0;
+            let mut spans = Vec::with_capacity(pieces.len());
+            for (end, face) in pieces {
+                spans.push((&text[start..*end], attrs_in(face.as_ref(), weight)));
+                start = *end;
+            }
+            let default = attrs_in(pieces.first().and_then(|(_, face)| face.as_ref()), weight);
+            buffer.set_rich_text(spans, &default, Shaping::Advanced, None);
+        }
+    }
+}
+
 /// The width and height of one line of `text` at `size` and a font weight, in logical pixels. Text is never wrapped.
 pub fn text_size(fs: &mut FontSystem, text: &str, size: f32, weight: i64) -> (f32, f32) {
     text_size_in(fs, None, text, size, weight)
@@ -56,12 +114,17 @@ pub fn text_size(fs: &mut FontSystem, text: &str, size: f32, weight: i64) -> (f3
 
 /// `text_size` in `face` (its file loaded with `typeface`), or in the bundled font when there is no face.
 pub fn text_size_in(fs: &mut FontSystem, face: Option<&TextFace>, text: &str, size: f32, weight: i64) -> (f32, f32) {
+    text_size_pieces(fs, &single(text, face.cloned()), text, size, weight)
+}
+
+/// `text_size_in` for the pieces of a text (`text_faces`).
+pub fn text_size_pieces(fs: &mut FontSystem, faces: &Pieces, text: &str, size: f32, weight: i64) -> (f32, f32) {
     let size = size.max(MIN_TEXT_SIZE);
     let mut buffer = Buffer::new(fs, Metrics::new(size, line_height(size)));
     let mut buffer = buffer.borrow_with(fs);
     buffer.set_size(None, None);
     buffer.set_wrap(Wrap::None);
-    buffer.set_text(text, &attrs_in(face, weight), Shaping::Advanced, None);
+    set_pieces(&mut buffer, text, faces, weight);
     buffer.shape_until_scroll(false);
     let width = buffer.layout_runs().map(|run| run.line_w).fold(0.0_f32, f32::max);
     (width, line_height(size))
@@ -75,7 +138,7 @@ pub const MEASURE_LIMIT: usize = 4096;
 /// nothing. It is owned by one shell generation: a hot reload starts an empty one.
 #[derive(Debug, Default)]
 pub struct Measure {
-    sizes: HashMap<(String, u32, i64, Option<TextFace>), (f32, f32)>,
+    sizes: HashMap<(String, u32, i64, Pieces), (f32, f32)>,
     hits: u64,
     misses: u64,
 }
@@ -95,13 +158,25 @@ impl Measure {
         size: f32,
         weight: i64,
     ) -> (f32, f32) {
-        let key = (text.to_owned(), size.to_bits(), weight, face.cloned());
+        self.text_size_pieces(fs, &single(text, face.cloned()), text, size, weight)
+    }
+
+    /// `text_size` for the pieces of a text (`text_faces`): the same text in other pieces has another size.
+    pub fn text_size_pieces(
+        &mut self,
+        fs: &mut FontSystem,
+        faces: &Pieces,
+        text: &str,
+        size: f32,
+        weight: i64,
+    ) -> (f32, f32) {
+        let key = (text.to_owned(), size.to_bits(), weight, faces.clone());
         if let Some(&measured) = self.sizes.get(&key) {
             self.hits += 1;
             return measured;
         }
         self.misses += 1;
-        let measured = text_size_in(fs, face, text, size, weight);
+        let measured = text_size_pieces(fs, faces, text, size, weight);
         if self.sizes.len() >= MEASURE_LIMIT {
             self.sizes.clear();
         }
@@ -136,7 +211,7 @@ pub enum Command {
     Border { rect: [f32; 4], radius: f32, widths: [f32; 4], color: [u8; 4] },
     /// One line of text with its top left corner at (`x`, `y`), in `size` and a font `weight`, in the bundled font or
     /// in `face` (M7-13).
-    Text { text: String, x: f32, y: f32, size: f32, weight: i64, color: [u8; 4], face: Option<TextFace> },
+    Text { text: String, x: f32, y: f32, size: f32, weight: i64, color: [u8; 4], faces: Pieces },
     /// A box shadow of the rectangle `rect` (`[x, y, w, h]`) with corners of `radius`: the shadow rectangle is moved by
     /// `x` and `y`, grown by `spread` on every side, and blurred with `blur` (ADR 0070). It is not painted under `rect`.
     Shadow { rect: [f32; 4], radius: f32, x: f32, y: f32, blur: f32, spread: f32, color: [u8; 4] },
@@ -195,8 +270,8 @@ impl PartialEq for Command {
                 Command::Border { rect: b, radius: rb, widths: wb, color: cb },
             ) => a == b && ra == rb && wa == wb && ca == cb,
             (
-                Command::Text { text: ta, x: xa, y: ya, size: sa, weight: wa, color: ca, face: fa },
-                Command::Text { text: tb, x: xb, y: yb, size: sb, weight: wb, color: cb, face: fb },
+                Command::Text { text: ta, x: xa, y: ya, size: sa, weight: wa, color: ca, faces: fa },
+                Command::Text { text: tb, x: xb, y: yb, size: sb, weight: wb, color: cb, faces: fb },
             ) => ta == tb && xa == xb && ya == yb && sa == sb && wa == wb && ca == cb && fa == fb,
             (
                 Command::Shadow { rect: a, radius: ra, x: xa, y: ya, blur: ba, spread: pa, color: ca },
@@ -401,7 +476,7 @@ impl<'a> Painter<'a> {
     /// Records one line of `text` with its top left corner at (`x`, `y`), in logical pixels, at `size` and a font `weight`,
     /// in `color` (straight RGBA).
     pub fn text(&mut self, text: &str, x: f32, y: f32, size: f32, weight: i64, color: [u8; 4]) {
-        self.text_in(None, text, x, y, size, weight, color);
+        self.text_in(None, &kachel_font::System::none(), text, x, y, size, weight, color);
     }
 
     /// `text` in the face of the project's fonts that `face` is, loaded into the font system on first use (`typeface`);
@@ -410,6 +485,7 @@ impl<'a> Painter<'a> {
     pub fn text_in(
         &mut self,
         face: Option<&kachel_font::Face>,
+        system: &kachel_font::System,
         text: &str,
         x: f32,
         y: f32,
@@ -418,8 +494,8 @@ impl<'a> Painter<'a> {
         color: [u8; 4],
     ) {
         let size = size.max(MIN_TEXT_SIZE);
-        let face = crate::typeface(self.fs, face);
-        self.list.commands.push(Command::Text { text: text.to_string(), x, y, size, weight, color, face });
+        let faces = text_faces(self.fs, text, face, weight, system);
+        self.list.commands.push(Command::Text { text: text.to_string(), x, y, size, weight, color, faces });
     }
 
     /// The width and height of one line of `text` at `size` and a font weight, in logical pixels (as `text_size`).
@@ -854,7 +930,16 @@ mod face_tests {
         let file = if weight >= 600 { "KachelMono-Bold.ttf" } else { "KachelMono-Regular.ttf" };
         let path =
             PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/golden/render/fonts/fonts")).join(file);
-        Face { family: "Kachel Mono".into(), weight, italic: false, path, index: 0 }
+        Face {
+            family: "Kachel Mono".into(),
+            weight,
+            weights: (weight, weight),
+            italic: false,
+            path,
+            index: 0,
+            mapped: false,
+            color: false,
+        }
     }
 
     /// The same text is two widths in two faces, and the measure keeps one entry for each: a text measured in the
@@ -863,7 +948,7 @@ mod face_tests {
     fn the_same_text_has_one_width_per_face() {
         let mut fs = font_system();
         let mut measure = Measure::default();
-        let face = typeface(&mut fs, Some(&mono(400)));
+        let face = typeface(&mut fs, Some(&mono(400)), 400);
         let text = "iiiiWWWW";
         let bundled = measure.text_size(&mut fs, text, 14.0, 400);
         let in_mono = measure.text_size_in(&mut fs, face.as_ref(), text, 14.0, 400);
@@ -883,17 +968,17 @@ mod face_tests {
     fn a_face_file_is_loaded_once_when_a_text_uses_it() {
         let mut fs = font_system();
         let bundled_faces = fs.db().faces().count();
-        assert!(typeface(&mut fs, None).is_none());
+        assert!(typeface(&mut fs, None, 400).is_none());
         assert_eq!(fs.db().faces().count(), bundled_faces, "no face means no file");
-        assert!(typeface(&mut fs, Some(&mono(400))).is_some());
+        assert!(typeface(&mut fs, Some(&mono(400)), 400).is_some());
         assert_eq!(fs.db().faces().count(), bundled_faces + 1, "the regular face is loaded");
-        assert!(typeface(&mut fs, Some(&mono(400))).is_some());
+        assert!(typeface(&mut fs, Some(&mono(400)), 400).is_some());
         assert_eq!(fs.db().faces().count(), bundled_faces + 1, "a second use reads nothing");
         for _ in 0..2 {
             width(&mut fs, &mono(400));
         }
         assert_eq!(fs.db().faces().count(), bundled_faces + 1, "nor does a use after a text was shaped in it");
-        assert!(typeface(&mut fs, Some(&mono(700))).is_some());
+        assert!(typeface(&mut fs, Some(&mono(700)), 700).is_some());
         assert_eq!(fs.db().faces().count(), bundled_faces + 2, "only the face that was chosen (the bold one) is read");
     }
 
@@ -903,10 +988,10 @@ mod face_tests {
     fn a_new_generation_reads_the_project_faces_again() {
         let mut fs = font_system();
         let bundled_faces = fs.db().faces().count();
-        let first = typeface(&mut fs, Some(&mono(400))).expect("the face is read");
+        let first = typeface(&mut fs, Some(&mono(400)), 400).expect("the face is read");
         forget_typefaces(&mut fs);
         assert_eq!(fs.db().faces().count(), bundled_faces, "the project's faces are gone, the bundled ones stay");
-        let second = typeface(&mut fs, Some(&mono(400))).expect("the face is read again");
+        let second = typeface(&mut fs, Some(&mono(400)), 400).expect("the face is read again");
         assert_ne!(first.id, second.id, "a face read again has a new id");
         assert_eq!(first.family, second.family);
     }
@@ -917,7 +1002,7 @@ mod face_tests {
         let mut fs = font_system();
         let mut gone = mono(400);
         gone.path = PathBuf::from("/nonexistent/kachel/font.ttf");
-        assert_eq!(typeface(&mut fs, Some(&gone)), None);
+        assert_eq!(typeface(&mut fs, Some(&gone), 400), None);
     }
 
     /// A copy of the regular test font in a directory of its own, its bytes changed by `edit`.
@@ -930,7 +1015,7 @@ mod face_tests {
     }
 
     fn width(fs: &mut FontSystem, face: &Face) -> f32 {
-        let face = typeface(fs, Some(face)).expect("the face is read");
+        let face = typeface(fs, Some(face), 400).expect("the face is read");
         text_size_in(fs, Some(&face), "iiiiWWWW", 14.0, 400).0
     }
 
@@ -982,9 +1067,139 @@ mod face_tests {
         let face = copy("cut", |_| {});
         let before = width(&mut fs, &face);
         std::fs::File::create(&face.path).expect("the file is emptied");
-        let loaded = typeface(&mut fs, Some(&face)).expect("the face stays");
+        let loaded = typeface(&mut fs, Some(&face), 400).expect("the face stays");
         assert!(text_size_in(&mut fs, Some(&loaded), "other letters", 14.0, 400).0 > 0.0);
         assert_eq!(width(&mut fs, &face), before);
         std::fs::remove_file(face.path).expect("the copy is removed");
+    }
+}
+
+/// The system faces of a text (M7-14): the pieces that `text_faces` makes, and how a system face is loaded.
+#[cfg(test)]
+mod system_face_tests {
+    use super::*;
+    use crate::{font_system, typeface};
+    use kachel_font::{Face, System};
+    use std::path::PathBuf;
+
+    /// The system test fonts of `tests/golden/system-fonts`: "Kachel Sans", "Kachel CJK" (two faces), "Kachel Emoji".
+    fn system() -> System {
+        System::new(vec![PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/golden/system-fonts"))])
+    }
+
+    /// A directory of its own with the three test fonts of `tests/golden/system-fonts`, so that no other test reads it.
+    fn private_fonts(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("kachel-render-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let source = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/golden/system-fonts"));
+        for name in ["KachelSans-Regular.ttf", "KachelCJK.ttc", "KachelCJK-Bold.ttf", "KachelEmoji.ttf"] {
+            std::fs::copy(source.join(name), dir.join(name)).unwrap();
+        }
+        dir
+    }
+
+    /// A family whose bold file sorts before its regular file draws the face of the text's weight (M7-14).
+    #[test]
+    fn a_family_draws_the_face_of_the_weight_of_its_text() {
+        let dir = private_fonts("weight");
+        let system = System::new(vec![dir.clone()]);
+        let mut fs = font_system();
+        let regular = text_faces(&mut fs, "日本", None, 400, &system);
+        let drawn = regular[0].1.as_ref().expect("the text is drawn in a system face");
+        assert_eq!(drawn.weight, 400, "the regular face, not the bold file that sorts first");
+        assert!(drawn.family.ends_with("KachelCJK.ttc#0"), "{}", drawn.family);
+        let bold = text_faces(&mut fs, "日本", None, 700, &system);
+        assert_eq!(bold[0].1.as_ref().expect("a system face").weight, 700, "a bold text takes a bold face");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_covered_text_leaves_the_system_unread_and_a_missing_character_reads_it() {
+        let dir = private_fonts("unread");
+        let system = System::new(vec![dir.clone()]);
+        let mut fs = font_system();
+        text_faces(&mut fs, "abc", None, 400, &system);
+        assert!(!system.is_read(), "a text the bundled font covers reads no system font");
+        text_faces(&mut fs, "日", None, 400, &system);
+        assert!(system.is_read(), "a missing character reads the system fonts");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// The width of `text` in the bundled font at 16 logical pixels, after its pieces are made with `catalogue`.
+    fn width_with(fs: &mut FontSystem, system: &System, text: &str) -> f32 {
+        let faces = text_faces(fs, text, None, 400, system);
+        text_size_pieces(fs, &faces, text, 16.0, 400).0
+    }
+
+    #[test]
+    fn the_characters_a_face_lacks_are_drawn_in_the_first_system_face_that_has_them_all() {
+        let mut fs = font_system();
+        let pieces = text_faces(&mut fs, "ab日本", None, 400, &system());
+        assert_eq!(pieces.len(), 2, "the bundled letters, then one run of the Japanese: {pieces:?}");
+        assert_eq!((pieces[0].0, pieces[0].1.is_none()), (2, true), "\"ab\" is drawn in the bundled font");
+        let face = pieces[1].1.as_ref().expect("the run is drawn in a system face");
+        assert_eq!(pieces[1].0, 8, "the run ends at the end of the text");
+        assert_eq!(face.weight, 400, "the first face of the collection, the regular one");
+        assert!(face.family.starts_with("kachel-file:") && face.family.ends_with("KachelCJK.ttc#0"), "{}", face.family);
+    }
+
+    #[test]
+    fn a_text_the_face_covers_is_one_piece_as_before_system_fonts() {
+        let mut fs = font_system();
+        let pieces = text_faces(&mut fs, "abc", None, 400, &system());
+        assert_eq!(pieces, vec![(3, None)], "no system face is loaded for a text the bundled font covers");
+        assert_eq!(fs.db().faces().count(), 2, "the bundled faces only");
+    }
+
+    #[test]
+    fn without_system_faces_a_text_is_one_piece_in_its_face() {
+        let mut fs = font_system();
+        let pieces = text_faces(&mut fs, "日本", None, 400, &System::none());
+        assert_eq!(pieces, vec![(6, None)]);
+    }
+
+    #[test]
+    fn a_character_no_face_has_stays_in_the_primary_face() {
+        let mut fs = font_system();
+        let pieces = text_faces(&mut fs, "a\u{10FFFD}b", None, 400, &system());
+        assert_eq!(pieces, vec![(6, None)], "no face has U+10FFFD: the bundled font draws its box");
+    }
+
+    /// A system face is mapped, not read: the database keeps the file as its source (a package that replaces the file
+    /// by a rename leaves the mapping valid), and a project face is kept in memory.
+    #[test]
+    fn a_system_face_is_mapped_from_its_file_and_a_project_face_is_read() {
+        let mut fs = font_system();
+        let catalogue = system();
+        let emoji =
+            catalogue.catalogue().faces().iter().find(|face| face.family == "Kachel Emoji").expect("the emoji face");
+        let id = typeface(&mut fs, Some(emoji), 400).expect("the emoji face loads").id;
+        let (source, index) = fs.db().face_source(id).expect("the loaded face has a source");
+        assert!(matches!(source, fontdb::Source::File(ref path) if *path == emoji.path), "a mapped file: {source:?}");
+        assert_eq!(index, 0);
+        // The same bytes as a project face, at a path of their own (a project face is named by its path).
+        let dir = std::env::temp_dir().join(format!("kachel-render-mapped-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let copy = dir.join("Emoji.ttf");
+        std::fs::copy(&emoji.path, &copy).unwrap();
+        let project = Face { mapped: false, path: copy, ..emoji.clone() };
+        let id = typeface(&mut fs, Some(&project), 400).expect("the copy loads as a project face").id;
+        let (source, _) = fs.db().face_source(id).expect("the loaded face has a source");
+        assert!(matches!(source, fontdb::Source::Binary(_)), "a project face is read into memory: {source:?}");
+    }
+
+    /// The result of a text depends on the text, its face and the catalogue, not on the faces loaded before it: the
+    /// same text is measured the same in a fresh font system and in one where a system face was loaded by another text.
+    #[test]
+    fn a_text_is_drawn_the_same_whether_or_not_another_system_face_was_loaded_before() {
+        let systems = system();
+        let text = "x\u{10FFFD}y 日";
+        let mut fresh = font_system();
+        let alone = width_with(&mut fresh, &systems, text);
+        let mut used = font_system();
+        width_with(&mut used, &systems, "日本語 emoji 😀");
+        assert!(used.db().faces().count() > 2, "a system face is loaded before the measure");
+        assert_eq!(width_with(&mut used, &systems, text), alone, "the width does not depend on the loaded faces");
     }
 }

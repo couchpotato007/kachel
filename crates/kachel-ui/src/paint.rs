@@ -59,7 +59,7 @@ impl Assets {
         Assets {
             shaders: program.shaders.clone(),
             images: RefCell::new(images),
-            fonts: Fonts::of(program.fonts.as_ref(), &program.unknown_fonts),
+            fonts: Fonts::of(program.fonts.as_ref(), &program.system_fonts, &program.unknown_fonts),
         }
     }
 }

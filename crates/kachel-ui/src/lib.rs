@@ -648,6 +648,14 @@ fn computed_json(kind: &Kind, c: &Computed, inherited: &[&str], fonts: &Fonts) -
     if let Some(name) = c.font {
         out.insert("font".into(), json!(fonts.family(name)));
     }
+    // The system families that draw characters the text's face lacks, in the order of first use (M7-14). Only a text
+    // that has some has the key.
+    if let Kind::Text { text, .. } = kind {
+        let families = fonts.fallbacks(text, c.font, c.font_weight);
+        if !families.is_empty() {
+            out.insert("font_fallback".into(), json!(families));
+        }
+    }
     out.insert("opacity".into(), json!(c.opacity));
     if c.translate != [0.0; 2] {
         out.insert("translate".into(), json!([format!("{}px", c.translate[0]), format!("{}px", c.translate[1])]));

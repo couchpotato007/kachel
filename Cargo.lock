@@ -937,8 +937,11 @@ dependencies = [
 name = "kachel-font"
 version = "0.1.0"
 dependencies = [
+ "fontconfig-parser",
  "kachel-diag",
+ "memmap2",
  "ttf-parser",
+ "unicode-segmentation",
 ]
 
 [[package]]

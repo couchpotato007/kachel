@@ -1,0 +1,1 @@
+render main.kl --component Absent --size 300x80 --out out.png
