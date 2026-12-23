@@ -1,0 +1,13 @@
+import "kachel/shell"
+
+-- A shader that reads `in.time` (M7-07, ADR 0079): its surface keeps drawing while it is visible, and `settle` does not
+-- wait for it. The `clock` box paints with it.
+component Bar({output})
+  Row { padding = 4px, paint = [Fill(#0f172aff)],
+    Box { id = "clock", width = 40px, height = 20px, paint = [Shader("time.wgsl")] },
+  }
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 60px}, Bar {output = "HEADLESS-1"})
+end

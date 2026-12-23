@@ -1141,6 +1141,17 @@ impl<'a> Lowerer<'a> {
         let mut out = Vec::new();
         for (k, item) in items.iter().enumerate() {
             let AKind::Call { callee, args } = &item.kind else { continue };
+            // The `~` parameters of a shader glide by name (M7-07, ADR 0079): `paint[K].NAME`.
+            if self.model.shader_calls.contains_key(&item.id) {
+                if let Some(AKind::Record(fields)) = args.get(1).map(|r| &r.kind) {
+                    for f in fields {
+                        if let AKind::Motion { motion, .. } = &f.value.kind {
+                            out.push((label(&format!("$motion:{prefix}paint[{k}].{}", f.name.name)), &**motion));
+                        }
+                    }
+                }
+                continue;
+            }
             let Some(names) = self.paint_args_of(callee) else { continue };
             for (arg, arg_name) in args.iter().zip(names) {
                 if let AKind::Motion { motion, .. } = &arg.kind {

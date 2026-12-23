@@ -4552,9 +4552,17 @@ impl<'a> Checker<'a> {
         let mut chosen: Vec<Option<&'static str>> = vec![None; names.len()];
         let mut present = vec![false; names.len()];
         for field in fields.into_iter().flatten() {
-            let found = self.expr(&field.value);
             let field_name = field.name.name.clone();
-            match names.iter().position(|n| *n == field_name) {
+            let index = names.iter().position(|n| *n == field_name);
+            // A `~` on a float, Length or Color parameter glides (M7-07, ADR 0079); an int or a bool jumps, so its
+            // `~` stays E0327.
+            if let (Some(i), ExprKind::Motion { .. }) = (index, &field.value.kind) {
+                if matches!(compiled.params[i].ty, ParamTy::F32 | ParamTy::Color) {
+                    self.motion_args.insert(field.value.id.0);
+                }
+            }
+            let found = self.expr(&field.value);
+            match index {
                 None => {
                     ok = false;
                     let close = elements::closest_name(&field_name, names.iter().map(String::as_str));

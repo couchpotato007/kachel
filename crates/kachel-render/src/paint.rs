@@ -120,7 +120,17 @@ pub enum Command {
     /// is drawn with the parameter block `params` (the bytes of `shader_params`, empty without parameters), and its
     /// colour is multiplied by `opacity` (0 to 1). Two commands are equal when their files have the same hash (ADR
     /// 0079).
-    Shader { rect: [f32; 4], radius: f32, shader: Arc<Compiled>, params: Vec<u8>, opacity: f32 },
+    /// `time` (seconds) and `pointer` (logical pixels, relative to the box) are the shader's inputs `in.time` and
+    /// `in.pointer` (M7-07, ADR 0079); the UI gives them only to a shader that reads them, and 0 otherwise.
+    Shader {
+        rect: [f32; 4],
+        radius: f32,
+        shader: Arc<Compiled>,
+        params: Vec<u8>,
+        opacity: f32,
+        time: f32,
+        pointer: [f32; 2],
+    },
 }
 
 impl PartialEq for Command {
@@ -150,9 +160,9 @@ impl PartialEq for Command {
                 Command::Layer { layer: b, offset: ob, opacity: pb },
             ) => oa == ob && pa == pb && (Arc::ptr_eq(a, b) || **a == **b),
             (
-                Command::Shader { rect: a, radius: ra, shader: sa, params: pa, opacity: oa },
-                Command::Shader { rect: b, radius: rb, shader: sb, params: pb, opacity: ob },
-            ) => a == b && ra == rb && sa.hash == sb.hash && pa == pb && oa == ob,
+                Command::Shader { rect: a, radius: ra, shader: sa, params: pa, opacity: oa, time: ta, pointer: pa2 },
+                Command::Shader { rect: b, radius: rb, shader: sb, params: pb, opacity: ob, time: tb, pointer: pb2 },
+            ) => a == b && ra == rb && sa.hash == sb.hash && pa == pb && oa == ob && ta == tb && pa2 == pb2,
             _ => false,
         }
     }
@@ -212,10 +222,36 @@ pub struct DrawList {
     pub commands: Vec<Command>,
 }
 
+impl DrawList {
+    /// Whether the list draws a shader that reads the time (M7-07, ADR 0079), in a layer too.
+    pub fn draws_time(&self) -> bool {
+        self.draws_shader(|shader| shader.reads_time)
+    }
+
+    /// Whether the list draws a shader that reads the pointer (M7-07, ADR 0079), in a layer too.
+    pub fn draws_pointer(&self) -> bool {
+        self.draws_shader(|shader| shader.reads_pointer)
+    }
+
+    /// Whether a shader that `reads` holds is drawn: a shader in an empty box or at an opacity of 0 draws nothing.
+    fn draws_shader(&self, reads: fn(&Compiled) -> bool) -> bool {
+        self.commands.iter().any(|command| match command {
+            Command::Shader { rect, shader, opacity, .. } => {
+                reads(shader) && rect[2] > 0.0 && rect[3] > 0.0 && *opacity > 0.0
+            }
+            Command::Layer { layer, opacity, .. } => *opacity > 0.0 && layer.list.draws_shader(reads),
+            _ => false,
+        })
+    }
+}
+
 /// Records the commands of one surface: `width` x `height` logical pixels at `scale`, on the `background`.
 pub struct Painter<'a> {
     fs: &'a mut FontSystem,
     list: DrawList,
+    /// The time and the pointer of the frame, as the shaders of the list get them (`set_clock`).
+    time: f32,
+    pointer: Option<(f32, f32)>,
 }
 
 impl<'a> Painter<'a> {
@@ -232,7 +268,7 @@ impl<'a> Painter<'a> {
             return None;
         }
         let list = DrawList { width: w, height: h, scale, background, commands: Vec::new() };
-        Some(Painter { fs, list })
+        Some(Painter { fs, list, time: 0.0, pointer: None })
     }
 
     /// Records one line of `text` with its top left corner at (`x`, `y`), in logical pixels, at `size` and a font `weight`,
@@ -290,9 +326,28 @@ impl<'a> Painter<'a> {
         shader: Arc<Compiled>,
         args: &[(String, ShaderValue)],
         opacity: f32,
+        time: f32,
+        pointer: [f32; 2],
     ) {
         let params = shader_params(&shader, args);
-        self.list.commands.push(Command::Shader { rect, radius, shader, params, opacity });
+        self.list.commands.push(Command::Shader { rect, radius, shader, params, opacity, time, pointer });
+    }
+
+    /// The time (seconds) and the pointer (logical pixels, None off the surface) that the shader paints of the list
+    /// get; the shaders that read them take them (M7-07, ADR 0079).
+    pub fn set_clock(&mut self, time: f32, pointer: Option<(f32, f32)>) {
+        self.time = time;
+        self.pointer = pointer;
+    }
+
+    /// The time the frame is drawn at (`set_clock`).
+    pub fn time(&self) -> f32 {
+        self.time
+    }
+
+    /// The pointer the frame is drawn with (`set_clock`).
+    pub fn pointer(&self) -> Option<(f32, f32)> {
+        self.pointer
     }
 
     /// The recorded list of commands.

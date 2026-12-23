@@ -1,0 +1,9 @@
+# The click turns `lit` on: the strength and the tint of `gloss` start, and the stack glides.
+rest: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/0
+advance 50ms
+t50: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+advance 50ms
+t100: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+settle
+end: inspect --socket {socket} --json tree surface=bar-HEADLESS-1

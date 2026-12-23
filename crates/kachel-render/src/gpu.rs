@@ -92,6 +92,9 @@ pub(crate) struct ShaderDraw {
     pub(crate) scale: f32,
     pub(crate) shader: Arc<kachel_shader::Compiled>,
     pub(crate) params: Vec<u8>,
+    /// `in.time` (seconds) and `in.pointer` (logical pixels, relative to the box), as the uniform's `clock` (M7-07).
+    pub(crate) time: f32,
+    pub(crate) pointer: [f32; 2],
 }
 
 /// The geometry of a list: the steps in paint order, in device pixels (a radius is clamped to half the smaller side
@@ -195,7 +198,7 @@ pub(crate) fn plan(list: &DrawList) -> Vec<Step> {
             Command::Layer { layer, offset, opacity } => {
                 steps.push(Step::Layer { layer: layer.clone(), offset: *offset, opacity: *opacity });
             }
-            Command::Shader { rect: [x, y, w, h], radius, shader, params, opacity } => {
+            Command::Shader { rect: [x, y, w, h], radius, shader, params, opacity, time, pointer } => {
                 let r = radius.clamp(0.0, (w.min(*h) / 2.0).max(0.0));
                 steps.push(Step::Shader(ShaderDraw {
                     rect: [x * s, y * s, w * s, h * s],
@@ -204,6 +207,8 @@ pub(crate) fn plan(list: &DrawList) -> Vec<Step> {
                     scale: s,
                     shader: shader.clone(),
                     params: params.clone(),
+                    time: *time,
+                    pointer: *pointer,
                 }));
             }
             Command::Text { text, x, y, size, weight, color } => {
@@ -372,12 +377,14 @@ struct ShaderPipeline {
 const SHADER_IDLE_FRAMES: u64 = 256;
 
 /// The uniform of a `Shader` draw, as `KachelDraw` in the generated WGSL: the box in device pixels, `style` (the radius
-/// in device pixels, the opacity, the scale), and the surface size in device pixels, as three vectors of four f32.
+/// in device pixels, the opacity, the scale), the surface size in device pixels, and `clock` (the time, then the
+/// pointer), as four vectors of four f32.
 fn shader_draw_bytes(draw: &ShaderDraw, width: u32, height: u32) -> Vec<u8> {
     let rect = draw.rect;
     let style = [draw.radius, draw.opacity, draw.scale, 0.0];
     let surface = [width as f32, height as f32, 0.0, 0.0];
-    [rect, style, surface].iter().flatten().flat_map(|v| v.to_ne_bytes()).collect()
+    let clock = [draw.time, draw.pointer[0], draw.pointer[1], 0.0];
+    [rect, style, surface, clock].iter().flatten().flat_map(|v| v.to_ne_bytes()).collect()
 }
 
 /// The blend of a premultiplied colour over what is drawn (the quads' blend).
@@ -1487,7 +1494,15 @@ mod shader_draw_tests {
     }
 
     fn shader_command(opacity: f32) -> Command {
-        Command::Shader { rect: [2.0, 2.0, 12.0, 12.0], radius: 0.0, shader: red(), params: Vec::new(), opacity }
+        Command::Shader {
+            rect: [2.0, 2.0, 12.0, 12.0],
+            radius: 0.0,
+            shader: red(),
+            params: Vec::new(),
+            opacity,
+            time: 0.0,
+            pointer: [0.0, 0.0],
+        }
     }
 
     fn surface(commands: Vec<Command>) -> DrawList {

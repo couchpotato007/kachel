@@ -80,6 +80,14 @@ impl<B: SurfaceBackend> Render<B> {
         }
     }
 
+    /// Whether a surface shows a shader that reads the time (M7-07): only a render side on this thread can tell.
+    pub(crate) fn ticking(&self) -> bool {
+        match &self.0 {
+            Place::Here(side) => side.ticking(),
+            _ => false,
+        }
+    }
+
     /// Lets a render side on this thread draw what is due. A thread does that by itself.
     pub(crate) fn frame(&mut self) {
         if let Place::Here(side) = &mut self.0 {

@@ -99,7 +99,7 @@ component Clock({format = "%H:%M", color = #ffffff})
 end
 
 -- The bar of one output: workspaces on the left, the clock on the right. Its gradient has a faint gloss from a shader
--- file of its own (`gloss.wgsl`, ADR 0079) over it.
+-- file of its own (`gloss.wgsl`, ADR 0079) over it, which brightens under the pointer (M7-07).
 component Bar({output})
   Row {
     padding = 4px, justify = Between, align = Center,

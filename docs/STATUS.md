@@ -11,7 +11,9 @@ M1 to M6 are done and merged into `main` (M6 "Look and motion", #130, PR #148). 
 a display the render side has its own thread, `kachel-ui/src/link.rs`: motion, hover and press go on while a handler is
 busy), #169 (a request waits for a running handler, a panic and a reload while a handler is busy, sway runs), #170 (a
 moving panel is drawn once as a texture and then moved, ADR 0078; frame log field `texture`), #171 (`Shader(PATH,
-PARAMS)` is checked against its WGSL file and drawn as a paint, ADR 0079; render golden `render/shaders`). Next: #172.
+PARAMS)` is checked against its WGSL file and drawn as a paint, ADR 0079; render golden `render/shaders`), #172 (the
+gliding parameters of a shader, its `in.time` and `in.pointer`: a shader that reads the time keeps its surface drawing
+while it is visible, ADR 0079). Next: #173.
 #85 (the JIT within 2x of C) stays open without a milestone.
 
 ## M1 and M2 done

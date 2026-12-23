@@ -69,7 +69,12 @@ fn paint(in: Input, p: Params) -> vec4f {
   and texture format, made at first use and dropped after 256 frames unused. Its uniform holds the box in device pixels,
   the radius, the opacity, the scale and the surface size; its parameters are a second uniform (binding 1), absent
   without parameters. A parameter block is padded to 16 bytes. A shader paint in a layer is drawn as it is drawn
-  directly. Gliding between shader paints (#172) is not done.
+  directly. Choices of #172 (decided by Claude, for review): a `~` on a float, Length or Color member glides, found by the
+  member's name (`paint[K].NAME`); an int or a bool keeps E0327. Under Reduce Motion a stack of shader paints glides
+  (its floats and colours), and its lengths jump; other stacks cross-fade as before (#124). `in.time` and `in.pointer`
+  are given to a shader that reads them only, and 0 to the others. The time counts from the first frame of the surface's
+  tree. A surface keeps drawing for a time shader while visible; `settle` does not wait for it, and ends with a frame drawn
+  at the time of the clock.
 
 ## Details of effects (M7, proposed)
 - `effect` is a property of every element that is not a surface, and takes a `Shader(...)` written directly. It is allowed in the

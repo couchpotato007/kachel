@@ -101,6 +101,7 @@ struct KachelDraw {{
     rect: vec4f,
     style: vec4f,
     surface: vec4f,
+    clock: vec4f,
 }}
 
 @group(0) @binding(0) var<uniform> kachel_draw: KachelDraw;
@@ -128,8 +129,8 @@ fn kachel_fragment(@builtin(position) at: vec4f) -> @location(0) vec4f {{
         (at.xy - kachel_draw.rect.xy) / scale,
         kachel_draw.rect.zw / scale,
         scale,
-        0.0,
-        vec2f(-10000.0, -10000.0),
+        kachel_draw.clock.x,
+        vec2f(kachel_draw.clock.y, kachel_draw.clock.z),
     );
     let center = kachel_draw.rect.xy + kachel_draw.rect.zw * 0.5;
     let d = kachel_sdf(at.xy - center, kachel_draw.rect.zw * 0.5, kachel_draw.style.x);

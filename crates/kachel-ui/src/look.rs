@@ -48,7 +48,7 @@ pub enum Site {
     /// An argument of a paint layer (M6-07c, ADR 0077): `$motion:paint[K].ARG`, or with `hover:` or `pressed:` before
     /// it. `arg` is `color` or `width`. It drives the argument of layer `layer` while the stack runs
     /// (`paint_arg_drivers`).
-    PaintArg { layer: usize, arg: &'static str, modifier: Option<ModifierKind> },
+    PaintArg { layer: usize, arg: String, modifier: Option<ModifierKind> },
 }
 
 /// The look properties: the labels of the props that the style, the motion and the paint read. A prop of another name
@@ -185,12 +185,7 @@ fn motion_site(rest: &str) -> Option<Site> {
         (None, rest)
     };
     if let Some((layer, arg)) = paint_arg_name(name) {
-        let arg = match arg {
-            "color" => "color",
-            "width" => "width",
-            _ => return None,
-        };
-        return Some(Site::PaintArg { layer, arg, modifier });
+        return Some(Site::PaintArg { layer, arg: arg.to_string(), modifier });
     }
     let label = label_of(name)?;
     Some(match modifier {
