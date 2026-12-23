@@ -1,0 +1,66 @@
+# 0083: Shaders written in Kachel
+
+Date: 2026-12-23 · Status: accepted (decided by the user in the M8 grilling session). To be implemented in M8. The points
+under "Details" are proposed (decided by Claude, for review).
+
+## Context
+Since M7 a shader is a WGSL file (ADR 0079). The checker compares its `Params` with the record of the call, so a wrong type is
+found (E0338), but the break stays: the parameters are written twice, in two languages with different type names, and
+inference stops at the border. ADR 0079, point 8, left room for shaders in Kachel.
+
+## Decision
+1. **A shader is an ordinary function**, given to `Shader` in place of the path. Its parameter types are inferred; there is no
+   `Params` struct and no new syntax:
+
+   ```lua
+   fn fade(input, p)
+     input.content(input.pos) * p.amount
+   end
+
+   effect = Shader(fade, {amount = 1.0 ~ Smooth})
+   ```
+
+2. **WGSL files stay** as the second way, for shaders taken from elsewhere and for what the subset lacks. Kachel shaders are the
+   recommended way; the examples and guides use them.
+3. **The first argument is the name of a top-level function**, also of another package (`looks.fade`). Lambdas and functions in
+   variables are refused, so that the check knows the shader and it has a stable name. Two shaders of the same function glide
+   into each other, as two of the same file do.
+4. **Values are converted at the call, by one rule.** A `Length` arrives as a `float` in logical pixels, a `Color` as a premultiplied
+   `Vec4`. In shader code `vec4(#ff0000)` makes the same `Vec4` from a color.
+5. **`content` is a field of the input** that only an effect gets. An effect used as a paint is therefore an ordinary type error, and a
+   test can pass a `content` of its own.
+6. **Shader functions also run on the CPU**, as any function does, for example in `kachel test`. The CPU computes with 64 bits
+   and the GPU with 32, so small differences are allowed and documented. Drawing stays on the GPU; the CPU is no second renderer.
+7. **The subset for the GPU** is checked for every function that a `Shader` call reaches:
+   - allowed: `float`, `int` (32 bits there, no overflow check), `bool`, vectors, records, tuples, enums without payload, `let`, `var`,
+     `if`, `match`, `while`, `for` over `range`, calls of own and imported functions;
+   - refused: strings, arrays, maps, enums with payload, closures as values, recursion, `try`, `panic`, `state`, services.
+
+   A violation is a diagnostic at the offending code, with a note at the `Shader` call that brings it to the GPU. Arrays of a
+   fixed size are the first candidate for later.
+8. **Agents see it.** The scene shows `"function": "looks.fade"` in place of `"file"`; `kachel dump --stage=wgsl [--function NAME]` prints the
+   generated WGSL. Generated WGSL that naga refuses is reported as a defect of the compiler, not of the program.
+9. **`effect` is allowed on a `Popup`**, as on a `Panel`. The popup's surface grows by the effect's `margin`. A press in the margin
+   counts as a press outside the popup.
+
+## Details (proposed)
+- The function takes `(input)` or `(input, p)` and returns a premultiplied `Vec4`. The names of the parameters are free; `in` is a
+  keyword. `input` is `{pos: Vec2, size: Vec2, scale: float, time: float, pointer: Vec2}`, for an effect also `content: fn(Vec2) -> Vec4`,
+  with the meanings of ADR 0079.
+- `content` is the one function value that the GPU accepts. It may be called and be handed to helpers, also as part of `input`.
+- Parameters may be `float`, `Length`, `int`, `bool`, `Color` and vectors. `~` is allowed at the same ones as in ADR 0079; a vector jumps.
+- `~`, `margin`, `time`, `pointer`, `settle` and Reduce Motion behave as in ADR 0079. A shader reads `time` or `pointer` when code that it
+  reaches reads the field; an `input` used in a way that cannot be followed counts as reading both.
+- A Kachel shader is `.kl` code, so an edit is an ordinary reload with the state kept (ADR 0034).
+- The generated WGSL goes through the crate `kachel-shader`, as a user's file does; the renderer does not know the difference.
+- Division by zero, NaN and infinity are not guaranteed to behave on the GPU as on the CPU.
+
+## Alternatives
+- A declaration of its own (`shader fade(...)`): new syntax for something a function already says.
+- A closure whose captures become the parameters: no clear place for `~` and no stable names in `animations`.
+- Removing WGSL files: the subset would have to cover all of WGSL, and ready-made shaders could not be used.
+- `Length` and `Color` as types inside a shader: stricter, but nearly every line would need a conversion.
+
+## Consequences
+- A shader with an endless loop can still hang the GPU.
+- Textures and images as shader parameters are not part of this.

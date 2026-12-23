@@ -16,6 +16,8 @@
   (Wayland or headless).
 - **Facts**: what the program side keeps of each node beside the render tree: its values, bindings and handlers. The inspector
   reads the program's side of a node from them.
+- **Film strip**: one picture with the frames of a recorded animation side by side, each with its time. Not "snapshot", which is one
+  frame.
 - **Font fallback**: taking the characters that the chosen font does not have from a system font. Not the bundled font that stands in
   for an unknown font name.
 - **Frame clock**: the one time base every running animation advances on; fake time when headless, the compositor's frame
@@ -58,6 +60,10 @@
 - **Service**: the connection to one system component (niri, PipeWire, NetworkManager, MPRIS, a CLI tool, ...). It
   offers sources and actions; some services also act as a server (notification daemon, tray host). Built in, or written
   in the language (for example as a wrapper around a CLI tool).
+- **Shader**: a program for the GPU that gives the color of each pixel of an element, used as a paint or as an effect; written as a
+  shader function or as a WGSL file.
+- **Shader function**: a Kachel function that a `Shader` call names. It is an ordinary function that also stays inside the subset the
+  GPU can run; there is no separate kind of declaration.
 - **Source**: a reactive value or event stream offered by a service (for example the list of niri workspaces); real or
   fake, recordable.
 - **State**: a reactive mutable cell owned by a scope.

@@ -84,6 +84,13 @@ The user accepted both numbers (budget 7 %) and the look and the smooth menu of 
 confirmed on niri that hover and animations go on during a 2-second handler (`examples/busy`). **M7 is done.**
 #85 (the JIT within 2x of C) stays open without a milestone.
 
+## M8 specified
+M8 "Shaders in Kachel" was settled with the user in a grilling session (2026-12-23), spec issue #184. Decisions: shaders as ordinary
+Kachel functions, with WGSL files as the second way (ADR 0083); vector types, mixed arithmetic and `math.noise` (ADR 0084); `record`
+for agents (ADR 0085); the CLI on clap with completions and unchanged commands (SPEC 11.6). "Editor and theming" is now M9, the later
+milestones moved by one (SPEC 13). Order: clap, `record`, vectors and math, the shader compiler (paint, then effect), the examples, the
+paper demo and the final measurement. The "Details" of the three ADRs are proposed by Claude, for review. Next: the tickets.
+
 ## M1 and M2 done
 M2 "First bar" (spec issue #16, tickets #17–#32) is done and merged into `main` (PR #33, integration branch `m2-first-bar`;
 M3 works on the integration branch `m3-speed`, based on `main`): units and colors, `std/json` with `serde`, `std/re`, components and
@@ -321,7 +328,7 @@ M6-14, the migration M6-09 split into a, b and c; milestone M6, native "blocked 
 `m6-look-and-motion` from `main`.
 Decisions of the user: named properties and paint stacks instead of the Tailwind utilities (ADR 0076, supersedes 0033), motion at
 the value with `~` (ADR 0077), a retained render tree in M6 and its own thread in M7 (ADR 0078), custom WGSL shaders, images and
-fonts in M7 "Freedom" (ADR 0079). `kachel/style`, `kachel/motion` and `Button` go away. "Editor and theming" is now M8, the later
+fonts in M7 "Freedom" (ADR 0079). `kachel/style`, `kachel/motion` and `Button` go away. "Editor and theming" became M8 (M9 since the M8 session), the later
 milestones moved by two (SPEC 13). The "Details" sections of ADR 0076-0078 are proposed by Claude, for review. The
 code, LANGUAGE.md and the guides use the new form since #140 and #141; the slide's budget for M6 is 7 % CPU (the user, ADR 0078).
 Progress on `m6-look-and-motion` (strictly one ticket after another; PR #148, merged; work orders in `.agent-notes/`, untracked):
