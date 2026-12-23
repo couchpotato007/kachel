@@ -242,4 +242,6 @@ program, made again for each shader. Two changes:
 | M8 with the bar of #196, after #198 | 101 ms | 45 ms | 76 ms | 35 ms |
 
 The stripped binary has 32,214,488 bytes, against 30,809,704 for M7 (+4.6 %). A headless shell without shaders (`examples/busy`)
-rests at 0.00 % CPU with both, and at 6.8 MB against 6.6 MB of M7; the numbers on niri are the user's to take.
+rests at 0.00 % CPU with both, and at 6.8 MB against 6.6 MB of M7; on the user's niri
+M6's `examples/bar`, which has no shaders, takes 43,372 kB VmRSS (RssAnon 12,540, RssFile 30,780), against 47.2 MB with M7 (ADR 0079). The
+user accepted the CPU use at idle and of the paper shell's tear there; no number was taken.

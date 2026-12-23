@@ -119,15 +119,14 @@ geometry and input region of the content, `wayland_sway.rs` `a_popup_with_a_marg
 #196 (M8-12): the examples' shaders are Kachel functions (`highlight`, `fade`, `start_shape`, `unfold`); the four WGSL files are gone,
 and the guide `styles.md` describes Kachel functions first. The four recorded actions differ by at most 1 of 255 (ADR 0083 "Built (#196)").
 The bar compiles in 105 ms (JIT; M7 68 to 78) and 51 ms (interpreter; M7 16); about 30 ms of it come from its Kachel shaders.
-Open: the user looks at the bar and the XP taskbar on niri.
 #197 (M8-13): the paper shell `examples/paper`, with all shaders in Kachel: notes that unfold and tear (golden `inspect/paper`,
 ADR 0083 "Built (#197)"). A popup or a panel that returns while it leaves glides back instead of jumping (ADR 0077).
-Open: the user accepts the look on niri.
 #198 (M8-14): the review of M8: `math.pow` and `math.is_nan` of a shader have the values of the CPU, a visible int division by zero, the
 smallest int and a float literal outside 32 bits no longer end in E0026 or a wrong refusal, and a shader compiles only what it reaches; a
 reload of the bar takes 76 ms (JIT) and 35 ms (interpreter), before 84 to 89 and 61 to 64 (ADR 0083 "Built (#198)").
-Open, all on the user's niri: the look of the bar, the XP taskbar and the paper shell; CPU and memory at idle without shaders (M7: 47.2 MB,
-0.0 to 0.1 %); the CPU use of the tear. Then the pull request to `main`.
+Confirmed by the user on niri (2026-12-23): the look of the bar, the XP taskbar and the paper shell, and the cost: 43,372 kB VmRSS for M6's
+bar, which has no shaders (M7: 47.2 MB). The CPU use at idle and of the tear was accepted without a number.
+**M8 is done**; pull request #199 to `main`.
 
 ## M1 and M2 done
 M2 "First bar" (spec issue #16, tickets #17–#32) is done and merged into `main` (PR #33, integration branch `m2-first-bar`;
