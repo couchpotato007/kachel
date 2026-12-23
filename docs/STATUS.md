@@ -78,6 +78,8 @@ more than before"). Open, for the user on niri: (1) hover and animations go on w
 at 0.0 % CPU and at most about 26 MB VmRSS (#182; the sway numbers above are not this measure); (4) the cost of a shell
 without shaders, images and fonts (#182, 1.1 MB more on sway, the cause not measured); (5) the XP menu opens smoothly on
 niri and its CPU is recorded, and the user accepts its look (#181). M7 is done except these checks.
+Measured by the user on niri (2026-12-23, ADR 0079): the same bar uses 47.2 MB with M7 and 43.7 MB with M6 (so the 26 MB no
+longer hold for M6 either), idle 0.0 to 0.1 % CPU, the calendar's slide 6.96 % CPU.
 #85 (the JIT within 2x of C) stays open without a milestone.
 
 ## M1 and M2 done

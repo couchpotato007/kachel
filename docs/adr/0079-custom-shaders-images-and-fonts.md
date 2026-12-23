@@ -401,3 +401,21 @@ MB of the acceptance list (the user's niri measurements are in STATUS). The text
 cause is not measured. The reload times vary from run to run (the interpreter's range is 21-48 ms). A first full run,
 aborted by a bug of the measuring script in its reload part, had noisier compile times (JIT 64-97 ms, interpreter 9-17
 ms); the table holds the second full run only.
+
+### On the user's niri (2026-12-23)
+
+Real GPU, both binaries built with `nix build` (`main` at 4652e7a, M7 at e271b1e), `kachel run --no-reload --backend=jit`,
+`/proc/PID/status` after 5 s, one run each:
+
+| Binary and bar | VmRSS | RssAnon | RssFile |
+| --- | --- | --- | --- |
+| M6, M6's `examples/bar` | 43.7 MB | 12.0 MB | 31.6 MB |
+| M7, M6's `examples/bar` | 47.2 MB | 13.0 MB | 34.1 MB |
+| M7, M7's `examples/bar` | 48.6 MB | 14.1 MB | 34.4 MB |
+
+The same bar costs 3.5 MB more with M7: 2.5 MB of mapped files (the binary is 4.0 MiB larger) and 1.0 MB of its own memory.
+M7's bar adds 1.4 MB. The 26 MB of M6-13 are not reached by M6 itself in this measurement, so they are no measure for
+M7; why M6 is higher than then is not known.
+
+`scripts/idle-memory.sh BIN 2 wayland`: 47.8 and 48.0 MB, 0.00 and 0.10 % CPU. `scripts/panel-motion.sh BIN wayland`: the
+calendar's slide takes 6.96 % CPU (M6: 6.5 to 6.7 %), median 1096 us per frame; under the budget of 7 %, over the goal of 5 %.
