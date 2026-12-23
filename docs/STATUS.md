@@ -89,7 +89,8 @@ M8 "Shaders in Kachel" was settled with the user in a grilling session (2026-12-
 Kachel functions, with WGSL files as the second way (ADR 0083); vector types, mixed arithmetic and `math.noise` (ADR 0084); `record`
 for agents (ADR 0085); the CLI on clap with completions and unchanged commands (SPEC 11.6). "Editor and theming" is now M9, the later
 milestones moved by one (SPEC 13). Order: clap, `record`, vectors and math, the shader compiler (paint, then effect), the examples, the
-paper demo and the final measurement. The "Details" of the three ADRs are proposed by Claude, for review. Next: the tickets.
+paper demo and the final measurement. The "Details" of the three ADRs are proposed by Claude, for review. Tickets #185-#198 (M8-01 to
+M8-14, milestone M8, native "blocked by" dependencies), integration branch `m8-shaders-in-kachel`, strictly one after another. Next: #185.
 
 ## M1 and M2 done
 M2 "First bar" (spec issue #16, tickets #17–#32) is done and merged into `main` (PR #33, integration branch `m2-first-bar`;
