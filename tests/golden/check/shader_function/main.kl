@@ -1,0 +1,43 @@
+-- A Kachel function as a paint (ADR 0083): the name of a top-level function is the first argument of `Shader`. Its
+-- `input` gives `pos`, `size` and `scale` the types of the vectors and the floats. `p` is annotated: a `Color` argument
+-- reaches the function as a `Vec4` (ADR 0083, point 4).
+fn gloss(input, p: {strength: float, tint: Vec4})
+  let k = input.pos.x / input.size.x
+  p.tint * (p.strength * k)
+end
+
+component Gloss()
+  Box { paint = [Shader(gloss, {strength = 0.5, tint = #38bdf8ff})], radius = 8px }
+end
+
+-- The same function used with other argument types: a `Length` is a `float` in the function (ADR 0083, point 4).
+component GlossLength()
+  Box { paint = [Shader(gloss, {strength = 4px, tint = #38bdf8ff})] }
+end
+
+-- The input without an annotation, as a closed record of the two fields it reads, and as the prelude type `ShaderInput`
+-- (A3): the three forms take the same paint.
+fn closed(input: {pos: Vec2, size: Vec2}, p: {strength: float, tint: Vec4})
+  p.tint * (p.strength * input.pos.x / input.size.x)
+end
+
+fn named(input: ShaderInput, p: {strength: float, tint: Vec4})
+  p.tint * (p.strength * input.pos.y / input.size.y)
+end
+
+-- A record pattern on the input gives its fields their known types too.
+fn patterned(input, p: {strength: float, tint: Vec4})
+  let {pos, size} = input
+  p.tint * (p.strength * pos.x / size.x)
+end
+
+component InputForms()
+  Box { paint = [Shader(closed, {strength = 0.5, tint = #38bdf8ff})] }
+  Box { paint = [Shader(named, {strength = 0.5, tint = #38bdf8ff})] }
+  Box { paint = [Shader(patterned, {strength = 0.5, tint = #38bdf8ff})] }
+end
+
+-- A `~` on a float and on a `Color` argument glides, as for a file.
+component Glides()
+  Box { paint = [Shader(gloss, {strength = 0.5 ~ Smooth, tint = #38bdf8ff ~ Smooth})] }
+end

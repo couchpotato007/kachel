@@ -1,1 +1,1 @@
-fib.kl:1:1: error[E0019]: unknown stage `bogus`; the stages are: clif, mono, low
+fib.kl:1:1: error[E0019]: unknown stage `bogus`; the stages are: clif, mono, low, wgsl

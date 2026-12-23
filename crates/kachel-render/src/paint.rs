@@ -338,6 +338,10 @@ pub enum ShaderValue {
     Int(i64),
     Bool(bool),
     Color([u8; 4]),
+    /// A `Vec2`, `Vec3` or `Vec4` argument (ADR 0083): its components, as they are.
+    Vec2([f32; 2]),
+    Vec3([f32; 3]),
+    Vec4([f32; 4]),
 }
 
 /// The parameter block of a shader: each argument at its offset in the compiled `Params` struct (native-endian, as the
@@ -363,6 +367,22 @@ pub fn shader_params(shader: &Compiled, args: &[(String, ShaderValue)]) -> Vec<u
                 for (k, channel) in c.iter().enumerate() {
                     let v = if k == 3 { alpha } else { f32::from(*channel) / 255.0 * alpha };
                     put(at + 4 * k, &v.to_ne_bytes());
+                }
+            }
+            // A vector is its components as they are; a `Color` passed to a `vec4f` is premultiplied, as above.
+            (ParamTy::Vec2, ShaderValue::Vec2(v)) => {
+                for (k, x) in v.iter().enumerate() {
+                    put(at + 4 * k, &x.to_ne_bytes());
+                }
+            }
+            (ParamTy::Vec3, ShaderValue::Vec3(v)) => {
+                for (k, x) in v.iter().enumerate() {
+                    put(at + 4 * k, &x.to_ne_bytes());
+                }
+            }
+            (ParamTy::Color, ShaderValue::Vec4(v)) => {
+                for (k, x) in v.iter().enumerate() {
+                    put(at + 4 * k, &x.to_ne_bytes());
                 }
             }
             // The compiled file and the value are checked together: another pair is not a parameter of the file.
@@ -1224,5 +1244,36 @@ mod system_face_tests {
         width_with(&mut used, &systems, "日本語 emoji 😀");
         assert!(used.db().faces().count() > 2, "a system face is loaded before the measure");
         assert_eq!(width_with(&mut used, &systems, text), alone, "the width does not depend on the loaded faces");
+    }
+}
+
+#[cfg(test)]
+mod shader_colour_tests {
+    use super::*;
+    use kachel_shader::{Compiled, Param, ParamTy, Use};
+
+    /// A compiled shader with one `Color` parameter at offset 0: the block it packs is the colour alone.
+    fn colour_shader() -> Compiled {
+        Compiled {
+            wgsl: String::new(),
+            hash: 0,
+            params: vec![Param { name: "tint".into(), ty: ParamTy::Color, offset: 0 }],
+            params_size: 16,
+            reads_time: false,
+            reads_pointer: false,
+            use_: Use::Paint,
+        }
+    }
+
+    #[test]
+    fn a_half_transparent_colour_parameter_is_packed_as_the_cpu_premultiplies_it() {
+        // `vec4(color)` on the CPU and a `Color` parameter on the GPU are the same premultiplied colour.
+        let colour = [0x38, 0xbd, 0xf8, 0x80];
+        let block = shader_params(&colour_shader(), &[("tint".into(), ShaderValue::Color(colour))]);
+        let expected = kachel_rt::value_ops::premultiplied(colour);
+        for (k, want) in expected.iter().enumerate() {
+            let got = f32::from_ne_bytes(block[4 * k..4 * k + 4].try_into().expect("four bytes"));
+            assert!((f64::from(got) - want).abs() < 1e-6, "component {k}: the block has {got}, the CPU {want}");
+        }
     }
 }

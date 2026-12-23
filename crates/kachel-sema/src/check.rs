@@ -496,6 +496,40 @@ fn value_desc(e: &Expr) -> &'static str {
     }
 }
 
+/// The E0339 text of a `Shader` call whose first argument is no string literal and no top-level function.
+const SHADER_NOT_FUNCTION: &str =
+    "the first argument of `Shader` is a string literal (a WGSL file) or the name of a top-level function";
+
+/// The E0339 text of a `Shader` call with the wrong arguments.
+const SHADER_ARITY: &str = "`Shader` takes a path or a function and an optional record: `Shader(\"file.wgsl\", {...})`";
+
+/// The `ShaderArg` variant that passes a value of a shader parameter (ADR 0083): a `Length` as `LengthArg`, a vector by
+/// its size. A type that cannot go to the GPU is never passed (`gpu_type` refuses it first).
+fn shader_arg_variant(found: &Ty) -> &'static str {
+    match found {
+        Ty::Length => "LengthArg",
+        Ty::Int => "IntArg",
+        Ty::Bool => "BoolArg",
+        Ty::Color => "ColorArg",
+        Ty::Vec(2) => "Vec2Arg",
+        Ty::Vec(3) => "Vec3Arg",
+        Ty::Vec(_) => "Vec4Arg",
+        _ => "FloatArg",
+    }
+}
+
+/// What a shader parameter of the given type takes, for a message (ADR 0083): `float` and `Length` alike.
+fn takes_text(t: &Ty) -> String {
+    match t {
+        Ty::Float => "a float or a Length".into(),
+        Ty::Int => "an int".into(),
+        Ty::Bool => "a bool".into(),
+        Ty::Vec(4) => "a Vec4 or a Color".into(),
+        Ty::Vec(n) => format!("a Vec{n}"),
+        other => format!("a {other}"),
+    }
+}
+
 fn name_span(item: &Item) -> Range<usize> {
     match item {
         Item::Fn(f) => f.name.span.clone(),
@@ -763,6 +797,8 @@ pub(crate) fn check_package(input: &PackageIn) -> PackageOut {
         shader_root: input.shader_root,
         shader_root_display: input.shader_root_display,
         shader_calls: HashMap::new(),
+        shader_items: std::collections::HashSet::new(),
+        shader_rows: std::collections::HashSet::new(),
         sigs: HashMap::from([(BOOL, vec![("false".to_string(), 0), ("true".to_string(), 0)])]),
         type_env: Vec::new(),
         aliases: Vec::new(),
@@ -783,7 +819,9 @@ pub(crate) fn check_package(input: &PackageIn) -> PackageOut {
     c.collect_items();
     c.resolve_aliases();
     c.resolve_enums();
-    c.refs = c.item_refs();
+    let (refs, shader_items) = c.item_refs();
+    c.refs = refs;
+    c.shader_items = shader_items;
     c.declare_annotated();
     for scc in strongly_connected(&c.refs) {
         c.check_scc(&scc);
@@ -815,7 +853,15 @@ pub(crate) fn check_package(input: &PackageIn) -> PackageOut {
     let export = c.export();
     let texts = c.texts(input.asts, &export.enums);
     let filled = std::mem::take(&mut c.filled);
-    let shader_calls = std::mem::take(&mut c.shader_calls);
+    let mut shader_calls = std::mem::take(&mut c.shader_calls);
+    for call in shader_calls.values_mut() {
+        for (_, ty) in call.params.iter_mut() {
+            *ty = unalias(&c.zonk(ty));
+        }
+        if let Some(callee) = call.callee.as_mut() {
+            *callee = unalias(&c.zonk(callee));
+        }
+    }
     let image_calls = std::mem::take(&mut c.image_calls);
     let model = Model {
         types,
@@ -910,6 +956,8 @@ struct RefFinder<'a> {
     file: usize,
     scopes: Vec<Vec<String>>,
     found: Vec<usize>,
+    /// The top-level items named as the function of a `Shader(NAME, ...)` call (ADR 0083, M8-07).
+    shader: Vec<usize>,
 }
 
 impl RefFinder<'_> {
@@ -917,16 +965,20 @@ impl RefFinder<'_> {
         self.scopes.iter().any(|s| s.iter().any(|n| n == name))
     }
 
+    /// The top-level item a name refers to in this file: its own local item, else a top-level one.
+    fn item_of(&self, name: &str) -> Option<usize> {
+        match self.local.get(&(self.file, name.to_string())) {
+            Some(&i) => Some(i),
+            None => match self.top.get(name) {
+                Some(Top::Item(i)) => Some(*i),
+                _ => None,
+            },
+        }
+    }
+
     fn name(&mut self, name: &str) {
         if !self.is_local(name) {
-            let found = match self.local.get(&(self.file, name.to_string())) {
-                Some(&i) => Some(i),
-                None => match self.top.get(name) {
-                    Some(Top::Item(i)) => Some(*i),
-                    _ => None,
-                },
-            };
-            if let Some(i) = found {
+            if let Some(i) = self.item_of(name) {
                 self.found.push(i);
             }
         }
@@ -1030,6 +1082,16 @@ impl RefFinder<'_> {
                 }
             }
             ExprKind::Call { callee, args } => {
+                // `Shader(NAME, ...)` with a name of a top-level function: that function is a shader (ADR 0083).
+                if let (ExprKind::Name(callee_name), Some(first)) = (&callee.kind, args.first()) {
+                    if let ExprKind::Name(function) = &first.kind {
+                        if callee_name == "Shader" && !self.is_local(callee_name) && !self.is_local(function) {
+                            if let Some(i) = self.item_of(function) {
+                                self.shader.push(i);
+                            }
+                        }
+                    }
+                }
                 self.expr(callee);
                 for a in args {
                     self.expr(a);
@@ -1236,6 +1298,12 @@ struct Checker<'a> {
     shader_root_display: &'a str,
     /// Per `Shader(...)` call that is valid (its node id): the file, and the parameters in the file's order.
     shader_calls: HashMap<NodeId, ShaderCall>,
+    /// The top-level functions of the package that are the first argument of a `Shader` call (ADR 0083, M8-07):
+    /// their first parameter gets the known input record.
+    shader_items: std::collections::HashSet<usize>,
+    /// The row variables of the input records of shader functions: a field read on one of them gets the
+    /// known type of an input field.
+    shader_rows: std::collections::HashSet<u32>,
     /// The `Image(...)` calls (their node ids), and the expressions that are the value of a `fit` option (M7, ADR
     /// 0079, #175): a bare variant name in them is a variant of `Fit` first.
     image_calls: HashSet<NodeId>,
@@ -1832,6 +1900,12 @@ impl<'a> Checker<'a> {
             {
                 return Some(TypeRef::Enum(en));
             }
+            // A prelude alias, such as `ShaderInput`.
+            if let Some(al) =
+                self.prelude_export().and_then(|p| p.aliases.iter().find(|a| a.name == name.name)).cloned()
+            {
+                return Some(TypeRef::Alias(al));
+            }
             self.error(
                 "E0215",
                 format!("unknown type name `{}`", name.name),
@@ -1942,8 +2016,10 @@ impl<'a> Checker<'a> {
     }
 
     /// The reference graph of the top-level items: for each item, the items its body or value uses.
-    fn item_refs(&self) -> Vec<Vec<usize>> {
-        self.items
+    fn item_refs(&self) -> (Vec<Vec<usize>>, std::collections::HashSet<usize>) {
+        let mut shader_items = std::collections::HashSet::new();
+        let refs = self
+            .items
             .iter()
             .enumerate()
             .map(|(index, item)| {
@@ -1953,6 +2029,7 @@ impl<'a> Checker<'a> {
                     file: self.item_file[index],
                     scopes: Vec::new(),
                     found: Vec::new(),
+                    shader: Vec::new(),
                 };
                 match item {
                     Item::Fn(f) => {
@@ -1967,12 +2044,14 @@ impl<'a> Checker<'a> {
                     Item::Let(l) => finder.expr(&l.value),
                     Item::Enum(_) | Item::Alias(_) => {}
                 }
+                shader_items.extend(finder.shader);
                 let mut found = finder.found;
                 found.sort_unstable();
                 found.dedup();
                 found
             })
-            .collect()
+            .collect();
+        (refs, shader_items)
     }
 
     /// Infers one strongly connected component of items: declares their monomorphic types, checks
@@ -1995,11 +2074,16 @@ impl<'a> Checker<'a> {
             self.item_tys[i] = match &items[i] {
                 Item::Fn(f) => {
                     self.cur_where = Some(where_spot(self.item_file[i], f));
+                    // The first parameter of a shader function is the input record, known before its body is inferred
+                    // (ADR 0083, M8-07), so `input.pos * 0.5` is a `Vec2`.
+                    let shader = self.shader_items.contains(&i);
                     let params = f
                         .params
                         .iter()
-                        .map(|p| match &p.ty {
+                        .enumerate()
+                        .map(|(k, p)| match &p.ty {
                             Some(t) => self.ann(t),
+                            None if k == 0 && shader => self.shader_input(),
                             None => self.fresh(),
                         })
                         .collect();
@@ -4801,6 +4885,9 @@ impl<'a> Checker<'a> {
             ParamTy::I32 => (Ty::Int, vec![(Ty::Int, "IntArg")], "an int"),
             ParamTy::U32 => (Ty::Bool, vec![(Ty::Bool, "BoolArg")], "a bool"),
             ParamTy::Color => (Ty::Color, vec![(Ty::Color, "ColorArg")], "a Color"),
+            // A file has no vector parameters (`kachel-shader` refuses them): only generated code has these.
+            ParamTy::Vec2 => (Ty::Vec(2), vec![(Ty::Vec(2), "Vec2Arg")], "a Vec2"),
+            ParamTy::Vec3 => (Ty::Vec(3), vec![(Ty::Vec(3), "Vec3Arg")], "a Vec3"),
         };
         let shown = self.shallow(found);
         if matches!(shown, Ty::Var(_)) {
@@ -4819,6 +4906,9 @@ impl<'a> Checker<'a> {
     /// file itself); the record is checked against the file's parameters (E0338). The value is a `Paint`. Every
     /// argument is checked in any case.
     fn shader_call(&mut self, e: &Expr, paint_ty: Ty, args: &[Expr], use_: Use) -> Ty {
+        if args.first().is_some_and(|a| !matches!(a.kind, ExprKind::Str(_))) {
+            return self.shader_function_call(e, paint_ty, args, use_);
+        }
         let (path_arg, record, margin_arg) = match args {
             [path] => (path, None, None),
             [path, record] => (path, Some(record), None),
@@ -4975,8 +5065,406 @@ impl<'a> Checker<'a> {
                 (name, arg_names.iter().position(|n| n == variant).expect("the variant is in ShaderArg"))
             })
             .collect();
-        self.shader_calls.insert(e.id, ShaderCall { path, args, arg_enum, use_ });
+        self.shader_calls.insert(
+            e.id,
+            ShaderCall { path, args, arg_enum, use_, function: None, params: Vec::new(), callee: None, site: None },
+        );
         paint_ty
+    }
+
+    /// The type of a field of the input of a shader function (ADR 0083): `pointer`, `pos` and `size` are
+    /// `Vec2`, `scale` and `time` are `float`, and `content` (an effect only) is `fn(Vec2) -> Vec4`. `None` for another name.
+    fn input_field_ty(label: &str) -> Option<Ty> {
+        Some(match label {
+            "pointer" | "pos" | "size" => Ty::Vec(2),
+            "scale" | "time" => Ty::Float,
+            "content" => Ty::Fn(vec![Ty::Vec(2)], Box::new(Ty::Vec(4))),
+            _ => return None,
+        })
+    }
+
+    /// The input of a shader function whose first parameter has no annotation: a record with no fields and an
+    /// open row. A field the function reads is added with its known type (`field_ty`), so the function asks only for what
+    /// it reads.
+    fn shader_input(&mut self) -> Ty {
+        let row = self.fresh_row();
+        self.shader_rows.insert(row);
+        Ty::Record(Vec::new(), Some(row))
+    }
+
+    /// Adds field `label` with its known input type to the open input record with row `row`.
+    fn seed_input_field(&mut self, row: u32, label: &str, known: Ty, span: Range<usize>) -> Ty {
+        let rest = self.fresh_row();
+        self.shader_rows.insert(rest);
+        let want = Ty::Record(vec![(label.to_string(), known.clone())], Some(rest));
+        let have = Ty::Record(Vec::new(), Some(row));
+        self.unify(&want, &have, &Reason { span, origin: None, desc: "this field of the shader input" });
+        // The unification gives the input a new tail: that one is the open row of the input from now on.
+        if let Ty::Record(_, Some(tail)) = self.shallow(&have) {
+            self.shader_rows.insert(tail);
+        }
+        known
+    }
+
+    /// The input of a shader function at its call: every field of the record is a field of the input with the
+    /// type the input has (`input_field_ty`); `content` is E0345 in a paint, and an unknown field or a wrong type is E0345
+    /// naming the field. The open row is closed. Returns false after an error.
+    fn check_input(&mut self, input: &Ty, name: &str, call: Range<usize>, decl: Range<usize>) -> bool {
+        let reason = Reason { span: decl.clone(), origin: None, desc: "the input of the shader" };
+        let (fields, tail) = match self.shallow(input) {
+            Ty::Var(v) => {
+                let closed = Ty::Record(Vec::new(), None);
+                self.unify(&closed, &Ty::Var(v), &reason);
+                return true;
+            }
+            Ty::Record(fields, tail) => (fields, tail),
+            other => {
+                let shown = self.show(&other);
+                let label = format!("it takes {shown}, not an input record");
+                self.push(
+                    "E0345",
+                    format!("`{name}` takes its input as {shown}: the first parameter is the input of a shader"),
+                    call,
+                    vec![(decl, label)],
+                    vec![],
+                    vec![],
+                );
+                return false;
+            }
+        };
+        let mut ok = true;
+        for (label, found) in &fields {
+            if label == "content" {
+                ok = false;
+                self.push(
+                    "E0345",
+                    format!("`{name}` reads `content`, which exists only in an `effect`"),
+                    call.clone(),
+                    vec![(decl.clone(), "this function reads `content`".into())],
+                    vec![],
+                    vec![],
+                );
+                continue;
+            }
+            let Some(known) = Self::input_field_ty(label) else {
+                ok = false;
+                self.push(
+                    "E0345",
+                    format!("`{name}` reads `{label}`, which is not a field of the input"),
+                    call.clone(),
+                    vec![(decl.clone(), "not a field of the input".into())],
+                    vec!["the input has pointer, pos, scale, size and time".into()],
+                    vec![],
+                );
+                continue;
+            };
+            if self.try_unify(&known, found, &reason).is_err() {
+                ok = false;
+                let shown = self.show(&self.shallow(found));
+                self.push(
+                    "E0345",
+                    format!("`{name}` reads `{label}` as {shown}, but the input's `{label}` is {}", self.show(&known)),
+                    call.clone(),
+                    vec![(decl.clone(), format!("`{label}` has the wrong type"))],
+                    vec![],
+                    vec![],
+                );
+            }
+        }
+        if let Some(row) = tail {
+            let closed = Ty::Record(Vec::new(), None);
+            let _ = self.try_unify(&Ty::Var(row), &closed, &reason);
+        }
+        ok
+    }
+
+    /// `Shader(NAME)` or `Shader(NAME, PARAMS)` where NAME is a top-level function (ADR 0083, M8-07). The function takes
+    /// `(input)` or `(input, p)` and returns a `Vec4` (E0345 at the function otherwise). Its input may read the fields
+    /// of `input_fields` only; `content` is E0345 in a paint. Each field of the record is a parameter of `p` (E0338 for a
+    /// missing or an unknown one, for a value that does not fit or that cannot go to the GPU). The function is instantiated
+    /// at the call, so a generic one has an instance per call. A call that is not valid records no `ShaderCall`.
+    fn shader_function_call(&mut self, e: &Expr, paint_ty: Ty, args: &[Expr], use_: Use) -> Ty {
+        let (path_arg, record, margin_arg) = match args {
+            [path] => (path, None, None),
+            [path, record] => (path, Some(record), None),
+            [path, record, margin] if use_ == Use::Effect => (path, Some(record), Some(margin)),
+            _ => {
+                self.error("E0339", SHADER_ARITY.into(), e.span.clone(), vec![]);
+                for a in args {
+                    self.expr(a);
+                }
+                return paint_ty;
+            }
+        };
+        let margin = margin_arg.map_or(Some(()), |m| self.effect_margin(m));
+        let path_ty = self.expr(path_arg);
+        let function = match self.res[path_arg.id.0 as usize].clone() {
+            Some(Res::Item(g)) if g < self.base || g - self.base >= self.items.len() => Some(g),
+            Some(Res::Item(g)) if matches!(self.items[g - self.base], Item::Fn(_)) => Some(g),
+            _ => None,
+        };
+        let shape = match (function, self.shallow(&path_ty)) {
+            (Some(function), Ty::Fn(params, ret)) => Some((function, params, *ret)),
+            _ => None,
+        };
+        let Some((function, params, ret)) = shape else {
+            self.error("E0339", SHADER_NOT_FUNCTION.into(), path_arg.span.clone(), vec![]);
+            if let Some(record) = record {
+                self.expr(record);
+            }
+            return paint_ty;
+        };
+        // The name as written: `gloss`, or `pkg.gloss` for a function of another package.
+        let name = match &path_arg.kind {
+            ExprKind::Name(n) => n.clone(),
+            ExprKind::Member { base, name } => match &base.kind {
+                ExprKind::Name(pkg) => format!("{pkg}.{}", name.name),
+                _ => name.name.clone(),
+            },
+            _ => String::new(),
+        };
+        let decl_at = if function >= self.base && function - self.base < self.items.len() {
+            name_span(&self.items[function - self.base])
+        } else {
+            path_arg.span.clone()
+        };
+        let not_shader =
+            format!("`{name}` is no shader function: a shader takes `(input)` or `(input, p)` and returns a Vec4");
+        if use_ == Use::Effect {
+            self.error(
+                "E0345",
+                format!("`{name}` cannot be an `effect` yet: a shader function as an effect comes with #194"),
+                path_arg.span.clone(),
+                vec![],
+            );
+            if let Some(record) = record {
+                self.expr(record);
+            }
+            return paint_ty;
+        }
+        if !matches!(params.len(), 1 | 2) || !self.returns_vec4(&ret, &decl_at) {
+            let label = if matches!(params.len(), 1 | 2) {
+                let shown = self.shallow(&ret);
+                format!("it returns a {}", self.show(&shown))
+            } else {
+                format!("it takes {} parameters", params.len())
+            };
+            self.push("E0345", not_shader, path_arg.span.clone(), vec![(decl_at, label)], vec![], vec![]);
+            if let Some(record) = record {
+                self.expr(record);
+            }
+            return paint_ty;
+        }
+
+        // The input (ADR 0083, point 2): each field of the function's input record must be a field of the input
+        // with its known type; an open row is closed, so the call asks for no more than the function reads.
+        let input_ok = self.check_input(&params[0], &name, path_arg.span.clone(), decl_at.clone());
+        if !input_ok {
+            if let Some(record) = record {
+                self.expr(record);
+            }
+            return paint_ty;
+        }
+
+        // The parameters: the fields the function reads from `p` (ADR 0083, point 3).
+        let expected: Vec<(String, Ty)> = match params.get(1).map(|p| self.shallow(p)) {
+            Some(Ty::Record(fields, _)) => fields,
+            _ => Vec::new(),
+        };
+        let names: Vec<String> = expected.iter().map(|(n, _)| n.clone()).collect();
+        let fields: Vec<&FieldInit> = match record.map(|r| &r.kind) {
+            None => Vec::new(),
+            Some(ExprKind::Record(fields)) => fields.iter().collect(),
+            Some(_) => {
+                self.error("E0339", SHADER_ARITY.into(), record.map_or(e.span.clone(), |r| r.span.clone()), vec![]);
+                return paint_ty;
+            }
+        };
+        let idents: Vec<&Ident> = fields.iter().map(|f| &f.name).collect();
+        self.check_duplicates(&idents, "a shader record");
+        let mut ok = true;
+        let mut present = vec![false; expected.len()];
+        let mut chosen: Vec<(String, Ty)> = Vec::new();
+        for field in &fields {
+            let label = field.name.name.clone();
+            let index = expected.iter().position(|(n, _)| *n == label);
+            let want = index.map(|i| self.shallow(&expected[i].1));
+            if let (Some(Ty::Float | Ty::Vec(4)), ExprKind::Motion { .. }) = (&want, &field.value.kind) {
+                self.motion_args.insert(field.value.id.0);
+            }
+            let found = self.expr(&field.value);
+            // A `~` glides a float, a `Length` or a `Color` argument, as for a file; a vector jumps, so `~` on a
+            // vector argument is E0327 (a vector parameter is also a `Vec4` for a colour, which does glide).
+            if let ExprKind::Motion { .. } = field.value.kind {
+                if matches!(self.shallow(&found), Ty::Vec(_)) {
+                    self.push(
+                        "E0327",
+                        format!("`{label}` is a vector, and `~` does not animate a vector parameter"),
+                        field.value.span.clone(),
+                        vec![(field.value.span.clone(), "a vector does not glide".into())],
+                        vec!["a `Color` glides; a vector jumps: write the value without `~`".into()],
+                        vec![],
+                    );
+                }
+            }
+            let Some(i) = index else {
+                ok = false;
+                let close = elements::closest_name(&label, names.iter().map(String::as_str));
+                let mut notes = vec![if names.is_empty() {
+                    "the shader takes no parameters".to_string()
+                } else {
+                    format!("the parameters are {}", names.join(", "))
+                }];
+                notes.extend(close.map(|c| format!("did you mean `{c}`?")));
+                self.push(
+                    "E0338",
+                    format!("the shader has no parameter `{label}`"),
+                    field.name.span.clone(),
+                    vec![(field.name.span.clone(), "not a parameter".into())],
+                    notes,
+                    vec![],
+                );
+                continue;
+            };
+            present[i] = true;
+            let want_ty = expected[i].1.clone();
+            let takes = takes_text(want.as_ref().unwrap_or(&Ty::Float));
+            let shown = self.shallow(&found);
+            let fits = match &shown {
+                Ty::Var(_) => {
+                    let w = self.shallow(&want_ty);
+                    let target = if matches!(w, Ty::Var(_)) { Ty::Float } else { w };
+                    let reason = Reason { span: field.value.span.clone(), origin: None, desc: "this parameter" };
+                    self.unify(&target, &found, &reason);
+                    if matches!(want.as_ref(), Some(Ty::Var(_))) {
+                        self.unify(&want_ty, &target, &reason);
+                    }
+                    true
+                }
+                _ => match Self::gpu_type(&shown) {
+                    Some(m) => {
+                        let w = self.shallow(&want_ty);
+                        if matches!(w, Ty::Var(_)) {
+                            let reason =
+                                Reason { span: field.value.span.clone(), origin: None, desc: "this parameter" };
+                            self.unify(&w, &m, &reason);
+                            true
+                        } else {
+                            w == m
+                        }
+                    }
+                    None => false,
+                },
+            };
+            if !fits {
+                ok = false;
+                let mut notes = Vec::new();
+                if Self::gpu_type(&shown).is_none() {
+                    notes.push(format!("a {} cannot be passed to a shader", self.show(&shown)));
+                } else if matches!(want, Some(Ty::Record(..))) {
+                    // The function reads components (`p.tint.rgb`) of a parameter whose type it does not know.
+                    if let Some(gpu) = Self::gpu_type(&shown) {
+                        notes.push(format!("write the type in the function: `p: {{{label}: {}}}`", self.show(&gpu)));
+                    }
+                }
+                self.push(
+                    "E0338",
+                    format!("parameter `{label}` takes {takes}, found {}", self.show(&shown)),
+                    field.value.span.clone(),
+                    vec![],
+                    notes,
+                    vec![],
+                );
+            } else {
+                chosen.push((label, found));
+            }
+        }
+        if let Some(record) = record {
+            self.types[record.id.0 as usize] = Some(Ty::Unit);
+        }
+        let missing: Vec<&str> =
+            expected.iter().zip(&present).filter(|(_, p)| !**p).map(|((n, _), _)| n.as_str()).collect();
+        if !missing.is_empty() {
+            ok = false;
+            let at = record.map_or(e.span.clone(), |r| r.span.clone());
+            self.error(
+                "E0338",
+                format!(
+                    "the shader is missing the parameter{} {}",
+                    if missing.len() == 1 { "" } else { "s" },
+                    missing.join(", ")
+                ),
+                at,
+                vec![],
+            );
+        }
+        if !ok || margin.is_none() {
+            return paint_ty;
+        }
+        let (arg_enum, arg_names) = self
+            .prelude_export()
+            .and_then(|p| p.enums.iter().find(|en| en.name == "ShaderArg"))
+            .map(|en| (en.global, en.variants.iter().map(|v| v.name.clone()).collect::<Vec<_>>()))
+            .expect("the prelude declares ShaderArg");
+        let args: Vec<(String, usize)> = chosen
+            .iter()
+            .map(|(label, found)| {
+                let variant = shader_arg_variant(&self.shallow(found));
+                (label.clone(), arg_names.iter().position(|n| n == variant).expect("the variant is in ShaderArg"))
+            })
+            .collect();
+        // The parameters are the GPU types the function takes, in its record's order (a `Length` argument is a
+        // `float` for a `float` parameter; the value's own type stays in `args`). The function's `p` is the record of them,
+        // so a generic `p` is fixed by the call (B2).
+        let takes: Vec<(String, Ty)> =
+            expected.iter().map(|(n, t)| (n.clone(), Self::gpu_type(&self.shallow(t)).unwrap_or(Ty::Float))).collect();
+        if params.len() == 2 {
+            let reason = Reason { span: e.span.clone(), origin: None, desc: "the parameters of the shader" };
+            self.unify(&params[1], &Ty::Record(takes.clone(), None), &reason);
+        }
+        let callee = Some(Ty::Fn(params.clone(), Box::new(ret.clone())));
+        let (file, text) = self.source(Loc::Own(self.cur_file));
+        let site = Some((file.to_string(), kachel_diag::span_of(text, e.span.clone())));
+        self.shader_calls.insert(
+            e.id,
+            ShaderCall {
+                path: format!("fn {name}"),
+                args,
+                arg_enum,
+                use_,
+                function: Some(function),
+                params: takes,
+                callee,
+                site,
+            },
+        );
+        paint_ty
+    }
+
+    /// Whether a shader function's result is a `Vec4`, fixing an open result to it. Otherwise it is no shader.
+    fn returns_vec4(&mut self, ret: &Ty, at: &Range<usize>) -> bool {
+        match self.shallow(ret) {
+            Ty::Vec(4) => true,
+            Ty::Var(_) => {
+                let reason = Reason { span: at.clone(), origin: None, desc: "the result of the shader" };
+                self.unify(&Ty::Vec(4), ret, &reason);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// The type a value of a call has as the function's parameter (ADR 0083, point 4): `float` and `Length` are a
+    /// `float`, `Color` a `Vec4`. `None` for a type that cannot go to the GPU.
+    fn gpu_type(found: &Ty) -> Option<Ty> {
+        match found {
+            Ty::Float | Ty::Length => Some(Ty::Float),
+            Ty::Int => Some(Ty::Int),
+            Ty::Bool => Some(Ty::Bool),
+            Ty::Color => Some(Ty::Vec(4)),
+            Ty::Vec(n) => Some(Ty::Vec(*n)),
+            _ => None,
+        }
     }
 
     /// The record `{margin = LENGTH}` of an effect's `Shader(PATH, PARAMS, {...})` (#174): its one option, a length of
@@ -5210,6 +5698,13 @@ impl<'a> Checker<'a> {
                 return self.fresh();
             }
         }
+        if let Ty::Record(fields, Some(row)) = self.shallow(&base) {
+            if self.shader_rows.contains(&row) && !fields.iter().any(|(l, _)| *l == name.name) {
+                if let Some(known) = Self::input_field_ty(&name.name) {
+                    return self.seed_input_field(row, &name.name, known, name.span.clone());
+                }
+            }
+        }
         let field = self.fresh();
         let row = self.fresh_row();
         let expected = Ty::Record(vec![(name.name.clone(), field.clone())], Some(row));
@@ -5277,7 +5772,16 @@ impl<'a> Checker<'a> {
             Pattern::Record { fields, span } => {
                 let names: Vec<&Ident> = fields.iter().map(|f| &f.name).collect();
                 self.check_duplicates(&names, "a record pattern");
-                let vars: Vec<Ty> = fields.iter().map(|_| self.fresh()).collect();
+                // A pattern on the input of a shader function gives its fields their known types.
+                let input_row = matches!(self.shallow(&t), Ty::Record(_, Some(r)) if self.shader_rows.contains(&r));
+                let mut vars: Vec<Ty> = Vec::new();
+                for f in fields {
+                    let known = if input_row { Self::input_field_ty(&f.name.name) } else { None };
+                    vars.push(match known {
+                        Some(k) => k,
+                        None => self.fresh(),
+                    });
+                }
                 let labelled = fields.iter().zip(&vars).map(|(f, v)| (f.name.name.clone(), v.clone())).collect();
                 let Ty::Record(sorted, _) = record_of(labelled) else {
                     unreachable!("record_of makes a record");
@@ -5285,6 +5789,11 @@ impl<'a> Checker<'a> {
                 let row = self.fresh_row();
                 let shape = Ty::Record(sorted, Some(row));
                 self.unify(&shape, &t, &Reason { span: span.clone(), origin: None, desc: "this pattern" });
+                if input_row {
+                    if let Ty::Record(_, Some(tail)) = self.shallow(&t) {
+                        self.shader_rows.insert(tail);
+                    }
+                }
                 let subs = fields
                     .iter()
                     .zip(vars)

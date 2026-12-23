@@ -18,6 +18,7 @@ pub mod signal;
 mod signature;
 mod watch;
 pub use watch::FileEvent;
+pub mod wgsl;
 mod words;
 
 #[cfg(test)]
@@ -51,6 +52,7 @@ pub use shell::{Anchor, SurfaceEvent, SurfaceRequest};
 pub use signal::NodeId;
 pub use signature::{builtin_signature, native_type_args, native_type_tys, runs_on_words};
 pub use watch::FileWatch;
+pub use wgsl::{attach_shader_functions, generate as generate_wgsl, Refusal, ShaderFunction};
 pub use words::install_enum_defs;
 pub use words::{
     element_or_region, function_of, owned_bool, owned_int, owned_record, owned_signal, owned_str, owned_unit,
@@ -84,6 +86,9 @@ pub struct Program {
     /// The compiled shader files of the program, by the path as written in `Shader(PATH)` (M7, ADR 0079). They are the
     /// files that were checked: a run draws them and reads no file of its own.
     pub shaders: std::collections::BTreeMap<(String, kachel_shader::Use), std::sync::Arc<kachel_shader::Compiled>>,
+    /// The `Shader(NAME, PARAMS)` calls whose shader is a Kachel function (ADR 0083, M8-07), in a fixed order. Their
+    /// WGSL is made by `wgsl::generate`.
+    pub shader_functions: Vec<wgsl::ShaderFunction>,
     /// The pictures of the fixed paths of `Image(PATH)` that passed (M7, ADR 0079, #175), by the path as written. A run
     /// draws them and reads no file of its own for these paths.
     pub images: std::collections::BTreeMap<String, kachel_image::Source>,

@@ -1,0 +1,853 @@
+//! WGSL from a Kachel function that a `Shader(NAME, PARAMS)` call makes a paint (ADR 0083, M8-07).
+//!
+//! The function is monomorphised on its own, so the programs of the other stages do not change. Every instance it
+//! reaches becomes a WGSL function `kl_N_name`, the functions it calls first. An expression becomes statements: each
+//! operand that is not a local or a literal is bound by `let tN`, so the order of evaluation is the one of Kachel. A
+//! record is a struct named by number (`KlRecN`), and the paint takes its input and its parameters through the entry
+//! `paint(in: Input, p: Params)`, which `kachel-shader` checks like a file. What the subset lacks is refused at the
+//! expression (E0346).
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use kachel_shader::Use;
+use kachel_std::{FloatOp, MathOp, Native};
+
+use crate::mono::{monomorphize_typed, MonoProgram};
+use crate::{BinOp, Builtin, Expr, ExprKind, FnId, Program, Stmt, Ty};
+use kachel_diag::Span;
+
+/// A `Shader(NAME, PARAMS)` call whose shader is a Kachel function (ADR 0083, M8-07): the function, its use, and the
+/// parameters the call passes with the types of their values (as the checker has them).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ShaderFunction {
+    /// The name as the paint shows it: `fn NAME`.
+    pub name: String,
+    pub function: FnId,
+    pub use_: Use,
+    /// The parameters of the function's `p` with their GPU types, in the record's order.
+    pub params: Vec<(String, Ty)>,
+    /// The type of the function at the call: the root of its monomorphisation.
+    pub callee: Ty,
+    /// The first `Shader` call of the function, by file and span: a refusal labels it.
+    pub site: Option<(String, Span)>,
+}
+
+impl ShaderFunction {
+    /// The use as the dumps name it: `paint` or `effect`.
+    pub fn use_name(&self) -> &'static str {
+        match self.use_ {
+            Use::Paint => "paint",
+            Use::Effect => "effect",
+        }
+    }
+}
+
+/// The `Shader` call that makes a refused function a shader: the file and span of the call, and the name of
+/// the function as written.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CallSite {
+    pub file: String,
+    pub span: Span,
+    pub function: String,
+}
+
+/// Why a Kachel function cannot be a shader: the code (E0346 for the subset, E0026 for WGSL that naga refuses), the
+/// file and span of the expression, the message, and the `Shader` call (`site`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Refusal {
+    pub code: &'static str,
+    pub file: String,
+    pub span: Span,
+    pub message: String,
+    pub site: Option<CallSite>,
+}
+
+/// The site of a shader function's refusals: its first `Shader` call, with the function's name as written.
+fn site_of(shader: &ShaderFunction) -> Option<CallSite> {
+    let (file, span) = shader.site.clone()?;
+    let function = shader.name.trim_start_matches("fn ").split(" #").next().unwrap_or_default().to_string();
+    Some(CallSite { file, span, function })
+}
+
+/// The refusals of a shader function with its site, each place once: several calls can reach one place.
+fn finish(shader: &ShaderFunction, refusals: Vec<Refusal>) -> Vec<Refusal> {
+    let mut out: Vec<Refusal> = Vec::new();
+    for mut r in refusals {
+        r.site = site_of(shader);
+        if !out.contains(&r) {
+            out.push(r);
+        }
+    }
+    out
+}
+
+/// The WGSL of one shader function, or the refusals that stop it. The text holds what `kachel-shader` does not append:
+/// the structs, the functions and the entry `paint`.
+pub fn generate(program: &Program, shader: &ShaderFunction) -> Result<String, Vec<Refusal>> {
+    let mono = monomorphize_typed(program, &[(shader.function, Some(shader.callee.clone()))]);
+    let Some(&(_, root)) = mono.entries.iter().find(|(f, _)| *f == shader.function) else {
+        return Err(Vec::new());
+    };
+    let body_span = mono.instances[root].func.body.span.clone();
+    let mut gen = Gen {
+        mono: &mono,
+        names: BTreeMap::new(),
+        visiting: BTreeSet::new(),
+        functions: Vec::new(),
+        structs: Vec::new(),
+        struct_names: BTreeMap::new(),
+        refusals: Vec::new(),
+        cur: Func::new(String::new(), body_span),
+        round: false,
+        reads: BTreeSet::new(),
+        input: match &mono.instances[root].func.ty {
+            Ty::Fn(params, _) => params.first().cloned(),
+            _ => None,
+        },
+        vars: BTreeSet::new(),
+    };
+    let root_name = gen.instance(root, None);
+    if !gen.refusals.is_empty() {
+        return Err(finish(shader, gen.refusals));
+    }
+    let root_name = root_name.expect("a function without refusals has a name");
+    let (input, params) = gen.entry_types(root);
+    let entry = gen.entry(&root_name, &input, params.as_ref());
+    let mut text = String::new();
+    for s in &gen.structs {
+        text.push_str(s);
+        text.push('\n');
+    }
+    if gen.round {
+        text.push_str(ROUND);
+        text.push('\n');
+    }
+    for f in &gen.functions {
+        text.push_str(f);
+        text.push('\n');
+    }
+    text.push_str(&entry);
+    Ok(text)
+}
+
+/// `round` of Kachel rounds half away from zero (as Rust does); WGSL's `round` rounds half to even.
+const ROUND: &str = "fn kl_round(x: f32) -> f32 {
+    let t = trunc(x);
+    let d = abs(x - t);
+    return t + sign(x) * select(0.0f, 1.0f, d >= 0.5f);
+}
+";
+
+/// The state of the function being emitted: its lines, its temporaries, its file, and its body's span (where a refusal
+/// that has no expression of its own is reported).
+struct Func {
+    lines: Vec<String>,
+    next: usize,
+    file: String,
+    span: Span,
+}
+
+impl Func {
+    fn new(file: String, span: Span) -> Func {
+        Func { lines: Vec::new(), next: 0, file, span }
+    }
+}
+
+struct Gen<'a> {
+    mono: &'a MonoProgram,
+    /// The WGSL name of each emitted instance.
+    names: BTreeMap<usize, String>,
+    /// The instances being emitted: a call back into one of them is recursion.
+    visiting: BTreeSet<usize>,
+    functions: Vec<String>,
+    structs: Vec<String>,
+    /// The struct of each record type, by its fields as WGSL types.
+    struct_names: BTreeMap<Vec<(String, String)>, String>,
+    refusals: Vec<Refusal>,
+    cur: Func,
+    round: bool,
+    /// The labels of the input record that some emitted code reads: the entry passes only these (ADR 0083, `time` and
+    /// `pointer` are read only when a function reads them).
+    reads: BTreeSet<String>,
+    /// The type of the root's input: a field read of a value of this type is a read of the input.
+    input: Option<Ty>,
+    /// The slots that the function being emitted assigns: they are `var`s, the other `let`s stay `let`s.
+    vars: BTreeSet<usize>,
+}
+
+/// The slots that a body assigns (`Stmt::Assign`), in any block of the body.
+fn assigned_slots(body: &Expr) -> BTreeSet<usize> {
+    fn collect(e: &Expr, out: &mut BTreeSet<usize>) {
+        if let ExprKind::Block { stmts, .. } = &e.kind {
+            for s in stmts {
+                if let Stmt::Assign { slot, .. } = s {
+                    out.insert(*slot);
+                }
+            }
+        }
+        for child in crate::mono::children(e) {
+            collect(child, out);
+        }
+    }
+    let mut out = BTreeSet::new();
+    collect(body, &mut out);
+    out
+}
+
+/// A record field is `f_LABEL` in WGSL, so that no label is a keyword.
+fn field_name(label: &str) -> String {
+    format!("f_{label}")
+}
+
+/// The float literal of an `f32`: all the digits it needs, with the `f` suffix.
+fn float_text(v: f64) -> Option<String> {
+    v.is_finite().then(|| format!("{:?}f", v as f32))
+}
+
+/// Whether an expression is a literal, which naga folds when all operands are literals.
+fn is_literal(e: &Expr) -> bool {
+    matches!(
+        e.kind,
+        ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Length(_) | ExprKind::Bool(_) | ExprKind::Color(_)
+    )
+}
+
+/// The zero of a type of the input: a value that is not read.
+fn zero(t: &Ty) -> String {
+    match t {
+        Ty::Vec(n) => format!("vec{n}f({})", vec!["0.0f"; usize::from(*n)].join(", ")),
+        _ => "0.0f".into(),
+    }
+}
+
+/// The colour as WGSL: premultiplied by its alpha, each component from 0 to 1 (ADR 0084 and `value_ops::premultiplied`).
+fn premultiplied(c: [u8; 4]) -> String {
+    let a = f64::from(c[3]) / 255.0;
+    let p = [f64::from(c[0]) / 255.0 * a, f64::from(c[1]) / 255.0 * a, f64::from(c[2]) / 255.0 * a, a];
+    let parts: Vec<String> = p.iter().map(|v| format!("{:?}f", *v as f32)).collect();
+    format!("vec4f({})", parts.join(", "))
+}
+
+/// What an expression that is not in the subset is, for the message: `X cannot run on the GPU`.
+fn not_in_subset(kind: &ExprKind) -> &'static str {
+    match kind {
+        ExprKind::Str(_) => "a string",
+        ExprKind::Array(_) | ExprKind::Index { .. } => "an array",
+        ExprKind::Tuple(_) | ExprKind::TupleItem { .. } => "a tuple",
+        ExprKind::Variant { .. } => "an enum value",
+        ExprKind::Lambda { .. } | ExprKind::LambdaInstance { .. } => "a closure",
+        ExprKind::While { .. } => "`while`",
+        ExprKind::For { .. } => "`for`",
+        ExprKind::Match { .. } => "`match`",
+        ExprKind::Try { .. } => "`try`",
+        ExprKind::Assert { .. } => "`assert`",
+        ExprKind::Global(_) => "a top-level `let`",
+        ExprKind::Builtin(_) => "a built-in function",
+        ExprKind::InterpCall { .. } => "a dynamic function",
+        ExprKind::RecordUpdate { .. } => "a record update",
+        _ => "this expression",
+    }
+}
+
+impl Gen<'_> {
+    fn push(&mut self, line: String) {
+        self.cur.lines.push(line);
+    }
+
+    fn temp(&mut self) -> String {
+        self.cur.next += 1;
+        format!("t{}", self.cur.next)
+    }
+
+    /// Binds a value to a new `let`, so that every operand is a name or a literal.
+    fn bind(&mut self, text: String) -> String {
+        let t = self.temp();
+        self.push(format!("let {t} = {text};"));
+        t
+    }
+
+    fn refuse(&mut self, span: &Span, message: String) -> Option<String> {
+        self.refusals.push(Refusal {
+            code: "E0346",
+            file: self.cur.file.clone(),
+            span: span.clone(),
+            message,
+            site: None,
+        });
+        None
+    }
+
+    /// The WGSL type of a Kachel type in the subset, or `None` for a type that cannot run on the GPU.
+    fn wgsl_ty(&mut self, ty: &Ty) -> Option<String> {
+        Some(match ty {
+            Ty::Float | Ty::Length => "f32".into(),
+            Ty::Int => "i32".into(),
+            Ty::Bool => "bool".into(),
+            Ty::Color => "vec4f".into(),
+            Ty::Vec(n) => format!("vec{n}f"),
+            Ty::Record(fields, _) => {
+                let mut typed = Vec::new();
+                for (label, t) in fields {
+                    typed.push((field_name(label), self.wgsl_ty(t)?));
+                }
+                self.struct_of(typed)
+            }
+            _ => return None,
+        })
+    }
+
+    /// The struct with these fields (WGSL names and types), declared once. An empty record has one filler field, so
+    /// that WGSL has a struct for it.
+    fn struct_of(&mut self, mut fields: Vec<(String, String)>) -> String {
+        if fields.is_empty() {
+            fields.push(("f_unused".into(), "f32".into()));
+        }
+        if let Some(name) = self.struct_names.get(&fields) {
+            return name.clone();
+        }
+        let name = format!("KlRec{}", self.struct_names.len() + 1);
+        let body: Vec<String> = fields.iter().map(|(n, t)| format!("    {n}: {t},")).collect();
+        self.structs.push(format!("struct {name} {{\n{}\n}}\n", body.join("\n")));
+        self.struct_names.insert(fields, name.clone());
+        name
+    }
+
+    /// The values of a constructor of a record: an empty record is built from its filler.
+    fn ctor(&mut self, ty: &Ty, values: Vec<String>) -> Option<String> {
+        let name = self.wgsl_ty(ty)?;
+        let values = if values.is_empty() { vec!["0.0f".to_string()] } else { values };
+        Some(format!("{name}({})", values.join(", ")))
+    }
+
+    /// Emits the function of an instance, the functions it calls first. Returns its WGSL name, or `None` when it
+    /// cannot be a shader (the refusal is recorded). `at` is the span of the call, for recursion.
+    fn instance(&mut self, i: usize, at: Option<&Span>) -> Option<String> {
+        if let Some(name) = self.names.get(&i) {
+            return Some(name.clone());
+        }
+        let inst = &self.mono.instances[i];
+        let func = &inst.func;
+        let name = format!(
+            "kl_{i}_{}",
+            func.name.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect::<String>()
+        );
+        if self.visiting.contains(&i) {
+            let span = at.cloned().unwrap_or_else(|| self.cur.span.clone());
+            return self.refuse(&span, format!("the recursion of `{}` cannot run on the GPU", func.name)).map(|_| name);
+        }
+        let Ty::Fn(params, ret) = &func.ty else {
+            return None;
+        };
+        self.visiting.insert(i);
+        let saved = std::mem::replace(&mut self.cur, Func::new(func.file.clone(), func.body.span.clone()));
+        let saved_vars = std::mem::replace(&mut self.vars, assigned_slots(&func.body));
+        let mut sig = Vec::new();
+        for (k, p) in params.iter().enumerate().take(func.params) {
+            match self.wgsl_ty(p) {
+                Some(t) => sig.push(format!("v{k}: {t}")),
+                None => {
+                    let span = func.body.span.clone();
+                    self.refuse(&span, format!("a parameter of type {p} cannot run on the GPU"));
+                }
+            }
+        }
+        let ret_text = match &**ret {
+            Ty::Unit => String::new(),
+            other => match self.wgsl_ty(other) {
+                Some(t) => format!(" -> {t}"),
+                None => {
+                    let span = func.body.span.clone();
+                    self.refuse(&span, format!("a result of type {other} cannot run on the GPU"));
+                    String::new()
+                }
+            },
+        };
+        let value = self.expr(&func.body);
+        if let (Some(v), false) = (value, matches!(**ret, Ty::Unit)) {
+            self.push(format!("return {v};"));
+        }
+        let lines = std::mem::replace(&mut self.cur, saved).lines;
+        self.vars = saved_vars;
+        let body: Vec<String> = lines.iter().map(|l| format!("    {l}")).collect();
+        let text = format!("fn {name}({}){ret_text} {{\n{}\n}}\n", sig.join(", "), body.join("\n"));
+        self.visiting.remove(&i);
+        self.names.insert(i, name.clone());
+        self.functions.push(text);
+        Some(name)
+    }
+
+    /// The input and the parameters of a root (the types of its first and second parameter).
+    fn entry_types(&self, root: usize) -> (Ty, Option<Ty>) {
+        let Ty::Fn(params, _) = &self.mono.instances[root].func.ty else {
+            return (Ty::Unit, None);
+        };
+        (params.first().cloned().unwrap_or(Ty::Unit), params.get(1).cloned())
+    }
+
+    /// The entry `paint(in: Input, p: Params)`: it builds the function's records from the input and the parameters,
+    /// and calls the root. A field of the input the function does not read is not passed (`0.0`, as the input is
+    /// zero): only the fields of the input record are read, so `time` and `pointer` are read only when used.
+    fn entry(&mut self, root: &str, input: &Ty, params: Option<&Ty>) -> String {
+        let input_ty = match self.wgsl_ty(input) {
+            Some(_) => input.clone(),
+            None => Ty::Record(Vec::new(), None),
+        };
+        let mut args = Vec::new();
+        let mut value_of = Vec::new();
+        if let Ty::Record(fields, _) = &input_ty {
+            for (label, t) in fields {
+                value_of.push(if self.reads.contains(label) { format!("in.{label}") } else { zero(t) });
+            }
+        }
+        if let Some(ctor) = self.ctor(&input_ty, value_of) {
+            args.push(ctor);
+        }
+        let mut sig = "in: Input".to_string();
+        let mut struct_text = String::new();
+        if let Some(p_ty) = params {
+            let mut members = Vec::new();
+            let mut values = Vec::new();
+            if let Ty::Record(fields, _) = p_ty {
+                for (label, t) in fields {
+                    // A `bool` is a `u32` in the uniform block (the parameter of a file takes it so too). A member is
+                    // `f_LABEL` as the fields are: `kachel-shader` gives the parameter its Kachel name back.
+                    let wty = match t {
+                        Ty::Bool => "u32".to_string(),
+                        _ => self.wgsl_ty(t).unwrap_or_else(|| "f32".into()),
+                    };
+                    members.push(format!("    {}: {wty},", field_name(label)));
+                    let source = format!("p.{}", field_name(label));
+                    values.push(if matches!(t, Ty::Bool) { format!("({source} != 0u)") } else { source });
+                }
+            }
+            if members.is_empty() {
+                members.push("    f_unused: f32,".into());
+            }
+            struct_text = format!("struct Params {{\n{}\n}}\n", members.join("\n"));
+            if let Some(ctor) = self.ctor(p_ty, values) {
+                args.push(ctor);
+            }
+            sig.push_str(", p: Params");
+        }
+        format!("{struct_text}\nfn paint({sig}) -> vec4f {{\n    return {root}({});\n}}\n", args.join(", "))
+    }
+
+    /// The value of an expression, as a name or a literal; `None` for a value of unit type, or a refusal.
+    fn expr(&mut self, e: &Expr) -> Option<String> {
+        match &e.kind {
+            ExprKind::Int(v) => match i32::try_from(*v) {
+                Ok(v) if v == i32::MIN => Some("(-2147483647i - 1i)".into()),
+                Ok(v) => Some(format!("{v}i")),
+                Err(_) => self.refuse(&e.span, "an int literal outside 32 bits cannot run on the GPU".into()),
+            },
+            ExprKind::Float(v) | ExprKind::Length(v) => match float_text(*v) {
+                Some(text) => Some(text),
+                None => self.refuse(&e.span, "a number that is not finite cannot run on the GPU".into()),
+            },
+            ExprKind::Bool(b) => Some(b.to_string()),
+            ExprKind::Color(c) => Some(premultiplied(*c)),
+            ExprKind::Unit => None,
+            // The value now: a later operand may assign the slot (`x + (if c then x = 5.0 x else 0.0 end)`).
+            ExprKind::Local(slot) if self.vars.contains(slot) => Some(self.bind(format!("v{slot}"))),
+            ExprKind::Local(slot) => Some(format!("v{slot}")),
+            ExprKind::Instance(_) => self.refuse(&e.span, "a function value cannot run on the GPU".into()),
+            ExprKind::Vector { args } => {
+                let Ty::Vec(n) = e.ty else {
+                    return self.refuse(&e.span, "this vector cannot run on the GPU".into());
+                };
+                let parts = self.values(args)?;
+                Some(self.bind(format!("vec{n}f({})", parts.join(", "))))
+            }
+            ExprKind::Field { base, label } => {
+                if self.input.as_ref() == Some(&base.ty) {
+                    self.reads.insert(label.to_string());
+                }
+                let b = self.expr(base)?;
+                let member = if matches!(base.ty, Ty::Record(..)) { field_name(label) } else { label.to_string() };
+                Some(self.bind(format!("{b}.{member}")))
+            }
+            ExprKind::Record(fields) => {
+                let values: Vec<&Expr> = fields.iter().map(|(_, v)| v).collect();
+                let mut parts = Vec::new();
+                for v in values {
+                    parts.push(self.expr(v)?);
+                }
+                let text = self.ctor(&e.ty, parts)?;
+                Some(self.bind(text))
+            }
+            ExprKind::Neg(x) => {
+                let v = self.expr(x)?;
+                Some(self.bind(format!("-{v}")))
+            }
+            ExprKind::Not(x) => {
+                let v = self.expr(x)?;
+                Some(self.bind(format!("!{v}")))
+            }
+            ExprKind::Binary { op, lhs, rhs } => self.binary(e, *op, lhs, rhs),
+            ExprKind::If { cond, then, els } => self.if_expr(e, cond, then, els),
+            ExprKind::Block { stmts, tail } => {
+                for s in stmts {
+                    self.stmt(s)?;
+                }
+                match tail {
+                    Some(t) => self.expr(t),
+                    None => None,
+                }
+            }
+            ExprKind::Call { callee, args, .. } => {
+                if let ExprKind::Builtin(b) = callee.kind {
+                    return self.builtin(e, b, args);
+                }
+                let ExprKind::Instance(i) = callee.kind else {
+                    return self.refuse(&e.span, "a call of this kind cannot run on the GPU".into());
+                };
+                let name = self.instance(i, Some(&e.span))?;
+                let parts = self.values(args)?;
+                let call = format!("{name}({})", parts.join(", "));
+                if matches!(e.ty, Ty::Unit) {
+                    self.push(format!("{call};"));
+                    return None;
+                }
+                Some(self.bind(call))
+            }
+            ExprKind::Native { native, args, .. } => self.native(e, native, args),
+            ExprKind::Global(g) => self.global(e, *g),
+            kind => {
+                let what = not_in_subset(kind);
+                self.refuse(&e.span, format!("{what} cannot run on the GPU"))
+            }
+        }
+    }
+
+    /// The values of several operands; `None` as soon as one is refused.
+    fn values(&mut self, args: &[Expr]) -> Option<Vec<String>> {
+        let mut out = Vec::new();
+        for a in args {
+            out.push(self.expr(a)?);
+        }
+        Some(out)
+    }
+
+    fn stmt(&mut self, s: &Stmt) -> Option<()> {
+        match s {
+            Stmt::Let { slot, value } => {
+                let v = self.expr(value);
+                if let Some(v) = v {
+                    // A slot that is assigned is a `var`; any other stays a `let`.
+                    let t = match self.wgsl_ty(&value.ty) {
+                        Some(t) => t,
+                        None => return None,
+                    };
+                    let keyword = if self.vars.contains(slot) { "var" } else { "let" };
+                    self.push(format!("{keyword} v{slot}: {t} = {v};"));
+                }
+                Some(())
+            }
+            Stmt::Assign { slot, value } => {
+                let v = self.expr(value)?;
+                self.push(format!("v{slot} = {v};"));
+                Some(())
+            }
+            Stmt::Expr(x) => {
+                self.expr(x);
+                Some(())
+            }
+            Stmt::Return(x) => {
+                let v = self.expr(x)?;
+                self.push(format!("return {v};"));
+                Some(())
+            }
+            Stmt::Break | Stmt::Continue => {
+                // A loop is refused as a whole, so a `break` is reached only in a refused body; the function's span is
+                // the place.
+                let span = self.cur.span.clone();
+                self.refuse(&span, "`break` and `continue` cannot run on the GPU yet".into());
+                None
+            }
+            Stmt::WriteState { span, .. } | Stmt::Update { span, .. } => {
+                self.refuse(span, "an assignment into a part of a value cannot run on the GPU yet".into());
+                None
+            }
+        }
+    }
+
+    /// Emits an expression into its own lines: the statements it needs, and its value.
+    fn nested(&mut self, e: &Expr) -> (Vec<String>, Option<String>) {
+        let saved = std::mem::take(&mut self.cur.lines);
+        let v = self.expr(e);
+        let lines = std::mem::replace(&mut self.cur.lines, saved);
+        (lines, v)
+    }
+
+    fn push_nested(&mut self, lines: Vec<String>) {
+        for l in lines {
+            self.push(format!("    {l}"));
+        }
+    }
+
+    fn if_expr(&mut self, e: &Expr, cond: &Expr, then: &Expr, els: &Expr) -> Option<String> {
+        let c = self.expr(cond)?;
+        let unit = matches!(e.ty, Ty::Unit);
+        let result = if unit { None } else { Some(self.temp()) };
+        if let Some(t) = &result {
+            let Some(wty) = self.wgsl_ty(&e.ty) else {
+                return self.refuse(&e.span, format!("a value of type {} cannot run on the GPU", e.ty));
+            };
+            self.push(format!("var {t}: {wty};"));
+        }
+        self.push(format!("if ({c}) {{"));
+        let (lines, v) = self.nested(then);
+        self.push_nested(lines);
+        if let (Some(t), Some(v)) = (&result, v) {
+            self.push(format!("    {t} = {v};"));
+        }
+        self.push("} else {".into());
+        let (lines, v) = self.nested(els);
+        self.push_nested(lines);
+        if let (Some(t), Some(v)) = (&result, v) {
+            self.push(format!("    {t} = {v};"));
+        }
+        self.push("}".into());
+        result
+    }
+
+    fn binary(&mut self, e: &Expr, op: BinOp, lhs: &Expr, rhs: &Expr) -> Option<String> {
+        if matches!(op, BinOp::And | BinOp::Or) {
+            let l = self.expr(lhs)?;
+            let (lines, r) = self.nested(rhs);
+            let r = r?;
+            if lines.is_empty() {
+                let sym = if op == BinOp::And { "&&" } else { "||" };
+                return Some(self.bind(format!("{l} {sym} {r}")));
+            }
+            // The right side has statements: it runs only when it is needed.
+            let t = self.temp();
+            self.push(format!("var {t}: bool = {l};"));
+            let test = if op == BinOp::And { t.clone() } else { format!("!{t}") };
+            self.push(format!("if ({test}) {{"));
+            self.push_nested(lines);
+            self.push(format!("    {t} = {r};"));
+            self.push("}".into());
+            return Some(t);
+        }
+        let sym = match op {
+            BinOp::Add => "+",
+            BinOp::Sub => "-",
+            BinOp::Mul => "*",
+            BinOp::Div => "/",
+            BinOp::Rem => "%",
+            BinOp::Eq => "==",
+            BinOp::Ne => "!=",
+            BinOp::Lt => "<",
+            BinOp::Le => "<=",
+            BinOp::Gt => ">",
+            BinOp::Ge => ">=",
+            _ => return self.refuse(&e.span, "this operator cannot run on the GPU".into()),
+        };
+        let mut l = self.expr(lhs)?;
+        let r = self.expr(rhs)?;
+        // Two literals would be folded by naga, which refuses `1.0 / 0.0` as a constant: the left one is bound to a
+        // `var` first (ADR 0083, point 2 of the compiler).
+        if is_literal(lhs) && is_literal(rhs) {
+            let t = self.temp();
+            self.push(format!("var {t} = {l};"));
+            l = t;
+        }
+        // Equal vectors and colours compare as a whole (ADR 0084): `all` of the component tests.
+        let vector = matches!(lhs.ty, Ty::Vec(_) | Ty::Color);
+        let text = match (op, vector) {
+            (BinOp::Eq, true) => format!("all({l} == {r})"),
+            (BinOp::Ne, true) => format!("any({l} != {r})"),
+            _ => format!("{l} {sym} {r}"),
+        };
+        Some(self.bind(text))
+    }
+
+    /// A value that naga must not fold: a literal operand is bound to a `var` first (as for `1.0 / 0.0`).
+    fn opaque(&mut self, e: &Expr, value: String) -> String {
+        if !is_literal(e) {
+            return value;
+        }
+        let t = self.temp();
+        self.push(format!("var {t} = {value};"));
+        t
+    }
+
+    /// A top-level `let` that a shader reads: its initializer is a function without parameters, called at the read. A `let`
+    /// that has no initializer (a source) is refused.
+    fn global(&mut self, e: &Expr, global: usize) -> Option<String> {
+        let Some(&(_, init)) = self.mono.inits.iter().find(|(g, _)| *g == global) else {
+            return self.refuse(&e.span, "a source cannot run on the GPU".into());
+        };
+        let name = self.instance(init, Some(&e.span))?;
+        Some(self.bind(format!("{name}()")))
+    }
+
+    /// The built-in functions of the subset: `float`, `int`, `px`, `min` and `max` of numbers. Their
+    /// meaning on the GPU: `int` of a float saturates (WGSL), where the CPU panics outside i64 or on NaN (E0507).
+    fn builtin(&mut self, e: &Expr, b: Builtin, args: &[Expr]) -> Option<String> {
+        match (b, args) {
+            (Builtin::Float, [x]) if matches!(x.ty, Ty::Int) => {
+                let v = self.expr(x)?;
+                Some(self.bind(format!("f32({v})")))
+            }
+            (Builtin::Float, [x]) if matches!(x.ty, Ty::Float | Ty::Length) => self.expr(x),
+            (Builtin::Px, [x]) => self.expr(x),
+            (Builtin::Int, [x]) => {
+                let v = self.expr(x)?;
+                let v = self.opaque(x, v);
+                Some(self.bind(format!("i32({v})")))
+            }
+            (Builtin::Min | Builtin::Max, [a, c]) if matches!(a.ty, Ty::Float | Ty::Length | Ty::Int) => {
+                let l = self.expr(a)?;
+                let r = self.expr(c)?;
+                let l = self.opaque(a, l);
+                let r = self.opaque(c, r);
+                let f = if b == Builtin::Min { "min" } else { "max" };
+                Some(self.bind(format!("{f}({l}, {r})")))
+            }
+            _ => {
+                let what = not_in_subset(&ExprKind::Builtin(b));
+                self.refuse(&e.span, format!("{what} cannot run on the GPU"))
+            }
+        }
+    }
+
+    /// The natives of the subset: the float functions of `std/math` (the Kachel functions around them are instances).
+    fn native(&mut self, e: &Expr, native: &Native, args: &[Expr]) -> Option<String> {
+        let op = match native {
+            Native::Float(op) => *op,
+            Native::Math(math) => return self.math(e, *math, args),
+            _ => return self.refuse(&e.span, "this standard function cannot run on the GPU yet".into()),
+        };
+        let parts = self.values(args)?;
+        let text = match (op, parts.as_slice()) {
+            (FloatOp::Log10, [x]) => format!("log({x}) / log(10.0f)"),
+            (FloatOp::Ln, [x]) => format!("log({x})"),
+            (FloatOp::Round, [x]) => {
+                self.round = true;
+                format!("kl_round({x})")
+            }
+            (FloatOp::Pow, [x, y]) => format!("pow({x}, {y})"),
+            (FloatOp::Atan2, [y, x]) => format!("atan2({y}, {x})"),
+            (FloatOp::Sqrt, [x]) => format!("sqrt({x})"),
+            (FloatOp::Floor, [x]) => format!("floor({x})"),
+            (FloatOp::Ceil, [x]) => format!("ceil({x})"),
+            (FloatOp::Trunc, [x]) => format!("trunc({x})"),
+            (FloatOp::Abs, [x]) => format!("abs({x})"),
+            (FloatOp::Sin, [x]) => format!("sin({x})"),
+            (FloatOp::Cos, [x]) => format!("cos({x})"),
+            (FloatOp::Tan, [x]) => format!("tan({x})"),
+            (FloatOp::Exp, [x]) => format!("exp({x})"),
+            _ => return self.refuse(&e.span, "this standard function cannot run on the GPU yet".into()),
+        };
+        Some(self.bind(text))
+    }
+
+    /// The other natives of `std/math` in the subset: `is_nan`, `is_finite` and the wrapping integer
+    /// arithmetic (WGSL wraps an `i32` as well). `noise` is not in the subset yet.
+    fn math(&mut self, e: &Expr, math: MathOp, args: &[Expr]) -> Option<String> {
+        let text = match (math, args) {
+            (MathOp::IsNan, [x]) => {
+                let v = self.expr(x)?;
+                let v = self.opaque(x, v);
+                format!("{v} != {v}")
+            }
+            (MathOp::IsFinite, [x]) => {
+                let v = self.expr(x)?;
+                let v = self.opaque(x, v);
+                format!("abs({v}) <= 3.4028235e38f")
+            }
+            (MathOp::WrappingAdd | MathOp::WrappingSub | MathOp::WrappingMul, [a, c]) => {
+                let l = self.expr(a)?;
+                let r = self.expr(c)?;
+                let l = self.opaque(a, l);
+                let r = self.opaque(c, r);
+                let sym = match math {
+                    MathOp::WrappingAdd => "+",
+                    MathOp::WrappingSub => "-",
+                    _ => "*",
+                };
+                format!("{l} {sym} {r}")
+            }
+            _ => return self.refuse(&e.span, "this standard function cannot run on the GPU yet".into()),
+        };
+        Some(self.bind(text))
+    }
+}
+
+/// Checks the WGSL of a shader function with naga, as a file is checked (ADR 0083, point 4). What naga refuses is a defect
+/// of the compiler, not of the program: E0026, with the function's body as the place.
+pub fn check(text: &str, shader: &ShaderFunction, program: &Program) -> Result<kachel_shader::Compiled, Refusal> {
+    let function = &program.functions[shader.function];
+    match kachel_shader::compile_generated(text, shader.use_) {
+        Ok(compiled) => Ok(compiled),
+        Err(error) => Err(finish(
+            shader,
+            vec![Refusal {
+                code: "E0026",
+                file: function.file.clone(),
+                span: function.body.span.clone(),
+                message: format!(
+                    "internal error: the WGSL made from `{}` is refused: {}; report it with `kachel dump --stage=wgsl`",
+                    function.name, error.message
+                ),
+                site: None,
+            }],
+        )
+        .remove(0)),
+    }
+}
+
+/// The shared step of the commands (ADR 0083, M8-07): every shader function of the analysed program is generated and
+/// checked, and one that passes is added to `analysis.shaders` under its name and use, where a paint finds it. The
+/// refusals are returned (E0346 for the subset, E0026 for WGSL that naga refuses). A program without shader functions
+/// is not lowered here.
+pub fn attach_shader_functions(analysis: &mut kachel_sema::Analysis) -> Vec<Refusal> {
+    let has_functions = analysis.packages.iter().any(|p| p.model.shader_calls.values().any(|c| c.function.is_some()));
+    if !has_functions {
+        return Vec::new();
+    }
+    let program = crate::lower(analysis);
+    let mut refusals: Vec<Refusal> = Vec::new();
+    for shader in &program.shader_functions {
+        let found = match generate(&program, shader) {
+            Err(list) => list,
+            Ok(text) => match check(&text, shader, &program) {
+                Ok(compiled) => {
+                    analysis.shaders.insert((shader.name.clone(), shader.use_), std::sync::Arc::new(compiled));
+                    continue;
+                }
+                Err(refused) => vec![refused],
+            },
+        };
+        // One refusal per place, even when several shaders reach it: the first shader that reaches it names it.
+        for r in found {
+            let same_place =
+                |o: &Refusal| o.code == r.code && o.file == r.file && o.span == r.span && o.message == r.message;
+            if !refusals.iter().any(same_place) {
+                refusals.push(r);
+            }
+        }
+    }
+    refusals
+}
+
+/// The shader functions of an analysed program, in a fixed order: by name (which numbers the functions), then
+/// the function and its parameters. One function per name: its first call is its site.
+pub fn shader_functions(calls: Vec<ShaderFunction>) -> Vec<ShaderFunction> {
+    let mut calls = calls;
+    calls.sort_by(|a, b| {
+        a.name
+            .cmp(&b.name)
+            .then(a.function.cmp(&b.function))
+            .then(format!("{:?}", a.params).cmp(&format!("{:?}", b.params)))
+            .then(format!("{:?}", a.site).cmp(&format!("{:?}", b.site)))
+    });
+    calls.dedup_by(|a, b| a.name == b.name);
+    calls
+}
+
+#[cfg(test)]
+#[path = "wgsl_tests.rs"]
+mod tests;

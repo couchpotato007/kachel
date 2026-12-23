@@ -1,0 +1,9 @@
+# The scene names the function of a Kachel shader paint, its parameters (`tint` is passed as a premultiplied Vec4 by
+# the checker's Color conversion: the scene keeps the colour) and its state, in place of a file (ADR 0083).
+step:rest #gloss props.paint[0].Shader.function = "gloss"
+step:rest #gloss props.paint[0].Shader.params.strength = 0.5
+step:rest #gloss props.paint[0].Shader.state = "ready"
+step:rest #gloss props.paint[0].Shader.file = absent
+# The vector parameter of a Kachel function is kept as a vector in the scene.
+step:rest #lift props.paint[0].Shader.function = "lift"
+step:rest #lift props.paint[0].Shader.params.offset = [4.0,2.0]

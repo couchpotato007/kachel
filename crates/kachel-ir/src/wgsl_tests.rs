@@ -1,0 +1,424 @@
+//! Unit tests of the WGSL of a Kachel shader function (ADR 0083, M8-07): the generated text, the subset and the check.
+
+use super::*;
+use kachel_sema::{analyze, Arg};
+
+/// Checks and lowers a program written to a file of its own (the tests run in parallel).
+fn program(tag: &str, src: &str) -> Program {
+    let dir = std::env::temp_dir().join({
+        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        format!("kachel-wgsl-{}-{n}", std::process::id())
+    });
+    std::fs::create_dir_all(&dir).expect("a directory");
+    let file = dir.join(format!("{tag}.kl"));
+    std::fs::write(&file, src).expect("the program is written");
+    let analysis = analyze(&[Arg { display: format!("{tag}.kl"), path: file }]).expect("the program is read");
+    assert!(analysis.diagnostics.is_empty(), "the program checks: {:?}", analysis.diagnostics);
+    crate::lower(&analysis)
+}
+
+/// A shader that reads `pos` and `size` only, with a `Length`-free parameter record.
+const GLOSS: &str = "fn gloss(input, p: {strength: float, tint: Vec4})
+  let k = input.pos.x / input.size.x
+  p.tint * (p.strength * k)
+end
+
+component Gloss()
+  Box { paint = [Shader(gloss, {strength = 0.5, tint = #38bdf8ff})] }
+end
+";
+
+fn only(program: &Program) -> ShaderFunction {
+    assert_eq!(program.shader_functions.len(), 1, "one shader function");
+    program.shader_functions[0].clone()
+}
+
+#[test]
+fn a_shader_function_is_generated_and_naga_accepts_it() {
+    let p = program("gloss", GLOSS);
+    let shader = only(&p);
+    let text = generate(&p, &shader).expect("the subset holds");
+    assert!(text.contains("fn kl_0_gloss(v0: KlRec1, v1: KlRec2) -> vec4f"), "{text}");
+    assert!(text.contains("fn paint(in: Input, p: Params) -> vec4f"), "{text}");
+    check(&text, &shader, &p).expect("naga accepts the text");
+}
+
+#[test]
+fn time_and_pointer_are_passed_only_when_a_function_reads_them() {
+    let p = program("gloss_reads", GLOSS);
+    let text = generate(&p, &only(&p)).expect("the subset holds");
+    assert!(!text.contains("in.time") && !text.contains("in.pointer"), "{text}");
+    assert!(text.contains("in.pos") && text.contains("in.size"), "{text}");
+}
+
+#[test]
+fn a_literal_division_by_zero_is_bound_so_that_naga_accepts_it() {
+    let src = "fn gloss(input, p: {strength: float, tint: Vec4})
+  let z = 1.0 / 0.0
+  p.tint * (p.strength * z)
+end
+
+component Gloss()
+  Box { paint = [Shader(gloss, {strength = 0.5, tint = #38bdf8ff})] }
+end
+";
+    let p = program("zero", src);
+    let shader = only(&p);
+    let text = generate(&p, &shader).expect("the subset holds");
+    check(&text, &shader, &p).expect("naga accepts the bound literal");
+}
+
+#[test]
+fn a_known_input_field_is_a_vector_in_the_body() {
+    let src = "fn gloss(input, p: {strength: float, tint: Vec4})
+  vec4(input.pos * p.strength, 0.0, 1.0)
+end
+
+component Gloss()
+  Box { paint = [Shader(gloss, {strength = 0.5, tint = #38bdf8ff})] }
+end
+";
+    let p = program("known", src);
+    let shader = only(&p);
+    let text = generate(&p, &shader).expect("the subset holds");
+    check(&text, &shader, &p).expect("naga accepts the text");
+}
+
+#[test]
+fn text_that_naga_refuses_is_e0026_for_the_compiler() {
+    let p = program("gloss_refused", GLOSS);
+    let shader = only(&p);
+    let refused = check("fn paint(in: Input, p: Params) -> vec4f { return vec4f(1.0, ; }", &shader, &p)
+        .expect_err("naga refuses the text");
+    assert_eq!(refused.code, "E0026");
+    assert!(
+        refused.message.starts_with("internal error: the WGSL made from `gloss` is refused: "),
+        "{}",
+        refused.message
+    );
+}
+
+#[test]
+fn a_string_is_refused_at_the_expression_with_e0346() {
+    let src = "fn gloss(input, p: {strength: float, tint: Vec4})
+  let s = \"x\"
+  p.tint
+end
+
+component Gloss()
+  Box { paint = [Shader(gloss, {strength = 0.5, tint = #38bdf8ff})] }
+end
+";
+    let p = program("string", src);
+    let refusals = generate(&p, &only(&p)).expect_err("a string cannot run on the GPU");
+    assert_eq!(refusals.len(), 1, "{refusals:?}");
+    assert_eq!(refusals[0].code, "E0346");
+    assert_eq!(refusals[0].message, "a string cannot run on the GPU");
+}
+
+/// A shader whose input is closed to the fields it reads (A2): `pos` and `size` only.
+const CLOSED: &str = "fn closed(input: {pos: Vec2, size: Vec2}, p: {strength: float, tint: Vec4})
+  p.tint * (p.strength * input.pos.x / input.size.x)
+end
+
+component Closed()
+  Box { paint = [Shader(closed, {strength = 0.5, tint = #38bdf8ff})] }
+end
+";
+
+#[test]
+fn the_entry_passes_the_fields_of_the_input_the_function_reads() {
+    // The entry builds the input record from the fields of the root's input type, read from `in`.
+    let p = program("closed", CLOSED);
+    let shader = only(&p);
+    let text = generate(&p, &shader).expect("the subset holds");
+    assert!(text.contains("KlRec1(in.pos, in.size)"), "{text}");
+    assert!(!text.contains("in.time") && !text.contains("in.pointer"), "{text}");
+    check(&text, &shader, &p).expect("naga accepts the text");
+}
+
+#[test]
+fn the_input_type_of_a_shader_is_the_one_of_the_checker_with_known_fields() {
+    // A field read gets its known type (`pos` is a `Vec2`, so `.x` works on it without an annotation).
+    let p = program("gloss_known", GLOSS);
+    let shader = only(&p);
+    let text = generate(&p, &shader).expect("the subset holds");
+    assert!(text.contains("f_pos: vec2f") && text.contains("f_size: vec2f"), "{text}");
+    assert!(!text.contains("f_time") && !text.contains("f_pointer"), "{text}");
+}
+
+#[test]
+fn calls_that_pass_the_same_parameters_in_another_order_share_one_shader() {
+    // The parameters are the types the function takes, in its record's order; a `Length` for a `float` is
+    // the same parameter as a `float`.
+    let src = "fn gloss(input, p: {a: float, b: float})
+  vec4(p.a, p.b, 0.0, 1.0)
+end
+
+component Shared()
+  Box { paint = [Shader(gloss, {a = 0.5, b = 1.0})] }
+  Box { paint = [Shader(gloss, {b = 3px, a = 1.0})] }
+end
+";
+    let p = program("shared", src);
+    assert_eq!(p.shader_functions.len(), 1, "{:?}", p.shader_functions);
+    assert_eq!(p.shader_functions[0].name, "fn gloss");
+    assert_eq!(p.shader_functions[0].params, vec![("a".to_string(), Ty::Float), ("b".to_string(), Ty::Float)]);
+}
+
+#[test]
+fn a_generic_function_has_one_shader_per_call_type_with_numbered_names() {
+    // `flat` leaves the type of `c` open, so each call type is an instance of its own; the names are
+    // `fn flat`, `fn flat #2`, `fn flat #3` in the order of the parameter types (`Vec4` sorts last).
+    let src = "fn flat(input, p)
+  let unused = p.c
+  vec4(1.0, 0.0, 0.0, 1.0)
+end
+
+component Generic()
+  Box { paint = [Shader(flat, {c = #ff0000ff})] }
+  Box { paint = [Shader(flat, {c = 0.5})] }
+  Box { paint = [Shader(flat, {c = 3})] }
+end
+";
+    let p = program("generic", src);
+    let names: Vec<&str> = p.shader_functions.iter().map(|s| s.name.as_str()).collect();
+    assert_eq!(names, vec!["fn flat", "fn flat #2", "fn flat #3"], "{:?}", p.shader_functions);
+    let types: Vec<&Ty> = p.shader_functions.iter().map(|s| &s.params[0].1).collect();
+    assert_eq!(types, vec![&Ty::Float, &Ty::Int, &Ty::Vec(4)]);
+    for shader in &p.shader_functions {
+        let text = generate(&p, shader).expect("the subset holds");
+        check(&text, shader, &p).expect("naga accepts the text");
+    }
+}
+
+#[test]
+fn parameters_named_like_wgsl_words_are_members_with_their_kachel_names() {
+    // The members of `Params` are `f_LABEL`, so `filter`, `target` and `loop` are no WGSL words; the
+    // compiled parameters keep the Kachel names (the packing finds them by name).
+    let src = "fn words(input, p: {filter: float, target: float, loop: Vec4})
+  p.loop * (p.filter + p.target)
+end
+
+component Words()
+  Box { paint = [Shader(words, {filter = 0.5, target = 1.0, loop = #38bdf8ff})] }
+end
+";
+    let p = program("words", src);
+    let shader = only(&p);
+    let text = generate(&p, &shader).expect("the subset holds");
+    let compiled = check(&text, &shader, &p).expect("naga accepts the text");
+    let names: Vec<&str> = compiled.params.iter().map(|q| q.name.as_str()).collect();
+    assert_eq!(names, vec!["filter", "loop", "target"], "{text}");
+}
+
+#[test]
+fn a_let_is_a_let_and_only_an_assigned_slot_is_a_var() {
+    // `let a` stays a `let`; `var k` is a `var` because `k` is assigned.
+    let src = "fn tone(input, p: {tint: Vec4})
+  let a = p.tint
+  var k = 0.5
+  k = k * 2.0
+  a * k
+end
+
+component Tone()
+  Box { paint = [Shader(tone, {tint = #38bdf8ff})] }
+end
+";
+    let p = program("tone", src);
+    let shader = only(&p);
+    let text = generate(&p, &shader).expect("the subset holds");
+    assert!(text.contains("    let v") && text.contains(": vec4f = "), "{text}");
+    assert!(text.contains("    var v") && text.contains(": f32 = "), "{text}");
+    assert!(!text.contains("var v0: vec4f"), "{text}");
+    check(&text, &shader, &p).expect("naga accepts the text");
+}
+
+/// Every function of `std/math` except `noise`, in number and vector form, the constants, and the built-ins that a
+/// shader may call: one shader that uses them all.
+const EVERY_MATH: &str = "import \"std/math\"
+
+fn every(input, p: {s: float, i: int, j: int, v: Vec2, w: Vec3, c: Vec4})
+  let f1 = math.clamp(p.s, 0.0, 1.0) + math.mix(p.s, 2.0, 0.5) + math.step(0.5, p.s)
+  let f2 = math.smoothstep(0.0, 1.0, p.s) + math.fract(p.s) + math.sqrt(p.s) + math.pow(p.s, 2.0)
+  let f3 = math.floor(p.s) + math.ceil(p.s) + math.round(p.s) + math.trunc(p.s) + math.fabs(p.s)
+  let f4 = math.sin(p.s) + math.cos(p.s) + math.tan(p.s) + math.exp(p.s) + math.ln(p.s) + math.log10(p.s)
+  let f5 = math.atan2(p.s, 1.0) + math.pi + math.e + math.inf + math.nan + float(p.i) + float(int(p.s))
+  let f6 = math.length(p.v) + math.distance(p.v, p.v) + math.dot(p.v, p.v) + math.length(p.w) + math.dot(p.w, p.w)
+  let f7 = math.length(p.c) + math.distance(p.c, p.c) + math.dot(p.c, p.c) + math.distance(p.w, p.w)
+  let f8 = min(p.s, 1.0) + max(p.s, 1.0)
+  let i8 = min(p.i, p.j) + max(p.i, p.j) + math.abs(p.i)
+  let g1 = math.wrapping_add(p.i, p.j) + math.wrapping_sub(p.i, p.j) + math.wrapping_mul(p.i, p.j)
+  let b1 = (if math.is_nan(p.s) then 1.0 else 0.0 end) + (if math.is_finite(p.s) then 1.0 else 0.0 end)
+  let total = f1 + f2 + f3 + f4 + f5 + f6 + f7 + f8 + b1 + float(i8) + float(g1)
+  let v2 = math.clamp(p.v, p.v, p.v) + math.mix(p.v, p.v, 0.5) + math.step(p.v, p.v) + math.smoothstep(p.v, p.v, p.v)
+  let v3 = math.fract(p.v) + math.normalize(p.v) + math.abs(p.v) + math.fabs(p.v) + math.floor(p.v) + math.ceil(p.v)
+  let v4 = math.round(p.v) + math.trunc(p.v) + math.sqrt(p.v) + math.sin(p.v) + math.cos(p.v) + math.exp(p.v)
+  let w2 = math.clamp(p.w, p.w, p.w) + math.mix(p.w, p.w, 0.5) + math.step(p.w, p.w) + math.smoothstep(p.w, p.w, p.w)
+  let w3 = math.fract(p.w) + math.normalize(p.w) + math.abs(p.w) + math.fabs(p.w) + math.floor(p.w) + math.ceil(p.w)
+  let w4 = math.round(p.w) + math.trunc(p.w) + math.sqrt(p.w) + math.sin(p.w) + math.cos(p.w) + math.exp(p.w)
+  let c2 = math.clamp(p.c, p.c, p.c) + math.mix(p.c, p.c, 0.5) + math.step(p.c, p.c) + math.smoothstep(p.c, p.c, p.c)
+  let c3 = math.fract(p.c) + math.normalize(p.c) + math.abs(p.c) + math.fabs(p.c) + math.floor(p.c) + math.ceil(p.c)
+  let c4 = math.round(p.c) + math.trunc(p.c) + math.sqrt(p.c) + math.sin(p.c) + math.cos(p.c) + math.exp(p.c)
+  let vec = vec2(v2.x + v3.x + v4.x, w2.x + w3.x) + vec2(w4.x, c2.x)
+  vec4(vec.x + c3.x + c4.x, vec.y + v2.y, w2.z + w3.z + w4.z, c2.w + c3.w + c4.w) * total
+end
+
+component Every()
+  Box { paint = [Shader(every, {s = 0.5, i = 3, j = 2, v = vec2(0.5, 0.25), w = vec3(0.5, 0.25, 1.0), c = #00000000})] }
+end
+";
+
+#[test]
+fn every_std_math_function_compiles_in_number_and_vector_form() {
+    // Each function of `std/math` except `noise`, in number and vector form, and the built-ins, go through
+    // naga. The shader is only checked here; its values are compared with the CPU by the `kachel test` cases.
+    let p = program("every", EVERY_MATH);
+    let shader = only(&p);
+    let text = match generate(&p, &shader) {
+        Ok(text) => text,
+        Err(refusals) => panic!("refused: {refusals:?}"),
+    };
+    check(&text, &shader, &p).expect("naga accepts the text");
+}
+
+#[test]
+fn literal_arguments_of_built_in_functions_are_not_folded() {
+    // Naga folds a built-in of literal arguments and refuses some of them (`sqrt(-1.0)`, `ln(0.0)`): the
+    // literal arguments are bound to a `var` first.
+    let src = "import \"std/math\"
+
+fn folded(input, p: {s: float, t: Vec4})
+  let a = math.sqrt(-1.0) + math.ln(0.0) + math.pow(0.0, -1.0)
+  let b = math.atan2(0.0, 0.0) + math.log10(0.0) + math.exp(1000.0) + math.sin(1.0e30)
+  p.t * (p.s * a * b)
+end
+
+component Folded()
+  Box { paint = [Shader(folded, {s = 0.5, t = #38bdf8ff})] }
+end
+";
+    let p = program("folded", src);
+    let shader = only(&p);
+    let text = generate(&p, &shader).expect("the subset holds");
+    check(&text, &shader, &p).expect("naga accepts the text");
+}
+
+#[test]
+fn a_return_in_a_branch_is_followed_by_more_code() {
+    // A `return` inside an `if` leaves the function there; the code after the `if` runs otherwise.
+    let src = "fn early(input, p: {s: float, t: Vec4})
+  if p.s < 0.0 then
+    return p.t
+  end
+  p.t * p.s
+end
+
+component Early()
+  Box { paint = [Shader(early, {s = 0.5, t = #38bdf8ff})] }
+end
+";
+    let p = program("early", src);
+    let shader = only(&p);
+    let text = generate(&p, &shader).expect("the subset holds");
+    assert!(text.contains("return"), "{text}");
+    check(&text, &shader, &p).expect("naga accepts the text");
+}
+
+/// Analyses a program written to a file of its own, as `attach_shader_functions` takes it.
+fn analysed(tag: &str, src: &str) -> kachel_sema::Analysis {
+    let dir = std::env::temp_dir().join({
+        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        format!("kachel-wgsl-analysed-{}-{n}", std::process::id())
+    });
+    std::fs::create_dir_all(&dir).expect("a directory");
+    let file = dir.join(format!("{tag}.kl"));
+    std::fs::write(&file, src).expect("the program is written");
+    let analysis = analyze(&[Arg { display: format!("{tag}.kl"), path: file }]).expect("the program is read");
+    assert!(analysis.diagnostics.is_empty(), "the program checks: {:?}", analysis.diagnostics);
+    analysis
+}
+
+#[test]
+fn a_refused_place_reached_by_two_shaders_is_reported_once_with_its_call() {
+    // `tag` holds a string, and two shaders reach it: one refusal, labelled at the first `Shader` call (of
+    // `one`, the first by name), with the function named as written.
+    let src = "fn tag(v: Vec4)
+  let s = \"a\"
+  v
+end
+
+fn one(input, p: {s: float, t: Vec4})
+  tag(p.t) * p.s
+end
+
+fn two(input, p: {s: float, t: Vec4})
+  tag(p.t) * (p.s + 1.0)
+end
+
+component Both()
+  Box { paint = [Shader(one, {s = 0.5, t = #38bdf8ff})] }
+  Box { paint = [Shader(two, {s = 0.5, t = #38bdf8ff})] }
+end
+";
+    let mut analysis = analysed("tag", src);
+    let refusals = attach_shader_functions(&mut analysis);
+    assert_eq!(refusals.len(), 1, "{refusals:?}");
+    assert_eq!(refusals[0].code, "E0346");
+    assert_eq!(refusals[0].message, "a string cannot run on the GPU");
+    let site = refusals[0].site.as_ref().expect("the refusal names its call");
+    assert_eq!(site.function, "one");
+    assert_eq!(site.file, "tag.kl");
+}
+
+#[test]
+fn a_var_operand_keeps_its_value_when_a_later_operand_assigns_it() {
+    let src = "fn gloss(input)
+  var x = input.pos.x
+  let y = x + (if input.pos.y > 1.0 then
+    x = 5.0
+    x
+  else 0.0 end)
+  vec4(y, x, 0.0, 1.0)
+end
+
+component Gloss()
+  Box { paint = [Shader(gloss)] }
+end
+";
+    let p = program("operand_order", src);
+    let shader = only(&p);
+    let text = generate(&p, &shader).expect("the subset holds");
+    check(&text, &shader, &p).expect("naga accepts the text");
+    let read = text.find("= v1;").expect("the first operand is read into a name");
+    let assigned = text.find("v1 = 5.0f;").expect("the branch assigns");
+    assert!(read < assigned, "{text}");
+}
+
+#[test]
+fn a_top_level_let_with_calls_and_locals_is_a_function_of_its_own() {
+    let src = "import \"std/math\"
+
+fn twice(x)
+  x * 2.0
+end
+
+let edge = math.sqrt(twice(math.pi))
+
+fn gloss(input)
+  let a = input.pos.x
+  vec4(a * edge, edge, math.pi, 1.0)
+end
+
+component Gloss()
+  Box { paint = [Shader(gloss)] }
+end
+";
+    let p = program("top_level_let", src);
+    let shader = only(&p);
+    let text = generate(&p, &shader).expect("the subset holds");
+    check(&text, &shader, &p).expect("naga accepts the text");
+}

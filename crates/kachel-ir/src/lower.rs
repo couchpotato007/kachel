@@ -35,6 +35,7 @@ pub fn lower(analysis: &Analysis) -> Program {
         components: Vec::new(),
         sources: Vec::new(),
         shaders: analysis.shaders.clone(),
+        shader_functions: Vec::new(),
         images: analysis.images.clone(),
         root_dir: analysis.root_dir.clone(),
         fonts: analysis.fonts.clone(),
@@ -115,6 +116,23 @@ pub fn lower(analysis: &Analysis) -> Program {
             program.inits.push((global_of[g].expect("the init order holds lets only"), g));
         }
     }
+    // The shader functions of the program, each named by its call (ADR 0083, M8-07).
+    let mut shader_functions = Vec::new();
+    for pkg in analysis.packages.iter() {
+        for call in pkg.model.shader_calls.values() {
+            if let Some(function) = call.function {
+                shader_functions.push(crate::wgsl::ShaderFunction {
+                    name: call.path.clone(),
+                    function,
+                    use_: call.use_,
+                    params: call.params.clone(),
+                    callee: call.callee.clone().unwrap_or(Ty::Unit),
+                    site: call.site.clone(),
+                });
+            }
+        }
+    }
+    program.shader_functions = crate::wgsl::shader_functions(shader_functions);
     // A top-level let whose initializer reads a zero-argument source is a source itself (ADR 0027).
     for &(global, init) in &program.inits {
         if let Some(native) = source_initializer(&program.functions, init) {
@@ -735,8 +753,16 @@ impl<'a> Lowerer<'a> {
             let kind = ExprKind::Variant { enum_id: arg_enum, tag: *variant, args: vec![label, value] };
             items.push(Expr { ty: arg_ty.clone(), span, kind });
         }
-        let path = self.expr(&args[0]);
         let span = self.span(&e.span);
+        // A function is named by its string `fn NAME` (ADR 0083): its name is not a value of the program.
+        let path = match &call.function {
+            Some(_) => Expr {
+                ty: Ty::Str,
+                span: span.clone(),
+                kind: ExprKind::Str(vec![crate::StrPart::Text(call.path.as_str().into())]),
+            },
+            None => self.expr(&args[0]),
+        };
         let list = Expr { ty: Ty::Array(Box::new(arg_ty)), span: span.clone(), kind: ExprKind::Array(items) };
         let mut fields = vec![path, list];
         if call.use_ == kachel_shader::Use::Effect {

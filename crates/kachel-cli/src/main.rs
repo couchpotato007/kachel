@@ -8,7 +8,7 @@ use cli::{
 };
 use kachel_diag::registry;
 use kachel_diag::{
-    report_to_json, report_to_text, span_of, to_json_line, Diagnostic, Edit, Pos, Report, Severity, Span,
+    report_to_json, report_to_text, span_of, to_json_line, Diagnostic, Edit, Label, Pos, Report, Severity, Span,
 };
 use kachel_ir::{lower, parse_fake_niri, run, Clock, Fake, FakeNiri, FnId, Panic, Program, Runtime};
 use kachel_sema::query::{self, Definition, FileRef, Query, Reference, Symbol, TypeAt};
@@ -100,6 +100,38 @@ fn analyse(paths: &[&str], report: &mut Report, fonts: Policy) -> Result<Analysi
     }
 }
 
+/// The shared step of every command (ADR 0083, M8-07): the shader functions of the analysed program become WGSL shaders,
+/// or their refusals are reported as errors.
+fn shader_step(analysis: &mut Analysis, report: &mut Report) {
+    for r in kachel_ir::attach_shader_functions(analysis) {
+        report.diagnostics.push(refusal_diagnostic(&r));
+    }
+}
+
+/// The diagnostic of a refusal of a shader function (one function for every command): the code, the message
+/// and the place, and a label at the `Shader` call that runs the function on the GPU.
+pub(crate) fn refusal_diagnostic(r: &kachel_ir::Refusal) -> Diagnostic {
+    let labels = r
+        .site
+        .iter()
+        .map(|site| Label {
+            file: Some(site.file.clone()),
+            span: site.span.clone(),
+            message: format!("this `Shader` runs `{}` on the GPU", site.function),
+        })
+        .collect();
+    Diagnostic {
+        code: r.code.into(),
+        severity: Severity::Error,
+        message: r.message.clone(),
+        file: r.file.clone(),
+        span: r.span.clone(),
+        labels,
+        notes: vec![],
+        fixes: vec![],
+    }
+}
+
 fn print_report(report: &Report, json: bool) {
     if json {
         println!("{}", report_to_json(report));
@@ -118,6 +150,7 @@ fn check(args: CheckArgs) -> ExitCode {
         Err(code) => return code,
     };
     report.diagnostics.extend(std::mem::take(&mut analysis.diagnostics));
+    shader_step(&mut analysis, &mut report);
     report.files_checked = analysis.files_checked;
 
     print_report(&report, json);
@@ -164,6 +197,7 @@ fn run_command(args: RunArgs) -> ExitCode {
             Err(code) => return code,
         };
     report.diagnostics.extend(std::mem::take(&mut analysis.diagnostics));
+    shader_step(&mut analysis, &mut report);
     report.files_checked = analysis.files_checked;
     if report.has_errors() {
         print_report(&report, json);
@@ -623,7 +657,11 @@ fn shell_side(path: &str, fake_args: &[String], json: bool, backend: Backend) ->
 fn lower_path(path: &str, fonts: Policy) -> Result<Program, Box<Diagnostic>> {
     let mut report = Report { diagnostics: Vec::new(), files_checked: 0 };
     let args = arguments(&[path], &mut report);
-    let analysis = analyze_with(&args, fonts).map_err(|e| Box::new(driver_error("E0001", e.to_string(), path)))?;
+    let mut analysis = analyze_with(&args, fonts).map_err(|e| Box::new(driver_error("E0001", e.to_string(), path)))?;
+    // The shader functions are made shaders here too (ADR 0083, M8-07): a refused one stops the run.
+    if let Some(r) = kachel_ir::attach_shader_functions(&mut analysis).into_iter().next() {
+        return Err(Box::new(refusal_diagnostic(&r)));
+    }
     Ok(lower(&analysis))
 }
 
@@ -764,6 +802,7 @@ fn reload_check(path: String, fonts: Policy) -> Check {
             }
         };
         report.diagnostics.extend(std::mem::take(&mut analysis.diagnostics));
+        shader_step(&mut analysis, &mut report);
         report.files_checked = analysis.files_checked;
         if report.has_errors() {
             return Err(report);
@@ -1137,6 +1176,7 @@ fn render_command(args: RenderArgs) -> ExitCode {
         Err(code) => return code,
     };
     report.diagnostics.extend(std::mem::take(&mut analysis.diagnostics));
+    shader_step(&mut analysis, &mut report);
     report.files_checked = analysis.files_checked;
     if report.has_errors() {
         print_report(&report, json);
@@ -1631,6 +1671,7 @@ fn test_command(args: TestArgs) -> ExitCode {
         Err(code) => return code,
     };
     report.diagnostics.extend(std::mem::take(&mut analysis.diagnostics));
+    shader_step(&mut analysis, &mut report);
     report.files_checked = analysis.files_checked;
     if report.has_errors() {
         print_report(&report, json);
@@ -1851,6 +1892,7 @@ fn annotate(args: AnnotateArgs) -> ExitCode {
         Err(code) => return code,
     };
     report.diagnostics.extend(std::mem::take(&mut analysis.diagnostics));
+    shader_step(&mut analysis, &mut report);
     report.files_checked = analysis.files_checked;
     if report.has_errors() {
         print_report(&report, json);
@@ -2403,7 +2445,7 @@ fn doc_target(target: &str, json: bool) -> ExitCode {
 }
 
 /// The stages `kachel dump --stage=STAGE` knows (ADR 0041, ADR 0044, ADR 0054).
-const DUMP_STAGES: &str = "clif, mono, low";
+const DUMP_STAGES: &str = "clif, mono, low, wgsl";
 
 /// `kachel dump --stage=STAGE [--function NAME] [--json] PATH` (SPEC 11.3, ADR 0041): the IR of the program at one stage.
 /// `clif` is the Cranelift IR of each function the JIT compiles from `main`, in compile order. The text is per function, a
@@ -2416,7 +2458,7 @@ fn dump_command(args: DumpArgs) -> ExitCode {
 
     let mut report = Report { diagnostics: Vec::new(), files_checked: 0 };
     match stage.as_deref() {
-        Some("clif" | "mono" | "low") => {}
+        Some("clif" | "mono" | "low" | "wgsl") => {}
         Some(name) => {
             let message = format!("unknown stage `{name}`; the stages are: {DUMP_STAGES}");
             report.diagnostics.push(driver_error("E0019", message, path));
@@ -2436,10 +2478,33 @@ fn dump_command(args: DumpArgs) -> ExitCode {
         Err(code) => return code,
     };
     report.diagnostics.extend(std::mem::take(&mut analysis.diagnostics));
+    // `dump --stage=wgsl` makes its own text, so that what naga refuses is printed too.
+    if stage.as_deref() != Some("wgsl") {
+        shader_step(&mut analysis, &mut report);
+    }
     report.files_checked = analysis.files_checked;
     if report.has_errors() {
         print_report(&report, json);
         return ExitCode::from(1);
+    }
+    if stage.as_deref() == Some("wgsl") {
+        // The WGSL of each shader function (ADR 0083, M8-07): no `main` is needed.
+        let generated = on_big_stack(move || {
+            let program = lower(&analysis);
+            program
+                .shader_functions
+                .iter()
+                .map(|shader| {
+                    let text = kachel_ir::generate_wgsl(&program, shader);
+                    let refused = match &text {
+                        Ok(text) => kachel_ir::wgsl::check(text, shader, &program).err(),
+                        Err(_) => None,
+                    };
+                    (shader.clone(), text, refused)
+                })
+                .collect::<Vec<_>>()
+        });
+        return print_wgsl(generated, function, path, json, &mut report);
     }
     if stage.as_deref() == Some("low") {
         // The reference counts of each instance (ADR 0054, point 7). Rendered on the thread that makes the instances.
@@ -2605,6 +2670,83 @@ fn print_mono(
         print!("{}", blocks.join("\n"));
     }
     ExitCode::SUCCESS
+}
+
+/// The WGSL of the shader functions (ADR 0083, M8-07): each under a comment line with its name, its use and its
+/// parameters, without what `kachel-shader` appends. A function outside the subset is E0346 for each refusal and prints
+/// nothing. WGSL that naga refuses is printed too, with E0026 (a defect of the compiler).
+fn print_wgsl(
+    generated: Vec<(kachel_ir::ShaderFunction, Result<String, Vec<kachel_ir::Refusal>>, Option<kachel_ir::Refusal>)>,
+    function: Option<String>,
+    path: &str,
+    json: bool,
+    report: &mut Report,
+) -> ExitCode {
+    let kept: Vec<_> = match &function {
+        None => generated.iter().collect(),
+        Some(name) => generated.iter().filter(|(s, _, _)| s.name.strip_prefix("fn ") == Some(name.as_str())).collect(),
+    };
+    if function.is_some() && kept.is_empty() {
+        let mut names: Vec<&str> = generated.iter().map(|(s, _, _)| s.name.trim_start_matches("fn ")).collect();
+        names.sort_unstable();
+        let name = function.unwrap_or_default();
+        let message = format!("no shader function named `{name}`; the shader functions are: {}", names.join(", "));
+        report.diagnostics.push(driver_error("E0020", message, path));
+        print_report(report, json);
+        return ExitCode::from(1);
+    }
+    let refusals: Vec<&kachel_ir::Refusal> = kept.iter().filter_map(|(_, r, _)| r.as_ref().err()).flatten().collect();
+    if !refusals.is_empty() {
+        for r in refusals {
+            report.diagnostics.push(refusal_diagnostic(r));
+        }
+        print_report(report, json);
+        return ExitCode::from(1);
+    }
+    let params_text = |s: &kachel_ir::ShaderFunction| -> String {
+        let list: Vec<String> = s.params.iter().map(|(name, ty)| format!("{name}: {ty}")).collect();
+        format!("{{{}}}", list.join(", "))
+    };
+    let naga: Vec<&kachel_ir::Refusal> = kept.iter().filter_map(|(_, _, c)| c.as_ref()).collect();
+    if json {
+        let entries: Vec<serde_json::Value> = kept
+            .iter()
+            .filter_map(|(s, result, refused)| {
+                let wgsl = result.as_ref().ok()?;
+                let params: Vec<serde_json::Value> = s
+                    .params
+                    .iter()
+                    .map(|(name, ty)| serde_json::json!({"name": name, "type": ty.to_string()}))
+                    .collect();
+                Some(serde_json::json!({
+                    "function": s.name.trim_start_matches("fn "),
+                    "use": s.use_name(),
+                    "params": params,
+                    "wgsl": wgsl,
+                    "error": refused.as_ref().map(|r| r.message.clone()),
+                }))
+            })
+            .collect();
+        let value = serde_json::json!({"stage": "wgsl", "functions": entries});
+        println!("{}", serde_json::to_string(&value).expect("the dump is JSON"));
+    } else {
+        for (s, result, _) in &kept {
+            let Ok(wgsl) = result else { continue };
+            println!("// {}: {}, {}", s.name.trim_start_matches("fn "), s.use_name(), params_text(s));
+            print!("{wgsl}");
+            println!();
+        }
+    }
+    if naga.is_empty() {
+        return ExitCode::SUCCESS;
+    }
+    if !json {
+        for r in naga {
+            report.diagnostics.push(refusal_diagnostic(r));
+        }
+        print_report(report, json);
+    }
+    ExitCode::from(1)
 }
 
 /// Prints the instances of `kachel dump --stage=low` (ADR 0054, point 7), those of `--function NAME` only when it is

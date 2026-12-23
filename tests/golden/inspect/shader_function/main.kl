@@ -1,0 +1,26 @@
+import "kachel/shell"
+
+-- A Kachel function as a paint (ADR 0083): the scene shows its name, its parameters and its state, in place of a file.
+fn gloss(input, p: {strength: float, tint: Vec4})
+  let k = input.pos.x / input.size.x
+  p.tint * (p.strength * k)
+end
+
+-- A shader with a vector parameter: the scene keeps the vector, one value per component.
+fn lift(input: ShaderInput, p: {offset: Vec2})
+  vec4(p.offset.x / input.size.x, p.offset.y / input.size.y, 0.0, 1.0)
+end
+
+component Bar({output})
+  Row { padding = 4px, gap = 4px, align = Center, paint = [Fill(#0f172aff)],
+    -- The shader paint of the box: its function, its strength and its tint.
+    Box { id = "gloss", width = 120px, height = 30px,
+      paint = [Shader(gloss, {strength = 0.5, tint = #38bdf8ff})] },
+    Box { id = "lift", width = 60px, height = 30px,
+      paint = [Shader(lift, {offset = vec2(4.0, 2.0)})] },
+  }
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 60px}, Bar {output = "HEADLESS-1"})
+end

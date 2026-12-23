@@ -1,0 +1,28 @@
+E0345: a Kachel function is not a shader
+
+A shader written in Kachel is a top-level function named in `Shader(NAME, PARAMS)` (ADR 0083). It takes `(input)` or
+`(input, p)` and returns a `Vec4`, premultiplied. Its input may read only `pos`, `size`, `scale`, `time` and `pointer`.
+`content` is read by an effect only, so a paint that reads it is refused, at the call, with the function's line as a
+label. A function that does not have that shape is refused at the call too, and the label at the function says what
+it takes or returns. A type variable of an enclosing generic function that is left in the shader is refused as well,
+and the shader needs a type written in its parameter.
+
+Wrong: `fade` takes three parameters.
+
+    fn fade(input, p, q)
+      vec4(1.0, 0.0, 0.0, 1.0)
+    end
+
+    component Panel()
+      Box { paint = [Shader(fade, {})] }
+    end
+
+Corrected: a shader takes the input and the parameters, and returns a `Vec4`.
+
+    fn fade(input, p)
+      vec4(1.0, 0.0, 0.0, 1.0) * p.strength
+    end
+
+    component Panel()
+      Box { paint = [Shader(fade, {strength = 0.5})] }
+    end

@@ -651,6 +651,7 @@ mod tests {
 
     fn program(functions: Vec<Function>, main: FnId) -> Program {
         Program {
+            shader_functions: Vec::new(),
             functions,
             global_count: 0,
             inits: Vec::new(),
@@ -1055,6 +1056,7 @@ mod tests {
         let init = string_function("init", Vec::new(), 0, Ty::Str, text("global"));
         let main = string_function("main", Vec::new(), 1, Ty::Unit, main);
         Program {
+            shader_functions: Vec::new(),
             functions: vec![main, greet, count, init],
             global_count: 1,
             inits: vec![(0, 3)],
@@ -1455,6 +1457,7 @@ mod tests {
         );
         let init = function("divide", 0, fn_ty.clone(), lambda_value(1, fn_ty, Vec::new()));
         let program = Program {
+            shader_functions: Vec::new(),
             functions: vec![init, divide],
             global_count: 1,
             inits: vec![(0, 0)],
@@ -1895,6 +1898,7 @@ mod tests {
         let lambda = typed_lambda(vec![boxed_ty.clone(), pair_ty.clone()], Vec::new(), Vec::new(), 2, body);
         let init = function("make", 0, fn_ty.clone(), lambda_value(1, fn_ty, Vec::new()));
         let program = Program {
+            shader_functions: Vec::new(),
             functions: vec![init, lambda],
             global_count: 1,
             inits: vec![(0, 0)],
@@ -2202,6 +2206,7 @@ mod tests {
             lambda_function(2, Vec::new(), Vec::new(), 2, binary(op, Ty::Int, local(0, Ty::Int), local(1, Ty::Int)));
         let init = function("divide", 0, fn_ty.clone(), lambda_value(1, fn_ty, Vec::new()));
         Program {
+            shader_functions: Vec::new(),
             functions: vec![init, lam],
             global_count: 1,
             inits: vec![(0, 0)],
