@@ -287,21 +287,36 @@ pub fn element_props(element: ElementRef) -> &'static [PropSpec] {
 pub enum OptionDefault {
     Length(f64),
     Color([u8; 4]),
+    /// A variant of a prelude enum, by the enum's name and the variant's name (`Fit`'s `Stretch`, #175).
+    Variant {
+        enum_name: &'static str,
+        variant: &'static str,
+    },
 }
 
 /// The options records of the prelude: a record literal written directly as the argument of one of these variants may
 /// leave fields out, which get these defaults (M6, ADR 0076). Unknown fields are E0332.
-pub static OPTIONS: &[(&str, &str, &[(&str, OptionDefault)])] = &[(
-    "Paint",
-    "Shadow",
-    &[
-        ("x", OptionDefault::Length(0.0)),
-        ("y", OptionDefault::Length(0.0)),
-        ("blur", OptionDefault::Length(0.0)),
-        ("spread", OptionDefault::Length(0.0)),
-        ("color", OptionDefault::Color([0, 0, 0, 0x40])),
-    ],
-)];
+pub static OPTIONS: &[(&str, &str, &[(&str, OptionDefault)])] = &[
+    (
+        "Paint",
+        "Shadow",
+        &[
+            ("x", OptionDefault::Length(0.0)),
+            ("y", OptionDefault::Length(0.0)),
+            ("blur", OptionDefault::Length(0.0)),
+            ("spread", OptionDefault::Length(0.0)),
+            ("color", OptionDefault::Color([0, 0, 0, 0x40])),
+        ],
+    ),
+    (
+        "Paint",
+        "Image",
+        &[
+            ("slice", OptionDefault::Length(0.0)),
+            ("fit", OptionDefault::Variant { enum_name: "Fit", variant: "Stretch" }),
+        ],
+    ),
+];
 
 /// The options of the variant `variant` of the prelude enum `enum_name`, in table order, if it takes options (M6, ADR
 /// 0076).

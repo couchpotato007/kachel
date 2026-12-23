@@ -7,6 +7,7 @@ edition = "2021"
 calloop = "0.14"
 kachel-diag = { path = "../kachel-diag" }
 kachel-ir = { path = "../kachel-ir" }
+kachel-image = { path = "../kachel-image" }
 kachel-render = { path = "../kachel-render" }
 kachel-shader = { path = "../kachel-shader" }
 niri-ipc = "26.4"
@@ -17,3 +18,4 @@ taffy = "0.17"
 [dev-dependencies]
 kachel-rt = { path = "../kachel-rt" }
 kachel-sema = { path = "../kachel-sema" }
+png = "0.18"

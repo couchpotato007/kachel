@@ -154,6 +154,8 @@ fn paint_box(node: &Node, painter: &mut Painter, c: &Computed, opacity: f32) {
                 };
                 painter.shader(rect, c.radius * s, shader.clone(), args, opacity, time, pointer);
             }
+            // The picture is drawn by the renderer (#175, the next step); until then an image paint draws nothing.
+            PaintItem::Image { .. } => {}
         }
     }
 }

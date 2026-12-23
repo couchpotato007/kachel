@@ -1,0 +1,33 @@
+import "kachel/shell"
+
+-- Images (M7, ADR 0079, #175). An `Image` paint never gives its element a size: `plain` and `bare` keep the bounds they
+-- have. `ok.png` is a fixed path, ready at once; `made` is a computed path to a file that exists, and `gone` one that does
+-- not, which fails. `fit` takes its three forms, and `slice` keeps the corners of `sliced`. One click on `switch` turns
+-- `lit` on: the slice of `glide` glides from 0 to 6px on a 200 ms motion.
+let made = "made.png"
+let gone = "gone.png"
+
+component Bar({output})
+  state lit = false
+  Row { padding = 4px, gap = 4px, align = Center, paint = [Fill(#0f172aff)],
+    Text {
+      id = "switch", text = "switch", padding = 8px, paint = [Fill(#334155ff)],
+      on_click = fn() lit = not lit end,
+    },
+    Box { id = "plain", width = 40px, height = 20px, paint = [Image("ok.png")] },
+    Box { id = "bare", paint = [Image("ok.png", {fit = Contain})] },
+    Box { id = "sliced", width = 40px, height = 20px, paint = [Image("ok.png", {slice = 6px})] },
+    Box { id = "stretch", width = 40px, height = 20px, paint = [Image("ok.png", {fit = Stretch, slice = 2px})] },
+    Box { id = "contain", width = 40px, height = 20px, paint = [Image("ok.png", {fit = Contain})] },
+    Box { id = "cover", width = 40px, height = 20px, paint = [Image("ok.png", {fit = Cover})] },
+    Box { id = "made", width = 40px, height = 20px, paint = [Image(made)] },
+    Box { id = "gone", width = 40px, height = 20px, paint = [Image(gone)] },
+    -- The slice glides on its own motion (`~`), as a length argument of a shader does; the picture stays where it is.
+    Box { id = "glide", width = 40px, height = 20px,
+      paint = [Image("ok.png", {slice = if lit then 6px else 0px end ~ Linear(200ms)})] },
+  }
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 60px}, Bar {output = "HEADLESS-1"})
+end

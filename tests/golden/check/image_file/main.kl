@@ -1,0 +1,25 @@
+-- E0336: a fixed image that is missing, is not a PNG, is broken or leaves the project root is reported at its path.
+-- A valid picture and a computed path are not read by `check`: a computed path is loaded when it is first shown.
+component Valid()
+  Box { paint = [Image("ok.png")] }
+end
+
+component Missing()
+  Box { paint = [Image("nope.png")] }
+end
+
+component NotPng()
+  Box { paint = [Image("notpng.txt", {slice = 2px})] }
+end
+
+component Broken()
+  Box { paint = [Image("broken.png")] }
+end
+
+component Outside()
+  Box { paint = [Image("../ok.png")] }
+end
+
+component Computed({name}: {name: string})
+  Box { paint = [Image(name)] }
+end

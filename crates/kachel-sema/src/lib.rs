@@ -6,12 +6,14 @@
 mod check;
 pub mod elements;
 mod exhaust;
+mod images;
 mod load;
 mod nodes;
 pub mod query;
 mod shaders;
 mod types;
 
+use images::ImageFiles;
 use kachel_diag::{span_of, Diagnostic, Label, Severity};
 use kachel_std::{JsonOp, Native};
 use kachel_syntax::ast::{File, NodeId};
@@ -173,6 +175,9 @@ pub struct Model {
     /// Per valid `Shader(PATH, PARAMS)` call (its node id): the path and the parameters, in the file's order (M7, ADR
     /// 0079).
     pub shader_calls: HashMap<NodeId, ShaderCall>,
+    /// The valid `Image(PATH)` and `Image(PATH, OPTIONS)` calls, by node id (M7, ADR 0079, #175). Their value is the
+    /// `Paint` variant `Image` with the path and the record of its options, defaults filled in.
+    pub image_calls: std::collections::HashSet<NodeId>,
 }
 
 /// What `json.decode` needs: the shape of the decoded type, and the enums it uses (an enum refers to its entry
@@ -297,6 +302,10 @@ pub struct Analysis {
     pub diagnostics: Vec<Diagnostic>,
     /// The shader files that passed, by the path as written in `Shader(PATH)` (M7, ADR 0079).
     pub shaders: BTreeMap<(String, kachel_shader::Use), Arc<kachel_shader::Compiled>>,
+    /// The pictures of the fixed `Image` paths that passed, by the path as written (M7, ADR 0079, #175).
+    pub images: BTreeMap<String, Arc<kachel_image::Picture>>,
+    /// The project root: the directory that relative paths of `Shader` and `Image` are relative to (#175).
+    pub root_dir: PathBuf,
     /// The packages that were checked, dependencies before the packages that import them.
     pub packages: Vec<CheckedPackage>,
     /// The index in `packages` of the package of the first argument, if it was checked.
@@ -343,7 +352,9 @@ fn analyze_roots(args: &[Arg], std_roots: &[&str]) -> io::Result<Analysis> {
     let mut diagnostics = loaded.unreadable;
     // The shader files are read and checked once for the whole analysis (M7, ADR 0079).
     let shader_files = RefCell::new(ShaderFiles::default());
+    let image_files = RefCell::new(ImageFiles::default());
     let files_checked = pkgs.iter().filter(|p| !p.std).map(|p| p.files.len()).sum();
+    let root_dir = loaded.roots.first().map(|&r| pkgs[r].root_dir.clone()).unwrap_or_default();
 
     for p in &pkgs {
         diagnostics.extend(p.syntax.iter().cloned());
@@ -455,6 +466,7 @@ fn analyze_roots(args: &[Arg], std_roots: &[&str]) -> io::Result<Analysis> {
             base: item_base,
             intrinsics: &intrinsics,
             shaders: &shader_files,
+            images: &image_files,
             shader_root: &package.root_dir,
             shader_root_display: &package.root_display,
         });
@@ -503,6 +515,8 @@ fn analyze_roots(args: &[Arg], std_roots: &[&str]) -> io::Result<Analysis> {
     Ok(Analysis {
         diagnostics,
         shaders: shader_files.compiled(),
+        images: image_files.into_inner().decoded(),
+        root_dir,
         packages: checked,
         root,
         files_checked,

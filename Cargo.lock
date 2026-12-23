@@ -867,6 +867,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "kachel-image"
+version = "0.1.0"
+dependencies = [
+ "png",
+]
+
+[[package]]
 name = "kachel-ir"
 version = "0.1.0"
 dependencies = [
@@ -875,6 +882,7 @@ dependencies = [
  "chrono-tz",
  "indexmap",
  "kachel-diag",
+ "kachel-image",
  "kachel-rt",
  "kachel-sema",
  "kachel-shader",
@@ -936,6 +944,7 @@ name = "kachel-sema"
 version = "0.1.0"
 dependencies = [
  "kachel-diag",
+ "kachel-image",
  "kachel-shader",
  "kachel-std",
  "kachel-syntax",
@@ -966,6 +975,7 @@ version = "0.1.0"
 dependencies = [
  "calloop",
  "kachel-diag",
+ "kachel-image",
  "kachel-ir",
  "kachel-render",
  "kachel-rt",
@@ -973,6 +983,7 @@ dependencies = [
  "kachel-shader",
  "libc",
  "niri-ipc",
+ "png",
  "serde_json",
  "taffy",
 ]

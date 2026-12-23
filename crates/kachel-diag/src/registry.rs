@@ -1142,7 +1142,8 @@ E0329: a spacing property is negative
 
 The spacing properties `padding`, its sides and axes (`padding_x`, `padding_left` and so on) and `gap` are 0px or
 more: a negative padding or gap is refused, and the label shows the value. A margin may be negative, as in CSS. A
-spacing value that is computed, not written as a literal, is clamped to 0px at run time without a message.
+spacing value that is computed, not written as a literal, is clamped to 0px at run time without a message. The `slice` of an
+`Image` is 0px or more too (#175).
 
 Wrong: a negative `padding_left`.
 
@@ -1297,13 +1298,18 @@ Corrected: no motion on the property that does not glide.
     },
     CodeInfo {
         code: "E0336",
-        title: "a shader file cannot be read",
+        title: "a shader or image file cannot be read",
         explain: "\
-E0336: a shader file cannot be read
+E0336: a shader or image file cannot be read
 
 `Shader(PATH, PARAMS)` names a `.wgsl` file relative to the project root, as an import names a package. The file is
 missing, unreadable, or not UTF-8: the reason follows the message, and the error is at the path. The call still has
 the type `Paint`, so the rest of the program is checked.
+
+`Image(PATH)` names a PNG file the same way (#175). The reason is one of: the file is missing; the file cannot be read;
+not a PNG image (the content is not a PNG, whatever the name says); broken PNG image, with the decoder's reason (a cut
+or corrupt file). A path that is a string literal is read by `check`; a computed path is read when it is first shown,
+and then a failure shows an empty paint.
 
 Wrong: `gloss.wgsl` is not in the project.
 
@@ -1371,7 +1377,8 @@ E0339: a shader call is written in a form that is not allowed
 
 `Shader` takes a string literal without interpolation as its path, optionally a record literal as its parameters, and
 it is always called: `Shader(\"file.wgsl\")` or `Shader(\"file.wgsl\", {...})`. A computed path, a parameter that is
-not a record literal, the wrong number of arguments and a bare `Shader` are refused.
+not a record literal, the wrong number of arguments and a bare `Shader` are refused. `Image` is called the same way,
+with a path of any kind and an options record literal: `Image(PATH)` or `Image(PATH, {slice = 6px, fit = Cover})` (#175).
 
 Wrong: the path is a variable, and `Shader` is not called.
 

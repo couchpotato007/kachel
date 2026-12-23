@@ -507,7 +507,7 @@ fn node_json(node: &Node, facts: &Facts) -> Json {
                     && !default_paint
                     && !block
             }) {
-                props.insert(label.to_string(), scene_value(value));
+                props.insert(label.to_string(), scene_value(value, &fact.images));
             }
         }
     }
@@ -533,7 +533,7 @@ fn node_json(node: &Node, facts: &Facts) -> Json {
             .into_iter()
             .filter_map(|(kind, active)| {
                 let (_, block) = fact.props.iter().find(|(label, _)| &**label == kind)?;
-                Some(json!({"kind": kind, "active": active, "props": scene_value(block)}))
+                Some(json!({"kind": kind, "active": active, "props": scene_value(block, &fact.images)}))
             })
             .collect();
     if !modifiers.is_empty() {
@@ -698,11 +698,11 @@ fn items_name(items: Align) -> &'static str {
 
 /// The values of named signals (`state`, `derived`) as the scene shows them.
 fn named_values(values: &[(Rc<str>, Owned)]) -> Json {
-    Json::Object(values.iter().map(|(name, value)| (name.to_string(), scene_value(value))).collect())
+    Json::Object(values.iter().map(|(name, value)| (name.to_string(), scene_value(value, &[]))).collect())
 }
 
 /// A prop as the scene shows it: its std/json value, or `true` for a function (an `on_click` that is set, ADR 0023).
-fn scene_value(value: &Owned) -> Json {
+fn scene_value(value: &Owned, images: &[(String, kachel_image::State)]) -> Json {
     if matches!(value.info().ty(), Ty::Fn(..)) {
         return Json::Bool(true);
     }
@@ -713,7 +713,7 @@ fn scene_value(value: &Owned) -> Json {
         return Json::String(format!("<{}>", value.info().ty()));
     }
     if contains_paint(value.info().ty()) {
-        return paint_scene_value(value);
+        return paint_scene_value(value, images);
     }
     to_json_value(value)
 }
@@ -730,13 +730,18 @@ fn contains_paint(ty: &Ty) -> bool {
 
 /// A value that holds paints, encoded as the scene shows it (ADR 0079): a `Shader` paint in its scene form, the other
 /// paints and the rest of the value as `to_json_value` encodes them.
-fn paint_scene_value(value: &Owned) -> Json {
+fn paint_scene_value(value: &Owned, images: &[(String, kachel_image::State)]) -> Json {
     match value.info().ty() {
-        Ty::Enum { name, .. } if name == "Paint" => paint::shader_scene(value).unwrap_or_else(|| to_json_value(value)),
-        Ty::Array(_) => Json::Array(value.elements().iter().map(scene_value).collect()),
-        Ty::Record(fields, _) => {
-            Json::Object(fields.iter().map(|(label, _)| (label.clone(), scene_value(&value.field(label)))).collect())
+        Ty::Enum { name, .. } if name == "Paint" => {
+            let state = |path: &str| images.iter().find(|(p, _)| p == path).map(|(_, s)| s.clone());
+            paint::shader_scene(value)
+                .or_else(|| paint::image_scene(value, &state))
+                .unwrap_or_else(|| to_json_value(value))
         }
+        Ty::Array(_) => Json::Array((0..value.array_len()).map(|i| scene_value(&value.element(i), images)).collect()),
+        Ty::Record(fields, _) => Json::Object(
+            fields.iter().map(|(label, _)| (label.clone(), scene_value(&value.field(label), images))).collect(),
+        ),
         _ => to_json_value(value),
     }
 }

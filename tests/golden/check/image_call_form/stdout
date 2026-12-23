@@ -1,0 +1,9 @@
+main.kl:4:18: error[E0339]: `Image` takes a path and an optional record: `Image("file.png", {...})`
+main.kl:8:35: error[E0332]: `Image` has no option `sice`
+  label at 8:35: not an option
+  note: the options are slice, fit
+  note: did you mean `slice`?
+main.kl:12:43: error[E0329]: `slice` cannot be negative
+  label at 12:43: a negative length
+  note: a slice is 0px or more
+main.kl:18:34: error[E0339]: the options of `Image` are a record literal: `{slice = 6px, fit = Cover}`
