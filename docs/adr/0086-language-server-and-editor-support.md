@@ -36,3 +36,14 @@ and wants a plugin and a tree-sitter grammar.
 ## Consequences
 - One protocol less to keep. A tool that wanted `serve` uses the CLI or the LSP.
 - The syntax is described twice; the test of point 7 finds what the grammar refuses, not what it accepts by mistake.
+
+## Built (#201)
+- The scanner (`editors/tree-sitter-kachel/src/scanner.c`) gives the line rule of ADR 0013: a `(`, `[` or `-` that
+  starts a line begins a statement or an arm. `--` and `-=` are never a `-`.
+- The keywords are reserved words of the grammar, so `math.` before `end` leaves the `end` to its block.
+- `a.B` is a `qualified` node: a variant, or an element when a `{` follows. `let y = a.b` followed by `{x = 1}` is a
+  record.
+- The value of a declaration may be missing (`let x`), so that typing one does not swallow the item below.
+- The highlight queries live in the plugin: `editors/nvim/queries/kachel/highlights.scm`.
+- The tests are `crates/kachel-cli/tests/grammar.rs`: every valid file, the corpus, the generated parser, the
+  highlights, the keywords.

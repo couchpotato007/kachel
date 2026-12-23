@@ -82,6 +82,8 @@
             pkgs.bashInteractive
             pkgs.zsh
             pkgs.fish
+            # The grammar of the editors (ADR 0086): `tree-sitter generate` writes its parser, and the suite parses with it.
+            pkgs.tree-sitter
           ];
           # wgpu dlopens libvulkan and libwayland at run time.
           LD_LIBRARY_PATH = runtimeLibraries pkgs;

@@ -1,0 +1,399 @@
+================================================================================
+Precedence: or binds weaker than and
+================================================================================
+
+fn main()
+  a or b and c
+end
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (function
+    (identifier)
+    (parameters)
+    (block
+      (binary
+        (identifier)
+        (binary
+          (identifier)
+          (identifier))))))
+
+================================================================================
+Precedence: and binds weaker than comparison
+================================================================================
+
+fn main()
+  a and b == c
+end
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (function
+    (identifier)
+    (parameters)
+    (block
+      (binary
+        (identifier)
+        (binary
+          (identifier)
+          (identifier))))))
+
+================================================================================
+Precedence: comparison binds weaker than concatenation
+================================================================================
+
+fn main()
+  a == b .. c
+end
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (function
+    (identifier)
+    (parameters)
+    (block
+      (binary
+        (identifier)
+        (binary
+          (identifier)
+          (identifier))))))
+
+================================================================================
+Precedence: concatenation binds weaker than addition
+================================================================================
+
+fn main()
+  a .. b + c
+end
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (function
+    (identifier)
+    (parameters)
+    (block
+      (binary
+        (identifier)
+        (binary
+          (identifier)
+          (identifier))))))
+
+================================================================================
+Precedence: addition binds weaker than multiplication
+================================================================================
+
+fn main()
+  a + b * c
+end
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (function
+    (identifier)
+    (parameters)
+    (block
+      (binary
+        (identifier)
+        (binary
+          (identifier)
+          (identifier))))))
+
+================================================================================
+Precedence: multiplication binds weaker than unary minus
+================================================================================
+
+fn main()
+  -a * b
+end
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (function
+    (identifier)
+    (parameters)
+    (block
+      (binary
+        (unary
+          (identifier))
+        (identifier)))))
+
+================================================================================
+Precedence: unary binds weaker than member access and call
+================================================================================
+
+fn main()
+  -a.b(1)
+end
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (function
+    (identifier)
+    (parameters)
+    (block
+      (unary
+        (call
+          (member
+            (identifier)
+            (field_identifier))
+          (arguments
+            (integer)))))))
+
+================================================================================
+Pipe binds weaker than or
+================================================================================
+
+fn main()
+  a or b |> f
+end
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (function
+    (identifier)
+    (parameters)
+    (block
+      (pipe
+        (binary
+          (identifier)
+          (identifier))
+        (identifier)))))
+
+================================================================================
+Motion binds weaker than pipe
+================================================================================
+
+fn main()
+  a |> f ~ b
+end
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (function
+    (identifier)
+    (parameters)
+    (block
+      (motion
+        (pipe
+          (identifier)
+          (identifier))
+        (identifier)))))
+
+================================================================================
+Lambda, if and match as expressions
+================================================================================
+
+fn main()
+  let f = fn(x: int): int x + 1 end
+  let g = if a then 1 else 2 end
+  let h = match a
+    1 => "one"
+    _ => "other"
+  end
+end
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (function
+    (identifier)
+    (parameters)
+    (block
+      (let_statement
+        (binding
+          (identifier))
+        (lambda
+          (parameters
+            (parameter
+              (identifier)
+              (primitive_type)))
+          (primitive_type)
+          (block
+            (binary
+              (identifier)
+              (integer)))))
+      (let_statement
+        (binding
+          (identifier))
+        (if
+          (identifier)
+          (block
+            (integer))
+          (else_clause
+            (block
+              (integer)))))
+      (let_statement
+        (binding
+          (identifier))
+        (match
+          (identifier)
+          (arm
+            (literal_pattern
+              (integer))
+            (string
+              (string_content)))
+          (arm
+            (wildcard)
+            (string
+              (string_content))))))))
+
+================================================================================
+Loops and do blocks
+================================================================================
+
+fn main()
+  while n < 10 do
+    n += 1
+    break
+  end
+  for x in xs do
+    continue
+  end
+  do
+    let y = 1
+  end
+end
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (function
+    (identifier)
+    (parameters)
+    (block
+      (while
+        (binary
+          (identifier)
+          (integer))
+        (block
+          (assignment
+            (identifier)
+            (integer))
+          (break_statement)))
+      (for
+        (binding
+          (identifier))
+        (identifier)
+        (block
+          (continue_statement)))
+      (do
+        (block
+          (let_statement
+            (binding
+              (identifier))
+            (integer)))))))
+
+================================================================================
+Records and record update
+================================================================================
+
+fn main()
+  let a = {x = 1, y}
+  let b = {a with x = 2}
+  let c = {}
+end
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (function
+    (identifier)
+    (parameters)
+    (block
+      (let_statement
+        (binding
+          (identifier))
+        (record
+          (field
+            (field_identifier)
+            (integer))
+          (field
+            (field_identifier))))
+      (let_statement
+        (binding
+          (identifier))
+        (record_update
+          (identifier)
+          (field
+            (field_identifier)
+            (integer))))
+      (let_statement
+        (binding
+          (identifier))
+        (record)))))
+
+================================================================================
+Literals with units, colors and ranges
+================================================================================
+
+fn main()
+  let a = 12px
+  let b = 1.5e2px
+  let c = 300ms
+  let d = 0.5s
+  let e = #ff8800
+  let f = #ff880080
+  let g = 0xff_ff
+  let h = 0b1010
+  let i = 1..2
+  let j = 1.0
+end
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (function
+    (identifier)
+    (parameters)
+    (block
+      (let_statement
+        (binding
+          (identifier))
+        (length))
+      (let_statement
+        (binding
+          (identifier))
+        (length))
+      (let_statement
+        (binding
+          (identifier))
+        (duration))
+      (let_statement
+        (binding
+          (identifier))
+        (duration))
+      (let_statement
+        (binding
+          (identifier))
+        (color))
+      (let_statement
+        (binding
+          (identifier))
+        (color))
+      (let_statement
+        (binding
+          (identifier))
+        (integer))
+      (let_statement
+        (binding
+          (identifier))
+        (integer))
+      (let_statement
+        (binding
+          (identifier))
+        (binary
+          (integer)
+          (integer)))
+      (let_statement
+        (binding
+          (identifier))
+        (float)))))
