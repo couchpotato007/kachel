@@ -1,0 +1,3 @@
+# Twelve windows on DP-1 and one window without a workspace: the buttons shrink to share the list, none under 32 px.
+start: inspect --socket {socket} --json tree surface=bar-DP-1
+start_hdmi: inspect --socket {socket} --json tree surface=bar-HDMI-A-1

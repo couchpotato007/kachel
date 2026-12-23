@@ -209,4 +209,6 @@ the shell, or the keyboard focus leaving the panel (`on_dismiss`, #125). The sam
 
 The sample shell `examples/bar` (a bar per output with workspaces and a clock) is the reference for a shell project;
 `kachel check examples/bar` is clean.
+The taskbar `examples/xp` (a bar per output at the bottom edge, with a start button, the windows and a clock) is a second
+reference; `kachel check examples/xp` is clean.
 Reference: `kachel doc kachel/shell`.
