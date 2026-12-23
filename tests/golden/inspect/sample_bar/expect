@@ -78,6 +78,11 @@ step:clock_tree . surfaces.bar-DP-1.root.children[0].children[1].children[0].chi
 step:tooltip_tree . surfaces.popup-1.parent = "bar-DP-1"
 step:tooltip_tree . surfaces.popup-1.position = {"x": 1727, "y": 24}
 step:tooltip_tree . surfaces.popup-1.grab = false
+# The halo of the tooltip (ADR 0083, point 9, #195): its surface has the 8 px margin, and the content stays at the place above.
+# The halo has faded in over its 300 ms `starting`, so it is at amount 1.0 at rest.
+step:tooltip_tree . surfaces.popup-1.margin = 8.0
+step:tooltip_tree . surfaces.popup-1.root.effect.function = "halo"
+step:tooltip_tree . surfaces.popup-1.root.effect.params.amount = 1.0
 # The Kachel demo box has a stronger glow on hover (ADR 0083, #193): its strength glides from 0.6 to 1.0 over 300 ms
 # with Ease. 100 ms in it is a third of the way, at 0.78; once it has settled the box keeps its own 0.6 and the hover
 # paint says 1.0.

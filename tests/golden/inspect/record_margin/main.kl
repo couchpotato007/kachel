@@ -1,0 +1,24 @@
+import "kachel/shell"
+
+-- The film strip of a popup with a margin (ADR 0085, #195): a click opens a popup whose effect paints a blue ring 12 px
+-- outside its box (`starting` fades it in, 200 ms; `exiting` fades it out, 200 ms). The strip shows the margin and the
+-- ring in it.
+component Bar({output})
+  state open = false
+  Row { padding = 4px, gap = 8px,
+    Text { id = "toggle", text = "menu", padding = 4px, paint = [Fill(#334155ff)],
+      on_click = fn() open = not open end },
+    if open then
+      Popup { id = "ring", placement = Below, on_dismiss = fn() open = false end,
+        effect = Shader("ring.wgsl", {amount = 1.0}, {margin = 12px}),
+        starting = { effect = Shader("ring.wgsl", {amount = 0.0}, {margin = 12px}) ~ Linear(200ms) },
+        exiting = { effect = Shader("ring.wgsl", {amount = 0.0}, {margin = 12px}) ~ Linear(200ms) },
+        Box { id = "ring_box", width = 60px, height = 30px, paint = [Fill(#ffffffff)] },
+      },
+    end,
+  }
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 60px}, Bar {output = "HEADLESS-1"})
+end

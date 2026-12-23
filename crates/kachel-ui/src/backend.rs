@@ -41,6 +41,10 @@ pub struct PopupDesc {
     pub placement: Placement,
     pub align: Align,
     pub offset: f32,
+    /// The margin of the popup's effects, in logical pixels on each side (ADR 0083, point 2): the surface is the
+    /// content with it on every side, and the content's place, size and bounds are those without it. 0 without an
+    /// effect.
+    pub margin: f32,
 }
 
 /// Where a panel surface sits and how it is shown (#120): its place on the output, its margin, its keyboard mode and the

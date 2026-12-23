@@ -154,6 +154,8 @@ end
   `key` names its surface and is not routed.
 - A popup on a compositor without `xdg_wm_base` is refused with W0014, and the run goes on without it. The headless backend
   shows popups in full.
+- A popup's `effect` with a `margin` grows its surface on each side (ADR 0083, point 9; the guide `styles.md`, "Effects on a
+  popup"). Its content stays where it is, and a press in the margin is a press outside the popup, on Wayland and headless.
 
 ## Panels
 

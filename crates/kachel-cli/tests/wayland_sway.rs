@@ -1493,3 +1493,240 @@ fn pointer_shader_on(backend: &str) {
     drop(sway);
     let _ = fs::remove_dir_all(&base);
 }
+
+/// The shader of `MARGIN_SHELL`: green where the content is transparent, that is the margin around the popup's box,
+/// scaled by `amount` (ADR 0079).
+const RING_FILE: &str = r#"struct Params {
+    amount: f32,
+}
+
+// Paints green where the content is transparent: the margin around the popup's box is a green frame (ADR 0079).
+fn effect(in: Input, p: Params) -> vec4f {
+    let c = content(in.pos);
+    return c + vec4f(0.0, 1.0, 0.0, 1.0) * (1.0 - c.a) * p.amount;
+}
+"#;
+
+/// A bar at the top: `menu` opens a popup, plain, or with a ring when `mode` is on. The popup's box counts its clicks
+/// in `hits`. The ring popup has no ring at rest and a ring while it starts (1.5 s) and while it leaves (3 s). `edge`
+/// opens a ring popup at the right edge of the output (ADR 0083, #195).
+const MARGIN_SHELL: &str = r#"import "kachel/shell"
+
+component Bar({output})
+  state mode = false
+  state ring_open = false
+  state plain_open = false
+  state edge_open = false
+  state hits = 0
+  Row { gap = 6px,
+    Box { width = 200px },
+    Box {
+      Text { text = "menu", padding = 4px, color = #ffffff, paint = [Fill(#333333)],
+        on_click = fn()
+          ring_open = mode
+          plain_open = not mode
+        end },
+      if ring_open then
+        Popup { placement = Below, offset = 4px,
+          on_dismiss = fn() ring_open = false end,
+          effect = Shader("ring.wgsl", {amount = 0.0}, {margin = 12px}),
+          starting = { effect = Shader("ring.wgsl", {amount = 1.0}, {margin = 12px}) ~ Linear(1500ms) },
+          exiting = { effect = Shader("ring.wgsl", {amount = 1.0}, {margin = 12px}) ~ Linear(3000ms) },
+          Box { width = 80px, height = 40px, paint = [Fill(#ff00ff)],
+            on_click = fn() hits = hits + 1 end },
+        },
+      end,
+      if plain_open then
+        Popup { placement = Below, offset = 4px,
+          on_dismiss = fn() plain_open = false end,
+          Box { width = 80px, height = 40px, paint = [Fill(#ff00ff)],
+            on_click = fn() hits = hits + 1 end },
+        },
+      end,
+    },
+    Text { text = "mode", padding = 4px, color = #ffffff, paint = [Fill(#333333)],
+      on_click = fn() mode = not mode end },
+    Text { text = "hits {hits}", size = 16px },
+    Box { width = 400px },
+    Box {
+      Text { text = "edge", padding = 4px, color = #ffffff, paint = [Fill(#333333)],
+        on_click = fn() edge_open = true end },
+      if edge_open then
+        Popup { placement = Below, offset = 4px, align = Start,
+          on_dismiss = fn() edge_open = false end,
+          effect = Shader("ring.wgsl", {amount = 1.0}, {margin = 12px}),
+          Box { width = 80px, height = 40px, paint = [Fill(#ff00ff)] },
+        },
+      end,
+    },
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 30px}, Bar {output = o.name}) end)
+end
+"#;
+
+#[test]
+fn a_popup_with_a_margin_on_sway() {
+    for tool in ["sway", "grim", "timeout"] {
+        if !on_path(tool) {
+            eprintln!("skipped: `{tool}` is not on PATH; the Wayland test runs in the devshell (`nix develop`)");
+            return;
+        }
+    }
+    for backend in BACKENDS {
+        margin_popup_on(backend);
+    }
+}
+
+/// The centre, in output coordinates, of the first node of `bar-HEADLESS-1` whose text is `text`.
+fn text_centre(socket: &Path, text: &str) -> (u32, u32) {
+    fn find<'j>(node: &'j Json, text: &str) -> Option<&'j Json> {
+        if node["props"]["text"].as_str() == Some(text) {
+            return Some(node);
+        }
+        node["children"].as_array()?.iter().find_map(|child| find(child, text))
+    }
+    let tree = surfaces(socket);
+    let node = find(&tree["bar-HEADLESS-1"]["root"], text).expect("the bar has the text");
+    let x = node["bounds"]["x"].as_f64().expect("x") + node["bounds"]["w"].as_f64().expect("w") / 2.0;
+    let y = node["bounds"]["y"].as_f64().expect("y") + node["bounds"]["h"].as_f64().expect("h") / 2.0;
+    (x as u32, y as u32)
+}
+
+/// The `hits` state of the bar of `MARGIN_SHELL`; None while the inspector cannot answer.
+fn bar_hits(socket: &Path) -> Option<i64> {
+    try_inspect(socket, &["state.get", "path=Bar"])?["state"]["hits"].as_i64()
+}
+
+/// Whether a pixel is the ring of `RING_FILE` (green over the desktop or the bar): clearly more green than blue.
+fn is_ring(pixel: [u8; 3]) -> bool {
+    i32::from(pixel[1]) - i32::from(pixel[2]) > 40
+}
+
+/// Whether the screenshot `file` has the ring at the left, right, top and bottom of the box `boxed`, 6 px out (the
+/// margin is 12 px), in that order.
+fn ring_sides(sway: &Sway, file: &Path, boxed: (usize, usize, usize, usize)) -> [bool; 4] {
+    sway.grim("HEADLESS-1", "ppm", file);
+    let bytes = fs::read(file).expect("the screenshot is read");
+    let (width, _, data) = read_ppm(&bytes);
+    let (x0, y0, x1, y1) = boxed;
+    let (mid_x, mid_y) = ((x0 + x1) / 2, (y0 + y1) / 2);
+    [(x0 - 6, mid_y), (x1 + 6, mid_y), (mid_x, y0 - 6), (mid_x, y1 + 6)].map(|(x, y)| is_ring(pixel(data, width, x, y)))
+}
+
+/// The popups of `MARGIN_SHELL` on `backend` (ADR 0083, #195). A popup with a margin keeps the place of its content and
+/// its output pixels; the ring shows on all four sides while it starts and not at rest; a press on the content runs its
+/// handler and keeps the popup; a press in the margin dismisses it, over the desktop and over the bar; a popup at the
+/// right edge has its whole content on the output; and the ring shows while the popup leaves.
+fn margin_popup_on(backend: &str) {
+    let base = std::env::temp_dir().join(format!("kachel-sway-{}-m{backend}", std::process::id()));
+    let sway = Sway::start(&base.join("run"));
+    let shell = base.join("main.kl");
+    fs::write(&shell, MARGIN_SHELL).expect("the shell is written");
+    fs::write(base.join("ring.wgsl"), RING_FILE).expect("the shader is written");
+    let (socket, kachel) = run_shell(&sway, &base, backend, &shell);
+    let shot = base.join("margin.ppm");
+    let menu = text_centre(&socket, "menu");
+    let mode = text_centre(&socket, "mode");
+    let edge = text_centre(&socket, "edge");
+    let mut pointer = VirtualPointer::connect(&sway.dir, &sway.display);
+
+    // The plain popup (no effect): no margin, and its box is the reference.
+    click_at(&mut pointer, menu);
+    wait_for("the plain popup to map", || try_surfaces(&socket).is_some_and(|s| s.get("popup-1").is_some()));
+    let plain = surfaces(&socket)["popup-1"].clone();
+    assert!(plain["margin"].is_null(), "a popup without an effect has no margin");
+    let mut plain_box = None;
+    wait_for("the plain popup to be drawn", || {
+        plain_box = magenta_box(&sway, &shot);
+        plain_box.is_some()
+    });
+    let plain_box = plain_box.expect("the plain popup is drawn");
+    assert_eq!((plain_box.2 - plain_box.0 + 1, plain_box.3 - plain_box.1 + 1), (80, 40), "the popup is 80 by 40 px");
+    click_at(&mut pointer, (400, 300));
+    wait_for("the plain popup to close", || try_surfaces(&socket).is_some_and(|s| s.get("popup-1").is_none()));
+
+    // The ring popup: a margin of 12 px, the content at the same place and on the same output pixels.
+    click_at(&mut pointer, mode);
+    click_at(&mut pointer, menu);
+    wait_for("the ring popup to map", || try_surfaces(&socket).is_some_and(|s| s.get("popup-2").is_some()));
+    let ringed = surfaces(&socket)["popup-2"].clone();
+    assert_eq!(ringed["margin"].as_f64(), Some(12.0), "the surface has the margin of its effect");
+    assert_eq!(ringed["position"], plain["position"], "the content is at the place it has without a margin");
+    let mut ring_box = None;
+    wait_for("the ring popup to be drawn", || {
+        ring_box = magenta_box(&sway, &shot);
+        ring_box.is_some()
+    });
+    let ring_box = ring_box.expect("the ring popup is drawn");
+    assert_eq!(ring_box, plain_box, "the content is on the same output pixels with and without the margin");
+    // While it starts the ring is on all four sides; at rest (after the 1.5 s glide) there is none.
+    let mut sides = [false; 4];
+    wait_for("the ring on all four sides while the popup starts", || {
+        sides = ring_sides(&sway, &shot, ring_box);
+        sides.iter().all(|side| *side)
+    });
+    eprintln!("{backend}: the ring is on the four sides of the box {ring_box:?}");
+    sleep(Duration::from_millis(2500));
+    assert_eq!(ring_sides(&sway, &shot, ring_box), [false; 4], "the ring is gone at rest");
+
+    // A press on the content runs its handler and keeps the popup.
+    let centre = ((ring_box.0 + ring_box.2) / 2, (ring_box.1 + ring_box.3) / 2);
+    click_at(&mut pointer, (centre.0 as u32, centre.1 as u32));
+    wait_for("the press on the content to count", || bar_hits(&socket) == Some(1));
+    assert!(surfaces(&socket).get("popup-2").is_some(), "a press on the content keeps the popup open");
+
+    // A press in the margin over the desktop dismisses it, and no handler of the popup runs.
+    click_at(&mut pointer, (ring_box.2 as u32 + 6, centre.1 as u32));
+    wait_for("the popup to close on a press in its margin over the desktop", || {
+        try_surfaces(&socket).is_some_and(|s| s.get("popup-2").is_none())
+    });
+    assert_eq!(bar_hits(&socket), Some(1), "the press in the margin did not reach the content");
+
+    // A press in the margin over the bar dismisses it too.
+    click_at(&mut pointer, menu);
+    wait_for("the ring popup to map again", || try_surfaces(&socket).is_some_and(|s| s.get("popup-3").is_some()));
+    let mut again = None;
+    wait_for("the ring popup to be drawn again", || {
+        again = magenta_box(&sway, &shot);
+        again.is_some()
+    });
+    let again = again.expect("the ring popup is drawn");
+    click_at(&mut pointer, (((again.0 + again.2) / 2) as u32, again.1 as u32 - 6));
+    wait_for("the popup to close on a press in its margin over the bar", || {
+        try_surfaces(&socket).is_some_and(|s| s.get("popup-3").is_none())
+    });
+
+    // A popup at the right edge: its content is wholly on the output (the placement slides it in).
+    click_at(&mut pointer, edge);
+    wait_for("the edge popup to map", || try_surfaces(&socket).is_some_and(|s| s.get("popup-4").is_some()));
+    let mut edge_box = None;
+    wait_for("the edge popup to be drawn", || {
+        edge_box = magenta_box(&sway, &shot);
+        edge_box.is_some()
+    });
+    let edge_box = edge_box.expect("the edge popup is drawn");
+    assert_eq!(edge_box.2 - edge_box.0 + 1, 80, "the whole width of the content is on the output");
+    assert!(edge_box.2 < 800, "the content does not leave the output on the right: x1 is {}", edge_box.2);
+    click_at(&mut pointer, (400, 300));
+    wait_for("the edge popup to close", || try_surfaces(&socket).is_some_and(|s| s.get("popup-4").is_none()));
+
+    // Leaving: the ring popup dismissed over the desktop shows its ring while it leaves (3 s glide to the ring).
+    click_at(&mut pointer, menu);
+    wait_for("the ring popup to map for leaving", || try_surfaces(&socket).is_some_and(|s| s.get("popup-5").is_some()));
+    let mut leaving = None;
+    wait_for("the ring popup to be drawn for leaving", || {
+        leaving = magenta_box(&sway, &shot);
+        leaving.is_some()
+    });
+    let leaving = leaving.expect("the ring popup is drawn");
+    click_at(&mut pointer, (leaving.2 as u32 + 6, ((leaving.1 + leaving.3) / 2) as u32));
+    wait_for("the ring while the popup leaves", || ring_sides(&sway, &shot, leaving).iter().any(|side| *side));
+    wait_for("the leaving popup to be gone", || try_surfaces(&socket).is_some_and(|s| s.get("popup-5").is_none()));
+
+    drop(kachel);
+    drop(sway);
+    let _ = fs::remove_dir_all(&base);
+}

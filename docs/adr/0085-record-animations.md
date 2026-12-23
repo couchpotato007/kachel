@@ -50,7 +50,8 @@ that as expected; popups and panels listed `animations` that were never painted 
 - The film strip: the crops are the boxes of the changes per surface, in the order the surfaces were opened (the `tree` order
   of a shown surface), 8 logical px around them. The labels use a 5x7 glyph table in the code (`strip.rs`), drawn at 2x. When
   the longer side is over 2000 px, the crops are reduced by the smallest integer factor that fits (a box filter).
-- The region in the answer is in logical px of the surface, so that it can be read against `tree`.
+- The region in the answer is in logical px from the corner of the surface's content, so that it can be read against `tree`: the
+  margin of a popup's effect is negative (ADR 0083).
 
 ### Not built yet (#187)
 - `for=2s` (a fixed time for a shader that reads the time, which never rests) and the course as JSON (position, size, opacity

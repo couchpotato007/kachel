@@ -70,6 +70,7 @@ enum Place {
         placement: Placement,
         align: Align,
         offset: f32,
+        margin: f32,
     },
     Panel(PanelDesc),
 }
@@ -98,7 +99,7 @@ impl Place {
     /// The popup description of the surface, in its parent's coordinates at `position`; None for a panel.
     fn popup(&self, parent: SurfaceId, (x, y): (f32, f32)) -> Option<PopupDesc> {
         match self {
-            Place::Popup { grab, anchor, placement, align, offset } => Some(PopupDesc {
+            Place::Popup { grab, anchor, placement, align, offset, margin } => Some(PopupDesc {
                 parent,
                 x,
                 y,
@@ -107,6 +108,7 @@ impl Place {
                 placement: *placement,
                 align: *align,
                 offset: *offset,
+                margin: *margin,
             }),
             Place::Panel(_) => None,
         }
@@ -951,7 +953,9 @@ impl<B: SurfaceBackend> RenderSide<B> {
         open.desc.width = width;
         open.desc.height = height;
         let scale = open.desc.scale;
-        let Some(drawn) = open.view.finish_child(node, (width, height, scale), &mut self.fonts, &mut self.measure)
+        let margin = open.desc.popup.as_ref().map_or(0.0, |popup| popup.margin);
+        let Some(drawn) =
+            open.view.finish_child(node, (width, height, scale), margin, &mut self.fonts, &mut self.measure)
         else {
             self.fail(RenderError::EmptyFrame { width: width as u32, height: height as u32, scale });
             return;
@@ -1255,7 +1259,8 @@ fn place_child(
         Kind::Popup { placement, align, offset } => {
             let at = positioner::place(anchor, (width, height), placement, align, offset, areas.0);
             let grab = data.handlers.dismiss;
-            (at, Place::Popup { grab, anchor, placement, align, offset })
+            let margin = popup_margin(&data.look);
+            (at, Place::Popup { grab, anchor, placement, align, offset, margin })
         }
         Kind::Panel { position, margin, keyboard, exclusive_zone } => {
             let at = positioner::place_panel(position, margin, (width, height), areas.1);
@@ -1285,9 +1290,20 @@ pub(crate) struct PopupRequest {
     exit: Option<Exit>,
 }
 
-/// The part of a popup desc that decides whether an open popup is kept (#119): everything but the anchor (see `sync_popups`).
-fn popup_key(popup: &PopupDesc) -> (SurfaceId, f32, f32, bool, Placement, Align, f32) {
-    (popup.parent, popup.x, popup.y, popup.grab, popup.placement, popup.align, popup.offset)
+/// The part of a popup desc that decides whether an open popup is kept (#119): everything but the anchor (see
+/// `sync_popups`). The margin is in it: a margin that changes resizes the surface (ADR 0083, point 2).
+fn popup_key(popup: &PopupDesc) -> (SurfaceId, f32, f32, bool, Placement, Align, f32, f32) {
+    (popup.parent, popup.x, popup.y, popup.grab, popup.placement, popup.align, popup.offset, popup.margin)
+}
+
+/// The margin of a popup's surface (ADR 0083, point 2): the largest `margin` of the effects of its root, in any of its
+/// states (its own props and each modifier block), rounded up to whole pixels. 0 without an effect. A running or
+/// leaving effect is one of these, so the surface keeps its size while the popup opens, hovers and closes.
+fn popup_margin(look: &crate::look::Look) -> f32 {
+    let margin = |props: &[(&'static str, crate::look::Plain)]| crate::paint::effect_margin(props);
+    let own = margin(&look.props);
+    let blocks = look.blocks.iter().map(|(_, props)| margin(props));
+    own.max(blocks.fold(0.0, f32::max)).ceil()
 }
 
 /// The popups of a laid-out surface of `width` x `height`, in tree order. `with_nodes` asks for their nodes too: the

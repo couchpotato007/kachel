@@ -190,7 +190,7 @@ static CONTAINER_PROPS: [PropSpec; 49] = [
 /// (`padding` and its sides and axes, `gap`), the size limits (`min_width` and the rest), `radius` and `paint`; a popup
 /// has no
 /// margin or flex props (its `align` is the placement align), and is no flex child. Its children are its content.
-static POPUP_PROPS: [PropSpec; 35] = [
+static POPUP_PROPS: [PropSpec; 36] = [
     PropSpec { name: "placement", ty: PropTy::Enum("Placement"), fill: PropFill::Variant("Below") },
     PropSpec { name: "align", ty: PropTy::Enum("Align"), fill: PropFill::Variant("Center") },
     PropSpec { name: "offset", ty: PropTy::Length, fill: PropFill::Pixels(0.0) },
@@ -211,6 +211,7 @@ static POPUP_PROPS: [PropSpec; 35] = [
     PropSpec { name: "max_height", ty: PropTy::Length, fill: PropFill::Optional },
     PropSpec { name: "radius", ty: PropTy::Length, fill: PropFill::Optional },
     PropSpec { name: "paint", ty: PropTy::Paints, fill: PropFill::EmptyArray },
+    PropSpec { name: "effect", ty: PropTy::Enum("Effect"), fill: PropFill::Optional },
     PropSpec { name: "width", ty: PropTy::Length, fill: PropFill::Optional },
     PropSpec { name: "height", ty: PropTy::Length, fill: PropFill::Optional },
     PropSpec { name: "color", ty: PropTy::Color, fill: PropFill::Optional },

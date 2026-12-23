@@ -16,7 +16,7 @@ use kachel_ir::Anchor;
 use kachel_render::{with_gpu, DrawList, FontSystem, Gpu, RenderError};
 use kachel_ui::{BackendEvent, Display, Keyboard, PopupDesc, Position, SurfaceBackend, SurfaceDesc, SurfaceId};
 use niri_ipc::Output;
-use smithay_client_toolkit::compositor::{CompositorState, FrameCallbackData};
+use smithay_client_toolkit::compositor::{CompositorState, FrameCallbackData, Region};
 use smithay_client_toolkit::globals::GlobalData;
 use smithay_client_toolkit::output::OutputState;
 use smithay_client_toolkit::reexports::protocols::xdg::shell::client::xdg_wm_base::XdgWmBase;
@@ -249,6 +249,8 @@ impl SurfaceBackend for WaylandBackend {
             id,
             role: Role::Layer(layer),
             size: (desc.width, desc.height),
+            margin: 0.0,
+            windowed: false,
             asked: layout_of(desc).size,
             configured: false,
             frame_pending: false,
@@ -427,6 +429,9 @@ impl WaylandBackend {
                 grabbed = true;
             }
         }
+        if popup.margin > 0.0 {
+            set_margin(&made, &app.compositor, popup.margin, (desc.width, desc.height));
+        }
         made.wl_surface().commit();
         *next += 1;
         let id = SurfaceId(*next);
@@ -435,6 +440,8 @@ impl WaylandBackend {
             id,
             role: Role::Popup { popup: made, grabbed },
             size: (desc.width, desc.height),
+            margin: popup.margin,
+            windowed: popup.margin > 0.0,
             asked: (desc.width.round().max(0.0) as u32, desc.height.round().max(0.0) as u32),
             configured: false,
             frame_pending: false,
@@ -467,10 +474,34 @@ impl WaylandBackend {
         configure_positioner(&positioner, popup, (desc.width, desc.height));
         *next += 1;
         own.reposition(&positioner, *next as u32);
+        // The window geometry and the input region follow the content and its margin (ADR 0083, point 3). Without a
+        // margin now or before, they are not touched.
+        if popup.margin > 0.0 || bar.windowed {
+            bar.windowed = true;
+            set_margin(own, &app.compositor, popup.margin, (desc.width, desc.height));
+        }
+        bar.margin = popup.margin;
         bar.size = (desc.width, desc.height);
         bar.configured = false;
         let _ = conn.flush();
         true
+    }
+}
+
+/// Sets the window geometry and the input region of a popup's surface for its margin `m` (ADR 0083, point 3): the
+/// content, `size` in logical pixels, is the window at (`m`, `m`) of the surface, and the input region is the content's
+/// rectangle, so that a press in the margin goes to what lies below the popup. Called with 0 once a margin
+/// went away, which sets both to the whole surface. A popup without a margin never gets these requests.
+fn set_margin(popup: &Popup, compositor: &CompositorState, m: f32, size: (f32, f32)) {
+    let m = m.round() as i32;
+    let (w, h) = ((size.0.round() as i32).max(1), (size.1.round() as i32).max(1));
+    popup.xdg_surface().set_window_geometry(m, m, w, h);
+    match Region::new(compositor) {
+        Ok(region) => {
+            region.add(m, m, w, h);
+            popup.wl_surface().set_input_region(Some(region.wl_region()));
+        }
+        Err(_) => popup.wl_surface().set_input_region(None),
     }
 }
 

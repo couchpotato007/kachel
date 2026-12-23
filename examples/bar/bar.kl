@@ -64,11 +64,23 @@ component Date({color})
   Text { text = time.format(time.now(1s), "%a %d %b"), color = color, size = 12px, align_self = End }
 end
 
+-- The halo of the date tooltip (#195): a soft light round its box that fades in as the tooltip opens; the 8 px margin
+-- is the room it has (ADR 0083, point 9). A Kachel function, as `mirror` is.
+fn halo(input, p: {amount: float})
+  let c = input.content(input.pos)
+  let half = input.size / 2.0
+  let out = max(math.abs(input.pos - half) - half, vec2(0.0, 0.0))
+  let near = 1.0 - math.clamp(math.length(out) / 8.0, 0.0, 1.0)
+  c + vec4(0.25, 0.55, 1.0, 1.0) * ((1.0 - c.w) * near * near * 0.5 * p.amount)
+end
+
 -- The long date in a tooltip below the clock while the pointer is over it (#118): a popup without on_dismiss, so it does
 -- not grab. It anchors to the clock's Row, the nearest element around it.
 component LongDate()
   Popup {
     placement = Below,
+    effect = Shader(halo, {amount = 1.0}, {margin = 8px}),
+    starting = { effect = Shader(halo, {amount = 0.0}, {margin = 8px}) ~ Ease(300ms) },
     Text {
       text = time.format(time.now(1s), "%A, %d %B %Y"), size = 12px, padding = 8px, radius = 6px,
       paint = [

@@ -21,6 +21,17 @@ impl Open {
         self.kind.grabs(&self.desc)
     }
 
+    /// The margin of the surface around its content (ADR 0083, point 2): 0 for a bar or a popup without an effect.
+    pub(super) fn margin(&self) -> f32 {
+        self.desc.popup.as_ref().map_or(0.0, |popup| popup.margin)
+    }
+
+    /// Whether the point (x, y), in the content's coordinates (as the tree's bounds are), lies in the margin: outside
+    /// the content, negative coordinates included (ADR 0083, point 5). Only a popup with a margin has one.
+    fn in_margin(&self, (x, y): (f32, f32)) -> bool {
+        self.margin() > 0.0 && (x < 0.0 || y < 0.0 || x >= self.desc.width || y >= self.desc.height)
+    }
+
     /// The root of the surface, if a press outside, `Escape` or a lost focus can dismiss it (#125, ADR 0073): a grabbing
     /// popup, or a panel with an `on_dismiss`. A surface whose root is leaving is never dismissed, and neither is one whose
     /// dismissal is on its way to the program.
@@ -107,12 +118,18 @@ impl<B: SurfaceBackend> RenderSide<B> {
         Ok(done)
     }
 
-    /// Feeds one pointer action into the open surface at `index` (SPEC 11.4, ADR 0033 point 5): the hover and the pressed
-    /// node follow it. `at` is the point in logical pixels, or None to keep the last one. `up` over the pressed node clicks
-    /// it, so a click is a `down` and an `up`.
+    /// Feeds one pointer action into the open surface at `index` (SPEC 11.4, ADR 0033 point 5): the hover and the
+    /// pressed node follow it. `at` is the point in logical pixels of the content (ADR 0083: a point of the margin is
+    /// negative or past the content), or None to keep the last one. `up` over the pressed node clicks it, so a click
+    /// is a `down` and an `up`. A press in the margin is a press outside the popup (`margin_press`).
     fn pointer(&mut self, index: usize, action: PointerAction, at: Option<(f32, f32)>) -> Result<InputDone, String> {
         if self.open[index].view.root().is_none() {
             return Err(NO_FRAME.into());
+        }
+        if let (PointerAction::Down, Some(point)) = (action, at) {
+            if self.open[index].in_margin(point) {
+                return Ok(self.margin_press(index));
+            }
         }
         let before = self.open[index].view.pointer().clone();
         if action == PointerAction::Down {
@@ -180,6 +197,11 @@ impl<B: SurfaceBackend> RenderSide<B> {
     fn click(&mut self, index: usize, point: Point) -> Result<InputDone, String> {
         if self.open[index].view.root().is_none() {
             return Err(NO_FRAME.into());
+        }
+        if let Point::At(x, y) = point {
+            if self.open[index].in_margin((x, y)) {
+                return Ok(self.margin_press(index));
+            }
         }
         let dismissed = self.dismiss_outside(index);
         if !dismissed.is_empty() {
@@ -264,6 +286,17 @@ impl<B: SurfaceBackend> RenderSide<B> {
             current = parent;
         }
         chain
+    }
+
+    /// A press in the margin of the popup at `index` (ADR 0083, point 5): a press outside it. The surfaces it dismisses
+    /// are those a press outside dismisses, with the popup itself among them (its strict ancestors are not). Nothing of
+    /// the popup's nodes gets the press, whether it dismisses anything or not.
+    fn margin_press(&mut self, index: usize) -> InputDone {
+        let ancestors = self.ancestry(self.open[index].id)[1..].to_vec();
+        let candidates: Vec<usize> =
+            self.open.iter().enumerate().filter(|(_, open)| !ancestors.contains(&open.id)).map(|(at, _)| at).collect();
+        let dismissed = self.dismiss(candidates);
+        InputDone { dismissed, ..InputDone::default() }
     }
 
     /// A press on the surface at `index` (#118): every open popup that grabs and every panel with an `on_dismiss`, that is
