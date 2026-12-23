@@ -3,15 +3,18 @@
 
 use std::rc::Rc;
 
-use kachel_ir::{Owned, Ty};
+use kachel_ir::{text_of, Owned, Ty};
 
+use crate::fonts::{self, Fonts};
 use crate::motion::Driver;
-use crate::paint::{self, PaintItem};
+use crate::paint::{self, Assets, EffectItem, PaintItem};
 use crate::style::{Easing, ModifierKind};
 
 /// The value of a look property.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Plain {
+    /// The name of a `font` prop, interned (M7-13, ADR 0079): `""` is the bundled font.
+    Font(&'static str),
     Length(f32),
     Color([u8; 4]),
     Int(i64),
@@ -21,6 +24,8 @@ pub enum Plain {
     Tag(u64),
     /// The paint stack of a `paint` prop.
     Paint(Vec<PaintItem>),
+    /// The `effect` of an element (#174); `None` when the file is not compiled as an effect.
+    Effect(Option<EffectItem>),
 }
 
 /// Look properties by name, in the order they are written.
@@ -30,6 +35,8 @@ pub type Props = Vec<(&'static str, Plain)>;
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Look {
     pub props: Props,
+    /// The fonts of the program: a text's `font` is looked up in them (M7-13, ADR 0079).
+    pub fonts: Fonts,
     /// The `hover`, `pressed`, `starting` and `exiting` blocks that are written, each with its properties.
     pub blocks: Vec<(ModifierKind, Props)>,
     /// The motions of the element (`$motion:` props, ADR 0077), with their sites.
@@ -48,7 +55,11 @@ pub enum Site {
     /// An argument of a paint layer (M6-07c, ADR 0077): `$motion:paint[K].ARG`, or with `hover:` or `pressed:` before
     /// it. `arg` is `color` or `width`. It drives the argument of layer `layer` while the stack runs
     /// (`paint_arg_drivers`).
-    PaintArg { layer: usize, arg: &'static str, modifier: Option<ModifierKind> },
+    PaintArg { layer: usize, arg: String, modifier: Option<ModifierKind> },
+    /// A gliding argument of the `effect` (#174): `$motion:effect.ARG`, or with a block before it. It drives the
+    /// argument of
+    /// the effect's one layer while it holds (`arg_drivers`).
+    EffectArg { arg: String, modifier: Option<ModifierKind> },
 }
 
 /// The look properties: the labels of the props that the style, the motion and the paint read. A prop of another name
@@ -85,6 +96,7 @@ const LABELS: &[&str] = &[
     "radius",
     "size",
     "weight",
+    "font",
     "opacity",
     "translate_x",
     "translate_y",
@@ -93,6 +105,7 @@ const LABELS: &[&str] = &[
     "x",
     "y",
     "paint",
+    "effect",
 ];
 
 /// The block props of an element: a `hover`, `pressed`, `starting` or `exiting` block (ADR 0076).
@@ -109,7 +122,10 @@ pub fn label_of(name: &str) -> Option<&'static str> {
 }
 
 /// The look value of a prop `label` of the program value `value`, by its type. A type the look does not hold is `None`.
-pub fn plain(label: &str, value: &Owned) -> Option<Plain> {
+pub fn plain(label: &str, value: &Owned, assets: &Assets) -> Option<Plain> {
+    if label == "effect" {
+        return Some(Plain::Effect(paint::effect_one(value, assets)));
+    }
     match value.info().ty() {
         Ty::Length => Some(Plain::Length(f64::from_bits(value.words()[0]) as f32)),
         Ty::Color => Some(Plain::Color((value.words()[0] as u32).to_le_bytes())),
@@ -117,13 +133,15 @@ pub fn plain(label: &str, value: &Owned) -> Option<Plain> {
         Ty::Float => Some(Plain::Float(f64::from_bits(value.words()[0]) as f32)),
         Ty::Bool => Some(Plain::Bool(value.words()[0] != 0)),
         Ty::Enum { .. } => Some(Plain::Tag(value.tag())),
-        Ty::Array(_) if label == "paint" => Some(Plain::Paint(paint::paints(value))),
+        Ty::Array(_) if label == "paint" => Some(Plain::Paint(paint::paints(value, assets))),
+        Ty::Str if label == "font" => text_of(value).map(|name| Plain::Font(fonts::intern(name))),
         _ => None,
     }
 }
 
 impl Look {
-    /// The length of the look property `label` (`width` or `height`, say), if the look holds one (the base properties only).
+    /// The length of the look property `label` (`width` or `height`, say), if the look holds one (the base properties
+    /// only).
     pub fn length(&self, label: &str) -> Option<f32> {
         self.props.iter().find(|(name, _)| *name == label).and_then(|(_, value)| match value {
             Plain::Length(px) => Some(*px),
@@ -133,22 +151,22 @@ impl Look {
 
     /// The look of an element with the props `props`, read from their program values. The motions are the `$motion:`
     /// props.
-    pub fn of(props: &[(Rc<str>, Owned)]) -> Look {
-        let mut look = Look { motions: drivers(props), ..Look::default() };
+    pub fn of(props: &[(Rc<str>, Owned)], assets: &Assets) -> Look {
+        let mut look = Look { motions: drivers(props), fonts: assets.fonts.clone(), ..Look::default() };
         for (name, value) in props {
             if let Some((_, kind)) = BLOCKS.iter().find(|(block, _)| **block == **name) {
                 let mut block: Props = Vec::new();
                 if let Ty::Record(fields, _) = value.info().ty() {
                     for (field, _) in fields {
                         let Some(label) = label_of(field) else { continue };
-                        if let Some(look_value) = plain(label, &value.field(field)) {
+                        if let Some(look_value) = plain(label, &value.field(field), assets) {
                             block.push((label, look_value));
                         }
                     }
                 }
                 look.blocks.push((*kind, block));
             } else if let Some(label) = label_of(name) {
-                if let Some(look_value) = plain(label, value) {
+                if let Some(look_value) = plain(label, value, assets) {
                     look.props.push((label, look_value));
                 }
             }
@@ -185,12 +203,10 @@ fn motion_site(rest: &str) -> Option<Site> {
         (None, rest)
     };
     if let Some((layer, arg)) = paint_arg_name(name) {
-        let arg = match arg {
-            "color" => "color",
-            "width" => "width",
-            _ => return None,
-        };
-        return Some(Site::PaintArg { layer, arg, modifier });
+        return Some(Site::PaintArg { layer, arg: arg.to_string(), modifier });
+    }
+    if let Some(arg) = name.strip_prefix("effect.") {
+        return Some(Site::EffectArg { arg: arg.to_string(), modifier });
     }
     let label = label_of(name)?;
     Some(match modifier {
@@ -315,7 +331,7 @@ mod tests {
     fn a_block_keeps_its_own_properties() {
         let props: Vec<(Rc<str>, Owned)> =
             vec![("hover".into(), block(&[("padding", 6.0), ("nope", 1.0)])), ("pressed".into(), length(3.0))];
-        let look = Look::of(&props);
+        let look = Look::of(&props, &Default::default());
         assert_eq!(look.blocks.len(), 2);
         assert_eq!(look.blocks[0], (ModifierKind::Hover, vec![("padding", Plain::Length(6.0))]));
         assert_eq!(look.blocks[1], (ModifierKind::Pressed, Vec::new()));

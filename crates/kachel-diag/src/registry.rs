@@ -1142,7 +1142,8 @@ E0329: a spacing property is negative
 
 The spacing properties `padding`, its sides and axes (`padding_x`, `padding_left` and so on) and `gap` are 0px or
 more: a negative padding or gap is refused, and the label shows the value. A margin may be negative, as in CSS. A
-spacing value that is computed, not written as a literal, is clamped to 0px at run time without a message.
+spacing value that is computed, not written as a literal, is clamped to 0px at run time without a message. The `slice` of an
+`Image` is 0px or more too (#175).
 
 Wrong: a negative `padding_left`.
 
@@ -1293,6 +1294,125 @@ Corrected: no motion on the property that does not glide.
     component Bar()
       Text { text = \"a\", weight = 700 }
     end
+",
+    },
+    CodeInfo {
+        code: "E0336",
+        title: "a shader or image file cannot be read",
+        explain: "\
+E0336: a shader or image file cannot be read
+
+`Shader(PATH, PARAMS)` names a `.wgsl` file relative to the project root, as an import names a package. The file is
+missing, unreadable, or not UTF-8: the reason follows the message, and the error is at the path. The call still has
+the type `Paint`, so the rest of the program is checked.
+
+`Image(PATH)` names a PNG or SVG file the same way (#175, #176). The reason is one of: the file is missing; the file cannot
+be read; not a PNG or SVG image (the content is neither a PNG nor an SVG, whatever the name says); broken PNG image, with the
+decoder's reason (a cut or corrupt file); broken SVG image, with the parser's reason (an SVG that is not well-formed). A
+path that is a string literal is read by `check`; a computed path is read when it is first shown, and then a failure
+shows an empty paint.
+
+Wrong: `gloss.wgsl` is not in the project.
+
+    component Panel()
+      Box { paint = [Shader(\"gloss.wgsl\", {strength = 0.5})] }
+    end
+
+Corrected: the file is in the project root, with the spelling of the call.
+",
+    },
+    CodeInfo {
+        code: "E0337",
+        title: "a WGSL error in a shader file",
+        explain: "\
+E0337: a WGSL error in a shader file
+
+The shader file is not valid WGSL, or naga's validation refuses it: a syntax error, an unknown type, a type that does
+not match. The error is reported in the `.wgsl` file, at its line and column in that file (Kachel's own declarations
+come after the file's text, so its lines stay). Reported once per file, however many calls name it.
+
+Wrong: a missing `;` is not a WGSL expression.
+
+    fn paint(in: Input, p: Params) -> vec4f {
+      let gloss = p.strength +;
+      return p.tint * gloss;
+    }
+
+Corrected: the expression is complete.
+
+    fn paint(in: Input, p: Params) -> vec4f {
+      let gloss = p.strength;
+      return p.tint * gloss;
+    }
+",
+    },
+    CodeInfo {
+        code: "E0338",
+        title: "a shader parameter is missing, unknown or of the wrong type",
+        explain: "\
+E0338: a shader parameter is missing, unknown or of the wrong type
+
+The record of `Shader(PATH, PARAMS)` must give every field of the file's `Params` struct, with the type the field
+takes: `f32` a `float` or a `Length`, `i32` an `int`, `u32` a `bool`, `vec4f` a `Color`. A field the struct does not
+have is named with the closest name. A missing parameter is reported at the record (at the call when there is no
+record).
+
+Wrong: `strenght` is not a parameter of the file, and `strength` takes a float, not a Color.
+
+    component Panel()
+      Box { paint = [Shader(\"gloss.wgsl\", {strength = #ff0000ff, strenght = 1.0})] }
+    end
+
+Corrected: the names and types of `Params`.
+
+    component Panel()
+      Box { paint = [Shader(\"gloss.wgsl\", {strength = 0.5, tint = #ff0000ff})] }
+    end
+",
+    },
+    CodeInfo {
+        code: "E0339",
+        title: "a shader call is written in a form that is not allowed",
+        explain: "\
+E0339: a shader call is written in a form that is not allowed
+
+`Shader` takes a string literal without interpolation as its path, optionally a record literal as its parameters, and
+it is always called: `Shader(\"file.wgsl\")` or `Shader(\"file.wgsl\", {...})`. A computed path, a parameter that is
+not a record literal, the wrong number of arguments and a bare `Shader` are refused. `Image` is called the same way,
+with a path of any kind and an options record literal: `Image(PATH)` or `Image(PATH, {slice = 6px, fit = Cover})` (#175).
+
+Wrong: the path is a variable, and `Shader` is not called.
+
+    component Panel()
+      let name = \"gloss.wgsl\"
+      Box { paint = [Shader(name, {strength = 0.5, tint = #ff0000ff})] }
+    end
+
+Corrected: the path is written in the call.
+
+    component Panel()
+      Box { paint = [Shader(\"gloss.wgsl\", {strength = 0.5, tint = #ff0000ff})] }
+    end
+",
+    },
+    CodeInfo {
+        code: "E0340",
+        title: "a shader file is not of the kind it is used as",
+        explain: "\
+E0340: a shader file is not of the kind it is used as
+
+A file used by `Shader` in a paint has the function `paint`, and no `effect`; in an effect it has `effect`, and no
+`paint`. Also refused: a binding (`@group`, `@binding`), an entry point (`@vertex`, `@fragment`, `@compute`), a name
+Kachel uses (`Input`, `content`, any `kachel_*` name), and a `paint` whose signature is neither `fn paint(in: Input)`
+nor `fn paint(in: Input, p: Params) -> vec4f`. The error names the function or the declaration in the `.wgsl` file.
+
+Wrong: the file has only `effect`, and it is used as a paint.
+
+    fn effect(in: Input, p: Params) -> vec4f { ... }
+
+Corrected: a paint has the function `paint`.
+
+    fn paint(in: Input, p: Params) -> vec4f { ... }
 ",
     },
     CodeInfo {
@@ -1687,7 +1807,7 @@ E0512: `proc.lines` needs a command, but its argv is empty
 `proc.lines(argv, opts, keep)` is a source of the stdout lines of a command that keeps running (SPEC 9.3). The argv is
 an array of the program and its arguments, so an empty one has no program to start. The call panics when it is made.
 The panic is reported like any other (exit code 101). `proc.run` and `proc.spawn` do not panic: they give `Err` with
-`proc: empty command`.
+`proc: empty command`. `niri.spawn` with an empty argv panics with this code too (its message names `niri.spawn`).
 
 Wrong: the argv is empty.
 
@@ -2943,6 +3063,56 @@ on, the output of the program is the same, and the exit code is not changed. The
 Wrong: `KACHEL_FRAME_LOG=missing-dir/frames.jsonl kachel run main.kl` when `missing-dir` does not exist.
 
 Corrected: create the directory, or give a file in a directory that exists.
+",
+    },
+    CodeInfo {
+        code: "W0017",
+        title: "cannot show an image at a computed path",
+        explain: "\
+W0017: cannot show an image at a computed path
+
+An `Image` whose path is made while the program runs (a variable, an argument, a computed string) is read by a worker thread
+when the program first asks for it, so the program does not wait for the read. A file that is missing, cannot be read, or is
+neither a PNG nor an SVG gives this warning on stderr, with the path and the reason: once for the path, and once more when
+its file is written again. The element draws
+nothing in its box, and the scene shows the picture as `failed`. The run goes on.
+
+Wrong: `let name = \"gone.png\"` and `Image(name)`, when the project has no `gone.png`.
+
+Corrected: put the file in the project, or give the path of a file that exists. A path that is a string literal is checked when
+the program is checked (E0336), and a broken file is an error there, not this warning.
+",
+    },
+    CodeInfo {
+        code: "W0018",
+        title: "unknown font",
+        explain: "\
+W0018: the font `NAME` is not in the project
+
+`font = \"NAME\"` names a family of the project's `fonts/` directory: the family name that a font file has (TTF or OTF,
+compared without regard to case). A name that no face there has is this warning, at the literal, with the similar names of the
+project when there are some. The bundled font is used instead, and the run goes on. The empty name `font = \"\"` is the bundled
+font and gives no warning. A name that is computed while the program runs is warned about on stderr once per name (the same
+text), when it is first used.
+
+Wrong: `Text { text = \"a\", font = \"Kachel Mnoo\" }` in a project whose `fonts/` has a face of \"Kachel Mono\".
+
+Corrected: write the family name of the file, `Text { text = \"a\", font = \"Kachel Mono\" }`, or copy the font file into `fonts/`.
+",
+    },
+    CodeInfo {
+        code: "W0019",
+        title: "a font file that cannot be read",
+        explain: "\
+W0019: the font file `fonts/NAME` cannot be used
+
+A file in `fonts/` (TTF or OTF) is read for its family name, weight and style. A file that is not a font, or is broken, gives this
+warning once, at the start of the file, with the reason. The other faces stay usable, and `check` does not fail. The directory is
+read only when the program uses `font`: a program without `font` reads nothing there.
+
+Wrong: `fonts/mono.ttf` is a text file that was saved with the wrong extension.
+
+Corrected: put the font file itself in `fonts/`, or remove the file. A collection (.ttc) is not read.
 ",
     },
 ];

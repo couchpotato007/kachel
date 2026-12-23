@@ -41,6 +41,8 @@ of `examples/bar`: its `cmd` starts the shell, its `steps` file runs one request
 ## Waiting, the log and reloading (#122)
 
 - `clock.advance by=N` moves a fake clock by N ms in frames; `clock.advance settle=true` steps frames until nothing moves.
+- `settle` does not wait for a shader that reads `in.time`: it ends with that shader on screen, drawn at the time of the clock
+  (ADR 0079, #172).
   Both are refused with E0014 on a real clock (a shell started without `--fake time=FILE`).
 - `wait [timeout=MS]`: answers `{"waited": ms}` once the shell is idle, i.e. no surface's motion runs and no timer of the
   program is due within a frame. On a real clock the answer comes when the shell is idle, while other requests keep being
@@ -54,6 +56,9 @@ of `examples/bar`: its `cmd` starts the shell, its `steps` file runs one request
   `ms` and `compiled` are null, as they are measured when the new generation has started: ask `reload.status` for them. With `--no-reload` the shell refuses it.
   The socket stays open across a reload: a request sent meanwhile is answered by the new generation, and a parked `wait`
   goes on there.
+
+- A request waits for a running handler. An answer shows one state: the nodes, props and state of the same moment.
+- `frames` in `tree` counts the frames presented.
 
 An agent's loop: act, then wait, then look.
 

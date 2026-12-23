@@ -654,11 +654,17 @@ mod tests {
             functions,
             global_count: 0,
             inits: Vec::new(),
+            fonts: None,
+            system_fonts: std::sync::Arc::default(),
+            unknown_fonts: Vec::new(),
             main: Some(main),
             enums: Vec::new(),
             tests: Vec::new(),
             components: Vec::new(),
             sources: Vec::new(),
+            shaders: Default::default(),
+            images: Default::default(),
+            root_dir: Default::default(),
         }
     }
 
@@ -1052,11 +1058,17 @@ mod tests {
             functions: vec![main, greet, count, init],
             global_count: 1,
             inits: vec![(0, 3)],
+            fonts: None,
+            system_fonts: std::sync::Arc::default(),
+            unknown_fonts: Vec::new(),
             main: Some(0),
             enums: Vec::new(),
             tests: Vec::new(),
             components: Vec::new(),
             sources: Vec::new(),
+            shaders: Default::default(),
+            images: Default::default(),
+            root_dir: Default::default(),
         }
     }
 
@@ -1446,11 +1458,17 @@ mod tests {
             functions: vec![init, divide],
             global_count: 1,
             inits: vec![(0, 0)],
+            fonts: None,
+            system_fonts: std::sync::Arc::default(),
+            unknown_fonts: Vec::new(),
             main: None,
             enums: Vec::new(),
             tests: Vec::new(),
             components: Vec::new(),
             sources: Vec::new(),
+            shaders: Default::default(),
+            images: Default::default(),
+            root_dir: Default::default(),
         };
         let mono = kachel_ir::monomorphize(&program, &[]);
         let compiled = Compiled::compile(&mono).expect("the program compiles");
@@ -1880,11 +1898,17 @@ mod tests {
             functions: vec![init, lambda],
             global_count: 1,
             inits: vec![(0, 0)],
+            fonts: None,
+            system_fonts: std::sync::Arc::default(),
+            unknown_fonts: Vec::new(),
             main: None,
             enums: Vec::new(),
             tests: Vec::new(),
             components: Vec::new(),
             sources: Vec::new(),
+            shaders: Default::default(),
+            images: Default::default(),
+            root_dir: Default::default(),
         };
         let caller_start = kachel_rt::live_objects();
         let mono = kachel_ir::monomorphize(&program, &[]);
@@ -2181,11 +2205,17 @@ mod tests {
             functions: vec![init, lam],
             global_count: 1,
             inits: vec![(0, 0)],
+            fonts: None,
+            system_fonts: std::sync::Arc::default(),
+            unknown_fonts: Vec::new(),
             main: None,
             enums: Vec::new(),
             tests: Vec::new(),
             components: Vec::new(),
             sources: Vec::new(),
+            shaders: Default::default(),
+            images: Default::default(),
+            root_dir: Default::default(),
         }
     }
 

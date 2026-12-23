@@ -24,6 +24,12 @@ const CLOCK: &str = r#"{"start": "2026-12-19T10:00:00Z", "until": "2026-12-19T10
 const EXAMPLE_MAIN: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/bar/main.kl"));
 const EXAMPLE_BAR: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/bar/bar.kl"));
 const EXAMPLE_CALENDAR: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/bar/calendar.kl"));
+/// The shader file of the example bar (ADR 0079): the bar draws its gloss from it, so a scratch copy needs it too.
+const EXAMPLE_GLOSS: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/bar/gloss.wgsl"));
+/// The effect file of the calendar title (#174): the scratch copy needs it as well.
+const EXAMPLE_FADE: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/bar/fade.wgsl"));
+/// The picture of the clock's pill (M7-10): the bar paints it with `Image`, so the scratch copy needs it too.
+const EXAMPLE_PILL: &[u8] = include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/bar/pill.png"));
 
 /// A scratch directory of one test on one backend. Its name is short: a Unix socket path has a length limit.
 fn scratch(name: &str, backend: &str) -> PathBuf {
@@ -63,6 +69,18 @@ const CALL_REFUSED: &str = "  let n = refused()\n";
 fn text_bar(text: &str) -> String {
     bar(&format!("component Bar()\n  Text {{ text = \"{text}\" }}\nend\n"), "Bar {}")
 }
+
+/// A bar with a grey box, and after its fill `extra` (a paint, written with its leading comma, or nothing).
+fn shader_bar(extra: &str) -> String {
+    bar(
+        &format!("component Bar()\n  Box {{ id = \"badge\", width = 40px, height = 20px, paint = [Fill(#111111ff){extra}] }}\nend\n"),
+        "Bar {}",
+    )
+}
+
+/// The file of a shader paint that an edit adds: a tint times a strength, as the `Params` of the file say.
+const ADDED_SHADER: &str = "struct Params {\n    strength: f32,\n    tint: vec4f,\n}\n\n\
+                            fn paint(in: Input, p: Params) -> vec4f {\n    return p.tint * p.strength;\n}\n";
 
 /// A bar whose one text is the seconds of the clock, which the clock updates (as the ticker of the event loop tests does).
 fn seconds_bar() -> String {
@@ -216,12 +234,69 @@ impl Shell {
         }
         texts
     }
+
+    /// The `Image` paints of the surfaces in the tree, in the scene form (`{file, fit, slice, size, state}`, M7-12).
+    fn images(&self) -> Vec<Json> {
+        let tree = self.call("tree", json!({}));
+        let mut images = Vec::new();
+        for scene in tree["surfaces"].as_object().into_iter().flat_map(|s| s.values()) {
+            collect_images(&scene["root"], &mut images);
+        }
+        images
+    }
+
+    /// The `Image` paint of the picture: its state and its size in pixels (zero unless it is ready), `None` when the
+    /// tree shows no picture.
+    fn picture(&self) -> Option<(String, (f64, f64))> {
+        let image = self.images().into_iter().next()?;
+        let size = image["size"].as_array().map(|size| (size[0].as_f64(), size[1].as_f64()));
+        let size = match size {
+            Some((Some(w), Some(h))) => (w, h),
+            _ => (0.0, 0.0),
+        };
+        Some((image["state"].as_str()?.to_string(), size))
+    }
+
+    /// The number of `W0017` lines on the stderr of the shell.
+    fn w0017_count(&self) -> usize {
+        fs::read_to_string(self.dir.join("shell.err")).unwrap_or_default().matches("warning[W0017]").count()
+    }
+
+    /// The `Shader` paints of the surfaces in the tree, in the scene form (`{file, params, state}`, ADR 0079).
+    fn shaders(&self) -> Vec<Json> {
+        let tree = self.call("tree", json!({}));
+        let mut shaders = Vec::new();
+        for scene in tree["surfaces"].as_object().into_iter().flat_map(|s| s.values()) {
+            collect_shaders(&scene["root"], &mut shaders);
+        }
+        shaders
+    }
 }
 
 impl Drop for Shell {
     fn drop(&mut self) {
         let _ = self.child.kill();
         let _ = self.child.wait();
+    }
+}
+
+/// The `Shader` values of a scene node and its children, as `Shell::shaders` gives them.
+fn collect_shaders(node: &Json, out: &mut Vec<Json>) {
+    if let Some(shader) = node.pointer("/props/paint").and_then(Json::as_array) {
+        out.extend(shader.iter().filter_map(|paint| paint.get("Shader").cloned()));
+    }
+    for child in node["children"].as_array().into_iter().flatten() {
+        collect_shaders(child, out);
+    }
+}
+
+/// The `Image` paints of a scene node and its children, as `Shell::images` gives them (M7-12).
+fn collect_images(node: &Json, out: &mut Vec<Json>) {
+    if let Some(paint) = node.pointer("/props/paint").and_then(Json::as_array) {
+        out.extend(paint.iter().filter_map(|paint| paint.get("Image").cloned()));
+    }
+    for child in node["children"].as_array().into_iter().flatten() {
+        collect_images(child, out);
     }
 }
 
@@ -263,6 +338,140 @@ fn an_edit_of_a_text_shows_in_the_next_tree(backend: &str) {
     shell.reload();
 
     assert_eq!(shell.texts(), vec!["two".to_string()], "the next tree shows the edit");
+}
+
+/// An edit of `main.kl` that adds a shader paint of a file that no program used before is shown after the reload (ADR 0079).
+/// The reload reads the program and the file it names.
+fn a_shader_added_by_an_edit_is_shown_after_the_reload(backend: &str) {
+    let dir = scratch("shader", backend);
+    let shell = Shell::start(&dir, &shader_bar(""), backend);
+    assert!(shell.shaders().is_empty(), "no shader before the edit");
+
+    fs::write(dir.join("added.wgsl"), ADDED_SHADER).expect("the shader file is written");
+    shell.edit(&shader_bar(", Shader(\"added.wgsl\", {strength = 0.5, tint = #ff0000ff})"));
+    shell.reload();
+
+    assert_eq!(
+        shell.shaders(),
+        vec![json!({"file": "added.wgsl", "params": {"strength": 0.5, "tint": "#ff0000ff"}, "state": "ready"})],
+        "the next tree shows the new shader with its file and parameters"
+    );
+}
+
+/// The shader file of the look tests: one colour for every pixel of the box, without parameters (ADR 0079).
+fn look_shader(colour: &str) -> String {
+    format!("fn paint(in: Input) -> vec4f {{\n    return vec4f({colour});\n}}\n")
+}
+
+const RED: &str = "1.0, 0.0, 0.0, 1.0";
+const GREEN: &str = "0.0, 1.0, 0.0, 1.0";
+
+/// A bar with a `Counter` whose state is kept by the reloads of the look tests, and a box that paints with `look.wgsl`.
+fn shader_look_bar() -> String {
+    bar(
+        "component Counter()\n  state count = 0\n  Text { text = \"counter\" }\nend\n\n\
+         component Bar()\n  Column {\n    Counter {},\n    Box { id = \"badge\", width = 40px, height = 20px, \
+         paint = [Shader(\"look.wgsl\")] },\n  }\nend\n",
+        "Bar {}",
+    )
+}
+
+/// The PNG of the screen of the shell, as `kachel inspect screenshot --out` writes it (#122). The file is named `name`.
+fn screenshot(shell: &Shell, name: &str) -> Vec<u8> {
+    let path = shell.dir.join(format!("{name}.png"));
+    let output = inspect_cli(
+        &shell.socket,
+        &["screenshot", "surface=bar-HEADLESS-1", "--out", path.to_str().expect("a UTF-8 path")],
+    );
+    assert!(output.status.success(), "the screenshot is taken: {}", stderr_of(&output));
+    fs::read(&path).expect("the PNG is written")
+}
+
+/// An edit of a shader file that the program names is shown after the reload, and the `state` of the shell is kept
+/// (#173).
+fn a_shader_file_edit_shows_the_new_look_and_keeps_the_state(backend: &str) {
+    let dir = scratch("shader_edit", backend);
+    fs::write(dir.join("look.wgsl"), look_shader(RED)).expect("the shader file is written");
+    let shell = Shell::start(&dir, &shader_look_bar(), backend);
+    shell.call("state.set", json!({"path": "Bar/Counter", "name": "count", "value": 2}));
+    let red = screenshot(&shell, "red");
+
+    fs::write(dir.join("look.wgsl"), look_shader(GREEN)).expect("the shader file is edited");
+    shell.reload();
+    shell.wait_for(|| screenshot(&shell, "green") != red, "the new look is shown");
+
+    assert_eq!(shell.status()["generation"], 2, "the reload ran");
+    assert_eq!(shell.state("Bar/Counter", "count"), json!(2), "the state is kept");
+}
+
+/// A faulty shader file is a failed check (#173): its diagnostic is in `reload.status` and on stderr, the running look
+/// stays, and the next good version is taken.
+fn a_faulty_shader_file_keeps_the_old_look_and_reports_the_diagnostic(backend: &str) {
+    let dir = scratch("shader_faulty", backend);
+    fs::write(dir.join("look.wgsl"), look_shader(RED)).expect("the shader file is written");
+    let shell = Shell::start(&dir, &shader_look_bar(), backend);
+    let red = screenshot(&shell, "red");
+
+    fs::write(dir.join("look.wgsl"), "fn paint(in: Input) -> vec4f {\n    return vec4f(1.0, 0.0,\n}\n")
+        .expect("the faulty shader file is written");
+    shell.wait_for(|| shell.status()["pending"] == true, "the edit is seen");
+    shell.call("clock.advance", json!({"by": 100}));
+    shell.wait_for(|| shell.status()["ok"] == false, "the check reports the error");
+
+    let status = shell.status();
+    assert_eq!(status["generation"], 1, "the running version stays: {status}");
+    assert_eq!(status["diagnostics"][0]["code"], "E0337", "{status}");
+    assert!(status["diagnostics"][0]["file"].as_str().is_some_and(|f| f.ends_with("look.wgsl")), "{status}");
+    let stderr = fs::read_to_string(dir.join("shell.err")).expect("the stderr of the shell is read");
+    assert!(stderr.contains("E0337") && stderr.contains("look.wgsl"), "the diagnostic is printed: {stderr}");
+    assert_eq!(screenshot(&shell, "faulty"), red, "the old look stays");
+
+    fs::write(dir.join("look.wgsl"), look_shader(GREEN)).expect("the good shader file is written");
+    let answer = shell.call("reload", json!({}));
+    assert_eq!(answer["ok"], true, "{answer}");
+    assert_eq!(answer["generation"], 2, "{answer}");
+    shell.wait_for(|| screenshot(&shell, "green") != red, "the next good version is shown");
+}
+
+/// A shader file that the program names and that is deleted is E0336 at the call, and the running look stays (#173).
+fn a_deleted_shader_file_keeps_the_old_look_and_reports_the_diagnostic(backend: &str) {
+    let dir = scratch("shader_deleted", backend);
+    fs::write(dir.join("look.wgsl"), look_shader(RED)).expect("the shader file is written");
+    let shell = Shell::start(&dir, &shader_look_bar(), backend);
+    let red = screenshot(&shell, "red");
+
+    fs::remove_file(dir.join("look.wgsl")).expect("the shader file is deleted");
+    shell.wait_for(|| shell.status()["pending"] == true, "the deletion is seen");
+    shell.call("clock.advance", json!({"by": 100}));
+    shell.wait_for(|| shell.status()["ok"] == false, "the check reports the error");
+
+    let status = shell.status();
+    assert_eq!(status["generation"], 1, "the running version stays: {status}");
+    assert_eq!(status["diagnostics"][0]["code"], "E0336", "{status}");
+    assert_eq!(screenshot(&shell, "deleted"), red, "the old look stays");
+}
+
+/// A `Params` record of a shader file that changes without an edit of the program is E0338 in the program (#173).
+fn a_changed_params_of_a_shader_file_is_reported_in_the_program(backend: &str) {
+    let dir = scratch("shader_params", backend);
+    fs::write(dir.join("look.wgsl"), ADDED_SHADER).expect("the shader file is written");
+    let shell = Shell::start(&dir, &shader_bar(", Shader(\"look.wgsl\", {strength = 0.5, tint = #ff0000ff})"), backend);
+    let before = shell.shaders();
+    assert_eq!(before.len(), 1, "the shader is shown before the edit");
+
+    fs::write(
+        dir.join("look.wgsl"),
+        "struct Params {\n    strength: f32,\n}\n\nfn paint(in: Input, p: Params) -> vec4f {\n    return vec4f(p.strength);\n}\n",
+    )
+    .expect("the shader file is edited");
+    shell.wait_for(|| shell.status()["pending"] == true, "the edit is seen");
+    shell.call("clock.advance", json!({"by": 100}));
+    shell.wait_for(|| shell.status()["ok"] == false, "the check reports the error");
+
+    let status = shell.status();
+    assert_eq!(status["generation"], 1, "the running version stays: {status}");
+    assert_eq!(status["diagnostics"][0]["code"], "E0338", "{status}");
+    assert_eq!(shell.shaders(), before, "the old shader stays");
 }
 
 /// A bar with a `Counter` (whose state line is `state`) and a text `label` below it.
@@ -493,6 +702,15 @@ fn a_reload_of_one_file_of_the_example_bar_is_fast(backend: &str) {
     let dir = scratch("example_bar", backend);
     fs::write(dir.join("bar.kl"), EXAMPLE_BAR).expect("bar.kl is written");
     fs::write(dir.join("calendar.kl"), EXAMPLE_CALENDAR).expect("calendar.kl is written");
+    fs::write(dir.join("gloss.wgsl"), EXAMPLE_GLOSS).expect("gloss.wgsl is written");
+    fs::write(dir.join("fade.wgsl"), EXAMPLE_FADE).expect("fade.wgsl is written");
+    fs::write(dir.join("pill.png"), EXAMPLE_PILL).expect("pill.png is written");
+    // The clock is in `Kachel Mono` (M7-13): its faces are the bar's `fonts/`.
+    fs::create_dir_all(dir.join("fonts")).expect("the fonts directory is made");
+    let example_fonts = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/bar/fonts");
+    for file in ["KachelMono-Regular.ttf", "KachelMono-Bold.ttf", "LICENSE-DejaVu.txt"] {
+        fs::copy(example_fonts.join(file), dir.join("fonts").join(file)).expect("a font of the bar is copied");
+    }
     let shell = Shell::start(&dir, EXAMPLE_MAIN, backend);
     assert_eq!(shell.status()["ms"], Json::Null, "no reload has run yet");
 
@@ -518,6 +736,9 @@ fn a_reload_compiles_only_what_the_edit_changes(backend: &str) {
     let dir = scratch("compiled", backend);
     fs::write(dir.join("bar.kl"), EXAMPLE_BAR).expect("bar.kl is written");
     fs::write(dir.join("calendar.kl"), EXAMPLE_CALENDAR).expect("calendar.kl is written");
+    fs::write(dir.join("gloss.wgsl"), EXAMPLE_GLOSS).expect("gloss.wgsl is written");
+    fs::write(dir.join("fade.wgsl"), EXAMPLE_FADE).expect("fade.wgsl is written");
+    fs::write(dir.join("pill.png"), EXAMPLE_PILL).expect("pill.png is written");
     let shell = Shell::start(&dir, EXAMPLE_MAIN, backend);
     assert_eq!(shell.status()["compiled"], Json::Null, "no reload has run yet");
     // A comment after the code changes no instance.
@@ -727,6 +948,52 @@ fn a_reload_to_no_surface_keeps_the_socket(backend: &str) {
     assert_eq!(shell.texts(), ["back"], "{backend}");
 }
 
+/// A bar with a counter and a text in the project's font `Kachel Mono` (M7-13): the program uses `font`, so `fonts/` is
+/// watched.
+fn font_bar() -> String {
+    bar(
+        "component Counter()\n  state count = 0\n  Text { text = \"counter\" }\nend\n\n\
+         component Bar()\n  Column {\n    Counter {},\n    Text { id = \"mono\", text = \"mono\", font = \"Kachel Mono\" },\n  }\nend\n",
+        "Bar {}",
+    )
+}
+
+/// The test fonts of the golden suite (`scripts/make-test-font.sh`), by file name.
+fn test_font(file: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/golden/render/fonts/fonts").join(file)
+}
+
+/// M7-13: a font file of `fonts/` that is written, made or removed is a reload when the program uses `font`, as a
+/// shader file is: a new generation, the state kept. A removed family is a warning of the check, not a failure.
+fn a_font_file_change_reloads_when_the_program_uses_font(backend: &str) {
+    let dir = scratch("font_reload", backend);
+    fs::create_dir_all(dir.join("fonts")).expect("the fonts directory is made");
+    fs::copy(test_font("KachelMono-Regular.ttf"), dir.join("fonts/Mono.ttf")).expect("the font is written");
+    let shell = Shell::start(&dir, &font_bar(), backend);
+    shell.call("state.set", json!({"path": "Bar/Counter", "name": "count", "value": 2}));
+
+    fs::copy(test_font("KachelMono-Bold.ttf"), dir.join("fonts/Mono.ttf")).expect("the font is edited");
+    assert_eq!(shell.reload()["generation"], 2, "{backend}: the edit of the font reloads");
+    assert_eq!(shell.state("Bar/Counter", "count"), json!(2), "{backend}: the state is kept");
+
+    fs::remove_file(dir.join("fonts/Mono.ttf")).expect("the font is removed");
+    assert_eq!(shell.reload()["generation"], 3, "{backend}: a removed font file reloads");
+    assert_eq!(shell.status()["ok"], true, "{backend}: an unknown family is a warning, not a failure");
+    assert_eq!(shell.state("Bar/Counter", "count"), json!(2), "{backend}: the state is kept again");
+}
+
+/// M7-13: a program without `font` reads nothing in `fonts/`, so a font file that changes there is no reload.
+fn a_font_file_change_is_no_reload_without_font(backend: &str) {
+    let dir = scratch("font_no_use", backend);
+    fs::create_dir_all(dir.join("fonts")).expect("the fonts directory is made");
+    let shell = Shell::start(&dir, &text_bar("plain"), backend);
+    fs::copy(test_font("KachelMono-Regular.ttf"), dir.join("fonts/Mono.ttf")).expect("the font is written");
+    std::thread::sleep(Duration::from_millis(300));
+    let status = shell.status();
+    assert_eq!(status["pending"], false, "{backend}: nothing is pending: {status}");
+    assert_eq!(status["generation"], 1, "{backend}: no reload ran: {status}");
+}
+
 /// Each test runs on both backends (ADR 0049), as `interp::NAME` and `jit::NAME`.
 macro_rules! on_both_backends {
     ($($test:ident),* $(,)?) => {
@@ -779,6 +1046,186 @@ fn reload_needs_a_reloading_shell(backend: &str) {
     assert_eq!(answer["error"]["message"], "this shell does not reload", "{answer}");
 }
 
+/// Picture of 2 x 2 pixels (`tests/golden/check/image_file/ok.png`), the other size of the picture tests (M7-12).
+const OK_PICTURE: &[u8] =
+    include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/golden/check/image_file/ok.png"));
+
+/// A bar with a counter and a box that shows the fixed picture `fixed.png` (a file the checker reads).
+fn fixed_picture_bar() -> String {
+    bar(
+        "component Counter()\n  state count = 0\n  Text { text = \"counter\" }\nend\n\n\
+         component Bar()\n  Column {\n    Counter {},\n    Box { id = \"pic\", width = 12px, height = 12px, \
+         paint = [Image(\"fixed.png\")] },\n  }\nend\n",
+        "Bar {}",
+    )
+}
+
+/// A bar with a counter and a box whose picture is the file named by the state `file` of `Bar` (a computed path).
+fn computed_picture_bar(file: &str) -> String {
+    bar(
+        &format!(
+            "component Counter()\n  state count = 0\n  Text {{ text = \"counter\" }}\nend\n\n\
+             component Bar()\n  state file = \"{file}\"\n  Column {{\n    Counter {{}},\n    Box {{ id = \"pic\", \
+             width = 12px, height = 12px, paint = [Image(file)] }},\n  }}\nend\n"
+        ),
+        "Bar {}",
+    )
+}
+
+/// B1: an edit of a fixed picture is a reload, as an edit of a shader file is (#173): a new generation, and the state
+/// is kept.
+fn a_fixed_picture_edit_reloads_and_keeps_the_state(backend: &str) {
+    let dir = scratch("fixed_edit", backend);
+    fs::write(dir.join("fixed.png"), EXAMPLE_PILL).expect("the picture is written");
+    let shell = Shell::start(&dir, &fixed_picture_bar(), backend);
+    shell.call("state.set", json!({"path": "Bar/Counter", "name": "count", "value": 2}));
+    assert_eq!(shell.picture(), Some(("ready".to_string(), (12.0, 12.0))), "the fixed picture is ready");
+
+    fs::write(dir.join("fixed.png"), OK_PICTURE).expect("the picture is edited");
+    shell.reload();
+    assert_eq!(shell.status()["generation"], 2, "the reload ran");
+    assert_eq!(shell.state("Bar/Counter", "count"), json!(2), "the state is kept");
+    assert_eq!(shell.picture(), Some(("ready".to_string(), (2.0, 2.0))), "the new picture is shown");
+}
+
+/// B1: a fixed picture that is broken is a failed check (E0336): the running look stays and the reason is reported; the
+/// good version after it is taken.
+fn a_broken_fixed_picture_keeps_the_old_look_and_the_good_one_is_taken(backend: &str) {
+    let dir = scratch("fixed_broken", backend);
+    fs::write(dir.join("fixed.png"), EXAMPLE_PILL).expect("the picture is written");
+    let shell = Shell::start(&dir, &fixed_picture_bar(), backend);
+
+    fs::write(dir.join("fixed.png"), b"not a picture").expect("the broken picture is written");
+    shell.wait_for(|| shell.status()["pending"] == true, "the edit is seen");
+    shell.call("clock.advance", json!({"by": 100}));
+    shell.wait_for(|| shell.status()["ok"] == false, "the check reports the picture");
+    let status = shell.status();
+    assert_eq!(status["generation"], 1, "the running version stays: {status}");
+    assert_eq!(status["diagnostics"][0]["code"], "E0336", "{status}");
+    assert_eq!(shell.picture(), Some(("ready".to_string(), (12.0, 12.0))), "the old picture stays");
+
+    fs::write(dir.join("fixed.png"), OK_PICTURE).expect("the good picture is written");
+    shell.reload();
+    assert_eq!(shell.status()["generation"], 2, "the good version is taken");
+    assert_eq!(shell.picture(), Some(("ready".to_string(), (2.0, 2.0))), "the good picture is shown");
+}
+
+/// B2: an edit of a computed picture is read again by the worker, without a reload: the old picture stays until the new
+/// one is ready, and it is never `loading` in between.
+fn a_changed_computed_picture_is_read_again_without_a_reload(backend: &str) {
+    let dir = scratch("computed_edit", backend);
+    fs::write(dir.join("pic.png"), EXAMPLE_PILL).expect("the picture is written");
+    let shell = Shell::start(&dir, &computed_picture_bar("pic.png"), backend);
+    shell.wait_for(|| shell.picture() == Some(("ready".to_string(), (12.0, 12.0))), "the picture is ready");
+
+    fs::write(dir.join("pic.png"), OK_PICTURE).expect("the picture is edited");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let picture = shell.picture().expect("the picture is shown");
+        assert_ne!(picture.0, "loading", "{backend}: the old picture stays until the new one is ready");
+        if picture == ("ready".to_string(), (2.0, 2.0)) {
+            break;
+        }
+        assert!(Instant::now() < deadline, "{backend}: the new picture is shown");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(shell.status()["generation"], 1, "no reload ran");
+}
+
+/// B2: a computed picture outside the project is read again too: its directory is watched while the picture is shown.
+fn a_changed_computed_picture_outside_the_project_is_read_again(backend: &str) {
+    let dir = scratch("computed_outside", backend);
+    let outside = dir.with_extension("outside");
+    let _ = fs::remove_dir_all(&outside);
+    fs::create_dir_all(&outside).expect("a directory outside the project");
+    let file = outside.join("pic.png");
+    fs::write(&file, EXAMPLE_PILL).expect("the picture is written");
+    let shell = Shell::start(&dir, &computed_picture_bar(&file.display().to_string()), backend);
+    shell.wait_for(|| shell.picture() == Some(("ready".to_string(), (12.0, 12.0))), "the picture is ready");
+
+    fs::write(&file, OK_PICTURE).expect("the picture is edited");
+    shell.wait_for(|| shell.picture() == Some(("ready".to_string(), (2.0, 2.0))), "the new picture is shown");
+    assert_eq!(shell.status()["generation"], 1, "no reload ran");
+    fs::remove_dir_all(&outside).expect("the directory outside is removed");
+}
+
+/// A computed picture in a hidden directory of the project is read again too: the project watch leaves hidden
+/// directories out, so its directory is watched while the picture is shown.
+fn a_changed_computed_picture_in_a_hidden_directory_is_read_again(backend: &str) {
+    let dir = scratch("computed_hidden", backend);
+    fs::create_dir_all(dir.join(".cache")).expect("a hidden directory");
+    fs::write(dir.join(".cache/pic.png"), EXAMPLE_PILL).expect("the picture is written");
+    let shell = Shell::start(&dir, &computed_picture_bar(".cache/pic.png"), backend);
+    shell.wait_for(|| shell.picture() == Some(("ready".to_string(), (12.0, 12.0))), "the picture is ready");
+
+    fs::write(dir.join(".cache/pic.png"), OK_PICTURE).expect("the picture is edited");
+    shell.wait_for(|| shell.picture() == Some(("ready".to_string(), (2.0, 2.0))), "the new picture is shown");
+    assert_eq!(shell.status()["generation"], 1, "no reload ran");
+}
+
+/// B2: a computed picture whose file is missing fails, and is read again when the file appears.
+fn a_computed_picture_that_is_missing_is_read_when_the_file_appears(backend: &str) {
+    let dir = scratch("computed_late", backend);
+    let shell = Shell::start(&dir, &computed_picture_bar("late.png"), backend);
+    shell.wait_for(|| shell.picture().is_some_and(|p| p.0 == "failed"), "the missing picture fails");
+    assert_eq!(shell.w0017_count(), 1, "the failure is reported once");
+
+    fs::write(dir.join("late.png"), EXAMPLE_PILL).expect("the file appears");
+    shell.wait_for(|| shell.picture() == Some(("ready".to_string(), (12.0, 12.0))), "the picture is read");
+    assert_eq!(shell.status()["generation"], 1, "no reload ran");
+}
+
+/// B2: a computed picture that is broken fails once for each change of its file, and the good version after it is
+/// shown.
+fn a_broken_computed_picture_fails_once_per_change_and_the_good_one_is_taken(backend: &str) {
+    let dir = scratch("computed_broken", backend);
+    fs::write(dir.join("pic.png"), EXAMPLE_PILL).expect("the picture is written");
+    let shell = Shell::start(&dir, &computed_picture_bar("pic.png"), backend);
+    shell.wait_for(|| shell.picture() == Some(("ready".to_string(), (12.0, 12.0))), "the picture is ready");
+
+    fs::write(dir.join("pic.png"), b"not a picture").expect("the broken picture is written");
+    shell.wait_for(|| shell.picture().is_some_and(|p| p.0 == "failed"), "the broken picture fails");
+    assert_eq!(shell.w0017_count(), 1, "the first change fails once");
+
+    fs::write(dir.join("pic.png"), b"still not a picture").expect("the picture is changed again");
+    shell.wait_for(|| shell.w0017_count() == 2, "the next change fails once more");
+
+    fs::write(dir.join("pic.png"), OK_PICTURE).expect("the good picture is written");
+    shell.wait_for(|| shell.picture() == Some(("ready".to_string(), (2.0, 2.0))), "the good picture is shown");
+    assert_eq!(shell.status()["generation"], 1, "no reload ran");
+}
+
+/// B3: a computed picture that is still shown is kept over a new generation: the new generation shows it ready at once.
+fn a_computed_picture_is_kept_over_a_source_reload(backend: &str) {
+    let dir = scratch("computed_kept", backend);
+    fs::write(dir.join("pic.png"), EXAMPLE_PILL).expect("the picture is written");
+    let shell = Shell::start(&dir, &computed_picture_bar("pic.png"), backend);
+    shell.wait_for(|| shell.picture() == Some(("ready".to_string(), (12.0, 12.0))), "the picture is ready");
+
+    shell.reload_after(&computed_picture_bar("pic.png").replace("Counter {}", "Counter {}, Text { text = \"more\" }"));
+    assert_eq!(shell.status()["generation"], 2, "the reload ran");
+    assert_eq!(
+        shell.picture(),
+        Some(("ready".to_string(), (12.0, 12.0))),
+        "the picture is ready in the new generation"
+    );
+}
+
+/// M7-12: `--no-reload` turns off the reload of the fixed pictures and the re-read of the computed ones.
+fn no_reload_turns_the_pictures_off(backend: &str) {
+    let dir = scratch("no_reload_pictures", backend);
+    fs::write(dir.join("pic.png"), EXAMPLE_PILL).expect("the picture is written");
+    fs::write(dir.join("fixed.png"), EXAMPLE_PILL).expect("the fixed picture is written");
+    let shell = Shell::start_with(&dir, &computed_picture_bar("pic.png"), backend, &["--no-reload"]);
+    shell.wait_for(|| shell.picture() == Some(("ready".to_string(), (12.0, 12.0))), "the picture is ready");
+
+    fs::write(dir.join("pic.png"), OK_PICTURE).expect("the picture is edited");
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(shell.picture(), Some(("ready".to_string(), (12.0, 12.0))), "the picture is not read again");
+    assert_eq!(shell.status()["pending"], false, "no change is seen");
+    assert_eq!(shell.status()["generation"], 1);
+}
+
 on_both_backends!(
     an_edit_of_a_text_shows_in_the_next_tree,
     reload_runs_at_once_without_the_debounce,
@@ -803,4 +1250,20 @@ on_both_backends!(
     a_reload_of_one_file_of_the_example_bar_is_fast,
     scripted_niri_events_and_the_fake_log_go_on_across_a_reload,
     a_reload_compiles_only_what_the_edit_changes,
+    a_shader_added_by_an_edit_is_shown_after_the_reload,
+    a_shader_file_edit_shows_the_new_look_and_keeps_the_state,
+    a_faulty_shader_file_keeps_the_old_look_and_reports_the_diagnostic,
+    a_deleted_shader_file_keeps_the_old_look_and_reports_the_diagnostic,
+    a_changed_params_of_a_shader_file_is_reported_in_the_program,
+    a_fixed_picture_edit_reloads_and_keeps_the_state,
+    a_font_file_change_reloads_when_the_program_uses_font,
+    a_font_file_change_is_no_reload_without_font,
+    a_broken_fixed_picture_keeps_the_old_look_and_the_good_one_is_taken,
+    a_changed_computed_picture_is_read_again_without_a_reload,
+    a_changed_computed_picture_outside_the_project_is_read_again,
+    a_changed_computed_picture_in_a_hidden_directory_is_read_again,
+    a_computed_picture_that_is_missing_is_read_when_the_file_appears,
+    a_broken_computed_picture_fails_once_per_change_and_the_good_one_is_taken,
+    a_computed_picture_is_kept_over_a_source_reload,
+    no_reload_turns_the_pictures_off,
 );

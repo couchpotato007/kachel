@@ -69,7 +69,11 @@ component Calendar({close})
         Shadow({x = 0px, y = 20px, blur = 25px, spread = -5px, color = #0000001a}),
         Gradient(Down, [#3b4252ff, #2e3440ff]),
       ],
-      Text { text = time.format(now, "%B %Y"), id = "calendar-title", weight = 700, size = 14px, color = #eceff4ff, align_self = Center },
+      -- The title dissolves in and out with the calendar: its effect fades the picture, and its motion gives the amount (#174).
+      Text { text = time.format(now, "%B %Y"), id = "calendar-title", weight = 700, size = 14px, color = #eceff4ff, align_self = Center,
+        effect = Shader("fade.wgsl", {amount = 1.0}),
+        starting = { effect = Shader("fade.wgsl", {amount = 0.0}) ~ Linear(200ms) },
+        exiting = { effect = Shader("fade.wgsl", {amount = 0.0}) ~ Linear(200ms) } },
       Row {
         gap = 2px,
         for name in ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"] key name do

@@ -359,8 +359,8 @@ tracked as a dependency (section 10). A source is opened inside a component (own
 
 ### 9.4 niri (normative for M2)
 Through the IPC socket (`$NIRI_SOCKET`, JSON event stream), using the `niri-ipc` crate. M2 needs sources for outputs,
-workspaces, windows and the focused window, and actions to focus a workspace and a window. The exact API is fixed in
-the M2 tickets.
+workspaces, windows and the focused window, and actions to focus a workspace and a window and to start a program
+(`spawn`, ADR 0082). The exact API is fixed in the M2 tickets.
 
 ## 10. UI and reactivity (normative for M2)
 
@@ -419,7 +419,8 @@ when layout or animation needs them.
 ### 10.4 Frame model
 Per frame, in order: source events and handlers → binding updates → layout → render. Layout and scene mutation during
 render are forbidden. Only surfaces with damage are rendered; an idle shell renders nothing. A hover, a press and a running
-motion are drawn from the render tree without the program (ADR 0078).
+motion are drawn from the render tree without the program (ADR 0078). From M7 on the render tree has its own thread on a
+display (10.8).
 
 ### 10.5 Rendering (M2)
 M2 renders on the CPU into `wl_shm` buffers, with the same rasterizer that `kachel render` uses headless, and with
@@ -445,13 +446,34 @@ ADR 0076, 0077 and 0078. It replaces the style utilities, the motion package and
   values. `Row`, `Column` and `Box` are flex containers; a child of a `Box` can be placed with `place`, `x` and `y`.
 - **Paint.** `paint: [Paint]` is painted from the first entry to the last, inside the element's box with its `radius`; a shadow
   is painted outside it. Paints take no room in the layout.
-- **Text values** `color`, `size` and `weight` are inherited; nothing else is.
+- **Text values** `color`, `size`, `weight` and `font` (M7-13) are inherited; nothing else is.
 - **Modifiers.** `hover`, `pressed`, `starting` and `exiting` are blocks of properties that replace the base values.
 - **Motion.** `value ~ motion` at a property, a modifier entry or an argument of a paint in a `paint` list; elsewhere `E0327`.
   The grammar gains `motion_expr = pipe_expr ["~" pipe_expr]` as the value of an entry, a modifier entry or a paint's argument.
 - **Render tree.** A frame computes only what moves and runs no program code.
 - **Inspectable.** The scene JSON shows each node's `paint` stack, its `modifiers` with the active ones marked, its `computed`
   values with `inherited` marks, and its `animations` with property paths such as `paint[0].color`.
+
+### 10.8 Freedom (normative for M7)
+ADR 0078 and 0079, with the details in both; spec issue #151.
+
+- **Render thread.** On a display, layout, motion, modifiers, hit testing and the GPU have a thread of their own that never waits for the
+  program in a frame. Program code stays single-threaded and handles events in the order they were made. An event whose element is
+  gone when it is delivered is dropped. Headless, both sides take turns on one thread, and every step runs to completion.
+- **Shaders.** `Shader("gloss.wgsl", {strength = 0.5})` is a paint. The file has a function
+  `paint(in: Input, p: Params) -> vec4f` and the struct `Params`, which is checked against the record; a paint without
+  parameters, `paint(in: Input) -> vec4f`, is allowed too. `Input` has `pos`, `size`, `scale`,
+  `time` and `pointer`. Colors are premultiplied. A `float`, a `Length` and a `Color` of the record can glide with `~`.
+- **Effects.** `effect = Shader("dissolve.wgsl", {amount = 0.3}, {margin = 12px})` changes the picture of an element with its children. The
+  file has `effect(in: Input, p: Params) -> vec4f` and reads the picture with `content(pos)`. Layout and hit testing do not change.
+- **Images.** `Image("start.png", {slice = 6px, fit = Contain})` is a paint, for PNG and SVG. `fit` is `Stretch` (default), `Contain` or
+  `Cover`. A literal path is checked; a computed one is loaded in the background and is empty until then.
+- **Fonts.** `font = "Name"` is an inherited text value: a font of the project's `fonts/`, else of the system, else the bundled one.
+  On a display system fonts fill in for missing characters. Headless only project and bundled fonts count.
+- **Paths** of shaders and images are relative to the project root.
+- **Cost.** Pipelines, decoders and font files are loaded at first use; a surface keeps drawing only for a motion or a visible
+  shader that reads `in.time`.
+- **Inspectable.** The scene JSON shows shaders, effects and images with their parameters and state, and the font used.
 
 ## 11. Tooling and agent interfaces
 

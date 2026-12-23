@@ -9,10 +9,40 @@ component of the root package to a PNG and writes the scene next to it as `FILE.
 std/json mapping; omitted props take their defaults.
 Rendering uses wgpu (ADR 0037, ADR 0060). Headless it needs a Vulkan device: lavapipe through `VK_ICD_FILENAMES`, as the devshell sets it; without one the command stops with E0028; E0029 when the frame is too small or too large for the GPU.
 
+## Pictures on the worker
+
+A computed `Image` path is read on a worker thread (`styles.md` "Images"). A picture that cannot be shown prints
+`warning[W0017]` on stderr, once per path and per change of its file; `kachel explain W0017` says what to do. The worker
+thread never holds up the exit of the process. On a fake clock (`--fake time=FILE`) the frame waits for the reads of the
+pictures before it is drawn, so a golden run is the same every time; a read held up by a FIFO that nothing writes holds
+such a run too.
+
+A picture file changes while the shell runs: a computed picture is read again, without a reload, and the old picture
+stays until the new one is ready. A fixed picture's file is a reload, as a shader file is. The next generation shows the
+pictures the last one had ready. `--no-reload` turns both off.
+
+## Fonts
+
+A `font` that no face of `fonts/` has is `warning[W0018]` at the literal, with the similar names; a computed one prints
+W0018 on stderr once per name. A file in `fonts/` that is not a font is `warning[W0019]`, once, with its name and the reason.
+`kachel explain W0018` and `kachel explain W0019` say what to do. A name that is a system font (`styles.md` "System
+fonts") is found only on the machine that runs `check`: the same program on another machine may give W0018 for it. A
+font file that changes is a reload when the program uses `font`, and `--no-reload` turns it off (`styles.md` "Fonts").
+
 ## Hot reload
 
 A shell reloads when its project changes (SPEC 10.6, ADR 0034). From its first surface on, `kachel run` watches the
-`.kl` files and checks them again 100 ms after the last change.
+project and checks it again 100 ms after the last change. Which files count (ADR 0079, `kachel-ir` `watch.rs`):
+
+- A `.kl` or `.wgsl` file that is written, made or removed: a reload, whether a program names the `.wgsl` file or not.
+- A directory that is made or removed, or an overflow of the watch queue: a reload.
+- A `.ttf` or `.otf` file directly in `fonts/`: a reload when the program uses `font`.
+- The file of a fixed `Image` path: a reload.
+- The file of a computed `Image` path that is written or moved in: read again, without a reload. Its removal is no read.
+- Any other file (a `.txt`, a picture no program names, a font in a subfolder): nothing.
+
+A faulty `.wgsl` file is a failed check like a faulty `.kl` file: its diagnostic (E0337, E0340) names the file, and the
+running look stays (ADR 0079).
 - No errors: `main` runs again in a new generation; a bar on the same output and anchor is the same surface.
 - A component keeps its `state` by value if its path (`Bar/Counter`, `[key]` for a `for` item), name and printed type
   are unchanged, and every enum the type reaches (its name, variants and payload types) matches; an enum that gains or
@@ -23,6 +53,7 @@ A shell reloads when its project changes (SPEC 10.6, ADR 0034). From its first s
 - The JIT keeps its compiled code across reloads: a reload compiles only the functions whose keys are new or changed
   (`reload.status` `"compiled"`).
 - The fake clock and the fake niri (`--fake`) go on across a reload: the virtual time and the scripted events continue.
+- The pictures that are read or failed are kept across a reload; a picture being read is read again.
 - `kachel inspect ... reload.status` gives `{"generation", "pending", "ok", "diagnostics", "ms", "compiled"}`: `ms` is
   the time of the last reload (from the debounce to the start of the new `main`), `compiled` the instances it compiled
   on the JIT (`null` on the interpreter); both are `null` before the first reload. `--no-reload` turns the reload off.
@@ -66,6 +97,12 @@ A surface that did not change and does not move is not drawn and not listed:
 
 ```
 {"t":1234,"wall_us":812.4,"cpu_us":640.1,"present_us":35.2,"surfaces":[{"name":"bar-DP-1","layout":"reused","presented":false,"nodes":0},{"name":"panel-1","layout":"full","presented":true,"nodes":3}]}
+
+Each surface entry also has `"texture"`: how its panel was drawn as a texture (M7-05, ADR 0078). `none` means the frame
+draws the panel as it always did (no motion, or a motion other than a slide of its `translate_x`, `translate_y` or
+`opacity` at 0 or 1). `drawn` means the content of the panel was painted once into a layer (a new one, because the
+content changed or the slide started), and `moved` means the same layer is moved by the frame: its content did not
+change. Bars are always `none`. The first frame after a slide is `none`, and the GPU frees the layer then.
 ```
 
 Without the variable nothing is timed. A file that cannot be written prints W0016 once and the run goes on without the log.

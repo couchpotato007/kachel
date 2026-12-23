@@ -4,8 +4,12 @@
 pub mod gpu;
 pub mod paint;
 
+mod image;
+
 pub use gpu::Gpu;
-pub use paint::{line_height, text_size, Command, DrawList, Measure, Painter};
+pub use paint::{
+    line_height, text_faces, text_size, text_size_pieces, Command, DrawList, Measure, Painter, Pieces, TextFace,
+};
 
 pub use cosmic_text::FontSystem;
 
@@ -193,12 +197,41 @@ pub fn with_gpu<R>(
     })
 }
 
+/// The largest side of a texture the device of this thread allows, once its GPU exists (M7-12); None before that.
+pub fn texture_limit() -> Option<u32> {
+    GPU.with(|slot| match slot.borrow().as_ref() {
+        Some(Ok(gpu)) => Some(gpu.texture_limit()),
+        _ => None,
+    })
+}
+
+/// Frees the layer textures of the GPU of this thread that are gone (ADR 0078, M7-05). It makes no GPU: a thread
+/// that has drawn nothing has no textures to free.
+pub fn free_layers() {
+    GPU.with(|slot| {
+        if let Some(Ok(gpu)) = slot.borrow_mut().as_mut() {
+            gpu.free_layers();
+        }
+    });
+}
+
 /// The bundled faces (DejaVu Sans regular and bold, see `fonts/LICENSE`). They are the only fonts the renderer loads.
 pub const FONT_DATA: &[u8] = include_bytes!("../fonts/DejaVuSans.ttf");
 /// The bold face of the bundled family (weight 700, ADR 0033).
 pub const FONT_DATA_BOLD: &[u8] = include_bytes!("../fonts/DejaVuSans-Bold.ttf");
 /// The family name of the bundled face, as stored in the font.
 pub const FONT_FAMILY: &str = "DejaVu Sans";
+
+/// The character coverage of the bundled faces: the regular one, and the bold one when `bold` (M7-14). Read once.
+pub fn bundled_coverage(bold: bool) -> std::sync::Arc<kachel_font::coverage::Coverage> {
+    static FACES: OnceLock<[std::sync::Arc<kachel_font::coverage::Coverage>; 2]> = OnceLock::new();
+    let faces = FACES.get_or_init(|| {
+        let regular = kachel_font::coverage::of_bytes(FONT_DATA, 0).unwrap_or_default();
+        let bold = kachel_font::coverage::of_bytes(FONT_DATA_BOLD, 0).unwrap_or_default();
+        [std::sync::Arc::new(regular), std::sync::Arc::new(bold)]
+    });
+    faces[usize::from(bold)].clone()
+}
 
 /// A rendered surface: `width` x `height` device pixels, premultiplied RGBA8, row-major, without padding.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -242,7 +275,8 @@ fn demultiply(pixels: &[u8]) -> Vec<u8> {
         }
         for &c in &px[..3] {
             // Round half up: (2 * c * 255 + a) / (2 * a) is c * 255 / a rounded to the nearest integer.
-            out.push(((2 * c as u32 * 255 + a) / (2 * a)) as u8);
+            // A colour above its alpha (not a valid premultiplied pixel) stops at 255 instead of wrapping.
+            out.push(((2 * c as u32 * 255 + a) / (2 * a)).min(255) as u8);
         }
         out.push(px[3]);
     }
@@ -276,6 +310,59 @@ pub fn font_system() -> FontSystem {
     db.load_font_data(FONT_DATA.to_vec());
     db.load_font_data(FONT_DATA_BOLD.to_vec());
     FontSystem::new_with_locale_and_db("en-US".into(), db)
+}
+
+/// The start of the family name that a face of a project file has in the database.
+const FILE_FAMILY: &str = "kachel-file:";
+
+/// The face of `face` in the database of `fs`, for a text to draw in: the file is read once, when a text first uses it.
+/// `None` when the file cannot be read, and the text is then drawn in the bundled font.
+///
+/// The face is in the database under a family name of its own, made from its file, and as an upright face of normal
+/// width: so a text gets exactly this file, also when its family is named like the bundled one or has only an italic
+/// face. A project face is read into memory, so the file may change later. A system face (`mapped`) is loaded by its
+/// path with `load_font_file`, which keeps the file as the source of the face and maps it: a package replaces a system
+/// font by a rename, which leaves the mapping intact. The database clears the match cache of the font system
+/// (cosmic-text `db_mut`), so a match made before a load is not kept.
+pub fn typeface(fs: &mut FontSystem, face: Option<&kachel_font::Face>, weight: u16) -> Option<TextFace> {
+    let face = face?;
+    let family = format!("{FILE_FAMILY}{}#{}", face.path.display(), face.index);
+    let loaded = fs.db().faces().find(|info| info.families.iter().any(|(name, _)| *name == family)).map(|info| info.id);
+    let id = match loaded {
+        Some(id) => id,
+        None => {
+            // A system face is mapped (its file is not a memory of this process); a project face is read.
+            let mut file = fontdb::Database::new();
+            if face.mapped {
+                file.load_font_file(&face.path).ok()?;
+            } else {
+                let bytes = std::fs::read(&face.path).ok()?;
+                file.load_font_data(bytes);
+            }
+            let mut info = file.faces().find(|info| info.index == face.index)?.clone();
+            info.families = vec![(family.clone(), fontdb::Language::English_UnitedStates)];
+            info.style = fontdb::Style::Normal;
+            info.stretch = fontdb::Stretch::Normal;
+            info.weight = fontdb::Weight(face.weight);
+            fs.db_mut().push_face_info(info)
+        }
+    };
+    // A variable font draws the weight that the text asks for, a static one its own.
+    Some(TextFace { family, weight: face.weight_for(weight), id })
+}
+
+/// Forgets the faces that were read from project files: a new generation of the program reads them again, as they may
+/// have changed (M7-13). The faces get new ids, so the texts that were shaped in the old ones are not used again.
+pub fn forget_typefaces(fs: &mut FontSystem) {
+    let files: Vec<fontdb::ID> = fs
+        .db()
+        .faces()
+        .filter(|info| info.families.iter().any(|(name, _)| name.starts_with(FILE_FAMILY)))
+        .map(|info| info.id)
+        .collect();
+    for id in files {
+        fs.db_mut().remove_face(id);
+    }
 }
 
 /// A pixel where two renders differ: its position (x, y) and its straight RGBA on each side.
@@ -327,6 +414,13 @@ pub(crate) fn use_lavapipe() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A colour larger than its alpha (a premultiplied pixel that is brighter than it is opaque) is at most 255 when
+    /// demultiplied: the quotient was truncated to 8 bits, and 510 wrapped to 254.
+    #[test]
+    fn a_colour_above_its_alpha_demultiplies_to_255_and_does_not_wrap() {
+        assert_eq!(demultiply(&[200, 200, 200, 100]), vec![255, 255, 255, 100]);
+    }
 
     /// A thread that rendered on the GPU ends without a panic: its GPU is dropped while the thread-local storage is being
     /// destroyed, which wgpu does not allow (the golden run of M4-10 panicked there). With lavapipe the render must work.

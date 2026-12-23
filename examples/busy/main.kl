@@ -1,0 +1,37 @@
+import "kachel/shell"
+import "kachel/palette" as p
+
+-- A check by eye (#182, ADR 0078): press "start", which moves the green box, then "block", which computes for about two
+-- seconds in its handler. The box glides on and the buttons still light up under the pointer meanwhile; the count changes
+-- when the handler is done.
+component Knob({text = "", on_click = fn() end})
+  Box { on_click, padding = 4px, radius = 6px, paint = [Fill(p.slate_700)] ~ Linear(200ms),
+    hover = { paint = [Fill(p.sky_500)] },
+    Text { text, color = #ffffff },
+  }
+end
+
+component Bar({output})
+  state wide = false
+  state rounds = 0
+  Row { gap = 12px, padding = 2px,
+    Knob { text = "start", on_click = fn() wide = not wide end },
+    Knob { text = "block", on_click = fn()
+      var i = 0
+      var n = 0
+      while i < 300000000 do
+        n = (n * 31 + i) % 1000003
+        i = i + 1
+      end
+      rounds = rounds + (if n >= 0 then 1 else 0 end)
+    end },
+    Knob { text = "hover me" },
+    Text { text = "blocked {rounds} times", color = #ffffff },
+    Box { width = 24px, height = 24px, radius = 6px, paint = [Fill(p.emerald_500)],
+      translate_x = if wide then 500px else 0px end ~ Linear(10s) },
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 34px}, Bar {output = o.name}) end)
+end

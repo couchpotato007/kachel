@@ -1,8 +1,13 @@
-//! The motion of a shell (ADR 0067, ADR 0068, ADR 0077). What animates: the fields with a `~` motion (`$motion:` props, ADR
-//! 0077), the lifecycle blocks (`starting` and `exiting`) and the paint stacks. A field that animates goes from the value it
-//! shows to a new target on the frame clock of its surface. `Motion` keeps, per surface and per node identity (#112), the
-//! target of each animated field and the run towards it. `Motion::step` runs after `layout` and before `paint`: it writes the
-//! shown values into the computed values and the running animations into the node's `animations` (the scene's `animations`).
+//! The motion of a shell (ADR 0067, ADR 0068, ADR 0077). What animates: the fields with a `~` motion (`$motion:` props,
+//! ADR
+//! 0077), the lifecycle blocks (`starting` and `exiting`) and the paint stacks. A field that animates goes from the
+//! value it
+//! shows to a new target on the frame clock of its surface. `Motion` keeps, per surface and per node identity (#112),
+//! the
+//! target of each animated field and the run towards it. `Motion::step` runs after `layout` and before `paint`: it
+//! writes the
+//! shown values into the computed values and the running animations into the node's `animations` (the scene's
+//! `animations`).
 //!
 //! Colours are interpolated in OKLab, premultiplied by alpha (Björn Ottosson's matrices, sRGB transfer functions).
 
@@ -11,10 +16,11 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use crate::look::{Look, Site};
-use crate::paint::{self, PaintItem};
+use crate::paint::{self, EffectItem, PaintItem};
 use crate::style::node_has_modifier;
 use crate::style::{self, Computed, Easing, ModifierKind, State};
 use crate::{Kind, Node};
+use kachel_render::paint::ShaderValue;
 
 /// The interval between the frames of an animation in a headless run, in ms of fake time (ADR 0067).
 pub const FRAME_MS: i64 = 16;
@@ -136,7 +142,8 @@ impl Field {
         })
     }
 
-    /// Writes `value` into the field of `c`. The value has the kind of the field (a colour for a colour, else a length).
+    /// Writes `value` into the field of `c`. The value has the kind of the field (a colour for a colour, else a
+    /// length).
     fn set(self, c: &mut Computed, value: Value) {
         match (self, value) {
             (Field::Color, Value::Color(x)) => c.color = x,
@@ -171,21 +178,26 @@ impl Field {
 pub enum Value {
     Color([u8; 4]),
     Length(f32),
+    /// A float parameter of a shader (M7-07): a plain number, as the opacity is.
+    Float(f32),
 }
 
 impl Value {
-    /// The value as the scene shows it: `#rrggbbaa` for a colour, `12.5px` for a length, `0.5` for the opacity and `1` for
+    /// The value as the scene shows it: `#rrggbbaa` for a colour, `12.5px` for a length, `0.5` for the opacity and `1`
+    /// for
     /// the scale (plain numbers).
     pub fn text(self, field: Option<Field>) -> String {
         match self {
             Value::Color(color) => crate::style::hex(color),
             Value::Length(x) if matches!(field, Some(Field::Opacity | Field::Scale)) => x.to_string(),
+            Value::Float(x) => x.to_string(),
             Value::Length(x) => format!("{x}px"),
         }
     }
 }
 
-/// A colour or length of a node that a driver or a lifecycle block runs on, as the scene shows it: the field, the values it goes
+/// A colour or length of a node that a driver or a lifecycle block runs on, as the scene shows it: the field, the
+/// values it goes
 /// between, how far it is (a fraction of its duration) and its kind.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Animation {
@@ -264,7 +276,8 @@ fn unpremultiplied(p: [f64; 4]) -> [u8; 4] {
     [r, g, b, (alpha * 255.0).round().clamp(0.0, 255.0) as u8]
 }
 
-/// The progress of an easing curve at the time fraction `t`: a cubic bezier from (0, 0) to (1, 1) with the control points of
+/// The progress of an easing curve at the time fraction `t`: a cubic bezier from (0, 0) to (1, 1) with the control
+/// points of
 /// the curve, found by Newton's method on x(u) = t with a bisection fallback. The linear curve is `t` itself.
 pub fn ease(easing: Easing, t: f64) -> f64 {
     let t = t.clamp(0.0, 1.0);
@@ -337,12 +350,15 @@ impl Tween {
     }
 }
 
-/// A spring (ADR 0068): an analytic damped oscillator of mass 1 whose distance to the target is its position. A value has
+/// A spring (ADR 0068): an analytic damped oscillator of mass 1 whose distance to the target is its position. A value
+/// has
 /// one coordinate (a length) or four (a colour, premultiplied OKLab and alpha, ADR 0067); each coordinate is one spring
-/// channel with the same parameters. The run starts from the position and velocity the value had when it was retargeted.
+/// channel with the same parameters. The run starts from the position and velocity the value had when it was
+/// retargeted.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Spring {
-    /// The target in coordinates, and the position relative to it (`x0`) and the velocity (`v0`) at the start of the run.
+    /// The target in coordinates, and the position relative to it (`x0`) and the velocity (`v0`) at the start of the
+    /// run.
     goal: [f64; 4],
     x0: [f64; 4],
     v0: [f64; 4],
@@ -357,7 +373,7 @@ struct Spring {
 /// The coordinates of a value: the value itself for a length, the premultiplied OKLab channels for a colour.
 fn coords(value: Value) -> [f64; 4] {
     match value {
-        Value::Length(x) => [f64::from(x), 0.0, 0.0, 0.0],
+        Value::Length(x) | Value::Float(x) => [f64::from(x), 0.0, 0.0, 0.0],
         Value::Color(c) => premultiplied(c),
     }
 }
@@ -421,7 +437,8 @@ impl Spring {
         value_of(self.colour, self.at(now).0)
     }
 
-    /// Settled (ADR 0068): every channel is within 0.01 px (0.0005 for an OKLab or alpha channel) of the target and slower
+    /// Settled (ADR 0068): every channel is within 0.01 px (0.0005 for an OKLab or alpha channel) of the target and
+    /// slower
     /// than 0.1 px/s (0.005 per second), or 10 durations have passed. Then the target is shown and the run ends.
     fn settled(&self, now: i64) -> bool {
         if self.elapsed_ms(now) as f64 >= 10.0 * self.duration_ms as f64 {
@@ -436,7 +453,8 @@ impl Spring {
     }
 }
 
-/// The run of the paint stack of a node as the scene shows it (M6-07): its mode (`glide` or `fade`), how far it is and the
+/// The run of the paint stack of a node as the scene shows it (M6-07): its mode (`glide` or `fade`), how far it is and
+/// the
 /// kind of its driver (`tween` or `spring`).
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct PaintRun {
@@ -445,7 +463,8 @@ pub(crate) struct PaintRun {
     pub(crate) kind: &'static str,
 }
 
-/// How a paint stack changes to its new target (M6-07): a glide goes layer by layer from the values shown, a fade shows the
+/// How a paint stack changes to its new target (M6-07): a glide goes layer by layer from the values shown, a fade shows
+/// the
 /// layers shown at the change with their alphas fading out while the target's layers fade in.
 #[derive(Debug, Clone, PartialEq)]
 enum StackMode {
@@ -461,7 +480,8 @@ enum Clock {
 }
 
 impl Clock {
-    /// The progress at `now`: the eased fraction of a tween, or `1 - x` of a spring. It is 0 until the delay has passed.
+    /// The progress at `now`: the eased fraction of a tween, or `1 - x` of a spring. It is 0 until the delay has
+    /// passed.
     fn progress(&self, now: i64) -> f64 {
         match self {
             Clock::Tween(t) => ease(t.easing, t.fraction(now)),
@@ -469,7 +489,8 @@ impl Clock {
         }
     }
 
-    /// The progress the scene lists, as for every other animation (`Run::progress`): the linear fraction of the duration, rounded
+    /// The progress the scene lists, as for every other animation (`Run::progress`): the linear fraction of the
+    /// duration, rounded
     /// to 3 decimals (a spring's is capped at 1).
     fn scene_progress(&self, now: i64) -> f64 {
         let fraction = match self {
@@ -494,21 +515,47 @@ impl Clock {
     }
 }
 
-/// A run of the paint stack of a node (M6-07, M6-07c): its mode, the clock of the stack's driver (none when only arguments
+/// Which stack a run belongs to (#174): the paint stack of a node, or its `effect`, which is a stack of at most one
+/// shader
+/// layer. Both run the same code; the effect differs only where `start_stack` says (a jump, not a cross-fade).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum StackKind {
+    Paint,
+    Effect,
+}
+
+impl StackKind {
+    /// The prop the stack is read from: `paint` or `effect`.
+    fn prop(self) -> &'static str {
+        match self {
+            StackKind::Paint => "paint",
+            StackKind::Effect => "effect",
+        }
+    }
+}
+
+/// A run of the paint stack of a node (M6-07, M6-07c): its mode, the clock of the stack's driver (none when only
+/// arguments
 /// glide), and the clock of each argument of a layer that glides under its own driver (`args`, layer, name, clock).
 #[derive(Debug, Clone, PartialEq)]
 struct StackRun {
     mode: StackMode,
     clock: Option<Clock>,
-    args: Vec<(usize, &'static str, Clock)>,
+    args: Vec<(usize, String, Clock)>,
+    /// Reduce Motion (#124) holds for this run: a shader's length jumps (M7-07, ADR 0079).
+    reduced: bool,
+    /// The stack is the `effect` of the node (#174): its arguments are animated as `effect.ARG`.
+    kind: StackKind,
 }
 
 /// The driver of an argument of a paint layer (M6-07c): the layer, the argument's name and its driver.
-type ArgDriver = (usize, &'static str, Driver);
+type ArgDriver = (usize, String, Driver);
 
 impl StackRun {
-    /// The layers shown at `now`, each with its alpha. A glide shows the interpolated stack at full alpha; a fade shows the
-    /// `from` layers at `a * (1 - p)` and the `to` layers at `p`, with `p` clamped to 0..=1. Layers of alpha 0 are left out.
+    /// The layers shown at `now`, each with its alpha. A glide shows the interpolated stack at full alpha; a fade shows
+    /// the
+    /// `from` layers at `a * (1 - p)` and the `to` layers at `p`, with `p` clamped to 0..=1. Layers of alpha 0 are left
+    /// out.
     fn shown(&self, now: i64) -> Vec<(PaintItem, f32)> {
         match &self.mode {
             StackMode::Glide { from, to } => from
@@ -530,11 +577,12 @@ impl StackRun {
 
     /// The clock of an argument `arg` of `layer`: its own, else the stack's. None when no clock runs for it.
     fn arg_clock(&self, layer: usize, arg: &str) -> Option<Clock> {
-        let own = self.args.iter().find(|(l, a, _)| *l == layer && *a == arg).map(|(_, _, clock)| *clock);
+        let own = self.args.iter().find(|(l, a, _)| *l == layer && a == arg).map(|(_, _, clock)| *clock);
         own.or(self.clock)
     }
 
-    /// One layer of a glide at `now` (M6-07c): a fill's color and a border's width and color each have their own progress;
+    /// One layer of a glide at `now` (M6-07c): a fill's color and a border's width and color each have their own
+    /// progress;
     /// the other layers have the stack's. The two sides have the same kind (`paint::same_shape`).
     fn glide_layer(&self, layer: usize, from: &PaintItem, to: &PaintItem, now: i64) -> PaintItem {
         let one = |arg: &str| {
@@ -543,6 +591,17 @@ impl StackRun {
         };
         match from {
             PaintItem::Fill(_) => one("color"),
+            PaintItem::Shader { args, .. } => {
+                let PaintItem::Shader { args: target, .. } = to else { unreachable!("a shader glides to a shader") };
+                let values = args.iter().zip(target).map(|((name, a), (_, b))| {
+                    let jumps = self.reduced && matches!(b, ShaderValue::Length(_));
+                    let p =
+                        if jumps { 1.0 } else { self.arg_clock(layer, name).map_or(1.0, |clock| clock.progress(now)) };
+                    (name.clone(), paint::glide_value(a, b, p))
+                });
+                let PaintItem::Shader { file, shader, .. } = from else { unreachable!("matched above") };
+                PaintItem::Shader { file: file.clone(), shader: shader.clone(), args: values.collect() }
+            }
             PaintItem::Border { .. } => {
                 let (PaintItem::Border { widths, .. }, PaintItem::Border { color, .. }) = (one("width"), one("color"))
                 else {
@@ -550,6 +609,9 @@ impl StackRun {
                 };
                 PaintItem::Border { widths, color }
             }
+            // The slice of a picture glides like a length argument; under Reduce Motion it jumps (#175).
+            PaintItem::Image { .. } if self.reduced => to.clone(),
+            PaintItem::Image { .. } => one("slice"),
             _ => one(""),
         }
     }
@@ -571,22 +633,28 @@ impl StackRun {
         }
     }
 
-    /// The animations of the arguments that glide (M6-07c): `paint[K].color` or `paint[K].width` of each layer whose value
-    /// changes and whose clock runs (its own driver, else the stack's), from the value the layer has at the start of the
+    /// The animations of the arguments that glide (M6-07c): `paint[K].color` or `paint[K].width` of each layer whose
+    /// value
+    /// changes and whose clock runs (its own driver, else the stack's), from the value the layer has at the start of
+    /// the
     /// glide to its target, with the progress and the kind of that clock.
     fn arg_animations(&self, now: i64) -> Vec<Animation> {
         let StackMode::Glide { from, to } = &self.mode else { return Vec::new() };
         let mut out = Vec::new();
         for (layer, (f, t)) in from.iter().zip(to).enumerate() {
             for arg in gliding_args(f) {
-                let Some((from_value, to_value)) = arg_values(f, t, arg) else { continue };
-                if from_value == to_value {
+                let Some((from_value, to_value)) = arg_values(f, t, &arg) else { continue };
+                // A length of a shader jumps under Reduce Motion (M7-07): no run is listed for it.
+                if from_value == to_value || (self.reduced && matches!(from_value, Value::Length(_))) {
                     continue;
                 }
-                let Some(clock) = self.arg_clock(layer, arg) else { continue };
+                let Some(clock) = self.arg_clock(layer, &arg) else { continue };
                 out.push(Animation {
                     field: None,
-                    property: Cow::Owned(format!("paint[{layer}].{arg}")),
+                    property: Cow::Owned(match self.kind {
+                        StackKind::Paint => format!("paint[{layer}].{arg}"),
+                        StackKind::Effect => format!("effect.{arg}"),
+                    }),
                     from: from_value,
                     to: to_value,
                     progress: clock.scene_progress(now),
@@ -597,7 +665,8 @@ impl StackRun {
         out
     }
 
-    /// The run with the drivers it has now (`stack_frame`): a fade needs the stack's driver, a glide keeps the stack's clock
+    /// The run with the drivers it has now (`stack_frame`): a fade needs the stack's driver, a glide keeps the stack's
+    /// clock
     /// only while there is one, and keeps the arguments whose drivers are still there. None when no clock is left.
     fn kept(mut self, driver: Option<Driver>, args: &[ArgDriver]) -> Option<StackRun> {
         if driver.is_none() {
@@ -612,15 +681,27 @@ impl StackRun {
 }
 
 /// The arguments of a layer that glide (M6-07c, `elements::PAINT_ARGS`): a fill's color, a border's width and color.
-fn gliding_args(item: &PaintItem) -> &'static [&'static str] {
+fn gliding_args(item: &PaintItem) -> Vec<String> {
+    let names = |list: &[&str]| list.iter().map(|name| name.to_string()).collect();
     match item {
-        PaintItem::Fill(_) => &["color"],
-        PaintItem::Border { .. } => &["width", "color"],
-        PaintItem::Gradient { .. } | PaintItem::Shadow { .. } => &[],
+        PaintItem::Fill(_) => names(&["color"]),
+        PaintItem::Border { .. } => names(&["width", "color"]),
+        // The slice of a picture glides (#175).
+        PaintItem::Image { .. } => names(&["slice"]),
+        // The float, length and color parameters glide; an int and a bool jump (ADR 0079).
+        PaintItem::Shader { args, .. } => args
+            .iter()
+            .filter(|(_, value)| {
+                matches!(value, ShaderValue::Float(_) | ShaderValue::Length(_) | ShaderValue::Color(_))
+            })
+            .map(|(name, _)| name.clone())
+            .collect(),
+        PaintItem::Gradient { .. } | PaintItem::Shadow { .. } => Vec::new(),
     }
 }
 
-/// The values of an argument of a layer that glides, from `from` to `to`: a fill's color, a border's color, or a border's
+/// The values of an argument of a layer that glides, from `from` to `to`: a fill's color, a border's color, or a
+/// border's
 /// width (the largest of its four sides). None for another argument.
 fn arg_values(from: &PaintItem, to: &PaintItem, arg: &str) -> Option<(Value, Value)> {
     let widest = |widths: &[f32; 4]| widths.iter().copied().fold(0.0, f32::max);
@@ -632,6 +713,23 @@ fn arg_values(from: &PaintItem, to: &PaintItem, arg: &str) -> Option<(Value, Val
         (PaintItem::Border { widths: w, .. }, PaintItem::Border { widths: v, .. }, "width") => {
             Some((Value::Length(widest(w)), Value::Length(widest(v))))
         }
+        (PaintItem::Shader { args: a, .. }, PaintItem::Shader { args: b, .. }, _) => shader_arg_values(a, b, arg),
+        (PaintItem::Image { slice: a, .. }, PaintItem::Image { slice: b, .. }, "slice") => {
+            Some((Value::Length(*a), Value::Length(*b)))
+        }
+        _ => None,
+    }
+}
+
+/// The values of a float, length or color parameter of two shader paints (M7-07). None for an int, a bool, or a name
+/// that is not in both.
+fn shader_arg_values(a: &[(String, ShaderValue)], b: &[(String, ShaderValue)], arg: &str) -> Option<(Value, Value)> {
+    let find =
+        |args: &[(String, ShaderValue)]| args.iter().find(|(name, _)| name == arg).map(|(_, value)| value.clone());
+    match (find(a)?, find(b)?) {
+        (ShaderValue::Float(x), ShaderValue::Float(y)) => Some((Value::Float(x), Value::Float(y))),
+        (ShaderValue::Length(x), ShaderValue::Length(y)) => Some((Value::Length(x), Value::Length(y))),
+        (ShaderValue::Color(c), ShaderValue::Color(d)) => Some((Value::Color(c), Value::Color(d))),
         _ => None,
     }
 }
@@ -647,8 +745,10 @@ pub(crate) struct StackProp {
     exit: bool,
 }
 
-/// The stack of a node at `now` (M6-07). The first sight takes the target. A changed target starts a run under the drivers
-/// (`start_stack`); a run that is done is dropped; without a driver the stack jumps. A lifecycle run goes on while its target
+/// The stack of a node at `now` (M6-07). The first sight takes the target. A changed target starts a run under the
+/// drivers
+/// (`start_stack`); a run that is done is dropped; without a driver the stack jumps. A lifecycle run goes on while its
+/// target
 /// holds, whatever the driver (M6-08).
 fn stack_frame(
     prev: Option<&StackProp>,
@@ -657,12 +757,13 @@ fn stack_frame(
     args: &[ArgDriver],
     now: i64,
     reduced: bool,
+    kind: StackKind,
 ) -> StackProp {
     let Some(prev) = prev else {
         return StackProp { target, run: None, lifecycle: false, exit: false };
     };
     let (run, lifecycle) = if prev.target != target {
-        (start_stack(prev, &target, driver, args, now, reduced), false)
+        (start_stack(prev, &target, driver, args, now, reduced, kind), false)
     } else if prev.lifecycle {
         (prev.run.clone(), true)
     } else {
@@ -672,8 +773,10 @@ fn stack_frame(
     StackProp { target, run, lifecycle, exit: false }
 }
 
-/// The stack of a node at `now` (M6-07, M6-08). A node seen for the first time whose `starting` block has a `paint` entry runs
-/// from the `starting` stack to its own; a node that returns from its ghost (`exit`) runs from what the ghost shows to its own
+/// The stack of a node at `now` (M6-07, M6-08). A node seen for the first time whose `starting` block has a `paint`
+/// entry runs
+/// from the `starting` stack to its own; a node that returns from its ghost (`exit`) runs from what the ghost shows to
+/// its own
 /// stack under the `starting` driver. Otherwise `stack_frame`.
 fn node_stack(
     prev: Option<&StackProp>,
@@ -682,56 +785,65 @@ fn node_stack(
     args: &[ArgDriver],
     now: i64,
     reduced: bool,
+    kind: StackKind,
 ) -> StackProp {
-    let lifecycle = |from: &StackProp, kind: ModifierKind| {
-        let driver = Some(lifecycle_paint_driver(node, kind));
-        let run = start_stack(from, &target, driver, args, now, reduced).filter(|run| !run.done(now));
+    let lifecycle = |from: &StackProp, block: ModifierKind| {
+        let driver = Some(lifecycle_paint_driver(node, block, kind));
+        let run = start_stack(from, &target, driver, args, now, reduced, kind).filter(|run| !run.done(now));
         StackProp { target: target.clone(), run, lifecycle: true, exit: false }
     };
     match prev {
-        None if block_has_paint(node, ModifierKind::Starting) => {
-            let starting = block_paint(
+        None if block_has_paint(node, ModifierKind::Starting, kind) => {
+            let starting = block_stack(
                 &node.data.look,
                 State { hovered: node.hovered, pressed: node.pressed, starting: true, exiting: false },
+                kind,
             );
             let from = StackProp { target: starting, run: None, lifecycle: false, exit: false };
             lifecycle(&from, ModifierKind::Starting)
         }
         Some(prev) if prev.exit && prev.target != target => lifecycle(prev, ModifierKind::Starting),
-        _ => stack_frame(prev, target, paint_driver(node), args, now, reduced),
+        _ => stack_frame(prev, target, paint_driver(node, kind), args, now, reduced, kind),
     }
 }
 
 /// Whether the block `kind` (`starting` or `exiting`) of a node has a `paint` entry (M6-08).
-fn block_has_paint(node: &Node, kind: ModifierKind) -> bool {
+fn block_has_paint(node: &Node, block: ModifierKind, kind: StackKind) -> bool {
     node.data
         .look
         .blocks
         .iter()
-        .any(|(block_kind, props)| *block_kind == kind && props.iter().any(|(l, _)| *l == "paint"))
+        .any(|(block_kind, props)| *block_kind == block && props.iter().any(|(l, _)| *l == kind.prop()))
 }
 
-/// The paint stack of the look `look` in `state` (M6-08): `effective_props` with the blocks that the state holds.
-fn block_paint(look: &Look, state: State) -> Vec<PaintItem> {
-    paint::of_props(&style::effective_props(look, state))
+/// The stack of the look `look` in `state` (M6-08, #174): the paint stack, or the effect as a stack, of the effective
+/// props
+/// (`effective_props`, with the blocks that the state holds).
+fn block_stack(look: &Look, state: State, kind: StackKind) -> Vec<PaintItem> {
+    match kind {
+        StackKind::Paint => paint::of_props(&style::effective_props(look, state)),
+        StackKind::Effect => paint::effect_stack(&style::effective_props(look, state)),
+    }
 }
 
-/// The driver of the paint stack of a lifecycle block `kind` (M6-08, ADR 0077): the block's own `paint` motion, else the
+/// The driver of the paint stack of a lifecycle block `kind` (M6-08, ADR 0077): the block's own `paint` motion, else
+/// the
 /// node's `paint` driver, else `LIFECYCLE_DEFAULT`.
-fn lifecycle_paint_driver(node: &Node, kind: ModifierKind) -> Driver {
+fn lifecycle_paint_driver(node: &Node, block: ModifierKind, stack: StackKind) -> Driver {
     node.data
         .look
         .motions
         .iter()
         .find_map(|(site, driver)| match site {
-            Site::Modifier(k, name) if *k == kind && *name == "paint" => Some(*driver),
+            Site::Modifier(k, name) if *k == block && *name == stack.prop() => Some(*driver),
             _ => None,
         })
-        .or_else(|| paint_driver(node))
+        .or_else(|| paint_driver(node, stack))
         .unwrap_or(LIFECYCLE_DEFAULT)
 }
 
-/// The clock of a driver from `now` (M6-07): a spring (a tween of 0 to 1 under Reduce Motion, with an `ease`), or a tween.
+/// The clock of a driver from `now` (M6-07): a spring (a tween of 0 to 1 under Reduce Motion, with an `ease`), or a
+/// tween.
 /// None for a zero duration.
 fn clock_of(drive: Driver, now: i64, reduced: bool) -> Option<Clock> {
     let (duration_ms, delay_ms) = match drive {
@@ -771,9 +883,11 @@ fn clock_of(drive: Driver, now: i64, reduced: bool) -> Option<Clock> {
     })
 }
 
-/// The run that a changed target starts (M6-07), from what is shown at `now`. The shown stack glides when it is one plain
+/// The run that a changed target starts (M6-07), from what is shown at `now`. The shown stack glides when it is one
+/// plain
 /// stack (no fade running) of the same shape as the target, and it is not Reduce Motion (#124); a glide runs under the
-/// stack's driver and the drivers of its arguments, and needs one of them. Otherwise the shown layers cross-fade under the
+/// stack's driver and the drivers of its arguments, and needs one of them. Otherwise the shown layers cross-fade under
+/// the
 /// stack's driver (the arguments' drivers do not apply), and without a stack driver the change jumps.
 fn start_stack(
     prev: &StackProp,
@@ -782,6 +896,7 @@ fn start_stack(
     args: &[ArgDriver],
     now: i64,
     reduced: bool,
+    kind: StackKind,
 ) -> Option<StackRun> {
     let stack_clock = driver.and_then(|drive| clock_of(drive, now, reduced));
     let shown: Vec<(PaintItem, f32)> = match &prev.run {
@@ -790,10 +905,13 @@ fn start_stack(
     };
     let plain = prev.run.as_ref().is_none_or(|run| matches!(run.mode, StackMode::Glide { .. }));
     let items: Vec<PaintItem> = shown.iter().map(|(item, _)| item.clone()).collect();
-    if !reduced && plain && paint::same_shape(&items, target) {
-        let arg_clocks: Vec<(usize, &'static str, Clock)> = args
+    // Under Reduce Motion only a stack of shader paints glides (M7-07): its floats and colours glide, its lengths jump.
+    // A picture is a shader's kind here: its slice is a length that jumps (#175).
+    let shaders_only = target.iter().all(|item| matches!(item, PaintItem::Shader { .. } | PaintItem::Image { .. }));
+    if plain && paint::same_shape(&items, target) && (!reduced || shaders_only) {
+        let arg_clocks: Vec<(usize, String, Clock)> = args
             .iter()
-            .filter_map(|(layer, arg, drive)| Some((*layer, *arg, clock_of(*drive, now, reduced)?)))
+            .filter_map(|(layer, arg, drive)| Some((*layer, arg.clone(), clock_of(*drive, now, reduced)?)))
             .collect();
         if stack_clock.is_none() && arg_clocks.is_empty() {
             return None;
@@ -802,7 +920,13 @@ fn start_stack(
             mode: StackMode::Glide { from: items, to: target.to_vec() },
             clock: stack_clock,
             args: arg_clocks,
+            reduced,
+            kind,
         });
+    }
+    // An effect is one shader layer: another file, another version or none on one side jumps, with no run (#174).
+    if kind == StackKind::Effect {
+        return None;
     }
     let clock = stack_clock?;
     Some(StackRun {
@@ -812,15 +936,18 @@ fn start_stack(
         },
         clock: Some(clock),
         args: Vec::new(),
+        reduced: false,
+        kind,
     })
 }
 
-/// The driver of the paint stack of a node (M6-07): the `paint` motion, overridden by the `paint` motion of a `hover` or
+/// The driver of the paint stack of a node (M6-07): the `paint` motion, overridden by the `paint` motion of a `hover`
+/// or
 /// `pressed` block that holds (as `field_drivers` does for the fields).
-fn paint_driver(node: &Node) -> Option<Driver> {
+fn paint_driver(node: &Node, stack: StackKind) -> Option<Driver> {
     let all = &node.data.look.motions;
     let mut driver = all.iter().find_map(|(site, d)| match site {
-        Site::Named(name) if *name == "paint" => Some(*d),
+        Site::Named(name) if *name == stack.prop() => Some(*d),
         _ => None,
     });
     for (kind, holds) in [(ModifierKind::Hover, node.hovered), (ModifierKind::Pressed, node.pressed)] {
@@ -828,7 +955,7 @@ fn paint_driver(node: &Node) -> Option<Driver> {
             continue;
         }
         let block = all.iter().find_map(|(site, d)| match site {
-            Site::Modifier(k, name) if *k == kind && *name == "paint" => Some(*d),
+            Site::Modifier(k, name) if *k == kind && *name == stack.prop() => Some(*d),
             _ => None,
         });
         if block.is_some() {
@@ -838,13 +965,42 @@ fn paint_driver(node: &Node) -> Option<Driver> {
     driver
 }
 
+/// The drivers of the argument of the effect of a node (#174): `effect.ARG` as the layer 0, a `hover` or `pressed`
+/// block's
+/// motion winning while it holds, as `paint_arg_drivers` does.
+fn effect_arg_drivers(node: &Node) -> Vec<ArgDriver> {
+    let all = &node.data.look.motions;
+    let mut out: Vec<ArgDriver> = Vec::new();
+    for (site, driver) in all {
+        if let Site::EffectArg { arg, modifier: None } = site {
+            out.push((0, arg.clone(), *driver));
+        }
+    }
+    for (kind, holds) in [(ModifierKind::Hover, node.hovered), (ModifierKind::Pressed, node.pressed)] {
+        if !holds {
+            continue;
+        }
+        for (site, driver) in all {
+            if let Site::EffectArg { arg, modifier: Some(k) } = site {
+                if *k == kind {
+                    match out.iter_mut().find(|(_, a, _)| a == arg) {
+                        Some(entry) => entry.2 = *driver,
+                        None => out.push((0, arg.clone(), *driver)),
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
 /// The drivers of the arguments of the paint layers of a node (M6-07c): the `paint[K].ARG` motions, where a `hover` or
 /// `pressed` block's motion for an argument wins while the block holds.
 fn paint_arg_drivers(node: &Node) -> Vec<ArgDriver> {
-    fn put(out: &mut Vec<ArgDriver>, layer: usize, arg: &'static str, driver: Driver) {
-        match out.iter_mut().find(|(l, a, _)| *l == layer && *a == arg) {
+    fn put(out: &mut Vec<ArgDriver>, layer: usize, arg: &str, driver: Driver) {
+        match out.iter_mut().find(|(l, a, _)| *l == layer && a == arg) {
             Some(entry) => entry.2 = driver,
-            None => out.push((layer, arg, driver)),
+            None => out.push((layer, arg.to_string(), driver)),
         }
     }
     let all = &node.data.look.motions;
@@ -869,8 +1025,10 @@ fn paint_arg_drivers(node: &Node) -> Vec<ArgDriver> {
     out
 }
 
-/// The run of a field: a tween or a spring of a driver (ADR 0068). `Enter` and `Exit` are the runs of the `starting` and
-/// `exiting` values of a node (#112): a tween of a lifecycle block. `EnterSpring` and `ExitSpring` are the same runs with a
+/// The run of a field: a tween or a spring of a driver (ADR 0068). `Enter` and `Exit` are the runs of the `starting`
+/// and
+/// `exiting` values of a node (#112): a tween of a lifecycle block. `EnterSpring` and `ExitSpring` are the same runs
+/// with a
 /// spring of a lifecycle block's driver (M6-08).
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Run {
@@ -963,7 +1121,8 @@ impl Prop {
 /// The state of a node: its animated fields, each with its target and its run.
 type NodeProps = Vec<(Field, Prop)>;
 
-/// The runs of the drivers and lifecycle blocks of one surface, and its exits (#112, ADR 0069). The node identities are those of
+/// The runs of the drivers and lifecycle blocks of one surface, and its exits (#112, ADR 0069). The node identities are
+/// those of
 /// `Node::ident`. A node with an `exiting` modifier that is gone from a frame becomes a ghost in `ghosts`, which
 /// `step` puts back into the tree until its glide is done. The leaving nodes are read from the last tree (`step`).
 #[derive(Debug, Default)]
@@ -972,7 +1131,8 @@ pub struct Motion {
     stacks: HashMap<String, StackProp>,
     ghosts: Vec<Ghost>,
     running: bool,
-    /// A popup or a panel below the root of the surface has a run or leaves: its own surface shows it, so `running` is not set
+    /// A popup or a panel below the root of the surface has a run or leaves: its own surface shows it, so `running` is
+    /// not set
     /// (#128).
     child_runs: bool,
     /// Reduce Motion (#124): the geometry jumps, and the colours and the opacity still run.
@@ -990,13 +1150,15 @@ fn moves_under_reduced(field: Field) -> bool {
     field.is_color() || field == Field::Opacity
 }
 
-/// Reduce Motion from the environment (#124): `KACHEL_REDUCED_MOTION=1` is on, any other value or none is off. A shell or a
+/// Reduce Motion from the environment (#124): `KACHEL_REDUCED_MOTION=1` is on, any other value or none is off. A shell
+/// or a
 /// render reads it once when it starts, and gives it to its `Motion`s.
 pub fn reduced_from_env() -> bool {
     std::env::var("KACHEL_REDUCED_MOTION").is_ok_and(|value| value == "1")
 }
 
-/// A node of a frame with an `exiting` modifier: its subtree as it was shown, its parent, the identities of its previous
+/// A node of a frame with an `exiting` modifier: its subtree as it was shown, its parent, the identities of its
+/// previous
 /// siblings (the nearest first) and the inherited values it was folded under.
 #[derive(Debug, Clone)]
 struct LastNode {
@@ -1006,16 +1168,22 @@ struct LastNode {
     inherit: style::Inherit,
 }
 
-/// A node that left (#112): a frozen copy of its subtree, whose root runs to the `exiting` values, and where it goes back.
+/// A node that left (#112): a frozen copy of its subtree, whose root runs to the `exiting` values, and where it goes
+/// back.
 #[derive(Debug)]
 struct Ghost {
     node: Node,
     parent: Arc<str>,
     previous: Vec<Arc<str>>,
     props: NodeProps,
-    /// The paint stack of the ghost's root, from what it showed to the `exiting` stack (M6-08), if its `exiting` block has a
+    /// The paint stack of the ghost's root, from what it showed to the `exiting` stack (M6-08), if its `exiting` block
+    /// has a
     /// `paint` entry.
     stack: Option<StackProp>,
+    /// The effect stack of the ghost's root (#174), if its `exiting` block has an `effect` entry, and the margin it
+    /// takes.
+    effect: Option<StackProp>,
+    effect_margin: f32,
 }
 
 /// The state of one frame of a surface, which `visit` reads and writes.
@@ -1031,7 +1199,8 @@ struct Pass<'a> {
 }
 
 impl Motion {
-    /// The motion of a surface. `reduced` is Reduce Motion (#124), read once when the shell starts (`reduced_from_env`).
+    /// The motion of a surface. `reduced` is Reduce Motion (#124), read once when the shell starts
+    /// (`reduced_from_env`).
     pub fn new(reduced: bool) -> Self {
         Motion { reduced, ..Motion::default() }
     }
@@ -1067,14 +1236,19 @@ impl Motion {
         self.ghosts.len()
     }
 
-    /// Writes the values shown at `now_ms` into the folded values of `root`, which `layout` has set, and records the runs
+    /// Writes the values shown at `now_ms` into the folded values of `root`, which `layout` has set, and records the
+    /// runs
     /// on each node. The fields of a `starting` or `exiting` block glide with the block's `~`, else the property's own
-    /// motion, else `Ease(150ms)` (M6-08). A node seen for the first time takes its values without animating, unless its style has a `starting`
-    /// modifier (its glide in); a node that is not in `root` any more is forgotten, unless it has an `exiting` modifier:
+    /// motion, else `Ease(150ms)` (M6-08). A node seen for the first time takes its values without animating, unless
+    /// its style has a `starting`
+    /// modifier (its glide in); a node that is not in `root` any more is forgotten, unless it has an `exiting`
+    /// modifier:
     /// then it stays as a ghost (#112). `last` is the tree of the frame before, as the last `step` left it (with
-    /// its ghosts), `None` before the first frame; the nodes that leave are read from it. Returns whether a run is still going.
+    /// its ghosts), `None` before the first frame; the nodes that leave are read from it. Returns whether a run is
+    /// still going.
     pub fn step(&mut self, root: &mut Node, last: Option<&Node>, now_ms: i64) -> bool {
-        // A ghost whose identity is back in the tree is dropped: the node starts from the values the ghost shows (ADR 0069).
+        // A ghost whose identity is back in the tree is dropped: the node starts from the values the ghost shows (ADR
+        // 0069).
         if !self.ghosts.is_empty() {
             let mut idents = HashSet::new();
             identities(root, &mut idents);
@@ -1082,6 +1256,9 @@ impl Motion {
                 std::mem::take(&mut self.ghosts).into_iter().partition(|ghost| idents.contains(&*ghost.node.ident));
             for ghost in back {
                 // The stack of the ghost goes back with it, so that `visit` sees it leave the ghost (M6-08).
+                if let Some(effect) = ghost.effect {
+                    self.stacks.insert(effect_ident(&element_root(&ghost.node).ident), effect);
+                }
                 if let Some(stack) = ghost.stack {
                     self.stacks.insert(element_root(&ghost.node).ident.to_string(), stack);
                 }
@@ -1108,7 +1285,8 @@ impl Motion {
         }
         for last in left {
             let key = element_root(&last.node).ident.to_string();
-            if let Some(ghost) = ghost_of(last, now_ms, self.reduced, self.stacks.get(&key)) {
+            let last_effect = self.stacks.get(&effect_ident(&key));
+            if let Some(ghost) = ghost_of(last, now_ms, self.reduced, self.stacks.get(&key), last_effect) {
                 self.ghosts.push(ghost);
             }
         }
@@ -1211,10 +1389,24 @@ impl Walk<'_> {
                     }
                 }
             }
+            let effect_key = effect_ident(&ident);
+            if let Some(stack) = self.stacks.get_mut(&effect_key) {
+                if stack.run.as_ref().is_some_and(|run| run.done(self.now)) {
+                    stack.run = None;
+                }
+                match &stack.run {
+                    Some(run) => {
+                        node.effect_shown = effect_shown(run, self.now, node_effect_margin(node));
+                        animations.extend(run.arg_animations(self.now));
+                    }
+                    None => node.effect_shown = None,
+                }
+            }
             node.animations = animations;
             let props_run = self.nodes.get(&*ident).is_some_and(|props| props.iter().any(|(_, p)| p.run.is_some()));
             let stack_run = self.stacks.get(&*ident).is_some_and(|stack| stack.run.is_some());
-            node.moving = props_run || stack_run;
+            let effect_run = self.stacks.get(&effect_key).is_some_and(|stack| stack.run.is_some());
+            node.moving = props_run || stack_run || effect_run;
         }
         if own_surface {
             self.child_runs |= node.moving;
@@ -1257,11 +1449,13 @@ impl Walk<'_> {
         let root = element_root(&ghost.node);
         let (folded, animations) = (root.folded.clone(), root.animations.clone());
         let (paint_shown, paint_run) = (root.paint_shown.clone(), root.paint_run.clone());
+        let effect_shown = root.effect_shown.clone();
         let shown = element_root_mut(child);
         shown.folded = folded;
         shown.animations = animations;
         shown.paint_shown = paint_shown;
         shown.paint_run = paint_run;
+        shown.effect_shown = effect_shown;
         if shown.data.kind.is_own_surface() {
             self.child_runs = true;
         } else {
@@ -1272,7 +1466,8 @@ impl Walk<'_> {
 }
 
 /// Moves one field of a node to `now` (`Motion::advance`): a run that is done is dropped and the field takes its
-/// target; a run still going sets the field to the value it shows, and lists its animation in `out` as `animate` does. A field
+/// target; a run still going sets the field to the value it shows, and lists its animation in `out` as `animate` does.
+/// A field
 /// without a run is left as it is.
 fn show_prop(prop: &mut Prop, field: Field, computed: &mut Computed, now: i64, out: &mut Vec<Animation>) {
     let Some(run) = prop.run else {
@@ -1303,8 +1498,10 @@ fn identities(node: &Node, out: &mut HashSet<String>) {
 }
 
 /// The nodes of the last tree that are gone from this frame and have an `exiting` block, while their parent is
-/// still there (#112). `node` is a node of the last tree and `next` holds the identities of this frame; `inherit` is what
-/// `node` is folded under. The nodes are found in tree order. A ghost has none, nor does a popup or a panel that is not the
+/// still there (#112). `node` is a node of the last tree and `next` holds the identities of this frame; `inherit` is
+/// what
+/// `node` is folded under. The nodes are found in tree order. A ghost has none, nor does a popup or a panel that is not
+/// the
 /// root: its content is its own surface's.
 fn leaving(
     node: &Node,
@@ -1336,45 +1533,79 @@ fn leaving(
     }
 }
 
-/// The ghost of a node that left (#112): its subtree, frozen as it was shown, and the runs of its root from the values it
-/// showed to its `exiting` values. A field of the `exiting` block glides with its driver; a field without one jumps. A node
+/// The ghost of a node that left (#112): its subtree, frozen as it was shown, and the runs of its root from the values
+/// it
+/// showed to its `exiting` values. A field of the `exiting` block glides with its driver; a field without one jumps. A
+/// node
 /// with no field to glide has no ghost (it is gone at once).
-fn ghost_of(last: LastNode, now: i64, reduced: bool, last_stack: Option<&StackProp>) -> Option<Ghost> {
+fn ghost_of(
+    last: LastNode,
+    now: i64,
+    reduced: bool,
+    last_stack: Option<&StackProp>,
+    last_effect: Option<&StackProp>,
+) -> Option<Ghost> {
     let state = State { hovered: false, pressed: false, starting: false, exiting: true };
     // A component has no style: the element its body builds is the one that glides out (a component's `if` branch).
     let exiting = style::of_state(element_root(&last.node), last.inherit, state)?;
-    // The opacity of the node in its normal state: an `exiting` style that does not change it leaves it to the fade below.
+    // The opacity of the node in its normal state: an `exiting` style that does not change it leaves it to the fade
+    // below.
     let normal = State { hovered: last.node.hovered, pressed: last.node.pressed, starting: false, exiting: false };
     let normal_opacity =
         style::of_state(element_root(&last.node), last.inherit, normal).and_then(|f| Field::Opacity.get(&f.computed));
-    // The `exiting` driver of every field (M6-08), computed before the node is moved. A ghost is only recorded for a node
+    // The `exiting` driver of every field (M6-08), computed before the node is moved. A ghost is only recorded for a
+    // node
     // with an `exiting` block (`visit`).
     let base = field_drivers(element_root(&last.node));
     let exit_drivers: Vec<(Field, Driver)> = Field::ALL
         .iter()
         .map(|&f| (f, lifecycle_driver(element_root(&last.node), ModifierKind::Exiting, f, &base)))
         .collect();
-    // A lifecycle block's paint (M6-08): the stack runs from what the node showed to the `exiting` stack, under the `exiting`
+    // A lifecycle block's paint (M6-08): the stack runs from what the node showed to the `exiting` stack, under the
+    // `exiting`
     // driver. Computed before the node is moved.
-    let stack = block_has_paint(element_root(&last.node), ModifierKind::Exiting).then(|| {
+    let stack = block_has_paint(element_root(&last.node), ModifierKind::Exiting, StackKind::Paint).then(|| {
         let root = element_root(&last.node);
-        let target =
-            block_paint(&root.data.look, State { hovered: false, pressed: false, starting: false, exiting: true });
+        let target = block_stack(
+            &root.data.look,
+            State { hovered: false, pressed: false, starting: false, exiting: true },
+            StackKind::Paint,
+        );
         let from = last_stack.cloned().unwrap_or_else(|| StackProp {
             target: crate::paint_of(root).into_owned(),
             run: None,
             lifecycle: false,
             exit: false,
         });
-        let driver = Some(lifecycle_paint_driver(root, ModifierKind::Exiting));
-        let run =
-            start_stack(&from, &target, driver, &paint_arg_drivers(root), now, reduced).filter(|run| !run.done(now));
+        let driver = Some(lifecycle_paint_driver(root, ModifierKind::Exiting, StackKind::Paint));
+        let run = start_stack(&from, &target, driver, &paint_arg_drivers(root), now, reduced, StackKind::Paint)
+            .filter(|run| !run.done(now));
+        StackProp { target, run, lifecycle: true, exit: true }
+    });
+    // The `exiting` effect (#174) runs as the paint stack does: from the effect the node showed, under its `exiting`
+    // driver.
+    let exiting_state = State { hovered: false, pressed: false, starting: false, exiting: true };
+    let effect_margin =
+        paint::effect_margin(&style::effective_props(&element_root(&last.node).data.look, exiting_state));
+    let effect = block_has_paint(element_root(&last.node), ModifierKind::Exiting, StackKind::Effect).then(|| {
+        let root = element_root(&last.node);
+        let target = block_stack(&root.data.look, exiting_state, StackKind::Effect);
+        let from = last_effect.cloned().unwrap_or_else(|| StackProp {
+            target: paint::effect_stack(&style::effective_props(&root.data.look, normal)),
+            run: None,
+            lifecycle: false,
+            exit: false,
+        });
+        let driver = Some(lifecycle_paint_driver(root, ModifierKind::Exiting, StackKind::Effect));
+        let run = start_stack(&from, &target, driver, &effect_arg_drivers(root), now, reduced, StackKind::Effect)
+            .filter(|run| !run.done(now));
         StackProp { target, run, lifecycle: true, exit: true }
     });
     let mut node = last.node;
     let folded = element_root_mut(&mut node).folded.as_mut()?;
     let mut props: NodeProps = Vec::new();
-    // Reduce Motion (#124): a change of geometry is left out, and the opacity fades out instead (from its shown value to 0),
+    // Reduce Motion (#124): a change of geometry is left out, and the opacity fades out instead (from its shown value
+    // to 0),
     // unless the exiting style sets the opacity itself.
     let shown_opacity = Field::Opacity.get(&folded.computed);
     let sets_opacity = normal_opacity != Field::Opacity.get(&exiting.computed);
@@ -1408,18 +1639,20 @@ fn ghost_of(last: LastNode, now: i64, reduced: bool, last_stack: Option<&StackPr
         let run = lifecycle_run(from, to, REDUCED_FADE, now, Field::Opacity, true);
         props.push((Field::Opacity, Prop { target: to, run }));
     }
-    if props.is_empty() && stack.is_none() {
+    if props.is_empty() && stack.is_none() && effect.is_none() {
         return None;
     }
     node.hovered = false;
     node.pressed = false;
     node.exiting = true;
     node.animations = Vec::new();
-    // A ghost does not run its paint stack any more: it shows the stack it is built with (M6-07). A ghost with an `exiting`
+    // A ghost does not run its paint stack any more: it shows the stack it is built with (M6-07). A ghost with an
+    // `exiting`
     // paint entry shows its stack instead (M6-08, in `advance`).
     node.paint_shown = None;
     node.paint_run = None;
-    Some(Ghost { node, parent: last.parent, previous: last.previous, props, stack })
+    element_root_mut(&mut node).effect_shown = None;
+    Some(Ghost { node, parent: last.parent, previous: last.previous, props, stack, effect, effect_margin })
 }
 
 /// The element a node paints as: the node itself, or for a component (which has no style) the element its body builds.
@@ -1438,7 +1671,8 @@ fn element_root_mut(node: &mut Node) -> &mut Node {
     node
 }
 
-/// Moves the runs of a ghost to `now` and writes the values they show into its root (#112). Returns whether a run is left.
+/// Moves the runs of a ghost to `now` and writes the values they show into its root (#112). Returns whether a run is
+/// left.
 fn advance_ghost(ghost: &mut Ghost, now: i64) -> bool {
     let Some(folded) = element_root_mut(&mut ghost.node).folded.as_mut() else {
         return false;
@@ -1479,10 +1713,36 @@ fn advance_ghost(ghost: &mut Ghost, now: i64) -> bool {
             None => root.paint_shown = Some(stack.target.iter().map(|item| (item.clone(), 1.0)).collect()),
         }
     }
-    stack_running || ghost.props.iter().any(|(_, prop)| prop.run.is_some())
+    // The effect of the ghost (#174): the arguments of its run, else the `exiting` effect it holds.
+    let mut effect_running = false;
+    if let Some(effect) = ghost.effect.as_mut() {
+        if effect.run.as_ref().is_some_and(|run| run.done(now)) {
+            effect.run = None;
+        }
+        match &effect.run {
+            Some(run) => {
+                root.effect_shown = effect_shown(run, now, ghost.effect_margin);
+                root.animations.extend(run.arg_animations(now));
+                effect_running = true;
+            }
+            None => {
+                root.effect_shown = effect.target.iter().find_map(|item| match item {
+                    PaintItem::Shader { file, shader, args } => Some(EffectItem {
+                        file: file.clone(),
+                        shader: shader.clone(),
+                        args: args.clone(),
+                        margin: ghost.effect_margin,
+                    }),
+                    _ => None,
+                });
+            }
+        }
+    }
+    stack_running || effect_running || ghost.props.iter().any(|(_, prop)| prop.run.is_some())
 }
 
-/// Puts a copy of a ghost back into the tree where it was: after the nearest of its previous siblings that is still there,
+/// Puts a copy of a ghost back into the tree where it was: after the nearest of its previous siblings that is still
+/// there,
 /// else before all children of its parent (#112, #125). A parent that is not in the tree takes nothing.
 fn insert_ghost(root: &mut Node, ghost: &Ghost) {
     let Some(parent) = find_mut(root, &ghost.parent) else {
@@ -1504,8 +1764,10 @@ fn find_mut<'n>(node: &'n mut Node, ident: &str) -> Option<&'n mut Node> {
     node.children.iter_mut().find_map(|child| find_mut(child, ident))
 }
 
-/// The driver of each field of a node that applies now: the drivers of its props (ADR 0068). The first driver of a field wins. A modifier block that holds wins for its fields (M6-07): while
-/// the node is hovered, the `hover` drivers replace the base ones of their fields, and while it is pressed the `pressed`
+/// The driver of each field of a node that applies now: the drivers of its props (ADR 0068). The first driver of a
+/// field wins. A modifier block that holds wins for its fields (M6-07): while
+/// the node is hovered, the `hover` drivers replace the base ones of their fields, and while it is pressed the
+/// `pressed`
 /// ones replace those in turn. So entering runs the block's motion and leaving runs the base motion.
 fn field_drivers(node: &Node) -> Vec<(Field, Driver)> {
     let all = &node.data.look.motions;
@@ -1513,7 +1775,7 @@ fn field_drivers(node: &Node) -> Vec<(Field, Driver)> {
     for (site, driver) in all {
         let fields: Vec<Field> = match site {
             Site::Named(name) => prop_fields(name),
-            Site::Modifier(..) | Site::PaintArg { .. } => continue,
+            Site::Modifier(..) | Site::PaintArg { .. } | Site::EffectArg { .. } => continue,
         };
         for field in fields {
             if !out.iter().any(|(f, _)| *f == field) {
@@ -1550,14 +1812,18 @@ fn field_named(name: &str) -> Option<Field> {
     Field::ALL.into_iter().find(|field| field.name() == name)
 }
 
-/// One node of a frame and its children (see `Motion::step`): the runs of its fields are recorded in `pass`, and the node is
+/// One node of a frame and its children (see `Motion::step`): the runs of its fields are recorded in `pass`, and the
+/// node is
 /// kept as an exit when it has an `exiting` modifier (#112).
 ///
-/// A node with a `starting` or `exiting` block runs its lifecycle fields with the block's motion, else the property's own,
+/// A node with a `starting` or `exiting` block runs its lifecycle fields with the block's motion, else the property's
+/// own,
 /// else `LIFECYCLE_DEFAULT` (M6-08).
 ///
-/// The content of a popup or a panel is not visited with the surface that holds it: it is a surface of its own, with its own
-/// motion, which knows its pointer (#125). Only its root is, so that it can leave as a ghost. `is_root` is true for the root
+/// The content of a popup or a panel is not visited with the surface that holds it: it is a surface of its own, with
+/// its own
+/// motion, which knows its pointer (#125). Only its root is, so that it can leave as a ghost. `is_root` is true for the
+/// root
 /// of the surface that is stepped.
 fn visit(
     pass: &mut Pass<'_>,
@@ -1590,10 +1856,19 @@ fn visit(
     let arg_drivers = paint_arg_drivers(node);
     let stack = node.folded.is_some().then(|| {
         let target = crate::paint_of(node).into_owned();
-        node_stack(pass.prev_stacks.get(&*ident), node, target, &arg_drivers, now, reduced)
+        node_stack(pass.prev_stacks.get(&*ident), node, target, &arg_drivers, now, reduced, StackKind::Paint)
+    });
+    // The `effect` of the node (#174) is a stack of its own, under its own key.
+    let effect_key = effect_ident(&ident);
+    let effect_args = effect_arg_drivers(node);
+    let effect = node.folded.is_some().then(|| {
+        let state = State { hovered: node.hovered, pressed: node.pressed, ..State::default() };
+        let target = paint::effect_stack(&style::effective_props(&node.data.look, state));
+        node_stack(pass.prev_stacks.get(&effect_key), node, target, &effect_args, now, reduced, StackKind::Effect)
     });
     node.paint_shown = None;
     node.paint_run = None;
+    node.effect_shown = None;
     // A lifecycle block (M6-08): its `starting` drivers of every field, which its entering and returning runs use.
     let blocks =
         node.data.look.blocks.iter().any(|(kind, _)| matches!(kind, ModifierKind::Starting | ModifierKind::Exiting));
@@ -1624,7 +1899,7 @@ fn visit(
                 // An inherited colour is the parent's shown colour and runs nothing of its own.
                 let own = match fresh {
                     Value::Color(own) => own,
-                    Value::Length(_) => unreachable!("the text colour is a colour"),
+                    Value::Length(_) | Value::Float(_) => unreachable!("the text colour is a colour"),
                 };
                 Prop { target: Value::Color(parent_color.unwrap_or(own)), run: None }
             } else if reduced && !moves_under_reduced(field) {
@@ -1661,7 +1936,8 @@ fn visit(
             }
             props.push((field, prop));
         }
-        // The runs of a popup or a panel that is not the root are the run of its own surface (#128): they do not make the
+        // The runs of a popup or a panel that is not the root are the run of its own surface (#128): they do not make
+        // the
         // surface that holds it running, so that it is not presented again while only the popup moves.
         if !own_surface && props.iter().any(|(_, p)| p.run.is_some()) {
             pass.running = true;
@@ -1670,7 +1946,9 @@ fn visit(
         child_inherit = folded.inherit;
     }
     // A run of the node (its fields or its paint stack), which `Motion::advance` looks at (`moving`).
-    let moving = props.iter().any(|(_, p)| p.run.is_some()) || stack.as_ref().is_some_and(|stack| stack.run.is_some());
+    let moving = props.iter().any(|(_, p)| p.run.is_some())
+        || stack.as_ref().is_some_and(|stack| stack.run.is_some())
+        || effect.as_ref().is_some_and(|stack| stack.run.is_some());
     if let Some(stack) = stack {
         if !own_surface && stack.run.is_some() {
             pass.running = true;
@@ -1680,6 +1958,16 @@ fn visit(
             animations.extend(run.arg_animations(now));
         }
         pass.next_stacks.insert(ident.to_string(), stack);
+    }
+    if let Some(stack) = effect {
+        if !own_surface && stack.run.is_some() {
+            pass.running = true;
+        }
+        if let Some(run) = &stack.run {
+            node.effect_shown = effect_shown(run, now, node_effect_margin(node));
+            animations.extend(run.arg_animations(now));
+        }
+        pass.next_stacks.insert(effect_key, stack);
     }
     node.animations = animations;
     node.moving = moving;
@@ -1694,6 +1982,25 @@ fn visit(
     pass.next.insert(ident.to_string(), props);
 }
 
+/// The key of the effect's stack of a node in the stacks of a surface (#174): the node's identity with `#effect`.
+fn effect_ident(ident: &str) -> String {
+    format!("{ident}#effect")
+}
+
+/// The effect a run shows at `now` (#174): its one shader layer, with the margin of the node's effective effect (a
+/// jump, as it
+/// is the target's). None when the run shows no layer.
+fn effect_shown(run: &StackRun, now: i64, margin: f32) -> Option<EffectItem> {
+    let (PaintItem::Shader { file, shader, args }, _) = run.shown(now).into_iter().next()? else { return None };
+    Some(EffectItem { file, shader, args, margin })
+}
+
+/// The margin of the effect a node's state holds (#174), 0 when it has none.
+fn node_effect_margin(node: &Node) -> f32 {
+    let state = State { hovered: node.hovered, pressed: node.pressed, ..State::default() };
+    paint::effect_margin(&style::effective_props(&node.data.look, state))
+}
+
 /// Shows the layers of a stack run at `now` on `node`: its `paint_shown` and its `paint_run` (M6-07).
 fn show_run(node: &mut Node, run: &StackRun, now: i64) {
     node.paint_shown = Some(run.shown(now));
@@ -1701,7 +2008,8 @@ fn show_run(node: &mut Node, run: &StackRun, now: i64) {
     node.paint_run = Some(PaintRun { mode: run.mode_name(), progress: clock.scene_progress(now), kind: clock.kind() });
 }
 
-/// Clears the children of the popups and panels in `node`, `node` itself included (#128). Their content is the last frame of
+/// Clears the children of the popups and panels in `node`, `node` itself included (#128). Their content is the last
+/// frame of
 /// their own surface, which a leaving one shows (`animate_child`): the copy of a leaving node does not need it.
 fn clear_surface_content(node: &mut Node) {
     if node.data.kind.is_own_surface() {
@@ -1729,7 +2037,8 @@ fn begin(run: Run, now: i64, field: Field, out: &mut Vec<Animation>) -> Prop {
 /// The motion of a lifecycle block's field without any `~` (ADR 0077): `Ease(150ms)`.
 pub const LIFECYCLE_DEFAULT: Driver = Driver::Tween { duration_ms: 150, easing: Easing::Default, delay_ms: 0 };
 
-/// The driver of a field in a lifecycle run (M6-08, ADR 0077): the first `~` of the block `kind` (`starting` or `exiting`)
+/// The driver of a field in a lifecycle run (M6-08, ADR 0077): the first `~` of the block `kind` (`starting` or
+/// `exiting`)
 /// for the field, else the node's own driver of it (`base`), else `LIFECYCLE_DEFAULT`.
 fn lifecycle_driver(node: &Node, kind: ModifierKind, field: Field, base: &[(Field, Driver)]) -> Driver {
     node.data
@@ -1744,7 +2053,8 @@ fn lifecycle_driver(node: &Node, kind: ModifierKind, field: Field, base: &[(Fiel
         .unwrap_or(LIFECYCLE_DEFAULT)
 }
 
-/// The run of a lifecycle field (M6-08) from `from` to `to` with `driver`: `Enter` or `Exit` for a tween, `EnterSpring` or
+/// The run of a lifecycle field (M6-08) from `from` to `to` with `driver`: `Enter` or `Exit` for a tween, `EnterSpring`
+/// or
 /// `ExitSpring` for a spring. `None` when the driver's duration is 0 or less: the field jumps.
 fn lifecycle_run(from: Value, to: Value, driver: Driver, now: i64, field: Field, exit: bool) -> Option<Run> {
     match driver {
@@ -1778,9 +2088,11 @@ fn lifecycle_run(from: Value, to: Value, driver: Driver, now: i64, field: Field,
     }
 }
 
-/// The state of one field after `now` (ADR 0067, ADR 0068). A first sight takes the target. A changed target starts a run
+/// The state of one field after `now` (ADR 0067, ADR 0068). A first sight takes the target. A changed target starts a
+/// run
 /// from the value shown now: a driver's run (a spring keeps the velocity it has). A field with no driver jumps. An
-/// unchanged target goes on with its run, if the run is the one the driver asks for, so a driver that disappears makes the
+/// unchanged target goes on with its run, if the run is the one the driver asks for, so a driver that disappears makes
+/// the
 /// field jump. A run still going is listed in `out`.
 fn animate(
     previous: Option<Prop>,
@@ -1866,7 +2178,8 @@ pub enum Driver {
     },
 }
 
-/// The fields a named property drives (M6): `padding` its four sides, `padding_x` left and right, `size` the text size, ...
+/// The fields a named property drives (M6): `padding` its four sides, `padding_x` left and right, `size` the text size,
+/// ...
 /// A name that is no field drives none, so a paint (M6-07) jumps.
 fn prop_fields(name: &str) -> Vec<Field> {
     let sides = |prefix: &str, top: Field, right: Field, bottom: Field, left: Field| match name {
@@ -1891,7 +2204,8 @@ fn prop_fields(name: &str) -> Vec<Field> {
     }
 }
 
-/// The helpers that the motion tests share: the props of a motion (`$motion:` props, ADR 0077) and the prelude enum `Motion`.
+/// The helpers that the motion tests share: the props of a motion (`$motion:` props, ADR 0077) and the prelude enum
+/// `Motion`.
 #[cfg(test)]
 pub(crate) mod test_values {
     use kachel_ir::{Owned, Ty};
@@ -1984,7 +2298,7 @@ mod tests {
 
     /// A box whose colour is `color`, with the props `props` (its motion), and no children.
     fn node(color: [u8; 4], props: Vec<(Rc<str>, Owned)>) -> Node {
-        let look = Look::of(&props);
+        let look = Look::of(&props, &Default::default());
         let computed = Computed { color, ..style::NONE };
         let folded = style::Folded { computed, inherited: Vec::new(), inherit: style::Inherit::default() };
         let data = crate::NodeData { kind: Kind::Box, look, id: None, handlers: crate::Handlers::default() };
@@ -2180,7 +2494,8 @@ mod tests {
         assert_eq!(Field::Gap.get(&c), Some(Value::Length(0.0)));
     }
 
-    /// Reduce Motion (#124): a translate glide jumps to its target at once and runs nothing. Without Reduce Motion the same
+    /// Reduce Motion (#124): a translate glide jumps to its target at once and runs nothing. Without Reduce Motion the
+    /// same
     /// change runs (the control).
     #[test]
     fn reduced_a_translate_glide_jumps() {
@@ -2227,7 +2542,7 @@ mod tests {
     /// A text `ident` with an `exiting` block that fades it to 0.5 (as a golden lifecycle case writes it) and no
     /// children.
     fn leaving_text(ident: &str) -> Node {
-        let look = Look::of(&[(label("exiting"), float_block(&[("opacity", 0.5)]))]);
+        let look = Look::of(&[(label("exiting"), float_block(&[("opacity", 0.5)]))], &Default::default());
         let data = crate::NodeData {
             kind: Kind::Text { text: ident.to_string() },
             look,
@@ -2313,7 +2628,7 @@ mod driver_tests {
 
     /// A box with the props `props`, hovered and pressed as given. It has no style and no children.
     fn boxed(props: Vec<(Rc<str>, Owned)>, hovered: bool, pressed: bool) -> Node {
-        let look = Look::of(&props);
+        let look = Look::of(&props, &Default::default());
         let data = crate::NodeData { kind: crate::Kind::Box, look, id: None, handlers: crate::Handlers::default() };
         let mut node = Node::new(Arc::from("0"), Arc::new(data), Vec::new());
         node.hovered = hovered;
@@ -2363,7 +2678,7 @@ mod spring_tests {
     fn length(p: &Prop, now: i64) -> f32 {
         match p.shown(now) {
             Value::Length(x) => x,
-            Value::Color(_) => panic!("a length"),
+            Value::Color(_) | Value::Float(_) => panic!("a length"),
         }
     }
 
@@ -2375,7 +2690,8 @@ mod spring_tests {
         }
     }
 
-    /// Frames of 16 ms from 0 to `until` towards `target`, starting at `from`; returns the last prop and the largest length
+    /// Frames of 16 ms from 0 to `until` towards `target`, starting at `from`; returns the last prop and the largest
+    /// length
     /// shown (for a length field).
     fn drive_to(from: Value, target: Value, drive: Driver, field: Field, until: i64) -> (Prop, f32) {
         let mut p = Prop { target: from, run: None };
@@ -2430,7 +2746,8 @@ mod spring_tests {
         assert!((spring_of(&q).at(250).1[0] - v_before).abs() < 1e-9, "the velocity is continuous");
     }
 
-    /// The analytic velocity is the derivative of the analytic position, for an oscillating and a critically damped spring.
+    /// The analytic velocity is the derivative of the analytic position, for an oscillating and a critically damped
+    /// spring.
     #[test]
     fn the_velocity_is_the_finite_difference_of_the_position() {
         for bounce in [0.3, 0.0] {
@@ -2506,7 +2823,65 @@ mod stack_tests {
 
     /// The stack of a frame at `now` towards `target`, from `prev` (no run is started at the first sight).
     fn frame(prev: Option<&StackProp>, target: Vec<PaintItem>, now: i64) -> StackProp {
-        stack_frame(prev, target, linear(), &[], now, false)
+        stack_frame(prev, target, linear(), &[], now, false, StackKind::Paint)
+    }
+
+    /// The source of a shader effect for the tests: one float parameter (#174).
+    const FX: &str = "\
+struct Params {
+    amount: f32,
+}
+
+fn effect(in: Input, p: Params) -> vec4f {
+    return vec4f(p.amount);
+}
+";
+
+    /// One effect layer of `file` with the float `amount` (#174): a shader paint of the effect's use.
+    fn fx(file: &str, amount: f32) -> PaintItem {
+        let shader =
+            Arc::new(kachel_shader::compile(FX, kachel_shader::Use::Effect).expect("the test shader compiles"));
+        PaintItem::Shader { file: file.into(), shader, args: vec![("amount".into(), ShaderValue::Float(amount))] }
+    }
+
+    /// The `amount` drivers of the effect's one layer (#174): a linear driver of 200 ms, as `effect.amount` would give.
+    fn fx_args() -> Vec<ArgDriver> {
+        vec![(0, "amount".to_string(), linear().expect("a linear driver"))]
+    }
+
+    /// An effect glides its float argument on the motion of `effect.amount` (#174): halfway through 200 ms it is 0.5.
+    #[test]
+    fn an_effect_glides_its_float_argument() {
+        let args = fx_args();
+        let first = stack_frame(None, vec![fx("fx.wgsl", 0.0)], None, &args, 0, false, StackKind::Effect);
+        let second = stack_frame(Some(&first), vec![fx("fx.wgsl", 1.0)], None, &args, 0, false, StackKind::Effect);
+        let run = second.run.as_ref().expect("the argument glides");
+        match &run.shown(100)[0].0 {
+            PaintItem::Shader { args, .. } => assert_eq!(args[0].1, ShaderValue::Float(0.5)),
+            other => panic!("a shader, got {other:?}"),
+        }
+        let animations = run.arg_animations(100);
+        assert_eq!(animations.len(), 1);
+        assert_eq!(animations[0].property.as_ref(), "effect.amount");
+        assert_eq!(animations[0].progress, 0.5);
+    }
+
+    /// An effect of another file jumps: no run and no animation (#174), where a paint stack would cross-fade.
+    #[test]
+    fn an_effect_of_another_file_jumps() {
+        let first = stack_frame(None, vec![fx("a.wgsl", 0.0)], linear(), &[], 0, false, StackKind::Effect);
+        let second = stack_frame(Some(&first), vec![fx("b.wgsl", 1.0)], linear(), &[], 0, false, StackKind::Effect);
+        assert!(second.run.is_none());
+    }
+
+    /// An effect that appears, or goes away, jumps as well: the stack has no layer on one side (#174).
+    #[test]
+    fn an_effect_that_appears_or_goes_away_jumps() {
+        let none = stack_frame(None, vec![], linear(), &[], 0, false, StackKind::Effect);
+        let shown = stack_frame(Some(&none), vec![fx("fx.wgsl", 1.0)], linear(), &[], 0, false, StackKind::Effect);
+        assert!(shown.run.is_none());
+        let gone = stack_frame(Some(&shown), vec![], linear(), &[], 0, false, StackKind::Effect);
+        assert!(gone.run.is_none());
     }
 
     /// A glide halfway between two borders is the middle width (M6-07).
@@ -2534,7 +2909,8 @@ mod stack_tests {
         assert_eq!(shown[0].0, PaintItem::Fill(RED), "the layer shown before the change fades out");
     }
 
-    /// A fade interrupted halfway goes back from the layers it shows, with their alphas (M6-07): the shown layers fade out
+    /// A fade interrupted halfway goes back from the layers it shows, with their alphas (M6-07): the shown layers fade
+    /// out
     /// at half of their alpha, and the new layer fades in.
     #[test]
     fn an_interrupted_fade_starts_from_the_layers_shown() {
@@ -2547,28 +2923,65 @@ mod stack_tests {
         assert_eq!(shown[3].0, PaintItem::Fill(RED));
     }
 
+    /// A picture of `slice` logical pixels in a stack, with a path that is not read (a failed picture needs no file).
+    fn picture(slice: f32) -> PaintItem {
+        PaintItem::Image {
+            path: "a.png".into(),
+            state: kachel_image::State::Failed("unread".into()),
+            fit: kachel_image::Fit::Stretch,
+            slice,
+        }
+    }
+
+    /// Reduce Motion (#124, #175): the slice of a picture jumps to its new value at once, and the same change without
+    /// Reduce Motion glides (the control, halfway at 100 ms of 200).
+    #[test]
+    fn reduced_a_picture_slice_jumps() {
+        let first = stack_frame(None, vec![picture(2.0)], linear(), &[], 0, true, StackKind::Paint);
+        let second = stack_frame(Some(&first), vec![picture(6.0)], linear(), &[], 0, true, StackKind::Paint);
+        let run = second.run.as_ref().expect("the change runs");
+        assert_eq!(run.mode_name(), "glide", "the picture glides as a stack of pictures does");
+        assert_eq!(run.shown(0)[0].0, picture(6.0), "under Reduce Motion the slice is the new one at once");
+        let first = stack_frame(None, vec![picture(2.0)], linear(), &[], 0, false, StackKind::Paint);
+        let second = stack_frame(Some(&first), vec![picture(6.0)], linear(), &[], 0, false, StackKind::Paint);
+        let run = second.run.as_ref().expect("the control runs");
+        assert_eq!(run.shown(0)[0].0, picture(2.0), "without Reduce Motion it starts at the old slice");
+        assert_eq!(run.shown(100)[0].0, picture(4.0), "and is halfway at 100 ms");
+    }
+
     /// Under Reduce Motion (#124) a change of a stack that would glide cross-fades instead, over the same duration.
     #[test]
     fn reduced_motion_cross_fades_a_stack_that_would_glide() {
-        let first = stack_frame(None, vec![border(2.0, BLACK)], linear(), &[], 0, true);
-        let second = stack_frame(Some(&first), vec![border(6.0, WHITE)], linear(), &[], 0, true);
+        let first = stack_frame(None, vec![border(2.0, BLACK)], linear(), &[], 0, true, StackKind::Paint);
+        let second = stack_frame(Some(&first), vec![border(6.0, WHITE)], linear(), &[], 0, true, StackKind::Paint);
         let run = second.run.as_ref().expect("a fade runs");
         assert_eq!(run.mode_name(), "fade");
         let alphas: Vec<f32> = run.shown(100).iter().map(|(_, alpha)| *alpha).collect();
         assert_eq!(alphas, [0.5, 0.5]);
     }
 
-    /// A fill with its own motion in a stack that glides (M6-07c): `[Fill(red ~ Linear 100), Border(2px)] ~ Linear 400` to
-    /// `[Fill(blue), Border(6px)]`. At 50 ms the fill is halfway on its own 100 ms and the border is 2.5px on the stack's
+    /// A fill with its own motion in a stack that glides (M6-07c): `[Fill(red ~ Linear 100), Border(2px)] ~ Linear 400`
+    /// to
+    /// `[Fill(blue), Border(6px)]`. At 50 ms the fill is halfway on its own 100 ms and the border is 2.5px on the
+    /// stack's
     /// 400 ms; at 100 ms the fill is blue and the border 3px. The running arguments are listed as `paint[0].color`, and
     /// `paint[1].width` (on the stack's motion).
     #[test]
     fn an_argument_glides_under_its_own_driver() {
         let stack = Some(Driver::Tween { duration_ms: 400, easing: Easing::Linear, delay_ms: 0 });
         let fill = Driver::Tween { duration_ms: 100, easing: Easing::Linear, delay_ms: 0 };
-        let args: Vec<ArgDriver> = vec![(0, "color", fill)];
-        let first = stack_frame(None, vec![PaintItem::Fill(RED), border(2.0, WHITE)], stack, &args, 0, false);
-        let second = stack_frame(Some(&first), vec![PaintItem::Fill(BLUE), border(6.0, WHITE)], stack, &args, 0, false);
+        let args: Vec<ArgDriver> = vec![(0, "color".into(), fill)];
+        let first =
+            stack_frame(None, vec![PaintItem::Fill(RED), border(2.0, WHITE)], stack, &args, 0, false, StackKind::Paint);
+        let second = stack_frame(
+            Some(&first),
+            vec![PaintItem::Fill(BLUE), border(6.0, WHITE)],
+            stack,
+            &args,
+            0,
+            false,
+            StackKind::Paint,
+        );
         let run = second.run.as_ref().expect("a glide runs");
         assert_eq!(run.mode_name(), "glide");
 
@@ -2644,7 +3057,7 @@ mod advance_tests {
         motions: Vec<(Site, Driver)>,
         blocks: Vec<(ModifierKind, Vec<(&'static str, Plain)>)>,
     ) -> Look {
-        Look { props, blocks, motions }
+        Look { props, blocks, motions, ..Look::default() }
     }
 
     /// Asserts that the node `stepped` (by `step`) and the node `advanced` (by `advance`) show the same at `at`, and
@@ -2809,7 +3222,7 @@ mod advance_tests {
                     )],
                     vec![
                         (Site::Named("paint"), tween(400)),
-                        (Site::PaintArg { layer: 0, arg: "color", modifier: None }, tween(100)),
+                        (Site::PaintArg { layer: 0, arg: "color".into(), modifier: None }, tween(100)),
                     ],
                     Vec::new(),
                 ),

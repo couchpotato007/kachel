@@ -1,0 +1,128 @@
+import "kachel/niri"
+import "std/array"
+import "std/option"
+import "std/str"
+import "std/time"
+
+-- The paint of a window button: a gradient from `top` to `bottom` and a light edge on its upper side.
+fn button_paint(top: Color, bottom: Color, edge: Color): [Paint]
+  [Gradient(Down, [top, bottom]), BorderTop(1px, edge)]
+end
+
+-- The paint of a window button. The focused one is darker, with a shade at its top, as if it were pressed; an urgent
+-- one is orange; `hot` is the pointer over it, and brightens the others.
+fn window_paint(w: niri.Window, hot: bool): [Paint]
+  if w.is_urgent then
+    button_paint(if hot then #f0a24aff else #e08a2bff end, #e08a2bff, #ffffff80)
+  else
+    if w.is_focused then
+      button_paint(#163f94ff, #1e52b7ff, #00000040)
+    else
+      button_paint(if hot then #5b97f5ff else #3c81f3ff end, if hot then #5b97f5ff else #3c81f3ff end, #ffffff80)
+    end
+  end
+end
+
+-- The paint of the start button: a shader file (`start.wgsl`) draws the gradient and the rounded right corners. The
+-- element has no radius of its own, so its left corners stay square, as on the XP taskbar.
+fn start_paint(top: Color, bottom: Color): [Paint]
+  [Shader("start.wgsl", {top = top, bottom = bottom, corner = 10px})]
+end
+
+-- The text of a window's button: its title; without one (None or only spaces) its app_id; without that "Untitled".
+fn shown_title(w: niri.Window): string
+  let title = str.trim(option.unwrap_or(w.title, ""))
+  let app = str.trim(option.unwrap_or(w.app_id, ""))
+  if not str.is_empty(title) then
+    title
+  else
+    if not str.is_empty(app) then app else "Untitled" end
+  end
+end
+
+-- Whether a window is shown on the output: the windows of its workspaces, and a window with no workspace on every
+-- output.
+fn on_output(w: niri.Window, ws: [niri.Workspace], output: string): bool
+  match w.workspace_id
+    None => true
+    Some(id) => array.any(ws, fn(x) x.id == id and x.output == Some(output) end)
+  end
+end
+
+-- The button of one window: a click focuses it. Its title is cut with "…" when it does not fit (ADR 0081); the full
+-- title is a tooltip above it while the pointer is over the button, as the long date is in `examples/bar`.
+component WindowButton({w})
+  state hovering = false
+  Row {
+    id = "win-{w.id}", width = 160px, min_width = 32px, shrink = 1, height = 22px, radius = 3px, padding_x = 6px,
+    align = Center, gap = 5px, size = 12px, color = #ffffffff,
+    paint = window_paint(w, false) ~ Ease(120ms),
+    hover = { paint = window_paint(w, true) },
+    on_click = fn() niri.focus_window(w.id) end,
+    on_hover = fn(h) hovering = h end,
+    -- The icon of the program stays when the button is narrow; the title shrinks first, to nothing (#181).
+    Box { id = "icon-{w.id}", width = 16px, height = 16px, shrink = 0, paint = [program_icon(w.app_id)] },
+    Text { id = "title-{w.id}", text = shown_title(w), min_width = 0px, shrink = 1, grow = 1 },
+    if hovering then
+      Popup {
+        placement = Above, offset = 4px,
+        Text {
+          text = shown_title(w), size = 12px, padding = 8px, radius = 6px,
+          paint = [
+            Shadow({x = 0px, y = 2px, blur = 4px, spread = -2px, color = #0000001a}),
+            Shadow({x = 0px, y = 4px, blur = 6px, spread = -1px, color = #0000001a}),
+            Fill(#3b4252ff),
+          ],
+        },
+      }
+    end,
+  }
+end
+
+-- The windows of the workspaces of one output, in the order of niri, as buttons. Their list takes the room between the
+-- start button and the clock; the buttons shrink with each other, but not below 32 px.
+component WindowList({output})
+  Row {
+    grow = 1, shrink = 1, min_width = 0px, gap = 3px, align = Center, padding_x = 4px,
+    for w in niri.windows |> array.filter(fn(w) on_output(w, niri.workspaces, output) end) key w.id do
+      WindowButton { w = w },
+    end,
+  }
+end
+
+-- The start button. A click opens the start menu, and an open one keeps the pressed look. A press on this button while
+-- the menu is open is the dismissal's press: the menu closes, and the press does not open it again (#181).
+component StartButton()
+  state open = false
+  Row {
+    id = "start", width = 98px, shrink = 0, align = Center, justify = Center, gap = 5px, size = 15px, color = #ffffffff,
+    paint = if open then start_paint(#2f7322ff, #245d19ff) else start_paint(#5eac56ff, #3c8a2eff) end ~ Ease(120ms),
+    pressed = { paint = start_paint(#2f7322ff, #245d19ff) },
+    hover = { paint = if open then start_paint(#2f7322ff, #245d19ff) else start_paint(#74c46bff, #4aa03fff) end },
+    on_click = fn() open = not open end,
+    Box { width = 18px, height = 18px, paint = [Image("emblem.svg")] },
+    Text { text = "Start", weight = 700, size = 15px },
+    if open then StartMenu { close = fn() open = false end } end,
+  }
+end
+
+-- The tray with the clock, at the right edge: a lighter blue with a dark line at its left edge.
+component Clock()
+  Row {
+    id = "tray", padding_x = 12px, align = Center, shrink = 0, size = 12px, color = #ffffffff,
+    paint = [Gradient(Down, [#0f8deeff, #0c73d0ff]), BorderLeft(1px, #0a4f8fff)],
+    Text { id = "clock", text = time.format(time.now(1s), "%H:%M") },
+  }
+end
+
+-- The taskbar of one output: the start button, the window list and the clock. Its gradient has a light line at the top
+-- and falls to a darker blue at the bottom edge.
+component Taskbar({output})
+  Row {
+    align = Stretch,
+    paint = [Gradient(Down, [#3a74dcff, #3168d5ff, #245edbff, #1941a5ff]), BorderTop(1px, #ffffffb0)],
+    StartButton {},
+    WindowList { output = output },
+    Clock {},
+  }
+end

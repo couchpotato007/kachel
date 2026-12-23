@@ -11,22 +11,20 @@ use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::Arc;
 use std::time::Duration;
 
 use kachel_diag::report_to_json;
-use kachel_ir::{owned_bool, owned_record, owned_str, Owned, Panic, Runtime, ROOT_OWNER};
-use kachel_render::crop;
+use kachel_ir::{Panic, Runtime};
+use kachel_render::RenderError;
 use serde_json::{json, Map, Value as Json};
 
+use crate::backend::{PointerAction, SurfaceBackend, SurfaceId};
 use crate::facts::Facts;
+use crate::message::{Answer, AskError, Input, InputDone, KeyPress, Point, Question, Shown};
 use crate::motion::FRAME_MS;
-use crate::render_tree::{
-    chain, contains, focus_at, focus_from, has, hit, path_of_ident, pointed_at, pressed_at, restyles, root_element,
-    Pointer,
-};
-use crate::shell::{dismiss_handler, frame_of, Open, PointerAction, SurfaceBackend, SurfaceId, SurfaceKind};
-use crate::{kind_of, named_values, node_id, node_text, scene, Keyboard, Node, Shell, StateError};
+use crate::render_side::SurfaceKind;
+use crate::shell::Delivered;
+use crate::{kind_of, named_values, node_id, node_text, Keyboard, Node, Shell, StateError};
 
 const PARSE_ERROR: i64 = -32700;
 const INVALID_REQUEST: i64 = -32600;
@@ -58,19 +56,6 @@ pub(crate) struct Parked {
 enum Begun {
     Answer(Json),
     Park { id: Json, timeout: i64 },
-}
-
-/// The structure of a tree for the revision (#121): per node in pre-order its `ident`, its type, its id, whether it exits, and
-/// its number of children, so that trees of another shape do not give the same sequence.
-fn shape_of(node: &Node, hasher: &mut impl Hasher) {
-    node.ident.hash(hasher);
-    kind_of(node).0.hash(hasher);
-    node_id(node).hash(hasher);
-    node.exiting.hash(hasher);
-    node.children.len().hash(hasher);
-    for child in &node.children {
-        shape_of(child, hasher);
-    }
 }
 
 /// The criteria of `find` (#121): each one that is given must match.
@@ -309,9 +294,6 @@ pub fn unbase64(text: &str) -> Option<Vec<u8>> {
     Some(out)
 }
 
-/// What a key press did on a surface: the path of the node that handled it, the focused path, and the popup it dismissed (#118).
-type KeyOutcome = (Option<String>, Option<String>, Option<String>);
-
 /// A failed request: its JSON-RPC code, a message, and the data (a diagnostic has `code` and `message` there).
 pub(crate) struct RpcError {
     code: i64,
@@ -383,37 +365,6 @@ fn num_param(params: &Json, key: &str) -> Result<f64, RpcError> {
     params.get(key).and_then(Json::as_f64).ok_or_else(|| invalid(format!("`{key}` must be a number")))
 }
 
-/// The node at an index path from the surface root: `0` is the root, `0/2/1` the first child of the third child of the
-/// root's child 0 (the indices of the scene JSON, ADR 0031).
-fn node_at<'n>(root: &'n Node, path: &str) -> Result<&'n Node, RpcError> {
-    let mut parts = path.split('/');
-    if parts.next() != Some("0") {
-        return Err(invalid(format!("the node path `{path}` starts with the root `0`")));
-    }
-    let mut node = root;
-    for part in parts {
-        let index: usize = part.parse().map_err(|_| invalid(format!("`{path}` is not an index path")))?;
-        node = node.children.get(index).ok_or_else(|| invalid(format!("no node at `{path}`")))?;
-    }
-    Ok(node)
-}
-
-/// The handler of a node: its `on_click`, if the element has one (a closure or a named function).
-fn handler(node: &Node, facts: &Facts) -> Option<Owned> {
-    if !node.data.handlers.click {
-        return None;
-    }
-    facts.handler(&node.ident, "on_click")
-}
-
-/// The `on_hover` handler of a node, if the element has one (#117).
-fn hover_handler(node: &Node, facts: &Facts) -> Option<Owned> {
-    if !node.data.handlers.hover {
-        return None;
-    }
-    facts.handler(&node.ident, "on_hover")
-}
-
 /// The name of a keyboard mode in the scene (#120): `never`, `on_demand` or `exclusive`.
 fn keyboard_name(keyboard: Keyboard) -> &'static str {
     match keyboard {
@@ -425,27 +376,24 @@ fn keyboard_name(keyboard: Keyboard) -> &'static str {
 
 /// The `kind` of an open surface in `tree` (#118, #120): `bar`, or `popup` or `panel` with the name of its `parent` and its
 /// `position`. A panel also has its `output`, `keyboard` and `exclusive_zone`.
-fn surface_kind(map: &mut Map<String, Json>, open: &Open, all: &[Open]) {
-    match &open.kind {
+fn surface_kind(map: &mut Map<String, Json>, surface: &Shown, all: &[Shown]) {
+    let name_of = |id: SurfaceId| all.iter().find(|other| other.id == id).map(|other| other.name.clone());
+    match &surface.kind {
         SurfaceKind::Bar => {
             map.insert("kind".into(), json!("bar"));
         }
         SurfaceKind::Popup { parent, position, .. } => {
-            let parent =
-                all.iter().find(|other| other.id == *parent).map(|other| other.name.clone()).unwrap_or_default();
             map.insert("kind".into(), json!("popup"));
-            map.insert("parent".into(), json!(parent));
+            map.insert("parent".into(), json!(name_of(*parent).unwrap_or_default()));
             map.insert("position".into(), json!({"x": position.0, "y": position.1}));
-            map.insert("grab".into(), json!(grabs(open)));
+            map.insert("grab".into(), json!(surface.kind.grabs(&surface.desc)));
         }
         SurfaceKind::Panel { parent, position, .. } => {
-            let parent =
-                all.iter().find(|other| other.id == *parent).map(|other| other.name.clone()).unwrap_or_default();
             map.insert("kind".into(), json!("panel"));
-            map.insert("parent".into(), json!(parent));
-            map.insert("output".into(), json!(open.desc.output));
+            map.insert("parent".into(), json!(name_of(*parent).unwrap_or_default()));
+            map.insert("output".into(), json!(surface.desc.output));
             map.insert("position".into(), json!({"x": position.0, "y": position.1}));
-            if let Some(panel) = &open.desc.panel {
+            if let Some(panel) = &surface.desc.panel {
                 map.insert("keyboard".into(), json!(keyboard_name(panel.keyboard)));
                 map.insert("exclusive_zone".into(), json!(panel.exclusive_zone));
             }
@@ -453,28 +401,7 @@ fn surface_kind(map: &mut Map<String, Json>, open: &Open, all: &[Open]) {
     }
 }
 
-/// Whether an open surface is a popup that grabs (#118): it has an `on_dismiss`, so an outside press or `Escape` dismisses it.
-pub(crate) fn grabs(open: &Open) -> bool {
-    matches!(open.kind, SurfaceKind::Popup { .. }) && open.desc.popup.as_ref().is_some_and(|popup| popup.grab)
-}
-
-/// Whether an open surface can be dismissed by a press outside, `Escape` or lost focus (#125, ADR 0073): a grabbing popup, or
-/// a panel with an `on_dismiss`. A surface whose root is leaving is never dismissed.
-pub(crate) fn can_dismiss(open: &Open) -> bool {
-    let Some(node) = open.view.root() else {
-        return false;
-    };
-    if node.exiting {
-        return false;
-    }
-    match open.kind {
-        SurfaceKind::Popup { .. } => grabs(open),
-        SurfaceKind::Panel { .. } => node.data.handlers.dismiss,
-        SurfaceKind::Bar => false,
-    }
-}
-
-/// Adds `dismissed` to a reply when a press dismissed popups (#118): the names in call order, nothing when there are none.
+/// The names of the dismissed surfaces in a reply (#118): nothing when there are none.
 fn with_dismissed(mut reply: Json, dismissed: Vec<String>) -> Json {
     if !dismissed.is_empty() {
         reply["dismissed"] = json!(dismissed);
@@ -482,50 +409,28 @@ fn with_dismissed(mut reply: Json, dismissed: Vec<String>) -> Json {
     reply
 }
 
-/// The key handler of a node: its `on_key`, if the element has one (#115).
-fn key_handler(node: &Node, facts: &Facts) -> Option<Owned> {
-    if !node.data.handlers.key {
-        return None;
-    }
-    facts.handler(&node.ident, "on_key")
-}
-
-/// A key press as the `on_key` handlers get it (#115): the xkb key name, the text it produces and the modifiers. `logo`
-/// is the `super` modifier.
-#[derive(Debug, Clone, Default)]
-pub(crate) struct KeyPress {
-    pub(crate) name: String,
-    pub(crate) text: String,
-    pub(crate) ctrl: bool,
-    pub(crate) alt: bool,
-    pub(crate) shift: bool,
-    pub(crate) logo: bool,
-}
-
-/// The record a key handler takes (#115): its labels are sorted, as the record type of `on_key` is.
-fn key_record(press: &KeyPress) -> Owned {
-    owned_record(vec![
-        (Rc::from("alt"), owned_bool(press.alt)),
-        (Rc::from("ctrl"), owned_bool(press.ctrl)),
-        (Rc::from("name"), owned_str(&press.name)),
-        (Rc::from("shift"), owned_bool(press.shift)),
-        (Rc::from("super"), owned_bool(press.logo)),
-        (Rc::from("text"), owned_str(&press.text)),
-    ])
-}
-
-/// The point of a `pointer` request: the centre of the `node` named, or the `x` and `y` given. None when neither is given,
-/// which is an error for `move` only (`down` and `up` then act at the last position).
-fn pointer_position(params: &Json, root: &Node, action: PointerAction) -> Result<Option<(f32, f32)>, RpcError> {
+/// The point of a `pointer` request: the centre of the `node` named, or the `x` and `y` given. The last position when neither
+/// is given, which is an error for `move` only.
+fn pointer_position(params: &Json, action: PointerAction) -> Result<Point, RpcError> {
     if let Some(path) = params.get("node") {
-        let path = path.as_str().ok_or_else(|| invalid("`node` must be a string"))?;
-        let b = node_at(root, path)?.painted;
-        return Ok(Some((b.x + b.w / 2.0, b.y + b.h / 2.0)));
+        return Ok(Point::Node(path.as_str().ok_or_else(|| invalid("`node` must be a string"))?.to_string()));
     }
     if params.get("x").is_some() || params.get("y").is_some() || action == PointerAction::Move {
-        return Ok(Some((num_param(params, "x")? as f32, num_param(params, "y")? as f32)));
+        return Ok(Point::At(num_param(params, "x")? as f32, num_param(params, "y")? as f32));
     }
-    Ok(None)
+    Ok(Point::Last)
+}
+
+/// The error of a question that the render side could not answer.
+fn ask_error(error: AskError) -> RpcError {
+    match error {
+        AskError::Invalid(message) => invalid(message),
+        AskError::Render(error) => render_error(&error),
+    }
+}
+
+fn render_error(error: &RenderError) -> RpcError {
+    diagnostic(error.code(), error.message())
 }
 
 impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
@@ -622,37 +527,32 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
 
     /// Whether the shell is idle (#122): no surface's motion runs, and no timer of the program is due within `FRAME_MS`.
     fn is_idle(&mut self) -> bool {
-        if self.open.iter().any(|open| open.view.motion().is_animating()) {
+        if self.is(Question::Moving) || self.tree.images_loading() {
             return false;
         }
+        // A shader that reads the time keeps a frame timer, which is no motion: it does not keep the shell busy
+        // (ADR 0079).
+        let ticking = self.render.ticking();
         let runtime = self.tree.runtime();
         let now = runtime.now_ms();
-        runtime.next_timer_due().is_none_or(|due| due > now + FRAME_MS)
+        let due = if ticking { runtime.next_timer_due_but_frames() } else { runtime.next_timer_due() };
+        due.is_none_or(|due| due > now + FRAME_MS)
     }
 
     /// Brings the revision up to date (#121). It changes when the structure of the tree changes: an element appears or
     /// leaves, a `for` is reordered, a surface opens or closes, a reload installs new code. A text, a style, a prop value
     /// or a size does not change it. Synced before each request, so a request and its answer see the same revision.
     fn sync_revision(&mut self) {
-        let shape = self.shape_hash();
+        let Answer::Structure(structure) = self.ask(Question::Structure) else {
+            unreachable!("the question asks for the structure");
+        };
+        let mut hasher = DefaultHasher::new();
+        (self.reload.generation, structure).hash(&mut hasher);
+        let shape = hasher.finish();
         if matches!(self.revision_seen, Some(seen) if seen != shape) {
             self.revision += 1;
         }
         self.revision_seen = Some(shape);
-    }
-
-    /// The hash of the structure the revision follows (#121): the reload generation and, per open surface in order, its id,
-    /// its name and the shape of its last tree.
-    fn shape_hash(&self) -> u64 {
-        let mut hasher = DefaultHasher::new();
-        self.reload.generation.hash(&mut hasher);
-        for open in &self.open {
-            (open.id, &open.name, open.view.root().is_some()).hash(&mut hasher);
-            if let Some(node) = open.view.root() {
-                shape_of(node, &mut hasher);
-            }
-        }
-        hasher.finish()
     }
 
     /// The `revision` an action names (#121): when it is not the current one, the action is not performed and the error
@@ -670,7 +570,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         Err(RpcError { code: APP_ERROR, message, data: Some(data) })
     }
 
-    fn call(&mut self, method: &str, params: &Json) -> Result<Json, RpcError> {
+    pub(crate) fn call(&mut self, method: &str, params: &Json) -> Result<Json, RpcError> {
         match method {
             "tree" => self.tree_of(params),
             "state.get" => self.state_get(params),
@@ -691,36 +591,23 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
     }
 
     /// `tree {surface?}`: the scene of each open surface, or of the one named (ADR 0031).
-    fn tree_of(&self, params: &Json) -> Result<Json, RpcError> {
+    fn tree_of(&mut self, params: &Json) -> Result<Json, RpcError> {
         let only = params.get("surface").and_then(Json::as_str);
+        let shown = self.shown(false).map_err(|error| render_error(&error))?;
         let mut surfaces = Map::new();
-        for open in &self.open {
-            let Some(node) = open.view.root() else {
-                continue;
-            };
-            let name = open.name.clone();
-            match only {
-                Some(only) if only != name => {}
-                _ => {
-                    let facts = self.facts_at_scope(open.scope);
-                    let mut scene =
-                        scene(node, facts, open.desc.width as u32, open.desc.height as u32, open.desc.scale);
-                    crate::mark_reduced_motion(&mut scene, open.view.motion().reduced());
-                    if let Json::Object(map) = &mut scene {
-                        map.insert("frames".into(), json!(open.frames));
-                        map.insert("layout".into(), json!(open.view.pass().name()));
-                        surface_kind(map, open, &self.open);
-                        let warnings: Vec<Json> = crate::duplicate_ids(node)
-                            .into_iter()
-                            .map(|(id, paths)| json!({"code": "W0015", "id": id, "paths": paths}))
-                            .collect();
-                        if !warnings.is_empty() {
-                            map.insert("warnings".into(), json!(warnings));
-                        }
-                    }
-                    surfaces.insert(name, scene);
+        for surface in shown.iter().filter(|surface| only.is_none_or(|only| only == surface.name)) {
+            let mut scene = self.scene_of(surface);
+            if let Json::Object(map) = &mut scene {
+                surface_kind(map, surface, &shown);
+                let warnings: Vec<Json> = crate::duplicate_ids(&surface.root)
+                    .into_iter()
+                    .map(|(id, paths)| json!({"code": "W0015", "id": id, "paths": paths}))
+                    .collect();
+                if !warnings.is_empty() {
+                    map.insert("warnings".into(), json!(warnings));
                 }
             }
+            surfaces.insert(surface.name.clone(), scene);
         }
         if let Some(only) = only {
             if !surfaces.contains_key(only) {
@@ -734,7 +621,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
     /// criterion given. `type` is the node type as the scene writes it, `text` is a part of the node's `text` prop (case
     /// sensitive), `id` is the node's id. The matches are in the order of the surfaces, then in tree order. At least one
     /// criterion is needed.
-    fn find(&self, params: &Json) -> Result<Json, RpcError> {
+    fn find(&mut self, params: &Json) -> Result<Json, RpcError> {
         let optional = |key: &str| -> Result<Option<&str>, RpcError> {
             match params.get(key) {
                 Some(value) => value.as_str().map(Some).ok_or_else(|| invalid(format!("`{key}` must be a string"))),
@@ -746,21 +633,16 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             return Err(invalid("`find` needs `type`, `text` or `id`"));
         }
         let only = optional("surface")?;
+        let shown = self.shown(false).map_err(|error| render_error(&error))?;
         if let Some(only) = only {
-            if !self.open.iter().any(|open| open.name == only && open.view.root().is_some()) {
+            if !shown.iter().any(|surface| surface.name == only) {
                 return Err(invalid(format!("no open surface `{only}`")));
             }
         }
         let criteria = Criteria { kind, text, id };
         let mut matches = Vec::new();
-        for open in &self.open {
-            let Some(node) = open.view.root() else {
-                continue;
-            };
-            if only.is_some_and(|only| only != open.name) {
-                continue;
-            }
-            criteria.search(node, self.facts_at_scope(open.scope), "0", &open.name, &mut matches);
+        for surface in shown.iter().filter(|surface| only.is_none_or(|only| only == surface.name)) {
+            criteria.search(&surface.root, self.facts_of(surface.bar), "0", &surface.name, &mut matches);
         }
         Ok(json!({"matches": matches, "revision": self.revision}))
     }
@@ -810,185 +692,59 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
     /// `screenshot {surface, node?}`: the frame of the surface, or the part of it that the node covers (ADR 0031).
     fn screenshot(&mut self, params: &Json) -> Result<Json, RpcError> {
         if let Some(error) = self.render_error() {
-            return Err(diagnostic(error.code(), error.message()));
+            return Err(render_error(error));
         }
-        let index = self.open_index(str_param(params, "surface")?)?;
-        if let Err(error) = frame_of(&mut self.open[index], &mut self.fonts) {
-            return Err(diagnostic(error.code(), error.message()));
-        }
-        let open = &self.open[index];
-        let root = open.view.root().ok_or_else(|| invalid("the surface has no frame yet"))?;
-        let frame = open.frame.as_ref().ok_or_else(|| invalid("the surface has no frame yet"))?;
-        let scale = open.desc.scale;
-        let image = match params.get("node") {
-            None => frame.clone(),
-            Some(path) => {
-                let path = path.as_str().ok_or_else(|| invalid("`node` must be a string"))?;
-                let b = node_at(root, path)?.painted;
-                let pixel = |v: f32| (v * scale).round().max(0.0) as u32;
-                crop(frame, pixel(b.x), pixel(b.y), pixel(b.w), pixel(b.h))
-                    .ok_or_else(|| invalid(format!("the node `{path}` has no area on the surface")))?
-            }
+        let surface = str_param(params, "surface")?.to_string();
+        let node = match params.get("node") {
+            Some(path) => Some(path.as_str().ok_or_else(|| invalid("`node` must be a string"))?.to_string()),
+            None => None,
         };
-        let png = image.encode_png().map_err(|e| invalid(format!("cannot encode the screenshot: {e}")))?;
-        Ok(json!({"png": base64(&png), "w": image.width, "h": image.height}))
+        let Answer::Picture(picture) = self.ask(Question::Picture { surface, node }) else {
+            unreachable!("the question asks for a picture");
+        };
+        let picture = picture.map_err(ask_error)?;
+        let png = picture.encode_png().map_err(|e| invalid(format!("cannot encode the screenshot: {e}")))?;
+        Ok(json!({"png": base64(&png), "w": picture.width, "h": picture.height}))
     }
 
-    /// A pointer event of the backend on the open surface `id` (ADR 0032, SPEC 11.4): the same as a `pointer` request at
-    /// that point, and as the shell does for each of them in order. A surface that has no frame yet, or is not open, does
-    /// nothing; a panic in a handler is reported and the run goes on.
-    pub(crate) fn pointer_event(&mut self, id: SurfaceId, action: PointerAction, x: f32, y: f32) {
-        let Some(index) = self.open.iter().position(|open| open.id == id) else {
-            return;
+    /// Gives `input` to the surface `surface` as a pointer or a keyboard does, and runs the handlers of the events it caused:
+    /// a panic does not stop the others, and the first one is the error. Returns what the input did, and what the last event
+    /// came to.
+    fn input(&mut self, surface: &str, input: Input) -> Result<(InputDone, Delivered), RpcError> {
+        let Answer::Input(done) = self.ask(Question::Input { surface: surface.to_string(), input }) else {
+            unreachable!("the question is an input");
         };
-        let at = (action != PointerAction::Leave).then_some((x, y));
-        let _ = self.drive_pointer(index, action, at);
-    }
-
-    /// Feeds one pointer action into the open surface at `index` (SPEC 11.4, ADR 0033 point 5): the hover and the pressed
-    /// node follow it. `at` is the point in logical pixels, or None to keep the last one (`down` and `up`). `up` over the
-    /// pressed node runs its handler, so a click is a `down` and an `up`. The result is the new pointer state, the damage
-    /// is marked, and the handler's error is returned. The caller settles and renders.
-    fn drive_pointer(
-        &mut self,
-        index: usize,
-        action: PointerAction,
-        at: Option<(f32, f32)>,
-    ) -> Result<(Pointer, Option<String>, Vec<String>), RpcError> {
-        let root = self.open[index].view.root().ok_or_else(|| invalid("the surface has no frame yet"))?.clone();
-        let before = self.open[index].view.pointer().clone();
-        if action == PointerAction::Down {
-            // A press outside a grabbing popup dismisses it and is consumed, as a Wayland grab does (#118).
-            let (dismissed, dismissal) = self.dismiss_outside(index);
-            dismissal?;
-            if !dismissed.is_empty() {
-                return Ok((before, None, dismissed));
+        let mut done = done.map_err(ask_error)?;
+        let mut outcome = Ok(Delivered::default());
+        for event in std::mem::take(&mut done.events) {
+            let delivered = self.deliver(event);
+            if outcome.is_ok() {
+                outcome = delivered;
             }
         }
-        let mut pointer = before.clone();
-        let mut clicked = None;
-        let mut handler_to_run = None;
-        let mut focus_to_set = None;
-        match action {
-            PointerAction::Leave => pointer = Pointer::default(),
-            PointerAction::Move | PointerAction::Down | PointerAction::Up => {
-                if let Some((x, y)) = at {
-                    pointer.at = Some((x, y));
-                    pointer.hovered = pointed_at(&root, x, y);
-                }
-                match action {
-                    PointerAction::Down => pointer.pressed = pointer.at.and_then(|(x, y)| pressed_at(&root, x, y)),
-                    PointerAction::Up => {
-                        if let Some(path) = pointer.pressed.take() {
-                            if let (Ok(node), Some((x, y))) = (node_at(&root, &path), pointer.at) {
-                                if contains(node.painted, x, y) {
-                                    focus_to_set = Some(focus_at(&root, x, y));
-                                    if let Some(value) = handler(node, self.facts_at(index)) {
-                                        handler_to_run = Some(value);
-                                        clicked = Some(path);
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    _ => {}
-                }
-            }
-        }
-        if let Some(focus) = focus_to_set {
-            self.set_focus(index, focus);
-        }
-        let restyle = restyles(&root, "0", &before, &pointer);
-        self.open[index].view.set_pointer(pointer.clone());
-        // A restyle is drawn by the next frame of the surface, without the program (#143). A change of the hovered or
-        // pressed nodes that paints nothing, such as the hover of an ancestor, only moves the flags of the drawn nodes.
-        if restyle {
-            self.open[index].view.mark_stale();
-        } else if before.hovered != pointer.hovered || before.pressed != pointer.pressed {
-            self.open[index].view.remark();
-        }
-        let hover = self.run_hover(index, &root, &before.hovered, &pointer.hovered);
-        let clicking = match handler_to_run {
-            Some(value) => self.run_handler(&value),
-            None => Ok(()),
-        };
-        hover?;
-        clicking?;
-        Ok((pointer, clicked, Vec::new()))
-    }
-
-    /// Calls the `on_hover` handlers for a change of the hovered paths (#117): the nodes the pointer left are called with
-    /// `false`, deepest first, then the nodes it entered are called with `true`, from the root down. Each call is a
-    /// transaction (`run_closure`); a panic does not stop the other calls, and the first error is returned. A path that is
-    /// not in `root`, or a node that is exiting, is skipped.
-    fn run_hover(&mut self, index: usize, root: &Node, before: &[String], after: &[String]) -> Result<(), RpcError> {
-        let left = before.iter().rev().filter(|path| !has(after, path)).map(|path| (path.clone(), false));
-        let entered = after.iter().filter(|path| !has(before, path)).map(|path| (path.clone(), true));
-        let calls: Vec<(String, bool)> = left.chain(entered).collect();
-        // The handlers are taken before any of them runs: they are read from the tree the calls are made on.
-        let values: Vec<(Owned, bool)> = calls
-            .into_iter()
-            .filter_map(|(path, hovered)| {
-                let node = node_at(root, &path).ok().filter(|node| !node.exiting)?;
-                hover_handler(node, self.facts_at(index)).map(|value| (value, hovered))
-            })
-            .collect();
-        let mut first = Ok(());
-        for (value, hovered) in values {
-            if let Err(error) = self.run_closure(&value, vec![owned_bool(hovered)]) {
-                if first.is_ok() {
-                    first = Err(error);
-                }
-            }
-        }
-        first
+        Ok((done, outcome.map_err(|panic| panic_error(&panic))?))
     }
 
     /// `click {surface, x, y}` or `{surface, node}`: runs the handler of the topmost node at the point, or of the node
     /// (ADR 0031). The result is the index path of the node whose handler ran, or null.
     fn click(&mut self, params: &Json) -> Result<Json, RpcError> {
         self.check_revision(params)?;
-        let index = self.open_index(str_param(params, "surface")?)?;
-        let root = self.open[index].view.root().ok_or_else(|| invalid("the surface has no frame yet"))?.clone();
-        let (dismissed, dismissal) = self.dismiss_outside(index);
-        dismissal?;
-        if !dismissed.is_empty() {
-            return Ok(with_dismissed(json!({"clicked": null}), dismissed));
-        }
-        let (target, focus) = match params.get("node") {
-            Some(path) => {
-                let path = path.as_str().ok_or_else(|| invalid("`node` must be a string"))?;
-                let target =
-                    handler(node_at(&root, path)?, self.facts_at(index)).map(|value| (path.to_string(), value));
-                (target, focus_from(&root, path))
-            }
-            None => {
-                let (x, y) = (num_param(params, "x")?, num_param(params, "y")?);
-                let mut found = None;
-                hit(&root, "0", x as f32, y as f32, &mut found);
-                // The handler of the node that `hit` found is taken from the facts here, before any handler runs.
-                let target = found.and_then(|path| {
-                    let value = node_at(&root, &path).ok().and_then(|node| handler(node, self.facts_at(index)))?;
-                    Some((path, value))
-                });
-                (target, focus_at(&root, x as f32, y as f32))
-            }
+        let surface = str_param(params, "surface")?;
+        let point = match params.get("node") {
+            Some(path) => Point::Node(path.as_str().ok_or_else(|| invalid("`node` must be a string"))?.to_string()),
+            None => Point::At(num_param(params, "x")? as f32, num_param(params, "y")? as f32),
         };
-        self.set_focus(index, focus);
-        let Some((path, value)) = target else {
-            return Ok(json!({"clicked": null}));
-        };
-        self.run_handler(&value)?;
-        Ok(json!({"clicked": path}))
+        let (done, _) = self.input(surface, Input::Click(point))?;
+        Ok(with_dismissed(json!({"clicked": done.clicked}), done.dismissed))
     }
 
-    /// `key {surface, key, text?, mods?}` (#115): delivers a key press to the surface, as the keyboard would (see
-    /// `deliver_key`). `key` is the xkb keysym name (`Escape`, `Down`, `a`); `text` is what the key produces (default empty);
-    /// `mods` is a comma list of `ctrl`, `alt`, `shift` and `super` (E0033 for another name). The result is the path of the
-    /// node that handled the key (null when none did) and the path of the focused node (null for the surface root).
+    /// `key {surface, key, text?, mods?}` (#115): delivers a key press to the surface, as the keyboard would. `key` is the xkb
+    /// keysym name (`Escape`, `Down`, `a`); `text` is what the key produces (default empty); `mods` is a comma list of `ctrl`,
+    /// `alt`, `shift` and `super` (E0033 for another name). The result is the path of the node that handled the key (null when
+    /// none did), the path of the focused node (null for the surface root), and the popup or panel that an `Escape` dismissed.
     fn key(&mut self, params: &Json) -> Result<Json, RpcError> {
         self.check_revision(params)?;
-        let index = self.open_index(str_param(params, "surface")?)?;
+        let surface = str_param(params, "surface")?;
         let name = str_param(params, "key")?;
         if name.is_empty() {
             return Err(invalid("`key` must not be empty"));
@@ -1015,30 +771,12 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
                 }
             }
         }
-        let (handled_by, focused, dismissed) = self.key_press(index, &press)?;
-        let mut reply = json!({"handled_by": handled_by, "focused": focused});
-        if let Some(dismissed) = dismissed {
-            reply["dismissed"] = json!(dismissed);
+        let (done, delivered) = self.input(surface, Input::Key(press))?;
+        let mut reply = json!({"handled_by": delivered.taken_by, "focused": done.focused});
+        if let Some(name) = done.escape.filter(|_| delivered.escaped) {
+            reply["dismissed"] = json!(name);
         }
         Ok(reply)
-    }
-
-    /// A key press of the keyboard focus of the backend on the open surface `id` (#116, ADR 0071): the same as a `key`
-    /// request, and as the shell applies it between two iterations of the loop. A surface that is not open does nothing; a
-    /// panic in a handler is reported and the run goes on.
-    pub(crate) fn key_event(&mut self, id: SurfaceId, press: &KeyPress) {
-        let Some(index) = self.open.iter().position(|open| open.id == id) else {
-            return;
-        };
-        let _ = self.key_press(index, press);
-    }
-
-    /// Delivers `press` to the open surface at `index` (#115, #118): `deliver_key`, then `Escape` that no handler took
-    /// dismisses a popup with an `on_dismiss`. The result is the handling path, the focused path and the dismissed popup.
-    fn key_press(&mut self, index: usize, press: &KeyPress) -> Result<KeyOutcome, RpcError> {
-        let (handled_by, focused) = self.deliver_key(index, press)?;
-        let dismissed = if handled_by.is_none() && press.name == "Escape" { self.dismiss_escape(index)? } else { None };
-        Ok((handled_by, focused, dismissed))
     }
 
     /// `pointer {surface, x, y | node, action}` with `action` `move`, `down`, `up` or `leave` (SPEC 11.4, ADR 0033 point 5):
@@ -1046,171 +784,21 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
     /// pressed node runs its handler, as `click` does. The result is the hovered paths, the pressed path and the clicked path.
     fn pointer(&mut self, params: &Json) -> Result<Json, RpcError> {
         self.check_revision(params)?;
-        let index = self.open_index(str_param(params, "surface")?)?;
-        let action = str_param(params, "action")?;
-        if !matches!(action, "move" | "down" | "up" | "leave") {
-            return Err(invalid(format!("unknown pointer action `{action}`")));
-        }
-        let action = match action {
+        let surface = str_param(params, "surface")?;
+        let action = match str_param(params, "action")? {
             "move" => PointerAction::Move,
             "down" => PointerAction::Down,
             "up" => PointerAction::Up,
-            _ => PointerAction::Leave,
+            "leave" => PointerAction::Leave,
+            other => return Err(invalid(format!("unknown pointer action `{other}`"))),
         };
-        let at = match action {
-            PointerAction::Leave => None,
-            _ => {
-                let root = self.open[index].view.root().ok_or_else(|| invalid("the surface has no frame yet"))?.clone();
-                pointer_position(params, &root, action)?
-            }
+        let point = match action {
+            PointerAction::Leave => Point::Last,
+            _ => pointer_position(params, action)?,
         };
-        let (pointer, clicked, dismissed) = self.drive_pointer(index, action, at)?;
-        let reply = json!({"hovered": pointer.hovered, "pressed": pointer.pressed, "clicked": clicked});
-        Ok(with_dismissed(reply, dismissed))
-    }
-
-    /// The surfaces from `id` up to its root, `id` first (#118).
-    pub(crate) fn ancestry(&self, id: SurfaceId) -> Vec<SurfaceId> {
-        let mut chain = vec![id];
-        loop {
-            let parent = self.open.iter().find(|open| open.id == *chain.last().expect("the chain has an id"));
-            match parent.map(|open| &open.kind) {
-                Some(SurfaceKind::Popup { parent, .. } | SurfaceKind::Panel { parent, .. }) => chain.push(*parent),
-                _ => return chain,
-            }
-        }
-    }
-
-    /// An outside press on the surface at `index` (#118): every open popup that grabs, and is neither that surface nor one
-    /// of its ancestors, is dismissed, the deepest first (a popup's children before it). Each `on_dismiss` runs once; a panic
-    /// does not stop the others. Returns the names of the dismissed popups in call order, and the first error.
-    fn dismiss_outside(&mut self, index: usize) -> (Vec<String>, Result<(), RpcError>) {
-        let ancestors = self.ancestry(self.open[index].id);
-        let candidates: Vec<usize> = self
-            .open
-            .iter()
-            .enumerate()
-            .filter(|(_, open)| can_dismiss(open) && !ancestors.contains(&open.id))
-            .map(|(at, _)| at)
-            .collect();
-        self.dismiss(candidates)
-    }
-
-    /// Runs the dismissal of the open popups at `candidates` (indices of `open`) (#118, #119): the deepest first, each
-    /// `on_dismiss` once and as its own transaction. A panic does not stop the others. Shared by a press outside and by the
-    /// compositor's `popup_done`. Returns the names of the dismissed popups in call order, and the first error.
-    pub(crate) fn dismiss(&mut self, candidates: Vec<usize>) -> (Vec<String>, Result<(), RpcError>) {
-        let mut candidates: Vec<(usize, usize)> =
-            candidates.into_iter().map(|at| (self.ancestry(self.open[at].id).len(), at)).collect();
-        candidates.sort_by_key(|&(depth, _)| std::cmp::Reverse(depth));
-        let mut dismissed = Vec::new();
-        let mut first = Ok(());
-        for (_, at) in candidates {
-            let Some(value) = self.open[at].view.root().and_then(|node| dismiss_handler(node, self.facts_at(at)))
-            else {
-                continue;
-            };
-            dismissed.push(self.open[at].name.clone());
-            if let Err(error) = self.run_closure(&value, Vec::new()) {
-                if first.is_ok() {
-                    first = Err(error);
-                }
-            }
-        }
-        (dismissed, first)
-    }
-
-    /// `Escape` that no handler took on the surface at `index` (#118): a popup with an `on_dismiss` runs it. Returns the name
-    /// of the popup dismissed, or None.
-    fn dismiss_escape(&mut self, index: usize) -> Result<Option<String>, RpcError> {
-        if !can_dismiss(&self.open[index]) {
-            return Ok(None);
-        }
-        let Some(value) = self.open[index].view.root().and_then(|node| dismiss_handler(node, self.facts_at(index)))
-        else {
-            return Ok(None);
-        };
-        let name = self.open[index].name.clone();
-        self.run_closure(&value, Vec::new())?;
-        Ok(Some(name))
-    }
-
-    /// The index of the open surface named `name` in `open` (`bar-OUTPUT`).
-    fn open_index(&self, name: &str) -> Result<usize, RpcError> {
-        self.open.iter().position(|open| open.name == name).ok_or_else(|| invalid(format!("no open surface `{name}`")))
-    }
-
-    /// Sets the focus of the open surface at `index` (#115). A change makes the surface stale, so its next frame shows
-    /// it.
-    fn set_focus(&mut self, index: usize, focus: Option<Arc<str>>) {
-        if self.open[index].view.focus() != focus.as_ref() {
-            self.open[index].view.set_focus(focus);
-            self.open[index].view.mark_stale();
-        }
-    }
-
-    /// Delivers a key to the open surface at `index` (#115): it starts at the focused node, or at the root when none is
-    /// focused, and bubbles to the root. Each node on the way that has `on_key` is called with the record; `true` stops
-    /// the bubble. A panic stops it too (it is an error). Leaving nodes are skipped. The result is the path of the node
-    /// that handled the key and the path of the focused node.
-    fn deliver_key(&mut self, index: usize, press: &KeyPress) -> Result<(Option<String>, Option<String>), RpcError> {
-        let root = self.open[index].view.root().ok_or_else(|| invalid("the surface has no frame yet"))?.clone();
-        let focused =
-            self.open[index].view.focus().map(|focus| &**focus).and_then(|ident| path_of_ident(&root, "0", ident));
-        let start = focused.clone().unwrap_or_else(|| root_element(&root));
-        for path in chain(&start).into_iter().rev() {
-            let node = node_at(&root, &path)?;
-            if node.exiting {
-                continue;
-            }
-            let Some(value) = key_handler(node, self.facts_at(index)) else {
-                continue;
-            };
-            let handled = self.run_closure(&value, vec![key_record(press)])?;
-            if handled.words()[0] != 0 {
-                return Ok((Some(path), focused));
-            }
-        }
-        Ok((None, focused))
-    }
-
-    /// Runs a handler as a transaction (ADR 0009, ADR 0031): if it panics, its writes to state are undone, the panic is
-    /// reported, and the error goes back to the client. Actions it has already made are not undone.
-    fn run_handler(&mut self, value: &Owned) -> Result<(), RpcError> {
-        self.run_closure(value, Vec::new()).map(|_| ())
-    }
-
-    /// Runs a closure with `args` as a transaction, as `run_handler` does, and returns its result (#115).
-    fn run_closure(&mut self, value: &Owned, args: Vec<Owned>) -> Result<Owned, RpcError> {
-        // Where the handler is written, for the stack of a panic: found through the session's evaluator (a JIT closure is not
-        // a function index of the program, ADR 0049).
-        let session = self.tree.runtime().session();
-        let span = session.body_span(value).expect("a handler is a closure or a function");
-        session.begin_writes();
-        let result = match session.call_closure(ROOT_OWNER, value, args, span) {
-            Ok(result) => {
-                session.commit_writes();
-                Ok(result)
-            }
-            Err(panic) => {
-                session.rollback_writes();
-                self.report(&panic);
-                Err(panic_error(&panic))
-            }
-        };
-        // A handler may change state that the tree does not show, and the facts of the tree (what the inspector reads)
-        // are merged by a frame of the program only. Every surface gets one (#143).
-        let scopes: Vec<usize> = self.open.iter().map(|open| open.scope).collect();
-        for scope in scopes {
-            self.tree.damage(scope);
-        }
-        result
-    }
-
-    fn report(&mut self, panic: &Panic) {
-        if let Some(report) = self.reporter.as_mut() {
-            report(panic);
-        }
+        let (done, _) = self.input(surface, Input::Pointer(action, point))?;
+        let reply = json!({"hovered": done.hovered, "pressed": done.pressed, "clicked": done.clicked});
+        Ok(with_dismissed(reply, done.dismissed))
     }
 
     /// `clock.advance {by}` or `clock.advance {settle: true}` (ADR 0031, ADR 0067; renamed from `time.advance` in #122). `by` moves the fake clock forward in frames:
@@ -1272,11 +860,16 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
     /// Steps frames until no transition runs: the fake time that passed. E0032 after `SETTLE_LIMIT_MS`.
     fn settle_transitions(&mut self) -> Result<i64, RpcError> {
         let start = self.tree.runtime().now_ms();
-        while self.open.iter().any(|open| open.view.motion().is_animating()) {
+        while self.is(Question::Moving) {
             if self.tree.runtime().now_ms() - start >= SETTLE_LIMIT_MS {
                 return Err(diagnostic("E0032", "the animations did not settle within 60 s".into()));
             }
             self.advance_frames(FRAME_MS)?;
+        }
+        // `settle` does not wait for a shader that reads the time (ADR 0079). The frame it ends with shows the time
+        // now.
+        if self.render.ticking() {
+            self.advance_frames(0)?;
         }
         Ok(self.tree.runtime().now_ms() - start)
     }

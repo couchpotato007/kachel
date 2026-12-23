@@ -1,0 +1,26 @@
+-- W0018 (M7-13, ADR 0079): a literal font name that the project's `fonts/` does not have is a warning at the literal, with the
+-- similar names of the project, and the bundled font is used. A name in another case is found; an empty name is the bundled font
+-- and is no warning; a computed name is not checked here (it is checked when the program runs).
+component Found()
+  Text { text = "a", font = "kachel mono" }
+end
+
+component Bundled()
+  Text { text = "a", font = "" }
+end
+
+component Typo()
+  Text { text = "a", font = "Kachel Mnoo" }
+end
+
+component Prefix()
+  Text { text = "a", font = "Kachel Mon" }
+end
+
+component Far()
+  Text { text = "a", font = "Arial" }
+end
+
+component Computed({name}: {name: string})
+  Text { text = "a", font = name }
+end

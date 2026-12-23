@@ -4,9 +4,13 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
+calloop = "0.14"
 kachel-diag = { path = "../kachel-diag" }
 kachel-ir = { path = "../kachel-ir" }
+kachel-image = { path = "../kachel-image" }
+kachel-font = { path = "../kachel-font" }
 kachel-render = { path = "../kachel-render" }
+kachel-shader = { path = "../kachel-shader" }
 niri-ipc = "26.4"
 serde_json = { version = "1", features = ["preserve_order"] }
 libc = "0.2"
@@ -15,3 +19,4 @@ taffy = "0.17"
 [dev-dependencies]
 kachel-rt = { path = "../kachel-rt" }
 kachel-sema = { path = "../kachel-sema" }
+png = "0.18"

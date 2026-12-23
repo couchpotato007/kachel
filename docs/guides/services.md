@@ -115,6 +115,9 @@ on a connection of their own. Without the variable there is no backend (`W0002`)
 nothing. A lost connection is reported once (`W0004`) and retried after 1s, doubling to 30s; a refused action is
 `W0005`; an unusable line is skipped with `W0006`.
 
+`niri.spawn(["firefox", "--new-window"])` starts a program as a child of niri, so it outlives the shell (ADR 0082).
+A menu starts its programs this way; `std/proc.spawn` is killed with the shell, so it is not used for that.
+
 `--fake niri=FILE` (for `run` and `render`) gives the state of a file in niri's JSON shapes: `outputs`, `workspaces`,
 `windows`, and `events` as `{"after_ms": N, "event": ...}` on the loop's clock (an unknown id is `W0003`). Actions are
 recorded with `--fake-log FILE`, one JSON line each, such as `{"FocusWorkspace":{"reference":{"Id":3}}}`.

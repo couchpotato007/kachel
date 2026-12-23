@@ -71,9 +71,9 @@ end
 
 ## Text values
 
-`color`, `size` (a length) and `weight` (1 to 1000, bold from 600) are allowed on every element and pass on to its children
-until one sets its own. Nothing else is inherited. Without any the text is white, 14px and 400. `inherited` in the `computed`
-values of the scene JSON names the ones that came from an ancestor.
+`color`, `size` (a length), `weight` (1 to 1000, bold from 600) and `font` (a family name, see "Fonts") are allowed on every
+element and pass on to its children until one sets its own. Nothing else is inherited. Without any the text is white, 14px and
+400 in the bundled font. `inherited` in the `computed` values of the scene JSON names the ones that came from an ancestor.
 
 ```kachel check
 component Entry({title, detail})
@@ -84,6 +84,82 @@ component Entry({title, detail})
   }
 end
 ```
+
+A line wider than its box is cut to it and ends in "…" (M7-15, ADR 0081). The box is the width the element gets: its
+`width` or `max_width`, or the width a `Row` gives it when the text sets `min_width = 0px` and `shrink = 1`. A line
+within 1 px of its box is not cut. The scene JSON keeps `props.text` whole and marks the cut with `computed.ellipsis`.
+
+```kachel check
+component Entry({title})
+  Row { width = 160px,
+    Text { text = title, min_width = 0px, shrink = 1, grow = 1, size = 14px },
+  }
+end
+```
+
+### Fonts
+
+`font = "Name"` names a family of the project's `fonts/` directory (M7, ADR 0079, #178). The TTF and OTF files there are
+found by the family name that each file gives, without regard to case; a subdirectory is not read. `font` is inherited
+like `color`: a container's `font` is the font of the texts in it until one of them sets its own. `font = ""` is the
+bundled font, DejaVu Sans. Each face of a family is read at the first text that uses it, and only the face that the
+text chose.
+
+```kachel check
+component Labels()
+  Column {
+    font = "Kachel Mono",
+    Text { text = "monospaced" },
+    Text { text = "bold", weight = 700 },
+    Text { text = "bundled", font = "" },
+  }
+end
+```
+
+```ttf file=fonts/KachelMono-Regular.ttf from=tests/golden/render/fonts/fonts/KachelMono-Regular.ttf
+```
+
+```ttf file=fonts/KachelMono-Bold.ttf from=tests/golden/render/fonts/fonts/KachelMono-Bold.ttf
+```
+
+- `weight` picks the face of the family that is nearest, by the rule of CSS: 400 and 500 try each other first, then the
+  lighter faces, then the heavier ones; below 400 the lighter faces come first, above 500 the heavier ones. An upright
+  face is taken before an italic one. There is no synthetic bold: a family without a bold face is drawn in its regular.
+- A string literal `font = "Name"` that no face of `fonts/` has is W0018 at the literal, with the similar names of the
+  project, and the bundled font is used. A name that is computed while the program runs is warned about on stderr once
+  per name (W0018), and drawn in the bundled font.
+- A file of `fonts/` that cannot be read as a font is W0019 once, with its name and the reason. The other faces stay
+  usable, and `check` does not fail. A program without `font` reads nothing in `fonts/`.
+- A `.ttf` or `.otf` file directly in `fonts/` that is written, made or removed while the shell runs is a reload when the
+  program uses `font`, as a shader file is: the state is kept. Font files are read again in each generation. Files in a
+  subfolder and `.ttc` or `.otc` collections cause no reload of their own.
+- The scene shows the family a text is drawn in as `computed.font` (the bundled family when it has none of its own), and
+  the `font` prop as written. `computed.inherited` lists `font` when the text takes it from an ancestor.
+- **System fonts (M7-14, #179).** A name that the project's `fonts/` does not have is looked up among the system's fonts
+  next. Their directories are those of the fontconfig file (`$FONTCONFIG_FILE`, else `/etc/fonts/fonts.conf`, with its
+  `include` and `dir` entries, and the prefixes `xdg` and `~`), or the usual ones (`/usr/share/fonts`,
+  `~/.local/share/fonts`, `/run/current-system/sw/share/X11/fonts`) when there is no such file. `KACHEL_FONT_DIRS` (names
+  separated by `:`) replaces all of them. A project face of a family shadows a system face of the same family. Every face
+  of a `.ttc` collection is a face, and a system file is mapped, not read.
+- **Headless runs read no system font** (`--headless`, `render`, `test`, a fake clock) unless `KACHEL_FONT_DIRS` is set.
+  Tests and goldens set it to a directory of their own: `scripts/make-system-test-fonts.sh` makes the test fonts there.
+- **Fallback for missing characters.** A character that the face of a text lacks is drawn in a system face that has it. The
+  text is split into its grapheme clusters (a flag, an emoji sequence, a base with its marks stay together). A run of
+  missing clusters is drawn in the first face, in the catalogue's order, that has all of its characters; when none has, each
+  cluster goes to the first face that has its own. For an emoji the colour faces (CBDT, sbix, COLR, SVG) come first; for other
+  text they come last. Once a run is in a family, the face of that family nearest to the weight of the text takes it when it
+  has the characters, so a bold text takes a bold face whatever file sorts first. Control characters and the zero-width or
+  bidi marks need no glyph and are never missing. A character no face has stays in the bundled font, which draws its own
+  missing glyph, and is not searched again.
+- **Emoji** in the bundled font are drawn by a system colour face when one has them. A font that the text names keeps the
+  emoji it has. U+FE0E after a character asks for its plain form.
+- **Variable fonts** (Noto Sans CJK) draw every `weight` of their range.
+- `computed.font_fallback` lists the system families that drew characters of the text, in order of first use; it is absent
+  when none did.
+- `computed.ellipsis` is true on a text whose line is cut to its box ("Text values"); it is absent otherwise.
+- **Limits.** There is no choice between the Chinese and the Japanese forms of a character
+  by the language of the text: the family of the file decides (`Noto Sans CJK JP` draws `日` in the Japanese form). A font
+  installed while the shell runs is seen after a restart: the system directories are read once per process and list.
 
 ## Paint
 
@@ -97,6 +173,7 @@ the layout, a border neither: `padding` makes the room.
 | `Border(width, color)` | a border inside the box, on all sides |
 | `BorderTop`, `BorderRight`, `BorderBottom`, `BorderLeft` `(width, color)` | a border on one side |
 | `Shadow({x, y, blur, spread, color})` | a shadow outside the box; nothing of it shows under the box |
+| `Shader(PATH)`, `Shader(PATH, PARAMS)` | the box drawn by a WGSL file, with its parameters (ADR 0079) |
 
 - The `Direction` of a gradient is `Up`, `Down`, `ToLeft`, `ToRight`, `ToTopLeft`, `ToTopRight`, `ToBottomLeft` or
   `ToBottomRight`.
@@ -124,6 +201,200 @@ component Panes()
   }
 end
 ```
+
+
+### Shaders
+
+`Shader(PATH)` or `Shader(PATH, PARAMS)` draws the box with a WGSL file of the project. PATH is relative to the project
+root; an absolute path, or one that leaves the root with `..`, is E0336. The parameters are a record, each member given
+once and by name:
+
+```kachel check
+component Glow()
+  Box {
+    width = 120px, height = 60px, radius = 12px,
+    paint = [Fill(#1e293bff), Shader("gloss.wgsl", {strength = 0.6, tint = #38bdf8ff}), Border(1px, #e2e8f0ff)],
+  }
+end
+```
+
+```wgsl file=gloss.wgsl
+struct Params {
+    strength: f32,
+    tint: vec4f,
+}
+
+// A highlight that is strongest at the top of the box and fades to nothing at the bottom.
+fn paint(in: Input, p: Params) -> vec4f {
+    let gloss = p.strength * (1.0 - in.pos.y / in.size.y);
+    return p.tint * gloss;
+}
+```
+
+The file has the function `fn paint(in: Input, p: Params) -> vec4f`. `Params` is a struct whose members have
+these types:
+
+| WGSL member | Kachel value |
+| --- | --- |
+| `f32` | a `float`, or a `Length` (logical pixels) |
+| `i32` | an `int` |
+| `u32` | a `bool` (0 or 1 in the shader) |
+| `vec4f` | a `Color` |
+
+A file without parameters is `fn paint(in: Input) -> vec4f`, written `Shader(PATH)`. `Input` has these members:
+
+- `pos`: the position in the box, in logical pixels from its top-left corner;
+- `size`: the size of the box in logical pixels;
+- `scale`: device pixels per logical pixel;
+- `time`: the seconds since the surface was opened, from 0 again after 4096 s; 0 under Reduce Motion;
+- `pointer`: the pointer in logical pixels relative to the box, and (-10000, -10000) while it is not on the surface.
+
+Only a shader that reads `in.time` keeps its surface drawing, and only while the surface is visible: a shader that
+does not read it leaves the surface at rest, and `settle` does not wait for the time. Only a shader that reads
+`in.pointer` is drawn again when the pointer moves; the other shaders get 0 for both.
+
+Colours reach the shader premultiplied, and the element's opacity and rounded corners apply to the result. A `~` on a
+`float`, `Length` or `Color` member glides, as a property does (ADR 0079); the path of its motion in `animations` is
+`paint[K].NAME`. Two shader paints of the same file glide into each other in a stack; an `int` or a `bool` member jumps.
+Under Reduce Motion the floats and colours glide, a length jumps, and a stack of shaders glides too. A change of the file
+while the shell runs is reloaded like an edit of the program: the file is watched (#173), and a faulty one keeps the running
+look and reports its diagnostic in `reload.status`. The file of a fixed `Image` path is reloaded the same way when it is
+written or removed (#177).
+
+```kachel check
+component Pulse()
+  state lit = false
+  Box {
+    width = 120px, height = 60px, radius = 12px,
+    paint = [Shader("gloss.wgsl", {strength = if lit then 0.6 else 0.0 end ~ Smooth, tint = #38bdf8ff})],
+  }
+end
+```
+
+- E0336: a shader file cannot be read.
+- E0337: a WGSL error in a shader file.
+- E0338: a shader parameter is missing, unknown or of the wrong type.
+- E0339: a shader call is written in a form that is not allowed.
+- E0340: a shader file is not of the kind it is used as.
+
+### Effects
+
+`effect = Shader(PATH, PARAMS)`, or `Shader(PATH, PARAMS, {margin = LENGTH})`, draws the element with a WGSL file of kind
+effect (#174, ADR 0079). The file has the function `fn effect(in: Input, p: Params) -> vec4f`, or `fn effect(in: Input)`, and
+it reads `content(pos)`: the picture of the element, its children and their shadows, at `pos` in logical pixels from the
+box's top-left corner (`in.pos`). Its result is drawn in place of the element:
+
+```kachel check
+component Fade()
+  Box {
+    width = 120px, height = 60px, radius = 12px, paint = [Fill(#1e293bff)],
+    effect = Shader("fade.wgsl", {amount = 0.8}),
+  }
+end
+```
+
+```wgsl file=fade.wgsl
+struct Params {
+    amount: f32,
+}
+
+// The picture of the element and its children, at the amount: the whole element is drawn at this opacity.
+fn effect(in: Input, p: Params) -> vec4f {
+    return content(in.pos) * p.amount;
+}
+```
+
+- The effect is drawn over the box and its `margin` on every side, which is room for a halo or a shadow: `in.pos` is negative
+  in the margin. Nothing is drawn beyond the margin, and `content` is transparent where the picture does not reach.
+- The result is not clipped to the rounded corners: the shader decides what is drawn outside the box.
+- The opacity of the element and of its ancestors multiplies the result; the picture inside is at full opacity.
+- A child that is on its own surface (a popup or a panel) is not part of the picture.
+- Layout does not change. A `margin` of an effect is a length, and a computed one below 0 counts as 0px; a literal one below
+  0 is E0329.
+- Its floats, lengths and colours glide with `~`, as the parameters of a shader paint do; another file is switched at once.
+  The content of an effect is drawn again only when it changes: a parameter that glides does not draw it again.
+- E0340 names a file that is not of kind effect, and E0339 a call in another form.
+
+### Images
+
+`Image(PATH)`, or `Image(PATH, {slice = LENGTH, fit = FIT})`, draws a PNG or an SVG file in the box, as one entry of the
+paint stack (M7, ADR 0079, #175, #176). PATH is relative to the project root, as for `Shader`. A picture never sets the
+size of its element: the box is the element's, and the picture is drawn in it. A file over 64 MiB is not read: it fails with
+`the file is larger than 64 MiB` (W0017 at a computed path, E0336 at a fixed one, #182).
+
+```kachel check
+component Pictures()
+  Row {
+    gap = 8px,
+    Box { width = 60px, height = 60px, radius = 8px, paint = [Fill(#1e293bff), Image("photo.png", {fit = Contain})] },
+    Box { width = 30px, height = 30px, paint = [Image("frame.png", {slice = 3px})] },
+  }
+end
+```
+
+```png file=photo.png from=tests/golden/render/images/photo.png
+```
+
+```png file=frame.png from=tests/golden/render/images/frame.png
+```
+
+An SVG is drawn at the size it is shown, so it stays sharp at every size and scale. Its natural size is its `width` and
+`height`, or its view box:
+
+```kachel check
+component Vectors()
+  Row {
+    gap = 8px,
+    Box { width = 48px, height = 48px, paint = [Image("icon.svg")] },
+    Box { width = 48px, height = 48px, radius = 8px, paint = [Fill(#1e293bff), Image("icon.svg", {fit = Cover})] },
+  }
+end
+```
+
+```svg file=icon.svg from=tests/golden/render/svg_images/icon.svg
+```
+
+- `fit` places the picture in the box: `Stretch` (the default) covers the whole box, `Contain` draws the largest centred
+  part with the picture's own ratio, and `Cover` the smallest part with that ratio that fills the box, cut at its edges.
+  `Stretch` is also a variant of `Align`; as the value of `fit` it is the variant of `Fit`.
+- `slice` (default `0px`) draws nine slices: the corners keep `slice` logical pixels on the surface and `slice` pixels of
+  the picture, the edges are stretched along one axis and the middle along both. A slice over half of the box or of the
+  picture is reduced to that half. With a slice `fit` has no effect.
+- The corners of the box are rounded by its `radius`, and the opacity of the element applies to the picture.
+- A picture is drawn with its mip levels, so a picture drawn much smaller than it is averages its pixels instead of
+  shimmering. Every PNG colour type and bit depth is read. The format is found from the content, not the name: a PNG is
+  read as pixels, and a file whose text starts with `<` is an SVG.
+- An SVG is rasterised by `resvg` at the size it is shown in device pixels, so it is sharp at scale 2 too. While its
+  size glides it is stretched, and it is made again when the size rests, or when a side is over twice the raster's. An
+  SVG reads no other file and no network: an `<image>` in it is not drawn. `<text>` draws nothing, as an SVG has no
+  font: turn its text into paths before you use the file. The scene shows the natural size of an SVG in logical pixels,
+  `size` as decimals.
+- A string literal in `Image(...)` without interpolation is a fixed path: it is read when the program is checked, and a
+  missing, unreadable or broken file is E0336 at the literal, with the reason. Any other string is a computed path: it is
+  read the first time the picture is drawn, from the project root or as an absolute path. A picture that cannot be read
+  draws nothing, and the scene shows its `state` as `failed`.
+- In a stack, two pictures of one path glide their `slice` into each other, as the lengths of other paints do; another
+  path cross-fades. Under Reduce Motion the slice jumps.
+- The scene shows a picture as `{"Image": {"file", "fit", "slice", "size", "state"}}`, with `size` the picture's own size
+  in pixels once it is read and `state` `ready` or `failed`.
+- E0332: `Image` has no option of that name. E0336: a fixed picture cannot be read (a broken SVG is `broken SVG image`,
+  with the parser's reason). E0339: the call is not written as `Image(PATH)` or `Image(PATH, {...})` with a record
+  literal of options.
+
+A computed path (`Image(name)` with a value from `state`, a `let` or a parameter) is read on a worker thread, not in the
+frame. Until the read is done its `state` is `loading` and nothing is drawn; the loop takes the result in its next
+iteration and draws the picture, or the `state` is `failed` and nothing is drawn. A failed picture prints one warning on
+stderr, `warning[W0017]: cannot show the image ...` with the reason (`kachel explain W0017`). A picture is read again when
+an element shows it again. A fixed picture is ready in the first frame. An SVG over 512 device pixels a side is rastered
+on a worker on a display; the element draws its last raster stretched until the new one is there.
+
+While the shell runs, a computed picture is read again when its file is written: the directory of the file is watched,
+inside the project or outside it, for as long as the picture is shown. The old picture stays until the new one is ready,
+without a reload, and a broken file prints W0017 again. A file that is missing is read when it appears. A fixed picture
+whose file changes is a reload, like a shader file; `--no-reload` turns both off. A text in an SVG draws nothing, so
+turn it into paths before you use the file.
+- E0336 is not raised for a computed path: a computed picture that cannot be read or is larger than the device's
+  texture size (over `max_texture_dimension_2d`) is `failed`, with W0017.
 
 ## Opacity and transforms
 

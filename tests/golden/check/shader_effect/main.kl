@@ -1,0 +1,9 @@
+-- `effect = Shader(PATH, PARAMS)` on a built-in element: the file is an effect and is checked as one (#174).
+component Fx()
+  Box { effect = Shader("fx.wgsl", {amount = 0.3}), radius = 8px }
+end
+
+-- The `if` form: each branch is a `Shader` call, as a paint's `if` takes its paints (#174).
+component FxChoice({lit})
+  Box { effect = if lit then Shader("fx.wgsl", {amount = 0.1}, {margin = 4px}) else Shader("fx.wgsl", {amount = 0.2}) end }
+end

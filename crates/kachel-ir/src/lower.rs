@@ -34,6 +34,12 @@ pub fn lower(analysis: &Analysis) -> Program {
         tests: Vec::new(),
         components: Vec::new(),
         sources: Vec::new(),
+        shaders: analysis.shaders.clone(),
+        images: analysis.images.clone(),
+        root_dir: analysis.root_dir.clone(),
+        fonts: analysis.fonts.clone(),
+        unknown_fonts: analysis.unknown_fonts.clone(),
+        system_fonts: analysis.system_fonts.clone(),
     };
     for _ in 0..analysis.item_count {
         program.functions.push(placeholder(""));
@@ -180,7 +186,8 @@ struct EnumTable {
     /// The function of each variant with a payload, by (index of its enum, tag). A variant without a payload is
     /// a value; it has no function.
     constructors: HashMap<(usize, usize), FnId>,
-    /// The enums that the built-ins name, by name: the prelude's (SPEC 8). The index in `Program::enums` and the global item id.
+    /// The enums that the built-ins name, by name: the prelude's (SPEC 8). The index in `Program::enums` and the global
+    /// item id.
     prelude: HashMap<String, (usize, usize)>,
 }
 
@@ -380,7 +387,8 @@ fn intrinsic_function(pkg: &CheckedPackage, intrinsic: &CheckedIntrinsic) -> Fun
     }
 }
 
-/// The type of the items of an iterable of type `t` (sema's `iter_elem`): the element of an array, an integer of a range,
+/// The type of the items of an iterable of type `t` (sema's `iter_elem`): the element of an array, an integer of a
+/// range,
 /// the pair of a map.
 fn item_ty(t: &Ty) -> Ty {
     match t {
@@ -644,6 +652,106 @@ impl<'a> Lowerer<'a> {
         self.ctxs.len() - 1
     }
 
+    /// The value of an option that a record literal leaves out (M6, ADR 0076; #175): a length, a color, or a variant of a
+    /// prelude enum such as `Fit`'s `Stretch`.
+    fn option_default(&self, default: &elements::OptionDefault, span: Span) -> Expr {
+        let (ty, kind) = match default {
+            elements::OptionDefault::Length(v) => (Ty::Length, ExprKind::Length(*v)),
+            elements::OptionDefault::Color(c) => (Ty::Color, ExprKind::Color(*c)),
+            elements::OptionDefault::Variant { enum_name, variant } => {
+                let (index, global) = self.enums.prelude_enum(enum_name);
+                let tag = self.enums.names[index].iter().position(|n| n == variant).expect("the default is a variant");
+                let ty = Ty::Enum { id: global, name: enum_name.to_string(), args: Vec::new() };
+                (ty, ExprKind::Variant { enum_id: index, tag, args: Vec::new() })
+            }
+        };
+        Expr { ty, span, kind }
+    }
+
+    /// `Image(PATH)` or `Image(PATH, OPTIONS)` (M7, ADR 0079, #175): the `Paint` variant `Image` with the path and the
+    /// options record. Without the record its options are the defaults of `elements::OPTIONS`, as a literal that leaves
+    /// everything out would have them.
+    fn image_paint(
+        &mut self,
+        e: &kachel_syntax::ast::Expr,
+        args: &[kachel_syntax::ast::Expr],
+        paint_enum: usize,
+        paint_tag: usize,
+    ) -> ExprKind {
+        let path = self.expr(&args[0]);
+        let span = self.span(&e.span);
+        let record = match args.get(1) {
+            Some(record) => self.expr(record),
+            None => {
+                let defaults = elements::options_of("Paint", "Image").expect("Image has options");
+                let mut fields: Vec<(String, Ty)> = Vec::new();
+                let mut values: Vec<(Rc<str>, Expr)> = Vec::new();
+                for (name, default) in defaults {
+                    let value = self.option_default(default, span.clone());
+                    fields.push((name.to_string(), value.ty.clone()));
+                    values.push((label(name), value));
+                }
+                fields.sort_by(|a, b| a.0.cmp(&b.0));
+                let ty = Ty::Record(fields, None);
+                Expr { ty, span: span.clone(), kind: ExprKind::Record(values) }
+            }
+        };
+        ExprKind::Variant { enum_id: self.enums.index[&paint_enum], tag: paint_tag, args: vec![path, record] }
+    }
+
+    /// The value of `Shader(PATH, PARAMS)` (M7, ADR 0079): the `Paint` variant with the path and an array of
+    /// `ShaderArg` variants, each the parameter's name and its value, in the order of the file's `Params`. Sema has
+    /// checked the record, so every parameter of the call is in it. An effect (#174) is the `Effect` variant instead,
+    /// with the margin as its third field.
+    fn shader_paint(
+        &mut self,
+        e: &kachel_syntax::ast::Expr,
+        args: &[kachel_syntax::ast::Expr],
+        paint_enum: usize,
+        paint_tag: usize,
+    ) -> ExprKind {
+        let call = self.model.shader_calls[&e.id].clone();
+        let (paint_enum, paint_tag) = if call.use_ == kachel_shader::Use::Effect {
+            (self.enums.prelude_enum("Effect").1, 0)
+        } else {
+            (paint_enum, paint_tag)
+        };
+        let fields: &[kachel_syntax::ast::FieldInit] = match args.get(1).map(|r| &r.kind) {
+            Some(kachel_syntax::ast::ExprKind::Record(fields)) => fields,
+            _ => &[],
+        };
+        let arg_enum = self.enums.index[&call.arg_enum];
+        let arg_ty = Ty::Enum { id: call.arg_enum, name: "ShaderArg".into(), args: Vec::new() };
+        let mut items = Vec::new();
+        for (name, variant) in &call.args {
+            let field = fields.iter().find(|f| f.name.name == *name).expect("sema checks every parameter");
+            let span = self.span(&field.name.span);
+            let label = Expr {
+                ty: Ty::Str,
+                span: span.clone(),
+                kind: ExprKind::Str(vec![crate::StrPart::Text(name.as_str().into())]),
+            };
+            let value = self.expr(&field.value);
+            let kind = ExprKind::Variant { enum_id: arg_enum, tag: *variant, args: vec![label, value] };
+            items.push(Expr { ty: arg_ty.clone(), span, kind });
+        }
+        let path = self.expr(&args[0]);
+        let span = self.span(&e.span);
+        let list = Expr { ty: Ty::Array(Box::new(arg_ty)), span: span.clone(), kind: ExprKind::Array(items) };
+        let mut fields = vec![path, list];
+        if call.use_ == kachel_shader::Use::Effect {
+            // The margin is any length expression (#174); a value below 0 counts as 0px (the UI clamps it).
+            let margin = match args.get(2).map(|r| &r.kind) {
+                Some(kachel_syntax::ast::ExprKind::Record(fields)) => {
+                    fields.iter().find(|f| f.name.name == "margin").map(|f| self.expr(&f.value))
+                }
+                _ => None,
+            };
+            fields.push(margin.unwrap_or(Expr { ty: Ty::Length, span, kind: ExprKind::Length(0.0) }));
+        }
+        ExprKind::Variant { enum_id: self.enums.index[&paint_enum], tag: paint_tag, args: fields }
+    }
+
     fn span(&self, range: &Range<usize>) -> Span {
         span_of(self.text, range.clone())
     }
@@ -748,7 +856,8 @@ impl<'a> Lowerer<'a> {
         }
     }
 
-    /// The block `b`; `in_tail` says whether the block is in tail position (SPEC 7), which makes its last expression a tail
+    /// The block `b`; `in_tail` says whether the block is in tail position (SPEC 7), which makes its last expression a
+    /// tail
     /// position too. The statements are never in tail position, except the operand of `return`.
     fn block(&mut self, b: &Block, in_tail: bool) -> Expr {
         let ty = self.ty(b.id);
@@ -888,7 +997,8 @@ impl<'a> Lowerer<'a> {
         self.closure_of(vec![Ty::Unit; params], span, body)
     }
 
-    /// A closure whose parameters have the types `param_tys` (the value of a branch, the item of a `for`), as `closure`.
+    /// A closure whose parameters have the types `param_tys` (the value of a branch, the item of a `for`), as
+    /// `closure`.
     fn closure_of(&mut self, param_tys: Vec<Ty>, span: Span, body: impl FnOnce(&mut Self) -> Expr) -> Expr {
         let func = self.functions.len();
         self.functions.push(placeholder(self.path));
@@ -940,8 +1050,10 @@ impl<'a> Lowerer<'a> {
         })
     }
 
-    /// The body of a `for` whose pattern destructures the item (ADR 0028, amendment). Parameter 0 is the item's cell. Each
-    /// name the pattern binds becomes a `derived` value that reads the cell and projects the name's part of the item, so
+    /// The body of a `for` whose pattern destructures the item (ADR 0028, amendment). Parameter 0 is the item's cell.
+    /// Each
+    /// name the pattern binds becomes a `derived` value that reads the cell and projects the name's part of the item,
+    /// so
     /// the names are signals like a plain name; a name the pattern does not bind is not made.
     fn destructured_item(&mut self, pattern: &Pattern, item: Ty, body: &[ElementEntry], span: Span) -> Expr {
         let top = self.top();
@@ -983,7 +1095,8 @@ impl<'a> Lowerer<'a> {
         Expr { ty: kids.ty.clone(), span, kind: ExprKind::Block { stmts, tail: Some(Box::new(kids)) } }
     }
 
-    /// The children of a list of entries, as one expression: the children of a branch, an item or an arm (SPEC 10.2). Its
+    /// The children of a list of entries, as one expression: the children of a branch, an item or an arm (SPEC 10.2).
+    /// Its
     /// value is the array of the children (`nodes::children_words`), so the closure that gives it returns that array.
     fn children_expr(&mut self, entries: &[ElementEntry], span: Span) -> Expr {
         let kids = entries.iter().map(|x| self.child(x)).collect();
@@ -1000,7 +1113,8 @@ impl<'a> Lowerer<'a> {
         }
     }
 
-    /// The pair `(index, value)` of a region's selector, as an expression: `value` is `()` for `if`, of type `value_ty`.
+    /// The pair `(index, value)` of a region's selector, as an expression: `value` is `()` for `if`, of type
+    /// `value_ty`.
     /// The pair has the tuple type of its items (the runtime builds it as a tuple, ADR 0036, "Interpreter (M3-08)").
     fn branch_pair(&self, index: usize, value: ExprKind, value_ty: Ty, span: Span) -> Expr {
         let items = vec![
@@ -1040,7 +1154,8 @@ impl<'a> Lowerer<'a> {
         }
         let (kind, mut props) = match target {
             Some(Res::Element(ElementRef::Component(global))) => {
-                // The props given. A prop left out takes its default when the instance is built (ADR 0023), so a panic in
+                // The props given. A prop left out takes its default when the instance is built (ADR 0023), so a panic
+                // in
                 // the default belongs to this component. Sema reports a required prop that is not set (E0305).
                 let table = self.props;
                 let mut props = Vec::new();
@@ -1105,6 +1220,28 @@ impl<'a> Lowerer<'a> {
         let mut out = Vec::new();
         for (k, item) in items.iter().enumerate() {
             let AKind::Call { callee, args } = &item.kind else { continue };
+            // The `~` option of an image's `slice` glides by name, as a shader's parameter does (#175): `paint[K].slice`.
+            if self.model.image_calls.contains(&item.id) {
+                if let Some(AKind::Record(fields)) = args.get(1).map(|r| &r.kind) {
+                    for f in fields {
+                        if let AKind::Motion { motion, .. } = &f.value.kind {
+                            out.push((label(&format!("$motion:{prefix}paint[{k}].{}", f.name.name)), &**motion));
+                        }
+                    }
+                }
+                continue;
+            }
+            // The `~` parameters of a shader glide by name (M7-07, ADR 0079): `paint[K].NAME`.
+            if self.model.shader_calls.contains_key(&item.id) {
+                if let Some(AKind::Record(fields)) = args.get(1).map(|r| &r.kind) {
+                    for f in fields {
+                        if let AKind::Motion { motion, .. } = &f.value.kind {
+                            out.push((label(&format!("$motion:{prefix}paint[{k}].{}", f.name.name)), &**motion));
+                        }
+                    }
+                }
+                continue;
+            }
             let Some(names) = self.paint_args_of(callee) else { continue };
             for (arg, arg_name) in args.iter().zip(names) {
                 if let AKind::Motion { motion, .. } = &arg.kind {
@@ -1115,7 +1252,8 @@ impl<'a> Lowerer<'a> {
         out
     }
 
-    /// The gliding arguments of a variant of the prelude's `Paint`, by position (`elements::PAINT_ARGS`), if `callee` is one.
+    /// The gliding arguments of a variant of the prelude's `Paint`, by position (`elements::PAINT_ARGS`), if `callee`
+    /// is one.
     fn paint_args_of(&self, callee: &AExpr) -> Option<&'static [&'static str]> {
         let Some(Res::Variant { enum_id, tag }) = self.model.res[callee.id.0 as usize].clone() else { return None };
         let (paint, _) = self.enums.prelude_enum("Paint");
@@ -1127,7 +1265,8 @@ impl<'a> Lowerer<'a> {
         elements::PAINT_ARGS.iter().find(|(n, _)| *n == variant.as_str()).map(|(_, args)| *args)
     }
 
-    /// The animation props of a built-in prop given by `e` (a `~` on the value, on a modifier block's field or on a paint's
+    /// The animation props of a built-in prop given by `e` (a `~` on the value, on a modifier block's field or on a
+    /// paint's
     /// argument).
     fn animated_props<'e>(&self, name: &str, e: &'e AExpr) -> Vec<(Rc<str>, &'e AExpr)> {
         let mut out = self.animated_prop_of(name, e);
@@ -1135,7 +1274,30 @@ impl<'a> Lowerer<'a> {
         if name == "paint" {
             out.extend(self.paint_arg_props("", e));
         }
+        // A `~` on a gliding argument of an effect (#174): `$motion:effect.ARG`.
+        if name == "effect" {
+            out.extend(self.effect_arg_props("", e));
+        }
         out
+    }
+
+    /// The `~` arguments of a `Shader(PATH, PARAMS, ...)` effect (#174): `$motion:{prefix}effect.NAME` for each
+    /// parameter.
+    fn effect_arg_props<'e>(&self, prefix: &str, e: &'e AExpr) -> Vec<(Rc<str>, &'e AExpr)> {
+        if !self.model.shader_calls.contains_key(&e.id) {
+            return Vec::new();
+        }
+        let AKind::Call { args, .. } = &e.kind else { return Vec::new() };
+        let Some(AKind::Record(fields)) = args.get(1).map(|r| &r.kind) else { return Vec::new() };
+        fields
+            .iter()
+            .filter_map(|f| match &f.value.kind {
+                AKind::Motion { motion, .. } => {
+                    Some((label(&format!("$motion:{prefix}effect.{}", f.name.name)), &**motion))
+                }
+                _ => None,
+            })
+            .collect()
     }
 
     /// The motion props of `e` as the value of the prop `name`, without the paint arguments (`animated_props`).
@@ -1145,7 +1307,8 @@ impl<'a> Lowerer<'a> {
             return vec![(label(&format!("$motion:{name}")), &**motion)];
         }
         // A `~` inside a modifier block (M6-07, ADR 0077; #139): `$motion:hover:NAME`, `$motion:pressed:NAME`,
-        // `$motion:starting:NAME` or `$motion:exiting:NAME` for its field, and the `~` arguments of its `paint` field (M6-07c).
+        // `$motion:starting:NAME` or `$motion:exiting:NAME` for its field, and the `~` arguments of its `paint` field
+        // (M6-07c).
         if let (true, AKind::Record(fields)) = (matches!(name, "hover" | "pressed" | "starting" | "exiting"), &e.kind) {
             return fields
                 .iter()
@@ -1156,6 +1319,9 @@ impl<'a> Lowerer<'a> {
                     }
                     if f.name.name == "paint" {
                         found.extend(self.paint_arg_props(&format!("{name}:"), &f.value));
+                    }
+                    if f.name.name == "effect" {
+                        found.extend(self.effect_arg_props(&format!("{name}:"), &f.value));
                     }
                     found
                 })
@@ -1203,7 +1369,8 @@ impl<'a> Lowerer<'a> {
                     let value = lw.expr(key);
                     lw.match_one(pat, value, item.clone(), key_span)
                 });
-                // Every item is a signal: the body gets its cell (parameter 0), so its readers follow the item (ADR 0028,
+                // Every item is a signal: the body gets its cell (parameter 0), so its readers follow the item (ADR
+                // 0028,
                 // amendment). A name is the cell itself; a destructuring pattern binds derived values of it.
                 let body = self.closure_of(vec![Ty::Signal], key_span, |lw| {
                     if let Pattern::Bind { id, .. } = pattern {
@@ -1218,7 +1385,8 @@ impl<'a> Lowerer<'a> {
             ElementEntry::Match { scrutinee, arms } => {
                 let span = self.span(&scrutinee.span);
                 let n = arms.len();
-                // The selector stores the scrutinee in a slot, and gives the index of the first arm that matches with it.
+                // The selector stores the scrutinee in a slot, and gives the index of the first arm that matches with
+                // it.
                 let select = self.closure(0, span, |lw| {
                     let slot = lw.new_slot();
                     let value = lw.expr(scrutinee);
@@ -1279,7 +1447,8 @@ impl<'a> Lowerer<'a> {
                     PropTy::Int => Ty::Int,
                     PropTy::Color => Ty::Color,
                     PropTy::Float => Ty::Float,
-                    // A placeholder: a block's type is its literal's, checked by `modifier_block` (sema) and taken from the
+                    // A placeholder: a block's type is its literal's, checked by `modifier_block` (sema) and taken from
+                    // the
                     // model (lowering).
                     PropTy::Modifier => Ty::Unit,
                     PropTy::Handler => Ty::Fn(Vec::new(), Box::new(Ty::Unit)),
@@ -1322,7 +1491,8 @@ impl<'a> Lowerer<'a> {
         self.expr_in(e, false)
     }
 
-    /// The expression `e`; `tail` says whether it is in tail position (SPEC 7). Only the positions that SPEC 7 names pass
+    /// The expression `e`; `tail` says whether it is in tail position (SPEC 7). Only the positions that SPEC 7 names
+    /// pass
     /// `true`: a function body, the tail of a block, the branches of an `if`, the arms of a `match`, the operand of
     /// `return`. Every other sub-expression is lowered by `expr`, which is never a tail position.
     fn expr_in(&mut self, e: &AExpr, tail: bool) -> Expr {
@@ -1367,11 +1537,8 @@ impl<'a> Lowerer<'a> {
                 // The options a literal leaves out take their defaults (M6, ADR 0076); the record's type has them all.
                 if let Some(filled) = self.model.filled.get(&e.id) {
                     for (name, default) in filled {
-                        let (ty, kind) = match default {
-                            elements::OptionDefault::Length(v) => (Ty::Length, ExprKind::Length(*v)),
-                            elements::OptionDefault::Color(c) => (Ty::Color, ExprKind::Color(*c)),
-                        };
-                        written.push((label(name), Expr { ty, span: self.span(&e.span), kind }));
+                        let value = self.option_default(default, self.span(&e.span));
+                        written.push((label(name), value));
                     }
                 }
                 ExprKind::Record(written)
@@ -1412,6 +1579,14 @@ impl<'a> Lowerer<'a> {
             },
             AKind::Lambda { params, body, .. } => self.lambda(params, body, ty.clone()),
             AKind::Call { callee, args } => match self.model.res[callee.id.0 as usize].clone() {
+                // `Shader(PATH, PARAMS)` builds the paint, its parameters as `ShaderArg` values (M7, ADR 0079).
+                Some(Res::Variant { enum_id, tag }) if self.model.shader_calls.contains_key(&e.id) => {
+                    self.shader_paint(e, args, enum_id, tag)
+                }
+                // `Image(PATH, OPTIONS)` builds the paint with its options record, defaults filled in (#175).
+                Some(Res::Variant { enum_id, tag }) if self.model.image_calls.contains(&e.id) => {
+                    self.image_paint(e, args, enum_id, tag)
+                }
                 // A call of a variant builds the value directly.
                 Some(Res::Variant { enum_id, tag }) => ExprKind::Variant {
                     enum_id: self.enums.index[&enum_id],
@@ -1488,7 +1663,8 @@ struct PlaceStep {
 }
 
 /// Takes the value of the prop `name` out of the props that are given, if it is given.
-/// Where the value of a prop comes from: the expression given (lowered inside the prop's closure), or a built-in default.
+/// Where the value of a prop comes from: the expression given (lowered inside the prop's closure), or a built-in
+/// default.
 enum Src<'b> {
     Ast(&'b AExpr),
     Lit(Ty, ExprKind),
@@ -1510,7 +1686,8 @@ fn props_signal_ty(ty: &Ty) -> Ty {
     }
 }
 
-/// The type of each prop of a component, as its body binds it: the body's first `let` is the record of the props (SPEC 10.2),
+/// The type of each prop of a component, as its body binds it: the body's first `let` is the record of the props (SPEC
+/// 10.2),
 /// and each field's binding has the type sema gave it, with the component's type variables (70-D).
 fn prop_types(first: Option<&AStmt>, types: &[Ty]) -> Vec<(Rc<str>, Ty)> {
     let Some(AStmt::Let { pattern: Pattern::Record { fields, .. }, .. }) = first else {
@@ -1525,7 +1702,8 @@ fn prop_types(first: Option<&AStmt>, types: &[Ty]) -> Vec<(Rc<str>, Ty)> {
         .collect()
 }
 
-/// The node of the cell of a `for` item whose body is at frame `depth`. A cell is not a node of the source, so its id is
+/// The node of the cell of a `for` item whose body is at frame `depth`. A cell is not a node of the source, so its id
+/// is
 /// taken from the top of the range; frames of one chain have different depths, so the ids of one chain differ.
 fn cell_id(depth: usize) -> NodeId {
     NodeId(u32::MAX - depth as u32)

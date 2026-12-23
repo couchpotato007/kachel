@@ -1,12 +1,88 @@
 # Status
 
-Last update: 2026-12-22
+Last update: 2026-12-23
 
 ## Where we are
-M1 to M6 are done and merged into `main` (M6 "Look and motion", #130, PR #148). The test overhaul (#150, tickets #152-#162,
-integration branch `test-overhaul`), which cuts the golden suite by theme (ADR 0080), is done and merged (PR #164). Next: M7
-"Freedom" (#151, SPEC 13): the render thread (ADR 0078), custom shaders, images and fonts (ADR 0079). #85 (the JIT within 2x of
-C) stays open without a milestone.
+M1 to M6 are done and merged into `main` (M6 "Look and motion", #130, PR #148). The test overhaul (#150, tickets
+#152-#162, integration branch `test-overhaul`), which cuts the golden suite by theme (ADR 0080), is done and merged (PR
+#164). #163 is fixed (PR #165). Now: M7 "Freedom" (#151, tickets #166-#182 as M7-01 to M7-17, integration branch
+`m7-freedom`, strictly one after another; SPEC 10.8): the render thread (ADR 0078), custom shaders, images and fonts
+(ADR 0079). Done: #166 (the open details), #167 (the program side and the render side exchange messages only), #168 (on
+a display the render side has its own thread, `kachel-ui/src/link.rs`: motion, hover and press go on while a handler is
+busy), #169 (a request waits for a running handler, a panic and a reload while a handler is busy, sway runs), #170 (a
+moving panel is drawn once as a texture and then moved, ADR 0078; frame log field `texture`), #171 (`Shader(PATH,
+PARAMS)` is checked against its WGSL file and drawn as a paint, ADR 0079; render golden `render/shaders`), #172 (the
+gliding parameters of a shader, its `in.time` and `in.pointer`: a shader that reads the time keeps its surface drawing
+while it is visible, ADR 0079), #173 (M7-08): the watch follows `.wgsl` files, a shader file edit reloads with the state
+kept, and a faulty or deleted file keeps the running look (the shader tests of `hot_reload.rs`). #174 (M7-09): `effect =
+Shader(...)` draws the element with its children as the picture `content(pos)` of a shader of kind effect, over its box and
+margin; nested effects, a moving panel with an effect inside, and a glide that draws the content once (ADR 0079, guide
+`styles.md` "Effects", render golden `render/effect`). #175 (M7-10): `Image(PATH)` and `Image(PATH, {slice, fit})` draw a PNG
+as a paint: `fit` Stretch, Contain or Cover, `slice` as nine slices with mip levels, checked when fixed (E0336), read at first
+use when computed; the new crate `kachel-image` decodes it for checker and renderer (ADR 0079 "Chosen in #175", guide
+`styles.md` "Images", render golden `render/images`, a faint pill behind the bar's clock). #176 (M7-11): `Image` draws an
+SVG too, rastered by `resvg` (no text, no files, no network) at the size it is shown in device pixels; each element keeps its
+raster while its size rests, stretches it during a glide, and makes it again at rest (ADR 0079 "Chosen in #176", guide
+`styles.md` "Images", render goldens `render/svg_images` and `render/svg_images_scale2`, check golden `check/svg_file`). #177
+(M7-12): a computed `Image(PATH)` is read on a worker thread (one generic worker of jobs and results): it is `loading` until
+the loop takes the result, then `ready` or `failed` (a warning W0017 on stderr, once per path and change of its file); a
+picture that no element shows is freed, and an SVG over 512 device pixels a side is rastered on a worker on a display.
+Hot reload of pictures: a fixed picture's file is a reload (new check, the states kept, a broken file keeps the look);
+a computed picture's file is read again with its old picture kept until the new one is ready; the next generation keeps
+the pictures it had ready; `--no-reload` turns both off (ADR 0079 "Chosen in #177", guide `styles.md` "Images", guide
+`tools.md` "Hot reload", inspect golden `inspect/images`, hot reload tests `crates/kachel-cli/tests/hot_reload.rs`).
+Saving `examples/bar/pill.png` reloads the example bar (a fixed picture). Open: a FIFO that nothing writes holds a
+fake-clock run (see ADR 0079). #178 (M7-13): `font = "Name"` draws a text in a family of the project's `fonts/` (TTF and
+OTF, `kachel-font`); `font` is inherited, `font = ""` is the bundled font, the face is chosen by weight by the CSS rule and
+read at first use; W0018 for a family no file has, W0019 for a file that is not a font; a font file change is a reload when
+the program uses `font`; the demo clock is in `Kachel Mono` (ADR 0079 "Chosen in #178", guide `styles.md` "Fonts", render
+golden `render/fonts`, inspect golden `inspect/fonts`, check goldens `check/font_*`). #179 (M7-14): system fonts (a name
+the project lacks is looked up in the system directories; `KACHEL_FONT_DIRS` replaces them; headless runs read none
+without it; the catalogue is read lazily and shared per directory list) and a fallback in system faces for characters
+the font lacks (grapheme clusters, colour faces first for emoji, the nearest weight of the family,
+`computed.font_fallback`) (ADR 0079 "Chosen in #179", guide `styles.md` "Fonts", render goldens `render/system_fonts*`,
+check golden `check/system_fonts`). Variable fonts draw the weight of the text, and an emoji in the bundled font takes a
+colour face. #180 (M7-15, both parts): a text that does not fit its box ends in "…" (ADR 0081, `Text` with
+`computed.ellipsis`, guide `styles.md` "Text values", render goldens `render/text*`, `render/system_fonts`). The XP
+taskbar `examples/xp` (bottom bar per output: start button with a shader for its rounded right corners, window list with
+focus and urgent looks and tooltips, clock tray; ORIGIN.md names every graphic and the font; inspect goldens
+`inspect/xp_taskbar` and `inspect/xp_taskbar_many`, check golden `check/xp_taskbar`). #181 (M7-16): `niri.spawn(argv)`
+starts a program as a child of niri, so it outlives the shell (ADR 0082; an empty argv is E0512; goldens
+`run/niri_focus_window`, `run/niri_spawn_empty_argv`, socket and fake tests). The start menu `examples/xp/menu.kl` opens
+above the bar on the start button, its panel revealed by `unfold.wgsl` (an effect, now also on a `Panel`); its entries
+and icons are in `programs.kl` (the user edits the entries), and each window button has its program's icon (`icons/`,
+ORIGIN.md). Goldens `inspect/xp_menu` (open, start, close, Escape, press elsewhere) and `inspect/xp_taskbar` (icons).
+Headless now places a panel beside the bars, as the compositor does (ADR 0073, "Changed in #181"). Open: the look and
+the CPU use on niri, for the user. Next: #182.
+#182 (M7-17, the fixes of the final review of M7): an empty panel or popup is at least 1 x 1 px (`popup_size`; unit test
+`an_empty_popup_is_at_least_one_pixel`; golden `inspect/panels`, the last panel is 1 x 1); a popup that the compositor
+dismissed while it leaves is not opened again (`render_side` test
+`a_dismissed_popup_that_is_leaving_is_not_opened_again`); a running raster job keeps its entry (`raster` test
+`a_running_job_keeps_its_entry_when_no_frame_shows_its_key`); a panel that is resized only in its margin, zone or
+keyboard mode is not waited for (unit tests of `resize_waits_for_configure` in `kachel-wayland`; the sway test
+`a_panel_maps_on_open_and_unmaps_on_close_on_sway` moves the margin and finds the panel there, but does not show the old
+wait: it is not known whether sway answers such a change with a configure); images are read up to 64 MiB
+(`kachel-image` tests, at and over the limit); a shader's `in` used whole reads time and pointer (`kachel-shader` test);
+one diagnostic per broken shader file, whatever the spelling of its path (`kachel-sema` tests); `demultiply` and the
+effect margin no longer overflow (`kachel-render` tests); the run's panics are kept when the render side fails
+(`kachel-cli/src/main.rs`: only the helper `keep_panics` has a unit test; no program that makes both a panic and a
+render error in one run was found); the CLI socket tests wait for a connection (`common::wait_for_connection`). W0017 is
+once per path, and again when its file is written. `explain E0340` accepts `fn paint(in: Input)` (golden
+`explain/e0340`). The documents: `LANGUAGE.md` names `Shader`, `Image`, `effect` and `font` with a pointer to `kachel
+doc guide styles`; `tools.md` lists which files cause a reload and which only a new picture; `styles.md`, `tools.md` and
+ADR 0079 say the same. Measured (ADR 0079 "Measured in #182"): the stripped binary is 30.8 MB against 26.6 MB on `main`
+(+4.0 MiB), the JIT compile of `examples/bar` 62 ms against 59 ms, the interpreter's 13.5 ms against 9.3 ms, the reload
+49 ms against 65 ms (JIT); idle on sway with lavapipe, a text-only bar uses 1.1 MB more than on `main` (not within "no
+more than before"). Open, for the user on niri: (1) hover and animations go on while a handler blocks for 2 seconds
+(#182); (2) the calendar's slide takes at most 5 % CPU, or the budget the user decided (#182); (3) the sample bar idles
+at 0.0 % CPU and at most about 26 MB VmRSS (#182; the sway numbers above are not this measure); (4) the cost of a shell
+without shaders, images and fonts (#182, 1.1 MB more on sway, the cause not measured); (5) the XP menu opens smoothly on
+niri and its CPU is recorded, and the user accepts its look (#181). These checks are done, see below.
+Measured by the user on niri (2026-12-23, ADR 0079): the same bar uses 47.2 MB with M7 and 43.7 MB with M6 (so the 26 MB no
+longer hold for M6 either), idle 0.0 to 0.1 % CPU, the calendar's slide 6.96 % CPU.
+The user accepted both numbers (budget 7 %) and the look and the smooth menu of `examples/xp` (#181). The user also
+confirmed on niri that hover and animations go on during a 2-second handler (`examples/busy`). **M7 is done.**
+#85 (the JIT within 2x of C) stays open without a milestone.
 
 ## M1 and M2 done
 M2 "First bar" (spec issue #16, tickets #17–#32) is done and merged into `main` (PR #33, integration branch `m2-first-bar`;
@@ -226,6 +302,10 @@ Progress on `m5-motion-panels` (strictly one ticket after another; work orders i
   one springs wider; a click on the clock slides the date in and out; the bar has a gradient, the focused workspace a shadow;
   hovering the clock shows the seconds and a tooltip with the long date; the clock click also opens a calendar at the top
   right, which Escape, a click elsewhere or a second click on the clock closes.
+
+## M7 in progress
+- #166 (M7-01) done: the details of the thread, shaders, effects, images, fonts, the scene JSON and the planned codes E0336-E0340 and
+  W0017-W0019 are in ADR 0078 and 0079, as proposed points for the user's review; SPEC 10.8; four glossary terms.
 
 ## Test overhaul
 Spec issue #150, tickets #152-#162, integration branch `test-overhaul`: the golden suite is cut by theme (ADR 0080). 655 cases became

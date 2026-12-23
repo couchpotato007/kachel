@@ -211,6 +211,14 @@ impl Niri {
         self.outputs.iter().filter(|(_, o)| o.logical.is_some()).map(|(name, _)| name.clone()).collect()
     }
 
+    /// The logical sizes of the outputs that are listed, by name, in order.
+    pub(crate) fn output_sizes(&self) -> impl Iterator<Item = (&str, (f32, f32))> {
+        self.outputs.iter().filter_map(|(name, output)| {
+            let logical = output.logical?;
+            Some((name.as_str(), (logical.width as f32, logical.height as f32)))
+        })
+    }
+
     /// The logical width and height (pixels) and the scale of the output `name`, if it is listed (ADR 0030).
     pub(crate) fn output_geometry(&self, name: &str) -> Option<(f64, f64, f64)> {
         let logical = self.outputs.get(name)?.logical?;
@@ -244,7 +252,7 @@ impl Niri {
                 let focused = self.state.windows.windows.values().find(|w| w.is_focused);
                 option_words(program, &window_ty(program), focused.map(|w| window_words(program, w)))
             }
-            NiriOp::FocusWorkspace | NiriOp::FocusWindow => unreachable!("an action is not a source"),
+            NiriOp::FocusWorkspace | NiriOp::FocusWindow | NiriOp::Spawn => unreachable!("an action is not a source"),
         };
         Owned::new(words, type_info(&source_ty(program, op)))
     }
@@ -328,7 +336,7 @@ pub(crate) fn source_ty(program: &Program, op: NiriOp) -> Ty {
         NiriOp::Workspaces => Ty::Array(Box::new(workspace_ty(program))),
         NiriOp::Windows => Ty::Array(Box::new(window_ty(program))),
         NiriOp::FocusedWindow => option_ty(program, &window_ty(program)),
-        NiriOp::FocusWorkspace | NiriOp::FocusWindow => unreachable!("an action is not a source"),
+        NiriOp::FocusWorkspace | NiriOp::FocusWindow | NiriOp::Spawn => unreachable!("an action is not a source"),
     }
 }
 

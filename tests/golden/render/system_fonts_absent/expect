@@ -1,0 +1,6 @@
+# Headless without `KACHEL_FONT_DIRS` the machine's fonts do not count: the name is the bundled font, and no system face is
+# recorded for the Japanese characters.
+out.json #named computed.font = "DejaVu Sans"
+out.json #named computed.font_fallback = absent
+out.json #cjk computed.font = "DejaVu Sans"
+out.json #cjk computed.font_fallback = absent

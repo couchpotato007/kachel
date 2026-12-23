@@ -1,0 +1,31 @@
+import "kachel/shell"
+
+-- Fonts (M7-13, ADR 0079). `font` is inherited like a color: `outer` sets "Kachel Mono" and its children take it, `inherits`
+-- with no font of its own, and `own` takes "kachel mono" (found without regard to case, spelled "Kachel Mono" in the scene).
+-- `bundled` sets "" and is the bundled font, `missing` names a family that the project lacks: it is the bundled font, and a
+-- warning on stderr, once, though `missing_again` names it too; `literal` names a family that the checker warns about at the
+-- literal, so the run does not warn again. `weight` picks the face of the family: 600 and 700 take the bold face. `switch` sets the state `face` to
+-- the project's family, and `switched` takes its font from the state. `plain`, outside `outer`, sets no font: its `computed` has no `font`.
+let wanted = "Nope"
+
+component Bar({output})
+  state face = ""
+  Column { id = "bar", padding = 4px, gap = 4px,
+    Text { id = "switch", text = "switch", padding = 4px, on_click = fn() face = "Kachel Mono" end },
+    Column { id = "outer", font = "Kachel Mono",
+      Text { id = "inherits", text = "a" },
+      Text { id = "own", text = "b", font = "kachel mono", weight = 700 },
+      Text { id = "weight600", text = "c", weight = 600 },
+      Text { id = "bundled", text = "d", font = "" },
+      Text { id = "missing", text = "e", font = wanted },
+      Text { id = "missing_again", text = "h", font = wanted },
+      Text { id = "literal", text = "i", font = "Gone" },
+      Text { id = "switched", text = "f", font = face },
+    },
+    Text { id = "plain", text = "g" },
+  }
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 60px}, Bar {output = "HEADLESS-1"})
+end

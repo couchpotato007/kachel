@@ -1,0 +1,12 @@
+# The scene shows the family each text is drawn in (`computed.font`) and the `font` prop as written (M7-13, ADR 0079). The
+# lines inherit "Kachel Mono" from `lines`; `bundled` sets "" and draws in the bundled family. The weights are the ones the
+# texts set: 600 and 700 both take the bold face in the picture.
+out.json #lines props.font = "Kachel Mono"
+out.json #regular computed.font = "Kachel Mono"
+out.json #regular computed.inherited[2] = "font"
+out.json #regular computed.font_weight = 400
+out.json #bold computed.font_weight = 700
+out.json #semibold computed.font = "Kachel Mono"
+out.json #semibold computed.font_weight = 600
+out.json #bundled props.font = ""
+out.json #bundled computed.font = "DejaVu Sans"

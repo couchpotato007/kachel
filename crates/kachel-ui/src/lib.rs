@@ -1,4 +1,5 @@
-//! The element tree of a shell (SPEC 10.1, 10.4, ADR 0022, ADR 0023). An element description from the interpreter becomes an
+//! The element tree of a shell (SPEC 10.1, 10.4, ADR 0022, ADR 0023). An element description from the interpreter
+//! becomes an
 //! instance tree (`Builder`): components run their bodies, built-ins become nodes. A component that panics while it is
 //! built is replaced by an error node. Taffy lays the tree out in logical pixels (`layout`), the painter draws it
 //! (`paint`), and `scene` describes it as JSON.
@@ -15,36 +16,45 @@ use style::{Computed, Place, State};
 use taffy::prelude::*;
 use taffy::Position as TaffyPosition;
 
-pub use inspect::{base64, default_socket, socket_dir, unbase64, Inspector};
-pub use reload::{CarriedState, CarriedSurface, Carry, Check, QUIET_MS};
-pub use shell::{
-    BackendEvent, Headless, NoDisplay, PointerAction, PopupDesc, Shell, SurfaceBackend, SurfaceDesc, SurfaceId,
-    SurfaceView,
+pub use backend::{
+    BackendEvent, Display, Headless, NoDisplay, PointerAction, PopupDesc, SurfaceBackend, SurfaceDesc, SurfaceId,
 };
+pub use inspect::{base64, default_socket, socket_dir, unbase64, Inspector};
+pub use link::{Render, RenderSettings};
+pub use reload::{CarriedState, Carry, Check, QUIET_MS};
+pub use shell::{Shell, SurfaceView};
 pub use tree::{StateError, Tree};
 
+mod backend;
 mod facts;
+mod fonts;
 mod frame_log;
 mod inspect;
 mod layout;
+mod link;
 mod look;
+mod message;
 mod motion;
 pub use motion::reduced_from_env;
 mod paint;
 mod paint_nodes;
 pub use facts::{Fact, Facts};
+use fonts::Fonts;
 use layout::*;
 use look::Look;
 use paint::PaintItem;
 use paint_nodes::*;
 mod positioner;
+mod raster;
 mod reload;
+mod render_side;
 mod render_tree;
 mod shell;
 mod style;
 mod tree;
 
-/// A component instance: its id (unique within one tree, the root is 0), its name, its path (`Counter/Row[1]`, SPEC 10.2),
+/// A component instance: its id (unique within one tree, the root is 0), its name, its path (`Counter/Row[1]`, SPEC
+/// 10.2),
 /// and the values of its `state` and `derived` declarations by name.
 #[derive(Debug, Clone)]
 pub struct Scope {
@@ -112,7 +122,8 @@ pub enum Kind {
     /// `Panel` (#120): a surface of its own, placed on its output. `margin` is the gap to the anchored edges and
     /// `exclusive_zone` the space it reserves, in logical pixels.
     Panel { position: Position, margin: f32, keyboard: Keyboard, exclusive_zone: f32 },
-    /// A component instance, by its name. Its only child is the element the component returned; its scope (path, state and
+    /// A component instance, by its name. Its only child is the element the component returned; its scope (path, state
+    /// and
     /// derived values) is in the facts of the node (#142).
     Component { component: String },
     /// A component that panicked while it was built: its subtree is replaced by this node (ADR 0009 point 5, ADR 0023).
@@ -120,7 +131,8 @@ pub enum Kind {
 }
 
 impl Kind {
-    /// Whether the node is drawn on a surface of its own, out of its parent's flow (#118, #120): a popup or a panel. Such a
+    /// Whether the node is drawn on a surface of its own, out of its parent's flow (#118, #120): a popup or a panel.
+    /// Such a
     /// node takes no room in its parent, gets no input there and is painted on its own surface.
     pub(crate) fn is_own_surface(&self) -> bool {
         matches!(self, Kind::Popup { .. } | Kind::Panel { .. })
@@ -142,7 +154,8 @@ pub struct NodeData {
     pub kind: Kind,
     /// The look of the node: its look properties, blocks and motions as plain data (ADR 0078), read once per snapshot.
     pub(crate) look: Look,
-    /// The `id` prop of the element (#121): the string the program gave it. `None` for a component and when there is none.
+    /// The `id` prop of the element (#121): the string the program gave it. `None` for a component and when there is
+    /// none.
     pub(crate) id: Option<String>,
     /// Which handler props the node has (ADR 0078), read by `hit`, `pressed_at`, `focus_from` and the dismissals.
     pub(crate) handlers: Handlers,
@@ -156,10 +169,16 @@ pub struct Node {
     pub data: Arc<NodeData>,
     pub children: Vec<Node>,
     pub bounds: Bounds,
-    /// The box the node paints and hit-tests in: `bounds` under the transforms of the node and its ancestors (#111). Set
+    /// The box the node paints and hit-tests in: `bounds` under the transforms of the node and its ancestors (#111).
+    /// Set
     /// by `layout` (`set_painted`); equal to `bounds` for an untransformed node.
     pub(crate) painted: Bounds,
-    /// The product of the scales of the node and its ancestors: the factor of its radius, its paint layers and its text size
+    /// The width of the line of a text, in logical pixels, as layout measured it (0 for the other kinds).
+    pub(crate) line_w: f32,
+    /// The content width a text is cut to (M7-15, ADR 0081): Some when its line is wider than its box, else None.
+    pub(crate) cut: Option<f32>,
+    /// The product of the scales of the node and its ancestors: the factor of its radius, its paint layers and its text
+    /// size
     /// on paint.
     pub(crate) paint_scale: f32,
     /// The pointer is over the node or a node below it (SPEC 11.4), set by the surface before `layout`.
@@ -169,22 +188,35 @@ pub struct Node {
     /// The node is the focused node of its surface (#115): the last click that reached a node with `on_key` set it.
     /// Set by `mark`, before `layout`.
     pub(crate) focused: bool,
-    /// The folded style, with the values inherited from the parent (set by `layout`; `None` for a component and an error).
+    /// The folded style, with the values inherited from the parent (set by `layout`; `None` for a component and an
+    /// error).
     pub(crate) folded: Option<style::Folded>,
-    /// The animations running on the node in this frame (ADR 0067, ADR 0077), set by `Motion::step`. Empty when none runs.
+    /// The animations running on the node in this frame (ADR 0067, ADR 0077), set by `Motion::step`. Empty when none
+    /// runs.
     pub(crate) animations: Vec<motion::Animation>,
-    /// The identity of the node, stable across the frames of a surface (#112, ADR 0069): the identity of its parent, `/`,
-    /// and its segment (its index among the entries of its parent, or `[key]` and its index for a node of a region). The
+    /// The identity of the node, stable across the frames of a surface (#112, ADR 0069): the identity of its parent,
+    /// `/`,
+    /// and its segment (its index among the entries of its parent, or `[key]` and its index for a node of a region).
+    /// The
     /// root is `0`. Motion keys its state by it, where a path would shift when a sibling is toggled.
     pub ident: Arc<str>,
-    /// The node is leaving (#112, ADR 0069): a ghost of an `exiting` modifier. It takes space in the layout, and it gets no
+    /// The birth of the node in the program's tree (ADR 0078): an event names it, so that it reaches no later node of
+    /// the
+    /// same identity.
+    pub(crate) birth: tree::Birth,
+    /// The node is leaving (#112, ADR 0069): a ghost of an `exiting` modifier. It takes space in the layout, and it
+    /// gets no
     /// pointer input (`hit` and `topmost` skip it and its subtree).
     pub(crate) exiting: bool,
-    /// The paint stack the motion shows while a stack runs (M6-07): its layers with their alphas; `None` paints the node's own
+    /// The paint stack the motion shows while a stack runs (M6-07): its layers with their alphas; `None` paints the
+    /// node's own
     /// stack.
     pub(crate) paint_shown: Option<Vec<(PaintItem, f32)>>,
-    /// The run of the paint stack, as the scene shows it (M6-07): its mode, progress and driver kind. `None` when no run runs.
+    /// The run of the paint stack, as the scene shows it (M6-07): its mode, progress and driver kind. `None` when no
+    /// run runs.
     pub(crate) paint_run: Option<motion::PaintRun>,
+    /// The effect the motion shows while its stack runs (#174); `None` shows the node's own `effect`.
+    pub(crate) effect_shown: Option<paint::EffectItem>,
     /// A run of the motion is going on the node: `Motion::advance` looks at it. Set by `visit`.
     pub(crate) moving: bool,
 }
@@ -198,6 +230,8 @@ impl Node {
             children,
             bounds: Bounds::default(),
             painted: Bounds::default(),
+            line_w: 0.0,
+            cut: None,
             paint_scale: 1.0,
             hovered: false,
             pressed: false,
@@ -205,15 +239,23 @@ impl Node {
             folded: None,
             animations: Vec::new(),
             ident,
+            birth: tree::Birth::default(),
             exiting: false,
             paint_shown: None,
             paint_run: None,
+            effect_shown: None,
             moving: false,
         }
     }
+
+    /// The node with the birth `birth`.
+    pub(crate) fn born(self, birth: tree::Birth) -> Node {
+        Node { birth, ..self }
+    }
 }
 
-/// Which handler props a node has (ADR 0078, #117, #115, #125): each flag is true when the prop is there and is a function.
+/// Which handler props a node has (ADR 0078, #117, #115, #125): each flag is true when the prop is there and is a
+/// function.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct Handlers {
     /// `on_click`.
@@ -243,7 +285,8 @@ const ERROR_BACKGROUND: [u8; 4] = [0xbf, 0x61, 0x6a, 0xff];
 const WHITE: [u8; 4] = [0xff, 0xff, 0xff, 0xff];
 
 /// The labels of the props that `builtin_kind` reads per element. The test checks each one against the element props
-/// table (`kachel_sema::elements`), so a label read here that the table lacks fails the suite. Test-only: `builtin_kind`
+/// table (`kachel_sema::elements`), so a label read here that the table lacks fails the suite. Test-only:
+/// `builtin_kind`
 /// spells the labels out, because its `Kind` fields are typed.
 #[cfg(test)]
 const TEXT_LABELS: &[&str] = &["text"];
@@ -291,7 +334,8 @@ fn text_prop(props: &[(Rc<str>, Owned)], label: &str) -> String {
     prop(props, label).and_then(text_of).map_or_else(String::new, str::to_string)
 }
 
-/// The `placement` prop of a `Popup`: the tag of the prelude's `Placement` (`Below` is 0). Sema gives every prop a value.
+/// The `placement` prop of a `Popup`: the tag of the prelude's `Placement` (`Below` is 0). Sema gives every prop a
+/// value.
 fn placement_prop(props: &[(Rc<str>, Owned)]) -> Placement {
     match prop(props, "placement").map(Owned::tag) {
         Some(1) => Placement::Above,
@@ -335,7 +379,8 @@ fn keyboard_prop(props: &[(Rc<str>, Owned)]) -> Keyboard {
     }
 }
 
-/// Puts `"reduced_motion": true` at the top of a scene when Reduce Motion is on (#124). The key is absent when it is off, so
+/// Puts `"reduced_motion": true` at the top of a scene when Reduce Motion is on (#124). The key is absent when it is
+/// off, so
 /// the scenes of the other runs do not change.
 pub(crate) fn mark_reduced_motion(scene: &mut Json, reduced: bool) {
     if let (true, Json::Object(map)) = (reduced, scene) {
@@ -353,7 +398,8 @@ pub fn scene(root: &Node, facts: &Facts, width: u32, height: u32, scale: f32) ->
     })
 }
 
-/// The `id` prop of a built-in element (#121): the string the program gave it, or `None` when it has none. A component's
+/// The `id` prop of a built-in element (#121): the string the program gave it, or `None` when it has none. A
+/// component's
 /// own props are not ids, so a component node has none.
 pub(crate) fn node_id(node: &Node) -> Option<String> {
     node.data.id.clone()
@@ -367,8 +413,10 @@ pub(crate) fn id_of(props: &[(Rc<str>, Owned)]) -> Option<String> {
     }
 }
 
-/// The ids that more than one node of a surface's tree has (W0015, #121), each with the paths of its nodes in tree order.
-/// Ids are listed in the order of their first node. An exiting node and its subtree are left out: an element that leaves
+/// The ids that more than one node of a surface's tree has (W0015, #121), each with the paths of its nodes in tree
+/// order.
+/// Ids are listed in the order of their first node. An exiting node and its subtree are left out: an element that
+/// leaves
 /// while its successor with the same id enters is no mistake. A tree without ids allocates nothing, and paths are built
 /// only for the ids that are duplicates.
 pub(crate) fn duplicate_ids(root: &Node) -> Vec<(String, Vec<String>)> {
@@ -449,9 +497,11 @@ fn node_json(node: &Node, facts: &Facts) -> Json {
             props.insert("at".into(), json!(at));
         }
         _ => {
-            // The computed values are shown as the node's `computed` (ADR 0033), not as a prop. A `$` prop is a motion binding
+            // The computed values are shown as the node's `computed` (ADR 0033), not as a prop. A `$` prop is a motion
+            // binding
             // of the site (`$motion:`, ADR 0068), read by the UI, not a prop of the element.
-            // `id` (#121) is shown as the node's own `id`, not as a prop. An empty `paint` (M6, ADR 0076) is the default, which
+            // `id` (#121) is shown as the node's own `id`, not as a prop. An empty `paint` (M6, ADR 0076) is the
+            // default, which
             // is left out, so the scenes of the programs that do not paint stay the same. The
             // `hover`, `pressed`, `starting` and `exiting` blocks (M6, ADR 0076; #139) are shown under `modifiers`.
             let has_id = node_id(node).is_some();
@@ -460,12 +510,13 @@ fn node_json(node: &Node, facts: &Facts) -> Json {
                     &**label == "paint" && matches!(value.info().ty(), Ty::Array(_)) && value.array_len() == 0;
                 let block = matches!(&**label, "hover" | "pressed" | "starting" | "exiting");
                 &**label != "style"
+                    && &**label != "effect"
                     && !label.starts_with('$')
                     && !(has_id && &**label == "id")
                     && !default_paint
                     && !block
             }) {
-                props.insert(label.to_string(), scene_value(value));
+                props.insert(label.to_string(), scene_value(value, &fact.images));
             }
         }
     }
@@ -483,18 +534,31 @@ fn node_json(node: &Node, facts: &Facts) -> Json {
         "hovered": node.hovered,
         "pressed": node.pressed,
     });
-    // A `starting` block is active while a run of kind `starting` runs on the node, an `exiting` block on a ghost (#139).
+    // A `starting` block is active while a run of kind `starting` runs on the node, an `exiting` block on a ghost
+    // (#139).
     let starting = node.animations.iter().any(|a| a.kind == "starting");
     let modifiers: Vec<Json> =
         [("hover", node.hovered), ("pressed", node.pressed), ("starting", starting), ("exiting", node.exiting)]
             .into_iter()
             .filter_map(|(kind, active)| {
                 let (_, block) = fact.props.iter().find(|(label, _)| &**label == kind)?;
-                Some(json!({"kind": kind, "active": active, "props": scene_value(block)}))
+                Some(json!({"kind": kind, "active": active, "props": scene_value(block, &fact.images)}))
             })
             .collect();
     if !modifiers.is_empty() {
         out["modifiers"] = Json::Array(modifiers);
+    }
+    // The `effect` of the node (#174) is shown as the node's own `effect`, not as a prop; it changes neither layout nor
+    // paint.
+    // While its stack runs, the effect shows the arguments the motion gives it (`effect_shown`); else the effect of the
+    // node's effective props, with the block the node's state holds (#174).
+    if let Some(shown) = &node.effect_shown {
+        out["effect"] = paint::effect_json(&shown.file, &shown.args, shown.margin);
+    } else {
+        let state = style::State { hovered: node.hovered, pressed: node.pressed, ..style::State::default() };
+        if let Some(item) = paint::effect_item(&style::effective_props(&node.data.look, state)) {
+            out["effect"] = paint::effect_json(&item.file, &item.args, item.margin);
+        }
     }
     if node.painted != bounds {
         let painted = node.painted;
@@ -508,7 +572,12 @@ fn node_json(node: &Node, facts: &Facts) -> Json {
     }
     if let Some(folded) = &node.folded {
         let object = out.as_object_mut().expect("the node is an object");
-        object.insert("computed".into(), computed_json(&node.data.kind, &folded.computed, &folded.inherited));
+        let mut computed = computed_json(&node.data.kind, &folded.computed, &folded.inherited, &node.data.look.fonts);
+        // A text whose line is cut to its box says so; the key is absent otherwise (M7-15, ADR 0081).
+        if node.cut.is_some() {
+            computed["ellipsis"] = json!(true);
+        }
+        object.insert("computed".into(), computed);
     }
     if let Some(id) = node_id(node) {
         out["id"] = json!(id);
@@ -563,7 +632,7 @@ fn place_name(place: Place) -> &'static str {
 /// The computed values as the scene shows them (ADR 0033): padding and margin as `[top, right, bottom, left]`, the flex
 /// factors, the sizes that are set, the `direction`, `gap`, `justify` and `items` of a flex container (`Row`, `Column`,
 /// `Box`) and the `color` of a text.
-fn computed_json(kind: &Kind, c: &Computed, inherited: &[&str]) -> Json {
+fn computed_json(kind: &Kind, c: &Computed, inherited: &[&str], fonts: &Fonts) -> Json {
     let mut out = Map::new();
     out.insert("padding".into(), json!(c.padding));
     out.insert("margin".into(), json!(c.margin));
@@ -582,6 +651,19 @@ fn computed_json(kind: &Kind, c: &Computed, inherited: &[&str]) -> Json {
     out.insert("radius".into(), json!(c.radius));
     out.insert("text_size".into(), json!(c.text_size));
     out.insert("font_weight".into(), json!(c.font_weight));
+    // The family the text is drawn in, when the element sets or inherits a font (M7-13): a scene without `font` has
+    // none.
+    if let Some(name) = c.font {
+        out.insert("font".into(), json!(fonts.family(name)));
+    }
+    // The system families that draw characters the text's face lacks, in the order of first use (M7-14). Only a text
+    // that has some has the key.
+    if let Kind::Text { text, .. } = kind {
+        let families = fonts.fallbacks(text, c.font, c.font_weight);
+        if !families.is_empty() {
+            out.insert("font_fallback".into(), json!(families));
+        }
+    }
     out.insert("opacity".into(), json!(c.opacity));
     if c.translate != [0.0; 2] {
         out.insert("translate".into(), json!([format!("{}px", c.translate[0]), format!("{}px", c.translate[1])]));
@@ -643,11 +725,11 @@ fn items_name(items: Align) -> &'static str {
 
 /// The values of named signals (`state`, `derived`) as the scene shows them.
 fn named_values(values: &[(Rc<str>, Owned)]) -> Json {
-    Json::Object(values.iter().map(|(name, value)| (name.to_string(), scene_value(value))).collect())
+    Json::Object(values.iter().map(|(name, value)| (name.to_string(), scene_value(value, &[]))).collect())
 }
 
 /// A prop as the scene shows it: its std/json value, or `true` for a function (an `on_click` that is set, ADR 0023).
-fn scene_value(value: &Owned) -> Json {
+fn scene_value(value: &Owned, images: &[(String, kachel_image::State)]) -> Json {
     if matches!(value.info().ty(), Ty::Fn(..)) {
         return Json::Bool(true);
     }
@@ -657,7 +739,38 @@ fn scene_value(value: &Owned) -> Json {
     if reach.closure || reach.regex {
         return Json::String(format!("<{}>", value.info().ty()));
     }
+    if contains_paint(value.info().ty()) {
+        return paint_scene_value(value, images);
+    }
     to_json_value(value)
+}
+
+/// Whether a value of type `ty` holds a `Paint` (directly, in an array, or in a record field).
+fn contains_paint(ty: &Ty) -> bool {
+    match ty {
+        Ty::Enum { name, .. } => name == "Paint",
+        Ty::Array(elem) => contains_paint(elem),
+        Ty::Record(fields, _) => fields.iter().any(|(_, field)| contains_paint(field)),
+        _ => false,
+    }
+}
+
+/// A value that holds paints, encoded as the scene shows it (ADR 0079): a `Shader` paint in its scene form, the other
+/// paints and the rest of the value as `to_json_value` encodes them.
+fn paint_scene_value(value: &Owned, images: &[(String, kachel_image::State)]) -> Json {
+    match value.info().ty() {
+        Ty::Enum { name, .. } if name == "Paint" => {
+            let state = |path: &str| images.iter().find(|(p, _)| p == path).map(|(_, s)| s.clone());
+            paint::shader_scene(value)
+                .or_else(|| paint::image_scene(value, &state))
+                .unwrap_or_else(|| to_json_value(value))
+        }
+        Ty::Array(_) => Json::Array((0..value.array_len()).map(|i| scene_value(&value.element(i), images)).collect()),
+        Ty::Record(fields, _) => Json::Object(
+            fields.iter().map(|(label, _)| (label.clone(), scene_value(&value.field(label), images))).collect(),
+        ),
+        _ => to_json_value(value),
+    }
 }
 
 /// The result of rendering one component: the PNG bytes, the scene JSON, and the panics that replaced a component by an
@@ -668,7 +781,8 @@ pub struct Rendered {
     pub panics: Vec<Panic>,
 }
 
-/// A `--state` value to set before the render (SPEC 10.2): the path of the instance, the name of the state, and the JSON.
+/// A `--state` value to set before the render (SPEC 10.2): the path of the instance, the name of the state, and the
+/// JSON.
 #[derive(Debug, Clone)]
 pub struct StateInput {
     pub path: String,
@@ -689,9 +803,12 @@ pub enum RenderError {
     Settle,
 }
 
-/// How a render looks and runs: the scale and background of the surface, the time it is rendered at (`at`, the fake time
-/// after the start, ADR 0067) and whether the animations are run until they settle (`settle`). Without `at` nor `settle`
-/// the render is the snapshot of the tree as it is. The runtime (the clock, the fake niri service, the evaluator) is given
+/// How a render looks and runs: the scale and background of the surface, the time it is rendered at (`at`, the fake
+/// time
+/// after the start, ADR 0067) and whether the animations are run until they settle (`settle`). Without `at` nor
+/// `settle`
+/// the render is the snapshot of the tree as it is. The runtime (the clock, the fake niri service, the evaluator) is
+/// given
 /// to `render` separately (ADR 0049).
 pub struct Options {
     pub scale: f32,
@@ -703,8 +820,10 @@ pub struct Options {
 }
 
 /// Renders `component` with the props given (`None` for a prop left out, which takes its default) and the `states` set
-/// in order, on a surface of `width` x `height` logical pixels, with `options`. The runtime is built by `runtime` from the
-/// program, so that the caller chooses the evaluator and its output (ADR 0049). A panic of the program's own initialisation
+/// in order, on a surface of `width` x `height` logical pixels, with `options`. The runtime is built by `runtime` from
+/// the
+/// program, so that the caller chooses the evaluator and its output (ADR 0049). A panic of the program's own
+/// initialisation
 /// is returned as it is; a panic inside a component is reported in `Rendered::panics`. `instance` is the instance of
 /// `component` of a monomorphized program (70-D), `None` on the interpreter.
 #[allow(clippy::too_many_arguments)]
@@ -790,11 +909,13 @@ fn frame_at(
     tree.settle();
     panics.extend(tree.runtime().take_panics());
     let (mut root, frame_facts) = tree.snapshot();
-    facts.merge(frame_facts);
+    facts.merge(frame_facts, 0);
     let now = tree.runtime().frame_time_ms();
-    // The layout of the motion is not kept (the frame is laid out again by the surface), so its scale is not part of it.
+    // The layout of the motion is not kept (the frame is laid out again by the surface), so its scale is not part of
+    // it.
     layout(&mut root, (width as f32, height as f32, 1.0), fs, measure, &Laid::default(), Some((motion, last, now)));
-    // The motion adds the ghosts of the nodes that leave: their facts are the last ones they had, and the facts of the nodes
+    // The motion adds the ghosts of the nodes that leave: their facts are the last ones they had, and the facts of the
+    // nodes
     // that are gone from the frame go.
     let mut idents = HashSet::new();
     identities(&root, &mut idents);
@@ -824,7 +945,8 @@ mod tests {
     use kachel_sema::elements::element_props;
     use kachel_sema::ElementRef;
 
-    /// The render tree and its motion can move to another thread: they hold no program value, so the facts of a surface are
+    /// The render tree and its motion can move to another thread: they hold no program value, so the facts of a surface
+    /// are
     /// what keeps the program's side (ADR 0078).
     #[test]
     fn the_render_tree_is_send() {

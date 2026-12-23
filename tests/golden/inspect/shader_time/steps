@@ -1,0 +1,9 @@
+# The shader is on screen. Half a second later it has drawn on: the step does not wait for it.
+rest: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+advance 500ms
+ticking: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+# `settle` ends with the shader on screen, and the frame it ends with is drawn at the time of the clock (ADR 0079).
+settle
+settled: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+# A shader that reads the time does not keep the shell busy: `wait` answers at once, nothing waited (ADR 0079).
+wait_shader: inspect --socket {socket} --json wait

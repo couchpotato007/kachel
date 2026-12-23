@@ -1,0 +1,11 @@
+import "kachel/shell"
+
+-- A `~` on an int parameter of a shader is not a glide: an int jumps, so the `~` is E0327 (M7-07, ADR 0079).
+component Bar({output})
+  state lit = false
+  Box { paint = [Shader("ints.wgsl", {n = if lit then 1 else 0 end ~ Linear(200ms)})] }
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 60px}, Bar {output = "HEADLESS-1"})
+end

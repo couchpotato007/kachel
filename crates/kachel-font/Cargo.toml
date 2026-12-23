@@ -1,0 +1,16 @@
+[package]
+name = "kachel-font"
+version = "0.1.0"
+edition = "2021"
+
+# The catalogue of the project's fonts (M7-13, ADR 0079): the faces of `fonts/*.ttf` and `fonts/*.otf`, found by family name
+# and weight. Only the names, the weight and the style of a face are read here; the renderer loads the file of the face it
+# draws. Checker and renderer read the same directory with the same function, so what is checked is what is drawn.
+[dependencies]
+kachel-diag = { path = "../kachel-diag" }
+ttf-parser = "0.25"
+# Reads the directories of fontconfig's configuration (M7-14); pure Rust, the crate fontdb already links.
+fontconfig-parser = "0.5"
+memmap2 = "0.9"
+# Grapheme clusters of a text: the cluster is the unit that one face draws (M7-14).
+unicode-segmentation = "1.14"

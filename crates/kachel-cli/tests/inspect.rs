@@ -5,6 +5,7 @@
 mod common;
 
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Output, Stdio};
 use std::time::{Duration, Instant};
@@ -57,15 +58,12 @@ impl Shell {
             .spawn()
             .expect("the shell starts");
         let mut shell = Shell { child, socket, err };
-        let deadline = Instant::now() + Duration::from_secs(30);
         // The file is there before `listen`: only a connection shows that the shell answers.
-        while std::os::unix::net::UnixStream::connect(&shell.socket).is_err() {
+        common::wait_for_connection(&shell.socket, Duration::from_secs(30), || {
             if let Ok(Some(status)) = shell.child.try_wait() {
                 panic!("the shell exited before it opened its socket ({status})");
             }
-            assert!(Instant::now() < deadline, "the shell did not open its socket within 30 s");
-            std::thread::sleep(Duration::from_millis(20));
-        }
+        });
         shell
     }
 
@@ -154,6 +152,68 @@ fn a_panicking_handler_leaves_state_unchanged_and_the_shell_running() {
         assert!(stdout(&tree).contains("surface bar-HEADLESS-1"), "{backend}: {}", stdout(&tree));
 
         assert!(shell.stderr().contains("boom"), "{backend}: the panic is reported on stderr: {}", shell.stderr());
+    }
+}
+
+/// A computed picture whose file is a FIFO that nothing writes at first (M7-12): the worker reads it and waits, and the
+/// shell goes on. The click counts the handler's runs in the state of `Host`.
+const HELD_PICTURE: &str = r#"import "kachel/shell"
+
+component Host()
+  state path = "held.png"
+  state clicks = 0
+  Box {
+    width = 200px, height = 40px,
+    on_click = fn() clicks = clicks + 1 end,
+    paint = [Image(path)],
+  }
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 40px}, Host {})
+end
+"#;
+
+/// The 1 x 1 PNG that is written into the FIFO.
+const PICTURE_BYTES: &[u8] = include_bytes!("../../../tests/golden/check/image_file/ok.png");
+
+/// M7-12: a picture that is held up in its read (a FIFO that nothing writes) does not hold up the inspector or a
+/// handler. A click runs its handler and changes the state while the picture says `loading`; writing the file into the
+/// FIFO makes the picture `ready`, and nothing is reported on stderr.
+#[test]
+fn a_held_up_picture_does_not_hold_up_the_inspector_or_a_handler() {
+    for backend in BACKENDS {
+        let dir = scratch(&format!("held-{backend}"));
+        let fifo = dir.join("held.png");
+        let made = std::process::Command::new("mkfifo").arg(&fifo).status().expect("mkfifo runs");
+        assert!(made.success(), "{backend}: the FIFO is made");
+        let shell = Shell::start(&dir, HELD_PICTURE, backend);
+
+        let tree = stdout(&shell.inspect(&["tree", "--json"]));
+        assert!(tree.contains("\"state\":\"loading\""), "{backend}: the picture waits for its file: {tree}");
+
+        let hit = shell.inspect(&["click", "surface=bar-HEADLESS-1", "x=1", "y=1"]);
+        assert!(hit.status.success(), "{backend}: {}", stderr_of(&hit));
+        assert!(!stdout(&hit).contains("nothing"), "{backend}: the click hits the box: {}", stdout(&hit));
+        let state = stdout(&shell.inspect(&["state.get", "path=Host"]));
+        assert!(state.contains("state clicks = 1"), "{backend}: the handler ran while the picture loads: {state}");
+        let tree = stdout(&shell.inspect(&["tree", "--json"]));
+        assert!(tree.contains("\"state\":\"loading\""), "{backend}: still loading after the click: {tree}");
+
+        // The worker is reading the FIFO now: writing the file lets it finish.
+        let mut file = fs::OpenOptions::new().write(true).open(&fifo).expect("the worker reads the FIFO");
+        file.write_all(PICTURE_BYTES).expect("the picture is written");
+        drop(file);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let tree = stdout(&shell.inspect(&["tree", "--json"]));
+            if tree.contains("\"state\":\"ready\"") {
+                break;
+            }
+            assert!(Instant::now() < deadline, "{backend}: the picture is ready once its file is written: {tree}");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert!(!shell.stderr().contains("W0017"), "{backend}: a picture that is shown is not reported");
     }
 }
 
@@ -407,9 +467,22 @@ fn the_frame_log_names_the_sliding_panel_and_adds_no_line_while_nothing_moves() 
                     surface["presented"].is_boolean(),
                     "{backend}: each surface says whether it was presented: {line}"
                 );
+                assert!(
+                    matches!(surface["texture"].as_str(), Some("none" | "drawn" | "moved")),
+                    "{backend}: each surface says how its panel was drawn as a texture: {line}"
+                );
             }
         }
         assert!(lines.iter().any(|line| presents(line, "panel-1")), "{backend}: a frame of the slide names panel-1");
+        // The panel moves as a texture (M7-05): the first frame of the slide draws it, the frames after it move it.
+        let textures: Vec<&str> = lines
+            .iter()
+            .flat_map(|line| line["surfaces"].as_array().into_iter().flatten())
+            .filter(|surface| surface["name"] == "panel-1")
+            .filter_map(|surface| surface["texture"].as_str())
+            .collect();
+        assert_eq!(textures.first(), Some(&"drawn"), "{backend}: the slide draws the panel first: {textures:?}");
+        assert!(textures.contains(&"moved"), "{backend}: the slide moves the texture: {textures:?}");
 
         // Let the slide end: then nothing animates, and a second advance writes no line.
         assert!(shell.inspect(&["clock.advance", "by=1000"]).status.success(), "{backend}: the clock advances");

@@ -1,0 +1,72 @@
+# The taskbar of DP-1 at the bottom edge of the 1280 px output, 30 px tall: the start button 98 px wide at the left, the
+# window list between it and the tray, and the tray with the clock at the right edge. The paths are the scene's (`0` is
+# the taskbar).
+
+# Start (#start): 98 px wide at the left, the full height of the bar.
+step:start #start bounds = {"x": 0, "y": 0, "w": 98, "h": 30}
+
+# The window list: the buttons of the workspaces of DP-1 in the order of niri.windows; 160 px wide, 22 px high and
+# centred, 4 px in from the list's left edge and 3 px apart (#win-N).
+step:start #win-1 bounds = {"x": 102, "y": 4, "w": 160, "h": 22}
+step:start #win-2 bounds.x = 265
+step:start #win-3 bounds.x = 428
+step:start #win-4 bounds.x = 591
+step:start #win-5 bounds.x = 754
+step:start #win-6 bounds.x = 917
+
+# The tray: 59 px wide (the 35 px clock and 12 px padding on each side), at the right edge of the 1280 px output.
+step:start #tray bounds = {"x": 1221, "y": 0, "w": 59, "h": 30}
+step:start #clock props.text = "10:00"
+step:start #clock bounds.x = 1233
+
+# A window of another output is not on DP-1; it is a button of HDMI-A-1 (#win-7, 160 px).
+step:find_other . matches = []
+step:find_other_hdmi . matches[0].surface = "bar-HDMI-A-1"
+step:start_hdmi #win-7 bounds.w = 160
+
+# Titles: a long title is cut with "…" by the language (computed.ellipsis, ADR 0081), and only that one; an empty title
+# shows the app_id, a title and an app_id that are both None show "Untitled", and the Japanese title keeps its text
+# whole.
+step:start #title-2 computed.ellipsis = true
+step:start #title-1 computed.ellipsis = absent
+step:start #title-3 props.text = "terminal"
+step:start #title-4 props.text = "Untitled"
+step:start #title-5 props.text = "日本語 😀"
+
+# Icons (#181): a window of a known program has its icon, 16 px at the left of the button, 6 px in from its edge, centred
+# vertically (the title starts after the 5 px gap). `code` is known (win-2, the editor icon); `notes` (win-1) is not,
+# `terminal` (win-3, not in the program list) is not, and win-4 has no app_id at all: each of those has the default icon.
+step:start #icon-1 bounds = {"x": 108, "y": 7, "w": 16, "h": 16}
+step:start #icon-1 props.paint[0].Image.file = "icons/window.svg"
+step:start #icon-2 props.paint[0].Image.file = "icons/editor.svg"
+step:start #icon-3 props.paint[0].Image.file = "icons/window.svg"
+step:start #icon-4 props.paint[0].Image.file = "icons/window.svg"
+step:start #title-1 bounds.x = 129
+
+# The urgent window (#win-6) is orange: its first gradient colour is #e08a2b.
+step:start #win-6 props.paint[0].Gradient[1][0] = "#e08a2bff"
+
+# Hover: the pointer over the second window makes its button hovered; its full title is a tooltip below the bar
+# (popup-1), and the tooltip does not grab.
+step:hover_tree #win-2 hovered = true
+step:tooltip_tree . surfaces.popup-1.parent = "bar-DP-1"
+step:tooltip_tree . surfaces.popup-1.grab = false
+step:tooltip_tree . surfaces.popup-1.root.children[0].props.text = "A long window title that does not fit the button"
+# The tooltip is above its button (4 px from the bar's top edge), with a gap of 4 px: it is 31 px high.
+step:tooltip_tree . surfaces.popup-1.position.y = -31
+
+# Click on the third window (its title is empty): niri gets the request for window 3, and the focused look moves to its
+# button (darker, #163f94 at the top); the first window, which had the focus, is a normal button again (#3c81f3).
+step:focus_log . . = [{"FocusWindow": {"id": 3}}]
+step:click_tree #win-3 props.paint[0].Gradient[1][0] = "#163f94ff"
+step:click_tree #win-1 props.paint[0].Gradient[1][0] = "#3c81f3ff"
+
+# The start button: a click opens it, so its shader gets the pressed colours and its state is open; a second click
+# closes it.
+step:start_open_tree #start props.paint[0].Shader.params.top = "#2f7322ff"
+step:start_open_state . state.open = true
+step:start_closed_tree #start props.paint[0].Shader.params.top = "#5eac56ff"
+step:start_closed_state . state.open = false
+
+# A minute later the clock shows 10:01.
+step:minute_tree #clock props.text = "10:01"

@@ -7,8 +7,8 @@ use kachel_diag::{
 };
 use kachel_ir::{lower, parse_fake_niri, run, Clock, Fake, FakeNiri, FnId, Panic, Program, Runtime};
 use kachel_sema::query::{self, Definition, FileRef, Query, Reference, Symbol, TypeAt};
-use kachel_sema::{analyze, analyze_std, Analysis, Arg};
-use kachel_ui::{Carry, Check, Headless, NoDisplay, Shell, SurfaceBackend, SurfaceView};
+use kachel_sema::{analyze_std, analyze_with, Analysis, Arg, Policy};
+use kachel_ui::{Carry, Check, Headless, NoDisplay, Render, RenderSettings, Shell, SurfaceBackend, SurfaceView};
 use kachel_wayland::{BackendError, WaylandBackend};
 use serde::Serialize;
 use std::cell::RefCell;
@@ -91,10 +91,19 @@ fn arguments(paths: &[&str], report: &mut Report) -> Vec<Arg> {
     args
 }
 
+/// Which system fonts a run looks at (M7-14): a headless run, a fake clock or a snapshot has `KACHEL_FONT_DIRS` only.
+fn font_policy(headless: bool, snapshot: bool, fakes: bool) -> Policy {
+    if headless || snapshot || fakes {
+        Policy::Headless
+    } else {
+        Policy::Machine
+    }
+}
+
 /// Analyses the paths. An I/O error ends the command with exit code 1.
-fn analyse(paths: &[&str], report: &mut Report) -> Result<Analysis, ExitCode> {
+fn analyse(paths: &[&str], report: &mut Report, fonts: Policy) -> Result<Analysis, ExitCode> {
     let args = arguments(paths, report);
-    match analyze(&args) {
+    match analyze_with(&args, fonts) {
         Ok(analysis) => Ok(analysis),
         Err(e) => {
             eprintln!("error[E0023]: cannot read a project directory: {e}");
@@ -120,7 +129,7 @@ fn check(args: &[String]) -> ExitCode {
     }
 
     let mut report = Report { diagnostics: Vec::new(), files_checked: 0 };
-    let mut analysis = match analyse(&paths, &mut report) {
+    let mut analysis = match analyse(&paths, &mut report, Policy::Machine) {
         Ok(analysis) => analysis,
         Err(code) => return code,
     };
@@ -197,10 +206,11 @@ fn run_command(args: &[String]) -> ExitCode {
     }
 
     let mut report = Report { diagnostics: Vec::new(), files_checked: 0 };
-    let mut analysis = match analyse(&[path], &mut report) {
-        Ok(analysis) => analysis,
-        Err(code) => return code,
-    };
+    let mut analysis =
+        match analyse(&[path], &mut report, font_policy(headless, snapshot.is_some(), !fake_args.is_empty())) {
+            Ok(analysis) => analysis,
+            Err(code) => return code,
+        };
     report.diagnostics.extend(std::mem::take(&mut analysis.diagnostics));
     report.files_checked = analysis.files_checked;
     if report.has_errors() {
@@ -265,15 +275,15 @@ fn run_command(args: &[String]) -> ExitCode {
         let stdout = std::io::stdout();
         let mut out = BufWriter::new(stdout.lock());
         let end = if headless {
-            run_shell(program, &mut out, &run, Headless::default(), backend)
+            run_shell(program, &mut out, &run, Render::here(Headless::default(), &render_settings()), backend)
         } else if display {
-            match WaylandBackend::connect() {
-                Ok(shell_backend) => run_shell(program, &mut out, &run, shell_backend, backend),
+            match Render::thread(render_settings(), WaylandBackend::connect) {
+                Ok(render) => run_shell(program, &mut out, &run, render, backend),
                 Err(BackendError::Display(message)) => RunEnd::Display(message),
                 Err(BackendError::Library(message)) => RunEnd::Library(message),
             }
         } else {
-            run_shell(program, &mut out, &run, NoDisplay, backend)
+            run_shell(program, &mut out, &run, Render::here(NoDisplay, &render_settings()), backend)
         };
         let _ = out.flush();
         Some(end)
@@ -649,19 +659,19 @@ fn shell_side(path: &str, fake_args: &[String], json: bool, backend: Backend) ->
     };
     let path = path.to_string();
     on_stack(render_stack(backend), move || {
-        let program = lower_path(&path).map_err(RunEnd::Driver)?;
+        let program = lower_path(&path, Policy::Headless).map_err(RunEnd::Driver)?;
         let mut out = Vec::new();
-        let end = run_shell(program, &mut out, &run, Headless::default(), backend);
+        let end = run_shell(program, &mut out, &run, Render::here(Headless::default(), &render_settings()), backend);
         let captured = shell_captured(end, out, json)?;
         Ok(Side { captured, files: run.taken_snapshot() })
     })
 }
 
 /// The lowered program of the file or directory at `path`, which was checked already (its diagnostics are not repeated).
-fn lower_path(path: &str) -> Result<Program, Box<Diagnostic>> {
+fn lower_path(path: &str, fonts: Policy) -> Result<Program, Box<Diagnostic>> {
     let mut report = Report { diagnostics: Vec::new(), files_checked: 0 };
     let args = arguments(&[path], &mut report);
-    let analysis = analyze(&args).map_err(|e| Box::new(driver_error("E0001", e.to_string(), path)))?;
+    let analysis = analyze_with(&args, fonts).map_err(|e| Box::new(driver_error("E0001", e.to_string(), path)))?;
     Ok(lower(&analysis))
 }
 
@@ -790,11 +800,11 @@ fn project_root(path: &str) -> PathBuf {
 
 /// The check of a project on a hot reload (ADR 0034): the analysis of `kachel run`, and the program when it has no errors
 /// and a `main`. Its report holds the diagnostics of the check.
-fn reload_check(path: String) -> Check {
+fn reload_check(path: String, fonts: Policy) -> Check {
     Box::new(move || {
         let mut report = Report { diagnostics: Vec::new(), files_checked: 0 };
         let args = arguments(&[path.as_str()], &mut report);
-        let mut analysis = match analyze(&args) {
+        let mut analysis = match analyze_with(&args, fonts) {
             Ok(analysis) => analysis,
             Err(e) => {
                 report.diagnostics.push(driver_error("E0001", e.to_string(), &path));
@@ -815,14 +825,22 @@ fn reload_check(path: String) -> Check {
     })
 }
 
-/// Runs the program on a shell whose surfaces are presented on `backend` (SPEC 10.4, ADR 0030, ADR 0032). A reload (ADR 0034)
-/// starts a new generation of the program on the same backend, with what the last one kept, and its fakes: the fakes are
+/// What the environment sets for the render side of a run: Reduce Motion (#124) and the frame log (#126).
+fn render_settings() -> RenderSettings {
+    RenderSettings {
+        reduced_motion: kachel_ui::reduced_from_env(),
+        frame_log: std::env::var_os("KACHEL_FRAME_LOG").map(PathBuf::from),
+    }
+}
+
+/// Runs the program on a shell whose surfaces are shown by `render` (SPEC 10.4, ADR 0030, ADR 0032, ADR 0078). A reload (ADR 0034)
+/// starts a new generation of the program on the same render side, with what the last one kept, and its fakes: the fakes are
 /// built once for the run, and the next generation takes them from the last one (ADR 0053, point 1).
 fn run_shell<B: SurfaceBackend>(
     program: Program,
     out: &mut dyn Write,
     run: &ShellRun,
-    backend: B,
+    render: Render<B>,
     engine: Backend,
 ) -> RunEnd {
     let mut fakes = match fakes_of(run) {
@@ -830,7 +848,7 @@ fn run_shell<B: SurfaceBackend>(
         Err(diagnostic) => return RunEnd::Driver(diagnostic),
     };
     let mut program = program;
-    let mut backend = backend;
+    let mut render = render;
     let mut carry = None;
     let mut panics = Vec::new();
     let mut refused = 0;
@@ -838,7 +856,7 @@ fn run_shell<B: SurfaceBackend>(
     let mut cache = kachel_jit::JitCache::default();
     loop {
         let main = program.main.expect("a checked program has a main");
-        match run_generation(&program, main, out, run, carry.take(), fakes, backend, engine, &mut cache) {
+        match run_generation(&program, main, out, run, carry.take(), fakes, render, engine, &mut cache) {
             Generation::Done(RunEnd::Done(last, count)) => {
                 panics.extend(last);
                 return RunEnd::Done(panics, refused + count);
@@ -846,7 +864,7 @@ fn run_shell<B: SurfaceBackend>(
             Generation::Done(end) => return keep_panics(panics, end),
             Generation::Reloaded {
                 program: next,
-                backend: next_backend,
+                render: next_render,
                 carry: next_carry,
                 fakes: next_fakes,
                 panics: done,
@@ -855,7 +873,7 @@ fn run_shell<B: SurfaceBackend>(
                 panics.extend(done);
                 refused += count;
                 program = next;
-                backend = next_backend;
+                render = next_render;
                 carry = Some(*next_carry);
                 fakes = *next_fakes;
             }
@@ -864,10 +882,17 @@ fn run_shell<B: SurfaceBackend>(
 }
 
 /// What a generation of the program ended with: the run is over, or the project was reloaded and the next generation runs
-/// the new program on the same backend, with what this one kept and its fakes.
-enum Generation<B> {
+/// the new program on the same render side, with what this one kept and its fakes.
+enum Generation<B: SurfaceBackend> {
     Done(RunEnd),
-    Reloaded { program: Program, backend: B, carry: Box<Carry>, fakes: Box<Fakes>, panics: Vec<Panic>, refused: usize },
+    Reloaded {
+        program: Program,
+        render: Render<B>,
+        carry: Box<Carry>,
+        fakes: Box<Fakes>,
+        panics: Vec<Panic>,
+        refused: usize,
+    },
 }
 
 /// Runs one generation of the program: its runtime and shell, from `main` until the loop ends or the project is reloaded.
@@ -881,7 +906,7 @@ fn run_generation<B: SurfaceBackend>(
     run: &ShellRun,
     carry: Option<Carry>,
     fakes: Fakes,
-    backend: B,
+    render: Render<B>,
     engine: Backend,
     cache: &mut kachel_jit::JitCache,
 ) -> Generation<B> {
@@ -918,13 +943,7 @@ fn run_generation<B: SurfaceBackend>(
         Ok(runtime) => runtime,
         Err(panic) => return Generation::Done(RunEnd::Panic(panic)),
     };
-    let mut shell = Shell::new(&mut runtime, program, backend);
-    // Reduce Motion (#124): read once, when this shell starts.
-    shell.set_reduced_motion(kachel_ui::reduced_from_env());
-    // The frame log (#126): read once, when this shell starts. A hot reload starts a shell, which logs to the same file.
-    if let Some(path) = std::env::var_os("KACHEL_FRAME_LOG") {
-        shell.log_frames(std::path::Path::new(&path));
-    }
+    let mut shell = Shell::on(&mut runtime, program, render);
     if compiled_count.is_some() {
         // ADR 0058, points 1 and 2: the compiler's text pages and heap are given back once `main` has started, on this thread.
         shell.after_main_starts(kachel_ir::release_startup_memory);
@@ -940,22 +959,30 @@ fn run_generation<B: SurfaceBackend>(
     let json = run.json;
     shell.report_panics(move |panic| print_panic(panic, json));
     if run.reload {
-        shell.hot_reload(project_root(&run.project), json, reload_check(run.project.clone()));
+        shell.hot_reload(
+            project_root(&run.project),
+            json,
+            reload_check(
+                run.project.clone(),
+                font_policy(run.headless, !matches!(run.snapshot, Snapshot::None), !run.fake_args.is_empty()),
+            ),
+        );
     }
     let panics = match shell.run(main) {
         Ok(panics) => panics,
         Err(panic) => return Generation::Done(RunEnd::Panic(panic)),
     };
     if let Some(error) = shell.render_error() {
-        return Generation::Done(RunEnd::Driver(Box::new(driver_error(error.code(), error.message(), &run.project))));
+        let driver = RunEnd::Driver(Box::new(driver_error(error.code(), error.message(), &run.project)));
+        return Generation::Done(keep_panics(panics, driver));
     }
     if let Some(next) = shell.take_reloaded() {
         let refused = shell.refused();
-        let (backend, carry) = shell.into_parts();
+        let (render, carry) = shell.into_parts();
         let (clock, niri) = runtime.take_fakes();
         return Generation::Reloaded {
             program: next,
-            backend,
+            render,
             carry: Box::new(carry),
             fakes: Box::new(Fakes { clock, niri }),
             panics,
@@ -967,7 +994,8 @@ fn run_generation<B: SurfaceBackend>(
         _ => match shell.surfaces() {
             Ok(surfaces) => Some(snapshot_files(&surfaces)),
             Err(e) => {
-                return Generation::Done(RunEnd::Driver(Box::new(driver_error(e.code(), e.message(), &run.project))))
+                let driver = RunEnd::Driver(Box::new(driver_error(e.code(), e.message(), &run.project)));
+                return Generation::Done(keep_panics(panics, driver));
             }
         },
     };
@@ -1013,7 +1041,7 @@ struct SnapshotFile {
 
 /// The snapshot of the open surfaces (ADR 0030): for each, `bar-OUTPUT.png` (the frame) and `bar-OUTPUT.json` (the scene,
 /// pretty printed).
-fn snapshot_files(surfaces: &[SurfaceView<'_>]) -> Result<Vec<SnapshotFile>, String> {
+fn snapshot_files(surfaces: &[SurfaceView]) -> Result<Vec<SnapshotFile>, String> {
     let mut files = Vec::new();
     for surface in surfaces {
         let png =
@@ -1210,7 +1238,7 @@ fn render_command(args: &[String]) -> ExitCode {
     let clock_ms = if at.is_none() && settle { Some(0) } else { at };
     let advance = clock_ms;
     let (backend, fallback) = default_backend(backend);
-    let mut analysis = match analyse(&[path.as_str()], &mut report) {
+    let mut analysis = match analyse(&[path.as_str()], &mut report, Policy::Headless) {
         Ok(analysis) => analysis,
         Err(code) => return code,
     };
@@ -1723,7 +1751,7 @@ fn test_command(args: &[String]) -> ExitCode {
 
     let mut report = Report { diagnostics: Vec::new(), files_checked: 0 };
     let (backend, fallback) = default_backend(backend);
-    let mut analysis = match analyse(&[path], &mut report) {
+    let mut analysis = match analyse(&[path], &mut report, Policy::Headless) {
         Ok(analysis) => analysis,
         Err(code) => return code,
     };
@@ -1955,7 +1983,7 @@ fn annotate(args: &[String]) -> ExitCode {
     };
 
     let mut report = Report { diagnostics: Vec::new(), files_checked: 0 };
-    let mut analysis = match analyse(&[path], &mut report) {
+    let mut analysis = match analyse(&[path], &mut report, Policy::Machine) {
         Ok(analysis) => analysis,
         Err(code) => return code,
     };
@@ -2155,7 +2183,7 @@ fn query_command(args: &[String]) -> ExitCode {
 
 /// The analysis of the project under `root`, with its diagnostics left out. An I/O error ends the command.
 fn project(root: &Path) -> Result<Analysis, ExitCode> {
-    match analyze(&[Arg { display: String::new(), path: root.to_path_buf() }]) {
+    match analyze_with(&[Arg { display: String::new(), path: root.to_path_buf() }], Policy::Machine) {
         Ok(analysis) => Ok(analysis),
         Err(e) => {
             eprintln!("error[E0023]: cannot read a project directory: {e}");
@@ -2580,7 +2608,7 @@ fn dump_command(args: &[String]) -> ExitCode {
         }
     }
 
-    let mut analysis = match analyse(&[path], &mut report) {
+    let mut analysis = match analyse(&[path], &mut report, Policy::Machine) {
         Ok(analysis) => analysis,
         Err(code) => return code,
     };

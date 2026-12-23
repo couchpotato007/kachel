@@ -85,6 +85,8 @@ component Bar({output})
     Panel { position = TopRight, keyboard = OnDemand,
       Text { text = "stays" },
     },
+    -- An empty panel (no children, no size) is a surface of 1 x 1, not 0 x 0: a layer surface of 0 x 0 is a protocol error.
+    Panel { position = TopLeft, id = "empty" },
   }
 end
 

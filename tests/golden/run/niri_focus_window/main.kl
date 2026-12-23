@@ -2,6 +2,8 @@ import "kachel/niri"
 import "std/time"
 
 pub fn main()
+  -- A spawn is an action too: the fake accepts it and prints nothing (#181).
+  niri.spawn(["foot"])
   niri.focus_window(2)
   time.after(10ms, fn()
     match niri.focused_window

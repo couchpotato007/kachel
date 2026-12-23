@@ -34,12 +34,23 @@ end
 
 - Order: when the pointer moves, the nodes it left are called with `false`, deepest first, and then the nodes it entered
   are called with `true`, from the root down. A node the pointer stays over is not called. A node that is leaving gets no
-  call.
+  call. The same holds for a node that is removed while the pointer is over it, so no `on_hover(false)` comes for it: keep
+  such state in the removed component itself, not in a variable the program reads elsewhere (#182).
 - There is no readable hovered signal: a handler cannot ask whether the pointer is over its node. It sees the changes, so
   it writes its own state from them.
 - A panic in a handler is reported and undoes its state writes, as a click does. The other calls of the same move still
   run, and the first error goes back to the client.
 - The headless inspector's `pointer` and the pointer of a Wayland bar fire the same handlers in the same order.
+
+## While a handler is busy
+
+- Handlers run one at a time, in the order of the events.
+- While one runs, motion, hover, press and focus looks go on: a panel's animation, the hover fade of a button.
+- Clicks and keys made meanwhile wait and run after it, with the handler and the values the element has then.
+- An event for an element that is gone is dropped, also when an equal element came back.
+- A panic undoes the writes of its handler; the waiting events still run.
+- A hot reload waits for the handler, keeps `state`, and drops the events that still wait.
+- Headless runs take turns on one thread, so their runs repeat exactly.
 
 ## Keyboard
 
@@ -155,16 +166,19 @@ and removing it closes it. A `Panel` takes no room in its parent's flow, like a 
   `0px`, the gap to the edges the panel sits on. `keyboard` is `OnDemand`, the prelude enum `Keyboard`: `Never`, `OnDemand`
   (the panel takes the keyboard when it is clicked) or `Exclusive` (always, while open). `exclusive_zone` is `0px`: the
   space the panel reserves at its edge, none by default, so no window is moved. `width` and `height` set the size; without
-  them the panel is as large as its content (max-content). `on_dismiss` (`fn()`, optional) runs once when the panel is
+  them the panel is as large as its content (max-content), and at least 1 x 1 px: an empty panel is never a 0 x 0 surface. `on_dismiss` (`fn()`, optional) runs once when the panel is
   dismissed: a press on another surface of the shell, an `Escape` that no `on_key` handled, or the keyboard focus leaving
   the panel for a surface that is not the panel or one of its descendants (#125, ADR 0073). A panel without it stays open
   until its `if` closes it. `on_hover`, `on_key`, the padding, sizes,
-  `radius`, `paint`, text values and modifiers are the props of the other elements; the children stack as in a `Box`.
+  `radius`, `paint`, `effect`, text values and modifiers are the props of the other elements; the children stack as in a
+  `Box`. A panel's `effect` covers its whole box, and its `exiting` effect keeps the surface open until it has run (#181).
 - Per output: a panel belongs to the surface that holds it. A shell with one bar per output gets one panel per output,
   each on its own output.
-- Headless the panel is placed by the rules of `position` and `margin`; on Wayland the compositor places the layer surface
-  with the same anchors. A changed position, size, margin, zone or keyboard mode moves the panel in place on Wayland and is
-  drawn again headless (its surface is closed and opened again there).
+- Headless the panel is placed by the rules of `position` and `margin` in the part of its output that the bars leave free
+  (a bar's height at its edge, and the zone of a panel at a centred edge or side, ADR 0073 "Changed in #181"); on Wayland
+  the compositor places the layer surface with the same anchors and the same free area. A changed position, size,
+  margin, zone or keyboard mode moves the panel in place on Wayland and is drawn again headless (its surface is closed
+  and opened again there).
 - Keyboard: the mode is set on the layer surface. Keys reach a panel on Wayland once the keyboard focus is delivered (#116);
   headless, `kachel inspect key` sends them as for a bar. On Wayland the keyboard enter and leave tell the shell which
   surface has the focus (#125), which is how `on_dismiss` sees a focus loss.
@@ -199,4 +213,6 @@ the shell, or the keyboard focus leaving the panel (`on_dismiss`, #125). The sam
 
 The sample shell `examples/bar` (a bar per output with workspaces and a clock) is the reference for a shell project;
 `kachel check examples/bar` is clean.
+The taskbar `examples/xp` (a bar per output at the bottom edge, with a start button, the windows and a clock) is a second
+reference; `kachel check examples/xp` is clean.
 Reference: `kachel doc kachel/shell`.

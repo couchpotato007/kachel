@@ -1,0 +1,5 @@
+-- A program without `font` reads nothing in `fonts/` (M7-13, ADR 0079): the broken file there is no warning, and no
+-- face of the project is used. Only a program that names a font makes the catalogue.
+component Plain()
+  Text { text = "a", weight = 700 }
+end

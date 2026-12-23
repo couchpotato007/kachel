@@ -6,19 +6,41 @@
 mod check;
 pub mod elements;
 mod exhaust;
+mod fonts;
+mod images;
 mod load;
 mod nodes;
 pub mod query;
+mod shaders;
 mod types;
 
+use fonts::FontFiles;
+
+use images::ImageFiles;
 use kachel_diag::{span_of, Diagnostic, Label, Severity};
+/// Which system fonts a run may look at (M7-14); see `analyze_with`.
+pub use kachel_font::system::Policy;
 use kachel_std::{JsonOp, Native};
 use kachel_syntax::ast::{File, NodeId};
-use std::collections::HashMap;
+use shaders::ShaderFiles;
+use std::cell::RefCell;
+use std::collections::{BTreeMap, HashMap};
 use std::io;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 pub use load::Arg;
+
+/// What a valid `Shader(PATH, PARAMS)` call passes on: the path as written, and each parameter of the file's `Params`
+/// with the variant of `ShaderArg` it is passed as (the index of the variant in `arg_enum`, which is a prelude enum).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ShaderCall {
+    pub path: String,
+    pub args: Vec<(String, usize)>,
+    pub arg_enum: usize,
+    /// The use of the file: a paint, or an effect (#174).
+    pub use_: kachel_shader::Use,
+}
 pub use types::Ty;
 
 /// What a name refers to. Item ids are global: the items of all checked packages, in package order,
@@ -52,7 +74,8 @@ pub enum ElementRef {
     Box,
     /// `Popup` (#118, built-in): anchored to its parent element, its children are its content.
     Popup,
-    /// `Panel` (#120, built-in): a surface of its own on the output of the surface that holds it, with its children as its
+    /// `Panel` (#120, built-in): a surface of its own on the output of the surface that holds it, with its children as
+    /// its
     /// content.
     Panel,
     /// A component of the package, by global item id.
@@ -154,6 +177,12 @@ pub struct Model {
     /// Per options record literal (its node id): the fields it leaves out and their defaults, in the order of
     /// `elements::OPTIONS` (M6, ADR 0076). Lowering adds them.
     pub filled: HashMap<NodeId, Vec<(String, elements::OptionDefault)>>,
+    /// Per valid `Shader(PATH, PARAMS)` call (its node id): the path and the parameters, in the file's order (M7, ADR
+    /// 0079).
+    pub shader_calls: HashMap<NodeId, ShaderCall>,
+    /// The valid `Image(PATH)` and `Image(PATH, OPTIONS)` calls, by node id (M7, ADR 0079, #175). Their value is the
+    /// `Paint` variant `Image` with the path and the record of its options, defaults filled in.
+    pub image_calls: std::collections::HashSet<NodeId>,
 }
 
 /// What `json.decode` needs: the shape of the decoded type, and the enums it uses (an enum refers to its entry
@@ -276,6 +305,19 @@ pub struct CheckedPackage {
 
 pub struct Analysis {
     pub diagnostics: Vec<Diagnostic>,
+    /// The shader files that passed, by the path as written in `Shader(PATH)` (M7, ADR 0079).
+    pub shaders: BTreeMap<(String, kachel_shader::Use), Arc<kachel_shader::Compiled>>,
+    /// The pictures of the fixed `Image` paths that passed, by the path as written (M7, ADR 0079, #175).
+    pub images: BTreeMap<String, kachel_image::Source>,
+    /// The fonts of the project's `fonts/` directory, when a program uses `font` (M7-13, ADR 0079): a run finds its
+    /// faces here.
+    pub fonts: Option<kachel_font::Catalogue>,
+    /// The system fonts of the run (M7-14): read when a name or a character first needs them.
+    pub system_fonts: Arc<kachel_font::System>,
+    /// The literal font names that no face of the project or the system has, which the checker warned about (W0018).
+    pub unknown_fonts: Vec<String>,
+    /// The project root: the directory that relative paths of `Shader` and `Image` are relative to (#175).
+    pub root_dir: PathBuf,
     /// The packages that were checked, dependencies before the packages that import them.
     pub packages: Vec<CheckedPackage>,
     /// The index in `packages` of the package of the first argument, if it was checked.
@@ -296,13 +338,19 @@ enum State {
 /// Parses, resolves and type-checks the packages of the arguments and everything they import. A
 /// package with syntax errors is not type-checked, and neither is a package that imports one.
 pub fn analyze(args: &[Arg]) -> io::Result<Analysis> {
-    analyze_roots(args, &[])
+    analyze_with(args, Policy::Machine)
+}
+
+/// `analyze` with the system fonts of `policy` (M7-14): a headless run looks at `KACHEL_FONT_DIRS` only, so its check
+/// and its run find the same fonts.
+pub fn analyze_with(args: &[Arg], policy: Policy) -> io::Result<Analysis> {
+    analyze_roots(args, &[], policy)
 }
 
 /// Analyses the embedded standard package `path` (such as `std/str`) and everything it imports. The root of
 /// the result is that package; the queries use it to list a standard package without a project.
 pub fn analyze_std(path: &str) -> io::Result<Analysis> {
-    analyze_roots(&[], &[path])
+    analyze_roots(&[], &[path], Policy::Machine)
 }
 
 /// The note of E0207 for an import of a package that was removed (M6-141): what to write instead.
@@ -316,11 +364,18 @@ fn removed_package_note(path: &str) -> Option<String> {
     }
 }
 
-fn analyze_roots(args: &[Arg], std_roots: &[&str]) -> io::Result<Analysis> {
+fn analyze_roots(args: &[Arg], std_roots: &[&str], policy: Policy) -> io::Result<Analysis> {
     let loaded = load::load(args, std_roots)?;
     let mut pkgs = loaded.packages;
     let mut diagnostics = loaded.unreadable;
+    // The shader files are read and checked once for the whole analysis (M7, ADR 0079).
+    let shader_files = RefCell::new(ShaderFiles::default());
+    let image_files = RefCell::new(ImageFiles::default());
+    let system =
+        Arc::new(kachel_font::System::new(kachel_font::system::system_dirs(|name| std::env::var(name).ok(), policy)));
+    let font_files = RefCell::new(FontFiles::new(system.clone()));
     let files_checked = pkgs.iter().filter(|p| !p.std).map(|p| p.files.len()).sum();
+    let root_dir = loaded.roots.first().map(|&r| pkgs[r].root_dir.clone()).unwrap_or_default();
 
     for p in &pkgs {
         diagnostics.extend(p.syntax.iter().cloned());
@@ -431,6 +486,11 @@ fn analyze_roots(args: &[Arg], std_roots: &[&str]) -> io::Result<Analysis> {
             prelude: prelude_index,
             base: item_base,
             intrinsics: &intrinsics,
+            shaders: &shader_files,
+            images: &image_files,
+            fonts: &font_files,
+            shader_root: &package.root_dir,
+            shader_root_display: &package.root_display,
         });
         diagnostics.extend(out.diags);
         let intrinsic_tys = out.intrinsic_tys;
@@ -472,7 +532,39 @@ fn analyze_roots(args: &[Arg], std_roots: &[&str]) -> io::Result<Analysis> {
     }
 
     let root = loaded.roots.first().and_then(|&r| checked_index[r]);
-    Ok(Analysis { diagnostics, packages: checked, root, files_checked, item_count: total })
+    let shader_files = shader_files.into_inner();
+    diagnostics.extend(shader_files.diags.iter().cloned());
+    let (font_catalogue, system_fonts, unknown_fonts) = font_files.into_inner().into_parts();
+    // W0019 (M7-13): a file of `fonts/` that cannot be read as a font, once per file, at the start of the file.
+    for broken in font_catalogue.iter().flat_map(|catalogue| catalogue.broken()) {
+        diagnostics.push(Diagnostic {
+            code: "W0019".into(),
+            severity: Severity::Warning,
+            message: format!(
+                "the font file `{}` cannot be used: {}",
+                fonts::display_path(&broken.file).display(),
+                broken.reason
+            ),
+            file: fonts::display_path(&broken.file).display().to_string(),
+            span: span_of("", 0..0),
+            labels: vec![],
+            notes: vec![],
+            fixes: vec![],
+        });
+    }
+    Ok(Analysis {
+        diagnostics,
+        shaders: shader_files.compiled(),
+        images: image_files.into_inner().decoded(),
+        fonts: font_catalogue,
+        system_fonts,
+        unknown_fonts,
+        root_dir,
+        packages: checked,
+        root,
+        files_checked,
+        item_count: total,
+    })
 }
 
 /// Whether a package lies under one of the arguments: a file argument is the package itself, a directory argument

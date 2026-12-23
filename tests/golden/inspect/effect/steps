@@ -1,0 +1,32 @@
+# The click turns `lit` on: `whole` glides as a whole, `arg` glides its float, `born` starts from its `starting` effect.
+rest: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/0
+advance 50ms
+t50: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+advance 50ms
+t100: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+settle
+end: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+# The pointer enters `hov`: its hover effect glides its float from 0 to 1 on a 200 ms motion.
+inspect --socket {socket} pointer surface=bar-HEADLESS-1 node=0/0/7 action=move
+advance 50ms
+hover50: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+advance 150ms
+hover_end: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+# The clicks: `tap` (with an effect) and `plain` (without) run their handlers the same way.
+inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/3
+inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/5
+clicked: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+# `lit` goes off: `born` leaves as a ghost, whose `exiting` effect goes to amount 0, and its margin jumps to 6px at once.
+inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/0
+advance 50ms
+left50: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+advance 50ms
+left100: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+# Settle right after the pointer enters `hov` again, with no advance in between: the hover effect runs to its end value and
+# no animation is left (the settle must not stop at the first frame).
+inspect --socket {socket} pointer surface=bar-HEADLESS-1 node=0/0/1 action=move
+advance 300ms
+inspect --socket {socket} pointer surface=bar-HEADLESS-1 node=0/0/7 action=move
+settle
+entered: inspect --socket {socket} --json tree surface=bar-HEADLESS-1

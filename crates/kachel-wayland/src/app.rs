@@ -52,6 +52,9 @@ pub(crate) struct Bar {
     pub(crate) role: Role,
     /// The logical size: the size the bar was asked for, until the compositor configures it.
     pub(crate) size: (f32, f32),
+    /// The rounded size last asked for at the layer surface (its `Layout.size`): a resize waits for a configure only when it
+    /// changes this (#182). The size the compositor gave is in `size`, not here.
+    pub(crate) asked: (u32, u32),
     /// The compositor has configured the surface, so it may be drawn.
     pub(crate) configured: bool,
     /// A frame was committed and its callback has not come yet (ADR 0032: one frame in flight).

@@ -43,6 +43,8 @@ pub enum NiriOp {
     FocusWorkspace,
     /// `focus_window(id: int)`: an action that focuses the window with the id.
     FocusWindow,
+    /// `spawn(command: [string])`: an action that starts the program with its arguments, as a child of niri (ADR 0082).
+    Spawn,
 }
 
 impl NiriOp {
@@ -307,6 +309,14 @@ pub const INTRINSICS: &[Intrinsic] = &[
         native: Native::Niri(NiriOp::FocusWindow),
         public: true,
         doc: "Focuses the window with the id. The compositor reports the change as an event, so sources change at the next turn of the loop. Not allowed in a binding or `derived` value (E0510).",
+    },
+    Intrinsic {
+        package: "kachel/niri",
+        name: "spawn",
+        signature: "fn([string]) -> ()",
+        native: Native::Niri(NiriOp::Spawn),
+        public: true,
+        doc: "Starts the program of the argv with its arguments, as a child of the compositor, so it outlives the shell (ADR 0082). An empty argv panics (E0512). Not allowed in a binding or `derived` value (E0510).",
     },
     Intrinsic {
         package: "kachel/shell",

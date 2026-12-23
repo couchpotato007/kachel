@@ -1,0 +1,1 @@
+render main.kl --component Images --size 300x240 --out out.png

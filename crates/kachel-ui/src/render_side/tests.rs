@@ -1,0 +1,2232 @@
+use std::cell::Cell;
+use std::fs;
+use std::path::PathBuf;
+use std::rc::Rc;
+use std::time::Instant;
+
+use kachel_ir::{lower, parse_fake_niri, Clock, Fake, FakeNiri, Runtime};
+use kachel_sema::{analyze, Arg};
+use serde_json::json;
+
+use super::*;
+use crate::layout::{layout, Laid};
+use crate::render_tree::TextureUse;
+use crate::render_tree::{mark, Pointer};
+use crate::{paint, Bounds, Kind, LayoutPass};
+use crate::{Headless, PointerAction, Shell};
+use kachel_render::Command;
+use kachel_render::Painter;
+
+/// A bar with two buttons: the first changes only its colour when hovered, the second its padding (ADR 0064).
+const PROGRAM: &str = r#"import "kachel/shell"
+import "kachel/palette" as p
+
+component Bar({output})
+  Row { padding = 4px,
+    Text { text = "colour", padding = 8px, paint = [Fill(p.slate_700)], hover = { paint = [Fill(p.slate_500)] } },
+    Text { text = "padding", padding = 8px, hover = { padding = 16px } },
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 60px}, Bar {output = o.name}) end)
+end
+"#;
+
+/// One output, HEADLESS-1, with three workspaces (the first focused), for the fake niri service.
+const FAKE: &str = r#"{"outputs": {"HEADLESS-1": {"name": "HEADLESS-1", "make": "Acme", "model": "One", "modes": [],
+  "current_mode": null, "is_custom_mode": false, "vrr_supported": false, "vrr_enabled": false,
+  "logical": {"x": 0, "y": 0, "width": 1920, "height": 1080, "scale": 1.0, "transform": "Normal"}}},
+  "workspaces": [
+    {"id": 1, "idx": 1, "name": null, "output": "HEADLESS-1", "is_urgent": false, "is_active": true, "is_focused": true, "active_window_id": null},
+    {"id": 2, "idx": 2, "name": null, "output": "HEADLESS-1", "is_urgent": false, "is_active": false, "is_focused": false, "active_window_id": null},
+    {"id": 3, "idx": 3, "name": null, "output": "HEADLESS-1", "is_urgent": false, "is_active": false, "is_focused": false, "active_window_id": null}
+  ],
+  "windows": [], "events": []}"#;
+
+/// Runs the program of `files` on a headless shell, with the fake niri `fake`, until the fake clock's 1000 ms, then calls
+/// `check` with the shell.
+fn with_program(files: &[PathBuf], fake: &str, check: impl FnOnce(&mut Shell<'_, '_, Headless>)) {
+    with_program_on(files, fake, Headless::default(), check);
+}
+
+/// `with_program` on the backend `backend`.
+fn with_program_on<B: SurfaceBackend>(
+    files: &[PathBuf],
+    fake: &str,
+    backend: B,
+    check: impl FnOnce(&mut Shell<'_, '_, B>),
+) {
+    let args: Vec<Arg> = files
+        .iter()
+        .map(|path| Arg { display: path.file_name().unwrap().to_string_lossy().into_owned(), path: path.clone() })
+        .collect();
+    let analysis = analyze(&args).expect("the program is read");
+    assert!(analysis.diagnostics.is_empty(), "the program checks: {:?}", analysis.diagnostics);
+    let program = lower(&analysis);
+    let main = program.main.expect("a main");
+    let niri = parse_fake_niri(fake).expect("the fake file parses");
+    let mut out: Vec<u8> = Vec::new();
+    let clock = Clock::Fake(Fake { start: 0, until: 1_000, zone: None });
+    let fake = Some(FakeNiri { file: niri, log: None, recorded: Vec::new() });
+    let mut runtime = Runtime::with_niri(&program, &mut out, clock, fake).expect("a runtime");
+    let mut shell = Shell::new(&mut runtime, &program, backend);
+    assert_eq!(shell.render.measure.misses(), 0, "a new shell starts with an empty measurement cache");
+    let panics = shell.run(main).expect("main runs");
+    assert!(panics.is_empty(), "no panic: {panics:?}");
+    check(&mut shell);
+}
+
+/// `with_program` for `PROGRAM`, one bar on HEADLESS-1.
+fn with_bar(check: impl FnOnce(&mut Shell<'_, '_, Headless>)) {
+    // One directory per call: the tests of this module run in parallel and each removes its directory at the end.
+    static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!("kachel-layout-reuse-{}-{n}", std::process::id()));
+    fs::create_dir_all(&dir).expect("a directory");
+    let file = dir.join("main.kl");
+    fs::write(&file, PROGRAM).expect("the program is written");
+    with_program(std::slice::from_ref(&file), FAKE, check);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// The memory release (ADR 0058) runs once after `main` starts and once after the first presented frame, and not again
+/// however many frames follow.
+#[test]
+fn the_memory_release_runs_after_main_and_after_the_first_frame() {
+    let dir = std::env::temp_dir().join(format!("kachel-release-{}", std::process::id()));
+    fs::create_dir_all(&dir).expect("a directory");
+    let file = dir.join("main.kl");
+    fs::write(&file, PROGRAM).expect("the program is written");
+    let analysis = analyze(&[Arg { display: "main.kl".into(), path: file.clone() }]).expect("the program is read");
+    assert!(analysis.diagnostics.is_empty(), "the program checks: {:?}", analysis.diagnostics);
+    let program = lower(&analysis);
+    let main = program.main.expect("a main");
+    let niri = parse_fake_niri(FAKE).expect("the fake file parses");
+    let mut out: Vec<u8> = Vec::new();
+    let clock = Clock::Fake(Fake { start: 0, until: 1_000, zone: None });
+    let fake = Some(FakeNiri { file: niri, log: None, recorded: Vec::new() });
+    let mut runtime = Runtime::with_niri(&program, &mut out, clock, fake).expect("a runtime");
+    let mut shell = Shell::new(&mut runtime, &program, Headless::default());
+    let calls = std::rc::Rc::new(std::cell::Cell::new(0));
+    let counter = std::rc::Rc::clone(&calls);
+    shell.after_main_starts(move || counter.set(counter.get() + 1));
+    let panics = shell.run(main).expect("main runs");
+    assert!(panics.is_empty(), "no panic: {panics:?}");
+    assert!(shell.render.open[0].frames >= 1, "the bar is presented at least once");
+    assert_eq!(calls.get(), 2, "the release runs after main and after the first frame, and not again");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// The centre of the button `index` (0 or 1) of the last frame: the bar's root is its `Row`, whose children are the buttons.
+fn button_centre(shell: &Shell<'_, '_, Headless>, index: usize) -> (f32, f32) {
+    let root = shell.render.open[0].view.root().expect("a frame");
+    let b = root.children[0].children[index].bounds;
+    (b.x + b.w / 2.0, b.y + b.h / 2.0)
+}
+
+/// A pointer event of the backend, handled by both sides.
+fn pointer_event<B: SurfaceBackend>(
+    shell: &mut Shell<'_, '_, B>,
+    id: SurfaceId,
+    action: PointerAction,
+    x: f32,
+    y: f32,
+) {
+    shell.render.pointer_event(id, action, x, y);
+    shell.receive();
+}
+
+fn bounds_of(node: &Node) -> Vec<Bounds> {
+    let mut out = vec![node.bounds];
+    for child in &node.children {
+        out.extend(bounds_of(child));
+    }
+    out
+}
+
+/// The bounds of the last frame are those of a layout that runs taffy from scratch on the same tree.
+fn assert_same_as_full_layout(shell: &Shell<'_, '_, Headless>) {
+    let open = &shell.render.open[0];
+    let last = open.view.root().expect("a frame");
+    let (mut full, _) = shell.tree.surface_snapshot(shell.scope_of(open.bar));
+    mark(&mut full, "0", &open.view.pointer(), open.view.focus().map(|focus| &**focus));
+    let (width, height) = (open.desc.width, open.desc.height);
+    let (pass, _) = layout(
+        &mut full,
+        (width, height, open.desc.scale),
+        &mut font_system(),
+        &mut Measure::default(),
+        &Laid::default(),
+        None,
+    );
+    assert_eq!(pass, LayoutPass::Full);
+    assert_eq!(bounds_of(last), bounds_of(&full), "the reused bounds are the bounds of a full layout");
+}
+
+fn pointer_to(shell: &mut Shell<'_, '_, Headless>, x: f32, y: f32) {
+    let id = shell.render.open[0].id;
+    pointer_event(shell, id, PointerAction::Move, x, y);
+    shell.frame();
+}
+
+#[test]
+fn a_hover_that_changes_only_the_colour_reuses_the_layout() {
+    with_bar(|shell| {
+        assert_eq!(shell.render.open[0].view.pass(), LayoutPass::Full, "the first frame runs taffy");
+        let (x, y) = button_centre(shell, 0);
+        let frames = shell.render.open[0].frames;
+        pointer_to(shell, x, y);
+        assert_eq!(shell.render.open[0].frames, frames + 1, "the hover is drawn");
+        assert_eq!(shell.render.open[0].view.pass(), LayoutPass::Reused);
+        assert_same_as_full_layout(shell);
+    });
+}
+
+#[test]
+fn a_hover_that_changes_the_padding_relayouts_and_the_cache_answers_its_texts() {
+    with_bar(|shell| {
+        let (x, y) = button_centre(shell, 1);
+        let hits = shell.render.measure.hits();
+        pointer_to(shell, x, y);
+        assert_eq!(shell.render.open[0].view.pass(), LayoutPass::Full);
+        assert!(shell.render.measure.hits() > hits, "the full layout measures the texts from the cache");
+        assert_same_as_full_layout(shell);
+    });
+}
+
+#[test]
+fn leaving_the_padding_button_relayouts_back_to_the_base() {
+    with_bar(|shell| {
+        let (x, y) = button_centre(shell, 1);
+        pointer_to(shell, x, y);
+        let id = shell.render.open[0].id;
+        pointer_event(shell, id, PointerAction::Leave, 0.0, 0.0);
+        shell.frame();
+        assert_eq!(shell.render.open[0].view.pass(), LayoutPass::Full);
+        assert_same_as_full_layout(shell);
+    });
+}
+
+/// The bounds of the first button of the tree, in pre-order.
+/// A bar with one button that changes to its hover colour over 200 ms (ADR 0067).
+const FADE_PROGRAM: &str = r#"import "kachel/shell"
+
+component Bar({output})
+  Text {
+    text = "fade",
+    padding = 8px, paint = [Fill(#333333)] ~ Linear(200ms), hover = { paint = [Fill(#5e81ac)] },
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 30px}, Bar {output = o.name}) end)
+end
+"#;
+
+/// `with_program` for `FADE_PROGRAM`, one bar on HEADLESS-1.
+fn with_fade(check: impl FnOnce(&mut Shell<'_, '_, Headless>)) {
+    let dir = std::env::temp_dir().join(format!("kachel-fade-{}", std::process::id()));
+    fs::create_dir_all(&dir).expect("a directory");
+    let file = dir.join("main.kl");
+    fs::write(&file, FADE_PROGRAM).expect("the program is written");
+    with_program(std::slice::from_ref(&file), FAKE, check);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// A hover that starts a 200 ms transition draws frames while it runs, one every 16 ms of fake time, and none after it
+/// has settled: between 250 ms and 10 s the frame count does not move (ADR 0067).
+#[test]
+fn a_hover_transition_draws_frames_until_it_settles() {
+    with_fade(|shell| {
+        let b = first_button(shell.render.open[0].view.root().expect("a frame")).expect("a button");
+        let (x, y) = (b.x + b.w / 2.0, b.y + b.h / 2.0);
+        let before = shell.render.open[0].frames;
+        pointer_to(shell, x, y);
+        assert!(shell.render.open[0].view.is_running(), "the hover starts the transition");
+        let mut at_256 = 0;
+        for elapsed in (16..=10_000).step_by(16) {
+            shell.tree.runtime().advance(16).expect("a fake clock");
+            shell.frame();
+            if elapsed == 256 {
+                at_256 = shell.render.open[0].frames;
+            }
+        }
+        assert!(at_256 >= before + 8, "frames while the transition runs: {before} -> {at_256}");
+        assert_eq!(shell.render.open[0].frames, at_256, "no frame after the transition has settled");
+        assert!(!shell.render.open[0].view.is_running());
+    });
+}
+
+/// A bar with a button that toggles an `if` item: a box with no `~` and no opacity, whose `starting` and `exiting`
+/// move it (#124). Under Reduce Motion the item does not move: it fades in and out.
+const REDUCED_PROGRAM: &str = r#"import "kachel/shell"
+import "kachel/palette" as p
+
+component Bar({output})
+  state open = false
+  Row { padding = 4px,
+    Text { text = "toggle", on_click = fn() open = not open end },
+    if open then
+      Box { paint = [Fill(p.slate_700)], starting = { translate_y = 32px }, exiting = { translate_y = 32px },
+        Text { text = "item" } },
+    end,
+  }
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 30px}, Bar {output = "HEADLESS-1"})
+end
+"#;
+
+/// `with_program` for `program` on a headless shell with Reduce Motion on (#124), one bar on HEADLESS-1.
+fn with_reduced_program(program: &str, check: impl FnOnce(&mut Shell<'_, '_, Headless>)) {
+    let dir = std::env::temp_dir().join(format!("kachel-reduced-{}", std::process::id()));
+    fs::create_dir_all(&dir).expect("a directory");
+    let file = dir.join("main.kl");
+    fs::write(&file, program).expect("the program is written");
+    let analysis = analyze(&[Arg { display: "main.kl".into(), path: file.clone() }]).expect("the program is read");
+    assert!(analysis.diagnostics.is_empty(), "the program checks: {:?}", analysis.diagnostics);
+    let program = lower(&analysis);
+    let main = program.main.expect("a main");
+    let niri = parse_fake_niri(FAKE).expect("the fake file parses");
+    let mut out: Vec<u8> = Vec::new();
+    let clock = Clock::Fake(Fake { start: 0, until: 1_000, zone: None });
+    let fake = Some(FakeNiri { file: niri, log: None, recorded: Vec::new() });
+    let mut runtime = Runtime::with_niri(&program, &mut out, clock, fake).expect("a runtime");
+    let mut shell = Shell::new(&mut runtime, &program, Headless::default());
+    shell.render.set_reduced_motion(true);
+    let panics = shell.run(main).expect("main runs");
+    assert!(panics.is_empty(), "no panic: {panics:?}");
+    check(&mut shell);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// The `if` item of REDUCED_PROGRAM in the tree of the bar: its only box.
+fn toggled_item(node: &Node) -> Option<&Node> {
+    if matches!(node.data.kind, Kind::Box) {
+        return Some(node);
+    }
+    node.children.iter().find_map(toggled_item)
+}
+
+/// One click on the button of the bar (a move, a press and a release over it), then a frame.
+fn click_toggle(shell: &mut Shell<'_, '_, Headless>) {
+    let root = shell.render.open[0].view.root().expect("a frame");
+    let b = first_button(root).expect("a button");
+    let (x, y) = (b.x + b.w / 2.0, b.y + b.h / 2.0);
+    let id = shell.render.open[0].id;
+    for action in [PointerAction::Move, PointerAction::Down, PointerAction::Up] {
+        pointer_event(shell, id, action, x, y);
+    }
+    shell.tree.settle();
+    shell.frame();
+}
+
+/// Advances the fake clock by `ms` and draws the frame of that time, as the loop of `run` does.
+fn advance_and_draw(shell: &mut Shell<'_, '_, Headless>, ms: i64) {
+    shell.tree.runtime().advance(ms).expect("a fake clock");
+    shell.frame_due.set(true);
+    shell.tree.settle();
+    shell.frame();
+}
+
+/// The opacity of the `if` item of REDUCED_PROGRAM, and whether it is a ghost (#124).
+fn item_opacity(shell: &Shell<'_, '_, Headless>) -> Option<(f32, bool, [f32; 2])> {
+    let root = shell.render.open[0].view.root().expect("a frame");
+    toggled_item(root).map(|item| {
+        let folded = item.folded.as_ref().expect("a built-in node");
+        (folded.computed.opacity, item.exiting, folded.computed.translate)
+    })
+}
+
+/// Reduce Motion (#124), with no `~` and no opacity of its own: an item that enters does not move, and fades in
+/// from opacity 0 over 150 ms. When it leaves it fades out over 150 ms, as a ghost, and is gone at 150 ms, with no
+/// ghost left behind.
+#[test]
+fn reduced_motion_fades_an_item_in_and_out_without_moving_it() {
+    with_reduced_program(REDUCED_PROGRAM, |shell| {
+        assert!(item_opacity(shell).is_none(), "the item is not there yet");
+        click_toggle(shell);
+        let (opacity, exiting, translate) = item_opacity(shell).expect("the item after the click");
+        assert_eq!((opacity, exiting, translate), (0.0, false, [0.0, 0.0]), "the first frame of the fade, no movement");
+        let mut last = 0.0;
+        for _ in 0..9 {
+            advance_and_draw(shell, 16);
+            let (opacity, _, translate) = item_opacity(shell).expect("the item in its fade");
+            assert_eq!(translate, [0.0, 0.0], "the item does not move");
+            assert!(opacity > last && opacity < 1.0, "the fade goes up, mid-way: {last} -> {opacity}");
+            last = opacity;
+        }
+        advance_and_draw(shell, 6);
+        let item = toggled_item(shell.render.open[0].view.root().expect("a frame")).expect("the item at 150 ms");
+        assert_eq!(item.folded.as_ref().expect("a built-in node").computed.opacity, 1.0, "faded in at 150 ms");
+        assert!(item.animations.is_empty(), "no run left at 150 ms");
+        click_toggle(shell);
+        let (opacity, exiting, translate) = item_opacity(shell).expect("the item as it leaves");
+        assert_eq!((opacity, exiting), (1.0, true), "a ghost from its opacity");
+        assert_eq!(translate, [0.0, 0.0], "the ghost stays in its place");
+        let mut last = 1.0;
+        for _ in 0..9 {
+            advance_and_draw(shell, 16);
+            let (opacity, exiting, translate) = item_opacity(shell).expect("the ghost in its fade");
+            assert!(exiting && translate == [0.0, 0.0], "the ghost does not move while it fades");
+            assert!(opacity < last && opacity > 0.0, "the ghost fades out, mid-way: {last} -> {opacity}");
+            last = opacity;
+        }
+        advance_and_draw(shell, 6);
+        assert!(item_opacity(shell).is_none(), "the ghost is gone at 150 ms, and no ghost is left behind");
+    });
+}
+
+/// A backend that paces its frames as the Wayland one does (ADR 0032): it asks for no timer, and its `Frame` events are
+/// the ones the test queues.
+struct Paced {
+    inner: Headless,
+    queued: Rc<std::cell::RefCell<Vec<BackendEvent>>>,
+}
+
+impl SurfaceBackend for Paced {
+    fn open(&mut self, desc: &SurfaceDesc) -> Result<SurfaceId, String> {
+        self.inner.open(desc)
+    }
+
+    fn close(&mut self, id: SurfaceId) {
+        self.inner.close(id);
+    }
+
+    fn ready(&self, id: SurfaceId) -> Option<(f32, f32)> {
+        self.inner.ready(id)
+    }
+
+    fn present(&mut self, id: SurfaceId, list: &DrawList, fonts: &mut FontSystem) -> Result<bool, RenderError> {
+        self.inner.present(id, list, fonts)
+    }
+
+    fn paces_frames(&self) -> bool {
+        true
+    }
+
+    fn take_events(&mut self) -> Vec<BackendEvent> {
+        std::mem::take(&mut self.queued.borrow_mut())
+    }
+}
+
+/// On a paced backend a running transition is drawn only when a frame callback arrives, and a settled one draws nothing
+/// on a callback (ADR 0032). The fake time passes without a callback in between, and nothing is drawn.
+#[test]
+fn a_transition_on_a_paced_backend_is_drawn_on_frame_callbacks_only() {
+    let dir = std::env::temp_dir().join(format!("kachel-paced-{}", std::process::id()));
+    fs::create_dir_all(&dir).expect("a directory");
+    let file = dir.join("main.kl");
+    fs::write(&file, FADE_PROGRAM).expect("the program is written");
+    let queued = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let backend = Paced { inner: Headless::default(), queued: Rc::clone(&queued) };
+    with_program_on(std::slice::from_ref(&file), FAKE, backend, |shell| {
+        let b = first_button(shell.render.open[0].view.root().expect("a frame")).expect("a button");
+        let (x, y) = (b.x + b.w / 2.0, b.y + b.h / 2.0);
+        let id = shell.render.open[0].id;
+        pointer_event(shell, id, PointerAction::Move, x, y);
+        shell.frame();
+        assert!(shell.render.open[0].view.is_running(), "the hover starts the transition");
+        let start = shell.render.open[0].frames;
+        // Three frames' time (48 ms of the 200 ms transition) without a callback.
+        for _ in 0..3 {
+            shell.tree.runtime().advance(16).expect("a fake clock");
+            shell.frame();
+        }
+        assert_eq!(shell.render.open[0].frames, start, "no frame without a callback");
+        let mut callbacks = 0;
+        while shell.render.open[0].view.is_running() {
+            assert!(callbacks < 1_000, "the transition settles");
+            shell.tree.runtime().advance(16).expect("a fake clock");
+            queued.borrow_mut().push(BackendEvent::Frame(id));
+            shell.handle_input();
+            callbacks += 1;
+        }
+        let settled = shell.render.open[0].frames;
+        assert!(settled >= start + 8, "a frame per callback while it runs: {start} -> {settled}");
+        queued.borrow_mut().push(BackendEvent::Frame(id));
+        shell.handle_input();
+        assert_eq!(shell.render.open[0].frames, settled, "a callback after the transition settled draws nothing");
+    });
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// A bar whose root takes keys and shows the name of the last one (#116).
+const KEY_PROGRAM: &str = r#"import "kachel/shell"
+
+component Bar({output})
+  state seen = "none"
+  Row {
+    on_key = fn(k)
+      seen = k.name
+      true
+    end,
+    Text { text = seen },
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 30px}, Bar {output = o.name}) end)
+end
+"#;
+
+/// A key of the keyboard focus runs the `on_key` of the root of its surface (#116): the backend queues it as
+/// `BackendEvent::Key`, and the shell delivers it on the next iteration of the loop.
+#[test]
+fn a_key_event_runs_the_on_key_of_its_surface() {
+    let dir = std::env::temp_dir().join(format!("kachel-key-{}", std::process::id()));
+    fs::create_dir_all(&dir).expect("a directory");
+    let file = dir.join("main.kl");
+    fs::write(&file, KEY_PROGRAM).expect("the program is written");
+    let queued = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let backend = Paced { inner: Headless::default(), queued: Rc::clone(&queued) };
+    with_program_on(std::slice::from_ref(&file), FAKE, backend, |shell| {
+        let id = shell.render.open[0].id;
+        queued.borrow_mut().push(BackendEvent::Key {
+            surface: id,
+            name: "Down".to_string(),
+            text: String::new(),
+            ctrl: false,
+            alt: false,
+            shift: false,
+            super_: false,
+        });
+        shell.handle_input();
+        let root = shell.render.open[0].view.root().expect("a frame");
+        assert!(texts(root).iter().any(|t| t == "Down"), "the key ran on_key: {:?}", texts(root));
+    });
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// A bar whose popup is open from the start. Its text shows how often the `on_dismiss` of the popup ran (#119).
+const POPUP_PROGRAM: &str = r#"import "kachel/shell"
+
+component Bar({output})
+  state open = true
+  state dismissed = 0
+  Box {
+    Text { text = "{dismissed}" },
+    if open then
+      Popup { placement = Below, offset = 4px,
+        on_dismiss = fn()
+          open = false
+          dismissed = dismissed + 1
+        end,
+        width = 80px, height = 40px },
+    end,
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 30px}, Bar {output = o.name}) end)
+end
+"#;
+
+/// A key that the backend reports for a bar with an open grabbing popup goes to the popup (#119): the bar has no `on_key`, so
+/// an Escape the popup does not handle dismisses it. Without the routing the bar would take the key and nothing would close.
+#[test]
+fn a_backend_key_goes_to_the_grabbing_popup_of_its_surface() {
+    let dir = std::env::temp_dir().join(format!("kachel-route-{}", std::process::id()));
+    fs::create_dir_all(&dir).expect("a directory");
+    let file = dir.join("main.kl");
+    fs::write(&file, POPUP_PROGRAM).expect("the program is written");
+    let queued = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let opened = Rc::new(Cell::new(0));
+    let backend = Scripted { inner: Headless::default(), queued: Rc::clone(&queued), opened: Rc::clone(&opened) };
+    with_program_on(std::slice::from_ref(&file), FAKE, backend, |shell| {
+        let bar = shell.render.open[0].id;
+        queued.borrow_mut().push(BackendEvent::Key {
+            surface: bar,
+            name: "Escape".to_string(),
+            text: String::new(),
+            ctrl: false,
+            alt: false,
+            shift: false,
+            super_: false,
+        });
+        shell.handle_input();
+        let root = shell.render.open[0].view.root().expect("a frame");
+        assert_eq!(texts(root), vec!["1".to_string()], "the Escape reached the popup and dismissed it");
+        assert_eq!(shell.render.open.len(), 1, "the popup is closed");
+    });
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// A backend that gives the events the test queues, and counts the surfaces it opens (#119).
+struct Scripted {
+    inner: Headless,
+    queued: Rc<std::cell::RefCell<Vec<BackendEvent>>>,
+    opened: Rc<Cell<usize>>,
+}
+
+impl SurfaceBackend for Scripted {
+    fn open(&mut self, desc: &SurfaceDesc) -> Result<SurfaceId, String> {
+        self.opened.set(self.opened.get() + 1);
+        self.inner.open(desc)
+    }
+
+    fn close(&mut self, id: SurfaceId) {
+        self.inner.close(id);
+    }
+
+    fn ready(&self, id: SurfaceId) -> Option<(f32, f32)> {
+        self.inner.ready(id)
+    }
+
+    fn present(&mut self, id: SurfaceId, list: &DrawList, fonts: &mut FontSystem) -> Result<bool, RenderError> {
+        self.inner.present(id, list, fonts)
+    }
+
+    fn take_events(&mut self) -> Vec<BackendEvent> {
+        std::mem::take(&mut self.queued.borrow_mut())
+    }
+}
+
+/// `PopupPlaced` gives the position the compositor chose: the popup is not opened again, and the position it reports is
+/// the compositor's, with the origin on the output (#119, ADR 0072 point 6).
+#[test]
+fn a_popup_placed_by_the_compositor_keeps_its_surface_and_reports_its_position() {
+    let dir = std::env::temp_dir().join(format!("kachel-placed-{}", std::process::id()));
+    fs::create_dir_all(&dir).expect("a directory");
+    let file = dir.join("main.kl");
+    fs::write(&file, POPUP_PROGRAM).expect("the program is written");
+    let queued = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let opened = Rc::new(Cell::new(0));
+    let backend = Scripted { inner: Headless::default(), queued: Rc::clone(&queued), opened: Rc::clone(&opened) };
+    with_program_on(std::slice::from_ref(&file), FAKE, backend, |shell| {
+        assert_eq!(shell.render.open.len(), 2, "the bar and its popup are open");
+        let popup = shell.render.open[1].id;
+        let opens = opened.get();
+        queued.borrow_mut().push(BackendEvent::PopupPlaced { surface: popup, x: 5.0, y: -44.0 });
+        shell.handle_input();
+        assert_eq!(opened.get(), opens, "the popup is not opened again");
+        assert_eq!(shell.render.open.len(), 2, "the popup stays open");
+        assert_eq!(
+            shell.render.open[1].kind.position(),
+            Some((5.0, -44.0)),
+            "the reported position is the compositor's"
+        );
+        assert_eq!(shell.render.open[1].origin, (5.0, -44.0), "the origin is the bar's origin plus the position");
+    });
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// `PopupDone` runs the `on_dismiss` of the popup once, and closes the popup, whose node is gone then. A second
+/// `PopupDone` for the closed popup does nothing (#119, ADR 0072 point 9).
+#[test]
+fn a_popup_done_runs_its_on_dismiss_once_and_a_closed_popup_does_nothing() {
+    let dir = std::env::temp_dir().join(format!("kachel-done-{}", std::process::id()));
+    fs::create_dir_all(&dir).expect("a directory");
+    let file = dir.join("main.kl");
+    fs::write(&file, POPUP_PROGRAM).expect("the program is written");
+    let queued = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let opened = Rc::new(Cell::new(0));
+    let backend = Scripted { inner: Headless::default(), queued: Rc::clone(&queued), opened: Rc::clone(&opened) };
+    with_program_on(std::slice::from_ref(&file), FAKE, backend, |shell| {
+        let popup = shell.render.open[1].id;
+        queued.borrow_mut().push(BackendEvent::PopupDone(popup));
+        shell.handle_input();
+        let root = shell.render.open[0].view.root().expect("a frame");
+        assert_eq!(texts(root), vec!["1".to_string()], "on_dismiss ran once");
+        assert_eq!(shell.render.open.len(), 1, "the popup is closed: its node is gone");
+        queued.borrow_mut().push(BackendEvent::PopupDone(popup));
+        shell.handle_input();
+        let root = shell.render.open[0].view.root().expect("a frame");
+        assert_eq!(texts(root), vec!["1".to_string()], "a closed popup runs nothing");
+    });
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// A popup that the compositor dismissed while it leaves (its node has an `exiting` style) is not opened again: the
+/// ghost finishes its exit, and no second grab is asked for (#182, `reopens` looks at `request.exit`).
+#[test]
+fn a_dismissed_popup_that_is_leaving_is_not_opened_again() {
+    const LEAVING: &str = r#"import "kachel/shell"
+
+component Bar({output})
+  state open = true
+  Box {
+    if open then
+      Popup { placement = Below, offset = 4px,
+        on_dismiss = fn() open = false end,
+        exiting = { translate_y = 8px },
+        width = 80px, height = 40px },
+    end,
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 30px}, Bar {output = o.name}) end)
+end
+"#;
+    let dir = std::env::temp_dir().join(format!("kachel-leaving-{}", std::process::id()));
+    fs::create_dir_all(&dir).expect("a directory");
+    let file = dir.join("main.kl");
+    fs::write(&file, LEAVING).expect("the program is written");
+    let queued = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let opened = Rc::new(Cell::new(0));
+    let backend = Scripted { inner: Headless::default(), queued: Rc::clone(&queued), opened: Rc::clone(&opened) };
+    with_program_on(std::slice::from_ref(&file), FAKE, backend, |shell| {
+        let popup = shell.render.open[1].id;
+        let opens = opened.get();
+        queued.borrow_mut().push(BackendEvent::PopupDone(popup));
+        for _ in 0..3 {
+            shell.handle_input();
+        }
+        assert_eq!(opened.get(), opens, "the leaving popup is not opened again, so it asks for no grab");
+    });
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// A bar with a clock button, and a panel open from the start with an `on_dismiss` that counts its runs and closes it. The
+/// panel holds a popup of its own (#125). The first text of the bar is the count of dismissals, the second the clicks.
+const PANEL_PROGRAM: &str = r#"import "kachel/shell"
+
+component Bar({output})
+  state open = true
+  state dismissed = 0
+  state clicks = 0
+  Row {
+    Text { text = "{dismissed}" },
+    Text { id = "clock", text = "clock", on_click = fn() clicks = clicks + 1 end },
+    Text { text = "{clicks}" },
+    if open then
+      Panel { position = TopRight, keyboard = OnDemand,
+        on_dismiss = fn()
+          open = false
+          dismissed = dismissed + 1
+        end,
+        width = 80px, height = 40px,
+        Popup { placement = Below, Text { text = "p" } },
+      },
+    end,
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 30px}, Bar {output = o.name}) end)
+end
+"#;
+
+/// Opens the panel program with a queued backend; calls `body` with the shell (#125).
+fn with_panel_program(
+    name: &str,
+    body: impl FnOnce(&mut Shell<'_, '_, Scripted>, &Rc<std::cell::RefCell<Vec<BackendEvent>>>),
+) {
+    let dir = std::env::temp_dir().join(format!("kachel-{name}-{}", std::process::id()));
+    fs::create_dir_all(&dir).expect("a directory");
+    let file = dir.join("main.kl");
+    fs::write(&file, PANEL_PROGRAM).expect("the program is written");
+    let queued = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let opened = Rc::new(Cell::new(0));
+    let backend = Scripted { inner: Headless::default(), queued: Rc::clone(&queued), opened: Rc::clone(&opened) };
+    with_program_on(std::slice::from_ref(&file), FAKE, backend, |shell| body(shell, &queued));
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// The dismissals and the clicks of the program (#125): the first and the third text of the bar, the button is between them.
+fn counts(shell: &Shell<'_, '_, Scripted>) -> (String, String) {
+    let root = shell.render.open[0].view.root().expect("a frame");
+    let texts = texts(root);
+    (texts[0].clone(), texts[2].clone())
+}
+
+/// A focus that leaves a panel with an `on_dismiss` dismisses it once (#125). A focus that moves to the panel's own popup
+/// dismisses nothing, and a focus that stays on no surface does nothing.
+#[test]
+fn a_focus_that_leaves_a_panel_dismisses_it_once() {
+    with_panel_program("focus-leaves", |shell, queued| {
+        let panel = shell.render.open[1].id;
+        let popup = shell.render.open[2].id;
+        queued.borrow_mut().push(BackendEvent::Focus(Some(panel)));
+        shell.handle_input();
+        assert_eq!(counts(shell).0, "0", "a focus that arrives dismisses nothing");
+        queued.borrow_mut().push(BackendEvent::Focus(Some(popup)));
+        shell.handle_input();
+        assert_eq!(counts(shell).0, "0", "the panel's own popup keeps the panel");
+        queued.borrow_mut().push(BackendEvent::Focus(None));
+        shell.handle_input();
+        assert_eq!(counts(shell).0, "1", "the focus left the panel: it is dismissed");
+        assert_eq!(shell.render.open.len(), 1, "the panel is closed");
+        queued.borrow_mut().push(BackendEvent::Focus(None));
+        shell.handle_input();
+        assert_eq!(counts(shell).0, "1", "no focus again dismisses nothing");
+    });
+}
+
+/// A batch of a focus loss, a press on the clock button and its release dismisses the panel once, and the press is
+/// consumed: the button's `on_click` does not run (#125). The focus is looked at after the press.
+#[test]
+fn a_press_outside_in_the_batch_of_a_focus_loss_dismisses_once() {
+    with_panel_program("batch", |shell, queued| {
+        let bar = shell.render.open[0].id;
+        let panel = shell.render.open[1].id;
+        queued.borrow_mut().push(BackendEvent::Focus(Some(panel)));
+        shell.handle_input();
+        queued.borrow_mut().extend([
+            BackendEvent::Focus(None),
+            BackendEvent::Pointer { surface: bar, action: PointerAction::Down, x: 2.0, y: 2.0 },
+            BackendEvent::Pointer { surface: bar, action: PointerAction::Up, x: 2.0, y: 2.0 },
+        ]);
+        shell.handle_input();
+        assert_eq!(counts(shell), ("1".to_string(), "0".to_string()), "dismissed once, and the press did not click");
+        assert_eq!(shell.render.open.len(), 1, "the panel is closed");
+    });
+}
+
+/// A bar with a button that opens a panel which slides in (ADR 0067), beside the bar (#128).
+const SLIDE_PROGRAM: &str = r#"import "kachel/shell"
+import "kachel/palette" as p
+
+component Bar({output})
+  state open = false
+  Row { padding = 4px,
+    Text { id = "toggle", text = "panel", on_click = fn() open = not open end },
+    if open then
+      Panel { position = TopRight, margin = 4px,
+        padding = 16px, translate_y = 0px ~ Ease(200ms), opacity = 1.0 ~ Ease(200ms), paint = [Fill(p.slate_700)],
+        starting = { opacity = 0.0, translate_y = -8px },
+        exiting = { opacity = 0.0, translate_y = -8px },
+        Text { text = "sliding" } },
+    end,
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 30px}, Bar {output = o.name}) end)
+end
+"#;
+
+/// A bar with a button whose hover transition waits 150 ms before it starts (#128).
+const DELAY_PROGRAM: &str = r#"import "kachel/shell"
+
+component Bar({output})
+  Text {
+    text = "delay",
+    padding = 8px, paint = [Fill(#333333)] ~ Delay(150ms, Linear(200ms)), hover = { paint = [Fill(#5e81ac)] },
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 30px}, Bar {output = o.name}) end)
+end
+"#;
+
+/// A bar with a button that moves a panel from the left to the right, and a button that sets a state to the value it has
+/// (#128). The panel's content does not change when it moves.
+const MOVE_PROGRAM: &str = r#"import "kachel/shell"
+
+component Bar({output})
+  state right = false
+  Row { padding = 4px,
+    Text { text = "move", on_click = fn() right = not right end },
+    Text { text = "same", on_click = fn() right = true end },
+    Panel { position = if right then TopRight else TopLeft end, width = 80px, height = 40px,
+      Text { text = "p" } },
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 30px}, Bar {output = o.name}) end)
+end
+"#;
+
+/// A headless backend that also moves a surface in place when the shell asks (ADR 0073), as a compositor does for a
+/// panel, and gives the events the test queues (#128).
+struct Movable {
+    inner: Headless,
+    /// It takes no frame, as a surface whose last frame was not answered yet (#169).
+    busy: bool,
+    queued: Rc<std::cell::RefCell<Vec<BackendEvent>>>,
+}
+
+impl SurfaceBackend for Movable {
+    fn open(&mut self, desc: &SurfaceDesc) -> Result<SurfaceId, String> {
+        self.inner.open(desc)
+    }
+
+    fn close(&mut self, id: SurfaceId) {
+        self.inner.close(id);
+    }
+
+    fn ready(&self, id: SurfaceId) -> Option<(f32, f32)> {
+        self.inner.ready(id).filter(|_| !self.busy)
+    }
+
+    fn present(&mut self, id: SurfaceId, list: &DrawList, fonts: &mut FontSystem) -> Result<bool, RenderError> {
+        self.inner.present(id, list, fonts)
+    }
+
+    fn resize(&mut self, id: SurfaceId, desc: &SurfaceDesc) -> bool {
+        self.inner.sizes.insert(id, (desc.width, desc.height));
+        true
+    }
+
+    fn take_events(&mut self) -> Vec<BackendEvent> {
+        std::mem::take(&mut self.queued.borrow_mut())
+    }
+}
+
+/// Runs `program` on a `Movable` backend, then calls `check` with the shell and the queue of its events (#128).
+fn with_movable(
+    name: &str,
+    program: &str,
+    check: impl FnOnce(&mut Shell<'_, '_, Movable>, &Rc<std::cell::RefCell<Vec<BackendEvent>>>),
+) {
+    let dir = std::env::temp_dir().join(format!("kachel-{name}-{}", std::process::id()));
+    fs::create_dir_all(&dir).expect("a directory");
+    let file = dir.join("main.kl");
+    fs::write(&file, program).expect("the program is written");
+    let queued = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let backend = Movable { inner: Headless::default(), busy: false, queued: Rc::clone(&queued) };
+    with_program_on(std::slice::from_ref(&file), FAKE, backend, |shell| check(shell, &queued));
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// A press and a release at the centre of `at` on `surface`, as the backend reports them (#128).
+fn click_centre<B: SurfaceBackend>(
+    shell: &mut Shell<'_, '_, B>,
+    queued: &Rc<std::cell::RefCell<Vec<BackendEvent>>>,
+    surface: SurfaceId,
+    at: Bounds,
+) {
+    let (x, y) = (at.x + at.w / 2.0, at.y + at.h / 2.0);
+    queued.borrow_mut().extend([
+        BackendEvent::Pointer { surface, action: PointerAction::Down, x, y },
+        BackendEvent::Pointer { surface, action: PointerAction::Up, x, y },
+    ]);
+    shell.handle_input();
+    shell.frame();
+}
+
+/// The number of frames the backend presented on `id` (#128).
+fn presented(shell: &Shell<'_, '_, Movable>, id: SurfaceId) -> u64 {
+    shell.backend().inner.presented(id)
+}
+
+/// A headless backend that refuses every popup, as the backend did before M5-12 (W0014), and gives the events the test
+/// queues (#127).
+struct RefusingPopups {
+    inner: Headless,
+    queued: Rc<std::cell::RefCell<Vec<BackendEvent>>>,
+}
+
+impl SurfaceBackend for RefusingPopups {
+    fn open(&mut self, desc: &SurfaceDesc) -> Result<SurfaceId, String> {
+        if desc.popup.is_some() {
+            return Err("popups are refused".to_string());
+        }
+        self.inner.open(desc)
+    }
+
+    fn close(&mut self, id: SurfaceId) {
+        self.inner.close(id);
+    }
+
+    fn ready(&self, id: SurfaceId) -> Option<(f32, f32)> {
+        self.inner.ready(id)
+    }
+
+    fn present(&mut self, id: SurfaceId, list: &DrawList, fonts: &mut FontSystem) -> Result<bool, RenderError> {
+        self.inner.present(id, list, fonts)
+    }
+
+    fn take_events(&mut self) -> Vec<BackendEvent> {
+        std::mem::take(&mut self.queued.borrow_mut())
+    }
+}
+
+/// A button opens a panel that holds a popup the backend refuses, and two texts of a `for` with the same id (#127).
+/// No literal is duplicated, so `check` is silent (as in `inspect/find`).
+const REFUSED_POPUP_PROGRAM: &str = r#"import "kachel/shell"
+
+component Bar({output})
+  state open = false
+  state items = [1, 2]
+  Row { padding = 4px,
+    Text { text = "toggle", on_click = fn() open = not open end },
+    if open then
+      Panel { position = TopRight, margin = 4px, width = 120px, height = 40px,
+        for n in items key n do
+          Text { id = "same", text = "item {n}" },
+        end,
+        Popup { width = 80px, height = 40px, Text { text = "p" } },
+      },
+    end,
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 30px}, Bar {output = o.name}) end)
+end
+"#;
+
+/// A closed surface leaves no entry behind: the refused popup of its panel (`skipped_popups`) and the duplicate id
+/// it warned about (`warned_ids`) are dropped when it closes, so opening and closing the panel three times ends with
+/// both lists empty (#127).
+#[test]
+fn a_closed_surface_leaves_no_skipped_popup_or_warned_id_behind() {
+    let dir = std::env::temp_dir().join(format!("kachel-closed-{}", std::process::id()));
+    fs::create_dir_all(&dir).expect("a directory");
+    let file = dir.join("main.kl");
+    fs::write(&file, REFUSED_POPUP_PROGRAM).expect("the program is written");
+    let queued = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let backend = RefusingPopups { inner: Headless::default(), queued: Rc::clone(&queued) };
+    with_program_on(std::slice::from_ref(&file), FAKE, backend, |shell| {
+        let bar = shell.render.open[0].id;
+        let at = first_button(shell.render.open[0].view.root().expect("a frame")).expect("a button");
+        for cycle in 1..=3 {
+            click_centre(shell, &queued, bar, at);
+            assert_eq!(shell.render.open.len(), 2, "cycle {cycle}: the panel is open");
+            assert!(!shell.render.skipped_popups.is_empty(), "cycle {cycle}: the refused popup is recorded while open");
+            let panel = format!("panel-{cycle}");
+            assert!(
+                shell.render.warned_ids.iter().any(|(surface, _)| *surface == panel),
+                "cycle {cycle}: the duplicate id of the panel is recorded while it is open: {:?}",
+                shell.render.warned_ids
+            );
+            click_centre(shell, &queued, bar, at);
+            assert_eq!(shell.render.open.len(), 1, "cycle {cycle}: the panel is closed");
+        }
+        assert!(shell.render.skipped_popups.is_empty(), "no refused popup is left: {:?}", shell.render.skipped_popups);
+        // The bar stays open and its own tree holds the panel's content, so its W0015 entry stays (once per surface).
+        assert!(
+            shell.render.warned_ids.iter().all(|(surface, _)| !surface.starts_with("panel-")),
+            "no duplicate id of a closed panel is left: {:?}",
+            shell.render.warned_ids
+        );
+    });
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// A panel that slides in beside a still bar: every frame of the slide presents the panel, and the bar at most once
+/// (#128). The bar's draw list does not change while the panel slides.
+#[test]
+fn a_panel_sliding_beside_a_still_bar_presents_the_bar_once_and_the_panel_every_frame() {
+    with_movable("slide-beside", SLIDE_PROGRAM, |shell, queued| {
+        let bar = shell.render.open[0].id;
+        let at = first_button(shell.render.open[0].view.root().expect("a frame")).expect("a button");
+        click_centre(shell, queued, bar, at);
+        assert_eq!(shell.render.open.len(), 2, "the panel opened");
+        let panel = shell.render.open[1].id;
+        let bar_start = presented(shell, bar);
+        let mut steps = 0;
+        while shell.render.open[1].view.is_running() {
+            assert!(steps < 100, "the slide settles");
+            shell.tree.runtime().advance(16).expect("a fake clock");
+            let before = presented(shell, panel);
+            shell.frame();
+            assert_eq!(presented(shell, panel), before + 1, "the panel is presented on each frame of its slide");
+            steps += 1;
+        }
+        assert!(steps >= 5, "the panel slides over several frames: {steps}");
+        assert!(presented(shell, bar) - bar_start <= 1, "the bar is presented at most once while the panel slides");
+    });
+}
+
+/// A transition with a delay is presented during the delay too, since its motion runs: the frames go on until it has
+/// finished (#128). An unchanged draw list is not presented unless its motion runs.
+#[test]
+fn a_transition_with_a_delay_is_presented_during_the_delay_and_finishes() {
+    with_movable("delay-presents", DELAY_PROGRAM, |shell, _| {
+        let b = first_button(shell.render.open[0].view.root().expect("a frame")).expect("a button");
+        let (x, y) = (b.x + b.w / 2.0, b.y + b.h / 2.0);
+        let id = shell.render.open[0].id;
+        pointer_event(shell, id, PointerAction::Move, x, y);
+        shell.frame();
+        assert!(shell.render.open[0].view.is_running(), "the hover starts the transition");
+        let mut elapsed = 0;
+        let mut during_delay = 0;
+        let mut steps = 0;
+        while shell.render.open[0].view.is_running() {
+            assert!(steps < 1_000, "the transition settles");
+            shell.tree.runtime().advance(16).expect("a fake clock");
+            elapsed += 16;
+            let before = presented(shell, id);
+            shell.frame();
+            assert_eq!(presented(shell, id), before + 1, "a frame of the transition is presented at {elapsed} ms");
+            if elapsed <= 150 {
+                during_delay += 1;
+            }
+            steps += 1;
+        }
+        assert!(during_delay >= 1, "a frame is presented during the delay");
+        assert!(elapsed >= 200 + 150, "the transition ends after its delay and duration: {elapsed} ms");
+    });
+}
+
+/// A panel moved in place, with the same content, is presented, since the compositor waits for a commit (#128).
+#[test]
+fn a_panel_moved_in_place_with_an_unchanged_list_is_presented() {
+    with_movable("moved-panel", MOVE_PROGRAM, |shell, queued| {
+        let bar = shell.render.open[0].id;
+        let at = first_button(shell.render.open[0].view.root().expect("a frame")).expect("a button");
+        let panel = shell.render.open[1].id;
+        let before = presented(shell, panel);
+        click_centre(shell, queued, bar, at);
+        assert_eq!(shell.render.open[1].id, panel, "the panel is moved in place, not opened again");
+        assert!(
+            matches!(shell.render.open[1].kind.position(), Some((x, _)) if x > 0.0),
+            "the panel moved to the right"
+        );
+        assert_eq!(presented(shell, panel), before + 1, "the moved panel is presented once");
+    });
+}
+
+/// A state change that paints the same draw list presents nothing (#128): the frame is drawn, and not presented.
+#[test]
+fn a_state_change_that_paints_the_same_presents_nothing() {
+    with_movable("same-paint", MOVE_PROGRAM, |shell, queued| {
+        let bar = shell.render.open[0].id;
+        let at = buttons(shell.render.open[0].view.root().expect("a frame"))[1];
+        let before = (presented(shell, bar), shell.render.open[0].frames);
+        click_centre(shell, queued, bar, at);
+        assert_eq!(
+            (presented(shell, bar), shell.render.open[0].frames),
+            before,
+            "a redraw with the same list is not presented, and no frame is counted"
+        );
+    });
+}
+
+/// A bar whose button removes a panel that has an `exiting` modifier, with a popup inside the panel. The panel leaves with
+/// its content and its popup (#128).
+const LEAVING_PROGRAM: &str = r#"import "kachel/shell"
+
+component Bar({output})
+  state open = true
+  Row {
+    Text { id = "toggle", text = "toggle", on_click = fn() open = not open end },
+    if open then
+      Panel { position = TopRight, width = 80px, height = 40px, opacity = 1.0 ~ Ease(200ms), exiting = { opacity = 0.0 },
+        Text { text = "content" },
+        Popup { placement = Below, Text { text = "inner" } },
+      },
+    end,
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 30px}, Bar {output = o.name}) end)
+end
+"#;
+
+/// A panel that leaves still shows its content and its popup while it leaves (#128): its surface keeps the content it
+/// showed last, and the popup stays with it until the leaving has finished.
+#[test]
+fn a_leaving_panel_shows_its_content_and_its_popup_until_it_has_left() {
+    with_movable("leaving-panel", LEAVING_PROGRAM, |shell, queued| {
+        let bar = shell.render.open[0].id;
+        assert_eq!(shell.render.open.len(), 3, "the bar, the panel and its popup are open");
+        let at = buttons(shell.render.open[0].view.root().expect("a frame"))[0];
+        click_centre(shell, queued, bar, at);
+        assert!(shell.render.open.len() >= 2, "the panel is still open while it leaves");
+        let panel =
+            shell.render.open.iter().find(|open| matches!(open.kind, SurfaceKind::Panel { .. })).expect("the panel");
+        assert!(
+            texts(panel.view.root().expect("a frame")).contains(&"content".to_string()),
+            "the panel shows its content"
+        );
+        let mut steps = 0;
+        while shell.render.open.len() > 1 {
+            assert!(steps < 200, "the leaving panel closes");
+            shell.tree.runtime().advance(16).expect("a fake clock");
+            shell.frame();
+            steps += 1;
+        }
+        assert!(steps >= 5, "the panel leaves over several frames: {steps}");
+    });
+}
+
+fn texts(node: &Node) -> Vec<String> {
+    let mut out = Vec::new();
+    if let Kind::Text { text } = &node.data.kind {
+        out.push(text.clone());
+    }
+    for child in &node.children {
+        out.extend(texts(child));
+    }
+    out
+}
+
+/// Whether `node` is a button of the test programs: an element with a click handler or a `hover` block.
+fn is_button(node: &Node) -> bool {
+    node.data.handlers.click
+        || node.data.look.blocks.iter().any(|(kind, _)| matches!(kind, crate::style::ModifierKind::Hover))
+}
+
+/// The bounds of the buttons of `node`, in tree order (#128).
+fn buttons(node: &Node) -> Vec<Bounds> {
+    let mut out = Vec::new();
+    if is_button(node) {
+        out.push(node.bounds);
+    }
+    for child in &node.children {
+        out.extend(buttons(child));
+    }
+    out
+}
+
+fn first_button(node: &Node) -> Option<Bounds> {
+    if is_button(node) {
+        return Some(node.bounds);
+    }
+    node.children.iter().find_map(first_button)
+}
+
+/// One frame's work after a change: a snapshot of the tree, the pointer marked, the layout with `previous`, and the paint.
+/// Returns the pass and the time in microseconds (the backend is not timed).
+fn timed_frame(
+    shell: &Shell<'_, '_, Headless>,
+    pointer: &Pointer,
+    laid: &Laid,
+    fs: &mut FontSystem,
+    measure: &mut Measure,
+) -> (LayoutPass, f64) {
+    let open = &shell.render.open[0];
+    let (width, height, scale) = (open.desc.width, open.desc.height, open.desc.scale);
+    let start = Instant::now();
+    let (mut node, _) = shell.tree.surface_snapshot(shell.scope_of(open.bar));
+    mark(&mut node, "0", pointer, None);
+    let (pass, _) = layout(&mut node, (width, height, scale), fs, measure, laid, None);
+    let mut painter = Painter::new(fs, width as u32, height as u32, scale, BACKGROUND).expect("a non-empty surface");
+    paint(&node, &mut painter);
+    let _ = painter.finish();
+    (pass, start.elapsed().as_secs_f64() * 1e6)
+}
+
+fn median(mut times: Vec<f64>) -> f64 {
+    times.sort_by(f64::total_cmp);
+    times[times.len() / 2]
+}
+
+/// A bar whose first text takes the hover colour, and whose `on_hover` writes a state that the second text shows
+/// (#143).
+const HOVER_STATE_PROGRAM: &str = r#"import "kachel/shell"
+import "kachel/palette" as p
+
+component Bar({output})
+  state entered = false
+  Row { padding = 4px,
+    Text { text = "hover", padding = 8px, paint = [Fill(p.slate_700)], hover = { paint = [Fill(p.slate_500)] },
+      on_hover = fn(inside) entered = inside end },
+    Text { text = if entered then "in" else "out" end },
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 30px}, Bar {output = o.name}) end)
+end
+"#;
+
+/// A bar with a button that opens a panel, whose text has a hover colour (#143).
+const PANEL_HOVER_PROGRAM: &str = r#"import "kachel/shell"
+import "kachel/palette" as p
+
+component Bar({output})
+  state open = false
+  Row { padding = 4px,
+    Text { id = "toggle", text = "panel", on_click = fn() open = not open end },
+    if open then
+      Panel { position = TopRight, margin = 4px, width = 120px, height = 40px,
+        Text { text = "inside", padding = 8px, hover = { paint = [Fill(p.slate_500)] } } },
+    end,
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 30px}, Bar {output = o.name}) end)
+end
+"#;
+
+/// Runs the one-bar program `source` on a headless shell with the fake niri `FAKE`, then calls `check` (#143).
+fn with_source(source: &str, check: impl FnOnce(&mut Shell<'_, '_, Headless>)) {
+    static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!("kachel-source-{}-{n}", std::process::id()));
+    fs::create_dir_all(&dir).expect("a directory");
+    let file = dir.join("main.kl");
+    fs::write(&file, source).expect("the program is written");
+    with_program(std::slice::from_ref(&file), FAKE, check);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// Steps the fake clock by 16 ms and draws the frame, until no surface runs a motion (#143).
+fn run_motion<B: SurfaceBackend>(shell: &mut Shell<'_, '_, B>) {
+    let mut steps = 0;
+    while shell.render.open.iter().any(|open| open.view.motion().is_animating()) {
+        assert!(steps < 200, "the motion settles");
+        shell.tree.runtime().advance(16).expect("a fake clock");
+        shell.frame();
+        steps += 1;
+    }
+}
+
+/// The vertical translation of the root of the surface `open`, as its last frame shows it (#143).
+fn translate_y(open: &Open) -> f32 {
+    let root = open.view.root().expect("a frame");
+    root.folded.as_ref().expect("a built-in node").computed.translate[1]
+}
+
+/// A hover without a handler is drawn without the program: the walks of the tree do not change (#143).
+#[test]
+fn a_hover_without_a_handler_does_not_reach_the_program() {
+    with_bar(|shell| {
+        let walks = shell.tree.walks.get();
+        let frames = shell.render.open[0].frames;
+        let (x, y) = button_centre(shell, 0);
+        pointer_to(shell, x, y);
+        assert_eq!(shell.tree.walks.get(), walks, "the hover runs no program code");
+        assert_eq!(shell.render.open[0].frames, frames + 1, "the hover is drawn");
+        let button = &shell.render.open[0].view.root().expect("a frame").children[0].children[0];
+        assert!(button.hovered, "the button shows its hover");
+    });
+}
+
+/// A hover whose `on_hover` writes a state reaches the program, and its tree is walked (#143).
+#[test]
+fn a_hover_whose_handler_writes_state_reaches_the_program() {
+    with_source(HOVER_STATE_PROGRAM, |shell| {
+        let walks = shell.tree.walks.get();
+        let (x, y) = button_centre(shell, 0);
+        pointer_to(shell, x, y);
+        assert!(shell.tree.walks.get() > walks, "the handler runs in the program, which walks the tree");
+    });
+}
+
+/// A panel that slides in and out runs no program code while it moves, and the bar is not presented again (#143).
+#[test]
+fn a_slide_runs_no_program_code() {
+    with_movable("slide-walks", SLIDE_PROGRAM, |shell, queued| {
+        let bar = shell.render.open[0].id;
+        let at = first_button(shell.render.open[0].view.root().expect("a frame")).expect("a button");
+        click_centre(shell, queued, bar, at);
+        assert_eq!(shell.render.open.len(), 2, "the panel opened");
+        let panel = shell.render.open[1].id;
+        let (bar_start, panel_start) = (presented(shell, bar), presented(shell, panel));
+        let walks = shell.tree.walks.get();
+        run_motion(shell);
+        assert_eq!(shell.tree.walks.get(), walks, "the slide runs no program code");
+        assert!(presented(shell, panel) > panel_start, "the panel was presented during its slide");
+        assert_eq!(presented(shell, bar), bar_start, "the bar was not presented again");
+        // Closing the panel runs the program once; the slide out runs none.
+        let walks = shell.tree.walks.get();
+        click_centre(shell, queued, bar, at);
+        assert_eq!(shell.tree.walks.get(), walks + 1, "the click that closes the panel walks the tree once");
+        run_motion(shell);
+        assert_eq!(shell.tree.walks.get(), walks + 1, "the slide out runs no program code");
+    });
+}
+
+/// A panel closed in the middle of its slide leaves from the values it shows, and does not jump back (#143).
+#[test]
+fn a_panel_closed_in_the_middle_of_its_slide_leaves_from_what_it_shows() {
+    with_movable("slide-close", SLIDE_PROGRAM, |shell, queued| {
+        let bar = shell.render.open[0].id;
+        let at = first_button(shell.render.open[0].view.root().expect("a frame")).expect("a button");
+        click_centre(shell, queued, bar, at);
+        for _ in 0..6 {
+            shell.tree.runtime().advance(16).expect("a fake clock");
+            shell.frame();
+        }
+        assert!(shell.render.open[1].view.is_running(), "the slide is still going");
+        let before = translate_y(&shell.render.open[1]);
+        click_centre(shell, queued, bar, at);
+        let after = translate_y(&shell.render.open[1]);
+        assert!(
+            (after - before).abs() < 2.0,
+            "the panel leaves from {before} px, and it shows {after} px after the close"
+        );
+    });
+}
+
+/// A hover in a panel draws the panel, and not the bar that holds it: the bar's frames and list are the same
+/// (#143).
+#[test]
+fn a_hover_in_a_panel_does_not_draw_the_bar() {
+    with_movable("hover-in-panel", PANEL_HOVER_PROGRAM, |shell, queued| {
+        let bar = shell.render.open[0].id;
+        let at = first_button(shell.render.open[0].view.root().expect("a frame")).expect("a button");
+        click_centre(shell, queued, bar, at);
+        assert_eq!(shell.render.open.len(), 2, "the panel opened");
+        run_motion(shell);
+        let (bar_frames, bar_list) = (shell.render.open[0].frames, shell.render.open[0].view.list().cloned());
+        let (panel, panel_frames) = (shell.render.open[1].id, shell.render.open[1].frames);
+        let text = shell.render.open[1].view.root().expect("a frame").children[0].bounds;
+        let (x, y) = (text.x + text.w / 2.0, text.y + text.h / 2.0);
+        pointer_event(shell, panel, PointerAction::Move, x, y);
+        shell.frame();
+        assert_eq!(shell.render.open[0].frames, bar_frames, "the bar is not drawn again");
+        assert_eq!(shell.render.open[0].view.list().cloned(), bar_list, "the bar's list is the same");
+        assert!(shell.render.open[1].frames > panel_frames, "the panel is drawn");
+        assert!(
+            shell.render.open[1].view.root().expect("a frame").children[0].hovered,
+            "the text of the panel is hovered"
+        );
+    });
+}
+
+/// The time of one hover frame of the sample bar (`examples/bar`, three workspaces): the layout reused from the idle
+/// frame, and a full layout, each the median of 50 frames, in microseconds (ADR 0064). Run it on a release build:
+/// `cargo test --release -p kachel-ui hover_frame_timing -- --ignored --nocapture`.
+#[test]
+#[ignore = "timing: cargo test --release -p kachel-ui hover_frame_timing -- --ignored --nocapture"]
+fn hover_frame_timing() {
+    let project = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/bar");
+    with_program(std::slice::from_ref(&project), FAKE, |shell| {
+        let idle = shell.render.open[0].view.root().expect("a frame").clone();
+        let button = first_button(&idle).expect("a button");
+        let (x, y) = (button.x + button.w / 2.0, button.y + button.h / 2.0);
+        let id = shell.render.open[0].id;
+        pointer_event(shell, id, PointerAction::Move, x, y);
+        let hovered = shell.render.open[0].view.pointer().clone();
+        let mut fs = font_system();
+        let mut measure = Measure::default();
+        let (mut reused, mut full) = (Vec::new(), Vec::new());
+        let open = &shell.render.open[0];
+        let idle_laid = Laid::of(&idle, (open.desc.width, open.desc.height, open.desc.scale));
+        for _ in 0..50 {
+            let (pass, us) = timed_frame(shell, &hovered, &idle_laid, &mut fs, &mut measure);
+            assert_eq!(pass, LayoutPass::Reused, "the hover changes only paint values");
+            reused.push(us);
+            let (pass, us) = timed_frame(shell, &hovered, &Laid::default(), &mut fs, &mut measure);
+            assert_eq!(pass, LayoutPass::Full);
+            full.push(us);
+        }
+        println!(
+            "hover frame of examples/bar, median of 50: layout reused {:.1} us, full layout {:.1} us",
+            median(reused),
+            median(full)
+        );
+    });
+}
+
+/// A button that hides the item, one that shows it, and the item, whose clicks are counted. `label` follows `shown`.
+const HIDE_PROGRAM: &str = r#"import "kachel/shell"
+
+component Bar()
+  state shown = true
+  state count = 0
+  Row { gap = 6px,
+    Text { text = "hide", on_click = fn() shown = false end },
+    Text { text = "show", on_click = fn() shown = true end },
+    Text { text = if shown then "on" else "off" end, id = "label" },
+    if shown then
+      Text { text = "item {count}", on_click = fn() count = count + 1 end }
+    end,
+  }
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 30px}, Bar {})
+end
+"#;
+
+/// The events of a click at the centre of `at` on `surface`.
+fn click_events(surface: SurfaceId, at: Bounds) -> [BackendEvent; 2] {
+    let (x, y) = (at.x + at.w / 2.0, at.y + at.h / 2.0);
+    [PointerAction::Down, PointerAction::Up].map(|action| BackendEvent::Pointer { surface, action, x, y })
+}
+
+/// Clicks that wait together (#169): the item is hidden by the first one, so the second one finds no node; an item that came
+/// back meanwhile is another one, which the user has not seen, and gets none of them either.
+#[test]
+fn a_queued_click_on_a_node_that_is_gone_runs_no_handler() {
+    with_movable("gone", HIDE_PROGRAM, |shell, queued| {
+        let bar = shell.render.open[0].id;
+        let [hide, show, item] = buttons(shell.render.open[0].view.root().expect("a frame"))[..] else {
+            panic!("three buttons");
+        };
+        let click = |shell: &mut Shell<'_, '_, Movable>, at: &[Bounds]| {
+            queued.borrow_mut().extend(at.iter().flat_map(|at| click_events(bar, *at)));
+            shell.handle_input();
+            shell.frame();
+            texts(shell.render.open[0].view.root().expect("a frame"))
+        };
+        assert_eq!(click(shell, &[hide, item]), ["hide", "show", "off"], "the item is gone");
+        assert_eq!(click(shell, &[show]).last().map(String::as_str), Some("item 0"), "its click ran no handler");
+        assert_eq!(click(shell, &[hide, show, item]).last().map(String::as_str), Some("item 0"), "it is another item");
+        assert_eq!(click(shell, &[item]).last().map(String::as_str), Some("item 1"), "a click on the new item counts");
+    });
+}
+
+/// `tree` while the backend takes no frame (#169, ADR 0078): the nodes, their texts and the state are those of the last commit, not
+/// the nodes shown with the values of the program. The frame is presented once, when the backend is ready again.
+#[test]
+fn a_tree_asked_for_while_a_surface_waits_shows_one_state() {
+    with_movable("waits", HIDE_PROGRAM, |shell, queued| {
+        let bar = shell.render.open[0].id;
+        let hide = buttons(shell.render.open[0].view.root().expect("a frame"))[0];
+        let before = presented(shell, bar);
+        shell.render.backend_mut().busy = true;
+        queued.borrow_mut().extend(click_events(bar, hide));
+        shell.handle_input();
+        shell.frame();
+        let tree = shell.call("tree", &json!({})).unwrap_or_else(|_| panic!("`tree` answers"));
+        let component = &tree["surfaces"]["bar-HEADLESS-1"]["root"];
+        assert_eq!(component["state"]["shown"], json!(false), "the state of the program: {component}");
+        let children = component["children"][0]["children"].as_array().expect("the children of the row");
+        assert_eq!(children.len(), 3, "the item is gone from the nodes too: {children:?}");
+        assert_eq!(children[2]["props"]["text"], json!("off"), "the text: {}", children[2]);
+        assert_eq!(texts(shell.render.open[0].view.root().expect("a frame")), ["hide", "show", "off"]);
+        assert_eq!(presented(shell, bar), before, "a backend that is not ready gets no frame");
+
+        shell.render.backend_mut().busy = false;
+        shell.frame();
+        assert_eq!(presented(shell, bar), before + 1, "the frame is presented when the backend is ready");
+        shell.frame();
+        assert_eq!(presented(shell, bar), before + 1, "and only once");
+    });
+}
+
+/// A panel with a button whose label changes with a state, and a slide that runs translate and opacity (M7-05).
+const TEXTURE_PROGRAM: &str = r#"import "kachel/shell"
+import "kachel/palette" as p
+
+component Bar({output})
+  state open = false
+  state count = 0
+  Row { padding = 4px,
+    Text { id = "toggle", text = "panel", on_click = fn() open = not open end },
+    if open then
+      Panel { position = TopRight, margin = 4px,
+        padding = 16px, translate_y = 0px ~ Ease(200ms), opacity = 1.0 ~ Ease(200ms), paint = [Fill(p.slate_700)],
+        starting = { opacity = 0.0, translate_y = -8px },
+        exiting = { opacity = 0.0, translate_y = -8px },
+        Box { padding = 8px, paint = [Fill(p.slate_600)], on_click = fn() count = count + 1 end,
+          Text { text = if count == 0 then "zero" else "one" end } } },
+    end,
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 30px}, Bar {output = o.name}) end)
+end
+"#;
+
+/// The same slide with a scale motion on the panel: it takes the old path (M7-05).
+const SCALE_PROGRAM: &str = r#"import "kachel/shell"
+import "kachel/palette" as p
+
+component Bar({output})
+  state open = false
+  Row { padding = 4px,
+    Text { id = "toggle", text = "panel", on_click = fn() open = not open end },
+    if open then
+      Panel { position = TopRight, margin = 4px,
+        padding = 16px, scale = 0.5 ~ Ease(200ms), opacity = 1.0 ~ Ease(200ms), paint = [Fill(p.slate_700)],
+        starting = { opacity = 0.0, scale = 0.5 },
+        exiting = { opacity = 0.0, scale = 0.5 },
+        Text { text = "scaled" } },
+    end,
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 30px}, Bar {output = o.name}) end)
+end
+"#;
+
+/// The same slide with a text in the panel that fades in on its own (M7-05): the panel's child takes the old path.
+const CHILD_PROGRAM: &str = r#"import "kachel/shell"
+import "kachel/palette" as p
+
+component Bar({output})
+  state open = false
+  Row { padding = 4px,
+    Text { id = "toggle", text = "panel", on_click = fn() open = not open end },
+    if open then
+      Panel { position = TopRight, margin = 4px,
+        padding = 16px, translate_y = 0px ~ Ease(200ms), opacity = 1.0 ~ Ease(200ms), paint = [Fill(p.slate_700)],
+        starting = { opacity = 0.0, translate_y = -8px },
+        exiting = { opacity = 0.0, translate_y = -8px },
+        Text { text = "fading", opacity = 1.0 ~ Ease(200ms), starting = { opacity = 0.0 } } },
+    end,
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 30px}, Bar {output = o.name}) end)
+end
+"#;
+
+/// The texture of the surface `id` (`None` once it is gone) after each frame until no surface runs a motion, and one
+/// frame after that. The first entry is the texture before the first frame of the run (M7-05).
+fn textures_until_settled<B: SurfaceBackend>(shell: &mut Shell<'_, '_, B>, id: SurfaceId) -> Vec<TextureUse> {
+    let texture = |shell: &Shell<'_, '_, B>| {
+        shell.render.open.iter().find(|open| open.id == id).map_or(TextureUse::None, |open| open.view.texture())
+    };
+    let mut seen = vec![texture(shell)];
+    let mut steps = 0;
+    while shell.render.open.iter().any(|open| open.view.motion().is_animating()) {
+        assert!(steps < 200, "the motion settles");
+        shell.tree.runtime().advance(16).expect("a fake clock");
+        shell.frame();
+        seen.push(texture(shell));
+        steps += 1;
+    }
+    shell.tree.runtime().advance(16).expect("a fake clock");
+    shell.frame();
+    seen.push(texture(shell));
+    seen
+}
+
+/// A run of frames that draws a panel once as a texture and then moves it: drawn, moved until the motion ends, and no
+/// texture from the first frame after the motion on (M7-05).
+fn assert_drawn_then_moved(seen: &[TextureUse]) {
+    let first = seen.iter().position(|t| *t != TextureUse::None).expect("the panel is drawn");
+    assert_eq!(seen[first], TextureUse::Drawn, "the first frame draws the texture: {seen:?}");
+    let last_moved = seen.iter().rposition(|t| *t == TextureUse::Moved).expect("the panel moves");
+    assert!(seen[first + 1..=last_moved].iter().all(|t| *t == TextureUse::Moved), "then it moves: {seen:?}");
+    assert!(seen[last_moved + 1..].iter().all(|t| *t == TextureUse::None), "no texture after the motion: {seen:?}");
+    assert_eq!(seen.last(), Some(&TextureUse::None), "gone after the motion: {seen:?}");
+}
+
+/// The frames after a change of content: the texture moves until the motion ends, and then there is none (M7-05).
+fn assert_drawn_then_moved_from_now(seen: &[TextureUse]) {
+    assert_eq!(seen.last(), Some(&TextureUse::None), "gone after the motion: {seen:?}");
+    let last_moved = seen.iter().rposition(|t| *t == TextureUse::Moved).expect("the panel moves");
+    assert!(seen[..=last_moved].iter().all(|t| *t == TextureUse::Moved), "moved until the end: {seen:?}");
+    assert!(seen[last_moved + 1..].iter().all(|t| *t == TextureUse::None), "no texture after: {seen:?}");
+}
+
+/// The frames of a slide draw the panel once as a texture and then move it, and the first frame after the motion has no
+/// texture and no layer (M7-05).
+#[test]
+fn a_sliding_panel_is_drawn_once_as_a_texture_and_then_moved() {
+    with_movable("texture-slide", SLIDE_PROGRAM, |shell, queued| {
+        let bar = shell.render.open[0].id;
+        let at = first_button(shell.render.open[0].view.root().expect("a frame")).expect("a button");
+        let panel = shell.render.open.get(1).map(|open| open.id);
+        click_centre(shell, queued, bar, at);
+        let panel = panel.unwrap_or_else(|| shell.render.open[1].id);
+        let seen = textures_until_settled(shell, panel);
+        assert_drawn_then_moved(&seen);
+        let open = shell.render.open.iter().find(|open| open.id == panel).expect("the panel is open");
+        let layered = open.view.list().expect("a frame").commands.iter().any(|c| matches!(c, Command::Layer { .. }));
+        assert!(!layered, "the first frame after the motion draws no layer");
+    });
+}
+
+/// The layer of the panel `open`, as its last frame shows it (M7-05).
+fn layer_of(open: &Open) -> std::sync::Arc<kachel_render::paint::Layer> {
+    open.view
+        .list()
+        .expect("a frame")
+        .commands
+        .iter()
+        .find_map(|c| match c {
+            Command::Layer { layer, .. } => Some(layer.clone()),
+            _ => None,
+        })
+        .expect("the panel is a layer")
+}
+
+/// The text of the first line of a layer, as drawn.
+fn layer_texts(layer: &kachel_render::paint::Layer) -> Vec<String> {
+    layer
+        .list
+        .commands
+        .iter()
+        .filter_map(|c| match c {
+            Command::Text { text, .. } => Some(text.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Content that changes during the slide is drawn again: the layer of the new content is new and shows the new text,
+/// and the slide moves that texture until it settles (M7-05).
+#[test]
+fn a_change_of_content_during_the_slide_draws_the_texture_again() {
+    with_movable("texture-content", TEXTURE_PROGRAM, |shell, queued| {
+        let bar = shell.render.open[0].id;
+        let at = first_button(shell.render.open[0].view.root().expect("a frame")).expect("a button");
+        click_centre(shell, queued, bar, at);
+        let panel = shell.render.open[1].id;
+        shell.tree.runtime().advance(16).expect("a fake clock");
+        shell.frame();
+        let before = layer_of(&shell.render.open[1]);
+        assert_eq!(layer_texts(&before), ["zero"], "the layer shows the content before the change");
+        assert_eq!(shell.render.open[1].view.texture(), TextureUse::Moved, "the slide moves the texture");
+        let button = first_button(shell.render.open[1].view.root().expect("a frame")).expect("the panel's button");
+        click_centre(shell, queued, panel, button);
+        shell.tree.runtime().advance(16).expect("a fake clock");
+        shell.frame();
+        let after = layer_of(&shell.render.open[1]);
+        assert!(!std::sync::Arc::ptr_eq(&before, &after), "the changed content is drawn into a new layer");
+        assert_eq!(layer_texts(&after), ["one"], "the layer shows the new text");
+        let seen = textures_until_settled(shell, panel);
+        assert_drawn_then_moved_from_now(&seen);
+    });
+}
+
+/// A panel that leaves is drawn as a texture until it has left, and the texture is gone after that (M7-05).
+#[test]
+fn a_leaving_panel_is_drawn_as_a_texture_until_it_has_left() {
+    with_movable("texture-leave", SLIDE_PROGRAM, |shell, queued| {
+        let bar = shell.render.open[0].id;
+        let at = first_button(shell.render.open[0].view.root().expect("a frame")).expect("a button");
+        click_centre(shell, queued, bar, at);
+        let panel = shell.render.open[1].id;
+        textures_until_settled(shell, panel);
+        click_centre(shell, queued, bar, at);
+        let seen = textures_until_settled(shell, panel);
+        assert_drawn_then_moved(&seen);
+    });
+}
+
+/// A scale motion of the panel takes the old path: no texture at any frame (M7-05).
+#[test]
+fn a_scale_motion_of_the_panel_takes_the_old_path() {
+    with_movable("texture-scale", SCALE_PROGRAM, |shell, queued| {
+        let bar = shell.render.open[0].id;
+        let at = first_button(shell.render.open[0].view.root().expect("a frame")).expect("a button");
+        click_centre(shell, queued, bar, at);
+        let panel = shell.render.open[1].id;
+        let seen = textures_until_settled(shell, panel);
+        assert!(seen.len() > 3, "the slide runs frames: {seen:?}");
+        assert!(seen.iter().all(|t| *t == TextureUse::None), "no frame is a texture: {seen:?}");
+    });
+}
+
+/// A child of the panel that moves during the slide takes the old path: no texture at any frame (M7-05).
+#[test]
+fn a_child_that_moves_during_the_slide_takes_the_old_path() {
+    with_movable("texture-child", CHILD_PROGRAM, |shell, queued| {
+        let bar = shell.render.open[0].id;
+        let at = first_button(shell.render.open[0].view.root().expect("a frame")).expect("a button");
+        click_centre(shell, queued, bar, at);
+        let panel = shell.render.open[1].id;
+        let seen = textures_until_settled(shell, panel);
+        assert!(seen.len() > 3, "the slide runs frames: {seen:?}");
+        assert!(seen.iter().all(|t| *t == TextureUse::None), "no frame is a texture: {seen:?}");
+    });
+}
+
+/// A bar with one box that paints with the shader `shader.wgsl` (M7-07, ADR 0079).
+const SHADER_PROGRAM: &str = r#"import "kachel/shell"
+
+component Bar({output})
+  Box { width = 40px, height = 20px, paint = [Shader("shader.wgsl")] }
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 60px}, Bar {output = "HEADLESS-1"})
+end
+"#;
+
+/// A shader that reads `in.time` and paints its red channel with it.
+const TIME_SHADER: &str = "fn paint(in: Input) -> vec4f { return vec4f(in.time, 0.0, 0.0, 1.0); }\n";
+
+/// A shader that does not read the time.
+const PLAIN_SHADER: &str = "fn paint(in: Input) -> vec4f { return vec4f(1.0, 0.0, 0.0, 1.0); }\n";
+
+/// `check` on the bar of `SHADER_PROGRAM`, whose shader file is `wgsl`, under Reduce Motion when `reduced`.
+fn with_shader_bar(name: &str, wgsl: &str, reduced: bool, check: impl FnOnce(&mut Shell<'_, '_, Headless>)) {
+    let dir = std::env::temp_dir().join(format!("kachel-shader-{name}-{}", std::process::id()));
+    fs::create_dir_all(&dir).expect("a directory");
+    let file = dir.join("main.kl");
+    fs::write(&file, SHADER_PROGRAM).expect("the program is written");
+    fs::write(dir.join("shader.wgsl"), wgsl).expect("the shader is written");
+    let analysis = analyze(&[Arg { display: "main.kl".into(), path: file.clone() }]).expect("the program is read");
+    assert!(analysis.diagnostics.is_empty(), "the program checks: {:?}", analysis.diagnostics);
+    let program = lower(&analysis);
+    let main = program.main.expect("a main");
+    let niri = parse_fake_niri(FAKE).expect("the fake file parses");
+    let mut out: Vec<u8> = Vec::new();
+    let clock = Clock::Fake(Fake { start: 0, until: 1_000, zone: None });
+    let fake = Some(FakeNiri { file: niri, log: None, recorded: Vec::new() });
+    let mut runtime = Runtime::with_niri(&program, &mut out, clock, fake).expect("a runtime");
+    let mut shell = Shell::new(&mut runtime, &program, Headless::default());
+    shell.render.set_reduced_motion(reduced);
+    let panics = shell.run(main).expect("main runs");
+    assert!(panics.is_empty(), "no panic: {panics:?}");
+    check(&mut shell);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// The time `in.time` of the first shader of the bar's shown list, in seconds (M7-07).
+fn shader_time(shell: &Shell<'_, '_, Headless>) -> f32 {
+    let list = shell.render.open[0].view.list().expect("a shown frame");
+    list.commands
+        .iter()
+        .find_map(|command| match command {
+            kachel_render::paint::Command::Shader { time, .. } => Some(*time),
+            _ => None,
+        })
+        .expect("the shader is shown")
+}
+
+/// A shader that reads `in.time` keeps its surface drawing while it is visible: a frame after every step of 16 ms,
+/// and its time counts the seconds of the render side's clock (ADR 0079).
+#[test]
+fn a_shader_that_reads_the_time_keeps_its_surface_drawing_and_counts_seconds() {
+    with_shader_bar("time", TIME_SHADER, false, |shell| {
+        let start = shader_time(shell);
+        let mut last = shell.render.open[0].frames;
+        for _ in 0..10 {
+            shell.tree.runtime().advance(16).expect("a fake clock");
+            shell.frame();
+            let frames = shell.render.open[0].frames;
+            assert!(frames > last, "a frame while the shader runs");
+            last = frames;
+        }
+        shell.tree.runtime().advance(1_000).expect("a fake clock");
+        shell.frame();
+        let later = shader_time(shell);
+        assert!(later > start, "the time goes on: {start} -> {later}");
+    });
+}
+
+/// A shader that does not read `in.time` leaves the surface at rest (ADR 0079).
+#[test]
+fn a_shader_that_does_not_read_the_time_leaves_the_surface_at_rest() {
+    with_shader_bar("plain", PLAIN_SHADER, false, |shell| {
+        let at_rest = shell.render.open[0].frames;
+        for _ in 0..60 {
+            shell.tree.runtime().advance(16).expect("a fake clock");
+            shell.frame();
+        }
+        assert_eq!(shell.render.open[0].frames, at_rest, "no frame after the first one");
+    });
+}
+
+/// Under Reduce Motion the time of a shader is 0 and the surface rests (ADR 0079, #124).
+#[test]
+fn under_reduced_motion_a_time_shader_gets_zero_and_rests() {
+    with_shader_bar("reduced", TIME_SHADER, true, |shell| {
+        assert_eq!(shader_time(shell), 0.0);
+        let at_rest = shell.render.open[0].frames;
+        for _ in 0..60 {
+            shell.tree.runtime().advance(16).expect("a fake clock");
+            shell.frame();
+        }
+        assert_eq!(shell.render.open[0].frames, at_rest, "no frame under Reduce Motion");
+        assert_eq!(shader_time(shell), 0.0);
+    });
+}
+
+/// `PANEL_PROGRAM` with a box in the popup of the panel that paints with the shader `time.wgsl` (M7-07, ADR 0079).
+fn panel_shader_program() -> String {
+    PANEL_PROGRAM.replace(
+        r#"Popup { placement = Below, Text { text = "p" } },"#,
+        r#"Popup { placement = Below, Box { width = 30px, height = 20px, paint = [Shader("time.wgsl")] } },"#,
+    )
+}
+
+/// A panel with a shader that reads the time draws while it is open and no longer once it is closed (ADR 0079): its
+/// surface keeps drawing only while it is visible.
+#[test]
+fn a_time_shader_in_a_panel_draws_while_it_is_open_and_not_after_it_closed() {
+    let dir = std::env::temp_dir().join(format!("kachel-panel-time-{}", std::process::id()));
+    fs::create_dir_all(&dir).expect("a directory");
+    fs::write(dir.join("time.wgsl"), TIME_SHADER).expect("the shader is written");
+    let file = dir.join("main.kl");
+    fs::write(&file, panel_shader_program()).expect("the program is written");
+    let queued = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let opened = Rc::new(Cell::new(0));
+    let backend = Scripted { inner: Headless::default(), queued: Rc::clone(&queued), opened: Rc::clone(&opened) };
+    with_program_on(std::slice::from_ref(&file), FAKE, backend, |shell| {
+        assert!(shell.render.ticking(), "the open panel shows a shader that reads the time");
+        for _ in 0..5 {
+            shell.tree.runtime().advance(16).expect("a fake clock");
+            shell.frame();
+        }
+        assert!(shell.render.ticking(), "it keeps drawing while the panel is open");
+        let panel = shell.render.open[1].id;
+        queued.borrow_mut().push(BackendEvent::Focus(Some(panel)));
+        shell.handle_input();
+        queued.borrow_mut().push(BackendEvent::Focus(None));
+        shell.handle_input();
+        assert_eq!(shell.render.open.len(), 1, "the panel is closed");
+        assert!(!shell.render.ticking(), "no surface draws the time once the panel is closed");
+    });
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// A shader that reads `in.pointer` and paints its coordinates (M7-07, ADR 0079).
+const POINTER_SHADER: &str = "fn paint(in: Input) -> vec4f { return vec4f(in.pointer.x, in.pointer.y, 0.0, 1.0); }\n";
+
+/// The pointer of the first shader of the bar's shown list, and the box it paints (M7-07).
+fn shader_pointer(shell: &Shell<'_, '_, Headless>) -> ([f32; 2], [f32; 4]) {
+    let list = shell.render.open[0].view.list().expect("a shown frame");
+    list.commands
+        .iter()
+        .find_map(|command| match command {
+            kachel_render::paint::Command::Shader { rect, pointer, .. } => Some((*pointer, *rect)),
+            _ => None,
+        })
+        .expect("the shader is shown")
+}
+
+/// A pointer move over a surface whose shown list has a shader that reads the pointer draws it again, with the
+/// pointer relative to the box of the shader (ADR 0079). The pointer is in no program handler: the bar has none.
+#[test]
+fn a_pointer_move_draws_a_shader_that_reads_the_pointer_relative_to_its_box() {
+    with_shader_bar("pointer", POINTER_SHADER, false, |shell| {
+        let before = shell.render.open[0].frames;
+        pointer_to(shell, 10.0, 12.0);
+        shell.frame();
+        assert!(shell.render.open[0].frames > before, "the move draws the surface again");
+        let (pointer, rect) = shader_pointer(shell);
+        assert_eq!(pointer, [10.0 - rect[0], 12.0 - rect[1]], "the pointer relative to the box");
+    });
+}
+
+/// A pointer move over a surface without a shader that reads the pointer does not draw it (ADR 0079).
+#[test]
+fn a_pointer_move_does_not_draw_a_shader_that_does_not_read_the_pointer() {
+    with_shader_bar("pointer-plain", PLAIN_SHADER, false, |shell| {
+        let before = shell.render.open[0].frames;
+        pointer_to(shell, 10.0, 12.0);
+        shell.frame();
+        assert_eq!(shell.render.open[0].frames, before, "no frame for a move");
+        let (pointer, _) = shader_pointer(shell);
+        assert_eq!(pointer, [0.0, 0.0], "a shader that does not read the pointer gets 0");
+    });
+}
+
+/// A bar with a toggle that opens a panel which slides in (`starting` and `translate_y`), with a box that paints with
+/// `pointer.wgsl` (M7-07, ADR 0079).
+const MOVING_PANEL_PROGRAM: &str = r#"import "kachel/shell"
+import "kachel/palette" as p
+
+component Bar({output})
+  state open = false
+  Row { padding = 4px,
+    Text { id = "toggle", text = "panel", on_click = fn() open = not open end },
+    if open then
+      Panel { position = TopRight, margin = 4px,
+        padding = 16px, translate_y = 0px ~ Ease(200ms), opacity = 1.0 ~ Ease(200ms), paint = [Fill(p.slate_700)],
+        starting = { opacity = 0.0, translate_y = -8px },
+        exiting = { opacity = 0.0, translate_y = -8px },
+        Box { width = 60px, height = 30px, paint = [Shader("pointer.wgsl")] } },
+    end,
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 30px}, Bar {output = o.name}) end)
+end
+"#;
+
+/// The pointer and the rectangle of the first shader of a list, looking into its layers (M7-07).
+fn deep_shader(list: &DrawList) -> Option<([f32; 2], [f32; 4])> {
+    list.commands.iter().find_map(|command| match command {
+        kachel_render::paint::Command::Shader { rect, pointer, .. } => Some((*pointer, *rect)),
+        kachel_render::paint::Command::Layer { layer, .. } => deep_shader(&layer.list),
+        _ => None,
+    })
+}
+
+/// The shader of a panel that moves gets the pointer less the slide of the panel: its content is painted at rest and
+/// then moved as a texture, so the pointer is in the coordinates of the content (ADR 0078, M7-05, M7-07).
+#[test]
+fn a_moving_panel_gives_its_shader_the_pointer_less_the_slide() {
+    let dir = std::env::temp_dir().join(format!("kachel-moving-panel-pointer-{}", std::process::id()));
+    fs::create_dir_all(&dir).expect("a directory");
+    fs::write(dir.join("pointer.wgsl"), POINTER_SHADER).expect("the shader is written");
+    let file = dir.join("main.kl");
+    fs::write(&file, MOVING_PANEL_PROGRAM).expect("the program is written");
+    let queued = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let backend = Movable { inner: Headless::default(), busy: false, queued: Rc::clone(&queued) };
+    with_program_on(std::slice::from_ref(&file), FAKE, backend, |shell| {
+        let bar = shell.render.open[0].id;
+        let at = first_button(shell.render.open[0].view.root().expect("a frame")).expect("a toggle");
+        click_centre(shell, &queued, bar, at);
+        assert_eq!(shell.render.open.len(), 2, "the panel opened");
+        shell.tree.runtime().advance(100).expect("a fake clock");
+        shell.frame();
+        let panel = shell.render.open[1].id;
+        queued.borrow_mut().push(BackendEvent::Pointer {
+            surface: panel,
+            action: PointerAction::Move,
+            x: 20.0,
+            y: 10.0,
+        });
+        shell.handle_input();
+        shell.frame();
+        let view = &shell.render.open[1].view;
+        let slide = view.root().and_then(|root| root.folded.as_ref()).map(|folded| folded.computed.translate);
+        let slide = slide.expect("the panel is laid out");
+        assert!(slide[1].abs() > 0.5, "the panel is still sliding: {slide:?}");
+        assert!(matches!(view.texture(), TextureUse::Drawn | TextureUse::Moved), "the panel moves as a texture");
+        let (pointer, rect) = deep_shader(view.list().expect("a shown frame")).expect("the shader is shown");
+        // The content is painted at rest, so the box is at its own rectangle and the pointer is less the slide.
+        assert_eq!(pointer, [20.0 - slide[0] - rect[0], 10.0 - slide[1] - rect[1]]);
+    });
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// Before any pointer move a shader that reads the pointer gets (-10000, -10000), the value for a pointer off the
+/// surface (M7-07, ADR 0079).
+#[test]
+fn a_shader_that_reads_the_pointer_is_far_away_before_the_pointer_moves() {
+    with_shader_bar("pointer-off", POINTER_SHADER, false, |shell| {
+        let (pointer, _) = shader_pointer(shell);
+        assert_eq!(pointer, [-10000.0, -10000.0]);
+    });
+}
+
+/// The `fx.wgsl` of the effect tests: an effect that scales its content by `amount` (#174).
+const EFFECT_FILE: &str = "struct Params {\n    amount: f32,\n}\n\nfn effect(in: Input, p: Params) -> vec4f {\n    return content(in.pos) * p.amount;\n}\n";
+
+/// A bar whose box has an effect that glides its amount on hover, and whose hover also changes its colour (#174).
+const GLOW_PROGRAM: &str = r#"import "kachel/shell"
+
+component Bar({output})
+  Box { id = "glow", width = 60px, height = 30px, paint = [Fill(#ffffffff)],
+    effect = Shader("fx.wgsl", {amount = 0.0}, {margin = 4px}),
+    hover = { paint = [Fill(#ff0000ff)], effect = Shader("fx.wgsl", {amount = 1.0}, {margin = 4px}) ~ Linear(200ms) } }
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 60px}, Bar {output = "HEADLESS-1"})
+end
+"#;
+
+/// A bar with a popup, open from the start, whose box has an effect with a margin of 4 px (#174).
+const EFFECT_POPUP_PROGRAM: &str = r#"import "kachel/shell"
+
+component Bar({output})
+  state open = true
+  Box {
+    if open then
+      Popup { placement = Below, offset = 4px, width = 80px, height = 40px,
+        Box { width = 80px, height = 40px, paint = [Fill(#334155ff)],
+          effect = Shader("fx.wgsl", {amount = 0.5}, {margin = 4px}) } },
+    end,
+  }
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 60px}, Bar {output = "HEADLESS-1"})
+end
+"#;
+
+/// A bar with a button that opens a panel whose child glows: the panel slides in and then rests (#174).
+const EFFECT_PANEL_PROGRAM: &str = r#"import "kachel/shell"
+import "kachel/palette" as p
+
+component Bar({output})
+  state open = false
+  Row { padding = 4px,
+    Text { id = "toggle", text = "panel", on_click = fn() open = not open end },
+    if open then
+      Panel { position = TopRight, margin = 4px,
+        padding = 16px, translate_y = 0px ~ Ease(200ms), opacity = 1.0 ~ Ease(200ms), paint = [Fill(p.slate_700)],
+        starting = { opacity = 0.0, translate_y = -8px },
+        exiting = { opacity = 0.0, translate_y = -8px },
+        Box { id = "glow", width = 60px, height = 30px, paint = [Fill(p.slate_600)],
+          effect = Shader("fx.wgsl", {amount = 0.5}, {margin = 4px}) } },
+    end,
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 30px}, Bar {output = o.name}) end)
+end
+"#;
+
+/// Runs `check` on the headless shell of `program`, with `fx.wgsl` next to it (#174).
+fn with_effect_bar(name: &str, program: &str, check: impl FnOnce(&mut Shell<'_, '_, Headless>)) {
+    let dir = std::env::temp_dir().join(format!("kachel-effect-{name}-{}", std::process::id()));
+    fs::create_dir_all(&dir).expect("a directory");
+    let file = dir.join("main.kl");
+    fs::write(&file, program).expect("the program is written");
+    fs::write(dir.join("fx.wgsl"), EFFECT_FILE).expect("the shader is written");
+    with_program_on(std::slice::from_ref(&file), FAKE, Headless::default(), check);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// A bar with a picture of an SVG whose width glides on hover, from 40 px to 120 px in 200 ms (M7-11).
+const SVG_GLIDE_PROGRAM: &str = r#"import "kachel/shell"
+
+component Bar({output})
+  Box { id = "pic", width = 40px, height = 30px, paint = [Image("pic.svg")],
+    hover = { width = 120px ~ Linear(200ms) } }
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 60px}, Bar {output = "HEADLESS-1"})
+end
+"#;
+
+/// `with_effect_bar` for a program that shows `pic.svg` next to `main.kl`.
+fn with_svg_bar(name: &str, program: &str, check: impl FnOnce(&mut Shell<'_, '_, Headless>)) {
+    let dir = std::env::temp_dir().join(format!("kachel-svg-{name}-{}", std::process::id()));
+    fs::create_dir_all(&dir).expect("a directory");
+    let file = dir.join("main.kl");
+    fs::write(&file, program).expect("the program is written");
+    let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><circle cx="5" cy="5" r="4" fill="#ff0000"/></svg>"##;
+    fs::write(dir.join("pic.svg"), svg).expect("the picture is written");
+    with_program_on(std::slice::from_ref(&file), FAKE, Headless::default(), check);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// The width of the picture the surface draws, if it draws one.
+fn drawn_picture_width(list: &DrawList) -> Option<u32> {
+    list.commands.iter().find_map(|command| match command {
+        kachel_render::paint::Command::Image { picture, .. } => Some(picture.width),
+        _ => None,
+    })
+}
+
+/// A picture of an SVG that glides its width makes a raster at the start and few while it glides (at most one per time
+/// its shown side doubles), and one at the size it rests at (M7-11, ADR 0079). The rasters follow the shown size.
+#[test]
+fn an_svg_picture_that_glides_its_width_makes_few_rasters() {
+    with_svg_bar("glide", SVG_GLIDE_PROGRAM, |shell| {
+        let pic = shell.render.open[0].view.root().expect("a frame").children[0].bounds;
+        assert_eq!(shell.render.open[0].view.rasters_made(), 1, "the first frame makes the raster");
+        assert_eq!(drawn_picture_width(shell.render.open[0].view.list().expect("a frame")), Some(40));
+        pointer_to(shell, pic.x + pic.w / 2.0, pic.y + pic.h / 2.0);
+        let before = shell.render.open[0].view.rasters_made();
+        // 25 frames of 10 ms: the glide takes 200 ms of them, the rest is at rest at 120 px.
+        for _ in 0..25 {
+            advance_and_draw(shell, 10);
+        }
+        let during = shell.render.open[0].view.rasters_made() - before;
+        assert!(during <= 3, "a glide of 25 frames makes {during} rasters");
+        assert!(during >= 1, "the size at rest is rastered");
+        assert_eq!(drawn_picture_width(shell.render.open[0].view.list().expect("a frame")), Some(120));
+    });
+}
+
+/// The effect of the first command of `list` and its content layer, if the list starts with an effect (#174).
+fn first_effect(list: &DrawList) -> Option<(std::sync::Arc<kachel_render::paint::Layer>, Vec<u8>)> {
+    list.commands.iter().find_map(|command| match command {
+        Command::Effect { layer, params, .. } => Some((layer.clone(), params.clone())),
+        _ => None,
+    })
+}
+
+/// The effect of the first command of `list`, looking into the layers of the list (a moving panel is a layer, #174).
+fn deep_effect(list: &DrawList) -> Option<std::sync::Arc<kachel_render::paint::Layer>> {
+    list.commands.iter().find_map(|command| match command {
+        Command::Effect { layer, .. } => Some(layer.clone()),
+        Command::Layer { layer, .. } => deep_effect(&layer.list),
+        _ => None,
+    })
+}
+
+/// A popup whose box has an effect draws the effect on its own surface, with the box as its content (#174).
+#[test]
+fn an_effect_of_a_popup_is_drawn_on_the_popup_surface() {
+    let dir = std::env::temp_dir().join(format!("kachel-effect-popup-{}", std::process::id()));
+    fs::create_dir_all(&dir).expect("a directory");
+    let file = dir.join("main.kl");
+    fs::write(&file, EFFECT_POPUP_PROGRAM).expect("the program is written");
+    fs::write(dir.join("fx.wgsl"), EFFECT_FILE).expect("the shader is written");
+    let queued = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let opened = Rc::new(Cell::new(0));
+    let backend = Scripted { inner: Headless::default(), queued: Rc::clone(&queued), opened: Rc::clone(&opened) };
+    with_program_on(std::slice::from_ref(&file), FAKE, backend, |shell| {
+        assert_eq!(shell.render.open.len(), 2, "the bar and its popup are open");
+        let list = shell.render.open[1].view.list().expect("the popup has a frame");
+        assert_eq!(list.commands.len(), 1, "the popup draws its effect and nothing else: {:?}", list.commands);
+        let Command::Effect { layer, margin, opacity, .. } = &list.commands[0] else {
+            panic!("the popup's effect is recorded: {:?}", list.commands);
+        };
+        assert_eq!((*margin, *opacity), (4.0, 1.0));
+        assert!(
+            layer
+                .list
+                .commands
+                .iter()
+                .any(|c| matches!(c, Command::Rect { color, .. } if *color == [0x33, 0x41, 0x55, 0xff])),
+            "the content is the popup's paint"
+        );
+    });
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// A panel at rest draws the effect of its child on its own surface (#174).
+#[test]
+fn an_effect_in_a_resting_panel_is_drawn_on_the_panel_surface() {
+    let dir = std::env::temp_dir().join(format!("kachel-effect-panel-{}", std::process::id()));
+    fs::create_dir_all(&dir).expect("a directory");
+    fs::write(dir.join("fx.wgsl"), EFFECT_FILE).expect("the shader is written");
+    let file = dir.join("main.kl");
+    fs::write(&file, EFFECT_PANEL_PROGRAM).expect("the program is written");
+    let queued = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let backend = Movable { inner: Headless::default(), busy: false, queued: Rc::clone(&queued) };
+    with_program_on(std::slice::from_ref(&file), FAKE, backend, |shell| {
+        let bar = shell.render.open[0].id;
+        let at = first_button(shell.render.open[0].view.root().expect("a frame")).expect("a toggle");
+        click_centre(shell, &queued, bar, at);
+        for _ in 0..40 {
+            shell.tree.runtime().advance(16).expect("a fake clock");
+            shell.frame();
+        }
+        let panel = &shell.render.open[1].view;
+        assert_eq!(panel.texture(), TextureUse::None, "the panel rests and is not a texture");
+        assert!(deep_effect(panel.list().expect("a frame")).is_some(), "the child's effect is on the panel surface");
+    });
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// A panel that slides with an effect inside draws its content once as a texture, and that texture holds the effect
+/// (M7-05, #174).
+#[test]
+fn an_effect_in_a_moving_panel_is_in_its_texture() {
+    let dir = std::env::temp_dir().join(format!("kachel-effect-moving-{}", std::process::id()));
+    fs::create_dir_all(&dir).expect("a directory");
+    fs::write(dir.join("fx.wgsl"), EFFECT_FILE).expect("the shader is written");
+    let file = dir.join("main.kl");
+    fs::write(&file, EFFECT_PANEL_PROGRAM).expect("the program is written");
+    let queued = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let backend = Movable { inner: Headless::default(), busy: false, queued: Rc::clone(&queued) };
+    with_program_on(std::slice::from_ref(&file), FAKE, backend, |shell| {
+        let bar = shell.render.open[0].id;
+        let at = first_button(shell.render.open[0].view.root().expect("a frame")).expect("a toggle");
+        click_centre(shell, &queued, bar, at);
+        shell.tree.runtime().advance(100).expect("a fake clock");
+        shell.frame();
+        let view = &shell.render.open[1].view;
+        assert!(matches!(view.texture(), TextureUse::Drawn | TextureUse::Moved), "the panel moves as a texture");
+        assert!(deep_effect(view.list().expect("a shown frame")).is_some(), "the texture holds the effect");
+    });
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// While only the amount of an effect glides, the content layer is the same `Arc` from frame to frame, and the
+/// parameters change (#174, ADR 0078).
+#[test]
+fn a_parameter_that_glides_keeps_the_content_layer() {
+    with_effect_bar("glide", GLOW_PROGRAM, |shell| {
+        let glow = shell.render.open[0].view.root().expect("a frame").children[0].bounds;
+        pointer_to(shell, glow.x + glow.w / 2.0, glow.y + glow.h / 2.0);
+        advance_and_draw(shell, 50);
+        let (first, first_params) =
+            first_effect(shell.render.open[0].view.list().expect("a frame")).expect("an effect");
+        advance_and_draw(shell, 50);
+        let (second, second_params) =
+            first_effect(shell.render.open[0].view.list().expect("a frame")).expect("an effect");
+        assert!(std::sync::Arc::ptr_eq(&first, &second), "the content layer is kept while the amount glides");
+        assert_ne!(first_params, second_params, "the amount glides");
+    });
+}
+
+/// The content layer of an effect is freed once its content changes: nothing keeps the old layer alive (#174, M7-05).
+#[test]
+fn the_layer_of_an_effect_is_freed_when_its_content_changes() {
+    with_effect_bar("freed", GLOW_PROGRAM, |shell| {
+        let glow = shell.render.open[0].view.root().expect("a frame").children[0].bounds;
+        let (white, _) = first_effect(shell.render.open[0].view.list().expect("a frame")).expect("an effect");
+        let weak = std::sync::Arc::downgrade(&white);
+        drop(white);
+        pointer_to(shell, glow.x + glow.w / 2.0, glow.y + glow.h / 2.0);
+        advance_and_draw(shell, 50);
+        assert!(weak.upgrade().is_none(), "the old content's layer is gone");
+        let (red, _) = first_effect(shell.render.open[0].view.list().expect("a frame")).expect("an effect");
+        assert!(red
+            .list
+            .commands
+            .iter()
+            .any(|c| matches!(c, Command::Rect { color, .. } if *color == [255, 0, 0, 255])));
+    });
+}

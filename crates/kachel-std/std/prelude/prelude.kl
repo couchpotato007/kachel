@@ -79,7 +79,10 @@ pub enum Direction
 end
 
 --- What is painted in an element's box, from the first entry to the last (M6, ADR 0076): a fill, a linear gradient through
---- evenly spaced colors, a border on all sides or one side, a shadow outside the box. Paints take no room in the layout.
+--- evenly spaced colors, a border on all sides or one side, a shadow outside the box, a shader from a WGSL file
+--- (M7, ADR 0079), and a picture from a PNG file: `Image(PATH)` or `Image(PATH, {slice = 6px, fit = Contain})` (M7, ADR
+--- 0079, #175), where `slice` keeps the corners as nine slices and `fit` places the picture in the box. Paints take no room
+--- in the layout.
 --- The order of the variants is fixed: the UI reads them by tag.
 pub enum Paint
   Fill(Color)
@@ -90,9 +93,23 @@ pub enum Paint
   BorderBottom(Length, Color)
   BorderLeft(Length, Color)
   Shadow({x: Length, y: Length, blur: Length, spread: Length, color: Color})
+  Shader(string, [ShaderArg])
+  Image(string, {slice: Length, fit: Fit})
 end
 
---- How a property glides to a new value (M6, ADR 0077): the springs `Smooth`, `Snappy` and `Bouncy` (500 ms, bounce 0.0,
+--- One parameter of a shader paint, as the checker passes it: the name of a member of the shader's `Params` and its
+--- value. Written by `Shader(PATH, PARAMS)` only; the user does not write this value. The order of the variants is
+--- fixed: the UI reads them by tag.
+pub enum ShaderArg
+  FloatArg(string, float)
+  LengthArg(string, Length)
+  IntArg(string, int)
+  BoolArg(string, bool)
+  ColorArg(string, Color)
+end
+
+--- How a property glides to a new value (M6, ADR 0077): the springs `Smooth`, `Snappy` and `Bouncy` (500 ms, bounce
+--- 0.0,
 --- 0.15, 0.3) or a spring of its own, a curve over a duration, or a motion after a delay. The order of the variants is
 --- fixed: the UI reads them by tag.
 pub enum Motion
@@ -106,4 +123,21 @@ pub enum Motion
   EaseInOut(Duration)
   Linear(Duration)
   Delay(Duration, Motion)
+end
+
+--- What an element's `effect` holds (M7, ADR 0079, #174): a shader file that draws over the element and its children,
+--- written as `Shader(PATH, PARAMS)` only, never by the user as a variant. The order of the variants is fixed: the UI
+--- reads them by tag.
+pub enum Effect
+  Effect(string, [ShaderArg], Length)
+end
+
+--- How a picture fills its box (M7, ADR 0079, #175), the `fit` of `Image`: `Stretch` fills the box, `Contain` draws the
+--- largest centred part of the picture with its own ratio, `Cover` the smallest part that fills the box, cut at its edges.
+--- `Stretch` is also a variant of `Align`; as the value of `fit` it is this one. The order of the variants is fixed: the
+--- UI reads them by tag.
+pub enum Fit
+  Stretch
+  Contain
+  Cover
 end

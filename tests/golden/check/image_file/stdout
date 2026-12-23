@@ -1,0 +1,4 @@
+main.kl:8:24: error[E0336]: the image `nope.png` cannot be used: the file is missing
+main.kl:12:24: error[E0336]: the image `notpng.txt` cannot be used: not a PNG or SVG image
+main.kl:16:24: error[E0336]: the image `broken.png` cannot be used: broken PNG image: unexpected end of file
+main.kl:20:24: error[E0336]: the image `../ok.png` cannot be used: the path must be relative to the project root and stay in it

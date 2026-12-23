@@ -1,23 +1,20 @@
 //! The Wayland surface backend (SPEC 10.5, 10.6, ADR 0032): each bar is a layer-shell surface on its output. The GPU draws
-//! each bar onto a `wgpu` surface on the same display (ADR 0063). Frames are paced by the frame callback; the connection
-//! is a source of the event loop, so an idle shell does not wake up. The client is wayland-client with sctk; the GPU path
-//! shares the connection's `wl_display`, so libwayland is needed (the devshell provides it, as Mesa's Wayland WSI does).
+//! each bar onto a `wgpu` surface on the same display (ADR 0063). Frames are paced by the frame callback; the backend
+//! lives on the render thread (ADR 0078), whose loop waits for the connection, so an idle shell does not wake up. The
+//! client is wayland-client with sctk; the GPU path shares the connection's `wl_display`, so libwayland is needed (the devshell
+//! provides it, as Mesa's Wayland WSI does).
 
 mod app;
 
-use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::ffi::c_void;
 use std::io;
-use std::os::fd::{AsFd, BorrowedFd};
-use std::rc::Rc;
+use std::os::fd::{AsFd, OwnedFd};
 
 use app::{anchor_rect, positioner_params, App, Bar, GpuSurface, Role};
-use calloop::generic::Generic;
-use calloop::{Interest, Mode, PostAction};
-use kachel_ir::{Anchor, Runtime};
+use kachel_ir::Anchor;
 use kachel_render::{with_gpu, DrawList, FontSystem, Gpu, RenderError};
-use kachel_ui::{BackendEvent, Keyboard, PopupDesc, Position, SurfaceBackend, SurfaceDesc, SurfaceId};
+use kachel_ui::{BackendEvent, Display, Keyboard, PopupDesc, Position, SurfaceBackend, SurfaceDesc, SurfaceId};
 use niri_ipc::Output;
 use smithay_client_toolkit::compositor::{CompositorState, FrameCallbackData};
 use smithay_client_toolkit::globals::GlobalData;
@@ -113,7 +110,7 @@ fn apply(layer: &LayerSurface, layout: &Layout) {
     layer.set_keyboard_interactivity(layout.keyboard);
 }
 
-/// The connection, its event queue and the state of the client. The event loop and the backend share it.
+/// The connection, its event queue and the state of the client.
 struct Client {
     conn: Connection,
     queue: EventQueue<App>,
@@ -122,8 +119,7 @@ struct Client {
 }
 
 impl Client {
-    /// Reads what the server sent, dispatches it to the handlers, and flushes the requests the handlers made. Called when
-    /// the connection is readable.
+    /// Reads what the server sent, if anything, dispatches it to the handlers, and flushes the requests the handlers made.
     fn pump(&mut self) {
         if let Some(guard) = self.queue.prepare_read() {
             match guard.read() {
@@ -139,10 +135,6 @@ impl Client {
             fatal(&format!("the Wayland display failed: {e}"));
         }
     }
-
-    fn bar(&mut self, id: SurfaceId) -> Option<&mut Bar> {
-        self.app.bars.iter_mut().find(|bar| bar.id == id)
-    }
 }
 
 /// A lost display ends the run: no bar can be shown on it any more (E0016).
@@ -151,18 +143,9 @@ fn fatal(message: &str) -> ! {
     std::process::exit(1);
 }
 
-/// The file descriptor of the connection, for the event loop.
-struct ConnFd(Connection);
-
-impl AsFd for ConnFd {
-    fn as_fd(&self) -> BorrowedFd<'_> {
-        self.0.as_fd()
-    }
-}
-
 /// The Wayland backend of a run: the bars are layer-shell surfaces on the outputs of the display (ADR 0032).
 pub struct WaylandBackend {
-    client: Rc<RefCell<Client>>,
+    client: Client,
 }
 
 /// Why the backend could not connect: the display cannot be reached or used (E0016, the text is the message), or the
@@ -213,12 +196,7 @@ impl WaylandBackend {
             queue.roundtrip(&mut app).map_err(|e| BackendError::Display(format!("the Wayland display failed: {e}")))?;
         }
         app.events.clear();
-        Ok(WaylandBackend { client: Rc::new(RefCell::new(Client { conn, queue, app, next: 0 })) })
-    }
-
-    /// The outputs of the display, by name, as they are now.
-    pub fn outputs(&self) -> BTreeMap<String, Output> {
-        self.client.borrow().app.output_records(None)
+        Ok(WaylandBackend { client: Client { conn, queue, app, next: 0 } })
     }
 }
 
@@ -228,24 +206,23 @@ pub fn buffer_scale(scale: f32) -> i32 {
     scale.ceil().max(1.0) as i32
 }
 
+impl Display for WaylandBackend {
+    fn outputs(&self) -> BTreeMap<String, Output> {
+        self.client.app.output_records(None)
+    }
+
+    fn connection(&self) -> OwnedFd {
+        self.client.conn.as_fd().try_clone_to_owned().expect("the descriptor of the display can be duplicated")
+    }
+
+    fn pump(&mut self) {
+        self.client.pump();
+    }
+}
+
 impl SurfaceBackend for WaylandBackend {
     fn render_scale(&self, scale: f32) -> f32 {
         buffer_scale(scale) as f32
-    }
-
-    fn start(&mut self, runtime: &mut Runtime<'_>) {
-        let handle = runtime.loop_handle();
-        let client = Rc::clone(&self.client);
-        let conn = client.borrow().conn.clone();
-        handle
-            .insert_source(Generic::new(ConnFd(conn), Interest::READ, Mode::Level), move |_, _, _| {
-                client.borrow_mut().pump();
-                Ok::<_, io::Error>(PostAction::Continue)
-            })
-            .expect("the event loop accepts the Wayland connection");
-        // The outputs are known before `main` runs, so that `shell.bar` finds them (W0007 otherwise).
-        runtime.set_outputs(self.outputs());
-        runtime.keep_alive();
     }
 
     fn open(&mut self, desc: &SurfaceDesc) -> Result<SurfaceId, String> {
@@ -253,7 +230,7 @@ impl SurfaceBackend for WaylandBackend {
         if let Some(popup) = &desc.popup {
             return self.open_popup(desc, popup);
         }
-        let mut client = self.client.borrow_mut();
+        let client = &mut self.client;
         let Some(output) = client.app.output_named(&desc.output) else {
             return Err(format!("there is no output `{}` on the Wayland display", desc.output));
         };
@@ -272,6 +249,7 @@ impl SurfaceBackend for WaylandBackend {
             id,
             role: Role::Layer(layer),
             size: (desc.width, desc.height),
+            asked: layout_of(desc).size,
             configured: false,
             frame_pending: false,
             closed: false,
@@ -288,24 +266,33 @@ impl SurfaceBackend for WaylandBackend {
         if desc.panel.is_none() {
             return false;
         }
-        let mut client = self.client.borrow_mut();
+        let client = &mut self.client;
         let Some(bar) = client.app.bars.iter_mut().find(|bar| bar.id == id) else {
             return false;
         };
         let Role::Layer(layer) = &bar.role else {
             return false;
         };
-        apply(layer, &layout_of(desc));
+        let layout = layout_of(desc);
+        apply(layer, &layout);
         layer.commit();
-        bar.size = (desc.width, desc.height);
-        // The compositor answers the change with a configure, which brings the size; the panel is drawn again then.
-        bar.configured = false;
+        // niri sends a configure only when the size changes. A change of margin, zone or keyboard mode alone is answered by
+        // nothing, so the panel waits only for a new size and stays drawn otherwise, with the size the compositor gave.
+        if resize_waits_for_configure(bar.asked, layout.size) {
+            bar.size = (desc.width, desc.height);
+            bar.configured = false;
+        }
+        bar.asked = layout.size;
         let _ = client.conn.flush();
         true
     }
 
+    fn free_layers(&mut self) {
+        kachel_render::free_layers();
+    }
+
     fn close(&mut self, id: SurfaceId) {
-        let mut client = self.client.borrow_mut();
+        let client = &mut self.client;
         // The GPU surface goes before the layer surface it is drawn on (ADR 0063).
         for bar in client.app.bars.iter_mut().filter(|bar| bar.id == id) {
             bar.gpu = None;
@@ -315,8 +302,7 @@ impl SurfaceBackend for WaylandBackend {
     }
 
     fn ready(&self, id: SurfaceId) -> Option<(f32, f32)> {
-        let mut client = self.client.borrow_mut();
-        let bar = client.bar(id)?;
+        let bar = self.client.app.bars.iter().find(|bar| bar.id == id)?;
         (bar.configured && !bar.frame_pending && !bar.closed).then_some(bar.size)
     }
 
@@ -325,10 +311,14 @@ impl SurfaceBackend for WaylandBackend {
     }
 
     fn take_events(&mut self) -> Vec<BackendEvent> {
-        std::mem::take(&mut self.client.borrow_mut().app.events)
+        std::mem::take(&mut self.client.app.events)
     }
 
     fn paces_frames(&self) -> bool {
+        true
+    }
+
+    fn rasters_on_worker(&self) -> bool {
         true
     }
 }
@@ -338,7 +328,7 @@ impl WaylandBackend {
     /// the surface is configured for the pixel size of the list. The frame callback is requested before the present,
     /// which commits the surface. Ok(false) when the surface has no texture this time (the damage stays).
     fn present_gpu(&mut self, id: SurfaceId, list: &DrawList, fonts: &mut FontSystem) -> Result<bool, RenderError> {
-        let mut client = self.client.borrow_mut();
+        let client = &mut self.client;
         let qh = client.queue.handle();
         let conn = client.conn.clone();
         let display = client.conn.backend().display_ptr().cast::<c_void>();
@@ -398,8 +388,7 @@ impl WaylandBackend {
     /// press or key, when it asks for one and every popup above it is grabbed (ADR 0072 point 8). The grab is requested
     /// before the first commit. Without an `xdg_wm_base` the popup is refused.
     fn open_popup(&mut self, desc: &SurfaceDesc, popup: &PopupDesc) -> Result<SurfaceId, String> {
-        let mut guard = self.client.borrow_mut();
-        let Client { conn, queue, app, next } = &mut *guard;
+        let Client { conn, queue, app, next } = &mut self.client;
         let qh = queue.handle();
         let Some(xdg) = app.xdg_wm_base.as_ref() else {
             return Err("the compositor has no xdg_wm_base: popups cannot be shown".to_string());
@@ -446,6 +435,7 @@ impl WaylandBackend {
             id,
             role: Role::Popup { popup: made, grabbed },
             size: (desc.width, desc.height),
+            asked: (desc.width.round().max(0.0) as u32, desc.height.round().max(0.0) as u32),
             configured: false,
             frame_pending: false,
             closed: false,
@@ -458,8 +448,7 @@ impl WaylandBackend {
     /// `xdg_wm_base` of version 3 or later (else false: the shell reopens it). The popup is drawn again when the configure of
     /// the reposition comes.
     fn reposition(&mut self, id: SurfaceId, desc: &SurfaceDesc, popup: &PopupDesc) -> bool {
-        let mut guard = self.client.borrow_mut();
-        let Client { conn, app, next, .. } = &mut *guard;
+        let Client { conn, app, next, .. } = &mut self.client;
         let Some(xdg) = app.xdg_wm_base.as_ref() else {
             return false;
         };
@@ -485,6 +474,13 @@ impl WaylandBackend {
     }
 }
 
+/// Whether a resize of a layer surface that was asked for `last` and is now asked for `next` (both rounded sizes) waits for
+/// a configure. Only the sizes asked count: the size the compositor gave does not, since the compositor answers the same
+/// ask with nothing (#182).
+fn resize_waits_for_configure(last: (u32, u32), next: (u32, u32)) -> bool {
+    last != next
+}
+
 /// Sets the requests of the positioner of `popup` for a popup of `size` (#119): its size, its anchor rectangle with the gap
 /// (`anchor_rect`), and the anchor, gravity and constraint adjustment of `positioner_params`. No offset is set.
 fn configure_positioner(positioner: &XdgPositioner, popup: &PopupDesc, size: (f32, f32)) {
@@ -499,7 +495,26 @@ fn configure_positioner(positioner: &XdgPositioner, popup: &PopupDesc, size: (f3
 
 #[cfg(test)]
 mod tests {
-    use super::buffer_scale;
+    use super::{buffer_scale, resize_waits_for_configure};
+
+    #[test]
+    fn a_resize_to_the_same_size_does_not_wait_for_a_configure() {
+        // A margin, zone or keyboard mode change keeps the size asked for: niri sends no configure, so none is waited for.
+        assert!(!resize_waits_for_configure((300, 40), (300, 40)));
+    }
+
+    #[test]
+    fn a_resize_to_another_size_waits_for_a_configure() {
+        assert!(resize_waits_for_configure((300, 40), (300, 41)));
+        assert!(resize_waits_for_configure((300, 40), (0, 40)));
+    }
+
+    #[test]
+    fn a_size_the_compositor_gave_otherwise_does_not_make_the_same_ask_wait() {
+        // The compositor gave 320 x 40 for an ask of 300 x 40; asking 300 x 40 again changes nothing asked, so no wait.
+        // The given size is not an input of the decision: only the asks are compared.
+        assert!(!resize_waits_for_configure((300, 40), (300, 40)));
+    }
 
     #[test]
     fn a_fractional_scale_is_rendered_at_the_next_whole_number() {

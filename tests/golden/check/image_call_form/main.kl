@@ -1,0 +1,19 @@
+-- E0339: `Image` takes a path and an optional record literal, and that record is written in the call.
+-- E0332: an option that `Image` does not have. E0329: a negative `slice`.
+component Arity()
+  Box { paint = [Image("ok.png", {slice = 1px}, 2px)] }
+end
+
+component Unknown()
+  Box { paint = [Image("ok.png", {sice = 1px})] }
+end
+
+component Negative()
+  Box { paint = [Image("ok.png", {slice = -1px})] }
+end
+
+let options = {slice = 1px}
+
+component NotLiteral()
+  Box { paint = [Image("ok.png", options)] }
+end

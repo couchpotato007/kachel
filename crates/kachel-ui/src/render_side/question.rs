@@ -1,0 +1,92 @@
+//! The answers of the render side to the inspector (ADR 0078): what the surfaces show, as they were drawn last.
+
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
+
+use kachel_render::{crop, Frame, RenderError};
+
+use super::input::path_in;
+use super::{frame_of, RenderSide};
+use crate::backend::SurfaceBackend;
+use crate::message::{Answer, AskError, Question, Shown};
+use crate::{kind_of, node_id, Node};
+
+/// The structure of a tree for the revision (#121): per node in pre-order its `ident`, its type, its id, whether it exits, and
+/// its number of children, so that trees of another shape do not give the same sequence.
+fn shape_of(node: &Node, hasher: &mut impl Hasher) {
+    node.ident.hash(hasher);
+    kind_of(node).0.hash(hasher);
+    node_id(node).hash(hasher);
+    node.exiting.hash(hasher);
+    node.children.len().hash(hasher);
+    for child in &node.children {
+        shape_of(child, hasher);
+    }
+}
+
+impl<B: SurfaceBackend> RenderSide<B> {
+    pub(super) fn answer(&mut self, question: Question) -> Answer {
+        self.catch_up();
+        match question {
+            Question::Structure => Answer::Structure(self.structure()),
+            Question::Moving => Answer::Yes(self.open.iter().any(|open| open.view.motion().is_animating())),
+            Question::Surfaces { frames } => Answer::Surfaces(self.shown(frames)),
+            Question::Picture { surface, node } => Answer::Picture(self.picture(&surface, node.as_deref())),
+            Question::Input { surface, input } => Answer::Input(self.input(&surface, input).map_err(AskError::Invalid)),
+        }
+    }
+
+    /// The hash of the structure the revision follows (#121): per open surface in order, its id, its name and the shape of its
+    /// last tree.
+    fn structure(&self) -> u64 {
+        let mut hasher = DefaultHasher::new();
+        for open in &self.open {
+            (open.id, &open.name, open.view.root().is_some()).hash(&mut hasher);
+            if let Some(node) = open.view.root() {
+                shape_of(node, &mut hasher);
+            }
+        }
+        hasher.finish()
+    }
+
+    /// The surfaces that have shown a frame, in the order they were opened. With `frames`, each picture is drawn now, from the
+    /// last list of the surface, if it was not drawn yet (ADR 0063).
+    fn shown(&mut self, frames: bool) -> Result<Vec<Shown>, RenderError> {
+        let mut shown = Vec::new();
+        for open in &mut self.open {
+            let frame = if frames { frame_of(open, &mut self.fonts)?.cloned() } else { None };
+            let Some(root) = open.view.root().cloned() else {
+                continue;
+            };
+            shown.push(Shown {
+                bar: open.bar,
+                id: open.id,
+                name: open.name.clone(),
+                desc: open.desc.clone(),
+                kind: open.kind.clone(),
+                frames: open.frames,
+                pass: open.view.pass(),
+                reduced: open.view.motion().reduced(),
+                root,
+                frame,
+            });
+        }
+        Ok(shown)
+    }
+
+    /// The last frame of the surface named `surface`, or the part of it that the node at the path covers (ADR 0031).
+    fn picture(&mut self, surface: &str, node: Option<&str>) -> Result<Frame, AskError> {
+        let index = self.open_index(surface).map_err(AskError::Invalid)?;
+        let open = &mut self.open[index];
+        let no_frame = || AskError::Invalid("the surface has no frame yet".into());
+        let frame = frame_of(open, &mut self.fonts).map_err(AskError::Render)?.ok_or_else(no_frame)?.clone();
+        let Some(path) = node else {
+            return Ok(frame);
+        };
+        let b = path_in(open.view.root().ok_or_else(no_frame)?, path).map_err(AskError::Invalid)?.painted;
+        let scale = open.desc.scale;
+        let pixel = |v: f32| (v * scale).round().max(0.0) as u32;
+        crop(&frame, pixel(b.x), pixel(b.y), pixel(b.w), pixel(b.h))
+            .ok_or_else(|| AskError::Invalid(format!("the node `{path}` has no area on the surface")))
+    }
+}

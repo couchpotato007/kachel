@@ -1,0 +1,10 @@
+# The scene shows each picture with its file, fit, slice, size and state (M7-10, ADR 0079): the photo of 32 x 16 pixels is
+# `Contain` in its box, without a slice; the frame of 12 x 12 pixels is nine slices of 3 px in the small box.
+out.json #contain props.paint[1].Image.file = "photo.png"
+out.json #contain props.paint[1].Image.fit = "Contain"
+out.json #contain props.paint[1].Image.size = [32, 16]
+out.json #contain props.paint[1].Image.state = "ready"
+out.json #small props.paint[0].Image.slice = 3
+out.json #small props.paint[0].Image.size = [12, 12]
+# The checker of 64 x 64 pixels is read at its first use, so it is ready in the scene.
+out.json #shrunk props.paint[0].Image.state = "ready"

@@ -30,6 +30,23 @@ pub fn kachel() -> std::process::Command {
     command
 }
 
+/// Waits until a connection to `socket` succeeds, polling every 20 ms for at most `within`. The file of a socket is there
+/// before the shell listens, so the file alone proves nothing: only a connection shows that the shell answers. `while_waiting`
+/// runs before each poll (a test checks there that the shell is still running). Panics when the time is up.
+#[allow(dead_code)]
+pub fn wait_for_connection(socket: &std::path::Path, within: std::time::Duration, mut while_waiting: impl FnMut()) {
+    let deadline = std::time::Instant::now() + within;
+    while std::os::unix::net::UnixStream::connect(socket).is_err() {
+        while_waiting();
+        assert!(
+            std::time::Instant::now() < deadline,
+            "{} did not accept a connection within {within:?}",
+            socket.display()
+        );
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
 /// Sets the variables of a golden case's `env` file (one `NAME=VALUE` per line) on `command`, as the golden harness does.
 #[allow(dead_code)]
 pub fn case_env(command: &mut std::process::Command, case_dir: &std::path::Path) {
@@ -111,6 +128,48 @@ pub fn check_blocks(label: &str, text: &str, dir: &std::path::Path) -> Vec<Strin
     let blocks = blocks(text);
     let stem: String = label.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect();
     let mut failures = Vec::new();
+    // The files of a guide live in a directory of their own, so that `Shader("NAME")` finds the `wgsl file=NAME` block
+    // of the same guide and no other guide's file of that name.
+    let dir = dir.join(&stem);
+    std::fs::create_dir_all(&dir).expect("the guide directory");
+    let mut written: Vec<String> = Vec::new();
+    for block in &blocks {
+        let words: Vec<&str> = block.info.split_whitespace().collect();
+        // A `png file=NAME from=PATH` (or `svg`, M7-11, or `ttf` and `otf`, M7-13) block copies the file PATH of the
+        // repository (relative to its root) to NAME, so that `Image("NAME")` finds it (M7-10) and `font = "..."` finds
+        // the face in `fonts/NAME` (M7-13). A guide has no picture or font of its own, so it names one of a golden
+        // case.
+        if matches!(words.first(), Some(&"png") | Some(&"svg") | Some(&"ttf") | Some(&"otf")) {
+            let name = words.iter().find_map(|w| w.strip_prefix("file="));
+            let from = words.iter().find_map(|w| w.strip_prefix("from="));
+            let (Some(name), Some(from)) = (name, from) else {
+                failures.push(format!("{label}:{}: a `{}` block needs `file=NAME from=PATH`", block.line, words[0]));
+                continue;
+            };
+            let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").join(from);
+            let target = dir.join(name);
+            if let Some(parent) = target.parent() {
+                std::fs::create_dir_all(parent).expect("the directory of the guide's file");
+            }
+            if let Err(error) = std::fs::copy(&source, &target) {
+                failures.push(format!("{label}:{}: `{from}` cannot be copied: {error}", block.line));
+            }
+            continue;
+        }
+        if words.first() != Some(&"wgsl") {
+            continue;
+        }
+        // A `wgsl` block without `file=` is documentation only; with it, its text is the file of that name.
+        let Some(name) = words.iter().find_map(|w| w.strip_prefix("file=")) else {
+            continue;
+        };
+        if written.iter().any(|w| w == name) {
+            failures.push(format!("{label}:{}: `{name}` is written by two `wgsl` blocks", block.line));
+            continue;
+        }
+        std::fs::write(dir.join(name), &block.body).expect("write the shader file");
+        written.push(name.to_string());
+    }
     for (i, block) in blocks.iter().enumerate() {
         let words: Vec<&str> = block.info.split_whitespace().collect();
         if words.first() != Some(&"kachel") {

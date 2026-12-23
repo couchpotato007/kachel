@@ -28,7 +28,10 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+
+#[path = "common/mod.rs"]
+mod common;
 
 #[path = "golden/expect.rs"]
 mod expect;
@@ -167,12 +170,14 @@ fn case_command(dir: &Path, args: &[String]) -> Command {
     // Every case runs with the leak check (ADR 0054, point 6): a run that ends with a heap object alive exits with 70.
     // Every case also runs the aarch64 cross check (ADR 0059, point 3): a failing lowering is an unexpected stderr line.
     // Every process draws on the GPU, the lavapipe of the devshell (ADR 0037): a developer's shell does not decide.
+    // The system fonts are those of the case's `env` file (M7-14): the fonts of the developer's machine are not read.
     command
         .args(args)
         .env("KACHEL_LEAK_CHECK", "1")
         .env("KACHEL_JIT_CROSS_CHECK", "1")
         .env_remove("NIRI_SOCKET")
         .env_remove("WAYLAND_DISPLAY")
+        .env_remove("KACHEL_FONT_DIRS")
         .env("VK_ICD_FILENAMES", lavapipe_icd())
         .current_dir(dir);
     if let Ok(env) = fs::read_to_string(dir.join("env")) {
@@ -218,15 +223,12 @@ fn run_steps(dir: &Path, cmd: &str, steps: &str) -> Actual {
     let child =
         case_command(dir, &shell_args).stdout(Stdio::null()).stderr(shell_err).spawn().expect("the shell starts");
     let mut shell = Shell(child);
-    let deadline = Instant::now() + Duration::from_secs(30);
     // The file is there after `bind`, but a connection is refused until `listen`: only a connection shows that it is open.
-    while std::os::unix::net::UnixStream::connect(&socket).is_err() {
+    common::wait_for_connection(&socket, Duration::from_secs(30), || {
         if let Ok(Some(status)) = shell.0.try_wait() {
             panic!("the shell exited before it opened its socket ({status})");
         }
-        assert!(Instant::now() < deadline, "the shell did not open {} within 30 s", socket.display());
-        std::thread::sleep(Duration::from_millis(20));
-    }
+    });
     let mut transcript = String::new();
     let mut step_problems = Vec::new();
     let mut step_outputs: Vec<(Option<String>, String)> = Vec::new();
