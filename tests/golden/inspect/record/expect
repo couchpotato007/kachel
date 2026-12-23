@@ -1,0 +1,21 @@
+# A click that opens a panel (its fade is 200 ms, its frames at 16 ms steps): 12 frames by default, the first before the click
+# (0 ms), the last at rest (208 ms). The panel is the surface that changes.
+step:open_json . changed = true
+step:open_json . frames[0] = 0
+step:open_json . frames[11] = 208
+step:open_json . duration = 208
+step:open_json . surfaces[0].surface = "panel-1"
+# A popup opens without motion: two frames, both at 0 ms, and the popup is the surface.
+step:menu_four . frames = [0, 0]
+step:menu_four . surfaces[0].surface = "popup-1"
+# A label that changes at once: two frames, before and after, at 0 ms. The texts after the label move with its new width, so
+# the region of the change reaches to the right of the label (checked by the picture, not by `expect`).
+step:label . frames = [0, 0]
+step:label . duration = 0
+# A colour that eases, with 4 frames (ADR 0085 choice): the first before, the last at rest, and two between, each one the
+# sample nearest to an even share of the rest time.
+step:tone . frames = [0, 64, 144, 208]
+step:tone . duration = 208
+# A click that changes nothing: `changed` is false and there is no picture.
+step:nothing . changed = false
+step:nothing . duration = 0

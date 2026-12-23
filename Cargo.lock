@@ -975,6 +975,7 @@ dependencies = [
  "kachel-wayland",
  "libc",
  "niri-ipc",
+ "png",
  "serde",
  "serde_json",
  "wayland-client",

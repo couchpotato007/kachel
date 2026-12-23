@@ -50,6 +50,7 @@ mod reload;
 mod render_side;
 mod render_tree;
 mod shell;
+mod strip;
 mod style;
 mod tree;
 
@@ -891,7 +892,7 @@ pub fn render<'a>(
 }
 
 /// The time a render's motion is settled to, after which E0032 is reported (ADR 0067), in ms of fake time.
-const SETTLE_LIMIT_MS: i64 = 60_000;
+pub(crate) const SETTLE_LIMIT_MS: i64 = 60_000;
 
 /// The frame of a render at the clock's time: the tree settled and snapshotted, laid out, and its animations stepped to
 /// the time (ADR 0067). `last` is the tree of the frame before, `None` for the first one. The panics of the

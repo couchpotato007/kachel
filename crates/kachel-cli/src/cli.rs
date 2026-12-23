@@ -289,7 +289,7 @@ pub struct InspectArgs {
     /// The process id of the shell; its socket is found by the id.
     #[arg(long, value_name = "PID", value_parser = pid_argument)]
     pub pid: Option<u32>,
-    /// Writes the screenshot's PNG to FILE.
+    /// Writes the PNG of a screenshot or a film strip (`record`) to FILE.
     #[arg(long, value_name = "FILE", value_hint = ValueHint::FilePath)]
     pub out: Option<PathBuf>,
     /// The method, once, and the parameters as key=value, in any order.

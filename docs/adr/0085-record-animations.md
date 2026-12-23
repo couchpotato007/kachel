@@ -22,5 +22,27 @@ that as expected; popups and panels listed `animations` that were never painted 
 - A motion that does not rest within the limit of `settle` ends with the diagnostic of `settle` (E0032).
 - The first frame is the one before the action, the last one the frame at rest.
 
+### Built (#186)
+- `record` is an inspector method (`kachel inspect record`, the film strip; `kachel mcp` gets its tool in #187). Its
+  parameters are checked before the action: `do` (`click`, `key`, `pointer`, `state.set`) and `frames` (2 to 48, 12 by
+  default) are `invalid` otherwise. The refusal on a real clock is E0036 and comes before the action.
+- `clock.advance settle=true` on a real clock at rest is refused with E0014 (it answered `advanced: 0`), and `record` shares
+  the loop of `settle` (`settle_with`).
+- Samples: the frame before the action, the frame after it, then one per `FRAME_MS` step until rest. Past 512 samples every
+  second one is dropped and the step doubles; the frame at rest is always kept. A sample holds the draw list of each surface,
+  and the pictures are drawn only for the chosen frames, at the end. The last cell of a strip
+  is the same picture as a `screenshot` at rest (`tests/film_strip.rs`).
+- Choice: sample 0, then the sample nearest to each even share of the rest time, the last one at rest. A tie takes the later
+  sample. A sample is taken once, so a short motion gives fewer frames.
+- The film strip: the crops are the boxes of the changes per surface, in the order the surfaces were opened (the `tree` order
+  of a shown surface), 8 logical px around them. The labels use a 5x7 glyph table in the code (`strip.rs`), drawn at 2x. When
+  the longer side is over 2000 px, the crops are reduced by the smallest integer factor that fits (a box filter).
+- The region in the answer is in logical px of the surface, so that it can be read against `tree`.
+
+### Not built yet (#187)
+- `for=2s` (a fixed time for a shader that reads the time, which never rests) and the course as JSON (position, size, opacity
+  and gliding shader parameters per moving element).
+- The MCP tool (#187). The CLI waits up to 120 s for a `record` answer; the MCP tool needs the same read timeout.
+
 ## Consequences
 - Defects that appear only on niri are not seen. Recording a live shell is a later step.

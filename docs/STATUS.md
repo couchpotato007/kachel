@@ -93,7 +93,9 @@ paper demo and the final measurement. The "Details" of the three ADRs are propos
 M8-14, milestone M8, native "blocked by" dependencies), integration branch `m8-shaders-in-kachel`, strictly one after another.
 Done: #185 (M8-01): all commands are parsed by clap (`crates/kachel-cli/src/cli.rs`), with `--help`, `--version`, suggestions and
 `kachel completions bash|zsh|fish` (guide `tools.md`, goldens `usage/*`, `tests/usage.rs`; the binary grows by 0.8 MB, SPEC 11.6).
-Next: #186.
+#186 (M8-02): the inspector method `record` does an action and gives a film strip as one PNG (`kachel-ui/src/strip.rs`, E0036 on a
+real clock, guide `inspector.md` "Seeing an animation", golden `inspect/record`, ADR 0085 "Built"); `settle` at rest on a real clock is
+now E0014. Next: #187.
 
 ## M1 and M2 done
 M2 "First bar" (spec issue #16, tickets #17–#32) is done and merged into `main` (PR #33, integration branch `m2-first-bar`;

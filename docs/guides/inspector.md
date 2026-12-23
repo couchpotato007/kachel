@@ -70,6 +70,33 @@ inspect --socket S screenshot surface=bar-DP-1 --out after.png
 
 On a fake clock, `wait` moves the clock itself, so the same three lines show the settled frame without `clock.advance`.
 
+## Seeing an animation (`record`, ADR 0085, #186)
+
+- `record {do?, frames?, ...the parameters of the action}` does the action and answers the frames of what it shows. `do` is
+  `click`, `key`, `pointer` or `state.set`; the other parameters are those of that action, flat beside `do`:
+  `record do=click surface=bar-DP-1 node=0/1`. Without `do` the motion that already runs is recorded.
+- The frames: the frame before the action (0 ms), then frames of the motion spread evenly over it, and the frame at rest (its
+  time is `duration`). `frames` is 2 to 48, 12 by default; more is refused (`invalid`, with a message that says 2 to 48). A
+  change without motion gives two frames, both at 0 ms.
+- `--out FILE.png` writes the film strip: one picture with a cell per frame, each labelled with its time (`before`, `16ms`,
+  ...). Each cell holds the surfaces that changed, cropped to the box of their changes (with 8 logical px around it), so
+  surfaces that do not change are left out. `--json` gives `{changed, duration, frames, surfaces, png, w, h}`, as `screenshot`
+  does, and writes no file. Without `--out` it is E0024, as for `screenshot`.
+- If nothing changed, the answer is `{"changed": false, "duration": ms}`, the CLI says `nothing changed`, and no file is
+  written.
+- Popups and panels that open or close during the recording are surfaces like any other: they are in the strip while they
+  are shown, and a closing one stays until it is gone.
+- Only on a fake clock (`--fake time=FILE`): on a real clock it is E0036 (`kachel explain E0036`), before the action is done.
+- A motion that does not rest ends with E0032 after 60 s of fake time, as `settle` does: no picture is written.
+- The client waits up to 120 s for the answer, as a motion of many frames takes its time on a software renderer.
+
+Not yet: `for=2s` (a fixed time for a shader that reads the time, #187), the course as JSON (#187), and the MCP tool (#187).
+
+```sh
+kachel inspect record do=click surface=bar-DP-1 node=0/1 --out strip.png
+kachel inspect record do=state.set path=Bar name=open value=true frames=4 --out strip.png
+```
+
 ## Finding nodes and revisions (#121)
 
 - `find [surface=NAME] [type=T] [text=S] [id=ID]`: the nodes that match every criterion given (at least one is needed).

@@ -15,16 +15,17 @@ use std::time::Duration;
 
 use kachel_diag::report_to_json;
 use kachel_ir::{Panic, Runtime};
-use kachel_render::RenderError;
+use kachel_render::{DrawList, Frame, RenderError};
 use serde_json::{json, Map, Value as Json};
 
 use crate::backend::{PointerAction, SurfaceBackend, SurfaceId};
 use crate::facts::Facts;
-use crate::message::{Answer, AskError, Input, InputDone, KeyPress, Point, Question, Shown};
+use crate::message::{Answer, AskError, Input, InputDone, KeyPress, Listed, Point, Question, Shown};
 use crate::motion::FRAME_MS;
 use crate::render_side::SurfaceKind;
 use crate::shell::Delivered;
-use crate::{kind_of, named_values, node_id, node_text, Keyboard, Node, Shell, StateError};
+use crate::strip::{self, Cell, Rect};
+use crate::{kind_of, named_values, node_id, node_text, Keyboard, Node, Shell, StateError, SETTLE_LIMIT_MS};
 
 const PARSE_ERROR: i64 = -32700;
 const INVALID_REQUEST: i64 = -32600;
@@ -32,10 +33,17 @@ const METHOD_NOT_FOUND: i64 = -32601;
 const INVALID_PARAMS: i64 = -32602;
 /// The code of an error the shell reports with a diagnostic in `data` (the state errors, a panic, E0014).
 const APP_ERROR: i64 = -32000;
-/// The fake time after which `clock.advance {settle: true}` gives up (E0032).
-const SETTLE_LIMIT_MS: i64 = 60_000;
 /// The `timeout` of `wait` when it has none, in ms (#122).
 const WAIT_DEFAULT_MS: i64 = 5_000;
+/// The frames of `record` when it has no `frames`, and the range it takes (ADR 0085).
+const RECORD_FRAMES: usize = 12;
+const RECORD_FRAMES_RANGE: std::ops::RangeInclusive<i64> = 2..=48;
+/// The most samples kept while a motion runs; past it every second one is dropped and the step doubles (ADR 0085).
+const RECORD_SAMPLES_MAX: usize = 512;
+/// The space a change keeps around the changed pixels, in logical px (ADR 0085).
+const RECORD_PAD: f32 = 8.0;
+/// The actions `record` does (its `do`).
+const RECORD_ACTIONS: [&str; 4] = ["click", "key", "pointer", "state.set"];
 
 /// A request that arrived: the connection to answer on, and the line that was sent.
 pub(crate) struct Request {
@@ -421,6 +429,81 @@ fn pointer_position(params: &Json, action: PointerAction) -> Result<Point, RpcEr
     Ok(Point::Last)
 }
 
+/// The surfaces shown at one fake time of a `record` (ADR 0085).
+struct Sample {
+    time: i64,
+    surfaces: Vec<Listed>,
+}
+
+/// The samples of a `record`: the ones kept, the step between the kept ones (in steps of the motion) and the steps run. Past
+/// `RECORD_SAMPLES_MAX` every second sample is dropped and the step doubles, so a long motion keeps its end.
+struct Samples {
+    kept: Vec<Sample>,
+    every: usize,
+    steps: usize,
+}
+
+impl Samples {
+    fn push(&mut self, sample: Sample) {
+        self.kept.push(sample);
+        if self.kept.len() > RECORD_SAMPLES_MAX {
+            let mut index = 0;
+            self.kept.retain(|_| {
+                index += 1;
+                (index - 1) % 2 == 0
+            });
+            self.every *= 2;
+        }
+    }
+}
+
+/// A surface drawn for one frame of a `record`.
+struct Drawn {
+    name: String,
+    scale: f32,
+    frame: Frame,
+}
+
+/// A surface that changes in a `record`: its box in device pixels, and its scale.
+struct ChangedSurface {
+    name: String,
+    scale: f32,
+    rect: Rect,
+}
+
+/// The film strip of a `record`: the picture, and the surfaces it shows.
+struct Film {
+    picture: Frame,
+    surfaces: Vec<ChangedSurface>,
+}
+
+/// The `frames` of a `record`: 2 to 48, 12 when there is none (ADR 0085).
+fn record_frames(params: &Json) -> Result<usize, RpcError> {
+    let Some(value) = params.get("frames") else {
+        return Ok(RECORD_FRAMES);
+    };
+    match value.as_i64() {
+        Some(frames) if RECORD_FRAMES_RANGE.contains(&frames) => Ok(frames as usize),
+        _ => Err(invalid(format!("`frames` must be a whole number from 2 to 48, not {value}"))),
+    }
+}
+
+/// The action of a `record`: its `do` and the parameters that stay with it, or None without a `do` (ADR 0085).
+fn record_action(params: &Json) -> Result<Option<(String, Json)>, RpcError> {
+    let Json::Object(map) = params else {
+        return Err(invalid("the parameters of `record` are an object"));
+    };
+    let mut action = map.clone();
+    action.remove("frames");
+    let Some(given) = action.remove("do") else {
+        return Ok(None);
+    };
+    match given.as_str() {
+        Some(method) if RECORD_ACTIONS.contains(&method) => Ok(Some((method.to_string(), Json::Object(action)))),
+        _ => Err(invalid(format!("`do` must be click, key, pointer or state.set, not {given}"))),
+    }
+}
+
 /// The error of a question that the render side could not answer.
 fn ask_error(error: AskError) -> RpcError {
     match error {
@@ -583,6 +666,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             "clock.advance" => self.clock_advance(params),
             "wait" => self.wait_fake(params),
             "fake.log" => self.fake_log(params),
+            "record" => self.record(params),
             "logs" => self.logs(params),
             "reload" => self.reload_now(),
             "reload.status" => Ok(self.reload_status()),
@@ -817,7 +901,11 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
                 self.advance_frames(by)?;
                 by
             }
-            (None, Some(Json::Bool(true))) => self.settle_transitions()?,
+            (None, Some(Json::Bool(true))) => {
+                // Refused at its start on a real clock, where the clock would not move (E0014, #186).
+                self.refuse_real_clock()?;
+                self.settle_transitions()?
+            }
             _ => return Err(invalid("`clock.advance` takes `by` or `settle: true`, one of them")),
         };
         Ok(json!({"advanced": advanced}))
@@ -859,19 +947,185 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
 
     /// Steps frames until no transition runs: the fake time that passed. E0032 after `SETTLE_LIMIT_MS`.
     fn settle_transitions(&mut self) -> Result<i64, RpcError> {
+        self.settle_with(|_| Ok(()))
+    }
+
+    /// The loop of `settle_transitions`: after each step, `on_step` runs (`record` samples there, ADR 0085).
+    fn settle_with(&mut self, mut on_step: impl FnMut(&mut Self) -> Result<(), RpcError>) -> Result<i64, RpcError> {
         let start = self.tree.runtime().now_ms();
         while self.is(Question::Moving) {
             if self.tree.runtime().now_ms() - start >= SETTLE_LIMIT_MS {
                 return Err(diagnostic("E0032", "the animations did not settle within 60 s".into()));
             }
             self.advance_frames(FRAME_MS)?;
+            on_step(self)?;
         }
         // `settle` does not wait for a shader that reads the time (ADR 0079). The frame it ends with shows the time
         // now.
         if self.render.ticking() {
             self.advance_frames(0)?;
+            on_step(self)?;
         }
         Ok(self.tree.runtime().now_ms() - start)
+    }
+
+    /// Refuses a clock that is real (E0014): nothing could be moved, so an action that waits for the clock cannot run.
+    fn refuse_real_clock(&mut self) -> Result<(), RpcError> {
+        if self.tree.runtime().is_fake() {
+            return Ok(());
+        }
+        Err(diagnostic("E0014", "the clock is not fake: run with `--fake time=FILE`".into()))
+    }
+
+    /// `record {do?, frames?, ...the parameters of the action}` (ADR 0085, #186): does the action, then samples every surface
+    /// shown while the motion runs, and answers a film strip of the frames (the time before the action, the frames between, and
+    /// the frame at rest), cropped to what changed. Only on a fake clock (E0036). Without `do` the motion that already runs is
+    /// recorded. `frames` is 2 to 48, 12 by default. The parameters are checked before anything is done.
+    fn record(&mut self, params: &Json) -> Result<Json, RpcError> {
+        let frames = record_frames(params)?;
+        let action = record_action(params)?;
+        if !self.tree.runtime().is_fake() {
+            return Err(diagnostic("E0036", "`record` needs a fake clock: run with `--fake time=FILE`".into()));
+        }
+        self.tree.settle();
+        self.frame();
+        let start = self.tree.runtime().now_ms();
+        let mut samples = Samples { kept: Vec::new(), every: 1, steps: 0 };
+        let before = self.sample(0)?;
+        samples.push(before);
+        if let Some((method, action)) = action {
+            self.call(&method, &action)?;
+        }
+        self.tree.settle();
+        self.frame();
+        let time = self.tree.runtime().now_ms() - start;
+        let after = self.sample(time)?;
+        samples.push(after);
+        self.settle_with(|shell| {
+            samples.steps += 1;
+            if samples.steps % samples.every == 0 {
+                let time = shell.tree.runtime().now_ms() - start;
+                let sample = shell.sample(time)?;
+                samples.push(sample);
+            }
+            Ok(())
+        })?;
+        // The frame at rest is always kept, even when the step left it out.
+        let rest = self.tree.runtime().now_ms() - start;
+        if samples.kept.last().is_none_or(|last| last.time != rest) {
+            let sample = self.sample(rest)?;
+            samples.push(sample);
+        }
+        let times: Vec<i64> = samples.kept.iter().map(|sample| sample.time).collect();
+        let chosen = strip::choose(&times, frames);
+        let Some(film) = self.film(&samples.kept, &chosen)? else {
+            return Ok(json!({"changed": false, "duration": rest}));
+        };
+        let png = film.picture.encode_png().map_err(|e| invalid(format!("cannot encode the film strip: {e}")))?;
+        let surfaces: Vec<Json> = film
+            .surfaces
+            .iter()
+            .map(|changed| {
+                let region = json!({
+                    "x": f64::from(changed.rect.x) / f64::from(changed.scale),
+                    "y": f64::from(changed.rect.y) / f64::from(changed.scale),
+                    "w": f64::from(changed.rect.w) / f64::from(changed.scale),
+                    "h": f64::from(changed.rect.h) / f64::from(changed.scale),
+                });
+                json!({"surface": changed.name, "region": region})
+            })
+            .collect();
+        let frame_times: Vec<i64> = chosen.iter().map(|&k| times[k]).collect();
+        Ok(json!({
+            "changed": true,
+            "duration": rest,
+            "frames": frame_times,
+            "surfaces": surfaces,
+            "png": base64(&png),
+            "w": film.picture.width,
+            "h": film.picture.height,
+        }))
+    }
+
+    /// The surfaces shown at the fake time `time` (ms since the action), as their draw lists (ADR 0085).
+    fn sample(&mut self, time: i64) -> Result<Sample, RpcError> {
+        let Answer::Lists(surfaces) = self.ask(Question::Lists) else {
+            unreachable!("the question asks for the lists");
+        };
+        Ok(Sample { time, surfaces })
+    }
+
+    /// Draws a list now, as a picture of its surface (ADR 0085).
+    fn draw(&mut self, list: DrawList) -> Result<Frame, RpcError> {
+        let Answer::Drawn(frame) = self.ask(Question::Draw { list }) else {
+            unreachable!("the question draws a list");
+        };
+        frame.map_err(|error| render_error(&error))
+    }
+
+    /// The film strip of the samples `chosen` (indexes into `samples`, the first is the frame before the action): the surfaces
+    /// that change between them, each cropped to the box of its changes, in the cells of the picture (ADR 0085). None when
+    /// nothing changed.
+    fn film(&mut self, samples: &[Sample], chosen: &[usize]) -> Result<Option<Film>, RpcError> {
+        let mut drawn: Vec<Vec<Drawn>> = Vec::new();
+        for &k in chosen {
+            let mut row = Vec::new();
+            for listed in &samples[k].surfaces {
+                let scale = listed.list.scale;
+                let frame = self.draw(listed.list.clone())?;
+                row.push(Drawn { name: listed.name.clone(), scale, frame });
+            }
+            drawn.push(row);
+        }
+        let mut names: Vec<String> = Vec::new();
+        for row in &drawn {
+            for entry in row {
+                if !names.contains(&entry.name) {
+                    names.push(entry.name.clone());
+                }
+            }
+        }
+        let mut surfaces = Vec::new();
+        for name in names {
+            let frames: Vec<Option<&Frame>> =
+                drawn.iter().map(|row| row.iter().find(|entry| entry.name == name).map(|entry| &entry.frame)).collect();
+            let scale = drawn.iter().flatten().find(|entry| entry.name == name).map_or(1.0, |entry| entry.scale);
+            let width = frames.iter().flatten().map(|frame| frame.width).max().unwrap_or(0);
+            let height = frames.iter().flatten().map(|frame| frame.height).max().unwrap_or(0);
+            let pad = (RECORD_PAD * scale).round() as u32;
+            let changed = |x: u32, y: u32| {
+                let first = strip::pixel(frames[0], x, y);
+                frames.iter().any(|frame| strip::pixel(*frame, x, y) != first)
+            };
+            if let Some(rect) = strip::change_box(width, height, changed, pad) {
+                surfaces.push(ChangedSurface { name, scale, rect });
+            }
+        }
+        if surfaces.is_empty() {
+            return Ok(None);
+        }
+        let sizes: Vec<(u32, u32)> = surfaces.iter().map(|changed| (changed.rect.w, changed.rect.h)).collect();
+        let factor = strip::factor_for(&sizes, chosen.len());
+        let reduced: Vec<(u32, u32)> = sizes.iter().map(|&(w, h)| (w.div_ceil(factor), h.div_ceil(factor))).collect();
+        let cells: Vec<Cell> = chosen
+            .iter()
+            .zip(&drawn)
+            .enumerate()
+            .map(|(index, (&k, row))| {
+                let label = if index == 0 { "before".to_string() } else { format!("{}ms", samples[k].time) };
+                let slots = surfaces
+                    .iter()
+                    .map(|changed| {
+                        row.iter()
+                            .find(|entry| entry.name == changed.name)
+                            .map(|entry| strip::reduce(&strip::crop(Some(&entry.frame), changed.rect), factor))
+                    })
+                    .collect();
+                Cell { label, slots }
+            })
+            .collect();
+        let picture = strip::compose(&cells, &reduced);
+        Ok(Some(Film { picture, surfaces }))
     }
 
     /// Moves the fake clock to `time` (running the timers due on the way) and reports the panics of the callbacks.
