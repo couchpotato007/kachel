@@ -11,4 +11,5 @@ pub const GUIDES: &[(&str, &str)] = &[
     ("inspector", include_str!("../../../docs/guides/inspector.md")),
     ("tools", include_str!("../../../docs/guides/tools.md")),
     ("vectors", include_str!("../../../docs/guides/vectors.md")),
+    ("editor", include_str!("../../../docs/guides/editor.md")),
 ];

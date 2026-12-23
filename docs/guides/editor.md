@@ -1,0 +1,72 @@
+# Editor
+
+The Neovim plugin of Kachel: `.kl` files get their file type, highlighting, indentation, folds and text objects from
+the tree-sitter grammar of the language (ADR 0086). It needs Neovim 0.11 or later, sets no keymaps and does not need the
+`kachel` binary.
+
+## What works without the binary
+
+- The file type `kachel` for `*.kl`, whether or not `kachel` is installed.
+- Highlighting from the grammar (`editors/tree-sitter-kachel`), with the compiled parser.
+- Indentation: `o`, `O`, `=` and a closing `end`, `else` or `elseif` re-indent by 2 spaces per block. It also works in
+  an unfinished file, one without its closing `end`s.
+- Folds of functions, components, tests, enums, elements, lambdas and `match`. Folds start open (`zM` closes them).
+- Text objects, through `require("kachel").select(name)`: `function.outer`, `function.inner`, `element.outer` and
+  `element.inner`. The inner part of a function is its body, the inner part of an element its entries.
+
+Without the compiled parser the file type is still set, and Neovim shows one warning that names `parser/kachel.so`.
+
+## With Nix and nvf
+
+The flake packages the plugin with the compiled grammar as `kachel-nvim`, so Neovim compiles nothing. Add the flake as
+an input and take the package in `vim.extraPlugins`:
+
+```nix
+{ inputs, pkgs, ... }: {
+  vim.extraPlugins.kachel = {
+    package = inputs.kachel.packages.${pkgs.system}.kachel-nvim;
+  };
+}
+```
+
+Build the package on its own with `nix build .#kachel-nvim` in the repository.
+
+## Without Nix
+
+The plugin directory is `editors/nvim` of the repository. The grammar has to be compiled into it, from the repository
+root with `tree-sitter` on the `PATH` (the devshell has it):
+
+```sh
+tree-sitter build -o editors/nvim/parser/kachel.so editors/tree-sitter-kachel
+```
+
+With lazy.nvim, point the plugin at that directory:
+
+```lua
+{
+  dir = "/path/to/kachel/editors/nvim",
+  ft = "kachel",
+}
+```
+
+Any other plugin manager works the same way: the directory goes on the runtime path, and `parser/kachel.so` must be in
+it.
+
+## Text objects
+
+The plugin sets no keymaps. Map the text objects yourself, for example:
+
+```lua
+vim.keymap.set({ "x", "o" }, "af", function() require("kachel").select("function.outer") end)
+vim.keymap.set({ "x", "o" }, "if", function() require("kachel").select("function.inner") end)
+vim.keymap.set({ "x", "o" }, "ae", function() require("kachel").select("element.outer") end)
+vim.keymap.set({ "x", "o" }, "ie", function() require("kachel").select("element.inner") end)
+```
+
+With these, `daf` deletes the whole function around the cursor and `vie` selects the entries of an element. `select`
+does nothing when there is no such object around the cursor.
+
+## Checking it
+
+`kachel doc guide editor` prints this page. The plugin is tested by `cargo test -p kachel-cli --test neovim` in a
+headless Neovim: file type, highlighting, indentation, folds, text objects and the missing parser.

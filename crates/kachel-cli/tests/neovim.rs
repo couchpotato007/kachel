@@ -1,0 +1,372 @@
+//! The Neovim plugin of Kachel (ADR 0086, `editors/nvim`) in a headless Neovim: the file type, the highlighting, the
+//! indentation, the folds and the text objects, with and without the compiled grammar. The devshell provides `nvim`
+//! and `tree-sitter`; without them the tests fail. Each test runs `nvim --headless --clean` with a Lua script that
+//! writes its findings as JSON, and the test asserts on them. `nvim` is given a home of its own and a path without a
+//! `kachel` binary.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::OnceLock;
+use std::time::{Duration, Instant};
+
+use serde_json::Value;
+
+const TIME_LIMIT: Duration = Duration::from_secs(30);
+
+const MAIN: &str = "\
+fn greet(name)
+  let text = \"hi {name}\"
+  return text
+end
+
+component Card()
+  Row {
+    gap = 4,
+    Label { text = \"a\" }
+  }
+end
+";
+
+fn manifest(relative: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join(relative)
+}
+
+fn plugin_dir() -> PathBuf {
+    manifest("../../editors/nvim")
+}
+
+fn grammar_dir() -> PathBuf {
+    manifest("../../editors/tree-sitter-kachel")
+}
+
+/// The runtime path with the compiled grammar (`parser/kachel.so`), built once per test run with `tree-sitter build`.
+fn grammar_runtime() -> &'static Path {
+    static GRAMMAR: OnceLock<PathBuf> = OnceLock::new();
+    GRAMMAR.get_or_init(|| {
+        let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("nvim-grammar");
+        let _ = fs::remove_dir_all(&dir);
+        let parser = dir.join("parser");
+        fs::create_dir_all(&parser).expect("the parser directory can be created");
+        fs::create_dir_all(dir.join("cache")).expect("the cache directory can be created");
+        let output = Command::new("tree-sitter")
+            .args(["build", "-o"])
+            .arg(parser.join("kachel.so"))
+            .current_dir(grammar_dir())
+            .env("XDG_CACHE_HOME", dir.join("cache"))
+            .output()
+            .expect("`tree-sitter` runs: the tests run in the devshell, which provides it");
+        assert!(
+            output.status.success(),
+            "tree-sitter build failed:\n{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        dir
+    })
+}
+
+/// The `PATH` without the directories that hold a `kachel` binary.
+fn path_without_kachel() -> String {
+    std::env::var("PATH")
+        .unwrap_or_default()
+        .split(':')
+        .filter(|dir| !Path::new(dir).join("kachel").exists())
+        .collect::<Vec<_>>()
+        .join(":")
+}
+
+/// Runs `body` in a headless Neovim with the plugin on the runtime path, `main.kl` (and `files`) in a work directory.
+/// `body` is Lua; `dir` is the work directory and `out` the table the result is read from. With `grammar`, the compiled
+/// grammar is on the runtime path too. Returns `out` as JSON; a Lua error in `body` fails the test.
+fn nvim(name: &str, files: &[(&str, &str)], grammar: bool, body: &str) -> Value {
+    let root = std::env::temp_dir().join(format!("kachel-nvim-{}-{name}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let work = root.join("work");
+    let mut all: Vec<(&str, &str)> = vec![("main.kl", MAIN)];
+    all.extend(files.iter().copied());
+    for (file, text) in &all {
+        let path = work.join(file);
+        fs::create_dir_all(path.parent().expect("a file has a directory")).expect("the directory can be created");
+        fs::write(&path, text).expect("the file can be written");
+    }
+    for dir in ["home", "config", "data", "state", "cache"] {
+        fs::create_dir_all(root.join(dir)).expect("the Neovim directory can be created");
+    }
+    let script = root.join("script.lua");
+    let result = root.join("result.json");
+    let examples = manifest("../../examples").canonicalize().expect("examples exists");
+    let lua = format!(
+        "vim.opt.runtimepath:prepend({plugin:?})\n\
+         local grammar = vim.env.KACHEL_NVIM_GRAMMAR\n\
+         if grammar then vim.opt.runtimepath:prepend(grammar) end\n\
+         vim.cmd('filetype off | filetype plugin indent on')\n\
+         local dir = {work:?}\n\
+         local out = {{}}\n\
+         local ok, err = pcall(function()\n{body}\nend)\n\
+         if not ok then out.error = tostring(err) end\n\
+         vim.fn.writefile({{vim.json.encode(out)}}, {result:?})\n\
+         vim.cmd('qa!')\n",
+        plugin = plugin_dir(),
+        work = work,
+        result = result,
+    );
+    fs::write(&script, lua).expect("the script can be written");
+
+    let mut command = Command::new("nvim");
+    command
+        .args(["--headless", "--clean", "-n", "-c"])
+        .arg(format!("luafile {}", script.display()))
+        .current_dir(&work)
+        .env("PATH", path_without_kachel())
+        .env("HOME", root.join("home"))
+        .env("XDG_CONFIG_HOME", root.join("config"))
+        .env("XDG_DATA_HOME", root.join("data"))
+        .env("XDG_STATE_HOME", root.join("state"))
+        .env("XDG_CACHE_HOME", root.join("cache"))
+        .env("KACHEL_NVIM_EXAMPLES", &examples)
+        .env("TERM", "dumb")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    if grammar {
+        command.env("KACHEL_NVIM_GRAMMAR", grammar_runtime());
+    }
+    let mut child = command.spawn().expect("`nvim` starts: the tests run in the devshell, which provides it");
+    let started = Instant::now();
+    while child.try_wait().expect("the status of nvim can be read").is_none() {
+        if started.elapsed() > TIME_LIMIT {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("nvim ran longer than {TIME_LIMIT:?} in `{name}`");
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let text = fs::read_to_string(&result).unwrap_or_else(|_| panic!("nvim wrote no result in `{name}`"));
+    let _ = fs::remove_dir_all(&root);
+    let value: Value = serde_json::from_str(&text).expect("the result is JSON");
+    if let Some(error) = value.get("error") {
+        panic!("the Lua script of `{name}` failed: {error}");
+    }
+    value
+}
+
+/// The lines of the `(row, text)` pairs of `out`, for a failure message.
+fn show(value: &Value, key: &str) -> String {
+    serde_json::to_string_pretty(&value[key]).expect("a value can be shown")
+}
+
+#[test]
+fn file_type_highlighting_and_no_binary() {
+    let value = nvim(
+        "highlight",
+        &[],
+        true,
+        r#"
+local function maps(buf)
+  local r = {}
+  for _, m in ipairs({ 'n', 'x', 'o', 'i' }) do
+    local global, local_maps = {}, {}
+    for _, k in ipairs(vim.api.nvim_get_keymap(m)) do global[#global + 1] = k.lhs end
+    for _, k in ipairs(vim.api.nvim_buf_get_keymap(buf, m)) do local_maps[#local_maps + 1] = k.lhs end
+    r[m] = { global = global, buffer = local_maps }
+  end
+  return r
+end
+local before = maps(0)
+vim.cmd('messages clear')
+vim.cmd.edit(dir .. '/main.kl')
+local buf = vim.api.nvim_get_current_buf()
+out.keymaps_unchanged = vim.deep_equal(before, maps(buf))
+out.filetype = vim.bo.filetype
+out.kachel_on_path = vim.fn.executable('kachel')
+out.highlighter_active = vim.treesitter.highlighter.active[buf] ~= nil
+out.messages = vim.api.nvim_exec2('messages', { output = true }).output
+-- {row (1-based), the text whose first occurrence is probed, the expected last capture}
+local probes = {
+  { 2, 'let', 'keyword' },
+  { 6, 'component', 'keyword' },
+  { 7, 'Row', 'tag' },
+  { 8, 'gap', 'property' },
+  { 9, 'Label', 'tag' },
+  { 9, 'text', 'property' },
+  { 2, '"hi', 'string' },
+  { 2, 'name', 'variable' },
+}
+out.probes = {}
+for i, p in ipairs(probes) do
+  local line = vim.api.nvim_buf_get_lines(buf, p[1] - 1, p[1], false)[1]
+  local col = string.find(line, p[2], 1, true) - 1
+  local captures = vim.treesitter.get_captures_at_pos(buf, p[1] - 1, col)
+  out.probes[i] = captures[#captures] and captures[#captures].capture or 'none'
+end
+"#,
+    );
+    assert_eq!(value["filetype"], "kachel", "the file type of main.kl");
+    assert_eq!(value["highlighter_active"], true, "the tree-sitter highlighter is on");
+    assert_eq!(value["keymaps_unchanged"], true, "the plugin sets no keymaps");
+    assert_eq!(value["kachel_on_path"], 0, "the test runs without a `kachel` binary");
+    assert_eq!(value["messages"].as_str().unwrap_or("").trim(), "", "nothing is printed");
+    assert_eq!(
+        value["probes"],
+        serde_json::json!(["keyword", "keyword", "tag", "property", "tag", "property", "string", "variable"]),
+        "the last capture at each probe:\n{}",
+        show(&value, "probes")
+    );
+}
+
+#[test]
+fn new_lines_are_indented() {
+    let value = nvim(
+        "indent",
+        &[],
+        true,
+        r#"
+-- {the lines before, the keys typed after `o`, the expected new line}
+local cases = {
+  { { 'fn a()' }, 'ox\27' },
+  { { 'Row {' }, 'ox\27' },
+  { { 'Row {', '  on_click = fn()' }, 'ox\27' },
+  { { 'fn f()', '  array.map(xs, fn(x)' }, 'ox\27' },
+  { { 'fn f()', '  let y =' }, 'ox\27' },
+  { { 'fn f()', '  if a then' }, 'oelse\27' },
+  { { 'fn f()', '  if a then', '  else' }, 'oend\27' },
+  { { 'fn f()', '  let x = 1' }, 'ox\27' },
+  { { 'fn f()', '  let x = 1 -- this and' }, 'ox\27' },
+  { { 'fn f()', '  let x = -- the value' }, 'ox\27' },
+}
+out.indent = {}
+for i, c in ipairs(cases) do
+  vim.cmd('enew!')
+  vim.bo.filetype = 'kachel'
+  vim.api.nvim_buf_set_lines(0, 0, -1, false, c[1])
+  vim.api.nvim_win_set_cursor(0, { #c[1], 0 })
+  vim.api.nvim_feedkeys(c[2], 'tx', false)
+  local lines = vim.api.nvim_buf_get_lines(0, 0, -1, false)
+  out.indent[i] = lines[#c[1] + 1] or ''
+end
+"#,
+    );
+    assert_eq!(
+        value["indent"],
+        serde_json::json!(["  x", "  x", "    x", "    x", "    x", "  else", "  end", "  x", "  x", "    x"]),
+        "the new lines after `fn a()`, `Row {{`, `on_click = fn()`, `array.map(xs, fn(x)`, `let y =`, `if a then` with \
+         `else` and `end`, in an unfinished file, and after a comment at the end of a line:\n{}",
+        show(&value, "indent")
+    );
+}
+
+#[test]
+fn reindenting_the_examples_changes_nothing() {
+    let value = nvim(
+        "reindent",
+        &[],
+        true,
+        r#"
+local examples = vim.env.KACHEL_NVIM_EXAMPLES
+local files = vim.fn.glob(examples .. '/**/*.kl', false, true)
+table.sort(files)
+out.files = {}
+for _, f in ipairs(files) do
+  vim.cmd.edit({ args = { f }, bang = true })
+  local before = vim.api.nvim_buf_get_lines(0, 0, -1, false)
+  vim.cmd('normal! gg=G')
+  local after = vim.api.nvim_buf_get_lines(0, 0, -1, false)
+  local changed = {}
+  for i = 1, math.max(#before, #after) do
+    if before[i] ~= after[i] then changed[#changed + 1] = { i, before[i] or '', after[i] or '' } end
+  end
+  out.files[#out.files + 1] = { name = f:sub(#examples + 2), changed = changed }
+end
+"#,
+    );
+    let files = value["files"].as_array().expect("a list of files");
+    assert!(files.len() >= 10, "the examples hold {} .kl files; expected at least 10", files.len());
+    let mut report = String::new();
+    for file in files {
+        let changed = file["changed"].as_array().expect("a list of changed lines");
+        report.push_str(&format!("{}: {} line(s) changed\n", file["name"], changed.len()));
+        for line in changed {
+            report.push_str(&format!("  {}: {:?} -> {:?}\n", line[0], line[1], line[2]));
+        }
+    }
+    eprintln!("reindent of the examples:\n{report}");
+    // Every example is indented by the rules already: reindenting changes none of them. A file that a later change of
+    // the examples or of the rules makes unstable fails here, with the lines that change.
+    for file in files {
+        let name = file["name"].as_str().unwrap_or("");
+        assert_eq!(file["changed"], serde_json::json!([]), "{name} changes when reindented:\n{report}");
+    }
+}
+
+#[test]
+fn folds() {
+    let value = nvim(
+        "folds",
+        &[],
+        true,
+        r#"
+vim.cmd.edit(dir .. '/main.kl')
+-- The component is lines 6 to 11, the element Row lines 7 to 10 (1-based).
+out.open = { vim.fn.foldclosed(6), vim.fn.foldclosed(7) }
+vim.cmd('normal! zM')
+out.closed = { vim.fn.foldclosed(6), vim.fn.foldclosedend(6) }
+vim.api.nvim_win_set_cursor(0, { 6, 0 })
+vim.cmd('normal! zo')
+out.opened = { vim.fn.foldclosed(6), vim.fn.foldclosed(7), vim.fn.foldclosedend(7) }
+"#,
+    );
+    assert_eq!(value["open"], serde_json::json!([-1, -1]), "folds are open at the start");
+    assert_eq!(value["closed"], serde_json::json!([6, 11]), "zM closes the component");
+    assert_eq!(value["opened"], serde_json::json!([-1, 7, 10]), "zo opens the component; Row stays closed");
+}
+
+#[test]
+fn text_objects() {
+    let value = nvim(
+        "objects",
+        &[],
+        true,
+        r#"
+vim.cmd.edit(dir .. '/main.kl')
+vim.api.nvim_win_set_cursor(0, { 8, 4 })
+require('kachel').select('element.inner')
+out.entries = table.concat(vim.fn.getregion(vim.fn.getpos('v'), vim.fn.getpos('.'), { type = 'v' }), '\n')
+vim.cmd('normal! \27')
+
+vim.cmd('enew!')
+vim.cmd.edit({ args = { dir .. '/main.kl' }, bang = true })
+vim.keymap.set({ 'x', 'o' }, 'af', function() require('kachel').select('function.outer') end)
+vim.api.nvim_win_set_cursor(0, { 2, 2 })
+vim.api.nvim_feedkeys('daf', 'x', false)
+out.after_daf = vim.api.nvim_buf_get_lines(0, 0, -1, false)
+"#,
+    );
+    assert_eq!(value["entries"], "gap = 4,\n    Label { text = \"a\" }", "element.inner selects the entries");
+    let lines = value["after_daf"].as_array().expect("the lines after daf");
+    assert_eq!(lines.len(), 8, "daf removes the whole function:\n{}", show(&value, "after_daf"));
+    assert_eq!(lines[2], "component Card()", "the component is next:\n{}", show(&value, "after_daf"));
+    assert!(!show(&value, "after_daf").contains("greet"), "the function is gone:\n{}", show(&value, "after_daf"));
+}
+
+#[test]
+fn without_the_grammar() {
+    let value = nvim(
+        "without",
+        &[],
+        false,
+        r#"
+vim.cmd('messages clear')
+vim.cmd.edit(dir .. '/main.kl')
+out.filetype = vim.bo.filetype
+local ok, found = pcall(vim.treesitter.language.add, 'kachel')
+out.grammar = ok and found
+out.messages = vim.api.nvim_exec2('messages', { output = true }).output
+"#,
+    );
+    assert_eq!(value["filetype"], "kachel", "the file type without the grammar");
+    assert!(value["grammar"] != true, "the grammar is not loaded without the runtime path");
+    let messages = value["messages"].as_str().unwrap_or("");
+    assert_eq!(messages.matches("parser/kachel.so").count(), 1, "one message names the missing parser:\n{messages}");
+    assert!(messages.contains("kachel doc guide editor"), "the message names the guide:\n{messages}");
+}
