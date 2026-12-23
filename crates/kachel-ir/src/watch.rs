@@ -1,6 +1,6 @@
-//! The `.kl` files of a project, watched with inotify for hot reload (SPEC 10.6, ADR 0034). The watch covers the project
-//! directory and its subdirectories, except those whose name starts with a dot (such as `.git`). It is a file descriptor
-//! that the event loop reads (`Runtime::watch_files`); reading never blocks.
+//! The `.kl` and `.wgsl` files of a project, watched with inotify for hot reload (SPEC 10.6, ADR 0034, ADR 0079). The
+//! watch covers the project directory and its subdirectories, except those whose name starts with a dot (such as
+//! `.git`). It is a file descriptor that the event loop reads (`Runtime::watch_files`); reading never blocks.
 
 use std::collections::HashSet;
 use std::ffi::CString;
@@ -72,8 +72,8 @@ impl FileWatch {
         }
     }
 
-    /// Reads the events that are waiting. True if a `.kl` file changed, or a directory was made or removed (its watch is
-    /// then added, so that the files in it are seen too).
+    /// Reads the events that are waiting. True if a `.kl` or `.wgsl` file changed, or a directory was made or removed
+    /// (its watch is then added, so that the files in it are seen too).
     pub fn read_changes(&mut self) -> bool {
         let mut changed = false;
         let mut buf = [0u8; 4096];
@@ -93,8 +93,8 @@ impl FileWatch {
     }
 }
 
-/// Whether the inotify records in `bytes` are a change: a `.kl` file, a directory made or removed, or an overflow of the
-/// queue (events were lost, so the project is checked again).
+/// Whether the inotify records in `bytes` are a change: a `.kl` or `.wgsl` file, a directory made or removed, or an
+/// overflow of the queue (events were lost, so the project is checked again).
 fn is_change(bytes: &[u8]) -> bool {
     let structural = libc::IN_CREATE | libc::IN_DELETE | libc::IN_MOVED_FROM | libc::IN_MOVED_TO;
     let mut changed = false;
@@ -105,7 +105,11 @@ fn is_change(bytes: &[u8]) -> bool {
         let name = &bytes[at + 16..(at + 16 + len).min(bytes.len())];
         let name = name.split(|b| *b == 0).next().unwrap_or(&[]);
         let is_dir = mask & libc::IN_ISDIR != 0;
-        if name.ends_with(b".kl") || (is_dir && mask & structural != 0) || mask & libc::IN_Q_OVERFLOW != 0 {
+        if name.ends_with(b".kl")
+            || name.ends_with(b".wgsl")
+            || (is_dir && mask & structural != 0)
+            || mask & libc::IN_Q_OVERFLOW != 0
+        {
             changed = true;
         }
         at += 16 + len;
@@ -149,6 +153,19 @@ mod tests {
 
         fs::write(dir.join("sub").join("main.kl"), "pub fn main() end").expect("a program file");
         assert!(changed_within_two_seconds(&mut watch), "a .kl file in a subdirectory is a change");
+        fs::remove_dir_all(&dir).expect("the test directory is removed");
+    }
+
+    #[test]
+    fn a_wgsl_file_change_is_seen_like_a_kl_file() {
+        let dir = std::env::temp_dir().join(format!("kachel-watch-wgsl-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("sub")).expect("a project directory");
+        let mut watch = FileWatch::new(&dir).expect("inotify starts");
+
+        fs::write(dir.join("sub").join("gloss.wgsl"), "fn paint(in: Input) -> vec4f { return vec4f(1.0); }")
+            .expect("a shader file");
+        assert!(changed_within_two_seconds(&mut watch), "a .wgsl file in a subdirectory is a change");
         fs::remove_dir_all(&dir).expect("the test directory is removed");
     }
 
