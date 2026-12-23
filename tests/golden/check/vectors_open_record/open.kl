@@ -1,0 +1,15 @@
+-- A parameter read with `.x` and `.y` without a type is a record until a call says otherwise: a vector does not fit it,
+-- and the note asks for the type of the parameter (ADR 0084). A swizzle makes the same record.
+fn spread(v)
+  v.x + v.y
+end
+
+fn swap(v)
+  v.yx
+end
+
+pub fn main()
+  let p = vec2(1.0, 2.0)
+  print("spread = {show(spread(p))}")
+  print("swap = {show(swap(p))}")
+end

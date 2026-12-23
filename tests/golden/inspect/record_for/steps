@@ -1,0 +1,12 @@
+# One click turns the strength on: the course has the strength of `gloss` at each frame (0 to 1 in 200 ms, linear), and the
+# shader that reads the time is not in it, as its arguments do not change.
+glide: inspect --socket {socket} --json record do=click surface=bar-HEADLESS-1 node=0/0/0 png=false
+# `for=500ms` records 500 ms although nothing moves but the clock: the frames spread over it, and the picture changes.
+for_500: inspect --socket {socket} --json record for=500ms
+# A text `for` as on the command line, without a picture: the last frame is at 150 ms.
+for_text: inspect --socket {socket} --json record for=150ms png=false
+# `for` must be more than 0, at most 60 s, and a whole number of ms or a text of ms or s.
+zero: ! inspect --socket {socket} --json record for=0 png=false
+too_long: ! inspect --socket {socket} --json record for=2h png=false
+minutes: ! inspect --socket {socket} --json record for=61s png=false
+fraction: ! inspect --socket {socket} --json record for=1.5 png=false

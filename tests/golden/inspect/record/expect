@@ -1,0 +1,48 @@
+# A click that opens a panel (its fade is 200 ms, its frames at 16 ms steps): 12 frames by default, the first before the click
+# (0 ms), the last at rest (208 ms). The panel is the surface that changes.
+step:open_json . changed = true
+step:open_json . frames[0] = 0
+step:open_json . frames[11] = 208
+step:open_json . duration = 208
+step:open_json . surfaces[0].surface = "panel-1"
+# The panel is one entry of the course: its text appears only with it (#187).
+step:open_json . course[0].surface = "panel-1"
+step:open_json . course[0].node = "0"
+step:open_json . course[0].values.opacity[0] = null
+step:open_json . course[1] = absent
+# A popup opens without motion: two frames, both at 0 ms, and the popup is the surface.
+step:menu_four . frames = [0, 0]
+step:menu_four . surfaces[0].surface = "popup-1"
+# A label that changes at once: two frames, before and after, at 0 ms. The texts after the label move with its new width, so
+# the region of the change reaches to the right of the label (checked by the picture, not by `expect`).
+step:label . frames = [0, 0]
+step:label . duration = 0
+# A colour that eases, with 4 frames (ADR 0085 choice): the first before, the last at rest, and two between, each one the
+# sample nearest to an even share of the rest time.
+step:tone . frames = [0, 64, 144, 208]
+step:tone . duration = 208
+# A colour is no entry of the course, but what is painted changes, so `changed` is true without a picture too (#187).
+step:tone . changed = true
+step:tone . course = []
+# A click that changes nothing: `changed` is false and there is no picture.
+step:nothing . changed = false
+step:nothing . duration = 0
+# Sliding (#187): `slider` glides from 4 px to 104 px in 200 ms on a linear curve, so x is 4 + 0.5 * t at each frame (t in ms
+# from the click); the frame at rest is 208 ms. Its child moves with it, so it is not in the course; `idle` and `idle-2` rest.
+step:slide_json . frames = [0, 16, 32, 64, 80, 96, 112, 128, 144, 176, 192, 208]
+# The whole course: `slider` and the row of `appear` (its `w` grows with `appear`), and nothing else. The child of `slider`, `idle`
+# and `idle-2` are not in it; `appear` is listed with its box and its opacity from nothing to 1 (null where it is not shown).
+step:slide_json . course = [{"surface": "bar-HEADLESS-1", "node": "0/0/1", "id": "slider", "type": "Box", "from": 0, "to": 208, "values": {"x": [4, 12, 20, 36, 44, 52, 60, 68, 76, 92, 100, 104]}}, {"surface": "bar-HEADLESS-1", "node": "0/0/2", "type": "Row", "from": 0, "to": 208, "values": {"w": [27, 76, 76, 76, 76, 76, 76, 76, 76, 76, 76, 76]}}, {"surface": "bar-HEADLESS-1", "node": "0/0/2/1", "id": "appear", "type": "Text", "from": 16, "to": 208, "values": {"h": [null, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18], "opacity": [null, 0.016, 0.077, 0.422, 0.614, 0.749, 0.841, 0.905, 0.947, 0.992, 0.999, 1.0], "w": [null, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49], "x": [null, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31], "y": [null, 39, 39, 39, 39, 39, 39, 39, 39, 39, 39, 39]}}]
+# `appear` is an `if`: it is not shown at 0 ms, it starts at 16 ms, and it is shown at rest with opacity 1.
+step:slide_json #appear from = 16
+step:slide_json #appear to = 208
+step:slide_json #appear values.opacity[0] = null
+step:slide_json #appear values.opacity[11] = 1.0
+# `appear` leaves (#187): its `exiting` run keeps it shown from 0 to 192 ms, its opacity going from 1 to nothing; at rest it is gone
+# (null). `slider` glides back from 104 px to 4 px.
+step:slide_back #appear from = 0
+step:slide_back #appear to = 192
+step:slide_back #appear values.opacity[0] = 1.0
+step:slide_back #appear values.opacity[11] = null
+step:slide_back #slider values.x[0] = 104
+step:slide_back #slider values.x[11] = 4

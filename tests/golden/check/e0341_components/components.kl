@@ -1,0 +1,8 @@
+-- E0341: a component or a swizzle the vector does not have.
+pub fn main()
+  let p = vec2(1.0, 2.0)
+  print("z = {show(p.z)}")
+  print("bad = {show(p.xa)}")
+  print("long = {show(p.xyzwx)}")
+  print("ok = {show(p.yx)}")
+end

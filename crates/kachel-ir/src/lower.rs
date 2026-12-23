@@ -35,6 +35,7 @@ pub fn lower(analysis: &Analysis) -> Program {
         components: Vec::new(),
         sources: Vec::new(),
         shaders: analysis.shaders.clone(),
+        shader_functions: Vec::new(),
         images: analysis.images.clone(),
         root_dir: analysis.root_dir.clone(),
         fonts: analysis.fonts.clone(),
@@ -115,6 +116,23 @@ pub fn lower(analysis: &Analysis) -> Program {
             program.inits.push((global_of[g].expect("the init order holds lets only"), g));
         }
     }
+    // The shader functions of the program, each named by its call (ADR 0083, M8-07).
+    let mut shader_functions = Vec::new();
+    for pkg in analysis.packages.iter() {
+        for call in pkg.model.shader_calls.values() {
+            if let Some(function) = call.function {
+                shader_functions.push(crate::wgsl::ShaderFunction {
+                    name: call.path.clone(),
+                    function,
+                    use_: call.use_,
+                    params: call.params.clone(),
+                    callee: call.callee.clone().unwrap_or(Ty::Unit),
+                    site: call.site.clone(),
+                });
+            }
+        }
+    }
+    program.shader_functions = crate::wgsl::shader_functions(shader_functions);
     // A top-level let whose initializer reads a zero-argument source is a source itself (ADR 0027).
     for &(global, init) in &program.inits {
         if let Some(native) = source_initializer(&program.functions, init) {
@@ -735,8 +753,16 @@ impl<'a> Lowerer<'a> {
             let kind = ExprKind::Variant { enum_id: arg_enum, tag: *variant, args: vec![label, value] };
             items.push(Expr { ty: arg_ty.clone(), span, kind });
         }
-        let path = self.expr(&args[0]);
         let span = self.span(&e.span);
+        // A function is named by its string `fn NAME` (ADR 0083): its name is not a value of the program.
+        let path = match &call.function {
+            Some(_) => Expr {
+                ty: Ty::Str,
+                span: span.clone(),
+                kind: ExprKind::Str(vec![crate::StrPart::Text(call.path.as_str().into())]),
+            },
+            None => self.expr(&args[0]),
+        };
         let list = Expr { ty: Ty::Array(Box::new(arg_ty)), span: span.clone(), kind: ExprKind::Array(items) };
         let mut fields = vec![path, list];
         if call.use_ == kachel_shader::Use::Effect {
@@ -763,7 +789,7 @@ impl<'a> Lowerer<'a> {
     /// `target = value` or `target op= value` (SPEC 4). A name is stored directly. A place below a name (a field or
     /// an element) becomes an update of the variable: the indexes are evaluated first, into slots, then the value.
     fn assign(&mut self, target: &AExpr, op: AssignOp, value: &AExpr, span: &Range<usize>, stmts: &mut Vec<Stmt>) {
-        // A write of a state is a write of its cell (SPEC 10.2); a state is never a place with steps.
+        // A write of a whole state is a write of its cell (SPEC 10.2); a part of one is written below.
         if let AKind::Name(name) = &target.kind {
             if let Some(Res::Local(binding)) = self.model.res[target.id.0 as usize].clone() {
                 if self.signal_ids.contains(&binding) {
@@ -790,14 +816,18 @@ impl<'a> Lowerer<'a> {
                 }
             }
         }
-        let (slot, root_ty, steps) = self.place(target, stmts);
+        let (mut slot, root_ty, steps) = self.place(target, stmts);
+        let state = self.state_of_place(target);
         let rhs = self.expr(value);
-        let new_value = match op {
+        let mut new_value = match op {
             AssignOp::Set => rhs,
             AssignOp::Compound(bin) => {
                 // The current value of the place, read through the same path.
-                let mut current =
-                    Expr { ty: root_ty.clone(), span: self.span(&target.span), kind: ExprKind::Local(slot) };
+                let root = match &state {
+                    Some((cell, ..)) => ExprKind::Signal(*cell),
+                    None => ExprKind::Local(slot),
+                };
+                let mut current = Expr { ty: root_ty.clone(), span: self.span(&target.span), kind: root };
                 for step in &steps {
                     let kind = match &step.path {
                         PathStep::Field(label) => ExprKind::Field { base: Box::new(current), label: label.clone() },
@@ -819,11 +849,48 @@ impl<'a> Lowerer<'a> {
                 }
             }
         };
+        // A field or an element of a state (`pos.x += 1.0` in a handler): the new part is evaluated first, as it may write
+        // the state itself; then the cell is read into a temporary, the part is replaced there, and the whole value is
+        // written back (SPEC 10.2).
+        if let Some((cell, ty, _)) = &state {
+            let part = self.temp();
+            let (part_ty, part_span) = (new_value.ty.clone(), new_value.span.clone());
+            stmts.push(Stmt::Let { slot: part, value: new_value });
+            new_value = Expr { ty: part_ty, span: part_span, kind: ExprKind::Local(part) };
+            slot = self.temp();
+            let whole = Expr { ty: ty.clone(), span: self.span(span), kind: ExprKind::Signal(*cell) };
+            stmts.push(Stmt::Let { slot, value: whole });
+        }
         if steps.is_empty() {
             stmts.push(Stmt::Assign { slot, value: new_value });
         } else {
             let path = steps.into_iter().map(|s| s.path).collect();
             stmts.push(Stmt::Update { slot, root: root_ty.clone(), path, value: new_value, span: self.span(span) });
+            if let Some((state_slot, _, name)) = state {
+                let value = Expr { ty: root_ty, span: self.span(span), kind: ExprKind::Local(slot) };
+                stmts.push(Stmt::WriteState { slot: state_slot, value, name, span: self.span(span) });
+            }
+        }
+    }
+
+    /// The state that a place below a name is in (`pos.x` of a `state pos`): its cell's slot, its type and its name.
+    /// `None` for a place that is not below a state.
+    fn state_of_place(&mut self, target: &AExpr) -> Option<(usize, Ty, Rc<str>)> {
+        let mut e = target;
+        loop {
+            match &e.kind {
+                AKind::Member { base, .. } | AKind::Index { base, .. } => e = base,
+                AKind::Name(name) => {
+                    let Some(Res::Local(binding)) = self.model.res[e.id.0 as usize].clone() else { return None };
+                    if !self.signal_ids.contains(&binding) {
+                        return None;
+                    }
+                    let top = self.top();
+                    let slot = self.local_slot(binding, top);
+                    return Some((slot, self.ty(e.id), label(name)));
+                }
+                _ => return None,
+            }
         }
     }
 
@@ -1593,6 +1660,10 @@ impl<'a> Lowerer<'a> {
                     tag,
                     args: args.iter().map(|a| self.expr(a)).collect(),
                 },
+                // A vector maker takes its components from the arguments in order (ADR 0084).
+                Some(Res::Builtin(Builtin::Vec2 | Builtin::Vec3 | Builtin::Vec4)) => {
+                    ExprKind::Vector { args: args.iter().map(|a| self.expr(a)).collect() }
+                }
                 // `assert(cond)` names its condition in the panic message (SPEC 7, E0504).
                 Some(Res::Builtin(Builtin::Assert)) if args.len() == 1 => {
                     let arg = &args[0];

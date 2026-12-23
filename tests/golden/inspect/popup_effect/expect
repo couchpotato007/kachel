@@ -1,0 +1,104 @@
+# Ring (ADR 0083, point 9, #195): the popup with the effect opens below its box at y 39, as its content would without
+# the effect. Its surface is the content (60 x 52, the same `size` as without an effect) with the 12px margin of its
+# effect.
+step:ring_start . surfaces.popup-1.position = {"x": 0, "y": 39}
+step:ring_start . surfaces.popup-1.size.w = 60
+step:ring_start . surfaces.popup-1.size.h = 52
+step:ring_start . surfaces.popup-1.margin = 12.0
+step:ring_start . surfaces.popup-1.grab = true
+# The root of the popup has the effect with its margin; the box inside it is at the content's origin with its own
+# bounds.
+step:ring_start_node #ring bounds.w = 60.0
+step:ring_start_node #ring bounds.h = 52.0
+step:ring_start_node #ring effect.margin = 12.0
+step:ring_start_node #ring_box bounds.x = 0.0
+step:ring_start_node #ring_box bounds.y = 0.0
+step:ring_start_node #ring_box bounds.w = 60.0
+step:ring_start_node #ring_box bounds.h = 30.0
+# `starting` (ADR 0079): the amount glides from 0 to 1 over 200 ms on the fake clock. 50 ms in, it is a quarter of the
+# way.
+step:ring_start_node #ring effect.params.amount = 0.0
+step:ring_start_node #ring animations[0].property = "effect.amount"
+step:ring_t50 #ring effect.params.amount = 0.25
+step:ring_t50 #ring animations[0].progress = 0.25
+step:ring_t50 #ring effect.margin = 12.0
+# Settled: the amount is 1.0 and no animation is left; the margin stays.
+step:ring_settled #ring effect.params.amount = 1.0
+step:ring_settled #ring animations = absent
+step:ring_settled . surfaces.popup-1.margin = 12.0
+# The pointer enters the box: the hover is on it, and the box's `on_hover` ran (`moved` is "in").
+step:ring_enter . hovered = ["0", "0/0", "0/0/0"]
+step:ring_entered . surfaces.bar-HEADLESS-1.root.state.moved = "in"
+# The pointer in the margin hovers nothing: the margin is no hover of the popup's nodes (`moved` is "out" after the
+# box).
+step:ring_margin_move . hovered = []
+step:ring_margin_tree . surfaces.bar-HEADLESS-1.root.state.moved = "out"
+# A press inside the box runs its handler and dismisses nothing: `hits` is 1 and the popup stays.
+step:ring_inside . clicked = "0/0/0"
+step:ring_inside_tree . surfaces.bar-HEADLESS-1.root.state.hits = 1
+step:ring_inside_tree . surfaces.popup-1.grab = true
+# A press at the content's point (5, 5) is on the box: `hits` is 2, and the popup stays.
+step:ring_point_tree . surfaces.bar-HEADLESS-1.root.state.hits = 2
+step:ring_point_tree . surfaces.popup-1.grab = true
+# A press in the margin is a press outside: the popup is dismissed, its `on_dismiss` ran (log "r"), and no node got it.
+step:ring_margin_press . dismissed = ["popup-1"]
+step:ring_margin_press . clicked = null
+step:ring_margin_press . hovered = absent
+# `exiting` (ADR 0079): the popup leaves as a ghost. 50 ms in, the amount is three quarters of the way from 1 to 0, and
+# the surface keeps its margin while it leaves.
+step:ring_leaving #ring effect.params.amount = 0.75
+step:ring_leaving #ring animations[0].progress = 0.25
+step:ring_leaving . surfaces.popup-1.margin = 12.0
+step:ring_gone . surfaces.popup-1 = absent
+step:ring_gone . surfaces.bar-HEADLESS-1.root.state.log = "r"
+# Plain (the same popup without an effect): its content has the same bounds, and it has no margin.
+step:plain_tree . surfaces.popup-2.position = {"x": 26.5, "y": 39}
+step:plain_tree . surfaces.popup-2.size.w = 60
+step:plain_tree . surfaces.popup-2.size.h = 52
+step:plain_tree . surfaces.popup-2.margin = absent
+step:plain_node #plain_box bounds.x = 0.0
+step:plain_node #plain_box bounds.y = 0.0
+step:plain_node #plain_box bounds.w = 60.0
+step:plain_node #plain_box bounds.h = 30.0
+step:plain_node #plain effect = absent
+# A press outside the grabbing plain popup dismisses it, and is consumed: no handler of the bar ran.
+step:plain_out . dismissed = ["popup-2"]
+step:plain_out . clicked = null
+step:plain_gone . surfaces.popup-2 = absent
+step:plain_gone . surfaces.bar-HEADLESS-1.root.state.log = "rp"
+# Nested: a popup of the ring popup (`sub_menu`, parented to it, placed Right of its content) has no effect, so no
+# margin.
+step:ring_again . surfaces.popup-3.position = {"x": 0, "y": 39}
+step:ring_again . surfaces.popup-3.margin = 12.0
+step:nested_tree . surfaces.popup-4.parent = "popup-3"
+step:nested_tree . surfaces.popup-4.position = {"x": 60, "y": 13}
+step:nested_tree . surfaces.popup-4.size.w = 56
+step:nested_tree . surfaces.popup-4.size.h = 26
+step:nested_tree . surfaces.popup-4.margin = absent
+step:nested_tree . surfaces.popup-4.grab = true
+# A press in the margin of the ring dismisses it and the nested popup, the nested one first (log "n" before "r").
+step:nested_margin . dismissed = ["popup-4", "popup-3"]
+step:nested_leaving . surfaces.popup-3.margin = 12.0
+step:nested_gone . surfaces.popup-3 = absent
+step:nested_gone . surfaces.popup-4 = absent
+step:nested_gone . surfaces.bar-HEADLESS-1.root.state.log = "rpnr"
+# The right edge: the popup under the box at the right edge is moved left into the output (x 1860 + 60 = 1920), and its
+# margin reaches past the edge of the output.
+step:edge_tree . surfaces.popup-5.position = {"x": 1860, "y": 39}
+step:edge_tree . surfaces.popup-5.size.w = 60
+step:edge_tree . surfaces.popup-5.size.h = 30
+step:edge_tree . surfaces.popup-5.margin = 12.0
+step:close_edge . dismissed = ["popup-5"]
+# The bottom edge: the popup under the box at the bottom row has no room below (1059 + 30 > 1080), so it flips above the
+# box, its content at y 1011 to 1041: on the output.
+step:foot_tree . surfaces.popup-6.position = {"x": 0, "y": 1011}
+step:foot_tree . surfaces.popup-6.size.h = 30
+step:foot_tree . surfaces.popup-6.margin = 12.0
+step:close_foot . dismissed = ["popup-6"]
+# Effect only in `hover`: the popup has no effect at rest, and its surface has the margin from the start.
+step:hover_tree . surfaces.popup-7.position = {"x": 72, "y": 39}
+step:hover_tree . surfaces.popup-7.size.w = 60
+step:hover_tree . surfaces.popup-7.margin = 12.0
+step:hover_node #hover_only effect = absent
+step:hover_node #hover_box bounds.w = 60.0
+step:hover_node #hover_box bounds.h = 30.0

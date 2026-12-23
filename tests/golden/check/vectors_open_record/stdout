@@ -1,0 +1,6 @@
+open.kl:13:32: error[E0301]: expected {x: a, y: a | r}, found Vec2 where num a
+  label at 3:11: {x: a, y: a | r} expected because of this parameter
+  note: a record with the fields `x`, `y`, `z` or `w` is not a vector: a parameter that is a vector needs its type, `v: Vec2`
+open.kl:14:28: error[E0301]: expected {yx: a | r}, found Vec2
+  label at 7:9: {yx: a | r} expected because of this parameter
+  note: a record with the fields `x`, `y`, `z` or `w` is not a vector: a parameter that is a vector needs its type, `v: Vec2`

@@ -15,6 +15,7 @@ use kachel_render::{font_system, DrawList, FontSystem, Frame, Measure, RenderErr
 use crate::backend::{BackendEvent, Display, PanelDesc, PopupDesc, SurfaceBackend, SurfaceDesc, SurfaceId};
 use crate::frame_log::{thread_cpu_us, FrameLog};
 use crate::message::{BarChange, BarId, Commit, KeyPress, ToProgram, ToRender};
+use crate::motion::Motion;
 use crate::positioner;
 use crate::render_tree::{Drawn, Exit, Reason, RenderTree, TextureUse};
 use crate::{popup_size, same_popup_size, Align, Bounds, Kind, Node, NodeData, Placement};
@@ -70,6 +71,7 @@ enum Place {
         placement: Placement,
         align: Align,
         offset: f32,
+        margin: f32,
     },
     Panel(PanelDesc),
 }
@@ -98,7 +100,7 @@ impl Place {
     /// The popup description of the surface, in its parent's coordinates at `position`; None for a panel.
     fn popup(&self, parent: SurfaceId, (x, y): (f32, f32)) -> Option<PopupDesc> {
         match self {
-            Place::Popup { grab, anchor, placement, align, offset } => Some(PopupDesc {
+            Place::Popup { grab, anchor, placement, align, offset, margin } => Some(PopupDesc {
                 parent,
                 x,
                 y,
@@ -107,6 +109,7 @@ impl Place {
                 placement: *placement,
                 align: *align,
                 offset: *offset,
+                margin: *margin,
             }),
             Place::Panel(_) => None,
         }
@@ -721,7 +724,8 @@ impl<B: SurfaceBackend> RenderSide<B> {
         }
         let open = &self.open[at];
         let (id, desc, origin) = (open.id, open.desc.clone(), open.origin);
-        let requests = open.view.root().map_or_else(Vec::new, |root| popups_of(root, width, height, false));
+        let requests =
+            open.view.root().map_or_else(Vec::new, |root| popups_of(root, open.view.motion(), width, height, false));
         self.sync_popups(id, desc, origin, requests);
         true
     }
@@ -951,12 +955,14 @@ impl<B: SurfaceBackend> RenderSide<B> {
         open.desc.width = width;
         open.desc.height = height;
         let scale = open.desc.scale;
-        let Some(drawn) = open.view.finish_child(node, (width, height, scale), &mut self.fonts, &mut self.measure)
+        let margin = open.desc.popup.as_ref().map_or(0.0, |popup| popup.margin);
+        let Some(drawn) =
+            open.view.finish_child(node, (width, height, scale), margin, &mut self.fonts, &mut self.measure)
         else {
             self.fail(RenderError::EmptyFrame { width: width as u32, height: height as u32, scale });
             return;
         };
-        let requests = popups_of(&drawn.node, width, height, true);
+        let requests = popups_of(&drawn.node, self.open[index].view.motion(), width, height, true);
         let id = self.open[index].id;
         if self.present_drawn(index, &drawn).is_none() {
             self.open[index].view.not_shown(drawn.node);
@@ -1081,7 +1087,7 @@ impl<B: SurfaceBackend> RenderSide<B> {
             }
             let open = &mut self.open[at];
             note_duplicate_ids(&mut self.warned_ids, &open.name, &drawn.node);
-            let requests = popups_of(&drawn.node, width, height, true);
+            let requests = popups_of(&drawn.node, open.view.motion(), width, height, true);
             let (id, origin, desc) = (open.id, open.origin, open.desc.clone());
             open.view.show(drawn);
             self.free_after_show(at);
@@ -1174,7 +1180,10 @@ impl<B: SurfaceBackend> RenderSide<B> {
         }
         let open = &self.open[at];
         let (id, desc, origin) = (open.id, open.desc.clone(), open.origin);
-        let requests = open.view.root().map_or_else(Vec::new, |root| popups_of(root, desc.width, desc.height, false));
+        let requests = open
+            .view
+            .root()
+            .map_or_else(Vec::new, |root| popups_of(root, open.view.motion(), desc.width, desc.height, false));
         self.sync_popups(id, desc, origin, requests);
         // The program drops the facts of the nodes that left when a ghost went or a popup closed (#142).
         if self.bar_counts(bar) != counts {
@@ -1255,7 +1264,8 @@ fn place_child(
         Kind::Popup { placement, align, offset } => {
             let at = positioner::place(anchor, (width, height), placement, align, offset, areas.0);
             let grab = data.handlers.dismiss;
-            (at, Place::Popup { grab, anchor, placement, align, offset })
+            let margin = popup_margin(&data.look);
+            (at, Place::Popup { grab, anchor, placement, align, offset, margin })
         }
         Kind::Panel { position, margin, keyboard, exclusive_zone } => {
             let at = positioner::place_panel(position, margin, (width, height), areas.1);
@@ -1285,17 +1295,28 @@ pub(crate) struct PopupRequest {
     exit: Option<Exit>,
 }
 
-/// The part of a popup desc that decides whether an open popup is kept (#119): everything but the anchor (see `sync_popups`).
-fn popup_key(popup: &PopupDesc) -> (SurfaceId, f32, f32, bool, Placement, Align, f32) {
-    (popup.parent, popup.x, popup.y, popup.grab, popup.placement, popup.align, popup.offset)
+/// The part of a popup desc that decides whether an open popup is kept (#119): everything but the anchor (see
+/// `sync_popups`). The margin is in it: a margin that changes resizes the surface (ADR 0083, point 2).
+fn popup_key(popup: &PopupDesc) -> (SurfaceId, f32, f32, bool, Placement, Align, f32, f32) {
+    (popup.parent, popup.x, popup.y, popup.grab, popup.placement, popup.align, popup.offset, popup.margin)
+}
+
+/// The margin of a popup's surface (ADR 0083, point 2): the largest `margin` of the effects of its root, in any of its
+/// states (its own props and each modifier block), rounded up to whole pixels. 0 without an effect. A running or
+/// leaving effect is one of these, so the surface keeps its size while the popup opens, hovers and closes.
+fn popup_margin(look: &crate::look::Look) -> f32 {
+    let margin = |props: &[(&'static str, crate::look::Plain)]| crate::paint::effect_margin(props);
+    let own = margin(&look.props);
+    let blocks = look.blocks.iter().map(|(_, props)| margin(props));
+    own.max(blocks.fold(0.0, f32::max)).ceil()
 }
 
 /// The popups of a laid-out surface of `width` x `height`, in tree order. `with_nodes` asks for their nodes too: the
 /// program path sends them, a surface drawn without the program does not (#143).
-fn popups_of(node: &Node, width: f32, height: f32, with_nodes: bool) -> Vec<PopupRequest> {
+fn popups_of(node: &Node, motion: &Motion, width: f32, height: f32, with_nodes: bool) -> Vec<PopupRequest> {
     let mut out = Vec::new();
     let surface = Bounds { x: 0.0, y: 0.0, w: width, h: height };
-    popups_in(node, None, surface, true, node.exiting, with_nodes, &mut out);
+    popups_in(node, motion, None, surface, true, node.exiting, with_nodes, &mut out);
     out
 }
 
@@ -1305,6 +1326,7 @@ fn popups_of(node: &Node, width: f32, height: f32, with_nodes: bool) -> Vec<Popu
 /// ghost may be the component that builds it (#125).
 fn popups_in(
     node: &Node,
+    motion: &Motion,
     anchor: Option<Bounds>,
     surface: Bounds,
     root: bool,
@@ -1314,7 +1336,7 @@ fn popups_in(
 ) {
     let exiting = exiting || node.exiting;
     if node.data.kind.is_own_surface() && !root {
-        let exit = exiting.then(|| Exit::of(node));
+        let exit = exiting.then(|| Exit::of(node, motion));
         let child = with_nodes.then(|| {
             let mut child = node.clone();
             child.exiting = exiting;
@@ -1329,7 +1351,7 @@ fn popups_in(
         _ => Some(node.painted),
     };
     for child in &node.children {
-        popups_in(child, below, surface, false, exiting, with_nodes, out);
+        popups_in(child, motion, below, surface, false, exiting, with_nodes, out);
     }
 }
 

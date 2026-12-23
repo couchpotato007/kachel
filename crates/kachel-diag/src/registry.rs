@@ -1352,21 +1352,30 @@ Corrected: the expression is complete.
         explain: "\
 E0338: a shader parameter is missing, unknown or of the wrong type
 
-The record of `Shader(PATH, PARAMS)` must give every field of the file's `Params` struct, with the type the field
-takes: `f32` a `float` or a `Length`, `i32` an `int`, `u32` a `bool`, `vec4f` a `Color`. A field the struct does not
-have is named with the closest name. A missing parameter is reported at the record (at the call when there is no
-record).
+`Shader(NAME, PARAMS)` with a Kachel function takes a record that gives each parameter of the function's `p` once, with
+the type it has there: a `float` or a `Length`, an `int`, a `bool`, a `Color` or a vector. A parameter the function does
+not have is named with the closest name. A missing parameter is reported at the record (at the call when there is no record).
+A WGSL file (`Shader(PATH, PARAMS)`) is the same: the record must give every field of the file's `Params` struct, with
+`f32` a float or a Length, `i32` an int, `u32` a bool and `vec4f` a Color.
 
-Wrong: `strenght` is not a parameter of the file, and `strength` takes a float, not a Color.
+Wrong: `tint` is missing, and `strength` takes a float, not a Color.
 
-    component Panel()
-      Box { paint = [Shader(\"gloss.wgsl\", {strength = #ff0000ff, strenght = 1.0})] }
+    fn gloss(input, p: {strength: float, tint: Vec4})
+      p.tint * p.strength
     end
 
-Corrected: the names and types of `Params`.
+    component Panel()
+      Box { paint = [Shader(gloss, {strength = #ff0000ff})] }
+    end
+
+Corrected: each parameter, with its type.
+
+    fn gloss(input, p: {strength: float, tint: Vec4})
+      p.tint * p.strength
+    end
 
     component Panel()
-      Box { paint = [Shader(\"gloss.wgsl\", {strength = 0.5, tint = #ff0000ff})] }
+      Box { paint = [Shader(gloss, {strength = 0.5, tint = #ff0000ff})] }
     end
 ",
     },
@@ -1376,22 +1385,97 @@ Corrected: the names and types of `Params`.
         explain: "\
 E0339: a shader call is written in a form that is not allowed
 
-`Shader` takes a string literal without interpolation as its path, optionally a record literal as its parameters, and
-it is always called: `Shader(\"file.wgsl\")` or `Shader(\"file.wgsl\", {...})`. A computed path, a parameter that is
-not a record literal, the wrong number of arguments and a bare `Shader` are refused. `Image` is called the same way,
-with a path of any kind and an options record literal: `Image(PATH)` or `Image(PATH, {slice = 6px, fit = Cover})` (#175).
+`Shader` takes as its first argument the name of a top-level function (ADR 0083), or a string literal without
+interpolation that names a WGSL file. It takes an optional record literal of parameters, and it is always called:
+`Shader(gloss)`, `Shader(gloss, {...})`, `Shader(\"file.wgsl\")` or `Shader(\"file.wgsl\", {...})`. A variable or a
+computed string as the first argument, a parameter that is not a record literal, the wrong number of arguments and a
+bare `Shader` are refused. `Image` is called the same way, with a path of any kind and an options record literal:
+`Image(PATH)` or `Image(PATH, {slice = 6px, fit = Cover})` (#175).
 
-Wrong: the path is a variable, and `Shader` is not called.
+Wrong: the function is held in a variable, and `Shader` takes it from there.
+
+    fn gloss(input, p: {strength: float, tint: Vec4})
+      p.tint * p.strength
+    end
 
     component Panel()
-      let name = \"gloss.wgsl\"
+      let name = gloss
       Box { paint = [Shader(name, {strength = 0.5, tint = #ff0000ff})] }
     end
 
-Corrected: the path is written in the call.
+Corrected: the name of the function is written in the call.
+
+    fn gloss(input, p: {strength: float, tint: Vec4})
+      p.tint * p.strength
+    end
 
     component Panel()
-      Box { paint = [Shader(\"gloss.wgsl\", {strength = 0.5, tint = #ff0000ff})] }
+      Box { paint = [Shader(gloss, {strength = 0.5, tint = #ff0000ff})] }
+    end
+",
+    },
+    CodeInfo {
+        code: "E0345",
+        title: "a Kachel function is not a shader",
+        explain: "\
+E0345: a Kachel function is not a shader
+
+A shader written in Kachel is a top-level function named in `Shader(NAME, PARAMS)` (ADR 0083). It takes `(input)` or
+`(input, p)` and returns a `Vec4`, premultiplied. Its input may read only `pos`, `size`, `scale`, `time` and `pointer`.
+`content` is read by an effect only, so a paint that reads it is refused, at the call, with the function's line as a
+label. `content` is the picture under the effect: `input.content(p)` samples it at a point, and a helper may be given
+it. A function that does not have that shape is refused at the call too, and the label at the function says what
+it takes or returns. A type variable of an enclosing generic function that is left in the shader is refused as well,
+and the shader needs a type written in its parameter.
+
+Wrong: `fade` takes three parameters.
+
+    fn fade(input, p, q)
+      vec4(1.0, 0.0, 0.0, 1.0)
+    end
+
+    component Panel()
+      Box { paint = [Shader(fade, {})] }
+    end
+
+Corrected: a shader takes the input and the parameters, and returns a `Vec4`.
+
+    fn fade(input, p)
+      vec4(1.0, 0.0, 0.0, 1.0) * p.strength
+    end
+
+    component Panel()
+      Box { paint = [Shader(fade, {strength = 0.5})] }
+    end
+",
+    },
+    CodeInfo {
+        code: "E0346",
+        title: "a Kachel shader uses what the GPU subset does not have",
+        explain: "\
+E0346: a Kachel shader uses what the GPU subset does not have
+
+The function that a `Shader` call makes a paint is translated to WGSL, and the translation takes a part of the language
+(ADR 0083, point 7): numbers, booleans, `Length`, `Color`, vectors, records, tuples, enums without a payload, `let`,
+`var`, `if`, `match`, `while`, `for` over a `range`, functions, and all of `std/math`. A string, an array, a map, an enum
+with a payload (`Option`, `Result`), a closure, a recursion, a loop without an end, `try`, `print`, a state and a service
+cannot run there. The expression that uses one is named, and the shader is not drawn.
+
+A function value is refused unless it is `content`, the picture of an effect: that is the one function value the
+GPU has, and it is a name, not a value. So a named function or a lambda that is handed to a helper, an `if` between
+function values, a helper that returns a function value, and a `var` that is assigned a function value are refused.
+
+Wrong: a string is built in a shader.
+
+    fn gloss(input, p)
+      let label = \"gloss\"
+      p.tint
+    end
+
+Corrected: the shader computes numbers and vectors only; a string belongs to the program outside the shader.
+
+    fn gloss(input, p)
+      p.tint
     end
 ",
     },
@@ -1413,6 +1497,97 @@ Wrong: the file has only `effect`, and it is used as a paint.
 Corrected: a paint has the function `paint`.
 
     fn paint(in: Input, p: Params) -> vec4f { ... }
+",
+    },
+    CodeInfo {
+        code: "E0341",
+        title: "a vector has no such component",
+        explain: "\
+E0341: `Vec2` has no component `z`
+
+A vector has the components `x`, `y`, `z` and `w` of its size: `Vec2` has `x` and `y`, `Vec3` has `x`, `y` and `z`,
+`Vec4` has all four. A swizzle takes 1 to 4 of them in any order and any repetition (`v.yx`, `v.xx`, `v.wzyx`); a
+swizzle of one letter is a `float`, of two to four letters a vector. A letter the vector does not have, or another
+letter, is this error. The note lists the components the vector has.
+
+Wrong: `z` of a `Vec2`.
+
+    let p = vec2(1.0, 2.0)
+    print(show(p.z))
+
+Corrected: a `Vec3` has `z`.
+
+    let q = vec3(1.0, 2.0, 3.0)
+    print(show(q.z))
+",
+    },
+    CodeInfo {
+        code: "E0342",
+        title: "a vector maker is given the wrong number of components",
+        explain: "\
+E0342: `vec3` needs 3 components, found 2
+
+A maker takes exactly as many components as its vector has. Each argument is a `float` or a vector, and its components
+count: `vec3(1.0, 2.0, 3.0)`, `vec3(xy, 3.0)` and `vec3(1.0, yz)` are all three. `vec4` may also take one `Color`, which
+gives four components (premultiplied). The message says how many components the call gives and how many it needs, and
+the note lists the forms that are allowed.
+
+Wrong: two components for a `Vec3`.
+
+    let v = vec3(1.0, 2.0)
+
+Corrected: give the third component, or make a `Vec2` instead.
+
+    let v = vec3(1.0, 2.0, 0.0)
+",
+    },
+    CodeInfo {
+        code: "E0343",
+        title: "a vector is used where it cannot be",
+        explain: "\
+E0343: a vector maker is only called, or a swizzle is not assigned
+
+`vec2`, `vec3` and `vec4` make a vector when they are called: `vec2(1.0, 2.0)`. They have no value of their own, so
+`let f = vec2` is this error: write the function you need, such as `fn(x, y) vec2(x, y) end`. Also refused: an
+assignment to a swizzle of several letters (`p.xy = ...`). A single component is assigned (`p.x = 1.0`), in a `var`
+or in a `state`, also deep (`p.pos.x = 1.0`).
+
+Wrong: the maker as a value, and a swizzle assigned.
+
+    let make = vec2
+    p.xy = vec2(3.0, 4.0)
+
+Corrected: a closure that calls the maker, and one component at a time.
+
+    let make = fn(x: float, y: float) vec2(x, y) end
+    p.x = 3.0
+    p.y = 4.0
+",
+    },
+    CodeInfo {
+        code: "E0344",
+        title: "the size of a vector is not known where a vector function is called",
+        explain: "\
+E0344: the size of the vector is not known here
+
+Some functions of `std/math` have a form for each vector size: `length`, `normalize`, `distance` and `dot` take a `Vec2`,
+a `Vec3` or a `Vec4`. The call takes the form of the vector among its arguments. Where no argument is known to be a
+vector, the size is not known, and the call cannot be typed: write the type of the parameter, `v: Vec2`. These functions
+have no number form either, so as a value they stand for nothing: write a function that takes the vector.
+
+Wrong: the parameter `v` has no type, and `length` is used as a value.
+
+    fn size(v)
+      math.length(v)
+    end
+    let f = math.length
+
+Corrected: the parameter has its type, and the value is a function that takes the vector.
+
+    fn size(v: Vec2)
+      math.length(v)
+    end
+    let f = fn(v: Vec2) math.length(v) end
 ",
     },
     CodeInfo {
@@ -2771,6 +2946,26 @@ animation really is long.
 ",
     },
     CodeInfo {
+        code: "E0036",
+        title: "`record` needs a fake clock",
+        explain: "\
+E0036: `record` needs a fake clock: run with `--fake time=FILE`
+
+`record` (ADR 0085) takes the frames of an animation from the fake clock: the clock moves only when the inspector moves it,
+so the same action gives the same film strip on every run. On a real clock the shell moves on by itself, and the frames
+would differ from one run to the next. The action is not performed: nothing changes, and the error comes before it.
+
+Wrong: a shell started without a fake clock, and `record` on it.
+
+    inspect record do=click surface=bar-DP-1 node=0/0/2 --out strip.png
+
+Corrected: start the shell with a fake clock, and record on that.
+
+    kachel run --headless --inspect-socket PATH --fake time=clock.json main.kl
+    inspect record do=click surface=bar-HEADLESS-1 node=0/0/2 --out strip.png
+",
+    },
+    CodeInfo {
         code: "W0009",
         title: "shell.bar with a height below 1px",
         explain: "\
@@ -2833,9 +3028,10 @@ Corrected: make the directory readable, or move it out of the project.
 E0024: malformed command line
 
 `kachel` takes a subcommand, then its flags and arguments. A command line without a known subcommand, with a flag the
-subcommand does not take, or without a required argument prints E0024, then the usage, and exits with code 2. The
-same code is printed by `kachel explain CODE` for a code that is not registered (with exit code 1), and by
-`kachel inspect screenshot` without `--out`.
+subcommand does not take, or without a required argument prints E0024, then the parser's message, which names the
+argument (a mistyped one with a similar argument), and its usage, and exits with code 2. The same code is printed by
+`kachel explain CODE` for a code that is not registered (with exit code 1), and by `kachel inspect screenshot` without
+`--out`.
 
 Wrong: `chek` is not a subcommand.
 
@@ -2879,6 +3075,10 @@ Wrong: the program is correct, and the run still ends with E0026 (`KACHEL_LEAK_C
 
 Corrected: report the program and the command to the kachel repository. Until it is fixed, run without
 `KACHEL_LEAK_CHECK=1`.
+
+A second case: the WGSL that kachel generates from a Kachel shader function (ADR 0083) is refused by naga, the message
+says `the WGSL made from NAME is refused`. The program is correct and so is the function; the generator is at fault. Run
+`kachel dump --stage=wgsl PATH` to see the text, and report it with that text.
 ",
     },
     CodeInfo {

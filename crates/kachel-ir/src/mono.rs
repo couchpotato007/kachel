@@ -104,6 +104,19 @@ impl MonoProgram {
 
 /// Monomorphizes what is reached from the initializers (without the sources), the components and `entries`.
 pub fn monomorphize(program: &Program, entries: &[FnId]) -> MonoProgram {
+    let typed: Vec<(FnId, Option<Ty>)> = entries.iter().map(|function| (*function, None)).collect();
+    monomorphize_from(program, &typed, true)
+}
+
+/// Monomorphizes what one shader function reaches, at the type `callee` of its call (its type variables are matched
+/// against it, see `item_match`), so that a generic one has an instance per call type. No component is made, and an
+/// initializer only when a made body reads its global: a shader does not pay for the rest of the program (#198).
+pub(crate) fn monomorphize_shader(program: &Program, function: FnId, callee: &Ty) -> MonoProgram {
+    monomorphize_from(program, &[(function, Some(callee.clone()))], false)
+}
+
+/// The shared part: `whole` asks for the initializers and the components too, whether an entry reaches them or not.
+fn monomorphize_from(program: &Program, entries: &[(FnId, Option<Ty>)], whole: bool) -> MonoProgram {
     let (dynamic, polymorphic_recursion) = dynamic_functions(program);
     let read_globals = globals_of_dynamic(program, &dynamic);
     let mut mono = Mono {
@@ -120,35 +133,36 @@ pub fn monomorphize(program: &Program, entries: &[FnId]) -> MonoProgram {
         renames: HashMap::new(),
         next_slot: 0,
     };
-    let root =
-        |mono: &mut Mono, function: FnId| mono.instance(function, &Subst::new(), program.functions[function].body.span);
+    let root = |mono: &mut Mono, function: FnId, callee: Option<&Ty>| {
+        let s = callee.map_or_else(Subst::new, |t| mono.item_match(function, t));
+        mono.instance(function, &s, program.functions[function].body.span)
+    };
     // The initializers that are not sources, in order. An embedded let (see `is_embedded_let`) is made only when a made
-    // body reads its global, so a program that does not use it pays nothing for it.
+    // body reads its global, so a program that does not use it pays nothing for it. For a shader every let is made so.
+    let on_read = |function: FnId| !whole || is_embedded_let(program, function);
     let lets: Vec<(usize, FnId)> =
         program.inits.iter().filter(|(global, _)| program.source_of(*global).is_none()).copied().collect();
-    let mut made: Vec<Option<usize>> = lets
-        .iter()
-        .map(|(_, function)| (!is_embedded_let(program, *function)).then(|| root(&mut mono, *function)))
-        .collect();
+    let mut made: Vec<Option<usize>> =
+        lets.iter().map(|(_, function)| (!on_read(*function)).then(|| root(&mut mono, *function, None))).collect();
     // A generic component has no instance of its own: each use site makes the instance its props select (70-D).
     let entries = entries
         .iter()
-        .filter(|function| !is_generic_component(program, **function))
-        .map(|function| (*function, root(&mut mono, *function)))
+        .filter(|(function, _)| !is_generic_component(program, *function))
+        .map(|(function, callee)| (*function, root(&mut mono, *function, callee.as_ref())))
         .collect();
     let components = program
         .components
         .iter()
-        .filter(|component| !is_generic_component(program, component.function))
-        .map(|component| (component.name.clone(), root(&mut mono, component.function)))
+        .filter(|component| whole && !is_generic_component(program, component.function))
+        .map(|component| (component.name.clone(), root(&mut mono, component.function, None)))
         .collect();
     // Make the bodies, then the embedded initializers of the globals they read, until no new one is read.
     loop {
         mono.drain();
         let mut made_more = false;
         for (slot, (global, function)) in made.iter_mut().zip(&lets) {
-            if slot.is_none() && is_embedded_let(program, *function) && mono.read_globals.contains(global) {
-                *slot = Some(root(&mut mono, *function));
+            if slot.is_none() && on_read(*function) && mono.read_globals.contains(global) {
+                *slot = Some(root(&mut mono, *function, None));
                 made_more = true;
             }
         }
@@ -705,6 +719,7 @@ impl<'p> Mono<'p> {
             }
             K::Tuple(items) => K::Tuple(self.all(items, s)),
             K::Array(items) => K::Array(self.all(items, s)),
+            K::Vector { args } => K::Vector { args: self.all(args, s) },
             K::Index { base, index } => K::Index { base: self.boxed(base, s), index: self.boxed(index, s) },
             K::For { pat, iter, body } => {
                 K::For { pat: pat.clone(), iter: self.boxed(iter, s), body: self.boxed(body, s) }
@@ -958,6 +973,7 @@ pub(crate) fn children(e: &Expr) -> Vec<&Expr> {
         ExprKind::Native { args, .. }
         | ExprKind::Tuple(args)
         | ExprKind::Array(args)
+        | ExprKind::Vector { args }
         | ExprKind::Variant { args, .. } => args.iter().collect(),
         ExprKind::Index { base, index } => vec![&**base, &**index],
         ExprKind::For { iter, body, .. } => vec![&**iter, &**body],
@@ -1068,6 +1084,7 @@ fn head(kind: &ExprKind) -> String {
             format!("interp call {function} [{}]", types.join(", "))
         }
         ExprKind::Tuple(_) => "tuple".to_string(),
+        ExprKind::Vector { .. } => "vector".to_string(),
         ExprKind::Array(_) => "array".to_string(),
         ExprKind::Index { .. } => "index".to_string(),
         ExprKind::For { pat, .. } => format!("for {pat:?}"),
@@ -1118,6 +1135,7 @@ fn kind_lines(kind: &ExprKind, depth: usize, out: &mut Vec<String>, note: &dyn F
         ExprKind::Native { args, .. }
         | ExprKind::Tuple(args)
         | ExprKind::Array(args)
+        | ExprKind::Vector { args }
         | ExprKind::Variant { args, .. } => {
             args.iter().for_each(|a| expr_lines(a, depth, out, note));
         }
@@ -1312,6 +1330,7 @@ fn for_each_child_mut(e: &mut Expr, f: &mut dyn FnMut(&mut Expr)) {
         ExprKind::Native { args, .. }
         | ExprKind::Tuple(args)
         | ExprKind::Array(args)
+        | ExprKind::Vector { args }
         | ExprKind::Variant { args, .. } => {
             for a in args {
                 f(a);

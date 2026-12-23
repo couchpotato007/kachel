@@ -1,0 +1,8 @@
+counts.kl:4:11: error[E0342]: `vec3` needs 3 components, found 2
+  label at 4:11: `vec3(x, y, z)`, `vec3(xy, z)`, `vec3(x, yz)` or `vec3(xyz)`: each part a `float` or a vector
+counts.kl:5:11: error[E0342]: `vec2` needs 2 components, found 3
+  label at 5:11: `vec2(x, y)` or `vec2(xy)`: each part a `float` or a vector
+counts.kl:6:11: error[E0342]: `vec4` needs 4 components, found 3
+  label at 6:11: `vec4(x, y, z, w)`, `vec4(xyz, w)`, `vec4(xy, zw)`, `vec4(xyzw)` or `vec4(color)`
+counts.kl:8:11: error[E0342]: `vec4` needs 4 components, found 5
+  label at 8:11: `vec4(x, y, z, w)`, `vec4(xyz, w)`, `vec4(xy, zw)`, `vec4(xyzw)` or `vec4(color)`

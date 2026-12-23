@@ -1,0 +1,15 @@
+-- A shader of another package must be `pub`: `looks.hidden` is E0208. A lambda is not a shader function:
+-- the first argument of `Shader` must be a name of a function, E0339.
+import "geo/looks"
+
+component Hidden()
+  Box { paint = [Shader(looks.hidden, {strength = 0.5})] }
+end
+
+component Lambda()
+  Box { paint = [Shader(fn(input, p) vec4(1.0, 0.0, 0.0, 1.0) end, {strength = 0.5})] }
+end
+
+pub fn main()
+  print("checked")
+end

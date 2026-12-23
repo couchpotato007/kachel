@@ -50,8 +50,17 @@ pub(crate) struct Bar {
     pub(crate) gpu: Option<GpuSurface>,
     pub(crate) id: SurfaceId,
     pub(crate) role: Role,
-    /// The logical size: the size the bar was asked for, until the compositor configures it.
+    /// The logical size of the content: the size the bar or popup was asked for. A popup's surface is larger by
+    /// `margin` on each side (ADR 0083); the compositor's configure gives no size of a popup, so this stays the
+    /// content's.
     pub(crate) size: (f32, f32),
+    /// The margin of a popup's surface around its content, in logical pixels (ADR 0083, point 3); 0 for a layer surface
+    /// and for a popup without an effect. A pointer position of the compositor is relative to the surface: it is less
+    /// this margin.
+    pub(crate) margin: f32,
+    /// Whether the popup's window geometry and input region were set (`set_margin`): from then on they follow every size,
+    /// also when the margin goes away.
+    pub(crate) windowed: bool,
     /// The rounded size last asked for at the layer surface (its `Layout.size`): a resize waits for a configure only when it
     /// changes this (#182). The size the compositor gave is in `size`, not here.
     pub(crate) asked: (u32, u32),
@@ -346,11 +355,12 @@ impl PointerHandler for App {
                 _ => continue,
             };
             if let Some(bar) = self.bars.iter().find(|bar| bar.wl_surface() == &event.surface) {
+                // The shell's points are the content's (ADR 0083): the surface's point less the margin of a popup.
                 self.events.push(BackendEvent::Pointer {
                     surface: bar.id,
                     action,
-                    x: event.position.0 as f32,
-                    y: event.position.1 as f32,
+                    x: event.position.0 as f32 - bar.margin,
+                    y: event.position.1 as f32 - bar.margin,
                 });
             }
         }
@@ -542,6 +552,7 @@ mod tests {
             placement,
             align,
             offset: 4.0,
+            margin: 0.0,
         }
     }
 

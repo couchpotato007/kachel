@@ -84,6 +84,50 @@ The user accepted both numbers (budget 7 %) and the look and the smooth menu of 
 confirmed on niri that hover and animations go on during a 2-second handler (`examples/busy`). **M7 is done.**
 #85 (the JIT within 2x of C) stays open without a milestone.
 
+## M8 specified
+M8 "Shaders in Kachel" was settled with the user in a grilling session (2026-12-23), spec issue #184. Decisions: shaders as ordinary
+Kachel functions, with WGSL files as the second way (ADR 0083); vector types, mixed arithmetic and `math.noise` (ADR 0084); `record`
+for agents (ADR 0085); the CLI on clap with completions and unchanged commands (SPEC 11.6). "Editor and theming" is now M9, the later
+milestones moved by one (SPEC 13). Order: clap, `record`, vectors and math, the shader compiler (paint, then effect), the examples, the
+paper demo and the final measurement. The "Details" of the three ADRs are proposed by Claude, for review. Tickets #185-#198 (M8-01 to
+M8-14, milestone M8, native "blocked by" dependencies), integration branch `m8-shaders-in-kachel`, strictly one after another.
+Done: #185 (M8-01): all commands are parsed by clap (`crates/kachel-cli/src/cli.rs`), with `--help`, `--version`, suggestions and
+`kachel completions bash|zsh|fish` (guide `tools.md`, goldens `usage/*`, `tests/usage.rs`; the binary grows by 0.8 MB, SPEC 11.6).
+#186 (M8-02): the inspector method `record` does an action and gives a film strip as one PNG (`kachel-ui/src/strip.rs`, E0036 on a
+real clock, guide `inspector.md` "Seeing an animation", golden `inspect/record`, ADR 0085 "Built"); `settle` at rest on a real clock is
+now E0014.
+#187 (M8-03): `record` also answers the course of the elements that change (`course`: box, opacity and shader arguments at each
+frame), records a fixed time with `for=2s`, leaves out the picture with `png=false`, and is a tool of `kachel mcp`.
+#188 (M8-04): `Vec2`, `Vec3`, `Vec4` in the whole language (guide `vectors.md`, ADR 0084 "Details", E0341 to E0343, goldens
+`run/vectors`, `inspect/vector_state`). An assignment to a part of a `state` (`rec.x = 1.0`) now reaches the state.
+#189 (M8-05): `Vec * float`, `float * Vec` and `Vec / float`; an open operand beside a vector is a `float` (ADR 0084 "Mixed
+operands").
+#190 (M8-06): the functions of `std/math`, `min` and `max` have vector forms, chosen at the call by an argument that is known to be a
+vector (`VECTOR_FORMS` in `kachel-std`, E0344), and `math.noise` (ADR 0084, guide `vectors.md`, golden `run/vector_math`).
+#191 (M8-07): `Shader(NAME, PARAMS)` with a top-level Kachel function draws a box: the compiler is `kachel-ir/src/wgsl.rs`, the
+text is shown by `kachel dump --stage=wgsl`, refusals are E0345 (shape of the function) and E0346 (outside of the GPU subset);
+the prelude has `ShaderInput` and `EffectInput` (ADR 0083, guide `styles.md`, golden `render/kachel_shaders`).
+#192 (M8-08): the whole GPU subset: `var`, `while`, `for`, `match`, tuples, enums without a payload, `==`, `math.noise`; every
+form is compared with the CPU (`render/kachel_shader_forms`, ADR 0083).
+#193 (M8-09): Kachel shaders glide, follow the time and the pointer (also through helpers) and reload with the state kept
+(ADR 0083, `inspect/shader_motion`, `tests/hot_reload.rs`).
+#194 (M8-10): `effect = Shader(fade, PARAMS, {margin})` takes a Kachel function: `content` is the picture (E0345 in a
+paint, E0346 for a function value other than `content`), golden `render/kachel_effect`, guide `styles.md`.
+#195 (M8-11): `effect` on a popup: its `margin` grows the surface (the content keeps its place and its bounds; a press in
+the margin is a press outside; the picture is in the film strip; the sample bar's date tooltip has a halo). Wayland: window
+geometry and input region of the content, `wayland_sway.rs` `a_popup_with_a_margin_on_sway`; ADR 0083 "Built (#195)".
+#196 (M8-12): the examples' shaders are Kachel functions (`highlight`, `fade`, `start_shape`, `unfold`); the four WGSL files are gone,
+and the guide `styles.md` describes Kachel functions first. The four recorded actions differ by at most 1 of 255 (ADR 0083 "Built (#196)").
+The bar compiles in 105 ms (JIT; M7 68 to 78) and 51 ms (interpreter; M7 16); about 30 ms of it come from its Kachel shaders.
+#197 (M8-13): the paper shell `examples/paper`, with all shaders in Kachel: notes that unfold and tear (golden `inspect/paper`,
+ADR 0083 "Built (#197)"). A popup or a panel that returns while it leaves glides back instead of jumping (ADR 0077).
+#198 (M8-14): the review of M8: `math.pow` and `math.is_nan` of a shader have the values of the CPU, a visible int division by zero, the
+smallest int and a float literal outside 32 bits no longer end in E0026 or a wrong refusal, and a shader compiles only what it reaches; a
+reload of the bar takes 76 ms (JIT) and 35 ms (interpreter), before 84 to 89 and 61 to 64 (ADR 0083 "Built (#198)").
+Confirmed by the user on niri (2026-12-23): the look of the bar, the XP taskbar and the paper shell, and the cost: 43,372 kB VmRSS for M6's
+bar, which has no shaders (M7: 47.2 MB). The CPU use at idle and of the tear was accepted without a number.
+**M8 is done**; pull request #199 to `main`.
+
 ## M1 and M2 done
 M2 "First bar" (spec issue #16, tickets #17–#32) is done and merged into `main` (PR #33, integration branch `m2-first-bar`;
 M3 works on the integration branch `m3-speed`, based on `main`): units and colors, `std/json` with `serde`, `std/re`, components and
@@ -321,7 +365,7 @@ M6-14, the migration M6-09 split into a, b and c; milestone M6, native "blocked 
 `m6-look-and-motion` from `main`.
 Decisions of the user: named properties and paint stacks instead of the Tailwind utilities (ADR 0076, supersedes 0033), motion at
 the value with `~` (ADR 0077), a retained render tree in M6 and its own thread in M7 (ADR 0078), custom WGSL shaders, images and
-fonts in M7 "Freedom" (ADR 0079). `kachel/style`, `kachel/motion` and `Button` go away. "Editor and theming" is now M8, the later
+fonts in M7 "Freedom" (ADR 0079). `kachel/style`, `kachel/motion` and `Button` go away. "Editor and theming" became M8 (M9 since the M8 session), the later
 milestones moved by two (SPEC 13). The "Details" sections of ADR 0076-0078 are proposed by Claude, for review. The
 code, LANGUAGE.md and the guides use the new form since #140 and #141; the slide's budget for M6 is 7 % CPU (the user, ADR 0078).
 Progress on `m6-look-and-motion` (strictly one ticket after another; PR #148, merged; work orders in `.agent-notes/`, untracked):

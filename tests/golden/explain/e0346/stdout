@@ -1,0 +1,24 @@
+E0346: a Kachel shader uses what the GPU subset does not have
+
+The function that a `Shader` call makes a paint is translated to WGSL, and the translation takes a part of the language
+(ADR 0083, point 7): numbers, booleans, `Length`, `Color`, vectors, records, tuples, enums without a payload, `let`,
+`var`, `if`, `match`, `while`, `for` over a `range`, functions, and all of `std/math`. A string, an array, a map, an enum
+with a payload (`Option`, `Result`), a closure, a recursion, a loop without an end, `try`, `print`, a state and a service
+cannot run there. The expression that uses one is named, and the shader is not drawn.
+
+A function value is refused unless it is `content`, the picture of an effect: that is the one function value the
+GPU has, and it is a name, not a value. So a named function or a lambda that is handed to a helper, an `if` between
+function values, a helper that returns a function value, and a `var` that is assigned a function value are refused.
+
+Wrong: a string is built in a shader.
+
+    fn gloss(input, p)
+      let label = "gloss"
+      p.tint
+    end
+
+Corrected: the shader computes numbers and vectors only; a string belongs to the program outside the shader.
+
+    fn gloss(input, p)
+      p.tint
+    end

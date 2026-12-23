@@ -1,0 +1,8 @@
+-- A package with a public shader function and a private one: a shader of another package must be public (ADR 0083).
+pub fn fade(input)
+  vec4(0.0, 0.0, 1.0, 1.0)
+end
+
+fn hidden(input)
+  vec4(1.0, 0.0, 0.0, 1.0)
+end

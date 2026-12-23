@@ -1726,13 +1726,29 @@ const PLAIN_SHADER: &str = "fn paint(in: Input) -> vec4f { return vec4f(1.0, 0.0
 
 /// `check` on the bar of `SHADER_PROGRAM`, whose shader file is `wgsl`, under Reduce Motion when `reduced`.
 fn with_shader_bar(name: &str, wgsl: &str, reduced: bool, check: impl FnOnce(&mut Shell<'_, '_, Headless>)) {
+    with_bar_program(name, SHADER_PROGRAM, &[("shader.wgsl", wgsl)], reduced, check);
+}
+
+/// `check` on a bar that runs `program`, with `files` written beside it, under Reduce Motion when `reduced`.
+fn with_bar_program(
+    name: &str,
+    program: &str,
+    files: &[(&str, &str)],
+    reduced: bool,
+    check: impl FnOnce(&mut Shell<'_, '_, Headless>),
+) {
     let dir = std::env::temp_dir().join(format!("kachel-shader-{name}-{}", std::process::id()));
     fs::create_dir_all(&dir).expect("a directory");
     let file = dir.join("main.kl");
-    fs::write(&file, SHADER_PROGRAM).expect("the program is written");
-    fs::write(dir.join("shader.wgsl"), wgsl).expect("the shader is written");
-    let analysis = analyze(&[Arg { display: "main.kl".into(), path: file.clone() }]).expect("the program is read");
+    fs::write(&file, program).expect("the program is written");
+    for (path, text) in files {
+        fs::write(dir.join(path), text).expect("the file is written");
+    }
+    let mut analysis = analyze(&[Arg { display: "main.kl".into(), path: file.clone() }]).expect("the program is read");
     assert!(analysis.diagnostics.is_empty(), "the program checks: {:?}", analysis.diagnostics);
+    // The shared step of the commands: the Kachel shader functions are generated and checked (ADR 0083).
+    let refused = kachel_ir::attach_shader_functions(&mut analysis);
+    assert!(refused.is_empty(), "no shader is refused: {refused:?}");
     let program = lower(&analysis);
     let main = program.main.expect("a main");
     let niri = parse_fake_niri(FAKE).expect("the fake file parses");
@@ -1746,6 +1762,17 @@ fn with_shader_bar(name: &str, wgsl: &str, reduced: bool, check: impl FnOnce(&mu
     assert!(panics.is_empty(), "no panic: {panics:?}");
     check(&mut shell);
     let _ = fs::remove_dir_all(&dir);
+}
+
+/// A bar that paints its box with the Kachel function `function` (ADR 0083, #193); `function` is the whole function,
+/// named `look`. Its helpers are in `function` too.
+fn kachel_bar_program(function: &str) -> String {
+    format!(
+        "import \"kachel/shell\"\n\n{function}\ncomponent Bar({{output}})\n  \
+         Box {{ width = 40px, height = 20px, paint = [Shader(look)] }}\nend\n\n\
+         pub fn main()\n  shell.bar({{output = \"HEADLESS-1\", anchor = Top, height = 60px}}, \
+         Bar {{output = \"HEADLESS-1\"}})\nend\n"
+    )
 }
 
 /// The time `in.time` of the first shader of the bar's shown list, in seconds (M7-07).
@@ -1798,6 +1825,127 @@ fn a_shader_that_does_not_read_the_time_leaves_the_surface_at_rest() {
 #[test]
 fn under_reduced_motion_a_time_shader_gets_zero_and_rests() {
     with_shader_bar("reduced", TIME_SHADER, true, |shell| {
+        assert_eq!(shader_time(shell), 0.0);
+        let at_rest = shell.render.open[0].frames;
+        for _ in 0..60 {
+            shell.tree.runtime().advance(16).expect("a fake clock");
+            shell.frame();
+        }
+        assert_eq!(shell.render.open[0].frames, at_rest, "no frame under Reduce Motion");
+        assert_eq!(shader_time(shell), 0.0);
+    });
+}
+
+/// A Kachel function that reads `input.time` keeps its surface drawing while it is visible, as the WGSL one does (ADR
+/// 0083).
+#[test]
+fn a_kachel_shader_that_reads_the_time_keeps_its_surface_drawing() {
+    let program = kachel_bar_program("fn look(input)\n  vec4(input.time, 0.0, 0.0, 1.0)\nend\n");
+    with_bar_program("kachel-time", &program, &[], false, |shell| {
+        let start = shader_time(shell);
+        let mut last = shell.render.open[0].frames;
+        for _ in 0..10 {
+            shell.tree.runtime().advance(16).expect("a fake clock");
+            shell.frame();
+            let frames = shell.render.open[0].frames;
+            assert!(frames > last, "a frame while the shader runs");
+            last = frames;
+        }
+        shell.tree.runtime().advance(1_000).expect("a fake clock");
+        shell.frame();
+        let later = shader_time(shell);
+        assert!(later > start, "the time goes on: {start} -> {later}");
+    });
+}
+
+/// A Kachel function that does not read the time leaves the surface at rest (ADR 0083).
+#[test]
+fn a_kachel_shader_that_does_not_read_the_time_leaves_the_surface_at_rest() {
+    let program = kachel_bar_program("fn look(input)\n  vec4(1.0, 0.0, 0.0, 1.0)\nend\n");
+    with_bar_program("kachel-plain", &program, &[], false, |shell| {
+        let at_rest = shell.render.open[0].frames;
+        for _ in 0..60 {
+            shell.tree.runtime().advance(16).expect("a fake clock");
+            shell.frame();
+        }
+        assert_eq!(shell.render.open[0].frames, at_rest, "no frame after the first one");
+    });
+}
+
+/// The whole input handed to a helper that reads only `pos` does not keep the surface drawing: the helper's reads are
+/// the function's reads (ADR 0079, #193).
+#[test]
+fn a_helper_that_reads_only_the_position_of_the_input_leaves_the_surface_at_rest() {
+    let function =
+        "fn spot(i: ShaderInput)\n  i.pos\nend\n\nfn look(input)\n  vec4(spot(input).x, 0.0, 0.0, 1.0)\nend\n";
+    with_bar_program("kachel-spot", &kachel_bar_program(function), &[], false, |shell| {
+        let at_rest = shell.render.open[0].frames;
+        for _ in 0..60 {
+            shell.tree.runtime().advance(16).expect("a fake clock");
+            shell.frame();
+        }
+        assert_eq!(shell.render.open[0].frames, at_rest, "no frame after the first one");
+    });
+}
+
+/// A helper that reads the time keeps the surface drawing, as a read in the function does (ADR 0079, #193).
+#[test]
+fn a_helper_that_reads_the_time_keeps_the_surface_drawing() {
+    let function =
+        "fn clock_red(i: ShaderInput)\n  i.time\nend\n\nfn look(input)\n  vec4(clock_red(input), 0.0, 0.0, 1.0)\nend\n";
+    with_bar_program("kachel-clock-helper", &kachel_bar_program(function), &[], false, |shell| {
+        let start = shader_time(shell);
+        let at_rest = shell.render.open[0].frames;
+        for _ in 0..10 {
+            shell.tree.runtime().advance(16).expect("a fake clock");
+            shell.frame();
+        }
+        assert!(shell.render.open[0].frames > at_rest, "a frame while the helper's shader runs");
+        assert!(shader_time(shell) > start, "the time goes on");
+    });
+}
+
+/// A bar whose only shader is the Kachel function `look` as the effect of its box (ADR 0083, #194).
+fn kachel_effect_program(function: &str) -> String {
+    kachel_bar_program(function).replace("paint = [Shader(look)]", "paint = [Fill(#ffffffff)], effect = Shader(look)")
+}
+
+/// An effect that reads the time through a helper keeps its surface drawing, as a paint does (ADR 0083, #194).
+#[test]
+fn a_kachel_effect_that_reads_the_time_keeps_its_surface_drawing() {
+    let function = "fn beat(i: EffectInput)\n  i.time\nend\n\n\
+                    fn look(input: EffectInput)\n  input.content(input.pos) * beat(input)\nend\n";
+    with_bar_program("kachel-effect-time", &kachel_effect_program(function), &[], false, |shell| {
+        let mut last = shell.render.open[0].frames;
+        for _ in 0..10 {
+            shell.tree.runtime().advance(16).expect("a fake clock");
+            shell.frame();
+            let frames = shell.render.open[0].frames;
+            assert!(frames > last, "a frame while the effect runs");
+            last = frames;
+        }
+    });
+}
+
+/// An effect that reads only `content` and `pos` leaves its surface at rest (ADR 0083, #194).
+#[test]
+fn a_kachel_effect_that_does_not_read_the_time_leaves_the_surface_at_rest() {
+    let function = "fn look(input: EffectInput)\n  input.content(input.pos) * 0.5\nend\n";
+    with_bar_program("kachel-effect-plain", &kachel_effect_program(function), &[], false, |shell| {
+        let at_rest = shell.render.open[0].frames;
+        for _ in 0..60 {
+            shell.tree.runtime().advance(16).expect("a fake clock");
+            shell.frame();
+        }
+        assert_eq!(shell.render.open[0].frames, at_rest, "no frame after the first one");
+    });
+}
+
+/// Under Reduce Motion the time of a Kachel shader is 0 and its surface rests (ADR 0079, #124).
+#[test]
+fn under_reduced_motion_a_kachel_time_shader_gets_zero_and_rests() {
+    let program = kachel_bar_program("fn look(input)\n  vec4(input.time, 0.0, 0.0, 1.0)\nend\n");
+    with_bar_program("kachel-reduced", &program, &[], true, |shell| {
         assert_eq!(shader_time(shell), 0.0);
         let at_rest = shell.render.open[0].frames;
         for _ in 0..60 {
@@ -2140,6 +2288,49 @@ fn an_effect_of_a_popup_is_drawn_on_the_popup_surface() {
                 .any(|c| matches!(c, Command::Rect { color, .. } if *color == [0x33, 0x41, 0x55, 0xff])),
             "the content is the popup's paint"
         );
+    });
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// The program of a popup with a margin whose effect reads the pointer (ADR 0083, point 3, #195).
+const POINTER_POPUP_PROGRAM: &str = r#"import "kachel/shell"
+
+component Bar({output})
+  Box {
+    Popup { placement = Below, offset = 4px, width = 80px, height = 40px,
+      effect = Shader("pointer.wgsl", {amount = 1.0}, {margin = 4px}),
+      Box { width = 80px, height = 40px, paint = [Fill(#334155ff)] } },
+  }
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 60px}, Bar {output = "HEADLESS-1"})
+end
+"#;
+
+/// A shader that reads `in.pointer`, so that the UI gives it the pointer.
+const POINTER_FILE: &str = "struct Params {\n    amount: f32,\n}\n\nfn effect(in: Input, p: Params) -> vec4f {\n    \
+    return content(in.pos) * p.amount * (1.0 + in.pointer.x * 0.0);\n}\n";
+
+/// The pointer an effect of a popup with a margin reads is in the content's coordinates, as the nodes' bounds are: the
+/// point (5, 5) of the content is (5, 5) for the shader, and not (9, 9) of the surface (ADR 0083, point 3, #195).
+#[test]
+fn the_pointer_a_popup_effect_reads_is_in_the_content() {
+    let dir = std::env::temp_dir().join(format!("kachel-effect-pointer-{}", std::process::id()));
+    fs::create_dir_all(&dir).expect("a directory");
+    let file = dir.join("main.kl");
+    fs::write(&file, POINTER_POPUP_PROGRAM).expect("the program is written");
+    fs::write(dir.join("pointer.wgsl"), POINTER_FILE).expect("the shader is written");
+    with_program_on(std::slice::from_ref(&file), FAKE, Headless::default(), |shell| {
+        let popup = shell.render.open[1].id;
+        pointer_event(shell, popup, PointerAction::Move, 5.0, 5.0);
+        shell.frame();
+        let list = shell.render.open[1].view.list().expect("the popup has a frame");
+        let pointer = list.commands.iter().find_map(|command| match command {
+            Command::Effect { pointer, .. } => Some(*pointer),
+            _ => None,
+        });
+        assert_eq!(pointer, Some([5.0, 5.0]), "the effect reads the content's point: {:?}", list.commands);
     });
     let _ = fs::remove_dir_all(&dir);
 }

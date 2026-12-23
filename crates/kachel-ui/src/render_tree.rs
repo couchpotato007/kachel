@@ -13,7 +13,7 @@ use kachel_render::paint::Layer;
 use kachel_render::{DrawList, FontSystem, Measure, Painter};
 
 use crate::layout::{lay_out, resolve, set_painted, Laid, LayoutPass};
-use crate::motion::{Animation, Field, Motion, PaintRun, Value};
+use crate::motion::{Animation, Field, LeavingRuns, Motion, PaintRun, Value};
 use crate::paint::PaintItem;
 use crate::paint_nodes::paint_with;
 use crate::raster::Rasters;
@@ -102,17 +102,20 @@ pub(crate) struct Exit {
     pub(crate) paint_run: Option<PaintRun>,
     /// The effect the motion shows while its stack runs (#174).
     pub(crate) effect_shown: Option<crate::paint::EffectItem>,
+    /// The runs of its ghost, from which it glides back when it returns (ADR 0077).
+    pub(crate) runs: Option<LeavingRuns>,
 }
 
 impl Exit {
-    /// The values the ghost `node` shows in its parent's tree.
-    pub(crate) fn of(node: &Node) -> Exit {
+    /// The values the ghost `node` shows in its parent's tree, whose motion is `motion`.
+    pub(crate) fn of(node: &Node, motion: &Motion) -> Exit {
         Exit {
             folded: node.folded.clone(),
             animations: node.animations.clone(),
             paint_shown: node.paint_shown.clone(),
             paint_run: node.paint_run.clone(),
             effect_shown: node.effect_shown.clone(),
+            runs: motion.leaving_runs(&node.ident),
         }
     }
 }
@@ -354,7 +357,7 @@ impl RenderTree {
         self.unshown = None;
         self.stale = false;
         self.set_time(now);
-        self.paint_frame(node, size, fonts, measure, background).ok()
+        self.paint_frame(node, size, 0.0, fonts, measure, background).ok()
     }
 
     /// The time the shaders of the frame at `now` read (M7-07, ADR 0079): the seconds since the first frame of this
@@ -386,6 +389,7 @@ impl RenderTree {
         &self,
         mut node: Node,
         size: (f32, f32, f32),
+        margin: f32,
         fonts: &mut FontSystem,
         measure: &mut Measure,
         background: [u8; 4],
@@ -393,9 +397,13 @@ impl RenderTree {
         let (width, height, scale) = size;
         let (pass, laid) = lay_out(&mut node, size, fonts, measure, &self.laid);
         if !is_texture_motion(&node) {
-            let Some(mut painter) = Painter::new(fonts, width as u32, height as u32, scale, background) else {
+            // The surface is the content with `margin` on each side (ADR 0083, point 3); the content is painted at the
+            // margin.
+            let surface = (width + 2.0 * margin, height + 2.0 * margin);
+            let Some(mut painter) = Painter::new(fonts, surface.0 as u32, surface.1 as u32, scale, background) else {
                 return Err(node);
             };
+            painter.shift(margin, margin);
             painter.set_clock(self.time, self.pointer.at);
             painter.keep_effects(self.shown_effects());
             paint_with(&node, &mut painter, &mut self.rasters.borrow_mut());
@@ -465,7 +473,7 @@ impl RenderTree {
     ) -> Option<Drawn> {
         self.set_time(now);
         let node = self.own_nodes(reason, now)?;
-        self.paint_frame(node, size, fonts, measure, background).map_err(|node| self.not_shown(node)).ok()
+        self.paint_frame(node, size, 0.0, fonts, measure, background).map_err(|node| self.not_shown(node)).ok()
     }
 
     /// Lays out the nodes of a surface that is not drawn, which has a run in a popup or a panel of it (#143): the run
@@ -501,6 +509,9 @@ impl RenderTree {
     pub(crate) fn begin_child(&mut self, node: Option<Node>, exit: Option<Exit>, now: i64) -> Option<Node> {
         if let Some(exit) = exit {
             if let Some(mut shown) = self.root.take() {
+                if let Some(runs) = exit.runs {
+                    self.motion.leave(&shown.ident, runs);
+                }
                 shown.folded = exit.folded;
                 shown.animations = exit.animations;
                 shown.paint_shown = exit.paint_shown;
@@ -531,16 +542,17 @@ impl RenderTree {
     }
 
     /// The second half of a popup or a panel's frame, at its `size` (width, height, scale) (#125): laid out with the
-    /// values its motion shows, and painted on a transparent surface. None when the surface is empty after scaling
-    /// (E0029); the node is kept then.
+    /// values its motion shows, and painted on a transparent surface. The surface is the content with `margin` on each
+    /// side (ADR 0083). None when the surface is empty after scaling (E0029); the node is kept then.
     pub(crate) fn finish_child(
         &mut self,
         node: Node,
         size: (f32, f32, f32),
+        margin: f32,
         fonts: &mut FontSystem,
         measure: &mut Measure,
     ) -> Option<Drawn> {
-        match self.paint_frame(node, size, fonts, measure, [0, 0, 0, 0]) {
+        match self.paint_frame(node, size, margin, fonts, measure, [0, 0, 0, 0]) {
             Ok(drawn) => Some(drawn),
             Err(node) => {
                 self.not_shown(node);

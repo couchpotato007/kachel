@@ -1,0 +1,42 @@
+-- Two vectors of different sizes do not add up: `+` wants the same vector type on both sides (ADR 0084).
+pub fn main()
+  let p = vec2(1.0, 2.0)
+  let q = vec3(1.0, 2.0, 3.0)
+  print("sum = {show(p + q)}")
+  print("sizes = {show(p == q)}")
+end
+
+-- A number beside a vector: `1.0 / v` is refused, the vector is written first (ADR 0084).
+fn inverse(v: Vec2): Vec2
+  1.0 / v
+end
+
+-- `k` is inferred as a `float` from `v * k`, so a vector passed for it fails and the note says how to annotate.
+fn scale(v: Vec2, k)
+  v * k
+end
+
+fn wrong_scale(v: Vec2): Vec2
+  scale(v, vec2(1.0, 1.0))
+end
+
+-- A vector beside an int is refused, and a length keeps its unit rule (`width * 2` is an error).
+fn doubled(v: Vec2): Vec2
+  v * 2
+end
+
+fn width_twice(w: Length): Length
+  w * 2
+end
+
+-- A unit never mixes with a vector: `v * w` is the ordinary E0301 (ADR 0019 and ADR 0084).
+fn stretched(v: Vec2, w: Length): Vec2
+  v * w
+end
+
+-- A `float` variable takes no vector in a compound assignment: the target is the number (ADR 0084).
+fn grown(v: Vec2): float
+  var k = 1.0
+  k *= v
+  k
+end

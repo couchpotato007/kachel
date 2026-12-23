@@ -179,11 +179,21 @@ fn int_op(op: BinOp, l: i64, r: i64) -> Result<i64, ArithError> {
 /// `op` on two operands of one scalar or string type, as words (ADR 0036, "Interpreter (M3-08)", G1). The operands' own
 /// types decide: every `Owned` carries its concrete type. A `Length` computes like a float, a `Duration` like an int.
 pub(crate) fn arith_words(op: BinOp, l: &Owned, r: &Owned) -> Result<Owned, ArithError> {
+    if let Some(n) = mixed_vector(l, r) {
+        return Ok(vector_mixed(op, l, r, n));
+    }
     let ty = scalar(l.info().ty());
     let (a, b) = (l.words().first().copied().unwrap_or(0), r.words().first().copied().unwrap_or(0));
     Ok(match ty {
         Ty::Float => word_of(Ty::Float, float_op(op, f64::from_bits(a), f64::from_bits(b)).to_bits()),
         Ty::Length => word_of(Ty::Length, float_op(op, f64::from_bits(a), f64::from_bits(b)).to_bits()),
+        // Per component, with the float meaning of each (ADR 0084): equal vector types only (sema).
+        Ty::Vec(n) => {
+            let words = (0..usize::from(*n))
+                .map(|i| float_op(op, f64::from_bits(l.words()[i]), f64::from_bits(r.words()[i])).to_bits())
+                .collect();
+            Owned::new(words, rt::type_info(ty))
+        }
         Ty::Int => word_of(Ty::Int, int_op(op, a as i64, b as i64)? as u64),
         Ty::Duration => word_of(Ty::Duration, int_op(op, a as i64, b as i64)? as u64),
         Ty::Str => {
@@ -197,6 +207,25 @@ pub(crate) fn arith_words(op: BinOp, l: &Owned, r: &Owned) -> Result<Owned, Arit
         }
         other => unreachable!("sema checks the operand types of {op:?}, found {other}"),
     })
+}
+
+/// The size of the vector when one operand is a vector and the other a `float` (ADR 0084): `None` otherwise.
+fn mixed_vector(l: &Owned, r: &Owned) -> Option<u8> {
+    match (scalar(l.info().ty()), scalar(r.info().ty())) {
+        (Ty::Vec(n), Ty::Float) | (Ty::Float, Ty::Vec(n)) => Some(*n),
+        _ => None,
+    }
+}
+
+/// `op` between a vector and a `float` (ADR 0084): each component of the vector takes the float, which the
+/// operands give as one word. The operands are evaluated by the caller, the left one first.
+fn vector_mixed(op: BinOp, l: &Owned, r: &Owned, n: u8) -> Owned {
+    let component = |x: &Owned, i: usize| {
+        let words = x.words();
+        f64::from_bits(if words.len() == 1 { words[0] } else { words[i] })
+    };
+    let words = (0..usize::from(n)).map(|i| float_op(op, component(l, i), component(r, i)).to_bits()).collect();
+    Owned::new(words, rt::type_info(&Ty::Vec(n)))
 }
 
 /// Whether the words `owned` are the literal pattern `lit` (ADR 0036, "Interpreter (M3-08)", G3). A literal pattern is an
@@ -913,6 +942,7 @@ impl<'a> Machine<'a> {
             }
             ExprKind::Builtin(b) => Ok(words::builtin_value(self.info_of(&e.ty), *b)),
             ExprKind::Tuple(..) => self.eval_tuple(e, locals),
+            ExprKind::Vector { .. } => self.eval_vector(e, locals),
             ExprKind::Record(..) => self.eval_record(e, locals),
             ExprKind::RecordUpdate { .. } => self.eval_record_update(e, locals),
             ExprKind::Field { .. } => self.eval_field(e, locals),
@@ -1102,6 +1132,23 @@ impl<'a> Machine<'a> {
         words::function_value(self.info_of(ty), func as u64, u64::from(instance), Vec::new())
     }
 
+    /// Evaluates `ExprKind::Vector`, called by `eval`: the components of the arguments in order. A `Color` gives its
+    /// premultiplied components (ADR 0084).
+    fn eval_vector(&mut self, e: &Expr, locals: &mut Vec<Owned>) -> Result<Owned, Flow> {
+        let ExprKind::Vector { args } = &e.kind else { unreachable!("`eval_vector` is called for its kind only") };
+        let mut words: Vec<u64> = Vec::new();
+        for x in args {
+            let part = self.eval_owned(x, locals)?;
+            if matches!(scalar(part.info().ty()), Ty::Color) {
+                let [r, g, b, a] = (part.words()[0] as u32).to_le_bytes();
+                words.extend(kachel_rt::value_ops::premultiplied([r, g, b, a]).map(f64::to_bits));
+            } else {
+                words.extend_from_slice(part.words());
+            }
+        }
+        Ok(Owned::new(words, self.info_of(&e.ty)))
+    }
+
     /// Evaluates `ExprKind::Tuple`, called by `eval`. Separate methods keep the frame of `eval` small: a debug build reserves
     /// the frame of every arm of `eval` for each call of the program, which limits the call depth (E0506).
     fn eval_tuple(&mut self, e: &Expr, locals: &mut Vec<Owned>) -> Result<Owned, Flow> {
@@ -1148,6 +1195,10 @@ impl<'a> Machine<'a> {
     fn eval_field(&mut self, e: &Expr, locals: &mut Vec<Owned>) -> Result<Owned, Flow> {
         let ExprKind::Field { base, label } = &e.kind else { unreachable!("`eval_field` is called for its kind only") };
         let record = self.eval_owned(base, locals)?;
+        // A component or a swizzle of a vector (ADR 0084).
+        if matches!(scalar(record.info().ty()), Ty::Vec(_)) {
+            return Ok(record.swizzle(label));
+        }
         Ok(record.field(label))
     }
 
@@ -1265,6 +1316,10 @@ impl<'a> Machine<'a> {
             Ty::Duration => word_of(Ty::Duration, self.checked_neg(word as i64, e)? as u64),
             Ty::Float => word_of(Ty::Float, (-f64::from_bits(word)).to_bits()),
             Ty::Length => word_of(Ty::Length, (-f64::from_bits(word)).to_bits()),
+            Ty::Vec(n) => {
+                let words = x.words()[..usize::from(*n)].iter().map(|w| (-f64::from_bits(*w)).to_bits()).collect();
+                Owned::new(words, rt::type_info(x.info().ty()))
+            }
             other => unreachable!("sema checks that a number is negated, found {other}"),
         })
     }

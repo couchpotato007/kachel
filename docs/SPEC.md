@@ -220,7 +220,7 @@ ADR 0005.
 - Primitive: `int` (i64), `float` (f64), `bool`, `string` (immutable UTF-8), `()`.
 - Constructed: functions `fn(a, b) -> c`, tuples `(a, b)`, arrays `[a]`, records `{x: a, y: b}`, enums, and the
   built-in generic types `Option[a]`, `Result[a, e]`, `Map[k, v]`, `Range`. M2: `Length`, `Duration`, `Color`,
-  `Element`, `Async[a]`.
+  `Element`, `Async[a]`. M8: `Vec2`, `Vec3`, `Vec4`, vectors of `float` made by `vec2`, `vec3` and `vec4` (ADR 0084).
 - No `nil`, no subtyping, no implicit conversions. Conversions are functions: `float(i)`, `int(f)` (truncates toward
   zero; panics if out of range or NaN), `str.parse_int(s): Option[int]`.
 - Literals are monomorphic: `1` is `int`, `1.0` is `float`.
@@ -475,6 +475,23 @@ ADR 0078 and 0079, with the details in both; spec issue #151.
   shader that reads `in.time`.
 - **Inspectable.** The scene JSON shows shaders, effects and images with their parameters and state, and the font used.
 
+### 10.9 Shaders in Kachel (normative for M8)
+ADR 0083 and 0084, with the details in both; spec issue #184.
+
+- **A shader is a function.** `Shader(fade, {amount = 1.0 ~ Smooth})` takes the name of a top-level function in place of a path, also
+  `looks.fade`. The function takes `(input)` or `(input, p)` and returns a premultiplied `Vec4`; the types of `p` are inferred. WGSL files
+  (10.8) stay as the second way.
+- **Input.** `input` has `pos`, `size`, `scale`, `time` and `pointer`, and in an effect `content(pos)`.
+- **Conversion at the call.** A `Length` arrives as a `float` in logical pixels, a `Color` as a premultiplied `Vec4`.
+- **Subset.** Every function a `Shader` call reaches may use numbers, `bool`, vectors, records, tuples, enums without payload, `let`, `var`, `if`,
+  `match`, `while`, `for` over `range` and calls. Strings, arrays, maps, enums with payload, closures as values, recursion, `try`, `panic`,
+  `state` and services are refused with a diagnostic at the code.
+- **On the CPU** the same function is an ordinary one and can be tested with `kachel test`; `float` has 64 bits there and 32 on the GPU.
+- **Vectors.** `Vec2`, `Vec3`, `Vec4` of `float` are types of the whole language, with components and swizzles.
+  `Vec * float`, `float * Vec` and `Vec / float` are allowed; `float / Vec` is E0301 (ADR 0084). The functions,
+  `math.noise` among them, are in `std/math`.
+- **Popups.** `effect` is allowed on a `Popup`; its surface grows by `margin`, and a press in the margin counts as outside.
+
 ## 11. Tooling and agent interfaces
 
 ADR 0010. Every command writes JSON to stdout with `--json` and human-readable text otherwise.
@@ -601,18 +618,19 @@ socket with `key`, `scroll`, `eval`, `reload`, `logs`, `perf`; recording and rep
 `kachel snapshot` for image comparisons. With the MCP server (M5): `find` (nodes by text, key or a stable element id
 instead of index paths) and a revision in `tree` results that `click` and `pointer` may send, so that an action on a
 stale tree is refused (ideas from the rune framework, `.scratch/recherche.md`). Done in M5 (#121): `find`, the element `id`, the revision and E0034, see ADR 0031 (amendment of 2026-12-21) and `docs/guides/inspector.md`. Done in M5 (#123): `kachel mcp` with one tool per inspector method, attached or headless, see ADR 0074.
-- **Recording animations for agents (`record`, idea, not decided; the user settles it for the next milestone).** An agent has
-  to see motion over its whole course. One screenshot is not enough: the sample bar's date faded out on the wrong side of the
-  clock and its golden image recorded that as expected, and popups and panels listed `animations` that were never painted
-  (both found in #125). A proposal for an inspector method and an MCP tool:
-  - It runs an action (such as a click) and captures the surfaces at fixed steps until they settle, on the virtual clock when
-    there is one.
-  - Film strip: one PNG with all frames below each other, each with its time, cropped to the region that moves.
-  - Course as JSON: position, size and opacity of each animated element over time.
-  - Findings: an element that jumps, siblings that change their order, content that is cut off, an animation that runs while
-    the picture stays the same.
-  - Open: the name, step and frame limits, recording a live shell on Wayland, several surfaces in one strip, how the findings
-    tell a wanted jump from a defect, and whether goldens use the strip.
+- `record` for a running shell on a real clock, and automatic findings (an element that jumps, siblings that change their order), after
+  M8 (ADR 0085).
+
+### 11.6 M8 (normative for M8)
+- **`record`** (ADR 0085), an inspector method and an MCP tool: does an action and captures the surfaces on the fake clock until they
+  rest, or for a fixed time with `for=2s`. It gives a film strip as one PNG (12 frames by default, at most 48, each with its time,
+  cropped to what changes) and the course of the moving elements as JSON.
+- **`kachel dump --stage=wgsl [--function NAME]`** prints the WGSL made from Kachel shaders (ADR 0083).
+- **Command line.** The commands and flags stay as they are and are parsed with clap: `--help` for each command, `--version`, errors
+  that name the argument and suggest a similar one. A malformed command line stays E0024 with exit code 2.
+  `kachel completions bash|zsh|fish` prints the completions of a shell.
+  Growth: the stripped release binary (`cargo build --release -p kachel-cli`, then `strip`) grows from 30,809,704 bytes
+  (M8 before #185) to 31,602,184 bytes with clap, +792,480 bytes (+2.6 %), and to 32,214,488 bytes at the end of M8 (+4.6 %).
 
 ## 12. Shell domain after M2 (provisional)
 
@@ -643,18 +661,20 @@ stale tree is refused (ideas from the rune framework, `.scratch/recherche.md`). 
 | M5 | Motion and panels | animations (style transitions and animated bindings on one frame clock, headless on fake time), popups and panels, keyboard input without a text field, shadows, linear gradients, `self_*`, `flex_wrap`, the MCP server with `find` and revisions; incremental layout and damage rectangles deferred after a measurement (ADR 0075; paint-only frames and a text measurement cache came first, in M4) |
 | M6 | Look and motion | named properties and paint stacks instead of style utilities (ADR 0076), motion with `~` (ADR 0077), the retained render tree (ADR 0078); `kachel/style`, `kachel/motion` and `Button` are gone; the calendar's slide under 7 % CPU on the user's niri (ADR 0078) |
 | M7 | Freedom | the render thread (ADR 0078), WGSL shaders as paints and as `effect`, images, fonts (ADR 0079); a Windows XP taskbar as the demo |
-| M8 | Editor and theming | `kachel serve` and the LSP adapter, Material 3 palettes from the wallpaper as a reactive source, theme templates |
-| M9 | Monitor management | runtime changes, persistence to the niri config, profiles, arrangement editor |
-| M10 | Daily shell | notifications, launcher (with a text field), OSD, audio and media, tray, clipboard, D-Bus generation |
-| M11 | Complete shell | lock screen, settings UI, control center (network, bluetooth, power), plugins |
+| M8 | Shaders in Kachel | shaders written as Kachel functions (ADR 0083), vector types and `math.noise` (ADR 0084), `record` for agents (ADR 0085), the CLI on clap with completions; the shaders of the examples are Kachel code, and a paper shell with a tearing popup as the demo |
+| M9 | Editor and theming | `kachel serve` and the LSP adapter, Material 3 palettes from the wallpaper as a reactive source, theme templates |
+| M10 | Monitor management | runtime changes, persistence to the niri config, profiles, arrangement editor |
+| M11 | Daily shell | notifications, launcher (with a text field), OSD, audio and media, tray, clipboard, D-Bus generation |
+| M12 | Complete shell | lock screen, settings UI, control center (network, bluetooth, power), plugins |
 
 The order was reviewed with the user after M2 (2026-12-19); M4 of the first plan was split into M4 and M5. Before M5
 (2026-12-21) `serve`, the LSP and theming from the wallpaper moved out of M5 into a new M6; later milestones moved by one.
 Before M6 (2026-12-22) the styles were decided again (ADR 0076 to 0079): two new milestones, M6 and M7, came before "Editor and
-theming", which builds on the syntax; later milestones moved by two.
+theming", which builds on the syntax; later milestones moved by two. After M7 (2026-12-23) "Shaders in Kachel" became M8, and the
+later milestones moved by one.
 
 ## 14. Open questions
-- Shaders written in Kachel, translated to WGSL, and glass effects that read what is behind a surface (after M7, ADR 0079).
+- Glass effects that read what is behind a surface (after M7, ADR 0079).
 - Parallelism for program code in the style of BEAM (isolated processes with messages), for later. Program code is
   single-threaded until then (ADR 0004); whether that causes problems in complex shells is checked by the validation
   shell below.
@@ -664,5 +684,5 @@ theming", which builds on the syntax; later milestones moved by two.
   built-in or "unit times float" are candidates); single-line strings (whether multi-line raw strings are needed for
   help texts, templates and commands); and single-threaded program code.
 - Rasterizer, text and layout libraries (spike at the start of M2).
-- The exact niri mechanism for output changes (before M9).
+- The exact niri mechanism for output changes (before M10).
 - Exact APIs of built-in services and elements (M2 tickets).

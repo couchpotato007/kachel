@@ -1,0 +1,4 @@
+-- The shader of another package: `pub`, so importers can use it. Its `input` is the prelude's `ShaderInput`.
+pub fn fade(input: ShaderInput, p: {strength: float})
+  vec4(0.0, 0.0, 0.0, p.strength * input.size.x * 0.0)
+end

@@ -3,10 +3,16 @@ import "kachel/shell"
 -- Effects (M7, #174). One click on `switch` turns `lit` on. `whole` glides as a whole (its effect's float is a change of
 -- the effect, on the element's own motion); `arg` glides its float argument on its own motion; `born` appears with `lit`
 -- and starts from its `starting` effect; `tap` and `plain` have the same box and bounds, one with an effect.
+-- A shader written in Kachel (ADR 0083, #194): the same picture as `fx.wgsl`.
+fn glow(input, p: {amount: float})
+  input.content(input.pos) * p.amount
+end
+
 component Bar({output})
   state lit = false
   state tap_hits = 0
   state plain_hits = 0
+  state kach_hits = 0
   Row { padding = 4px, gap = 4px, align = Center, paint = [Fill(#0f172aff)],
     Text {
       id = "switch", text = "switch", padding = 8px, paint = [Fill(#334155ff)],
@@ -57,6 +63,30 @@ component Bar({output})
       id = "neg", width = 20px, height = 20px, paint = [Fill(#ffffffff)],
       effect = Shader("fx.wgsl", {amount = 1.0}, {margin = 2px - 6px}),
     },
+    -- A Kachel effect (#194) at the end of the row, so the boxes before it keep their places. At rest its amount is 0;
+    -- the hover effect glides it to 1 on a 200 ms motion. `kach_plain` is the same box without an effect, at the same
+    -- bounds.
+    Box {
+      id = "kach", width = 60px, height = 30px, paint = [Fill(#ffffffff)],
+      effect = Shader(glow, {amount = 0.0}, {margin = 8px}),
+      hover = { effect = Shader(glow, {amount = 1.0}, {margin = 8px}) ~ Linear(200ms) },
+      on_click = fn() kach_hits = kach_hits + 1 end,
+    },
+    Box {
+      id = "kach_plain", width = 60px, height = 30px, paint = [Fill(#ffffffff)],
+    },
+    Text {
+      id = "kach_text", text = if kach_hits > 0 then "hit" else "none" end, padding = 4px,
+    },
+    -- Born with the lit state: a Kachel `starting` and `exiting` effect, as the WGSL ones above.
+    if lit then
+      Box {
+        id = "kborn", width = 40px, height = 30px, paint = [Fill(#ffffffff)],
+        effect = Shader(glow, {amount = 1.0}, {margin = 4px}),
+        starting = { effect = Shader(glow, {amount = 0.0}, {margin = 4px}) ~ Linear(200ms) },
+        exiting = { effect = Shader(glow, {amount = 0.0}, {margin = 6px}) ~ Linear(200ms) },
+      }
+    end,
   }
 end
 

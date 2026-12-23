@@ -1,0 +1,91 @@
+import "kachel/shell"
+
+-- Popups with an `effect` (ADR 0083, point 9, #195) on a top bar. `ring` has an effect with a margin of 12px: its
+-- surface grows by 12px on each side, and its content stays where `plain` (the same popup without an effect) is. `ring`
+-- glides in and out with its `starting` and `exiting` effects. `hover_only` has its effect in `hover` only: its margin
+-- is there at rest. `edge` sits at the right edge of the output and `foot`, in the bottom row of the bar (as tall as
+-- the output), opens at the bottom edge.
+component Bar({output})
+  state ring = false
+  state plain = false
+  state hover_open = false
+  state edge = false
+  state foot = false
+  state nested = false
+  state log = ""
+  state hits = 0
+  state moved = ""
+  Column { align = Stretch,
+  Row { height = 60px, padding = 4px, gap = 8px, align = Center, paint = [Fill(#0f172aff)],
+    Box {
+      Text { id = "ring_switch", text = "ring", on_click = fn() ring = true end },
+      if ring then
+        Popup { id = "ring", placement = Below, on_dismiss = fn() ring = false log = log .. "r" end,
+          effect = Shader("ring.wgsl", {amount = 1.0}, {margin = 12px}),
+          starting = { effect = Shader("ring.wgsl", {amount = 0.0}, {margin = 12px}) ~ Linear(200ms) },
+          exiting = { effect = Shader("ring.wgsl", {amount = 0.0}, {margin = 12px}) ~ Linear(200ms) },
+          Column { id = "ring_content", gap = 4px,
+            Box { id = "ring_box", width = 60px, height = 30px, paint = [Fill(#ffffffff)],
+              on_click = fn() hits = hits + 1 end, on_hover = fn(h) moved = if h then "in" else "out" end end,
+            },
+            Text { id = "sub", text = "sub", on_click = fn() nested = true end },
+            if nested then
+              Popup { id = "sub_menu", placement = Right, on_dismiss = fn() nested = false log = log .. "n" end,
+                Text { text = "nested", padding = 4px, paint = [Fill(#334155ff)] },
+              },
+            end,
+          },
+        },
+      end,
+    },
+    Box {
+      Text { id = "plain_switch", text = "plain", on_click = fn() plain = true end },
+      if plain then
+        Popup { id = "plain", placement = Below, on_dismiss = fn() plain = false log = log .. "p" end,
+          Column { id = "plain_content", gap = 4px,
+            Box { id = "plain_box", width = 60px, height = 30px, paint = [Fill(#ffffffff)],
+              on_click = fn() hits = hits + 1 end },
+            Text { text = "sub", padding = 0px },
+          },
+        },
+      end,
+    },
+    Box {
+      Text { id = "hover_switch", text = "hover", on_click = fn() hover_open = true end },
+      if hover_open then
+        Popup { id = "hover_only", placement = Below, on_dismiss = fn() hover_open = false end,
+          hover = { effect = Shader("ring.wgsl", {amount = 1.0}, {margin = 12px}) },
+          Box { id = "hover_box", width = 60px, height = 30px, paint = [Fill(#ffffffff)] },
+        },
+      end,
+    },
+    Text { id = "log", text = log },
+    Box { width = 1800px },
+    Box {
+      Text { id = "edge_switch", text = "edge", on_click = fn() edge = true end },
+      if edge then
+        Popup { id = "edge", placement = Below, align = Center, on_dismiss = fn() edge = false end,
+          effect = Shader("ring.wgsl", {amount = 1.0}, {margin = 12px}),
+          Box { id = "edge_box", width = 60px, height = 30px, paint = [Fill(#ffffffff)] },
+        },
+      end,
+    },
+  },
+  Box { height = 960px },
+  Row { height = 60px, padding = 4px, paint = [Fill(#0f172aff)],
+    Box {
+      Text { id = "foot_switch", text = "foot", on_click = fn() foot = true end },
+      if foot then
+        Popup { id = "foot", placement = Below, on_dismiss = fn() foot = false end,
+          effect = Shader("ring.wgsl", {amount = 1.0}, {margin = 12px}),
+          Box { id = "foot_box", width = 60px, height = 30px, paint = [Fill(#ffffffff)] },
+        },
+      end,
+    },
+  },
+  }
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 1080px}, Bar {output = "HEADLESS-1"})
+end

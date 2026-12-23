@@ -17,3 +17,21 @@ step:end #stack paint_run = absent
 step:t50 #length animations[0].property = "paint[0].strength"
 step:t50 #length paint_shown[0].layer.Shader.params.strength = 1
 step:end #length props.paint[0].Shader.params.strength = 4
+# A Kachel function's float and color glide on their own motions, as a file's do (ADR 0083): 50 ms in, a quarter of the
+# way.
+step:t50 #kgloss animations[0].property = "paint[0].strength"
+step:t50 #kgloss paint_shown[0].layer.Shader.params.strength = 0.25
+step:t50 #kgloss animations[1].property = "paint[0].tint"
+step:t50 #kgloss paint_shown[0].layer.Shader.params.tint = "#222222ff"
+step:end #kgloss props.paint[0].Shader.function = "glint"
+step:end #kgloss animations = absent
+# Two paints of one Kachel function glide layer by layer (same shape): a quarter of the way at 50 ms.
+step:t50 #kstack paint_shown[0].layer.Shader.params.strength = 0.25
+step:end #kstack paint_run = absent
+# A Length of a Kachel function glides in pixels: a quarter of the way from 0 to 4 px at 50 ms.
+step:t50 #klength paint_shown[0].layer.Shader.params.strength = 1
+step:end #klength props.paint[0].Shader.params.strength = 4
+# Two paints of one generic function with other parameter types cross-fade: at 100 ms of 200 ms each is half
+# shown (ADR 0083).
+step:t100 #kcross paint_shown[0].alpha = 0.5
+step:t100 #kcross paint_shown[1].alpha = 0.5

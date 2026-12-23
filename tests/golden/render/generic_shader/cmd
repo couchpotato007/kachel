@@ -1,0 +1,1 @@
+render main.kl --component Generic --size 220x60 --out out.png

@@ -9,10 +9,10 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Duration;
 
+use crate::cli::InspectArgs;
+use clap::error::ErrorKind;
 use serde::Serialize;
 use serde_json::{json, Map, Value as Json};
-
-const USAGE: &str = "usage: kachel inspect [--socket PATH | --pid PID] METHOD [key=value ...] [--out FILE] [--json]\n";
 
 /// A failure of the client: its diagnostic code and message (E0011 to E0013, or the code the shell gave).
 pub(crate) struct Failure {
@@ -24,48 +24,43 @@ fn fail(code: &str, message: String) -> Failure {
     Failure { code: code.to_string(), message }
 }
 
-pub fn inspect_command(args: &[String]) -> ExitCode {
-    let mut json_out = false;
-    let mut socket = None;
-    let mut pid = None;
-    let mut out = None;
+pub fn inspect_command(args: InspectArgs) -> ExitCode {
+    let json_out = args.json;
+    let socket = args.socket;
+    let pid = args.pid;
+    let out = args.out;
     let mut method = None;
     let mut params = Map::new();
-    let mut rest = args.iter();
-    while let Some(arg) = rest.next() {
-        match arg.as_str() {
-            "--json" => json_out = true,
-            "--socket" => match rest.next() {
-                Some(path) => socket = Some(PathBuf::from(path)),
-                None => return usage(),
-            },
-            "--pid" => match rest.next().and_then(|p| p.parse::<u32>().ok()) {
-                Some(p) => pid = Some(p),
-                None => return usage(),
-            },
-            "--out" => match rest.next() {
-                Some(file) => out = Some(PathBuf::from(file)),
-                None => return usage(),
-            },
-            flag if flag.starts_with("--") => return usage(),
-            word => match word.split_once('=') {
-                Some((key, value)) => {
-                    params.insert(key.to_string(), parse_value(value));
-                }
-                None if method.is_none() => method = Some(word.to_string()),
-                None => return usage(),
-            },
+    for word in &args.words {
+        match word.split_once('=') {
+            Some((key, value)) => {
+                params.insert(key.to_string(), parse_value(value));
+            }
+            None if method.is_none() => method = Some(word.to_string()),
+            None => {
+                let message = format!("`{word}` is a second METHOD: give one METHOD, and the parameters as key=value");
+                return crate::cli::usage("inspect", ErrorKind::TooManyValues, message);
+            }
         }
     }
     let Some(method) = method else {
-        return usage();
+        let message = "a METHOD is missing: `inspect METHOD [key=value ...]`";
+        return crate::cli::usage("inspect", ErrorKind::MissingRequiredArgument, message);
     };
-    if method == "screenshot" && out.is_none() {
-        eprintln!("error[E0024]: `screenshot` writes its PNG to a file: give it `--out FILE`");
+    // A `record` without a picture (`png=false`) or with `--json` (whose answer has the picture) needs no file (ADR
+    // 0085, #187).
+    let picture_out = method == "record" && !json_out && params.get("png") != Some(&Json::Bool(false));
+    if (method == "screenshot" || picture_out) && out.is_none() {
+        eprintln!("error[E0024]: `{method}` writes its PNG to a file: give it `--out FILE`");
         return ExitCode::from(1);
     }
-    // A `wait` may run for its whole `timeout` before it answers (#122), so the read waits that long too.
-    let patience = if method == "wait" { params.get("timeout").and_then(Json::as_u64).unwrap_or(5_000) } else { 0 };
+    // A `wait` may run for its whole `timeout` before it answers (#122), so the read waits that long too. A `record` takes
+    // its frames on a software renderer, which may need two minutes (ADR 0085).
+    let patience = match method.as_str() {
+        "wait" => params.get("timeout").and_then(Json::as_u64).unwrap_or(5_000),
+        "record" => RECORD_PATIENCE_MS,
+        _ => 0,
+    };
     let request = json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": Json::Object(params)});
     let answer = resolve_socket(socket, pid).and_then(|path| call(&path, &request, patience));
     let response = match answer {
@@ -101,11 +96,6 @@ pub fn inspect_command(args: &[String]) -> ExitCode {
             ExitCode::from(1)
         }
     }
-}
-
-fn usage() -> ExitCode {
-    eprint!("error[E0024]: malformed command line\n{USAGE}");
-    ExitCode::from(2)
 }
 
 /// A parameter value: the JSON it is, or else the text itself.
@@ -169,6 +159,9 @@ fn live_sockets(dir: &Path) -> Vec<PathBuf> {
     found.sort();
     found
 }
+
+/// How long a `record` may take before its answer, in ms (ADR 0085): many frames on a software renderer.
+pub(crate) const RECORD_PATIENCE_MS: u64 = 120_000;
 
 /// Sends the request on the socket and reads the answer line, within 30 s and `patience` ms more (a `wait` answers after its
 /// timeout, #122). A socket that does not answer is E0013.
@@ -234,6 +227,7 @@ fn show(method: &str, result: &Json, out: Option<&Path>) -> Result<String, Failu
             None => "clicked nothing\n".to_string(),
         },
         "state.set" => "ok\n".to_string(),
+        "record" => film_text(result, out)?,
         "clock.advance" => format!("advanced {}\n", result["advanced"]),
         "fake.log" => result.as_array().into_iter().flatten().map(|action| format!("{action}\n")).collect(),
         // One line per entry: `out` or `err`, then the text (#122). `--json` also gives `seq`, `time` and `next`.
@@ -247,6 +241,69 @@ fn show(method: &str, result: &Json, out: Option<&Path>) -> Result<String, Failu
             .collect(),
         _ => format!("{result}\n"),
     })
+}
+
+/// The text of a `record` (ADR 0085): the film strip is written to `out`, and one line tells its duration, frame times and
+/// surfaces. Nothing that changed writes no file.
+fn film_text(result: &Json, out: Option<&Path>) -> Result<String, Failure> {
+    let course = course_text(result);
+    if result["changed"].as_bool() == Some(false) {
+        return Ok(format!("nothing changed\n{course}"));
+    }
+    let Some(path) = out else {
+        return Ok(course);
+    };
+    let bytes = kachel_ui::unbase64(result["png"].as_str().unwrap_or(""))
+        .ok_or_else(|| fail("E0013", "the film strip is not base64".into()))?;
+    fs::write(path, &bytes).map_err(|e| fail("E0013", format!("cannot write {}: {e}", path.display())))?;
+    let frames: Vec<String> = result["frames"].as_array().into_iter().flatten().map(|t| format!("{t}")).collect();
+    let surfaces: Vec<&str> =
+        result["surfaces"].as_array().into_iter().flatten().filter_map(|s| s["surface"].as_str()).collect();
+    Ok(format!(
+        "wrote {} ({}x{}): {} ms, frames at {} ms, changed: {}\n{course}",
+        path.display(),
+        result["w"],
+        result["h"],
+        result["duration"],
+        frames.join(" "),
+        surfaces.join(", ")
+    ))
+}
+
+/// The course of a `record` as text (ADR 0085, #187): one line per element, `#id Type surface node: x 40 -> 164, ...
+/// (0-208 ms)`, each value from its first to its last shown frame, or once when it is the same in all of them.
+fn course_text(result: &Json) -> String {
+    let mut text = String::new();
+    for entry in result["course"].as_array().into_iter().flatten() {
+        let id = entry["id"].as_str().map(|id| format!("#{id} ")).unwrap_or_default();
+        let part = |name: &str| entry[name].as_str().unwrap_or("?");
+        let node = format!("{id}{} {} {}", part("type"), part("surface"), part("node"));
+        let changes: Vec<String> = entry["values"]
+            .as_object()
+            .into_iter()
+            .flatten()
+            .filter_map(|(name, column)| {
+                let shown: Vec<&Json> = column.as_array()?.iter().filter(|value| !value.is_null()).collect();
+                let (first, last) = (shown.first()?, shown.last()?);
+                if shown.iter().all(|value| value == first) {
+                    return Some(format!("{name} {}", number_text(first)));
+                }
+                Some(format!("{name} {} -> {}", number_text(first), number_text(last)))
+            })
+            .collect();
+        let span = format!("({}-{} ms)", entry["from"], entry["to"]);
+        let head = if changes.is_empty() { span } else { format!("{} {span}", changes.join(", ")) };
+        text.push_str(&format!("{node}: {head}\n"));
+    }
+    text
+}
+
+/// A value of the course as text: a whole number without decimals, anything else as JSON.
+fn number_text(value: &Json) -> String {
+    match value.as_f64() {
+        Some(number) if number.fract() == 0.0 => format!("{number:.0}"),
+        _ => value.to_string(),
+    }
 }
 
 /// One line per node, indented by depth: `Type [x,y wxh] text=...` (the scene JSON of `kachel render`, ADR 0031).
@@ -284,5 +341,16 @@ mod tests {
         let found = live_sockets(&dir);
         fs::remove_dir_all(&dir).expect("the test directory is removed");
         assert_eq!(found, vec![dir.join(&own)]);
+    }
+
+    #[test]
+    fn the_course_is_one_line_per_element() {
+        let result = json!({"course": [
+            {"surface": "bar-DP-1", "node": "0/1", "id": "slider", "type": "Box", "from": 0, "to": 208,
+             "values": {"x": [4, 54.5, 104], "y": [null, 8, 8]}},
+            {"surface": "popup-1", "node": "0", "type": "Popup", "from": 0, "to": 192, "values": {}},
+        ]});
+        let expected = "#slider Box bar-DP-1 0/1: x 4 -> 104, y 8 (0-208 ms)\nPopup popup-1 0: (0-192 ms)\n";
+        assert_eq!(course_text(&result), expected);
     }
 }

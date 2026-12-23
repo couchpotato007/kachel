@@ -1,5 +1,6 @@
 import "kachel/niri"
 import "std/array"
+import "std/math"
 import "std/time"
 
 -- The button of one workspace: a click focuses it. The focused one is painted in the accent color with a small shadow, and it
@@ -46,6 +47,14 @@ component Workspaces({output})
     for ws in niri.workspaces |> array.filter(fn(w) w.output == Some(output) end) key ws.id do
       WorkspaceButton { ws = ws },
     end,
+    -- The Kachel demo: a box painted by the function `highlight` (after the workspaces, so the clock keeps its place).
+    -- Hover: the same box with a stronger glow. The strength glides on the hover motion (ADR 0083, #193).
+    Box { id = "kachel-demo", width = 60px, height = 22px, radius = 6px, paint = [Fill(#334155ff),
+      Shader(highlight, {strength = 0.6, tint = #38bdf8ff})],
+      -- An effect (#194): the picture as it is at rest; on hover it is mirrored, over 300 ms.
+      effect = Shader(mirror, {amount = 0.0}),
+      hover = { paint = [Fill(#334155ff), Shader(highlight, {strength = 1.0, tint = #38bdf8ff})] ~ Ease(300ms),
+        effect = Shader(mirror, {amount = 1.0}) ~ Ease(300ms) } },
   }
 end
 
@@ -55,11 +64,23 @@ component Date({color})
   Text { text = time.format(time.now(1s), "%a %d %b"), color = color, size = 12px, align_self = End }
 end
 
+-- The halo of the date tooltip (#195): a soft light round its box that fades in as the tooltip opens; the 8 px margin
+-- is the room it has (ADR 0083, point 9). A Kachel function, as `mirror` is.
+fn halo(input, p: {amount: float})
+  let c = input.content(input.pos)
+  let half = input.size / 2.0
+  let out = max(math.abs(input.pos - half) - half, vec2(0.0, 0.0))
+  let near = 1.0 - math.clamp(math.length(out) / 8.0, 0.0, 1.0)
+  c + vec4(0.25, 0.55, 1.0, 1.0) * ((1.0 - c.w) * near * near * 0.5 * p.amount)
+end
+
 -- The long date in a tooltip below the clock while the pointer is over it (#118): a popup without on_dismiss, so it does
 -- not grab. It anchors to the clock's Row, the nearest element around it.
 component LongDate()
   Popup {
     placement = Below,
+    effect = Shader(halo, {amount = 1.0}, {margin = 8px}),
+    starting = { effect = Shader(halo, {amount = 0.0}, {margin = 8px}) ~ Ease(300ms) },
     Text {
       text = time.format(time.now(1s), "%A, %d %B %Y"), size = 12px, padding = 8px, radius = 6px,
       paint = [
@@ -103,12 +124,27 @@ component Clock({format = "%H:%M", color = #ffffff})
   }
 end
 
--- The bar of one output: workspaces on the left, the clock on the right. Its gradient has a faint gloss from a shader
--- file of its own (`gloss.wgsl`, ADR 0079) over it, which brightens under the pointer (M7-07).
+-- The effect of the demo box (#194): `amount` 0 is the picture as it is, 1 the picture mirrored at its middle.
+fn mirror(input, p: {amount: float})
+  let mirrored = input.content(vec2(input.size.x - input.pos.x, input.pos.y))
+  input.content(input.pos) * (1.0 - p.amount) + mirrored * p.amount
+end
+
+--- A faint highlight from the top edge of its element, fading to nothing half-way down (ADR 0079). It brightens near
+--- the pointer: the bar draws again when the pointer moves over it, and not otherwise. The bar's gloss and the demo box
+--- use it.
+fn highlight(input, p: {strength: float, tint: Vec4})
+  let top = math.clamp(1.0 - 2.0 * input.pos.y / input.size.y, 0.0, 1.0)
+  let near = 1.0 - math.clamp(math.distance(input.pos, input.pointer) / 120.0, 0.0, 1.0)
+  p.tint * (p.strength * top * (1.0 + near))
+end
+
+-- The bar of one output: workspaces on the left, the clock on the right. Its gradient has a faint gloss over it, the
+-- Kachel function `highlight` (ADR 0079, ADR 0083), which brightens under the pointer (M7-07).
 component Bar({output})
   Row {
     padding = 4px, justify = Between, align = Center,
-    paint = [Gradient(ToRight, [#2e3440ff, #3b4252ff]), Shader("gloss.wgsl", {strength = 0.12, tint = #ffffffff})],
+    paint = [Gradient(ToRight, [#2e3440ff, #3b4252ff]), Shader(highlight, {strength = 0.12, tint = #ffffffff})],
     Workspaces { output = output },
     Clock {},
   }

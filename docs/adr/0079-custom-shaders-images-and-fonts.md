@@ -20,7 +20,7 @@ needs images and its own fonts; Kachel has no images and only the bundled DejaVu
    used.
 7. **Unused features cost nothing:** pipelines, decoders and font files are loaded at first use.
 8. **Shaders written in Kachel come later.** The compiler would translate a subset of the language to WGSL, with the same types
-   and diagnostics. The call `Shader(...)` is designed so that they fit without a change of syntax.
+   and diagnostics. The call `Shader(...)` is designed so that they fit without a change of syntax. *Decided for M8: ADR 0083.*
 9. **Glass comes later.** A client cannot read what is behind its surface without help from the compositor.
 
 ## Details of shaders (M7, proposed)

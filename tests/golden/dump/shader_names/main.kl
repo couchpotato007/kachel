@@ -1,0 +1,10 @@
+-- A generic function used with two types in one program: `flat` gets one shader per type, named
+-- `fn flat` for the first and `fn flat #2` for the second.
+fn flat(input, p)
+  let unused = p.c
+  vec4(1.0, 0.0, 0.0, 1.0)
+end
+
+component A()
+  Box { paint = [Shader(flat, {c = #ff0000ff}), Shader(flat, {c = 0.5})] }
+end

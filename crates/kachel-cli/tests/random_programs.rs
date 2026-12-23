@@ -203,6 +203,14 @@ fn covers_records() {
 }
 
 #[test]
+fn covers_vectors() {
+    let covered = covered();
+    for construct in ["vec_arith", "vec_mixed", "vec_neg", "vec_swizzle", "vec_make", "vec_component"] {
+        assert!(covered.contains(construct), "the generator never writes `{construct}` in 200 seeds");
+    }
+}
+
+#[test]
 fn covers_arrays_and_maps() {
     let covered = covered();
     for construct in [

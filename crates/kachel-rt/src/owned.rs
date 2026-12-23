@@ -79,6 +79,18 @@ impl Owned {
         self.item(index_of(self.info.ty(), label))
     }
 
+    /// The swizzle `letters` of this vector (ADR 0084): a `float` for one letter, a vector of their components for two
+    /// to four.
+    pub fn swizzle(&self, letters: &str) -> Owned {
+        let body = self.body();
+        let words: Vec<u64> = letters
+            .chars()
+            .map(|c| body[COMPONENTS.iter().position(|x| x.starts_with(c)).expect("sema checks the components")])
+            .collect();
+        let ty = if words.len() == 1 { Ty::Float } else { Ty::Vec(words.len() as u8) };
+        Owned::new(words, type_info(&ty))
+    }
+
     /// The record with its field `label` replaced by `value`, which has the field's type. An unshared record is changed
     /// in place (its object, when boxed); a shared one is copied, and the other holders keep the old values.
     pub fn with_field(self, label: &str, value: Owned) -> Owned {
@@ -459,9 +471,15 @@ fn items_of(ty: &Ty) -> Vec<(Option<&str>, &Ty)> {
     match resolve(ty) {
         Ty::Tuple(items) => items.iter().map(|t| (None, t)).collect(),
         Ty::Record(fields, None) => fields.iter().map(|(l, t)| (Some(l.as_str()), t)).collect(),
+        // The components of a vector are its fields `x`, `y`, `z` and `w` (ADR 0084), each a float.
+        Ty::Vec(n) => COMPONENTS[..usize::from(*n)].iter().map(|c| (Some(*c), &FLOAT)).collect(),
         other => panic!("kachel-rt: a value of {other} has no items"),
     }
 }
+
+/// The labels of the components of a vector, in order.
+const COMPONENTS: [&str; 4] = ["x", "y", "z", "w"];
+static FLOAT: Ty = Ty::Float;
 
 /// The word offset of item `index` in the body of a tuple or record of type `ty`, and the type of the item.
 fn locate(ty: &Ty, index: usize) -> (usize, &'static TypeInfo) {

@@ -90,7 +90,18 @@ pub struct EffectItem {
 pub(crate) fn effect_json(file: &str, args: &[(String, ShaderValue)], margin: f32) -> Json {
     let params: serde_json::Map<String, Json> =
         args.iter().map(|(name, value)| (name.clone(), value_json(value))).collect();
-    json!({"file": file, "params": params, "margin": margin, "state": "ready"})
+    let (key, source) = source_entry(file);
+    json!({key: source, "params": params, "margin": margin, "state": "ready"})
+}
+
+/// The key and the value that name a shader in the scene: `"file"` with its path, or `"function"` with the name of a
+/// Kachel function (ADR 0083, #194). The number of a second shader of the same function (`fn NAME #2`) is not part of
+/// its name in the scene.
+fn source_entry(file: &str) -> (&'static str, &str) {
+    match file.strip_prefix("fn ") {
+        Some(function) => ("function", function.split(" #").next().unwrap_or(function)),
+        None => ("file", file),
+    }
 }
 
 /// The effect of a node's effective props (#174), if it has one that is compiled as an effect.
@@ -269,12 +280,13 @@ pub fn image_json(path: &str, state: &State, fit: Fit, slice: f32) -> Json {
     json!({"Image": image})
 }
 
-/// The scene form of a shader paint (ADR 0079): `{"Shader": {"file", "params", "state"}}`, the parameters by name. The
-/// scene of a layer and the props of the scene use this one function.
+/// The scene form of a shader paint (ADR 0079): `{"Shader": {"file", "params", "state"}}` (`"function"` for a Kachel
+/// function), the parameters by name. The scene of a layer and the props of the scene use this one function.
 pub fn shader_json(file: &str, args: &[(String, ShaderValue)]) -> Json {
     let params: serde_json::Map<String, Json> =
         args.iter().map(|(name, value)| (name.clone(), value_json(value))).collect();
-    json!({"Shader": {"file": file, "params": params, "state": "ready"}})
+    let (key, source) = source_entry(file);
+    json!({"Shader": {key: source, "params": params, "state": "ready"}})
 }
 
 /// The scene form of a `Paint` value that is an `Image` (tag 9, as `paint_one` reads it): its state is the one the
@@ -350,6 +362,9 @@ fn value_json(value: &ShaderValue) -> Json {
         ShaderValue::Int(v) => json!(v),
         ShaderValue::Bool(v) => json!(v),
         ShaderValue::Color(c) => json!(hex(*c)),
+        ShaderValue::Vec2(v) => json!(v),
+        ShaderValue::Vec3(v) => json!(v),
+        ShaderValue::Vec4(v) => json!(v),
     }
 }
 
@@ -362,15 +377,25 @@ pub(crate) fn paints(list: &Owned, assets: &Assets) -> Vec<PaintItem> {
 fn shader_arg(value: &Owned) -> Option<(String, ShaderValue)> {
     let payload = value.payload();
     let name = text_of(payload.first()?)?.to_string();
-    let scalar = payload.get(1)?.words()[0];
+    let field = payload.get(1)?;
+    let scalar = field.words().first().copied().unwrap_or(0);
     let arg = match value.tag() {
         0 => ShaderValue::Float(f64::from_bits(scalar) as f32),
         1 => ShaderValue::Length(f64::from_bits(scalar) as f32),
         2 => ShaderValue::Int(scalar as i64),
         3 => ShaderValue::Bool(scalar != 0),
-        _ => ShaderValue::Color((scalar as u32).to_le_bytes()),
+        4 => ShaderValue::Color((scalar as u32).to_le_bytes()),
+        // The vectors are one word per component, as `Vec` values are (ADR 0084).
+        5 => ShaderValue::Vec2(vector(field.words())),
+        6 => ShaderValue::Vec3(vector(field.words())),
+        _ => ShaderValue::Vec4(vector(field.words())),
     };
     Some((name, arg))
+}
+
+/// The components of a vector argument, from its words (one `f64` per component).
+fn vector<const N: usize>(words: &[u64]) -> [f32; N] {
+    std::array::from_fn(|i| f64::from_bits(words.get(i).copied().unwrap_or(0)) as f32)
 }
 
 /// A `Length` payload as pixels.

@@ -1,0 +1,27 @@
+# The state starts at the origin: the JSON array of its two components.
+first: inspect --socket {socket} --json state.get path=Bar
+# Set from an array of two numbers; the state reads back the same array, and the text shows it.
+state_set: inspect --socket {socket} state.set path=Bar name=pos value=[3.0,4.0]
+state_get: inspect --socket {socket} --json state.get path=Bar
+shown: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+# An array of one number, an array of three, and a string are refused, and the state keeps its value.
+short: ! inspect --socket {socket} state.set path=Bar name=pos value=[1.0]
+long: ! inspect --socket {socket} state.set path=Bar name=pos value=[1.0,2.0,3.0]
+text: ! inspect --socket {socket} state.set path=Bar name=pos value="x"
+kept: inspect --socket {socket} --json state.get path=Bar
+# A click on the text adds one to the first component (`pos.x += 1.0` in the handler): the state keeps the second.
+click: inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/0
+after_click: inspect --socket {socket} --json state.get path=Bar
+clicked_tree: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+# A record in a `state` changes one field by a click on its text, the same way.
+click_rec: inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/1
+after_rec: inspect --socket {socket} --json state.get path=Bar
+# The right side of the assignment writes another field of the same state: both writes stay.
+click_both: inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/2
+after_both: inspect --socket {socket} --json state.get path=Bar
+# A compound assignment to a state of a vector, and to a vector field of a record in a state: the right operand is a
+# float.
+click_scaled: inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/3
+after_scaled: inspect --socket {socket} --json state.get path=Bar
+click_wrap: inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/4
+after_wrap: inspect --socket {socket} --json state.get path=Bar

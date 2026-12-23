@@ -1,0 +1,7 @@
+-- A vector is not a tuple or a record, so it takes no destructuring pattern (ADR 0084).
+pub fn main()
+  let p = vec2(1.0, 2.0)
+  let (a, b) = p
+  let {x, y} = p
+  print("{a} {b} {x} {y}")
+end

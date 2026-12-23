@@ -50,6 +50,7 @@ mod reload;
 mod render_side;
 mod render_tree;
 mod shell;
+mod strip;
 mod style;
 mod tree;
 
@@ -485,6 +486,16 @@ fn fact_of<'f>(node: &Node, facts: &'f Facts) -> &'f Fact {
     facts.get(&node.ident).expect("a node has its facts")
 }
 
+/// The `paint` prop of a node as the scene shows it (`props.paint`): the shader paints it holds when no motion shows
+/// them (`record`, #187). Null without a `paint` prop.
+pub(crate) fn paint_prop(node: &Node, facts: &Facts) -> Json {
+    let fact = fact_of(node, facts);
+    match fact.props.iter().find(|(label, _)| &**label == "paint") {
+        Some((_, value)) => scene_value(value, &fact.images),
+        None => Json::Null,
+    }
+}
+
 fn node_json(node: &Node, facts: &Facts) -> Json {
     let (kind, component) = kind_of(node);
     let fact = fact_of(node, facts);
@@ -891,7 +902,7 @@ pub fn render<'a>(
 }
 
 /// The time a render's motion is settled to, after which E0032 is reported (ADR 0067), in ms of fake time.
-const SETTLE_LIMIT_MS: i64 = 60_000;
+pub(crate) const SETTLE_LIMIT_MS: i64 = 60_000;
 
 /// The frame of a render at the clock's time: the tree settled and snapshotted, laid out, and its animations stepped to
 /// the time (ADR 0067). `last` is the tree of the frame before, `None` for the first one. The panics of the

@@ -1,10 +1,8 @@
 <!--
 Code blocks in this file and in the guides of docs/guides/*.md are checked by crates/kachel-cli/tests/language_md.rs (ADR 0061).
-- A fenced block with the info string `kachel check` must check with no diagnostics.
-- A fenced block with the info string `kachel error=CODE,CODE` must produce exactly these diagnostic codes.
-- A fenced block with the info string `kachel run` is run on the JIT, the default backend, and on the interpreter (ADR 0048,
-  ADR 0059) and must exit 0 with the same output both times. It must be followed directly by a fenced block with the info string `output`, which
-  holds the exact expected stdout.
+- A fenced block with the info string `kachel check` must check with no diagnostics; `kachel error=CODE,CODE` must produce exactly these codes.
+- A fenced block with the info string `kachel run` is run on the JIT, the default backend, and on the interpreter (ADR 0048, ADR 0059)
+  and must exit 0 with the same output both times. It must be followed directly by a fenced block with the info string `output`, which holds the exact expected stdout.
 - A `kachel run fake=NAME` block also gets `--fake NAME=FILE`, FILE being the nearest preceding block with the info string `json fake=NAME`.
 - A `kachel` block with any other mode fails the check. Other info strings (sh, text, json, output) are not checked.
 -->
@@ -22,13 +20,13 @@ Each takes `--json`. The guides explain concepts across packages:
 - `services`: `std/json`, `std/re`, `std/time`, `std/proc` and `kachel/niri`.
 - `inspector`: `kachel inspect`, the requests of a running shell.
 - `tools`: `kachel render`, `kachel dump`, `kachel query`, `kachel bench` and hot reload.
+- `vectors`: `Vec2`, `Vec3` and `Vec4`: making, components, swizzles and operators.
 
 This file explains the language and its concepts.
 
-**Diagnostics.** Every diagnostic has a stable code, a span (1-based lines, Unicode-scalar columns), labels and
-notes; some carry machine-applicable fixes. `kachel check --json` reports all errors of a project in one run.
-`kachel explain CODE` gives the rule behind a code with a wrong and a corrected example. Code ranges: `E00xx`
-driver (files, usage), `E01xx` syntax, `E02xx` names and packages, `E03xx` types, `E04xx` patterns, `E05xx`
+**Diagnostics.** Every diagnostic has a stable code, a span (1-based lines, Unicode-scalar columns), labels, notes and
+some a fix. `kachel check --json` reports all errors in one run; `kachel explain CODE` gives the rule with a wrong and a
+corrected example. Codes: `E00xx` driver, `E01xx` syntax, `E02xx` names, `E03xx` types, `E04xx` patterns, `E05xx`
 panics at run time, `W0xxx` warnings (they do not stop the program).
 
 ## Functions, values and operators
@@ -124,7 +122,7 @@ end
 `8px` is a `Length` (a float), `200ms` and `2s` a `Duration` (whole milliseconds, an int), `#rrggbb` and `#rrggbbaa` a
 `Color`. A unit follows its number without space (`3em` is `E0109`, `1.5ms` is `E0110`, `#fff` is `E0111`). `Length` and
 `Duration` are `num`, but units never mix with other types. `px(f)` and `ms(i)` make them; `float` takes an int, a
-`Length` or a `Duration`.
+`Length` or a `Duration`. `Vec2`..`Vec4`: `Vec * float` is a vector, `float / Vec` is E0301 (`kachel doc guide vectors`).
 
 ```kachel run
 pub fn main()
@@ -683,7 +681,7 @@ built-in `len` for arrays). `where` gives a type variable's constraint. Panics: 
 bounds or `start > end`; `unwrap` of `None` or `Err` (E0505); `abs` of the smallest int (E0501). Wrapping functions
 never panic.
 
-`sort(xs: [a]): [a] where ord a` and `min(a, b)`, `max(a, b): a where ord a` are built-ins.
+`sort(xs: [a]): [a] where ord a` and `min(a, b)`, `max(a, b): a where ord a` are built-ins; with vectors they work per component (`kachel doc guide vectors`).
 Reference: `kachel doc std/str`, `std/math`, `std/array`, `std/map`, `std/option` and `std/result`.
 
 ## Components, elements and kachel render
@@ -742,6 +740,8 @@ Every element takes the same optional props: `on_click`, `on_hover`, `on_key`, `
 the inherited `color`, `size`, `weight` and `font`; `paint`, `radius`, `opacity`, transforms; and the blocks `hover`,
 `pressed`, `starting` and `exiting`. A button is a component on `Box`. No two elements of a surface share an `id`
 (W0015); a prop the element lacks is `E0306`. Looks: `kachel doc guide styles` (`Shader`, `Image`, `effect`, `font`).
+A shader paint or effect can be a Kachel function, `Shader(gloss, {strength = 0.6})` (ADR 0083); `fn gloss(input, p)`
+returns a `Vec4`, and E0345 and E0346 refuse what the GPU lacks. The second way is a WGSL file, `Shader("gloss.wgsl")`.
 
 `value ~ motion` makes the shown value glide to each new value: `width = if open then 200px else 40px end ~ Bouncy` (the
 `motion` guide). It stands only at a property, an entry of a block or an argument of a paint (`E0327`).

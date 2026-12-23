@@ -1147,6 +1147,7 @@ mod tests {
     fn empty_program() -> Program {
         Program {
             functions: Vec::new(),
+            shader_functions: Vec::new(),
             global_count: 0,
             inits: Vec::new(),
             fonts: None,

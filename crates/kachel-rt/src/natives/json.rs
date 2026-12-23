@@ -50,6 +50,13 @@ pub fn to_json(ty: &Ty, words: &[u64]) -> Json {
             Json::String(format!("#{r:02x}{g:02x}{b:02x}{a:02x}"))
         }
         Ty::Bool => Json::Bool(words[0] != 0),
+        // A vector is the array of its components, each a number (ADR 0084).
+        Ty::Vec(n) => Json::Array(
+            words[..usize::from(*n)]
+                .iter()
+                .map(|w| Number::from_f64(f64::from_bits(*w)).map_or(Json::Null, Json::Number))
+                .collect(),
+        ),
         Ty::Unit => Json::Null,
         // SAFETY: a string word of a value the caller holds is a live string object.
         Ty::Str => Json::String(unsafe { str_get(words[0]) }.to_string()),

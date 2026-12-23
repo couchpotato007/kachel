@@ -1,0 +1,64 @@
+-- An effect written in Kachel (ADR 0083, #194) beside its WGSL twin (`blur.wgsl`): the same element with a child text,
+-- `margin = 12px`, and a 3x3 blur in a loop that reads `content` at nine places, reaching into the margin. The Rust
+-- test `crates/kachel-cli/tests/shader_function.rs` compares the two areas, margins included: at most one step of 255
+-- per channel. Below them, Kachel effects that hand `content` on to a helper, that hand the whole input on, and an
+-- effect nested in an effect.
+fn blur(input, p: {amount: float})
+  var sum = vec4(0.0, 0.0, 0.0, 0.0)
+  for dy in range(-1, 2) do
+    for dx in range(-1, 2) do
+      sum = sum + input.content(input.pos + vec2(float(dx), float(dy)) * 4.0)
+    end
+  end
+  sum * (p.amount / 9.0)
+end
+
+-- A helper that gets `input.content` as a function value. It samples 6 px to the right, so its box shows the picture
+-- shifted 6 px to the left.
+fn sample(f, pos)
+  f(pos)
+end
+
+fn via_content(input, p: {amount: float})
+  sample(input.content, input.pos + vec2(6.0, 0.0)) * p.amount
+end
+
+-- A helper that gets the whole input.
+fn picture(i: EffectInput)
+  i.content(i.pos)
+end
+
+fn via_whole(input, p: {amount: float})
+  picture(input) * p.amount
+end
+
+fn fade(input, p: {amount: float})
+  input.content(input.pos) * p.amount
+end
+
+component Pair()
+  Box { width = 280px, height = 240px, paint = [Fill(#cbd5e1ff)],
+    -- The left one is the Kachel effect, the right one its WGSL twin; the same element, with a child text.
+    Box { id = "kachel", place = TopLeft, x = 24px, y = 24px, width = 96px, height = 48px, radius = 10px,
+      paint = [Fill(#1e293bff)], padding = 8px,
+      effect = Shader(blur, {amount = 1.0}, {margin = 12px}),
+      Text { id = "kachel_text", text = "effect", size = 14px } },
+    Box { id = "file", place = TopLeft, x = 156px, y = 24px, width = 96px, height = 48px, radius = 10px,
+      paint = [Fill(#1e293bff)], padding = 8px,
+      effect = Shader("blur.wgsl", {amount = 1.0}, {margin = 12px}),
+      Text { id = "file_text", text = "effect", size = 14px } },
+
+    -- Below: the helper that gets `content`, the helper that gets the whole input, and an effect nested in an effect.
+    Box { id = "helper_content", place = TopLeft, x = 16px, y = 120px, width = 80px, height = 48px, radius = 8px,
+      paint = [Fill(#334155ff)],
+      effect = Shader(via_content, {amount = 1.0}, {margin = 12px}) },
+    Box { id = "helper_whole", place = TopLeft, x = 108px, y = 120px, width = 80px, height = 48px, radius = 8px,
+      paint = [Fill(#334155ff)],
+      effect = Shader(via_whole, {amount = 0.8}, {margin = 12px}) },
+    Box { id = "nested", place = TopLeft, x = 200px, y = 120px, width = 72px, height = 48px, radius = 8px,
+      paint = [Fill(#334155ff)], padding = 8px,
+      effect = Shader(fade, {amount = 0.8}),
+      Box { id = "nested_inner", width = 40px, height = 24px, radius = 4px, paint = [Fill(#facc15ff)],
+        effect = Shader(blur, {amount = 1.0}, {margin = 4px}) } },
+  }
+end

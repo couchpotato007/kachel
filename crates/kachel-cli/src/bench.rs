@@ -3,6 +3,8 @@
 //! programs: each subdirectory with `.kl` files and a `main` is one benchmark, named by the subdirectory.
 
 use super::*;
+use crate::cli::BenchArgs;
+use clap::error::ErrorKind;
 use kachel_jit::Compiled;
 use kachel_sema::analyze;
 use serde_json::{json, Value};
@@ -20,50 +22,23 @@ struct Options {
 }
 
 /// The arguments of `kachel bench`; `None` for a usage error.
-fn options(args: &[String]) -> Option<Options> {
-    let mut json = false;
-    let mut runs = None;
-    let mut compile_only = false;
-    let mut backend = Backend::Jit;
-    let mut paths = Vec::new();
-    let mut rest = args.iter();
-    while let Some(arg) = rest.next() {
-        match arg.as_str() {
-            "--json" => json = true,
-            "--compile-only" => compile_only = true,
-            "--runs" => runs = Some(positive(rest.next()?)?),
-            "--backend" => backend = backend_named(rest.next()?)?,
-            flag if flag.starts_with("--runs=") => runs = Some(positive(&flag["--runs=".len()..])?),
-            flag if flag.starts_with("--backend=") => backend = backend_named(&flag["--backend=".len()..])?,
-            flag if flag.starts_with("--") => return None,
-            path => paths.push(path),
-        }
-    }
-    let [path] = paths.as_slice() else {
-        return None;
-    };
+fn options(args: BenchArgs) -> Result<Options, ExitCode> {
     // `--compile-only` runs nothing, so it has no number of runs.
-    if compile_only && runs.is_some() {
-        return None;
+    if args.compile_only && args.runs.is_some() {
+        let message = "`--compile-only` runs nothing, so it takes no `--runs`";
+        return Err(crate::cli::usage("bench", ErrorKind::ArgumentConflict, message));
     }
-    let backends = match backend {
+    let backends = match args.backend.unwrap_or(Backend::Jit) {
         Backend::Both => vec![Backend::Jit, Backend::Interp],
         single => vec![single],
     };
-    Some(Options { json, runs: runs.unwrap_or(DEFAULT_RUNS), compile_only, backends, path: path.to_string() })
-}
-
-fn positive(text: &str) -> Option<usize> {
-    text.parse::<usize>().ok().filter(|n| *n >= 1)
-}
-
-fn backend_named(name: &str) -> Option<Backend> {
-    match name {
-        "jit" => Some(Backend::Jit),
-        "interp" => Some(Backend::Interp),
-        "both" => Some(Backend::Both),
-        _ => None,
-    }
+    Ok(Options {
+        json: args.json,
+        runs: args.runs.unwrap_or(DEFAULT_RUNS),
+        compile_only: args.compile_only,
+        backends,
+        path: args.path,
+    })
 }
 
 fn backend_label(backend: Backend) -> &'static str {
@@ -139,6 +114,10 @@ fn has_main_or_error(dir: &Path) -> bool {
             if diagnostics.iter().any(|d| d.severity == Severity::Error) {
                 return true;
             }
+            // The shader functions are checked as `check` checks them: a refused one is an error.
+            if !kachel_ir::attach_shader_functions(&mut analysis).is_empty() {
+                return true;
+            }
             lower(&analysis).main.is_some()
         }
     })
@@ -170,8 +149,10 @@ fn measure(path: String, backend: Backend, runs: usize, compile_only: bool) -> R
 fn measure_here(path: &str, backend: Backend, runs: usize, compile_only: bool) -> Result<Measured, Vec<Diagnostic>> {
     let started = Instant::now();
     let mut analysis = analyze(&[arg_of(path)]).map_err(|e| vec![driver_error("E0001", e.to_string(), path)])?;
-    let (errors, _warnings): (Vec<Diagnostic>, Vec<Diagnostic>) =
+    let (mut errors, _warnings): (Vec<Diagnostic>, Vec<Diagnostic>) =
         std::mem::take(&mut analysis.diagnostics).into_iter().partition(|d| d.severity == Severity::Error);
+    // The shader functions are checked as `check` checks them: a refused one is an error of the program.
+    errors.extend(kachel_ir::attach_shader_functions(&mut analysis).iter().map(crate::refusal_diagnostic));
     if !errors.is_empty() {
         return Err(errors);
     }
@@ -315,9 +296,10 @@ fn refuse(diagnostics: Vec<Diagnostic>, json: bool) -> ExitCode {
 }
 
 /// `kachel bench`: one row per benchmark and backend, in the order of the benchmarks.
-pub fn bench_command(args: &[String]) -> ExitCode {
-    let Some(options) = options(args) else {
-        return usage_error();
+pub fn bench_command(args: BenchArgs) -> ExitCode {
+    let options = match options(args) {
+        Ok(options) => options,
+        Err(code) => return code,
     };
     let benches = match benchmarks(&options.path) {
         Ok(benches) => benches,

@@ -24,7 +24,7 @@ use kachel_std::{JsonOp, Native};
 use kachel_syntax::ast::{File, NodeId};
 use shaders::ShaderFiles;
 use std::cell::RefCell;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -40,6 +40,19 @@ pub struct ShaderCall {
     pub arg_enum: usize,
     /// The use of the file: a paint, or an effect (#174).
     pub use_: kachel_shader::Use,
+    /// The top-level function that a `Shader(NAME, PARAMS)` call names (ADR 0083, M8-07), by its global item id. `None`
+    /// for a WGSL file.
+    pub function: Option<usize>,
+    /// For a function: each parameter of the function's `p`, in the function's record order, with the GPU
+    /// type it takes (`float`, `int`, `bool` or `VecN`; a `Length` is a `float`). Zonked at the end of the package. Empty
+    /// for a file.
+    pub params: Vec<(String, Ty)>,
+    /// For a function: the function type at this call, with the type variables of the function fixed by the
+    /// call (zonked at the end of the package). A generic function has one instance per callee type.
+    pub callee: Option<Ty>,
+    /// For a function: the file (as the diagnostics name it) and the span of the `Shader` call, for the label
+    /// that a refusal of the shader gives at the call.
+    pub site: Option<(String, kachel_diag::Span)>,
 }
 pub use types::Ty;
 
@@ -96,6 +109,12 @@ pub enum Builtin {
     Px,
     /// `fn(int) -> Duration` (M2).
     Ms,
+    /// `vec2(...)`, `vec3(...)`, `vec4(...)`: a vector of the given number of components. Each argument is a `float`
+    /// or a vector, and the components must add up to the number asked for; `vec4` also takes one `Color` (ADR 0084).
+    /// Only called: the checker refuses them as a value (E0343).
+    Vec2,
+    Vec3,
+    Vec4,
     /// `forall a. fn([a]) -> int`: the number of elements of an array.
     Len,
     /// `forall a. fn([a], a) -> [a]`: the array with the value added at the end (in place when unshared).
@@ -116,7 +135,7 @@ pub enum Builtin {
 
 impl Builtin {
     /// Every built-in, in the order name lookup tries them.
-    pub const ALL: [Builtin; 14] = [
+    pub const ALL: [Builtin; 17] = [
         Builtin::Print,
         Builtin::Show,
         Builtin::Int,
@@ -131,6 +150,9 @@ impl Builtin {
         Builtin::Max,
         Builtin::Px,
         Builtin::Ms,
+        Builtin::Vec2,
+        Builtin::Vec3,
+        Builtin::Vec4,
     ];
 
     /// The name the built-in is called by.
@@ -150,6 +172,9 @@ impl Builtin {
             Builtin::Max => "max",
             Builtin::Px => "px",
             Builtin::Ms => "ms",
+            Builtin::Vec2 => "vec2",
+            Builtin::Vec3 => "vec3",
+            Builtin::Vec4 => "vec4",
         }
     }
 }
@@ -204,6 +229,8 @@ pub enum JsonShape {
     /// A `Time`: its milliseconds since the epoch, as an integer (ADR 0025).
     Time,
     Color,
+    /// A vector of `float` components: a JSON array of exactly this many numbers (ADR 0084).
+    Vec(u8),
     Bool,
     Str,
     Unit,
@@ -417,6 +444,11 @@ fn analyze_roots(args: &[Arg], std_roots: &[&str], policy: Policy) -> io::Result
     let mut exports = (0..pkgs.len()).map(|_| None).collect::<Vec<_>>();
     // The prelude is loaded with every program; its enums are visible in every other package (SPEC 8).
     let prelude_index = pkgs.iter().position(|p| p.name == kachel_std::PRELUDE_PATH);
+    // The functions with vector forms, each with the index in `exports` of its package (ADR 0084, #190).
+    let vector_forms: Vec<(usize, &'static kachel_std::VectorForms)> = kachel_std::VECTOR_FORMS
+        .iter()
+        .filter_map(|form| Some((pkgs.iter().position(|p| p.name == form.package)?, form)))
+        .collect();
     let mut checked = Vec::new();
     let mut checked_index = vec![None; pkgs.len()];
     // The item ids: each package takes the range after the others in package order.
@@ -484,6 +516,7 @@ fn analyze_roots(args: &[Arg], std_roots: &[&str], policy: Policy) -> io::Result
             imports,
             exports: &exports,
             prelude: prelude_index,
+            vector_forms: &vector_forms,
             base: item_base,
             intrinsics: &intrinsics,
             shaders: &shader_files,
@@ -552,6 +585,7 @@ fn analyze_roots(args: &[Arg], std_roots: &[&str], policy: Policy) -> io::Result
             fixes: vec![],
         });
     }
+    number_shader_names(&mut checked);
     Ok(Analysis {
         diagnostics,
         shaders: shader_files.compiled(),
@@ -671,5 +705,36 @@ fn cycle_diagnostic(pkgs: &[load::Package], cycle: &[(usize, usize)]) -> Diagnos
         labels,
         notes: vec![],
         fixes: vec![],
+    }
+}
+
+/// The names of the shader functions of a program: the first (function, parameters) of a name is `fn NAME`,
+/// the next ones `fn NAME #2`, `#3`, ... in the order of the function's item id and then the text of the parameters. The
+/// names are program-wide, so two private functions of the same name in two files do not share a shader.
+fn number_shader_names(packages: &mut [CheckedPackage]) {
+    let mut keys: BTreeSet<(String, usize, String)> = BTreeSet::new();
+    for pkg in packages.iter() {
+        for call in pkg.model.shader_calls.values() {
+            if let Some(function) = call.function {
+                keys.insert((call.path.clone(), function, format!("{:?}", call.params)));
+            }
+        }
+    }
+    let mut count: BTreeMap<String, usize> = BTreeMap::new();
+    let mut names: BTreeMap<(String, usize, String), String> = BTreeMap::new();
+    for key in keys {
+        let n = count.entry(key.0.clone()).or_insert(0);
+        *n += 1;
+        let name = if *n == 1 { key.0.clone() } else { format!("{} #{}", key.0, n) };
+        names.insert(key, name);
+    }
+    for pkg in packages.iter_mut() {
+        for call in pkg.model.shader_calls.values_mut() {
+            if let Some(function) = call.function {
+                if let Some(name) = names.get(&(call.path.clone(), function, format!("{:?}", call.params))) {
+                    call.path = name.clone();
+                }
+            }
+        }
     }
 }

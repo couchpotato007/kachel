@@ -31,3 +31,5 @@ M2 ticket #18 adds the literals and types of SPEC 10.3: `Length` (`8px`), `Durat
   one of these names can only be used with a package prefix (`m.Color`).
 - Open: a generic `float` helper cannot be annotated in source yet. The fix is a later decision (for example a public
   constraint alias), not part of M2 ticket #18.
+- Vectors (ADR 0084) do not change this rule: a vector and a `float` mix as ADR 0084 says, and a unit never mixes with a
+  vector, so `width * 2` and `vector * width` stay the ordinary E0301.

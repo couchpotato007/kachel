@@ -154,6 +154,8 @@ end
   `key` names its surface and is not routed.
 - A popup on a compositor without `xdg_wm_base` is refused with W0014, and the run goes on without it. The headless backend
   shows popups in full.
+- A popup's `effect` with a `margin` grows its surface on each side (ADR 0083, point 9; the guide `styles.md`, "Effects on a
+  popup"). Its content stays where it is, and a press in the margin is a press outside the popup, on Wayland and headless.
 
 ## Panels
 
@@ -215,4 +217,7 @@ The sample shell `examples/bar` (a bar per output with workspaces and a clock) i
 `kachel check examples/bar` is clean.
 The taskbar `examples/xp` (a bar per output at the bottom edge, with a start button, the windows and a clock) is a second
 reference; `kachel check examples/xp` is clean.
+
+The paper shell `examples/paper` (a strip of paper per output, a calendar and a window list as notes) is the reference for
+shaders written in Kachel: the notes are popups whose effect has a `margin`, unfold with `starting` and tear with `exiting`.
 Reference: `kachel doc kachel/shell`.

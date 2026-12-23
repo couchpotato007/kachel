@@ -14,11 +14,14 @@ use std::os::unix::net::UnixStream;
 use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
 use std::process::{Child, Command, ExitCode, Stdio};
+
+use crate::cli::{McpArgs, McpBackend};
+use clap::error::ErrorKind;
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value as Json};
 
-use crate::inspect::{call, resolve_socket, Failure};
+use crate::inspect::{call, resolve_socket, Failure, RECORD_PATIENCE_MS};
 
 /// The one protocol version of the modern era.
 const MODERN: &str = "2026-07-28";
@@ -133,6 +136,28 @@ fn screenshot_props() -> Json {
     })
 }
 
+/// The parameters of `record`: the action it does (`do`) with the parameters of that action, `frames`, `for` and `png`.
+fn record_props() -> Json {
+    json!({
+        "do": {"type": "string", "enum": ["click", "key", "pointer", "state.set"], "description": "The action to record. Without it the motion that already runs is recorded."},
+        "frames": prop("integer", "The frames of the film strip, from 2 to 48. 12 when absent."),
+        "for": {"type": ["string", "integer"], "description": "Records this long instead of until rest: `150ms`, `2s` (at most 60 s), or whole ms. Needed for a shader that reads the time, which never rests."},
+        "png": prop("boolean", "false leaves out the film strip image, so the answer is the course only. True when absent."),
+        "surface": surface_prop(),
+        "node": node_prop(),
+        "x": prop("number", "The x of a click or pointer action, in logical pixels of the surface, when `node` is absent."),
+        "y": prop("number", "The y of a click or pointer action, in logical pixels of the surface, when `node` is absent."),
+        "action": {"type": "string", "enum": ["move", "down", "up", "leave"], "description": "The pointer action of `do=pointer`."},
+        "key": prop("string", "The xkb keysym name of `do=key`, such as `Escape` or `a`."),
+        "text": prop("string", "The text the key of `do=key` produces."),
+        "mods": prop("string", "A comma list of the modifiers `ctrl`, `alt`, `shift` and `super` for `do=key`."),
+        "path": prop("string", "The path of the instance of `do=state.set`."),
+        "name": prop("string", "The name of the `state` of `do=state.set`."),
+        "value": {"description": "The JSON value that `do=state.set` gives the state."},
+        "revision": revision_prop(),
+    })
+}
+
 fn click_props() -> Json {
     point_props(json!({"surface": surface_prop()}))
 }
@@ -208,6 +233,15 @@ const TOOLS: &[Tool] = &[
         description: "A PNG of the last frame of `surface`, or of the part that `node` covers. The image is returned as image content.",
         properties: screenshot_props,
         required: &["surface"],
+    },
+    Tool {
+        method: "record",
+        description: "Records a motion over time on a fake clock: does `do` (a click, key, pointer or state.set with its own parameters) or \
+            records the motion that already runs, until it rests or for `for`. Answers the course, the list of the elements that change \
+            (their position, size, opacity and gliding shader or effect arguments at each frame), and a film strip image of the frames. \
+            Use it instead of `screenshot` to check an animation: `screenshot` shows one moment. Needs a shell run with `--fake time=FILE`.",
+        properties: record_props,
+        required: &[],
     },
     Tool {
         method: "click",
@@ -309,51 +343,32 @@ struct Headless {
 }
 
 /// `kachel mcp [--attach PID | --socket PATH]` or `kachel mcp --headless PATH [...]` (ADR 0074). Runs until stdin ends.
-pub fn mcp_command(args: &[String]) -> ExitCode {
-    let mut attach = None;
-    let mut socket = None;
-    let mut headless_path = None;
-    let mut options =
-        Headless { program: String::new(), backend: None, fakes: Vec::new(), fake_log: None, no_reload: false };
-    let mut rest = args.iter();
-    while let Some(arg) = rest.next() {
-        match arg.as_str() {
-            "--attach" => match rest.next().and_then(|pid| pid.parse::<u32>().ok()) {
-                Some(pid) => attach = Some(pid),
-                None => return crate::usage_error(),
-            },
-            "--socket" => match rest.next() {
-                Some(path) => socket = Some(PathBuf::from(path)),
-                None => return crate::usage_error(),
-            },
-            "--headless" => match rest.next() {
-                Some(path) => headless_path = Some(path.clone()),
-                None => return crate::usage_error(),
-            },
-            "--backend=jit" => options.backend = Some("jit".to_string()),
-            "--backend=interp" => options.backend = Some("interp".to_string()),
-            "--fake" => match rest.next() {
-                Some(fake) => options.fakes.push(fake.clone()),
-                None => return crate::usage_error(),
-            },
-            "--fake-log" => match rest.next() {
-                Some(file) => options.fake_log = Some(file.clone()),
-                None => return crate::usage_error(),
-            },
-            "--no-reload" => options.no_reload = true,
-            _ => return crate::usage_error(),
-        }
-    }
+pub fn mcp_command(args: McpArgs) -> ExitCode {
+    let attach = args.attach;
+    let socket = args.socket;
+    let headless_path = args.headless;
+    let backend = args.backend.map(|backend| match backend {
+        McpBackend::Interp => "interp".to_string(),
+        McpBackend::Jit => "jit".to_string(),
+    });
+    let mut options = Headless {
+        program: String::new(),
+        backend,
+        fakes: args.fake,
+        fake_log: args.fake_log,
+        no_reload: args.no_reload,
+    };
     let headless_only =
         options.backend.is_some() || !options.fakes.is_empty() || options.fake_log.is_some() || options.no_reload;
     let attach_given = attach.is_some() || socket.is_some();
-    // The two modes do not mix, `--attach` and `--socket` name one shell at most, and the headless options need `--headless`.
-    let mixed = match &headless_path {
-        Some(_) => attach_given || (attach.is_some() && socket.is_some()),
-        None => headless_only || (attach.is_some() && socket.is_some()),
-    };
-    if mixed {
-        return crate::usage_error();
+    // The two modes do not mix: `--headless` starts its own shell, `--attach` or `--socket` names one shell at most.
+    if headless_path.is_some() && attach_given {
+        let message = "`--headless` starts a shell of its own: `--attach` and `--socket` cannot be given with it";
+        return crate::cli::usage("mcp", ErrorKind::ArgumentConflict, message);
+    }
+    if headless_path.is_none() && headless_only {
+        let message = "`--backend`, `--fake`, `--fake-log` and `--no-reload` need `--headless PATH`";
+        return crate::cli::usage("mcp", ErrorKind::MissingRequiredArgument, message);
     }
     let link = match headless_path {
         Some(path) => {
@@ -597,8 +612,12 @@ fn call_tool(link: &Link, params: &Json) -> Result<Json, Rpc> {
 /// Calls the inspector method for one tool call (one connection, ADR 0031) and turns its answer into tool content.
 fn run_tool(link: &Link, method: &str, arguments: &Json) -> Json {
     // A `wait` answers after its timeout, so the read waits that long too (as `kachel inspect` does, #122).
-    let patience =
-        if method == "wait" { arguments.get("timeout").and_then(Json::as_u64).unwrap_or(WAIT_DEFAULT_MS) } else { 0 };
+    let patience = match method {
+        "wait" => arguments.get("timeout").and_then(Json::as_u64).unwrap_or(WAIT_DEFAULT_MS),
+        // A `record` takes its frames on a software renderer (ADR 0085): the same patience as `kachel inspect` (#187).
+        "record" => RECORD_PATIENCE_MS,
+        _ => 0,
+    };
     let response = match send(link, method, arguments, patience) {
         Ok(response) => response,
         Err(failure) => return tool_error(json!({"code": failure.code, "message": failure.message})),
@@ -609,7 +628,18 @@ fn run_tool(link: &Link, method: &str, arguments: &Json) -> Json {
         let data = data.unwrap_or_else(|| json!({"code": "E0025", "message": error["message"]}));
         return tool_error(data);
     }
-    let result = response.get("result").cloned().unwrap_or(Json::Null);
+    let mut result = response.get("result").cloned().unwrap_or(Json::Null);
+    // A `record` answers its film strip as an image, then its JSON (the course and the rest) without the picture
+    // (#187).
+    if method == "record" {
+        let png = result.as_object_mut().and_then(|map| map.remove("png"));
+        let mut content = Vec::new();
+        if let Some(png) = png {
+            content.push(json!({"type": "image", "data": png, "mimeType": "image/png"}));
+        }
+        content.push(json!({"type": "text", "text": compact(&result)}));
+        return json!({"content": content, "isError": false});
+    }
     if method == "screenshot" {
         let size = json!({"w": result["w"], "h": result["h"]});
         return json!({

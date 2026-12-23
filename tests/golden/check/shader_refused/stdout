@@ -1,0 +1,6 @@
+main.kl:4:14: error[E0346]: a string cannot run on the GPU
+  label at main.kl:14:18: this `Shader` runs `label` on the GPU
+main.kl:9:17: error[E0346]: an array cannot run on the GPU
+  label at main.kl:15:18: this `Shader` runs `steps` on the GPU
+main.kl:10:12: error[E0346]: an array cannot run on the GPU
+  label at main.kl:15:18: this `Shader` runs `steps` on the GPU
