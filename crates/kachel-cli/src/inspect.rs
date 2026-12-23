@@ -9,10 +9,10 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Duration;
 
+use crate::cli::InspectArgs;
+use clap::error::ErrorKind;
 use serde::Serialize;
 use serde_json::{json, Map, Value as Json};
-
-const USAGE: &str = "usage: kachel inspect [--socket PATH | --pid PID] METHOD [key=value ...] [--out FILE] [--json]\n";
 
 /// A failure of the client: its diagnostic code and message (E0011 to E0013, or the code the shell gave).
 pub(crate) struct Failure {
@@ -24,41 +24,28 @@ fn fail(code: &str, message: String) -> Failure {
     Failure { code: code.to_string(), message }
 }
 
-pub fn inspect_command(args: &[String]) -> ExitCode {
-    let mut json_out = false;
-    let mut socket = None;
-    let mut pid = None;
-    let mut out = None;
+pub fn inspect_command(args: InspectArgs) -> ExitCode {
+    let json_out = args.json;
+    let socket = args.socket;
+    let pid = args.pid;
+    let out = args.out;
     let mut method = None;
     let mut params = Map::new();
-    let mut rest = args.iter();
-    while let Some(arg) = rest.next() {
-        match arg.as_str() {
-            "--json" => json_out = true,
-            "--socket" => match rest.next() {
-                Some(path) => socket = Some(PathBuf::from(path)),
-                None => return usage(),
-            },
-            "--pid" => match rest.next().and_then(|p| p.parse::<u32>().ok()) {
-                Some(p) => pid = Some(p),
-                None => return usage(),
-            },
-            "--out" => match rest.next() {
-                Some(file) => out = Some(PathBuf::from(file)),
-                None => return usage(),
-            },
-            flag if flag.starts_with("--") => return usage(),
-            word => match word.split_once('=') {
-                Some((key, value)) => {
-                    params.insert(key.to_string(), parse_value(value));
-                }
-                None if method.is_none() => method = Some(word.to_string()),
-                None => return usage(),
-            },
+    for word in &args.words {
+        match word.split_once('=') {
+            Some((key, value)) => {
+                params.insert(key.to_string(), parse_value(value));
+            }
+            None if method.is_none() => method = Some(word.to_string()),
+            None => {
+                let message = format!("`{word}` is a second METHOD: give one METHOD, and the parameters as key=value");
+                return crate::cli::usage("inspect", ErrorKind::TooManyValues, message);
+            }
         }
     }
     let Some(method) = method else {
-        return usage();
+        let message = "a METHOD is missing: `inspect METHOD [key=value ...]`";
+        return crate::cli::usage("inspect", ErrorKind::MissingRequiredArgument, message);
     };
     if method == "screenshot" && out.is_none() {
         eprintln!("error[E0024]: `screenshot` writes its PNG to a file: give it `--out FILE`");
@@ -101,11 +88,6 @@ pub fn inspect_command(args: &[String]) -> ExitCode {
             ExitCode::from(1)
         }
     }
-}
-
-fn usage() -> ExitCode {
-    eprint!("error[E0024]: malformed command line\n{USAGE}");
-    ExitCode::from(2)
 }
 
 /// A parameter value: the JSON it is, or else the text itself.

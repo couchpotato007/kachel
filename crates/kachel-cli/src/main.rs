@@ -1,6 +1,11 @@
 //! The `kachel` command line: `kachel check [--json] PATH...`, `kachel run [--json] PATH`,
 //! `kachel annotate [--pub] [--dry-run] [--json] PATH` and `kachel explain CODE`.
 
+use clap::error::ErrorKind;
+use cli::{
+    AnnotateArgs, CheckArgs, Command, DocArgs, DumpArgs, ExplainArgs, QueryArgs, Question, RenderArgs, RunArgs,
+    TestArgs,
+};
 use kachel_diag::registry;
 use kachel_diag::{
     report_to_json, report_to_text, span_of, to_json_line, Diagnostic, Edit, Pos, Report, Severity, Span,
@@ -19,12 +24,11 @@ use std::process::ExitCode;
 use std::time::Instant;
 
 mod bench;
+mod cli;
 mod guides;
 mod inspect;
 mod leak;
 mod mcp;
-
-const USAGE: &str = "usage: kachel check [--json] PATH...\n       kachel run [--json] [--backend=jit|interp|both] [--headless [--snapshot DIR]] [--inspect-socket PATH] [--no-reload] [--fake SERVICE=FILE]... [--fake-log FILE] PATH\n       kachel inspect [--socket PATH | --pid PID] METHOD [key=value ...] [--out FILE] [--json]\n       kachel mcp [--attach PID | --socket PATH] | kachel mcp --headless PATH [--backend=jit|interp] [--fake SERVICE=FILE]... [--fake-log FILE] [--no-reload]\n       kachel render PATH --component NAME [--backend=jit|interp|both] [--props JSON] [--state PATH.NAME=JSON]... --size WxH --out FILE.png [--scale N] [--background COLOR] [--fake SERVICE=FILE]... [--fake-log FILE] [--advance MS | --at DURATION] [--settle] [--json]\n       kachel test [--json] [--backend=jit|interp|both] [--filter TEXT] [PATH]\n       kachel annotate [--pub] [--dry-run] [--json] PATH\n       kachel dump --stage=clif [--function NAME] [--json] PATH\n       kachel bench [--json] [--runs n] [--backend=jit|interp|both] [--compile-only] PATH\n       kachel explain CODE\n       kachel query type-at|defs|refs FILE:LINE:COL [--json] [--root DIR]\n       kachel query symbols PATH [--json] [--root DIR]\n       kachel doc [PKG[.NAME] | guides | guide NAME] [--json]\n";
 
 fn main() -> ExitCode {
     let code = dispatch();
@@ -40,41 +44,25 @@ fn main() -> ExitCode {
 }
 
 fn dispatch() -> ExitCode {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    match args.first().map(String::as_str) {
-        Some("check") => check(&args[1..]),
-        Some("run") => run_command(&args[1..]),
-        Some("render") => render_command(&args[1..]),
-        Some("test") => test_command(&args[1..]),
-        Some("annotate") => annotate(&args[1..]),
-        Some("dump") => dump_command(&args[1..]),
-        Some("bench") => bench::bench_command(&args[1..]),
-        Some("explain") => explain(&args[1..]),
-        Some("query") => query_command(&args[1..]),
-        Some("doc") => doc_command(&args[1..]),
-        Some("inspect") => inspect::inspect_command(&args[1..]),
-        Some("mcp") => mcp::mcp_command(&args[1..]),
-        _ => usage_error(),
+    let command = match cli::parse() {
+        Ok(command) => command,
+        Err(code) => return code,
+    };
+    match command {
+        Command::Check(args) => check(args),
+        Command::Run(args) => run_command(args),
+        Command::Render(args) => render_command(args),
+        Command::Test(args) => test_command(args),
+        Command::Annotate(args) => annotate(args),
+        Command::Dump(args) => dump_command(args),
+        Command::Bench(args) => bench::bench_command(args),
+        Command::Explain(args) => explain(args),
+        Command::Query(args) => query_command(args),
+        Command::Doc(args) => doc_command(args),
+        Command::Inspect(args) => inspect::inspect_command(args),
+        Command::Mcp(args) => mcp::mcp_command(args),
+        Command::Completions(args) => cli::completions(args.shell),
     }
-}
-
-pub(crate) fn usage_error() -> ExitCode {
-    eprint!("error[E0024]: malformed command line\n{USAGE}");
-    ExitCode::from(2)
-}
-
-/// Splits `--json` from the paths. `None` if an unknown flag is given.
-fn split_flags(args: &[String]) -> Option<(bool, Vec<&str>)> {
-    let mut json = false;
-    let mut paths = Vec::new();
-    for arg in args {
-        match arg.as_str() {
-            "--json" => json = true,
-            flag if flag.starts_with("--") => return None,
-            path => paths.push(path),
-        }
-    }
-    Some((json, paths))
 }
 
 /// Turns the command-line paths into analysis arguments. A missing path yields E0001 in `report` and
@@ -120,13 +108,9 @@ fn print_report(report: &Report, json: bool) {
     }
 }
 
-fn check(args: &[String]) -> ExitCode {
-    let Some((json, paths)) = split_flags(args) else {
-        return usage_error();
-    };
-    if paths.is_empty() {
-        return usage_error();
-    }
+fn check(args: CheckArgs) -> ExitCode {
+    let json = args.json;
+    let paths: Vec<&str> = args.paths.iter().map(String::as_str).collect();
 
     let mut report = Report { diagnostics: Vec::new(), files_checked: 0 };
     let mut analysis = match analyse(&paths, &mut report, Policy::Machine) {
@@ -148,49 +132,12 @@ fn check(args: &[String]) -> ExitCode {
 /// the package at PATH on the event loop (SPEC 7, ADR 0025). The run ends when nothing is pending. A panic of `main` ends it
 /// with exit code 101; a panic in a callback is reported and the run goes on (exit code 101 at the end). `--headless` runs the
 /// surfaces of the shell offscreen (ADR 0030); `--snapshot DIR` writes them when the run ends.
-fn run_command(args: &[String]) -> ExitCode {
-    let mut json = false;
-    let mut backend = None;
-    let mut headless = false;
-    let mut snapshot = None;
-    let mut inspect_socket = None;
-    let mut fake_args = Vec::new();
-    let mut fake_log = None;
-    let mut reload = true;
-    let mut paths = Vec::new();
-    let mut rest = args.iter();
-    while let Some(arg) = rest.next() {
-        match arg.as_str() {
-            "--json" => json = true,
-            "--backend=interp" => backend = Some(Backend::Interp),
-            "--backend=jit" => backend = Some(Backend::Jit),
-            "--backend=both" => backend = Some(Backend::Both),
-            "--headless" => headless = true,
-            "--no-reload" => reload = false,
-            "--snapshot" => match rest.next() {
-                Some(dir) => snapshot = Some(dir.clone()),
-                None => return usage_error(),
-            },
-            "--inspect-socket" => match rest.next() {
-                Some(path) => inspect_socket = Some(path.clone()),
-                None => return usage_error(),
-            },
-            "--fake" => match rest.next() {
-                Some(fake) => fake_args.push(fake.clone()),
-                None => return usage_error(),
-            },
-            "--fake-log" => match rest.next() {
-                Some(file) => fake_log = Some(file.clone()),
-                None => return usage_error(),
-            },
-            flag if flag.starts_with("--") => return usage_error(),
-            path => paths.push(path),
-        }
-    }
-    let [path] = paths.as_slice() else {
-        return usage_error();
-    };
-    let path = *path;
+fn run_command(args: RunArgs) -> ExitCode {
+    let RunArgs {
+        json, backend, headless, snapshot, inspect_socket, no_reload, fake: fake_args, fake_log, path, ..
+    } = args;
+    let reload = !no_reload;
+    let path = path.as_str();
     // A run on a display shows its bars there. The Vulkan loader loads every installed driver when the instance is made,
     // and that costs idle RSS (ADR 0066: lavapipe with LLVM was 22 MB, `VK_LOADER_DRIVERS_SELECT='*intel*'` gave 34.1 MB
     // VmRSS instead of 61.8 MB), so the drivers of the machine's GPU are selected here, before any thread starts: the
@@ -202,7 +149,12 @@ fn run_command(args: &[String]) -> ExitCode {
     // `both` runs each backend's session with no inspector and no fake log of its own: both would write the same socket
     // or file (ADR 0040, M3-20 70-C).
     if backend == Backend::Both && (inspect_socket.is_some() || fake_log.is_some()) {
-        return usage_error();
+        return cli::usage(
+            "run",
+            ErrorKind::ArgumentConflict,
+            "`--backend=both` runs each backend with no inspector and no fake log: `--inspect-socket` and \
+             `--fake-log` cannot be given with it",
+        );
     }
 
     let mut report = Report { diagnostics: Vec::new(), files_checked: 0 };
@@ -363,7 +315,7 @@ fn run_command(args: &[String]) -> ExitCode {
 
 /// The execution backend (ADR 0035): the interpreter (the oracle, not documented for users), the JIT, or both, compared
 /// (ADR 0040).
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
 enum Backend {
     Interp,
     Jit,
@@ -1144,87 +1096,29 @@ fn fake_options(fakes: &[String], log: Option<&str>, advance: Option<i64>) -> Re
 /// writes the PNG to `x.png` and the scene JSON to `x.json`. `--props` defaults to `{}`, `--background` to `#000000`.
 /// `--backend` picks the evaluator of the runtime (ADR 0049, default `interp`); `both` renders on each and compares them
 /// (ADR 0040). The render runs on one thread, whose stack depends on the backend (`render_stack`).
-fn render_command(args: &[String]) -> ExitCode {
-    let mut json = false;
-    let mut backend = None;
-    let mut paths = Vec::new();
-    let mut component = None;
-    let mut props = "{}".to_string();
-    let mut states = Vec::new();
-    let mut fakes = Vec::new();
-    let mut fake_log = None;
-    let mut advance = None;
-    let mut at = None;
-    let mut bad_at = None;
-    let mut settle = false;
-    let mut size = None;
-    let mut out = None;
-    let mut scale = 1.0_f32;
-    let mut background = [0, 0, 0, 0xff];
-    let mut rest = args.iter();
-    while let Some(arg) = rest.next() {
-        let mut value = || rest.next().cloned();
-        match arg.as_str() {
-            "--json" => json = true,
-            "--backend=interp" => backend = Some(Backend::Interp),
-            "--backend=jit" => backend = Some(Backend::Jit),
-            "--backend=both" => backend = Some(Backend::Both),
-            "--component" => match value() {
-                Some(name) => component = Some(name),
-                None => return usage_error(),
-            },
-            "--props" => match value() {
-                Some(text) => props = text,
-                None => return usage_error(),
-            },
-            "--fake" => match value() {
-                Some(fake) => fakes.push(fake),
-                None => return usage_error(),
-            },
-            "--fake-log" => match value() {
-                Some(file) => fake_log = Some(file),
-                None => return usage_error(),
-            },
-            "--advance" => match value().and_then(|v| v.parse::<i64>().ok()) {
-                Some(ms) if ms >= 0 => advance = Some(ms),
-                _ => return usage_error(),
-            },
-            "--at" => match value() {
-                Some(text) => match parse_duration(&text) {
-                    Some(ms) => at = Some(ms),
-                    None => bad_at = Some(text),
-                },
-                None => return usage_error(),
-            },
-            "--settle" => settle = true,
-            "--state" => match value().as_deref().and_then(parse_state) {
-                Some(state) => states.push(state),
-                None => return usage_error(),
-            },
-            "--size" => match value().as_deref().and_then(parse_size) {
-                Some(wh) => size = Some(wh),
-                None => return usage_error(),
-            },
-            "--out" => match value() {
-                Some(file) => out = Some(file),
-                None => return usage_error(),
-            },
-            "--scale" => match value().and_then(|v| v.parse::<f32>().ok()) {
-                Some(n) if n.is_finite() && n > 0.0 => scale = n,
-                _ => return usage_error(),
-            },
-            "--background" => match value().as_deref().and_then(kachel_syntax::color_rgba) {
-                Some(rgba) => background = rgba,
-                None => return usage_error(),
-            },
-            flag if flag.starts_with("--") => return usage_error(),
-            path => paths.push(path),
-        }
-    }
-    let ([path], Some(component), Some(size), Some(out)) = (paths.as_slice(), component, size, out) else {
-        return usage_error();
+fn render_command(args: RenderArgs) -> ExitCode {
+    let scale = args.scale.unwrap_or(1.0);
+    let background = args.background.unwrap_or([0, 0, 0, 0xff]);
+    let states: Vec<kachel_ui::StateInput> = args.state.iter().filter_map(|text| parse_state(text)).collect();
+    // `--at` takes a duration: a bad one is E0010 once the arguments are read (below).
+    let (at, bad_at) = match args.at.as_deref() {
+        None => (None, None),
+        Some(text) => match parse_duration(text) {
+            Some(ms) => (Some(ms), None),
+            None => (None, Some(text.to_string())),
+        },
     };
-    let path = path.to_string();
+    let advance = args.advance;
+    let json = args.json;
+    let backend = args.backend;
+    let component = args.component;
+    let props = args.props;
+    let size = args.size;
+    let out = args.out;
+    let fakes = args.fake;
+    let fake_log = args.fake_log;
+    let settle = args.settle;
+    let path = args.path;
 
     let mut report = Report { diagnostics: Vec::new(), files_checked: 0 };
     if let Some(text) = bad_at {
@@ -1723,31 +1617,12 @@ struct TestRun {
 /// `kachel test [--json] [--filter TEXT] [PATH]` (SPEC 11.1): analyses like `check`; with errors it prints them and
 /// exits 1. Otherwise it runs every test whose name contains TEXT, in package order, then file, then position, each
 /// in a fresh run with its output captured. It exits 1 when a test panics.
-fn test_command(args: &[String]) -> ExitCode {
-    let mut json = false;
-    let mut backend = None;
-    let mut filter = String::new();
-    let mut paths = Vec::new();
-    let mut rest = args.iter();
-    while let Some(arg) = rest.next() {
-        match arg.as_str() {
-            "--json" => json = true,
-            "--backend=interp" => backend = Some(Backend::Interp),
-            "--backend=jit" => backend = Some(Backend::Jit),
-            "--backend=both" => backend = Some(Backend::Both),
-            "--filter" => match rest.next() {
-                Some(text) => filter = text.clone(),
-                None => return usage_error(),
-            },
-            flag if flag.starts_with("--") => return usage_error(),
-            path => paths.push(path),
-        }
-    }
-    let path = match paths.as_slice() {
-        [] => ".",
-        [path] => *path,
-        _ => return usage_error(),
-    };
+fn test_command(args: TestArgs) -> ExitCode {
+    let json = args.json;
+    let backend = args.backend;
+    let filter = args.filter.unwrap_or_default();
+    let path = args.path.unwrap_or_else(|| ".".to_string());
+    let path = path.as_str();
 
     let mut report = Report { diagnostics: Vec::new(), files_checked: 0 };
     let (backend, fallback) = default_backend(backend);
@@ -1964,23 +1839,11 @@ struct Insertion {
 /// `kachel annotate [--pub] [--dry-run] [--json] PATH` (SPEC 11.1): inserts the inferred signature of every
 /// function that lacks a parameter or return annotation. The package must have no errors; then nothing is
 /// written if `--dry-run` is given.
-fn annotate(args: &[String]) -> ExitCode {
-    let mut pub_only = false;
-    let mut dry_run = false;
-    let mut json = false;
-    let mut paths = Vec::new();
-    for arg in args {
-        match arg.as_str() {
-            "--pub" => pub_only = true,
-            "--dry-run" => dry_run = true,
-            "--json" => json = true,
-            flag if flag.starts_with("--") => return usage_error(),
-            path => paths.push(path),
-        }
-    }
-    let [path] = paths.as_slice() else {
-        return usage_error();
-    };
+fn annotate(args: AnnotateArgs) -> ExitCode {
+    let pub_only = args.pub_only;
+    let dry_run = args.dry_run;
+    let json = args.json;
+    let path = args.path.as_str();
 
     let mut report = Report { diagnostics: Vec::new(), files_checked: 0 };
     let mut analysis = match analyse(&[path], &mut report, Policy::Machine) {
@@ -2141,43 +2004,17 @@ struct ReferencesOut {
 /// `kachel query type-at|defs|refs FILE:LINE:COL` and `kachel query symbols PATH` (SPEC 11.1, ADR 0010). The project
 /// is the directory `--root` (default: the current directory); every package under it is analysed, and the queries
 /// answer for the packages that were checked, even when the project has errors (those are not printed).
-fn query_command(args: &[String]) -> ExitCode {
-    let mut json = false;
-    let mut root = String::from(".");
-    let mut operands: Vec<&str> = Vec::new();
-    let mut rest = args.iter();
-    while let Some(arg) = rest.next() {
-        match arg.as_str() {
-            "--json" => json = true,
-            "--root" => match rest.next() {
-                Some(dir) => root = dir.clone(),
-                None => return usage_error(),
-            },
-            flag if flag.starts_with("--") => return usage_error(),
-            operand => operands.push(operand),
-        }
-    }
-    let Some((sub, operands)) = operands.split_first() else {
-        return usage_error();
-    };
-    let root_path = PathBuf::from(&root);
+fn query_command(args: QueryArgs) -> ExitCode {
+    let json = args.json;
+    let root_path = PathBuf::from(&args.root);
     if !root_path.is_dir() {
-        return query_failed(vec![query_error("E0001", "file not found".into(), &root)], json);
+        return query_failed(vec![query_error("E0001", "file not found".into(), &args.root)], json);
     }
-    match *sub {
-        "type-at" | "defs" | "refs" => {
-            let [position] = operands else {
-                return usage_error();
-            };
-            query_at(sub, position, &root_path, json)
-        }
-        "symbols" => {
-            let [path] = operands else {
-                return usage_error();
-            };
-            query_symbols(path, &root_path, json)
-        }
-        _ => usage_error(),
+    match args.question {
+        Question::TypeAt { position } => query_at("type-at", &position, &root_path, json),
+        Question::Defs { position } => query_at("defs", &position, &root_path, json),
+        Question::Refs { position } => query_at("refs", &position, &root_path, json),
+        Question::Symbols { path } => query_symbols(&path, &root_path, json),
     }
 }
 
@@ -2373,17 +2210,20 @@ fn query_symbols(path: &str, root: &PathBuf, json: bool) -> ExitCode {
 /// their doc comments, and the feature guides of `docs/guides/`. Without an argument it lists the packages with the first
 /// sentence of their doc; `PKG` prints the package doc and every `pub` item (its signature and doc); `PKG.NAME` prints
 /// that item. `guides` lists the guides, `guide NAME` prints one. Unknown packages and items are E0027, unknown guides E0031.
-fn doc_command(args: &[String]) -> ExitCode {
-    let Some((json, operands)) = split_flags(args) else {
-        return usage_error();
-    };
+fn doc_command(args: DocArgs) -> ExitCode {
+    let json = args.json;
+    let operands: Vec<&str> = args.operands.iter().map(String::as_str).collect();
     match operands.as_slice() {
         [] => doc_list(json),
         ["guides"] => guides_list(json),
         ["guide", name] => guide_show(name, json),
-        ["guide"] => usage_error(),
+        ["guide"] => {
+            cli::usage("doc", ErrorKind::MissingRequiredArgument, "`guide` needs the NAME of a guide: `doc guide NAME`")
+        }
         [target] => doc_target(target, json),
-        _ => usage_error(),
+        _ => {
+            cli::usage("doc", ErrorKind::TooManyValues, "too many arguments: `doc [PKG[.NAME] | guides | guide NAME]`")
+        }
     }
 }
 
@@ -2568,28 +2408,11 @@ const DUMP_STAGES: &str = "clif, mono, low";
 /// `kachel dump --stage=STAGE [--function NAME] [--json] PATH` (SPEC 11.3, ADR 0041): the IR of the program at one stage.
 /// `clif` is the Cranelift IR of each function the JIT compiles from `main`, in compile order. The text is per function, a
 /// line `; function NAME` and then the IR, a blank line between functions; the JSON is one line with a `functions` array.
-fn dump_command(args: &[String]) -> ExitCode {
-    let mut json = false;
-    let mut stage = None;
-    let mut function = None;
-    let mut paths = Vec::new();
-    let mut rest = args.iter();
-    while let Some(arg) = rest.next() {
-        match arg.as_str() {
-            "--json" => json = true,
-            "--function" => match rest.next() {
-                Some(name) => function = Some(name.clone()),
-                None => return usage_error(),
-            },
-            flag if flag.starts_with("--stage=") => stage = Some(flag["--stage=".len()..].to_string()),
-            flag if flag.starts_with("--") => return usage_error(),
-            path => paths.push(path),
-        }
-    }
-    let [path] = paths.as_slice() else {
-        return usage_error();
-    };
-    let path = *path;
+fn dump_command(args: DumpArgs) -> ExitCode {
+    let json = args.json;
+    let stage = args.stage;
+    let function = args.function;
+    let path = args.path.as_str();
 
     let mut report = Report { diagnostics: Vec::new(), files_checked: 0 };
     match stage.as_deref() {
@@ -2857,10 +2680,8 @@ fn print_low(
     ExitCode::SUCCESS
 }
 
-fn explain(args: &[String]) -> ExitCode {
-    let [code] = args else {
-        return usage_error();
-    };
+fn explain(args: ExplainArgs) -> ExitCode {
+    let code = &args.code;
     match registry::lookup(code) {
         Some(info) => {
             print!("{}", info.explain);

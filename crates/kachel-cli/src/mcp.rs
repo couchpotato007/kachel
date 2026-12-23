@@ -14,6 +14,9 @@ use std::os::unix::net::UnixStream;
 use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
 use std::process::{Child, Command, ExitCode, Stdio};
+
+use crate::cli::{McpArgs, McpBackend};
+use clap::error::ErrorKind;
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value as Json};
@@ -309,51 +312,32 @@ struct Headless {
 }
 
 /// `kachel mcp [--attach PID | --socket PATH]` or `kachel mcp --headless PATH [...]` (ADR 0074). Runs until stdin ends.
-pub fn mcp_command(args: &[String]) -> ExitCode {
-    let mut attach = None;
-    let mut socket = None;
-    let mut headless_path = None;
-    let mut options =
-        Headless { program: String::new(), backend: None, fakes: Vec::new(), fake_log: None, no_reload: false };
-    let mut rest = args.iter();
-    while let Some(arg) = rest.next() {
-        match arg.as_str() {
-            "--attach" => match rest.next().and_then(|pid| pid.parse::<u32>().ok()) {
-                Some(pid) => attach = Some(pid),
-                None => return crate::usage_error(),
-            },
-            "--socket" => match rest.next() {
-                Some(path) => socket = Some(PathBuf::from(path)),
-                None => return crate::usage_error(),
-            },
-            "--headless" => match rest.next() {
-                Some(path) => headless_path = Some(path.clone()),
-                None => return crate::usage_error(),
-            },
-            "--backend=jit" => options.backend = Some("jit".to_string()),
-            "--backend=interp" => options.backend = Some("interp".to_string()),
-            "--fake" => match rest.next() {
-                Some(fake) => options.fakes.push(fake.clone()),
-                None => return crate::usage_error(),
-            },
-            "--fake-log" => match rest.next() {
-                Some(file) => options.fake_log = Some(file.clone()),
-                None => return crate::usage_error(),
-            },
-            "--no-reload" => options.no_reload = true,
-            _ => return crate::usage_error(),
-        }
-    }
+pub fn mcp_command(args: McpArgs) -> ExitCode {
+    let attach = args.attach;
+    let socket = args.socket;
+    let headless_path = args.headless;
+    let backend = args.backend.map(|backend| match backend {
+        McpBackend::Interp => "interp".to_string(),
+        McpBackend::Jit => "jit".to_string(),
+    });
+    let mut options = Headless {
+        program: String::new(),
+        backend,
+        fakes: args.fake,
+        fake_log: args.fake_log,
+        no_reload: args.no_reload,
+    };
     let headless_only =
         options.backend.is_some() || !options.fakes.is_empty() || options.fake_log.is_some() || options.no_reload;
     let attach_given = attach.is_some() || socket.is_some();
-    // The two modes do not mix, `--attach` and `--socket` name one shell at most, and the headless options need `--headless`.
-    let mixed = match &headless_path {
-        Some(_) => attach_given || (attach.is_some() && socket.is_some()),
-        None => headless_only || (attach.is_some() && socket.is_some()),
-    };
-    if mixed {
-        return crate::usage_error();
+    // The two modes do not mix: `--headless` starts its own shell, `--attach` or `--socket` names one shell at most.
+    if headless_path.is_some() && attach_given {
+        let message = "`--headless` starts a shell of its own: `--attach` and `--socket` cannot be given with it";
+        return crate::cli::usage("mcp", ErrorKind::ArgumentConflict, message);
+    }
+    if headless_path.is_none() && headless_only {
+        let message = "`--backend`, `--fake`, `--fake-log` and `--no-reload` need `--headless PATH`";
+        return crate::cli::usage("mcp", ErrorKind::MissingRequiredArgument, message);
     }
     let link = match headless_path {
         Some(path) => {

@@ -90,7 +90,10 @@ Kachel functions, with WGSL files as the second way (ADR 0083); vector types, mi
 for agents (ADR 0085); the CLI on clap with completions and unchanged commands (SPEC 11.6). "Editor and theming" is now M9, the later
 milestones moved by one (SPEC 13). Order: clap, `record`, vectors and math, the shader compiler (paint, then effect), the examples, the
 paper demo and the final measurement. The "Details" of the three ADRs are proposed by Claude, for review. Tickets #185-#198 (M8-01 to
-M8-14, milestone M8, native "blocked by" dependencies), integration branch `m8-shaders-in-kachel`, strictly one after another. Next: #185.
+M8-14, milestone M8, native "blocked by" dependencies), integration branch `m8-shaders-in-kachel`, strictly one after another.
+Done: #185 (M8-01): all commands are parsed by clap (`crates/kachel-cli/src/cli.rs`), with `--help`, `--version`, suggestions and
+`kachel completions bash|zsh|fish` (guide `tools.md`, goldens `usage/*`, `tests/usage.rs`; the binary grows by 0.8 MB, SPEC 11.6).
+Next: #186.
 
 ## M1 and M2 done
 M2 "First bar" (spec issue #16, tickets #17–#32) is done and merged into `main` (PR #33, integration branch `m2-first-bar`;
