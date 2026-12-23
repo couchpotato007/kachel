@@ -40,6 +40,8 @@
   keyboard focus. Unlike a *bar*, it usually reserves no space.
 - **Place**: one of the nine positions of a `Box`'s content box (`place = TopRight`) that a child takes out of the flow, moved by `x`
   and `y`. Not "placement", which is the side a popup opens on.
+- **Face**: one font file of the project's `fonts/` with its family, weight and style, as `kachel-font` reads it. Not "font",
+  which is the prop `font` and the family name it gives.
 - **Picture**: an image read from a PNG file and decoded for an `Image` paint, with its pixels as premultiplied RGBA8. Not
   "image", which is the word of the paint, and not "texture", which is the GPU's copy of a picture.
 - **Popup**: a surface anchored to an element of another surface, shown while it is rendered and dismissed by a click

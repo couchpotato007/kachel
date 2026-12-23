@@ -341,6 +341,7 @@ impl<B: SurfaceBackend> RenderSide<B> {
         }));
         self.out.retain(ToProgram::outlives_generation);
         self.measure = Measure::default();
+        kachel_render::forget_typefaces(&mut self.fonts);
         self.due.clear();
         self.moving.clear();
         self.kept.clear();

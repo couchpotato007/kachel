@@ -7,7 +7,7 @@ pub mod paint;
 mod image;
 
 pub use gpu::Gpu;
-pub use paint::{line_height, text_size, Command, DrawList, Measure, Painter};
+pub use paint::{line_height, text_size, Command, DrawList, Measure, Painter, TextFace};
 
 pub use cosmic_text::FontSystem;
 
@@ -296,6 +296,51 @@ pub fn font_system() -> FontSystem {
     db.load_font_data(FONT_DATA.to_vec());
     db.load_font_data(FONT_DATA_BOLD.to_vec());
     FontSystem::new_with_locale_and_db("en-US".into(), db)
+}
+
+/// The start of the family name that a face of a project file has in the database.
+const FILE_FAMILY: &str = "kachel-file:";
+
+/// The face of `face` in the database of `fs`, for a text to draw in: the file is read once, when a text first uses it.
+/// `None` when the file cannot be read, and the text is then drawn in the bundled font.
+///
+/// The face is in the database under a family name of its own, made from its file, and as an upright face of normal
+/// width: so a text gets exactly this file, also when its family is named like the bundled one or has only an italic
+/// face. Its bytes are kept in memory and not mapped: a mapped file that is written over ends the process. The database
+/// clears the match cache of the font system (cosmic-text `db_mut`), so a match made before a load is not kept.
+pub fn typeface(fs: &mut FontSystem, face: Option<&kachel_font::Face>) -> Option<TextFace> {
+    let face = face?;
+    let family = format!("{FILE_FAMILY}{}#{}", face.path.display(), face.index);
+    let loaded = fs.db().faces().find(|info| info.families.iter().any(|(name, _)| *name == family)).map(|info| info.id);
+    let id = match loaded {
+        Some(id) => id,
+        None => {
+            let bytes = std::fs::read(&face.path).ok()?;
+            let mut file = fontdb::Database::new();
+            file.load_font_data(bytes);
+            let mut info = file.faces().find(|info| info.index == face.index)?.clone();
+            info.families = vec![(family.clone(), fontdb::Language::English_UnitedStates)];
+            info.style = fontdb::Style::Normal;
+            info.stretch = fontdb::Stretch::Normal;
+            info.weight = fontdb::Weight(face.weight);
+            fs.db_mut().push_face_info(info)
+        }
+    };
+    Some(TextFace { family, weight: face.weight, id })
+}
+
+/// Forgets the faces that were read from project files: a new generation of the program reads them again, as they may
+/// have changed (M7-13). The faces get new ids, so the texts that were shaped in the old ones are not used again.
+pub fn forget_typefaces(fs: &mut FontSystem) {
+    let files: Vec<fontdb::ID> = fs
+        .db()
+        .faces()
+        .filter(|info| info.families.iter().any(|(name, _)| name.starts_with(FILE_FAMILY)))
+        .map(|info| info.id)
+        .collect();
+    for id in files {
+        fs.db_mut().remove_face(id);
+    }
 }
 
 /// A pixel where two renders differ: its position (x, y) and its straight RGBA on each side.

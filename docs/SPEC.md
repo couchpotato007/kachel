@@ -446,7 +446,7 @@ ADR 0076, 0077 and 0078. It replaces the style utilities, the motion package and
   values. `Row`, `Column` and `Box` are flex containers; a child of a `Box` can be placed with `place`, `x` and `y`.
 - **Paint.** `paint: [Paint]` is painted from the first entry to the last, inside the element's box with its `radius`; a shadow
   is painted outside it. Paints take no room in the layout.
-- **Text values** `color`, `size` and `weight` are inherited; nothing else is.
+- **Text values** `color`, `size`, `weight` and `font` (M7-13) are inherited; nothing else is.
 - **Modifiers.** `hover`, `pressed`, `starting` and `exiting` are blocks of properties that replace the base values.
 - **Motion.** `value ~ motion` at a property, a modifier entry or an argument of a paint in a `paint` list; elsewhere `E0327`.
   The grammar gains `motion_expr = pipe_expr ["~" pipe_expr]` as the value of an entry, a modifier entry or a paint's argument.

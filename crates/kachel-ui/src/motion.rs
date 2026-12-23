@@ -3057,7 +3057,7 @@ mod advance_tests {
         motions: Vec<(Site, Driver)>,
         blocks: Vec<(ModifierKind, Vec<(&'static str, Plain)>)>,
     ) -> Look {
-        Look { props, blocks, motions }
+        Look { props, blocks, motions, ..Look::default() }
     }
 
     /// Asserts that the node `stepped` (by `step`) and the node `advanced` (by `advance`) show the same at `at`, and

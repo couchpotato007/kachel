@@ -161,6 +161,43 @@ pub fn report_to_text(report: &Report) -> String {
     out
 }
 
+/// Up to `limit` candidates close to `name`, closest first (`similar_names`). Ties keep the order of the candidates.
+///
+/// A candidate is close when its optimal-string-alignment distance (Damerau-Levenshtein with adjacent swaps) is within
+/// two edits and below the length of `name`: a typo's hint (E0306 and the font names of W0018).
+pub fn similar_names<'a>(name: &str, candidates: impl IntoIterator<Item = &'a str>, limit: usize) -> Vec<&'a str> {
+    let mut close: Vec<(usize, &'a str)> = candidates
+        .into_iter()
+        .map(|candidate| (osa_distance(name, candidate), candidate))
+        .filter(|(distance, _)| *distance <= 2 && *distance < name.chars().count())
+        .collect();
+    close.sort_by_key(|(distance, _)| *distance);
+    close.into_iter().take(limit).map(|(_, candidate)| candidate).collect()
+}
+
+/// The optimal-string-alignment distance between two strings, in characters.
+fn osa_distance(a: &str, b: &str) -> usize {
+    let a: Vec<char> = a.chars().collect();
+    let b: Vec<char> = b.chars().collect();
+    let mut d = vec![vec![0usize; b.len() + 1]; a.len() + 1];
+    for (i, row) in d.iter_mut().enumerate() {
+        row[0] = i;
+    }
+    for j in 0..=b.len() {
+        d[0][j] = j;
+    }
+    for i in 1..=a.len() {
+        for j in 1..=b.len() {
+            let cost = usize::from(a[i - 1] != b[j - 1]);
+            d[i][j] = (d[i - 1][j] + 1).min(d[i][j - 1] + 1).min(d[i - 1][j - 1] + cost);
+            if i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] {
+                d[i][j] = d[i][j].min(d[i - 2][j - 2] + 1);
+            }
+        }
+    }
+    d[a.len()][b.len()]
+}
+
 #[cfg(test)]
 mod text_tests {
     use super::*;

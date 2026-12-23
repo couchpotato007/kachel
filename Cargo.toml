@@ -14,6 +14,7 @@ members = [
     "crates/kachel-rt",
     "crates/kachel-shader",
     "crates/kachel-image",
+    "crates/kachel-font",
 ]
 
 [workspace.dependencies]

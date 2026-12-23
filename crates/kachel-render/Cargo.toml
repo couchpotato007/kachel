@@ -15,5 +15,7 @@ pollster = "0.4"
 kachel-shader = { path = "../kachel-shader" }
 # The decoded pictures of `Image` paints (M7-10, ADR 0079).
 kachel-image = { path = "../kachel-image" }
+# The faces of the project's `fonts/` directory that `font` names (M7-13, ADR 0079): a text draws the face it is given.
+kachel-font = { path = "../kachel-font" }
 # The Vulkan loader is opened before wgpu, to report a missing library as E0030 (ADR 0065).
 libloading = "0.8"

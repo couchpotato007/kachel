@@ -30,22 +30,38 @@ pub fn face_weight(weight: i64) -> Weight {
     }
 }
 
-/// The attributes of one line of text in the bundled font, at a font weight.
-pub(crate) fn attrs(weight: i64) -> Attrs<'static> {
-    Attrs::new()
-        .family(Family::Name(FONT_FAMILY))
-        .weight(face_weight(weight))
-        .cache_key_flags(CacheKeyFlags::DISABLE_HINTING)
+/// The face of a text that is not the bundled font (M7-13, ADR 0079): the family name it has in the database, which is
+/// its own (`typeface`), the weight of the face itself, and its id in the database, which changes when the file is read
+/// again.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct TextFace {
+    pub family: String,
+    pub weight: u16,
+    pub id: fontdb::ID,
+}
+
+/// The attributes of one line of text in `face`, or in the bundled font at a font weight when there is no face.
+pub(crate) fn attrs_in(face: Option<&TextFace>, weight: i64) -> Attrs<'_> {
+    let attrs = Attrs::new().cache_key_flags(CacheKeyFlags::DISABLE_HINTING);
+    match face {
+        Some(face) => attrs.family(Family::Name(&face.family)).weight(Weight(face.weight)),
+        None => attrs.family(Family::Name(FONT_FAMILY)).weight(face_weight(weight)),
+    }
 }
 
 /// The width and height of one line of `text` at `size` and a font weight, in logical pixels. Text is never wrapped.
 pub fn text_size(fs: &mut FontSystem, text: &str, size: f32, weight: i64) -> (f32, f32) {
+    text_size_in(fs, None, text, size, weight)
+}
+
+/// `text_size` in `face` (its file loaded with `typeface`), or in the bundled font when there is no face.
+pub fn text_size_in(fs: &mut FontSystem, face: Option<&TextFace>, text: &str, size: f32, weight: i64) -> (f32, f32) {
     let size = size.max(MIN_TEXT_SIZE);
     let mut buffer = Buffer::new(fs, Metrics::new(size, line_height(size)));
     let mut buffer = buffer.borrow_with(fs);
     buffer.set_size(None, None);
     buffer.set_wrap(Wrap::None);
-    buffer.set_text(text, &attrs(weight), Shaping::Advanced, None);
+    buffer.set_text(text, &attrs_in(face, weight), Shaping::Advanced, None);
     buffer.shape_until_scroll(false);
     let width = buffer.layout_runs().map(|run| run.line_w).fold(0.0_f32, f32::max);
     (width, line_height(size))
@@ -59,7 +75,7 @@ pub const MEASURE_LIMIT: usize = 4096;
 /// nothing. It is owned by one shell generation: a hot reload starts an empty one.
 #[derive(Debug, Default)]
 pub struct Measure {
-    sizes: HashMap<(String, u32, i64), (f32, f32)>,
+    sizes: HashMap<(String, u32, i64, Option<TextFace>), (f32, f32)>,
     hits: u64,
     misses: u64,
 }
@@ -67,13 +83,25 @@ pub struct Measure {
 impl Measure {
     /// `text_size` of the text, from the cache when it has the same text, size and weight, else measured and kept.
     pub fn text_size(&mut self, fs: &mut FontSystem, text: &str, size: f32, weight: i64) -> (f32, f32) {
-        let key = (text.to_owned(), size.to_bits(), weight);
+        self.text_size_in(fs, None, text, size, weight)
+    }
+
+    /// `text_size` in `face`: a text has its own size for each face, so the cache keeps one per face too.
+    pub fn text_size_in(
+        &mut self,
+        fs: &mut FontSystem,
+        face: Option<&TextFace>,
+        text: &str,
+        size: f32,
+        weight: i64,
+    ) -> (f32, f32) {
+        let key = (text.to_owned(), size.to_bits(), weight, face.cloned());
         if let Some(&measured) = self.sizes.get(&key) {
             self.hits += 1;
             return measured;
         }
         self.misses += 1;
-        let measured = text_size(fs, text, size, weight);
+        let measured = text_size_in(fs, face, text, size, weight);
         if self.sizes.len() >= MEASURE_LIMIT {
             self.sizes.clear();
         }
@@ -106,8 +134,9 @@ pub enum Command {
     Rect { rect: [f32; 4], radius: f32, color: [u8; 4] },
     /// The border of the rectangle `[x, y, w, h]`: widths `[top, right, bottom, left]`, corners of `radius`.
     Border { rect: [f32; 4], radius: f32, widths: [f32; 4], color: [u8; 4] },
-    /// One line of text with its top left corner at (`x`, `y`), in `size` and a font `weight`.
-    Text { text: String, x: f32, y: f32, size: f32, weight: i64, color: [u8; 4] },
+    /// One line of text with its top left corner at (`x`, `y`), in `size` and a font `weight`, in the bundled font or
+    /// in `face` (M7-13).
+    Text { text: String, x: f32, y: f32, size: f32, weight: i64, color: [u8; 4], face: Option<TextFace> },
     /// A box shadow of the rectangle `rect` (`[x, y, w, h]`) with corners of `radius`: the shadow rectangle is moved by
     /// `x` and `y`, grown by `spread` on every side, and blurred with `blur` (ADR 0070). It is not painted under `rect`.
     Shadow { rect: [f32; 4], radius: f32, x: f32, y: f32, blur: f32, spread: f32, color: [u8; 4] },
@@ -166,9 +195,9 @@ impl PartialEq for Command {
                 Command::Border { rect: b, radius: rb, widths: wb, color: cb },
             ) => a == b && ra == rb && wa == wb && ca == cb,
             (
-                Command::Text { text: ta, x: xa, y: ya, size: sa, weight: wa, color: ca },
-                Command::Text { text: tb, x: xb, y: yb, size: sb, weight: wb, color: cb },
-            ) => ta == tb && xa == xb && ya == yb && sa == sb && wa == wb && ca == cb,
+                Command::Text { text: ta, x: xa, y: ya, size: sa, weight: wa, color: ca, face: fa },
+                Command::Text { text: tb, x: xb, y: yb, size: sb, weight: wb, color: cb, face: fb },
+            ) => ta == tb && xa == xb && ya == yb && sa == sb && wa == wb && ca == cb && fa == fb,
             (
                 Command::Shadow { rect: a, radius: ra, x: xa, y: ya, blur: ba, spread: pa, color: ca },
                 Command::Shadow { rect: b, radius: rb, x: xb, y: yb, blur: bb, spread: pb, color: cb },
@@ -372,8 +401,25 @@ impl<'a> Painter<'a> {
     /// Records one line of `text` with its top left corner at (`x`, `y`), in logical pixels, at `size` and a font `weight`,
     /// in `color` (straight RGBA).
     pub fn text(&mut self, text: &str, x: f32, y: f32, size: f32, weight: i64, color: [u8; 4]) {
+        self.text_in(None, text, x, y, size, weight, color);
+    }
+
+    /// `text` in the face of the project's fonts that `face` is, loaded into the font system on first use (`typeface`);
+    /// the bundled font when there is none, or its file cannot be read.
+    #[allow(clippy::too_many_arguments)]
+    pub fn text_in(
+        &mut self,
+        face: Option<&kachel_font::Face>,
+        text: &str,
+        x: f32,
+        y: f32,
+        size: f32,
+        weight: i64,
+        color: [u8; 4],
+    ) {
         let size = size.max(MIN_TEXT_SIZE);
-        self.list.commands.push(Command::Text { text: text.to_string(), x, y, size, weight, color });
+        let face = crate::typeface(self.fs, face);
+        self.list.commands.push(Command::Text { text: text.to_string(), x, y, size, weight, color, face });
     }
 
     /// The width and height of one line of `text` at `size` and a font weight, in logical pixels (as `text_size`).
@@ -792,5 +838,153 @@ mod effect_tests {
             [0.0, 0.0],
         );
         assert!(!painter.finish().draws_time(), "an effect at opacity 0 draws nothing");
+    }
+}
+
+#[cfg(test)]
+mod face_tests {
+    use super::*;
+    use crate::{font_system, forget_typefaces, typeface};
+    use kachel_font::Face;
+    use std::path::PathBuf;
+
+    /// The test font "Kachel Mono" (`scripts/make-test-font.sh`): a monospaced face, so its letters differ in width
+    /// from the bundled DejaVu Sans.
+    fn mono(weight: u16) -> Face {
+        let file = if weight >= 600 { "KachelMono-Bold.ttf" } else { "KachelMono-Regular.ttf" };
+        let path =
+            PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/golden/render/fonts/fonts")).join(file);
+        Face { family: "Kachel Mono".into(), weight, italic: false, path, index: 0 }
+    }
+
+    /// The same text is two widths in two faces, and the measure keeps one entry for each: a text measured in the
+    /// bundled font is not answered from the cache of the project's face (M7-13, ADR 0079).
+    #[test]
+    fn the_same_text_has_one_width_per_face() {
+        let mut fs = font_system();
+        let mut measure = Measure::default();
+        let face = typeface(&mut fs, Some(&mono(400)));
+        let text = "iiiiWWWW";
+        let bundled = measure.text_size(&mut fs, text, 14.0, 400);
+        let in_mono = measure.text_size_in(&mut fs, face.as_ref(), text, 14.0, 400);
+        assert_ne!(bundled.0, in_mono.0, "the mono face and the bundled face set the text at different widths");
+        assert_eq!(measure.text_size_in(&mut fs, face.as_ref(), text, 14.0, 400), in_mono);
+        assert_eq!(measure.text_size(&mut fs, text, 14.0, 400), bundled);
+        assert_eq!(
+            (measure.hits(), measure.misses()),
+            (2, 2),
+            "each face is measured once and then answered from the cache"
+        );
+    }
+
+    /// A face's file is read once, when a text first uses it: the database gains the file's face, and a second use adds
+    /// none. The bundled font adds nothing (M7-13, "only the used face's file is loaded").
+    #[test]
+    fn a_face_file_is_loaded_once_when_a_text_uses_it() {
+        let mut fs = font_system();
+        let bundled_faces = fs.db().faces().count();
+        assert!(typeface(&mut fs, None).is_none());
+        assert_eq!(fs.db().faces().count(), bundled_faces, "no face means no file");
+        assert!(typeface(&mut fs, Some(&mono(400))).is_some());
+        assert_eq!(fs.db().faces().count(), bundled_faces + 1, "the regular face is loaded");
+        assert!(typeface(&mut fs, Some(&mono(400))).is_some());
+        assert_eq!(fs.db().faces().count(), bundled_faces + 1, "a second use reads nothing");
+        for _ in 0..2 {
+            width(&mut fs, &mono(400));
+        }
+        assert_eq!(fs.db().faces().count(), bundled_faces + 1, "nor does a use after a text was shaped in it");
+        assert!(typeface(&mut fs, Some(&mono(700))).is_some());
+        assert_eq!(fs.db().faces().count(), bundled_faces + 2, "only the face that was chosen (the bold one) is read");
+    }
+
+    /// A new generation reads the project's faces again: after `forget_typefaces` the same face has a new id, so the
+    /// texts shaped in the old one are not used again, and the bundled faces stay (M7-13).
+    #[test]
+    fn a_new_generation_reads_the_project_faces_again() {
+        let mut fs = font_system();
+        let bundled_faces = fs.db().faces().count();
+        let first = typeface(&mut fs, Some(&mono(400))).expect("the face is read");
+        forget_typefaces(&mut fs);
+        assert_eq!(fs.db().faces().count(), bundled_faces, "the project's faces are gone, the bundled ones stay");
+        let second = typeface(&mut fs, Some(&mono(400))).expect("the face is read again");
+        assert_ne!(first.id, second.id, "a face read again has a new id");
+        assert_eq!(first.family, second.family);
+    }
+
+    /// A face whose file cannot be read is not used: the text is drawn in the bundled font.
+    #[test]
+    fn a_face_whose_file_is_gone_is_the_bundled_font() {
+        let mut fs = font_system();
+        let mut gone = mono(400);
+        gone.path = PathBuf::from("/nonexistent/kachel/font.ttf");
+        assert_eq!(typeface(&mut fs, Some(&gone)), None);
+    }
+
+    /// A copy of the regular test font in a directory of its own, its bytes changed by `edit`.
+    fn copy(name: &str, edit: impl Fn(&mut Vec<u8>)) -> Face {
+        let mut bytes = std::fs::read(mono(400).path).expect("the test font is read");
+        edit(&mut bytes);
+        let path = std::env::temp_dir().join(format!("kachel-face-{}-{name}.ttf", std::process::id()));
+        std::fs::write(&path, bytes).expect("the copy is written");
+        Face { path, ..mono(400) }
+    }
+
+    fn width(fs: &mut FontSystem, face: &Face) -> f32 {
+        let face = typeface(fs, Some(face)).expect("the face is read");
+        text_size_in(fs, Some(&face), "iiiiWWWW", 14.0, 400).0
+    }
+
+    /// A family of the project with the name of the bundled font, and one with only an italic face, are drawn in their
+    /// own files: the face is chosen by its file, not by its name and style.
+    #[test]
+    fn a_face_is_drawn_in_its_own_file_whatever_its_name_and_style() {
+        let mut fs = font_system();
+        let expected = width(&mut fs, &mono(400));
+        let utf16 = |text: &str| text.encode_utf16().flat_map(u16::to_be_bytes).collect::<Vec<u8>>();
+        let same_name = copy("same-name", |bytes| {
+            let (from, to) = (utf16("Kachel Mono"), utf16(crate::FONT_FAMILY));
+            assert_eq!(from.len(), to.len(), "the names are equally long");
+            let places: Vec<usize> = (0..bytes.len() - from.len()).filter(|&i| bytes[i..].starts_with(&from)).collect();
+            assert!(!places.is_empty(), "the name is in the file");
+            for at in places {
+                bytes[at..at + to.len()].copy_from_slice(&to);
+            }
+        });
+        let same_name = Face { family: crate::FONT_FAMILY.into(), ..same_name };
+        assert_eq!(width(&mut font_system(), &same_name), expected, "a family named like the bundled font");
+
+        let italic = copy("italic", |bytes| {
+            let record =
+                (12..bytes.len()).step_by(16).find(|&i| bytes[i..].starts_with(b"OS/2")).expect("an OS/2 table");
+            let table = u32::from_be_bytes(bytes[record + 8..record + 12].try_into().expect("four bytes")) as usize;
+            // fsSelection: italic instead of regular.
+            bytes[table + 63] = (bytes[table + 63] & !0x40) | 1;
+        });
+        assert!(kachel_font_is_italic(&italic), "the copy is an italic face");
+        assert_eq!(width(&mut font_system(), &italic), expected, "a family with only an italic face");
+        for face in [same_name, italic] {
+            std::fs::remove_file(face.path).expect("the copy is removed");
+        }
+    }
+
+    fn kachel_font_is_italic(face: &Face) -> bool {
+        let mut db = fontdb::Database::new();
+        db.load_font_file(&face.path).expect("the copy is a font");
+        let italic = db.faces().next().expect("a face").style == fontdb::Style::Italic;
+        italic
+    }
+
+    /// A font file that is cut short while its face is in use does no harm: the face keeps the bytes it was read with. A
+    /// mapped file would end the process (SIGBUS).
+    #[test]
+    fn a_font_file_that_is_cut_short_keeps_the_face_that_was_read() {
+        let mut fs = font_system();
+        let face = copy("cut", |_| {});
+        let before = width(&mut fs, &face);
+        std::fs::File::create(&face.path).expect("the file is emptied");
+        let loaded = typeface(&mut fs, Some(&face)).expect("the face stays");
+        assert!(text_size_in(&mut fs, Some(&loaded), "other letters", 14.0, 400).0 > 0.0);
+        assert_eq!(width(&mut fs, &face), before);
+        std::fs::remove_file(face.path).expect("the copy is removed");
     }
 }

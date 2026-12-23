@@ -71,9 +71,9 @@ end
 
 ## Text values
 
-`color`, `size` (a length) and `weight` (1 to 1000, bold from 600) are allowed on every element and pass on to its children
-until one sets its own. Nothing else is inherited. Without any the text is white, 14px and 400. `inherited` in the `computed`
-values of the scene JSON names the ones that came from an ancestor.
+`color`, `size` (a length), `weight` (1 to 1000, bold from 600) and `font` (a family name, see "Fonts") are allowed on every
+element and pass on to its children until one sets its own. Nothing else is inherited. Without any the text is white, 14px and
+400 in the bundled font. `inherited` in the `computed` values of the scene JSON names the ones that came from an ancestor.
 
 ```kachel check
 component Entry({title, detail})
@@ -84,6 +84,45 @@ component Entry({title, detail})
   }
 end
 ```
+
+### Fonts
+
+`font = "Name"` names a family of the project's `fonts/` directory (M7, ADR 0079, #178). The TTF and OTF files there are
+found by the family name that each file gives, without regard to case; a subdirectory is not read. `font` is inherited
+like `color`: a container's `font` is the font of the texts in it until one of them sets its own. `font = ""` is the
+bundled font, DejaVu Sans. Each face of a family is read at the first text that uses it, and only the face that the
+text chose.
+
+```kachel check
+component Labels()
+  Column {
+    font = "Kachel Mono",
+    Text { text = "monospaced" },
+    Text { text = "bold", weight = 700 },
+    Text { text = "bundled", font = "" },
+  }
+end
+```
+
+```ttf file=fonts/KachelMono-Regular.ttf from=tests/golden/render/fonts/fonts/KachelMono-Regular.ttf
+```
+
+```ttf file=fonts/KachelMono-Bold.ttf from=tests/golden/render/fonts/fonts/KachelMono-Bold.ttf
+```
+
+- `weight` picks the face of the family that is nearest, by the rule of CSS: 400 and 500 try each other first, then the
+  lighter faces, then the heavier ones; below 400 the lighter faces come first, above 500 the heavier ones. An upright
+  face is taken before an italic one. There is no synthetic bold: a family without a bold face is drawn in its regular.
+- A string literal `font = "Name"` that no face of `fonts/` has is W0018 at the literal, with the similar names of the
+  project, and the bundled font is used. A name that is computed while the program runs is warned about on stderr once
+  per name (W0018), and drawn in the bundled font.
+- A file of `fonts/` that cannot be read as a font is W0019 once, with its name and the reason. The other faces stay
+  usable, and `check` does not fail. A program without `font` reads nothing in `fonts/`.
+- A font file that is written, made or removed while the shell runs is a reload when the program uses `font`, as a shader
+  file is: the state is kept. Font files are read again in each generation.
+- The scene shows the family a text is drawn in as `computed.font` (the bundled family when it has none of its own), and
+  the `font` prop as written. `computed.inherited` lists `font` when the text takes it from an ancestor.
+- Not yet: system fonts and a fallback for characters the font lacks (M7-14, #179). A `.ttc` collection is not read.
 
 ## Paint
 

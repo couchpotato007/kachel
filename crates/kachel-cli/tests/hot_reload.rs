@@ -705,6 +705,12 @@ fn a_reload_of_one_file_of_the_example_bar_is_fast(backend: &str) {
     fs::write(dir.join("gloss.wgsl"), EXAMPLE_GLOSS).expect("gloss.wgsl is written");
     fs::write(dir.join("fade.wgsl"), EXAMPLE_FADE).expect("fade.wgsl is written");
     fs::write(dir.join("pill.png"), EXAMPLE_PILL).expect("pill.png is written");
+    // The clock is in `Kachel Mono` (M7-13): its faces are the bar's `fonts/`.
+    fs::create_dir_all(dir.join("fonts")).expect("the fonts directory is made");
+    let example_fonts = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/bar/fonts");
+    for file in ["KachelMono-Regular.ttf", "KachelMono-Bold.ttf", "LICENSE-DejaVu.txt"] {
+        fs::copy(example_fonts.join(file), dir.join("fonts").join(file)).expect("a font of the bar is copied");
+    }
     let shell = Shell::start(&dir, EXAMPLE_MAIN, backend);
     assert_eq!(shell.status()["ms"], Json::Null, "no reload has run yet");
 
@@ -940,6 +946,52 @@ fn a_reload_to_no_surface_keeps_the_socket(backend: &str) {
     shell.edit(&text_bar("back"));
     assert_eq!(shell.call("reload", json!({}))["generation"], 3, "{backend}");
     assert_eq!(shell.texts(), ["back"], "{backend}");
+}
+
+/// A bar with a counter and a text in the project's font `Kachel Mono` (M7-13): the program uses `font`, so `fonts/` is
+/// watched.
+fn font_bar() -> String {
+    bar(
+        "component Counter()\n  state count = 0\n  Text { text = \"counter\" }\nend\n\n\
+         component Bar()\n  Column {\n    Counter {},\n    Text { id = \"mono\", text = \"mono\", font = \"Kachel Mono\" },\n  }\nend\n",
+        "Bar {}",
+    )
+}
+
+/// The test fonts of the golden suite (`scripts/make-test-font.sh`), by file name.
+fn test_font(file: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/golden/render/fonts/fonts").join(file)
+}
+
+/// M7-13: a font file of `fonts/` that is written, made or removed is a reload when the program uses `font`, as a
+/// shader file is: a new generation, the state kept. A removed family is a warning of the check, not a failure.
+fn a_font_file_change_reloads_when_the_program_uses_font(backend: &str) {
+    let dir = scratch("font_reload", backend);
+    fs::create_dir_all(dir.join("fonts")).expect("the fonts directory is made");
+    fs::copy(test_font("KachelMono-Regular.ttf"), dir.join("fonts/Mono.ttf")).expect("the font is written");
+    let shell = Shell::start(&dir, &font_bar(), backend);
+    shell.call("state.set", json!({"path": "Bar/Counter", "name": "count", "value": 2}));
+
+    fs::copy(test_font("KachelMono-Bold.ttf"), dir.join("fonts/Mono.ttf")).expect("the font is edited");
+    assert_eq!(shell.reload()["generation"], 2, "{backend}: the edit of the font reloads");
+    assert_eq!(shell.state("Bar/Counter", "count"), json!(2), "{backend}: the state is kept");
+
+    fs::remove_file(dir.join("fonts/Mono.ttf")).expect("the font is removed");
+    assert_eq!(shell.reload()["generation"], 3, "{backend}: a removed font file reloads");
+    assert_eq!(shell.status()["ok"], true, "{backend}: an unknown family is a warning, not a failure");
+    assert_eq!(shell.state("Bar/Counter", "count"), json!(2), "{backend}: the state is kept again");
+}
+
+/// M7-13: a program without `font` reads nothing in `fonts/`, so a font file that changes there is no reload.
+fn a_font_file_change_is_no_reload_without_font(backend: &str) {
+    let dir = scratch("font_no_use", backend);
+    fs::create_dir_all(dir.join("fonts")).expect("the fonts directory is made");
+    let shell = Shell::start(&dir, &text_bar("plain"), backend);
+    fs::copy(test_font("KachelMono-Regular.ttf"), dir.join("fonts/Mono.ttf")).expect("the font is written");
+    std::thread::sleep(Duration::from_millis(300));
+    let status = shell.status();
+    assert_eq!(status["pending"], false, "{backend}: nothing is pending: {status}");
+    assert_eq!(status["generation"], 1, "{backend}: no reload ran: {status}");
 }
 
 /// Each test runs on both backends (ADR 0049), as `interp::NAME` and `jit::NAME`.
@@ -1204,6 +1256,8 @@ on_both_backends!(
     a_deleted_shader_file_keeps_the_old_look_and_reports_the_diagnostic,
     a_changed_params_of_a_shader_file_is_reported_in_the_program,
     a_fixed_picture_edit_reloads_and_keeps_the_state,
+    a_font_file_change_reloads_when_the_program_uses_font,
+    a_font_file_change_is_no_reload_without_font,
     a_broken_fixed_picture_keeps_the_old_look_and_the_good_one_is_taken,
     a_changed_computed_picture_is_read_again_without_a_reload,
     a_changed_computed_picture_outside_the_project_is_read_again,

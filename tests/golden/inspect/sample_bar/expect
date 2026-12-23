@@ -5,7 +5,7 @@
 step:start . surfaces.bar-DP-1.root.children[0].children[0].children[0].children[0].children[0].bounds.w = 32
 step:start #ws-2 bounds = {"x": 42, "y": 2, "w": 20, "h": 26}
 step:start . surfaces.bar-DP-1.root.children[0].children[1].children[0].children[0].props.text = "10:00"
-step:start . surfaces.bar-DP-1.root.children[0].children[1].children[0].children[0].bounds.x = 1870
+step:start . surfaces.bar-DP-1.root.children[0].children[1].children[0].children[0].bounds.x = 1868
 # HDMI-A-1 workspace 1 has an urgent window: the red dot (`urgent-1`, unique to that bar) starts from a scale of 0.
 step:start #urgent-1 bounds = {"x": 16, "y": 4, "w": 6, "h": 6}
 step:start #urgent-1 animations[0].kind = "starting"
@@ -69,12 +69,12 @@ step:ws2_tree . surfaces.panel-1 = absent
 step:ws2_tree #ws-2 bounds.w = 32
 
 # The pointer over the clock: the clock is hovered and its text shows the seconds (10:01:01 after 1.136 s of the fake clock), in
-# its own bounds (63 px, right-aligned: 1920 - 4 - 6 of the pill - 63 = 1847). The long date is a tooltip below the clock's row (y 24), slid
+# its own bounds (67 px in `Kachel Mono`, right-aligned: 1920 - 4 - 6 of the pill - 67 = 1843). The long date is a tooltip below the clock's row (y 24), slid
 # left to the output's right edge (1727 + 193 = 1920). A tooltip does not grab.
 step:clock_move . hovered = ["0", "0/0", "0/0/1", "0/0/1/0", "0/0/1/0/0"]
 step:clock_tree . surfaces.bar-DP-1.root.children[0].children[1].children[0].children[0].props.text = "10:01:01"
 step:clock_tree . surfaces.bar-DP-1.root.children[0].children[1].children[0].children[0].hovered = true
-step:clock_tree . surfaces.bar-DP-1.root.children[0].children[1].children[0].children[0].bounds = {"x": 1847, "y": 6, "w": 63, "h": 18}
+step:clock_tree . surfaces.bar-DP-1.root.children[0].children[1].children[0].children[0].bounds = {"x": 1843, "y": 6, "w": 67, "h": 18}
 step:tooltip_tree . surfaces.popup-1.parent = "bar-DP-1"
 step:tooltip_tree . surfaces.popup-1.position = {"x": 1727, "y": 24}
 step:tooltip_tree . surfaces.popup-1.grab = false

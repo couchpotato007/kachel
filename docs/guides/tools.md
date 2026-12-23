@@ -21,6 +21,13 @@ A picture file changes while the shell runs: a computed picture is read again, w
 stays until the new one is ready. A fixed picture's file is a reload, as a shader file is. The next generation shows the
 pictures the last one had ready. `--no-reload` turns both off.
 
+## Fonts
+
+A `font` that no face of `fonts/` has is `warning[W0018]` at the literal, with the similar names; a computed one prints
+W0018 on stderr once per name. A file in `fonts/` that is not a font is `warning[W0019]`, once, with its name and the reason.
+`kachel explain W0018` and `kachel explain W0019` say what to do. A font file that changes is a reload when the program uses
+`font`, and `--no-reload` turns it off (`styles.md` "Fonts").
+
 ## Hot reload
 
 A shell reloads when its project changes (SPEC 10.6, ADR 0034). From its first surface on, `kachel run` watches the

@@ -3,8 +3,9 @@
 
 use std::rc::Rc;
 
-use kachel_ir::{Owned, Ty};
+use kachel_ir::{text_of, Owned, Ty};
 
+use crate::fonts::{self, Fonts};
 use crate::motion::Driver;
 use crate::paint::{self, Assets, EffectItem, PaintItem};
 use crate::style::{Easing, ModifierKind};
@@ -12,6 +13,8 @@ use crate::style::{Easing, ModifierKind};
 /// The value of a look property.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Plain {
+    /// The name of a `font` prop, interned (M7-13, ADR 0079): `""` is the bundled font.
+    Font(&'static str),
     Length(f32),
     Color([u8; 4]),
     Int(i64),
@@ -32,6 +35,8 @@ pub type Props = Vec<(&'static str, Plain)>;
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Look {
     pub props: Props,
+    /// The fonts of the program: a text's `font` is looked up in them (M7-13, ADR 0079).
+    pub fonts: Fonts,
     /// The `hover`, `pressed`, `starting` and `exiting` blocks that are written, each with its properties.
     pub blocks: Vec<(ModifierKind, Props)>,
     /// The motions of the element (`$motion:` props, ADR 0077), with their sites.
@@ -91,6 +96,7 @@ const LABELS: &[&str] = &[
     "radius",
     "size",
     "weight",
+    "font",
     "opacity",
     "translate_x",
     "translate_y",
@@ -128,6 +134,7 @@ pub fn plain(label: &str, value: &Owned, assets: &Assets) -> Option<Plain> {
         Ty::Bool => Some(Plain::Bool(value.words()[0] != 0)),
         Ty::Enum { .. } => Some(Plain::Tag(value.tag())),
         Ty::Array(_) if label == "paint" => Some(Plain::Paint(paint::paints(value, assets))),
+        Ty::Str if label == "font" => text_of(value).map(|name| Plain::Font(fonts::intern(name))),
         _ => None,
     }
 }
@@ -145,7 +152,7 @@ impl Look {
     /// The look of an element with the props `props`, read from their program values. The motions are the `$motion:`
     /// props.
     pub fn of(props: &[(Rc<str>, Owned)], assets: &Assets) -> Look {
-        let mut look = Look { motions: drivers(props), ..Look::default() };
+        let mut look = Look { motions: drivers(props), fonts: assets.fonts.clone(), ..Look::default() };
         for (name, value) in props {
             if let Some((_, kind)) = BLOCKS.iter().find(|(block, _)| **block == **name) {
                 let mut block: Props = Vec::new();

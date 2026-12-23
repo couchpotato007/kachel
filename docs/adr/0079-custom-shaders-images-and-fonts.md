@@ -263,3 +263,29 @@ Decided by Claude, for review.
   every PNG, headless, every fake clock). On a display with a real clock they are made on a worker of the render side:
   the element draws its last raster stretched, or a raster scaled down to 512 px a side while there is none, until the
   new one is back. The render side takes the result at the next frame, without a wake of the loop.
+
+## Chosen in #178 (M7-13, proposed)
+
+Status: proposed (decided by Claude, for review)
+
+- **A new crate `kachel-font`** reads the project's `fonts/` directory: every TTF and OTF file (case-insensitive extension,
+  files only, sorted by file name) gives a `Face` with its family (name ID 16, else 1), weight, style and path. A file that
+  is not a font is kept as `Broken` with its reason and is W0019, once. A missing `fonts/` is an empty catalogue.
+- **Lookup**: `find` by family name, case-insensitive. `nearest(family, weight)` follows the CSS weight rule, and upright
+  is taken before italic. `similar` gives at most three names for W0018, by the Damerau-style distance that
+  `kachel-diag::similar_names` already used for the element names.
+- **Checker**: `font` is a `Str` prop of `Text`, `Container`, `Popup` and `Panel` (`E0306` on the others, as for `weight`).
+  A literal name with no face is W0018 at the literal; the checker lists those names in `Analysis.unknown_fonts`, so that
+  the runtime does not warn about them again. A `fonts/` file that cannot be read is W0019 at the file, with the reason.
+- **Style**: `font` is inherited like `color`. An empty string is the bundled font (DejaVu Sans). `computed.font` is the
+  family really used, written only where the text has a font of its own or inherits one. Names are interned, so the
+  computed values stay `Copy`; the leak is bounded by the number of distinct names of a program.
+- **Render**: a face is read into the font system at the first text that uses it, and only that file.
+  In the database it has a family name of its own, made from its path, so that a text gets exactly the chosen file, also
+  when a project's family is called "DejaVu Sans" or has only an italic face. Its bytes are read into memory, not mapped:
+  a mapped file that an editor writes over would end the shell. The measure and the shaping caches are keyed by the face. The face's own weight goes to the
+  attributes, so no synthetic bold or italic is made.
+- **Runtime**: a computed name that no face has is W0018 on stderr once per name, unless the checker warned about it.
+- **Hot reload**: a font file of `fonts/` that is written, made or removed is a reload when the program uses `font`, as a
+  shader file is. A new generation forgets the faces read from files, so that the next one reads them again.
+- Not decided here: system fonts, fallback for missing glyphs and `.ttc` collections (M7-14, #179).

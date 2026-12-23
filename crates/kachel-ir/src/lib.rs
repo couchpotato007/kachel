@@ -89,6 +89,11 @@ pub struct Program {
     pub images: std::collections::BTreeMap<String, kachel_image::Source>,
     /// The project root, the directory that a computed `Image` path is relative to (#175).
     pub root_dir: std::path::PathBuf,
+    /// The fonts of the project's `fonts/` directory, when the program uses `font` (M7-13, ADR 0079): a run finds the
+    /// faces the checker found.
+    pub fonts: Option<kachel_font::Catalogue>,
+    /// The literal font names that the checker warned about (W0018): a run does not warn about them again.
+    pub unknown_fonts: Vec<String>,
 }
 
 impl Program {

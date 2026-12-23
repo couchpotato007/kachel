@@ -710,6 +710,11 @@ impl<'s, 'a> Tree<'s, 'a> {
         self.session().forget_made(0);
     }
 
+    /// Whether the program uses `font`: its `fonts/` directory is watched then (M7-13).
+    pub fn uses_fonts(&self) -> bool {
+        self.assets.fonts.is_used()
+    }
+
     /// The root the computed picture paths are relative to (M7-12).
     pub fn picture_root(&self) -> std::path::PathBuf {
         self.assets.images.borrow().root().to_path_buf()

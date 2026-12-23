@@ -118,18 +118,23 @@ pub fn check_blocks(label: &str, text: &str, dir: &std::path::Path) -> Vec<Strin
     let mut written: Vec<String> = Vec::new();
     for block in &blocks {
         let words: Vec<&str> = block.info.split_whitespace().collect();
-        // A `png file=NAME from=PATH` (or `svg`, M7-11) block copies the picture PATH of the repository (relative to
-        // its root) to NAME, so that `Image("NAME")` finds it (M7-10). A guide has no picture of its own, so it names
-        // one of a golden case.
-        if matches!(words.first(), Some(&"png") | Some(&"svg")) {
+        // A `png file=NAME from=PATH` (or `svg`, M7-11, or `ttf` and `otf`, M7-13) block copies the file PATH of the
+        // repository (relative to its root) to NAME, so that `Image("NAME")` finds it (M7-10) and `font = "..."` finds
+        // the face in `fonts/NAME` (M7-13). A guide has no picture or font of its own, so it names one of a golden
+        // case.
+        if matches!(words.first(), Some(&"png") | Some(&"svg") | Some(&"ttf") | Some(&"otf")) {
             let name = words.iter().find_map(|w| w.strip_prefix("file="));
             let from = words.iter().find_map(|w| w.strip_prefix("from="));
             let (Some(name), Some(from)) = (name, from) else {
-                failures.push(format!("{label}:{}: a `png` block needs `file=NAME from=PATH`", block.line));
+                failures.push(format!("{label}:{}: a `{}` block needs `file=NAME from=PATH`", block.line, words[0]));
                 continue;
             };
             let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").join(from);
-            if let Err(error) = std::fs::copy(&source, dir.join(name)) {
+            let target = dir.join(name);
+            if let Some(parent) = target.parent() {
+                std::fs::create_dir_all(parent).expect("the directory of the guide's file");
+            }
+            if let Err(error) = std::fs::copy(&source, &target) {
                 failures.push(format!("{label}:{}: `{from}` cannot be copied: {error}", block.line));
             }
             continue;

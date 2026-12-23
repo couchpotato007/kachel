@@ -95,6 +95,7 @@ component Clock({format = "%H:%M", color = #ffffff})
     if show_date then Date { color = color } end,
     Text {
       id = "clock", text = time.format(time.now(1s), if hovering then "%H:%M:%S" else format end), color = color,
+      font = "Kachel Mono",
       on_click = fn() show_date = not show_date end,
     },
     if hovering then LongDate {} end,

@@ -438,16 +438,24 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
 
     /// Applies the file events of the project watch (M7-12). A fixed picture that changed is a reload, as a shader file
     /// is (#173). A computed picture whose file was written is read again, without a reload. Then the directories of
-    /// the computed pictures are watched, the ones outside the project too.
+    /// the computed pictures are watched, the ones outside the project too. A font file of `fonts/` that changed, was
+    /// made or was removed is a reload when the program uses `font` (M7-13).
     fn apply_file_events(&mut self) {
         if !self.reload.watching {
             return;
         }
         let events = std::mem::take(&mut *self.reload.files.borrow_mut());
         let root = self.tree.picture_root();
+        let fonts_dir = lexical(&root.join("fonts"));
         for event in events {
             let path = lexical(&event.path);
-            if self.tree.fixed_picture_paths().iter().any(|fixed| lexical(&root.join(fixed)) == path) {
+            let font_file = self.tree.uses_fonts()
+                && path.parent() == Some(fonts_dir.as_path())
+                && path
+                    .extension()
+                    .and_then(|ext| ext.to_str())
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("ttf") || ext.eq_ignore_ascii_case("otf"));
+            if font_file || self.tree.fixed_picture_paths().iter().any(|fixed| lexical(&root.join(fixed)) == path) {
                 self.reload.pending.set(true);
                 let due = Rc::clone(&self.reload.due);
                 self.tree.runtime().debounce("watch.quiet", QUIET_MS, Rc::new(move || due.set(true)));

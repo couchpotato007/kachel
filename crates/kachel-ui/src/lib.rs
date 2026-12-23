@@ -27,6 +27,7 @@ pub use tree::{StateError, Tree};
 
 mod backend;
 mod facts;
+mod fonts;
 mod frame_log;
 mod inspect;
 mod layout;
@@ -38,6 +39,7 @@ pub use motion::reduced_from_env;
 mod paint;
 mod paint_nodes;
 pub use facts::{Fact, Facts};
+use fonts::Fonts;
 use layout::*;
 use look::Look;
 use paint::PaintItem;
@@ -564,7 +566,10 @@ fn node_json(node: &Node, facts: &Facts) -> Json {
     }
     if let Some(folded) = &node.folded {
         let object = out.as_object_mut().expect("the node is an object");
-        object.insert("computed".into(), computed_json(&node.data.kind, &folded.computed, &folded.inherited));
+        object.insert(
+            "computed".into(),
+            computed_json(&node.data.kind, &folded.computed, &folded.inherited, &node.data.look.fonts),
+        );
     }
     if let Some(id) = node_id(node) {
         out["id"] = json!(id);
@@ -619,7 +624,7 @@ fn place_name(place: Place) -> &'static str {
 /// The computed values as the scene shows them (ADR 0033): padding and margin as `[top, right, bottom, left]`, the flex
 /// factors, the sizes that are set, the `direction`, `gap`, `justify` and `items` of a flex container (`Row`, `Column`,
 /// `Box`) and the `color` of a text.
-fn computed_json(kind: &Kind, c: &Computed, inherited: &[&str]) -> Json {
+fn computed_json(kind: &Kind, c: &Computed, inherited: &[&str], fonts: &Fonts) -> Json {
     let mut out = Map::new();
     out.insert("padding".into(), json!(c.padding));
     out.insert("margin".into(), json!(c.margin));
@@ -638,6 +643,11 @@ fn computed_json(kind: &Kind, c: &Computed, inherited: &[&str]) -> Json {
     out.insert("radius".into(), json!(c.radius));
     out.insert("text_size".into(), json!(c.text_size));
     out.insert("font_weight".into(), json!(c.font_weight));
+    // The family the text is drawn in, when the element sets or inherits a font (M7-13): a scene without `font` has
+    // none.
+    if let Some(name) = c.font {
+        out.insert("font".into(), json!(fonts.family(name)));
+    }
     out.insert("opacity".into(), json!(c.opacity));
     if c.translate != [0.0; 2] {
         out.insert("translate".into(), json!([format!("{}px", c.translate[0]), format!("{}px", c.translate[1])]));
