@@ -353,8 +353,8 @@ fn add(
         Kind::Text { text, .. } => {
             let c = computed(node);
             node.data.look.fonts.warn_unknown(c.font);
-            let face = kachel_render::typeface(fs, node.data.look.fonts.face(c.font, c.font_weight));
-            let content = padded(measure.text_size_in(fs, face.as_ref(), text, c.text_size, c.font_weight), &c);
+            let faces = node.data.look.fonts.pieces(fs, text, c.font, c.font_weight);
+            let content = padded(measure.text_size_pieces(fs, &faces, text, c.text_size, c.font_weight), &c);
             tree.new_leaf(leaf_style(&c, root, surface, content)).expect("taffy leaf")
         }
         Kind::Error { component, code, .. } => {

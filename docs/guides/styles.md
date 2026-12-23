@@ -122,7 +122,30 @@ end
   file is: the state is kept. Font files are read again in each generation.
 - The scene shows the family a text is drawn in as `computed.font` (the bundled family when it has none of its own), and
   the `font` prop as written. `computed.inherited` lists `font` when the text takes it from an ancestor.
-- Not yet: system fonts and a fallback for characters the font lacks (M7-14, #179). A `.ttc` collection is not read.
+- **System fonts (M7-14, #179).** A name that the project's `fonts/` does not have is looked up among the system's fonts
+  next. Their directories are those of the fontconfig file (`$FONTCONFIG_FILE`, else `/etc/fonts/fonts.conf`, with its
+  `include` and `dir` entries, and the prefixes `xdg` and `~`), or the usual ones (`/usr/share/fonts`,
+  `~/.local/share/fonts`, `/run/current-system/sw/share/X11/fonts`) when there is no such file. `KACHEL_FONT_DIRS` (names
+  separated by `:`) replaces all of them. A project face of a family shadows a system face of the same family. Every face
+  of a `.ttc` collection is a face, and a system file is mapped, not read.
+- **Headless runs read no system font** (`--headless`, `render`, `test`, a fake clock) unless `KACHEL_FONT_DIRS` is set.
+  Tests and goldens set it to a directory of their own: `scripts/make-system-test-fonts.sh` makes the test fonts there.
+- **Fallback for missing characters.** A character that the face of a text lacks is drawn in a system face that has it. The
+  text is split into its grapheme clusters (a flag, an emoji sequence, a base with its marks stay together). A run of
+  missing clusters is drawn in the first face, in the catalogue's order, that has all of its characters; when none has, each
+  cluster goes to the first face that has its own. For an emoji the colour faces (CBDT, sbix, COLR, SVG) come first; for other
+  text they come last. Once a run is in a family, the face of that family nearest to the weight of the text takes it when it
+  has the characters, so a bold text takes a bold face whatever file sorts first. Control characters and the zero-width or
+  bidi marks need no glyph and are never missing. A character no face has stays in the bundled font, which draws its own
+  missing glyph, and is not searched again.
+- **Emoji** in the bundled font are drawn by a system colour face when one has them. A font that the text names keeps the
+  emoji it has. U+FE0E after a character asks for its plain form.
+- **Variable fonts** (Noto Sans CJK) draw every `weight` of their range.
+- `computed.font_fallback` lists the system families that drew characters of the text, in order of first use; it is absent
+  when none did.
+- **Limits.** There is no choice between the Chinese and the Japanese forms of a character
+  by the language of the text: the family of the file decides (`Noto Sans CJK JP` draws `日` in the Japanese form). A font
+  installed while the shell runs is seen after a restart: the system directories are read once per process and list.
 
 ## Paint
 

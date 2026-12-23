@@ -45,7 +45,8 @@ fn paint_at(node: &Node, painter: &mut Painter, opacity: f32, rasters: &mut Rast
                 // The line starts in the content box: inside the padding (left and top).
                 let (x, y) = (b.x + c.padding[3] * s, b.y + c.padding[0] * s);
                 let face = node.data.look.fonts.face(c.font, c.font_weight);
-                painter.text_in(face, text, x, y, c.text_size * s, c.font_weight, scaled(c.color, opacity));
+                let system = node.data.look.fonts.system();
+                painter.text_in(face, system, text, x, y, c.text_size * s, c.font_weight, scaled(c.color, opacity));
             }
             Kind::Box | Kind::Row | Kind::Column => paint_box(node, painter, &c, opacity, rasters),
             Kind::Error { component, code, .. } => {

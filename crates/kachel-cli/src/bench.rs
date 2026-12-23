@@ -4,6 +4,7 @@
 
 use super::*;
 use kachel_jit::Compiled;
+use kachel_sema::analyze;
 use serde_json::{json, Value};
 
 /// The runs of each benchmark when `--runs` is not given (ADR 0056, point 2).

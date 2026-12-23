@@ -2981,12 +2981,10 @@ impl<'a> Checker<'a> {
         };
         let (found, similar) = {
             let mut files = self.fonts.borrow_mut();
-            let catalogue = files.get(self.shader_root);
             match &fixed {
-                Some(name) if !name.is_empty() => (
-                    catalogue.find(name).is_some(),
-                    catalogue.similar(name, 3).into_iter().map(str::to_string).collect::<Vec<String>>(),
-                ),
+                Some(name) if !name.is_empty() => {
+                    (files.has_family(self.shader_root, name), files.similar(self.shader_root, name, 3))
+                }
                 _ => (true, Vec::new()),
             }
         };

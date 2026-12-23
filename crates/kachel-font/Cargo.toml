@@ -9,3 +9,8 @@ edition = "2021"
 [dependencies]
 kachel-diag = { path = "../kachel-diag" }
 ttf-parser = "0.25"
+# Reads the directories of fontconfig's configuration (M7-14); pure Rust, the crate fontdb already links.
+fontconfig-parser = "0.5"
+memmap2 = "0.9"
+# Grapheme clusters of a text: the cluster is the unit that one face draws (M7-14).
+unicode-segmentation = "1.14"

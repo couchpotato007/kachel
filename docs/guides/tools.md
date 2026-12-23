@@ -25,8 +25,9 @@ pictures the last one had ready. `--no-reload` turns both off.
 
 A `font` that no face of `fonts/` has is `warning[W0018]` at the literal, with the similar names; a computed one prints
 W0018 on stderr once per name. A file in `fonts/` that is not a font is `warning[W0019]`, once, with its name and the reason.
-`kachel explain W0018` and `kachel explain W0019` say what to do. A font file that changes is a reload when the program uses
-`font`, and `--no-reload` turns it off (`styles.md` "Fonts").
+`kachel explain W0018` and `kachel explain W0019` say what to do. A name that is a system font (`styles.md` "System
+fonts") is found only on the machine that runs `check`: the same program on another machine may give W0018 for it. A
+font file that changes is a reload when the program uses `font`, and `--no-reload` turns it off (`styles.md` "Fonts").
 
 ## Hot reload
 

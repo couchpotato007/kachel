@@ -7,7 +7,7 @@ use kachel_diag::{
 };
 use kachel_ir::{lower, parse_fake_niri, run, Clock, Fake, FakeNiri, FnId, Panic, Program, Runtime};
 use kachel_sema::query::{self, Definition, FileRef, Query, Reference, Symbol, TypeAt};
-use kachel_sema::{analyze, analyze_std, Analysis, Arg};
+use kachel_sema::{analyze_std, analyze_with, Analysis, Arg, Policy};
 use kachel_ui::{Carry, Check, Headless, NoDisplay, Render, RenderSettings, Shell, SurfaceBackend, SurfaceView};
 use kachel_wayland::{BackendError, WaylandBackend};
 use serde::Serialize;
@@ -91,10 +91,19 @@ fn arguments(paths: &[&str], report: &mut Report) -> Vec<Arg> {
     args
 }
 
+/// Which system fonts a run looks at (M7-14): a headless run, a fake clock or a snapshot has `KACHEL_FONT_DIRS` only.
+fn font_policy(headless: bool, snapshot: bool, fakes: bool) -> Policy {
+    if headless || snapshot || fakes {
+        Policy::Headless
+    } else {
+        Policy::Machine
+    }
+}
+
 /// Analyses the paths. An I/O error ends the command with exit code 1.
-fn analyse(paths: &[&str], report: &mut Report) -> Result<Analysis, ExitCode> {
+fn analyse(paths: &[&str], report: &mut Report, fonts: Policy) -> Result<Analysis, ExitCode> {
     let args = arguments(paths, report);
-    match analyze(&args) {
+    match analyze_with(&args, fonts) {
         Ok(analysis) => Ok(analysis),
         Err(e) => {
             eprintln!("error[E0023]: cannot read a project directory: {e}");
@@ -120,7 +129,7 @@ fn check(args: &[String]) -> ExitCode {
     }
 
     let mut report = Report { diagnostics: Vec::new(), files_checked: 0 };
-    let mut analysis = match analyse(&paths, &mut report) {
+    let mut analysis = match analyse(&paths, &mut report, Policy::Machine) {
         Ok(analysis) => analysis,
         Err(code) => return code,
     };
@@ -197,10 +206,11 @@ fn run_command(args: &[String]) -> ExitCode {
     }
 
     let mut report = Report { diagnostics: Vec::new(), files_checked: 0 };
-    let mut analysis = match analyse(&[path], &mut report) {
-        Ok(analysis) => analysis,
-        Err(code) => return code,
-    };
+    let mut analysis =
+        match analyse(&[path], &mut report, font_policy(headless, snapshot.is_some(), !fake_args.is_empty())) {
+            Ok(analysis) => analysis,
+            Err(code) => return code,
+        };
     report.diagnostics.extend(std::mem::take(&mut analysis.diagnostics));
     report.files_checked = analysis.files_checked;
     if report.has_errors() {
@@ -649,7 +659,7 @@ fn shell_side(path: &str, fake_args: &[String], json: bool, backend: Backend) ->
     };
     let path = path.to_string();
     on_stack(render_stack(backend), move || {
-        let program = lower_path(&path).map_err(RunEnd::Driver)?;
+        let program = lower_path(&path, Policy::Headless).map_err(RunEnd::Driver)?;
         let mut out = Vec::new();
         let end = run_shell(program, &mut out, &run, Render::here(Headless::default(), &render_settings()), backend);
         let captured = shell_captured(end, out, json)?;
@@ -658,10 +668,10 @@ fn shell_side(path: &str, fake_args: &[String], json: bool, backend: Backend) ->
 }
 
 /// The lowered program of the file or directory at `path`, which was checked already (its diagnostics are not repeated).
-fn lower_path(path: &str) -> Result<Program, Box<Diagnostic>> {
+fn lower_path(path: &str, fonts: Policy) -> Result<Program, Box<Diagnostic>> {
     let mut report = Report { diagnostics: Vec::new(), files_checked: 0 };
     let args = arguments(&[path], &mut report);
-    let analysis = analyze(&args).map_err(|e| Box::new(driver_error("E0001", e.to_string(), path)))?;
+    let analysis = analyze_with(&args, fonts).map_err(|e| Box::new(driver_error("E0001", e.to_string(), path)))?;
     Ok(lower(&analysis))
 }
 
@@ -790,11 +800,11 @@ fn project_root(path: &str) -> PathBuf {
 
 /// The check of a project on a hot reload (ADR 0034): the analysis of `kachel run`, and the program when it has no errors
 /// and a `main`. Its report holds the diagnostics of the check.
-fn reload_check(path: String) -> Check {
+fn reload_check(path: String, fonts: Policy) -> Check {
     Box::new(move || {
         let mut report = Report { diagnostics: Vec::new(), files_checked: 0 };
         let args = arguments(&[path.as_str()], &mut report);
-        let mut analysis = match analyze(&args) {
+        let mut analysis = match analyze_with(&args, fonts) {
             Ok(analysis) => analysis,
             Err(e) => {
                 report.diagnostics.push(driver_error("E0001", e.to_string(), &path));
@@ -949,7 +959,14 @@ fn run_generation<B: SurfaceBackend>(
     let json = run.json;
     shell.report_panics(move |panic| print_panic(panic, json));
     if run.reload {
-        shell.hot_reload(project_root(&run.project), json, reload_check(run.project.clone()));
+        shell.hot_reload(
+            project_root(&run.project),
+            json,
+            reload_check(
+                run.project.clone(),
+                font_policy(run.headless, !matches!(run.snapshot, Snapshot::None), !run.fake_args.is_empty()),
+            ),
+        );
     }
     let panics = match shell.run(main) {
         Ok(panics) => panics,
@@ -1219,7 +1236,7 @@ fn render_command(args: &[String]) -> ExitCode {
     let clock_ms = if at.is_none() && settle { Some(0) } else { at };
     let advance = clock_ms;
     let (backend, fallback) = default_backend(backend);
-    let mut analysis = match analyse(&[path.as_str()], &mut report) {
+    let mut analysis = match analyse(&[path.as_str()], &mut report, Policy::Headless) {
         Ok(analysis) => analysis,
         Err(code) => return code,
     };
@@ -1732,7 +1749,7 @@ fn test_command(args: &[String]) -> ExitCode {
 
     let mut report = Report { diagnostics: Vec::new(), files_checked: 0 };
     let (backend, fallback) = default_backend(backend);
-    let mut analysis = match analyse(&[path], &mut report) {
+    let mut analysis = match analyse(&[path], &mut report, Policy::Headless) {
         Ok(analysis) => analysis,
         Err(code) => return code,
     };
@@ -1964,7 +1981,7 @@ fn annotate(args: &[String]) -> ExitCode {
     };
 
     let mut report = Report { diagnostics: Vec::new(), files_checked: 0 };
-    let mut analysis = match analyse(&[path], &mut report) {
+    let mut analysis = match analyse(&[path], &mut report, Policy::Machine) {
         Ok(analysis) => analysis,
         Err(code) => return code,
     };
@@ -2164,7 +2181,7 @@ fn query_command(args: &[String]) -> ExitCode {
 
 /// The analysis of the project under `root`, with its diagnostics left out. An I/O error ends the command.
 fn project(root: &Path) -> Result<Analysis, ExitCode> {
-    match analyze(&[Arg { display: String::new(), path: root.to_path_buf() }]) {
+    match analyze_with(&[Arg { display: String::new(), path: root.to_path_buf() }], Policy::Machine) {
         Ok(analysis) => Ok(analysis),
         Err(e) => {
             eprintln!("error[E0023]: cannot read a project directory: {e}");
@@ -2589,7 +2606,7 @@ fn dump_command(args: &[String]) -> ExitCode {
         }
     }
 
-    let mut analysis = match analyse(&[path], &mut report) {
+    let mut analysis = match analyse(&[path], &mut report, Policy::Machine) {
         Ok(analysis) => analysis,
         Err(code) => return code,
     };

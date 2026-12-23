@@ -36,7 +36,13 @@ fake-clock run (see ADR 0079). #178 (M7-13): `font = "Name"` draws a text in a f
 OTF, `kachel-font`); `font` is inherited, `font = ""` is the bundled font, the face is chosen by weight by the CSS rule and
 read at first use; W0018 for a family no file has, W0019 for a file that is not a font; a font file change is a reload when
 the program uses `font`; the demo clock is in `Kachel Mono` (ADR 0079 "Chosen in #178", guide `styles.md` "Fonts", render
-golden `render/fonts`, inspect golden `inspect/fonts`, check goldens `check/font_*`). Next: #179.
+golden `render/fonts`, inspect golden `inspect/fonts`, check goldens `check/font_*`). #179 (M7-14): system fonts (a name
+the project lacks is looked up in the system directories; `KACHEL_FONT_DIRS` replaces them; headless runs read none
+without it; the catalogue is read lazily and shared per directory list) and a fallback in system faces for characters
+the font lacks (grapheme clusters, colour faces first for emoji, the nearest weight of the family,
+`computed.font_fallback`) (ADR 0079 "Chosen in #179", guide `styles.md` "Fonts", render goldens `render/system_fonts*`,
+check golden `check/system_fonts`). Variable fonts draw the weight of the text, and an emoji in the bundled font takes a
+colour face. Next: #180.
 #85 (the JIT within 2x of C) stays open without a milestone.
 
 ## M1 and M2 done

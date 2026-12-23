@@ -94,6 +94,8 @@ pub struct Program {
     pub fonts: Option<kachel_font::Catalogue>,
     /// The literal font names that the checker warned about (W0018): a run does not warn about them again.
     pub unknown_fonts: Vec<String>,
+    /// The system fonts of the run (M7-14), read when a name or a missing character first needs them.
+    pub system_fonts: std::sync::Arc<kachel_font::System>,
 }
 
 impl Program {

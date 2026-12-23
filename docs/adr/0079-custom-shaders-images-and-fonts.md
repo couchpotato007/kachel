@@ -289,3 +289,81 @@ Status: proposed (decided by Claude, for review)
 - **Hot reload**: a font file of `fonts/` that is written, made or removed is a reload when the program uses `font`, as a
   shader file is. A new generation forgets the faces read from files, so that the next one reads them again.
 - Not decided here: system fonts, fallback for missing glyphs and `.ttc` collections (M7-14, #179).
+
+## Chosen in #179 (M7-14, proposed)
+
+Status: proposed (decided by Claude, for review)
+
+- **System fonts.** A name that the project's `fonts/` lacks is looked up among the system's fonts (`kachel-font`,
+  `system.rs`). The directories are, in order: `KACHEL_FONT_DIRS` (separated by `:`, replacing all others, also headless);
+  else the fontconfig file (`FONTCONFIG_FILE`, else `/etc/fonts/fonts.conf`), read without linking fontconfig: its `dir`
+  and `include` entries, with the prefixes `xdg` and `~`, expanded by our own code (`fontconfig-parser` reads the process
+  environment when it merges, so the run would depend on the developer's shell); else the usual directories when there is
+  no such file. A headless run (`--headless`, `render`, `test`, a fake clock, a snapshot) reads no system directory without
+  `KACHEL_FONT_DIRS`: `Policy::Headless` in the checker and in the run.
+- **Order.** Project, then system, then the bundled font. A project family shadows a system family of the same name. The
+  system catalogue is read lazily: a text that its face covers reads nothing; the first name that the project lacks, or the
+  first missing character, reads it (`System::is_read`, test `a_covered_text_leaves_the_system_unread_and_a_missing_character_reads_it`).
+  A system face is loaded into the database by its path (`Source::File`); a project face is read into memory. Each face has
+  a family name of its own, `kachel-file:PATH#INDEX`, so a text gets exactly the face chosen. Every face of a `.ttc` is one.
+- **Shared per directory list.** The catalogue and the coverage of each face are kept for the life of the process, per list
+  of directories (`Shared`). A new system of the same directories, such as a hot reload makes, reads nothing again (test
+  `two_systems_of_the_same_directories_share_one_catalogue`). Fonts installed while the shell runs are seen after a restart.
+- **Coverage.** The characters of a face are its cmap (ttf-parser). A system face is mapped (`memmap2`), a project face is
+  read into memory (`Face::mapped`): a project file may be written over while the program runs, and a mapped file that is
+  written over ends the process (test `a_project_face_is_read_and_a_system_face_is_mapped`).
+- **Characters that need no glyph.** Control characters and the default-ignorable code points (zero-width and bidi marks,
+  the variation selectors, the soft hyphen, the word joiner, the tags; the ranges of Unicode 15.1 `DerivedCoreProperties`)
+  are covered by every face. So a window title with U+200E is one piece, and `❤` + U+FE0F finds a face that has U+2764.
+- **Clusters.** A text is split into its extended grapheme clusters (`unicode-segmentation` 1.14, Unicode 15.1): a flag,
+  an emoji sequence with zero-width joiners, a Thai or Devanagari mark with its base, a base with its marks, each in one face.
+- **Plan.** A missing run (consecutive missing clusters, all emoji or none) is drawn in the first face, in the order of the candidates, that has
+  all its characters; when none has, each cluster goes to the first face that has all of its own; a cluster that no face has
+  stays in the primary face (the bundled box, not searched again). The candidates are read one at a time and each at most
+  once (`Faces`, test `candidates_are_read_one_by_one_and_the_search_stops_at_the_first_that_fits`).
+- **Colour faces.** A face is a colour face when it has a CBDT, sbix, COLR or SVG table. For an emoji cluster (its first
+  character has Emoji_Presentation in the ranges of Unicode 15.1 in `plan.rs`, or it has U+FE0F or U+20E3) the colour faces
+  come first; for other text they come last. Test `an_emoji_is_drawn_by_a_colour_face_before_a_monochrome_one_and_other_text_the_other_way`.
+- **Weight.** Once a run is in a family, the face of that family nearest to the text's weight (`Catalogue::nearest`, the CSS
+  rule) takes the run when it has the run's characters too. So a family whose bold file sorts first still draws its regular
+  text in the regular face (test `a_family_draws_the_face_of_the_weight_of_its_text`; golden `render/system_fonts`).
+- **Variable fonts.** A face knows the range of its `wght` axis (`Face::weights`). It counts as having every weight of the
+  range, and draws the weight that the text asks for. Noto Sans CJK is installed as such a font on NixOS, and its default
+  instance is the thin weight 100, so without this all Japanese text was hair-thin. Test
+  `a_variable_face_has_every_weight_of_its_range`; `#var` and `#var_bold` in the picture of `render/system_fonts`.
+- **Emoji of the bundled font.** The bundled DejaVu Sans has some emoji (😀) as outlines and lacks others (🚀). A text in the
+  bundled font therefore takes a system colour face for every emoji cluster that one has, and keeps the outline without one.
+  A font that the text names keeps the emoji it has. U+FE0E asks for the text form of an emoji and is respected. Test
+  `an_outline_emoji_goes_to_a_colour_face_that_has_it`. So the first emoji of a shell reads the system catalogue.
+- **Limits.** No choice between the Chinese and the Japanese forms of a character by the language of the text: the family of
+  the file decides (`Noto Sans CJK JP` for `日`).
+- **Output.** `computed.font_fallback` lists, for a text that drew characters in system faces, the families in order of
+  first use; it is absent otherwise. A name that is a system font is no W0018.
+- **Checker.** `check` looks a name up among the system fonts with the policy of the run it precedes. A system font of the
+  machine is found only on that machine (`guide` `styles.md` "System fonts").
+- **Measurements** (release builds, `cargo build --release -p kachel-cli`; `before` is the merge commit `26277db`, `after` is
+  this branch; both on headless sway with lavapipe, the real fontconfig directories and no `KACHEL_FONT_DIRS`, the sample bar
+  of `examples/bar`, 7 runs each, VmRSS after 5 s in kB; script `.agent-notes/idle-sway.sh`):
+
+  | case | before median (mean, min-max) | after median (mean, min-max) |
+  |---|---|---|
+  | sample bar, idle | 64008 (65374, 63956-70032) | 64156 (64164, 64052-64236) |
+  | bar with `日 😀` in the clock row; after: `KACHEL_FONT_DIRS` = nixpkgs noto-fonts-cjk-sans and noto-fonts-color-emoji | 64532 (64488, 64372-64584) | 66304 (66271, 66120-66364) |
+
+  The idle bar is about 0.15 MB higher (median). The title, with the real Noto CJK collection and the 10 MB colour emoji font
+  mapped, is about 1.8 MB higher (median). The 7 runs of the base build have one outlier (70032) that the median ignores.
+  No missing character on the idle bar; the title's characters are drawn by the faces named above.
+- **Catalogue time** (release build, 1474 faces from 1429 nixpkgs font files linked into one directory; the first missing
+  character of a text, which reads the catalogue and the coverages up to the face that has it; two runs each, two processes):
+
+  | character | found in | run 1 | run 2 |
+  |---|---|---|---|
+  | U+2D00 | DejaVu Serif Condensed (2nd package file) | 75.6 ms | 68.8 ms |
+  | U+1E900 | Noto Sans Adlam (late, 28th package file) | 223.6 ms | 220.9 ms |
+  | U+10FFFD | nowhere (every candidate read) | 275.3 ms | 261.7 ms |
+
+  This is over the 50 ms that a single step should take, and it is accepted: it happens once per process, only when a
+  character is missing, and only a directory with many fonts reaches these numbers. The time goes into parsing the names of
+  every face, not into disk reads. A worker for the catalogue is the way out if it shows in use.
+- Not decided here: the choice of a face by the language of the text, a worker for the catalogue, and a re-scan of the
+  system directories while the shell runs.
