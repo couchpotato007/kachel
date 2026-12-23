@@ -1,0 +1,10 @@
+-- `effect` on a `Popup` is an effect as on a `Panel` (ADR 0083, point 9, #195): a file with a margin, a `hover` effect
+-- that only a popup's hover has, and a `starting` effect. A popup's effect is checked as a panel's is.
+component Menu({open})
+  Popup { placement = Below, on_dismiss = fn() end,
+    effect = Shader("fx.wgsl", {amount = 0.3}, {margin = 4px}),
+    hover = { effect = Shader("fx.wgsl", {amount = 1.0}, {margin = 8px}) },
+    starting = { effect = Shader("fx.wgsl", {amount = 0.0}, {margin = 4px}) ~ Linear(200ms) },
+    Text { text = "menu", padding = 8px },
+  }
+end

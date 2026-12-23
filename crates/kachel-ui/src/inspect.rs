@@ -398,6 +398,11 @@ fn surface_kind(map: &mut Map<String, Json>, surface: &Shown, all: &[Shown]) {
             map.insert("parent".into(), json!(name_of(*parent).unwrap_or_default()));
             map.insert("position".into(), json!({"x": position.0, "y": position.1}));
             map.insert("grab".into(), json!(surface.kind.grabs(&surface.desc)));
+            // The surface is the content with the margin on each side (ADR 0083): only with an effect, so a popup
+            // without one has the same scene as before.
+            if let Some(margin) = surface.desc.popup.as_ref().map(|popup| popup.margin).filter(|margin| *margin > 0.0) {
+                map.insert("margin".into(), json!(margin));
+            }
         }
         SurfaceKind::Panel { parent, position, .. } => {
             map.insert("kind".into(), json!("panel"));
@@ -436,6 +441,8 @@ fn pointer_position(params: &Json, action: PointerAction) -> Result<Point, RpcEr
 struct Sample {
     time: i64,
     surfaces: Vec<Listed>,
+    /// The popups with a margin (ADR 0083), by name: their lists are larger than their content by it on each side.
+    margins: Vec<(String, f32)>,
     nodes: Vec<Placed>,
 }
 
@@ -1271,9 +1278,13 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             .surfaces
             .iter()
             .map(|changed| {
+                // From the content's corner, as the bounds of the tree: the margin of a popup is negative (ADR 0083).
+                let margins = samples.kept.iter().flat_map(|sample| &sample.margins);
+                let margin =
+                    margins.filter(|(name, _)| *name == changed.name).map(|(_, m)| f64::from(*m)).fold(0.0, f64::max);
                 let region = json!({
-                    "x": f64::from(changed.rect.x) / f64::from(changed.scale),
-                    "y": f64::from(changed.rect.y) / f64::from(changed.scale),
+                    "x": f64::from(changed.rect.x) / f64::from(changed.scale) - margin,
+                    "y": f64::from(changed.rect.y) / f64::from(changed.scale) - margin,
                     "w": f64::from(changed.rect.w) / f64::from(changed.scale),
                     "h": f64::from(changed.rect.h) / f64::from(changed.scale),
                 });
@@ -1320,7 +1331,9 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             let facts = self.facts_of(surface.bar);
             place(&surface.root, facts, &surface.name, "0", None, &mut nodes);
         }
-        Ok(Sample { time, surfaces, nodes })
+        let margin = |surface: &Shown| surface.desc.popup.as_ref().map_or(0.0, |popup| popup.margin);
+        let margins = shown.iter().map(|s| (s.name.to_string(), margin(s))).filter(|(_, m)| *m > 0.0).collect();
+        Ok(Sample { time, surfaces, margins, nodes })
     }
 
     /// Draws a list now, as a picture of its surface (ADR 0085).

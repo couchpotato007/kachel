@@ -113,7 +113,10 @@ form is compared with the CPU (`render/kachel_shader_forms`, ADR 0083).
 (ADR 0083, `inspect/shader_motion`, `tests/hot_reload.rs`).
 #194 (M8-10): `effect = Shader(fade, PARAMS, {margin})` takes a Kachel function: `content` is the picture (E0345 in a
 paint, E0346 for a function value other than `content`), golden `render/kachel_effect`, guide `styles.md`.
-Next: #195.
+#195 (M8-11): `effect` on a popup: its `margin` grows the surface (the content keeps its place and its bounds; a press in
+the margin is a press outside; the picture is in the film strip; the sample bar's date tooltip has a halo). Wayland: window
+geometry and input region of the content, `wayland_sway.rs` `a_popup_with_a_margin_on_sway`; ADR 0083 "Built (#195)".
+Next: #196.
 
 ## M1 and M2 done
 M2 "First bar" (spec issue #16, tickets #17–#32) is done and merged into `main` (PR #33, integration branch `m2-first-bar`;

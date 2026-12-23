@@ -1,0 +1,4 @@
+main.kl:4:48: error[E0338]: parameter `amount` takes a float or a Length, found string
+main.kl:8:48: error[E0338]: parameter `amount` takes a float or a Length, found string
+main.kl:12:27: error[E0336]: cannot read the shader file `missing.wgsl`: No such file or directory (os error 2)
+main.kl:16:27: error[E0336]: cannot read the shader file `missing.wgsl`: No such file or directory (os error 2)

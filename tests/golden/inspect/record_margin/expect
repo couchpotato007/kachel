@@ -1,0 +1,21 @@
+# The opening, without a picture (ADR 0085): the frames of the 200 ms fade of the ring, in 16 ms steps, from before the click
+# (0 ms) to rest (208 ms). The popup is the surface that changes.
+step:open_json . changed = true
+step:open_json . frames[0] = 0
+step:open_json . frames[11] = 208
+step:open_json . duration = 208
+# The course has the popup's box, the content's (ADR 0083, point 6): at (0, 0), 60 by 30 px, not the 84 by 54 px of the surface.
+step:open_json . course[0].surface = "popup-1"
+step:open_json . course[0].id = "ring"
+step:open_json . course[0].values.x[1] = 0.0
+step:open_json . course[0].values.y[1] = 0.0
+step:open_json . course[0].values.w[1] = 60.0
+step:open_json . course[0].values.h[1] = 30.0
+# Closing with its picture: the crop of the popup is its whole surface, the content (60 by 30) with the 12 px margin on each
+# side (84 by 54), so the ring is in the strip (ADR 0085). It counts from
+# the content's corner, as the course does. The picture is open.png's mirror: see close.png.
+step:close_json . surfaces[0].surface = "popup-1"
+step:close_json . surfaces[0].region.x = -12.0
+step:close_json . surfaces[0].region.y = -12.0
+step:close_json . surfaces[0].region.w = 84.0
+step:close_json . surfaces[0].region.h = 54.0

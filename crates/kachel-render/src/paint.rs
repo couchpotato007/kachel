@@ -465,6 +465,8 @@ pub struct Painter<'a> {
     kept: Vec<Arc<Layer>>,
     /// The number of effects this painter has recorded: the position of the next one in `kept`.
     recorded: usize,
+    /// The logical offset of everything recorded from now on (`shift`): a popup's content is painted inside its margin.
+    shift: [f32; 2],
 }
 
 /// An effect begun by `Painter::begin_effect` and not ended yet: the list the effect's commands are recorded over, the
@@ -490,7 +492,29 @@ impl<'a> Painter<'a> {
             return None;
         }
         let list = DrawList { width: w, height: h, scale, background, origin: [0, 0], commands: Vec::new() };
-        Some(Painter { fs, list, time: 0.0, pointer: None, effects: Vec::new(), kept: Vec::new(), recorded: 0 })
+        Some(Painter {
+            fs,
+            list,
+            time: 0.0,
+            pointer: None,
+            effects: Vec::new(),
+            kept: Vec::new(),
+            recorded: 0,
+            shift: [0.0, 0.0],
+        })
+    }
+
+    /// Moves what is recorded from now on by (`x`, `y`) logical pixels (ADR 0083, point 3): a popup with an effect
+    /// paints its content at its margin, on a surface that is larger by the margin on each side. The positions the
+    /// methods take are those of the content; the list holds them on the surface. The pointer of `set_clock` stays in
+    /// the content's frame.
+    pub fn shift(&mut self, x: f32, y: f32) {
+        self.shift = [x, y];
+    }
+
+    /// The rectangle `rect` moved by `shift`.
+    fn moved(&self, rect: [f32; 4]) -> [f32; 4] {
+        [rect[0] + self.shift[0], rect[1] + self.shift[1], rect[2], rect[3]]
     }
 
     /// Records one line of `text` with its top left corner at (`x`, `y`), in logical pixels, at `size` and a font `weight`,
@@ -517,6 +541,7 @@ impl<'a> Painter<'a> {
     ) {
         let size = size.max(MIN_TEXT_SIZE);
         let faces = text_faces(self.fs, text, face, weight, system);
+        let (x, y) = (x + self.shift[0], y + self.shift[1]);
         self.list.commands.push(Command::Text { text: text.to_string(), x, y, size, weight, color, faces, width });
     }
 
@@ -528,13 +553,15 @@ impl<'a> Painter<'a> {
     /// Records a rectangle at (`x`, `y`) of `w` by `h` logical pixels, filled with `color` (straight RGBA). Its corners are
     /// rounded with `radius`, at most half the smaller side.
     pub fn rect(&mut self, x: f32, y: f32, w: f32, h: f32, radius: f32, color: [u8; 4]) {
-        self.list.commands.push(Command::Rect { rect: [x, y, w, h], radius, color });
+        let rect = self.moved([x, y, w, h]);
+        self.list.commands.push(Command::Rect { rect, radius, color });
     }
 
     /// Records the border of the rectangle `[x, y, w, h]` in logical pixels, with the widths `[top, right, bottom, left]`
     /// and corners of `radius`, in `color` (straight RGBA). The border is the outer rounded rectangle without the inner
     /// one: the inner corners have the radius less the widest side, at least 0 (ADR 0033).
     pub fn border(&mut self, rect: [f32; 4], radius: f32, widths: [f32; 4], color: [u8; 4]) {
+        let rect = self.moved(rect);
         self.list.commands.push(Command::Border { rect, radius, widths, color });
     }
 
@@ -543,18 +570,23 @@ impl<'a> Painter<'a> {
     /// RGBA). It is not painted under `rect` (ADR 0070).
     pub fn shadow(&mut self, rect: [f32; 4], radius: f32, offset: [f32; 2], blur: f32, spread: f32, color: [u8; 4]) {
         let [x, y] = offset;
+        let rect = self.moved(rect);
         self.list.commands.push(Command::Shadow { rect, radius, x, y, blur, spread, color });
     }
 
     /// Records a linear gradient of the rectangle `rect` with corners of `radius`, in `direction` (0 to 7), through the
     /// colour `stops` (position from 0 to 1, straight RGBA) (ADR 0070).
     pub fn gradient(&mut self, rect: [f32; 4], radius: f32, direction: u8, stops: &[(f32, [u8; 4])]) {
+        let rect = self.moved(rect);
         self.list.commands.push(Command::Gradient { rect, radius, direction, stops: stops.to_vec() });
     }
 
     /// Records `layer` drawn at `offset` (device pixels) with `opacity` (0 to 1) (ADR 0078, M7-05). The layer's list
     /// has the size and scale of this surface.
     pub fn layer(&mut self, layer: Arc<Layer>, offset: [i32; 2], opacity: f32) {
+        let scale = self.list.scale;
+        let offset =
+            [offset[0] + (self.shift[0] * scale).round() as i32, offset[1] + (self.shift[1] * scale).round() as i32];
         self.list.commands.push(Command::Layer { layer, offset, opacity });
     }
 
@@ -572,6 +604,7 @@ impl<'a> Painter<'a> {
         pointer: [f32; 2],
     ) {
         let params = shader_params(&shader, args);
+        let rect = self.moved(rect);
         self.list.commands.push(Command::Shader { rect, radius, shader, params, opacity, time, pointer });
     }
 
@@ -588,6 +621,7 @@ impl<'a> Painter<'a> {
         unit: f32,
         opacity: f32,
     ) {
+        let rect = self.moved(rect);
         self.list.commands.push(Command::Image { rect, radius, picture, fit, slice, unit, opacity });
     }
 
@@ -620,6 +654,7 @@ impl<'a> Painter<'a> {
     pub fn begin_effect(&mut self, rect: [f32; 4], margin: f32) {
         let s = self.list.scale;
         let margin = margin.max(0.0);
+        let rect = self.moved(rect);
         let [x, y, w, h] = rect;
         // The box and its margin in device pixels, rounded outwards.
         let (left, top) = (((x - margin) * s).floor() as i32, ((y - margin) * s).floor() as i32);

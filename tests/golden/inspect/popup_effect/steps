@@ -1,0 +1,60 @@
+# Ring: a click opens the popup with the effect below its box. Its surface is the content with the 12px margin; the
+# content stays where the popup without effect (`plain`, below) is.
+open_ring: inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/0/0/0
+ring_start: inspect --socket {socket} --json tree
+ring_start_node: inspect --socket {socket} --json tree surface=popup-1
+# 50 ms into the 200 ms `starting` glide the amount is a quarter of the way; it settles at 1.0.
+advance 50ms
+ring_t50: inspect --socket {socket} --json tree surface=popup-1
+settle
+ring_settled: inspect --socket {socket} --json tree surface=popup-1
+ring_shot: inspect --socket {socket} screenshot surface=popup-1 --out popup-ring.png
+# The pointer enters the box: the hover is on it and `moved` says "in".
+ring_enter: inspect --socket {socket} --json pointer surface=popup-1 node=0/0/0 action=move
+ring_entered: inspect --socket {socket} --json tree
+# The pointer moves into the margin: nothing is hovered there. Leaving the box is what sets `moved` back to "out".
+ring_margin_move: inspect --socket {socket} --json pointer surface=popup-1 x=-5 y=-5 action=move
+ring_margin_tree: inspect --socket {socket} --json tree
+# A press inside the box runs its handler and dismisses nothing.
+ring_inside: inspect --socket {socket} --json click surface=popup-1 node=0/0/0
+ring_inside_tree: inspect --socket {socket} --json tree
+# A press at a point of the content (x=5 y=5, relative to the content, as the tree's bounds are) is a press on the box.
+ring_point: inspect --socket {socket} --json click surface=popup-1 x=5 y=5
+ring_point_tree: inspect --socket {socket} --json tree
+# A press in the margin is a press outside: the popup is dismissed (`ring` log "r") and nothing of its nodes runs.
+ring_margin_press: inspect --socket {socket} --json click surface=popup-1 x=-5 y=-5
+advance 50ms
+ring_leaving: inspect --socket {socket} --json tree surface=popup-1
+settle
+ring_gone: inspect --socket {socket} --json tree
+# Plain: the popup without effect, below its box. Its content has the same bounds as the ring's content.
+open_plain: inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/0/1/0
+plain_tree: inspect --socket {socket} --json tree
+plain_node: inspect --socket {socket} --json tree surface=popup-2
+# A press outside the grabbing plain popup dismisses it, and is consumed.
+plain_out: inspect --socket {socket} --json click surface=bar-HEADLESS-1 node=0/0/0/4
+plain_gone: inspect --socket {socket} --json tree
+# Nested: the ring popup again, a click on `sub` opens a nested popup, and a press in the margin of the ring dismisses
+# both, the nested one first.
+open_ring_again: inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/0/0/0
+ring_again: inspect --socket {socket} --json tree
+open_nested: inspect --socket {socket} click surface=popup-3 node=0/0/1
+nested_tree: inspect --socket {socket} --json tree
+nested_margin: inspect --socket {socket} --json click surface=popup-3 x=-5 y=-5
+nested_leaving: inspect --socket {socket} --json tree
+settle
+nested_gone: inspect --socket {socket} --json tree
+# The right edge: the popup under a box at the right edge slides into the output; its margin may leave it.
+open_edge: inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/0/5/0
+edge_tree: inspect --socket {socket} --json tree
+# The bottom edge: the popup of the bottom row flips above, and its content is on the output.
+close_edge: inspect --socket {socket} --json click surface=bar-HEADLESS-1 node=0/0/0/4
+settle
+open_foot: inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/2/0/0
+foot_tree: inspect --socket {socket} --json tree
+close_foot: inspect --socket {socket} --json click surface=bar-HEADLESS-1 node=0/0/1
+settle
+# Effect only in `hover`: the surface has the margin at rest, and the popup has no effect of its own.
+open_hover: inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/0/2/0
+hover_tree: inspect --socket {socket} --json tree
+hover_node: inspect --socket {socket} --json tree surface=popup-7

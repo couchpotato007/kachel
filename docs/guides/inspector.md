@@ -34,6 +34,9 @@ of `examples/bar`: its `cmd` starts the shell, its `steps` file runs one request
   of keyboard focus: that comes from the compositor on Wayland only.
 - Panels are surfaces too (ADR 0073): `panel-N` with `kind` `panel`, `parent`, `output`, `position`, `keyboard` and
   `exclusive_zone` in the tree. A `click` on a panel's button or a `key` reaches it like any surface.
+- A popup with a margin (an effect with a `margin`, ADR 0083): its surface entry has `margin`, the margin on each side (absent
+  without one). The `x` and `y` of `click` and `pointer`, and the `bounds` of the tree, count from the content's corner: a
+  point in the margin is negative or past the content's size, and a press there dismisses the popup.
 - `fake.log service=niri`: the actions the fake niri recorded so far. `clock.advance by=N`: moves a fake clock (`E0014`
   with a real one). With `--inspect-socket` the fake clock moves only this way, and the run ends when killed.
 - `wait`, `logs` and `reload` are described in the next section.

@@ -1,0 +1,9 @@
+# A click opens the popup, without a picture: 12 frames, the first before the click, the last at rest. The ring fades in
+# (200 ms) in the margin.
+open_json: inspect --socket {socket} --json record do=click surface=bar-HEADLESS-1 node=0/0/0 png=false
+# Closing it, with its picture: the popup leaves as a ghost, its ring fading out (200 ms), until it is gone. The strip has
+# the margin with the ring: the crop of the popup is its surface, the content and the margin on each side.
+close_json: inspect --socket {socket} --json record do=click surface=bar-HEADLESS-1 node=0/0/0
+# Opening it again, and closing it, with their pictures.
+open_png: inspect --socket {socket} record do=click surface=bar-HEADLESS-1 node=0/0/0 --out open.png
+close_png: inspect --socket {socket} record do=click surface=bar-HEADLESS-1 node=0/0/0 --out close.png

@@ -458,6 +458,36 @@ component Paint()
 end
 ```
 
+### Effects on a popup
+
+A `Popup` takes an `effect` as a `Panel` does (ADR 0083, point 9): a file or a Kachel function, with the same `hover`,
+`starting` and `exiting` blocks. Its `margin` grows the popup's surface on each side, so the effect has room outside the box:
+
+```kachel check
+fn halo(input, p: {amount: float})
+  let c = input.content(input.pos)
+  c + vec4(0.25, 0.55, 1.0, 1.0) * (1.0 - c.w) * p.amount
+end
+
+component Tip()
+  Popup { placement = Below,
+    effect = Shader(halo, {amount = 1.0}, {margin = 8px}),
+    starting = { effect = Shader(halo, {amount = 0.0}, {margin = 8px}) ~ Ease(300ms) },
+    Text { text = "tip", padding = 8px, radius = 6px, paint = [Fill(#1e293bff)] },
+  }
+end
+```
+
+- The content keeps its place beside its anchor, its size and its bounds: with and without the margin a program, and an
+  agent that reads the tree, see the same places. Only the picture is larger. Placement, and the slide at the edge of the
+  output, use the content alone, so the margin may leave the output.
+- The margin is the largest `margin` of the effects of the popup: its own, and those of its `hover`, `starting` and `exiting`
+  blocks. So the surface keeps its room while the popup opens, hovers and closes. A popup without an effect has the surface
+  it had before.
+- A press in the margin is a press outside the popup: it dismisses the popup as a press outside does, and no node of the popup
+  gets it. Hovering the margin hovers nothing of the popup.
+- A panel's surface does not grow: its effect is cut at the panel's edge.
+
 ### Images
 
 `Image(PATH)`, or `Image(PATH, {slice = LENGTH, fit = FIT})`, draws a PNG or an SVG file in the box, as one entry of the

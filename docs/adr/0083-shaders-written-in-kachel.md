@@ -153,3 +153,27 @@ Status of the build (decided by Claude, for review):
   and mirrored on hover, over 300 ms.
 - Known difference: the sample bar's resting picture changes by one level in 11 pixels of the demo box, from the
   offscreen pass of the effect (the picture at `amount` 0 is the picture itself).
+
+## Built (#195)
+Status of the build (decided by Claude, for review):
+- Point 2: the margin of a popup is the largest `margin` of the effects of its root, in any state: its own props and each
+  modifier block (`hover`, `starting`, `exiting`, the blocks of the effects of the popup). It is rounded up to whole pixels
+  (`popup_margin` in `render_side.rs`). A running or leaving effect counts, so the surface keeps its size while the popup
+  opens, hovers and closes. Effects of children do not count: they are clipped at the surface, as before.
+- Point 3: the picture is the content with the margin on each side (`paint_frame` in `render_tree.rs`); the content is painted
+  at (m, m) by `Painter::shift`. On Wayland the wl_surface is larger by 2m, the window geometry is (m, m, w, h) and the input
+  region is the content's rectangle (`set_margin` in `kachel-wayland/src/lib.rs`); the positioner keeps the content's size and
+  anchor. A pointer position of the compositor is less the margin (`app.rs`). Without a margin no such request is made. A
+  margin that changes resizes the surface by a reposition; a server without `xdg_wm_base` version 3 reopens the popup.
+- Point 5: a press in the margin (`in_margin`, `margin_press` in `render_side/input.rs`) is a press outside the popup: it
+  dismisses what a press outside dismisses, and its nodes get nothing. Hovering the margin hovers nothing.
+- Point 6: the scene keeps `position` and `size` of the content and shows `margin` on the surface only when it is above 0.
+  The `x` and `y` of the inspector's `click` and `pointer`, and of `BackendEvent::Pointer`, are the content's, as the bounds of
+  the tree are.
+- Tests: `inspect/popup_effect` (the ring, the margin presses, `starting`, `exiting`, the nested popup, the edges), the render
+  side test `the_pointer_a_popup_effect_reads_is_in_the_content`, `wayland_sway.rs` `a_popup_with_a_margin_on_sway` (both
+  backends: the content on the same pixels, the ring on four sides, presses in the margin over the desktop and over the bar,
+  the right edge, the ring while leaving), `check/popup_effect` and `check/popup_effect_refused` (the codes of a panel),
+  `inspect/record_margin` (the strip has the margin with the ring, opening and closing) and `inspect/sample_bar` (the tooltip's
+  halo).
+- Not in this ticket: a panel's surface does not grow (point 7).

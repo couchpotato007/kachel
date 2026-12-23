@@ -2292,6 +2292,49 @@ fn an_effect_of_a_popup_is_drawn_on_the_popup_surface() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+/// The program of a popup with a margin whose effect reads the pointer (ADR 0083, point 3, #195).
+const POINTER_POPUP_PROGRAM: &str = r#"import "kachel/shell"
+
+component Bar({output})
+  Box {
+    Popup { placement = Below, offset = 4px, width = 80px, height = 40px,
+      effect = Shader("pointer.wgsl", {amount = 1.0}, {margin = 4px}),
+      Box { width = 80px, height = 40px, paint = [Fill(#334155ff)] } },
+  }
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 60px}, Bar {output = "HEADLESS-1"})
+end
+"#;
+
+/// A shader that reads `in.pointer`, so that the UI gives it the pointer.
+const POINTER_FILE: &str = "struct Params {\n    amount: f32,\n}\n\nfn effect(in: Input, p: Params) -> vec4f {\n    \
+    return content(in.pos) * p.amount * (1.0 + in.pointer.x * 0.0);\n}\n";
+
+/// The pointer an effect of a popup with a margin reads is in the content's coordinates, as the nodes' bounds are: the
+/// point (5, 5) of the content is (5, 5) for the shader, and not (9, 9) of the surface (ADR 0083, point 3, #195).
+#[test]
+fn the_pointer_a_popup_effect_reads_is_in_the_content() {
+    let dir = std::env::temp_dir().join(format!("kachel-effect-pointer-{}", std::process::id()));
+    fs::create_dir_all(&dir).expect("a directory");
+    let file = dir.join("main.kl");
+    fs::write(&file, POINTER_POPUP_PROGRAM).expect("the program is written");
+    fs::write(dir.join("pointer.wgsl"), POINTER_FILE).expect("the shader is written");
+    with_program_on(std::slice::from_ref(&file), FAKE, Headless::default(), |shell| {
+        let popup = shell.render.open[1].id;
+        pointer_event(shell, popup, PointerAction::Move, 5.0, 5.0);
+        shell.frame();
+        let list = shell.render.open[1].view.list().expect("the popup has a frame");
+        let pointer = list.commands.iter().find_map(|command| match command {
+            Command::Effect { pointer, .. } => Some(*pointer),
+            _ => None,
+        });
+        assert_eq!(pointer, Some([5.0, 5.0]), "the effect reads the content's point: {:?}", list.commands);
+    });
+    let _ = fs::remove_dir_all(&dir);
+}
+
 /// A panel at rest draws the effect of its child on its own surface (#174).
 #[test]
 fn an_effect_in_a_resting_panel_is_drawn_on_the_panel_surface() {
