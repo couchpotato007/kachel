@@ -155,6 +155,8 @@ pub enum MathOp {
     WrappingSub,
     /// `wrapping_mul(a: int, b: int): int`
     WrappingMul,
+    /// `noise(p: Vec2): float`: value noise from 0 to 1 (ADR 0084, #190).
+    Noise,
 }
 
 /// The operations of `std/str` (M1 ticket #13). Indices and lengths count Unicode scalar values.
@@ -229,6 +231,69 @@ pub struct Intrinsic {
     pub public: bool,
     pub doc: &'static str,
 }
+
+/// A function with vector forms (ADR 0084, #190). A call whose arguments include a known vector takes the form of that
+/// vector's size: `forms[0]` for `Vec2`, `forms[1]` for `Vec3`, `forms[2]` for `Vec4`. The form names are items of the
+/// same package; `name` is the public name. With `vector_only`, the public item is the `Vec2` form (`forms[0]` is
+/// `name`) and it has no number form: a call without a known vector is E0344. The public `min` and `max` are builtins,
+/// so their package is the prelude, which holds the forms as private functions.
+pub struct VectorForms {
+    pub package: &'static str,
+    pub name: &'static str,
+    pub forms: [&'static str; 3],
+    pub vector_only: bool,
+}
+
+/// The functions with vector forms of the standard packages (ADR 0084, #190). The public `min` and `max` are builtins:
+/// their entries name the prelude, which holds the forms.
+pub const VECTOR_FORMS: &[VectorForms] = &[
+    VectorForms { package: "std/math", name: "mix", forms: ["mix2", "mix3", "mix4"], vector_only: false },
+    VectorForms { package: "std/math", name: "clamp", forms: ["clamp2", "clamp3", "clamp4"], vector_only: false },
+    VectorForms {
+        package: "std/prelude",
+        name: "min",
+        forms: ["min_vec2", "min_vec3", "min_vec4"],
+        vector_only: false,
+    },
+    VectorForms {
+        package: "std/prelude",
+        name: "max",
+        forms: ["max_vec2", "max_vec3", "max_vec4"],
+        vector_only: false,
+    },
+    VectorForms { package: "std/math", name: "step", forms: ["step2", "step3", "step4"], vector_only: false },
+    VectorForms {
+        package: "std/math",
+        name: "smoothstep",
+        forms: ["smoothstep2", "smoothstep3", "smoothstep4"],
+        vector_only: false,
+    },
+    VectorForms { package: "std/math", name: "fract", forms: ["fract2", "fract3", "fract4"], vector_only: false },
+    VectorForms { package: "std/math", name: "length", forms: ["length", "length3", "length4"], vector_only: true },
+    VectorForms {
+        package: "std/math",
+        name: "normalize",
+        forms: ["normalize", "normalize3", "normalize4"],
+        vector_only: true,
+    },
+    VectorForms {
+        package: "std/math",
+        name: "distance",
+        forms: ["distance", "distance3", "distance4"],
+        vector_only: true,
+    },
+    VectorForms { package: "std/math", name: "dot", forms: ["dot", "dot3", "dot4"], vector_only: true },
+    VectorForms { package: "std/math", name: "abs", forms: ["abs2", "abs3", "abs4"], vector_only: false },
+    VectorForms { package: "std/math", name: "fabs", forms: ["fabs2", "fabs3", "fabs4"], vector_only: false },
+    VectorForms { package: "std/math", name: "floor", forms: ["floor2", "floor3", "floor4"], vector_only: false },
+    VectorForms { package: "std/math", name: "ceil", forms: ["ceil2", "ceil3", "ceil4"], vector_only: false },
+    VectorForms { package: "std/math", name: "round", forms: ["round2", "round3", "round4"], vector_only: false },
+    VectorForms { package: "std/math", name: "trunc", forms: ["trunc2", "trunc3", "trunc4"], vector_only: false },
+    VectorForms { package: "std/math", name: "sqrt", forms: ["sqrt2", "sqrt3", "sqrt4"], vector_only: false },
+    VectorForms { package: "std/math", name: "sin", forms: ["sin2", "sin3", "sin4"], vector_only: false },
+    VectorForms { package: "std/math", name: "cos", forms: ["cos2", "cos3", "cos4"], vector_only: false },
+    VectorForms { package: "std/math", name: "exp", forms: ["exp2", "exp3", "exp4"], vector_only: false },
+];
 
 /// One standard package: its import path and its source files (file name, text).
 pub struct StdPackage {
@@ -613,6 +678,16 @@ pub const INTRINSICS: &[Intrinsic] = &[
         native: Native::Math(MathOp::WrappingMul),
         public: true,
         doc: "The product modulo 2 to the power 64 (two's complement); never panics.",
+    },
+    Intrinsic {
+        package: "std/math",
+        name: "noise",
+        signature: "fn(Vec2) -> float",
+        native: Native::Math(MathOp::Noise),
+        public: true,
+        doc: "Smooth value noise from 0 to 1 at the place `p`: the same place gives the same value, also for negative and large \
+              places. It is built from an integer hash of the corners of the cell of `p`, so it is the same on every machine. \
+              Layers of noise are made with a loop (`docs/guides/vectors.md`).",
     },
     Intrinsic {
         package: "std/str",

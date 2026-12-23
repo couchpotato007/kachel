@@ -1,4 +1,4 @@
--- A vector has no `ord` and no `hash` (ADR 0084): `<`, `min` and a map key are refused as usual.
+-- A vector has no `ord` and no `hash` (ADR 0084): `<` and a map key are refused as usual. `min` has a vector form (#190).
 import "std/map"
 
 pub fn main()

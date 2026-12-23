@@ -215,6 +215,8 @@ pub(crate) struct PackageIn<'a> {
     pub exports: &'a [Option<Export>],
     /// The index in `exports` of the prelude, whose enums and variants every package sees (SPEC 8).
     pub prelude: Option<usize>,
+    /// The functions with vector forms (ADR 0084, #190), each with the index in `exports` of its package.
+    pub vector_forms: &'a [(usize, &'static kachel_std::VectorForms)],
     /// The global id of the package's first item.
     pub base: usize,
     pub intrinsics: &'a [IntrinsicIn],
@@ -751,6 +753,7 @@ pub(crate) fn check_package(input: &PackageIn) -> PackageOut {
         int_lits: Vec::new(),
         own_enums: Vec::new(),
         prelude: input.prelude,
+        vector_forms: input.vector_forms,
         filled: HashMap::new(),
         shaders: input.shaders,
         images: input.images,
@@ -1219,6 +1222,8 @@ struct Checker<'a> {
     own_enums: Vec<EnumExport>,
     /// The index in `exports` of the prelude.
     prelude: Option<usize>,
+    /// The functions with vector forms and the index in `exports` of their package (ADR 0084, #190).
+    vector_forms: &'a [(usize, &'static kachel_std::VectorForms)],
     /// Per options record literal (its node id): the defaults it leaves out (M6, ADR 0076).
     filled: HashMap<NodeId, Vec<(String, elements::OptionDefault)>>,
     /// The shader files of the analysis, the project root they are relative to and its display path (ADR 0079).
@@ -3999,6 +4004,24 @@ impl<'a> Checker<'a> {
         let scheme = named.scheme.clone();
         let global = named.global;
         let shared = named.shared;
+        if let Some((_, form)) = self.vector_item(global).filter(|(_, form)| form.vector_only) {
+            if !matches!(self.calling, Some((_, callee)) if callee == e.id) {
+                // A function without a number form is only called: its vector form is chosen by the arguments (E0344).
+                self.error(
+                    "E0344",
+                    format!("the size of the vector is not known here: `{}` is only called with a vector", form.name),
+                    e.span.clone(),
+                    vec![(
+                        e.span.clone(),
+                        format!(
+                            "as a value, write a function that takes the vector: `fn(v: Vec2) math.{}(v) end`",
+                            form.name
+                        ),
+                    )],
+                );
+                return self.fresh();
+            }
+        }
         self.res[e.id.0 as usize] = Some(Res::Item(global));
         if named.decode {
             self.decode_use(e);
@@ -5433,6 +5456,56 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// The function with vector forms that the global item `global` is, with the index in `exports` of its package
+    /// (ADR 0084, #190).
+    fn vector_item(&self, global: usize) -> Option<(usize, &'static kachel_std::VectorForms)> {
+        self.vector_forms.iter().copied().find(|&(pkg, form)| {
+            self.exports[pkg]
+                .as_ref()
+                .is_some_and(|export| export.names.get(form.name).is_some_and(|n| n.global == global))
+        })
+    }
+
+    /// The function with vector forms that `callee` names, with the index in `exports` of its package (ADR 0084, #190).
+    fn vector_form_of(&self, callee: &Expr) -> Option<(usize, &'static kachel_std::VectorForms)> {
+        match self.res[callee.id.0 as usize] {
+            Some(Res::Item(global)) => self.vector_item(global),
+            // The builtins `min` and `max` have their forms in the prelude.
+            Some(Res::Builtin(b)) => self
+                .vector_forms
+                .iter()
+                .copied()
+                .find(|&(pkg, form)| Some(pkg) == self.prelude && form.name == b.name()),
+            _ => None,
+        }
+    }
+
+    /// The form of size `n` of a function with vector forms, as its global id and its type instance (ADR 0084, #190).
+    /// `None` when the package has no such form.
+    fn vector_form_ty(&mut self, pkg: usize, form: &kachel_std::VectorForms, n: u8) -> Option<(usize, Ty)> {
+        let name = form.forms.get(usize::from(n).checked_sub(2)?)?;
+        let (global, scheme) = {
+            let named = self.exports[pkg].as_ref()?.names.get(*name)?;
+            (named.global, named.scheme.clone())
+        };
+        Some((global, self.instantiate_foreign(&scheme)))
+    }
+
+    /// Drops the needs of the variables of a function type that is not used any more (ADR 0084, #190): a number form
+    /// that gave way to a vector form asked for `ord` or `num` on its variables, which must not be reported.
+    fn clear_needs(&mut self, t: &Ty) {
+        match self.shallow(t) {
+            Ty::Var(v) => self.cons[v as usize].clear(),
+            Ty::Fn(params, ret) => {
+                for p in &params {
+                    self.clear_needs(p);
+                }
+                self.clear_needs(&ret);
+            }
+            _ => {}
+        }
+    }
+
     /// `vec2(...)`, `vec3(...)` and `vec4(...)` (ADR 0084): each argument is a `float` (an open type counts as one) or
     /// a vector, and `vec4` also takes one `Color`. The components of the arguments must add up to the number asked
     /// for.
@@ -5539,6 +5612,39 @@ impl<'a> Checker<'a> {
             }
             _ => args.iter().map(|a| self.expr(a)).collect(),
         };
+        // A function with vector forms takes the form of the vector among its arguments (ADR 0084, #190). The form is
+        // an ordinary function from here on: its parameters are checked as for any call.
+        let mut callee_ty = callee_ty;
+        let mut chosen: Option<(&'static kachel_std::VectorForms, u8)> = None;
+        if let Some((pkg, form)) = self.vector_form_of(callee) {
+            let known = arg_tys.iter().find_map(|t| match self.shallow(t) {
+                Ty::Vec(n) => Some(n),
+                _ => None,
+            });
+            match known {
+                Some(n) => {
+                    if let Some((global, ty)) = self.vector_form_ty(pkg, form, n) {
+                        // The number form's variables (with its `num` or `ord` needs) are dropped with it.
+                        self.clear_needs(&callee_ty);
+                        self.res[callee.id.0 as usize] = Some(Res::Item(global));
+                        self.types[callee.id.0 as usize] = Some(ty.clone());
+                        callee_ty = ty;
+                        chosen = Some((form, n));
+                    }
+                }
+                None if form.vector_only && arg_tys.iter().any(|t| matches!(self.shallow(t), Ty::Var(_))) => {
+                    // The size of the vector is open here: the form cannot be chosen (E0344, #190).
+                    self.error(
+                        "E0344",
+                        format!("the size of the vector is not known here, so `{}` cannot take its form", form.name),
+                        e.span.clone(),
+                        vec![(callee.span.clone(), "write the type of the parameter, `v: Vec2`".to_string())],
+                    );
+                    return self.fresh();
+                }
+                None => {}
+            }
+        }
         let origins: Option<Vec<(Range<usize>, &'static str)>> = match &self.res[callee.id.0 as usize] {
             Some(Res::Item(g)) if *g >= self.base && *g - self.base < self.items.len() => {
                 match self.items[*g - self.base] {
@@ -5562,6 +5668,28 @@ impl<'a> Checker<'a> {
                     return *ret;
                 }
                 for (i, (p, a)) in params.iter().zip(arg_tys.iter()).enumerate() {
+                    if let Some((form, n)) = chosen {
+                        // The vector form takes vectors only: a number beside a vector is named as the mismatch (ADR 0084).
+                        let (pt, at) = (self.shallow(p), self.shallow(a));
+                        if matches!(pt, Ty::Vec(_)) && !matches!(at, Ty::Var(_) | Ty::Vec(_)) {
+                            let found = self.show(&at);
+                            let want = self.show(&pt);
+                            self.error(
+                                "E0301",
+                                format!("expected {want}, found {found}"),
+                                args[i].span.clone(),
+                                vec![(args[i].span.clone(), "this argument is no vector".to_string())],
+                            );
+                            let note = format!(
+                                "`{}` takes its vector form here, because an argument is a vector: every argument is a \
+                                 `Vec{n}`; write a vector, for example `vec{n}(0.0, 0.0)`",
+                                form.name
+                            );
+                            let last = self.diags.last_mut().expect("the error was just pushed");
+                            last.notes.push(note);
+                            continue;
+                        }
+                    }
                     let origin = origins.as_ref().and_then(|o| o.get(i)).map(|(s, desc)| (s.clone(), *desc));
                     self.unify(p, a, &Reason { span: args[i].span.clone(), origin, desc: "this argument" });
                 }

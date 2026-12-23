@@ -1,0 +1,24 @@
+-- The vector forms of `std/math` and of the prelude (ADR 0084, #190): a call without a known vector and a value of a
+-- vector-only function are E0344; a `float` beside a vector is E0301, with the vector form named in the note.
+import "std/math"
+
+-- `v` has no type here, so the size of the vector is not known: `length` cannot take its form (E0344).
+pub fn size(v)
+  math.length(v)
+end
+
+-- `length` has no number form to stand for it as a value (E0344).
+pub fn as_value()
+  let f = math.length
+  f
+end
+
+-- A `float` beside a vector: the vector form of `max` takes two vectors (E0301).
+pub fn mixed(v: Vec2)
+  max(v, 0.0)
+end
+
+-- A known `float` is not a vector: the ordinary E0301 of a parameter, with no vector form.
+pub fn plain()
+  math.length(1.0)
+end

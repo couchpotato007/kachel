@@ -101,7 +101,9 @@ frame), records a fixed time with `for=2s`, leaves out the picture with `png=fal
 #188 (M8-04): `Vec2`, `Vec3`, `Vec4` in the whole language (guide `vectors.md`, ADR 0084 "Details", E0341 to E0343, goldens
 `run/vectors`, `inspect/vector_state`). An assignment to a part of a `state` (`rec.x = 1.0`) now reaches the state.
 #189 (M8-05): `Vec * float`, `float * Vec` and `Vec / float`; an open operand beside a vector is a `float` (ADR 0084 "Mixed
-operands"). Next: #190.
+operands").
+#190 (M8-06): the functions of `std/math`, `min` and `max` have vector forms, chosen at the call by an argument that is known to be a
+vector (`VECTOR_FORMS` in `kachel-std`, E0344), and `math.noise` (ADR 0084, guide `vectors.md`, golden `run/vector_math`). Next: #191.
 
 ## M1 and M2 done
 M2 "First bar" (spec issue #16, tickets #17–#32) is done and merged into `main` (PR #33, integration branch `m2-first-bar`;
