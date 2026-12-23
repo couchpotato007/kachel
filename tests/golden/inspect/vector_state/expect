@@ -1,0 +1,15 @@
+# The state starts at the origin, as the JSON array of its components.
+step:first . state.pos = [0.0, 0.0]
+# The state is set from the array; the binding that shows it changes at once.
+step:state_get . state.pos = [3.0, 4.0]
+step:shown #pos props.text = "vec2(3.0, 4.0)"
+# The refused sets left the state as it was.
+step:kept . state.pos = [3.0, 4.0]
+# The click changed the first component only, and the text shows it.
+step:after_click . state.pos = [4.0, 4.0]
+step:clicked_tree #pos props.text = "vec2(4.0, 4.0)"
+# The record's field changed; the vector kept its value.
+step:after_rec . state.rec = {"x": 0.0, "y": 2.0}
+step:after_rec . state.pos = [4.0, 4.0]
+# The right side wrote `rec.x` before `rec.y` was assigned: neither write is lost.
+step:after_both . state.rec = {"x": 10.0, "y": 7.0}

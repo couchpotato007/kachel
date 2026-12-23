@@ -1,0 +1,8 @@
+main.kl:3:28: insert ": Vec2"
+main.kl:7:19: insert ": Vec2"
+main.kl:11:18: insert ": float"
+main.kl:15:11: insert ": a"
+main.kl:15:12: insert ": a"
+main.kl:15:12: insert " where num a"
+main.kl:19:14: insert ": ()"
+would annotate 5 functions in 1 files

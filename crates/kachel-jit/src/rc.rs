@@ -282,7 +282,9 @@ fn subexprs(e: &Expr) -> Option<Vec<&Expr>> {
                 StrPart::Text(_) => None,
             })
             .collect(),
-        ExprKind::Native { args, .. } | ExprKind::InterpCall { args, .. } => args.iter().collect(),
+        ExprKind::Native { args, .. } | ExprKind::InterpCall { args, .. } | ExprKind::Vector { args } => {
+            args.iter().collect()
+        }
         ExprKind::Tuple(items) | ExprKind::Array(items) => items.iter().collect(),
         ExprKind::Variant { args, .. } => args.iter().collect(),
         ExprKind::Call { callee, args, .. } => std::iter::once(&**callee).chain(args.iter()).collect(),

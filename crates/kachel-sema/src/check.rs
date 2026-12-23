@@ -303,10 +303,11 @@ impl Constraint {
 /// checked by `Checker::constrain`, which needs their parts.
 fn scalar_holds(constraint: Constraint, t: &Ty) -> bool {
     match constraint {
-        Constraint::Num => matches!(t, Ty::Int | Ty::Float | Ty::Length | Ty::Duration),
+        // A vector is `num` (per component, ADR 0084) and `eq`, but neither `ord` nor `hash`.
+        Constraint::Num => matches!(t, Ty::Int | Ty::Float | Ty::Length | Ty::Duration | Ty::Vec(_)),
         Constraint::Eq => !matches!(t, Ty::Element),
         Constraint::Ord => matches!(t, Ty::Int | Ty::Float | Ty::Length | Ty::Duration | Ty::Time | Ty::Str | Ty::Bool),
-        Constraint::Hash => !matches!(t, Ty::Float | Ty::Length | Ty::Element),
+        Constraint::Hash => !matches!(t, Ty::Float | Ty::Length | Ty::Element | Ty::Vec(_)),
         Constraint::Serde => !matches!(t, Ty::Element),
         Constraint::Conv => matches!(t, Ty::Int | Ty::Length | Ty::Duration),
     }
@@ -451,6 +452,7 @@ pub(crate) fn ty_of(t: &TypeExpr) -> Ty {
         TypeKind::Length => Ty::Length,
         TypeKind::Duration => Ty::Duration,
         TypeKind::Color => Ty::Color,
+        TypeKind::Vec(n) => Ty::Vec(*n),
         TypeKind::Regex => Ty::Regex,
         TypeKind::Time => Ty::Time,
         TypeKind::Element => Ty::Element,
@@ -517,6 +519,7 @@ fn has_var(t: &Ty) -> bool {
         | Ty::Length
         | Ty::Duration
         | Ty::Color
+        | Ty::Vec(_)
         | Ty::Regex
         | Ty::Time
         | Ty::Element
@@ -3558,7 +3561,19 @@ impl<'a> Checker<'a> {
             }
             ExprKind::Member { base, name } => {
                 let base_ty = self.place(base);
-                self.field_ty(base_ty, name, base.span.clone())
+                let vector = matches!(self.shallow(&base_ty), Ty::Vec(_));
+                let ty = self.field_ty(base_ty, name, base.span.clone());
+                // A component is a place; a swizzle of several letters is a value only (E0343).
+                if vector && matches!(self.shallow(&ty), Ty::Vec(_)) {
+                    self.error(
+                        "E0343",
+                        format!("the swizzle `.{}` cannot be assigned", name.name),
+                        name.span.clone(),
+                        vec![(name.span.clone(), "assign one component, such as `.x`".into())],
+                    );
+                    return self.fresh();
+                }
+                ty
             }
             ExprKind::Index { base, index } => {
                 let base_ty = self.place(base);
@@ -3804,6 +3819,19 @@ impl<'a> Checker<'a> {
         let builtin = Builtin::ALL.into_iter().find(|b| b.name() == name);
         if let Some(b) = builtin {
             self.res[e.id.0 as usize] = Some(Res::Builtin(b));
+            if matches!(b, Builtin::Vec2 | Builtin::Vec3 | Builtin::Vec4) {
+                // A maker is only called: `let f = vec2` has no type that the arguments could fill (E0343).
+                if !matches!(self.calling, Some((_, callee)) if callee == e.id) {
+                    self.error(
+                        "E0343",
+                        format!("`{name}` is only called: `{name}(...)` makes a vector"),
+                        e.span.clone(),
+                        vec![],
+                    );
+                    return self.fresh();
+                }
+                return self.fresh();
+            }
             return match b {
                 Builtin::Print => {
                     let v = self.fresh();
@@ -3857,6 +3885,7 @@ impl<'a> Checker<'a> {
                     let v = self.fresh();
                     Ty::Fn(vec![Ty::Str], Box::new(v))
                 }
+                Builtin::Vec2 | Builtin::Vec3 | Builtin::Vec4 => unreachable!("a maker returns above"),
             };
         }
         // A pub item of an imported package with this name gets the fix `m.name`.
@@ -4078,6 +4107,7 @@ impl<'a> Checker<'a> {
             Ty::Length => "Length".into(),
             Ty::Duration => "Duration".into(),
             Ty::Color => "Color".into(),
+            Ty::Vec(n) => format!("Vec{n}"),
             Ty::Regex => "Regex".into(),
             Ty::Time => "Time".into(),
             Ty::Element => "Element".into(),
@@ -5098,11 +5128,48 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// A component or a swizzle of a vector (ADR 0084): one letter is a `float`, two to four letters are a vector. The
+    /// letters are `x y z w`, and only those the vector has (E0341).
+    fn vector_field(&mut self, n: u8, name: &Ident) -> Ty {
+        let letters: Vec<char> = name.name.chars().collect();
+        let index = |c: char| "xyzw".find(c).filter(|i| *i < usize::from(n));
+        if let Some(bad) = letters.iter().find(|c| index(**c).is_none()) {
+            let has: String =
+                "xyzw".chars().take(usize::from(n)).map(|c| format!("`{c}`")).collect::<Vec<_>>().join(", ");
+            self.error(
+                "E0341",
+                format!("`Vec{n}` has no component `{bad}`"),
+                name.span.clone(),
+                vec![(
+                    name.span.clone(),
+                    format!(
+                        "the components of `Vec{n}` are {has}; a swizzle repeats or reorders them, of 1 to 4 letters"
+                    ),
+                )],
+            );
+            return self.fresh();
+        }
+        match letters.len() {
+            1 => Ty::Float,
+            k @ 2..=4 => Ty::Vec(k as u8),
+            _ => {
+                self.error(
+                    "E0341",
+                    format!("`.{}` is not a component or a swizzle of `Vec{n}`", name.name),
+                    name.span.clone(),
+                    vec![(name.span.clone(), "a swizzle has 1 to 4 letters, such as `.x` or `.xy`".into())],
+                );
+                self.fresh()
+            }
+        }
+    }
+
     /// The type of field `name` of a value of type `base` (`base.name`, SPEC 6.3). A record without the field
     /// is E0312, and a value that is not a record is E0301. A record with a row variable, or a type not known
     /// yet, gets the field in its row.
     fn field_ty(&mut self, base: Ty, name: &Ident, base_span: Range<usize>) -> Ty {
         match self.shallow(&base) {
+            Ty::Vec(n) => return self.vector_field(n, name),
             Ty::Record(fields, _) => {
                 if let Some((_, t)) = fields.iter().find(|(l, _)| *l == name.name) {
                     return t.clone();
@@ -5366,6 +5433,47 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// `vec2(...)`, `vec3(...)` and `vec4(...)` (ADR 0084): each argument is a `float` (an open type counts as one) or
+    /// a vector, and `vec4` also takes one `Color`. The components of the arguments must add up to the number asked
+    /// for.
+    fn maker_call(&mut self, e: &Expr, b: Builtin, args: &[Expr]) -> Ty {
+        let n: usize = match b {
+            Builtin::Vec2 => 2,
+            Builtin::Vec3 => 3,
+            _ => 4,
+        };
+        let mut have = 0;
+        for a in args {
+            let t = self.expr(a);
+            match self.shallow(&t) {
+                Ty::Vec(k) => have += usize::from(k),
+                Ty::Color if n == 4 && args.len() == 1 => have += 4,
+                _ => {
+                    // An open argument is a `float`, and so is every other one that is not a vector: a mismatch is
+                    // E0301.
+                    let found = Reason { span: a.span.clone(), origin: None, desc: "this argument" };
+                    self.unify(&Ty::Float, &t, &found);
+                    have += 1;
+                }
+            }
+        }
+        let name = b.name();
+        if have != n {
+            let forms = match n {
+                2 => "`vec2(x, y)` or `vec2(xy)`: each part a `float` or a vector",
+                3 => "`vec3(x, y, z)`, `vec3(xy, z)`, `vec3(x, yz)` or `vec3(xyz)`: each part a `float` or a vector",
+                _ => "`vec4(x, y, z, w)`, `vec4(xyz, w)`, `vec4(xy, zw)`, `vec4(xyzw)` or `vec4(color)`",
+            };
+            self.error(
+                "E0342",
+                format!("`{name}` needs {n} components, found {have}"),
+                e.span.clone(),
+                vec![(e.span.clone(), forms.to_string())],
+            );
+        }
+        Ty::Vec(n as u8)
+    }
+
     fn call(&mut self, e: &Expr, callee: &Expr, args: &[Expr]) -> Ty {
         let saved = self.calling.replace((e.id, callee.id));
         let callee_ty = self.expr(callee);
@@ -5416,6 +5524,10 @@ impl<'a> Checker<'a> {
                 self.expr(a);
             }
             return self.fresh();
+        }
+        if let Some(Res::Builtin(b @ (Builtin::Vec2 | Builtin::Vec3 | Builtin::Vec4))) = self.res[callee.id.0 as usize]
+        {
+            return self.maker_call(e, b, args);
         }
         let options = self.options_callee(callee);
         let arg_tys: Vec<Ty> = match (options, args) {
@@ -5946,6 +6058,7 @@ impl<'a> Checker<'a> {
             (Ty::Var(x), Ty::Var(y)) if x == y => Ok(()),
             (Ty::Var(x), _) => self.bind(*x, &sb, reason),
             (_, Ty::Var(y)) => self.bind(*y, &sa, reason),
+            (Ty::Vec(x), Ty::Vec(y)) if x == y => Ok(()),
             (Ty::Int, Ty::Int)
             | (Ty::Float, Ty::Float)
             | (Ty::Length, Ty::Length)
@@ -6110,7 +6223,7 @@ impl<'a> Checker<'a> {
         }
         if need.constraint == Constraint::Num {
             return match t {
-                Ty::Int | Ty::Float | Ty::Length | Ty::Duration => Ok(()),
+                Ty::Int | Ty::Float | Ty::Length | Ty::Duration | Ty::Vec(_) => Ok(()),
                 other => Err(Clash::Unsatisfied(need.clone(), other)),
             };
         }
@@ -6126,7 +6239,16 @@ impl<'a> Checker<'a> {
             Ty::Fn(..) => Err(Clash::Function(need.clone(), src.clone())),
             // A regex has no constraint at all (ADR 0021): it is neither equal, ordered, hashed, numeric nor data.
             Ty::Regex | Ty::Element | Ty::Signal => Err(Clash::Unsatisfied(need.clone(), t.clone())),
-            Ty::Int | Ty::Float | Ty::Length | Ty::Duration | Ty::Color | Ty::Time | Ty::Str | Ty::Bool | Ty::Unit => {
+            Ty::Int
+            | Ty::Float
+            | Ty::Length
+            | Ty::Duration
+            | Ty::Color
+            | Ty::Vec(_)
+            | Ty::Time
+            | Ty::Str
+            | Ty::Bool
+            | Ty::Unit => {
                 if scalar_holds(need.constraint, &t) {
                     Ok(())
                 } else {
@@ -6347,6 +6469,7 @@ impl<'a> Checker<'a> {
             Ty::Duration => JsonShape::Duration,
             Ty::Time => JsonShape::Time,
             Ty::Color => JsonShape::Color,
+            Ty::Vec(n) => JsonShape::Vec(*n),
             Ty::Bool => JsonShape::Bool,
             Ty::Str => JsonShape::Str,
             Ty::Unit => JsonShape::Unit,
@@ -6571,6 +6694,23 @@ impl<'a> Checker<'a> {
                 fixes.push((format!("write {lit}.0"), span, format!("{lit}.0")));
             }
         }
+        // Vectors of two sizes never meet, and an open record of the letters `x y z w` is not a vector (ADR 0084).
+        if let (Ty::Vec(_), Ty::Vec(_)) = (&ze, &zf) {
+            notes.push("both sides must be the same vector type: `Vec2` and `Vec3` do not mix".to_string());
+        }
+        // A field that reads like a swizzle: one to four of the letters `x y z w`.
+        let letters = |t: &Ty| {
+            matches!(t, Ty::Record(fields, _) if !fields.is_empty() && fields.iter().all(|(label, _)| {
+                (1..=4).contains(&label.len()) && label.chars().all(|c| "xyzw".contains(c))
+            }))
+        };
+        if matches!((&ze, &zf), (Ty::Vec(_), t) | (t, Ty::Vec(_)) if letters(t)) {
+            notes.push(
+                "a record with the fields `x`, `y`, `z` or `w` is not a vector: a parameter that is a vector needs its type, \
+                 `v: Vec2`"
+                    .to_string(),
+            );
+        }
         self.push("E0301", format!("expected {e}, found {f}{wh}"), reason.span.clone(), labels, notes, fixes);
     }
 
@@ -6652,6 +6792,7 @@ impl<'a> Checker<'a> {
             Ty::Length => "Length".into(),
             Ty::Duration => "Duration".into(),
             Ty::Color => "Color".into(),
+            Ty::Vec(n) => format!("Vec{n}"),
             Ty::Regex => "Regex".into(),
             Ty::Time => "Time".into(),
             Ty::Element => "Element".into(),

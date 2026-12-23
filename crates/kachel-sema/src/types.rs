@@ -12,6 +12,8 @@ pub enum Ty {
     Duration,
     /// `Color`: RGBA bytes (M2).
     Color,
+    /// `Vec2`, `Vec3` or `Vec4` (ADR 0084): the number of `float` components, 2, 3 or 4.
+    Vec(u8),
     /// `Regex`: a compiled regular expression (M2 ticket #23, ADR 0021). No constraint holds for it.
     Regex,
     /// `Time`: UTC milliseconds since the epoch, an `i64` (M2 ticket #24).
@@ -60,6 +62,7 @@ impl fmt::Display for Ty {
             Ty::Length => write!(f, "Length"),
             Ty::Duration => write!(f, "Duration"),
             Ty::Color => write!(f, "Color"),
+            Ty::Vec(n) => write!(f, "Vec{n}"),
             Ty::Regex => write!(f, "Regex"),
             Ty::Time => write!(f, "Time"),
             Ty::Element => write!(f, "Element"),

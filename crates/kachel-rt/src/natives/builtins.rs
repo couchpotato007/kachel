@@ -23,7 +23,8 @@ pub fn builtin_fn(builtin: Builtin) -> Option<NativeFn> {
         Builtin::Sort => Some(sort),
         Builtin::Min => Some(min),
         Builtin::Max => Some(max),
-        Builtin::Print | Builtin::Assert | Builtin::Panic => None,
+        // The makers `vec2`, `vec3` and `vec4` are built by the backends from their arguments (`Expr::Vector`).
+        Builtin::Print | Builtin::Assert | Builtin::Panic | Builtin::Vec2 | Builtin::Vec3 | Builtin::Vec4 => None,
     }
 }
 

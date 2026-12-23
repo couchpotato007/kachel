@@ -169,6 +169,7 @@ impl<'a> Decoder<'a> {
             JsonShape::Time => Ty::Time,
             JsonShape::Duration => Ty::Duration,
             JsonShape::Color => Ty::Color,
+            JsonShape::Vec(n) => Ty::Vec(*n),
             JsonShape::Bool => Ty::Bool,
             JsonShape::Str => Ty::Str,
             JsonShape::Unit => Ty::Unit,
@@ -212,6 +213,22 @@ impl<'a> Decoder<'a> {
                 Some(rgba) => Ok(vec![u64::from(u32::from_le_bytes(rgba))]),
                 None => Err(mismatch(path, "color (#rrggbb or #rrggbbaa)", json)),
             },
+            // A vector is an array of exactly its components, each a number (ADR 0084).
+            JsonShape::Vec(n) => {
+                let Json::Array(items) = json else {
+                    return Err(mismatch(path, &format!("array of {n} numbers"), json));
+                };
+                if items.len() != usize::from(*n) {
+                    return Err(format!("{path}: expected {n} numbers, got {}", items.len()));
+                }
+                items
+                    .iter()
+                    .enumerate()
+                    .map(|(i, item)| {
+                        as_float(item).map(f64::to_bits).ok_or_else(|| mismatch(&format!("{path}[{i}]"), "float", item))
+                    })
+                    .collect()
+            }
             JsonShape::Bool => match json {
                 Json::Bool(b) => Ok(vec![u64::from(*b)]),
                 _ => Err(mismatch(path, "bool", json)),

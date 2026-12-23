@@ -22,13 +22,13 @@ Each takes `--json`. The guides explain concepts across packages:
 - `services`: `std/json`, `std/re`, `std/time`, `std/proc` and `kachel/niri`.
 - `inspector`: `kachel inspect`, the requests of a running shell.
 - `tools`: `kachel render`, `kachel dump`, `kachel query`, `kachel bench` and hot reload.
+- `vectors`: `Vec2`, `Vec3` and `Vec4`: making, components, swizzles and operators.
 
 This file explains the language and its concepts.
 
-**Diagnostics.** Every diagnostic has a stable code, a span (1-based lines, Unicode-scalar columns), labels and
-notes; some carry machine-applicable fixes. `kachel check --json` reports all errors of a project in one run.
-`kachel explain CODE` gives the rule behind a code with a wrong and a corrected example. Code ranges: `E00xx`
-driver (files, usage), `E01xx` syntax, `E02xx` names and packages, `E03xx` types, `E04xx` patterns, `E05xx`
+**Diagnostics.** Every diagnostic has a stable code, a span (1-based lines, Unicode-scalar columns), labels, notes and
+some a fix. `kachel check --json` reports all errors in one run; `kachel explain CODE` gives the rule with a wrong and a
+corrected example. Codes: `E00xx` driver, `E01xx` syntax, `E02xx` names, `E03xx` types, `E04xx` patterns, `E05xx`
 panics at run time, `W0xxx` warnings (they do not stop the program).
 
 ## Functions, values and operators
@@ -124,7 +124,7 @@ end
 `8px` is a `Length` (a float), `200ms` and `2s` a `Duration` (whole milliseconds, an int), `#rrggbb` and `#rrggbbaa` a
 `Color`. A unit follows its number without space (`3em` is `E0109`, `1.5ms` is `E0110`, `#fff` is `E0111`). `Length` and
 `Duration` are `num`, but units never mix with other types. `px(f)` and `ms(i)` make them; `float` takes an int, a
-`Length` or a `Duration`.
+`Length` or a `Duration`. `Vec2`, `Vec3` and `Vec4` are vectors of `float`s: `kachel doc guide vectors`.
 
 ```kachel run
 pub fn main()

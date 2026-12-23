@@ -220,7 +220,7 @@ ADR 0005.
 - Primitive: `int` (i64), `float` (f64), `bool`, `string` (immutable UTF-8), `()`.
 - Constructed: functions `fn(a, b) -> c`, tuples `(a, b)`, arrays `[a]`, records `{x: a, y: b}`, enums, and the
   built-in generic types `Option[a]`, `Result[a, e]`, `Map[k, v]`, `Range`. M2: `Length`, `Duration`, `Color`,
-  `Element`, `Async[a]`.
+  `Element`, `Async[a]`. M8: `Vec2`, `Vec3`, `Vec4`, vectors of `float` made by `vec2`, `vec3` and `vec4` (ADR 0084).
 - No `nil`, no subtyping, no implicit conversions. Conversions are functions: `float(i)`, `int(f)` (truncates toward
   zero; panics if out of range or NaN), `str.parse_int(s): Option[int]`.
 - Literals are monomorphic: `1` is `int`, `1.0` is `float`.

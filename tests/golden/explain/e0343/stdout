@@ -1,0 +1,17 @@
+E0343: a vector maker is only called, or a swizzle is not assigned
+
+`vec2`, `vec3` and `vec4` make a vector when they are called: `vec2(1.0, 2.0)`. They have no value of their own, so
+`let f = vec2` is this error: write the function you need, such as `fn(x, y) vec2(x, y) end`. Also refused: an
+assignment to a swizzle of several letters (`p.xy = ...`). A single component is assigned (`p.x = 1.0`), in a `var`
+or in a `state`, also deep (`p.pos.x = 1.0`).
+
+Wrong: the maker as a value, and a swizzle assigned.
+
+    let make = vec2
+    p.xy = vec2(3.0, 4.0)
+
+Corrected: a closure that calls the maker, and one component at a time.
+
+    let make = fn(x: float, y: float) vec2(x, y) end
+    p.x = 3.0
+    p.y = 4.0

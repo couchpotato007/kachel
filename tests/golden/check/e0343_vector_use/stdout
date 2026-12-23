@@ -1,0 +1,3 @@
+use.kl:3:14: error[E0343]: `vec2` is only called: `vec2(...)` makes a vector
+use.kl:5:5: error[E0343]: the swizzle `.xy` cannot be assigned
+  label at 5:5: assign one component, such as `.x`

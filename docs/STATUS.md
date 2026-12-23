@@ -97,7 +97,9 @@ Done: #185 (M8-01): all commands are parsed by clap (`crates/kachel-cli/src/cli.
 real clock, guide `inspector.md` "Seeing an animation", golden `inspect/record`, ADR 0085 "Built"); `settle` at rest on a real clock is
 now E0014.
 #187 (M8-03): `record` also answers the course of the elements that change (`course`: box, opacity and shader arguments at each
-frame), records a fixed time with `for=2s`, leaves out the picture with `png=false`, and is a tool of `kachel mcp`. Next: #188.
+frame), records a fixed time with `for=2s`, leaves out the picture with `png=false`, and is a tool of `kachel mcp`.
+#188 (M8-04): `Vec2`, `Vec3`, `Vec4` in the whole language (guide `vectors.md`, ADR 0084 "Details", E0341 to E0343, goldens
+`run/vectors`, `inspect/vector_state`). An assignment to a part of a `state` (`rec.x = 1.0`) now reaches the state. Next: #189.
 
 ## M1 and M2 done
 M2 "First bar" (spec issue #16, tickets #17–#32) is done and merged into `main` (PR #33, integration branch `m2-first-bar`;

@@ -1416,6 +1416,71 @@ Corrected: a paint has the function `paint`.
 ",
     },
     CodeInfo {
+        code: "E0341",
+        title: "a vector has no such component",
+        explain: "\
+E0341: `Vec2` has no component `z`
+
+A vector has the components `x`, `y`, `z` and `w` of its size: `Vec2` has `x` and `y`, `Vec3` has `x`, `y` and `z`,
+`Vec4` has all four. A swizzle takes 1 to 4 of them in any order and any repetition (`v.yx`, `v.xx`, `v.wzyx`); a
+swizzle of one letter is a `float`, of two to four letters a vector. A letter the vector does not have, or another
+letter, is this error. The note lists the components the vector has.
+
+Wrong: `z` of a `Vec2`.
+
+    let p = vec2(1.0, 2.0)
+    print(show(p.z))
+
+Corrected: a `Vec3` has `z`.
+
+    let q = vec3(1.0, 2.0, 3.0)
+    print(show(q.z))
+",
+    },
+    CodeInfo {
+        code: "E0342",
+        title: "a vector maker is given the wrong number of components",
+        explain: "\
+E0342: `vec3` needs 3 components, found 2
+
+A maker takes exactly as many components as its vector has. Each argument is a `float` or a vector, and its components
+count: `vec3(1.0, 2.0, 3.0)`, `vec3(xy, 3.0)` and `vec3(1.0, yz)` are all three. `vec4` may also take one `Color`, which
+gives four components (premultiplied). The message says how many components the call gives and how many it needs, and
+the note lists the forms that are allowed.
+
+Wrong: two components for a `Vec3`.
+
+    let v = vec3(1.0, 2.0)
+
+Corrected: give the third component, or make a `Vec2` instead.
+
+    let v = vec3(1.0, 2.0, 0.0)
+",
+    },
+    CodeInfo {
+        code: "E0343",
+        title: "a vector is used where it cannot be",
+        explain: "\
+E0343: a vector maker is only called, or a swizzle is not assigned
+
+`vec2`, `vec3` and `vec4` make a vector when they are called: `vec2(1.0, 2.0)`. They have no value of their own, so
+`let f = vec2` is this error: write the function you need, such as `fn(x, y) vec2(x, y) end`. Also refused: an
+assignment to a swizzle of several letters (`p.xy = ...`). A single component is assigned (`p.x = 1.0`), in a `var`
+or in a `state`, also deep (`p.pos.x = 1.0`).
+
+Wrong: the maker as a value, and a swizzle assigned.
+
+    let make = vec2
+    p.xy = vec2(3.0, 4.0)
+
+Corrected: a closure that calls the maker, and one component at a time.
+
+    let make = fn(x: float, y: float) vec2(x, y) end
+    p.x = 3.0
+    p.y = 4.0
+",
+    },
+    CodeInfo {
         code: "E0310",
         title: "type does not support operator",
         explain: "\

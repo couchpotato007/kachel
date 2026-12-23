@@ -1,0 +1,7 @@
+-- Two vectors of different sizes do not add up: `+` wants the same vector type on both sides (ADR 0084).
+pub fn main()
+  let p = vec2(1.0, 2.0)
+  let q = vec3(1.0, 2.0, 3.0)
+  print("sum = {show(p + q)}")
+  print("sizes = {show(p == q)}")
+end

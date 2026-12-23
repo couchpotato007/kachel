@@ -191,6 +191,9 @@ pub enum TypeKind {
     Duration,
     /// `Color`: RGBA (M2).
     Color,
+    /// `Vec2`, `Vec3` or `Vec4`: a vector of 2, 3 or 4 `float` components (ADR 0084). The number is the component
+    /// count.
+    Vec(u8),
     /// `Regex`: a compiled regular expression, from `std/re` (M2 ticket #23).
     Regex,
     /// `Time`: UTC milliseconds since the epoch, from `std/time` (M2 ticket #24).
