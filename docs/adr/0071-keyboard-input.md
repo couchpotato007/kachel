@@ -6,7 +6,7 @@ Date: 2026-12-21 · Status: proposed (decided by Claude, for review). Implements
 ## Context
 A shell cannot react to a key: nothing can be closed with Escape, and a panel cannot move a selection with the arrows.
 The shell must be testable without a compositor (ADR 0031), so the key path has to exist headless first. Wayland keyboard
-input (M5-09) will feed the same path. Text input (a text field, IME) and Tab traversal are out of scope (M11).
+input (M5-09) will feed the same path. Text input (a text field, IME) and Tab traversal are out of scope (M12).
 
 ## Decision
 
@@ -41,7 +41,7 @@ input (M5-09) will feed the same path. Text input (a text field, IME) and Tab tr
    `click` replies with paths. The tree is settled and a frame drawn after it, as after `click`. In a `steps` file the
    line `key ARGS` is `inspect key ARGS`.
 
-6. **Out of this decision.** Tab traversal, a text field, IME and the xkb mapping (M11, and M5-09 for the Wayland side). A
+6. **Out of this decision.** Tab traversal, a text field, IME and the xkb mapping (M12, and M5-09 for the Wayland side). A
    focus is not kept across a hot reload: the surface of the new generation starts with none (not tested yet).
 
 ## Consequences

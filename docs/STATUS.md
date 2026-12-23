@@ -128,6 +128,12 @@ Confirmed by the user on niri (2026-12-23): the look of the bar, the XP taskbar 
 bar, which has no shaders (M7: 47.2 MB). The CPU use at idle and of the tear was accepted without a number.
 **M8 is done**; pull request #199 to `main`.
 
+## M9 specified
+M9 "Editor" was settled with the user in a grilling session (2026-12-23), spec issue #200. Decisions: `kachel lsp`, a tree-sitter
+grammar and a Neovim plugin, without `kachel serve` (ADR 0086); error nodes (ADR 0087); `kachel fmt` (ADR 0088). Theming is now M10, the
+later milestones moved by one (SPEC 13). Tickets #201-#213 (M9-01 to M9-13, milestone M9, native "blocked by" dependencies), integration
+branch `m9-editor`, one after another. Next: #201 (the tree-sitter grammar).
+
 ## M1 and M2 done
 M2 "First bar" (spec issue #16, tickets #17–#32) is done and merged into `main` (PR #33, integration branch `m2-first-bar`;
 M3 works on the integration branch `m3-speed`, based on `main`): units and colors, `std/json` with `serde`, `std/re`, components and
