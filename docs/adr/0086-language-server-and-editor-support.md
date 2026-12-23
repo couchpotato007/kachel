@@ -47,3 +47,12 @@ and wants a plugin and a tree-sitter grammar.
 - The highlight queries live in the plugin: `editors/nvim/queries/kachel/highlights.scm`.
 - The tests are `crates/kachel-cli/tests/grammar.rs`: every valid file, the corpus, the generated parser, the
   highlights, the keywords.
+
+## Built (#202)
+- The plugin is `editors/nvim`: `ftdetect` (`*.kl`), `ftplugin` (settings, the tree-sitter start and the folds), `lua/kachel/indent.lua`
+  (the `indentexpr` from the leaves of the tree, so unfinished code works), `lua/kachel/init.lua` (`select` for the text objects)
+  and the queries `folds.scm` and `textobjects.scm`. It sets no keymaps and needs no `kachel` binary.
+- `packages.kachel-nvim` in the flake: the grammar's `parser` is copied to `parser/kachel.so`; Neovim compiles nothing.
+- The test `crates/kachel-cli/tests/neovim.rs` runs a headless Neovim: file type, highlighting, indentation, folds, text
+  objects and the missing parser. The examples are indented by the rules as they are.
+- The guide is `docs/guides/editor.md` (`kachel doc guide editor`).

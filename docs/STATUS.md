@@ -132,8 +132,9 @@ bar, which has no shaders (M7: 47.2 MB). The CPU use at idle and of the tear was
 M9 "Editor" was settled with the user in a grilling session (2026-12-23), spec issue #200. Decisions: `kachel lsp`, a tree-sitter
 grammar and a Neovim plugin, without `kachel serve` (ADR 0086); error nodes (ADR 0087); `kachel fmt` (ADR 0088). Theming is now M10, the
 later milestones moved by one (SPEC 13). Tickets #201-#213 (M9-01 to M9-13, milestone M9, native "blocked by" dependencies), integration
-branch `m9-editor`, one after another. M9 in progress: #201 done (the tree-sitter grammar and its tests, ADR 0086).
-Next: #202.
+branch `m9-editor`, one after another. M9 in progress: #201 done (the tree-sitter grammar and its tests, ADR 0086); #202 done (the Neovim plugin `kachel-nvim` and its
+headless test, ADR 0086).
+Next: #203.
 
 ## M1 and M2 done
 M2 "First bar" (spec issue #16, tickets #17–#32) is done and merged into `main` (PR #33, integration branch `m2-first-bar`;

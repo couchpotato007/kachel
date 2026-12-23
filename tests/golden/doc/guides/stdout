@@ -5,3 +5,4 @@ services   Connections to the outside: `std/json`, `std/re`, `std/time`, `std/pr
 inspector  `kachel inspect` asks a running shell over its socket for its tree, its state and screenshots.
 tools      The developer tools: `kachel render`, `kachel dump`, `kachel query`, `kachel bench` and hot reload.
 vectors    `Vec2`, `Vec3` and `Vec4` are built-in types: vectors of `float` components (ADR 0084).
+editor     The Neovim plugin of Kachel: `.kl` files get their file type, highlighting, indentation, folds and text objects from the tree-sitter grammar of the language (ADR 0086).
