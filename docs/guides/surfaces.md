@@ -41,6 +41,16 @@ end
   run, and the first error goes back to the client.
 - The headless inspector's `pointer` and the pointer of a Wayland bar fire the same handlers in the same order.
 
+## While a handler is busy
+
+- Handlers run one at a time, in the order of the events.
+- While one runs, motion, hover, press and focus looks go on: a panel's animation, the hover fade of a button.
+- Clicks and keys made meanwhile wait and run after it, with the handler and the values the element has then.
+- An event for an element that is gone is dropped, also when an equal element came back.
+- A panic undoes the writes of its handler; the waiting events still run.
+- A hot reload waits for the handler, keeps `state`, and drops the events that still wait.
+- Headless runs take turns on one thread, so their runs repeat exactly.
+
 ## Keyboard
 
 `on_key` is a prop of every element (`Text`, `Row`, `Column`, `Box`): a function `fn(k) -> bool` that returns

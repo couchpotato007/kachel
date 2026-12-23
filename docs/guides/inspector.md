@@ -55,6 +55,9 @@ of `examples/bar`: its `cmd` starts the shell, its `steps` file runs one request
   The socket stays open across a reload: a request sent meanwhile is answered by the new generation, and a parked `wait`
   goes on there.
 
+- A request waits for a running handler. An answer shows one state: the nodes, props and state of the same moment.
+- `frames` in `tree` counts the frames presented.
+
 An agent's loop: act, then wait, then look.
 
 ```sh

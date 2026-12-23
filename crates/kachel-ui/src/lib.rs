@@ -182,6 +182,9 @@ pub struct Node {
     /// and its segment (its index among the entries of its parent, or `[key]` and its index for a node of a region). The
     /// root is `0`. Motion keys its state by it, where a path would shift when a sibling is toggled.
     pub ident: Arc<str>,
+    /// The birth of the node in the program's tree (ADR 0078): an event names it, so that it reaches no later node of the
+    /// same identity.
+    pub(crate) birth: tree::Birth,
     /// The node is leaving (#112, ADR 0069): a ghost of an `exiting` modifier. It takes space in the layout, and it gets no
     /// pointer input (`hit` and `topmost` skip it and its subtree).
     pub(crate) exiting: bool,
@@ -210,11 +213,17 @@ impl Node {
             folded: None,
             animations: Vec::new(),
             ident,
+            birth: tree::Birth::default(),
             exiting: false,
             paint_shown: None,
             paint_run: None,
             moving: false,
         }
+    }
+
+    /// The node with the birth `birth`.
+    pub(crate) fn born(self, birth: tree::Birth) -> Node {
+        Node { birth, ..self }
     }
 }
 

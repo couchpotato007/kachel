@@ -513,11 +513,9 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
     /// Runs the handlers of `event`, each as a transaction (`run_closure`). The handler is the one that the node has now. The
     /// first panic ends the event and is returned.
     pub(crate) fn deliver(&mut self, event: Event) -> Result<Delivered, Panic> {
-        // The handlers of an event see what the event before it changed.
-        if self.handled != self.acknowledged {
-            self.tree.settle();
-            self.commit();
-        }
+        // The handlers of an event see everything that happened before it, and a node that is gone by now gets no event.
+        self.tree.settle();
+        self.commit();
         let Event { number, bar, action } = event;
         self.handled = number;
         let mut delivered = Delivered::default();
@@ -543,7 +541,8 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         Ok(delivered)
     }
 
-    /// Runs the handler prop `label` of `node`, if the node has one now, and returns its result.
+    /// Runs the handler prop `label` of `node`, if the node is still there and has one now, and returns its result. An event
+    /// for a node that is gone is dropped, also when another node has its identity by now (ADR 0078).
     fn run_prop(
         &mut self,
         bar: BarId,
@@ -551,6 +550,9 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         label: &str,
         args: impl FnOnce() -> Vec<Owned>,
     ) -> Result<Option<Owned>, Panic> {
+        if !self.tree.lives(node.birth) {
+            return Ok(None);
+        }
         match self.facts.get(&bar).and_then(|facts| facts.handler(&node.ident, label)) {
             Some(value) => self.run_closure(&value, args()).map(Some),
             None => Ok(None),

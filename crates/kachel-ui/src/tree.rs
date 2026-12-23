@@ -105,10 +105,19 @@ enum Entry {
     Error { component: String, code: &'static str, message: String, at: String, fresh: Cell<bool> },
 }
 
+/// The birth of a node (ADR 0078): the place of its entry in the arena, and a number that no other entry has or had. An identity
+/// is used again when an element comes back; its birth is not.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Birth {
+    slot: Idx,
+    number: u64,
+}
+
 /// What the program hands to the render tree (ADR 0078): the shape of the tree, and the data of the nodes that changed. A
 /// node without data has the data of the frame before.
 pub struct Handed {
     pub(crate) ident: Arc<str>,
+    pub(crate) birth: Birth,
     pub(crate) data: Option<Arc<NodeData>>,
     pub(crate) children: Vec<Handed>,
 }
@@ -117,7 +126,7 @@ impl Handed {
     /// The node of this tree, with its data. Every node must have data here, as a snapshot hands over all of them.
     pub(crate) fn into_node(self) -> Node {
         let data = self.data.unwrap_or_else(|| unreachable!("a snapshot has the data of every node"));
-        Node::new(self.ident, data, self.children.into_iter().map(Handed::into_node).collect())
+        Node::new(self.ident, data, self.children.into_iter().map(Handed::into_node).collect()).born(self.birth)
     }
 
     /// Adds the identities of the nodes that come with their data to `out`: every new node is among them.
@@ -143,6 +152,10 @@ pub struct Tree<'s, 'a> {
     runtime: &'s mut Runtime<'a>,
     program: &'a Program,
     entries: Vec<Entry>,
+    /// The number of the birth of each entry, 0 for a free one.
+    births: Vec<u64>,
+    /// The births so far.
+    born: u64,
     free: Vec<Idx>,
     scopes: Vec<ScopeData>,
     owners: HashMap<NodeId, Owner>,
@@ -168,6 +181,8 @@ impl<'s, 'a> Tree<'s, 'a> {
             runtime,
             program,
             entries: Vec::new(),
+            births: Vec::new(),
+            born: 0,
             free: Vec::new(),
             scopes: Vec::new(),
             owners: HashMap::new(),
@@ -225,16 +240,24 @@ impl<'s, 'a> Tree<'s, 'a> {
     // ----- the arena -------------------------------------------------------------------------------------------
 
     fn alloc(&mut self, entry: Entry) -> Idx {
+        self.born += 1;
         match self.free.pop() {
             Some(idx) => {
                 self.entries[idx] = entry;
+                self.births[idx] = self.born;
                 idx
             }
             None => {
                 self.entries.push(entry);
+                self.births.push(self.born);
                 self.entries.len() - 1
             }
         }
+    }
+
+    /// Whether the node of `birth` is still in the tree.
+    pub(crate) fn lives(&self, birth: Birth) -> bool {
+        self.births.get(birth.slot) == Some(&birth.number)
     }
 
     /// Releases signals: the session destroys them, and the tree forgets whom they belong to.
@@ -284,6 +307,7 @@ impl<'s, 'a> Tree<'s, 'a> {
             }
             Entry::Error { .. } => {}
         }
+        self.births[idx] = 0;
         self.free.push(idx);
     }
 
@@ -494,6 +518,7 @@ impl<'s, 'a> Tree<'s, 'a> {
             }
             Err(panic) => {
                 self.entries[idx] = Entry::Free;
+                self.births[idx] = 0;
                 self.free.push(idx);
                 Err(panic)
             }
@@ -1084,6 +1109,7 @@ impl<'s, 'a> Tree<'s, 'a> {
         out: &mut Vec<Handed>,
         facts: &mut Facts,
     ) {
+        let birth = Birth { slot: idx, number: self.births[idx] };
         match &self.entries[idx] {
             Entry::Free => {}
             Entry::Element { kind, props, children, fresh } => {
@@ -1108,7 +1134,7 @@ impl<'s, 'a> Tree<'s, 'a> {
                         handlers: handlers_of(&values),
                     })
                 });
-                out.push(Handed { ident: Arc::from(ident), data, children: kids });
+                out.push(Handed { ident: Arc::from(ident), birth, data, children: kids });
                 facts.insert(Arc::from(ident), Fact { props: values, deps, scope: None });
             }
             Entry::Instance { scope } => {
@@ -1143,7 +1169,7 @@ impl<'s, 'a> Tree<'s, 'a> {
                         handlers: handlers_of(&values),
                     })
                 });
-                out.push(Handed { ident: Arc::from(ident), data: node_data, children: kids });
+                out.push(Handed { ident: Arc::from(ident), birth, data: node_data, children: kids });
                 facts.insert(Arc::from(ident), Fact { props: values, deps: Vec::new(), scope: Some(component) });
             }
             Entry::Region { groups, .. } => {
@@ -1173,7 +1199,7 @@ impl<'s, 'a> Tree<'s, 'a> {
                         handlers: Handlers::default(),
                     })
                 });
-                out.push(Handed { ident: Arc::from(ident), data, children: Vec::new() });
+                out.push(Handed { ident: Arc::from(ident), birth, data, children: Vec::new() });
             }
         }
     }

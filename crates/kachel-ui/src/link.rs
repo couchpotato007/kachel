@@ -369,3 +369,100 @@ fn draw<B: Display>(side: &mut RenderSide<B>) {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::io::{pipe, PipeReader, PipeWriter};
+    use std::panic::{catch_unwind, AssertUnwindSafe};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+
+    use kachel_render::{DrawList, FontSystem, RenderError};
+
+    use super::*;
+    use crate::backend::{BackendEvent, Headless, SurfaceDesc, SurfaceId};
+
+    /// A display without outputs. `ended` is set when it is dropped; `broken` makes the next `pump` panic.
+    struct Fake {
+        inner: Headless,
+        connection: (PipeReader, PipeWriter),
+        ended: Arc<AtomicBool>,
+        broken: Arc<AtomicBool>,
+    }
+
+    impl Drop for Fake {
+        fn drop(&mut self) {
+            self.ended.store(true, Ordering::SeqCst);
+        }
+    }
+
+    impl SurfaceBackend for Fake {
+        fn open(&mut self, desc: &SurfaceDesc) -> Result<SurfaceId, String> {
+            self.inner.open(desc)
+        }
+
+        fn close(&mut self, id: SurfaceId) {
+            self.inner.close(id);
+        }
+
+        fn ready(&self, id: SurfaceId) -> Option<(f32, f32)> {
+            self.inner.ready(id)
+        }
+
+        fn present(&mut self, id: SurfaceId, list: &DrawList, fonts: &mut FontSystem) -> Result<bool, RenderError> {
+            self.inner.present(id, list, fonts)
+        }
+
+        fn take_events(&mut self) -> Vec<BackendEvent> {
+            Vec::new()
+        }
+    }
+
+    impl Display for Fake {
+        fn outputs(&self) -> Outputs {
+            Outputs::new()
+        }
+
+        fn connection(&self) -> OwnedFd {
+            self.connection.0.try_clone().expect("a descriptor").into()
+        }
+
+        fn pump(&mut self) {
+            assert!(!self.broken.load(Ordering::SeqCst), "the display broke");
+        }
+    }
+
+    fn start(ended: &Arc<AtomicBool>, broken: &Arc<AtomicBool>) -> Render<Fake> {
+        let (ended, broken) = (Arc::clone(ended), Arc::clone(broken));
+        let connect = move || {
+            Ok::<_, String>(Fake { inner: Headless::default(), connection: pipe().expect("a pipe"), ended, broken })
+        };
+        Render::thread(RenderSettings::default(), connect).expect("the display is there")
+    }
+
+    #[test]
+    fn dropping_the_render_side_ends_its_thread_and_frees_the_display_first() {
+        let (ended, broken) = (Arc::default(), Arc::default());
+        let mut render = start(&ended, &broken);
+        let (before, answer) = render.ask(0, Question::Moving);
+        assert!(before.is_empty() && matches!(answer, Answer::Yes(false)), "the thread answers");
+        assert!(!ended.load(Ordering::SeqCst), "the display lives with the thread");
+        drop(render);
+        assert!(ended.load(Ordering::SeqCst), "the display is gone when the drop returns");
+    }
+
+    #[test]
+    fn a_display_that_cannot_be_connected_gives_its_error() {
+        let connect = || Err::<Fake, _>("no display".to_string());
+        assert_eq!(Render::thread(RenderSettings::default(), connect).err().as_deref(), Some("no display"));
+    }
+
+    #[test]
+    fn a_panic_of_the_render_thread_ends_the_program_with_it() {
+        let (ended, broken) = (Arc::default(), Arc::default());
+        let mut render = start(&ended, &broken);
+        broken.store(true, Ordering::SeqCst);
+        let panic = catch_unwind(AssertUnwindSafe(|| render.ask(0, Question::Moving))).err().expect("the ask panics");
+        assert_eq!(panic.downcast_ref::<&str>(), Some(&"the display broke"), "it is the panic of the thread");
+    }
+}

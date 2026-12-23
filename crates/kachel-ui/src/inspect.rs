@@ -566,7 +566,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         Err(RpcError { code: APP_ERROR, message, data: Some(data) })
     }
 
-    fn call(&mut self, method: &str, params: &Json) -> Result<Json, RpcError> {
+    pub(crate) fn call(&mut self, method: &str, params: &Json) -> Result<Json, RpcError> {
         match method {
             "tree" => self.tree_of(params),
             "state.get" => self.state_get(params),

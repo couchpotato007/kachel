@@ -1,12 +1,12 @@
-use kachel_ir::Runtime;
 use std::cell::Cell;
 use std::fs;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Instant;
 
-use kachel_ir::{lower, parse_fake_niri, Clock, Fake, FakeNiri};
+use kachel_ir::{lower, parse_fake_niri, Clock, Fake, FakeNiri, Runtime};
 use kachel_sema::{analyze, Arg};
+use serde_json::json;
 
 use super::*;
 use crate::layout::{layout, Laid};
@@ -794,6 +794,8 @@ end
 /// panel, and gives the events the test queues (#128).
 struct Movable {
     inner: Headless,
+    /// It takes no frame, as a surface whose last frame was not answered yet (#169).
+    busy: bool,
     queued: Rc<std::cell::RefCell<Vec<BackendEvent>>>,
 }
 
@@ -807,7 +809,7 @@ impl SurfaceBackend for Movable {
     }
 
     fn ready(&self, id: SurfaceId) -> Option<(f32, f32)> {
-        self.inner.ready(id)
+        self.inner.ready(id).filter(|_| !self.busy)
     }
 
     fn present(&mut self, id: SurfaceId, list: &DrawList, fonts: &mut FontSystem) -> Result<bool, RenderError> {
@@ -835,7 +837,7 @@ fn with_movable(
     let file = dir.join("main.kl");
     fs::write(&file, program).expect("the program is written");
     let queued = Rc::new(std::cell::RefCell::new(Vec::new()));
-    let backend = Movable { inner: Headless::default(), queued: Rc::clone(&queued) };
+    let backend = Movable { inner: Headless::default(), busy: false, queued: Rc::clone(&queued) };
     with_program_on(std::slice::from_ref(&file), FAKE, backend, |shell| check(shell, &queued));
     let _ = fs::remove_dir_all(&dir);
 }
@@ -1355,5 +1357,83 @@ fn hover_frame_timing() {
             median(reused),
             median(full)
         );
+    });
+}
+
+/// A button that hides the item, one that shows it, and the item, whose clicks are counted. `label` follows `shown`.
+const HIDE_PROGRAM: &str = r#"import "kachel/shell"
+
+component Bar()
+  state shown = true
+  state count = 0
+  Row { gap = 6px,
+    Text { text = "hide", on_click = fn() shown = false end },
+    Text { text = "show", on_click = fn() shown = true end },
+    Text { text = if shown then "on" else "off" end, id = "label" },
+    if shown then
+      Text { text = "item {count}", on_click = fn() count = count + 1 end }
+    end,
+  }
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 30px}, Bar {})
+end
+"#;
+
+/// The events of a click at the centre of `at` on `surface`.
+fn click_events(surface: SurfaceId, at: Bounds) -> [BackendEvent; 2] {
+    let (x, y) = (at.x + at.w / 2.0, at.y + at.h / 2.0);
+    [PointerAction::Down, PointerAction::Up].map(|action| BackendEvent::Pointer { surface, action, x, y })
+}
+
+/// Clicks that wait together (#169): the item is hidden by the first one, so the second one finds no node; an item that came
+/// back meanwhile is another one, which the user has not seen, and gets none of them either.
+#[test]
+fn a_queued_click_on_a_node_that_is_gone_runs_no_handler() {
+    with_movable("gone", HIDE_PROGRAM, |shell, queued| {
+        let bar = shell.render.open[0].id;
+        let [hide, show, item] = buttons(shell.render.open[0].view.root().expect("a frame"))[..] else {
+            panic!("three buttons");
+        };
+        let click = |shell: &mut Shell<'_, '_, Movable>, at: &[Bounds]| {
+            queued.borrow_mut().extend(at.iter().flat_map(|at| click_events(bar, *at)));
+            shell.handle_input();
+            shell.frame();
+            texts(shell.render.open[0].view.root().expect("a frame"))
+        };
+        assert_eq!(click(shell, &[hide, item]), ["hide", "show", "off"], "the item is gone");
+        assert_eq!(click(shell, &[show]).last().map(String::as_str), Some("item 0"), "its click ran no handler");
+        assert_eq!(click(shell, &[hide, show, item]).last().map(String::as_str), Some("item 0"), "it is another item");
+        assert_eq!(click(shell, &[item]).last().map(String::as_str), Some("item 1"), "a click on the new item counts");
+    });
+}
+
+/// `tree` while the backend takes no frame (#169, ADR 0078): the nodes, their texts and the state are those of the last commit, not
+/// the nodes shown with the values of the program. The frame is presented once, when the backend is ready again.
+#[test]
+fn a_tree_asked_for_while_a_surface_waits_shows_one_state() {
+    with_movable("waits", HIDE_PROGRAM, |shell, queued| {
+        let bar = shell.render.open[0].id;
+        let hide = buttons(shell.render.open[0].view.root().expect("a frame"))[0];
+        let before = presented(shell, bar);
+        shell.render.backend_mut().busy = true;
+        queued.borrow_mut().extend(click_events(bar, hide));
+        shell.handle_input();
+        shell.frame();
+        let tree = shell.call("tree", &json!({})).unwrap_or_else(|_| panic!("`tree` answers"));
+        let component = &tree["surfaces"]["bar-HEADLESS-1"]["root"];
+        assert_eq!(component["state"]["shown"], json!(false), "the state of the program: {component}");
+        let children = component["children"][0]["children"].as_array().expect("the children of the row");
+        assert_eq!(children.len(), 3, "the item is gone from the nodes too: {children:?}");
+        assert_eq!(children[2]["props"]["text"], json!("off"), "the text: {}", children[2]);
+        assert_eq!(texts(shell.render.open[0].view.root().expect("a frame")), ["hide", "show", "off"]);
+        assert_eq!(presented(shell, bar), before, "a backend that is not ready gets no frame");
+
+        shell.render.backend_mut().busy = false;
+        shell.frame();
+        assert_eq!(presented(shell, bar), before + 1, "the frame is presented when the backend is ready");
+        shell.frame();
+        assert_eq!(presented(shell, bar), before + 1, "and only once");
     });
 }
