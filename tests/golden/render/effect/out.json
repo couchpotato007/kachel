@@ -1,0 +1,408 @@
+{
+  "size": {
+    "w": 260,
+    "h": 140
+  },
+  "scale": 1.0,
+  "root": {
+    "type": "Effects",
+    "component": true,
+    "bounds": {
+      "x": 0.0,
+      "y": 0.0,
+      "w": 260.0,
+      "h": 140.0
+    },
+    "props": {},
+    "children": [
+      {
+        "type": "Box",
+        "component": false,
+        "bounds": {
+          "x": 0.0,
+          "y": 0.0,
+          "w": 260.0,
+          "h": 140.0
+        },
+        "props": {
+          "height": 140.0,
+          "paint": [
+            {
+              "Fill": "#cbd5e1ff"
+            }
+          ],
+          "width": 260.0
+        },
+        "children": [
+          {
+            "type": "Box",
+            "component": false,
+            "bounds": {
+              "x": 16.0,
+              "y": 16.0,
+              "w": 80.0,
+              "h": 40.0
+            },
+            "props": {
+              "height": 40.0,
+              "paint": [
+                {
+                  "Fill": "#1e293bff"
+                }
+              ],
+              "place": "TopLeft",
+              "radius": 8.0,
+              "width": 80.0,
+              "x": 16.0,
+              "y": 16.0
+            },
+            "children": [],
+            "bindings": {},
+            "hovered": false,
+            "pressed": false,
+            "effect": {
+              "file": "glow.wgsl",
+              "params": {
+                "strength": 0.800000011920929,
+                "tint": "#38bdf8ff"
+              },
+              "margin": 8.0,
+              "state": "ready"
+            },
+            "computed": {
+              "padding": [
+                0.0,
+                0.0,
+                0.0,
+                0.0
+              ],
+              "margin": [
+                0.0,
+                0.0,
+                0.0,
+                0.0
+              ],
+              "place": "top_left",
+              "offset": [
+                16.0,
+                16.0
+              ],
+              "gap": 0.0,
+              "radius": 8.0,
+              "text_size": 14.0,
+              "font_weight": 400,
+              "opacity": 1.0,
+              "inherited": [],
+              "grow": 0.0,
+              "shrink": 1.0,
+              "direction": "column",
+              "justify": "start",
+              "items": "start",
+              "width": 80.0,
+              "height": 40.0
+            },
+            "id": "glow"
+          },
+          {
+            "type": "Box",
+            "component": false,
+            "bounds": {
+              "x": 120.0,
+              "y": 16.0,
+              "w": 120.0,
+              "h": 60.0
+            },
+            "props": {
+              "height": 60.0,
+              "padding": 12.0,
+              "paint": [
+                {
+                  "Fill": "#ffffffff"
+                }
+              ],
+              "place": "TopLeft",
+              "radius": 10.0,
+              "width": 120.0,
+              "x": 120.0,
+              "y": 16.0
+            },
+            "children": [
+              {
+                "type": "Box",
+                "component": false,
+                "bounds": {
+                  "x": 132.0,
+                  "y": 28.0,
+                  "w": 40.0,
+                  "h": 24.0
+                },
+                "props": {
+                  "height": 24.0,
+                  "paint": [
+                    {
+                      "Shadow": {
+                        "blur": 6.0,
+                        "color": "#00000066",
+                        "spread": 0.0,
+                        "x": 0.0,
+                        "y": 3.0
+                      }
+                    },
+                    {
+                      "Fill": "#f472b6ff"
+                    }
+                  ],
+                  "radius": 6.0,
+                  "width": 40.0
+                },
+                "children": [],
+                "bindings": {},
+                "hovered": false,
+                "pressed": false,
+                "computed": {
+                  "padding": [
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0
+                  ],
+                  "margin": [
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0
+                  ],
+                  "gap": 0.0,
+                  "radius": 6.0,
+                  "text_size": 14.0,
+                  "font_weight": 400,
+                  "opacity": 1.0,
+                  "inherited": [],
+                  "grow": 0.0,
+                  "shrink": 1.0,
+                  "direction": "column",
+                  "justify": "start",
+                  "items": "start",
+                  "width": 40.0,
+                  "height": 24.0
+                },
+                "id": "chip"
+              }
+            ],
+            "bindings": {},
+            "hovered": false,
+            "pressed": false,
+            "effect": {
+              "file": "fade.wgsl",
+              "params": {
+                "amount": 0.8500000238418579
+              },
+              "margin": 0.0,
+              "state": "ready"
+            },
+            "computed": {
+              "padding": [
+                12.0,
+                12.0,
+                12.0,
+                12.0
+              ],
+              "margin": [
+                0.0,
+                0.0,
+                0.0,
+                0.0
+              ],
+              "place": "top_left",
+              "offset": [
+                120.0,
+                16.0
+              ],
+              "gap": 0.0,
+              "radius": 10.0,
+              "text_size": 14.0,
+              "font_weight": 400,
+              "opacity": 1.0,
+              "inherited": [],
+              "grow": 0.0,
+              "shrink": 1.0,
+              "direction": "column",
+              "justify": "start",
+              "items": "start",
+              "width": 120.0,
+              "height": 60.0
+            },
+            "id": "card"
+          },
+          {
+            "type": "Box",
+            "component": false,
+            "bounds": {
+              "x": 16.0,
+              "y": 84.0,
+              "w": 110.0,
+              "h": 40.0
+            },
+            "props": {
+              "height": 40.0,
+              "padding": 8.0,
+              "paint": [
+                {
+                  "Fill": "#334155ff"
+                }
+              ],
+              "place": "TopLeft",
+              "radius": 6.0,
+              "width": 110.0,
+              "x": 16.0,
+              "y": 84.0
+            },
+            "children": [
+              {
+                "type": "Box",
+                "component": false,
+                "bounds": {
+                  "x": 24.0,
+                  "y": 92.0,
+                  "w": 40.0,
+                  "h": 24.0
+                },
+                "props": {
+                  "height": 24.0,
+                  "paint": [
+                    {
+                      "Fill": "#facc15ff"
+                    }
+                  ],
+                  "radius": 4.0,
+                  "width": 40.0
+                },
+                "children": [],
+                "bindings": {},
+                "hovered": false,
+                "pressed": false,
+                "effect": {
+                  "file": "glow.wgsl",
+                  "params": {
+                    "strength": 1.0,
+                    "tint": "#ffffffff"
+                  },
+                  "margin": 4.0,
+                  "state": "ready"
+                },
+                "computed": {
+                  "padding": [
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0
+                  ],
+                  "margin": [
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0
+                  ],
+                  "gap": 0.0,
+                  "radius": 4.0,
+                  "text_size": 14.0,
+                  "font_weight": 400,
+                  "opacity": 1.0,
+                  "inherited": [],
+                  "grow": 0.0,
+                  "shrink": 1.0,
+                  "direction": "column",
+                  "justify": "start",
+                  "items": "start",
+                  "width": 40.0,
+                  "height": 24.0
+                },
+                "id": "inner"
+              }
+            ],
+            "bindings": {},
+            "hovered": false,
+            "pressed": false,
+            "effect": {
+              "file": "fade.wgsl",
+              "params": {
+                "amount": 0.6000000238418579
+              },
+              "margin": 0.0,
+              "state": "ready"
+            },
+            "computed": {
+              "padding": [
+                8.0,
+                8.0,
+                8.0,
+                8.0
+              ],
+              "margin": [
+                0.0,
+                0.0,
+                0.0,
+                0.0
+              ],
+              "place": "top_left",
+              "offset": [
+                16.0,
+                84.0
+              ],
+              "gap": 0.0,
+              "radius": 6.0,
+              "text_size": 14.0,
+              "font_weight": 400,
+              "opacity": 1.0,
+              "inherited": [],
+              "grow": 0.0,
+              "shrink": 1.0,
+              "direction": "column",
+              "justify": "start",
+              "items": "start",
+              "width": 110.0,
+              "height": 40.0
+            },
+            "id": "outer"
+          }
+        ],
+        "bindings": {},
+        "hovered": false,
+        "pressed": false,
+        "computed": {
+          "padding": [
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "margin": [
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "gap": 0.0,
+          "radius": 0.0,
+          "text_size": 14.0,
+          "font_weight": 400,
+          "opacity": 1.0,
+          "inherited": [],
+          "grow": 0.0,
+          "shrink": 1.0,
+          "direction": "column",
+          "justify": "start",
+          "items": "start",
+          "width": 260.0,
+          "height": 140.0
+        }
+      }
+    ],
+    "bindings": {},
+    "hovered": false,
+    "pressed": false,
+    "path": "Effects",
+    "state": {},
+    "derived": {}
+  }
+}

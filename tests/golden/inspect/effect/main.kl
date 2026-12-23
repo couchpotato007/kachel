@@ -52,6 +52,11 @@ component Bar({output})
         exiting = { effect = Shader("fx.wgsl", {amount = 0.0}, {margin = 6px}) ~ Linear(200ms) },
       }
     end,
+    -- A computed margin below 0 counts as 0px (a literal one is E0329): the effect has no margin around its box.
+    Box {
+      id = "neg", width = 20px, height = 20px, paint = [Fill(#ffffffff)],
+      effect = Shader("fx.wgsl", {amount = 1.0}, {margin = 2px - 6px}),
+    },
   }
 end
 

@@ -1,0 +1,30 @@
+import "kachel/palette" as p
+
+-- Effects (M7, #174): an effect draws the element's box, its children and its margin as one picture, then draws that
+-- picture through its shader. Three cases on one bar-like surface: a glow in the margin, an element with a child shadow
+-- (the shadow is part of the content), and nested effects, the inner glow inside the outer fade.
+component Effects()
+  Box {
+    width = 260px, height = 140px, paint = [Fill(#cbd5e1ff)],
+
+    -- The glow: the box is 80 x 40, and its margin of 8 px is where the halo is drawn.
+    Box { id = "glow", place = TopLeft, x = 16px, y = 16px, width = 80px, height = 40px, radius = 8px,
+      paint = [Fill(#1e293bff)],
+      effect = Shader("glow.wgsl", {strength = 0.8, tint = #38bdf8ff}, {margin = 8px}) },
+
+    -- The card: a white box whose child chip has a shadow of its own. The shadow is in the content, so the effect
+    -- fades it too.
+    Box { id = "card", place = TopLeft, x = 120px, y = 16px, width = 120px, height = 60px, radius = 10px,
+      paint = [Fill(p.white)], padding = 12px,
+      effect = Shader("fade.wgsl", {amount = 0.85}),
+      Box { id = "chip", width = 40px, height = 24px, radius = 6px,
+        paint = [Shadow({y = 3px, blur = 6px, color = #00000066}), Fill(#f472b6ff)] } },
+
+    -- Nested: the outer box fades (amount 0.6) and holds a box with its own glow (margin 4 px).
+    Box { id = "outer", place = TopLeft, x = 16px, y = 84px, width = 110px, height = 40px, radius = 6px,
+      paint = [Fill(#334155ff)], padding = 8px,
+      effect = Shader("fade.wgsl", {amount = 0.6}),
+      Box { id = "inner", width = 40px, height = 24px, radius = 4px, paint = [Fill(#facc15ff)],
+        effect = Shader("glow.wgsl", {strength = 1.0, tint = #ffffffff}, {margin = 4px}) } },
+  }
+end

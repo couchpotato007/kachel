@@ -1929,3 +1929,209 @@ fn a_shader_that_reads_the_pointer_is_far_away_before_the_pointer_moves() {
         assert_eq!(pointer, [-10000.0, -10000.0]);
     });
 }
+
+/// The `fx.wgsl` of the effect tests: an effect that scales its content by `amount` (#174).
+const EFFECT_FILE: &str = "struct Params {\n    amount: f32,\n}\n\nfn effect(in: Input, p: Params) -> vec4f {\n    return content(in.pos) * p.amount;\n}\n";
+
+/// A bar whose box has an effect that glides its amount on hover, and whose hover also changes its colour (#174).
+const GLOW_PROGRAM: &str = r#"import "kachel/shell"
+
+component Bar({output})
+  Box { id = "glow", width = 60px, height = 30px, paint = [Fill(#ffffffff)],
+    effect = Shader("fx.wgsl", {amount = 0.0}, {margin = 4px}),
+    hover = { paint = [Fill(#ff0000ff)], effect = Shader("fx.wgsl", {amount = 1.0}, {margin = 4px}) ~ Linear(200ms) } }
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 60px}, Bar {output = "HEADLESS-1"})
+end
+"#;
+
+/// A bar with a popup, open from the start, whose box has an effect with a margin of 4 px (#174).
+const EFFECT_POPUP_PROGRAM: &str = r#"import "kachel/shell"
+
+component Bar({output})
+  state open = true
+  Box {
+    if open then
+      Popup { placement = Below, offset = 4px, width = 80px, height = 40px,
+        Box { width = 80px, height = 40px, paint = [Fill(#334155ff)],
+          effect = Shader("fx.wgsl", {amount = 0.5}, {margin = 4px}) } },
+    end,
+  }
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 60px}, Bar {output = "HEADLESS-1"})
+end
+"#;
+
+/// A bar with a button that opens a panel whose child glows: the panel slides in and then rests (#174).
+const EFFECT_PANEL_PROGRAM: &str = r#"import "kachel/shell"
+import "kachel/palette" as p
+
+component Bar({output})
+  state open = false
+  Row { padding = 4px,
+    Text { id = "toggle", text = "panel", on_click = fn() open = not open end },
+    if open then
+      Panel { position = TopRight, margin = 4px,
+        padding = 16px, translate_y = 0px ~ Ease(200ms), opacity = 1.0 ~ Ease(200ms), paint = [Fill(p.slate_700)],
+        starting = { opacity = 0.0, translate_y = -8px },
+        exiting = { opacity = 0.0, translate_y = -8px },
+        Box { id = "glow", width = 60px, height = 30px, paint = [Fill(p.slate_600)],
+          effect = Shader("fx.wgsl", {amount = 0.5}, {margin = 4px}) } },
+    end,
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 30px}, Bar {output = o.name}) end)
+end
+"#;
+
+/// Runs `check` on the headless shell of `program`, with `fx.wgsl` next to it (#174).
+fn with_effect_bar(name: &str, program: &str, check: impl FnOnce(&mut Shell<'_, '_, Headless>)) {
+    let dir = std::env::temp_dir().join(format!("kachel-effect-{name}-{}", std::process::id()));
+    fs::create_dir_all(&dir).expect("a directory");
+    let file = dir.join("main.kl");
+    fs::write(&file, program).expect("the program is written");
+    fs::write(dir.join("fx.wgsl"), EFFECT_FILE).expect("the shader is written");
+    with_program_on(std::slice::from_ref(&file), FAKE, Headless::default(), check);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// The effect of the first command of `list` and its content layer, if the list starts with an effect (#174).
+fn first_effect(list: &DrawList) -> Option<(std::sync::Arc<kachel_render::paint::Layer>, Vec<u8>)> {
+    list.commands.iter().find_map(|command| match command {
+        Command::Effect { layer, params, .. } => Some((layer.clone(), params.clone())),
+        _ => None,
+    })
+}
+
+/// The effect of the first command of `list`, looking into the layers of the list (a moving panel is a layer, #174).
+fn deep_effect(list: &DrawList) -> Option<std::sync::Arc<kachel_render::paint::Layer>> {
+    list.commands.iter().find_map(|command| match command {
+        Command::Effect { layer, .. } => Some(layer.clone()),
+        Command::Layer { layer, .. } => deep_effect(&layer.list),
+        _ => None,
+    })
+}
+
+/// A popup whose box has an effect draws the effect on its own surface, with the box as its content (#174).
+#[test]
+fn an_effect_of_a_popup_is_drawn_on_the_popup_surface() {
+    let dir = std::env::temp_dir().join(format!("kachel-effect-popup-{}", std::process::id()));
+    fs::create_dir_all(&dir).expect("a directory");
+    let file = dir.join("main.kl");
+    fs::write(&file, EFFECT_POPUP_PROGRAM).expect("the program is written");
+    fs::write(dir.join("fx.wgsl"), EFFECT_FILE).expect("the shader is written");
+    let queued = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let opened = Rc::new(Cell::new(0));
+    let backend = Scripted { inner: Headless::default(), queued: Rc::clone(&queued), opened: Rc::clone(&opened) };
+    with_program_on(std::slice::from_ref(&file), FAKE, backend, |shell| {
+        assert_eq!(shell.render.open.len(), 2, "the bar and its popup are open");
+        let list = shell.render.open[1].view.list().expect("the popup has a frame");
+        assert_eq!(list.commands.len(), 1, "the popup draws its effect and nothing else: {:?}", list.commands);
+        let Command::Effect { layer, margin, opacity, .. } = &list.commands[0] else {
+            panic!("the popup's effect is recorded: {:?}", list.commands);
+        };
+        assert_eq!((*margin, *opacity), (4.0, 1.0));
+        assert!(
+            layer
+                .list
+                .commands
+                .iter()
+                .any(|c| matches!(c, Command::Rect { color, .. } if *color == [0x33, 0x41, 0x55, 0xff])),
+            "the content is the popup's paint"
+        );
+    });
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// A panel at rest draws the effect of its child on its own surface (#174).
+#[test]
+fn an_effect_in_a_resting_panel_is_drawn_on_the_panel_surface() {
+    let dir = std::env::temp_dir().join(format!("kachel-effect-panel-{}", std::process::id()));
+    fs::create_dir_all(&dir).expect("a directory");
+    fs::write(dir.join("fx.wgsl"), EFFECT_FILE).expect("the shader is written");
+    let file = dir.join("main.kl");
+    fs::write(&file, EFFECT_PANEL_PROGRAM).expect("the program is written");
+    let queued = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let backend = Movable { inner: Headless::default(), busy: false, queued: Rc::clone(&queued) };
+    with_program_on(std::slice::from_ref(&file), FAKE, backend, |shell| {
+        let bar = shell.render.open[0].id;
+        let at = first_button(shell.render.open[0].view.root().expect("a frame")).expect("a toggle");
+        click_centre(shell, &queued, bar, at);
+        for _ in 0..40 {
+            shell.tree.runtime().advance(16).expect("a fake clock");
+            shell.frame();
+        }
+        let panel = &shell.render.open[1].view;
+        assert_eq!(panel.texture(), TextureUse::None, "the panel rests and is not a texture");
+        assert!(deep_effect(panel.list().expect("a frame")).is_some(), "the child's effect is on the panel surface");
+    });
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// A panel that slides with an effect inside draws its content once as a texture, and that texture holds the effect
+/// (M7-05, #174).
+#[test]
+fn an_effect_in_a_moving_panel_is_in_its_texture() {
+    let dir = std::env::temp_dir().join(format!("kachel-effect-moving-{}", std::process::id()));
+    fs::create_dir_all(&dir).expect("a directory");
+    fs::write(dir.join("fx.wgsl"), EFFECT_FILE).expect("the shader is written");
+    let file = dir.join("main.kl");
+    fs::write(&file, EFFECT_PANEL_PROGRAM).expect("the program is written");
+    let queued = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let backend = Movable { inner: Headless::default(), busy: false, queued: Rc::clone(&queued) };
+    with_program_on(std::slice::from_ref(&file), FAKE, backend, |shell| {
+        let bar = shell.render.open[0].id;
+        let at = first_button(shell.render.open[0].view.root().expect("a frame")).expect("a toggle");
+        click_centre(shell, &queued, bar, at);
+        shell.tree.runtime().advance(100).expect("a fake clock");
+        shell.frame();
+        let view = &shell.render.open[1].view;
+        assert!(matches!(view.texture(), TextureUse::Drawn | TextureUse::Moved), "the panel moves as a texture");
+        assert!(deep_effect(view.list().expect("a shown frame")).is_some(), "the texture holds the effect");
+    });
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// While only the amount of an effect glides, the content layer is the same `Arc` from frame to frame, and the
+/// parameters change (#174, ADR 0078).
+#[test]
+fn a_parameter_that_glides_keeps_the_content_layer() {
+    with_effect_bar("glide", GLOW_PROGRAM, |shell| {
+        let glow = shell.render.open[0].view.root().expect("a frame").children[0].bounds;
+        pointer_to(shell, glow.x + glow.w / 2.0, glow.y + glow.h / 2.0);
+        advance_and_draw(shell, 50);
+        let (first, first_params) =
+            first_effect(shell.render.open[0].view.list().expect("a frame")).expect("an effect");
+        advance_and_draw(shell, 50);
+        let (second, second_params) =
+            first_effect(shell.render.open[0].view.list().expect("a frame")).expect("an effect");
+        assert!(std::sync::Arc::ptr_eq(&first, &second), "the content layer is kept while the amount glides");
+        assert_ne!(first_params, second_params, "the amount glides");
+    });
+}
+
+/// The content layer of an effect is freed once its content changes: nothing keeps the old layer alive (#174, M7-05).
+#[test]
+fn the_layer_of_an_effect_is_freed_when_its_content_changes() {
+    with_effect_bar("freed", GLOW_PROGRAM, |shell| {
+        let glow = shell.render.open[0].view.root().expect("a frame").children[0].bounds;
+        let (white, _) = first_effect(shell.render.open[0].view.list().expect("a frame")).expect("an effect");
+        let weak = std::sync::Arc::downgrade(&white);
+        drop(white);
+        pointer_to(shell, glow.x + glow.w / 2.0, glow.y + glow.h / 2.0);
+        advance_and_draw(shell, 50);
+        assert!(weak.upgrade().is_none(), "the old content's layer is gone");
+        let (red, _) = first_effect(shell.render.open[0].view.list().expect("a frame")).expect("an effect");
+        assert!(red
+            .list
+            .commands
+            .iter()
+            .any(|c| matches!(c, Command::Rect { color, .. } if *color == [255, 0, 0, 255])));
+    });
+}

@@ -282,6 +282,26 @@ impl DrawList {
         self.draws_shader(|shader| shader.reads_pointer)
     }
 
+    /// The layers of the effects of the list, in the order the effects end (inner before outer), layers of layers
+    /// included. A painter given these (`Painter::keep_effects`) reuses their `Arc` where the content is equal (#174).
+    pub fn effect_layers(&self) -> Vec<Arc<Layer>> {
+        fn collect(list: &DrawList, out: &mut Vec<Arc<Layer>>) {
+            for command in &list.commands {
+                match command {
+                    Command::Layer { layer, .. } => collect(&layer.list, out),
+                    Command::Effect { layer, .. } => {
+                        collect(&layer.list, out);
+                        out.push(layer.clone());
+                    }
+                    _ => {}
+                }
+            }
+        }
+        let mut out = Vec::new();
+        collect(self, &mut out);
+        out
+    }
+
     /// Whether a shader that `reads` holds is drawn: a shader in an empty box or at an opacity of 0 draws nothing.
     fn draws_shader(&self, reads: fn(&Compiled) -> bool) -> bool {
         self.commands.iter().any(|command| match command {
@@ -306,6 +326,10 @@ pub struct Painter<'a> {
     pointer: Option<(f32, f32)>,
     /// The effects begun and not ended, the outermost first: each holds the list it was recorded into (`begin_effect`).
     effects: Vec<PendingEffect>,
+    /// The layers of the effects of the last frame, in the order they end (`keep_effects`).
+    kept: Vec<Arc<Layer>>,
+    /// The number of effects this painter has recorded: the position of the next one in `kept`.
+    recorded: usize,
 }
 
 /// An effect begun by `Painter::begin_effect` and not ended yet: the list the effect's commands are recorded over, the
@@ -331,7 +355,7 @@ impl<'a> Painter<'a> {
             return None;
         }
         let list = DrawList { width: w, height: h, scale, background, origin: [0, 0], commands: Vec::new() };
-        Some(Painter { fs, list, time: 0.0, pointer: None, effects: Vec::new() })
+        Some(Painter { fs, list, time: 0.0, pointer: None, effects: Vec::new(), kept: Vec::new(), recorded: 0 })
     }
 
     /// Records one line of `text` with its top left corner at (`x`, `y`), in logical pixels, at `size` and a font `weight`,
@@ -467,13 +491,27 @@ impl<'a> Painter<'a> {
             return;
         }
         let params = shader_params(&shader, args);
-        let layer = Arc::new(Layer { list: content });
+        // The layer of the effect at this position of the last frame is kept when its content is the same (#174): the GPU
+        // draws a layer once while its `Arc` lives.
+        let kept = self.kept.get(self.recorded).filter(|kept| kept.list == content).cloned();
+        self.recorded += 1;
+        let layer = kept.unwrap_or_else(|| Arc::new(Layer { list: content }));
         let (rect, margin) = (pending.rect, pending.margin);
         self.list.commands.push(Command::Effect { layer, rect, margin, shader, params, opacity, time, pointer });
     }
 
+    /// The layers of the effects of the last frame (`DrawList::effect_layers`): an effect whose content is equal to the
+    /// one at its position reuses its layer, so a parameter that changes draws the content once (#174).
+    pub fn keep_effects(&mut self, kept: Vec<Arc<Layer>>) {
+        self.kept = kept;
+    }
+
     /// The recorded list of commands.
+    ///
+    /// # Panics
+    /// In a debug build, when an effect is begun and not ended: that is a bug of the caller.
     pub fn finish(self) -> DrawList {
+        debug_assert!(self.effects.is_empty(), "finish with an effect that is not ended");
         self.list
     }
 }
@@ -667,6 +705,32 @@ mod effect_tests {
         assert!(!Arc::ptr_eq(layer_of(&a), layer_of(&b)));
         assert_eq!(a.commands, b.commands, "equal content, other Arc");
         assert_ne!(a.commands, one_effect(&mut fs, 0.25).commands, "another opacity");
+    }
+
+    /// The effect of a frame: a red box in the effect, at `opacity`, and `colour` in the content.
+    fn frame(fs: &mut FontSystem, colour: [u8; 4], opacity: f32, kept: Vec<Arc<Layer>>) -> DrawList {
+        let mut painter = Painter::new(fs, 20, 20, 1.0, [0; 4]).expect("a painter");
+        painter.keep_effects(kept);
+        painter.begin_effect([5.0, 5.0, 4.0, 4.0], 2.0);
+        painter.rect(5.0, 5.0, 4.0, 4.0, 0.0, colour);
+        painter.end_effect(effect_file(IDENTITY), &[], opacity, 0.0, [0.0, 0.0]);
+        painter.finish()
+    }
+
+    /// An effect whose content is the same as at its position in the last frame keeps that frame's layer; another
+    /// content makes a new one, and so does a frame without kept layers (#174).
+    #[test]
+    fn a_layer_is_kept_where_the_content_of_the_effect_is_equal() {
+        let mut fs = font_system();
+        let first = frame(&mut fs, [255, 0, 0, 255], 1.0, Vec::new());
+        let kept = first.effect_layers();
+        assert_eq!(kept.len(), 1);
+        let glide = frame(&mut fs, [255, 0, 0, 255], 0.5, kept.clone());
+        assert!(Arc::ptr_eq(layer_of(&glide), &kept[0]), "the same content keeps the layer");
+        let other = frame(&mut fs, [0, 0, 255, 255], 1.0, kept.clone());
+        assert!(!Arc::ptr_eq(layer_of(&other), &kept[0]), "other content makes a layer");
+        let unkept = frame(&mut fs, [255, 0, 0, 255], 1.0, Vec::new());
+        assert!(!Arc::ptr_eq(layer_of(&unkept), &kept[0]), "without kept layers a layer is made");
     }
 
     #[test]

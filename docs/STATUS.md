@@ -14,7 +14,10 @@ moving panel is drawn once as a texture and then moved, ADR 0078; frame log fiel
 PARAMS)` is checked against its WGSL file and drawn as a paint, ADR 0079; render golden `render/shaders`), #172 (the
 gliding parameters of a shader, its `in.time` and `in.pointer`: a shader that reads the time keeps its surface drawing
 while it is visible, ADR 0079), #173 (M7-08): the watch follows `.wgsl` files, a shader file edit reloads with the state
-kept, and a faulty or deleted file keeps the running look (the shader tests of `hot_reload.rs`). Next: #174.
+kept, and a faulty or deleted file keeps the running look (the shader tests of `hot_reload.rs`). #174 (M7-09): `effect =
+Shader(...)` draws the element with its children as the picture `content(pos)` of a shader of kind effect, over its box and
+margin; nested effects, a moving panel with an effect inside, and a glide that draws the content once (ADR 0079, guide
+`styles.md` "Effects", render golden `render/effect`). Next: #175.
 #85 (the JIT within 2x of C) stays open without a milestone.
 
 ## M1 and M2 done

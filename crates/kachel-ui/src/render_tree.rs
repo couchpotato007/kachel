@@ -347,6 +347,11 @@ impl RenderTree {
         self.reads_pointer
     }
 
+    /// The layers of the effects of the frame shown last, which a new frame keeps where their content is equal (#174).
+    fn shown_effects(&self) -> Vec<Arc<Layer>> {
+        self.list.as_ref().map_or_else(Vec::new, DrawList::effect_layers)
+    }
+
     /// The second half of every frame (`frame`, `own_frame`, `finish_child`): the node is laid out at `size` (its last
     /// layout is reused when it holds) and painted on a surface of `background`. Gives the node back when the surface
     /// is empty after scaling (E0029), so that the caller can keep it.
@@ -365,6 +370,7 @@ impl RenderTree {
                 return Err(node);
             };
             painter.set_clock(self.time, self.pointer.at);
+            painter.keep_effects(self.shown_effects());
             paint(&node, &mut painter);
             let list = painter.finish();
             return Ok(Drawn { node, list, laid, pass, size, layer: None, texture: TextureUse::None });
@@ -374,7 +380,8 @@ impl RenderTree {
         // The content is painted at rest (`content_list`), so the pointer is less the slide of the panel (M7-07).
         let slide = node.folded.as_ref().map_or([0.0, 0.0], |folded| folded.computed.translate);
         let pointer = self.pointer.at.map(|(x, y)| (x - slide[0], y - slide[1]));
-        let Some(content) = content_list(&mut node, fonts, size, (self.time, pointer)) else {
+        let kept = self.layer.as_ref().map_or_else(Vec::new, |layer| layer.list.effect_layers());
+        let Some(content) = content_list(&mut node, fonts, size, (self.time, pointer), kept) else {
             return Err(node);
         };
         let (offset, opacity) = {
@@ -1052,6 +1059,7 @@ fn content_list(
     fonts: &mut FontSystem,
     size: (f32, f32, f32),
     clock: (f32, Option<(f32, f32)>),
+    kept: Vec<Arc<Layer>>,
 ) -> Option<DrawList> {
     let (width, height, scale) = size;
     let folded = node.folded.as_mut()?;
@@ -1061,6 +1069,7 @@ fn content_list(
     set_painted(node, (1.0, 0.0, 0.0));
     let list = Painter::new(fonts, width as u32, height as u32, scale, [0; 4]).map(|mut painter| {
         painter.set_clock(clock.0, clock.1);
+        painter.keep_effects(kept);
         paint(node, &mut painter);
         painter.finish()
     });

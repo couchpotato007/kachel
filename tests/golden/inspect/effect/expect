@@ -43,3 +43,8 @@ step:left50 #born effect.params.amount = 0.75
 step:left50 #born effect.margin = 6.0
 step:left50 #born animations[0].property = "effect.amount"
 step:left100 #born effect.params.amount = 0.5
+# The settle right after the pointer entered `hov` ends at the hover effect's end value (amount 1.0), with no animation.
+step:entered #hov effect.params.amount = 1.0
+step:entered #hov animations = absent
+# A margin below 0 counts as 0px: the effect of `neg` has no margin.
+step:rest #neg effect.margin = 0.0

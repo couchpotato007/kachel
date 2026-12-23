@@ -11,10 +11,12 @@ pub fn paint(node: &Node, painter: &mut Painter) {
     // (#118, #120).
     if node.data.kind.is_own_surface() {
         let c = computed(node);
-        paint_box(node, painter, &c, c.opacity);
-        for child in &node.children {
-            paint_at(child, painter, c.opacity);
-        }
+        with_effect(node, painter, c.opacity, |painter, opacity| {
+            paint_box(node, painter, &c, opacity);
+            for child in &node.children {
+                paint_at(child, painter, opacity);
+            }
+        });
     } else {
         paint_at(node, painter, 1.0);
     }
@@ -30,24 +32,66 @@ fn paint_at(node: &Node, painter: &mut Painter, opacity: f32) {
     let opacity = opacity * c.opacity;
     let b = node.painted;
     let s = node.paint_scale;
-    match &node.data.kind {
-        Kind::Text { text, .. } => {
-            paint_box(node, painter, &c, opacity);
-            // The line starts in the content box: inside the padding (left and top).
-            let (x, y) = (b.x + c.padding[3] * s, b.y + c.padding[0] * s);
-            painter.text(text, x, y, c.text_size * s, c.font_weight, scaled(c.color, opacity));
+    with_effect(node, painter, opacity, |painter, opacity| {
+        match &node.data.kind {
+            Kind::Text { text, .. } => {
+                paint_box(node, painter, &c, opacity);
+                // The line starts in the content box: inside the padding (left and top).
+                let (x, y) = (b.x + c.padding[3] * s, b.y + c.padding[0] * s);
+                painter.text(text, x, y, c.text_size * s, c.font_weight, scaled(c.color, opacity));
+            }
+            Kind::Box | Kind::Row | Kind::Column => paint_box(node, painter, &c, opacity),
+            Kind::Error { component, code, .. } => {
+                painter.rect(b.x, b.y, b.w, b.h, 0.0, scaled(ERROR_BACKGROUND, opacity));
+                centred_text(
+                    painter,
+                    b,
+                    &error_text(component, code),
+                    ERROR_TEXT_SIZE * s,
+                    400,
+                    scaled(WHITE, opacity),
+                );
+            }
+            // A popup returned above: it is painted on its own surface.
+            Kind::Component { .. } | Kind::Popup { .. } | Kind::Panel { .. } => {}
         }
-        Kind::Box | Kind::Row | Kind::Column => paint_box(node, painter, &c, opacity),
-        Kind::Error { component, code, .. } => {
-            painter.rect(b.x, b.y, b.w, b.h, 0.0, scaled(ERROR_BACKGROUND, opacity));
-            centred_text(painter, b, &error_text(component, code), ERROR_TEXT_SIZE * s, 400, scaled(WHITE, opacity));
+        for child in &node.children {
+            paint_at(child, painter, opacity);
         }
-        // A popup returned above: it is painted on its own surface.
-        Kind::Component { .. } | Kind::Popup { .. } | Kind::Panel { .. } => {}
+    });
+}
+
+/// The effect of `node` as it is shown now (#174): the one the motion shows while its stack runs, else the effect of
+/// its effective props in its state.
+fn effect_of(node: &Node) -> Option<paint::EffectItem> {
+    if let Some(shown) = &node.effect_shown {
+        return Some(shown.clone());
     }
-    for child in &node.children {
-        paint_at(child, painter, opacity);
+    let state = State { hovered: node.hovered, pressed: node.pressed, ..State::default() };
+    paint::effect_item(&style::effective_props(&node.data.look, state)).cloned()
+}
+
+/// Paints `body` of `node` (its box, its text and its children) inside the effect of the node, if it has one (#174).
+/// The body is recorded at opacity 1: the effect is drawn with `opacity`, the product of the opacities of the node and
+/// its ancestors. An element with an effect and an empty box records nothing. Without an effect `body` gets `opacity`.
+fn with_effect(node: &Node, painter: &mut Painter, opacity: f32, body: impl FnOnce(&mut Painter, f32)) {
+    let Some(item) = effect_of(node) else {
+        return body(painter, opacity);
+    };
+    let b = node.painted;
+    if b.w <= 0.0 || b.h <= 0.0 {
+        return;
     }
+    painter.begin_effect([b.x, b.y, b.w, b.h], item.margin);
+    body(painter, 1.0);
+    // The inputs of the effect's shader, as a box's shader paint gets them (M7-07, ADR 0079).
+    let time = if item.shader.reads_time { painter.time() } else { 0.0 };
+    let pointer = match painter.pointer() {
+        Some((x, y)) if item.shader.reads_pointer => [x - b.x, y - b.y],
+        _ if item.shader.reads_pointer => [-10000.0, -10000.0],
+        _ => [0.0, 0.0],
+    };
+    painter.end_effect(item.shader.clone(), &item.args, opacity, time, pointer);
 }
 
 /// The paint stack of `node` in its state (M6, ADR 0076): with a `hover` or `pressed` block, the paint of the props its
@@ -124,4 +168,112 @@ fn scaled(color: [u8; 4], opacity: f32) -> [u8; 4] {
 fn centred_text(painter: &mut Painter, b: Bounds, text: &str, size: f32, weight: i64, color: [u8; 4]) {
     let (w, h) = painter.measure(text, size, weight);
     painter.text(text, b.x + (b.w - w) / 2.0, b.y + (b.h - h) / 2.0, size, weight, color);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::layout::resolve;
+    use crate::look::{Look, Plain, Props};
+    use crate::paint::EffectItem;
+    use crate::{Bounds, Handlers, NodeData};
+    use kachel_render::paint::{Command, DrawList};
+    use kachel_shader::{compile, Use};
+
+    /// A box at `[x, y, w, h]` with the props `props`, and the children `children`, laid out as the tree lays them out
+    /// (its style is folded) and painted there.
+    fn boxed(ident: &str, [x, y, w, h]: [f32; 4], props: Props, children: Vec<Node>) -> Node {
+        let look = Look { props, ..Look::default() };
+        let data = Arc::new(NodeData { kind: Kind::Box, look, id: None, handlers: Handlers::default() });
+        let mut node = Node::new(Arc::from(ident), data, children);
+        resolve(&mut node, style::Inherit::default());
+        node.painted = Bounds { x, y, w, h };
+        node.bounds = node.painted;
+        node
+    }
+
+    fn fill(color: [u8; 4]) -> Props {
+        vec![("paint", Plain::Paint(vec![PaintItem::Fill(color)]))]
+    }
+
+    /// The identity effect file, compiled as an effect, with a margin of 2 logical pixels.
+    fn identity_effect() -> EffectItem {
+        let shader = compile("fn effect(in: Input) -> vec4f {\n    return content(in.pos);\n}\n", Use::Effect)
+            .expect("a valid effect");
+        EffectItem { file: "fx.wgsl".into(), shader: Arc::new(shader), args: Vec::new(), margin: 2.0 }
+    }
+
+    /// The list the tree `node` paints on a 100 x 100 surface.
+    fn painted(node: &Node) -> DrawList {
+        let mut fs = kachel_render::font_system();
+        let mut painter = Painter::new(&mut fs, 100, 100, 1.0, [0; 4]).expect("a surface");
+        paint(node, &mut painter);
+        painter.finish()
+    }
+
+    const RED: [u8; 4] = [255, 0, 0, 255];
+    const GREEN: [u8; 4] = [0, 255, 0, 255];
+
+    /// A tree without effects records the commands its paints give, in paint order: the parent's box, then the child's.
+    #[test]
+    fn a_tree_without_effects_records_its_paints_in_order() {
+        let child = boxed("0/0", [12.0, 22.0, 10.0, 10.0], fill(GREEN), vec![]);
+        let root = boxed("0", [10.0, 20.0, 30.0, 40.0], fill(RED), vec![child]);
+        assert_eq!(
+            painted(&root).commands,
+            vec![
+                Command::Rect { rect: [10.0, 20.0, 30.0, 40.0], radius: 0.0, color: RED },
+                Command::Rect { rect: [12.0, 22.0, 10.0, 10.0], radius: 0.0, color: GREEN },
+            ]
+        );
+    }
+
+    /// An element with an effect records its box and children as the content of an effect over its box and margin.
+    #[test]
+    fn an_effect_records_the_box_and_the_children_as_its_content() {
+        let child = boxed("0/0", [12.0, 22.0, 10.0, 10.0], fill(GREEN), vec![]);
+        let mut root = boxed("0", [10.0, 20.0, 30.0, 40.0], fill(RED), vec![child]);
+        root.effect_shown = Some(identity_effect());
+        let list = painted(&root);
+        let [Command::Effect { layer, rect, margin, opacity, .. }] = list.commands.as_slice() else {
+            panic!("one effect is recorded: {:?}", list.commands);
+        };
+        assert_eq!((rect, margin, opacity), (&[10.0, 20.0, 30.0, 40.0], &2.0, &1.0));
+        assert_eq!(
+            (layer.list.origin, layer.list.width, layer.list.height),
+            ([8, 18], 34, 44),
+            "the box and its margin"
+        );
+        assert_eq!(
+            layer.list.commands,
+            vec![
+                Command::Rect { rect: [10.0, 20.0, 30.0, 40.0], radius: 0.0, color: RED },
+                Command::Rect { rect: [12.0, 22.0, 10.0, 10.0], radius: 0.0, color: GREEN },
+            ],
+            "the children are at opacity 1 inside the effect"
+        );
+    }
+
+    /// The effect is drawn with the opacity of its ancestors: the product goes to the effect, not to its content.
+    #[test]
+    fn the_effect_takes_the_opacity_of_its_ancestors() {
+        let mut root = boxed("0", [0.0, 0.0, 50.0, 50.0], fill(RED), vec![]);
+        root.effect_shown = Some(identity_effect());
+        let parent = boxed("0", [0.0, 0.0, 60.0, 60.0], vec![("opacity", Plain::Float(0.5))], vec![root]);
+        let list = painted(&parent);
+        let [Command::Effect { layer, opacity, .. }] = list.commands.as_slice() else {
+            panic!("one effect is recorded: {:?}", list.commands);
+        };
+        assert_eq!(opacity, &0.5, "the opacity of the ancestor, the element's own being 1");
+        assert_eq!(layer.list.commands, vec![Command::Rect { rect: [0.0, 0.0, 50.0, 50.0], radius: 0.0, color: RED }]);
+    }
+
+    /// An element with an effect and an empty box records nothing, its children included.
+    #[test]
+    fn an_effect_of_an_empty_box_records_nothing() {
+        let child = boxed("0/0", [0.0, 0.0, 10.0, 10.0], fill(GREEN), vec![]);
+        let mut root = boxed("0", [10.0, 20.0, 0.0, 40.0], fill(RED), vec![child]);
+        root.effect_shown = Some(identity_effect());
+        assert!(painted(&root).commands.is_empty());
+    }
 }

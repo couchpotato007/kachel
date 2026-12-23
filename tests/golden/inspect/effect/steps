@@ -23,3 +23,10 @@ advance 50ms
 left50: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
 advance 50ms
 left100: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+# Settle right after the pointer enters `hov` again, with no advance in between: the hover effect runs to its end value and
+# no animation is left (the settle must not stop at the first frame).
+inspect --socket {socket} pointer surface=bar-HEADLESS-1 node=0/0/1 action=move
+advance 300ms
+inspect --socket {socket} pointer surface=bar-HEADLESS-1 node=0/0/7 action=move
+settle
+entered: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
