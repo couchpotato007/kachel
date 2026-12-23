@@ -3609,7 +3609,7 @@ impl<'a> Checker<'a> {
                     op_span: op_span.clone(),
                     at: target.span.start..value.span.end,
                 };
-                self.numeric(need, target.span.clone(), value.span.clone(), &target_ty, &value_ty);
+                self.numeric(need, target.span.clone(), value.span.clone(), &target_ty, &value_ty, true);
             }
         }
     }
@@ -5616,7 +5616,7 @@ impl<'a> Checker<'a> {
                     op_span: op_span.clone(),
                     at: lhs.span.start..rhs.span.end,
                 };
-                self.numeric(need, lhs.span.clone(), rhs.span.clone(), &lt, &rt)
+                self.numeric(need, lhs.span.clone(), rhs.span.clone(), &lt, &rt, false)
             }
             BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge | BinOp::Eq | BinOp::Ne => {
                 self.unify(
@@ -5656,7 +5656,11 @@ impl<'a> Checker<'a> {
 
     /// An arithmetic operator: both operands and the result have one type that satisfies `num`.
     /// The right operand is not checked if the left one already failed, to avoid a second error.
-    fn numeric(&mut self, need: Need, lhs: Range<usize>, rhs: Range<usize>, lt: &Ty, rt: &Ty) -> Ty {
+    /// `compound` is `target op= value`, whose target is a place (ADR 0084: `vector_mix`).
+    fn numeric(&mut self, need: Need, lhs: Range<usize>, rhs: Range<usize>, lt: &Ty, rt: &Ty, compound: bool) -> Ty {
+        if let Some(ty) = self.vector_mix(&need, &lhs, &rhs, lt, rt, compound) {
+            return ty;
+        }
         let op_span = need.op_span.clone();
         let result = self.fresh_need(need);
         let before = self.diags.len();
@@ -5669,6 +5673,55 @@ impl<'a> Checker<'a> {
             self.unify(&result, rt, &Reason { span: rhs, origin: Some((lhs, "this operand")), desc: "this operand" });
         }
         result
+    }
+
+    /// `*` and `/` with a vector and a `float` (ADR 0084). The rule reads what is known at this place, left to right:
+    /// `Vec op float` is a vector, `float * Vec` is a vector, and `float / Vec` is refused. An operand that is still
+    /// open beside a vector becomes a `float`, except the target of a compound assignment and the left operand of
+    /// `/`, which keep the old rule (they become the vector). `None` leaves the operands to `numeric`: every other
+    /// case, so a program without vectors infers the same types as before.
+    fn vector_mix(
+        &mut self,
+        need: &Need,
+        lhs: &Range<usize>,
+        rhs: &Range<usize>,
+        lt: &Ty,
+        rt: &Ty,
+        compound: bool,
+    ) -> Option<Ty> {
+        let mul = need.op.starts_with('*');
+        let div = need.op.starts_with('/');
+        if !(mul || div) {
+            return None;
+        }
+        let (l, r) = (self.shallow(lt), self.shallow(rt));
+        let op_reason = |span: &Range<usize>| Reason {
+            span: span.clone(),
+            origin: Some((need.op_span.clone(), "this operator")),
+            desc: "this operand",
+        };
+        match (&l, &r) {
+            (Ty::Vec(n), Ty::Float) => Some(Ty::Vec(*n)),
+            (Ty::Float, Ty::Vec(n)) if mul && !compound => Some(Ty::Vec(*n)),
+            (Ty::Float, Ty::Vec(n)) if div && !compound => {
+                let ones = vec!["1.0"; usize::from(*n)].join(", ");
+                let notes =
+                    vec![format!("a number is not divided by a vector: write the vector first, `vec{n}({ones}) / v`")];
+                let labels = vec![(lhs.clone(), "a number, not a vector".to_string())];
+                let found = self.show(&r);
+                self.push("E0301", format!("expected float, found {found}"), rhs.clone(), labels, notes, vec![]);
+                Some(Ty::Vec(*n))
+            }
+            (Ty::Vec(n), Ty::Var(_)) => {
+                self.unify(rt, &Ty::Float, &Reason { span: rhs.clone(), origin: None, desc: "this operand" });
+                Some(Ty::Vec(*n))
+            }
+            (Ty::Var(_), Ty::Vec(n)) if mul && !compound => {
+                self.unify(lt, &Ty::Float, &op_reason(lhs));
+                Some(Ty::Vec(*n))
+            }
+            _ => None,
+        }
     }
 
     fn if_expr(&mut self, kw: &Range<usize>, cond: &Expr, then: &Block, els: Option<&Expr>) -> Ty {
@@ -6681,7 +6734,9 @@ impl<'a> Checker<'a> {
         let mut notes = Vec::new();
         let mut fixes = Vec::new();
         let (ze, zf) = (unalias(&self.zonk(expected)), unalias(&self.zonk(found)));
-        if matches!((&ze, &zf), (Ty::Int, Ty::Float) | (Ty::Float, Ty::Int)) {
+        // A vector beside an int gets the same note and fix (`v * 2` is `v * 2.0`, ADR 0084).
+        let vector_int = matches!((&ze, &zf), (Ty::Vec(_), Ty::Int) | (Ty::Int, Ty::Vec(_)));
+        if matches!((&ze, &zf), (Ty::Int, Ty::Float) | (Ty::Float, Ty::Int)) || vector_int {
             notes.push("int and float are never converted implicitly".to_string());
             // The int side is the expected side when it is `e`, and the found side otherwise.
             let int_side = if ze == Ty::Int {
@@ -6689,10 +6744,23 @@ impl<'a> Checker<'a> {
             } else {
                 Some(reason.span.clone())
             };
-            if let Some(span) = int_side.filter(|s| self.int_lits.contains(s)) {
-                let lit = &self.files[self.cur_file].text[span.clone()];
-                fixes.push((format!("write {lit}.0"), span, format!("{lit}.0")));
+            match int_side.filter(|s| self.int_lits.contains(s)) {
+                Some(span) => {
+                    let lit = &self.files[self.cur_file].text[span.clone()];
+                    fixes.push((format!("write {lit}.0"), span, format!("{lit}.0")));
+                }
+                None if vector_int => notes.push("for an `int` variable, write `float(n)`".to_string()),
+                None => {}
             }
+        }
+        // A number beside a vector is a `float` (ADR 0084): where a vector is meant, the parameter or variable
+        // has its type.
+        if matches!((&ze, &zf), (Ty::Float, Ty::Vec(_)) | (Ty::Vec(_), Ty::Float)) {
+            notes.push(
+                "a number beside a vector is a `float`; where a vector is meant, write the type, for example \
+                 `tint: Vec4`"
+                    .to_string(),
+            );
         }
         // Vectors of two sizes never meet, and an open record of the letters `x y z w` is not a vector (ADR 0084).
         if let (Ty::Vec(_), Ty::Vec(_)) = (&ze, &zf) {

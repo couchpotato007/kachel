@@ -1,0 +1,7 @@
+fn scale(v: Vec2, k)
+  v * k
+end
+
+pub fn main()
+  print(show(scale(vec2(1.0, 2.0), 2.0)))
+end

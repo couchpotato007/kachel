@@ -13,3 +13,9 @@ step:after_rec . state.rec = {"x": 0.0, "y": 2.0}
 step:after_rec . state.pos = [4.0, 4.0]
 # The right side wrote `rec.x` before `rec.y` was assigned: neither write is lost.
 step:after_both . state.rec = {"x": 10.0, "y": 7.0}
+# `scaled *= 2.0` doubles both components, and the text that shows it follows.
+step:after_scaled . state.scaled = [2.0, 4.0]
+step:after_scaled . state.pos = [4.0, 4.0]
+# `wrap.v /= 4.0` divides the vector field of the record; the record keeps its other state.
+step:after_wrap . state.wrap = {"v": [2.0, 2.0]}
+step:after_wrap . state.scaled = [2.0, 4.0]

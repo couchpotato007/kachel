@@ -124,7 +124,7 @@ end
 `8px` is a `Length` (a float), `200ms` and `2s` a `Duration` (whole milliseconds, an int), `#rrggbb` and `#rrggbbaa` a
 `Color`. A unit follows its number without space (`3em` is `E0109`, `1.5ms` is `E0110`, `#fff` is `E0111`). `Length` and
 `Duration` are `num`, but units never mix with other types. `px(f)` and `ms(i)` make them; `float` takes an int, a
-`Length` or a `Duration`. `Vec2`, `Vec3` and `Vec4` are vectors of `float`s: `kachel doc guide vectors`.
+`Length` or a `Duration`. `Vec2`..`Vec4`: `Vec * float` is a vector, `float / Vec` is E0301 (`kachel doc guide vectors`).
 
 ```kachel run
 pub fn main()

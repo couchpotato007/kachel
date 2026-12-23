@@ -19,3 +19,9 @@ after_rec: inspect --socket {socket} --json state.get path=Bar
 # The right side of the assignment writes another field of the same state: both writes stay.
 click_both: inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/2
 after_both: inspect --socket {socket} --json state.get path=Bar
+# A compound assignment to a state of a vector, and to a vector field of a record in a state: the right operand is a
+# float.
+click_scaled: inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/3
+after_scaled: inspect --socket {socket} --json state.get path=Bar
+click_wrap: inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/4
+after_wrap: inspect --socket {socket} --json state.get path=Bar

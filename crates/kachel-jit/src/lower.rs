@@ -2648,7 +2648,9 @@ impl<'c, 'p, 'f, M: Module> FnCompiler<'c, 'p, 'f, M> {
             BinOp::And => return self.logical(true, lhs, rhs),
             BinOp::Or => return self.logical(false, lhs, rhs),
             BinOp::Concat => return self.concat(lhs, rhs),
-            _ if matches!(unaliased(&lhs.ty), Ty::Vec(_)) => return self.vector_binary(op, lhs, rhs),
+            _ if matches!(unaliased(&lhs.ty), Ty::Vec(_)) || matches!(unaliased(&rhs.ty), Ty::Vec(_)) => {
+                return self.vector_binary(op, lhs, rhs);
+            }
             BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge if is_structural(&lhs.ty) => {
                 return self.structural(op, lhs, rhs);
             }
@@ -2766,7 +2768,10 @@ impl<'c, 'p, 'f, M: Module> FnCompiler<'c, 'p, 'f, M> {
             }
             return Ok(Out::Value(vec![if op == BinOp::Eq { same } else { self.b.ins().bxor_imm_u(same, 1) }]));
         }
-        let result = l.into_iter().zip(r).map(|(a, b)| self.float_binary(op, a, b)).collect();
+        // A vector beside a `float` (ADR 0084) has one value for the `float`, which every component takes.
+        let n = l.len().max(r.len());
+        let component = |v: &[Value], i: usize| if v.len() == 1 { v[0] } else { v[i] };
+        let result = (0..n).map(|i| self.float_binary(op, component(&l, i), component(&r, i))).collect();
         Ok(Out::Value(result))
     }
 

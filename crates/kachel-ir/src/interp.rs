@@ -179,6 +179,9 @@ fn int_op(op: BinOp, l: i64, r: i64) -> Result<i64, ArithError> {
 /// `op` on two operands of one scalar or string type, as words (ADR 0036, "Interpreter (M3-08)", G1). The operands' own
 /// types decide: every `Owned` carries its concrete type. A `Length` computes like a float, a `Duration` like an int.
 pub(crate) fn arith_words(op: BinOp, l: &Owned, r: &Owned) -> Result<Owned, ArithError> {
+    if let Some(n) = mixed_vector(l, r) {
+        return Ok(vector_mixed(op, l, r, n));
+    }
     let ty = scalar(l.info().ty());
     let (a, b) = (l.words().first().copied().unwrap_or(0), r.words().first().copied().unwrap_or(0));
     Ok(match ty {
@@ -204,6 +207,25 @@ pub(crate) fn arith_words(op: BinOp, l: &Owned, r: &Owned) -> Result<Owned, Arit
         }
         other => unreachable!("sema checks the operand types of {op:?}, found {other}"),
     })
+}
+
+/// The size of the vector when one operand is a vector and the other a `float` (ADR 0084): `None` otherwise.
+fn mixed_vector(l: &Owned, r: &Owned) -> Option<u8> {
+    match (scalar(l.info().ty()), scalar(r.info().ty())) {
+        (Ty::Vec(n), Ty::Float) | (Ty::Float, Ty::Vec(n)) => Some(*n),
+        _ => None,
+    }
+}
+
+/// `op` between a vector and a `float` (ADR 0084): each component of the vector takes the float, which the
+/// operands give as one word. The operands are evaluated by the caller, the left one first.
+fn vector_mixed(op: BinOp, l: &Owned, r: &Owned, n: u8) -> Owned {
+    let component = |x: &Owned, i: usize| {
+        let words = x.words();
+        f64::from_bits(if words.len() == 1 { words[0] } else { words[i] })
+    };
+    let words = (0..usize::from(n)).map(|i| float_op(op, component(l, i), component(r, i)).to_bits()).collect();
+    Owned::new(words, rt::type_info(&Ty::Vec(n)))
 }
 
 /// Whether the words `owned` are the literal pattern `lit` (ADR 0036, "Interpreter (M3-08)", G3). A literal pattern is an

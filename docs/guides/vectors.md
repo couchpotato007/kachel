@@ -22,8 +22,37 @@ swizzle of several letters cannot be assigned.
 ## Operators
 
 `+`, `-`, `*`, `/` and `%` work between two vectors of one type, per component, with the float meaning of each. Unary `-`
-negates each component. `==` and `!=` compare every component. A vector and a `float` do not mix yet, and two vectors of
-different sizes do not mix at all.
+negates each component. `==` and `!=` compare every component. Two vectors of different sizes do not mix at all.
+
+A vector times or divided by a `float` is a vector, and so is `float * Vec`. `float / Vec` is an error (E0301). A number
+whose type is still open beside a vector is a `float`, so `v * k` in `fn scale(v: Vec2, k)` takes a `float`; write `k:
+Vec2` to make it a vector. An `int` never mixes with a vector: `v * 2` is `v * 2.0`.
+
+```kachel run
+fn scale(v: Vec2, k)
+  v * k
+end
+
+pub fn main()
+  let p = vec2(1.0, 2.0)
+  var q = 2.0 * p
+  q /= 4.0
+  print(show(scale(p, 3.0)))
+  print(show(q))
+end
+```
+
+```output
+vec2(3.0, 6.0)
+vec2(0.5, 1.0)
+```
+
+```kachel error=E0301
+pub fn main()
+  let p = vec2(1.0, 2.0)
+  print(show(1.0 / p))
+end
+```
 
 Vectors have no `<`, no `min` or `max`, and no `hash`: a vector is not a map key.
 
