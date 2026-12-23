@@ -130,20 +130,21 @@ fn mirror(input, p: {amount: float})
   input.content(input.pos) * (1.0 - p.amount) + mirrored * p.amount
 end
 
--- The top-edge glow of the demo box, as `gloss.wgsl` draws it: a Kachel function (ADR 0083).
--- It brightens near the pointer.
-fn highlight(input: ShaderInput, p: {strength: float, tint: Vec4})
+--- A faint highlight from the top edge of its element, fading to nothing half-way down (ADR 0079). It brightens near
+--- the pointer: the bar draws again when the pointer moves over it, and not otherwise. The bar's gloss and the demo box
+--- use it.
+fn highlight(input, p: {strength: float, tint: Vec4})
   let top = math.clamp(1.0 - 2.0 * input.pos.y / input.size.y, 0.0, 1.0)
   let near = 1.0 - math.clamp(math.distance(input.pos, input.pointer) / 120.0, 0.0, 1.0)
   p.tint * (p.strength * top * (1.0 + near))
 end
 
--- The bar of one output: workspaces on the left, the clock on the right. Its gradient has a faint gloss from a shader
--- file of its own (`gloss.wgsl`, ADR 0079) over it, which brightens under the pointer (M7-07).
+-- The bar of one output: workspaces on the left, the clock on the right. Its gradient has a faint gloss over it, the
+-- Kachel function `highlight` (ADR 0079, ADR 0083), which brightens under the pointer (M7-07).
 component Bar({output})
   Row {
     padding = 4px, justify = Between, align = Center,
-    paint = [Gradient(ToRight, [#2e3440ff, #3b4252ff]), Shader("gloss.wgsl", {strength = 0.12, tint = #ffffffff})],
+    paint = [Gradient(ToRight, [#2e3440ff, #3b4252ff]), Shader(highlight, {strength = 0.12, tint = #ffffffff})],
     Workspaces { output = output },
     Clock {},
   }

@@ -177,3 +177,29 @@ Status of the build (decided by Claude, for review):
   `inspect/record_margin` (the strip has the margin with the ring, opening and closing) and `inspect/sample_bar` (the tooltip's
   halo).
 - Not in this ticket: a panel's surface does not grow (point 7).
+
+## Built (#196)
+Status of the build (decided by Claude, for review):
+- The examples use Kachel functions where they used WGSL files: `gloss.wgsl` is the function `highlight`
+  (`examples/bar/bar.kl`), `fade.wgsl` the function `fade` (`examples/bar/calendar.kl`), `start.wgsl` the function
+  `start_shape` (`examples/xp/taskbar.kl`) and `unfold.wgsl` the function `unfold` (`examples/xp/menu.kl`). The four
+  files are deleted. `render/shaders` and `render/effect` still draw WGSL files: the second way stays, for ready-made
+  shaders and for what the subset lacks.
+- The guide `docs/guides/styles.md` describes the Kachel function first, then the file; `docs/LANGUAGE.md`, the
+  diagnostic texts of E0338 and E0339, and the description of `Paint` in the prelude say the same.
+- The proof: the four recorded actions (the sample bar's calendar opening and closing, the XP menu opening and closing)
+  differ from the WGSL versions by at most 1 of 255 in one channel; the rest of each record's JSON is equal but for
+  shader names.
+- Measured in the container (2 cores), release binaries, medians of 10; compile is `kachel bench --compile-only`, reload is
+  the `ms` of `reload.status` after an edit of `bar.kl`:
+
+  | Binary and bar | Compile JIT | Compile interp | Reload JIT | Reload interp |
+  | --- | --- | --- | --- | --- |
+  | M7, bar of M7 | 68 to 78 ms | 16 ms | 47 to 49 ms | 13 to 33 ms |
+  | M8, bar of M7 | 70 ms | 18 ms | 50 ms | 21 ms |
+  | M8, bar before #196 | 105 ms | 49 ms | 86 ms | 57 ms |
+  | M8, bar of #196 | 105 ms | 51 ms | 84 to 89 ms | 61 to 64 ms |
+
+  The change of the two files to functions costs about 2 ms on the interpreter and nothing measurable on the JIT. A bar without
+  Kachel shaders compiles about as fast as with M7. The first Kachel shaders of the bar (the demos of #191 to #195) cost about
+  30 ms on both backends; #198 looks at where they go. The stripped binary has 32.2 MB, against 30.8 MB for M7.

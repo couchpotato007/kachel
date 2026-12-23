@@ -1352,21 +1352,30 @@ Corrected: the expression is complete.
         explain: "\
 E0338: a shader parameter is missing, unknown or of the wrong type
 
-The record of `Shader(PATH, PARAMS)` must give every field of the file's `Params` struct, with the type the field
-takes: `f32` a `float` or a `Length`, `i32` an `int`, `u32` a `bool`, `vec4f` a `Color`. A field the struct does not
-have is named with the closest name. A missing parameter is reported at the record (at the call when there is no
-record).
+`Shader(NAME, PARAMS)` with a Kachel function takes a record that gives each parameter of the function's `p` once, with
+the type it has there: a `float` or a `Length`, an `int`, a `bool`, a `Color` or a vector. A parameter the function does
+not have is named with the closest name. A missing parameter is reported at the record (at the call when there is no record).
+A WGSL file (`Shader(PATH, PARAMS)`) is the same: the record must give every field of the file's `Params` struct, with
+`f32` a float or a Length, `i32` an int, `u32` a bool and `vec4f` a Color.
 
-Wrong: `strenght` is not a parameter of the file, and `strength` takes a float, not a Color.
+Wrong: `tint` is missing, and `strength` takes a float, not a Color.
 
-    component Panel()
-      Box { paint = [Shader(\"gloss.wgsl\", {strength = #ff0000ff, strenght = 1.0})] }
+    fn gloss(input, p: {strength: float, tint: Vec4})
+      p.tint * p.strength
     end
 
-Corrected: the names and types of `Params`.
+    component Panel()
+      Box { paint = [Shader(gloss, {strength = #ff0000ff})] }
+    end
+
+Corrected: each parameter, with its type.
+
+    fn gloss(input, p: {strength: float, tint: Vec4})
+      p.tint * p.strength
+    end
 
     component Panel()
-      Box { paint = [Shader(\"gloss.wgsl\", {strength = 0.5, tint = #ff0000ff})] }
+      Box { paint = [Shader(gloss, {strength = 0.5, tint = #ff0000ff})] }
     end
 ",
     },
@@ -1376,22 +1385,32 @@ Corrected: the names and types of `Params`.
         explain: "\
 E0339: a shader call is written in a form that is not allowed
 
-`Shader` takes a string literal without interpolation as its path, optionally a record literal as its parameters, and
-it is always called: `Shader(\"file.wgsl\")` or `Shader(\"file.wgsl\", {...})`. A computed path, a parameter that is
-not a record literal, the wrong number of arguments and a bare `Shader` are refused. `Image` is called the same way,
-with a path of any kind and an options record literal: `Image(PATH)` or `Image(PATH, {slice = 6px, fit = Cover})` (#175).
+`Shader` takes as its first argument the name of a top-level function (ADR 0083), or a string literal without
+interpolation that names a WGSL file. It takes an optional record literal of parameters, and it is always called:
+`Shader(gloss)`, `Shader(gloss, {...})`, `Shader(\"file.wgsl\")` or `Shader(\"file.wgsl\", {...})`. A variable or a
+computed string as the first argument, a parameter that is not a record literal, the wrong number of arguments and a
+bare `Shader` are refused. `Image` is called the same way, with a path of any kind and an options record literal:
+`Image(PATH)` or `Image(PATH, {slice = 6px, fit = Cover})` (#175).
 
-Wrong: the path is a variable, and `Shader` is not called.
+Wrong: the function is held in a variable, and `Shader` takes it from there.
+
+    fn gloss(input, p: {strength: float, tint: Vec4})
+      p.tint * p.strength
+    end
 
     component Panel()
-      let name = \"gloss.wgsl\"
+      let name = gloss
       Box { paint = [Shader(name, {strength = 0.5, tint = #ff0000ff})] }
     end
 
-Corrected: the path is written in the call.
+Corrected: the name of the function is written in the call.
+
+    fn gloss(input, p: {strength: float, tint: Vec4})
+      p.tint * p.strength
+    end
 
     component Panel()
-      Box { paint = [Shader(\"gloss.wgsl\", {strength = 0.5, tint = #ff0000ff})] }
+      Box { paint = [Shader(gloss, {strength = 0.5, tint = #ff0000ff})] }
     end
 ",
     },

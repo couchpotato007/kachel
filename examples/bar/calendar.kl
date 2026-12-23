@@ -45,6 +45,13 @@ fn part(now: Time, fmt: string): int
   option.unwrap_or(str.parse_int(time.format(now, fmt)), 0)
 end
 
+--- The effect of the calendar's title (#174): it fades the picture of its element and children by `amount`, so the
+--- title dissolves in and out with the calendar. It reads no time: the motion of `starting` and `exiting` gives the
+--- amount.
+fn fade(input, p: {amount: float})
+  input.content(input.pos) * p.amount
+end
+
 --- A calendar panel under the clock (#125): the month of today in a grid, today highlighted. `close` runs from its
 --- `on_dismiss`: Escape, a press outside the panel, or a focus that leaves it closes the calendar.
 component Calendar({close})
@@ -71,9 +78,9 @@ component Calendar({close})
       ],
       -- The title dissolves in and out with the calendar: its effect fades the picture, and its motion gives the amount (#174).
       Text { text = time.format(now, "%B %Y"), id = "calendar-title", weight = 700, size = 14px, color = #eceff4ff, align_self = Center,
-        effect = Shader("fade.wgsl", {amount = 1.0}),
-        starting = { effect = Shader("fade.wgsl", {amount = 0.0}) ~ Linear(200ms) },
-        exiting = { effect = Shader("fade.wgsl", {amount = 0.0}) ~ Linear(200ms) } },
+        effect = Shader(fade, {amount = 1.0}),
+        starting = { effect = Shader(fade, {amount = 0.0}) ~ Linear(200ms) },
+        exiting = { effect = Shader(fade, {amount = 0.0}) ~ Linear(200ms) } },
       Row {
         gap = 2px,
         for name in ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"] key name do

@@ -1,5 +1,6 @@
 import "kachel/niri"
 import "std/array"
+import "std/math"
 import "std/option"
 import "std/str"
 import "std/time"
@@ -23,10 +24,24 @@ fn window_paint(w: niri.Window, hot: bool): [Paint]
   end
 end
 
--- The paint of the start button: a shader file (`start.wgsl`) draws the gradient and the rounded right corners. The
--- element has no radius of its own, so its left corners stay square, as on the XP taskbar.
+--- The start button: a vertical gradient with a light upper edge. Only the right corners are rounded, by `corner`; the
+--- shape is the coverage of the rounded box, so the pixels outside it are transparent.
+fn start_shape(input, p: {top: Vec4, bottom: Vec4, corner: float})
+  let half = input.size * 0.5
+  let c = input.pos - half
+  let r = if c.x > 0.0 then p.corner else 0.0 end
+  let q = math.abs(c) - half + vec2(r, r)
+  let d = math.length(vec2(max(q.x, 0.0), max(q.y, 0.0))) + min(max(q.x, q.y), 0.0) - r
+  let cover = math.clamp(0.5 - d, 0.0, 1.0)
+  let base = math.mix(p.top, p.bottom, input.pos.y / input.size.y)
+  let col = if input.pos.y < 1.0 then math.mix(base, vec4(1.0, 1.0, 1.0, 1.0), 0.35) else base end
+  col * cover
+end
+
+-- The paint of the start button: the Kachel function `start_shape` draws the gradient and the rounded right corners.
+-- The element has no radius of its own, so its left corners stay square, as on the XP taskbar.
 fn start_paint(top: Color, bottom: Color): [Paint]
-  [Shader("start.wgsl", {top = top, bottom = bottom, corner = 10px})]
+  [Shader(start_shape, {top = top, bottom = bottom, corner = 10px})]
 end
 
 -- The text of a window's button: its title; without one (None or only spaces) its app_id; without that "Untitled".

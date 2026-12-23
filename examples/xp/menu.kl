@@ -1,7 +1,8 @@
 import "kachel/niri"
+import "std/math"
 
 -- The start menu (#181): a panel above the taskbar with a header, one entry per program of `programs.kl`, and a footer.
--- It opens and closes with `unfold.wgsl`, an effect of the panel: the picture rises from the bottom edge while it
+-- It opens and closes with `unfold`, an effect of the panel: the picture rises from the bottom edge while it
 -- appears, and the panel keeps its surface while its `exiting` effect runs.
 
 -- One entry of the menu: its icon and its name. A click starts the program through niri (ADR 0082) and closes the menu;
@@ -17,6 +18,21 @@ component MenuEntry({entry, close})
   }
 end
 
+--- The effect of the start menu (#181): the picture is revealed from its bottom edge upwards, through a soft edge 24 px
+--- high, and rises by 12 px while it appears. `amount` runs from 0 (hidden, 12 px lower) to 1, where the picture is the
+--- element's own: the edge is above the box, and the offset is 0. The box is the panel's, clear padding and shadow
+--- included.
+fn unfold(input, p: {amount: float})
+  let a = math.clamp(p.amount, 0.0, 1.0)
+  -- The edge's line: at the bottom of the box for amount 0, 48 px above its top for amount 1, so that every pixel is
+  -- revealed at amount 1.
+  let line = (input.size.y + 48.0) * (1.0 - a) - 48.0
+  let reveal = math.clamp((input.pos.y - line) / 24.0, 0.0, 1.0)
+  -- The picture is 12 px lower at the start: the pixel at `pos` shows the picture at `pos - rise`.
+  let rise = 12.0 * (1.0 - a)
+  input.content(input.pos - vec2(0.0, rise)) * reveal
+end
+
 -- The start menu, opened by the start button and closed by `close`: an entry is started, Escape is pressed, or a press
 -- lands elsewhere (`on_dismiss`). The card is 300 px wide, with a 12 px clear margin on its top, left and right for its
 -- shadow; its bottom edge is the panel's, which sits on the bar. Its header and footer have no paint of their own: the
@@ -25,9 +41,9 @@ component StartMenu({close})
   Panel {
     id = "menu", position = BottomLeft, keyboard = OnDemand, on_dismiss = close,
     padding_top = 12px, padding_right = 12px, padding_left = 12px, padding_bottom = 0px,
-    effect = Shader("unfold.wgsl", {amount = 1.0}),
-    starting = { effect = Shader("unfold.wgsl", {amount = 0.0}) ~ Ease(180ms) },
-    exiting = { effect = Shader("unfold.wgsl", {amount = 0.0}) ~ Ease(120ms) },
+    effect = Shader(unfold, {amount = 1.0}),
+    starting = { effect = Shader(unfold, {amount = 0.0}) ~ Ease(180ms) },
+    exiting = { effect = Shader(unfold, {amount = 0.0}) ~ Ease(120ms) },
     -- The 1 px at its sides keeps the white body off the border.
     Column {
       id = "card", width = 300px, align = Stretch, radius = 8px, padding_x = 1px,
