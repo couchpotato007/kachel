@@ -42,6 +42,17 @@ pub(crate) struct RenderTree {
     layer: Option<Arc<Layer>>,
     /// How the last frame shown drew its panel as a texture (M7-05).
     texture: TextureUse,
+    /// Reduce Motion (#124): the shaders get the time 0 and do not keep the surface drawing.
+    reduced: bool,
+    /// The time of the first frame of this tree: the shaders' time counts from it (M7-07).
+    origin: Option<i64>,
+    /// The time the frame being drawn gives the shaders that read it, in seconds (`set_time`).
+    time: f32,
+    /// Whether the shown frame has a shader that reads the time (`DrawList::draws_time`): the surface keeps drawing.
+    ticking: bool,
+    /// Whether the shown frame has a shader that reads the pointer: a move of the pointer draws the surface again
+    /// (M7-07).
+    reads_pointer: bool,
 }
 
 /// How a frame draws its panel as a texture (M7-05): not at all, with a new layer (`Drawn`), or with the layer of the
@@ -71,6 +82,8 @@ impl TextureUse {
 pub(crate) enum Reason {
     Restyle,
     Motion,
+    /// A shader that reads `in.time` is drawn again while the surface is visible (M7-07, ADR 0079): no run is stepped.
+    Time,
 }
 
 /// What a popup or a panel shows while it leaves (#143): the values of its node when it left, which its last tree
@@ -127,13 +140,35 @@ impl RenderTree {
             stale: false,
             layer: None,
             texture: TextureUse::None,
+            reduced,
+            origin: None,
+            time: 0.0,
+            ticking: false,
+            reads_pointer: false,
         }
     }
 
     /// The tree of a popup or panel opened again after it was closed: its motion goes on, and it has no last tree
     /// (#125).
+    /// The time the shaders count from (`set_time`), which a surface that is opened again keeps (M7-07, ADR 0079).
+    pub(crate) fn time_origin(&self) -> Option<i64> {
+        self.origin
+    }
+
+    /// The tree with the time origin `origin`: a surface reopened on the same backend surface keeps its time.
+    pub(crate) fn with_time_origin(mut self, origin: Option<i64>) -> RenderTree {
+        self.origin = origin;
+        self
+    }
+
     pub(crate) fn reopened(self) -> RenderTree {
-        RenderTree { motion: self.motion, touched: self.touched, ..RenderTree::new(false) }
+        RenderTree {
+            motion: self.motion,
+            touched: self.touched,
+            reduced: self.reduced,
+            origin: self.origin,
+            ..RenderTree::new(false)
+        }
     }
 
     /// The nodes that the last frame touched: the nodes added, removed or changed in it (0 for a frame that only moves).
@@ -279,7 +314,25 @@ impl RenderTree {
         self.motion.step(&mut node, last, now);
         self.unshown = None;
         self.stale = false;
+        self.set_time(now);
         self.paint_frame(node, size, fonts, measure, background).ok()
+    }
+
+    /// The time the shaders of the frame at `now` read (M7-07, ADR 0079): the seconds since the first frame of this
+    /// tree, from 0 again after 4096 s, since a `f32` loses its precision; 0 under Reduce Motion.
+    fn set_time(&mut self, now: i64) {
+        let origin = *self.origin.get_or_insert(now);
+        self.time = if self.reduced { 0.0 } else { (now - origin).rem_euclid(4_096_000) as f32 / 1000.0 };
+    }
+
+    /// Whether the surface keeps drawing, because the shown frame has a shader that reads the time (M7-07).
+    pub(crate) fn ticking(&self) -> bool {
+        self.ticking
+    }
+
+    /// Whether the shown frame has a shader that reads the pointer: a move of the pointer draws it again (M7-07).
+    pub(crate) fn reads_pointer(&self) -> bool {
+        self.reads_pointer
     }
 
     /// The second half of every frame (`frame`, `own_frame`, `finish_child`): the node is laid out at `size` (its last
@@ -299,13 +352,17 @@ impl RenderTree {
             let Some(mut painter) = Painter::new(fonts, width as u32, height as u32, scale, background) else {
                 return Err(node);
             };
+            painter.set_clock(self.time, self.pointer.at);
             paint(&node, &mut painter);
             let list = painter.finish();
             return Ok(Drawn { node, list, laid, pass, size, layer: None, texture: TextureUse::None });
         }
         // The panel moves as a texture (M7-05): its content is painted once, at rest and at full opacity, and the
         // surface shows that layer at the translate of the panel, blended with its opacity.
-        let Some(content) = content_list(&mut node, fonts, size) else {
+        // The content is painted at rest (`content_list`), so the pointer is less the slide of the panel (M7-07).
+        let slide = node.folded.as_ref().map_or([0.0, 0.0], |folded| folded.computed.translate);
+        let pointer = self.pointer.at.map(|(x, y)| (x - slide[0], y - slide[1]));
+        let Some(content) = content_list(&mut node, fonts, size, (self.time, pointer)) else {
             return Err(node);
         };
         let (offset, opacity) = {
@@ -341,7 +398,8 @@ impl RenderTree {
                 self.unshown = None;
                 Some(node)
             }
-            Reason::Motion => self.advance_nodes(now),
+            // The nodes stand still for a time shader: no run is there to step (`advance_nodes` steps none).
+            Reason::Motion | Reason::Time => self.advance_nodes(now),
         }
     }
 
@@ -356,6 +414,7 @@ impl RenderTree {
         measure: &mut Measure,
         background: [u8; 4],
     ) -> Option<Drawn> {
+        self.set_time(now);
         let node = self.own_nodes(reason, now)?;
         self.paint_frame(node, size, fonts, measure, background).map_err(|node| self.not_shown(node)).ok()
     }
@@ -490,6 +549,8 @@ impl RenderTree {
         }
         self.root = Some(drawn.node);
         self.unshown = None;
+        self.ticking = !self.reduced && drawn.list.draws_time();
+        self.reads_pointer = drawn.list.draws_pointer();
         self.list = Some(drawn.list);
         if let Some(laid) = drawn.laid {
             self.laid = laid;
@@ -965,7 +1026,12 @@ fn moves_on_surface(node: &Node) -> bool {
 /// The content of the panel `node` as a layer's list: the panel painted at rest and at full opacity, its boxes laid
 /// out where they rest (M7-05). The values of the node are restored, and its boxes are set again, so that hit testing
 /// and the painted boxes stay as they are. None when the surface is empty after scaling.
-fn content_list(node: &mut Node, fonts: &mut FontSystem, size: (f32, f32, f32)) -> Option<DrawList> {
+fn content_list(
+    node: &mut Node,
+    fonts: &mut FontSystem,
+    size: (f32, f32, f32),
+    clock: (f32, Option<(f32, f32)>),
+) -> Option<DrawList> {
     let (width, height, scale) = size;
     let folded = node.folded.as_mut()?;
     let (translate, opacity) = (folded.computed.translate, folded.computed.opacity);
@@ -973,6 +1039,7 @@ fn content_list(node: &mut Node, fonts: &mut FontSystem, size: (f32, f32, f32)) 
     folded.computed.opacity = 1.0;
     set_painted(node, (1.0, 0.0, 0.0));
     let list = Painter::new(fonts, width as u32, height as u32, scale, [0; 4]).map(|mut painter| {
+        painter.set_clock(clock.0, clock.1);
         paint(node, &mut painter);
         painter.finish()
     });
@@ -982,4 +1049,17 @@ fn content_list(node: &mut Node, fonts: &mut FontSystem, size: (f32, f32, f32)) 
     }
     set_painted(node, (1.0, 0.0, 0.0));
     list
+}
+
+#[cfg(test)]
+mod time_origin_tests {
+    use super::*;
+
+    /// A surface opened again keeps the origin of its time, so a reload does not start a shader's time again
+    /// (M7-07).
+    #[test]
+    fn a_reopened_tree_keeps_its_time_origin() {
+        let tree = RenderTree::new(false).with_time_origin(Some(500));
+        assert_eq!(tree.reopened().time_origin(), Some(500));
+    }
 }

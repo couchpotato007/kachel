@@ -158,10 +158,12 @@ impl<B: SurfaceBackend> RenderSide<B> {
             self.set_focus(index, focus);
         }
         let view = &mut self.open[index].view;
+        // A move of the pointer draws a shader that reads it again, without the program (M7-07, ADR 0079).
+        let moved = before.at != pointer.at && view.reads_pointer();
         view.set_pointer(pointer.clone());
         // A restyle is drawn by the next frame of the surface, without the program (#143). A change of the hovered or
         // pressed nodes that paints nothing, such as the hover of an ancestor, only moves the flags of the drawn nodes.
-        if restyle {
+        if restyle || moved {
             view.mark_stale();
         } else if before.hovered != pointer.hovered || before.pressed != pointer.pressed {
             view.remark();

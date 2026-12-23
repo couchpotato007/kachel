@@ -1664,3 +1664,268 @@ fn a_child_that_moves_during_the_slide_takes_the_old_path() {
         assert!(seen.iter().all(|t| *t == TextureUse::None), "no frame is a texture: {seen:?}");
     });
 }
+
+/// A bar with one box that paints with the shader `shader.wgsl` (M7-07, ADR 0079).
+const SHADER_PROGRAM: &str = r#"import "kachel/shell"
+
+component Bar({output})
+  Box { width = 40px, height = 20px, paint = [Shader("shader.wgsl")] }
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 60px}, Bar {output = "HEADLESS-1"})
+end
+"#;
+
+/// A shader that reads `in.time` and paints its red channel with it.
+const TIME_SHADER: &str = "fn paint(in: Input) -> vec4f { return vec4f(in.time, 0.0, 0.0, 1.0); }\n";
+
+/// A shader that does not read the time.
+const PLAIN_SHADER: &str = "fn paint(in: Input) -> vec4f { return vec4f(1.0, 0.0, 0.0, 1.0); }\n";
+
+/// `check` on the bar of `SHADER_PROGRAM`, whose shader file is `wgsl`, under Reduce Motion when `reduced`.
+fn with_shader_bar(name: &str, wgsl: &str, reduced: bool, check: impl FnOnce(&mut Shell<'_, '_, Headless>)) {
+    let dir = std::env::temp_dir().join(format!("kachel-shader-{name}-{}", std::process::id()));
+    fs::create_dir_all(&dir).expect("a directory");
+    let file = dir.join("main.kl");
+    fs::write(&file, SHADER_PROGRAM).expect("the program is written");
+    fs::write(dir.join("shader.wgsl"), wgsl).expect("the shader is written");
+    let analysis = analyze(&[Arg { display: "main.kl".into(), path: file.clone() }]).expect("the program is read");
+    assert!(analysis.diagnostics.is_empty(), "the program checks: {:?}", analysis.diagnostics);
+    let program = lower(&analysis);
+    let main = program.main.expect("a main");
+    let niri = parse_fake_niri(FAKE).expect("the fake file parses");
+    let mut out: Vec<u8> = Vec::new();
+    let clock = Clock::Fake(Fake { start: 0, until: 1_000, zone: None });
+    let fake = Some(FakeNiri { file: niri, log: None, recorded: Vec::new() });
+    let mut runtime = Runtime::with_niri(&program, &mut out, clock, fake).expect("a runtime");
+    let mut shell = Shell::new(&mut runtime, &program, Headless::default());
+    shell.render.set_reduced_motion(reduced);
+    let panics = shell.run(main).expect("main runs");
+    assert!(panics.is_empty(), "no panic: {panics:?}");
+    check(&mut shell);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// The time `in.time` of the first shader of the bar's shown list, in seconds (M7-07).
+fn shader_time(shell: &Shell<'_, '_, Headless>) -> f32 {
+    let list = shell.render.open[0].view.list().expect("a shown frame");
+    list.commands
+        .iter()
+        .find_map(|command| match command {
+            kachel_render::paint::Command::Shader { time, .. } => Some(*time),
+            _ => None,
+        })
+        .expect("the shader is shown")
+}
+
+/// A shader that reads `in.time` keeps its surface drawing while it is visible: a frame after every step of 16 ms,
+/// and its time counts the seconds of the render side's clock (ADR 0079).
+#[test]
+fn a_shader_that_reads_the_time_keeps_its_surface_drawing_and_counts_seconds() {
+    with_shader_bar("time", TIME_SHADER, false, |shell| {
+        let start = shader_time(shell);
+        let mut last = shell.render.open[0].frames;
+        for _ in 0..10 {
+            shell.tree.runtime().advance(16).expect("a fake clock");
+            shell.frame();
+            let frames = shell.render.open[0].frames;
+            assert!(frames > last, "a frame while the shader runs");
+            last = frames;
+        }
+        shell.tree.runtime().advance(1_000).expect("a fake clock");
+        shell.frame();
+        let later = shader_time(shell);
+        assert!(later > start, "the time goes on: {start} -> {later}");
+    });
+}
+
+/// A shader that does not read `in.time` leaves the surface at rest (ADR 0079).
+#[test]
+fn a_shader_that_does_not_read_the_time_leaves_the_surface_at_rest() {
+    with_shader_bar("plain", PLAIN_SHADER, false, |shell| {
+        let at_rest = shell.render.open[0].frames;
+        for _ in 0..60 {
+            shell.tree.runtime().advance(16).expect("a fake clock");
+            shell.frame();
+        }
+        assert_eq!(shell.render.open[0].frames, at_rest, "no frame after the first one");
+    });
+}
+
+/// Under Reduce Motion the time of a shader is 0 and the surface rests (ADR 0079, #124).
+#[test]
+fn under_reduced_motion_a_time_shader_gets_zero_and_rests() {
+    with_shader_bar("reduced", TIME_SHADER, true, |shell| {
+        assert_eq!(shader_time(shell), 0.0);
+        let at_rest = shell.render.open[0].frames;
+        for _ in 0..60 {
+            shell.tree.runtime().advance(16).expect("a fake clock");
+            shell.frame();
+        }
+        assert_eq!(shell.render.open[0].frames, at_rest, "no frame under Reduce Motion");
+        assert_eq!(shader_time(shell), 0.0);
+    });
+}
+
+/// `PANEL_PROGRAM` with a box in the popup of the panel that paints with the shader `time.wgsl` (M7-07, ADR 0079).
+fn panel_shader_program() -> String {
+    PANEL_PROGRAM.replace(
+        r#"Popup { placement = Below, Text { text = "p" } },"#,
+        r#"Popup { placement = Below, Box { width = 30px, height = 20px, paint = [Shader("time.wgsl")] } },"#,
+    )
+}
+
+/// A panel with a shader that reads the time draws while it is open and no longer once it is closed (ADR 0079): its
+/// surface keeps drawing only while it is visible.
+#[test]
+fn a_time_shader_in_a_panel_draws_while_it_is_open_and_not_after_it_closed() {
+    let dir = std::env::temp_dir().join(format!("kachel-panel-time-{}", std::process::id()));
+    fs::create_dir_all(&dir).expect("a directory");
+    fs::write(dir.join("time.wgsl"), TIME_SHADER).expect("the shader is written");
+    let file = dir.join("main.kl");
+    fs::write(&file, panel_shader_program()).expect("the program is written");
+    let queued = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let opened = Rc::new(Cell::new(0));
+    let backend = Scripted { inner: Headless::default(), queued: Rc::clone(&queued), opened: Rc::clone(&opened) };
+    with_program_on(std::slice::from_ref(&file), FAKE, backend, |shell| {
+        assert!(shell.render.ticking(), "the open panel shows a shader that reads the time");
+        for _ in 0..5 {
+            shell.tree.runtime().advance(16).expect("a fake clock");
+            shell.frame();
+        }
+        assert!(shell.render.ticking(), "it keeps drawing while the panel is open");
+        let panel = shell.render.open[1].id;
+        queued.borrow_mut().push(BackendEvent::Focus(Some(panel)));
+        shell.handle_input();
+        queued.borrow_mut().push(BackendEvent::Focus(None));
+        shell.handle_input();
+        assert_eq!(shell.render.open.len(), 1, "the panel is closed");
+        assert!(!shell.render.ticking(), "no surface draws the time once the panel is closed");
+    });
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// A shader that reads `in.pointer` and paints its coordinates (M7-07, ADR 0079).
+const POINTER_SHADER: &str = "fn paint(in: Input) -> vec4f { return vec4f(in.pointer.x, in.pointer.y, 0.0, 1.0); }\n";
+
+/// The pointer of the first shader of the bar's shown list, and the box it paints (M7-07).
+fn shader_pointer(shell: &Shell<'_, '_, Headless>) -> ([f32; 2], [f32; 4]) {
+    let list = shell.render.open[0].view.list().expect("a shown frame");
+    list.commands
+        .iter()
+        .find_map(|command| match command {
+            kachel_render::paint::Command::Shader { rect, pointer, .. } => Some((*pointer, *rect)),
+            _ => None,
+        })
+        .expect("the shader is shown")
+}
+
+/// A pointer move over a surface whose shown list has a shader that reads the pointer draws it again, with the
+/// pointer relative to the box of the shader (ADR 0079). The pointer is in no program handler: the bar has none.
+#[test]
+fn a_pointer_move_draws_a_shader_that_reads_the_pointer_relative_to_its_box() {
+    with_shader_bar("pointer", POINTER_SHADER, false, |shell| {
+        let before = shell.render.open[0].frames;
+        pointer_to(shell, 10.0, 12.0);
+        shell.frame();
+        assert!(shell.render.open[0].frames > before, "the move draws the surface again");
+        let (pointer, rect) = shader_pointer(shell);
+        assert_eq!(pointer, [10.0 - rect[0], 12.0 - rect[1]], "the pointer relative to the box");
+    });
+}
+
+/// A pointer move over a surface without a shader that reads the pointer does not draw it (ADR 0079).
+#[test]
+fn a_pointer_move_does_not_draw_a_shader_that_does_not_read_the_pointer() {
+    with_shader_bar("pointer-plain", PLAIN_SHADER, false, |shell| {
+        let before = shell.render.open[0].frames;
+        pointer_to(shell, 10.0, 12.0);
+        shell.frame();
+        assert_eq!(shell.render.open[0].frames, before, "no frame for a move");
+        let (pointer, _) = shader_pointer(shell);
+        assert_eq!(pointer, [0.0, 0.0], "a shader that does not read the pointer gets 0");
+    });
+}
+
+/// A bar with a toggle that opens a panel which slides in (`starting` and `translate_y`), with a box that paints with
+/// `pointer.wgsl` (M7-07, ADR 0079).
+const MOVING_PANEL_PROGRAM: &str = r#"import "kachel/shell"
+import "kachel/palette" as p
+
+component Bar({output})
+  state open = false
+  Row { padding = 4px,
+    Text { id = "toggle", text = "panel", on_click = fn() open = not open end },
+    if open then
+      Panel { position = TopRight, margin = 4px,
+        padding = 16px, translate_y = 0px ~ Ease(200ms), opacity = 1.0 ~ Ease(200ms), paint = [Fill(p.slate_700)],
+        starting = { opacity = 0.0, translate_y = -8px },
+        exiting = { opacity = 0.0, translate_y = -8px },
+        Box { width = 60px, height = 30px, paint = [Shader("pointer.wgsl")] } },
+    end,
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 30px}, Bar {output = o.name}) end)
+end
+"#;
+
+/// The pointer and the rectangle of the first shader of a list, looking into its layers (M7-07).
+fn deep_shader(list: &DrawList) -> Option<([f32; 2], [f32; 4])> {
+    list.commands.iter().find_map(|command| match command {
+        kachel_render::paint::Command::Shader { rect, pointer, .. } => Some((*pointer, *rect)),
+        kachel_render::paint::Command::Layer { layer, .. } => deep_shader(&layer.list),
+        _ => None,
+    })
+}
+
+/// The shader of a panel that moves gets the pointer less the slide of the panel: its content is painted at rest and
+/// then moved as a texture, so the pointer is in the coordinates of the content (ADR 0078, M7-05, M7-07).
+#[test]
+fn a_moving_panel_gives_its_shader_the_pointer_less_the_slide() {
+    let dir = std::env::temp_dir().join(format!("kachel-moving-panel-pointer-{}", std::process::id()));
+    fs::create_dir_all(&dir).expect("a directory");
+    fs::write(dir.join("pointer.wgsl"), POINTER_SHADER).expect("the shader is written");
+    let file = dir.join("main.kl");
+    fs::write(&file, MOVING_PANEL_PROGRAM).expect("the program is written");
+    let queued = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let backend = Movable { inner: Headless::default(), busy: false, queued: Rc::clone(&queued) };
+    with_program_on(std::slice::from_ref(&file), FAKE, backend, |shell| {
+        let bar = shell.render.open[0].id;
+        let at = first_button(shell.render.open[0].view.root().expect("a frame")).expect("a toggle");
+        click_centre(shell, &queued, bar, at);
+        assert_eq!(shell.render.open.len(), 2, "the panel opened");
+        shell.tree.runtime().advance(100).expect("a fake clock");
+        shell.frame();
+        let panel = shell.render.open[1].id;
+        queued.borrow_mut().push(BackendEvent::Pointer {
+            surface: panel,
+            action: PointerAction::Move,
+            x: 20.0,
+            y: 10.0,
+        });
+        shell.handle_input();
+        shell.frame();
+        let view = &shell.render.open[1].view;
+        let slide = view.root().and_then(|root| root.folded.as_ref()).map(|folded| folded.computed.translate);
+        let slide = slide.expect("the panel is laid out");
+        assert!(slide[1].abs() > 0.5, "the panel is still sliding: {slide:?}");
+        assert!(matches!(view.texture(), TextureUse::Drawn | TextureUse::Moved), "the panel moves as a texture");
+        let (pointer, rect) = deep_shader(view.list().expect("a shown frame")).expect("the shader is shown");
+        // The content is painted at rest, so the box is at its own rectangle and the pointer is less the slide.
+        assert_eq!(pointer, [20.0 - slide[0] - rect[0], 10.0 - slide[1] - rect[1]]);
+    });
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// Before any pointer move a shader that reads the pointer gets (-10000, -10000), the value for a pointer off the
+/// surface (M7-07, ADR 0079).
+#[test]
+fn a_shader_that_reads_the_pointer_is_far_away_before_the_pointer_moves() {
+    with_shader_bar("pointer-off", POINTER_SHADER, false, |shell| {
+        let (pointer, _) = shader_pointer(shell);
+        assert_eq!(pointer, [-10000.0, -10000.0]);
+    });
+}

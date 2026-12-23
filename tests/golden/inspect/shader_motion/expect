@@ -1,0 +1,19 @@
+# The float of a shader paint glides on its own motion: 50 ms into its 200 ms run it is a quarter of the way.
+step:t50 #gloss animations[0].property = "paint[0].strength"
+step:t50 #gloss paint_shown[0].layer.Shader.params.strength = 0.25
+# The color glides in OKLab, as the other colors do: black to white a quarter of the way is #222222 (L = 0.25).
+step:t50 #gloss animations[1].property = "paint[0].tint"
+step:t50 #gloss paint_shown[0].layer.Shader.params.tint = "#222222ff"
+step:t100 #gloss paint_shown[0].layer.Shader.params.strength = 0.5
+step:end #gloss props.paint[0].Shader.params.strength = 1.0
+step:end #gloss props.paint[0].Shader.params.tint = "#ffffffff"
+step:end #gloss animations = absent
+# A stack between two shaders of one file glides layer by layer (same_shape): the float is a quarter of the way at 50 ms.
+step:t50 #stack paint_shown[0].layer.Shader.params.strength = 0.25
+step:t50 #stack paint_shown[0].layer.Shader.params.tint = "#222222ff"
+step:end #stack props.paint[0].Shader.params.strength = 1.0
+step:end #stack paint_run = absent
+# A length glides in pixels: 50 ms into its 200 ms run it is a quarter of the way from 0 to 4 px.
+step:t50 #length animations[0].property = "paint[0].strength"
+step:t50 #length paint_shown[0].layer.Shader.params.strength = 1
+step:end #length props.paint[0].Shader.params.strength = 4

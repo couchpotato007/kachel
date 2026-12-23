@@ -101,7 +101,14 @@ fn paint_box(node: &Node, painter: &mut Painter, c: &Computed, opacity: f32) {
                 painter.shadow(rect, c.radius * s, [x * s, y * s], blur * s, spread * s, scaled(*color, opacity));
             }
             PaintItem::Shader { shader, args, .. } => {
-                painter.shader(rect, c.radius * s, shader.clone(), args, opacity);
+                // Only a shader that reads `in.time` or `in.pointer` gets them; the others get 0 (M7-07, ADR 0079).
+                let time = if shader.reads_time { painter.time() } else { 0.0 };
+                let pointer = match painter.pointer() {
+                    Some((x, y)) if shader.reads_pointer => [x - b.x, y - b.y],
+                    _ if shader.reads_pointer => [-10000.0, -10000.0],
+                    _ => [0.0, 0.0],
+                };
+                painter.shader(rect, c.radius * s, shader.clone(), args, opacity, time, pointer);
             }
         }
     }

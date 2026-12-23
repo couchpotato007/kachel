@@ -1,0 +1,9 @@
+# The shader is still the paint of its box when the time goes on, and no animation is listed for it (only a time shader).
+step:ticking #clock props.paint[0].Shader.file = "time.wgsl"
+step:ticking #clock props.paint[0].Shader.state = "ready"
+step:ticking #clock animations = absent
+# `settle` ends with the shader on screen.
+step:settled #clock props.paint[0].Shader.file = "time.wgsl"
+step:settled #clock animations = absent
+# `wait` on a shell whose only drawing is a time shader answers at once (the frame timer of the shader is not a motion).
+step:wait_shader . waited = 0

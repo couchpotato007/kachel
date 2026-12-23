@@ -1,0 +1,9 @@
+# Under Reduce Motion (ADR 0068, #124) the float and the color of a shader still glide, a stack of shaders glides, and a
+# length jumps: no run is listed for it (ADR 0079).
+step:t50 #gloss animations[0].property = "paint[0].strength"
+step:t50 #gloss paint_shown[0].layer.Shader.params.strength = 0.25
+step:t50 #gloss paint_shown[0].layer.Shader.params.tint = "#222222ff"
+step:t50 #stack paint_shown[0].layer.Shader.params.strength = 0.25
+step:t50 #length paint_shown[0].layer.Shader.params.strength = 4
+step:t50 #length animations = absent
+step:end #length props.paint[0].Shader.params.strength = 4

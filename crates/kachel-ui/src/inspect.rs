@@ -530,9 +530,13 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         if self.is(Question::Moving) {
             return false;
         }
+        // A shader that reads the time keeps a frame timer, which is no motion: it does not keep the shell busy
+        // (ADR 0079).
+        let ticking = self.render.ticking();
         let runtime = self.tree.runtime();
         let now = runtime.now_ms();
-        runtime.next_timer_due().is_none_or(|due| due > now + FRAME_MS)
+        let due = if ticking { runtime.next_timer_due_but_frames() } else { runtime.next_timer_due() };
+        due.is_none_or(|due| due > now + FRAME_MS)
     }
 
     /// Brings the revision up to date (#121). It changes when the structure of the tree changes: an element appears or
@@ -861,6 +865,11 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
                 return Err(diagnostic("E0032", "the animations did not settle within 60 s".into()));
             }
             self.advance_frames(FRAME_MS)?;
+        }
+        // `settle` does not wait for a shader that reads the time (ADR 0079). The frame it ends with shows the time
+        // now.
+        if self.render.ticking() {
+            self.advance_frames(0)?;
         }
         Ok(self.tree.runtime().now_ms() - start)
     }

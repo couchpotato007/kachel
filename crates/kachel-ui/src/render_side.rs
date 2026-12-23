@@ -168,6 +168,8 @@ struct CarriedSurface {
     id: SurfaceId,
     desc: SurfaceDesc,
     frames: u64,
+    /// The time the shaders of the surface count from (M7-07): a hot reload keeps the time going.
+    time_origin: Option<i64>,
 }
 
 /// An open surface of the shell: the bar it belongs to, its id in the backend, what it was opened with,
@@ -332,6 +334,7 @@ impl<B: SurfaceBackend> RenderSide<B> {
             id: open.id,
             desc: open.desc,
             frames: open.frames,
+            time_origin: open.view.time_origin(),
         }));
         self.out.retain(ToProgram::outlives_generation);
         self.measure = Measure::default();
@@ -436,13 +439,13 @@ impl<B: SurfaceBackend> RenderSide<B> {
         // A surface of the last generation on the same output and anchor is reused (ADR 0034): it is shown on the same
         // backend surface, and its frames go on counting.
         let reused = self.carried.iter().position(|c| c.desc.output == desc.output && c.desc.anchor == desc.anchor);
-        let (id, frames) = match reused {
+        let (id, frames, time_origin) = match reused {
             Some(at) => {
                 let kept = self.carried.remove(at);
-                (kept.id, kept.frames)
+                (kept.id, kept.frames, kept.time_origin)
             }
             None => match self.backend.open(&desc) {
-                Ok(id) => (id, 0),
+                Ok(id) => (id, 0, None),
                 Err(message) => {
                     kachel_ir::logged_eprintln!("error[E0016]: {message}");
                     self.out.push(ToProgram::Refused(bar));
@@ -450,7 +453,7 @@ impl<B: SurfaceBackend> RenderSide<B> {
                 }
             },
         };
-        let view = RenderTree::new(self.reduced_motion);
+        let view = RenderTree::new(self.reduced_motion).with_time_origin(time_origin);
         self.open.push(Open::new(bar, id, desc, SurfaceKind::Bar, name, origin, frames, view));
         self.out.push(ToProgram::Opened);
     }
@@ -549,7 +552,7 @@ impl<B: SurfaceBackend> RenderSide<B> {
     /// Marks the surfaces whose transitions run as moving: the frame they asked for is due (ADR 0067). A surface without a
     /// running transition is not drawn again: an idle shell requests no frame.
     fn move_running(&mut self) {
-        let running = self.open.iter().filter(|open| open.view.motion().is_animating());
+        let running = self.open.iter().filter(|open| open.view.motion().is_animating() || open.view.ticking());
         self.moving.extend(running.map(|open| open.bar));
     }
 
@@ -1104,6 +1107,8 @@ impl<B: SurfaceBackend> RenderSide<B> {
             Some(Reason::Restyle)
         } else if open.view.is_running() {
             Some(Reason::Motion)
+        } else if open.view.ticking() {
+            Some(Reason::Time)
         } else {
             None
         };
@@ -1154,9 +1159,14 @@ impl<B: SurfaceBackend> RenderSide<B> {
         self.bar_running(bar)
     }
 
+    /// Whether a surface shows a shader that reads the time after its last frame (M7-07, ADR 0079).
+    pub(crate) fn ticking(&self) -> bool {
+        self.open.iter().any(|open| open.view.ticking())
+    }
+
     /// Whether a surface of `bar` runs a motion after the last frame of it.
     fn bar_running(&self, bar: BarId) -> bool {
-        self.open.iter().any(|open| open.bar == bar && open.view.motion().is_animating())
+        self.open.iter().any(|open| open.bar == bar && (open.view.motion().is_animating() || open.view.ticking()))
     }
 
     /// The ghosts of the surfaces of `bar`, and the number of them: a change of either means that nodes may have left

@@ -1403,3 +1403,72 @@ fn main_panic_on(backend: &str) {
     drop(sway);
     let _ = fs::remove_dir_all(&base);
 }
+
+/// A bar with a shader box of 200 px that reads the pointer (M7-07, ADR 0079).
+const POINTER_SHELL: &str = r#"import "kachel/shell"
+
+component Bar({output})
+  Row { padding = 4px,
+    Box { width = 200px, height = 22px, paint = [Shader("pointer.wgsl")] },
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 30px}, Bar {output = o.name}) end)
+end
+"#;
+
+/// The shader paints the left half of its box red and the right half blue, by the pointer (ADR 0079).
+const POINTER_WGSL: &str = "fn paint(in: Input) -> vec4f {
+    if in.pointer.x > 100.0 {
+        return vec4f(1.0, 0.0, 0.0, 1.0);
+    }
+    return vec4f(0.0, 0.0, 1.0, 1.0);
+}
+";
+
+#[test]
+fn a_pointer_move_draws_a_shader_that_reads_the_pointer_on_sway() {
+    for tool in ["sway", "grim", "timeout"] {
+        if !on_path(tool) {
+            eprintln!("skipped: `{tool}` is not on PATH; the Wayland test runs in the devshell (`nix develop`)");
+            return;
+        }
+    }
+    for backend in BACKENDS {
+        pointer_shader_on(backend);
+    }
+}
+
+/// A move of the virtual pointer onto, across and off the bar draws its shader that reads the pointer once per move,
+/// and the frame count rests while the pointer rests (ADR 0079).
+fn pointer_shader_on(backend: &str) {
+    let base = std::env::temp_dir().join(format!("kachel-swp-{}-{backend}", std::process::id()));
+    let sway = Sway::start(&base.join("run"));
+    let shell = base.join("main.kl");
+    fs::write(&shell, POINTER_SHELL).expect("the shell is written");
+    fs::write(base.join("pointer.wgsl"), POINTER_WGSL).expect("the shader is written");
+    let (socket, kachel) = run_shell(&sway, &base, backend, &shell);
+    let frames = || bar_frames(&surfaces(&socket), "bar-HEADLESS-1").expect("the bar has a frame count");
+
+    let mut pointer = VirtualPointer::connect(&sway.dir, &sway.display);
+    sleep(Duration::from_millis(500));
+    let rest = frames();
+    sleep(Duration::from_secs(1));
+    assert_eq!(frames(), rest, "no frame while the pointer rests off the bar");
+
+    for (x, y) in [(50u32, 15u32), (150, 15), (400, 400)] {
+        let before = frames();
+        pointer.move_to(x, y, OUTPUT_SIZE);
+        wait_for("the bar to be drawn again after a pointer move", || frames() > before);
+        sleep(Duration::from_millis(500));
+        let settled = frames();
+        sleep(Duration::from_secs(1));
+        assert_eq!(frames(), settled, "no frame while the pointer rests at ({x}, {y})");
+        eprintln!("{backend}: the move to ({x}, {y}) drew frames {before} -> {settled}");
+    }
+
+    drop(kachel);
+    drop(sway);
+    let _ = fs::remove_dir_all(&base);
+}

@@ -159,7 +159,8 @@ rules:
 
 - Colors and opacity animate as they do without it: a color runs its full duration.
 - Every other property (transforms, sizes, padding, margin, gap, radius, text size) jumps to its target at once.
-- A paint stack always cross-fades, over the duration of its motion.
+- A paint stack always cross-fades, over the duration of its motion. A stack of shader paints is the exception: its floats
+  and colours glide, its lengths jump (ADR 0079, #172).
 - An element that enters or leaves with `starting` or `exiting` does not move. It fades its opacity over 150 ms (`ease_out`)
   instead, unless the block sets the opacity itself: then that opacity runs as written.
 

@@ -1,0 +1,39 @@
+import "kachel/shell"
+
+-- Gliding shader arguments (M7, ADR 0079). One click on `switch` turns `lit` on. The `gloss` box has its strength and
+-- its tint glide on their own motions; the `stack` box glides between two shader paints of the same file.
+component Bar({output})
+  state lit = false
+  Row { padding = 4px, gap = 4px, align = Center, paint = [Fill(#0f172aff)],
+    Text {
+      id = "switch", text = "switch", padding = 8px, paint = [Fill(#334155ff)],
+      on_click = fn() lit = not lit end,
+    },
+    -- A float and a color of one shader paint, each with a motion of 200 ms.
+    Box {
+      id = "gloss", width = 120px, height = 30px,
+      paint = [Shader("gloss.wgsl", {
+        strength = if lit then 1.0 else 0.0 end ~ Linear(200ms),
+        tint = if lit then #ffffffff else #000000ff end ~ Linear(200ms),
+      })],
+    },
+    -- A stack of one shader paint that changes to another of the same file: the stack glides.
+    Box {
+      id = "stack", width = 120px, height = 30px,
+      paint = if lit then [Shader("gloss.wgsl", {strength = 1.0, tint = #ffffffff})]
+        else [Shader("gloss.wgsl", {strength = 0.0, tint = #000000ff})] end ~ Linear(200ms),
+    },
+    -- A length of a shader paint glides in pixels; under Reduce Motion it jumps (ADR 0079).
+    Box {
+      id = "length", width = 120px, height = 30px,
+      paint = [Shader("gloss.wgsl", {
+        strength = if lit then 4px else 0px end ~ Linear(200ms),
+        tint = #ffffffff,
+      })],
+    },
+  }
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 60px}, Bar {output = "HEADLESS-1"})
+end

@@ -57,10 +57,18 @@ pub fn same_shape(a: &[PaintItem], b: &[PaintItem]) -> bool {
         && a.iter().zip(b).all(|(x, y)| match (x, y) {
             (PaintItem::Fill(_), PaintItem::Fill(_))
             | (PaintItem::Border { .. }, PaintItem::Border { .. })
-            | (PaintItem::Shadow { .. }, PaintItem::Shadow { .. })
-            // Gliding between shader paints is not done yet (#172): the new paint is shown at once.
-            | (PaintItem::Shader { .. }, PaintItem::Shader { .. }) => true,
+            | (PaintItem::Shadow { .. }, PaintItem::Shadow { .. }) => true,
             (PaintItem::Gradient { stops: s, .. }, PaintItem::Gradient { stops: t, .. }) => s.len() == t.len(),
+            // Two shader paints of one version of a file (the same hash) have the same parameters in the same kinds
+            // (M7-07, ADR 0079).
+            (PaintItem::Shader { file: f, shader: s, args: a }, PaintItem::Shader { file: g, shader: t, args: b }) => {
+                f == g
+                    && s.hash == t.hash
+                    && a.len() == b.len()
+                    && a.iter()
+                        .zip(b)
+                        .all(|((n, p), (m, q))| n == m && std::mem::discriminant(p) == std::mem::discriminant(q))
+            }
             _ => false,
         })
 }
@@ -92,9 +100,26 @@ pub fn glide(a: &[PaintItem], b: &[PaintItem], t: f64) -> Vec<PaintItem> {
                 spread: lerp(*spread, *s2),
                 color: mix(*color, *c2, t),
             },
+            (PaintItem::Shader { args: s, .. }, PaintItem::Shader { file, shader, args: u }) => PaintItem::Shader {
+                file: file.clone(),
+                shader: shader.clone(),
+                args: s.iter().zip(u).map(|((name, p), (_, q))| (name.clone(), glide_value(p, q, t))).collect(),
+            },
             (_, b) => b.clone(),
         })
         .collect()
+}
+
+/// The value of a shader parameter at `t` of a glide (M7-07, ADR 0079): a float and a length go linearly, a color is
+/// mixed as the other colors are. An int and a bool jump to `b`.
+pub(crate) fn glide_value(a: &ShaderValue, b: &ShaderValue, t: f64) -> ShaderValue {
+    let lerp = |x: f32, y: f32| (f64::from(x) + (f64::from(y) - f64::from(x)) * t) as f32;
+    match (a, b) {
+        (ShaderValue::Float(x), ShaderValue::Float(y)) => ShaderValue::Float(lerp(*x, *y)),
+        (ShaderValue::Length(x), ShaderValue::Length(y)) => ShaderValue::Length(lerp(*x, *y)),
+        (ShaderValue::Color(c), ShaderValue::Color(d)) => ShaderValue::Color(mix(*c, *d, t)),
+        (_, b) => b.clone(),
+    }
 }
 
 /// A colour as the scene shows it: `#rrggbbaa`.
@@ -348,5 +373,39 @@ mod shader_tests {
         let (a, b) = (gloss(), gloss());
         assert!(same_shape(std::slice::from_ref(&a), std::slice::from_ref(&b)));
         assert_eq!(glide(std::slice::from_ref(&a), std::slice::from_ref(&b), 0.5), vec![b]);
+    }
+
+    /// Two shader paints of one file glide only when they are the same version of it: another version (another hash)
+    /// jumps (M7-07, ADR 0079).
+    #[test]
+    fn two_versions_of_one_file_jump() {
+        let other = PaintItem::Shader {
+            file: "gloss.wgsl".into(),
+            shader: Arc::new(
+                compile(
+                    "struct Params {\n    strength: f32,\n    tint: vec4f,\n}\n\
+                     fn paint(in: Input, p: Params) -> vec4f { return p.tint; }\n",
+                    Use::Paint,
+                )
+                .expect("a valid shader"),
+            ),
+            args: vec![
+                ("strength".into(), ShaderValue::Float(0.5)),
+                ("tint".into(), ShaderValue::Color([255, 0, 0, 128])),
+            ],
+        };
+        assert!(!same_shape(std::slice::from_ref(&gloss()), std::slice::from_ref(&other)), "another version jumps");
+        assert!(same_shape(std::slice::from_ref(&gloss()), std::slice::from_ref(&gloss())), "the same version glides");
+    }
+
+    /// The painter keeps the pointer it is given in logical pixels, at scale 2 too; the shader gets it as it is, and
+    /// the far-away value of a pointer off the surface comes from the paint of the box (M7-07, ADR 0079).
+    #[test]
+    fn the_pointer_is_kept_in_logical_pixels_at_scale_2() {
+        let mut fs = kachel_render::FontSystem::new();
+        let mut painter = kachel_render::paint::Painter::new(&mut fs, 100, 50, 2.0, [0; 4]).expect("a surface");
+        assert_eq!(painter.pointer(), None, "no pointer before a move");
+        painter.set_clock(0.0, Some((12.5, 7.0)));
+        assert_eq!(painter.pointer(), Some((12.5, 7.0)), "logical pixels at scale 2");
     }
 }

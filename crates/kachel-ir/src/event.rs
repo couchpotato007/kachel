@@ -714,6 +714,18 @@ impl<'a> Runtime<'a> {
             .min()
     }
 
+    /// Like `next_timer_due`, without the frame request of the render side (`request_frame`): it wakes a surface that
+    /// shows a shader reading the time, which is no motion (M7-07, ADR 0079).
+    pub fn next_timer_due_but_frames(&self) -> Option<i64> {
+        let sched = self.sched.borrow();
+        sched
+            .pending
+            .values()
+            .filter(|p| !matches!(&p.action, Action::Host { name, .. } if *name == WAIT_WAKE || *name == "frame"))
+            .map(|p| p.due)
+            .min()
+    }
+
     /// Wakes the loop after `delay` ms, so that a parked inspector `wait` is checked again (#122). A wake still waiting is
     /// replaced, so one wake is pending at a time.
     pub fn wake_for_wait(&mut self, delay: i64) {

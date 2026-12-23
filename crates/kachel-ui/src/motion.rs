@@ -15,6 +15,7 @@ use crate::paint::{self, PaintItem};
 use crate::style::node_has_modifier;
 use crate::style::{self, Computed, Easing, ModifierKind, State};
 use crate::{Kind, Node};
+use kachel_render::paint::ShaderValue;
 
 /// The interval between the frames of an animation in a headless run, in ms of fake time (ADR 0067).
 pub const FRAME_MS: i64 = 16;
@@ -171,6 +172,8 @@ impl Field {
 pub enum Value {
     Color([u8; 4]),
     Length(f32),
+    /// A float parameter of a shader (M7-07): a plain number, as the opacity is.
+    Float(f32),
 }
 
 impl Value {
@@ -180,6 +183,7 @@ impl Value {
         match self {
             Value::Color(color) => crate::style::hex(color),
             Value::Length(x) if matches!(field, Some(Field::Opacity | Field::Scale)) => x.to_string(),
+            Value::Float(x) => x.to_string(),
             Value::Length(x) => format!("{x}px"),
         }
     }
@@ -357,7 +361,7 @@ struct Spring {
 /// The coordinates of a value: the value itself for a length, the premultiplied OKLab channels for a colour.
 fn coords(value: Value) -> [f64; 4] {
     match value {
-        Value::Length(x) => [f64::from(x), 0.0, 0.0, 0.0],
+        Value::Length(x) | Value::Float(x) => [f64::from(x), 0.0, 0.0, 0.0],
         Value::Color(c) => premultiplied(c),
     }
 }
@@ -500,11 +504,13 @@ impl Clock {
 struct StackRun {
     mode: StackMode,
     clock: Option<Clock>,
-    args: Vec<(usize, &'static str, Clock)>,
+    args: Vec<(usize, String, Clock)>,
+    /// Reduce Motion (#124) holds for this run: a shader's length jumps (M7-07, ADR 0079).
+    reduced: bool,
 }
 
 /// The driver of an argument of a paint layer (M6-07c): the layer, the argument's name and its driver.
-type ArgDriver = (usize, &'static str, Driver);
+type ArgDriver = (usize, String, Driver);
 
 impl StackRun {
     /// The layers shown at `now`, each with its alpha. A glide shows the interpolated stack at full alpha; a fade shows the
@@ -530,7 +536,7 @@ impl StackRun {
 
     /// The clock of an argument `arg` of `layer`: its own, else the stack's. None when no clock runs for it.
     fn arg_clock(&self, layer: usize, arg: &str) -> Option<Clock> {
-        let own = self.args.iter().find(|(l, a, _)| *l == layer && *a == arg).map(|(_, _, clock)| *clock);
+        let own = self.args.iter().find(|(l, a, _)| *l == layer && a == arg).map(|(_, _, clock)| *clock);
         own.or(self.clock)
     }
 
@@ -543,6 +549,17 @@ impl StackRun {
         };
         match from {
             PaintItem::Fill(_) => one("color"),
+            PaintItem::Shader { args, .. } => {
+                let PaintItem::Shader { args: target, .. } = to else { unreachable!("a shader glides to a shader") };
+                let values = args.iter().zip(target).map(|((name, a), (_, b))| {
+                    let jumps = self.reduced && matches!(b, ShaderValue::Length(_));
+                    let p =
+                        if jumps { 1.0 } else { self.arg_clock(layer, name).map_or(1.0, |clock| clock.progress(now)) };
+                    (name.clone(), paint::glide_value(a, b, p))
+                });
+                let PaintItem::Shader { file, shader, .. } = from else { unreachable!("matched above") };
+                PaintItem::Shader { file: file.clone(), shader: shader.clone(), args: values.collect() }
+            }
             PaintItem::Border { .. } => {
                 let (PaintItem::Border { widths, .. }, PaintItem::Border { color, .. }) = (one("width"), one("color"))
                 else {
@@ -579,11 +596,12 @@ impl StackRun {
         let mut out = Vec::new();
         for (layer, (f, t)) in from.iter().zip(to).enumerate() {
             for arg in gliding_args(f) {
-                let Some((from_value, to_value)) = arg_values(f, t, arg) else { continue };
-                if from_value == to_value {
+                let Some((from_value, to_value)) = arg_values(f, t, &arg) else { continue };
+                // A length of a shader jumps under Reduce Motion (M7-07): no run is listed for it.
+                if from_value == to_value || (self.reduced && matches!(from_value, Value::Length(_))) {
                     continue;
                 }
-                let Some(clock) = self.arg_clock(layer, arg) else { continue };
+                let Some(clock) = self.arg_clock(layer, &arg) else { continue };
                 out.push(Animation {
                     field: None,
                     property: Cow::Owned(format!("paint[{layer}].{arg}")),
@@ -612,11 +630,20 @@ impl StackRun {
 }
 
 /// The arguments of a layer that glide (M6-07c, `elements::PAINT_ARGS`): a fill's color, a border's width and color.
-fn gliding_args(item: &PaintItem) -> &'static [&'static str] {
+fn gliding_args(item: &PaintItem) -> Vec<String> {
+    let names = |list: &[&str]| list.iter().map(|name| name.to_string()).collect();
     match item {
-        PaintItem::Fill(_) => &["color"],
-        PaintItem::Border { .. } => &["width", "color"],
-        PaintItem::Gradient { .. } | PaintItem::Shadow { .. } | PaintItem::Shader { .. } => &[],
+        PaintItem::Fill(_) => names(&["color"]),
+        PaintItem::Border { .. } => names(&["width", "color"]),
+        // The float, length and color parameters glide; an int and a bool jump (ADR 0079).
+        PaintItem::Shader { args, .. } => args
+            .iter()
+            .filter(|(_, value)| {
+                matches!(value, ShaderValue::Float(_) | ShaderValue::Length(_) | ShaderValue::Color(_))
+            })
+            .map(|(name, _)| name.clone())
+            .collect(),
+        PaintItem::Gradient { .. } | PaintItem::Shadow { .. } => Vec::new(),
     }
 }
 
@@ -632,6 +659,20 @@ fn arg_values(from: &PaintItem, to: &PaintItem, arg: &str) -> Option<(Value, Val
         (PaintItem::Border { widths: w, .. }, PaintItem::Border { widths: v, .. }, "width") => {
             Some((Value::Length(widest(w)), Value::Length(widest(v))))
         }
+        (PaintItem::Shader { args: a, .. }, PaintItem::Shader { args: b, .. }, _) => shader_arg_values(a, b, arg),
+        _ => None,
+    }
+}
+
+/// The values of a float, length or color parameter of two shader paints (M7-07). None for an int, a bool, or a name
+/// that is not in both.
+fn shader_arg_values(a: &[(String, ShaderValue)], b: &[(String, ShaderValue)], arg: &str) -> Option<(Value, Value)> {
+    let find =
+        |args: &[(String, ShaderValue)]| args.iter().find(|(name, _)| name == arg).map(|(_, value)| value.clone());
+    match (find(a)?, find(b)?) {
+        (ShaderValue::Float(x), ShaderValue::Float(y)) => Some((Value::Float(x), Value::Float(y))),
+        (ShaderValue::Length(x), ShaderValue::Length(y)) => Some((Value::Length(x), Value::Length(y))),
+        (ShaderValue::Color(c), ShaderValue::Color(d)) => Some((Value::Color(c), Value::Color(d))),
         _ => None,
     }
 }
@@ -790,10 +831,12 @@ fn start_stack(
     };
     let plain = prev.run.as_ref().is_none_or(|run| matches!(run.mode, StackMode::Glide { .. }));
     let items: Vec<PaintItem> = shown.iter().map(|(item, _)| item.clone()).collect();
-    if !reduced && plain && paint::same_shape(&items, target) {
-        let arg_clocks: Vec<(usize, &'static str, Clock)> = args
+    // Under Reduce Motion only a stack of shader paints glides (M7-07): its floats and colours glide, its lengths jump.
+    let shaders_only = target.iter().all(|item| matches!(item, PaintItem::Shader { .. }));
+    if plain && paint::same_shape(&items, target) && (!reduced || shaders_only) {
+        let arg_clocks: Vec<(usize, String, Clock)> = args
             .iter()
-            .filter_map(|(layer, arg, drive)| Some((*layer, *arg, clock_of(*drive, now, reduced)?)))
+            .filter_map(|(layer, arg, drive)| Some((*layer, arg.clone(), clock_of(*drive, now, reduced)?)))
             .collect();
         if stack_clock.is_none() && arg_clocks.is_empty() {
             return None;
@@ -802,6 +845,7 @@ fn start_stack(
             mode: StackMode::Glide { from: items, to: target.to_vec() },
             clock: stack_clock,
             args: arg_clocks,
+            reduced,
         });
     }
     let clock = stack_clock?;
@@ -812,6 +856,7 @@ fn start_stack(
         },
         clock: Some(clock),
         args: Vec::new(),
+        reduced: false,
     })
 }
 
@@ -841,10 +886,10 @@ fn paint_driver(node: &Node) -> Option<Driver> {
 /// The drivers of the arguments of the paint layers of a node (M6-07c): the `paint[K].ARG` motions, where a `hover` or
 /// `pressed` block's motion for an argument wins while the block holds.
 fn paint_arg_drivers(node: &Node) -> Vec<ArgDriver> {
-    fn put(out: &mut Vec<ArgDriver>, layer: usize, arg: &'static str, driver: Driver) {
-        match out.iter_mut().find(|(l, a, _)| *l == layer && *a == arg) {
+    fn put(out: &mut Vec<ArgDriver>, layer: usize, arg: &str, driver: Driver) {
+        match out.iter_mut().find(|(l, a, _)| *l == layer && a == arg) {
             Some(entry) => entry.2 = driver,
-            None => out.push((layer, arg, driver)),
+            None => out.push((layer, arg.to_string(), driver)),
         }
     }
     let all = &node.data.look.motions;
@@ -1624,7 +1669,7 @@ fn visit(
                 // An inherited colour is the parent's shown colour and runs nothing of its own.
                 let own = match fresh {
                     Value::Color(own) => own,
-                    Value::Length(_) => unreachable!("the text colour is a colour"),
+                    Value::Length(_) | Value::Float(_) => unreachable!("the text colour is a colour"),
                 };
                 Prop { target: Value::Color(parent_color.unwrap_or(own)), run: None }
             } else if reduced && !moves_under_reduced(field) {
@@ -2363,7 +2408,7 @@ mod spring_tests {
     fn length(p: &Prop, now: i64) -> f32 {
         match p.shown(now) {
             Value::Length(x) => x,
-            Value::Color(_) => panic!("a length"),
+            Value::Color(_) | Value::Float(_) => panic!("a length"),
         }
     }
 
@@ -2566,7 +2611,7 @@ mod stack_tests {
     fn an_argument_glides_under_its_own_driver() {
         let stack = Some(Driver::Tween { duration_ms: 400, easing: Easing::Linear, delay_ms: 0 });
         let fill = Driver::Tween { duration_ms: 100, easing: Easing::Linear, delay_ms: 0 };
-        let args: Vec<ArgDriver> = vec![(0, "color", fill)];
+        let args: Vec<ArgDriver> = vec![(0, "color".into(), fill)];
         let first = stack_frame(None, vec![PaintItem::Fill(RED), border(2.0, WHITE)], stack, &args, 0, false);
         let second = stack_frame(Some(&first), vec![PaintItem::Fill(BLUE), border(6.0, WHITE)], stack, &args, 0, false);
         let run = second.run.as_ref().expect("a glide runs");
@@ -2809,7 +2854,7 @@ mod advance_tests {
                     )],
                     vec![
                         (Site::Named("paint"), tween(400)),
-                        (Site::PaintArg { layer: 0, arg: "color", modifier: None }, tween(100)),
+                        (Site::PaintArg { layer: 0, arg: "color".into(), modifier: None }, tween(100)),
                     ],
                     Vec::new(),
                 ),

@@ -170,12 +170,28 @@ A file without parameters is `fn paint(in: Input) -> vec4f`, written `Shader(PAT
 - `pos`: the position in the box, in logical pixels from its top-left corner;
 - `size`: the size of the box in logical pixels;
 - `scale`: device pixels per logical pixel;
-- `time`: 0 for now (animation comes with #172);
-- `pointer`: far away from the surface for now (the pointer comes with #172).
+- `time`: the seconds since the surface was opened, from 0 again after 4096 s; 0 under Reduce Motion;
+- `pointer`: the pointer in logical pixels relative to the box, and (-10000, -10000) while it is not on the surface.
 
-Colours reach the shader premultiplied, and the element's opacity and rounded corners apply to the result. A shader
-paint does not glide yet: another file or other values are shown at once (#172). A change of the file while the shell
-runs is not watched yet (#173); an edit of the program that names it is reloaded.
+Only a shader that reads `in.time` keeps its surface drawing, and only while the surface is visible: a shader that
+does not read it leaves the surface at rest, and `settle` does not wait for the time. Only a shader that reads
+`in.pointer` is drawn again when the pointer moves; the other shaders get 0 for both.
+
+Colours reach the shader premultiplied, and the element's opacity and rounded corners apply to the result. A `~` on a
+`float`, `Length` or `Color` member glides, as a property does (ADR 0079); the path of its motion in `animations` is
+`paint[K].NAME`. Two shader paints of the same file glide into each other in a stack; an `int` or a `bool` member jumps.
+Under Reduce Motion the floats and colours glide, a length jumps, and a stack of shaders glides too. A change of the file
+while the shell runs is not watched yet (#173); an edit of the program that names it is reloaded.
+
+```kachel check
+component Pulse()
+  state lit = false
+  Box {
+    width = 120px, height = 60px, radius = 12px,
+    paint = [Shader("gloss.wgsl", {strength = if lit then 0.6 else 0.0 end ~ Smooth, tint = #38bdf8ff})],
+  }
+end
+```
 
 - E0336: a shader file cannot be read.
 - E0337: a WGSL error in a shader file.
