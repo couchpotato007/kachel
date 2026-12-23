@@ -55,11 +55,13 @@ component WindowButton({w})
   state hovering = false
   Row {
     id = "win-{w.id}", width = 160px, min_width = 32px, shrink = 1, height = 22px, radius = 3px, padding_x = 6px,
-    align = Center, size = 12px, color = #ffffffff,
+    align = Center, gap = 5px, size = 12px, color = #ffffffff,
     paint = window_paint(w, false) ~ Ease(120ms),
     hover = { paint = window_paint(w, true) },
     on_click = fn() niri.focus_window(w.id) end,
     on_hover = fn(h) hovering = h end,
+    -- The icon of the program stays when the button is narrow; the title shrinks first, to nothing (#181).
+    Box { id = "icon-{w.id}", width = 16px, height = 16px, shrink = 0, paint = [program_icon(w.app_id)] },
     Text { id = "title-{w.id}", text = shown_title(w), min_width = 0px, shrink = 1, grow = 1 },
     if hovering then
       Popup {
@@ -88,7 +90,8 @@ component WindowList({output})
   }
 end
 
--- The start button. A click opens it, and an open one keeps the pressed look; there is no menu yet (#181).
+-- The start button. A click opens the start menu, and an open one keeps the pressed look. A press on this button while
+-- the menu is open is the dismissal's press: the menu closes, and the press does not open it again (#181).
 component StartButton()
   state open = false
   Row {
@@ -99,6 +102,7 @@ component StartButton()
     on_click = fn() open = not open end,
     Box { width = 18px, height = 18px, paint = [Image("emblem.svg")] },
     Text { text = "Start", weight = 700, size = 15px },
+    if open then StartMenu { close = fn() open = false end } end,
   }
 end
 

@@ -35,11 +35,19 @@ opens it lives in the clock's component. A panel therefore has to be an element 
 5. **Placement, headless.** The panel sits in its output's rectangle (`positioner::place_panel`): on the left edge at
    `margin`, the middle column centred, the right edge at `width - margin`; top, middle and bottom the same way. It is
    placed in output coordinates, as its surface's `position` (the scene gives it as `position`).
+   *Changed in #181 (2026-12-23, decided by Claude, for review):* the rectangle is the output's free area, not the whole
+   output: the bars of the output take their height at their edge, and a panel with a positive `exclusive_zone` at
+   `TopCenter`, `BottomCenter`, `MiddleLeft` or `MiddleRight` takes that zone at its edge, as layer-shell defines it. The
+   panel being placed does not count its own zone; corner places and `Middle` reserve nothing. A bar is placed as before,
+   and a popup still uses the whole output.
 
 6. **Placement, Wayland.** A panel is a layer-shell surface on its output, in the same list as the bars: anchors from the
    position (`TopLeft` = top and left, `TopCenter` = top, `Middle` = none, and so on), `set_margin` on the anchored edges only,
    `set_size` from the panel's size, `set_exclusive_zone` from `exclusive_zone`, and the keyboard interactivity of the mode.
    The compositor places it, so headless and niri agree by the same anchors and margins.
+   *Changed in #181 (2026-12-23, decided by Claude, for review):* headless now places a panel in the same free area as
+   point 5 describes, which is where the compositor puts a layer surface with exclusive zone 0 beside the bars. The sway
+   test already asserted this (the panel 8 px below the bar), so headless and sway agree now.
 
 7. **Exclusive zone.** `exclusive_zone` is 0 by default, so a panel reserves no space and moves no window. A positive value
    reserves it at its anchored edge, as the bars do.

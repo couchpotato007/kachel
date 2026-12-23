@@ -1,0 +1,44 @@
+# Closed at rest: no panel of the menu is open.
+step:rest_tree . surfaces.panel-1 = absent
+
+# The start button opens the menu: the panel sits at the bottom left of DP-1, on the bar. Its bottom edge is the
+# bar's top edge, 720 - 30 = 690, and it is 324 x 296 px, so its top is at 690 - 296 = 394. 90 ms into the 180 ms
+# `starting` effect of the panel, the effect is half-way (progress 0.5).
+step:start_mid_tree . surfaces.panel-1.position = {"x": 0, "y": 394}
+step:start_mid_tree #menu animations[0].property = "effect.amount"
+step:start_mid_tree #menu animations[0].kind = "tween"
+step:start_mid_tree #menu animations[0].progress = 0.5
+
+# At rest the card has its own effect at amount 1 (the picture as it is) and no animation is left.
+step:start_tree #menu effect.params.amount = 1.0
+step:start_tree #menu animations = absent
+step:start_state . state.open = true
+
+# The header, the five entries and the footer: the entry of Browser is the first, 40 px high, in the card's body.
+step:start_tree #menu-header bounds.h = 48.0
+step:start_tree #entry-firefox bounds.h = 40.0
+step:start_tree #entry-foot bounds.h = 40.0
+step:start_tree #menu-footer bounds.h = 28.0
+
+# A click on the first entry: niri gets the spawn of its argv, the menu closes, and its surface is still there while the
+# panel runs its 120 ms `exiting` effect.
+step:entry_log . . = [{"Spawn": {"command": ["firefox"]}}]
+step:entry_tree #menu animations[0].kind = "tween"
+step:entry_tree #menu animations[0].progress = 0.25
+step:entry_state . state.open = false
+
+# After the 120 ms the surface is gone.
+step:entry_gone . surfaces.panel-1 = absent
+
+# Escape on the open menu closes it, and the panel is gone 200 ms later.
+step:esc_tree . surfaces.panel-2 = absent
+step:esc_state . state.open = false
+
+# A press on a window button closes the menu, and the press does nothing else: no focus request reaches niri.
+step:win_log . . = [{"Spawn": {"command": ["firefox"]}}]
+step:win_tree . surfaces.panel-3 = absent
+step:win_tree #win-1 props.paint[0].Gradient[1][0] = "#163f94ff"
+
+# A press on the start button while the menu is open closes it, and it does not open again.
+step:again_tree . surfaces.panel-4 = absent
+step:again_state . state.open = false

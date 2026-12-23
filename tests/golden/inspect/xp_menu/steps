@@ -1,0 +1,44 @@
+# The start menu of DP-1 (1280 x 720, the bar 30 px at its bottom edge): closed at rest, a click on the start button
+# opens it, a click on an entry starts its program through niri and closes it, Escape and a press elsewhere close it.
+rest_tree: inspect --socket {socket} --json tree
+# A click on the start button opens the menu. 90 ms in, the panel is half-way through its `starting` effect
+# (Ease 180 ms).
+start_click: inspect --socket {socket} click surface=bar-DP-1 node=0/0/0/0
+start_90: advance 90ms
+start_mid_tree: inspect --socket {socket} --json tree surface=panel-1
+start_mid_shot: inspect --socket {socket} screenshot surface=panel-1 --out xp-menu-mid.png
+start_settle: settle
+start_tree: inspect --socket {socket} --json tree surface=panel-1
+start_shot: inspect --socket {socket} screenshot surface=panel-1 --out xp-menu-rest.png
+start_state: inspect --socket {socket} --json state.get path=Taskbar/StartButton
+# A click on the first entry (Browser, `firefox`) gives niri the spawn; the menu closes: its panel runs the 120 ms
+# `exiting` effect and keeps its surface until it has run.
+entry_click: inspect --socket {socket} click surface=panel-1 node=0/0/1/0/0
+entry_log: inspect --socket {socket} --json fake.log service=niri
+entry_30: advance 30ms
+entry_tree: inspect --socket {socket} --json tree surface=panel-1
+entry_200: advance 170ms
+entry_gone: inspect --socket {socket} --json tree
+entry_state: inspect --socket {socket} --json state.get path=Taskbar/StartButton
+# Reopen, and Escape on the menu closes it through its on_dismiss.
+reopen_click: inspect --socket {socket} click surface=bar-DP-1 node=0/0/0/0
+reopen_settle: settle
+esc_key: inspect --socket {socket} --json key surface=panel-2 key=Escape
+esc_200: advance 200ms
+esc_tree: inspect --socket {socket} --json tree
+esc_state: inspect --socket {socket} --json state.get path=Taskbar/StartButton
+# Reopen, then a press on a window button of the bar: it is another surface's press, so it closes the menu and is
+# consumed. The window is not focused: fake.log keeps only the spawn.
+reopen2_click: inspect --socket {socket} click surface=bar-DP-1 node=0/0/0/0
+reopen2_settle: settle
+win_click: inspect --socket {socket} click surface=bar-DP-1 node=0/0/1/0/0/0
+win_200: advance 200ms
+win_log: inspect --socket {socket} --json fake.log service=niri
+win_tree: inspect --socket {socket} --json tree
+# Open, then a press on the start button while it is open: the press closes the menu and does not open it again.
+reopen3_click: inspect --socket {socket} click surface=bar-DP-1 node=0/0/0/0
+reopen3_settle: settle
+again_click: inspect --socket {socket} click surface=bar-DP-1 node=0/0/0/0
+again_200: advance 200ms
+again_tree: inspect --socket {socket} --json tree
+again_state: inspect --socket {socket} --json state.get path=Taskbar/StartButton

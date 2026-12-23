@@ -1,0 +1,53 @@
+import "kachel/niri"
+
+-- The start menu (#181): a panel above the taskbar with a header, one entry per program of `programs.kl`, and a footer.
+-- It opens and closes with `unfold.wgsl`, an effect of the panel: the picture rises from the bottom edge while it
+-- appears, and the panel keeps its surface while its `exiting` effect runs.
+
+-- One entry of the menu: its icon and its name. A click starts the program through niri (ADR 0082) and closes the menu;
+-- the pointer over it shows the blue of the selection with white text.
+component MenuEntry({entry, close})
+  Row {
+    id = "entry-{entry.app_id}", height = 40px, align = Center, gap = 10px, padding_x = 10px, size = 13px,
+    color = #1f2937ff,
+    hover = { paint = [Fill(#2f71cdff)], color = #ffffffff },
+    on_click = fn() niri.spawn(entry.command); close() end,
+    Box { width = 32px, height = 32px, shrink = 0, paint = [program_icon(Some(entry.app_id))] },
+    Text { text = entry.name },
+  }
+end
+
+-- The start menu, opened by the start button and closed by `close`: an entry is started, Escape is pressed, or a press
+-- lands elsewhere (`on_dismiss`). The card is 300 px wide, with a 12 px clear margin on its top, left and right for its
+-- shadow; its bottom edge is the panel's, which sits on the bar. Its header and footer have no paint of their own: the
+-- card's gradient covers the whole height, and its round corners with it.
+component StartMenu({close})
+  Panel {
+    id = "menu", position = BottomLeft, keyboard = OnDemand, on_dismiss = close,
+    padding_top = 12px, padding_right = 12px, padding_left = 12px, padding_bottom = 0px,
+    effect = Shader("unfold.wgsl", {amount = 1.0}),
+    starting = { effect = Shader("unfold.wgsl", {amount = 0.0}) ~ Ease(180ms) },
+    exiting = { effect = Shader("unfold.wgsl", {amount = 0.0}) ~ Ease(120ms) },
+    -- The 1 px at its sides keeps the white body off the border.
+    Column {
+      id = "card", width = 300px, align = Stretch, radius = 8px, padding_x = 1px,
+      paint = [
+        Shadow({x = 0px, y = 4px, blur = 12px, spread = -2px, color = #0000005a}),
+        Gradient(Down, [#3a74dcff, #245edbff, #1941a5ff]),
+        Border(1px, #0a4f8fff),
+      ],
+      Row {
+        id = "menu-header", height = 48px, align = Center, gap = 8px, padding_x = 10px, color = #ffffffff,
+        Box { width = 32px, height = 32px, shrink = 0, paint = [Image("emblem.svg")] },
+        Text { text = "Kachel", weight = 700, size = 16px },
+      },
+      Column {
+        id = "menu-body", padding = 4px, align = Stretch, paint = [Fill(#ffffffff)],
+        for entry in menu_entries() key entry.app_id do
+          MenuEntry { entry = entry, close = close },
+        end,
+      },
+      Box { id = "menu-footer", height = 28px },
+    },
+  }
+end

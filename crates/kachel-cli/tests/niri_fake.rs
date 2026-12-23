@@ -29,6 +29,28 @@ const FAKE: &str = r#"{
 }"#;
 
 #[test]
+fn a_spawn_is_recorded_by_the_fake_with_its_argv() {
+    for backend in BACKENDS {
+        let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("niri_fake_spawn_{backend}"));
+        fs::create_dir_all(&dir).expect("a directory");
+        fs::write(dir.join("main.kl"), "import \"kachel/niri\"\n\npub fn main()\n  niri.spawn([\"foot\"])\nend\n")
+            .expect("the program is written");
+        fs::write(dir.join("fake.json"), FAKE).expect("the fake is written");
+        let log = dir.join("actions.jsonl");
+        // The log is appended to, so each test run starts from an empty one.
+        let _ = fs::remove_file(&log);
+        let output = common::kachel()
+            .args(["run", &flag(backend), "--fake", "niri=fake.json", "--fake-log", "actions.jsonl", "main.kl"])
+            .current_dir(&dir)
+            .output()
+            .expect("kachel runs");
+        assert!(output.status.success(), "{backend}: the run succeeds: {}", String::from_utf8_lossy(&output.stderr));
+        let recorded = fs::read_to_string(&log).expect("the log exists");
+        assert_eq!(recorded, "{\"Spawn\":{\"command\":[\"foot\"]}}\n", "{backend}: the spawn is logged");
+    }
+}
+
+#[test]
 fn an_action_called_from_a_handler_is_recorded_by_the_fake() {
     for backend in BACKENDS {
         let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("niri_fake_log_{backend}"));

@@ -1,0 +1,5 @@
+import "kachel/niri"
+
+pub fn main()
+  niri.spawn([])
+end

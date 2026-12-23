@@ -33,6 +33,16 @@ step:start #title-3 props.text = "terminal"
 step:start #title-4 props.text = "Untitled"
 step:start #title-5 props.text = "日本語 😀"
 
+# Icons (#181): a window of a known program has its icon, 16 px at the left of the button, 6 px in from its edge, centred
+# vertically (the title starts after the 5 px gap). `code` is known (win-2, the editor icon); `notes` (win-1) is not,
+# `terminal` (win-3, not in the program list) is not, and win-4 has no app_id at all: each of those has the default icon.
+step:start #icon-1 bounds = {"x": 108, "y": 7, "w": 16, "h": 16}
+step:start #icon-1 props.paint[0].Image.file = "icons/window.svg"
+step:start #icon-2 props.paint[0].Image.file = "icons/editor.svg"
+step:start #icon-3 props.paint[0].Image.file = "icons/window.svg"
+step:start #icon-4 props.paint[0].Image.file = "icons/window.svg"
+step:start #title-1 bounds.x = 129
+
 # The urgent window (#win-6) is orange: its first gradient colour is #e08a2b.
 step:start #win-6 props.paint[0].Gradient[1][0] = "#e08a2bff"
 
