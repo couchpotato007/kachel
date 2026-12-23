@@ -80,6 +80,8 @@ without shaders, images and fonts (#182, 1.1 MB more on sway, the cause not meas
 niri and its CPU is recorded, and the user accepts its look (#181). M7 is done except these checks.
 Measured by the user on niri (2026-12-23, ADR 0079): the same bar uses 47.2 MB with M7 and 43.7 MB with M6 (so the 26 MB no
 longer hold for M6 either), idle 0.0 to 0.1 % CPU, the calendar's slide 6.96 % CPU.
+The user accepted both numbers (budget 7 %) and the look and the smooth menu of `examples/xp` (#181). Still open: the
+2-second handler on niri, by eye with `examples/busy`.
 #85 (the JIT within 2x of C) stays open without a milestone.
 
 ## M1 and M2 done

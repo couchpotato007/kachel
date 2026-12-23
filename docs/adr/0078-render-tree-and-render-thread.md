@@ -21,7 +21,8 @@ them and never waits for the program. The GPU only paints.
    need the shown values.
 4. **Budget, on the user's niri:** the sample bar idles at 0.0 % CPU and stays at about 24 MB VmRSS (26 MB measured in M6-13); the calendar's slide stays
    under 5 % CPU. The cost of the presents is measured first. If it rules out the 5 %, the budget goes back to the user.
-   For M6 the user raised it to 7 % (2026-12-22, #144).
+   For M6 the user raised it to 7 % (2026-12-22, #144). **Decided by the user (2026-12-23, #182):** 7 % stays the budget for M7
+   (measured: 6.96 %), and the memory of M7 on niri is accepted: 47.2 MB for the bar that takes 43.7 MB with M6 (ADR 0079).
 
 ## Details (proposed)
 - The render tree holds no program values and no closures. An event that has a handler goes back to the program as a node
