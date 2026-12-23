@@ -670,3 +670,136 @@ end
     let refused = generate(&p, &only(&p)).expect_err("it is not compiled");
     assert_eq!(refused[0].message, "a recursion whose types grow cannot run on the GPU");
 }
+
+/// A paint whose shader function hands the whole input to a helper (ADR 0083, #193). The helper's body decides what it
+/// reads.
+fn with_helper(helper: &str, body: &str) -> String {
+    format!(
+        "{helper}
+
+fn gloss(input, p: {{strength: float, tint: Vec4}})
+  {body}
+end
+
+component Gloss()
+  Box {{ paint = [Shader(gloss, {{strength = 0.5, tint = #38bdf8ff}})] }}
+end
+"
+    )
+}
+
+#[test]
+fn a_helper_given_the_whole_input_that_reads_only_pos_does_not_read_time() {
+    let src = with_helper(
+        "fn spot(i: ShaderInput)
+  i.pos
+end",
+        "let q = spot(input)
+  p.tint * (p.strength * q.x)",
+    );
+    let p = program("helper_pos", &src);
+    let text = generate(&p, &only(&p)).expect("the subset holds");
+    assert!(text.contains("in.pos"), "{text}");
+    assert!(!text.contains("in.time") && !text.contains("in.pointer"), "{text}");
+    check(&text, &only(&p), &p).expect("naga accepts the text");
+}
+
+#[test]
+fn a_helper_given_the_whole_input_that_reads_time_counts_it() {
+    let src = with_helper(
+        "fn wave(i: ShaderInput)
+  vec2(i.time, 0.0)
+end",
+        "p.tint * (p.strength * wave(input).x)",
+    );
+    let p = program("helper_time", &src);
+    let text = generate(&p, &only(&p)).expect("the subset holds");
+    assert!(text.contains("in.time"), "{text}");
+    assert!(!text.contains("in.pointer"), "{text}");
+}
+
+#[test]
+fn a_helper_given_the_time_as_a_float_counts_it_at_the_caller() {
+    let src = with_helper(
+        "fn fade(t)
+  t * 2.0
+end",
+        "p.tint * (p.strength * fade(input.time))",
+    );
+    let p = program("helper_float", &src);
+    let text = generate(&p, &only(&p)).expect("the subset holds");
+    assert!(text.contains("in.time"), "{text}");
+    assert!(!text.contains("in.pointer"), "{text}");
+}
+
+#[test]
+fn a_helper_that_reads_the_pointer_counts_it() {
+    let src = with_helper(
+        "fn near(i: ShaderInput)
+  i.pointer
+end",
+        "p.tint * (p.strength * near(input).x)",
+    );
+    let p = program("helper_pointer", &src);
+    let text = generate(&p, &only(&p)).expect("the subset holds");
+    assert!(text.contains("in.pointer"), "{text}");
+    assert!(!text.contains("in.time"), "{text}");
+}
+
+#[test]
+fn a_destructuring_let_of_the_input_that_names_time_counts_it() {
+    let src = with_helper("", "let {time} = input\n  p.tint * (p.strength * time)");
+    let p = program("let_time", &src);
+    let text = generate(&p, &only(&p)).expect("the subset holds");
+    assert!(text.contains("in.time"), "{text}");
+    assert!(!text.contains("in.pointer"), "{text}");
+}
+
+#[test]
+fn a_match_that_destructures_the_input_and_names_pointer_counts_it() {
+    let src = with_helper(
+        "",
+        "match input
+    {pointer} => p.tint * (p.strength * pointer.x)
+  end",
+    );
+    let p = program("match_pointer", &src);
+    let text = generate(&p, &only(&p)).expect("the subset holds");
+    assert!(text.contains("in.pointer"), "{text}");
+    assert!(!text.contains("in.time"), "{text}");
+}
+
+#[test]
+fn a_comparison_of_the_whole_input_reads_all_its_fields() {
+    let src = "fn gloss(input: ShaderInput)
+  var copy = input
+  copy.pos = vec2(1.0, 2.0)
+  vec4(if copy == input then 1.0 else 0.0 end, 0.0, 0.0, 1.0)
+end
+
+component Gloss()
+  Box { paint = [Shader(gloss)] }
+end
+";
+    let p = program("input_equal", src);
+    let text = generate(&p, &only(&p)).expect("the subset holds");
+    for field in ["in.pos", "in.size", "in.time", "in.pointer", "in.scale"] {
+        assert!(text.contains(field), "{field}: {text}");
+    }
+}
+
+#[test]
+fn a_parameter_written_as_color_or_length_takes_a_value_of_that_type() {
+    let src = "fn gloss(input, p: {edge: Length, tint: Color})
+  if input.pos.x < float(p.edge) then vec4(p.tint) else vec4(0.0, 0.0, 0.0, 1.0) end
+end
+
+component Gloss()
+  Box { paint = [Shader(gloss, {edge = 3px ~ Linear(100ms), tint = #ff000080 ~ Linear(100ms)})] }
+end
+";
+    let p = program("written_types", src);
+    let shader = only(&p);
+    let text = generate(&p, &shader).expect("the subset holds");
+    check(&text, &shader, &p).expect("naga accepts the text");
+}

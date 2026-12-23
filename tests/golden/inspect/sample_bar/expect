@@ -78,3 +78,12 @@ step:clock_tree . surfaces.bar-DP-1.root.children[0].children[1].children[0].chi
 step:tooltip_tree . surfaces.popup-1.parent = "bar-DP-1"
 step:tooltip_tree . surfaces.popup-1.position = {"x": 1727, "y": 24}
 step:tooltip_tree . surfaces.popup-1.grab = false
+# The Kachel demo box has a stronger glow on hover (ADR 0083, #193): its strength glides from 0.6 to 1.0 over 300 ms
+# with Ease. 100 ms in it is a third of the way, at 0.78; once it has settled the box keeps its own 0.6 and the hover
+# paint says 1.0.
+step:demo_100_tree #kachel-demo animations[0].property = "paint[1].strength"
+step:demo_100_tree #kachel-demo animations[0].progress = 0.333
+step:demo_100_tree #kachel-demo paint_shown[1].layer.Shader.params.strength = 0.78
+step:demo_400_tree #kachel-demo animations = absent
+step:demo_400_tree #kachel-demo props.paint[1].Shader.params.strength = 0.6
+step:demo_400_tree #kachel-demo modifiers[0].props.paint[1].Shader.params.strength = 1.0

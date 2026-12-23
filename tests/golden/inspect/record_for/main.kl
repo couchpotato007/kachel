@@ -2,6 +2,16 @@ import "kachel/shell"
 
 -- `record` with `for` (#187): one click on `switch` turns `lit` on, and the strength of the `gloss` shader glides from 0 to 1 in
 -- 200 ms (a linear curve). The `clock` box draws a shader that reads the time, so the surface never rests.
+-- The strength of `kgloss` is a Kachel function's argument, and glides as `gloss` does (ADR 0083).
+fn glint(input, p: {strength: float, tint: Vec4})
+  let k = 1.0 - input.pos.y / input.size.y
+  p.tint * (p.strength * k)
+end
+
+fn pulse(input)
+  vec4(input.time / 4096.0, 0.0, 0.0, 1.0)
+end
+
 component Bar({output})
   state lit = false
   Row { padding = 4px, gap = 4px, align = Center, paint = [Fill(#0f172aff)],
@@ -16,7 +26,15 @@ component Bar({output})
         tint = #ffffffff,
       })],
     },
+    Box {
+      id = "kgloss", width = 120px, height = 30px,
+      paint = [Shader(glint, {
+        strength = if lit then 1.0 else 0.0 end ~ Linear(200ms),
+        tint = #ffffffff,
+      })],
+    },
     Box { id = "clock", width = 40px, height = 20px, paint = [Shader("time.wgsl")] },
+    Box { id = "kclock", width = 40px, height = 20px, paint = [Shader(pulse)] },
   }
 end
 

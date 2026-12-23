@@ -2,9 +2,17 @@ import "kachel/shell"
 
 -- A shader that reads `in.time` (M7-07, ADR 0079): its surface keeps drawing while it is visible, and `settle` does not
 -- wait for it. The `clock` box paints with it.
+
+-- A Kachel function that reads `input.time` (ADR 0083): its surface keeps drawing like the WGSL one (ADR 0079).
+fn pulse(input)
+  vec4(input.time / 4096.0, 0.0, 0.0, 1.0)
+end
+
 component Bar({output})
   Row { padding = 4px, paint = [Fill(#0f172aff)],
     Box { id = "clock", width = 40px, height = 20px, paint = [Shader("time.wgsl")] },
+    -- The same with a Kachel function: it keeps drawing too.
+    Box { id = "kclock", width = 40px, height = 20px, paint = [Shader(pulse)] },
   }
 end
 

@@ -25,6 +25,8 @@ end
   of a paint written directly in a `paint` list. Anywhere else it is `E0327`. It binds loosest of all operators, so an `if`
   or a pipe needs no parentheses, and it does not chain.
 - A `Length`, a `float`, a `Color` and a paint stack glide; any other property with a `~` is `E0335`.
+- On an argument of a `Shader`, WGSL or Kachel, `~` glides a `float`, a `Length` or a `Color`; a vector argument is
+  `E0327` (ADR 0083).
 - The first value never animates. A value without a `~` jumps.
 - A color, an opacity, a transform and a paint change paint only: the layout of the last frame is reused
   (`layout: reused`). A length (`width`, `padding`, `gap`, `size`, ...) lays out again on every frame of its glide.

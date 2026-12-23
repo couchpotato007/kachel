@@ -174,6 +174,7 @@ the layout, a border neither: `padding` makes the room.
 | `BorderTop`, `BorderRight`, `BorderBottom`, `BorderLeft` `(width, color)` | a border on one side |
 | `Shadow({x, y, blur, spread, color})` | a shadow outside the box; nothing of it shows under the box |
 | `Shader(PATH)`, `Shader(PATH, PARAMS)` | the box drawn by a WGSL file, with its parameters (ADR 0079) |
+| `Shader(NAME)`, `Shader(NAME, PARAMS)` | the box drawn by a Kachel function, with its parameters (ADR 0083) |
 
 - The `Direction` of a gradient is `Up`, `Down`, `ToLeft`, `ToRight`, `ToTopLeft`, `ToTopRight`, `ToBottomLeft` or
   `ToBottomRight`.
@@ -287,6 +288,30 @@ The input has three forms: an open `input` (each field the body reads has its ty
 type, is E0345 at the read. A `Length` arrives as a `float` in logical pixels, a `Color` as a `Vec4`, a vector as itself.
 A `~` glides a `float`, a `Length` or a `Color` argument; on a vector it is E0327. The parameters are checked where the call
 is written: a missing or wrong one is E0338, a function of another shape is E0345.
+
+A helper of the function reads `time` and `pointer` as the function does (ADR 0083, #193): a helper that is given the
+whole `input` and reads only `pos` leaves the surface at rest, and one that reads `input.time` keeps it drawing, as
+does a read in a pattern such as `let {time} = input`. Two paints of one function glide into each other in a stack, as
+two of one file do; two of one function with other parameter types cross-fade. An edit of the function or of a helper
+it calls, also in another package, is a reload with the state kept, like any edit of the program. A faulty one (E0345,
+E0346, or a type error) keeps the running look, prints its diagnostic and shows it in `reload.status`, until a good
+version is saved.
+
+A helper that reads the time keeps the surface drawing, as the function does:
+
+```kachel check
+fn tick(input)
+  input.time
+end
+
+fn pulse(input)
+  vec4(tick(input), 0.0, 0.0, 1.0)
+end
+
+component Clock()
+  Box { width = 40px, height = 20px, paint = [Shader(pulse)] }
+end
+```
 
 ```kachel check
 fn gloss(input, p: {strength: float, tint: Vec4})

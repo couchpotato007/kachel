@@ -108,7 +108,9 @@ vector (`VECTOR_FORMS` in `kachel-std`, E0344), and `math.noise` (ADR 0084, guid
 text is shown by `kachel dump --stage=wgsl`, refusals are E0345 (shape of the function) and E0346 (outside of the GPU subset);
 the prelude has `ShaderInput` and `EffectInput` (ADR 0083, guide `styles.md`, golden `render/kachel_shaders`).
 #192 (M8-08): the whole GPU subset: `var`, `while`, `for`, `match`, tuples, enums without a payload, `==`, `math.noise`; every
-form is compared with the CPU (`render/kachel_shader_forms`, ADR 0083). Next: #193.
+form is compared with the CPU (`render/kachel_shader_forms`, ADR 0083).
+#193 (M8-09): Kachel shaders glide, follow the time and the pointer (also through helpers) and reload with the state kept
+(ADR 0083, `inspect/shader_motion`, `tests/hot_reload.rs`). Next: #194.
 
 ## M1 and M2 done
 M2 "First bar" (spec issue #16, tickets #17–#32) is done and merged into `main` (PR #33, integration branch `m2-first-bar`;

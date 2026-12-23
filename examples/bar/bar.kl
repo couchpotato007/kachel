@@ -48,8 +48,10 @@ component Workspaces({output})
       WorkspaceButton { ws = ws },
     end,
     -- The Kachel demo: a box painted by the function `highlight` (after the workspaces, so the clock keeps its place).
+    -- Hover: the same box with a stronger glow. The strength glides on the hover motion (ADR 0083, #193).
     Box { id = "kachel-demo", width = 60px, height = 22px, radius = 6px, paint = [Fill(#334155ff),
-      Shader(highlight, {strength = 0.6, tint = #38bdf8ff})] },
+      Shader(highlight, {strength = 0.6, tint = #38bdf8ff})],
+      hover = { paint = [Fill(#334155ff), Shader(highlight, {strength = 1.0, tint = #38bdf8ff})] ~ Ease(300ms) } },
   }
 end
 

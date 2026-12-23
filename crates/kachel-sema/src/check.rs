@@ -5289,7 +5289,9 @@ impl<'a> Checker<'a> {
             let label = field.name.name.clone();
             let index = expected.iter().position(|(n, _)| *n == label);
             let want = index.map(|i| self.shallow(&expected[i].1));
-            if let (Some(Ty::Float | Ty::Vec(4)), ExprKind::Motion { .. }) = (&want, &field.value.kind) {
+            if let (Some(Ty::Float | Ty::Length | Ty::Color | Ty::Vec(4)), ExprKind::Motion { .. }) =
+                (&want, &field.value.kind)
+            {
                 self.motion_args.insert(field.value.id.0);
             }
             let found = self.expr(&field.value);
@@ -5350,7 +5352,9 @@ impl<'a> Checker<'a> {
                             self.unify(&w, &m, &reason);
                             true
                         } else {
-                            w == m
+                            // A parameter written as `Length` or `Color` takes a value of that type, not one of its
+                            // GPU type.
+                            w == m || (matches!(w, Ty::Length | Ty::Color) && w == shown)
                         }
                     }
                     None => false,
@@ -5416,8 +5420,16 @@ impl<'a> Checker<'a> {
         // The parameters are the GPU types the function takes, in its record's order (a `Length` argument is a
         // `float` for a `float` parameter; the value's own type stays in `args`). The function's `p` is the record of them,
         // so a generic `p` is fixed by the call (B2).
-        let takes: Vec<(String, Ty)> =
-            expected.iter().map(|(n, t)| (n.clone(), Self::gpu_type(&self.shallow(t)).unwrap_or(Ty::Float))).collect();
+        // A parameter written as `Length` or `Color` keeps that type in the function's `p` (ADR 0083); the GPU takes it
+        // as a float or as four of them.
+        let takes: Vec<(String, Ty)> = expected
+            .iter()
+            .map(|(n, t)| {
+                let t = self.shallow(t);
+                let kept = matches!(t, Ty::Length | Ty::Color);
+                (n.clone(), if kept { t } else { Self::gpu_type(&t).unwrap_or(Ty::Float) })
+            })
+            .collect();
         if params.len() == 2 {
             let reason = Reason { span: e.span.clone(), origin: None, desc: "the parameters of the shader" };
             self.unify(&params[1], &Ty::Record(takes.clone(), None), &reason);
