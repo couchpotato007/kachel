@@ -628,6 +628,8 @@ stale tree is refused (ideas from the rune framework, `.scratch/recherche.md`). 
 - **Command line.** The commands and flags stay as they are and are parsed with clap: `--help` for each command, `--version`, errors
   that name the argument and suggest a similar one. A malformed command line stays E0024 with exit code 2.
   `kachel completions bash|zsh|fish` prints the completions of a shell.
+  Growth: the stripped release binary (`cargo build --release -p kachel-cli`, then `strip`) grows from 30,809,704 bytes
+  (M8 before #185) to 31,602,184 bytes with clap, +792,480 bytes (+2.6 %).
 
 ## 12. Shell domain after M2 (provisional)
 

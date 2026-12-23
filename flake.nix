@@ -77,6 +77,11 @@
             pkgs.wtype
             # A fast linker for the debug and test binaries (about 30 MB each).
             pkgs.mold
+            # The shells that load the completions of `kachel completions` in the suite (tests/usage.rs). The bash of
+            # `mkShell` is built without programmable completion, so it has no `complete`.
+            pkgs.bashInteractive
+            pkgs.zsh
+            pkgs.fish
           ];
           # wgpu dlopens libvulkan and libwayland at run time.
           LD_LIBRARY_PATH = runtimeLibraries pkgs;

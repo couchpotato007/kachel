@@ -2833,9 +2833,10 @@ Corrected: make the directory readable, or move it out of the project.
 E0024: malformed command line
 
 `kachel` takes a subcommand, then its flags and arguments. A command line without a known subcommand, with a flag the
-subcommand does not take, or without a required argument prints E0024, then the usage, and exits with code 2. The
-same code is printed by `kachel explain CODE` for a code that is not registered (with exit code 1), and by
-`kachel inspect screenshot` without `--out`.
+subcommand does not take, or without a required argument prints E0024, then the parser's message, which names the
+argument (a mistyped one with a similar argument), and its usage, and exits with code 2. The same code is printed by
+`kachel explain CODE` for a code that is not registered (with exit code 1), and by `kachel inspect screenshot` without
+`--out`.
 
 Wrong: `chek` is not a subcommand.
 

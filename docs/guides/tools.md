@@ -114,3 +114,16 @@ Every generation of a hot reload writes to the same file.
 `$WAYLAND_DISPLAY` with a real clock and also reports the shell's CPU percent. RUN_ARGS go to `kachel run`. The output has one
 line for the `slide` frames (those that present a panel) and one for `all` frames: count, median, p95 and max of `cpu_us` and
 `wall_us`, and the panel layouts that were `full` and `reused`. The script needs only bash, awk and sed.
+
+## Command line: help, version, errors, completions
+
+`kachel --help` lists the commands, and `kachel COMMAND --help` lists the arguments of one command with a description; both
+exit with 0. `kachel --version` prints the version. A command line that clap refuses prints E0024, then clap's message, which
+names the argument (a mistyped flag comes with a similar one, such as `'--json'`), and the usage, and exits with code 2.
+`kachel explain E0024` tells the rest.
+
+`kachel completions bash|zsh|fish` prints the completion script of a shell. Install it once per shell:
+
+- bash: `kachel completions bash > ~/.local/share/bash-completion/completions/kachel`
+- zsh: `kachel completions zsh > "${fpath[1]}/_kachel"`, into a directory of `fpath`; the shell then loads it with `compinit`
+- fish: `kachel completions fish > ~/.config/fish/completions/kachel.fish`

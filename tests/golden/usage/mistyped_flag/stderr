@@ -1,0 +1,7 @@
+error[E0024]: unexpected argument '--jsn' found
+
+  tip: a similar argument exists: '--json'
+
+Usage: kachel check --json <PATH>...
+
+For more information, try '--help'.

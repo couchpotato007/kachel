@@ -1,0 +1,23 @@
+Renders one component of PATH to a PNG file
+
+Usage: kachel render [OPTIONS] --component <NAME> --size <WxH> --out <FILE.png> <PATH>
+
+Arguments:
+  <PATH>  The file that holds the component
+
+Options:
+      --json                    Prints the report as JSON
+      --backend <BACKEND>       The execution backend: the JIT by default, the interpreter, or both compared [possible values: interp, jit, both]
+      --component <NAME>        The component to render
+      --props <JSON>            The props of the component, as JSON [default: {}]
+      --state <PATH.NAME=JSON>  The state of an instance, as PATH.NAME=JSON (repeatable)
+      --size <WxH>              The size of the surface, as WxH
+      --out <FILE.png>          The PNG file to write
+      --scale <N>               The scale of the surface (a positive number)
+      --background <COLOR>      The background colour, as #RRGGBB or #RRGGBBAA
+      --fake <SERVICE=FILE>     Answers the service SERVICE with the fake of FILE (repeatable)
+      --fake-log <FILE>         Writes the calls of the fakes to FILE
+      --advance <MS>            Advances the fake clock by MS milliseconds before the picture
+      --at <DURATION>           Advances the fake clock to DURATION before the picture, such as `150ms` or `2s`
+      --settle                  Lets the animations settle before the picture
+  -h, --help                    Print help
