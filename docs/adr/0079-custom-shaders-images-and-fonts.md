@@ -119,6 +119,25 @@ fn paint(in: Input, p: Params) -> vec4f {
 - An image that no surface shows is freed with the next frame. A failed one is warned about once per path, until the file changes.
 - **SVG** is rasterised at the shown size in device pixels. While the size glides, the last raster is stretched, and it is made
   again when the size rests, or when the shown side is over twice the raster's. The rasteriser is chosen in M7-11 (#176).
+- **Chosen in #175** (decided by Claude, for review):
+  - The decoder is the crate `kachel-image`, shared by the checker and the renderer. `decode` gives a `Picture` of premultiplied
+    RGBA8 with a hash of its pixels; only PNG is read, and anything else is "not a PNG image". A fixed path is decoded by the
+    checker and the same picture is drawn, so what is checked is what is shown. A computed path is read by the loader `Images`,
+    the one type that #177 changes.
+  - The call takes `Image(PATH)` alone or with its options record; the options are `slice` and `fit`, and `fit` names the
+    variants of `Fit`. A `Stretch` in `fit` is looked up in `Fit` first (see above).
+  - The geometry is one function of the box, the picture's size, `fit` and `slice`: without a slice one piece placed by `fit`,
+    with a slice nine pieces. A slice is reduced per axis to half of the box and to half of the picture; the screen corner is
+    in logical pixels and the source corner in picture pixels.
+  - The drawing is one draw per piece. The sample of a piece is clamped to its own part of the picture, inset by half a texel of
+    the mip level the hardware picks, so a slice border does not bleed at the level that is sampled. Mip levels are made on the
+    CPU by averaging 2 x 2 premultiplied pixels, rounding the sides down; the texture is uploaded once per picture.
+  - A picture's texture is kept per `Arc<Picture>` with a `Weak`, and freed by `free_layers` when no list holds the picture, as a
+    layer's texture is. Two `Command::Image` are equal when their pictures have the same hash.
+  - A picture over the device's texture size draws nothing and has no texture. The scene cannot know that size, so such a
+    picture stays `ready` in the scene (an open doubt).
+  - Two pictures of one path glide their `slice` in a stack, as a length of another paint does; another path cross-fades, and
+    under Reduce Motion the slice jumps.
 
 ## Details of fonts (M7, proposed)
 - `font` is a text value of type `string`, inherited like `color`. The name is the family name in the file, compared without regard to

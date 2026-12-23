@@ -4,6 +4,8 @@
 pub mod gpu;
 pub mod paint;
 
+mod image;
+
 pub use gpu::Gpu;
 pub use paint::{line_height, text_size, Command, DrawList, Measure, Painter};
 

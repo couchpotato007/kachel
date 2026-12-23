@@ -9,6 +9,7 @@ kachel-diag = { path = "../kachel-diag" }
 kachel-syntax = { path = "../kachel-syntax" }
 kachel-sema = { path = "../kachel-sema" }
 kachel-shader = { path = "../kachel-shader" }
+kachel-image = { path = "../kachel-image" }
 kachel-std = { path = "../kachel-std" }
 kachel-rt = { path = "../kachel-rt" }
 serde = { version = "1", features = ["derive"] }

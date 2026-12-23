@@ -18,6 +18,8 @@ pub struct Fact {
     pub deps: Vec<(Rc<str>, Vec<String>)>,
     /// The scope of a component node, `None` for every other node.
     pub scope: Option<Scope>,
+    /// The pictures of the `Image` paints in the props, by path, as the loader gave them (#175): the scene shows them.
+    pub images: Vec<(String, kachel_image::State)>,
 }
 
 /// The facts of the nodes of a surface and of its popups and panels, by identity.
@@ -93,6 +95,7 @@ mod tests {
             props: props.into_iter().map(|(label, value)| (Rc::from(label), value)).collect(),
             deps: Vec::new(),
             scope: None,
+            images: Vec::new(),
         }
     }
 

@@ -13,6 +13,7 @@ members = [
     "crates/kachel-jit",
     "crates/kachel-rt",
     "crates/kachel-shader",
+    "crates/kachel-image",
 ]
 
 [workspace.dependencies]

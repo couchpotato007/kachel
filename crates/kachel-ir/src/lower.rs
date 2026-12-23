@@ -35,6 +35,8 @@ pub fn lower(analysis: &Analysis) -> Program {
         components: Vec::new(),
         sources: Vec::new(),
         shaders: analysis.shaders.clone(),
+        images: analysis.images.clone(),
+        root_dir: analysis.root_dir.clone(),
     };
     for _ in 0..analysis.item_count {
         program.functions.push(placeholder(""));
@@ -647,6 +649,53 @@ impl<'a> Lowerer<'a> {
         self.ctxs.len() - 1
     }
 
+    /// The value of an option that a record literal leaves out (M6, ADR 0076; #175): a length, a color, or a variant of a
+    /// prelude enum such as `Fit`'s `Stretch`.
+    fn option_default(&self, default: &elements::OptionDefault, span: Span) -> Expr {
+        let (ty, kind) = match default {
+            elements::OptionDefault::Length(v) => (Ty::Length, ExprKind::Length(*v)),
+            elements::OptionDefault::Color(c) => (Ty::Color, ExprKind::Color(*c)),
+            elements::OptionDefault::Variant { enum_name, variant } => {
+                let (index, global) = self.enums.prelude_enum(enum_name);
+                let tag = self.enums.names[index].iter().position(|n| n == variant).expect("the default is a variant");
+                let ty = Ty::Enum { id: global, name: enum_name.to_string(), args: Vec::new() };
+                (ty, ExprKind::Variant { enum_id: index, tag, args: Vec::new() })
+            }
+        };
+        Expr { ty, span, kind }
+    }
+
+    /// `Image(PATH)` or `Image(PATH, OPTIONS)` (M7, ADR 0079, #175): the `Paint` variant `Image` with the path and the
+    /// options record. Without the record its options are the defaults of `elements::OPTIONS`, as a literal that leaves
+    /// everything out would have them.
+    fn image_paint(
+        &mut self,
+        e: &kachel_syntax::ast::Expr,
+        args: &[kachel_syntax::ast::Expr],
+        paint_enum: usize,
+        paint_tag: usize,
+    ) -> ExprKind {
+        let path = self.expr(&args[0]);
+        let span = self.span(&e.span);
+        let record = match args.get(1) {
+            Some(record) => self.expr(record),
+            None => {
+                let defaults = elements::options_of("Paint", "Image").expect("Image has options");
+                let mut fields: Vec<(String, Ty)> = Vec::new();
+                let mut values: Vec<(Rc<str>, Expr)> = Vec::new();
+                for (name, default) in defaults {
+                    let value = self.option_default(default, span.clone());
+                    fields.push((name.to_string(), value.ty.clone()));
+                    values.push((label(name), value));
+                }
+                fields.sort_by(|a, b| a.0.cmp(&b.0));
+                let ty = Ty::Record(fields, None);
+                Expr { ty, span: span.clone(), kind: ExprKind::Record(values) }
+            }
+        };
+        ExprKind::Variant { enum_id: self.enums.index[&paint_enum], tag: paint_tag, args: vec![path, record] }
+    }
+
     /// The value of `Shader(PATH, PARAMS)` (M7, ADR 0079): the `Paint` variant with the path and an array of
     /// `ShaderArg` variants, each the parameter's name and its value, in the order of the file's `Params`. Sema has
     /// checked the record, so every parameter of the call is in it. An effect (#174) is the `Effect` variant instead,
@@ -1168,6 +1217,17 @@ impl<'a> Lowerer<'a> {
         let mut out = Vec::new();
         for (k, item) in items.iter().enumerate() {
             let AKind::Call { callee, args } = &item.kind else { continue };
+            // The `~` option of an image's `slice` glides by name, as a shader's parameter does (#175): `paint[K].slice`.
+            if self.model.image_calls.contains(&item.id) {
+                if let Some(AKind::Record(fields)) = args.get(1).map(|r| &r.kind) {
+                    for f in fields {
+                        if let AKind::Motion { motion, .. } = &f.value.kind {
+                            out.push((label(&format!("$motion:{prefix}paint[{k}].{}", f.name.name)), &**motion));
+                        }
+                    }
+                }
+                continue;
+            }
             // The `~` parameters of a shader glide by name (M7-07, ADR 0079): `paint[K].NAME`.
             if self.model.shader_calls.contains_key(&item.id) {
                 if let Some(AKind::Record(fields)) = args.get(1).map(|r| &r.kind) {
@@ -1474,11 +1534,8 @@ impl<'a> Lowerer<'a> {
                 // The options a literal leaves out take their defaults (M6, ADR 0076); the record's type has them all.
                 if let Some(filled) = self.model.filled.get(&e.id) {
                     for (name, default) in filled {
-                        let (ty, kind) = match default {
-                            elements::OptionDefault::Length(v) => (Ty::Length, ExprKind::Length(*v)),
-                            elements::OptionDefault::Color(c) => (Ty::Color, ExprKind::Color(*c)),
-                        };
-                        written.push((label(name), Expr { ty, span: self.span(&e.span), kind }));
+                        let value = self.option_default(default, self.span(&e.span));
+                        written.push((label(name), value));
                     }
                 }
                 ExprKind::Record(written)
@@ -1522,6 +1579,10 @@ impl<'a> Lowerer<'a> {
                 // `Shader(PATH, PARAMS)` builds the paint, its parameters as `ShaderArg` values (M7, ADR 0079).
                 Some(Res::Variant { enum_id, tag }) if self.model.shader_calls.contains_key(&e.id) => {
                     self.shader_paint(e, args, enum_id, tag)
+                }
+                // `Image(PATH, OPTIONS)` builds the paint with its options record, defaults filled in (#175).
+                Some(Res::Variant { enum_id, tag }) if self.model.image_calls.contains(&e.id) => {
+                    self.image_paint(e, args, enum_id, tag)
                 }
                 // A call of a variant builds the value directly.
                 Some(Res::Variant { enum_id, tag }) => ExprKind::Variant {

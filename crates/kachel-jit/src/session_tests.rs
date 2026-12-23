@@ -312,6 +312,8 @@ fn signal_program() -> Program {
         components: Vec::new(),
         sources: Vec::new(),
         shaders: Default::default(),
+        images: Default::default(),
+        root_dir: Default::default(),
     }
 }
 

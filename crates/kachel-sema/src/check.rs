@@ -5,6 +5,7 @@
 //! variable records where it came from, so that a mismatch can point back to its cause.
 
 use crate::exhaust::{self, Pat, Sig, BOOL};
+use crate::images::ImageFiles;
 use crate::load::SourceFile;
 use crate::nodes::{visit_item, visit_test, Node};
 use crate::shaders::{FileFail, ShaderFiles};
@@ -15,7 +16,7 @@ use kachel_diag::{span_of, Diagnostic, Edit, Fix, Label, Severity};
 use kachel_shader::{ParamTy, Use};
 use kachel_syntax::ast::*;
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::path::Path;
 
@@ -218,6 +219,8 @@ pub(crate) struct PackageIn<'a> {
     pub intrinsics: &'a [IntrinsicIn],
     /// The shader files of the analysis, and the project root they are relative to, with its display path (ADR 0079).
     pub shaders: &'a RefCell<ShaderFiles>,
+    /// The pictures of the analysis, read and decoded for `Image(PATH)` (M7, ADR 0079, #175).
+    pub images: &'a RefCell<ImageFiles>,
     pub shader_root: &'a Path,
     pub shader_root_display: &'a str,
 }
@@ -744,6 +747,9 @@ pub(crate) fn check_package(input: &PackageIn) -> PackageOut {
         prelude: input.prelude,
         filled: HashMap::new(),
         shaders: input.shaders,
+        images: input.images,
+        image_calls: HashSet::new(),
+        fit_values: HashSet::new(),
         shader_root: input.shader_root,
         shader_root_display: input.shader_root_display,
         shader_calls: HashMap::new(),
@@ -800,6 +806,7 @@ pub(crate) fn check_package(input: &PackageIn) -> PackageOut {
     let texts = c.texts(input.asts, &export.enums);
     let filled = std::mem::take(&mut c.filled);
     let shader_calls = std::mem::take(&mut c.shader_calls);
+    let image_calls = std::mem::take(&mut c.image_calls);
     let model = Model {
         types,
         res: c.res.clone(),
@@ -811,6 +818,7 @@ pub(crate) fn check_package(input: &PackageIn) -> PackageOut {
         state_types,
         filled,
         shader_calls,
+        image_calls,
     };
     PackageOut {
         diags: c.diags,
@@ -1208,10 +1216,16 @@ struct Checker<'a> {
     filled: HashMap<NodeId, Vec<(String, elements::OptionDefault)>>,
     /// The shader files of the analysis, the project root they are relative to and its display path (ADR 0079).
     shaders: &'a RefCell<ShaderFiles>,
+    /// The pictures of the analysis (M7, ADR 0079, #175).
+    images: &'a RefCell<ImageFiles>,
     shader_root: &'a Path,
     shader_root_display: &'a str,
     /// Per `Shader(...)` call that is valid (its node id): the file, and the parameters in the file's order.
     shader_calls: HashMap<NodeId, ShaderCall>,
+    /// The `Image(...)` calls (their node ids), and the expressions that are the value of a `fit` option (M7, ADR
+    /// 0079, #175): a bare variant name in them is a variant of `Fit` first.
+    image_calls: HashSet<NodeId>,
+    fit_values: HashSet<NodeId>,
     /// The constructors of every enum a pattern has named, by global id (for exhaustiveness).
     sigs: HashMap<usize, Sig>,
     /// The type parameters in scope while the payload of an enum is annotated: name and type variable.
@@ -1640,7 +1654,22 @@ impl<'a> Checker<'a> {
         if !own.is_empty() {
             return own;
         }
-        self.prelude_export().map(|p| found(&p.enums)).unwrap_or_default()
+        // `Fit` is found by `fit_variant` only, so that `Stretch` elsewhere stays `Align`'s (M7, ADR 0079, #175).
+        self.prelude_export()
+            .map(|p| found(&p.enums.iter().filter(|e| e.name != "Fit").cloned().collect::<Vec<_>>()))
+            .unwrap_or_default()
+    }
+
+    /// The variant of the prelude's `Fit` that a bare name is, when the name is the value of a `fit` option and no
+    /// package enum has a variant of that name (M7, ADR 0079, #175).
+    fn fit_variant(&mut self, id: NodeId, name: &Ident) -> Option<(EnumExport, usize)> {
+        if !self.fit_values.contains(&id) || self.own_enums.iter().any(|e| e.variant(&name.name).is_some()) {
+            return None;
+        }
+        let en = self.prelude_export()?.enums.iter().find(|e| e.name == "Fit")?.clone();
+        let tag = en.variant(&name.name)?.tag;
+        self.sigs.entry(en.global).or_insert_with(|| en.sig());
+        Some((en, tag))
     }
 
     /// Resolves a variant: `Name`, `Enum.Name` or `pkg.Name` (SPEC 4). `Ok(None)` if a bare name is no
@@ -3699,7 +3728,11 @@ impl<'a> Checker<'a> {
         }
         // A variant of the package, or of the prelude (SPEC 6.4), comes after the package's own names.
         let bare = Ident { name: name.to_string(), span: e.span.clone() };
-        match self.resolve_variant(None, &bare) {
+        let found = match self.fit_variant(e.id, &bare) {
+            Some(found) => Ok(Some(found)),
+            None => self.resolve_variant(None, &bare),
+        };
+        match found {
             Ok(Some((en, tag))) => {
                 if self.shader_not_called(e, en.global, tag) {
                     return self.fresh();
@@ -4489,9 +4522,14 @@ impl<'a> Checker<'a> {
 
     /// Whether a variant is `Shader` of the prelude's `Paint` (M7, ADR 0079).
     fn is_shader_variant(&self, enum_id: usize, tag: usize) -> bool {
+        self.paint_variant_is(enum_id, tag, "Shader")
+    }
+
+    /// Whether a variant is the variant `name` of the prelude's `Paint` (M7, ADR 0079, #175).
+    fn paint_variant_is(&self, enum_id: usize, tag: usize, name: &str) -> bool {
         self.prelude_export()
             .and_then(|p| p.enums.iter().find(|e| e.global == enum_id))
-            .is_some_and(|en| en.name == "Paint" && en.variants.get(tag).is_some_and(|v| v.name == "Shader"))
+            .is_some_and(|en| en.name == "Paint" && en.variants.get(tag).is_some_and(|v| v.name == name))
     }
 
     fn is_shader_callee(&self, callee: &Expr) -> bool {
@@ -4499,6 +4537,118 @@ impl<'a> Checker<'a> {
             Some(Res::Variant { enum_id, tag }) => self.is_shader_variant(enum_id, tag),
             _ => false,
         }
+    }
+
+    fn is_image_callee(&self, callee: &Expr) -> bool {
+        match self.res[callee.id.0 as usize].clone() {
+            Some(Res::Variant { enum_id, tag }) => self.paint_variant_is(enum_id, tag, "Image"),
+            _ => false,
+        }
+    }
+
+    /// Marks the expression that is the value of a `fit` option and, through the branches of an `if` and a `match`, the
+    /// values of those branches (M7, ADR 0079, #175).
+    fn mark_fit(&mut self, e: &Expr) {
+        self.fit_values.insert(e.id);
+        match &e.kind {
+            ExprKind::If { then, els, .. } => {
+                self.mark_fit_tail(then);
+                if let Some(els) = els {
+                    self.mark_fit(els);
+                }
+            }
+            ExprKind::Block(block) => self.mark_fit_tail(block),
+            ExprKind::Match { arms, .. } => {
+                for arm in arms {
+                    self.mark_fit(&arm.body);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// The value of a block is its last expression statement (see `mark_fit`).
+    fn mark_fit_tail(&mut self, block: &Block) {
+        if let Some(Stmt::Expr(tail)) = block.stmts.last() {
+            self.mark_fit(tail);
+        }
+    }
+
+    /// `Image(PATH)` or `Image(PATH, OPTIONS)` (M7, ADR 0079, #175). The path is a string of any kind. A literal without
+    /// interpolation is a fixed path: its picture is read and decoded once per analysis, and one that cannot be used is
+    /// E0336 at the literal, with the reason. The options are a record literal written in the call (E0339 otherwise),
+    /// checked as the options of the other paints (E0332 for an unknown one), and a negative `slice` is E0329. The
+    /// value is a `Paint`.
+    fn image_call(&mut self, e: &Expr, paint_ty: Ty, args: &[Expr]) -> Ty {
+        let (path_arg, record) = match args {
+            [path] => (path, None),
+            [path, record] => (path, Some(record)),
+            _ => {
+                self.error(
+                    "E0339",
+                    "`Image` takes a path and an optional record: `Image(\"file.png\", {...})`".into(),
+                    e.span.clone(),
+                    vec![],
+                );
+                for a in args {
+                    self.expr(a);
+                }
+                return paint_ty;
+            }
+        };
+        self.image_calls.insert(e.id);
+        let path_ty = self.expr(path_arg);
+        let reason = Reason { span: path_arg.span.clone(), origin: None, desc: "this path" };
+        self.unify(&Ty::Str, &path_ty, &reason);
+        let fixed = match &path_arg.kind {
+            ExprKind::Str(parts) => match parts.as_slice() {
+                [] => Some(String::new()),
+                [StrPart::Text(text)] => Some(text.clone()),
+                _ => None,
+            },
+            _ => None,
+        };
+        if let Some(path) = fixed {
+            let picture = self.images.borrow_mut().get(self.shader_root, &path);
+            if let Err(why) = picture {
+                self.error("E0336", format!("the image `{path}` cannot be used: {why}"), path_arg.span.clone(), vec![]);
+            }
+        }
+        let Some(record) = record else { return paint_ty };
+        let ExprKind::Record(fields) = &record.kind else {
+            self.error(
+                "E0339",
+                "the options of `Image` are a record literal: `{slice = 6px, fit = Cover}`".into(),
+                record.span.clone(),
+                vec![],
+            );
+            self.expr(record);
+            return paint_ty;
+        };
+        if let Some(fit) = fields.iter().find(|f| f.name.name == "fit") {
+            self.mark_fit(&fit.value);
+        }
+        // A `~` on `slice` glides like a length argument of a shader (#175): `paint[K].slice`.
+        for f in fields.iter().filter(|f| f.name.name == "slice") {
+            if matches!(f.value.kind, ExprKind::Motion { .. }) {
+                self.motion_args.insert(f.value.id.0);
+            }
+        }
+        let ty = self.options_literal(record, "Image", fields, elements::options_of("Paint", "Image").unwrap_or(&[]));
+        self.types[record.id.0 as usize] = Some(ty);
+        for f in fields.iter().filter(|f| f.name.name == "slice") {
+            if is_negative_length(&f.value) {
+                self.push(
+                    "E0329",
+                    "`slice` cannot be negative".into(),
+                    f.value.span.clone(),
+                    vec![(f.value.span.clone(), "a negative length".into())],
+                    vec!["a slice is 0px or more".into()],
+                    vec![],
+                );
+            }
+        }
+        paint_ty
     }
 
     /// `Shader` written without a call is E0339: a shader is made by `Shader(PATH, PARAMS)`. Returns whether it was
@@ -4509,6 +4659,15 @@ impl<'a> Checker<'a> {
             self.error(
                 "E0339",
                 "`Shader` is written as a call: `Shader(\"file.wgsl\", {...})`".into(),
+                e.span.clone(),
+                vec![],
+            );
+            return true;
+        }
+        if !called && self.paint_variant_is(enum_id, tag, "Image") {
+            self.error(
+                "E0339",
+                "`Image` is written as a call: `Image(\"file.png\", {...})`".into(),
                 e.span.clone(),
                 vec![],
             );
@@ -4824,6 +4983,11 @@ impl<'a> Checker<'a> {
             let ty = match default {
                 elements::OptionDefault::Length(_) => Ty::Length,
                 elements::OptionDefault::Color(_) => Ty::Color,
+                elements::OptionDefault::Variant { enum_name, .. } => {
+                    let en = self.prelude_export().and_then(|p| p.enums.iter().find(|e| e.name == *enum_name));
+                    let en = en.expect("the prelude declares the enum of an option default");
+                    Ty::Enum { id: en.global, name: en.name.clone(), args: Vec::new() }
+                }
             };
             pairs.push((name.to_string(), ty));
             filled.push((name.to_string(), *default));
@@ -5162,6 +5326,13 @@ impl<'a> Checker<'a> {
                 return self.shader_call(e, effect, args, Use::Effect);
             }
             return self.shader_call(e, paint, args, Use::Paint);
+        }
+        if self.is_image_callee(callee) {
+            let paint = match self.shallow(&callee_ty) {
+                Ty::Fn(_, ret) => *ret,
+                _ => self.fresh(),
+            };
+            return self.image_call(e, paint, args);
         }
         if self.is_effect_callee(callee) {
             // The variant `Effect` is made by `Shader(PATH, PARAMS)` in an `effect` only (#174).

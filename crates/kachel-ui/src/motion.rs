@@ -609,6 +609,9 @@ impl StackRun {
                 };
                 PaintItem::Border { widths, color }
             }
+            // The slice of a picture glides like a length argument; under Reduce Motion it jumps (#175).
+            PaintItem::Image { .. } if self.reduced => to.clone(),
+            PaintItem::Image { .. } => one("slice"),
             _ => one(""),
         }
     }
@@ -683,6 +686,8 @@ fn gliding_args(item: &PaintItem) -> Vec<String> {
     match item {
         PaintItem::Fill(_) => names(&["color"]),
         PaintItem::Border { .. } => names(&["width", "color"]),
+        // The slice of a picture glides (#175).
+        PaintItem::Image { .. } => names(&["slice"]),
         // The float, length and color parameters glide; an int and a bool jump (ADR 0079).
         PaintItem::Shader { args, .. } => args
             .iter()
@@ -709,6 +714,9 @@ fn arg_values(from: &PaintItem, to: &PaintItem, arg: &str) -> Option<(Value, Val
             Some((Value::Length(widest(w)), Value::Length(widest(v))))
         }
         (PaintItem::Shader { args: a, .. }, PaintItem::Shader { args: b, .. }, _) => shader_arg_values(a, b, arg),
+        (PaintItem::Image { slice: a, .. }, PaintItem::Image { slice: b, .. }, "slice") => {
+            Some((Value::Length(*a), Value::Length(*b)))
+        }
         _ => None,
     }
 }
@@ -898,7 +906,8 @@ fn start_stack(
     let plain = prev.run.as_ref().is_none_or(|run| matches!(run.mode, StackMode::Glide { .. }));
     let items: Vec<PaintItem> = shown.iter().map(|(item, _)| item.clone()).collect();
     // Under Reduce Motion only a stack of shader paints glides (M7-07): its floats and colours glide, its lengths jump.
-    let shaders_only = target.iter().all(|item| matches!(item, PaintItem::Shader { .. }));
+    // A picture is a shader's kind here: its slice is a length that jumps (#175).
+    let shaders_only = target.iter().all(|item| matches!(item, PaintItem::Shader { .. } | PaintItem::Image { .. }));
     if plain && paint::same_shape(&items, target) && (!reduced || shaders_only) {
         let arg_clocks: Vec<(usize, String, Clock)> = args
             .iter()
@@ -2912,6 +2921,32 @@ fn effect(in: Input, p: Params) -> vec4f {
         let alphas: Vec<f32> = shown.iter().map(|(_, alpha)| *alpha).collect();
         assert_eq!(alphas, [0.25, 0.25, 0.25, 0.5]);
         assert_eq!(shown[3].0, PaintItem::Fill(RED));
+    }
+
+    /// A picture of `slice` logical pixels in a stack, with a path that is not read (a failed picture needs no file).
+    fn picture(slice: f32) -> PaintItem {
+        PaintItem::Image {
+            path: "a.png".into(),
+            state: kachel_image::State::Failed("unread".into()),
+            fit: kachel_image::Fit::Stretch,
+            slice,
+        }
+    }
+
+    /// Reduce Motion (#124, #175): the slice of a picture jumps to its new value at once, and the same change without
+    /// Reduce Motion glides (the control, halfway at 100 ms of 200).
+    #[test]
+    fn reduced_a_picture_slice_jumps() {
+        let first = stack_frame(None, vec![picture(2.0)], linear(), &[], 0, true, StackKind::Paint);
+        let second = stack_frame(Some(&first), vec![picture(6.0)], linear(), &[], 0, true, StackKind::Paint);
+        let run = second.run.as_ref().expect("the change runs");
+        assert_eq!(run.mode_name(), "glide", "the picture glides as a stack of pictures does");
+        assert_eq!(run.shown(0)[0].0, picture(6.0), "under Reduce Motion the slice is the new one at once");
+        let first = stack_frame(None, vec![picture(2.0)], linear(), &[], 0, false, StackKind::Paint);
+        let second = stack_frame(Some(&first), vec![picture(6.0)], linear(), &[], 0, false, StackKind::Paint);
+        let run = second.run.as_ref().expect("the control runs");
+        assert_eq!(run.shown(0)[0].0, picture(2.0), "without Reduce Motion it starts at the old slice");
+        assert_eq!(run.shown(100)[0].0, picture(4.0), "and is halfway at 100 ms");
     }
 
     /// Under Reduce Motion (#124) a change of a stack that would glide cross-fades instead, over the same duration.

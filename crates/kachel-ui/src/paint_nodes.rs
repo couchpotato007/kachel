@@ -154,6 +154,13 @@ fn paint_box(node: &Node, painter: &mut Painter, c: &Computed, opacity: f32) {
                 };
                 painter.shader(rect, c.radius * s, shader.clone(), args, opacity, time, pointer);
             }
+            // A picture that is ready is drawn in the box, its slice and radius scaled as the box is (#175); a picture
+            // that failed draws nothing.
+            PaintItem::Image { state, fit, slice, .. } => {
+                if let kachel_image::State::Ready(picture) = state {
+                    painter.image(rect, c.radius * s, picture.clone(), *fit, slice * s, opacity);
+                }
+            }
         }
     }
 }
@@ -177,6 +184,7 @@ mod tests {
     use crate::look::{Look, Plain, Props};
     use crate::paint::EffectItem;
     use crate::{Bounds, Handlers, NodeData};
+    use kachel_image::{Fit, State};
     use kachel_render::paint::{Command, DrawList};
     use kachel_shader::{compile, Use};
 
@@ -275,5 +283,63 @@ mod tests {
         let mut root = boxed("0", [10.0, 20.0, 0.0, 40.0], fill(RED), vec![child]);
         root.effect_shown = Some(identity_effect());
         assert!(painted(&root).commands.is_empty());
+    }
+
+    /// A picture of 2 x 2 pixels, ready for an `Image` paint.
+    fn picture() -> Arc<kachel_image::Picture> {
+        Arc::new(kachel_image::Picture { width: 2, height: 2, pixels: vec![255; 16], hash: 42 })
+    }
+
+    fn image(state: State, fit: Fit, slice: f32) -> Props {
+        vec![("paint", Plain::Paint(vec![PaintItem::Image { path: "a.png".into(), state, fit, slice }]))]
+    }
+
+    /// An `Image` paint of a ready picture is drawn in the box with its fit, its slice and its radius.
+    #[test]
+    fn an_image_is_drawn_as_its_picture_in_its_box() {
+        let root = boxed("0", [10.0, 20.0, 30.0, 40.0], image(State::Ready(picture()), Fit::Contain, 2.0), vec![]);
+        assert_eq!(
+            painted(&root).commands,
+            vec![Command::Image {
+                rect: [10.0, 20.0, 30.0, 40.0],
+                radius: 0.0,
+                picture: picture(),
+                fit: Fit::Contain,
+                slice: 2.0,
+                opacity: 1.0,
+            }]
+        );
+    }
+
+    /// A picture that failed draws nothing: the box is painted without it.
+    #[test]
+    fn a_failed_picture_draws_nothing() {
+        let root =
+            boxed("0", [10.0, 20.0, 30.0, 40.0], image(State::Failed("broken".into()), Fit::Stretch, 0.0), vec![]);
+        assert!(painted(&root).commands.is_empty());
+    }
+
+    /// The slice and the radius of an image are scaled by the element's scale, as the other lengths of its box are.
+    #[test]
+    fn the_slice_of_an_image_is_scaled_by_the_element() {
+        let mut root = boxed("0", [0.0, 0.0, 30.0, 40.0], image(State::Ready(picture()), Fit::Stretch, 2.0), vec![]);
+        root.paint_scale = 2.0;
+        let commands = painted(&root).commands;
+        let [Command::Image { slice, .. }] = commands.as_slice() else {
+            panic!("one image is recorded: {commands:?}");
+        };
+        assert_eq!(*slice, 4.0);
+    }
+
+    /// An image takes the opacity of its ancestors, as the other paints do.
+    #[test]
+    fn an_image_takes_the_opacity_of_its_ancestors() {
+        let root = boxed("0", [0.0, 0.0, 30.0, 40.0], image(State::Ready(picture()), Fit::Stretch, 0.0), vec![]);
+        let parent = boxed("0", [0.0, 0.0, 60.0, 60.0], vec![("opacity", Plain::Float(0.5))], vec![root]);
+        let commands = painted(&parent).commands;
+        let [Command::Image { opacity, .. }] = commands.as_slice() else {
+            panic!("one image is recorded: {commands:?}");
+        };
+        assert_eq!(*opacity, 0.5);
     }
 }

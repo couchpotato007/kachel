@@ -17,6 +17,7 @@ use kachel_ir::{
 
 use crate::facts::{Fact, Facts};
 use crate::look::Look;
+use crate::paint::Assets;
 use crate::{builtin_kind, handlers_of, id_of, Handlers, Kind, Node, NodeData, Scope as NodeScope};
 
 /// An index of the arena of entries.
@@ -151,6 +152,8 @@ pub struct StateError {
 pub struct Tree<'s, 'a> {
     runtime: &'s mut Runtime<'a>,
     program: &'a Program,
+    /// The shaders and pictures of the program, read by the paints of the nodes (#175).
+    assets: Assets,
     entries: Vec<Entry>,
     /// The number of the birth of each entry, 0 for a free one.
     births: Vec<u64>,
@@ -180,6 +183,7 @@ impl<'s, 'a> Tree<'s, 'a> {
         Tree {
             runtime,
             program,
+            assets: Assets::of(program),
             entries: Vec::new(),
             births: Vec::new(),
             born: 0,
@@ -1129,13 +1133,14 @@ impl<'s, 'a> Tree<'s, 'a> {
                 let data = (all || changed).then(|| {
                     Arc::new(NodeData {
                         kind: builtin_kind(*kind, &values),
-                        look: Look::of(&values, &self.program.shaders),
+                        look: Look::of(&values, &self.assets),
                         id: id_of(&values),
                         handlers: handlers_of(&values),
                     })
                 });
                 out.push(Handed { ident: Arc::from(ident), birth, data, children: kids });
-                facts.insert(Arc::from(ident), Fact { props: values, deps, scope: None });
+                let images = crate::paint::image_states(&values, &self.assets);
+                facts.insert(Arc::from(ident), Fact { props: values, deps, scope: None, images });
             }
             Entry::Instance { scope } => {
                 let data = &self.scopes[*scope];
@@ -1170,7 +1175,10 @@ impl<'s, 'a> Tree<'s, 'a> {
                     })
                 });
                 out.push(Handed { ident: Arc::from(ident), birth, data: node_data, children: kids });
-                facts.insert(Arc::from(ident), Fact { props: values, deps: Vec::new(), scope: Some(component) });
+                facts.insert(
+                    Arc::from(ident),
+                    Fact { props: values, deps: Vec::new(), scope: Some(component), images: Vec::new() },
+                );
             }
             Entry::Region { groups, .. } => {
                 for group in groups {
@@ -1181,7 +1189,10 @@ impl<'s, 'a> Tree<'s, 'a> {
                 }
             }
             Entry::Error { component, code, message, at, fresh } => {
-                facts.insert(Arc::from(ident), Fact { props: Vec::new(), deps: Vec::new(), scope: None });
+                facts.insert(
+                    Arc::from(ident),
+                    Fact { props: Vec::new(), deps: Vec::new(), scope: None, images: Vec::new() },
+                );
                 let changed = fresh.get();
                 if !all {
                     fresh.set(false);

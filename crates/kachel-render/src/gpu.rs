@@ -15,8 +15,10 @@ use std::sync::{Arc, Weak};
 use wgpu::rwh;
 use wgpu::util::DeviceExt;
 
+use crate::image;
 use crate::paint::{attrs, line_height, Command, DrawList, Layer, MIN_TEXT_SIZE};
 use crate::{chosen_drivers, DriverChoice, Frame, RenderError};
+use kachel_image::Picture;
 
 /// The end of an E0028 message when `choose_vulkan_drivers` hid the software drivers (ADR 0066).
 const HIDDEN_DRIVERS_HINT: &str = "; kachel hid the software Vulkan drivers (lavapipe, dzn) because no VK_* driver variable is set: set VK_LOADER_DRIVERS_SELECT='*' to use them";
@@ -81,6 +83,20 @@ pub(crate) enum Step {
     Shader(ShaderDraw),
     /// An effect: one step, drawn over its box and margin with the picture of its content (#174).
     Effect(EffectDraw),
+    /// An `Image` paint: one draw per piece, in order (M7-10, ADR 0079).
+    Image(ImageDraw),
+}
+
+/// One `Image` paint in device pixels: its picture, its pieces (each the rectangle it covers on the surface and the
+/// part of the picture it shows, in picture pixels), the box it is clipped to and the radius of its corners, and its
+/// opacity.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct ImageDraw {
+    pub(crate) picture: Arc<Picture>,
+    pub(crate) pieces: Vec<([f32; 4], [f32; 4])>,
+    pub(crate) clip: [f32; 4],
+    pub(crate) radius: f32,
+    pub(crate) opacity: f32,
 }
 
 /// One effect in device pixels: its shader draw (the box, the margin in `style.w`), its content, the texture of the
@@ -250,6 +266,27 @@ pub(crate) fn plan(list: &DrawList) -> Vec<Step> {
                 };
                 steps.push(Step::Effect(EffectDraw { draw, layer: layer.clone(), content_box }));
             }
+            Command::Image { rect: [x, y, w, h], radius, picture, fit, slice, opacity } => {
+                let pieces: Vec<([f32; 4], [f32; 4])> =
+                    image::pieces([*x, *y, *w, *h], (picture.width, picture.height), *fit, *slice)
+                        .into_iter()
+                        .map(|piece| {
+                            let [px, py, pw, ph] = piece.dst;
+                            ([px * s - ox, py * s - oy, pw * s, ph * s], piece.src)
+                        })
+                        .collect();
+                if *opacity > 0.0 && !pieces.is_empty() {
+                    let r = radius.clamp(0.0, (w.min(*h) / 2.0).max(0.0));
+                    let clip = [x * s - ox, y * s - oy, w * s, h * s];
+                    steps.push(Step::Image(ImageDraw {
+                        picture: picture.clone(),
+                        pieces,
+                        clip,
+                        radius: r * s,
+                        opacity: *opacity,
+                    }));
+                }
+            }
             Command::Text { text, x, y, size, weight, color } => {
                 let size = size.max(MIN_TEXT_SIZE);
                 let run = TextRun {
@@ -411,6 +448,25 @@ pub struct Gpu {
     effect_sampler: wgpu::Sampler,
     /// The pipeline of each effect file, per texture format (#174), made at its first use.
     effect_pipelines: HashMap<(u64, wgpu::TextureFormat), ShaderPipeline>,
+    /// The shader, the bind group layout, the pipeline layout and the sampler of `Image` paints (M7-10): the pictures
+    /// are sampled linearly between their mip levels, clamped to the edge.
+    image_shader: wgpu::ShaderModule,
+    image_layout: wgpu::BindGroupLayout,
+    image_pipeline_layout: wgpu::PipelineLayout,
+    image_sampler: wgpu::Sampler,
+    /// The textures of the pictures drawn, per picture (its `Arc`, as the layers). Dead entries leave with
+    /// `free_layers`.
+    images: HashMap<usize, ImageTexture>,
+    /// The number of picture textures uploaded so far (tests).
+    image_uploads: u64,
+}
+
+/// The texture of one picture with its mip levels, kept while the picture is alive (M7-10). The `Weak` keeps the
+/// allocation of the picture, so its address, the key of the entry, is not reused while the entry is here.
+struct ImageTexture {
+    weak: Weak<Picture>,
+    _texture: wgpu::Texture,
+    view: wgpu::TextureView,
 }
 
 /// A pipeline of a `Shader` file in one texture format, with the frame it was last used in.
@@ -500,6 +556,7 @@ struct LayerTexture {
 struct Target {
     pipeline: wgpu::RenderPipeline,
     layer_pipeline: wgpu::RenderPipeline,
+    image: wgpu::RenderPipeline,
     atlas: TextAtlas,
     text: Vec<TextRenderer>,
 }
@@ -513,6 +570,8 @@ impl Target {
         cache: &Cache,
         layer_shader: &wgpu::ShaderModule,
         layer_pipeline_layout: &wgpu::PipelineLayout,
+        image_shader: &wgpu::ShaderModule,
+        image_pipeline_layout: &wgpu::PipelineLayout,
         format: wgpu::TextureFormat,
     ) -> Target {
         let attributes = wgpu::vertex_attr_array![
@@ -581,7 +640,32 @@ impl Target {
             multiview_mask: None,
             cache: None,
         });
-        Target { pipeline, layer_pipeline, atlas, text: Vec::new() }
+        let image = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("image"),
+            layout: Some(image_pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: image_shader,
+                entry_point: Some("vs"),
+                compilation_options: Default::default(),
+                buffers: &[],
+            },
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: image_shader,
+                entry_point: Some("fs"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format,
+                    blend: Some(premultiplied_blend()),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            multiview_mask: None,
+            cache: None,
+        });
+        Target { pipeline, layer_pipeline, image, atlas, text: Vec::new() }
     }
 }
 
@@ -719,6 +803,44 @@ impl Gpu {
             min_filter: wgpu::FilterMode::Linear,
             ..Default::default()
         });
+        let image_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("image"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("gpu/image.wgsl").into()),
+        });
+        let image_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("image"),
+            entries: &[
+                effect_entry(0, wgpu::ShaderStages::VERTEX_FRAGMENT, uniform_type()),
+                effect_entry(
+                    1,
+                    wgpu::ShaderStages::FRAGMENT,
+                    wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                ),
+                effect_entry(
+                    2,
+                    wgpu::ShaderStages::FRAGMENT,
+                    wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                ),
+            ],
+        });
+        let image_pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("image"),
+            bind_group_layouts: &[Some(&image_layout)],
+            immediate_size: 0,
+        });
+        let image_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("image"),
+            address_mode_u: wgpu::AddressMode::ClampToEdge,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Linear,
+            ..Default::default()
+        });
         let cache = Cache::new(&device);
         let viewport = Viewport::new(&device, &cache);
         Ok(Gpu {
@@ -745,6 +867,12 @@ impl Gpu {
             effect_pipeline_layout,
             effect_sampler,
             effect_pipelines: HashMap::new(),
+            image_shader,
+            image_layout,
+            image_pipeline_layout,
+            image_sampler,
+            images: HashMap::new(),
+            image_uploads: 0,
         })
     }
 
@@ -892,6 +1020,22 @@ impl Gpu {
     /// frame; a caller that frees a surface calls it as well.
     pub fn free_layers(&mut self) {
         self.layers.retain(|_, layer| layer.weak.strong_count() > 0);
+        self.images.retain(|_, image| image.weak.strong_count() > 0);
+    }
+
+    /// The number of picture textures kept (M7-10).
+    pub fn image_textures(&self) -> usize {
+        self.images.len()
+    }
+
+    /// The number of picture textures uploaded so far (tests).
+    pub fn image_uploads(&self) -> u64 {
+        self.image_uploads
+    }
+
+    /// The largest width and height of a texture the device allows: a picture over it draws nothing (M7-10).
+    pub fn texture_limit(&self) -> u32 {
+        self.device.limits().max_texture_dimension_2d
     }
 
     /// The number of layer textures kept, of all formats.
@@ -918,8 +1062,52 @@ impl Gpu {
                     self.draw_layer(layer, fs, format)?;
                 }
             }
+            if let Command::Image { picture, .. } = command {
+                self.keep_image(picture);
+            }
         }
         Ok(())
+    }
+
+    /// Uploads the picture of an `Image` paint with its mip levels, unless its texture is kept or it is over the
+    /// texture limit: such a picture has no texture and draws nothing (M7-10).
+    fn keep_image(&mut self, picture: &Arc<Picture>) {
+        let key = Arc::as_ptr(picture) as usize;
+        let max = self.texture_limit();
+        if self.images.contains_key(&key) || picture.width > max || picture.height > max {
+            return;
+        }
+        let levels = image::mip_levels(picture.width, picture.height, &picture.pixels);
+        let texture = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("image"),
+            size: wgpu::Extent3d { width: picture.width, height: picture.height, depth_or_array_layers: 1 },
+            mip_level_count: levels.len() as u32,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: FORMAT,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        for (level, (width, height, pixels)) in levels.iter().enumerate() {
+            self.queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture: &texture,
+                    mip_level: level as u32,
+                    origin: wgpu::Origin3d::ZERO,
+                    aspect: wgpu::TextureAspect::All,
+                },
+                pixels,
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(width * 4),
+                    rows_per_image: Some(*height),
+                },
+                wgpu::Extent3d { width: *width, height: *height, depth_or_array_layers: 1 },
+            );
+        }
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        self.image_uploads += 1;
+        self.images.insert(key, ImageTexture { weak: Arc::downgrade(picture), _texture: texture, view });
     }
 
     /// Draws `layer` into a new texture of `format`, the size of its list, and keeps the texture for its `Arc`. The
@@ -959,7 +1147,14 @@ impl Gpu {
         format: wgpu::TextureFormat,
     ) -> Result<(), crate::RenderError> {
         let (w, h) = (list.width, list.height);
-        let steps = plan(list);
+        // A picture without a texture (over the texture limit) draws nothing (M7-10).
+        let steps: Vec<Step> = plan(list)
+            .into_iter()
+            .filter(|step| match step {
+                Step::Image(draw) => self.images.contains_key(&(Arc::as_ptr(&draw.picture) as usize)),
+                _ => true,
+            })
+            .collect();
         self.viewport.update(&self.queue, Resolution { width: w, height: h });
         let bounds = TextBounds { left: 0, top: 0, right: w as i32, bottom: h as i32 };
         let target = self.targets.entry(format).or_insert_with(|| {
@@ -971,6 +1166,8 @@ impl Gpu {
                 &self.cache,
                 &self.layer_shader,
                 &self.layer_pipeline_layout,
+                &self.image_shader,
+                &self.image_pipeline_layout,
                 format,
             )
         });
@@ -1141,6 +1338,34 @@ impl Gpu {
             }
         }
 
+        // One bind group per piece of each image, in paint order (M7-10).
+        let mut image_binds: Vec<wgpu::BindGroup> = Vec::new();
+        for step in &steps {
+            if let Step::Image(draw) = step {
+                let view = &self.images[&(Arc::as_ptr(&draw.picture) as usize)].view;
+                let size = [draw.picture.width as f32, draw.picture.height as f32];
+                for (dst, src) in &draw.pieces {
+                    let uniform = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                        label: Some("image piece"),
+                        contents: &image_piece_bytes(draw, *dst, *src, size, (w, h)),
+                        usage: wgpu::BufferUsages::UNIFORM,
+                    });
+                    image_binds.push(self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                        label: Some("image"),
+                        layout: &self.image_layout,
+                        entries: &[
+                            wgpu::BindGroupEntry { binding: 0, resource: uniform.as_entire_binding() },
+                            wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(view) },
+                            wgpu::BindGroupEntry {
+                                binding: 2,
+                                resource: wgpu::BindingResource::Sampler(&self.image_sampler),
+                            },
+                        ],
+                    }));
+                }
+            }
+        }
+
         let globals = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("globals"),
             contents: &quad_bytes_of_vector([w as f32, h as f32, 0.0, 0.0]),
@@ -1157,7 +1382,7 @@ impl Gpu {
             .iter()
             .filter_map(|step| match step {
                 Step::Quads(quads) => Some(quads.as_slice()),
-                Step::Text(_) | Step::Layer { .. } | Step::Shader(_) | Step::Effect(_) => None,
+                Step::Text(_) | Step::Layer { .. } | Step::Shader(_) | Step::Effect(_) | Step::Image(_) => None,
             })
             .flatten()
             .copied()
@@ -1192,6 +1417,7 @@ impl Gpu {
             let mut layer_index = 0;
             let mut shader_index = 0;
             let mut effect_index = 0;
+            let mut image_index = 0;
             for step in &steps {
                 match step {
                     Step::Quads(quads) => {
@@ -1232,6 +1458,14 @@ impl Gpu {
                         pass.draw(0..6, 0..1);
                         effect_index += 1;
                     }
+                    Step::Image(draw) => {
+                        pass.set_pipeline(&target.image);
+                        for _ in &draw.pieces {
+                            pass.set_bind_group(0, &image_binds[image_index], &[]);
+                            pass.draw(0..6, 0..1);
+                            image_index += 1;
+                        }
+                    }
                 }
             }
         }
@@ -1239,6 +1473,15 @@ impl Gpu {
         target.atlas.trim();
         Ok(())
     }
+}
+
+/// The uniform of one piece of an `Image` paint, as `Piece` in `image.wgsl`: the piece's rectangle, its part of the
+/// picture, the box, then the radius, the opacity and the surface size, and the picture's size (five vectors of four
+/// f32).
+fn image_piece_bytes(draw: &ImageDraw, dst: [f32; 4], src: [f32; 4], size: [f32; 2], surface: (u32, u32)) -> Vec<u8> {
+    let style = [draw.radius, draw.opacity, surface.0 as f32, surface.1 as f32];
+    let picture = [size[0], size[1], 0.0, 0.0];
+    [dst, src, draw.clip, style, picture].iter().flatten().flat_map(|v| v.to_ne_bytes()).collect()
 }
 
 /// One entry of the effect's bind group layout, at `binding`, visible to `visibility`.
@@ -1418,6 +1661,7 @@ mod tests {
                 Step::Layer { .. } => "layer",
                 Step::Shader(_) => "shader",
                 Step::Effect(_) => "effect",
+                Step::Image(_) => "image",
             })
             .collect();
         assert_eq!(kinds, ["quad", "text", "quad"]);
@@ -1717,6 +1961,7 @@ mod shader_draw_tests {
                 Step::Quads(_) => "quads",
                 Step::Shader(_) => "shader",
                 Step::Effect(_) => "effect",
+                Step::Image(_) => "image",
                 Step::Text(_) => "text",
                 Step::Layer { .. } => "layer",
             })
@@ -1944,6 +2189,7 @@ mod layer_tests {
                 Step::Layer { .. } => "layer",
                 Step::Shader(_) => "shader",
                 Step::Effect(_) => "effect",
+                Step::Image(_) => "image",
             })
             .collect();
         assert_eq!(kinds, ["quads", "layer", "quads"]);
@@ -2164,5 +2410,332 @@ mod effect_tests {
             Ok(())
         })
         .expect("the GPU draws");
+    }
+}
+
+#[cfg(test)]
+mod image_tests {
+    use super::*;
+    use crate::paint::{Layer, Painter};
+    use crate::with_gpu;
+    use kachel_image::{Fit, Picture};
+
+    const SIZE: u32 = 16;
+
+    /// A picture of `width` x `height` pixels from `pixels` (premultiplied RGBA8), with a hash of its own.
+    fn picture(width: u32, height: u32, pixels: Vec<u8>, hash: u64) -> Arc<Picture> {
+        assert_eq!(pixels.len(), (width * height * 4) as usize);
+        Arc::new(Picture { width, height, pixels, hash })
+    }
+
+    /// A picture of one straight colour, premultiplied.
+    fn solid(width: u32, height: u32, rgba: [u8; 4]) -> Arc<Picture> {
+        let alpha = u32::from(rgba[3]);
+        let [r, g, b] = [rgba[0], rgba[1], rgba[2]].map(|c| (u32::from(c) * alpha / 255) as u8);
+        let pixels = [r, g, b, rgba[3]].repeat((width * height) as usize);
+        picture(width, height, pixels, u64::from(u32::from_ne_bytes(rgba)))
+    }
+
+    /// A list of `SIZE` square pixels on a transparent background, with `commands`.
+    fn surface(commands: Vec<Command>) -> DrawList {
+        DrawList { width: SIZE, height: SIZE, scale: 1.0, background: [0; 4], origin: [0, 0], commands }
+    }
+
+    fn image(rect: [f32; 4], radius: f32, picture: &Arc<Picture>, fit: Fit, slice: f32) -> Command {
+        Command::Image { rect, radius, picture: picture.clone(), fit, slice, opacity: 1.0 }
+    }
+
+    /// Runs `f` on the GPU of this thread, on lavapipe (the software Vulkan driver of the devshell).
+    fn on_lavapipe<R>(f: impl FnOnce(&mut Gpu) -> Result<R, RenderError>) -> Result<R, RenderError> {
+        crate::use_lavapipe();
+        with_gpu(Gpu::new, f)
+    }
+
+    fn pixel(pixels: &[u8], x: u32, y: u32) -> [u8; 4] {
+        let i = ((y * SIZE + x) * 4) as usize;
+        pixels[i..i + 4].try_into().expect("four bytes")
+    }
+
+    /// Whether two pixels differ by at most `tolerance` in every channel.
+    fn close(a: [u8; 4], b: [u8; 4], tolerance: u8) -> bool {
+        a.iter().zip(&b).all(|(x, y)| x.abs_diff(*y) <= tolerance)
+    }
+
+    /// The largest difference of one channel between two frames of the same size.
+    fn largest_difference(a: &[u8], b: &[u8]) -> u8 {
+        assert_eq!(a.len(), b.len(), "the frames have the same size");
+        a.iter().zip(b).map(|(x, y)| x.abs_diff(*y)).max().unwrap_or(0)
+    }
+
+    const RED: [u8; 4] = [255, 0, 0, 255];
+    const GREEN: [u8; 4] = [0, 255, 0, 255];
+    const BLUE: [u8; 4] = [0, 0, 255, 255];
+
+    /// Stretch covers the box with the picture: a red and a blue half of a 2 x 1 picture are its left and right.
+    #[test]
+    fn a_stretched_picture_fills_its_box_with_its_halves() {
+        let mut fs = crate::font_system();
+        let pixels = [RED, BLUE].concat();
+        let pic = picture(2, 1, pixels, 1);
+        let list = surface(vec![image([0.0, 0.0, 8.0, 8.0], 0.0, &pic, Fit::Stretch, 0.0)]);
+        on_lavapipe(|gpu| {
+            let frame = gpu.render(&list, &mut fs)?;
+            assert!(
+                close(pixel(&frame.pixels, 1, 4), RED, 2),
+                "the left side is red: {:?}",
+                pixel(&frame.pixels, 1, 4)
+            );
+            assert!(
+                close(pixel(&frame.pixels, 6, 4), BLUE, 2),
+                "the right side is blue: {:?}",
+                pixel(&frame.pixels, 6, 4)
+            );
+            assert!(close(pixel(&frame.pixels, 7, 7), BLUE, 2), "the corner is inside the box");
+            Ok(())
+        })
+        .expect("the GPU draws");
+    }
+
+    /// Contain draws the largest centred part with the ratio: a green 2 x 1 picture in a 4 x 4 box is 4 x 2 at its
+    /// middle, and the rest of the box is left transparent.
+    #[test]
+    fn contain_leaves_the_sides_of_the_box_empty() {
+        let mut fs = crate::font_system();
+        let pic = solid(2, 1, GREEN);
+        let list = surface(vec![image([2.0, 2.0, 4.0, 4.0], 0.0, &pic, Fit::Contain, 0.0)]);
+        on_lavapipe(|gpu| {
+            let frame = gpu.render(&list, &mut fs)?;
+            assert_eq!(pixel(&frame.pixels, 3, 2), [0; 4], "above the picture is empty");
+            assert!(close(pixel(&frame.pixels, 3, 3), GREEN, 2), "the picture starts at the middle row");
+            assert!(close(pixel(&frame.pixels, 5, 4), GREEN, 2), "the picture is in the box");
+            assert_eq!(pixel(&frame.pixels, 3, 6), [0; 4], "below the picture is empty");
+            assert_eq!(pixel(&frame.pixels, 1, 3), [0; 4], "left of the box is empty");
+            Ok(())
+        })
+        .expect("the GPU draws");
+    }
+
+    /// Cover cuts the picture to the box: a red, green and blue 3 x 1 picture in a 2 x 2 box shows only its green
+    /// middle column.
+    #[test]
+    fn cover_fills_the_box_and_cuts_the_picture_to_its_middle() {
+        let mut fs = crate::font_system();
+        let pic = picture(3, 1, [RED, GREEN, BLUE].concat(), 2);
+        let list = surface(vec![image([0.0, 0.0, 2.0, 2.0], 0.0, &pic, Fit::Cover, 0.0)]);
+        on_lavapipe(|gpu| {
+            let frame = gpu.render(&list, &mut fs)?;
+            for (x, y) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+                assert!(close(pixel(&frame.pixels, x, y), GREEN, 2), "({x}, {y}) is the green middle");
+            }
+            assert_eq!(pixel(&frame.pixels, 2, 0), [0; 4], "outside the box is empty");
+            Ok(())
+        })
+        .expect("the GPU draws");
+    }
+
+    /// Nine slices keep the corners at their size: a 3 x 3 picture with a different colour in each pixel, slice 1 in a
+    /// 5 x 5 box. Each corner is one pixel of the picture, the edges and the middle are the pixels between them.
+    #[test]
+    fn nine_slices_keep_each_corner_and_stretch_the_middle_from_its_own_pixel() {
+        let mut fs = crate::font_system();
+        let colours: Vec<[u8; 4]> = (0..9).map(|i| [10 * i as u8 + 10, 200, 40, 255]).collect();
+        let pic = picture(3, 3, colours.concat(), 3);
+        let list = surface(vec![image([1.0, 1.0, 5.0, 5.0], 0.0, &pic, Fit::Stretch, 1.0)]);
+        let at = |col: usize, row: usize| colours[row * 3 + col];
+        on_lavapipe(|gpu| {
+            let frame = gpu.render(&list, &mut fs)?;
+            assert!(close(pixel(&frame.pixels, 1, 1), at(0, 0), 2), "the top left corner is the top left pixel");
+            assert!(close(pixel(&frame.pixels, 5, 1), at(2, 0), 2), "the top right corner is the top right pixel");
+            assert!(close(pixel(&frame.pixels, 1, 5), at(0, 2), 2), "the bottom left corner is the bottom left pixel");
+            assert!(
+                close(pixel(&frame.pixels, 5, 5), at(2, 2), 2),
+                "the bottom right corner is the bottom right pixel"
+            );
+            assert!(close(pixel(&frame.pixels, 3, 1), at(1, 0), 2), "the top edge is the middle of the top row");
+            assert!(close(pixel(&frame.pixels, 3, 3), at(1, 1), 2), "the middle is the centre pixel");
+            assert!(
+                close(pixel(&frame.pixels, 2, 2), at(1, 1), 2),
+                "the first middle pixel is the centre, not a corner"
+            );
+            Ok(())
+        })
+        .expect("the GPU draws");
+    }
+
+    /// Sampling does not bleed over a slice border: a middle of 1 pixel stretched over 3 device pixels is the centre
+    /// colour only, and not the colour of the corners or the edges next to it.
+    #[test]
+    fn a_slice_border_does_not_bleed_into_the_middle() {
+        let mut fs = crate::font_system();
+        let mut pixels = solid(3, 3, BLUE).pixels.clone();
+        pixels[4 * 4..4 * 5].copy_from_slice(&GREEN);
+        let pic = picture(3, 3, pixels, 4);
+        let list = surface(vec![image([0.0, 0.0, 5.0, 5.0], 0.0, &pic, Fit::Stretch, 1.0)]);
+        on_lavapipe(|gpu| {
+            let frame = gpu.render(&list, &mut fs)?;
+            for (x, y) in [(1, 1), (2, 1), (3, 3), (1, 3)] {
+                assert!(close(pixel(&frame.pixels, x, y), GREEN, 1), "({x}, {y}) is the centre colour only");
+            }
+            Ok(())
+        })
+        .expect("the GPU draws");
+    }
+
+    /// A picture drawn smaller than it is uses its mip levels: a 64 x 64 picture of black and white texels in no
+    /// pattern is drawn in a 4 x 4 box as grey, where sampling its base level would show single black or white texels.
+    #[test]
+    fn a_shrunk_picture_is_averaged_by_its_mip_levels() {
+        let mut fs = crate::font_system();
+        let pixels: Vec<u8> = (0..64 * 64)
+            .flat_map(|i: u32| {
+                let (x, y) = (i % 64, i / 64);
+                let bit = ((x.wrapping_mul(0x9E37_79B9) ^ y.wrapping_mul(0x85EB_CA6B)) >> 16) & 1;
+                let v = if bit == 0 { 255 } else { 0 };
+                [v, v, v, 255]
+            })
+            .collect();
+        let pic = picture(64, 64, pixels, 5);
+        let list = surface(vec![image([0.0, 0.0, 4.0, 4.0], 0.0, &pic, Fit::Stretch, 0.0)]);
+        on_lavapipe(|gpu| {
+            let frame = gpu.render(&list, &mut fs)?;
+            for y in 0..4 {
+                for x in 0..4 {
+                    let v = pixel(&frame.pixels, x, y)[0];
+                    assert!((96..=160).contains(&v), "({x}, {y}) is about grey, not a texel: {v}");
+                }
+            }
+            Ok(())
+        })
+        .expect("the GPU draws");
+    }
+
+    /// The radius clips the picture to the box: the corner of an 8 x 8 red picture with radius 4 is transparent, its
+    /// middle is red.
+    #[test]
+    fn the_radius_clips_the_picture_to_the_box() {
+        let mut fs = crate::font_system();
+        let pic = solid(8, 8, RED);
+        let list = surface(vec![image([4.0, 4.0, 8.0, 8.0], 4.0, &pic, Fit::Stretch, 0.0)]);
+        on_lavapipe(|gpu| {
+            let frame = gpu.render(&list, &mut fs)?;
+            assert!(pixel(&frame.pixels, 4, 4)[3] < 16, "the corner is outside the rounded box");
+            assert!(close(pixel(&frame.pixels, 8, 8), RED, 2), "the middle is red");
+            Ok(())
+        })
+        .expect("the GPU draws");
+    }
+
+    /// The opacity multiplies the picture: red at 0.5 is premultiplied half red.
+    #[test]
+    fn the_opacity_multiplies_the_picture() {
+        let mut fs = crate::font_system();
+        let pic = solid(8, 8, RED);
+        let list = surface(vec![Command::Image {
+            rect: [0.0, 0.0, 8.0, 8.0],
+            radius: 0.0,
+            picture: pic.clone(),
+            fit: Fit::Stretch,
+            slice: 0.0,
+            opacity: 0.5,
+        }]);
+        on_lavapipe(|gpu| {
+            let frame = gpu.render(&list, &mut fs)?;
+            assert!(close(pixel(&frame.pixels, 4, 4), [128, 0, 0, 128], 2), "{:?}", pixel(&frame.pixels, 4, 4));
+            Ok(())
+        })
+        .expect("the GPU draws");
+    }
+
+    /// An image inside a layer is drawn as it is drawn directly.
+    #[test]
+    fn an_image_inside_a_layer_is_drawn_as_it_is_drawn_directly() {
+        let mut fs = crate::font_system();
+        let pic = picture(3, 3, [RED, GREEN, BLUE, RED, GREEN, BLUE, RED, GREEN, BLUE].concat(), 6);
+        let command = image([2.0, 2.0, 10.0, 10.0], 3.0, &pic, Fit::Stretch, 2.0);
+        on_lavapipe(|gpu| {
+            let direct = gpu.render(&surface(vec![command.clone()]), &mut fs)?.pixels;
+            let mut painter = Painter::new(&mut fs, SIZE, SIZE, 1.0, [0; 4]).expect("a painter");
+            painter.image([2.0, 2.0, 10.0, 10.0], 3.0, pic.clone(), Fit::Stretch, 2.0, 1.0);
+            let layer = Arc::new(Layer { list: painter.finish() });
+            let layered =
+                gpu.render(&surface(vec![Command::Layer { layer, offset: [0, 0], opacity: 1.0 }]), &mut fs)?;
+            assert!(largest_difference(&direct, &layered.pixels) <= 2, "the layer draws what the list draws");
+            Ok(())
+        })
+        .expect("the GPU draws");
+    }
+
+    /// An image inside an identity effect is drawn as it is drawn directly.
+    #[test]
+    fn an_image_inside_an_effect_is_its_content() {
+        let mut fs = crate::font_system();
+        let pic = picture(3, 3, [RED, GREEN, BLUE, RED, GREEN, BLUE, RED, GREEN, BLUE].concat(), 7);
+        let identity = Arc::new(
+            kachel_shader::compile(
+                "fn effect(in: Input) -> vec4f {\n    return content(in.pos);\n}\n",
+                kachel_shader::Use::Effect,
+            )
+            .expect("valid"),
+        );
+        on_lavapipe(|gpu| {
+            let direct =
+                gpu.render(&surface(vec![image([2.0, 2.0, 10.0, 10.0], 0.0, &pic, Fit::Contain, 0.0)]), &mut fs)?;
+            let mut painter = Painter::new(&mut fs, SIZE, SIZE, 1.0, [0; 4]).expect("a painter");
+            painter.begin_effect([2.0, 2.0, 10.0, 10.0], 2.0);
+            painter.image([2.0, 2.0, 10.0, 10.0], 0.0, pic.clone(), Fit::Contain, 0.0, 1.0);
+            painter.end_effect(identity.clone(), &[], 1.0, 0.0, [0.0, 0.0]);
+            let through = gpu.render(&painter.finish(), &mut fs)?;
+            assert!(largest_difference(&direct.pixels, &through.pixels) <= 2, "the effect draws the picture it holds");
+            Ok(())
+        })
+        .expect("the GPU draws");
+    }
+
+    /// A texture is uploaded once while the picture lives, over several frames, and freed with the picture.
+    #[test]
+    fn a_texture_is_uploaded_once_over_several_frames_and_freed_with_its_picture() {
+        let mut fs = crate::font_system();
+        let pic = solid(4, 4, RED);
+        let list = surface(vec![image([0.0, 0.0, 8.0, 8.0], 0.0, &pic, Fit::Stretch, 0.0)]);
+        on_lavapipe(|gpu| {
+            let uploads = gpu.image_uploads();
+            for _ in 0..3 {
+                gpu.render(&list, &mut fs)?;
+            }
+            assert_eq!(gpu.image_uploads() - uploads, 1, "one upload for three frames");
+            assert_eq!(gpu.image_textures(), 1, "the texture is kept while the picture is");
+            drop(list);
+            drop(pic);
+            gpu.free_layers();
+            assert_eq!(gpu.image_textures(), 0, "the texture is freed with its picture");
+            Ok(())
+        })
+        .expect("the GPU draws");
+    }
+
+    /// A picture over the texture limit draws nothing, has no texture, and does not panic.
+    #[test]
+    fn a_picture_over_the_texture_limit_draws_nothing() {
+        let mut fs = crate::font_system();
+        on_lavapipe(|gpu| {
+            let wide = gpu.texture_limit() + 1;
+            let pic = Arc::new(Picture { width: wide, height: 1, pixels: vec![255; wide as usize * 4], hash: 8 });
+            let list = surface(vec![image([0.0, 0.0, 8.0, 8.0], 0.0, &pic, Fit::Stretch, 0.0)]);
+            let frame = gpu.render(&list, &mut fs)?;
+            assert!(frame.pixels.iter().all(|&c| c == 0), "nothing is drawn");
+            assert_eq!(gpu.image_textures(), 0, "no texture is made");
+            Ok(())
+        })
+        .expect("the GPU draws");
+    }
+
+    /// An image is equal to another by the hash of its picture, not by its pixels or its `Arc`.
+    #[test]
+    fn an_image_command_is_equal_by_the_hash_of_its_picture() {
+        let a = solid(2, 2, RED);
+        let same_hash = Arc::new(Picture { width: 2, height: 2, pixels: vec![0; 16], hash: a.hash });
+        let other = solid(2, 2, BLUE);
+        assert_eq!(image([0.0; 4], 0.0, &a, Fit::Stretch, 0.0), image([0.0; 4], 0.0, &same_hash, Fit::Stretch, 0.0));
+        assert_ne!(image([0.0; 4], 0.0, &a, Fit::Stretch, 0.0), image([0.0; 4], 0.0, &other, Fit::Stretch, 0.0));
     }
 }
