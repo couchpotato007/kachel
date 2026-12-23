@@ -85,6 +85,18 @@ component Entry({title, detail})
 end
 ```
 
+A line wider than its box is cut to it and ends in "…" (M7-15, ADR 0081). The box is the width the element gets: its
+`width` or `max_width`, or the width a `Row` gives it when the text sets `min_width = 0px` and `shrink = 1`. A line
+within 1 px of its box is not cut. The scene JSON keeps `props.text` whole and marks the cut with `computed.ellipsis`.
+
+```kachel check
+component Entry({title})
+  Row { width = 160px,
+    Text { text = title, min_width = 0px, shrink = 1, grow = 1, size = 14px },
+  }
+end
+```
+
 ### Fonts
 
 `font = "Name"` names a family of the project's `fonts/` directory (M7, ADR 0079, #178). The TTF and OTF files there are
@@ -143,6 +155,7 @@ end
 - **Variable fonts** (Noto Sans CJK) draw every `weight` of their range.
 - `computed.font_fallback` lists the system families that drew characters of the text, in order of first use; it is absent
   when none did.
+- `computed.ellipsis` is true on a text whose line is cut to its box ("Text values"); it is absent otherwise.
 - **Limits.** There is no choice between the Chinese and the Japanese forms of a character
   by the language of the text: the family of the file decides (`Noto Sans CJK JP` draws `日` in the Japanese form). A font
   installed while the shell runs is seen after a restart: the system directories are read once per process and list.

@@ -62,7 +62,7 @@ pub(crate) fn lay_out(
         return (LayoutPass::Reused, None);
     }
     let (width, height, _) = size;
-    let mut tree: TaffyTree<()> = TaffyTree::new();
+    let mut tree: TaffyTree<f32> = TaffyTree::new();
     let top = add(root, &mut tree, fs, measure, (width, height), true);
     let surface = tree
         .new_with_children(
@@ -125,6 +125,7 @@ struct LaidNode {
     computed: Option<Computed>,
     children: usize,
     bounds: Bounds,
+    line_w: f32,
 }
 
 /// The kind of a node as layout compares it: the text of a `Text`, the component and code of an error node, and nothing
@@ -213,6 +214,7 @@ fn push_nodes(node: &Node, out: &mut Vec<LaidNode>) {
         computed: node.folded.as_ref().map(|folded| folded.computed),
         children: node.children.len(),
         bounds: node.bounds,
+        line_w: node.line_w,
     });
     for child in &node.children {
         push_nodes(child, out);
@@ -239,6 +241,8 @@ fn same_nodes(node: &Node, laid: &[LaidNode], next: &mut usize) -> bool {
 /// Sets the bounds of `node` and its children to the boxes of `laid` from `*next` on, which `same_nodes` has matched.
 fn copy_bounds(node: &mut Node, laid: &[LaidNode], next: &mut usize) {
     node.bounds = laid[*next].bounds;
+    node.line_w = laid[*next].line_w;
+    node.cut = cut_of(node);
     *next += 1;
     for child in &mut node.children {
         copy_bounds(child, laid, next);
@@ -342,7 +346,7 @@ fn taffy_self(align: Align) -> AlignSelf {
 /// top node of the tree, which takes the surface size where it sets none.
 fn add(
     node: &Node,
-    tree: &mut TaffyTree<()>,
+    tree: &mut TaffyTree<f32>,
     fs: &mut FontSystem,
     measure: &mut Measure,
     surface: (f32, f32),
@@ -354,8 +358,9 @@ fn add(
             let c = computed(node);
             node.data.look.fonts.warn_unknown(c.font);
             let faces = node.data.look.fonts.pieces(fs, text, c.font, c.font_weight);
-            let content = padded(measure.text_size_pieces(fs, &faces, text, c.text_size, c.font_weight), &c);
-            tree.new_leaf(leaf_style(&c, root, surface, content)).expect("taffy leaf")
+            // The line without its padding: a text is cut by its line and the content box it gets (M7-15).
+            let line = measure.text_size_pieces(fs, &faces, text, c.text_size, c.font_weight);
+            tree.new_leaf_with_context(leaf_style(&c, root, surface, padded(line, &c)), line.0).expect("taffy leaf")
         }
         Kind::Error { component, code, .. } => {
             let content = measure.text_size(fs, &error_text(component, code), ERROR_TEXT_SIZE, 400);
@@ -433,7 +438,7 @@ pub(crate) fn same_popup_size(node: &Node, old: Option<&Node>, laid: &Laid) -> b
 /// The size a popup takes at its largest (#118): its node laid out at max-content, with its `width` and `height` props
 /// when they are set. Its children are laid out as the children of a column, and its nested popups are out of the flow.
 pub(crate) fn popup_size(node: &Node, fs: &mut FontSystem, measure: &mut Measure) -> (f32, f32) {
-    let mut tree: TaffyTree<()> = TaffyTree::new();
+    let mut tree: TaffyTree<f32> = TaffyTree::new();
     let style = container(&computed(node), FlexDirection::Column, false, (0.0, 0.0));
     let children: Vec<NodeId> =
         node.children.iter().map(|c| add(c, &mut tree, fs, measure, (0.0, 0.0), false)).collect();
@@ -450,7 +455,7 @@ pub(crate) fn popup_size(node: &Node, fs: &mut FontSystem, measure: &mut Measure
 fn add_children(
     node: &Node,
     style: Style,
-    tree: &mut TaffyTree<()>,
+    tree: &mut TaffyTree<f32>,
     fs: &mut FontSystem,
     measure: &mut Measure,
     surface: (f32, f32),
@@ -513,11 +518,23 @@ pub(crate) fn error_text(component: &str, code: &str) -> String {
     format!("{component}: {code}")
 }
 
+/// The content width a text is cut to (M7-15, ADR 0081), or None when it is not cut: its line is more than 1 px wider
+/// than the box inside its padding. A cut text is drawn with its end replaced by "…" (`Ellipsize`), so that it ends in
+/// its box.
+pub(crate) fn cut_of(node: &Node) -> Option<f32> {
+    if !matches!(node.data.kind, Kind::Text { .. }) {
+        return None;
+    }
+    let c = computed(node);
+    let content = (node.bounds.w - c.padding[1] - c.padding[3]).max(0.0);
+    (node.line_w > content + 1.0).then_some(content)
+}
+
 /// Sets the bounds of `node`, whose taffy node is `id`, given the absolute origin of its parent's box.
 ///
 /// `top` is true for the root of a surface: a popup there is the root of its own surface, and it is placed like a box. A
 /// popup below the root is out of the flow (#118): no bounds, and its children are not placed here.
-fn place(node: &mut Node, tree: &TaffyTree<()>, id: NodeId, parent: (f32, f32), top: bool) {
+fn place(node: &mut Node, tree: &TaffyTree<f32>, id: NodeId, parent: (f32, f32), top: bool) {
     let layout = tree.layout(id).expect("taffy layout of a node");
     let x = parent.0 + layout.location.x;
     let y = parent.1 + layout.location.y;
@@ -529,6 +546,8 @@ fn place(node: &mut Node, tree: &TaffyTree<()>, id: NodeId, parent: (f32, f32), 
         Kind::Popup { .. } | Kind::Panel { .. } if !top => node.bounds = Bounds::default(),
         _ => {
             node.bounds = Bounds { x, y, w: layout.size.width, h: layout.size.height };
+            node.line_w = tree.get_node_context(id).copied().unwrap_or(0.0);
+            node.cut = cut_of(node);
             let c = computed(node);
             // The content box of a box: inside its padding. A placed child is put in it (M6-02).
             let content = Bounds {
@@ -567,6 +586,45 @@ mod tests {
         node.bounds = b;
         node.folded = Some(folded);
         node
+    }
+
+    /// A text whose line is more than 1 px wider than its box is cut (M7-15, ADR 0081): `cut` is the content width of the
+    /// box. A line within 1 px of its box, or one that fits, is not cut.
+    #[test]
+    fn a_text_wider_than_its_box_is_cut() {
+        fn laid_out(label: &str, max_width: f32) -> Node {
+            let mut row = boxed(Bounds::default(), style::NONE);
+            Arc::make_mut(&mut row.data).kind = Kind::Row;
+            let mut text =
+                boxed(Bounds::default(), Computed { text_size: 16.0, max_width: Some(max_width), ..style::NONE });
+            Arc::make_mut(&mut text.data).kind = Kind::Text { text: label.to_string() };
+            row.children = vec![text];
+            // `lay_out` keeps the computed values the test sets; `layout` would fold the (empty) props over them.
+            lay_out(&mut row, (400.0, 100.0, 1.0), &mut font_system(), &mut Measure::default(), &Laid::default());
+            row
+        }
+        let title = "a window title that does not fit its button";
+        let cut = laid_out(title, 60.0);
+        assert_eq!(cut.children[0].bounds.w, 60.0, "the box is the width it is given");
+        assert_eq!(cut.children[0].cut, Some(60.0), "a cut text keeps the content width of its box");
+        // Taffy gives a box whole pixels, so the widths of the boxes below are whole too.
+        let mut fs = font_system();
+        let (line, _) = Measure::default().text_size(&mut fs, "short", 16.0, 400);
+        let whole = line.ceil();
+        assert_eq!(laid_out("short", whole).children[0].cut, None, "a text as wide as its box is not cut");
+        assert_eq!(laid_out("short", whole - 1.0).children[0].cut, None, "1 px of difference is not a cut");
+        assert_eq!(laid_out("short", whole - 2.0).children[0].cut, Some(whole - 2.0), "more than 1 px is a cut");
+        // The padding is not part of the line: a padded text is cut by its line and its content box, not by its
+        // padding.
+        let padded =
+            Computed { padding: [0.0, 8.0, 0.0, 8.0], text_size: 16.0, max_width: Some(whole + 16.0), ..style::NONE };
+        let mut row = boxed(Bounds::default(), style::NONE);
+        Arc::make_mut(&mut row.data).kind = Kind::Row;
+        let mut text = boxed(Bounds::default(), padded);
+        Arc::make_mut(&mut text.data).kind = Kind::Text { text: "short".to_string() };
+        row.children = vec![text];
+        lay_out(&mut row, (400.0, 100.0, 1.0), &mut font_system(), &mut Measure::default(), &Laid::default());
+        assert_eq!(row.children[0].cut, None, "a padded text that fits its content box is not cut");
     }
 
     /// A node scales about the centre of its layout box, then translates; its children paint under its transform (#111).

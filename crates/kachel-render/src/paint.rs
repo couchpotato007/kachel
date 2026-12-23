@@ -210,8 +210,8 @@ pub enum Command {
     /// The border of the rectangle `[x, y, w, h]`: widths `[top, right, bottom, left]`, corners of `radius`.
     Border { rect: [f32; 4], radius: f32, widths: [f32; 4], color: [u8; 4] },
     /// One line of text with its top left corner at (`x`, `y`), in `size` and a font `weight`, in the bundled font or
-    /// in `face` (M7-13).
-    Text { text: String, x: f32, y: f32, size: f32, weight: i64, color: [u8; 4], faces: Pieces },
+    /// in `face` (M7-13). With a `width` (logical pixels, M7-15) the line is cut to it and ends in "…" (`Ellipsize`).
+    Text { text: String, x: f32, y: f32, size: f32, weight: i64, color: [u8; 4], faces: Pieces, width: Option<f32> },
     /// A box shadow of the rectangle `rect` (`[x, y, w, h]`) with corners of `radius`: the shadow rectangle is moved by
     /// `x` and `y`, grown by `spread` on every side, and blurred with `blur` (ADR 0070). It is not painted under `rect`.
     Shadow { rect: [f32; 4], radius: f32, x: f32, y: f32, blur: f32, spread: f32, color: [u8; 4] },
@@ -270,9 +270,9 @@ impl PartialEq for Command {
                 Command::Border { rect: b, radius: rb, widths: wb, color: cb },
             ) => a == b && ra == rb && wa == wb && ca == cb,
             (
-                Command::Text { text: ta, x: xa, y: ya, size: sa, weight: wa, color: ca, faces: fa },
-                Command::Text { text: tb, x: xb, y: yb, size: sb, weight: wb, color: cb, faces: fb },
-            ) => ta == tb && xa == xb && ya == yb && sa == sb && wa == wb && ca == cb && fa == fb,
+                Command::Text { text: ta, x: xa, y: ya, size: sa, weight: wa, color: ca, faces: fa, width: ka },
+                Command::Text { text: tb, x: xb, y: yb, size: sb, weight: wb, color: cb, faces: fb, width: kb },
+            ) => ta == tb && xa == xb && ya == yb && sa == sb && wa == wb && ca == cb && fa == fb && ka == kb,
             (
                 Command::Shadow { rect: a, radius: ra, x: xa, y: ya, blur: ba, spread: pa, color: ca },
                 Command::Shadow { rect: b, radius: rb, x: xb, y: yb, blur: bb, spread: pb, color: cb },
@@ -476,11 +476,12 @@ impl<'a> Painter<'a> {
     /// Records one line of `text` with its top left corner at (`x`, `y`), in logical pixels, at `size` and a font `weight`,
     /// in `color` (straight RGBA).
     pub fn text(&mut self, text: &str, x: f32, y: f32, size: f32, weight: i64, color: [u8; 4]) {
-        self.text_in(None, &kachel_font::System::none(), text, x, y, size, weight, color);
+        self.text_in(None, &kachel_font::System::none(), text, x, y, size, weight, color, None);
     }
 
     /// `text` in the face of the project's fonts that `face` is, loaded into the font system on first use (`typeface`);
-    /// the bundled font when there is none, or its file cannot be read.
+    /// the bundled font when there is none, or its file cannot be read. A `width` (logical pixels) cuts the line to it,
+    /// with "…" at its end (M7-15).
     #[allow(clippy::too_many_arguments)]
     pub fn text_in(
         &mut self,
@@ -492,10 +493,11 @@ impl<'a> Painter<'a> {
         size: f32,
         weight: i64,
         color: [u8; 4],
+        width: Option<f32>,
     ) {
         let size = size.max(MIN_TEXT_SIZE);
         let faces = text_faces(self.fs, text, face, weight, system);
-        self.list.commands.push(Command::Text { text: text.to_string(), x, y, size, weight, color, faces });
+        self.list.commands.push(Command::Text { text: text.to_string(), x, y, size, weight, color, faces, width });
     }
 
     /// The width and height of one line of `text` at `size` and a font weight, in logical pixels (as `text_size`).

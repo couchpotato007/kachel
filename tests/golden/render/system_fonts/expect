@@ -16,3 +16,7 @@ out.json #outline computed.font_fallback = ["Kachel Emoji"]
 # The variable font takes the weight of its text: the picture shows a regular and a bold pair of characters.
 out.json #var computed.font_fallback = ["Kachel Var"]
 out.json #var_bold computed.font_fallback = ["Kachel Var"]
+# a line cut inside its CJK piece: it is cut to its box, and the family's run keeps the first piece (M7-15).
+out.json #cut_mixed computed.font_fallback = ["Kachel CJK"]
+out.json #cut_mixed computed.ellipsis = true
+out.json #cut_mixed bounds.w = 100

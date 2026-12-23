@@ -3,7 +3,7 @@
 -- family; a character that the family lacks is drawn in a system face that has it, in the order of the text's runs. A
 -- character no face has is the box of the bundled font. Each text has an id.
 component System()
-  Box { width = 360px, height = 250px, paint = [Fill(#0f172aff)],
+  Box { width = 360px, height = 300px, paint = [Fill(#0f172aff)],
     Column { id = "lines", padding = 8px, gap = 6px, font = "Kachel Sans", color = #e2e8f0ff, size = 18px,
       -- The family is found by its name, and its letters are the Liberation Sans ones: no fallback is needed.
       Text { id = "face", text = "Sans abc 0123" },
@@ -26,5 +26,9 @@ component System()
       -- No face has U+10FFFD: it is the box of the bundled font, with no fallback recorded.
       Text { id = "missing", text = "x\u{10FFFD}y" },
     },
+    -- A line cut inside its second piece (M7-15): the family's run stays, and the CJK run is cut at the box's end with
+    -- "…" in the face of the first piece.
+    Text { id = "cut_mixed", place = TopLeft, x = 8px, y = 262px, text = "Sans 日本語 abc 0123", font = "Kachel Sans",
+      size = 18px, color = #e2e8f0ff, width = 100px },
   }
 end
