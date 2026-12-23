@@ -79,6 +79,18 @@ pub(crate) enum Step {
     },
     /// A `Shader` paint: one step, drawn over its box (ADR 0079).
     Shader(ShaderDraw),
+    /// An effect: one step, drawn over its box and margin with the picture of its content (#174).
+    Effect(EffectDraw),
+}
+
+/// One effect in device pixels: its shader draw (the box, the margin in `style.w`), its content, the texture of the
+/// content (a layer) and where the texture lies: `content_box` is the device pixel of the box's corner minus the
+/// texture's corner, and the size of the texture, both in logical pixels (the `kachel_content_box` of the shader).
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct EffectDraw {
+    pub(crate) draw: ShaderDraw,
+    pub(crate) layer: Arc<Layer>,
+    pub(crate) content_box: [f32; 4],
 }
 
 /// One `Shader` paint in device pixels: its box `rect`, the radius of its corners, its opacity, the scale of the list
@@ -95,19 +107,23 @@ pub(crate) struct ShaderDraw {
     /// `in.time` (seconds) and `in.pointer` (logical pixels, relative to the box), as the uniform's `clock` (M7-07).
     pub(crate) time: f32,
     pub(crate) pointer: [f32; 2],
+    /// The margin of an effect in logical pixels, drawn around the box (0 for a paint) (#174).
+    pub(crate) margin: f32,
 }
 
 /// The geometry of a list: the steps in paint order, in device pixels (a radius is clamped to half the smaller side
-/// first, a border's hole has the radius less the widest side).
+/// first, a border's hole has the radius less the widest side). Positions are absolute: `list.origin`, the device pixel
+/// of the list's top left corner, is subtracted from each of them (#174).
 pub(crate) fn plan(list: &DrawList) -> Vec<Step> {
     let s = list.scale;
+    let [ox, oy] = list.origin.map(|v| v as f32);
     let mut steps: Vec<Step> = Vec::new();
     for command in &list.commands {
         match command {
             Command::Rect { rect: [x, y, w, h], radius, color } => {
                 let r = radius.clamp(0.0, (w.min(*h) / 2.0).max(0.0));
                 let quad = Quad {
-                    rect: [x * s, y * s, w * s, h * s],
+                    rect: [x * s - ox, y * s - oy, w * s, h * s],
                     inner: [0.0; 4],
                     params: [r * s, 0.0, 0.0, 0.0],
                     color: unit(*color),
@@ -122,12 +138,12 @@ pub(crate) fn plan(list: &DrawList) -> Vec<Step> {
                 let (inner, inner_r, has_hole) = if iw > 0.0 && ih > 0.0 {
                     let widest = widths.iter().copied().fold(0.0_f32, f32::max);
                     let inner_r = (r - widest).clamp(0.0, (iw.min(ih) / 2.0).max(0.0));
-                    ([(x + left) * s, (y + top) * s, iw * s, ih * s], inner_r * s, 1.0)
+                    ([(x + left) * s - ox, (y + top) * s - oy, iw * s, ih * s], inner_r * s, 1.0)
                 } else {
                     ([0.0; 4], 0.0, 0.0)
                 };
                 let quad = Quad {
-                    rect: [x * s, y * s, w * s, h * s],
+                    rect: [x * s - ox, y * s - oy, w * s, h * s],
                     inner,
                     params: [r * s, inner_r, has_hole, 0.0],
                     color: unit(*color),
@@ -135,20 +151,20 @@ pub(crate) fn plan(list: &DrawList) -> Vec<Step> {
                 };
                 quads(&mut steps).push(quad);
             }
-            Command::Shadow { rect: [x, y, w, h], radius, x: ox, y: oy, blur, spread, color } => {
+            Command::Shadow { rect: [x, y, w, h], radius, x: dx, y: dy, blur, spread, color } => {
                 let blur = blur.max(0.0);
                 let (sw, sh) = ((w + 2.0 * spread).max(0.0), (h + 2.0 * spread).max(0.0));
-                let (sx, sy) = (x + ox - spread, y + oy - spread);
+                let (sx, sy) = (x + dx - spread, y + dy - spread);
                 let shadow_r = (radius + spread).clamp(0.0, (sw.min(sh) / 2.0).max(0.0));
                 let element_r = radius.clamp(0.0, (w.min(*h) / 2.0).max(0.0));
                 // The quad covers the blur: 1.5 sigma on each side is 3 sigma of the Gaussian (ADR 0070).
                 let e = 1.5 * blur * s;
                 let quad = Quad {
-                    rect: [sx * s - e, sy * s - e, sw * s + 2.0 * e, sh * s + 2.0 * e],
-                    inner: [sx * s, sy * s, sw * s, sh * s],
+                    rect: [sx * s - e - ox, sy * s - e - oy, sw * s + 2.0 * e, sh * s + 2.0 * e],
+                    inner: [sx * s - ox, sy * s - oy, sw * s, sh * s],
                     params: [shadow_r * s, blur * s / 2.0, element_r * s, 1.0],
                     color: unit(*color),
-                    extra: [[x * s, y * s, w * s, h * s], [0.0; 4], [0.0; 4], [0.0; 4]],
+                    extra: [[x * s - ox, y * s - oy, w * s, h * s], [0.0; 4], [0.0; 4], [0.0; 4]],
                 };
                 quads(&mut steps).push(quad);
             }
@@ -165,7 +181,7 @@ pub(crate) fn plan(list: &DrawList) -> Vec<Step> {
                     for pair in stops.windows(2) {
                         let (t0, t1) = (pair[0].0, pair[1].0);
                         let quad = Quad {
-                            rect: [x * s, y * s, w * s, h * s],
+                            rect: [x * s - ox, y * s - oy, w * s, h * s],
                             inner: [0.0; 4],
                             params: [r * s, 0.0, 0.0, 2.0],
                             color: [0.0; 4],
@@ -182,7 +198,7 @@ pub(crate) fn plan(list: &DrawList) -> Vec<Step> {
                 }
                 let via = (stops.len() == 3).then(|| stops[1].1);
                 let quad = Quad {
-                    rect: [x * s, y * s, w * s, h * s],
+                    rect: [x * s - ox, y * s - oy, w * s, h * s],
                     inner: [0.0; 4],
                     params: [r * s, 0.0, 0.0, 2.0],
                     color: [0.0; 4],
@@ -196,12 +212,13 @@ pub(crate) fn plan(list: &DrawList) -> Vec<Step> {
                 quads(&mut steps).push(quad);
             }
             Command::Layer { layer, offset, opacity } => {
-                steps.push(Step::Layer { layer: layer.clone(), offset: *offset, opacity: *opacity });
+                let offset = [offset[0] - list.origin[0], offset[1] - list.origin[1]];
+                steps.push(Step::Layer { layer: layer.clone(), offset, opacity: *opacity });
             }
             Command::Shader { rect: [x, y, w, h], radius, shader, params, opacity, time, pointer } => {
                 let r = radius.clamp(0.0, (w.min(*h) / 2.0).max(0.0));
                 steps.push(Step::Shader(ShaderDraw {
-                    rect: [x * s, y * s, w * s, h * s],
+                    rect: [x * s - ox, y * s - oy, w * s, h * s],
                     radius: r * s,
                     opacity: *opacity,
                     scale: s,
@@ -209,14 +226,36 @@ pub(crate) fn plan(list: &DrawList) -> Vec<Step> {
                     params: params.clone(),
                     time: *time,
                     pointer: *pointer,
+                    margin: 0.0,
                 }));
+            }
+            Command::Effect { layer, rect: [x, y, w, h], margin, shader, params, opacity, time, pointer } => {
+                let origin = layer.list.origin.map(|v| v as f32);
+                let content_box = [
+                    (x * s - origin[0]) / s,
+                    (y * s - origin[1]) / s,
+                    layer.list.width as f32 / s,
+                    layer.list.height as f32 / s,
+                ];
+                let draw = ShaderDraw {
+                    rect: [x * s - ox, y * s - oy, w * s, h * s],
+                    radius: 0.0,
+                    opacity: *opacity,
+                    scale: s,
+                    shader: shader.clone(),
+                    params: params.clone(),
+                    time: *time,
+                    pointer: *pointer,
+                    margin: *margin,
+                };
+                steps.push(Step::Effect(EffectDraw { draw, layer: layer.clone(), content_box }));
             }
             Command::Text { text, x, y, size, weight, color } => {
                 let size = size.max(MIN_TEXT_SIZE);
                 let run = TextRun {
                     text: text.clone(),
-                    left: x * s,
-                    top: y * s,
+                    left: x * s - ox,
+                    top: y * s - oy,
                     size: size * s,
                     line: line_height(size) * s,
                     weight: *weight,
@@ -365,6 +404,13 @@ pub struct Gpu {
     shader_pipelines: HashMap<(u64, wgpu::TextureFormat), ShaderPipeline>,
     /// The frames rendered so far; a shader pipeline unused for `SHADER_IDLE_FRAMES` frames is dropped.
     frame: u64,
+    /// The bind group layout, its pipeline layout and the sampler of the effect pass (#174): the box's uniform, the
+    /// parameters, the content texture, its sampler and the content's box.
+    effect_layout: wgpu::BindGroupLayout,
+    effect_pipeline_layout: wgpu::PipelineLayout,
+    effect_sampler: wgpu::Sampler,
+    /// The pipeline of each effect file, per texture format (#174), made at its first use.
+    effect_pipelines: HashMap<(u64, wgpu::TextureFormat), ShaderPipeline>,
 }
 
 /// A pipeline of a `Shader` file in one texture format, with the frame it was last used in.
@@ -377,11 +423,11 @@ struct ShaderPipeline {
 const SHADER_IDLE_FRAMES: u64 = 256;
 
 /// The uniform of a `Shader` draw, as `KachelDraw` in the generated WGSL: the box in device pixels, `style` (the radius
-/// in device pixels, the opacity, the scale), the surface size in device pixels, and `clock` (the time, then the
-/// pointer), as four vectors of four f32.
+/// in device pixels, the opacity, the scale, the margin of an effect), the surface size in device pixels, and `clock`
+/// (the time, then the pointer), as four vectors of four f32.
 fn shader_draw_bytes(draw: &ShaderDraw, width: u32, height: u32) -> Vec<u8> {
     let rect = draw.rect;
-    let style = [draw.radius, draw.opacity, draw.scale, 0.0];
+    let style = [draw.radius, draw.opacity, draw.scale, draw.margin];
     let surface = [width as f32, height as f32, 0.0, 0.0];
     let clock = [draw.time, draw.pointer[0], draw.pointer[1], 0.0];
     [rect, style, surface, clock].iter().flatten().flat_map(|v| v.to_ne_bytes()).collect()
@@ -399,12 +445,14 @@ fn premultiplied_blend() -> wgpu::BlendState {
 
 impl ShaderPipeline {
     /// The pipeline of a compiled file: its vertex stage draws the box, its fragment stage paints it (ADR 0079). The
-    /// layout is derived from the shader, so a file without parameters has no parameter block.
+    /// layout is derived from the shader (`None`: a file without parameters has no parameter block), or the given one
+    /// (an effect, #174).
     fn new(
         device: &wgpu::Device,
         shader: &kachel_shader::Compiled,
         format: wgpu::TextureFormat,
         used: u64,
+        layout: Option<&wgpu::PipelineLayout>,
     ) -> ShaderPipeline {
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("shader"),
@@ -412,7 +460,7 @@ impl ShaderPipeline {
         });
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("shader"),
-            layout: None,
+            layout,
             vertex: wgpu::VertexState {
                 module: &module,
                 entry_point: Some("kachel_vertex"),
@@ -635,6 +683,42 @@ impl Gpu {
             bind_group_layouts: &[Some(&layer_layout)],
             immediate_size: 0,
         });
+        let effect_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("effect"),
+            entries: &[
+                effect_entry(0, wgpu::ShaderStages::VERTEX_FRAGMENT, uniform_type()),
+                effect_entry(1, wgpu::ShaderStages::FRAGMENT, uniform_type()),
+                effect_entry(
+                    2,
+                    wgpu::ShaderStages::FRAGMENT,
+                    wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                ),
+                effect_entry(
+                    3,
+                    wgpu::ShaderStages::FRAGMENT,
+                    wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                ),
+                effect_entry(4, wgpu::ShaderStages::FRAGMENT, uniform_type()),
+            ],
+        });
+        let effect_pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("effect"),
+            bind_group_layouts: &[Some(&effect_layout)],
+            immediate_size: 0,
+        });
+        // Linear and clamped: the content is sampled between its texels, and outside it is transparent (`content`).
+        let effect_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("effect"),
+            address_mode_u: wgpu::AddressMode::ClampToEdge,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
+        });
         let cache = Cache::new(&device);
         let viewport = Viewport::new(&device, &cache);
         Ok(Gpu {
@@ -657,6 +741,10 @@ impl Gpu {
             layer_draws: 0,
             shader_pipelines: HashMap::new(),
             frame: 0,
+            effect_layout,
+            effect_pipeline_layout,
+            effect_sampler,
+            effect_pipelines: HashMap::new(),
         })
     }
 
@@ -791,18 +879,12 @@ impl Gpu {
         self.shaped.begin_frame();
         self.free_layers();
         self.frame += 1;
-        // Each layer of the list is drawn into its texture first, unless its texture is kept (ADR 0078, M7-05).
-        for command in &list.commands {
-            if let Command::Layer { layer, .. } = command {
-                if !self.layers.contains_key(&(Arc::as_ptr(layer) as usize, format)) {
-                    self.draw_layer(layer, fs, format)?;
-                }
-            }
-        }
-        let drawn = self.draw_list(list, fs, view, format);
+        // The layers of the list are drawn into their textures first, unless their textures are kept (ADR 0078, M7-05).
+        let drawn = self.keep_layers(list, fs, format).and_then(|()| self.draw_list(list, fs, view, format));
         // A shader pipeline that no list used for `SHADER_IDLE_FRAMES` frames is dropped (ADR 0079).
         let frame = self.frame;
         self.shader_pipelines.retain(|_, pipeline| frame - pipeline.used < SHADER_IDLE_FRAMES);
+        self.effect_pipelines.retain(|_, pipeline| frame - pipeline.used < SHADER_IDLE_FRAMES);
         drawn
     }
 
@@ -822,14 +904,33 @@ impl Gpu {
         self.layer_draws
     }
 
-    /// Draws `layer` into a new texture of `format`, the size of its list, and keeps the texture for its `Arc` (no
-    /// nesting: a layer in a layer is not drawn).
+    /// Draws the layers of `list` that have no kept texture, the layers they hold first (depth first), each into its
+    /// own texture (ADR 0078, M7-05, #174).
+    fn keep_layers(
+        &mut self,
+        list: &DrawList,
+        fs: &mut FontSystem,
+        format: wgpu::TextureFormat,
+    ) -> Result<(), crate::RenderError> {
+        for command in &list.commands {
+            if let Command::Layer { layer, .. } | Command::Effect { layer, .. } = command {
+                if !self.layers.contains_key(&(Arc::as_ptr(layer) as usize, format)) {
+                    self.draw_layer(layer, fs, format)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Draws `layer` into a new texture of `format`, the size of its list, and keeps the texture for its `Arc`. The
+    /// layers of its list are kept first.
     fn draw_layer(
         &mut self,
         layer: &Arc<Layer>,
         fs: &mut FontSystem,
         format: wgpu::TextureFormat,
     ) -> Result<(), crate::RenderError> {
+        self.keep_layers(&layer.list, fs, format)?;
         let texture = self.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("layer"),
             size: wgpu::Extent3d { width: layer.list.width, height: layer.list.height, depth_or_array_layers: 1 },
@@ -920,30 +1021,29 @@ impl Gpu {
             run_index += 1;
         }
 
-        // One bind group per layer step, in paint order: `None` for a layer whose texture is not kept (not drawn).
-        let mut layer_binds: Vec<Option<wgpu::BindGroup>> = Vec::new();
+        // One bind group per layer step, in paint order. Each layer's texture is kept by `keep_layers` before the list
+        // is drawn, so a missing texture is a bug, not a layer to skip.
+        let mut layer_binds: Vec<wgpu::BindGroup> = Vec::new();
         for step in &steps {
             if let Step::Layer { layer, offset, opacity } = step {
-                let bind = self.layers.get(&(Arc::as_ptr(layer) as usize, format)).map(|kept| {
-                    let geometry = [offset[0] as f32, offset[1] as f32, w as f32, h as f32];
-                    let uniform = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                        label: Some("layer"),
-                        contents: &layer_bytes(geometry, *opacity),
-                        usage: wgpu::BufferUsages::UNIFORM,
-                    });
-                    self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-                        label: Some("layer"),
-                        layout: &self.layer_layout,
-                        entries: &[
-                            wgpu::BindGroupEntry { binding: 0, resource: uniform.as_entire_binding() },
-                            wgpu::BindGroupEntry {
-                                binding: 1,
-                                resource: wgpu::BindingResource::TextureView(&kept.view),
-                            },
-                        ],
-                    })
+                let kept = self
+                    .layers
+                    .get(&(Arc::as_ptr(layer) as usize, format))
+                    .expect("the layer's texture is kept before its list is drawn");
+                let geometry = [offset[0] as f32, offset[1] as f32, layer.list.width as f32, layer.list.height as f32];
+                let uniform = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: Some("layer"),
+                    contents: &layer_bytes(geometry, *opacity),
+                    usage: wgpu::BufferUsages::UNIFORM,
                 });
-                layer_binds.push(bind);
+                layer_binds.push(self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("layer"),
+                    layout: &self.layer_layout,
+                    entries: &[
+                        wgpu::BindGroupEntry { binding: 0, resource: uniform.as_entire_binding() },
+                        wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&kept.view) },
+                    ],
+                }));
             }
         }
 
@@ -955,7 +1055,7 @@ impl Gpu {
                 let pipeline = self
                     .shader_pipelines
                     .entry((draw.shader.hash, format))
-                    .or_insert_with(|| ShaderPipeline::new(&self.device, &draw.shader, format, frame));
+                    .or_insert_with(|| ShaderPipeline::new(&self.device, &draw.shader, format, frame, None));
                 pipeline.used = frame;
             }
         }
@@ -987,6 +1087,60 @@ impl Gpu {
             }
         }
 
+        // The pipeline of each effect file, made at its first use, and one bind group per effect step, in paint order
+        // (#174). The content texture is kept by `keep_layers`.
+        for step in &steps {
+            if let Step::Effect(effect) = step {
+                let pipeline = self.effect_pipelines.entry((effect.draw.shader.hash, format)).or_insert_with(|| {
+                    let layout = Some(&self.effect_pipeline_layout);
+                    ShaderPipeline::new(&self.device, &effect.draw.shader, format, frame, layout)
+                });
+                pipeline.used = frame;
+            }
+        }
+        let mut effect_binds: Vec<wgpu::BindGroup> = Vec::new();
+        let no_parameters = [0u8; 16];
+        for step in &steps {
+            if let Step::Effect(effect) = step {
+                let content = self
+                    .layers
+                    .get(&(Arc::as_ptr(&effect.layer) as usize, format))
+                    .expect("the content of an effect is kept before its list is drawn");
+                let uniform = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: Some("effect draw"),
+                    contents: &shader_draw_bytes(&effect.draw, w, h),
+                    usage: wgpu::BufferUsages::UNIFORM,
+                });
+                let parameters = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: Some("effect parameters"),
+                    contents: if effect.draw.params.is_empty() { &no_parameters } else { &effect.draw.params },
+                    usage: wgpu::BufferUsages::UNIFORM,
+                });
+                let content_box = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: Some("effect content box"),
+                    contents: &quad_bytes_of_vector(effect.content_box),
+                    usage: wgpu::BufferUsages::UNIFORM,
+                });
+                effect_binds.push(self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("effect"),
+                    layout: &self.effect_layout,
+                    entries: &[
+                        wgpu::BindGroupEntry { binding: 0, resource: uniform.as_entire_binding() },
+                        wgpu::BindGroupEntry { binding: 1, resource: parameters.as_entire_binding() },
+                        wgpu::BindGroupEntry {
+                            binding: 2,
+                            resource: wgpu::BindingResource::TextureView(&content.view),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 3,
+                            resource: wgpu::BindingResource::Sampler(&self.effect_sampler),
+                        },
+                        wgpu::BindGroupEntry { binding: 4, resource: content_box.as_entire_binding() },
+                    ],
+                }));
+            }
+        }
+
         let globals = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("globals"),
             contents: &quad_bytes_of_vector([w as f32, h as f32, 0.0, 0.0]),
@@ -1003,7 +1157,7 @@ impl Gpu {
             .iter()
             .filter_map(|step| match step {
                 Step::Quads(quads) => Some(quads.as_slice()),
-                Step::Text(_) | Step::Layer { .. } | Step::Shader(_) => None,
+                Step::Text(_) | Step::Layer { .. } | Step::Shader(_) | Step::Effect(_) => None,
             })
             .flatten()
             .copied()
@@ -1037,6 +1191,7 @@ impl Gpu {
             let mut first_quad = 0;
             let mut layer_index = 0;
             let mut shader_index = 0;
+            let mut effect_index = 0;
             for step in &steps {
                 match step {
                     Step::Quads(quads) => {
@@ -1052,11 +1207,9 @@ impl Gpu {
                         first_quad = end;
                     }
                     Step::Layer { .. } => {
-                        if let Some(bind) = &layer_binds[layer_index] {
-                            pass.set_pipeline(&target.layer_pipeline);
-                            pass.set_bind_group(0, bind, &[]);
-                            pass.draw(0..3, 0..1);
-                        }
+                        pass.set_pipeline(&target.layer_pipeline);
+                        pass.set_bind_group(0, &layer_binds[layer_index], &[]);
+                        pass.draw(0..3, 0..1);
                         layer_index += 1;
                     }
                     Step::Text(_) => {
@@ -1072,12 +1225,33 @@ impl Gpu {
                         pass.draw(0..6, 0..1);
                         shader_index += 1;
                     }
+                    Step::Effect(effect) => {
+                        let pipeline = &self.effect_pipelines[&(effect.draw.shader.hash, format)].pipeline;
+                        pass.set_pipeline(pipeline);
+                        pass.set_bind_group(0, &effect_binds[effect_index], &[]);
+                        pass.draw(0..6, 0..1);
+                        effect_index += 1;
+                    }
                 }
             }
         }
         self.queue.submit(Some(encoder.finish()));
         target.atlas.trim();
         Ok(())
+    }
+}
+
+/// One entry of the effect's bind group layout, at `binding`, visible to `visibility`.
+fn effect_entry(binding: u32, visibility: wgpu::ShaderStages, ty: wgpu::BindingType) -> wgpu::BindGroupLayoutEntry {
+    wgpu::BindGroupLayoutEntry { binding, visibility, ty, count: None }
+}
+
+/// The type of a uniform buffer binding of the effect's bind group layout.
+fn uniform_type() -> wgpu::BindingType {
+    wgpu::BindingType::Buffer {
+        ty: wgpu::BufferBindingType::Uniform,
+        has_dynamic_offset: false,
+        min_binding_size: None,
     }
 }
 
@@ -1190,7 +1364,7 @@ mod tests {
     }
 
     fn list(scale: f32, commands: Vec<Command>) -> DrawList {
-        DrawList { width: 20, height: 20, scale, background: [0, 0, 0, 0], commands }
+        DrawList { width: 20, height: 20, scale, background: [0, 0, 0, 0], origin: [0, 0], commands }
     }
 
     #[test]
@@ -1243,6 +1417,7 @@ mod tests {
                 Step::Text(_) => "many texts",
                 Step::Layer { .. } => "layer",
                 Step::Shader(_) => "shader",
+                Step::Effect(_) => "effect",
             })
             .collect();
         assert_eq!(kinds, ["quad", "text", "quad"]);
@@ -1403,8 +1578,14 @@ mod tests {
         ];
         let command =
             Command::Gradient { rect: [0.0, 0.0, 20.0, 10.0], radius: 0.0, direction: 2, stops: stops.to_vec() };
-        let steps =
-            plan(&DrawList { width: 20, height: 10, scale: 1.0, background: [0, 0, 0, 0], commands: vec![command] });
+        let steps = plan(&DrawList {
+            width: 20,
+            height: 10,
+            scale: 1.0,
+            background: [0, 0, 0, 0],
+            origin: [0, 0],
+            commands: vec![command],
+        });
         let [Step::Quads(quads)] = steps.as_slice() else { panic!("one step of quads, got {steps:?}") };
         assert_eq!(quads.len(), 4, "four segments for five stops");
         for quad in quads {
@@ -1421,8 +1602,14 @@ mod tests {
         let stops = [(0.0, [255, 0, 0, 255]), (0.5, [0, 255, 0, 255]), (1.0, [0, 0, 255, 255])];
         let command =
             Command::Gradient { rect: [0.0, 0.0, 20.0, 10.0], radius: 0.0, direction: 2, stops: stops.to_vec() };
-        let steps =
-            plan(&DrawList { width: 20, height: 10, scale: 1.0, background: [0, 0, 0, 0], commands: vec![command] });
+        let steps = plan(&DrawList {
+            width: 20,
+            height: 10,
+            scale: 1.0,
+            background: [0, 0, 0, 0],
+            origin: [0, 0],
+            commands: vec![command],
+        });
         let [Step::Quads(quads)] = steps.as_slice() else { panic!("one step of quads, got {steps:?}") };
         assert_eq!(quads.len(), 1, "one quad for three stops");
         assert_eq!(quads[0].extra[0][3], 1.0, "the middle stop is set");
@@ -1506,7 +1693,7 @@ mod shader_draw_tests {
     }
 
     fn surface(commands: Vec<Command>) -> DrawList {
-        DrawList { width: SIZE, height: SIZE, scale: 1.0, background: [0; 4], commands }
+        DrawList { width: SIZE, height: SIZE, scale: 1.0, background: [0; 4], origin: [0, 0], commands }
     }
 
     fn on_lavapipe<R>(f: impl FnOnce(&mut Gpu) -> Result<R, RenderError>) -> Result<R, RenderError> {
@@ -1529,6 +1716,7 @@ mod shader_draw_tests {
             .map(|step| match step {
                 Step::Quads(_) => "quads",
                 Step::Shader(_) => "shader",
+                Step::Effect(_) => "effect",
                 Step::Text(_) => "text",
                 Step::Layer { .. } => "layer",
             })
@@ -1590,7 +1778,7 @@ mod layer_tests {
 
     /// A list of the size of the layer on a transparent background, with `commands`.
     fn surface(commands: Vec<Command>) -> DrawList {
-        DrawList { width: SIZE, height: SIZE, scale: 1.0, background: [0; 4], commands }
+        DrawList { width: SIZE, height: SIZE, scale: 1.0, background: [0; 4], origin: [0, 0], commands }
     }
 
     /// Runs `f` on the GPU of this thread, on lavapipe (the software Vulkan driver of the devshell).
@@ -1708,6 +1896,41 @@ mod layer_tests {
         .expect("the GPU draws");
     }
 
+    /// The commands hold positions on the surface: the list's origin is subtracted, so a list at (10, 5) draws its
+    /// rectangle at (2, 2) of its own texture.
+    #[test]
+    fn the_origin_of_a_list_is_subtracted_from_every_position() {
+        let mut list = surface(vec![Command::Rect { rect: [12.0, 7.0, 3.0, 2.0], radius: 0.0, color: [0, 0, 0, 255] }]);
+        list.origin = [10, 5];
+        let steps = plan(&list);
+        let Some(Step::Quads(quads)) = steps.first() else {
+            panic!("a rectangle is a quad step: {steps:?}");
+        };
+        assert_eq!(quads[0].rect, [2.0, 2.0, 3.0, 2.0]);
+    }
+
+    /// A layer holds a layer: the inner one is drawn into its texture first, then the outer one, which is drawn with
+    /// its offset inside (no silent skip of the inner layer).
+    #[test]
+    fn a_layer_in_a_layer_is_drawn_inside_its_parent() {
+        let mut fs = crate::font_system();
+        let content = content(&mut fs);
+        on_lavapipe(|gpu| {
+            let direct = gpu.render(&content, &mut fs)?.pixels;
+            let inner = layer(content.clone());
+            let outer = layer(surface(vec![Command::Layer { layer: inner, offset: [3, 5], opacity: 1.0 }]));
+            let list = surface(vec![Command::Layer { layer: outer, offset: [0, 0], opacity: 1.0 }]);
+            let nested = gpu.render(&list, &mut fs)?.pixels;
+            assert!(
+                largest_difference(&expected(&direct, [3, 5], 1.0), &nested) <= 1,
+                "the inner layer moved by (3, 5)"
+            );
+            assert_eq!(gpu.layer_textures(), 2, "the inner and the outer layer each have a texture");
+            Ok(())
+        })
+        .expect("the GPU draws");
+    }
+
     #[test]
     fn a_layer_splits_the_quads_so_the_paint_order_holds() {
         let rect = Command::Rect { rect: [0.0, 0.0, 5.0, 5.0], radius: 0.0, color: [0, 0, 0, 255] };
@@ -1720,8 +1943,226 @@ mod layer_tests {
                 Step::Text(_) => "text",
                 Step::Layer { .. } => "layer",
                 Step::Shader(_) => "shader",
+                Step::Effect(_) => "effect",
             })
             .collect();
         assert_eq!(kinds, ["quads", "layer", "quads"]);
+    }
+}
+
+/// The effect pass on lavapipe (#174): an effect draws its content, its box and margin, and what it shows over what is
+/// drawn before it.
+#[cfg(test)]
+mod effect_tests {
+    use super::*;
+    use crate::paint::{shader_params, Layer, Painter, ShaderValue};
+    use crate::with_gpu;
+    use kachel_shader::{compile, Compiled, Use};
+
+    const SIZE: u32 = 20;
+
+    fn identity() -> Arc<Compiled> {
+        Arc::new(
+            compile("fn effect(in: Input) -> vec4f {\n    return content(in.pos);\n}\n", Use::Effect).expect("valid"),
+        )
+    }
+
+    /// Runs `f` on the GPU of this thread, on lavapipe.
+    fn on_lavapipe<R>(f: impl FnOnce(&mut Gpu) -> Result<R, RenderError>) -> Result<R, RenderError> {
+        crate::use_lavapipe();
+        with_gpu(Gpu::new, f)
+    }
+
+    fn surface(background: [u8; 4], commands: Vec<Command>) -> DrawList {
+        DrawList { width: SIZE, height: SIZE, scale: 1.0, background, origin: [0, 0], commands }
+    }
+
+    /// Two rectangles over the area [2, 14) x [2, 14): a red one and a half-transparent green one.
+    fn draw_content(painter: &mut Painter) {
+        painter.rect(2.0, 2.0, 8.0, 8.0, 0.0, [255, 0, 0, 255]);
+        painter.rect(6.0, 6.0, 8.0, 8.0, 0.0, [0, 255, 0, 128]);
+    }
+
+    /// The content drawn directly, or inside an identity effect of the box [2, 2, 12, 12] with a margin of 2.
+    fn scene(fs: &mut FontSystem, background: [u8; 4], through_effect: bool, opacity: f32) -> DrawList {
+        let mut painter = Painter::new(fs, SIZE, SIZE, 1.0, background).expect("a painter");
+        if through_effect {
+            painter.begin_effect([2.0, 2.0, 12.0, 12.0], 2.0);
+            draw_content(&mut painter);
+            painter.end_effect(identity(), &[], opacity, 0.0, [0.0, 0.0]);
+        } else {
+            draw_content(&mut painter);
+        }
+        painter.finish()
+    }
+
+    fn largest_difference(a: &[u8], b: &[u8]) -> u8 {
+        assert_eq!(a.len(), b.len(), "the frames have the same size");
+        a.iter().zip(b).map(|(x, y)| x.abs_diff(*y)).max().unwrap_or(0)
+    }
+
+    fn pixel(pixels: &[u8], x: u32, y: u32) -> [u8; 4] {
+        let at = ((y * SIZE + x) * 4) as usize;
+        pixels[at..at + 4].try_into().expect("four bytes")
+    }
+
+    #[test]
+    fn an_identity_effect_draws_what_its_content_draws() {
+        let mut fs = crate::font_system();
+        on_lavapipe(|gpu| {
+            let direct = gpu.render(&scene(&mut fs, [40, 80, 120, 255], false, 1.0), &mut fs)?.pixels;
+            let effect = gpu.render(&scene(&mut fs, [40, 80, 120, 255], true, 1.0), &mut fs)?.pixels;
+            assert!(largest_difference(&direct, &effect) <= 1, "the identity effect is the direct drawing");
+            Ok(())
+        })
+        .expect("the GPU draws");
+    }
+
+    /// The effect's shader paints blue where `in.pos` is left of the box, so the margin shows it: the box is at x = 6,
+    /// the margin 3 (x from 3), and the pixel at x = 4 is in the margin, x = 2 outside the effect.
+    #[test]
+    fn the_margin_is_drawn_and_in_pos_is_negative_there() {
+        let mut fs = crate::font_system();
+        let shader = Arc::new(
+            compile(
+                "fn effect(in: Input) -> vec4f {\n    if (in.pos.x < 0.0) {\n        return vec4f(0.0, 0.0, 1.0, 1.0);\n    }\n    return content(in.pos);\n}\n",
+                Use::Effect,
+            )
+            .expect("valid"),
+        );
+        let mut painter = Painter::new(&mut fs, SIZE, SIZE, 1.0, [0; 4]).expect("a painter");
+        painter.begin_effect([6.0, 6.0, 8.0, 8.0], 3.0);
+        painter.end_effect(shader, &[], 1.0, 0.0, [0.0, 0.0]);
+        let list = painter.finish();
+        on_lavapipe(|gpu| {
+            let pixels = gpu.render(&list, &mut fs)?.pixels;
+            assert_eq!(pixel(&pixels, 4, 8), [0, 0, 255, 255], "the margin is drawn");
+            assert_eq!(pixel(&pixels, 2, 8), [0; 4], "outside the margin nothing is drawn");
+            Ok(())
+        })
+        .expect("the GPU draws");
+    }
+
+    /// A box that is partly left of the surface: its visible part is drawn as the content draws it.
+    #[test]
+    fn an_effect_is_clipped_to_the_surface() {
+        let mut fs = crate::font_system();
+        let content = |painter: &mut Painter| {
+            painter.rect(-6.0, 2.0, 10.0, 6.0, 0.0, [255, 0, 0, 255]);
+            painter.rect(-3.0, 4.0, 6.0, 2.0, 0.0, [0, 0, 255, 128]);
+        };
+        let mut direct = Painter::new(&mut fs, SIZE, SIZE, 1.0, [9, 9, 9, 255]).expect("a painter");
+        content(&mut direct);
+        let direct = direct.finish();
+        let mut painter = Painter::new(&mut fs, SIZE, SIZE, 1.0, [9, 9, 9, 255]).expect("a painter");
+        painter.begin_effect([-6.0, 2.0, 10.0, 6.0], 1.0);
+        content(&mut painter);
+        painter.end_effect(identity(), &[], 1.0, 0.0, [0.0, 0.0]);
+        let effect = painter.finish();
+        on_lavapipe(|gpu| {
+            let a = gpu.render(&direct, &mut fs)?.pixels;
+            let b = gpu.render(&effect, &mut fs)?.pixels;
+            assert!(largest_difference(&a, &b) <= 1, "the visible part is the content's");
+            Ok(())
+        })
+        .expect("the GPU draws");
+    }
+
+    #[test]
+    fn an_effect_is_blended_with_its_opacity() {
+        let mut fs = crate::font_system();
+        on_lavapipe(|gpu| {
+            let direct = gpu.render(&scene(&mut fs, [0; 4], false, 1.0), &mut fs)?.pixels;
+            let half: Vec<u8> = direct.iter().map(|c| (f32::from(*c) * 0.5).round() as u8).collect();
+            let effect = gpu.render(&scene(&mut fs, [0; 4], true, 0.5), &mut fs)?.pixels;
+            assert!(largest_difference(&half, &effect) <= 1, "half the content");
+            Ok(())
+        })
+        .expect("the GPU draws");
+    }
+
+    #[test]
+    fn effects_nest_and_the_inner_one_is_drawn_inside_the_outer_one() {
+        let mut fs = crate::font_system();
+        let mut painter = Painter::new(&mut fs, SIZE, SIZE, 1.0, [0; 4]).expect("a painter");
+        painter.begin_effect([2.0, 2.0, 12.0, 12.0], 2.0);
+        // The inner box holds the content, as an effect draws only its box and margin.
+        painter.begin_effect([2.0, 2.0, 12.0, 12.0], 2.0);
+        draw_content(&mut painter);
+        painter.end_effect(identity(), &[], 1.0, 0.0, [0.0, 0.0]);
+        painter.end_effect(identity(), &[], 1.0, 0.0, [0.0, 0.0]);
+        let nested = painter.finish();
+        let mut direct = Painter::new(&mut fs, SIZE, SIZE, 1.0, [0; 4]).expect("a painter");
+        draw_content(&mut direct);
+        let direct = direct.finish();
+        on_lavapipe(|gpu| {
+            let a = gpu.render(&direct, &mut fs)?.pixels;
+            let b = gpu.render(&nested, &mut fs)?.pixels;
+            assert!(largest_difference(&a, &b) <= 1, "two identity effects are the direct drawing");
+            Ok(())
+        })
+        .expect("the GPU draws");
+    }
+
+    /// An effect with a parameter `k` that scales its content: the content is drawn once while only `k` changes.
+    fn scaled_effect(content: Arc<Layer>, k: f32) -> Command {
+        let shader = Arc::new(
+            compile(
+                "struct Params {\n    k: f32,\n}\n\nfn effect(in: Input, p: Params) -> vec4f {\n    return content(in.pos) * p.k;\n}\n",
+                Use::Effect,
+            )
+            .expect("valid"),
+        );
+        let params = shader_params(&shader, &[("k".to_string(), ShaderValue::Float(k))]);
+        Command::Effect {
+            layer: content,
+            rect: [2.0, 2.0, 12.0, 12.0],
+            margin: 2.0,
+            shader,
+            params,
+            opacity: 1.0,
+            time: 0.0,
+            pointer: [0.0, 0.0],
+        }
+    }
+
+    fn content_layer(fs: &mut FontSystem) -> Arc<Layer> {
+        let mut painter = Painter::new(fs, SIZE, SIZE, 1.0, [0; 4]).expect("a painter");
+        draw_content(&mut painter);
+        Arc::new(Layer { list: painter.finish() })
+    }
+
+    #[test]
+    fn the_content_is_drawn_once_while_only_a_parameter_changes() {
+        let mut fs = crate::font_system();
+        let content = content_layer(&mut fs);
+        on_lavapipe(|gpu| {
+            let draws = gpu.layer_draws();
+            let frame = |k| surface([0; 4], vec![scaled_effect(content.clone(), k)]);
+            let first = gpu.render(&frame(1.0), &mut fs)?.pixels;
+            let second = gpu.render(&frame(0.5), &mut fs)?.pixels;
+            assert_eq!(gpu.layer_draws() - draws, 1, "the content texture is drawn once");
+            assert_ne!(first, second, "the parameter changes the picture");
+            Ok(())
+        })
+        .expect("the GPU draws");
+    }
+
+    #[test]
+    fn the_texture_of_an_effect_is_freed_once_its_content_is_dropped() {
+        let mut fs = crate::font_system();
+        let content = content_layer(&mut fs);
+        on_lavapipe(|gpu| {
+            let list = surface([0; 4], vec![scaled_effect(content.clone(), 1.0)]);
+            gpu.render(&list, &mut fs)?;
+            assert_eq!(gpu.layer_textures(), 1, "the content has a texture");
+            drop(list);
+            drop(content.clone());
+            drop(content);
+            gpu.free_layers();
+            assert_eq!(gpu.layer_textures(), 0, "no texture is left");
+            Ok(())
+        })
+        .expect("the GPU draws");
     }
 }

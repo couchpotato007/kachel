@@ -123,11 +123,30 @@ fn declarations(use_: Use) -> String {
 /// The entry points, added once the parameter struct is known: the box is a quad over the rectangle `kachel_draw.rect`
 /// (device pixels), and the fragment stage calls the user's function with the `Input` of the pixel, multiplies the
 /// colour by the coverage of the rounded box and by the opacity. The colour is premultiplied, so the blend is `over`. A
-/// shader without parameters (`params` is `None`) takes only `in`, and has no parameter block.
-fn stages(fn_name: &str, params: Option<&str>) -> String {
+/// shader without parameters (`params` is `None`) takes only `in`, and has no parameter block. An effect
+/// (`Use::Effect`, #174) is drawn over its box and its margin (`style.w`, logical pixels) and is not clipped to the
+/// rounded box: its `content` is the picture the box and its children made.
+fn stages(fn_name: &str, params: Option<&str>, use_: Use) -> String {
     let (binding, call_args) = match params {
         Some(p) => (format!("@group(0) @binding(1) var<uniform> kachel_params: {p};\n\n"), "kachel_in, kachel_params"),
         None => (String::new(), "kachel_in"),
+    };
+    let (quad, tail) = match use_ {
+        Use::Paint => (
+            "    let px = kachel_draw.rect.xy + corners[index] * kachel_draw.rect.zw;".to_string(),
+            format!(
+                "    let center = kachel_draw.rect.xy + kachel_draw.rect.zw * 0.5;\n\
+                 \x20   let d = kachel_sdf(at.xy - center, kachel_draw.rect.zw * 0.5, kachel_draw.style.x);\n\
+                 \x20   let coverage = clamp(0.5 - d, 0.0, 1.0);\n\
+                 \x20   return {fn_name}({call_args}) * (coverage * kachel_draw.style.y);"
+            ),
+        ),
+        Use::Effect => (
+            "    let m = kachel_draw.style.w * kachel_draw.style.z;\n\
+             \x20   let px = kachel_draw.rect.xy - vec2f(m, m) + corners[index] * (kachel_draw.rect.zw + vec2f(2.0 * m, 2.0 * m));"
+                .to_string(),
+            format!("    return {fn_name}({call_args}) * kachel_draw.style.y;"),
+        ),
     };
     format!(
         "\
@@ -150,7 +169,7 @@ fn kachel_vertex(@builtin(vertex_index) index: u32) -> @builtin(position) vec4f 
         vec2f(0.0, 0.0), vec2f(1.0, 0.0), vec2f(0.0, 1.0),
         vec2f(0.0, 1.0), vec2f(1.0, 0.0), vec2f(1.0, 1.0),
     );
-    let px = kachel_draw.rect.xy + corners[index] * kachel_draw.rect.zw;
+{quad}
     let ndc = vec2f(px.x / kachel_draw.surface.x * 2.0 - 1.0, 1.0 - px.y / kachel_draw.surface.y * 2.0);
     return vec4f(ndc, 0.0, 1.0);
 }}
@@ -166,10 +185,7 @@ fn kachel_fragment(@builtin(position) at: vec4f) -> @location(0) vec4f {{
         kachel_draw.clock.x,
         vec2f(kachel_draw.clock.y, kachel_draw.clock.z),
     );
-    let center = kachel_draw.rect.xy + kachel_draw.rect.zw * 0.5;
-    let d = kachel_sdf(at.xy - center, kachel_draw.rect.zw * 0.5, kachel_draw.style.x);
-    let coverage = clamp(0.5 - d, 0.0, 1.0);
-    return {fn_name}({call_args}) * (coverage * kachel_draw.style.y);
+{tail}
 }}
 "
     )
@@ -470,7 +486,7 @@ pub fn compile(text: &str, use_: Use) -> Result<Compiled, ShaderError> {
     }
 
     // Phase 2: the full text, with the uniform block and the entry points that pass the parameters.
-    let full = format!("{text}\n{}{}", declarations(use_), stages(fn_name, params_name.as_deref()));
+    let full = format!("{text}\n{}{}", declarations(use_), stages(fn_name, params_name.as_deref(), use_));
     let module = naga::front::wgsl::parse_str(&full).map_err(|e| wgsl_error(text, user_len, &e, use_))?;
     Validator::new(ValidationFlags::all(), Capabilities::empty())
         .validate(&module)
