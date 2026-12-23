@@ -15,6 +15,7 @@ use kachel_render::{font_system, DrawList, FontSystem, Frame, Measure, RenderErr
 use crate::backend::{BackendEvent, Display, PanelDesc, PopupDesc, SurfaceBackend, SurfaceDesc, SurfaceId};
 use crate::frame_log::{thread_cpu_us, FrameLog};
 use crate::message::{BarChange, BarId, Commit, KeyPress, ToProgram, ToRender};
+use crate::motion::Motion;
 use crate::positioner;
 use crate::render_tree::{Drawn, Exit, Reason, RenderTree, TextureUse};
 use crate::{popup_size, same_popup_size, Align, Bounds, Kind, Node, NodeData, Placement};
@@ -723,7 +724,8 @@ impl<B: SurfaceBackend> RenderSide<B> {
         }
         let open = &self.open[at];
         let (id, desc, origin) = (open.id, open.desc.clone(), open.origin);
-        let requests = open.view.root().map_or_else(Vec::new, |root| popups_of(root, width, height, false));
+        let requests =
+            open.view.root().map_or_else(Vec::new, |root| popups_of(root, open.view.motion(), width, height, false));
         self.sync_popups(id, desc, origin, requests);
         true
     }
@@ -960,7 +962,7 @@ impl<B: SurfaceBackend> RenderSide<B> {
             self.fail(RenderError::EmptyFrame { width: width as u32, height: height as u32, scale });
             return;
         };
-        let requests = popups_of(&drawn.node, width, height, true);
+        let requests = popups_of(&drawn.node, self.open[index].view.motion(), width, height, true);
         let id = self.open[index].id;
         if self.present_drawn(index, &drawn).is_none() {
             self.open[index].view.not_shown(drawn.node);
@@ -1085,7 +1087,7 @@ impl<B: SurfaceBackend> RenderSide<B> {
             }
             let open = &mut self.open[at];
             note_duplicate_ids(&mut self.warned_ids, &open.name, &drawn.node);
-            let requests = popups_of(&drawn.node, width, height, true);
+            let requests = popups_of(&drawn.node, open.view.motion(), width, height, true);
             let (id, origin, desc) = (open.id, open.origin, open.desc.clone());
             open.view.show(drawn);
             self.free_after_show(at);
@@ -1178,7 +1180,10 @@ impl<B: SurfaceBackend> RenderSide<B> {
         }
         let open = &self.open[at];
         let (id, desc, origin) = (open.id, open.desc.clone(), open.origin);
-        let requests = open.view.root().map_or_else(Vec::new, |root| popups_of(root, desc.width, desc.height, false));
+        let requests = open
+            .view
+            .root()
+            .map_or_else(Vec::new, |root| popups_of(root, open.view.motion(), desc.width, desc.height, false));
         self.sync_popups(id, desc, origin, requests);
         // The program drops the facts of the nodes that left when a ghost went or a popup closed (#142).
         if self.bar_counts(bar) != counts {
@@ -1308,10 +1313,10 @@ fn popup_margin(look: &crate::look::Look) -> f32 {
 
 /// The popups of a laid-out surface of `width` x `height`, in tree order. `with_nodes` asks for their nodes too: the
 /// program path sends them, a surface drawn without the program does not (#143).
-fn popups_of(node: &Node, width: f32, height: f32, with_nodes: bool) -> Vec<PopupRequest> {
+fn popups_of(node: &Node, motion: &Motion, width: f32, height: f32, with_nodes: bool) -> Vec<PopupRequest> {
     let mut out = Vec::new();
     let surface = Bounds { x: 0.0, y: 0.0, w: width, h: height };
-    popups_in(node, None, surface, true, node.exiting, with_nodes, &mut out);
+    popups_in(node, motion, None, surface, true, node.exiting, with_nodes, &mut out);
     out
 }
 
@@ -1321,6 +1326,7 @@ fn popups_of(node: &Node, width: f32, height: f32, with_nodes: bool) -> Vec<Popu
 /// ghost may be the component that builds it (#125).
 fn popups_in(
     node: &Node,
+    motion: &Motion,
     anchor: Option<Bounds>,
     surface: Bounds,
     root: bool,
@@ -1330,7 +1336,7 @@ fn popups_in(
 ) {
     let exiting = exiting || node.exiting;
     if node.data.kind.is_own_surface() && !root {
-        let exit = exiting.then(|| Exit::of(node));
+        let exit = exiting.then(|| Exit::of(node, motion));
         let child = with_nodes.then(|| {
             let mut child = node.clone();
             child.exiting = exiting;
@@ -1345,7 +1351,7 @@ fn popups_in(
         _ => Some(node.painted),
     };
     for child in &node.children {
-        popups_in(child, below, surface, false, exiting, with_nodes, out);
+        popups_in(child, motion, below, surface, false, exiting, with_nodes, out);
     }
 }
 

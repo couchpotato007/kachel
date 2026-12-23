@@ -1,0 +1,7 @@
+import "kachel/shell"
+
+-- A shell of yellowed paper: one strip per output, at the top edge. Its parts are in `strip.kl` and `notes.kl`, and every
+-- shader is a Kachel function of `paper.kl`.
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 38px}, Strip {output = o.name}) end)
+end

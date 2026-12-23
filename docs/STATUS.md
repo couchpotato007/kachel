@@ -120,7 +120,10 @@ geometry and input region of the content, `wayland_sway.rs` `a_popup_with_a_marg
 and the guide `styles.md` describes Kachel functions first. The four recorded actions differ by at most 1 of 255 (ADR 0083 "Built (#196)").
 The bar compiles in 105 ms (JIT; M7 68 to 78) and 51 ms (interpreter; M7 16); about 30 ms of it come from its Kachel shaders.
 Open: the user looks at the bar and the XP taskbar on niri.
-Next: #197.
+#197 (M8-13): the paper shell `examples/paper`, with all shaders in Kachel: notes that unfold and tear (golden `inspect/paper`,
+ADR 0083 "Built (#197)"). A popup or a panel that returns while it leaves glides back instead of jumping (ADR 0077).
+Open: the user accepts the look on niri.
+Next: #198.
 
 ## M1 and M2 done
 M2 "First bar" (spec issue #16, tickets #17–#32) is done and merged into `main` (PR #33, integration branch `m2-first-bar`;

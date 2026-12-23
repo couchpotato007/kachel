@@ -1,0 +1,43 @@
+# The strip is the bar of the output: the focused window's name on the left, the clock without seconds on the right. Its paint
+# is a Kachel function, uneven on the lower side only.
+step:strip . surfaces.bar-DP-1.size = {"w": 1280, "h": 38}
+step:strip #clock children[0].props.text = "10:00"
+step:strip #windows children[0].props.text = "Notes"
+
+# The calendar is a popup with a margin of 40 px, in which the halves of the tear have room. It unfolds: `open` runs from 0 to 1
+# in 320 ms, and is at 0.3673 at 96 ms.
+step:open_tree . surfaces.popup-1.margin = 40.0
+step:open_tree #calendar effect.function = "note"
+step:open_tree #calendar effect.params.open = 0.3672957122325897
+step:open_tree #calendar effect.params.tear = 0.0
+step:rest_tree #calendar effect.params.open = 1.0
+step:rest_tree #calendar animations = absent
+step:rest_tree #month props.text = "December 2026"
+step:rest_tree #day-19 props.paint[0].Shader.function = "ring"
+
+# Nothing is drawn while nothing moves.
+step:rest_record . changed = false
+
+# Escape tears the note: `tear` runs from 0 to 1 in 700 ms while the popup leaves.
+step:tear_key . dismissed = "popup-1"
+step:tear_tree #calendar exiting = true
+step:tear_tree #calendar effect.params.tear = 0.35948696732521057
+
+# Opened again while it tears, the same popup glides back from what it shows; it does not jump to the whole note.
+step:back_tree #calendar exiting = absent
+step:back_tree #calendar effect.params.open = 1.0
+step:back_tree #calendar effect.params.tear = 0.33577099442481995
+step:back_tree #calendar animations[0].property = "effect.tear"
+step:back_end #calendar effect.params.tear = 0.0
+step:back_end #calendar animations = absent
+
+# The course of the whole tear, until the note is gone.
+step:close_record . changed = true
+step:close_record . duration = 704
+step:close_tree . surfaces.popup-1 = absent
+
+# The window list has the windows of the output. A click on a line focuses its window and closes the note.
+step:list_tree #win-1 children[0].props.text = "Notes"
+step:list_tree #win-2 children[0].props.text = "A long window title that does not fit the button"
+step:win_log . . = [{"FocusWindow": {"id": 2}}]
+step:win_tree . surfaces.popup-2 = absent
