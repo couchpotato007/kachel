@@ -55,15 +55,29 @@ ORIGIN.md). Goldens `inspect/xp_menu` (open, start, close, Escape, press elsewhe
 Headless now places a panel beside the bars, as the compositor does (ADR 0073, "Changed in #181"). Open: the look and
 the CPU use on niri, for the user. Next: #182.
 #182 (M7-17, the fixes of the final review of M7): an empty panel or popup is at least 1 x 1 px (`popup_size`; unit test
-`an_empty_popup_is_at_least_one_pixel`; no golden yet); a popup that the compositor dismissed while it
-leaves is not opened again (`render_side` test `a_dismissed_popup_that_is_leaving_is_not_opened_again`); a running raster
-job keeps its entry (`raster` test `a_running_job_keeps_its_entry_when_no_frame_shows_its_key`); images are read up to
-64 MiB (`kachel-image` test); a shader's `in` used whole reads time and pointer (`kachel-shader` test); one diagnostic per
-broken shader file (`kachel-sema` test); `demultiply` and the effect margin no longer overflow (`kachel-render` tests);
-the run's panics are kept when the render side fails (`kachel-cli/src/main.rs`, no test); the CLI socket tests wait for a
-connection (`common::wait_for_connection`). W0017 is once per path, and again when its file is written. `explain E0340`
-accepts `fn paint(in: Input)` (golden `explain/e0340`). Not done in this ticket: the Wayland resize wait (no seam without a
-compositor; the sway test answers every commit), and the measurements. Open: the user's checks on niri.
+`an_empty_popup_is_at_least_one_pixel`; golden `inspect/panels`, the last panel is 1 x 1); a popup that the compositor
+dismissed while it leaves is not opened again (`render_side` test
+`a_dismissed_popup_that_is_leaving_is_not_opened_again`); a running raster job keeps its entry (`raster` test
+`a_running_job_keeps_its_entry_when_no_frame_shows_its_key`); a panel that is resized only in its margin, zone or
+keyboard mode is not waited for (unit tests of `resize_waits_for_configure` in `kachel-wayland`; the sway test
+`a_panel_maps_on_open_and_unmaps_on_close_on_sway` moves the margin and finds the panel there, but does not show the old
+wait: it is not known whether sway answers such a change with a configure); images are read up to 64 MiB
+(`kachel-image` tests, at and over the limit); a shader's `in` used whole reads time and pointer (`kachel-shader` test);
+one diagnostic per broken shader file, whatever the spelling of its path (`kachel-sema` tests); `demultiply` and the
+effect margin no longer overflow (`kachel-render` tests); the run's panics are kept when the render side fails
+(`kachel-cli/src/main.rs`: only the helper `keep_panics` has a unit test; no program that makes both a panic and a
+render error in one run was found); the CLI socket tests wait for a connection (`common::wait_for_connection`). W0017 is
+once per path, and again when its file is written. `explain E0340` accepts `fn paint(in: Input)` (golden
+`explain/e0340`). The documents: `LANGUAGE.md` names `Shader`, `Image`, `effect` and `font` with a pointer to `kachel
+doc guide styles`; `tools.md` lists which files cause a reload and which only a new picture; `styles.md`, `tools.md` and
+ADR 0079 say the same. Measured (ADR 0079 "Measured in #182"): the stripped binary is 30.8 MB against 26.6 MB on `main`
+(+4.0 MiB), the JIT compile of `examples/bar` 62 ms against 59 ms, the interpreter's 13.5 ms against 9.3 ms, the reload
+49 ms against 65 ms (JIT); idle on sway with lavapipe, a text-only bar uses 1.1 MB more than on `main` (not within "no
+more than before"). Open, for the user on niri: (1) hover and animations go on while a handler blocks for 2 seconds
+(#182); (2) the calendar's slide takes at most 5 % CPU, or the budget the user decided (#182); (3) the sample bar idles
+at 0.0 % CPU and at most about 26 MB VmRSS (#182; the sway numbers above are not this measure); (4) the cost of a shell
+without shaders, images and fonts (#182, 1.1 MB more on sway, the cause not measured); (5) the XP menu opens smoothly on
+niri and its CPU is recorded, and the user accepts its look (#181). M7 is done except these checks.
 #85 (the JIT within 2x of C) stays open without a milestone.
 
 ## M1 and M2 done

@@ -837,9 +837,9 @@ mod tests {
     }
 
     /// A file over the 64 MiB limit is an error of the picture, and the read does not take more than the limit plus one
-    /// byte. The file is sparse, so the test writes no data.
+    /// byte. The file is sparse, so the test writes no data. A file at the limit is the next test.
     #[test]
-    fn a_file_over_the_size_limit_fails_with_the_limit_and_a_file_at_it_is_read() {
+    fn a_file_over_the_size_limit_fails_with_the_limit() {
         let dir = std::env::temp_dir().join(format!("kachel-image-limit-{}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("a directory");
         let big = std::fs::File::create(dir.join("big.png")).expect("a file");
@@ -847,6 +847,20 @@ mod tests {
         let reason = read(&dir, "big.png").expect_err("a file over the limit fails");
         assert_eq!(reason, "the file is larger than 64 MiB");
         std::fs::remove_dir_all(&dir).expect("the directory is removed");
+    }
+
+    /// A file of exactly the limit is read, not refused for its size: zeros are no image, so its reason is the decoder's,
+    /// and it is not the size reason.
+    #[test]
+    fn a_file_exactly_at_the_size_limit_is_read_and_fails_as_a_picture_not_as_too_large() {
+        let dir = std::env::temp_dir().join(format!("kachel-image-at-limit-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("a directory");
+        let at = std::fs::File::create(dir.join("at.png")).expect("a file");
+        at.set_len(MAX_FILE_BYTES).expect("a sparse file");
+        let reason = read(&dir, "at.png").expect_err("zeros are not an image");
+        std::fs::remove_dir_all(&dir).expect("the directory is removed");
+        assert_ne!(reason, "the file is larger than 64 MiB", "a file at the limit is not too large");
+        assert!(!reason.contains("larger"), "the reason is the decoder's: {reason}");
     }
 
     /// A computed path that is freed while its read is asked for is not waited for any more: its entry in `asked` goes

@@ -577,13 +577,15 @@ fn bars_on_each_output(backend: &str) {
     let _ = fs::remove_dir_all(&base);
 }
 
-/// A bar with a button that toggles a panel (ADR 0073): the panel is a solid magenta box at the top right, 8 px in.
+/// A bar with a button that toggles a panel (ADR 0073): the panel is a solid magenta box at the top right, 8 px in. A
+/// second button changes the panel's margin to 20 px and back, with the size kept (#182).
 const PANEL_SHELL: &str = "import \"kachel/shell\"
 
 -- One bar per output: its name, and a button that toggles the panel (ADR 0073).
 component Bar({output})
   state open = false
   state hot = false
+  state wide = false
   Row { gap = 6px,
     Text { text = \"{output}\", size = 16px },
     Text {
@@ -593,8 +595,13 @@ component Bar({output})
       padding = 4px, radius = 4px, color = #ffffff, paint = [Fill(#333333)],
       hover = { paint = [Fill(#4c566a)] }, pressed = { paint = [Fill(#64748b)] },
     },
+    Text {
+      text = \"margin\",
+      on_click = fn() wide = not wide end,
+      padding = 4px, radius = 4px, color = #ffffff, paint = [Fill(#333333)],
+    },
     if open then
-      Panel { position = TopRight, margin = 8px, width = 100px, height = 50px, paint = [Fill(#ff00ff)] },
+      Panel { position = TopRight, margin = if wide then 20px else 8px end, width = 100px, height = 50px, paint = [Fill(#ff00ff)] },
     end,
   }
 end
@@ -699,7 +706,21 @@ fn panel_on(backend: &str) {
     assert_eq!(y0, 30 + 8, "the panel is 8 px below the bar");
     assert_eq!(workspace_rect(&sway), desktop, "the panel reserves no space");
 
-    // A second click unmaps it: the surface is gone, and nothing magenta is left.
+    // A change of the margin alone (the size stays 100 by 50) is drawn at the new place: the compositor sends no configure
+    // for it when the size is the same, so the panel must not wait for one (#182). The margin button is the second button.
+    let (mx, my) = bar_button_centre(&socket, 1);
+    click_at(&mut pointer, (mx, my));
+    wait_for("the panel to be drawn at the wider margin", || {
+        magenta_box(&sway, &shot).is_some_and(|(_, y0, x1, _)| x1 == 800 - 20 - 1 && y0 == 30 + 20)
+    });
+    let (x0, y0, x1, y1) = magenta_box(&sway, &shot).expect("the panel is drawn");
+    assert_eq!((x1 - x0 + 1, y1 - y0 + 1), (100, 50), "the panel keeps its size with the margin change");
+    assert_eq!(x1, 800 - 20 - 1, "the panel is 20 px in from the right edge");
+    assert_eq!(y0, 30 + 20, "the panel is 20 px below the bar");
+
+    // A second click unmaps it: the surface is gone, and nothing magenta is left. The pointer goes back to the panel's button.
+    pointer.move_to(x as u32, y as u32, OUTPUT_SIZE);
+    sleep(Duration::from_millis(300));
     wait_for("the button to be hovered again", || button_state(&socket) == Some((true, false)));
     pointer.press();
     wait_for("the button to be pressed again", || button_state(&socket) == Some((true, true)));

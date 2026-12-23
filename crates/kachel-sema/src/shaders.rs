@@ -71,7 +71,8 @@ impl ShaderFiles {
                     ErrorKind::WrongKind => "E0340",
                 };
                 // A syntax error (E0337) of a file is reported once, however many uses read it; E0340 is per use (#174).
-                let repeated = matches!(e.kind, ErrorKind::Wgsl) && !self.reported.insert(path.to_string());
+                // The file is one whatever the spelling of its path: `./a.wgsl` and `a.wgsl` are the same (#182).
+                let repeated = matches!(e.kind, ErrorKind::Wgsl) && !self.reported.insert(normal_path(path));
                 if !repeated {
                     let file = join_display(&[root_display, &normal_path(path)]);
                     self.diags.push(Diagnostic {
@@ -112,5 +113,19 @@ mod tests {
         let codes: Vec<&str> = files.diags.iter().map(|d| d.code.as_str()).collect();
         fs::remove_dir_all(&dir).expect("the directory is removed");
         assert_eq!(codes, ["E0337"], "one diagnostic for the file");
+    }
+
+    /// The same file named with another spelling of its path (`./broken.wgsl`) is still one file: one diagnostic.
+    #[test]
+    fn a_broken_file_named_with_two_spellings_of_its_path_is_reported_once() {
+        let dir = std::env::temp_dir().join(format!("kachel-sema-shaders-spelling-{}", std::process::id()));
+        fs::create_dir_all(&dir).expect("a directory");
+        fs::write(dir.join("broken.wgsl"), "fn paint(in: Input) -> vec4f {\n    return nothing;\n}\n").expect("a file");
+        let mut files = ShaderFiles::default();
+        assert!(files.get(&dir, "project", "broken.wgsl", Use::Paint).is_err());
+        assert!(files.get(&dir, "project", "./broken.wgsl", Use::Effect).is_err());
+        let codes: Vec<&str> = files.diags.iter().map(|d| d.code.as_str()).collect();
+        fs::remove_dir_all(&dir).expect("the directory is removed");
+        assert_eq!(codes, ["E0337"], "one diagnostic for the file, whatever the spelling of its path");
     }
 }

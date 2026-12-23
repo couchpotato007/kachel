@@ -130,8 +130,9 @@ end
   per name (W0018), and drawn in the bundled font.
 - A file of `fonts/` that cannot be read as a font is W0019 once, with its name and the reason. The other faces stay
   usable, and `check` does not fail. A program without `font` reads nothing in `fonts/`.
-- A font file that is written, made or removed while the shell runs is a reload when the program uses `font`, as a shader
-  file is: the state is kept. Font files are read again in each generation.
+- A `.ttf` or `.otf` file directly in `fonts/` that is written, made or removed while the shell runs is a reload when the
+  program uses `font`, as a shader file is: the state is kept. Font files are read again in each generation. Files in a
+  subfolder and `.ttc` or `.otc` collections cause no reload of their own.
 - The scene shows the family a text is drawn in as `computed.font` (the bundled family when it has none of its own), and
   the `font` prop as written. `computed.inherited` lists `font` when the text takes it from an ancestor.
 - **System fonts (M7-14, #179).** A name that the project's `fonts/` does not have is looked up among the system's fonts
@@ -257,7 +258,8 @@ Colours reach the shader premultiplied, and the element's opacity and rounded co
 `paint[K].NAME`. Two shader paints of the same file glide into each other in a stack; an `int` or a `bool` member jumps.
 Under Reduce Motion the floats and colours glide, a length jumps, and a stack of shaders glides too. A change of the file
 while the shell runs is reloaded like an edit of the program: the file is watched (#173), and a faulty one keeps the running
-look and reports its diagnostic in `reload.status`. A picture file of a fixed `Image` path is reloaded the same way (#177).
+look and reports its diagnostic in `reload.status`. The file of a fixed `Image` path is reloaded the same way when it is
+written or removed (#177).
 
 ```kachel check
 component Pulse()
