@@ -88,7 +88,7 @@ pub(crate) fn lay_out(
 /// centre of its layout box and then translates; its children paint under its transform. `parent` is the scale and the
 /// offset of the parent's transform, `p' = scale * p + offset`, so a child's offset is `parent.scale * local + parent.offset`.
 /// An untransformed node (scale 1, no translate) has its layout box exactly.
-fn set_painted(node: &mut Node, parent: (f32, f32, f32)) {
+pub(crate) fn set_painted(node: &mut Node, parent: (f32, f32, f32)) {
     let (parent_scale, parent_x, parent_y) = parent;
     let (scale, tx, ty) = match &node.folded {
         Some(folded) => (folded.computed.scale, folded.computed.translate[0], folded.computed.translate[1]),

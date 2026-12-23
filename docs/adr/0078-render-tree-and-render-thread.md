@@ -213,3 +213,39 @@ d9ef3f0 (contains #128), 2026-12-22. Medians of the three runs, slide frames (ab
 - **Decided by the user (2026-12-22):** the budget stays 5 % CPU, for a slide that moves one surface (raised to 7 % for M6 after
   the measurement above, #144). In the sample bar the date
   therefore no longer glides with the calendar (M6-13, #144).
+
+## Measurement of the moving texture (M7-05, #170)
+2026-12-23, in a container with 2 cores and 4 GB, lavapipe (software Vulkan, draws on the CPU), sway headless with pixman and a
+1920x1080 output, release binaries: the render tree of #168 (`kachel-168`) against the moving texture (`kachel-170`), six pairs
+each in turn with the order swapped, nothing else running. Headless: `scripts/panel-motion.sh BIN headless 8`, 224 slide frames
+per run. Sway: `scripts/panel-motion.sh BIN wayland 10` inside a sway of its own (`.agent-notes/slide-sway.sh`). Idle: three runs
+of the sample bar per binary, VmRSS after 5 s. The numbers on niri are still to be measured by the user.
+
+| run | binary | slide cpu_us median (p95) | slide present_us median (p95) | slide wall_us median (p95) | cpu_percent |
+|---|---|---|---|---|---|
+| headless, 8 cycles | #168 | 31.1 (264.8) | 0.6 (2.0) | 31.2 (266.2) | not measured |
+| headless, 8 cycles | #170 | 31.7 (265.1) | 0.6 (1.9) | 31.8 (267.1) | not measured |
+| sway, 10 cycles | #168 | 1312.3 (2088.1) | 1091.8 (1592.7) | 8315.1 (13932.2) | 39.2 (37.9 to 41.3) |
+| sway, 10 cycles | #170 | 1206.2 (1998.0) | 965.7 (1462.8) | 3382.9 (8643.0) | 20.0 (13.1 to 20.9) |
+
+Each cell is the median over the six runs of the value of each run (for a slide, the median or p95 of its frames). The
+brackets of cpu_percent are the lowest and highest run. Slide frames per run: 224 (headless), 254 to 262 (sway).
+
+Idle, three runs per binary: #168 VmRSS 61.9 to 62.1 MB, CPU 0.0 to 0.3 %; #170 VmRSS 62.0 to 62.4 MB, CPU 0.0 to 0.2 %.
+
+Texture counts of the new binary, from the frame log (`panel textures`, all frames of each run): headless, per run `none` 8,
+`drawn` 16, `moved` 200; sway, per run `none` 10, `drawn` 20, `moved` 224 to 232. So a slide draws the panel twice (in and out)
+and moves it in every frame in between.
+
+What the numbers show:
+- On sway the slide costs about half the CPU of the whole shell (20.0 % against 39.2 % over the loop). The frame log time per
+  slide frame is 8 % lower (median 1206 against 1312 us); the wall time per frame is lower again, so the presents take less
+  time. The saving comes mainly from the presents, which lavapipe draws on the CPU, so the sway numbers are an upper bound
+  for the GPU of a real machine and say nothing about niri.
+- One of the six runs of #170 on sway was much faster than the others (slide median 537 us, 13.1 %); the other five are
+  between 1169 and 1238 us. This run is not explained; the spread of the other binary is 1254 to 1390 us.
+- Headless draws no texture, so it shows what the frame does without the GPU: 31.7 against 31.1 us median, about 2 % more. The
+  likely cause is the content of a moving panel being painted on every frame to compare it with the layer. The ranges of
+  the six runs do not overlap (#168 30.6 to 31.5 us, #170 31.6 to 32.9 us).
+- Idle memory and idle CPU are the same within the noise of three runs.
+- Nothing above is a decision: the budget of 5 % (the user's decision, above) is for niri, which is still to be measured.

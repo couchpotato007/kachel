@@ -10,9 +10,11 @@ use serde_json::json;
 
 use super::*;
 use crate::layout::{layout, Laid};
+use crate::render_tree::TextureUse;
 use crate::render_tree::{mark, Pointer};
 use crate::{paint, Bounds, Kind, LayoutPass};
 use crate::{Headless, PointerAction, Shell};
+use kachel_render::Command;
 use kachel_render::Painter;
 
 /// A bar with two buttons: the first changes only its colour when hovered, the second its padding (ADR 0064).
@@ -1435,5 +1437,230 @@ fn a_tree_asked_for_while_a_surface_waits_shows_one_state() {
         assert_eq!(presented(shell, bar), before + 1, "the frame is presented when the backend is ready");
         shell.frame();
         assert_eq!(presented(shell, bar), before + 1, "and only once");
+    });
+}
+
+/// A panel with a button whose label changes with a state, and a slide that runs translate and opacity (M7-05).
+const TEXTURE_PROGRAM: &str = r#"import "kachel/shell"
+import "kachel/palette" as p
+
+component Bar({output})
+  state open = false
+  state count = 0
+  Row { padding = 4px,
+    Text { id = "toggle", text = "panel", on_click = fn() open = not open end },
+    if open then
+      Panel { position = TopRight, margin = 4px,
+        padding = 16px, translate_y = 0px ~ Ease(200ms), opacity = 1.0 ~ Ease(200ms), paint = [Fill(p.slate_700)],
+        starting = { opacity = 0.0, translate_y = -8px },
+        exiting = { opacity = 0.0, translate_y = -8px },
+        Box { padding = 8px, paint = [Fill(p.slate_600)], on_click = fn() count = count + 1 end,
+          Text { text = if count == 0 then "zero" else "one" end } } },
+    end,
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 30px}, Bar {output = o.name}) end)
+end
+"#;
+
+/// The same slide with a scale motion on the panel: it takes the old path (M7-05).
+const SCALE_PROGRAM: &str = r#"import "kachel/shell"
+import "kachel/palette" as p
+
+component Bar({output})
+  state open = false
+  Row { padding = 4px,
+    Text { id = "toggle", text = "panel", on_click = fn() open = not open end },
+    if open then
+      Panel { position = TopRight, margin = 4px,
+        padding = 16px, scale = 0.5 ~ Ease(200ms), opacity = 1.0 ~ Ease(200ms), paint = [Fill(p.slate_700)],
+        starting = { opacity = 0.0, scale = 0.5 },
+        exiting = { opacity = 0.0, scale = 0.5 },
+        Text { text = "scaled" } },
+    end,
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 30px}, Bar {output = o.name}) end)
+end
+"#;
+
+/// The same slide with a text in the panel that fades in on its own (M7-05): the panel's child takes the old path.
+const CHILD_PROGRAM: &str = r#"import "kachel/shell"
+import "kachel/palette" as p
+
+component Bar({output})
+  state open = false
+  Row { padding = 4px,
+    Text { id = "toggle", text = "panel", on_click = fn() open = not open end },
+    if open then
+      Panel { position = TopRight, margin = 4px,
+        padding = 16px, translate_y = 0px ~ Ease(200ms), opacity = 1.0 ~ Ease(200ms), paint = [Fill(p.slate_700)],
+        starting = { opacity = 0.0, translate_y = -8px },
+        exiting = { opacity = 0.0, translate_y = -8px },
+        Text { text = "fading", opacity = 1.0 ~ Ease(200ms), starting = { opacity = 0.0 } } },
+    end,
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 30px}, Bar {output = o.name}) end)
+end
+"#;
+
+/// The texture of the surface `id` (`None` once it is gone) after each frame until no surface runs a motion, and one
+/// frame after that. The first entry is the texture before the first frame of the run (M7-05).
+fn textures_until_settled<B: SurfaceBackend>(shell: &mut Shell<'_, '_, B>, id: SurfaceId) -> Vec<TextureUse> {
+    let texture = |shell: &Shell<'_, '_, B>| {
+        shell.render.open.iter().find(|open| open.id == id).map_or(TextureUse::None, |open| open.view.texture())
+    };
+    let mut seen = vec![texture(shell)];
+    let mut steps = 0;
+    while shell.render.open.iter().any(|open| open.view.motion().is_animating()) {
+        assert!(steps < 200, "the motion settles");
+        shell.tree.runtime().advance(16).expect("a fake clock");
+        shell.frame();
+        seen.push(texture(shell));
+        steps += 1;
+    }
+    shell.tree.runtime().advance(16).expect("a fake clock");
+    shell.frame();
+    seen.push(texture(shell));
+    seen
+}
+
+/// A run of frames that draws a panel once as a texture and then moves it: drawn, moved until the motion ends, and no
+/// texture from the first frame after the motion on (M7-05).
+fn assert_drawn_then_moved(seen: &[TextureUse]) {
+    let first = seen.iter().position(|t| *t != TextureUse::None).expect("the panel is drawn");
+    assert_eq!(seen[first], TextureUse::Drawn, "the first frame draws the texture: {seen:?}");
+    let last_moved = seen.iter().rposition(|t| *t == TextureUse::Moved).expect("the panel moves");
+    assert!(seen[first + 1..=last_moved].iter().all(|t| *t == TextureUse::Moved), "then it moves: {seen:?}");
+    assert!(seen[last_moved + 1..].iter().all(|t| *t == TextureUse::None), "no texture after the motion: {seen:?}");
+    assert_eq!(seen.last(), Some(&TextureUse::None), "gone after the motion: {seen:?}");
+}
+
+/// The frames after a change of content: the texture moves until the motion ends, and then there is none (M7-05).
+fn assert_drawn_then_moved_from_now(seen: &[TextureUse]) {
+    assert_eq!(seen.last(), Some(&TextureUse::None), "gone after the motion: {seen:?}");
+    let last_moved = seen.iter().rposition(|t| *t == TextureUse::Moved).expect("the panel moves");
+    assert!(seen[..=last_moved].iter().all(|t| *t == TextureUse::Moved), "moved until the end: {seen:?}");
+    assert!(seen[last_moved + 1..].iter().all(|t| *t == TextureUse::None), "no texture after: {seen:?}");
+}
+
+/// The frames of a slide draw the panel once as a texture and then move it, and the first frame after the motion has no
+/// texture and no layer (M7-05).
+#[test]
+fn a_sliding_panel_is_drawn_once_as_a_texture_and_then_moved() {
+    with_movable("texture-slide", SLIDE_PROGRAM, |shell, queued| {
+        let bar = shell.render.open[0].id;
+        let at = first_button(shell.render.open[0].view.root().expect("a frame")).expect("a button");
+        let panel = shell.render.open.get(1).map(|open| open.id);
+        click_centre(shell, queued, bar, at);
+        let panel = panel.unwrap_or_else(|| shell.render.open[1].id);
+        let seen = textures_until_settled(shell, panel);
+        assert_drawn_then_moved(&seen);
+        let open = shell.render.open.iter().find(|open| open.id == panel).expect("the panel is open");
+        let layered = open.view.list().expect("a frame").commands.iter().any(|c| matches!(c, Command::Layer { .. }));
+        assert!(!layered, "the first frame after the motion draws no layer");
+    });
+}
+
+/// The layer of the panel `open`, as its last frame shows it (M7-05).
+fn layer_of(open: &Open) -> std::sync::Arc<kachel_render::paint::Layer> {
+    open.view
+        .list()
+        .expect("a frame")
+        .commands
+        .iter()
+        .find_map(|c| match c {
+            Command::Layer { layer, .. } => Some(layer.clone()),
+            _ => None,
+        })
+        .expect("the panel is a layer")
+}
+
+/// The text of the first line of a layer, as drawn.
+fn layer_texts(layer: &kachel_render::paint::Layer) -> Vec<String> {
+    layer
+        .list
+        .commands
+        .iter()
+        .filter_map(|c| match c {
+            Command::Text { text, .. } => Some(text.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Content that changes during the slide is drawn again: the layer of the new content is new and shows the new text,
+/// and the slide moves that texture until it settles (M7-05).
+#[test]
+fn a_change_of_content_during_the_slide_draws_the_texture_again() {
+    with_movable("texture-content", TEXTURE_PROGRAM, |shell, queued| {
+        let bar = shell.render.open[0].id;
+        let at = first_button(shell.render.open[0].view.root().expect("a frame")).expect("a button");
+        click_centre(shell, queued, bar, at);
+        let panel = shell.render.open[1].id;
+        shell.tree.runtime().advance(16).expect("a fake clock");
+        shell.frame();
+        let before = layer_of(&shell.render.open[1]);
+        assert_eq!(layer_texts(&before), ["zero"], "the layer shows the content before the change");
+        assert_eq!(shell.render.open[1].view.texture(), TextureUse::Moved, "the slide moves the texture");
+        let button = first_button(shell.render.open[1].view.root().expect("a frame")).expect("the panel's button");
+        click_centre(shell, queued, panel, button);
+        shell.tree.runtime().advance(16).expect("a fake clock");
+        shell.frame();
+        let after = layer_of(&shell.render.open[1]);
+        assert!(!std::sync::Arc::ptr_eq(&before, &after), "the changed content is drawn into a new layer");
+        assert_eq!(layer_texts(&after), ["one"], "the layer shows the new text");
+        let seen = textures_until_settled(shell, panel);
+        assert_drawn_then_moved_from_now(&seen);
+    });
+}
+
+/// A panel that leaves is drawn as a texture until it has left, and the texture is gone after that (M7-05).
+#[test]
+fn a_leaving_panel_is_drawn_as_a_texture_until_it_has_left() {
+    with_movable("texture-leave", SLIDE_PROGRAM, |shell, queued| {
+        let bar = shell.render.open[0].id;
+        let at = first_button(shell.render.open[0].view.root().expect("a frame")).expect("a button");
+        click_centre(shell, queued, bar, at);
+        let panel = shell.render.open[1].id;
+        textures_until_settled(shell, panel);
+        click_centre(shell, queued, bar, at);
+        let seen = textures_until_settled(shell, panel);
+        assert_drawn_then_moved(&seen);
+    });
+}
+
+/// A scale motion of the panel takes the old path: no texture at any frame (M7-05).
+#[test]
+fn a_scale_motion_of_the_panel_takes_the_old_path() {
+    with_movable("texture-scale", SCALE_PROGRAM, |shell, queued| {
+        let bar = shell.render.open[0].id;
+        let at = first_button(shell.render.open[0].view.root().expect("a frame")).expect("a button");
+        click_centre(shell, queued, bar, at);
+        let panel = shell.render.open[1].id;
+        let seen = textures_until_settled(shell, panel);
+        assert!(seen.len() > 3, "the slide runs frames: {seen:?}");
+        assert!(seen.iter().all(|t| *t == TextureUse::None), "no frame is a texture: {seen:?}");
+    });
+}
+
+/// A child of the panel that moves during the slide takes the old path: no texture at any frame (M7-05).
+#[test]
+fn a_child_that_moves_during_the_slide_takes_the_old_path() {
+    with_movable("texture-child", CHILD_PROGRAM, |shell, queued| {
+        let bar = shell.render.open[0].id;
+        let at = first_button(shell.render.open[0].view.root().expect("a frame")).expect("a button");
+        click_centre(shell, queued, bar, at);
+        let panel = shell.render.open[1].id;
+        let seen = textures_until_settled(shell, panel);
+        assert!(seen.len() > 3, "the slide runs frames: {seen:?}");
+        assert!(seen.iter().all(|t| *t == TextureUse::None), "no frame is a texture: {seen:?}");
     });
 }

@@ -106,6 +106,9 @@ pub trait SurfaceBackend {
     }
     /// Closes a surface: it is not presented again.
     fn close(&mut self, id: SurfaceId);
+    /// Frees the textures of the layers that are gone (M7-05): the shell calls it after a frame that draws no layer was
+    /// shown, and after a surface closed. A backend that draws no texture does nothing.
+    fn free_layers(&mut self) {}
     /// Moves an open surface to `desc` in place, if the backend can (ADR 0073): a panel's place, size or margin on Wayland, a
     /// popup's anchor and placement (#119).
     /// False when it cannot; the shell then closes the surface and opens it again. The surface is drawn again after it.

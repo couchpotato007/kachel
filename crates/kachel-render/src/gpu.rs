@@ -10,12 +10,12 @@ use glyphon::{
 use std::collections::HashMap;
 use std::ffi::c_void;
 use std::ptr::NonNull;
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 use wgpu::rwh;
 use wgpu::util::DeviceExt;
 
-use crate::paint::{attrs, line_height, Command, DrawList, MIN_TEXT_SIZE};
+use crate::paint::{attrs, line_height, Command, DrawList, Layer, MIN_TEXT_SIZE};
 use crate::{chosen_drivers, DriverChoice, Frame, RenderError};
 
 /// The end of an E0028 message when `choose_vulkan_drivers` hid the software drivers (ADR 0066).
@@ -71,6 +71,12 @@ pub(crate) struct TextRun {
 pub(crate) enum Step {
     Quads(Vec<Quad>),
     Text(Vec<TextRun>),
+    /// A layer drawn at `offset` (device pixels) with `opacity`: its texture is drawn in this step (ADR 0078, M7-05).
+    Layer {
+        layer: Arc<Layer>,
+        offset: [i32; 2],
+        opacity: f32,
+    },
 }
 
 /// The geometry of a list: the steps in paint order, in device pixels (a radius is clamped to half the smaller side
@@ -170,6 +176,9 @@ pub(crate) fn plan(list: &DrawList) -> Vec<Step> {
                     ],
                 };
                 quads(&mut steps).push(quad);
+            }
+            Command::Layer { layer, offset, opacity } => {
+                steps.push(Step::Layer { layer: layer.clone(), offset: *offset, opacity: *opacity });
             }
             Command::Text { text, x, y, size, weight, color } => {
                 let size = size.max(MIN_TEXT_SIZE);
@@ -313,12 +322,29 @@ pub struct Gpu {
     targets: HashMap<wgpu::TextureFormat, Target>,
     swash: SwashCache,
     shaped: ShapedTexts,
+    /// The shader and the layout of the layer pass (ADR 0078, M7-05).
+    layer_shader: wgpu::ShaderModule,
+    layer_layout: wgpu::BindGroupLayout,
+    layer_pipeline_layout: wgpu::PipelineLayout,
+    /// The textures of the layers drawn, per layer and texture format. Dead entries leave with `free_layers`.
+    layers: HashMap<(usize, wgpu::TextureFormat), LayerTexture>,
+    /// The number of layer textures drawn so far (tests).
+    layer_draws: u64,
+}
+
+/// The texture of one layer in one texture format, kept while the layer is alive (ADR 0078, M7-05). The `Weak` keeps
+/// the allocation of the layer, so its address, the key of the entry, is not reused while the entry is here.
+struct LayerTexture {
+    weak: Weak<Layer>,
+    _texture: wgpu::Texture,
+    view: wgpu::TextureView,
 }
 
 /// What draws into one texture format: its quad pipeline, its glyphon atlas, and one text renderer per run of text in a
 /// list (each is prepared once per frame, its buffer is written at submission).
 struct Target {
     pipeline: wgpu::RenderPipeline,
+    layer_pipeline: wgpu::RenderPipeline,
     atlas: TextAtlas,
     text: Vec<TextRenderer>,
 }
@@ -330,6 +356,8 @@ impl Target {
         shader: &wgpu::ShaderModule,
         layout: &wgpu::PipelineLayout,
         cache: &Cache,
+        layer_shader: &wgpu::ShaderModule,
+        layer_pipeline_layout: &wgpu::PipelineLayout,
         format: wgpu::TextureFormat,
     ) -> Target {
         let attributes = wgpu::vertex_attr_array![
@@ -373,7 +401,32 @@ impl Target {
         });
         // The targets hold sRGB values (the colours are not linearized), so glyphs must not be linearized.
         let atlas = TextAtlas::with_color_mode(device, queue, cache, format, ColorMode::Web);
-        Target { pipeline, atlas, text: Vec::new() }
+        let layer_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("layer"),
+            layout: Some(layer_pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: layer_shader,
+                entry_point: Some("vs"),
+                compilation_options: Default::default(),
+                buffers: &[],
+            },
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: layer_shader,
+                entry_point: Some("fs"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format,
+                    blend: Some(wgpu::BlendState { color: premultiplied, alpha: premultiplied }),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            multiview_mask: None,
+            cache: None,
+        });
+        Target { pipeline, layer_pipeline, atlas, text: Vec::new() }
     }
 }
 
@@ -441,6 +494,40 @@ impl Gpu {
             bind_group_layouts: &[Some(&quad_layout)],
             immediate_size: 0,
         });
+        let layer_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("layer"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("gpu/layer.wgsl").into()),
+        });
+        let layer_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("layer"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+            ],
+        });
+        let layer_pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("layer"),
+            bind_group_layouts: &[Some(&layer_layout)],
+            immediate_size: 0,
+        });
         let cache = Cache::new(&device);
         let viewport = Viewport::new(&device, &cache);
         Ok(Gpu {
@@ -456,6 +543,11 @@ impl Gpu {
             targets: HashMap::new(),
             swash: SwashCache::new(),
             shaped: ShapedTexts::default(),
+            layer_shader,
+            layer_layout,
+            layer_pipeline_layout,
+            layers: HashMap::new(),
+            layer_draws: 0,
         })
     }
 
@@ -587,16 +679,88 @@ impl Gpu {
         view: &wgpu::TextureView,
         format: wgpu::TextureFormat,
     ) -> Result<(), crate::RenderError> {
+        self.shaped.begin_frame();
+        self.free_layers();
+        // Each layer of the list is drawn into its texture first, unless its texture is kept (ADR 0078, M7-05).
+        for command in &list.commands {
+            if let Command::Layer { layer, .. } = command {
+                if !self.layers.contains_key(&(Arc::as_ptr(layer) as usize, format)) {
+                    self.draw_layer(layer, fs, format)?;
+                }
+            }
+        }
+        self.draw_list(list, fs, view, format)
+    }
+
+    /// Drops the textures of the layers that are gone (no `Arc` of them is alive). `render_into` does this before each
+    /// frame; a caller that frees a surface calls it as well.
+    pub fn free_layers(&mut self) {
+        self.layers.retain(|_, layer| layer.weak.strong_count() > 0);
+    }
+
+    /// The number of layer textures kept, of all formats.
+    pub fn layer_textures(&self) -> usize {
+        self.layers.len()
+    }
+
+    /// The number of layer textures drawn so far.
+    pub fn layer_draws(&self) -> u64 {
+        self.layer_draws
+    }
+
+    /// Draws `layer` into a new texture of `format`, the size of its list, and keeps the texture for its `Arc` (no
+    /// nesting: a layer in a layer is not drawn).
+    fn draw_layer(
+        &mut self,
+        layer: &Arc<Layer>,
+        fs: &mut FontSystem,
+        format: wgpu::TextureFormat,
+    ) -> Result<(), crate::RenderError> {
+        let texture = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("layer"),
+            size: wgpu::Extent3d { width: layer.list.width, height: layer.list.height, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        self.draw_list(&layer.list, fs, &view, format)?;
+        self.layer_draws += 1;
+        let key = (Arc::as_ptr(layer) as usize, format);
+        self.layers.insert(key, LayerTexture { weak: Arc::downgrade(layer), _texture: texture, view });
+        Ok(())
+    }
+
+    /// Draws `list` into `view` in paint order; the layers of the list must have their textures kept (see
+    /// `render_into`).
+    fn draw_list(
+        &mut self,
+        list: &DrawList,
+        fs: &mut FontSystem,
+        view: &wgpu::TextureView,
+        format: wgpu::TextureFormat,
+    ) -> Result<(), crate::RenderError> {
         let (w, h) = (list.width, list.height);
         let steps = plan(list);
         self.viewport.update(&self.queue, Resolution { width: w, height: h });
         let bounds = TextBounds { left: 0, top: 0, right: w as i32, bottom: h as i32 };
         let target = self.targets.entry(format).or_insert_with(|| {
-            Target::new(&self.device, &self.queue, &self.shader, &self.pipeline_layout, &self.cache, format)
+            Target::new(
+                &self.device,
+                &self.queue,
+                &self.shader,
+                &self.pipeline_layout,
+                &self.cache,
+                &self.layer_shader,
+                &self.layer_pipeline_layout,
+                format,
+            )
         });
 
         // The shaped text of every run (kept between frames), then prepare each run with its own text renderer.
-        self.shaped.begin_frame();
         let mut shaped: Vec<Vec<Arc<Buffer>>> = Vec::new();
         for step in &steps {
             if let Step::Text(runs) = step {
@@ -642,6 +806,33 @@ impl Gpu {
             run_index += 1;
         }
 
+        // One bind group per layer step, in paint order: `None` for a layer whose texture is not kept (not drawn).
+        let mut layer_binds: Vec<Option<wgpu::BindGroup>> = Vec::new();
+        for step in &steps {
+            if let Step::Layer { layer, offset, opacity } = step {
+                let bind = self.layers.get(&(Arc::as_ptr(layer) as usize, format)).map(|kept| {
+                    let geometry = [offset[0] as f32, offset[1] as f32, w as f32, h as f32];
+                    let uniform = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                        label: Some("layer"),
+                        contents: &layer_bytes(geometry, *opacity),
+                        usage: wgpu::BufferUsages::UNIFORM,
+                    });
+                    self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                        label: Some("layer"),
+                        layout: &self.layer_layout,
+                        entries: &[
+                            wgpu::BindGroupEntry { binding: 0, resource: uniform.as_entire_binding() },
+                            wgpu::BindGroupEntry {
+                                binding: 1,
+                                resource: wgpu::BindingResource::TextureView(&kept.view),
+                            },
+                        ],
+                    })
+                });
+                layer_binds.push(bind);
+            }
+        }
+
         let globals = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("globals"),
             contents: &quad_bytes_of_vector([w as f32, h as f32, 0.0, 0.0]),
@@ -658,7 +849,7 @@ impl Gpu {
             .iter()
             .filter_map(|step| match step {
                 Step::Quads(quads) => Some(quads.as_slice()),
-                Step::Text(_) => None,
+                Step::Text(_) | Step::Layer { .. } => None,
             })
             .flatten()
             .copied()
@@ -690,6 +881,7 @@ impl Gpu {
             });
             let mut run_index = 0;
             let mut first_quad = 0;
+            let mut layer_index = 0;
             for step in &steps {
                 match step {
                     Step::Quads(quads) => {
@@ -704,6 +896,14 @@ impl Gpu {
                         pass.draw(0..6, first_quad..end);
                         first_quad = end;
                     }
+                    Step::Layer { .. } => {
+                        if let Some(bind) = &layer_binds[layer_index] {
+                            pass.set_pipeline(&target.layer_pipeline);
+                            pass.set_bind_group(0, bind, &[]);
+                            pass.draw(0..3, 0..1);
+                        }
+                        layer_index += 1;
+                    }
                     Step::Text(_) => {
                         target.text[run_index]
                             .render(&target.atlas, &self.viewport, &mut pass)
@@ -717,6 +917,13 @@ impl Gpu {
         target.atlas.trim();
         Ok(())
     }
+}
+
+/// The uniform of a layer: its geometry (offset and size in device pixels) and its opacity, as two vectors of four f32.
+fn layer_bytes(geometry: [f32; 4], opacity: f32) -> Vec<u8> {
+    let mut values = geometry.to_vec();
+    values.extend_from_slice(&[opacity, 0.0, 0.0, 0.0]);
+    values.iter().flat_map(|f| f.to_ne_bytes()).collect()
 }
 
 /// The bytes of one four-float vector, native-endian.
@@ -872,6 +1079,7 @@ mod tests {
                 Step::Quads(_) => "many quads",
                 Step::Text(runs) if runs.len() == 1 => "text",
                 Step::Text(_) => "many texts",
+                Step::Layer { .. } => "layer",
             })
             .collect();
         assert_eq!(kinds, ["quad", "text", "quad"]);
@@ -1103,5 +1311,159 @@ mod tests {
         let first = draw(&mut gpu, &mut fs);
         let second = draw(&mut gpu, &mut fs);
         assert_eq!(first, second, "two renders of one list are the same bytes");
+    }
+}
+
+#[cfg(test)]
+mod layer_tests {
+    use super::*;
+    use crate::paint::{Layer, Painter};
+    use crate::with_gpu;
+
+    const SIZE: u32 = 20;
+
+    /// A layer of `SIZE` square pixels on a transparent background: a red square at (2, 2) and a half-transparent green
+    /// one at (10, 4).
+    fn content(fs: &mut FontSystem) -> DrawList {
+        let mut painter = Painter::new(fs, SIZE, SIZE, 1.0, [0; 4]).expect("a painter");
+        painter.rect(2.0, 2.0, 8.0, 8.0, 0.0, [255, 0, 0, 255]);
+        painter.rect(10.0, 4.0, 6.0, 6.0, 0.0, [0, 255, 0, 128]);
+        painter.finish()
+    }
+
+    /// A list of the size of the layer on a transparent background, with `commands`.
+    fn surface(commands: Vec<Command>) -> DrawList {
+        DrawList { width: SIZE, height: SIZE, scale: 1.0, background: [0; 4], commands }
+    }
+
+    /// Runs `f` on the GPU of this thread, on lavapipe (the software Vulkan driver of the devshell).
+    fn on_lavapipe<R>(f: impl FnOnce(&mut Gpu) -> Result<R, RenderError>) -> Result<R, RenderError> {
+        crate::use_lavapipe();
+        with_gpu(Gpu::new, f)
+    }
+
+    fn layer(list: DrawList) -> Arc<Layer> {
+        Arc::new(Layer { list })
+    }
+
+    /// The largest difference of one channel between two frames of the same size.
+    fn largest_difference(a: &[u8], b: &[u8]) -> u8 {
+        assert_eq!(a.len(), b.len(), "the frames have the same size");
+        a.iter().zip(b).map(|(x, y)| x.abs_diff(*y)).max().unwrap_or(0)
+    }
+
+    /// The pixels of the layer moved by `offset` (device pixels) with `opacity`, computed from its pixels drawn
+    /// directly: every pixel is the layer's pixel at its place before the offset, or transparent outside the layer.
+    fn expected(direct: &[u8], offset: [i32; 2], opacity: f32) -> Vec<u8> {
+        let size = SIZE as i32;
+        let mut out = vec![0u8; direct.len()];
+        for y in 0..size {
+            for x in 0..size {
+                let (sx, sy) = (x - offset[0], y - offset[1]);
+                if !(0..size).contains(&sx) || !(0..size).contains(&sy) {
+                    continue;
+                }
+                let from = ((sy * size + sx) * 4) as usize;
+                let to = ((y * size + x) * 4) as usize;
+                for c in 0..4 {
+                    out[to + c] = (f32::from(direct[from + c]) * opacity).round() as u8;
+                }
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn a_layer_at_no_offset_and_full_opacity_is_its_list_drawn_directly() {
+        let mut fs = crate::font_system();
+        let content = content(&mut fs);
+        on_lavapipe(|gpu| {
+            let direct = gpu.render(&content, &mut fs)?.pixels;
+            let list = surface(vec![Command::Layer { layer: layer(content.clone()), offset: [0, 0], opacity: 1.0 }]);
+            let layered = gpu.render(&list, &mut fs)?.pixels;
+            assert!(largest_difference(&direct, &layered) <= 1, "the layer is drawn as its list");
+            Ok(())
+        })
+        .expect("the GPU draws");
+    }
+
+    #[test]
+    fn a_layer_moves_by_whole_device_pixels() {
+        let mut fs = crate::font_system();
+        let content = content(&mut fs);
+        on_lavapipe(|gpu| {
+            let direct = gpu.render(&content, &mut fs)?.pixels;
+            let list = surface(vec![Command::Layer { layer: layer(content.clone()), offset: [3, 5], opacity: 1.0 }]);
+            let moved = gpu.render(&list, &mut fs)?.pixels;
+            assert!(largest_difference(&expected(&direct, [3, 5], 1.0), &moved) <= 1, "moved by (3, 5)");
+            Ok(())
+        })
+        .expect("the GPU draws");
+    }
+
+    #[test]
+    fn a_layer_is_blended_with_its_opacity() {
+        let mut fs = crate::font_system();
+        let content = content(&mut fs);
+        on_lavapipe(|gpu| {
+            let direct = gpu.render(&content, &mut fs)?.pixels;
+            let list = surface(vec![Command::Layer { layer: layer(content.clone()), offset: [0, 0], opacity: 0.5 }]);
+            let half = gpu.render(&list, &mut fs)?.pixels;
+            assert!(largest_difference(&expected(&direct, [0, 0], 0.5), &half) <= 1, "half opacity");
+            Ok(())
+        })
+        .expect("the GPU draws");
+    }
+
+    #[test]
+    fn a_layer_is_drawn_once_while_its_list_is_the_same() {
+        let mut fs = crate::font_system();
+        let content = content(&mut fs);
+        on_lavapipe(|gpu| {
+            let shared = layer(content.clone());
+            let list = surface(vec![Command::Layer { layer: shared.clone(), offset: [0, 0], opacity: 1.0 }]);
+            let draws = gpu.layer_draws();
+            gpu.render(&list, &mut fs)?;
+            assert_eq!(gpu.layer_draws() - draws, 1, "the first frame draws the layer");
+            assert_eq!(gpu.layer_textures(), 1);
+            gpu.render(&list, &mut fs)?;
+            gpu.render(&list, &mut fs)?;
+            assert_eq!(gpu.layer_draws() - draws, 1, "the same Arc is not drawn again");
+            Ok(())
+        })
+        .expect("the GPU draws");
+    }
+
+    #[test]
+    fn a_layer_texture_is_gone_once_its_layer_is_dropped_and_freed() {
+        let mut fs = crate::font_system();
+        let content = content(&mut fs);
+        on_lavapipe(|gpu| {
+            let shared = layer(content.clone());
+            let list = surface(vec![Command::Layer { layer: shared.clone(), offset: [0, 0], opacity: 1.0 }]);
+            gpu.render(&list, &mut fs)?;
+            drop(list);
+            drop(shared);
+            gpu.free_layers();
+            assert_eq!(gpu.layer_textures(), 0, "no texture is left");
+            Ok(())
+        })
+        .expect("the GPU draws");
+    }
+
+    #[test]
+    fn a_layer_splits_the_quads_so_the_paint_order_holds() {
+        let rect = Command::Rect { rect: [0.0, 0.0, 5.0, 5.0], radius: 0.0, color: [0, 0, 0, 255] };
+        let layer_command = Command::Layer { layer: layer(surface(Vec::new())), offset: [0, 0], opacity: 1.0 };
+        let steps = plan(&surface(vec![rect.clone(), layer_command, rect]));
+        let kinds: Vec<&str> = steps
+            .iter()
+            .map(|step| match step {
+                Step::Quads(_) => "quads",
+                Step::Text(_) => "text",
+                Step::Layer { .. } => "layer",
+            })
+            .collect();
+        assert_eq!(kinds, ["quads", "layer", "quads"]);
     }
 }

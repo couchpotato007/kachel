@@ -281,6 +281,10 @@ impl SurfaceBackend for WaylandBackend {
         true
     }
 
+    fn free_layers(&mut self) {
+        kachel_render::free_layers();
+    }
+
     fn close(&mut self, id: SurfaceId) {
         let client = &mut self.client;
         // The GPU surface goes before the layer surface it is drawn on (ADR 0063).

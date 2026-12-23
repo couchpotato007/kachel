@@ -5,10 +5,11 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
+use kachel_render::paint::Layer;
 use kachel_render::{DrawList, FontSystem, Measure, Painter};
 
-use crate::layout::{lay_out, resolve, Laid, LayoutPass};
-use crate::motion::{Animation, Motion, PaintRun};
+use crate::layout::{lay_out, resolve, set_painted, Laid, LayoutPass};
+use crate::motion::{Animation, Field, Motion, PaintRun, Value};
 use crate::paint::PaintItem;
 use crate::paint_nodes::paint;
 use crate::style::{self, Folded, ModifierKind};
@@ -36,6 +37,32 @@ pub(crate) struct RenderTree {
     pass: LayoutPass,
     /// The pointer or the focus changed what the nodes show, and no frame has drawn it yet (#143).
     stale: bool,
+    /// The layer of the panel drawn last, kept while the panel moves as a texture (M7-05). `None` for a frame that is
+    /// not drawn as a texture.
+    layer: Option<Arc<Layer>>,
+    /// How the last frame shown drew its panel as a texture (M7-05).
+    texture: TextureUse,
+}
+
+/// How a frame draws its panel as a texture (M7-05): not at all, with a new layer (`Drawn`), or with the layer of the
+/// frame before, whose content did not change (`Moved`). The frame log names it with `name`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum TextureUse {
+    #[default]
+    None,
+    Drawn,
+    Moved,
+}
+
+impl TextureUse {
+    /// The name of the use in the frame log: `none`, `drawn` or `moved`.
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            TextureUse::None => "none",
+            TextureUse::Drawn => "drawn",
+            TextureUse::Moved => "moved",
+        }
+    }
 }
 
 /// What a surface is drawn for when the program does not hand its nodes over (#143): the pointer or the focus changed
@@ -76,6 +103,11 @@ pub(crate) struct Drawn {
     pub(crate) pass: LayoutPass,
     /// The width, height and scale the frame was laid out and painted at.
     pub(crate) size: (f32, f32, f32),
+    /// The layer of the panel, when the frame draws it as a texture (M7-05): its list is the content of the panel. The
+    /// list of the frame holds it too; `RenderTree::show` keeps it.
+    pub(crate) layer: Option<Arc<Layer>>,
+    /// How the frame draws its panel as a texture (M7-05).
+    pub(crate) texture: TextureUse,
 }
 
 impl RenderTree {
@@ -93,6 +125,8 @@ impl RenderTree {
             laid: Laid::default(),
             pass: LayoutPass::Full,
             stale: false,
+            layer: None,
+            texture: TextureUse::None,
         }
     }
 
@@ -115,6 +149,11 @@ impl RenderTree {
     /// The draw list of the last frame, `None` before the first frame.
     pub(crate) fn list(&self) -> Option<&DrawList> {
         self.list.as_ref()
+    }
+
+    /// How the last frame shown drew its panel: as a texture, drawn or moved, or not at all (M7-05).
+    pub(crate) fn texture(&self) -> TextureUse {
+        self.texture
     }
 
     /// Whether the last layout was taffy's (`Full`) or the reuse of the one before (`Reused`, ADR 0064).
@@ -256,12 +295,34 @@ impl RenderTree {
     ) -> Result<Drawn, Node> {
         let (width, height, scale) = size;
         let (pass, laid) = lay_out(&mut node, size, fonts, measure, &self.laid);
+        if !is_texture_motion(&node) {
+            let Some(mut painter) = Painter::new(fonts, width as u32, height as u32, scale, background) else {
+                return Err(node);
+            };
+            paint(&node, &mut painter);
+            let list = painter.finish();
+            return Ok(Drawn { node, list, laid, pass, size, layer: None, texture: TextureUse::None });
+        }
+        // The panel moves as a texture (M7-05): its content is painted once, at rest and at full opacity, and the
+        // surface shows that layer at the translate of the panel, blended with its opacity.
+        let Some(content) = content_list(&mut node, fonts, size) else {
+            return Err(node);
+        };
+        let (offset, opacity) = {
+            let folded = node.folded.as_ref().expect("a panel that moves as a texture is laid out");
+            let [x, y] = folded.computed.translate;
+            ([(x * scale).round() as i32, (y * scale).round() as i32], folded.computed.opacity)
+        };
+        let (layer, texture) = match &self.layer {
+            Some(kept) if kept.list == content => (Arc::clone(kept), TextureUse::Moved),
+            _ => (Arc::new(Layer { list: content }), TextureUse::Drawn),
+        };
         let Some(mut painter) = Painter::new(fonts, width as u32, height as u32, scale, background) else {
             return Err(node);
         };
-        paint(&node, &mut painter);
+        painter.layer(Arc::clone(&layer), offset, opacity);
         let list = painter.finish();
-        Ok(Drawn { node, list, laid, pass, size })
+        Ok(Drawn { node, list, laid, pass, size, layer: Some(layer), texture })
     }
 
     /// The nodes of a frame that the program does not hand over (#143): a restyle takes the nodes of the last tree
@@ -434,6 +495,8 @@ impl RenderTree {
             self.laid = laid;
         }
         self.pass = drawn.pass;
+        self.layer = drawn.layer;
+        self.texture = drawn.texture;
     }
 }
 
@@ -856,4 +919,67 @@ mod tests {
         let node = tree.update(hand("0", None, vec![hand("0/0", None, vec![]), hand("0/1", None, vec![])]));
         assert_eq!(label(&node.children[1]), "c", "the frame that was not shown keeps its data");
     }
+}
+
+/// Whether the panel `root` moves as a whole this frame, so that it is drawn as a texture (M7-05, ADR 0078): it is a
+/// panel, its runs are on `translate_x`, `translate_y` or `opacity` only, its scale is 1, its opacity ends at 0 or 1,
+/// and no node below it on this surface moves or has a paint stack that runs. Any other motion is drawn as before.
+fn is_texture_motion(root: &Node) -> bool {
+    if !matches!(root.data.kind, Kind::Panel { .. }) || root.paint_shown.is_some() || root.animations.is_empty() {
+        return false;
+    }
+    let Some(folded) = &root.folded else {
+        return false;
+    };
+    let computed = folded.computed;
+    if computed.scale != 1.0 {
+        return false;
+    }
+    let mut fades = false;
+    for animation in &root.animations {
+        match animation.field {
+            Some(Field::TranslateX | Field::TranslateY) => {}
+            Some(Field::Opacity) => {
+                fades = true;
+                if !matches!(animation.to, Value::Length(to) if to == 0.0 || to == 1.0) {
+                    return false;
+                }
+            }
+            _ => return false,
+        }
+    }
+    if !fades && computed.opacity != 0.0 && computed.opacity != 1.0 {
+        return false;
+    }
+    !root.children.iter().any(moves_on_surface)
+}
+
+/// Whether `node`, or a node below it on the same surface, runs a motion or a paint stack (M7-05).
+fn moves_on_surface(node: &Node) -> bool {
+    if node.data.kind.is_own_surface() {
+        return false;
+    }
+    !node.animations.is_empty() || node.paint_shown.is_some() || node.children.iter().any(moves_on_surface)
+}
+
+/// The content of the panel `node` as a layer's list: the panel painted at rest and at full opacity, its boxes laid
+/// out where they rest (M7-05). The values of the node are restored, and its boxes are set again, so that hit testing
+/// and the painted boxes stay as they are. None when the surface is empty after scaling.
+fn content_list(node: &mut Node, fonts: &mut FontSystem, size: (f32, f32, f32)) -> Option<DrawList> {
+    let (width, height, scale) = size;
+    let folded = node.folded.as_mut()?;
+    let (translate, opacity) = (folded.computed.translate, folded.computed.opacity);
+    folded.computed.translate = [0.0, 0.0];
+    folded.computed.opacity = 1.0;
+    set_painted(node, (1.0, 0.0, 0.0));
+    let list = Painter::new(fonts, width as u32, height as u32, scale, [0; 4]).map(|mut painter| {
+        paint(node, &mut painter);
+        painter.finish()
+    });
+    if let Some(folded) = node.folded.as_mut() {
+        folded.computed.translate = translate;
+        folded.computed.opacity = opacity;
+    }
+    set_painted(node, (1.0, 0.0, 0.0));
+    list
 }
