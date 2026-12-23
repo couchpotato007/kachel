@@ -131,6 +131,21 @@ pub enum Command {
         time: f32,
         pointer: [f32; 2],
     },
+    /// An effect of the box `rect` (`[x, y, w, h]`, logical pixels) with a `margin` (logical pixels) around it: the
+    /// compiled file `shader` (kind `Effect`) is drawn over the box and its margin, with the parameter block `params`,
+    /// times `opacity`. Its `content` is the picture `layer` of the box, its children and the margin (#174, ADR 0079).
+    /// `time` and `pointer` are the inputs of the shader, as for `Shader`. Two effects are equal when their files have
+    /// the same hash and their contents are equal.
+    Effect {
+        layer: Arc<Layer>,
+        rect: [f32; 4],
+        margin: f32,
+        shader: Arc<Compiled>,
+        params: Vec<u8>,
+        opacity: f32,
+        time: f32,
+        pointer: [f32; 2],
+    },
 }
 
 impl PartialEq for Command {
@@ -163,6 +178,37 @@ impl PartialEq for Command {
                 Command::Shader { rect: a, radius: ra, shader: sa, params: pa, opacity: oa, time: ta, pointer: pa2 },
                 Command::Shader { rect: b, radius: rb, shader: sb, params: pb, opacity: ob, time: tb, pointer: pb2 },
             ) => a == b && ra == rb && sa.hash == sb.hash && pa == pb && oa == ob && ta == tb && pa2 == pb2,
+            (
+                Command::Effect {
+                    layer: la,
+                    rect: ra,
+                    margin: ma,
+                    shader: sa,
+                    params: pa,
+                    opacity: oa,
+                    time: ta,
+                    pointer: pla,
+                },
+                Command::Effect {
+                    layer: lb,
+                    rect: rb,
+                    margin: mb,
+                    shader: sb,
+                    params: pb,
+                    opacity: ob,
+                    time: tb,
+                    pointer: plb,
+                },
+            ) => {
+                ra == rb
+                    && ma == mb
+                    && sa.hash == sb.hash
+                    && pa == pb
+                    && oa == ob
+                    && ta == tb
+                    && pla == plb
+                    && (Arc::ptr_eq(la, lb) || **la == **lb)
+            }
             _ => false,
         }
     }
@@ -219,6 +265,9 @@ pub struct DrawList {
     pub height: u32,
     pub scale: f32,
     pub background: [u8; 4],
+    /// The device pixel of the list's top left corner on the surface (0 for a surface). The commands hold positions on
+    /// the surface; the drawing subtracts `origin`, so a layer's texture covers only its own part (#174).
+    pub origin: [i32; 2],
     pub commands: Vec<Command>,
 }
 
@@ -233,6 +282,26 @@ impl DrawList {
         self.draws_shader(|shader| shader.reads_pointer)
     }
 
+    /// The layers of the effects of the list, in the order the effects end (inner before outer), layers of layers
+    /// included. A painter given these (`Painter::keep_effects`) reuses their `Arc` where the content is equal (#174).
+    pub fn effect_layers(&self) -> Vec<Arc<Layer>> {
+        fn collect(list: &DrawList, out: &mut Vec<Arc<Layer>>) {
+            for command in &list.commands {
+                match command {
+                    Command::Layer { layer, .. } => collect(&layer.list, out),
+                    Command::Effect { layer, .. } => {
+                        collect(&layer.list, out);
+                        out.push(layer.clone());
+                    }
+                    _ => {}
+                }
+            }
+        }
+        let mut out = Vec::new();
+        collect(self, &mut out);
+        out
+    }
+
     /// Whether a shader that `reads` holds is drawn: a shader in an empty box or at an opacity of 0 draws nothing.
     fn draws_shader(&self, reads: fn(&Compiled) -> bool) -> bool {
         self.commands.iter().any(|command| match command {
@@ -240,6 +309,9 @@ impl DrawList {
                 reads(shader) && rect[2] > 0.0 && rect[3] > 0.0 && *opacity > 0.0
             }
             Command::Layer { layer, opacity, .. } => *opacity > 0.0 && layer.list.draws_shader(reads),
+            Command::Effect { layer, rect, shader, opacity, .. } => {
+                *opacity > 0.0 && ((reads(shader) && rect[2] > 0.0 && rect[3] > 0.0) || layer.list.draws_shader(reads))
+            }
             _ => false,
         })
     }
@@ -252,6 +324,21 @@ pub struct Painter<'a> {
     /// The time and the pointer of the frame, as the shaders of the list get them (`set_clock`).
     time: f32,
     pointer: Option<(f32, f32)>,
+    /// The effects begun and not ended, the outermost first: each holds the list it was recorded into (`begin_effect`).
+    effects: Vec<PendingEffect>,
+    /// The layers of the effects of the last frame, in the order they end (`keep_effects`).
+    kept: Vec<Arc<Layer>>,
+    /// The number of effects this painter has recorded: the position of the next one in `kept`.
+    recorded: usize,
+}
+
+/// An effect begun by `Painter::begin_effect` and not ended yet: the list the effect's commands are recorded over, the
+/// box and its margin, and the device pixels of the texture its content has (`None` for an empty box).
+struct PendingEffect {
+    outer: DrawList,
+    rect: [f32; 4],
+    margin: f32,
+    region: Option<[i32; 4]>,
 }
 
 impl<'a> Painter<'a> {
@@ -267,8 +354,8 @@ impl<'a> Painter<'a> {
         if len > isize::MAX as usize {
             return None;
         }
-        let list = DrawList { width: w, height: h, scale, background, commands: Vec::new() };
-        Some(Painter { fs, list, time: 0.0, pointer: None })
+        let list = DrawList { width: w, height: h, scale, background, origin: [0, 0], commands: Vec::new() };
+        Some(Painter { fs, list, time: 0.0, pointer: None, effects: Vec::new(), kept: Vec::new(), recorded: 0 })
     }
 
     /// Records one line of `text` with its top left corner at (`x`, `y`), in logical pixels, at `size` and a font `weight`,
@@ -350,8 +437,81 @@ impl<'a> Painter<'a> {
         self.pointer
     }
 
+    /// Starts an effect of the box `rect` (`[x, y, w, h]`, logical pixels) with a `margin` (logical pixels). What is
+    /// recorded until `end_effect` is the effect's content: a list of its own, with a transparent background, whose
+    /// texture covers the box and its margin, cut to the part of the enclosing list that can be seen there plus the
+    /// margin (#174). Effects nest.
+    pub fn begin_effect(&mut self, rect: [f32; 4], margin: f32) {
+        let s = self.list.scale;
+        let margin = margin.max(0.0);
+        let [x, y, w, h] = rect;
+        // The box and its margin in device pixels, rounded outwards.
+        let (left, top) = (((x - margin) * s).floor() as i32, ((y - margin) * s).floor() as i32);
+        let (right, bottom) = (((x + w + margin) * s).ceil() as i32, ((y + h + margin) * s).ceil() as i32);
+        // The enclosing list, grown by the margin: what the content can reach from the visible part of the list.
+        let grow = (margin * s).ceil() as i32;
+        let [ox, oy] = self.list.origin;
+        let (width, height) = (self.list.width as i32, self.list.height as i32);
+        let reach = [ox - grow, oy - grow, ox + width + grow, oy + height + grow];
+        let region = [left.max(reach[0]), top.max(reach[1]), right.min(reach[2]), bottom.min(reach[3])];
+        let region = (region[2] > region[0] && region[3] > region[1]).then_some(region);
+        let (size, origin) = match region {
+            Some([x0, y0, x1, y1]) => ([(x1 - x0) as u32, (y1 - y0) as u32], [x0, y0]),
+            None => ([0, 0], [0, 0]),
+        };
+        let content = DrawList {
+            width: size[0],
+            height: size[1],
+            scale: self.list.scale,
+            background: [0; 4],
+            origin,
+            commands: Vec::new(),
+        };
+        let outer = std::mem::replace(&mut self.list, content);
+        self.effects.push(PendingEffect { outer, rect, margin, region });
+    }
+
+    /// Ends the effect begun last (`begin_effect`): its content is recorded as a layer, and the effect is drawn with
+    /// the compiled file `shader` (kind `Effect`), its arguments `args` (by name, as `shader` takes them), `opacity`
+    /// (0 to 1), `time` and `pointer` (as for `shader`). An effect of an empty box records nothing (#174).
+    ///
+    /// # Panics
+    /// When no effect is begun.
+    pub fn end_effect(
+        &mut self,
+        shader: Arc<Compiled>,
+        args: &[(String, ShaderValue)],
+        opacity: f32,
+        time: f32,
+        pointer: [f32; 2],
+    ) {
+        let pending = self.effects.pop().expect("end_effect without begin_effect");
+        let content = std::mem::replace(&mut self.list, pending.outer);
+        if pending.region.is_none() {
+            return;
+        }
+        let params = shader_params(&shader, args);
+        // The layer of the effect at this position of the last frame is kept when its content is the same (#174): the GPU
+        // draws a layer once while its `Arc` lives.
+        let kept = self.kept.get(self.recorded).filter(|kept| kept.list == content).cloned();
+        self.recorded += 1;
+        let layer = kept.unwrap_or_else(|| Arc::new(Layer { list: content }));
+        let (rect, margin) = (pending.rect, pending.margin);
+        self.list.commands.push(Command::Effect { layer, rect, margin, shader, params, opacity, time, pointer });
+    }
+
+    /// The layers of the effects of the last frame (`DrawList::effect_layers`): an effect whose content is equal to the
+    /// one at its position reuses its layer, so a parameter that changes draws the content once (#174).
+    pub fn keep_effects(&mut self, kept: Vec<Arc<Layer>>) {
+        self.kept = kept;
+    }
+
     /// The recorded list of commands.
+    ///
+    /// # Panics
+    /// In a debug build, when an effect is begun and not ended: that is a bug of the caller.
     pub fn finish(self) -> DrawList {
+        debug_assert!(self.effects.is_empty(), "finish with an effect that is not ended");
         self.list
     }
 }
@@ -449,5 +609,156 @@ mod shader_tests {
     #[test]
     fn a_shader_without_parameters_has_no_block() {
         assert!(shader_params(&shader("fn paint(in: Input) -> vec4f { return vec4f(1.0); }\n"), &[]).is_empty());
+    }
+}
+
+#[cfg(test)]
+mod effect_tests {
+    use super::*;
+    use crate::font_system;
+    use kachel_shader::{compile, Use};
+
+    fn effect_file(text: &str) -> Arc<kachel_shader::Compiled> {
+        Arc::new(compile(text, Use::Effect).expect("a valid effect"))
+    }
+
+    fn paint_file(text: &str) -> Arc<kachel_shader::Compiled> {
+        Arc::new(compile(text, Use::Paint).expect("a valid paint"))
+    }
+
+    const IDENTITY: &str = "fn effect(in: Input) -> vec4f {\n    return content(in.pos);\n}\n";
+
+    /// A 20 x 20 surface with one effect of the box [5, 5, 4, 4] and margin 2; its content is a red rectangle.
+    fn one_effect(fs: &mut FontSystem, opacity: f32) -> DrawList {
+        let mut painter = Painter::new(fs, 20, 20, 1.0, [0; 4]).expect("a painter");
+        painter.begin_effect([5.0, 5.0, 4.0, 4.0], 2.0);
+        painter.rect(5.0, 5.0, 4.0, 4.0, 0.0, [255, 0, 0, 255]);
+        painter.end_effect(effect_file(IDENTITY), &[], opacity, 0.0, [0.0, 0.0]);
+        painter.finish()
+    }
+
+    fn layer_of(list: &DrawList) -> &Arc<Layer> {
+        match &list.commands[0] {
+            Command::Effect { layer, .. } => layer,
+            other => panic!("an effect is recorded: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn an_effect_records_its_content_as_a_layer_over_the_box_and_its_margin() {
+        let mut fs = font_system();
+        let list = one_effect(&mut fs, 0.5);
+        assert_eq!(list.commands.len(), 1);
+        let Command::Effect { rect, margin, opacity, .. } = &list.commands[0] else { panic!("an effect") };
+        assert_eq!((*rect, *margin, *opacity), ([5.0, 5.0, 4.0, 4.0], 2.0, 0.5));
+        let content = &layer_of(&list).list;
+        assert_eq!((content.origin, content.width, content.height), ([3, 3], 8, 8), "the box and its margin");
+        assert_eq!(content.background, [0; 4]);
+        assert_eq!(
+            content.commands[0],
+            Command::Rect { rect: [5.0, 5.0, 4.0, 4.0], radius: 0.0, color: [255, 0, 0, 255] }
+        );
+    }
+
+    #[test]
+    fn the_content_of_an_effect_is_cut_to_the_surface_plus_the_margin() {
+        let mut fs = font_system();
+        let mut painter = Painter::new(&mut fs, 20, 20, 1.0, [0; 4]).expect("a painter");
+        painter.begin_effect([-10.0, -10.0, 40.0, 40.0], 2.0);
+        painter.end_effect(effect_file(IDENTITY), &[], 1.0, 0.0, [0.0, 0.0]);
+        let list = painter.finish();
+        let content = &layer_of(&list).list;
+        assert_eq!((content.origin, content.width, content.height), ([-2, -2], 24, 24));
+    }
+
+    #[test]
+    fn an_effect_of_an_empty_box_records_nothing() {
+        let mut fs = font_system();
+        let mut painter = Painter::new(&mut fs, 20, 20, 1.0, [0; 4]).expect("a painter");
+        painter.begin_effect([5.0, 5.0, 0.0, 4.0], 0.0);
+        painter.rect(5.0, 5.0, 1.0, 1.0, 0.0, [255, 0, 0, 255]);
+        painter.end_effect(effect_file(IDENTITY), &[], 1.0, 0.0, [0.0, 0.0]);
+        assert!(painter.finish().commands.is_empty());
+    }
+
+    #[test]
+    fn effects_nest_and_the_inner_content_is_recorded_in_the_outer_content() {
+        let mut fs = font_system();
+        let mut painter = Painter::new(&mut fs, 20, 20, 1.0, [0; 4]).expect("a painter");
+        painter.begin_effect([3.0, 3.0, 8.0, 8.0], 0.0);
+        painter.begin_effect([5.0, 5.0, 4.0, 4.0], 0.0);
+        painter.rect(5.0, 5.0, 4.0, 4.0, 0.0, [255, 0, 0, 255]);
+        painter.end_effect(effect_file(IDENTITY), &[], 1.0, 0.0, [0.0, 0.0]);
+        painter.end_effect(effect_file(IDENTITY), &[], 1.0, 0.0, [0.0, 0.0]);
+        let list = painter.finish();
+        let outer = &layer_of(&list).list;
+        assert_eq!((outer.origin, outer.width), ([3, 3], 8));
+        let Command::Effect { layer: inner, .. } = &outer.commands[0] else { panic!("the inner effect") };
+        assert_eq!((inner.list.origin, inner.list.width), ([5, 5], 4));
+    }
+
+    #[test]
+    fn effects_are_equal_by_their_file_their_parameters_and_their_content() {
+        let mut fs = font_system();
+        let a = one_effect(&mut fs, 0.5);
+        let b = one_effect(&mut fs, 0.5);
+        assert!(!Arc::ptr_eq(layer_of(&a), layer_of(&b)));
+        assert_eq!(a.commands, b.commands, "equal content, other Arc");
+        assert_ne!(a.commands, one_effect(&mut fs, 0.25).commands, "another opacity");
+    }
+
+    /// The effect of a frame: a red box in the effect, at `opacity`, and `colour` in the content.
+    fn frame(fs: &mut FontSystem, colour: [u8; 4], opacity: f32, kept: Vec<Arc<Layer>>) -> DrawList {
+        let mut painter = Painter::new(fs, 20, 20, 1.0, [0; 4]).expect("a painter");
+        painter.keep_effects(kept);
+        painter.begin_effect([5.0, 5.0, 4.0, 4.0], 2.0);
+        painter.rect(5.0, 5.0, 4.0, 4.0, 0.0, colour);
+        painter.end_effect(effect_file(IDENTITY), &[], opacity, 0.0, [0.0, 0.0]);
+        painter.finish()
+    }
+
+    /// An effect whose content is the same as at its position in the last frame keeps that frame's layer; another
+    /// content makes a new one, and so does a frame without kept layers (#174).
+    #[test]
+    fn a_layer_is_kept_where_the_content_of_the_effect_is_equal() {
+        let mut fs = font_system();
+        let first = frame(&mut fs, [255, 0, 0, 255], 1.0, Vec::new());
+        let kept = first.effect_layers();
+        assert_eq!(kept.len(), 1);
+        let glide = frame(&mut fs, [255, 0, 0, 255], 0.5, kept.clone());
+        assert!(Arc::ptr_eq(layer_of(&glide), &kept[0]), "the same content keeps the layer");
+        let other = frame(&mut fs, [0, 0, 255, 255], 1.0, kept.clone());
+        assert!(!Arc::ptr_eq(layer_of(&other), &kept[0]), "other content makes a layer");
+        let unkept = frame(&mut fs, [255, 0, 0, 255], 1.0, Vec::new());
+        assert!(!Arc::ptr_eq(layer_of(&unkept), &kept[0]), "without kept layers a layer is made");
+    }
+
+    #[test]
+    fn draws_time_and_draws_pointer_look_into_effects_and_their_content() {
+        let mut fs = font_system();
+        let time_file = effect_file("fn effect(in: Input) -> vec4f {\n    return content(in.pos) * in.time;\n}\n");
+        let pointer_paint = paint_file("fn paint(in: Input) -> vec4f {\n    return vec4f(in.pointer.x);\n}\n");
+        let mut painter = Painter::new(&mut fs, 20, 20, 1.0, [0; 4]).expect("a painter");
+        painter.begin_effect([5.0, 5.0, 4.0, 4.0], 2.0);
+        painter.shader([5.0, 5.0, 4.0, 4.0], 0.0, pointer_paint, &[], 1.0, 0.0, [0.0, 0.0]);
+        painter.end_effect(time_file, &[], 1.0, 0.0, [0.0, 0.0]);
+        let list = painter.finish();
+        assert!(list.draws_time(), "the effect reads the time");
+        assert!(list.draws_pointer(), "its content reads the pointer");
+        let mut painter = Painter::new(&mut fs, 20, 20, 1.0, [0; 4]).expect("a painter");
+        painter.begin_effect([5.0, 5.0, 4.0, 4.0], 2.0);
+        painter.end_effect(effect_file(IDENTITY), &[], 1.0, 0.0, [0.0, 0.0]);
+        let plain = painter.finish();
+        assert!(!plain.draws_time() && !plain.draws_pointer(), "an identity effect reads neither");
+        let mut painter = Painter::new(&mut fs, 20, 20, 1.0, [0; 4]).expect("a painter");
+        painter.begin_effect([5.0, 5.0, 4.0, 4.0], 2.0);
+        painter.end_effect(
+            effect_file("fn effect(in: Input) -> vec4f {\n    return vec4f(in.time);\n}\n"),
+            &[],
+            0.0,
+            0.0,
+            [0.0, 0.0],
+        );
+        assert!(!painter.finish().draws_time(), "an effect at opacity 0 draws nothing");
     }
 }

@@ -26,11 +26,13 @@ pub use load::Arg;
 
 /// What a valid `Shader(PATH, PARAMS)` call passes on: the path as written, and each parameter of the file's `Params`
 /// with the variant of `ShaderArg` it is passed as (the index of the variant in `arg_enum`, which is a prelude enum).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct ShaderCall {
     pub path: String,
     pub args: Vec<(String, usize)>,
     pub arg_enum: usize,
+    /// The use of the file: a paint, or an effect (#174).
+    pub use_: kachel_shader::Use,
 }
 pub use types::Ty;
 
@@ -65,7 +67,8 @@ pub enum ElementRef {
     Box,
     /// `Popup` (#118, built-in): anchored to its parent element, its children are its content.
     Popup,
-    /// `Panel` (#120, built-in): a surface of its own on the output of the surface that holds it, with its children as its
+    /// `Panel` (#120, built-in): a surface of its own on the output of the surface that holds it, with its children as
+    /// its
     /// content.
     Panel,
     /// A component of the package, by global item id.
@@ -293,7 +296,7 @@ pub struct CheckedPackage {
 pub struct Analysis {
     pub diagnostics: Vec<Diagnostic>,
     /// The shader files that passed, by the path as written in `Shader(PATH)` (M7, ADR 0079).
-    pub shaders: BTreeMap<String, Arc<kachel_shader::Compiled>>,
+    pub shaders: BTreeMap<(String, kachel_shader::Use), Arc<kachel_shader::Compiled>>,
     /// The packages that were checked, dependencies before the packages that import them.
     pub packages: Vec<CheckedPackage>,
     /// The index in `packages` of the package of the first argument, if it was checked.

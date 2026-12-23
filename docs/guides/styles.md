@@ -200,6 +200,44 @@ end
 - E0339: a shader call is written in a form that is not allowed.
 - E0340: a shader file is not of the kind it is used as.
 
+### Effects
+
+`effect = Shader(PATH, PARAMS)`, or `Shader(PATH, PARAMS, {margin = LENGTH})`, draws the element with a WGSL file of kind
+effect (#174, ADR 0079). The file has the function `fn effect(in: Input, p: Params) -> vec4f`, or `fn effect(in: Input)`, and
+it reads `content(pos)`: the picture of the element, its children and their shadows, at `pos` in logical pixels from the
+box's top-left corner (`in.pos`). Its result is drawn in place of the element:
+
+```kachel check
+component Fade()
+  Box {
+    width = 120px, height = 60px, radius = 12px, paint = [Fill(#1e293bff)],
+    effect = Shader("fade.wgsl", {amount = 0.8}),
+  }
+end
+```
+
+```wgsl file=fade.wgsl
+struct Params {
+    amount: f32,
+}
+
+// The picture of the element and its children, at the amount: the whole element is drawn at this opacity.
+fn effect(in: Input, p: Params) -> vec4f {
+    return content(in.pos) * p.amount;
+}
+```
+
+- The effect is drawn over the box and its `margin` on every side, which is room for a halo or a shadow: `in.pos` is negative
+  in the margin. Nothing is drawn beyond the margin, and `content` is transparent where the picture does not reach.
+- The result is not clipped to the rounded corners: the shader decides what is drawn outside the box.
+- The opacity of the element and of its ancestors multiplies the result; the picture inside is at full opacity.
+- A child that is on its own surface (a popup or a panel) is not part of the picture.
+- Layout does not change. A `margin` of an effect is a length, and a computed one below 0 counts as 0px; a literal one below
+  0 is E0329.
+- Its floats, lengths and colours glide with `~`, as the parameters of a shader paint do; another file is switched at once.
+  The content of an effect is drawn again only when it changes: a parameter that glides does not draw it again.
+- E0340 names a file that is not of kind effect, and E0339 a call in another form.
+
 ## Opacity and transforms
 
 `opacity` (0.0 to 1.0; a literal outside is `E0331`) applies to the element and its children. `translate_x` and `translate_y`

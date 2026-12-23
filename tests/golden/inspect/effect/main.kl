@@ -1,0 +1,65 @@
+import "kachel/shell"
+
+-- Effects (M7, #174). One click on `switch` turns `lit` on. `whole` glides as a whole (its effect's float is a change of
+-- the effect, on the element's own motion); `arg` glides its float argument on its own motion; `born` appears with `lit`
+-- and starts from its `starting` effect; `tap` and `plain` have the same box and bounds, one with an effect.
+component Bar({output})
+  state lit = false
+  state tap_hits = 0
+  state plain_hits = 0
+  Row { padding = 4px, gap = 4px, align = Center, paint = [Fill(#0f172aff)],
+    Text {
+      id = "switch", text = "switch", padding = 8px, paint = [Fill(#334155ff)],
+      on_click = fn() lit = not lit end,
+    },
+    -- The whole effect glides on the element's motion: the same file and version, another float.
+    Box {
+      id = "whole", width = 60px, height = 30px, paint = [Fill(#ffffffff)],
+      effect = Shader("fx.wgsl", {amount = if lit then 1.0 else 0.0 end}) ~ Linear(200ms),
+    },
+    -- The float of the effect glides on its own motion; the element does not move.
+    Box {
+      id = "arg", width = 60px, height = 30px, paint = [Fill(#ffffffff)],
+      effect = Shader("fx.wgsl", {amount = if lit then 1.0 else 0.0 end ~ Linear(200ms)}),
+    },
+    -- The effect with a click: the same box without an effect is `plain`, at the same bounds.
+    Box {
+      id = "tap", width = 60px, height = 30px, paint = [Fill(#ffffffff)],
+      effect = Shader("fx.wgsl", {amount = 0.5}), on_click = fn() tap_hits = tap_hits + 1 end,
+    },
+    Text {
+      id = "tap_text", text = if tap_hits > 0 then "hit" else "none" end, padding = 4px,
+    },
+    Box {
+      id = "plain", width = 60px, height = 30px, paint = [Fill(#ffffffff)], on_click = fn() plain_hits = plain_hits + 1 end,
+    },
+    Text {
+      id = "plain_text", text = if plain_hits > 0 then "hit" else "none" end, padding = 4px,
+    },
+    -- Born with the lit state: its starting effect is amount 0, its own effect amount 1, a 200 ms glide.
+    -- Hover: the block's effect replaces the element's, the same file, so its float glides on the block's motion.
+    Box {
+      id = "hov", width = 60px, height = 30px, paint = [Fill(#ffffffff)],
+      effect = Shader("fx.wgsl", {amount = 0.0}),
+      hover = { effect = Shader("fx.wgsl", {amount = 1.0}) ~ Linear(200ms) }, on_click = fn() end,
+    },
+    if lit then
+      Box {
+        id = "born", width = 60px, height = 30px, paint = [Fill(#ffffffff)],
+        effect = Shader("fx.wgsl", {amount = 1.0}, {margin = 4px}),
+        starting = { effect = Shader("fx.wgsl", {amount = 0.0}, {margin = 4px}) ~ Linear(200ms) },
+        -- Leaving: the ghost's effect goes from what it showed to amount 0 on a 200 ms motion, and its margin is 6px at once.
+        exiting = { effect = Shader("fx.wgsl", {amount = 0.0}, {margin = 6px}) ~ Linear(200ms) },
+      }
+    end,
+    -- A computed margin below 0 counts as 0px (a literal one is E0329): the effect has no margin around its box.
+    Box {
+      id = "neg", width = 20px, height = 20px, paint = [Fill(#ffffffff)],
+      effect = Shader("fx.wgsl", {amount = 1.0}, {margin = 2px - 6px}),
+    },
+  }
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 60px}, Bar {output = "HEADLESS-1"})
+end

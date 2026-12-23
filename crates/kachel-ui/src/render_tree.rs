@@ -1,6 +1,9 @@
-//! The render tree of one surface (ADR 0078): plain data between the program's tree and the renderer, with the layout, the
-//! motion and the pointer state of the surface, and the walks that answer a pointer or a key with node paths. A node path
-//! is the index path from the surface root (`0/2/1`). It holds no program value: the shell takes a handler from the facts.
+//! The render tree of one surface (ADR 0078): plain data between the program's tree and the renderer, with the layout,
+//! the
+//! motion and the pointer state of the surface, and the walks that answer a pointer or a key with node paths. A node
+//! path
+//! is the index path from the surface root (`0/2/1`). It holds no program value: the shell takes a handler from the
+//! facts.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -93,6 +96,8 @@ pub(crate) struct Exit {
     pub(crate) animations: Vec<Animation>,
     pub(crate) paint_shown: Option<Vec<(PaintItem, f32)>>,
     pub(crate) paint_run: Option<PaintRun>,
+    /// The effect the motion shows while its stack runs (#174).
+    pub(crate) effect_shown: Option<crate::paint::EffectItem>,
 }
 
 impl Exit {
@@ -103,6 +108,7 @@ impl Exit {
             animations: node.animations.clone(),
             paint_shown: node.paint_shown.clone(),
             paint_run: node.paint_run.clone(),
+            effect_shown: node.effect_shown.clone(),
         }
     }
 }
@@ -171,7 +177,8 @@ impl RenderTree {
         }
     }
 
-    /// The nodes that the last frame touched: the nodes added, removed or changed in it (0 for a frame that only moves).
+    /// The nodes that the last frame touched: the nodes added, removed or changed in it (0 for a frame that only
+    /// moves).
     pub(crate) fn touched(&self) -> usize {
         self.touched
     }
@@ -272,8 +279,10 @@ impl RenderTree {
         mark(node, "0", &pointer, self.focus.as_deref());
     }
 
-    /// Takes a tree the program committed: the shape of `handed`, with the data it hands over and the data of the old node
-    /// of each other node. The old tree is the one committed before, if no frame was made of it yet, else the frame that was
+    /// Takes a tree the program committed: the shape of `handed`, with the data it hands over and the data of the old
+    /// node
+    /// of each other node. The old tree is the one committed before, if no frame was made of it yet, else the frame
+    /// that was
     /// not shown, else the one drawn last. The next `frame` shows it.
     pub(crate) fn receive(&mut self, handed: Handed) {
         let waiting = self.received.take();
@@ -292,9 +301,12 @@ impl RenderTree {
         node
     }
 
-    /// Marks, folds, steps the motion of, lays out and paints the tree the program committed (`receive`), or the nodes the
-    /// surface has when nothing was committed since, for a bar at `size` (width, height, scale) logical pixels, at the time
-    /// `now`. Sets `touched`. None when the surface has no nodes (`has_nodes`) or is empty after scaling (E0029). The frame
+    /// Marks, folds, steps the motion of, lays out and paints the tree the program committed (`receive`), or the nodes
+    /// the
+    /// surface has when nothing was committed since, for a bar at `size` (width, height, scale) logical pixels, at the
+    /// time
+    /// `now`. Sets `touched`. None when the surface has no nodes (`has_nodes`) or is empty after scaling (E0029). The
+    /// frame
     /// is not shown until `show` is called with it, after the backend took it.
     pub(crate) fn frame(
         &mut self,
@@ -335,6 +347,11 @@ impl RenderTree {
         self.reads_pointer
     }
 
+    /// The layers of the effects of the frame shown last, which a new frame keeps where their content is equal (#174).
+    fn shown_effects(&self) -> Vec<Arc<Layer>> {
+        self.list.as_ref().map_or_else(Vec::new, DrawList::effect_layers)
+    }
+
     /// The second half of every frame (`frame`, `own_frame`, `finish_child`): the node is laid out at `size` (its last
     /// layout is reused when it holds) and painted on a surface of `background`. Gives the node back when the surface
     /// is empty after scaling (E0029), so that the caller can keep it.
@@ -353,6 +370,7 @@ impl RenderTree {
                 return Err(node);
             };
             painter.set_clock(self.time, self.pointer.at);
+            painter.keep_effects(self.shown_effects());
             paint(&node, &mut painter);
             let list = painter.finish();
             return Ok(Drawn { node, list, laid, pass, size, layer: None, texture: TextureUse::None });
@@ -362,7 +380,8 @@ impl RenderTree {
         // The content is painted at rest (`content_list`), so the pointer is less the slide of the panel (M7-07).
         let slide = node.folded.as_ref().map_or([0.0, 0.0], |folded| folded.computed.translate);
         let pointer = self.pointer.at.map(|(x, y)| (x - slide[0], y - slide[1]));
-        let Some(content) = content_list(&mut node, fonts, size, (self.time, pointer)) else {
+        let kept = self.layer.as_ref().map_or_else(Vec::new, |layer| layer.list.effect_layers());
+        let Some(content) = content_list(&mut node, fonts, size, (self.time, pointer), kept) else {
             return Err(node);
         };
         let (offset, opacity) = {
@@ -456,6 +475,7 @@ impl RenderTree {
                 shown.animations = exit.animations;
                 shown.paint_shown = exit.paint_shown;
                 shown.paint_run = exit.paint_run;
+                shown.effect_shown = exit.effect_shown;
                 shown.exiting = true;
                 self.touched = 0;
                 self.stale = false;
@@ -499,7 +519,8 @@ impl RenderTree {
         }
     }
 
-    /// Whether `drawn` shows what the surface shows: its list and size are those of the last frame and no motion runs. A
+    /// Whether `drawn` shows what the surface shows: its list and size are those of the last frame and no motion runs.
+    /// A
     /// panel that leaves is always presented: its run is its parent's, and a paced backend answers only a present
     /// (#128).
     pub(crate) fn unchanged(&self, drawn: &Drawn) -> bool {
@@ -511,7 +532,8 @@ impl RenderTree {
 
     /// Takes the nodes out to move their runs in place with `Motion::advance` (ADR 0078): the frame that was not shown,
     /// else the one drawn last. The drawn tree is dropped with the frame that was not shown, which it is the older root
-    /// of. The paths of the pointer are those of the drawn tree: they are placed again when a ghost goes, or when the nodes
+    /// of. The paths of the pointer are those of the drawn tree: they are placed again when a ghost goes, or when the
+    /// nodes
     /// are those of the frame that was not shown. The caller gives the nodes back with `show` or `not_shown`.
     pub(crate) fn advance_nodes(&mut self, now: i64) -> Option<Node> {
         let unshown = self.unshown.take();
@@ -580,7 +602,8 @@ pub(crate) fn restyles(node: &Node, path: &str, before: &Pointer, after: &Pointe
 }
 
 /// The old nodes that a frame matches its new nodes against (ADR 0078): the child at the same index of the matched old
-/// parent first, else the old node with the same identity, found in a map of the old tree that is built on the first miss.
+/// parent first, else the old node with the same identity, found in a map of the old tree that is built on the first
+/// miss.
 struct Finder<'o> {
     /// The old tree: the frame that was not shown, else the one drawn last.
     root: Option<&'o Node>,
@@ -620,7 +643,8 @@ impl<'o> Finder<'o> {
     }
 }
 
-/// The nodes of `node` by identity, leaving out a leaving node with what is below it (a ghost is not a node of the program).
+/// The nodes of `node` by identity, leaving out a leaving node with what is below it (a ghost is not a node of the
+/// program).
 fn index_nodes<'o>(node: &'o Node, out: &mut HashMap<Arc<str>, &'o Node>) {
     if node.exiting {
         return;
@@ -632,7 +656,8 @@ fn index_nodes<'o>(node: &'o Node, out: &mut HashMap<Arc<str>, &'o Node>) {
 }
 
 /// The nodes a frame touched (`touched`), against the old tree `old`: a new node with no old node, a node whose data
-/// differs from its old one, and an old node that the new tree lacks. A popup or a panel below the root and a leaving node
+/// differs from its old one, and an old node that the new tree lacks. A popup or a panel below the root and a leaving
+/// node
 /// with what is below it are not counted on either side. With no old tree every new node counts.
 fn count_touched(old: Option<&Node>, new: &Node) -> usize {
     let mut old_nodes = HashMap::new();
@@ -1020,7 +1045,10 @@ fn moves_on_surface(node: &Node) -> bool {
     if node.data.kind.is_own_surface() {
         return false;
     }
-    !node.animations.is_empty() || node.paint_shown.is_some() || node.children.iter().any(moves_on_surface)
+    !node.animations.is_empty()
+        || node.paint_shown.is_some()
+        || node.effect_shown.is_some()
+        || node.children.iter().any(moves_on_surface)
 }
 
 /// The content of the panel `node` as a layer's list: the panel painted at rest and at full opacity, its boxes laid
@@ -1031,6 +1059,7 @@ fn content_list(
     fonts: &mut FontSystem,
     size: (f32, f32, f32),
     clock: (f32, Option<(f32, f32)>),
+    kept: Vec<Arc<Layer>>,
 ) -> Option<DrawList> {
     let (width, height, scale) = size;
     let folded = node.folded.as_mut()?;
@@ -1040,6 +1069,7 @@ fn content_list(
     set_painted(node, (1.0, 0.0, 0.0));
     let list = Painter::new(fonts, width as u32, height as u32, scale, [0; 4]).map(|mut painter| {
         painter.set_clock(clock.0, clock.1);
+        painter.keep_effects(kept);
         paint(node, &mut painter);
         painter.finish()
     });

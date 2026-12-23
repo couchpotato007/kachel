@@ -121,3 +121,10 @@ pub enum Motion
   Linear(Duration)
   Delay(Duration, Motion)
 end
+
+--- What an element's `effect` holds (M7, ADR 0079, #174): a shader file that draws over the element and its children,
+--- written as `Shader(PATH, PARAMS)` only, never by the user as a variant. The order of the variants is fixed: the UI
+--- reads them by tag.
+pub enum Effect
+  Effect(string, [ShaderArg], Length)
+end

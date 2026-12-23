@@ -1,2 +1,12 @@
 main.kl:4:25: error[E0339]: `Shader` takes a string literal path and a record literal: `Shader("file.wgsl", {...})`
 main.kl:8:18: error[E0339]: `Shader` is written as a call: `Shader("file.wgsl", {...})`
+main.kl:13:18: error[E0339]: `Effect` is made by `Shader("file.wgsl", {...})` as the `effect` of an element
+main.kl:14:18: error[E0339]: `Shader` takes a path and an optional record: `Shader("file.wgsl", {...})`
+main.kl:15:62: error[E0329]: `margin` cannot be negative
+  label at 15:62: a negative length
+  note: an effect's margin is 0px or more
+main.kl:16:53: error[E0332]: `Shader` has no option `pad`
+  label at 16:53: not an option
+  note: the one option of an effect is `margin`
+main.kl:17:52: error[E0339]: the options of an effect are a record literal: `{margin = 12px}`
+main.kl:22:14: error[E0339]: `Effect` is made by `Shader("file.wgsl", {...})` as the `effect` of an element

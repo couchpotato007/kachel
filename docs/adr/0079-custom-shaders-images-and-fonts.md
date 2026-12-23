@@ -89,7 +89,18 @@ fn paint(in: Input, p: Params) -> vec4f {
   opacity of the element applies to the result. `radius` does not clip it.
 - It is clipped to the element's box (#151); `margin` adds room on all sides. `in.pos` still starts at the box, so it is negative in the
   margin. A shadow of the element itself lies outside its box and needs `margin` too. `margin` does not glide.
+  *Changed in #174, see below: the effect is drawn over the box and its margin, not clipped to the box.*
 - Texts and boxes inside are hit where the layout has them, whatever the shader does with the picture (#151).
+- **Chosen in #174** (decided by Claude, for review):
+  - The effect is a `Command::Effect`: its content is recorded between `begin_effect` and `end_effect` as a layer of its own, over
+    the box and its margin, cut to the enclosing list grown by the margin (the part that can be seen plus what the shader can
+    reach). An element with an empty box records nothing. Effects nest: the inner layer is drawn first.
+  - The effect pass draws the box and its margin with the file (kind `effect`, bindings 2 to 4 for `content`); the result is
+    multiplied by the opacity and blended over, with no radius clip. Its pipeline is kept per file and texture format.
+  - A content layer is kept while its content is equal to the one at the same position of the last frame, so a parameter that
+    glides draws the content once; its texture is freed with the layer, as for a panel.
+  - A node with an effect paints its box, text and children inside it at opacity 1; the product of the opacities goes to the
+    effect. A popup or a panel below it is not part of it.
 
 ## Details of images (M7, proposed)
 - **The call.** `Image(PATH)` or `Image(PATH, {slice = 6px, fit = Contain})`, an options record with defaults as `Shadow` has:
