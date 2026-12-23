@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use cosmic_text::{Attrs, Buffer, CacheKeyFlags, Family, FontSystem, Metrics, Shaping, Weight, Wrap};
 
+use kachel_image::{Fit, Picture};
 use kachel_shader::{Compiled, ParamTy};
 
 use crate::FONT_FAMILY;
@@ -116,6 +117,10 @@ pub enum Command {
     /// The layer `layer` drawn at `offset` (device pixels, whole pixels) with `opacity` (0 to 1), blended over what is
     /// drawn before it. Two layers are equal when they are the same `Arc`, or when their lists are equal.
     Layer { layer: Arc<Layer>, offset: [i32; 2], opacity: f32 },
+    /// An `Image` paint of the rectangle `rect` (`[x, y, w, h]`, logical pixels) with corners of `radius`: the decoded
+    /// `picture` is placed by `fit` (`slice` = 0) or drawn as nine slices of `slice` logical pixels (M7-10, ADR 0079),
+    /// its colour multiplied by `opacity` (0 to 1). Two commands are equal when their pictures have the same hash.
+    Image { rect: [f32; 4], radius: f32, picture: Arc<Picture>, fit: Fit, slice: f32, opacity: f32 },
     /// A `Shader` paint of the rectangle `rect` (`[x, y, w, h]`) with corners of `radius`: the compiled file `shader`
     /// is drawn with the parameter block `params` (the bytes of `shader_params`, empty without parameters), and its
     /// colour is multiplied by `opacity` (0 to 1). Two commands are equal when their files have the same hash (ADR
@@ -174,6 +179,10 @@ impl PartialEq for Command {
                 Command::Layer { layer: a, offset: oa, opacity: pa },
                 Command::Layer { layer: b, offset: ob, opacity: pb },
             ) => oa == ob && pa == pb && (Arc::ptr_eq(a, b) || **a == **b),
+            (
+                Command::Image { rect: a, radius: ra, picture: pa, fit: fa, slice: sa, opacity: oa },
+                Command::Image { rect: b, radius: rb, picture: pb, fit: fb, slice: sb, opacity: ob },
+            ) => a == b && ra == rb && pa.hash == pb.hash && fa == fb && sa == sb && oa == ob,
             (
                 Command::Shader { rect: a, radius: ra, shader: sa, params: pa, opacity: oa, time: ta, pointer: pa2 },
                 Command::Shader { rect: b, radius: rb, shader: sb, params: pb, opacity: ob, time: tb, pointer: pb2 },
@@ -418,6 +427,13 @@ impl<'a> Painter<'a> {
     ) {
         let params = shader_params(&shader, args);
         self.list.commands.push(Command::Shader { rect, radius, shader, params, opacity, time, pointer });
+    }
+
+    /// Records an `Image` paint of the rectangle `rect` (`[x, y, w, h]`, logical pixels) with corners of `radius`: the
+    /// `picture` placed by `fit`, or as nine slices of `slice` logical pixels when `slice` is over 0 (M7-10, ADR 0079).
+    /// The colour is multiplied by `opacity` (0 to 1).
+    pub fn image(&mut self, rect: [f32; 4], radius: f32, picture: Arc<Picture>, fit: Fit, slice: f32, opacity: f32) {
+        self.list.commands.push(Command::Image { rect, radius, picture, fit, slice, opacity });
     }
 
     /// The time (seconds) and the pointer (logical pixels, None off the surface) that the shader paints of the list

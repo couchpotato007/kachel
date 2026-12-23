@@ -17,7 +17,10 @@ while it is visible, ADR 0079), #173 (M7-08): the watch follows `.wgsl` files, a
 kept, and a faulty or deleted file keeps the running look (the shader tests of `hot_reload.rs`). #174 (M7-09): `effect =
 Shader(...)` draws the element with its children as the picture `content(pos)` of a shader of kind effect, over its box and
 margin; nested effects, a moving panel with an effect inside, and a glide that draws the content once (ADR 0079, guide
-`styles.md` "Effects", render golden `render/effect`). Next: #175.
+`styles.md` "Effects", render golden `render/effect`). #175 (M7-10): `Image(PATH)` and `Image(PATH, {slice, fit})` draw a PNG
+as a paint: `fit` Stretch, Contain or Cover, `slice` as nine slices with mip levels, checked when fixed (E0336), read at first
+use when computed; the new crate `kachel-image` decodes it for checker and renderer (ADR 0079 "Chosen in #175", guide
+`styles.md` "Images", render golden `render/images`, a faint pill behind the bar's clock). Next: #176.
 #85 (the JIT within 2x of C) stays open without a milestone.
 
 ## M1 and M2 done

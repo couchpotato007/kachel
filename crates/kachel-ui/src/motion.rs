@@ -2923,6 +2923,32 @@ fn effect(in: Input, p: Params) -> vec4f {
         assert_eq!(shown[3].0, PaintItem::Fill(RED));
     }
 
+    /// A picture of `slice` logical pixels in a stack, with a path that is not read (a failed picture needs no file).
+    fn picture(slice: f32) -> PaintItem {
+        PaintItem::Image {
+            path: "a.png".into(),
+            state: kachel_image::State::Failed("unread".into()),
+            fit: kachel_image::Fit::Stretch,
+            slice,
+        }
+    }
+
+    /// Reduce Motion (#124, #175): the slice of a picture jumps to its new value at once, and the same change without
+    /// Reduce Motion glides (the control, halfway at 100 ms of 200).
+    #[test]
+    fn reduced_a_picture_slice_jumps() {
+        let first = stack_frame(None, vec![picture(2.0)], linear(), &[], 0, true, StackKind::Paint);
+        let second = stack_frame(Some(&first), vec![picture(6.0)], linear(), &[], 0, true, StackKind::Paint);
+        let run = second.run.as_ref().expect("the change runs");
+        assert_eq!(run.mode_name(), "glide", "the picture glides as a stack of pictures does");
+        assert_eq!(run.shown(0)[0].0, picture(6.0), "under Reduce Motion the slice is the new one at once");
+        let first = stack_frame(None, vec![picture(2.0)], linear(), &[], 0, false, StackKind::Paint);
+        let second = stack_frame(Some(&first), vec![picture(6.0)], linear(), &[], 0, false, StackKind::Paint);
+        let run = second.run.as_ref().expect("the control runs");
+        assert_eq!(run.shown(0)[0].0, picture(2.0), "without Reduce Motion it starts at the old slice");
+        assert_eq!(run.shown(100)[0].0, picture(4.0), "and is halfway at 100 ms");
+    }
+
     /// Under Reduce Motion (#124) a change of a stack that would glide cross-fades instead, over the same duration.
     #[test]
     fn reduced_motion_cross_fades_a_stack_that_would_glide() {

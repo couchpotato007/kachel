@@ -920,6 +920,7 @@ dependencies = [
  "cosmic-text",
  "fontdb",
  "glyphon",
+ "kachel-image",
  "kachel-shader",
  "libloading",
  "png",

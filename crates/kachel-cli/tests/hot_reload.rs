@@ -28,6 +28,8 @@ const EXAMPLE_CALENDAR: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), 
 const EXAMPLE_GLOSS: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/bar/gloss.wgsl"));
 /// The effect file of the calendar title (#174): the scratch copy needs it as well.
 const EXAMPLE_FADE: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/bar/fade.wgsl"));
+/// The picture of the clock's pill (M7-10): the bar paints it with `Image`, so the scratch copy needs it too.
+const EXAMPLE_PILL: &[u8] = include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/bar/pill.png"));
 
 /// A scratch directory of one test on one backend. Its name is short: a Unix socket path has a length limit.
 fn scratch(name: &str, backend: &str) -> PathBuf {
@@ -665,6 +667,7 @@ fn a_reload_of_one_file_of_the_example_bar_is_fast(backend: &str) {
     fs::write(dir.join("calendar.kl"), EXAMPLE_CALENDAR).expect("calendar.kl is written");
     fs::write(dir.join("gloss.wgsl"), EXAMPLE_GLOSS).expect("gloss.wgsl is written");
     fs::write(dir.join("fade.wgsl"), EXAMPLE_FADE).expect("fade.wgsl is written");
+    fs::write(dir.join("pill.png"), EXAMPLE_PILL).expect("pill.png is written");
     let shell = Shell::start(&dir, EXAMPLE_MAIN, backend);
     assert_eq!(shell.status()["ms"], Json::Null, "no reload has run yet");
 
@@ -692,6 +695,7 @@ fn a_reload_compiles_only_what_the_edit_changes(backend: &str) {
     fs::write(dir.join("calendar.kl"), EXAMPLE_CALENDAR).expect("calendar.kl is written");
     fs::write(dir.join("gloss.wgsl"), EXAMPLE_GLOSS).expect("gloss.wgsl is written");
     fs::write(dir.join("fade.wgsl"), EXAMPLE_FADE).expect("fade.wgsl is written");
+    fs::write(dir.join("pill.png"), EXAMPLE_PILL).expect("pill.png is written");
     let shell = Shell::start(&dir, EXAMPLE_MAIN, backend);
     assert_eq!(shell.status()["compiled"], Json::Null, "no reload has run yet");
     // A comment after the code changes no instance.

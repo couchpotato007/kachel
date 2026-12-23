@@ -238,6 +238,48 @@ fn effect(in: Input, p: Params) -> vec4f {
   The content of an effect is drawn again only when it changes: a parameter that glides does not draw it again.
 - E0340 names a file that is not of kind effect, and E0339 a call in another form.
 
+### Images
+
+`Image(PATH)`, or `Image(PATH, {slice = LENGTH, fit = FIT})`, draws a PNG file in the box, as one entry of the paint
+stack (M7, ADR 0079, #175). PATH is relative to the project root, as for `Shader`. A picture never sets the size of its
+element: the box is the element's, and the picture is drawn in it.
+
+```kachel check
+component Pictures()
+  Row {
+    gap = 8px,
+    Box { width = 60px, height = 60px, radius = 8px, paint = [Fill(#1e293bff), Image("photo.png", {fit = Contain})] },
+    Box { width = 30px, height = 30px, paint = [Image("frame.png", {slice = 3px})] },
+  }
+end
+```
+
+```png file=photo.png from=tests/golden/render/images/photo.png
+```
+
+```png file=frame.png from=tests/golden/render/images/frame.png
+```
+
+- `fit` places the picture in the box: `Stretch` (the default) covers the whole box, `Contain` draws the largest centred
+  part with the picture's own ratio, and `Cover` the smallest part with that ratio that fills the box, cut at its edges.
+  `Stretch` is also a variant of `Align`; as the value of `fit` it is the variant of `Fit`.
+- `slice` (default `0px`) draws nine slices: the corners keep `slice` logical pixels on the surface and `slice` pixels of
+  the picture, the edges are stretched along one axis and the middle along both. A slice over half of the box or of the
+  picture is reduced to that half. With a slice `fit` has no effect.
+- The corners of the box are rounded by its `radius`, and the opacity of the element applies to the picture.
+- A picture is drawn with its mip levels, so a picture drawn much smaller than it is averages its pixels instead of
+  shimmering. Every PNG colour type and bit depth is read; a file that is not PNG is not a picture yet.
+- A string literal in `Image(...)` without interpolation is a fixed path: it is read when the program is checked, and a
+  missing, unreadable or broken file is E0336 at the literal, with the reason. Any other string is a computed path: it is
+  read the first time the picture is drawn, from the project root or as an absolute path. A picture that cannot be read
+  draws nothing, and the scene shows its `state` as `failed`.
+- In a stack, two pictures of one path glide their `slice` into each other, as the lengths of other paints do; another
+  path cross-fades. Under Reduce Motion the slice jumps.
+- The scene shows a picture as `{"Image": {"file", "fit", "slice", "size", "state"}}`, with `size` the picture's own size
+  in pixels once it is read and `state` `ready` or `failed`.
+- E0332: `Image` has no option of that name. E0336: a fixed picture cannot be read. E0339: the call is not written as
+  `Image(PATH)` or `Image(PATH, {...})` with a record literal of options.
+
 ## Opacity and transforms
 
 `opacity` (0.0 to 1.0; a literal outside is `E0331`) applies to the element and its children. `translate_x` and `translate_y`
