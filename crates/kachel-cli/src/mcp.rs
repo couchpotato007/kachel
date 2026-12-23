@@ -21,7 +21,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value as Json};
 
-use crate::inspect::{call, resolve_socket, Failure};
+use crate::inspect::{call, resolve_socket, Failure, RECORD_PATIENCE_MS};
 
 /// The one protocol version of the modern era.
 const MODERN: &str = "2026-07-28";
@@ -136,6 +136,28 @@ fn screenshot_props() -> Json {
     })
 }
 
+/// The parameters of `record`: the action it does (`do`) with the parameters of that action, `frames`, `for` and `png`.
+fn record_props() -> Json {
+    json!({
+        "do": {"type": "string", "enum": ["click", "key", "pointer", "state.set"], "description": "The action to record. Without it the motion that already runs is recorded."},
+        "frames": prop("integer", "The frames of the film strip, from 2 to 48. 12 when absent."),
+        "for": {"type": ["string", "integer"], "description": "Records this long instead of until rest: `150ms`, `2s` (at most 60 s), or whole ms. Needed for a shader that reads the time, which never rests."},
+        "png": prop("boolean", "false leaves out the film strip image, so the answer is the course only. True when absent."),
+        "surface": surface_prop(),
+        "node": node_prop(),
+        "x": prop("number", "The x of a click or pointer action, in logical pixels of the surface, when `node` is absent."),
+        "y": prop("number", "The y of a click or pointer action, in logical pixels of the surface, when `node` is absent."),
+        "action": {"type": "string", "enum": ["move", "down", "up", "leave"], "description": "The pointer action of `do=pointer`."},
+        "key": prop("string", "The xkb keysym name of `do=key`, such as `Escape` or `a`."),
+        "text": prop("string", "The text the key of `do=key` produces."),
+        "mods": prop("string", "A comma list of the modifiers `ctrl`, `alt`, `shift` and `super` for `do=key`."),
+        "path": prop("string", "The path of the instance of `do=state.set`."),
+        "name": prop("string", "The name of the `state` of `do=state.set`."),
+        "value": {"description": "The JSON value that `do=state.set` gives the state."},
+        "revision": revision_prop(),
+    })
+}
+
 fn click_props() -> Json {
     point_props(json!({"surface": surface_prop()}))
 }
@@ -211,6 +233,15 @@ const TOOLS: &[Tool] = &[
         description: "A PNG of the last frame of `surface`, or of the part that `node` covers. The image is returned as image content.",
         properties: screenshot_props,
         required: &["surface"],
+    },
+    Tool {
+        method: "record",
+        description: "Records a motion over time on a fake clock: does `do` (a click, key, pointer or state.set with its own parameters) or \
+            records the motion that already runs, until it rests or for `for`. Answers the course, the list of the elements that change \
+            (their position, size, opacity and gliding shader or effect arguments at each frame), and a film strip image of the frames. \
+            Use it instead of `screenshot` to check an animation: `screenshot` shows one moment. Needs a shell run with `--fake time=FILE`.",
+        properties: record_props,
+        required: &[],
     },
     Tool {
         method: "click",
@@ -581,8 +612,12 @@ fn call_tool(link: &Link, params: &Json) -> Result<Json, Rpc> {
 /// Calls the inspector method for one tool call (one connection, ADR 0031) and turns its answer into tool content.
 fn run_tool(link: &Link, method: &str, arguments: &Json) -> Json {
     // A `wait` answers after its timeout, so the read waits that long too (as `kachel inspect` does, #122).
-    let patience =
-        if method == "wait" { arguments.get("timeout").and_then(Json::as_u64).unwrap_or(WAIT_DEFAULT_MS) } else { 0 };
+    let patience = match method {
+        "wait" => arguments.get("timeout").and_then(Json::as_u64).unwrap_or(WAIT_DEFAULT_MS),
+        // A `record` takes its frames on a software renderer (ADR 0085): the same patience as `kachel inspect` (#187).
+        "record" => RECORD_PATIENCE_MS,
+        _ => 0,
+    };
     let response = match send(link, method, arguments, patience) {
         Ok(response) => response,
         Err(failure) => return tool_error(json!({"code": failure.code, "message": failure.message})),
@@ -593,7 +628,18 @@ fn run_tool(link: &Link, method: &str, arguments: &Json) -> Json {
         let data = data.unwrap_or_else(|| json!({"code": "E0025", "message": error["message"]}));
         return tool_error(data);
     }
-    let result = response.get("result").cloned().unwrap_or(Json::Null);
+    let mut result = response.get("result").cloned().unwrap_or(Json::Null);
+    // A `record` answers its film strip as an image, then its JSON (the course and the rest) without the picture
+    // (#187).
+    if method == "record" {
+        let png = result.as_object_mut().and_then(|map| map.remove("png"));
+        let mut content = Vec::new();
+        if let Some(png) = png {
+            content.push(json!({"type": "image", "data": png, "mimeType": "image/png"}));
+        }
+        content.push(json!({"type": "text", "text": compact(&result)}));
+        return json!({"content": content, "isError": false});
+    }
     if method == "screenshot" {
         let size = json!({"w": result["w"], "h": result["h"]});
         return json!({

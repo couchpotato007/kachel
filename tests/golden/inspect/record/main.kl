@@ -15,6 +15,7 @@ component Bar({output})
   state tone = false
   state label = "one"
   state flicker = false
+  state slide = false
   Column { padding = 4px,
     Row {
       Text { id = "toggle", text = "panel", on_click = fn() open = not open end },
@@ -29,6 +30,17 @@ component Bar({output})
       Text { id = "idle", text = "idle" },
       Text { id = "flicker", text = "flicker",
         paint = [Fill(if flicker and dark(time.format(time.now(100ms), "%3f")) then #333333 else #5e81ac end)] ~ Ease(200ms) },
+      Text { id = "slide", text = "slide", on_click = fn() slide = not slide end },
+    },
+    -- A box that glides 100 px to the right on a linear curve (200 ms), with a child that moves with it and a sibling that rests.
+    Box { id = "slider", translate_x = (if slide then 100px else 0px end) ~ Linear(200ms),
+      Text { id = "slider-child", text = "child" },
+    },
+    Row {
+      Text { id = "idle-2", text = "rest" },
+      if slide then
+        Text { id = "appear", text = "appear", opacity = 1.0 ~ Ease(200ms), starting = { opacity = 0.0 }, exiting = { opacity = 0.0 } },
+      end,
     },
     if open then
       Panel { position = TopRight, margin = 4px, padding = 8px, radius = 6px, paint = [Fill(p.slate_700)],

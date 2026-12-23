@@ -70,31 +70,56 @@ inspect --socket S screenshot surface=bar-DP-1 --out after.png
 
 On a fake clock, `wait` moves the clock itself, so the same three lines show the settled frame without `clock.advance`.
 
-## Seeing an animation (`record`, ADR 0085, #186)
+## Seeing an animation (`record`, ADR 0085, #186, #187)
 
-- `record {do?, frames?, ...the parameters of the action}` does the action and answers the frames of what it shows. `do` is
+- `record {do?, frames?, for?, png?, ...the parameters of the action}` does the action and answers the frames of what it shows. `do` is
   `click`, `key`, `pointer` or `state.set`; the other parameters are those of that action, flat beside `do`:
   `record do=click surface=bar-DP-1 node=0/1`. Without `do` the motion that already runs is recorded.
+- `for=150ms` (or `for=2s`, or whole ms) records that long instead of until rest, more than 0 and at most 60 s, else `invalid`.
+  It is for a shader that reads the time and never rests: the frames spread over it and the frame at the end is there, even
+  when nothing moves. Motion that runs past the end goes on.
 - The frames: the frame before the action (0 ms), then frames of the motion spread evenly over it, and the frame at rest (its
   time is `duration`). `frames` is 2 to 48, 12 by default; more is refused (`invalid`, with a message that says 2 to 48). A
   change without motion gives two frames, both at 0 ms.
 - `--out FILE.png` writes the film strip: one picture with a cell per frame, each labelled with its time (`before`, `16ms`,
   ...). Each cell holds the surfaces that changed, cropped to the box of their changes (with 8 logical px around it), so
-  surfaces that do not change are left out. `--json` gives `{changed, duration, frames, surfaces, png, w, h}`, as `screenshot`
-  does, and writes no file. Without `--out` it is E0024, as for `screenshot`.
-- If nothing changed, the answer is `{"changed": false, "duration": ms}`, the CLI says `nothing changed`, and no file is
+  surfaces that do not change are left out. `--json` gives `{changed, duration, frames, course, surfaces, png, w, h}` and
+  writes no file; it needs no `--out`, since the JSON has the picture. Without `--out` and without `--json` it is E0024.
+- The course (`course`, #187): the elements that change over the frames, in tree order per surface. Each has `surface`, `node`
+  (its path in the last frame that shows it), `id` when it has one, `type`, `component` for a component, `from` and `to` (the
+  first and last time it is shown), and `values`: only what changes, each a list with one entry per frame of `frames`, `null`
+  where it is not shown. The values are `x`, `y`, `w`, `h` (the painted box in logical px of the surface), `opacity`, and the
+  shader and effect arguments under the names `animations` gives them (`paint[0].strength`, `effect.ARG`). Numbers are rounded to
+  3 decimals. An element that moves, appears or leaves only with its parent is not listed, nor one that does not change: a popup
+  that closes is one entry (of its own surface). An element without a size is not listed. One that appears or leaves by itself is listed with `null` in the frames where it is not shown. The course is `[]` when nothing changed.
+- `png=false` leaves out the picture: no drawing is done, the answer has `changed` (true when the course has an entry or what is painted differs, a colour that eases for example),
+  `duration`, `frames` and `course`. The CLI then needs no `--out`.
+- The CLI writes the course after the line of the picture, one line per element, for example
+  `#slider Box bar-DP-1 0/0/1: x 4 -> 104, opacity 0.016 -> 1 (0-208 ms)`.
+- If nothing changed, the answer is `{"changed": false, "duration": ms, "frames": [...], "course": []}`, the CLI says `nothing changed`, and no file is
   written.
 - Popups and panels that open or close during the recording are surfaces like any other: they are in the strip while they
   are shown, and a closing one stays until it is gone.
 - Only on a fake clock (`--fake time=FILE`): on a real clock it is E0036 (`kachel explain E0036`), before the action is done.
 - A motion that does not rest ends with E0032 after 60 s of fake time, as `settle` does: no picture is written.
 - The client waits up to 120 s for the answer, as a motion of many frames takes its time on a software renderer.
+- The MCP tool `record` (`kachel mcp`) takes the same parameters as flat arguments and answers the film strip as an image, then
+  the JSON of the answer without the picture. Use it instead of `screenshot` to check an animation: `screenshot` shows one moment.
 
-Not yet: `for=2s` (a fixed time for a shader that reads the time, #187), the course as JSON (#187), and the MCP tool (#187).
+Workflow for an agent that checks an animation:
+
+1. Record the action: `kachel inspect record do=click surface=bar-DP-1 node=0/1 --out strip.png` (or the MCP tool `record`).
+   Look at the strip: the frames are labelled with their times, and the last cell is the frame at rest.
+2. Check the numbers in `course` (`--json`, or the lines after the picture): where each element is at each frame, when it
+   appears and leaves, and whether its opacity or a shader argument moves as it should.
+3. A shader that reads the time never rests: record it for a fixed time, `record for=500ms --out strip.png`.
+4. To check numbers only, use `png=false`: the course, `frames` and `duration` without a drawing.
 
 ```sh
 kachel inspect record do=click surface=bar-DP-1 node=0/1 --out strip.png
 kachel inspect record do=state.set path=Bar name=open value=true frames=4 --out strip.png
+kachel inspect --json record do=click surface=bar-DP-1 node=0/1 png=false
+kachel inspect record for=2s --out strip.png
 ```
 
 ## Finding nodes and revisions (#121)

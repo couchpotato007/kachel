@@ -22,6 +22,7 @@ use crate::backend::{PointerAction, SurfaceBackend, SurfaceId};
 use crate::facts::Facts;
 use crate::message::{Answer, AskError, Input, InputDone, KeyPress, Listed, Point, Question, Shown};
 use crate::motion::FRAME_MS;
+use crate::paint;
 use crate::render_side::SurfaceKind;
 use crate::shell::Delivered;
 use crate::strip::{self, Cell, Rect};
@@ -38,6 +39,8 @@ const WAIT_DEFAULT_MS: i64 = 5_000;
 /// The frames of `record` when it has no `frames`, and the range it takes (ADR 0085).
 const RECORD_FRAMES: usize = 12;
 const RECORD_FRAMES_RANGE: std::ops::RangeInclusive<i64> = 2..=48;
+/// The longest `for` of `record`, in ms (ADR 0085, #187).
+const RECORD_FOR_MAX: i64 = 60_000;
 /// The most samples kept while a motion runs; past it every second one is dropped and the step doubles (ADR 0085).
 const RECORD_SAMPLES_MAX: usize = 512;
 /// The space a change keeps around the changed pixels, in logical px (ADR 0085).
@@ -433,6 +436,26 @@ fn pointer_position(params: &Json, action: PointerAction) -> Result<Point, RpcEr
 struct Sample {
     time: i64,
     surfaces: Vec<Listed>,
+    nodes: Vec<Placed>,
+}
+
+/// A node of a surface as a `record` samples it (ADR 0085, #187): its identity over time (`ident` with its surface),
+/// its path in this frame, its painted box in logical px and the box relative to its parent, its opacity, and the
+/// shader and effect arguments it shows under the names `animations` gives them.
+#[derive(Clone)]
+struct Placed {
+    surface: String,
+    ident: String,
+    /// The `ident` of its parent, none for the root of a surface.
+    parent: Option<String>,
+    path: String,
+    id: Option<String>,
+    kind: String,
+    component: bool,
+    abs: [f64; 4],
+    rel: [f64; 4],
+    opacity: f64,
+    args: Vec<(String, Json)>,
 }
 
 /// The samples of a `record`: the ones kept, the step between the kept ones (in steps of the motion) and the steps run. Past
@@ -495,6 +518,8 @@ fn record_action(params: &Json) -> Result<Option<(String, Json)>, RpcError> {
     };
     let mut action = map.clone();
     action.remove("frames");
+    action.remove("for");
+    action.remove("png");
     let Some(given) = action.remove("do") else {
         return Ok(None);
     };
@@ -502,6 +527,208 @@ fn record_action(params: &Json) -> Result<Option<(String, Json)>, RpcError> {
         Some(method) if RECORD_ACTIONS.contains(&method) => Ok(Some((method.to_string(), Json::Object(action)))),
         _ => Err(invalid(format!("`do` must be click, key, pointer or state.set, not {given}"))),
     }
+}
+
+/// The `for` of a `record`: a whole number of ms, or a text `150ms` or `2s`, more than 0 and at most 60 s (ADR 0085,
+/// #187). None without `for`.
+fn record_for(params: &Json) -> Result<Option<i64>, RpcError> {
+    let Some(value) = params.get("for") else {
+        return Ok(None);
+    };
+    let ms = match value {
+        Json::Number(_) => value.as_i64(),
+        Json::String(text) => parse_record_duration(text),
+        _ => None,
+    };
+    match ms {
+        Some(ms) if (1..=RECORD_FOR_MAX).contains(&ms) => Ok(Some(ms)),
+        _ => Err(invalid(format!("`for` must be a time from 1 ms to 60 s, like 150ms or 2s, not {value}"))),
+    }
+}
+
+/// A duration of a `record` text: `150ms` or `2s`.
+fn parse_record_duration(text: &str) -> Option<i64> {
+    match text.strip_suffix("ms") {
+        Some(number) => number.parse::<i64>().ok(),
+        None => text.strip_suffix('s')?.parse::<i64>().ok()?.checked_mul(1000),
+    }
+}
+
+/// The `png` of a `record`: true (the default) draws the film strip, false leaves out the picture (ADR 0085, #187).
+fn record_png(params: &Json) -> Result<bool, RpcError> {
+    match params.get("png") {
+        None => Ok(true),
+        Some(Json::Bool(png)) => Ok(*png),
+        Some(value) => Err(invalid(format!("`png` must be true or false, not {value}"))),
+    }
+}
+
+/// The nodes of a surface, in tree order, with their paths from `path` (ADR 0085, #187). The painted box is the box a
+/// node is drawn in; its relative box is taken from the painted box of its parent.
+fn place(node: &Node, facts: &Facts, surface: &str, path: &str, parent: Option<&Node>, out: &mut Vec<Placed>) {
+    let painted = node.painted;
+    let (kind, component) = kind_of(node);
+    let abs = [painted.x, painted.y, painted.w, painted.h].map(|v| round3(f64::from(v)));
+    let origin = parent.map_or((0.0, 0.0), |parent| (parent.painted.x, parent.painted.y));
+    let rel = [painted.x - origin.0, painted.y - origin.1, painted.w, painted.h].map(|v| round3(f64::from(v)));
+    let mut args = Vec::new();
+    // The arguments the motion shows while it runs, else the ones the props hold (as the scene shows them).
+    let layers: Vec<Json> = match &node.paint_shown {
+        Some(shown) => shown.iter().map(|(item, _)| paint::layer_json(item)).collect(),
+        None => crate::paint_prop(node, facts).as_array().cloned().unwrap_or_default(),
+    };
+    for (index, layer) in layers.iter().enumerate() {
+        if let Some(params) = layer.get("Shader").and_then(|shader| shader.get("params")).and_then(Json::as_object) {
+            args.extend(params.iter().map(|(name, value)| (format!("paint[{index}].{name}"), rounded(value))));
+        }
+    }
+    let effect = match &node.effect_shown {
+        Some(shown) => Some(paint::effect_json(&shown.file, &shown.args, shown.margin)),
+        None => {
+            let state = crate::style::State { hovered: node.hovered, pressed: node.pressed, ..Default::default() };
+            crate::paint::effect_item(&crate::style::effective_props(&node.data.look, state))
+                .map(|item| paint::effect_json(&item.file, &item.args, item.margin))
+        }
+    };
+    if let Some(params) = effect.as_ref().and_then(|effect| effect.get("params")).and_then(Json::as_object) {
+        args.extend(params.iter().map(|(name, value)| (format!("effect.{name}"), rounded(value))));
+    }
+    let opacity = node.folded.as_ref().map_or(1.0, |folded| f64::from(folded.computed.opacity));
+    out.push(Placed {
+        surface: surface.to_string(),
+        ident: node.ident.to_string(),
+        parent: parent.map(|parent| parent.ident.to_string()),
+        path: path.to_string(),
+        id: node_id(node),
+        kind,
+        component,
+        abs,
+        rel,
+        opacity: round3(opacity),
+        args,
+    });
+    for (index, child) in node.children.iter().enumerate() {
+        // A popup or panel is a surface of its own; its node here only holds its place.
+        if matches!(kind_of(child).0.as_str(), "Popup" | "Panel") {
+            continue;
+        }
+        place(child, facts, surface, &format!("{path}/{index}"), Some(node), out);
+    }
+}
+
+/// A number as `record` answers it: rounded to 3 decimals.
+fn round3(value: f64) -> f64 {
+    (value * 1000.0).round() / 1000.0
+}
+
+/// A value of the course: a number rounded to 3 decimals, anything else as it is.
+fn rounded(value: &Json) -> Json {
+    match value.as_f64() {
+        Some(number) => json!(round3(number)),
+        None => value.clone(),
+    }
+}
+
+/// Whether a column of values over the frames changes: some value differs from the one before it. With `shown_only` the
+/// frames without a value do not count.
+fn varies<T: PartialEq>(column: &[Option<T>], shown_only: bool) -> bool {
+    let kept: Vec<&Option<T>> = column.iter().filter(|value| !shown_only || value.is_some()).collect();
+    kept.windows(2).any(|pair| pair[0] != pair[1])
+}
+
+/// The course of a `record` (ADR 0085, #187): the elements that change over the chosen samples, in tree order per
+/// surface. Each has its `node` (its path in the last sample that shows it), `from` and `to` (the first and last time
+/// it is shown), and `values` with only what changes, one entry per chosen frame, null where it is not shown. An
+/// element whose box changes only with its parent is left out, and so is one that only appears or leaves with its parent:
+/// a popup that closes is one entry, not one for everything in it.
+fn course(samples: &[Sample], chosen: &[usize]) -> Vec<Json> {
+    let frames = chosen.len();
+    let times: Vec<i64> = chosen.iter().map(|&k| samples[k].time).collect();
+    let mut order: Vec<(String, String)> = Vec::new();
+    let mut surfaces: Vec<String> = Vec::new();
+    let mut seen: std::collections::HashMap<(String, String), Vec<Option<Placed>>> = std::collections::HashMap::new();
+    for (frame, &k) in chosen.iter().enumerate() {
+        for placed in &samples[k].nodes {
+            if !surfaces.contains(&placed.surface) {
+                surfaces.push(placed.surface.clone());
+            }
+            let key = (placed.surface.clone(), placed.ident.clone());
+            let column = seen.entry(key.clone()).or_insert_with(|| {
+                order.push(key.clone());
+                vec![None; frames]
+            });
+            column[frame] = Some(placed.clone());
+        }
+    }
+    let rank = |surface: &str| surfaces.iter().position(|name| name == surface).unwrap_or(0);
+    order.sort_by_key(|(surface, _)| rank(surface));
+    let mut entries = Vec::new();
+    for key in &order {
+        let column = &seen[key];
+        let shown: Vec<usize> = (0..frames).filter(|&frame| column[frame].is_some()).collect();
+        let Some(&last) = shown.last() else {
+            continue;
+        };
+        let last = column[last].as_ref().expect("a shown frame has a node");
+        // Shown in the same frames as its parent: it appears and leaves with it, which is no change of its own.
+        let parent = last.parent.as_ref().and_then(|parent| seen.get(&(key.0.clone(), parent.clone())));
+        let with_parent =
+            parent.is_some_and(|parent| parent.iter().zip(column).all(|(p, c)| p.is_some() == c.is_some()));
+        let rel: Vec<Option<[f64; 4]>> = column.iter().map(|placed| placed.as_ref().map(|p| p.rel)).collect();
+        let box_changes = varies(&rel, with_parent);
+        let mut values = Map::new();
+        if box_changes {
+            for (index, name) in ["x", "y", "w", "h"].into_iter().enumerate() {
+                let values_of: Vec<Option<f64>> = column.iter().map(|p| p.as_ref().map(|p| p.abs[index])).collect();
+                if varies(&values_of, with_parent) {
+                    values.insert(name.into(), json!(values_of));
+                }
+            }
+        }
+        let opacity: Vec<Option<f64>> = column.iter().map(|p| p.as_ref().map(|p| p.opacity)).collect();
+        if varies(&opacity, with_parent) {
+            values.insert("opacity".into(), json!(opacity));
+        }
+        let mut names: Vec<String> = Vec::new();
+        for placed in column.iter().flatten() {
+            for (name, _) in &placed.args {
+                if !names.contains(name) {
+                    names.push(name.clone());
+                }
+            }
+        }
+        for name in names {
+            let arg_of: Vec<Option<Json>> = column
+                .iter()
+                .map(|p| p.as_ref().and_then(|p| p.args.iter().find(|(n, _)| *n == name).map(|(_, v)| v.clone())))
+                .collect();
+            if varies(&arg_of, with_parent) {
+                values.insert(name, json!(arg_of));
+            }
+        }
+        // One without a size shows nothing (a component that only holds a popup). One without values that is always shown
+        // stays where it is while its parent's box changes around it.
+        let sized = column.iter().flatten().any(|placed| placed.abs[2] > 0.0 && placed.abs[3] > 0.0);
+        let comes_or_goes = !with_parent && shown.len() < frames;
+        if !sized || (values.is_empty() && !comes_or_goes) {
+            continue;
+        }
+        let mut entry = Map::new();
+        entry.insert("surface".into(), json!(key.0));
+        entry.insert("node".into(), json!(last.path));
+        if let Some(id) = &last.id {
+            entry.insert("id".into(), json!(id));
+        }
+        entry.insert("type".into(), json!(if last.component { "Component" } else { last.kind.as_str() }));
+        if last.component {
+            entry.insert("component".into(), json!(last.kind));
+        }
+        entry.insert("from".into(), json!(times[shown[0]]));
+        entry.insert("to".into(), json!(times[shown[shown.len() - 1]]));
+        entry.insert("values".into(), Json::Object(values));
+        entries.push(Json::Object(entry));
+    }
+    entries
 }
 
 /// The error of a question that the render side could not answer.
@@ -977,13 +1204,17 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         Err(diagnostic("E0014", "the clock is not fake: run with `--fake time=FILE`".into()))
     }
 
-    /// `record {do?, frames?, ...the parameters of the action}` (ADR 0085, #186): does the action, then samples every surface
-    /// shown while the motion runs, and answers a film strip of the frames (the time before the action, the frames between, and
-    /// the frame at rest), cropped to what changed. Only on a fake clock (E0036). Without `do` the motion that already runs is
-    /// recorded. `frames` is 2 to 48, 12 by default. The parameters are checked before anything is done.
+    /// `record {do?, frames?, for?, png?, ...the parameters of the action}` (ADR 0085, #186, #187): does the action,
+    /// then samples every surface shown while the motion runs, and answers the course of the elements that change over
+    /// the chosen frames and, with `png` (the default), a film strip of the frames (the time before the action, the
+    /// frames between, and the frame at rest), cropped to what changed. Only on a fake clock (E0036). Without `do` the
+    /// motion that already runs is recorded. `for` records that long instead of to rest, and `png: false` draws no
+    /// picture. `frames` is 2 to 48, 12 by default. The parameters are checked before anything is done.
     fn record(&mut self, params: &Json) -> Result<Json, RpcError> {
         let frames = record_frames(params)?;
         let action = record_action(params)?;
+        let for_ms = record_for(params)?;
+        let png = record_png(params)?;
         if !self.tree.runtime().is_fake() {
             return Err(diagnostic("E0036", "`record` needs a fake clock: run with `--fake time=FILE`".into()));
         }
@@ -1001,7 +1232,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         let time = self.tree.runtime().now_ms() - start;
         let after = self.sample(time)?;
         samples.push(after);
-        self.settle_with(|shell| {
+        let mut on_step = |shell: &mut Self| -> Result<(), RpcError> {
             samples.steps += 1;
             if samples.steps % samples.every == 0 {
                 let time = shell.tree.runtime().now_ms() - start;
@@ -1009,8 +1240,14 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
                 samples.push(sample);
             }
             Ok(())
-        })?;
-        // The frame at rest is always kept, even when the step left it out.
+        };
+        match for_ms {
+            Some(ms) => self.run_for(start + ms, &mut on_step)?,
+            None => {
+                self.settle_with(&mut on_step)?;
+            }
+        }
+        // The frame at rest (or at the end of `for`) is always kept, even when the step left it out.
         let rest = self.tree.runtime().now_ms() - start;
         if samples.kept.last().is_none_or(|last| last.time != rest) {
             let sample = self.sample(rest)?;
@@ -1018,8 +1255,16 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         }
         let times: Vec<i64> = samples.kept.iter().map(|sample| sample.time).collect();
         let chosen = strip::choose(&times, frames);
+        let frame_times: Vec<i64> = chosen.iter().map(|&k| times[k]).collect();
+        let course = course(&samples.kept, &chosen);
+        if !png {
+            // Without a drawing the draw lists tell what the picture would: a colour that eases is no entry of the course.
+            let shows = |k: usize| samples.kept[k].surfaces.iter().map(|s| (&s.name, &s.list)).collect::<Vec<_>>();
+            let changed = !course.is_empty() || chosen.windows(2).any(|pair| shows(pair[0]) != shows(pair[1]));
+            return Ok(json!({"changed": changed, "duration": rest, "frames": frame_times, "course": course}));
+        }
         let Some(film) = self.film(&samples.kept, &chosen)? else {
-            return Ok(json!({"changed": false, "duration": rest}));
+            return Ok(json!({"changed": false, "duration": rest, "frames": frame_times, "course": course}));
         };
         let png = film.picture.encode_png().map_err(|e| invalid(format!("cannot encode the film strip: {e}")))?;
         let surfaces: Vec<Json> = film
@@ -1035,11 +1280,11 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
                 json!({"surface": changed.name, "region": region})
             })
             .collect();
-        let frame_times: Vec<i64> = chosen.iter().map(|&k| times[k]).collect();
         Ok(json!({
             "changed": true,
             "duration": rest,
             "frames": frame_times,
+            "course": course,
             "surfaces": surfaces,
             "png": base64(&png),
             "w": film.picture.width,
@@ -1047,12 +1292,35 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         }))
     }
 
+    /// Steps frames until the fake clock is at `end`, `on_step` after each step (`record {for}`, ADR 0085, #187).
+    /// Motion that runs past `end` goes on; nothing is waited for.
+    fn run_for(
+        &mut self,
+        end: i64,
+        mut on_step: impl FnMut(&mut Self) -> Result<(), RpcError>,
+    ) -> Result<(), RpcError> {
+        loop {
+            let now = self.tree.runtime().now_ms();
+            if now >= end {
+                return Ok(());
+            }
+            self.advance_frames((end - now).min(FRAME_MS))?;
+            on_step(self)?;
+        }
+    }
+
     /// The surfaces shown at the fake time `time` (ms since the action), as their draw lists (ADR 0085).
     fn sample(&mut self, time: i64) -> Result<Sample, RpcError> {
         let Answer::Lists(surfaces) = self.ask(Question::Lists) else {
             unreachable!("the question asks for the lists");
         };
-        Ok(Sample { time, surfaces })
+        let shown = self.shown(false).map_err(|error| render_error(&error))?;
+        let mut nodes = Vec::new();
+        for surface in &shown {
+            let facts = self.facts_of(surface.bar);
+            place(&surface.root, facts, &surface.name, "0", None, &mut nodes);
+        }
+        Ok(Sample { time, surfaces, nodes })
     }
 
     /// Draws a list now, as a picture of its surface (ADR 0085).
