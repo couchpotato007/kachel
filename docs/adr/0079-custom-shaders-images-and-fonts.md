@@ -75,6 +75,12 @@ fn paint(in: Input, p: Params) -> vec4f {
   are given to a shader that reads them only, and 0 to the others. The time counts from the first frame of the surface's
   tree. A surface keeps drawing for a time shader while visible; `settle` does not wait for it, and ends with a frame drawn
   at the time of the clock.
+- Choices of #173 (decided by Claude, for review): a `.wgsl` file of the project counts as a `.kl` file for the watch:
+  any change starts the same debounce and the same check, with no skip for a file that no program names (a `.kl` file
+  saved without a change makes a generation too, so the same holds). A faulty or deleted shader file is a failed check
+  with the diagnostic of its code (E0337, E0340 in the file; E0336, E0338 at the call), and the old generation keeps its
+  compiled shader. A shader paint of a changed file jumps to the new version: the new generation is a new tree, so no
+  transition starts; the time goes on as before.
 
 ## Details of effects (M7, proposed)
 - `effect` is a property of every element that is not a surface, and takes a `Shader(...)` written directly. It is allowed in the

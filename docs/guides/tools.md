@@ -12,7 +12,8 @@ Rendering uses wgpu (ADR 0037, ADR 0060). Headless it needs a Vulkan device: lav
 ## Hot reload
 
 A shell reloads when its project changes (SPEC 10.6, ADR 0034). From its first surface on, `kachel run` watches the
-`.kl` files and checks them again 100 ms after the last change.
+`.kl` and `.wgsl` files and checks them again 100 ms after the last change. A faulty `.wgsl` file is a failed check like
+a faulty `.kl` file: its diagnostic (E0337, E0340) names the file, and the running look stays (ADR 0079).
 - No errors: `main` runs again in a new generation; a bar on the same output and anchor is the same surface.
 - A component keeps its `state` by value if its path (`Bar/Counter`, `[key]` for a `for` item), name and printed type
   are unchanged, and every enum the type reaches (its name, variants and payload types) matches; an enum that gains or

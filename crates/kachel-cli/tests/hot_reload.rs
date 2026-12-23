@@ -300,7 +300,7 @@ fn an_edit_of_a_text_shows_in_the_next_tree(backend: &str) {
 }
 
 /// An edit of `main.kl` that adds a shader paint of a file that no program used before is shown after the reload (ADR 0079).
-/// The reload reads the program and the file it names; the file is not watched (#173).
+/// The reload reads the program and the file it names.
 fn a_shader_added_by_an_edit_is_shown_after_the_reload(backend: &str) {
     let dir = scratch("shader", backend);
     let shell = Shell::start(&dir, &shader_bar(""), backend);
@@ -315,6 +315,122 @@ fn a_shader_added_by_an_edit_is_shown_after_the_reload(backend: &str) {
         vec![json!({"file": "added.wgsl", "params": {"strength": 0.5, "tint": "#ff0000ff"}, "state": "ready"})],
         "the next tree shows the new shader with its file and parameters"
     );
+}
+
+/// The shader file of the look tests: one colour for every pixel of the box, without parameters (ADR 0079).
+fn look_shader(colour: &str) -> String {
+    format!("fn paint(in: Input) -> vec4f {{\n    return vec4f({colour});\n}}\n")
+}
+
+const RED: &str = "1.0, 0.0, 0.0, 1.0";
+const GREEN: &str = "0.0, 1.0, 0.0, 1.0";
+
+/// A bar with a `Counter` whose state is kept by the reloads of the look tests, and a box that paints with `look.wgsl`.
+fn shader_look_bar() -> String {
+    bar(
+        "component Counter()\n  state count = 0\n  Text { text = \"counter\" }\nend\n\n\
+         component Bar()\n  Column {\n    Counter {},\n    Box { id = \"badge\", width = 40px, height = 20px, \
+         paint = [Shader(\"look.wgsl\")] },\n  }\nend\n",
+        "Bar {}",
+    )
+}
+
+/// The PNG of the screen of the shell, as `kachel inspect screenshot --out` writes it (#122). The file is named `name`.
+fn screenshot(shell: &Shell, name: &str) -> Vec<u8> {
+    let path = shell.dir.join(format!("{name}.png"));
+    let output = inspect_cli(
+        &shell.socket,
+        &["screenshot", "surface=bar-HEADLESS-1", "--out", path.to_str().expect("a UTF-8 path")],
+    );
+    assert!(output.status.success(), "the screenshot is taken: {}", stderr_of(&output));
+    fs::read(&path).expect("the PNG is written")
+}
+
+/// An edit of a shader file that the program names is shown after the reload, and the `state` of the shell is kept
+/// (#173).
+fn a_shader_file_edit_shows_the_new_look_and_keeps_the_state(backend: &str) {
+    let dir = scratch("shader_edit", backend);
+    fs::write(dir.join("look.wgsl"), look_shader(RED)).expect("the shader file is written");
+    let shell = Shell::start(&dir, &shader_look_bar(), backend);
+    shell.call("state.set", json!({"path": "Bar/Counter", "name": "count", "value": 2}));
+    let red = screenshot(&shell, "red");
+
+    fs::write(dir.join("look.wgsl"), look_shader(GREEN)).expect("the shader file is edited");
+    shell.reload();
+    shell.wait_for(|| screenshot(&shell, "green") != red, "the new look is shown");
+
+    assert_eq!(shell.status()["generation"], 2, "the reload ran");
+    assert_eq!(shell.state("Bar/Counter", "count"), json!(2), "the state is kept");
+}
+
+/// A faulty shader file is a failed check (#173): its diagnostic is in `reload.status` and on stderr, the running look
+/// stays, and the next good version is taken.
+fn a_faulty_shader_file_keeps_the_old_look_and_reports_the_diagnostic(backend: &str) {
+    let dir = scratch("shader_faulty", backend);
+    fs::write(dir.join("look.wgsl"), look_shader(RED)).expect("the shader file is written");
+    let shell = Shell::start(&dir, &shader_look_bar(), backend);
+    let red = screenshot(&shell, "red");
+
+    fs::write(dir.join("look.wgsl"), "fn paint(in: Input) -> vec4f {\n    return vec4f(1.0, 0.0,\n}\n")
+        .expect("the faulty shader file is written");
+    shell.wait_for(|| shell.status()["pending"] == true, "the edit is seen");
+    shell.call("clock.advance", json!({"by": 100}));
+    shell.wait_for(|| shell.status()["ok"] == false, "the check reports the error");
+
+    let status = shell.status();
+    assert_eq!(status["generation"], 1, "the running version stays: {status}");
+    assert_eq!(status["diagnostics"][0]["code"], "E0337", "{status}");
+    assert!(status["diagnostics"][0]["file"].as_str().is_some_and(|f| f.ends_with("look.wgsl")), "{status}");
+    let stderr = fs::read_to_string(dir.join("shell.err")).expect("the stderr of the shell is read");
+    assert!(stderr.contains("E0337") && stderr.contains("look.wgsl"), "the diagnostic is printed: {stderr}");
+    assert_eq!(screenshot(&shell, "faulty"), red, "the old look stays");
+
+    fs::write(dir.join("look.wgsl"), look_shader(GREEN)).expect("the good shader file is written");
+    let answer = shell.call("reload", json!({}));
+    assert_eq!(answer["ok"], true, "{answer}");
+    assert_eq!(answer["generation"], 2, "{answer}");
+    shell.wait_for(|| screenshot(&shell, "green") != red, "the next good version is shown");
+}
+
+/// A shader file that the program names and that is deleted is E0336 at the call, and the running look stays (#173).
+fn a_deleted_shader_file_keeps_the_old_look_and_reports_the_diagnostic(backend: &str) {
+    let dir = scratch("shader_deleted", backend);
+    fs::write(dir.join("look.wgsl"), look_shader(RED)).expect("the shader file is written");
+    let shell = Shell::start(&dir, &shader_look_bar(), backend);
+    let red = screenshot(&shell, "red");
+
+    fs::remove_file(dir.join("look.wgsl")).expect("the shader file is deleted");
+    shell.wait_for(|| shell.status()["pending"] == true, "the deletion is seen");
+    shell.call("clock.advance", json!({"by": 100}));
+    shell.wait_for(|| shell.status()["ok"] == false, "the check reports the error");
+
+    let status = shell.status();
+    assert_eq!(status["generation"], 1, "the running version stays: {status}");
+    assert_eq!(status["diagnostics"][0]["code"], "E0336", "{status}");
+    assert_eq!(screenshot(&shell, "deleted"), red, "the old look stays");
+}
+
+/// A `Params` record of a shader file that changes without an edit of the program is E0338 in the program (#173).
+fn a_changed_params_of_a_shader_file_is_reported_in_the_program(backend: &str) {
+    let dir = scratch("shader_params", backend);
+    fs::write(dir.join("look.wgsl"), ADDED_SHADER).expect("the shader file is written");
+    let shell = Shell::start(&dir, &shader_bar(", Shader(\"look.wgsl\", {strength = 0.5, tint = #ff0000ff})"), backend);
+    let before = shell.shaders();
+    assert_eq!(before.len(), 1, "the shader is shown before the edit");
+
+    fs::write(
+        dir.join("look.wgsl"),
+        "struct Params {\n    strength: f32,\n}\n\nfn paint(in: Input, p: Params) -> vec4f {\n    return vec4f(p.strength);\n}\n",
+    )
+    .expect("the shader file is edited");
+    shell.wait_for(|| shell.status()["pending"] == true, "the edit is seen");
+    shell.call("clock.advance", json!({"by": 100}));
+    shell.wait_for(|| shell.status()["ok"] == false, "the check reports the error");
+
+    let status = shell.status();
+    assert_eq!(status["generation"], 1, "the running version stays: {status}");
+    assert_eq!(status["diagnostics"][0]["code"], "E0338", "{status}");
+    assert_eq!(shell.shaders(), before, "the old shader stays");
 }
 
 /// A bar with a `Counter` (whose state line is `state`) and a text `label` below it.
@@ -858,4 +974,8 @@ on_both_backends!(
     scripted_niri_events_and_the_fake_log_go_on_across_a_reload,
     a_reload_compiles_only_what_the_edit_changes,
     a_shader_added_by_an_edit_is_shown_after_the_reload,
+    a_shader_file_edit_shows_the_new_look_and_keeps_the_state,
+    a_faulty_shader_file_keeps_the_old_look_and_reports_the_diagnostic,
+    a_deleted_shader_file_keeps_the_old_look_and_reports_the_diagnostic,
+    a_changed_params_of_a_shader_file_is_reported_in_the_program,
 );

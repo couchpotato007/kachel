@@ -181,7 +181,8 @@ Colours reach the shader premultiplied, and the element's opacity and rounded co
 `float`, `Length` or `Color` member glides, as a property does (ADR 0079); the path of its motion in `animations` is
 `paint[K].NAME`. Two shader paints of the same file glide into each other in a stack; an `int` or a `bool` member jumps.
 Under Reduce Motion the floats and colours glide, a length jumps, and a stack of shaders glides too. A change of the file
-while the shell runs is not watched yet (#173); an edit of the program that names it is reloaded.
+while the shell runs is reloaded like an edit of the program: the file is watched (#173), and a faulty one keeps the running
+look and reports its diagnostic in `reload.status`.
 
 ```kachel check
 component Pulse()
