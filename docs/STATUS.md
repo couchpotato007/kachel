@@ -116,7 +116,11 @@ paint, E0346 for a function value other than `content`), golden `render/kachel_e
 #195 (M8-11): `effect` on a popup: its `margin` grows the surface (the content keeps its place and its bounds; a press in
 the margin is a press outside; the picture is in the film strip; the sample bar's date tooltip has a halo). Wayland: window
 geometry and input region of the content, `wayland_sway.rs` `a_popup_with_a_margin_on_sway`; ADR 0083 "Built (#195)".
-Next: #196.
+#196 (M8-12): the examples' shaders are Kachel functions (`highlight`, `fade`, `start_shape`, `unfold`); the four WGSL files are gone,
+and the guide `styles.md` describes Kachel functions first. The four recorded actions differ by at most 1 of 255 (ADR 0083 "Built (#196)").
+The bar compiles in 105 ms (JIT; M7 68 to 78) and 51 ms (interpreter; M7 16); about 30 ms of it come from its Kachel shaders.
+Open: the user looks at the bar and the XP taskbar on niri.
+Next: #197.
 
 ## M1 and M2 done
 M2 "First bar" (spec issue #16, tickets #17–#32) is done and merged into `main` (PR #33, integration branch `m2-first-bar`;

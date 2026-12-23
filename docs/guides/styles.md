@@ -203,46 +203,28 @@ component Panes()
 end
 ```
 
-
 ### Shaders
 
-`Shader(PATH)` or `Shader(PATH, PARAMS)` draws the box with a WGSL file of the project. PATH is relative to the project
-root; an absolute path, or one that leaves the root with `..`, is E0336. The parameters are a record, each member given
-once and by name:
+`Shader(NAME)` or `Shader(NAME, PARAMS)` with a top-level function NAME draws the box with Kachel code (ADR 0083, #191). The
+function takes `(input)` or `(input, p)` and returns a premultiplied `Vec4`. `p` is the record of the parameters, typed by the
+function. A WGSL file is the second way ("Shaders from WGSL files" below).
 
 ```kachel check
-component Glow()
+fn gloss(input, p: {strength: float, tint: Vec4})
+  let k = input.pos.x / input.size.x
+  p.tint * (p.strength * k)
+end
+
+component Pulse()
+  state lit = false
   Box {
     width = 120px, height = 60px, radius = 12px,
-    paint = [Fill(#1e293bff), Shader("gloss.wgsl", {strength = 0.6, tint = #38bdf8ff}), Border(1px, #e2e8f0ff)],
+    paint = [Shader(gloss, {strength = if lit then 0.6 else 0.0 end ~ Smooth, tint = #38bdf8ff})],
   }
 end
 ```
 
-```wgsl file=gloss.wgsl
-struct Params {
-    strength: f32,
-    tint: vec4f,
-}
-
-// A highlight that is strongest at the top of the box and fades to nothing at the bottom.
-fn paint(in: Input, p: Params) -> vec4f {
-    let gloss = p.strength * (1.0 - in.pos.y / in.size.y);
-    return p.tint * gloss;
-}
-```
-
-The file has the function `fn paint(in: Input, p: Params) -> vec4f`. `Params` is a struct whose members have
-these types:
-
-| WGSL member | Kachel value |
-| --- | --- |
-| `f32` | a `float`, or a `Length` (logical pixels) |
-| `i32` | an `int` |
-| `u32` | a `bool` (0 or 1 in the shader) |
-| `vec4f` | a `Color` |
-
-A file without parameters is `fn paint(in: Input) -> vec4f`, written `Shader(PATH)`. `Input` has these members:
+`input` has these members:
 
 - `pos`: the position in the box, in logical pixels from its top-left corner;
 - `size`: the size of the box in logical pixels;
@@ -250,54 +232,20 @@ A file without parameters is `fn paint(in: Input) -> vec4f`, written `Shader(PAT
 - `time`: the seconds since the surface was opened, from 0 again after 4096 s; 0 under Reduce Motion;
 - `pointer`: the pointer in logical pixels relative to the box, and (-10000, -10000) while it is not on the surface.
 
-Only a shader that reads `in.time` keeps its surface drawing, and only while the surface is visible: a shader that
-does not read it leaves the surface at rest, and `settle` does not wait for the time. Only a shader that reads
-`in.pointer` is drawn again when the pointer moves; the other shaders get 0 for both.
-
-Colours reach the shader premultiplied, and the element's opacity and rounded corners apply to the result. A `~` on a
-`float`, `Length` or `Color` member glides, as a property does (ADR 0079); the path of its motion in `animations` is
-`paint[K].NAME`. Two shader paints of the same file glide into each other in a stack; an `int` or a `bool` member jumps.
-Under Reduce Motion the floats and colours glide, a length jumps, and a stack of shaders glides too. A change of the file
-while the shell runs is reloaded like an edit of the program: the file is watched (#173), and a faulty one keeps the running
-look and reports its diagnostic in `reload.status`. The file of a fixed `Image` path is reloaded the same way when it is
-written or removed (#177).
-
-```kachel check
-component Pulse()
-  state lit = false
-  Box {
-    width = 120px, height = 60px, radius = 12px,
-    paint = [Shader("gloss.wgsl", {strength = if lit then 0.6 else 0.0 end ~ Smooth, tint = #38bdf8ff})],
-  }
-end
-```
-
-- E0336: a shader file cannot be read.
-- E0337: a WGSL error in a shader file.
-- E0338: a shader parameter is missing, unknown or of the wrong type.
-- E0339: a shader call is written in a form that is not allowed.
-- E0340: a shader file is not of the kind it is used as.
-
-### Kachel functions as shaders
-
-`Shader(NAME)` or `Shader(NAME, PARAMS)` with a top-level function NAME draws the box with Kachel code instead of a file
-(ADR 0083, #191). The function takes `(input)` or `(input, p)` and returns a premultiplied `Vec4`. `input` has the members of
-the file's `Input` (`pos`, `size`, `scale`, `time`, `pointer`); `p` is the record of the parameters, typed by the function.
 The input has three forms: an open `input` (each field the body reads has its type), a closed record that names the fields
-(`input: {pos: Vec2, size: Vec2}`), or the prelude's `ShaderInput`. A read of a field that is not there, or with another
-type, is E0345 at the read. A `Length` arrives as a `float` in logical pixels, a `Color` as a `Vec4`, a vector as itself.
-A `~` glides a `float`, a `Length` or a `Color` argument; on a vector it is E0327. The parameters are checked where the call
-is written: a missing or wrong one is E0338, a function of another shape is E0345.
+(`input: {pos: Vec2, size: Vec2}`), or the prelude's `ShaderInput`. A read of a field that is not there, or with another type,
+is E0345 at the read. A `Length` arrives as a `float` in logical pixels, a `Color` as a `Vec4`, a vector as itself, an `int` as
+an `int` and a `bool` as a `bool`. The parameters are checked where the call is written: a missing or wrong one is E0338, a
+function of another shape is E0345.
 
-A helper of the function reads `time` and `pointer` as the function does (ADR 0083, #193): a helper that is given the
-whole `input` and reads only `pos` leaves the surface at rest, and one that reads `input.time` keeps it drawing, as
-does a read in a pattern such as `let {time} = input`. Two paints of one function glide into each other in a stack, as
-two of one file do; two of one function with other parameter types cross-fade. An edit of the function or of a helper
-it calls, also in another package, is a reload with the state kept, like any edit of the program. A faulty one (E0345,
-E0346, or a type error) keeps the running look, prints its diagnostic and shows it in `reload.status`, until a good
-version is saved.
+Colours reach the shader premultiplied, and the element's opacity and rounded corners apply to the result.
 
-A helper that reads the time keeps the surface drawing, as the function does:
+Only a shader that reads `input.time` keeps its surface drawing, and only while the surface is visible: a shader that does not
+read it leaves the surface at rest, and `settle` does not wait for the time. Only a shader that reads `input.pointer` is drawn
+again when the pointer moves; the other shaders get 0 for both. A helper of the function reads `time` and `pointer` as the
+function does: a helper that is given the whole `input` and reads only `pos` leaves the surface at rest, and one that reads
+`input.time` keeps it drawing, as does a read in a pattern such as `let {time} = input`. A helper such as this one keeps the
+surface drawing:
 
 ```kachel check
 fn tick(input)
@@ -313,19 +261,22 @@ component Clock()
 end
 ```
 
-```kachel check
-fn gloss(input, p: {strength: float, tint: Vec4})
-  let k = input.pos.x / input.size.x
-  p.tint * (p.strength * k)
-end
+A `~` on a `float`, `Length` or `Color` argument glides, as a property does (ADR 0079); on a vector it is E0327, since a
+vector jumps. An `int` or a `bool` argument jumps. The path of a motion in `animations` is `paint[K].NAME`. Two paints of one
+function glide into each other in a stack, as two of one file do; two of one function with other parameter types cross-fade.
+Under Reduce Motion the floats and colours glide, a length jumps, and a stack of shaders glides too.
 
-component Pulse()
-  Box {
-    width = 120px, height = 60px, radius = 12px,
-    paint = [Shader(gloss, {strength = 0.6, tint = #38bdf8ff})],
-  }
-end
-```
+An edit of the function or of a helper it calls, also in another package, is a reload with the state kept, like any edit of
+the program. A faulty one (E0345, E0346, or a type error) keeps the running look, prints its diagnostic and shows it in
+`reload.status`, until a good version is saved.
+
+- E0338: a shader parameter is missing, unknown or of the wrong type.
+- E0339: a shader call is written in a form that is not allowed.
+- E0345: the function has another shape, a read of an input field that is not there or has another type, or a paint reads
+  `content` (it exists only in an effect).
+- E0346: the function uses a form that the GPU does not take ("What runs on the GPU" below).
+
+### What runs on the GPU
 
 The function is translated to WGSL and drawn on the GPU. `kachel dump PATH --stage=wgsl [--function NAME]` shows that text.
 The GPU subset (ADR 0083, #191, #192):
@@ -358,51 +309,66 @@ What differs from the CPU:
 - A loop must end: one that never does hangs the GPU. Only `while true` without a `break` or `return` is refused (E0346).
 - `round` rounds half away from zero on both sides.
 
-### Effects
+### Shaders from WGSL files
 
-`effect = Shader(PATH, PARAMS)`, or `Shader(PATH, PARAMS, {margin = LENGTH})`, draws the element with a WGSL file of kind
-effect (#174, ADR 0079). The file has the function `fn effect(in: Input, p: Params) -> vec4f`, or `fn effect(in: Input)`, and
-it reads `content(pos)`: the picture of the element, its children and their shadows, at `pos` in logical pixels from the
-box's top-left corner (`in.pos`). Its result is drawn in place of the element:
+Take a WGSL file for a ready-made shader, or for something the Kachel subset lacks ("What runs on the GPU"); otherwise write a
+Kachel function, above.
+
+`Shader(PATH)` or `Shader(PATH, PARAMS)` draws the box with a WGSL file of the project. PATH is relative to the project root;
+an absolute path, or one that leaves the root with `..`, is E0336. The parameters are a record, each member given once and by
+name:
 
 ```kachel check
-component Fade()
+component Glow()
   Box {
-    width = 120px, height = 60px, radius = 12px, paint = [Fill(#1e293bff)],
-    effect = Shader("fade.wgsl", {amount = 0.8}),
+    width = 120px, height = 60px, radius = 12px,
+    paint = [Fill(#1e293bff), Shader("gloss.wgsl", {strength = 0.6, tint = #38bdf8ff}), Border(1px, #e2e8f0ff)],
   }
 end
 ```
 
-```wgsl file=fade.wgsl
+```wgsl file=gloss.wgsl
 struct Params {
-    amount: f32,
+    strength: f32,
+    tint: vec4f,
 }
 
-// The picture of the element and its children, at the amount: the whole element is drawn at this opacity.
-fn effect(in: Input, p: Params) -> vec4f {
-    return content(in.pos) * p.amount;
+// A highlight that is strongest at the top of the box and fades to nothing at the bottom.
+fn paint(in: Input, p: Params) -> vec4f {
+    let gloss = p.strength * (1.0 - in.pos.y / in.size.y);
+    return p.tint * gloss;
 }
 ```
 
-- The effect is drawn over the box and its `margin` on every side, which is room for a halo or a shadow: `in.pos` is negative
-  in the margin. Nothing is drawn beyond the margin, and `content` is transparent where the picture does not reach.
-- The result is not clipped to the rounded corners: the shader decides what is drawn outside the box.
-- The opacity of the element and of its ancestors multiplies the result; the picture inside is at full opacity.
-- A child that is on its own surface (a popup or a panel) is not part of the picture.
-- Layout does not change. A `margin` of an effect is a length, and a computed one below 0 counts as 0px; a literal one below
-  0 is E0329.
-- Its floats, lengths and colours glide with `~`, as the parameters of a shader paint do; another file is switched at once.
-  The content of an effect is drawn again only when it changes: a parameter that glides does not draw it again.
-- E0340 names a file that is not of kind effect, and E0339 a call in another form.
+The file has the function `fn paint(in: Input, p: Params) -> vec4f`. `Params` is a struct whose members have these types:
 
-### Effects written in Kachel
+| WGSL member | Kachel value |
+| --- | --- |
+| `f32` | a `float`, or a `Length` (logical pixels) |
+| `i32` | an `int` |
+| `u32` | a `bool` (0 or 1 in the shader) |
+| `vec4f` | a `Color` |
 
-`effect = Shader(NAME, PARAMS, {margin = LENGTH})` with a top-level function NAME draws the element with Kachel code, as
-a paint does (ADR 0083, #194). The function takes `(input, p)` and returns a premultiplied `Vec4`. Its input has the
-members of a paint's input and `content`, the picture that a WGSL effect reads with `content(pos)`: `input.content(p)`
-samples it at a point, in logical pixels from the box's top-left corner. A helper may be given `input.content` or the
-whole input:
+A file without parameters is `fn paint(in: Input) -> vec4f`, written `Shader(PATH)`. `Input` has the members listed in
+"Shaders" above.
+
+Only a shader that reads `in.time` or `in.pointer` is drawn again, as in "Shaders". Two shader paints of the same file glide
+into each other in a stack, as two of one Kachel function do; an `int` or a `bool` member jumps. A change of the file while
+the shell runs is reloaded like an edit of the program: the file is watched (#173), and a faulty one keeps the running look
+and reports its diagnostic in `reload.status`. The file of a fixed `Image` path is reloaded the same way when it is written or
+removed (#177).
+
+- E0336: a shader file cannot be read.
+- E0337: a WGSL error in a shader file.
+- E0340: a shader file is not of the kind it is used as.
+
+### Effects
+
+`effect = Shader(NAME, PARAMS, {margin = LENGTH})` with a top-level function NAME draws the element with Kachel code, as a
+paint does (ADR 0083, #194). The function takes `(input, p)` and returns a premultiplied `Vec4`. Its input has the members of a
+paint's input and `content`, the picture that a WGSL effect ("Effects from WGSL files") reads with `content(pos)`:
+`input.content(p)` samples it at a point, in logical pixels from the box's top-left corner. A helper may be given
+`input.content` or the whole input:
 
 ```kachel check
 fn sample(f, pos)
@@ -422,8 +388,15 @@ component Fade()
 end
 ```
 
-- The margin, the drawing and the opacity work as for an effect of a file, above. Layout and hit testing do not change;
-  `hover`, `starting`, `exiting` and nesting work as they do for a file.
+- The effect is drawn over the box and its `margin` on every side, which is room for a halo or a shadow: `input.pos` is
+  negative in the margin. Nothing is drawn beyond the margin, and `content` is transparent where the picture does not reach.
+- The result is not clipped to the rounded corners: the function decides what is drawn outside the box.
+- The opacity of the element and of its ancestors multiplies the result; the picture inside is at full opacity.
+- A child that is on its own surface (a popup or a panel) is not part of the picture.
+- Layout does not change. A `margin` is a length, and a computed one below 0 counts as 0px; a literal one below 0 is E0329.
+  Hit testing does not change; `hover`, `starting`, `exiting` and nesting work as for an effect of a file, below.
+- Its floats, lengths and colours glide with `~`, as those of a shader paint do. The content of an effect is drawn again only
+  when it changes: a parameter that glides does not draw it again.
 - The input is typed by the `Shader` call, as a paint's is; a function that no call in the program uses takes
   `input: EffectInput`.
 - `content` exists only in an effect. A paint that reads it is E0345, at the call, with a note at the read.
@@ -457,6 +430,38 @@ component Paint()
   Box { width = 10px, height = 10px, paint = [Shader(fade, {amount = 1.0})] }
 end
 ```
+
+### Effects from WGSL files
+
+`effect = Shader(PATH, PARAMS)`, or `Shader(PATH, PARAMS, {margin = LENGTH})`, draws the element with a WGSL file of kind
+effect (#174, ADR 0079). The file has the function `fn effect(in: Input, p: Params) -> vec4f`, or `fn effect(in: Input)`, and
+it reads `content(pos)`: the picture of the element, its children and their shadows, at `pos` in logical pixels from the box's
+top-left corner (`in.pos`). Its result is drawn in place of the element:
+
+```kachel check
+component Fade()
+  Box {
+    width = 120px, height = 60px, radius = 12px, paint = [Fill(#1e293bff)],
+    effect = Shader("fade.wgsl", {amount = 0.8}),
+  }
+end
+```
+
+```wgsl file=fade.wgsl
+struct Params {
+    amount: f32,
+}
+
+// The picture of the element and its children, at the amount: the whole element is drawn at this opacity.
+fn effect(in: Input, p: Params) -> vec4f {
+    return content(in.pos) * p.amount;
+}
+```
+
+- The margin, the drawing, the clipping, the opacity, the layout and the redrawing of an effect are as for a Kachel effect,
+  above.
+- Its floats, lengths and colours glide with `~`, as those of a Kachel effect do; another file is switched at once.
+- E0340 names a file that is not of kind effect, and E0339 a call in another form.
 
 ### Effects on a popup
 

@@ -94,3 +94,10 @@ step:demo_100_tree #kachel-demo effect.params.amount = 0.45
 step:demo_400_tree #kachel-demo animations = absent
 step:demo_400_tree #kachel-demo props.paint[1].Shader.params.strength = 0.6
 step:demo_400_tree #kachel-demo modifiers[0].props.paint[1].Shader.params.strength = 1.0
+
+# The gloss of the bar is a Kachel function, `highlight` (ADR 0083): a shader paint with no file.
+step:start . surfaces.bar-DP-1.root.children[0].props.paint[1].Shader.function = "highlight"
+step:start . surfaces.bar-DP-1.root.children[0].props.paint[1].Shader.file = absent
+# The calendar's title dissolves with `fade`, a Kachel function (ADR 0083): its effect is named by the function.
+step:cal_mid #calendar-title effect.function = "fade"
+step:cal_mid #calendar-title effect.file = absent

@@ -70,3 +70,7 @@ step:start_closed_state . state.open = false
 
 # A minute later the clock shows 10:01.
 step:minute_tree #clock props.text = "10:01"
+
+# The start button's paint is a Kachel function, `start_shape` (ADR 0083): a shader paint with no file.
+step:start #start props.paint[0].Shader.function = "start_shape"
+step:start #start props.paint[0].Shader.file = absent

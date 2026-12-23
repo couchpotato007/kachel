@@ -11,6 +11,9 @@ step:start_mid_tree #menu animations[0].progress = 0.5
 
 # At rest the card has its own effect at amount 1 (the picture as it is) and no animation is left.
 step:start_tree #menu effect.params.amount = 1.0
+# The panel is revealed by `unfold`, a Kachel function (ADR 0083): its effect is named by the function.
+step:start_tree #menu effect.function = "unfold"
+step:start_tree #menu effect.file = absent
 step:start_tree #menu animations = absent
 step:start_state . state.open = true
 
