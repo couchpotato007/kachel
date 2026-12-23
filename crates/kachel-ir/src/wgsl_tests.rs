@@ -236,7 +236,7 @@ end
     check(&text, &shader, &p).expect("naga accepts the text");
 }
 
-/// Every function of `std/math` except `noise`, in number and vector form, the constants, and the built-ins that a
+/// Every function of `std/math`, in number and vector form, the constants, and the built-ins that a
 /// shader may call: one shader that uses them all.
 const EVERY_MATH: &str = "import \"std/math\"
 
@@ -252,7 +252,8 @@ fn every(input, p: {s: float, i: int, j: int, v: Vec2, w: Vec3, c: Vec4})
   let i8 = min(p.i, p.j) + max(p.i, p.j) + math.abs(p.i)
   let g1 = math.wrapping_add(p.i, p.j) + math.wrapping_sub(p.i, p.j) + math.wrapping_mul(p.i, p.j)
   let b1 = (if math.is_nan(p.s) then 1.0 else 0.0 end) + (if math.is_finite(p.s) then 1.0 else 0.0 end)
-  let total = f1 + f2 + f3 + f4 + f5 + f6 + f7 + f8 + b1 + float(i8) + float(g1)
+  let nz = math.noise(p.v) + math.noise(vec2(p.s, p.s))
+  let total = f1 + f2 + f3 + f4 + f5 + f6 + f7 + f8 + b1 + float(i8) + float(g1) + nz
   let v2 = math.clamp(p.v, p.v, p.v) + math.mix(p.v, p.v, 0.5) + math.step(p.v, p.v) + math.smoothstep(p.v, p.v, p.v)
   let v3 = math.fract(p.v) + math.normalize(p.v) + math.abs(p.v) + math.fabs(p.v) + math.floor(p.v) + math.ceil(p.v)
   let v4 = math.round(p.v) + math.trunc(p.v) + math.sqrt(p.v) + math.sin(p.v) + math.cos(p.v) + math.exp(p.v)
@@ -273,8 +274,15 @@ end
 
 #[test]
 fn every_std_math_function_compiles_in_number_and_vector_form() {
-    // Each function of `std/math` except `noise`, in number and vector form, and the built-ins, go through
-    // naga. The shader is only checked here; its values are compared with the CPU by the `kachel test` cases.
+    // Each function of `std/math` in number and vector form, and the built-ins, go through
+    // naga. The shader is only checked here; `render/kachel_shader_forms` compares values with the CPU.
+    // `kachel doc` says of each of them that it runs on the GPU, so none may be missing in this program.
+    let natives = kachel_std::intrinsics_of("std/math").map(|i| i.name);
+    let source = include_str!("../../kachel-std/std/math/math.kl");
+    let written = source.lines().filter_map(|l| l.strip_prefix("pub fn ")?.split('(').next());
+    for name in natives.chain(written) {
+        assert!(EVERY_MATH.contains(&format!("math.{name}(")), "`math.{name}` is not in the program");
+    }
     let p = program("every", EVERY_MATH);
     let shader = only(&p);
     let text = match generate(&p, &shader) {
@@ -421,4 +429,244 @@ end
     let shader = only(&p);
     let text = generate(&p, &shader).expect("the subset holds");
     check(&text, &shader, &p).expect("naga accepts the text");
+}
+
+#[test]
+fn a_while_loop_with_break_continue_and_an_early_return_is_generated() {
+    // `while` is a `loop` whose condition runs at each turn; `break` and `continue` leave or repeat it, and a
+    // `return` inside it leaves the function (ADR 0083, point 3).
+    let src = "fn loops(input, p: {s: float, t: Vec4})
+  var k = 0.0
+  while k < 10.0 do
+    k = k + 1.0
+    if k > p.s * 10.0 then break end
+    if k < 2.0 then continue end
+    if k > 8.5 then return p.t end
+  end
+  p.t * k
+end
+
+component Loops()
+  Box { paint = [Shader(loops, {s = 0.5, t = #38bdf8ff})] }
+end
+";
+    let p = program("while_loop", src);
+    let shader = only(&p);
+    let text = generate(&p, &shader).expect("the subset holds");
+    assert!(text.contains("loop {") && text.contains("break;") && text.contains("continue;"), "{text}");
+    check(&text, &shader, &p).expect("naga accepts the text");
+}
+
+#[test]
+fn a_function_whose_body_always_returns_from_a_loop_gets_a_return_value() {
+    // The loop never ends by its condition, so the tail is unreachable: naga must still see a `return` of a value.
+    let src = "fn spin(input, p: {s: float, t: Vec4})
+  var k = 0.0
+  while true do
+    k = k + p.s
+    if k > 1.0 then return p.t end
+  end
+  return p.t
+end
+
+component Spin()
+  Box { paint = [Shader(spin, {s = 0.5, t = #38bdf8ff})] }
+end
+";
+    let p = program("spin", src);
+    let shader = only(&p);
+    let text = generate(&p, &shader).expect("the subset holds");
+    check(&text, &shader, &p).expect("naga accepts the text");
+}
+
+#[test]
+fn a_for_loop_over_a_range_steps_in_its_continuing_block_so_that_continue_steps_too() {
+    // `for i in range(a, b)`: the bounds are evaluated once, in order; the counter is a hidden `var` that the
+    // `continuing` block steps, so a `continue` in the body reaches the next value (ADR 0083, point 2).
+    let src = "fn sums(input, p: {s: float, t: Vec4})
+  var total = 0.0
+  for i in range(0, 4) do
+    if i == 2 then continue end
+    total = total + float(i)
+  end
+  p.t * total
+end
+
+component Sums()
+  Box { paint = [Shader(sums, {s = 0.5, t = #38bdf8ff})] }
+end
+";
+    let p = program("for_range", src);
+    let shader = only(&p);
+    let text = generate(&p, &shader).expect("the subset holds");
+    assert!(text.contains("continuing {") && text.contains("continue;"), "{text}");
+    check(&text, &shader, &p).expect("naga accepts the text");
+}
+
+#[test]
+fn a_range_that_is_no_loop_head_is_refused() {
+    let src = "fn gloss(input, p: {s: float, t: Vec4})
+  let r = range(0, 4)
+  p.t * p.s
+end
+
+component Gloss()
+  Box { paint = [Shader(gloss, {s = 0.5, t = #38bdf8ff})] }
+end
+";
+    let p = program("range_value", src);
+    let refusals = generate(&p, &only(&p)).expect_err("a range as a value cannot run on the GPU");
+    assert_eq!(refusals[0].message, "a range as a value cannot run on the GPU");
+    assert_eq!(refusals[0].code, "E0346");
+}
+
+#[test]
+fn a_part_of_a_var_is_assigned_as_a_member() {
+    // `c.x = 0.5` assigns the member of the `var` (ADR 0083, point 1); the record's fields are `f_LABEL`.
+    let src = "fn part(input, p: {s: float, t: Vec4})
+  var c = p.t
+  c.x = p.s
+  var r = {a = 1.0, b = 2.0}
+  r.a = r.b * 2.0
+  vec4(c.x + r.a, c.y, c.z, c.w)
+end
+
+component Part()
+  Box { paint = [Shader(part, {s = 0.5, t = #38bdf8ff})] }
+end
+";
+    let p = program("part", src);
+    let shader = only(&p);
+    let text = generate(&p, &shader).expect("the subset holds");
+    assert!(text.contains(".x = ") && text.contains(".f_a = "), "{text}");
+    check(&text, &shader, &p).expect("naga accepts the text");
+}
+
+#[test]
+fn a_match_with_guards_tuples_records_and_payload_free_enums_is_generated() {
+    // `match` is a chain of tests with a flag (no `switch`); a guard is tried after its pattern binds. Tuples and
+    // records are structs, an enum without payload is its tag, and `==` compares the components (ADR 0083, point 4).
+    let src = "enum Mode
+  Dim
+  Lit
+end
+
+fn pick(input, p: {s: float, t: Vec4})
+  let pair = (p.s, 2)
+  let rec = {a = p.t, b = 1.0}
+  let mode = if p.s > 0.1 then Dim else Lit end
+  let v = match pair
+    (x, 2) if x > 0.2 => x
+    (x, _) => 0.0
+  end
+  let same = if rec == {a = p.t, b = 1.0} then 1.0 else 0.0 end
+  let m = match mode
+    Dim => 1.0
+    Lit => 2.0
+  end
+  p.t * (v + same + m)
+end
+
+component Pick()
+  Box { paint = [Shader(pick, {s = 0.5, t = #38bdf8ff})] }
+end
+";
+    let p = program("match_tuple", src);
+    let shader = only(&p);
+    let text = generate(&p, &shader).expect("the subset holds");
+    assert!(text.contains("struct KlRec") && text.contains(".f0"), "{text}");
+    check(&text, &shader, &p).expect("naga accepts the text");
+}
+
+#[test]
+fn a_recursion_through_other_functions_names_the_cycle() {
+    // `ping` calls `pong`, which calls `ping`: the refusal names the cycle, from the first function of it.
+    let src = "fn ping(x)
+  pong(x - 1.0)
+end
+
+fn pong(x)
+  if x > 0.0 then ping(x) else x end
+end
+
+fn gloss(input, p: {s: float, t: Vec4})
+  p.t * ping(p.s)
+end
+
+component Gloss()
+  Box { paint = [Shader(gloss, {s = 0.5, t = #38bdf8ff})] }
+end
+";
+    let p = program("cycle", src);
+    let refusals = generate(&p, &only(&p)).expect_err("a recursion cannot run on the GPU");
+    assert_eq!(refusals.len(), 1, "{refusals:?}");
+    assert_eq!(refusals[0].code, "E0346");
+    assert_eq!(refusals[0].message, "the recursion `ping -> pong -> ping` cannot run on the GPU");
+}
+
+#[test]
+fn a_program_with_errors_is_not_lowered_for_its_shaders() {
+    // `check` runs the shader step even when the program has errors; lowering a program that did not check would
+    // reach a name that sema refused. The step therefore does nothing for such a program.
+    let src = "fn gloss(input, p: {s: float, t: Vec4})
+  p.t * looks.hidden(p.s)
+end
+
+component Gloss()
+  Box { paint = [Shader(gloss, {s = 0.5, t = #38bdf8ff})] }
+end
+";
+    let dir = std::env::temp_dir().join(format!("kachel-wgsl-errors-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("a directory");
+    let file = dir.join("errors.kl");
+    std::fs::write(&file, src).expect("the program is written");
+    let mut analysis = analyze(&[Arg { display: "errors.kl".into(), path: file }]).expect("the program is read");
+    assert!(!analysis.diagnostics.is_empty(), "the program has an undefined name");
+    let refusals = attach_shader_functions(&mut analysis);
+    assert!(refusals.is_empty(), "{refusals:?}");
+}
+
+#[test]
+fn a_loop_that_cannot_end_is_refused_and_one_with_a_way_out_is_not() {
+    let shader = |body: &str| {
+        let src = format!(
+            "fn gloss(input)\n  var x = input.pos.x\n  while true do\n{body}\n  end\n  vec4(x, 0.0, 0.0, 1.0)\nend\n
+component Gloss()\n  Box {{ paint = [Shader(gloss)] }}\nend\n"
+        );
+        let p = program("endless", &src);
+        let shader = only(&p);
+        let text = generate(&p, &shader)?;
+        check(&text, &shader, &p).map_err(|r| vec![r])
+    };
+    for endless in ["    x = x + 1.0", "    for i in range(0, 3) do\n      break\n    end"] {
+        let refused = shader(endless).expect_err("the loop has no way out");
+        assert_eq!(refused.len(), 1, "{refused:?}");
+        assert_eq!(refused[0].message, "a loop without an end cannot run on the GPU");
+        assert_eq!(refused[0].span.start.line, 3);
+    }
+    for ending in [
+        "    x = x + 1.0\n    if x > 9.0 then break end",
+        "    for i in range(0, 3) do\n      if i == 2 then return vec4(x, 0.0, 0.0, 1.0) end\n    end",
+    ] {
+        shader(ending).expect("the loop has a way out");
+    }
+}
+
+#[test]
+fn a_recursion_whose_types_grow_is_refused() {
+    let src = "fn deep(x: a, n: int): float
+  if n == 0 then 1.0 else deep((x, x), n - 1) end
+end
+
+fn gloss(input)
+  vec4(deep(input.pos.x, 3), 0.0, 0.0, 1.0)
+end
+
+component Gloss()
+  Box { paint = [Shader(gloss)] }
+end
+";
+    let p = program("growing", src);
+    let refused = generate(&p, &only(&p)).expect_err("it is not compiled");
+    assert_eq!(refused[0].message, "a recursion whose types grow cannot run on the GPU");
 }

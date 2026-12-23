@@ -13,7 +13,7 @@ use kachel_shader::Use;
 use kachel_std::{FloatOp, MathOp, Native};
 
 use crate::mono::{monomorphize_typed, MonoProgram};
-use crate::{BinOp, Builtin, Expr, ExprKind, FnId, Program, Stmt, Ty};
+use crate::{BinOp, Builtin, EnumDef, Expr, ExprKind, FnId, Literal, MatchPat, PathStep, Program, Stmt, Ty};
 use kachel_diag::Span;
 
 /// A `Shader(NAME, PARAMS)` call whose shader is a Kachel function (ADR 0083, M8-07): the function, its use, and the
@@ -91,14 +91,16 @@ pub fn generate(program: &Program, shader: &ShaderFunction) -> Result<String, Ve
     let body_span = mono.instances[root].func.body.span.clone();
     let mut gen = Gen {
         mono: &mono,
+        enums: &program.enums,
         names: BTreeMap::new(),
-        visiting: BTreeSet::new(),
+        visiting: Vec::new(),
         functions: Vec::new(),
         structs: Vec::new(),
         struct_names: BTreeMap::new(),
         refusals: Vec::new(),
         cur: Func::new(String::new(), body_span),
         round: false,
+        noise: false,
         reads: BTreeSet::new(),
         input: match &mono.instances[root].func.ty {
             Ty::Fn(params, _) => params.first().cloned(),
@@ -122,6 +124,10 @@ pub fn generate(program: &Program, shader: &ShaderFunction) -> Result<String, Ve
         text.push_str(ROUND);
         text.push('\n');
     }
+    if gen.noise {
+        text.push_str(NOISE);
+        text.push('\n');
+    }
     for f in &gen.functions {
         text.push_str(f);
         text.push('\n');
@@ -129,6 +135,40 @@ pub fn generate(program: &Program, shader: &ShaderFunction) -> Result<String, Ve
     text.push_str(&entry);
     Ok(text)
 }
+
+/// `math.noise` (`kachel-rt`, `value_noise`): the same steps in `u32` and `f32`. The corners are the `i32` cell of
+/// the place, wrapped to `u32` as the CPU does for values that fit; a place outside the `f32` range or not a number
+/// gives 0. The CPU works in `f64`, so the two differ by rounding only (a few 1e-7).
+const NOISE: &str = "fn kl_corner_hash(x: u32, y: u32) -> f32 {
+    var h = (x * 1597334673u) ^ (y * 3812015801u);
+    h = (h ^ (h >> 16u)) * 73244475u;
+    h = (h ^ (h >> 16u)) * 73244475u;
+    h = h ^ (h >> 16u);
+    return f32(h >> 8u) / 16777215.0;
+}
+
+fn kl_noise(p: vec2f) -> f32 {
+    if (!(abs(p.x) <= 3.4028235e38f && abs(p.y) <= 3.4028235e38f)) {
+        return 0.0f;
+    }
+    let c = floor(p);
+    let f = p - c;
+    let u = f * f * (3.0f - 2.0f * f);
+    let ix = i32(c.x);
+    let iy = i32(c.y);
+    let x0 = bitcast<u32>(ix);
+    let x1 = bitcast<u32>(ix + 1i);
+    let y0 = bitcast<u32>(iy);
+    let y1 = bitcast<u32>(iy + 1i);
+    let a = kl_corner_hash(x0, y0);
+    let b = kl_corner_hash(x1, y0);
+    let c2 = kl_corner_hash(x0, y1);
+    let d = kl_corner_hash(x1, y1);
+    let low = a + (b - a) * u.x;
+    let high = c2 + (d - c2) * u.x;
+    return low + (high - low) * u.y;
+}
+";
 
 /// `round` of Kachel rounds half away from zero (as Rust does); WGSL's `round` rounds half to even.
 const ROUND: &str = "fn kl_round(x: f32) -> f32 {
@@ -145,20 +185,25 @@ struct Func {
     next: usize,
     file: String,
     span: Span,
+    /// A function of a package (no file of its own): its refusals are placed at its call, `span`.
+    external: bool,
 }
 
 impl Func {
     fn new(file: String, span: Span) -> Func {
-        Func { lines: Vec::new(), next: 0, file, span }
+        Func { lines: Vec::new(), next: 0, file, span, external: false }
     }
 }
 
 struct Gen<'a> {
     mono: &'a MonoProgram,
+    /// The enums of the program: a variant without payload is its tag, an `i32`.
+    enums: &'a [EnumDef],
     /// The WGSL name of each emitted instance.
     names: BTreeMap<usize, String>,
-    /// The instances being emitted: a call back into one of them is recursion.
-    visiting: BTreeSet<usize>,
+    /// The instances being emitted, the outermost first: a call back into one of them is recursion, and the chain
+    /// from it names the cycle.
+    visiting: Vec<usize>,
     functions: Vec<String>,
     structs: Vec<String>,
     /// The struct of each record type, by its fields as WGSL types.
@@ -166,6 +211,8 @@ struct Gen<'a> {
     refusals: Vec<Refusal>,
     cur: Func,
     round: bool,
+    /// Whether `math.noise` is used: its helpers are emitted once.
+    noise: bool,
     /// The labels of the input record that some emitted code reads: the entry passes only these (ADR 0083, `time` and
     /// `pointer` are read only when a function reads them).
     reads: BTreeSet<String>,
@@ -175,12 +222,12 @@ struct Gen<'a> {
     vars: BTreeSet<usize>,
 }
 
-/// The slots that a body assigns (`Stmt::Assign`), in any block of the body.
+/// The slots that a body assigns (`Stmt::Assign`, and a part of a value with `Stmt::Update`), in any block of the body.
 fn assigned_slots(body: &Expr) -> BTreeSet<usize> {
     fn collect(e: &Expr, out: &mut BTreeSet<usize>) {
         if let ExprKind::Block { stmts, .. } = &e.kind {
             for s in stmts {
-                if let Stmt::Assign { slot, .. } = s {
+                if let Stmt::Assign { slot, .. } | Stmt::Update { slot, .. } = s {
                     out.insert(*slot);
                 }
             }
@@ -202,6 +249,26 @@ fn field_name(label: &str) -> String {
 /// The float literal of an `f32`: all the digits it needs, with the `f` suffix.
 fn float_text(v: f64) -> Option<String> {
     v.is_finite().then(|| format!("{:?}f", v as f32))
+}
+
+/// The literal of an `i32`. WGSL has no literal for the smallest one.
+fn int_text(v: i32) -> String {
+    if v == i32::MIN {
+        "(-2147483647i - 1i)".into()
+    } else {
+        format!("{v}i")
+    }
+}
+
+/// Whether the body of a loop can leave it: a `break` of this loop, or a `return` anywhere in it.
+fn leaves(e: &Expr, own_loop: bool) -> bool {
+    if let ExprKind::Block { stmts, .. } = &e.kind {
+        if stmts.iter().any(|s| matches!(s, Stmt::Return(_)) || own_loop && matches!(s, Stmt::Break)) {
+            return true;
+        }
+    }
+    let own_loop = own_loop && !matches!(e.kind, ExprKind::While { .. } | ExprKind::For { .. });
+    crate::mono::children(e).into_iter().any(|child| leaves(child, own_loop))
 }
 
 /// Whether an expression is a literal, which naga folds when all operands are literals.
@@ -243,8 +310,11 @@ fn not_in_subset(kind: &ExprKind) -> &'static str {
         ExprKind::Assert { .. } => "`assert`",
         ExprKind::Global(_) => "a top-level `let`",
         ExprKind::Builtin(_) => "a built-in function",
-        ExprKind::InterpCall { .. } => "a dynamic function",
+        ExprKind::InterpCall { .. } => "a recursion whose types grow",
         ExprKind::RecordUpdate { .. } => "a record update",
+        ExprKind::Element { .. } | ExprKind::Children(_) => "an element",
+        ExprKind::Signal(_) | ExprKind::NewState { .. } | ExprKind::NewDerived { .. } => "a state or a derived value",
+        ExprKind::JsonDecode { .. } => "`json.decode`",
         _ => "this expression",
     }
 }
@@ -267,13 +337,9 @@ impl Gen<'_> {
     }
 
     fn refuse(&mut self, span: &Span, message: String) -> Option<String> {
-        self.refusals.push(Refusal {
-            code: "E0346",
-            file: self.cur.file.clone(),
-            span: span.clone(),
-            message,
-            site: None,
-        });
+        // The span of an expression of a package is a place in its file: the refusal is placed at the call instead.
+        let span = if self.cur.external { self.cur.span.clone() } else { span.clone() };
+        self.refusals.push(Refusal { code: "E0346", file: self.cur.file.clone(), span, message, site: None });
         None
     }
 
@@ -292,8 +358,22 @@ impl Gen<'_> {
                 }
                 self.struct_of(typed)
             }
+            Ty::Tuple(items) => {
+                let mut typed = Vec::new();
+                for (i, t) in items.iter().enumerate() {
+                    typed.push((format!("f{i}"), self.wgsl_ty(t)?));
+                }
+                self.struct_of(typed)
+            }
+            Ty::Enum { id, .. } if self.payload_free(*id) => "i32".into(),
             _ => return None,
         })
+    }
+
+    /// Whether the enum with this global id has no payload in any variant: its values are their tags.
+    fn payload_free(&self, id: usize) -> bool {
+        self.enums.iter().any(|d| d.id == id)
+            && self.enums.iter().filter(|d| d.id == id).all(|d| d.variants.iter().all(|(_, p)| p.is_empty()))
     }
 
     /// The struct with these fields (WGSL names and types), declared once. An empty record has one filler field, so
@@ -319,6 +399,24 @@ impl Gen<'_> {
         Some(format!("{name}({})", values.join(", ")))
     }
 
+    /// A zero of a type in the subset: the value a function returns when its tail has none. `None` for a type that
+    /// cannot run on the GPU (its refusal is recorded where the type is used).
+    fn zero_value(&mut self, ty: &Ty) -> Option<String> {
+        match ty {
+            Ty::Int => Some("0i".into()),
+            Ty::Bool => Some("false".into()),
+            Ty::Color => Some("vec4f(0.0f, 0.0f, 0.0f, 0.0f)".into()),
+            Ty::Record(fields, _) => {
+                let mut parts = Vec::new();
+                for (_, t) in fields {
+                    parts.push(self.zero_value(t)?);
+                }
+                self.ctor(ty, parts)
+            }
+            other => Some(zero(other)),
+        }
+    }
+
     /// Emits the function of an instance, the functions it calls first. Returns its WGSL name, or `None` when it
     /// cannot be a shader (the refusal is recorded). `at` is the span of the call, for recursion.
     fn instance(&mut self, i: usize, at: Option<&Span>) -> Option<String> {
@@ -331,22 +429,35 @@ impl Gen<'_> {
             "kl_{i}_{}",
             func.name.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect::<String>()
         );
-        if self.visiting.contains(&i) {
+        if let Some(start) = self.visiting.iter().position(|&v| v == i) {
+            // The cycle `f -> g -> f`: the functions from the first call of `f` on the stack, then `f` again.
+            let mut chain: Vec<String> =
+                self.visiting[start..].iter().map(|&v| self.mono.instances[v].func.name.clone()).collect();
+            chain.push(func.name.clone());
             let span = at.cloned().unwrap_or_else(|| self.cur.span.clone());
-            return self.refuse(&span, format!("the recursion of `{}` cannot run on the GPU", func.name)).map(|_| name);
+            let message = format!("the recursion `{}` cannot run on the GPU", chain.join(" -> "));
+            return self.refuse(&span, message).map(|_| name);
         }
         let Ty::Fn(params, ret) = &func.ty else {
             return None;
         };
-        self.visiting.insert(i);
-        let saved = std::mem::replace(&mut self.cur, Func::new(func.file.clone(), func.body.span.clone()));
+        self.visiting.push(i);
+        // A function of the packages (no file of its own) is refused at its call: the place is the caller's expression.
+        let external = func.file.is_empty() && at.is_some();
+        let (file, place) = match at {
+            Some(call) if external => (self.cur.file.clone(), call.clone()),
+            _ => (func.file.clone(), func.body.span.clone()),
+        };
+        let mut next = Func::new(file, place);
+        next.external = external;
+        let saved = std::mem::replace(&mut self.cur, next);
         let saved_vars = std::mem::replace(&mut self.vars, assigned_slots(&func.body));
         let mut sig = Vec::new();
         for (k, p) in params.iter().enumerate().take(func.params) {
             match self.wgsl_ty(p) {
                 Some(t) => sig.push(format!("v{k}: {t}")),
                 None => {
-                    let span = func.body.span.clone();
+                    let span = self.cur.span.clone();
                     self.refuse(&span, format!("a parameter of type {p} cannot run on the GPU"));
                 }
             }
@@ -356,21 +467,30 @@ impl Gen<'_> {
             other => match self.wgsl_ty(other) {
                 Some(t) => format!(" -> {t}"),
                 None => {
-                    let span = func.body.span.clone();
+                    let span = self.cur.span.clone();
                     self.refuse(&span, format!("a result of type {other} cannot run on the GPU"));
                     String::new()
                 }
             },
         };
         let value = self.expr(&func.body);
-        if let (Some(v), false) = (value, matches!(**ret, Ty::Unit)) {
-            self.push(format!("return {v};"));
+        if !matches!(**ret, Ty::Unit) {
+            match value {
+                Some(v) => self.push(format!("return {v};")),
+                // The tail has no value: it always leaves (a loop without a `break`, a `return` in each branch). naga
+                // still wants a value, which is never read.
+                None => {
+                    if let Some(zero) = self.zero_value(ret) {
+                        self.push(format!("return {zero};"));
+                    }
+                }
+            }
         }
         let lines = std::mem::replace(&mut self.cur, saved).lines;
         self.vars = saved_vars;
         let body: Vec<String> = lines.iter().map(|l| format!("    {l}")).collect();
         let text = format!("fn {name}({}){ret_text} {{\n{}\n}}\n", sig.join(", "), body.join("\n"));
-        self.visiting.remove(&i);
+        self.visiting.pop();
         self.names.insert(i, name.clone());
         self.functions.push(text);
         Some(name)
@@ -436,8 +556,7 @@ impl Gen<'_> {
     fn expr(&mut self, e: &Expr) -> Option<String> {
         match &e.kind {
             ExprKind::Int(v) => match i32::try_from(*v) {
-                Ok(v) if v == i32::MIN => Some("(-2147483647i - 1i)".into()),
-                Ok(v) => Some(format!("{v}i")),
+                Ok(v) => Some(int_text(v)),
                 Err(_) => self.refuse(&e.span, "an int literal outside 32 bits cannot run on the GPU".into()),
             },
             ExprKind::Float(v) | ExprKind::Length(v) => match float_text(*v) {
@@ -501,7 +620,15 @@ impl Gen<'_> {
                 let ExprKind::Instance(i) = callee.kind else {
                     return self.refuse(&e.span, "a call of this kind cannot run on the GPU".into());
                 };
+                let before = self.refusals.len();
                 let name = self.instance(i, Some(&e.span))?;
+                let func = &self.mono.instances[i].func;
+                if self.refusals.len() > before && func.file.is_empty() {
+                    // A standard function: one refusal with its name (`time.now`), not one for each thing in its body.
+                    let name = func.name.rsplit('/').next().unwrap_or_default().to_string();
+                    self.refusals.truncate(before);
+                    return self.refuse(&e.span, format!("`{name}` cannot run on the GPU"));
+                }
                 let parts = self.values(args)?;
                 let call = format!("{name}({})", parts.join(", "));
                 if matches!(e.ty, Ty::Unit) {
@@ -512,6 +639,21 @@ impl Gen<'_> {
             }
             ExprKind::Native { native, args, .. } => self.native(e, native, args),
             ExprKind::Global(g) => self.global(e, *g),
+            ExprKind::Tuple(items) => {
+                let parts = self.values(items)?;
+                let text = self.ctor(&e.ty, parts)?;
+                Some(self.bind(text))
+            }
+            ExprKind::TupleItem { base, index } => {
+                let b = self.expr(base)?;
+                Some(self.bind(format!("{b}.f{index}")))
+            }
+            ExprKind::Variant { enum_id, tag, args } if args.is_empty() && self.payload_free_index(*enum_id) => {
+                Some(format!("{tag}i"))
+            }
+            ExprKind::Match { scrutinee, arms } => self.match_expr(e, scrutinee, arms),
+            ExprKind::While { cond, body } => self.while_loop(e, cond, body),
+            ExprKind::For { pat, iter, body } => self.for_loop(e, pat, iter, body),
             kind => {
                 let what = not_in_subset(kind);
                 self.refuse(&e.span, format!("{what} cannot run on the GPU"))
@@ -557,15 +699,41 @@ impl Gen<'_> {
                 self.push(format!("return {v};"));
                 Some(())
             }
-            Stmt::Break | Stmt::Continue => {
-                // A loop is refused as a whole, so a `break` is reached only in a refused body; the function's span is
-                // the place.
-                let span = self.cur.span.clone();
-                self.refuse(&span, "`break` and `continue` cannot run on the GPU yet".into());
-                None
+            Stmt::Break => {
+                self.push("break;".into());
+                Some(())
             }
-            Stmt::WriteState { span, .. } | Stmt::Update { span, .. } => {
-                self.refuse(span, "an assignment into a part of a value cannot run on the GPU yet".into());
+            Stmt::Continue => {
+                self.push("continue;".into());
+                Some(())
+            }
+            Stmt::Update { slot, root, path, value, span } => {
+                let mut target = format!("v{slot}");
+                let mut ty = root.clone();
+                for step in path {
+                    match (step, &ty) {
+                        (PathStep::Field(label), Ty::Record(fields, _)) => {
+                            target.push('.');
+                            target.push_str(&field_name(label));
+                            ty = fields.iter().find(|(l, _)| l.as_str() == &**label)?.1.clone();
+                        }
+                        (PathStep::Field(label), Ty::Vec(_) | Ty::Color) => {
+                            target.push('.');
+                            target.push_str(label);
+                            ty = Ty::Float;
+                        }
+                        _ => {
+                            self.refuse(span, "this assignment into a part of a value cannot run on the GPU".into());
+                            return None;
+                        }
+                    }
+                }
+                let v = self.expr(value)?;
+                self.push(format!("{target} = {v};"));
+                Some(())
+            }
+            Stmt::WriteState { span, .. } => {
+                self.refuse(span, "an assignment into a state cannot run on the GPU".into());
                 None
             }
         }
@@ -611,6 +779,179 @@ impl Gen<'_> {
         result
     }
 
+    /// Whether the enum at this index of `Program::enums` (a variant's `enum_id`) has no payload.
+    fn payload_free_index(&self, index: usize) -> bool {
+        self.enums.get(index).is_some_and(|d| d.variants.iter().all(|(_, p)| p.is_empty()))
+    }
+
+    /// `match`: the arms are tried in order, with a flag that says one has matched. Each arm tests its pattern on the
+    /// scrutinee (bound to a name first), binds its variables, runs its guard, then its body. No `switch`: its `break`
+    /// would mean something else (ADR 0083, point 3).
+    fn match_expr(&mut self, e: &Expr, scrutinee: &Expr, arms: &[crate::Arm]) -> Option<String> {
+        let s = self.expr(scrutinee)?;
+        let s = self.bind(s);
+        let unit = matches!(e.ty, Ty::Unit);
+        let result = if unit { None } else { Some(self.temp()) };
+        if let Some(t) = &result {
+            let Some(wty) = self.wgsl_ty(&e.ty) else {
+                return self.refuse(&e.span, format!("a value of type {} cannot run on the GPU", e.ty));
+            };
+            self.push(format!("var {t}: {wty};"));
+        }
+        let done = self.temp();
+        self.push(format!("var {done}: bool = false;"));
+        for arm in arms {
+            let mut conds = Vec::new();
+            let mut binds = Vec::new();
+            self.pattern(&arm.pat, &s, &scrutinee.ty, &mut conds, &mut binds)?;
+            let test = if conds.is_empty() { "true".to_string() } else { conds.join(" && ") };
+            self.push(format!("if (!{done} && ({test})) {{"));
+            for b in binds {
+                self.push(format!("    {b}"));
+            }
+            let guard = match &arm.guard {
+                Some(g) => {
+                    let (lines, v) = self.nested(g);
+                    self.push_nested(lines);
+                    Some(v?)
+                }
+                None => None,
+            };
+            if let Some(g) = &guard {
+                self.push(format!("    if ({g}) {{"));
+            }
+            self.push(format!("        {done} = true;"));
+            let (lines, v) = self.nested(&arm.body);
+            self.push_nested(lines);
+            if let (Some(t), Some(v)) = (&result, v) {
+                self.push(format!("        {t} = {v};"));
+            }
+            if guard.is_some() {
+                self.push("    }".into());
+            }
+            self.push("}".into());
+        }
+        result
+    }
+
+    /// The tests and the bindings of a pattern against a value (a name, or a member of one). A literal or a variant
+    /// without payload is a test; a variable is a binding. `None` (refused) for what the subset lacks.
+    fn pattern(
+        &mut self,
+        pat: &MatchPat,
+        value: &str,
+        ty: &Ty,
+        conds: &mut Vec<String>,
+        binds: &mut Vec<String>,
+    ) -> Option<()> {
+        match pat {
+            MatchPat::Wild => Some(()),
+            MatchPat::Bind(slot) => {
+                let wty = self.wgsl_ty(ty)?;
+                let keyword = if self.vars.contains(slot) { "var" } else { "let" };
+                binds.push(format!("{keyword} v{slot}: {wty} = {value};"));
+                Some(())
+            }
+            MatchPat::Lit(Literal::Int(v)) => {
+                let Ok(v) = i32::try_from(*v) else {
+                    self.refuse(&self.cur.span.clone(), "an int literal outside 32 bits cannot run on the GPU".into());
+                    return None;
+                };
+                conds.push(format!("{value} == {}", int_text(v)));
+                Some(())
+            }
+            MatchPat::Lit(Literal::Bool(b)) => {
+                conds.push(format!("{value} == {b}"));
+                Some(())
+            }
+            MatchPat::Lit(Literal::Str(_)) => {
+                self.refuse(&self.cur.span.clone(), "a string pattern cannot run on the GPU".into());
+                None
+            }
+            MatchPat::Variant { enum_id, tag, args } if args.is_empty() && self.payload_free_index(*enum_id) => {
+                conds.push(format!("{value} == {tag}i"));
+                Some(())
+            }
+            MatchPat::Variant { .. } => {
+                self.refuse(&self.cur.span.clone(), "an enum value with payload cannot run on the GPU".into());
+                None
+            }
+            MatchPat::Tuple(pats) => {
+                let Ty::Tuple(items) = ty else {
+                    return None;
+                };
+                for (i, (p, t)) in pats.iter().zip(items).enumerate() {
+                    self.pattern(p, &format!("{value}.f{i}"), t, conds, binds)?;
+                }
+                Some(())
+            }
+            MatchPat::Record(pairs) => {
+                let Ty::Record(fields, _) = ty else {
+                    return None;
+                };
+                for (label, p) in pairs {
+                    let t = fields.iter().find(|(l, _)| l.as_str() == &**label)?.1.clone();
+                    self.pattern(p, &format!("{value}.{}", field_name(label)), &t, conds, binds)?;
+                }
+                Some(())
+            }
+        }
+    }
+
+    /// `while c do body end` is a `loop`: the statements of the condition run at each turn, then `break` unless it
+    /// holds. The loop has no value (ADR 0083, point 3).
+    fn while_loop(&mut self, e: &Expr, cond: &Expr, body: &Expr) -> Option<String> {
+        if matches!(cond.kind, ExprKind::Bool(true)) && !leaves(body, true) {
+            return self.refuse(&e.span, "a loop without an end cannot run on the GPU".into());
+        }
+        self.push("loop {".into());
+        let (lines, c) = self.nested(cond);
+        self.push_nested(lines);
+        let c = c?;
+        self.push(format!("    if (!({c})) {{ break; }}"));
+        let (lines, _) = self.nested(body);
+        self.push_nested(lines);
+        self.push("}".into());
+        None
+    }
+
+    /// `for i in range(a, b) do body end`: a `loop` whose counter is a hidden `var`, checked before the body and
+    /// stepped in `continuing`, so that `continue` steps too. The bounds are evaluated once, in order. A range that is
+    /// not the head of a loop is refused where it is used (`builtin`). The counter never passes `b`, so it cannot
+    /// overflow.
+    fn for_loop(&mut self, e: &Expr, pat: &MatchPat, iter: &Expr, body: &Expr) -> Option<String> {
+        let ExprKind::Call { callee, args, .. } = &iter.kind else {
+            return self.refuse(&iter.span, "this loop cannot run on the GPU: only `range(a, b)`".into());
+        };
+        if !matches!(callee.kind, ExprKind::Builtin(Builtin::Range)) {
+            return self.refuse(&iter.span, "this loop cannot run on the GPU: only `range(a, b)`".into());
+        }
+        let slot = match pat {
+            MatchPat::Bind(slot) => Some(*slot),
+            MatchPat::Wild => None,
+            _ => return self.refuse(&e.span, "this pattern of `for` cannot run on the GPU".into()),
+        };
+        let lo = self.expr(&args[0])?;
+        let lo = self.bind(lo);
+        let hi = self.expr(&args[1])?;
+        let hi = self.bind(hi);
+        let n = self.temp();
+        self.push(format!("var {n}: i32 = {lo};"));
+        self.push("loop {".into());
+        self.push(format!("    if (!({n} < {hi})) {{ break; }}"));
+        if let Some(slot) = slot {
+            let keyword = if self.vars.contains(&slot) { "var" } else { "let" };
+            self.push(format!("    {keyword} v{slot}: i32 = {n};"));
+        }
+        let (lines, _) = self.nested(body);
+        self.push_nested(lines);
+        self.push("    continuing {".into());
+        self.push(format!("        {n} = {n} + 1i;"));
+        self.push("    }".into());
+        self.push("}".into());
+        None
+    }
+
     fn binary(&mut self, e: &Expr, op: BinOp, lhs: &Expr, rhs: &Expr) -> Option<String> {
         if matches!(op, BinOp::And | BinOp::Or) {
             let l = self.expr(lhs)?;
@@ -653,14 +994,54 @@ impl Gen<'_> {
             self.push(format!("var {t} = {l};"));
             l = t;
         }
-        // Equal vectors and colours compare as a whole (ADR 0084): `all` of the component tests.
-        let vector = matches!(lhs.ty, Ty::Vec(_) | Ty::Color);
-        let text = match (op, vector) {
-            (BinOp::Eq, true) => format!("all({l} == {r})"),
-            (BinOp::Ne, true) => format!("any({l} != {r})"),
+        // Equal vectors, colours, tuples and records compare as a whole (ADR 0084, ADR 0083 point 4): the components.
+        let text = match op {
+            BinOp::Eq | BinOp::Ne => {
+                let composite = matches!(lhs.ty, Ty::Vec(_) | Ty::Color | Ty::Tuple(_) | Ty::Record(..));
+                match (composite, op) {
+                    (false, _) => format!("{l} {sym} {r}"),
+                    (true, BinOp::Eq) => self.equal(&lhs.ty, &l, &r),
+                    (true, _) => format!("!({})", self.equal(&lhs.ty, &l, &r)),
+                }
+            }
             _ => format!("{l} {sym} {r}"),
         };
         Some(self.bind(text))
+    }
+
+    /// The test that two values of a type are equal: the components of vectors, tuples and records, and the tags of
+    /// enums (WGSL has no `==` on structs, and `all` of a vector is not one value).
+    fn equal(&self, ty: &Ty, l: &str, r: &str) -> String {
+        match ty {
+            Ty::Vec(_) | Ty::Color => format!("all({l} == {r})"),
+            Ty::Tuple(items) => {
+                let parts: Vec<String> = items
+                    .iter()
+                    .enumerate()
+                    .map(|(i, t)| self.equal(t, &format!("{l}.f{i}"), &format!("{r}.f{i}")))
+                    .collect();
+                if parts.is_empty() {
+                    "true".into()
+                } else {
+                    parts.join(" && ")
+                }
+            }
+            Ty::Record(fields, _) => {
+                let parts: Vec<String> = fields
+                    .iter()
+                    .map(|(label, t)| {
+                        let m = field_name(label);
+                        self.equal(t, &format!("{l}.{m}"), &format!("{r}.{m}"))
+                    })
+                    .collect();
+                if parts.is_empty() {
+                    "true".into()
+                } else {
+                    parts.join(" && ")
+                }
+            }
+            _ => format!("{l} == {r}"),
+        }
     }
 
     /// A value that naga must not fold: a literal operand is bound to a `var` first (as for `1.0 / 0.0`).
@@ -687,6 +1068,7 @@ impl Gen<'_> {
     /// meaning on the GPU: `int` of a float saturates (WGSL), where the CPU panics outside i64 or on NaN (E0507).
     fn builtin(&mut self, e: &Expr, b: Builtin, args: &[Expr]) -> Option<String> {
         match (b, args) {
+            (Builtin::Range, _) => self.refuse(&e.span, "a range as a value cannot run on the GPU".into()),
             (Builtin::Float, [x]) if matches!(x.ty, Ty::Int) => {
                 let v = self.expr(x)?;
                 Some(self.bind(format!("f32({v})")))
@@ -706,10 +1088,7 @@ impl Gen<'_> {
                 let f = if b == Builtin::Min { "min" } else { "max" };
                 Some(self.bind(format!("{f}({l}, {r})")))
             }
-            _ => {
-                let what = not_in_subset(&ExprKind::Builtin(b));
-                self.refuse(&e.span, format!("{what} cannot run on the GPU"))
-            }
+            _ => self.refuse(&e.span, format!("`{}` cannot run on the GPU", b.name())),
         }
     }
 
@@ -744,8 +1123,8 @@ impl Gen<'_> {
         Some(self.bind(text))
     }
 
-    /// The other natives of `std/math` in the subset: `is_nan`, `is_finite` and the wrapping integer
-    /// arithmetic (WGSL wraps an `i32` as well). `noise` is not in the subset yet.
+    /// The other natives of `std/math` in the subset: `is_nan`, `is_finite`, the wrapping integer arithmetic (WGSL
+    /// wraps an `i32` as well) and `noise` (`NOISE`).
     fn math(&mut self, e: &Expr, math: MathOp, args: &[Expr]) -> Option<String> {
         let text = match (math, args) {
             (MathOp::IsNan, [x]) => {
@@ -757,6 +1136,11 @@ impl Gen<'_> {
                 let v = self.expr(x)?;
                 let v = self.opaque(x, v);
                 format!("abs({v}) <= 3.4028235e38f")
+            }
+            (MathOp::Noise, [x]) => {
+                self.noise = true;
+                let v = self.expr(x)?;
+                format!("kl_noise({v})")
             }
             (MathOp::WrappingAdd | MathOp::WrappingSub | MathOp::WrappingMul, [a, c]) => {
                 let l = self.expr(a)?;
@@ -804,6 +1188,10 @@ pub fn check(text: &str, shader: &ShaderFunction, program: &Program) -> Result<k
 /// refusals are returned (E0346 for the subset, E0026 for WGSL that naga refuses). A program without shader functions
 /// is not lowered here.
 pub fn attach_shader_functions(analysis: &mut kachel_sema::Analysis) -> Vec<Refusal> {
+    // A program that did not check is not lowered: its names may not resolve (the commands still report its errors).
+    if analysis.diagnostics.iter().any(|d| d.severity == kachel_diag::Severity::Error) {
+        return Vec::new();
+    }
     let has_functions = analysis.packages.iter().any(|p| p.model.shader_calls.values().any(|c| c.function.is_some()));
     if !has_functions {
         return Vec::new();

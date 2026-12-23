@@ -1,0 +1,9 @@
+-- A package of its own for the shader forms (ADR 0083): `Shader(looks.fade)` takes a public function of another
+-- package. `hidden` is private, and a shader that reaches it is refused (E0208).
+pub fn fade(x: float): float
+  x * x * (3.0 - 2.0 * x)
+end
+
+fn hidden(x: float): float
+  x
+end

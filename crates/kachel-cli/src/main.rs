@@ -103,6 +103,10 @@ fn analyse(paths: &[&str], report: &mut Report, fonts: Policy) -> Result<Analysi
 /// The shared step of every command (ADR 0083, M8-07): the shader functions of the analysed program become WGSL shaders,
 /// or their refusals are reported as errors.
 fn shader_step(analysis: &mut Analysis, report: &mut Report) {
+    // A program with errors is not lowered: its names may not resolve (ADR 0083). Its errors are reported.
+    if report.has_errors() {
+        return;
+    }
     for r in kachel_ir::attach_shader_functions(analysis) {
         report.diagnostics.push(refusal_diagnostic(&r));
     }
@@ -2382,6 +2386,11 @@ fn item_text(item: &Symbol) -> String {
         } else {
             out.push_str(&format!("  {line}\n"));
         }
+    }
+    // A function of `std/math` says whether a shader function runs it on the GPU (ADR 0083, M8-08).
+    if let Some(gpu) = item.gpu {
+        let answer = if gpu { "yes" } else { "no" };
+        out.push_str(&format!("  runs on the GPU in a shader function: {answer}\n"));
     }
     out
 }

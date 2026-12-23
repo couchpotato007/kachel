@@ -126,6 +126,10 @@ pub struct Symbol {
     /// the JSON of `symbols`; `kachel doc` prints it.
     #[serde(skip)]
     pub signature: Option<String>,
+    /// Whether the function runs in a shader on the GPU (ADR 0083, M8-08): set for the functions of `std/math`,
+    /// absent for the others.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gpu: Option<bool>,
 }
 
 /// The index of an analysis: every occurrence of a name, every expression and pattern with its type, and the
@@ -273,6 +277,8 @@ impl<'a> Query<'a> {
                                 span: Some(span_of(&file.text, span.clone())),
                                 doc: doc_above(&file.text, span.start),
                                 signature,
+                                // Every function of `std/math` runs on the GPU (a test in `kachel-ir` compiles each).
+                                gpu: (kind == "fn" && pkg.name == "std/math").then_some(true),
                             }
                         };
                     match item {
@@ -324,6 +330,7 @@ impl<'a> Query<'a> {
                             span: Some(span_of(&file.text, test.span.clone())),
                             doc: doc_above(&file.text, test.span.start),
                             signature: None,
+                            gpu: None,
                         },
                     ));
                 }
@@ -341,6 +348,7 @@ impl<'a> Query<'a> {
                     span: None,
                     doc: Some(intrinsic.doc.to_string()),
                     signature: None,
+                    gpu: (pkg.name == "std/math").then(|| intrinsic.native.runs_on_gpu()),
                 });
             }
         }

@@ -1,0 +1,11 @@
+-- E0208: `Shader(looks.hidden)` names a function of another package that is not `pub`, so the call is refused at its
+-- name (ADR 0083). `Shader(looks.fade)` is the public one and needs no diagnostic.
+import "looks" as looks
+
+component Private()
+  Box { paint = [Shader(looks.hidden)] }
+end
+
+component Public()
+  Box { paint = [Shader(looks.fade)] }
+end
