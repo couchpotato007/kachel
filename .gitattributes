@@ -1,0 +1,4 @@
+editors/tree-sitter-kachel/src/parser.c linguist-generated
+editors/tree-sitter-kachel/src/grammar.json linguist-generated
+editors/tree-sitter-kachel/src/node-types.json linguist-generated
+editors/tree-sitter-kachel/src/tree_sitter/** linguist-generated

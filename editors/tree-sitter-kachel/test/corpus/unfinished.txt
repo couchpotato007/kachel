@@ -1,0 +1,197 @@
+================================================================================
+Member access without a field before end
+================================================================================
+
+fn a()
+  1
+end
+
+fn b()
+  let y = math.
+end
+
+fn c()
+  2
+end
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (function
+    (identifier)
+    (parameters)
+    (block
+      (integer)))
+  (function
+    (identifier)
+    (parameters)
+    (block
+      (let_statement
+        (binding
+          (identifier))
+        (identifier)))
+    (ERROR))
+  (function
+    (identifier)
+    (parameters)
+    (block
+      (integer))))
+
+================================================================================
+Call with an open argument list before end
+================================================================================
+
+fn a()
+  1
+end
+
+fn b()
+  foo(1,
+end
+
+fn c()
+  2
+end
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (function
+    (identifier)
+    (parameters)
+    (block
+      (integer)))
+  (function
+    (identifier)
+    (parameters)
+    (block
+      (call
+        (identifier)
+        (arguments
+          (integer)
+          (MISSING ")")))))
+  (function
+    (identifier)
+    (parameters)
+    (block
+      (integer))))
+
+================================================================================
+Property without a value
+================================================================================
+
+fn a()
+  1
+end
+
+component b()
+  Box {gap = ,}
+end
+
+fn c()
+  2
+end
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (function
+    (identifier)
+    (parameters)
+    (block
+      (integer)))
+  (component
+    (identifier)
+    (props)
+    (block
+      (element
+        (type_identifier)
+        (entries
+          (identifier)
+          (ERROR)))))
+  (function
+    (identifier)
+    (parameters)
+    (block
+      (integer))))
+
+================================================================================
+Open string at the end of its line
+================================================================================
+
+fn a()
+  1
+end
+
+fn b()
+  let s = "abc
+end
+
+fn c()
+  2
+end
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (function
+    (identifier)
+    (parameters)
+    (block
+      (integer)))
+  (function
+    (identifier)
+    (parameters)
+    (block
+      (let_statement
+        (binding
+          (identifier))
+        (string
+          (string_content)
+          (MISSING """)))))
+  (function
+    (identifier)
+    (parameters)
+    (block
+      (integer))))
+
+================================================================================
+Let without a value
+================================================================================
+
+fn a()
+  1
+end
+
+fn b()
+  let x
+end
+
+fn c()
+  let y
+  2
+end
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (function
+    (identifier)
+    (parameters)
+    (block
+      (integer)))
+  (function
+    (identifier)
+    (parameters)
+    (block
+      (let_statement
+        (binding
+          (identifier)))))
+  (function
+    (identifier)
+    (parameters)
+    (block
+      (let_statement
+        (binding
+          (identifier)))
+      (integer))))
