@@ -217,4 +217,7 @@ The sample shell `examples/bar` (a bar per output with workspaces and a clock) i
 `kachel check examples/bar` is clean.
 The taskbar `examples/xp` (a bar per output at the bottom edge, with a start button, the windows and a clock) is a second
 reference; `kachel check examples/xp` is clean.
+
+The paper shell `examples/paper` (a strip of paper per output, a calendar and a window list as notes) is the reference for
+shaders written in Kachel: the notes are popups whose effect has a `margin`, unfold with `starting` and tear with `exiting`.
 Reference: `kachel doc kachel/shell`.

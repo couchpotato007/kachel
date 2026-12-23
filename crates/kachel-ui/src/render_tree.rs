@@ -13,7 +13,7 @@ use kachel_render::paint::Layer;
 use kachel_render::{DrawList, FontSystem, Measure, Painter};
 
 use crate::layout::{lay_out, resolve, set_painted, Laid, LayoutPass};
-use crate::motion::{Animation, Field, Motion, PaintRun, Value};
+use crate::motion::{Animation, Field, LeavingRuns, Motion, PaintRun, Value};
 use crate::paint::PaintItem;
 use crate::paint_nodes::paint_with;
 use crate::raster::Rasters;
@@ -102,17 +102,20 @@ pub(crate) struct Exit {
     pub(crate) paint_run: Option<PaintRun>,
     /// The effect the motion shows while its stack runs (#174).
     pub(crate) effect_shown: Option<crate::paint::EffectItem>,
+    /// The runs of its ghost, from which it glides back when it returns (ADR 0077).
+    pub(crate) runs: Option<LeavingRuns>,
 }
 
 impl Exit {
-    /// The values the ghost `node` shows in its parent's tree.
-    pub(crate) fn of(node: &Node) -> Exit {
+    /// The values the ghost `node` shows in its parent's tree, whose motion is `motion`.
+    pub(crate) fn of(node: &Node, motion: &Motion) -> Exit {
         Exit {
             folded: node.folded.clone(),
             animations: node.animations.clone(),
             paint_shown: node.paint_shown.clone(),
             paint_run: node.paint_run.clone(),
             effect_shown: node.effect_shown.clone(),
+            runs: motion.leaving_runs(&node.ident),
         }
     }
 }
@@ -506,6 +509,9 @@ impl RenderTree {
     pub(crate) fn begin_child(&mut self, node: Option<Node>, exit: Option<Exit>, now: i64) -> Option<Node> {
         if let Some(exit) = exit {
             if let Some(mut shown) = self.root.take() {
+                if let Some(runs) = exit.runs {
+                    self.motion.leave(&shown.ident, runs);
+                }
                 shown.folded = exit.folded;
                 shown.animations = exit.animations;
                 shown.paint_shown = exit.paint_shown;

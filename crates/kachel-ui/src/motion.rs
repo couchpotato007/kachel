@@ -1186,6 +1186,14 @@ struct Ghost {
     effect_margin: f32,
 }
 
+/// The runs of a popup or a panel that leaves, copied from its ghost in the tree of its parent.
+#[derive(Debug, Clone)]
+pub(crate) struct LeavingRuns {
+    props: NodeProps,
+    stack: Option<StackProp>,
+    effect: Option<StackProp>,
+}
+
 /// The state of one frame of a surface, which `visit` reads and writes.
 struct Pass<'a> {
     prev: &'a HashMap<String, NodeProps>,
@@ -1231,6 +1239,25 @@ impl Motion {
         !self.ghosts.is_empty()
     }
 
+    /// The runs of the ghost whose element is `ident`, for the surface of a popup or a panel that leaves. None when it has
+    /// no ghost of its own: a node above it leaves.
+    pub(crate) fn leaving_runs(&self, ident: &str) -> Option<LeavingRuns> {
+        let ghost = self.ghosts.iter().find(|ghost| &*element_root(&ghost.node).ident == ident)?;
+        Some(LeavingRuns { props: ghost.props.clone(), stack: ghost.stack.clone(), effect: ghost.effect.clone() })
+    }
+
+    /// Takes the runs with which the root `ident` of this surface leaves. The ghost is in the tree of the parent, so without
+    /// them a popup that returns while it leaves would jump to its values at rest (ADR 0077).
+    pub(crate) fn leave(&mut self, ident: &str, runs: LeavingRuns) {
+        self.nodes.insert(ident.to_string(), runs.props);
+        if let Some(stack) = runs.stack {
+            self.stacks.insert(ident.to_string(), stack);
+        }
+        if let Some(effect) = runs.effect {
+            self.stacks.insert(effect_ident(ident), effect);
+        }
+    }
+
     /// The number of ghosts in the tree after the last `step` or `advance` (#143).
     pub(crate) fn ghosts(&self) -> usize {
         self.ghosts.len()
@@ -1262,7 +1289,8 @@ impl Motion {
                 if let Some(stack) = ghost.stack {
                     self.stacks.insert(element_root(&ghost.node).ident.to_string(), stack);
                 }
-                self.nodes.insert(ghost.node.ident.to_string(), ghost.props);
+                // The runs are the element's, also when the ghost is the component that builds it.
+                self.nodes.insert(element_root(&ghost.node).ident.to_string(), ghost.props);
             }
             self.ghosts = gone;
         }

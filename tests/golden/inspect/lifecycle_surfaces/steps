@@ -52,3 +52,22 @@ e_out: inspect --socket {socket} --json tree surface=panel-5
 settle
 e_end: inspect --socket {socket} --json tree
 e_find: inspect --socket {socket} --json find id=item
+# A panel and a component's panel that come back while they leave.
+inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/0
+settle
+inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/0
+advance 100ms
+inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/0
+advance 50ms
+a_back: inspect --socket {socket} --json tree surface=panel-6
+settle
+a_back_end: inspect --socket {socket} --json tree surface=panel-6
+inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/4
+settle
+inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/4
+advance 100ms
+inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/4
+advance 100ms
+e_back: inspect --socket {socket} --json tree surface=panel-7
+settle
+e_back_end: inspect --socket {socket} --json tree surface=panel-7

@@ -82,3 +82,16 @@ step:e_out #menu computed.opacity = 0.2244
 step:e_end #menu . = absent
 step:e_end #hint . = absent
 step:e_find . matches = []
+
+# A panel that comes back while it leaves glides from what it shows (ADR 0077): it is at 50 px and red after 100 of 200 ms, and
+# 50 ms later it has done a quarter of the way back, Linear(200ms). It does not jump to its place at rest.
+step:a_back #panel_a exiting = absent
+step:a_back #panel_a animations[0].kind = "starting"
+step:a_back #panel_a painted.x = 37.5
+step:a_back #panel_a paint_run.mode = "glide"
+step:a_back_end #panel_a painted = absent
+step:a_back_end #panel_a animations = absent
+# The same for a panel that a component builds: from 0.2244 at half of its Ease(200ms), 0.7756 of the way to 1 at 100 ms.
+step:e_back #menu exiting = absent
+step:e_back #menu computed.opacity = 0.826
+step:e_back_end #menu computed.opacity = 1.0

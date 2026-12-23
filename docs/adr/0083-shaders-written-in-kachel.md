@@ -203,3 +203,16 @@ Status of the build (decided by Claude, for review):
   The change of the two files to functions costs about 2 ms on the interpreter and nothing measurable on the JIT. A bar without
   Kachel shaders compiles about as fast as with M7. The first Kachel shaders of the bar (the demos of #191 to #195) cost about
   30 ms on both backends; #198 looks at where they go. The stripped binary has 32.2 MB, against 30.8 MB for M7.
+
+## Built (#197)
+Status of the build (decided by Claude, for review):
+- `examples/paper` is the demo: a strip of paper per output (the focused window and the clock), a calendar and a window list as
+  notes. Every graphic is a Kachel function of `paper.kl`, built from `math.noise`: `sheet`, `underline`, `ring` and the
+  effect `note`. There is no picture file.
+- A note is a popup with `effect = Shader(note, {open, tear, seed}, {margin = 40px})`: `starting` glides `open` from 0 in
+  320 ms (it unfolds), `exiting` glides `tear` to 1 in 700 ms (it tears, drifts apart, tilts and fades). The tilt is smaller
+  for a tall note, so that its halves stay in the margin.
+- A popup or a panel that came back while it left jumped to its values at rest. It now glides from what it shows (ADR 0077).
+- Nothing is drawn at rest: no shader of the example reads `time`.
+- Tests: `inspect/paper` (scene, look, tear, return, rest, the window list) and `inspect/lifecycle_surfaces` (a panel that
+  returns, also one that a component builds).

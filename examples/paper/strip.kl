@@ -1,0 +1,49 @@
+import "kachel/niri"
+import "std/array"
+import "std/option"
+import "std/str"
+import "std/time"
+
+-- The text of a window: its title; without one its app_id; without that "Untitled".
+fn window_name(w: niri.Window): string
+  let title = str.trim(option.unwrap_or(w.title, ""))
+  let app = str.trim(option.unwrap_or(w.app_id, ""))
+  if not str.is_empty(title) then title else if not str.is_empty(app) then app else "Untitled" end end
+end
+
+-- The name of the focused window, or "Windows" when none has the focus.
+fn focused_name(windows: [niri.Window]): string
+  match windows |> array.find(fn(w) w.is_focused end)
+    Some(w) => window_name(w)
+    None => "Windows"
+  end
+end
+
+-- A word on the strip that opens a note: underlined by hand while the pointer is over it or its note is open.
+component Word({name, text, marked, act})
+  Box {
+    id = name, padding_x = 8px, height = 26px, align = Center, max_width = 420px, on_click = act,
+    paint = [Shader(underline, {ink = if marked then #8c2f1fff else #8c2f1f00 end, seed = 4.0})] ~ Ease(160ms),
+    hover = { paint = [Shader(underline, {ink = #8c2f1fff, seed = 4.0})] },
+    Text { text = text, min_width = 0px, shrink = 1 },
+  }
+end
+
+-- The strip of one output: the windows on the left, the clock on the right. Its lower edge is torn; the other sides are
+-- the edges of the screen.
+component Strip({output})
+  state windows_open = false
+  state calendar_open = false
+  Row {
+    padding_x = 14px, padding_bottom = 6px, justify = Between, align = Center, size = 14px, color = #3a2817ff,
+    paint = [Shader(sheet, {seed = 1.0, rough = vec4(0.0, 0.0, 1.0, 0.0), folds = 0.0})],
+    Box {
+      Word { name = "windows", text = focused_name(niri.windows), marked = windows_open, act = fn() windows_open = true end },
+      if windows_open then WindowNote { output = output, close = fn() windows_open = false end } end,
+    },
+    Box {
+      Word { name = "clock", text = time.format(time.now(1s), "%H:%M"), marked = calendar_open, act = fn() calendar_open = true end },
+      if calendar_open then CalendarNote { close = fn() calendar_open = false end } end,
+    },
+  }
+end
