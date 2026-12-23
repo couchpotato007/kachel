@@ -66,6 +66,12 @@ A surface that did not change and does not move is not drawn and not listed:
 
 ```
 {"t":1234,"wall_us":812.4,"cpu_us":640.1,"present_us":35.2,"surfaces":[{"name":"bar-DP-1","layout":"reused","presented":false,"nodes":0},{"name":"panel-1","layout":"full","presented":true,"nodes":3}]}
+
+Each surface entry also has `"texture"`: how its panel was drawn as a texture (M7-05, ADR 0078). `none` means the frame
+draws the panel as it always did (no motion, or a motion other than a slide of its `translate_x`, `translate_y` or
+`opacity` at 0 or 1). `drawn` means the content of the panel was painted once into a layer (a new one, because the
+content changed or the slide started), and `moved` means the same layer is moved by the frame: its content did not
+change. Bars are always `none`. The first frame after a slide is `none`, and the GPU frees the layer then.
 ```
 
 Without the variable nothing is timed. A file that cannot be written prints W0016 once and the run goes on without the log.

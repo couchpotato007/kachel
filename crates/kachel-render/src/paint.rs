@@ -3,6 +3,7 @@
 //! bundled font. Positions and sizes are logical pixels; the list's scale multiplies them when a backend draws.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use cosmic_text::{Attrs, Buffer, CacheKeyFlags, Family, FontSystem, Metrics, Shaping, Weight, Wrap};
 
@@ -88,8 +89,15 @@ impl Measure {
     }
 }
 
-/// One recorded drawing command, in logical pixels.
+/// A list drawn into a texture of its own, of the size and scale of the surface that draws it (ADR 0078, M7-05). The
+/// same `Arc` is drawn once while it is alive: the GPU keeps its texture until the last `Arc` is dropped.
 #[derive(Debug, Clone, PartialEq)]
+pub struct Layer {
+    pub list: DrawList,
+}
+
+/// One recorded drawing command, in logical pixels.
+#[derive(Debug, Clone)]
 pub enum Command {
     /// A filled rectangle `[x, y, w, h]` with corners of `radius`.
     Rect { rect: [f32; 4], radius: f32, color: [u8; 4] },
@@ -103,6 +111,40 @@ pub enum Command {
     /// A linear gradient of the rectangle `rect` with corners of `radius`, in `direction` (0 up, clockwise, 0 to 7, see
     /// `gpu`), through the colour `stops` (position from 0 to 1, straight RGBA), mixed in OKLab (ADR 0070).
     Gradient { rect: [f32; 4], radius: f32, direction: u8, stops: Vec<(f32, [u8; 4])> },
+    /// The layer `layer` drawn at `offset` (device pixels, whole pixels) with `opacity` (0 to 1), blended over what is
+    /// drawn before it. Two layers are equal when they are the same `Arc`, or when their lists are equal.
+    Layer { layer: Arc<Layer>, offset: [i32; 2], opacity: f32 },
+}
+
+impl PartialEq for Command {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Command::Rect { rect: a, radius: ra, color: ca }, Command::Rect { rect: b, radius: rb, color: cb }) => {
+                a == b && ra == rb && ca == cb
+            }
+            (
+                Command::Border { rect: a, radius: ra, widths: wa, color: ca },
+                Command::Border { rect: b, radius: rb, widths: wb, color: cb },
+            ) => a == b && ra == rb && wa == wb && ca == cb,
+            (
+                Command::Text { text: ta, x: xa, y: ya, size: sa, weight: wa, color: ca },
+                Command::Text { text: tb, x: xb, y: yb, size: sb, weight: wb, color: cb },
+            ) => ta == tb && xa == xb && ya == yb && sa == sb && wa == wb && ca == cb,
+            (
+                Command::Shadow { rect: a, radius: ra, x: xa, y: ya, blur: ba, spread: pa, color: ca },
+                Command::Shadow { rect: b, radius: rb, x: xb, y: yb, blur: bb, spread: pb, color: cb },
+            ) => a == b && ra == rb && xa == xb && ya == yb && ba == bb && pa == pb && ca == cb,
+            (
+                Command::Gradient { rect: a, radius: ra, direction: da, stops: sa },
+                Command::Gradient { rect: b, radius: rb, direction: db, stops: sb },
+            ) => a == b && ra == rb && da == db && sa == sb,
+            (
+                Command::Layer { layer: a, offset: oa, opacity: pa },
+                Command::Layer { layer: b, offset: ob, opacity: pb },
+            ) => oa == ob && pa == pb && (Arc::ptr_eq(a, b) || **a == **b),
+            _ => false,
+        }
+    }
 }
 
 /// What a surface paints: its size in device pixels, its scale, its background (straight RGBA) and the commands in paint
@@ -176,6 +218,12 @@ impl<'a> Painter<'a> {
     /// colour `stops` (position from 0 to 1, straight RGBA) (ADR 0070).
     pub fn gradient(&mut self, rect: [f32; 4], radius: f32, direction: u8, stops: &[(f32, [u8; 4])]) {
         self.list.commands.push(Command::Gradient { rect, radius, direction, stops: stops.to_vec() });
+    }
+
+    /// Records `layer` drawn at `offset` (device pixels) with `opacity` (0 to 1) (ADR 0078, M7-05). The layer's list
+    /// has the size and scale of this surface.
+    pub fn layer(&mut self, layer: Arc<Layer>, offset: [i32; 2], opacity: f32) {
+        self.list.commands.push(Command::Layer { layer, offset, opacity });
     }
 
     /// The recorded list of commands.

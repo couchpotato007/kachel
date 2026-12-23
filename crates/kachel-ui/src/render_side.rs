@@ -16,7 +16,7 @@ use crate::backend::{BackendEvent, Display, PanelDesc, PopupDesc, SurfaceBackend
 use crate::frame_log::{thread_cpu_us, FrameLog};
 use crate::message::{BarChange, BarId, Commit, KeyPress, ToProgram, ToRender};
 use crate::positioner;
-use crate::render_tree::{Drawn, Exit, Reason, RenderTree};
+use crate::render_tree::{Drawn, Exit, Reason, RenderTree, TextureUse};
 use crate::{popup_size, same_popup_size, Align, Bounds, Kind, Node, NodeData, Placement};
 
 mod input;
@@ -405,6 +405,7 @@ impl<B: SurfaceBackend> RenderSide<B> {
         // The surfaces of the last generation that this one did not reopen (ADR 0034).
         for kept in std::mem::take(&mut self.carried) {
             self.backend.close(kept.id);
+            self.backend.free_layers();
         }
         // The dismissals that the program has handled: a popup that is still there can be dismissed again.
         for open in &mut self.open {
@@ -461,6 +462,7 @@ impl<B: SurfaceBackend> RenderSide<B> {
         let open = self.open.remove(at);
         self.remove_popups(open.id);
         self.backend.close(open.id);
+        self.backend.free_layers();
         self.forget_surface(open.id, &open.name);
         self.kept.remove(&bar);
         self.due.remove(&bar);
@@ -874,7 +876,7 @@ impl<B: SurfaceBackend> RenderSide<B> {
         let touched = open.view.touched();
         if unchanged {
             if let Some(log) = self.frame_log.as_mut() {
-                log.drawn(&open.name, pass, false, touched);
+                log.drawn(&open.name, pass, false, touched, drawn.texture.name());
             }
             return Some(false);
         }
@@ -897,7 +899,7 @@ impl<B: SurfaceBackend> RenderSide<B> {
                 open.frame = None;
                 open.must_present = false;
                 if let Some(log) = self.frame_log.as_mut() {
-                    log.drawn(&open.name, pass, true, touched);
+                    log.drawn(&open.name, pass, true, touched, drawn.texture.name());
                 }
                 Some(true)
             }
@@ -942,7 +944,16 @@ impl<B: SurfaceBackend> RenderSide<B> {
         let open = &mut self.open[index];
         let (desc, origin) = (open.desc.clone(), open.origin);
         open.view.show(drawn);
+        self.free_after_show(index);
         self.sync_popups(id, desc, origin, requests);
+    }
+
+    /// Frees the layer textures that are gone after the frame of the surface at `index` was shown: a frame that draws
+    /// no layer leaves none behind (M7-05).
+    fn free_after_show(&mut self, index: usize) {
+        if self.open[index].view.texture() == TextureUse::None {
+            self.backend.free_layers();
+        }
     }
 
     /// Closes the popup `id` and the popups of it (#118).
@@ -952,6 +963,7 @@ impl<B: SurfaceBackend> RenderSide<B> {
         if let Some(at) = self.open.iter().position(|open| open.id == id) {
             let open = self.open.remove(at);
             self.backend.close(open.id);
+            self.backend.free_layers();
             self.forget_surface(open.id, &open.name);
         }
     }
@@ -1045,6 +1057,7 @@ impl<B: SurfaceBackend> RenderSide<B> {
             let requests = popups_of(&drawn.node, width, height, true);
             let (id, origin, desc) = (open.id, open.origin, open.desc.clone());
             open.view.show(drawn);
+            self.free_after_show(at);
             // The popups of the surface are drawn after it, whenever it is drawn (#118).
             self.sync_popups(id, desc, origin, requests);
             self.release_nodes(bar);
@@ -1121,6 +1134,7 @@ impl<B: SurfaceBackend> RenderSide<B> {
                     return self.bar_running(bar);
                 }
                 self.open[at].view.show(drawn);
+                self.free_after_show(at);
             }
             None if self.open[at].view.motion().has_child_runs() => {
                 let open = &mut self.open[at];

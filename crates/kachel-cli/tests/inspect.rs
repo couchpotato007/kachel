@@ -407,9 +407,22 @@ fn the_frame_log_names_the_sliding_panel_and_adds_no_line_while_nothing_moves() 
                     surface["presented"].is_boolean(),
                     "{backend}: each surface says whether it was presented: {line}"
                 );
+                assert!(
+                    matches!(surface["texture"].as_str(), Some("none" | "drawn" | "moved")),
+                    "{backend}: each surface says how its panel was drawn as a texture: {line}"
+                );
             }
         }
         assert!(lines.iter().any(|line| presents(line, "panel-1")), "{backend}: a frame of the slide names panel-1");
+        // The panel moves as a texture (M7-05): the first frame of the slide draws it, the frames after it move it.
+        let textures: Vec<&str> = lines
+            .iter()
+            .flat_map(|line| line["surfaces"].as_array().into_iter().flatten())
+            .filter(|surface| surface["name"] == "panel-1")
+            .filter_map(|surface| surface["texture"].as_str())
+            .collect();
+        assert_eq!(textures.first(), Some(&"drawn"), "{backend}: the slide draws the panel first: {textures:?}");
+        assert!(textures.contains(&"moved"), "{backend}: the slide moves the texture: {textures:?}");
 
         // Let the slide end: then nothing animates, and a second advance writes no line.
         assert!(shell.inspect(&["clock.advance", "by=1000"]).status.success(), "{backend}: the clock advances");

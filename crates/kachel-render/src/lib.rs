@@ -193,6 +193,16 @@ pub fn with_gpu<R>(
     })
 }
 
+/// Frees the layer textures of the GPU of this thread that are gone (ADR 0078, M7-05). It makes no GPU: a thread
+/// that has drawn nothing has no textures to free.
+pub fn free_layers() {
+    GPU.with(|slot| {
+        if let Some(Ok(gpu)) = slot.borrow_mut().as_mut() {
+            gpu.free_layers();
+        }
+    });
+}
+
 /// The bundled faces (DejaVu Sans regular and bold, see `fonts/LICENSE`). They are the only fonts the renderer loads.
 pub const FONT_DATA: &[u8] = include_bytes!("../fonts/DejaVuSans.ttf");
 /// The bold face of the bundled family (weight 700, ADR 0033).
