@@ -30,6 +30,35 @@ fn grow(n: int, acc: Vec2): Vec2
   if n == 0 then acc else grow(n - 1, acc + vec2(1.0, 0.5)) end
 end
 
+-- A number that is still open beside a vector is a `float` (ADR 0084): `k` is inferred as `float`.
+fn scale(v: Vec2, k)
+  v * k
+end
+
+fn lead(k, v: Vec2)
+  k * v
+end
+
+fn shrink(v: Vec2, k)
+  v / k
+end
+
+-- An open left operand of `/` beside a vector keeps the old rule: it is the vector (`k: Vec2`).
+fn over(k, v: Vec2)
+  k / v
+end
+
+-- An annotated parameter is a vector, so the product is a vector times a vector.
+fn stretch(v: Vec2, k: Vec2): Vec2
+  v * k
+end
+
+-- Each operand of a mixed operator is evaluated once, left to right.
+fn noisy(tag: string, x: float): float
+  print("eval {tag}")
+  x
+end
+
 fn mark_y(m: Mark): float
   match m
     Point(v) => v.y
@@ -119,4 +148,26 @@ pub fn main()
   print("while product = {show(w)}")
   print("remainder = {show(r % vec4(3.0, 3.0, 3.0, 3.0))}")
   print("negated swizzle = {show(-r.wzyx)}")
+
+  -- A vector beside a float (ADR 0084), also in compound assignment and in a field of a record.
+  print("scaled = {show(scale(p, 2.0))}")
+  print("lead = {show(lead(2.0, p))}")
+  print("times = {show(2.0 * p)}")
+  print("same = {show(p * 2.0)}")
+  print("divided = {show(q / 2.0)}")
+  print("shrunk = {show(shrink(p, 4.0))}")
+  print("over = {show(over(vec2(8.0, 4.0), p))}")
+  print("stretched = {show(stretch(p, vec2(2.0, 3.0)))}")
+  var m = vec2(1.0, 2.0)
+  m *= 3.0
+  m /= 2.0
+  print("compound = {show(m)}")
+  let order = noisy("left", 2.0) * vec2(noisy("right", 1.0), 1.0)
+  print("order = {show(order)}")
+  var sh3 = sh
+  sh3.pos *= 2.0
+  sh3.tint /= 2.0
+  print("record pos = {show(sh3.pos)}")
+  print("record tint = {show(sh3.tint)}")
+  print("record original = {show(sh.pos)}")
 end

@@ -4,3 +4,20 @@ mixed.kl:5:26: error[E0301]: expected Vec2, found Vec3
 mixed.kl:6:29: error[E0301]: expected Vec2, found Vec3
   label at 6:24: Vec2 expected because of this operand
   note: both sides must be the same vector type: `Vec2` and `Vec3` do not mix
+mixed.kl:11:9: error[E0301]: expected float, found Vec2
+  label at 11:3: a number, not a vector
+  note: a number is not divided by a vector: write the vector first, `vec2(1.0, 1.0) / v`
+mixed.kl:20:12: error[E0301]: expected float, found Vec2
+  label at 15:19: float expected because of this parameter
+  note: a number beside a vector is a `float`; where a vector is meant, write the type, for example `tint: Vec4`
+mixed.kl:25:7: error[E0301]: expected Vec2, found int
+  label at 25:3: Vec2 expected because of this operand
+  note: int and float are never converted implicitly
+  fix: write 2.0
+mixed.kl:29:7: error[E0301]: expected Length, found int
+  label at 29:3: Length expected because of this operand
+mixed.kl:34:7: error[E0301]: expected Vec2, found Length
+  label at 34:3: Vec2 expected because of this operand
+mixed.kl:40:8: error[E0301]: expected float, found Vec2
+  label at 40:3: float expected because of this operand
+  note: a number beside a vector is a `float`; where a vector is meant, write the type, for example `tint: Vec4`

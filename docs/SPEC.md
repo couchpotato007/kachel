@@ -487,8 +487,9 @@ ADR 0083 and 0084, with the details in both; spec issue #184.
   `match`, `while`, `for` over `range` and calls. Strings, arrays, maps, enums with payload, closures as values, recursion, `try`, `panic`,
   `state` and services are refused with a diagnostic at the code.
 - **On the CPU** the same function is an ordinary one and can be tested with `kachel test`; `float` has 64 bits there and 32 on the GPU.
-- **Vectors.** `Vec2`, `Vec3`, `Vec4` of `float` are types of the whole language, with components and swizzles. `Vec * float`, `float * Vec` and
-  `Vec / float` are allowed. The functions, `math.noise` among them, are in `std/math`.
+- **Vectors.** `Vec2`, `Vec3`, `Vec4` of `float` are types of the whole language, with components and swizzles.
+  `Vec * float`, `float * Vec` and `Vec / float` are allowed; `float / Vec` is E0301 (ADR 0084). The functions,
+  `math.noise` among them, are in `std/math`.
 - **Popups.** `effect` is allowed on a `Popup`; its surface grows by `margin`, and a press in the margin counts as outside.
 
 ## 11. Tooling and agent interfaces

@@ -40,6 +40,28 @@ arithmetic operators want the same type on both sides. The guiding principle ask
 - **Diagnostics.** E0341 for a component or a swizzle the vector does not have; E0342 for a wrong number of components;
   E0343 for a maker used as a value or a swizzle assigned. Two vectors of different sizes are E0301 with a note.
 
+### Mixed operands decided in #189 (M8-05), proposed
+- **The rule** is in `numeric` (sema) and decides by what is known at that place, left to right. For `*` and `/` only:
+
+  | left | right | `*` | `/` |
+  |---|---|---|---|
+  | `Vec` | `float` | `Vec` | `Vec` |
+  | `float` | `Vec` | `Vec` | E0301 |
+  | `Vec` | open | the open right operand is `float`; `Vec` | the same |
+  | open | `Vec` | the open left operand is `float`; `Vec` | the open left operand is `Vec` (as before) |
+  | `Vec` | `Vec` | equal types (as in #188) | equal types |
+
+  Everything else keeps the rule it had: `+ - %` want equal types, and two open operands stay one type with `num`. A
+  program without vectors infers the same types as before (goldens of `check`, `query` and `annotate`).
+- **A compound assignment** (`v *= f`, `v /= f`) has a vector target and a `float` or open value. An open target with a
+  vector value becomes that vector; a `float` target with a vector value is an error.
+- **Messages.** A vector beside an `int` is E0301 with the note and fix of the int/float pair (`2` becomes `2.0`). A
+  `float` beside a vector anywhere is E0301 with the note "a number beside a vector is a `float`; where a vector is
+  meant, write the type". `1.0 / v` is E0301 with the note to write `vec2(1.0, 1.0) / v`.
+- **Runtime.** A mixed operation is the ordinary `Binary` of the typed program, with one `float` operand that every
+  component of the vector takes. Each operand is evaluated once, left to right, on both backends.
+
 ## Consequences
-- Inference gets a rule for mixed operands that depends on what is known; an error there must say how to annotate.
+- Inference gets a rule for mixed operands that depends on what is known (the table above); an error there says how to
+  annotate.
 - Both execution backends and the generated WGSL implement the same functions; the golden cases compare them within a tolerance.

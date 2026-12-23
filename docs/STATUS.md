@@ -99,7 +99,9 @@ now E0014.
 #187 (M8-03): `record` also answers the course of the elements that change (`course`: box, opacity and shader arguments at each
 frame), records a fixed time with `for=2s`, leaves out the picture with `png=false`, and is a tool of `kachel mcp`.
 #188 (M8-04): `Vec2`, `Vec3`, `Vec4` in the whole language (guide `vectors.md`, ADR 0084 "Details", E0341 to E0343, goldens
-`run/vectors`, `inspect/vector_state`). An assignment to a part of a `state` (`rec.x = 1.0`) now reaches the state. Next: #189.
+`run/vectors`, `inspect/vector_state`). An assignment to a part of a `state` (`rec.x = 1.0`) now reaches the state.
+#189 (M8-05): `Vec * float`, `float * Vec` and `Vec / float`; an open operand beside a vector is a `float` (ADR 0084 "Mixed
+operands"). Next: #190.
 
 ## M1 and M2 done
 M2 "First bar" (spec issue #16, tickets #17–#32) is done and merged into `main` (PR #33, integration branch `m2-first-bar`;

@@ -548,10 +548,10 @@ impl Gen {
         }
     }
 
-    /// A vector of `n` components: an operator on two of its type, its negation, a swizzle of a `Vec4`, or a maker of
-    /// `float`s (ADR 0084).
+    /// A vector of `n` components: an operator on two of its type, a vector beside a `float`, its negation, a swizzle
+    /// of a `Vec4`, or a maker of `float`s (ADR 0084).
     fn vector(&mut self, n: u8, depth: u32) -> Expr {
-        match self.rng.below(4) {
+        match self.rng.below(5) {
             0 => {
                 self.constructs.insert("vec_arith");
                 let op = *self.rng.pick(&["+", "-", "*", "/"]);
@@ -567,6 +567,17 @@ impl Gen {
                 let letters: String =
                     (0..n).map(|_| "xyzw".chars().nth(self.rng.below(4) as usize).expect("a letter")).collect();
                 Expr::Field(Box::new(self.expr(&Ty::Vec(4), depth - 1)), letters)
+            }
+            3 => {
+                // A vector beside a `float`: `vector * float`, `float * vector` or `vector / float` (ADR 0084).
+                self.constructs.insert("vec_mixed");
+                let vector = self.expr(&Ty::Vec(n), depth - 1);
+                let float = self.expr(&Ty::Float, depth - 1);
+                match self.rng.below(3) {
+                    0 => Expr::Bin("*", Box::new(vector), Box::new(float)),
+                    1 => Expr::Bin("*", Box::new(float), Box::new(vector)),
+                    _ => Expr::Bin("/", Box::new(vector), Box::new(float)),
+                }
             }
             _ => self.maker(n, depth),
         }
