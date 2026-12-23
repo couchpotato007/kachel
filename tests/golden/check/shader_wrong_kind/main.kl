@@ -1,0 +1,8 @@
+-- E0340: an `effect` file is not a paint, and a file with both functions is neither.
+component Effect()
+  Box { paint = [Shader("effect_only.wgsl", {strength = 0.5})] }
+end
+
+component Both()
+  Box { paint = [Shader("both.wgsl", {strength = 0.5})] }
+end

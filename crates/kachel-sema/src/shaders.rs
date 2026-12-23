@@ -1,0 +1,82 @@
+//! The shader files of an analysis (M7, ADR 0079). A `Shader(PATH, PARAMS)` names a `.wgsl` file relative to the
+//! project root; the file is read and compiled once per analysis, whatever the number of calls that name it. Its
+//! diagnostics (E0337, E0340) are reported in the `.wgsl` file, once; a file that cannot be read is E0336 at the call,
+//! which the checker reports.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Component, Path};
+use std::sync::Arc;
+
+use kachel_diag::{span_of, Diagnostic, Severity};
+use kachel_shader::{Compiled, ErrorKind, Use};
+
+use crate::load::{join_display, normal_path};
+
+/// Why a shader file could not be used at a call.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum FileFail {
+    /// The file cannot be read: E0336, the reason is the text of the error.
+    Read(String),
+    /// The file is read but is not a valid shader; its diagnostic is already reported in the file.
+    Invalid,
+}
+
+/// The shader files of one analysis, by the path as written in `Shader(PATH)`.
+#[derive(Default)]
+pub(crate) struct ShaderFiles {
+    /// The result of each file, read at its first call.
+    results: BTreeMap<String, Result<Arc<Compiled>, FileFail>>,
+    /// The diagnostics of the `.wgsl` files (E0337, E0340), one per file.
+    pub diags: Vec<Diagnostic>,
+}
+
+impl ShaderFiles {
+    /// The compiled file at `path` (relative to `root`, the project root), read and checked on the first request.
+    /// `root_display` is the display path of the project root, for the diagnostics of the file.
+    pub(crate) fn get(&mut self, root: &Path, root_display: &str, path: &str) -> Result<Arc<Compiled>, FileFail> {
+        if let Some(done) = self.results.get(path) {
+            return done.clone();
+        }
+        let result = self.load(root, root_display, path);
+        self.results.insert(path.to_string(), result.clone());
+        result
+    }
+
+    fn load(&mut self, root: &Path, root_display: &str, path: &str) -> Result<Arc<Compiled>, FileFail> {
+        // An absolute path, or one that leaves the project root with `..`, is never read (E0336 at the call).
+        let inside = Path::new(path).components().all(|c| matches!(c, Component::Normal(_) | Component::CurDir));
+        if !inside {
+            return Err(FileFail::Read("the path must be relative to the project root and stay in it".into()));
+        }
+        let text = fs::read(root.join(path))
+            .map_err(|e| FileFail::Read(e.to_string()))
+            .and_then(|b| String::from_utf8(b).map_err(|_| FileFail::Read("not valid UTF-8".into())))?;
+        match kachel_shader::compile(&text, Use::Paint) {
+            Ok(compiled) => Ok(Arc::new(compiled)),
+            Err(e) => {
+                let code = match e.kind {
+                    ErrorKind::Wgsl => "E0337",
+                    ErrorKind::WrongKind => "E0340",
+                };
+                let file = join_display(&[root_display, &normal_path(path)]);
+                self.diags.push(Diagnostic {
+                    code: code.into(),
+                    severity: Severity::Error,
+                    message: e.message,
+                    file,
+                    span: span_of(&text, e.range),
+                    labels: vec![],
+                    notes: vec![],
+                    fixes: vec![],
+                });
+                Err(FileFail::Invalid)
+            }
+        }
+    }
+
+    /// The compiled files that passed, by the path as written.
+    pub(crate) fn compiled(&self) -> BTreeMap<String, Arc<Compiled>> {
+        self.results.iter().filter_map(|(p, r)| r.as_ref().ok().map(|c| (p.clone(), c.clone()))).collect()
+    }
+}

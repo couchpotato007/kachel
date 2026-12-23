@@ -6,12 +6,17 @@
 use crate::exhaust::{self, Pat, Sig, BOOL};
 use crate::load::SourceFile;
 use crate::nodes::{visit_item, visit_test, Node};
+use crate::shaders::{FileFail, ShaderFiles};
 use crate::types::Ty;
+use crate::ShaderCall;
 use crate::{elements, Annotation, Builtin, ElementRef, ItemText, JsonEnum, JsonSchema, JsonShape, Model, Res, Texts};
 use kachel_diag::{span_of, Diagnostic, Edit, Fix, Label, Severity};
+use kachel_shader::ParamTy;
 use kachel_syntax::ast::*;
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ops::Range;
+use std::path::Path;
 
 /// Where a label or a fix edit is: a file of the package being checked, or a file of an imported
 /// package (`Other(package index, file index)`).
@@ -210,6 +215,10 @@ pub(crate) struct PackageIn<'a> {
     /// The global id of the package's first item.
     pub base: usize,
     pub intrinsics: &'a [IntrinsicIn],
+    /// The shader files of the analysis, and the project root they are relative to, with its display path (ADR 0079).
+    pub shaders: &'a RefCell<ShaderFiles>,
+    pub shader_root: &'a Path,
+    pub shader_root_display: &'a str,
 }
 
 /// The output of the checker for one package.
@@ -732,6 +741,10 @@ pub(crate) fn check_package(input: &PackageIn) -> PackageOut {
         own_enums: Vec::new(),
         prelude: input.prelude,
         filled: HashMap::new(),
+        shaders: input.shaders,
+        shader_root: input.shader_root,
+        shader_root_display: input.shader_root_display,
+        shader_calls: HashMap::new(),
         sigs: HashMap::from([(BOOL, vec![("false".to_string(), 0), ("true".to_string(), 0)])]),
         type_env: Vec::new(),
         aliases: Vec::new(),
@@ -784,7 +797,19 @@ pub(crate) fn check_package(input: &PackageIn) -> PackageOut {
     let export = c.export();
     let texts = c.texts(input.asts, &export.enums);
     let filled = std::mem::take(&mut c.filled);
-    let model = Model { types, res: c.res.clone(), init_order, texts, json, components, states, state_types, filled };
+    let shader_calls = std::mem::take(&mut c.shader_calls);
+    let model = Model {
+        types,
+        res: c.res.clone(),
+        init_order,
+        texts,
+        json,
+        components,
+        states,
+        state_types,
+        filled,
+        shader_calls,
+    };
     PackageOut {
         diags: c.diags,
         model,
@@ -1177,6 +1202,12 @@ struct Checker<'a> {
     prelude: Option<usize>,
     /// Per options record literal (its node id): the defaults it leaves out (M6, ADR 0076).
     filled: HashMap<NodeId, Vec<(String, elements::OptionDefault)>>,
+    /// The shader files of the analysis, the project root they are relative to and its display path (ADR 0079).
+    shaders: &'a RefCell<ShaderFiles>,
+    shader_root: &'a Path,
+    shader_root_display: &'a str,
+    /// Per `Shader(...)` call that is valid (its node id): the file, and the parameters in the file's order.
+    shader_calls: HashMap<NodeId, ShaderCall>,
     /// The constructors of every enum a pattern has named, by global id (for exhaustiveness).
     sigs: HashMap<usize, Sig>,
     /// The type parameters in scope while the payload of an enum is annotated: name and type variable.
@@ -3597,6 +3628,9 @@ impl<'a> Checker<'a> {
         let bare = Ident { name: name.to_string(), span: e.span.clone() };
         match self.resolve_variant(None, &bare) {
             Ok(Some((en, tag))) => {
+                if self.shader_not_called(e, en.global, tag) {
+                    return self.fresh();
+                }
                 self.res[e.id.0 as usize] = Some(Res::Variant { enum_id: en.global, tag });
                 let scheme = en.variants[tag].scheme.clone();
                 return self.instantiate_foreign(&scheme);
@@ -3698,6 +3732,9 @@ impl<'a> Checker<'a> {
     fn variant_value(&mut self, e: &Expr, qual: Option<&Ident>, name: &Ident) -> Ty {
         match self.resolve_variant(qual, name) {
             Ok(Some((en, tag))) => {
+                if self.shader_not_called(e, en.global, tag) {
+                    return self.fresh();
+                }
                 self.res[e.id.0 as usize] = Some(Res::Variant { enum_id: en.global, tag });
                 let scheme = en.variants[tag].scheme.clone();
                 self.instantiate_foreign(&scheme)
@@ -4377,6 +4414,216 @@ impl<'a> Checker<'a> {
         t
     }
 
+    /// Whether a variant is `Shader` of the prelude's `Paint` (M7, ADR 0079).
+    fn is_shader_variant(&self, enum_id: usize, tag: usize) -> bool {
+        self.prelude_export()
+            .and_then(|p| p.enums.iter().find(|e| e.global == enum_id))
+            .is_some_and(|en| en.name == "Paint" && en.variants.get(tag).is_some_and(|v| v.name == "Shader"))
+    }
+
+    fn is_shader_callee(&self, callee: &Expr) -> bool {
+        match self.res[callee.id.0 as usize].clone() {
+            Some(Res::Variant { enum_id, tag }) => self.is_shader_variant(enum_id, tag),
+            _ => false,
+        }
+    }
+
+    /// `Shader` written without a call is E0339: a shader is made by `Shader(PATH, PARAMS)`. Returns whether it was
+    /// reported: the value of such a name is then open, so no type error follows it.
+    fn shader_not_called(&mut self, e: &Expr, enum_id: usize, tag: usize) -> bool {
+        let called = matches!(self.calling, Some((_, callee)) if callee == e.id);
+        if !called && self.is_shader_variant(enum_id, tag) {
+            self.error(
+                "E0339",
+                "`Shader` is written as a call: `Shader(\"file.wgsl\", {...})`".into(),
+                e.span.clone(),
+                vec![],
+            );
+            return true;
+        }
+        false
+    }
+
+    /// The `ShaderArg` variant of a parameter whose value has the type `found`: an open type becomes the one the
+    /// parameter takes (a `float` for `f32`). `Err` holds what the parameter takes and what was found.
+    fn shader_arg(
+        &mut self,
+        ty: ParamTy,
+        found: &Ty,
+        span: &Range<usize>,
+    ) -> Result<&'static str, (&'static str, String)> {
+        let (open, accepted, takes): (Ty, Vec<(Ty, &'static str)>, &'static str) = match ty {
+            ParamTy::F32 => {
+                (Ty::Float, vec![(Ty::Float, "FloatArg"), (Ty::Length, "LengthArg")], "a float or a Length")
+            }
+            ParamTy::I32 => (Ty::Int, vec![(Ty::Int, "IntArg")], "an int"),
+            ParamTy::U32 => (Ty::Bool, vec![(Ty::Bool, "BoolArg")], "a bool"),
+            ParamTy::Color => (Ty::Color, vec![(Ty::Color, "ColorArg")], "a Color"),
+        };
+        let shown = self.shallow(found);
+        if matches!(shown, Ty::Var(_)) {
+            let reason = Reason { span: span.clone(), origin: None, desc: "this parameter" };
+            self.unify(&open, &shown, &reason);
+            return Ok(accepted[0].1);
+        }
+        match accepted.iter().find(|(t, _)| *t == shown) {
+            Some((_, variant)) => Ok(variant),
+            None => Err((takes, self.show(&shown))),
+        }
+    }
+
+    /// `Shader(PATH)` or `Shader(PATH, PARAMS)` (M7, ADR 0079). The path is a string literal without interpolation; the
+    /// file is read and checked once per analysis (E0336 at the path when it cannot be read; E0337 and E0340 in the
+    /// file itself); the record is checked against the file's parameters (E0338). The value is a `Paint`. Every
+    /// argument is checked in any case.
+    fn shader_call(&mut self, e: &Expr, paint_ty: Ty, args: &[Expr]) -> Ty {
+        let (path_arg, record) = match args {
+            [path] => (path, None),
+            [path, record] => (path, Some(record)),
+            _ => {
+                self.error(
+                    "E0339",
+                    "`Shader` takes a path and an optional record: `Shader(\"file.wgsl\", {...})`".into(),
+                    e.span.clone(),
+                    vec![],
+                );
+                for a in args {
+                    self.expr(a);
+                }
+                return paint_ty;
+            }
+        };
+        let path = match &path_arg.kind {
+            ExprKind::Str(parts) => match parts.as_slice() {
+                [] => Some(String::new()),
+                [StrPart::Text(text)] => Some(text.clone()),
+                _ => None,
+            },
+            _ => None,
+        };
+        let fields = match record.map(|r| &r.kind) {
+            None => Some(None),
+            Some(ExprKind::Record(fields)) => Some(Some(fields)),
+            Some(_) => None,
+        };
+        let path_bad = path.is_none();
+        let (Some(path), Some(fields)) = (path, fields) else {
+            let at = if path_bad { path_arg.span.clone() } else { record.map_or(e.span.clone(), |r| r.span.clone()) };
+            self.error(
+                "E0339",
+                "`Shader` takes a string literal path and a record literal: `Shader(\"file.wgsl\", {...})`".into(),
+                at,
+                vec![],
+            );
+            for a in args {
+                self.expr(a);
+            }
+            return paint_ty;
+        };
+
+        let names: Vec<&Ident> = fields.into_iter().flatten().map(|f| &f.name).collect();
+        self.check_duplicates(&names, "a shader record");
+        let file = self.shaders.borrow_mut().get(self.shader_root, self.shader_root_display, &path);
+        let compiled = match file {
+            Ok(compiled) => compiled,
+            Err(fail) => {
+                if let FileFail::Read(reason) = fail {
+                    self.error(
+                        "E0336",
+                        format!("cannot read the shader file `{path}`: {reason}"),
+                        path_arg.span.clone(),
+                        vec![],
+                    );
+                }
+                for field in fields.into_iter().flatten() {
+                    self.expr(&field.value);
+                }
+                return paint_ty;
+            }
+        };
+
+        let (arg_enum, arg_names) = self
+            .prelude_export()
+            .and_then(|p| p.enums.iter().find(|en| en.name == "ShaderArg"))
+            .map(|en| (en.global, en.variants.iter().map(|v| v.name.clone()).collect::<Vec<_>>()))
+            .expect("the prelude declares ShaderArg");
+        let names: Vec<String> = compiled.params.iter().map(|p| p.name.clone()).collect();
+        let mut ok = true;
+        let mut chosen: Vec<Option<&'static str>> = vec![None; names.len()];
+        let mut present = vec![false; names.len()];
+        for field in fields.into_iter().flatten() {
+            let found = self.expr(&field.value);
+            let field_name = field.name.name.clone();
+            match names.iter().position(|n| *n == field_name) {
+                None => {
+                    ok = false;
+                    let close = elements::closest_name(&field_name, names.iter().map(String::as_str));
+                    let mut notes = vec![if names.is_empty() {
+                        "the shader takes no parameters".to_string()
+                    } else {
+                        format!("the parameters are {}", names.join(", "))
+                    }];
+                    notes.extend(close.map(|c| format!("did you mean `{c}`?")));
+                    self.push(
+                        "E0338",
+                        format!("the shader has no parameter `{field_name}`"),
+                        field.name.span.clone(),
+                        vec![(field.name.span.clone(), "not a parameter".into())],
+                        notes,
+                        vec![],
+                    );
+                }
+                Some(i) => {
+                    present[i] = true;
+                    let ty = compiled.params[i].ty;
+                    match self.shader_arg(ty, &found, &field.value.span.clone()) {
+                        Ok(variant) => chosen[i] = Some(variant),
+                        Err((takes, found)) => {
+                            ok = false;
+                            self.error(
+                                "E0338",
+                                format!("parameter `{field_name}` takes {takes}, found {found}"),
+                                field.value.span.clone(),
+                                vec![],
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(record) = record {
+            self.types[record.id.0 as usize] = Some(Ty::Unit);
+        }
+        let missing: Vec<&str> = names.iter().zip(&present).filter(|(_, p)| !**p).map(|(n, _)| n.as_str()).collect();
+        if !missing.is_empty() {
+            ok = false;
+            let at = record.map_or(e.span.clone(), |r| r.span.clone());
+            self.error(
+                "E0338",
+                format!(
+                    "the shader is missing the parameter{} {}",
+                    if missing.len() == 1 { "" } else { "s" },
+                    missing.join(", ")
+                ),
+                at,
+                vec![],
+            );
+        }
+        if !ok {
+            return paint_ty;
+        }
+        let args: Vec<(String, usize)> = names
+            .into_iter()
+            .zip(chosen)
+            .map(|(name, variant)| {
+                let variant = variant.expect("every parameter is chosen when the call is ok");
+                (name, arg_names.iter().position(|n| n == variant).expect("the variant is in ShaderArg"))
+            })
+            .collect();
+        self.shader_calls.insert(e.id, ShaderCall { path, args, arg_enum });
+        paint_ty
+    }
+
     /// The options of a call's callee when it is a variant of a prelude enum that takes options (M6, ADR 0076): the variant's
     /// name and its options.
     fn options_callee(&self, callee: &Expr) -> Option<(String, &'static [(&'static str, elements::OptionDefault)])> {
@@ -4757,6 +5004,13 @@ impl<'a> Checker<'a> {
         self.calling = saved;
         if self.paint_items.contains(&e.id.0) {
             self.mark_paint_call_args(callee, args);
+        }
+        if self.is_shader_callee(callee) {
+            let paint = match self.shallow(&callee_ty) {
+                Ty::Fn(_, ret) => *ret,
+                _ => self.fresh(),
+            };
+            return self.shader_call(e, paint, args);
         }
         let options = self.options_callee(callee);
         let arg_tys: Vec<Ty> = match (options, args) {

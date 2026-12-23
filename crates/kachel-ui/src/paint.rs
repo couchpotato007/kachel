@@ -182,7 +182,17 @@ mod tests {
             .collect();
         assert_eq!(
             variants,
-            ["Fill", "Gradient", "Border", "BorderTop", "BorderRight", "BorderBottom", "BorderLeft", "Shadow"],
+            [
+                "Fill",
+                "Gradient",
+                "Border",
+                "BorderTop",
+                "BorderRight",
+                "BorderBottom",
+                "BorderLeft",
+                "Shadow",
+                "Shader"
+            ],
             "the paint arms of `paint_one` must match the variants of `Paint`"
         );
     }

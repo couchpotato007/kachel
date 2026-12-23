@@ -9,16 +9,29 @@ mod exhaust;
 mod load;
 mod nodes;
 pub mod query;
+mod shaders;
 mod types;
 
 use kachel_diag::{span_of, Diagnostic, Label, Severity};
 use kachel_std::{JsonOp, Native};
 use kachel_syntax::ast::{File, NodeId};
-use std::collections::HashMap;
+use shaders::ShaderFiles;
+use std::cell::RefCell;
+use std::collections::{BTreeMap, HashMap};
 use std::io;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 pub use load::Arg;
+
+/// What a valid `Shader(PATH, PARAMS)` call passes on: the path as written, and each parameter of the file's `Params`
+/// with the variant of `ShaderArg` it is passed as (the index of the variant in `arg_enum`, which is a prelude enum).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShaderCall {
+    pub path: String,
+    pub args: Vec<(String, usize)>,
+    pub arg_enum: usize,
+}
 pub use types::Ty;
 
 /// What a name refers to. Item ids are global: the items of all checked packages, in package order,
@@ -154,6 +167,9 @@ pub struct Model {
     /// Per options record literal (its node id): the fields it leaves out and their defaults, in the order of
     /// `elements::OPTIONS` (M6, ADR 0076). Lowering adds them.
     pub filled: HashMap<NodeId, Vec<(String, elements::OptionDefault)>>,
+    /// Per valid `Shader(PATH, PARAMS)` call (its node id): the path and the parameters, in the file's order (M7, ADR
+    /// 0079).
+    pub shader_calls: HashMap<NodeId, ShaderCall>,
 }
 
 /// What `json.decode` needs: the shape of the decoded type, and the enums it uses (an enum refers to its entry
@@ -276,6 +292,8 @@ pub struct CheckedPackage {
 
 pub struct Analysis {
     pub diagnostics: Vec<Diagnostic>,
+    /// The shader files that passed, by the path as written in `Shader(PATH)` (M7, ADR 0079).
+    pub shaders: BTreeMap<String, Arc<kachel_shader::Compiled>>,
     /// The packages that were checked, dependencies before the packages that import them.
     pub packages: Vec<CheckedPackage>,
     /// The index in `packages` of the package of the first argument, if it was checked.
@@ -320,6 +338,8 @@ fn analyze_roots(args: &[Arg], std_roots: &[&str]) -> io::Result<Analysis> {
     let loaded = load::load(args, std_roots)?;
     let mut pkgs = loaded.packages;
     let mut diagnostics = loaded.unreadable;
+    // The shader files are read and checked once for the whole analysis (M7, ADR 0079).
+    let shader_files = RefCell::new(ShaderFiles::default());
     let files_checked = pkgs.iter().filter(|p| !p.std).map(|p| p.files.len()).sum();
 
     for p in &pkgs {
@@ -431,6 +451,9 @@ fn analyze_roots(args: &[Arg], std_roots: &[&str]) -> io::Result<Analysis> {
             prelude: prelude_index,
             base: item_base,
             intrinsics: &intrinsics,
+            shaders: &shader_files,
+            shader_root: &package.root_dir,
+            shader_root_display: &package.root_display,
         });
         diagnostics.extend(out.diags);
         let intrinsic_tys = out.intrinsic_tys;
@@ -472,7 +495,16 @@ fn analyze_roots(args: &[Arg], std_roots: &[&str]) -> io::Result<Analysis> {
     }
 
     let root = loaded.roots.first().and_then(|&r| checked_index[r]);
-    Ok(Analysis { diagnostics, packages: checked, root, files_checked, item_count: total })
+    let shader_files = shader_files.into_inner();
+    diagnostics.extend(shader_files.diags.iter().cloned());
+    Ok(Analysis {
+        diagnostics,
+        shaders: shader_files.compiled(),
+        packages: checked,
+        root,
+        files_checked,
+        item_count: total,
+    })
 }
 
 /// Whether a package lies under one of the arguments: a file argument is the package itself, a directory argument

@@ -934,9 +934,17 @@ name = "kachel-sema"
 version = "0.1.0"
 dependencies = [
  "kachel-diag",
+ "kachel-shader",
  "kachel-std",
  "kachel-syntax",
  "serde",
+]
+
+[[package]]
+name = "kachel-shader"
+version = "0.1.0"
+dependencies = [
+ "naga",
 ]
 
 [[package]]

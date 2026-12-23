@@ -644,6 +644,41 @@ impl<'a> Lowerer<'a> {
         self.ctxs.len() - 1
     }
 
+    /// The value of `Shader(PATH, PARAMS)` (M7, ADR 0079): the `Paint` variant with the path and an array of
+    /// `ShaderArg` variants, each the parameter's name and its value, in the order of the file's `Params`. Sema has
+    /// checked the record, so every parameter of the call is in it.
+    fn shader_paint(
+        &mut self,
+        e: &kachel_syntax::ast::Expr,
+        args: &[kachel_syntax::ast::Expr],
+        paint_enum: usize,
+        paint_tag: usize,
+    ) -> ExprKind {
+        let call = self.model.shader_calls[&e.id].clone();
+        let fields: &[kachel_syntax::ast::FieldInit] = match args.get(1).map(|r| &r.kind) {
+            Some(kachel_syntax::ast::ExprKind::Record(fields)) => fields,
+            _ => &[],
+        };
+        let arg_enum = self.enums.index[&call.arg_enum];
+        let arg_ty = Ty::Enum { id: call.arg_enum, name: "ShaderArg".into(), args: Vec::new() };
+        let mut items = Vec::new();
+        for (name, variant) in &call.args {
+            let field = fields.iter().find(|f| f.name.name == *name).expect("sema checks every parameter");
+            let span = self.span(&field.name.span);
+            let label = Expr {
+                ty: Ty::Str,
+                span: span.clone(),
+                kind: ExprKind::Str(vec![crate::StrPart::Text(name.as_str().into())]),
+            };
+            let value = self.expr(&field.value);
+            let kind = ExprKind::Variant { enum_id: arg_enum, tag: *variant, args: vec![label, value] };
+            items.push(Expr { ty: arg_ty.clone(), span, kind });
+        }
+        let path = self.expr(&args[0]);
+        let list = Expr { ty: Ty::Array(Box::new(arg_ty)), span: self.span(&e.span), kind: ExprKind::Array(items) };
+        ExprKind::Variant { enum_id: self.enums.index[&paint_enum], tag: paint_tag, args: vec![path, list] }
+    }
+
     fn span(&self, range: &Range<usize>) -> Span {
         span_of(self.text, range.clone())
     }
@@ -1412,6 +1447,10 @@ impl<'a> Lowerer<'a> {
             },
             AKind::Lambda { params, body, .. } => self.lambda(params, body, ty.clone()),
             AKind::Call { callee, args } => match self.model.res[callee.id.0 as usize].clone() {
+                // `Shader(PATH, PARAMS)` builds the paint, its parameters as `ShaderArg` values (M7, ADR 0079).
+                Some(Res::Variant { enum_id, tag }) if self.model.shader_calls.contains_key(&e.id) => {
+                    self.shader_paint(e, args, enum_id, tag)
+                }
                 // A call of a variant builds the value directly.
                 Some(Res::Variant { enum_id, tag }) => ExprKind::Variant {
                     enum_id: self.enums.index[&enum_id],

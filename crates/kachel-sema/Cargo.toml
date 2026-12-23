@@ -7,4 +7,5 @@ edition = "2021"
 kachel-diag = { path = "../kachel-diag" }
 kachel-syntax = { path = "../kachel-syntax" }
 kachel-std = { path = "../kachel-std" }
+kachel-shader = { path = "../kachel-shader" }
 serde = { version = "1", features = ["derive"] }

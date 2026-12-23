@@ -90,9 +90,22 @@ pub enum Paint
   BorderBottom(Length, Color)
   BorderLeft(Length, Color)
   Shadow({x: Length, y: Length, blur: Length, spread: Length, color: Color})
+  Shader(string, [ShaderArg])
 end
 
---- How a property glides to a new value (M6, ADR 0077): the springs `Smooth`, `Snappy` and `Bouncy` (500 ms, bounce 0.0,
+--- One parameter of a shader paint, as the checker passes it: the name of a member of the shader's `Params` and its
+--- value. Written by `Shader(PATH, PARAMS)` only; the user does not write this value. The order of the variants is
+--- fixed: the UI reads them by tag.
+pub enum ShaderArg
+  FloatArg(string, float)
+  LengthArg(string, Length)
+  IntArg(string, int)
+  BoolArg(string, bool)
+  ColorArg(string, Color)
+end
+
+--- How a property glides to a new value (M6, ADR 0077): the springs `Smooth`, `Snappy` and `Bouncy` (500 ms, bounce
+--- 0.0,
 --- 0.15, 0.3) or a spring of its own, a curve over a duration, or a motion after a delay. The order of the variants is
 --- fixed: the UI reads them by tag.
 pub enum Motion

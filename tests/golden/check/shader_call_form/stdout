@@ -1,0 +1,2 @@
+main.kl:4:25: error[E0339]: `Shader` takes a string literal path and a record literal: `Shader("file.wgsl", {...})`
+main.kl:8:18: error[E0339]: `Shader` is written as a call: `Shader("file.wgsl", {...})`
