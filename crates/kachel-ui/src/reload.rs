@@ -2,13 +2,13 @@
 //! When the edits have settled, the project is checked again: with errors the running version stays and the diagnostics are
 //! reported; without errors the shell stops, and the driver runs the new program in a new generation.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Instant;
 
 use kachel_diag::{report_to_json, report_to_text, Report};
-use kachel_ir::{Owned, Program};
+use kachel_ir::{FileEvent, Owned, Program};
 
 use crate::inspect::CarriedInspector;
 
@@ -43,6 +43,8 @@ pub struct Carry {
     pub inspector: Option<CarriedInspector>,
     /// The revision of the tree (#121): the next generation starts one higher.
     pub revision: u64,
+    /// The computed pictures that are read or failed, to be shown at once by the next generation (M7-12).
+    pub pictures: Vec<(String, kachel_image::State)>,
 }
 
 /// The hot reload of a shell: its generation (the number of the program that runs; the first one is 1), the state of the
@@ -69,6 +71,11 @@ pub(crate) struct Reload {
     pub(crate) ms: Option<u64>,
     /// The instances the last reload compiled on the JIT (ADR 0053, point 5), None on the interpreter (`reload.status`).
     pub(crate) compiled: Option<usize>,
+    /// The file events of the project watch that the loop has not applied yet (M7-12).
+    pub(crate) files: Rc<RefCell<Vec<FileEvent>>>,
+    /// Whether the project is watched (from the first surface on): the directories of the pictures are set in the
+    /// watch.
+    pub(crate) watching: bool,
 }
 
 impl Reload {
@@ -85,6 +92,8 @@ impl Reload {
             started: None,
             ms: None,
             compiled: None,
+            files: Rc::new(RefCell::new(Vec::new())),
+            watching: false,
         }
     }
 

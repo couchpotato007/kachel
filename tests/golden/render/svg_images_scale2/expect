@@ -10,3 +10,5 @@ out.json #cover bounds.w = 80.0
 out.json #cover bounds.h = 40.0
 out.json #frame props.paint[0].Image.slice = 6.0
 out.json #frame props.paint[0].Image.size = [24.0, 24.0]
+out.json #huge props.paint[0].Image.state = "ready"
+out.json #huge bounds.w = 280.0

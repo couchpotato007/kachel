@@ -311,6 +311,10 @@ impl SurfaceBackend for WaylandBackend {
     fn paces_frames(&self) -> bool {
         true
     }
+
+    fn rasters_on_worker(&self) -> bool {
+        true
+    }
 }
 
 impl WaylandBackend {

@@ -248,6 +248,7 @@ pub fn image_json(path: &str, state: &State, fit: Fit, slice: f32) -> Json {
     let (size, state) = match state {
         State::Ready(kachel_image::Source::Raster(picture)) => (Some(json!([picture.width, picture.height])), "ready"),
         State::Ready(kachel_image::Source::Vector(vector)) => (Some(json!([vector.width, vector.height])), "ready"),
+        State::Loading => (None, "loading"),
         State::Failed(_) => (None, "failed"),
     };
     let mut image = json!({"file": path, "fit": fit.name(), "slice": slice, "state": state});
@@ -283,17 +284,22 @@ pub(crate) fn image_scene(value: &Owned, states: &dyn Fn(&str) -> Option<State>)
 /// The pictures of the `Image` paints in the values of a node's props, by path, as the loader gives them (#175). A
 /// picture that several paints show is read once.
 pub(crate) fn image_states(props: &[(Rc<str>, Owned)], assets: &Assets) -> Vec<(String, State)> {
-    let mut paths = Vec::new();
-    for (_, value) in props {
-        image_paths(value, &mut paths);
-    }
-    paths
+    shown_paths(props)
         .into_iter()
         .map(|path| {
             let state = assets.images.borrow_mut().get(&path);
             (path, state)
         })
         .collect()
+}
+
+/// The paths of the `Image` paints in a node's props, each once, without reading any picture (#177).
+pub(crate) fn shown_paths(props: &[(Rc<str>, Owned)]) -> Vec<String> {
+    let mut paths = Vec::new();
+    for (_, value) in props {
+        image_paths(value, &mut paths);
+    }
+    paths
 }
 
 /// The paths of the `Image` paints in a value: the paint itself, or those in an array or a record (see `image_states`).

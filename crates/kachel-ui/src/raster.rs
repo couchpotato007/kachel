@@ -2,14 +2,17 @@
 //! one frame to the next: while the size of the element glides, the last raster is stretched; a new one is made when
 //! the size rests, or when a shown side is over twice the raster's side. A raster is freed when no frame shows it.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Weak};
 
-use kachel_image::{Fit, Picture, Vector};
+use kachel_image::{Fit, Picture, RasterTask, Vector, Worker};
 
-/// The rasters that the elements of one surface show. A raster is keyed by the element, the SVG it is of (by its address)
-/// and how many paints of that SVG the element had before it in the frame: an element with two SVG paints, or one SVG
-/// twice with other `fit`s, keeps each of them.
+/// The side (device pixels) over which an SVG is rastered on the worker rather than on the frame (M7-12, ADR 0079).
+const WORKER_SIDE: u32 = 512;
+
+/// The rasters that the elements of one surface show. A raster is keyed by the element, the SVG it is of (by its
+/// address) and how many paints of that SVG the element had before it in the frame: an element with two SVG paints, or
+/// one SVG twice with other `fit`s, keeps each of them.
 #[derive(Default)]
 pub(crate) struct Rasters {
     /// What the paints showed in the last frame.
@@ -25,6 +28,27 @@ pub(crate) struct Rasters {
     /// Whether an element of the last frame shown showed a stretched raster: the surface keeps drawing until the size
     /// rests and the raster is made again.
     stretched: bool,
+    /// Whether the rasters over `WORKER_SIDE` are made on the worker. Off, every raster is made in its frame: a frame
+    /// that must be complete (`kachel render`, a headless run, a fake clock) has no later frame to take a worker's
+    /// raster in.
+    on_worker: bool,
+    /// The worker of the surface for the rasters over `WORKER_SIDE`; it has no thread until its first request.
+    worker: Option<Worker<RasterTask<Key>>>,
+    /// The rasters asked of the worker and not yet back: the SVG, and the box it was asked for.
+    pending: HashMap<Key, (Weak<Vector>, [f32; 2])>,
+    /// The rasters the worker made that no frame has taken yet, with the box they were asked for.
+    ready: HashMap<Key, (Weak<Vector>, [f32; 2], Arc<Picture>)>,
+    /// The rasters the worker could not make: the last raster stays, and no other is asked while the element shows it.
+    failed: HashSet<Key>,
+    /// The keys asked of the worker in the frame being drawn: a frame that draws nothing for them still keeps them.
+    asked: Vec<Key>,
+    /// Test only: the jobs asked of the worker, and the most jobs of one key in flight at a time.
+    #[cfg(test)]
+    requests: usize,
+    #[cfg(test)]
+    outstanding: HashMap<Key, usize>,
+    #[cfg(test)]
+    most_outstanding: usize,
 }
 
 /// The identity of a raster: the element, the address of its SVG, and the index of the paint among the paints of that SVG
@@ -40,6 +64,23 @@ struct Kept {
 }
 
 impl Rasters {
+    /// Rasters over `WORKER_SIDE` are made on a worker, as a surface on a display does (M7-12).
+    pub(crate) fn with_worker(mut self) -> Rasters {
+        self.on_worker = true;
+        self
+    }
+
+    /// The same rasters setting, with no raster kept: the rasters of a tree that is opened again.
+    pub(crate) fn emptied(self) -> Rasters {
+        Rasters { on_worker: self.on_worker, ..Rasters::default() }
+    }
+
+    /// Test only: whether the rasters over `WORKER_SIDE` are made on a worker.
+    #[cfg(test)]
+    pub(crate) fn on_worker(&self) -> bool {
+        self.on_worker
+    }
+
     /// The raster of `vector` for the element `ident`, which is shown in the box `bx` (`[x, y, w, h]`, logical pixels)
     /// with `fit` and `slice`, on a surface of `device` device pixels per logical pixel, with the element scaled by
     /// `element`. None when no raster of that size exists.
@@ -53,17 +94,54 @@ impl Rasters {
         device: f32,
         element: f32,
     ) -> Option<Arc<Picture>> {
+        self.receive();
         let shown = [bx[2], bx[3]];
         let wanted = raster_size(shown, (vector.width, vector.height), fit, slice, device, element);
         let address = Arc::as_ptr(vector) as usize;
         let index = self.seen.entry((ident.clone(), address)).or_insert(0);
         let key: Key = (ident.clone(), address, *index);
         *index += 1;
-        let kept = self.kept.get(&key).filter(|k| k.vector.upgrade().is_some_and(|v| Arc::ptr_eq(&v, vector)));
-        let raster = match kept {
-            Some(kept) if reusable(kept, shown, wanted) => {
-                self.stretching |= (kept.raster.width, kept.raster.height) != wanted;
-                kept.raster.clone()
+        let current = self
+            .kept
+            .get(&key)
+            .filter(|k| k.vector.upgrade().is_some_and(|v| Arc::ptr_eq(&v, vector)))
+            .map(|k| (k.raster.clone(), reusable((k.raster.width, k.raster.height), k.shown, shown, wanted)));
+        let raster = match current {
+            Some((raster, true)) => {
+                self.stretching |= (raster.width, raster.height) != wanted;
+                raster
+            }
+            Some((raster, false)) if self.failed.contains(&key) => raster,
+            _ if self.on_worker && (wanted.0 > WORKER_SIDE || wanted.1 > WORKER_SIDE) => {
+                if let Some((picture, asked)) = self.take_ready(&key, vector) {
+                    // A raster of the worker is taken at any size, as a kept one is: `reusable` says whether another is
+                    // needed.
+                    let size = (picture.width, picture.height);
+                    if !reusable(size, asked, shown, wanted) {
+                        self.ask(key.clone(), vector, shown, wanted);
+                    }
+                    self.stretching |= size != wanted;
+                    picture
+                } else {
+                    self.ask(key.clone(), vector, shown, wanted);
+                    // Until the worker's raster is back, the last one is drawn stretched. With none, the frame makes a
+                    // small one itself: no side over `WORKER_SIDE`, so that the SVG is visible in its first frame.
+                    let raster = match current {
+                        Some((raster, _)) => raster,
+                        None => {
+                            let longest = wanted.0.max(wanted.1) as f32;
+                            let k = WORKER_SIDE as f32 / longest;
+                            let small = (
+                                (wanted.0 as f32 * k).round().max(1.0) as u32,
+                                (wanted.1 as f32 * k).round().max(1.0) as u32,
+                            );
+                            self.made += 1;
+                            Arc::new(vector.raster(small.0, small.1)?)
+                        }
+                    };
+                    self.stretching = true;
+                    raster
+                }
             }
             _ => {
                 self.made += 1;
@@ -80,7 +158,66 @@ impl Rasters {
     pub(crate) fn finish_frame(&mut self) {
         self.kept = std::mem::take(&mut self.next);
         self.seen.clear();
-        self.stretched = std::mem::take(&mut self.stretching);
+        // A raster that no shown element waits for is given up; the others keep the surface drawing until they are
+        // back.
+        let asked = std::mem::take(&mut self.asked);
+        let shown = |key: &Key| self.kept.contains_key(key) || asked.contains(key);
+        self.pending.retain(|key, _| shown(key));
+        self.ready.retain(|key, _| self.kept.contains_key(key));
+        self.failed.retain(|key| self.kept.contains_key(key));
+        self.stretched = std::mem::take(&mut self.stretching) || !self.pending.is_empty();
+    }
+
+    /// Takes the rasters the worker made since the last frame: each is kept for the element it was asked for, if its
+    /// request is still pending.
+    fn receive(&mut self) {
+        let Some(worker) = self.worker.as_mut() else {
+            return;
+        };
+        for done in worker.take_done() {
+            #[cfg(test)]
+            if let Some(n) = self.outstanding.get_mut(&done.key) {
+                *n -= 1;
+            }
+            let Some((weak, asked)) = self.pending.remove(&done.key) else {
+                continue;
+            };
+            if let Some(picture) = done.picture {
+                self.made += 1;
+                self.ready.insert(done.key, (weak, asked, Arc::new(picture)));
+            } else {
+                self.failed.insert(done.key);
+            }
+        }
+    }
+
+    /// The raster the worker made for `key` of `vector`, at any size, with the box it was asked for.
+    fn take_ready(&mut self, key: &Key, vector: &Arc<Vector>) -> Option<(Arc<Picture>, [f32; 2])> {
+        let (weak, _, _) = self.ready.get(key)?;
+        if !weak.upgrade().is_some_and(|v| Arc::ptr_eq(&v, vector)) {
+            return None;
+        }
+        let (_, asked, picture) = self.ready.remove(key)?;
+        Some((picture, asked))
+    }
+
+    /// Asks the worker for the raster of `vector` in the box `shown` under `key`. At most one job of a key is in
+    /// flight: while one is pending, no other is asked, whatever its size.
+    fn ask(&mut self, key: Key, vector: &Arc<Vector>, shown: [f32; 2], wanted: (u32, u32)) {
+        self.asked.push(key.clone());
+        if self.pending.contains_key(&key) {
+            return;
+        }
+        self.pending.insert(key.clone(), (Arc::downgrade(vector), shown));
+        #[cfg(test)]
+        {
+            self.requests += 1;
+            let n = self.outstanding.entry(key.clone()).or_insert(0);
+            *n += 1;
+            self.most_outstanding = self.most_outstanding.max(*n);
+        }
+        let task = RasterTask { key, vector: vector.clone(), size: wanted };
+        self.worker.get_or_insert_with(Worker::new).request(task);
     }
 
     /// Whether the last frame shown stretched a raster, so that another frame at rest has to make it again.
@@ -93,25 +230,43 @@ impl Rasters {
     pub(crate) fn made(&self) -> usize {
         self.made
     }
+
+    /// Test only: the jobs asked of the worker, and the most jobs of one key that were in flight at a time.
+    #[cfg(test)]
+    pub(crate) fn jobs(&self) -> (usize, usize) {
+        (self.requests, self.most_outstanding)
+    }
+
+    /// Waits for the worker's rasters that are asked for, for the tests: a frame after the wait takes them.
+    #[cfg(test)]
+    pub(crate) fn wait_pending(&mut self) {
+        while !self.pending.is_empty() {
+            let Some(worker) = self.worker.as_mut() else {
+                break;
+            };
+            worker.wait_result();
+            self.receive();
+        }
+    }
 }
 
-/// Whether the raster of the last frame can be shown again: when it has the wanted size, and while the box glides
-/// (`shown` is not the box of the last frame) stretched, until a wanted side is over twice the raster's side.
-fn reusable(kept: &Kept, shown: [f32; 2], wanted: (u32, u32)) -> bool {
-    let raster = (kept.raster.width, kept.raster.height);
-    let glides = kept.shown != shown;
+/// Whether a raster of `raster` size, made for the box `last`, can be shown again for the box `shown`: when it has the
+/// wanted size, and while the box glides (`shown` is not `last`) stretched, until a wanted side is over twice the
+/// raster's side.
+fn reusable(raster: (u32, u32), last: [f32; 2], shown: [f32; 2], wanted: (u32, u32)) -> bool {
+    let glides = last != shown;
     raster == wanted || (glides && wanted.0 <= 2 * raster.0 && wanted.1 <= 2 * raster.1)
 }
+
+/// The largest side of a raster in pixels. A bigger box, or a picture of a bigger natural size, is rastered smaller
+/// and shown stretched to its box (M7-11).
+const MAX_SIDE: f32 = 8192.0;
 
 /// The size in device pixels of the raster that shows a picture of `natural` size (logical pixels, as the SVG declares
 /// it), on a surface of `device` device pixels per logical pixel, the element scaled by `element`. With a `slice` the
 /// picture at its natural size times both scales, since a slice is a length of the element; without one the size of the
 /// drawn picture, which for `Cover` is the picture before the cut, and for `Stretch` the box. Each side is at least 1
 /// pixel.
-/// The largest side of a raster in pixels. A bigger box, or a picture of a bigger natural size, is rastered smaller
-/// and shown stretched to its box (M7-11).
-const MAX_SIDE: f32 = 8192.0;
-
 fn raster_size(shown: [f32; 2], natural: (f32, f32), fit: Fit, slice: f32, device: f32, element: f32) -> (u32, u32) {
     let [w, h] = shown;
     let (nw, nh) = natural;
@@ -281,6 +436,119 @@ mod tests {
         assert_eq!(rasters.made(), 2, "a size at rest is made at that size");
     }
 
+    /// A raster over 512 device pixels a side is made on the worker: the frame that asks for it draws nothing, and the
+    /// raster is there, at its size, once the worker has made it. The surface keeps drawing until then.
+    #[test]
+    fn a_raster_over_512_device_pixels_is_made_on_the_worker() {
+        let (mut rasters, vector) = (Rasters::default().with_worker(), vector());
+        let first = rasters.of(&ident(), &vector, [0.0, 0.0, 600.0, 300.0], Fit::Stretch, 0.0, 1.0, 1.0);
+        let first = first.expect("a small raster is drawn until the worker's is back");
+        assert_eq!((first.width, first.height), (512, 256), "the frame's own raster, no side over 512 px");
+        rasters.finish_frame();
+        assert!(rasters.stretched(), "a frame waiting for the worker keeps the surface drawing");
+        assert_eq!(rasters.made(), 1, "the frame made its own small raster, not the worker's");
+        rasters.wait_pending();
+        let made = rasters.of(&ident(), &vector, [0.0, 0.0, 600.0, 300.0], Fit::Stretch, 0.0, 1.0, 1.0);
+        let made = made.expect("the raster the worker made");
+        assert_eq!((made.width, made.height), (600, 300));
+        assert_eq!(rasters.made(), 2, "the worker's raster is counted once");
+        rasters.finish_frame();
+        assert!(!rasters.stretched(), "a raster at rest stops the surface");
+    }
+
+    /// While the worker makes a raster of a glide, the last raster is drawn stretched; the new one replaces it when it
+    /// is back.
+    #[test]
+    fn until_the_worker_is_back_the_last_raster_is_drawn_stretched() {
+        let (mut rasters, vector) = (Rasters::default().with_worker(), vector());
+        rasters.of(&ident(), &vector, [0.0, 0.0, 10.0, 10.0], Fit::Stretch, 0.0, 1.0, 1.0).expect("a raster");
+        rasters.finish_frame();
+        let glide = rasters.of(&ident(), &vector, [0.0, 0.0, 600.0, 300.0], Fit::Stretch, 0.0, 1.0, 1.0);
+        let glide = glide.expect("the last raster, stretched");
+        assert_eq!((glide.width, glide.height), (10, 10));
+        rasters.finish_frame();
+        assert!(rasters.stretched());
+        rasters.wait_pending();
+        let back =
+            rasters.of(&ident(), &vector, [0.0, 0.0, 600.0, 300.0], Fit::Stretch, 0.0, 1.0, 1.0).expect("a raster");
+        assert_eq!((back.width, back.height), (600, 300));
+    }
+
+    /// A1: a raster over 512 px whose worker job takes longer than one frame is there once the worker is back, even
+    /// when three frames asked for it before. The second frame asks for the same raster again and must keep it pending.
+    #[test]
+    fn three_frames_before_the_worker_is_back_then_the_raster_is_there() {
+        let (mut rasters, vector) = (Rasters::default().with_worker(), vector());
+        for _ in 0..3 {
+            let small = rasters.of(&ident(), &vector, [0.0, 0.0, 600.0, 300.0], Fit::Stretch, 0.0, 1.0, 1.0);
+            assert!(small.is_some(), "the frame draws its own small raster");
+            rasters.finish_frame();
+            assert!(rasters.stretched(), "a frame waiting for the worker keeps the surface drawing");
+        }
+        rasters.wait_pending();
+        let made = rasters.of(&ident(), &vector, [0.0, 0.0, 600.0, 300.0], Fit::Stretch, 0.0, 1.0, 1.0);
+        let made = made.expect("the raster the worker made, after three frames");
+        assert_eq!((made.width, made.height), (600, 300));
+    }
+
+    /// A2: a glide from 100 to 3000 px asks for few rasters, and never has two jobs for one key in flight: while the
+    /// 1600 px raster is pending, the 3000 px box is drawn from the last raster, not from a second job.
+    #[test]
+    fn a_glide_from_100_to_3000_px_has_one_job_per_key() {
+        let (mut rasters, vector) = (Rasters::default().with_worker(), vector());
+        for size in [100.0, 200.0, 400.0, 800.0, 1600.0, 3000.0] {
+            rasters.of(&ident(), &vector, [0.0, 0.0, size, size], Fit::Stretch, 0.0, 1.0, 1.0);
+            rasters.finish_frame();
+        }
+        let (requests, most) = rasters.jobs();
+        assert_eq!(most, 1, "one job of a key at a time, got {most} in flight");
+        assert!(requests <= 2, "the glide asks for few rasters, got {requests}");
+        rasters.wait_pending();
+        rasters.of(&ident(), &vector, [0.0, 0.0, 3000.0, 3000.0], Fit::Stretch, 0.0, 1.0, 1.0);
+        rasters.finish_frame();
+        assert_eq!(rasters.jobs().1, 1, "the result that comes back is taken at any size");
+    }
+
+    /// A3: a fixed SVG over 512 px is visible in its first frame: with no raster to stretch, the frame makes a small
+    /// one, no side over 512 px, and shows it stretched until the worker's raster is back.
+    #[test]
+    fn a_large_svg_is_visible_in_its_first_frame() {
+        let (mut rasters, vector) = (Rasters::default().with_worker(), vector());
+        let first = rasters.of(&ident(), &vector, [0.0, 0.0, 1200.0, 600.0], Fit::Stretch, 0.0, 1.0, 1.0);
+        let first = first.expect("a raster in the first frame");
+        assert_eq!((first.width, first.height), (512, 256), "scaled down, no side over 512 px");
+        rasters.finish_frame();
+        assert!(rasters.stretched(), "the frame shows the small raster until the worker's is back");
+        rasters.wait_pending();
+        let back = rasters.of(&ident(), &vector, [0.0, 0.0, 1200.0, 600.0], Fit::Stretch, 0.0, 1.0, 1.0);
+        let back = back.expect("the worker's raster");
+        assert_eq!((back.width, back.height), (1200, 600));
+    }
+
+    /// A4: a frame that must be complete makes its rasters itself: with the default `Rasters` (no worker, as in `kachel
+    /// render`, a headless run and a fake clock) a large SVG is the whole raster at once, and no job is asked.
+    #[test]
+    fn a_frame_that_must_be_complete_makes_its_rasters_without_the_worker() {
+        let (mut rasters, vector) = (Rasters::default(), vector());
+        let whole = rasters.of(&ident(), &vector, [0.0, 0.0, 1200.0, 600.0], Fit::Stretch, 0.0, 1.0, 1.0);
+        let whole = whole.expect("the whole raster");
+        assert_eq!((whole.width, whole.height), (1200, 600));
+        assert_eq!(rasters.jobs().0, 0, "no job is asked of the worker");
+        rasters.finish_frame();
+        assert!(!rasters.stretched(), "nothing is pending");
+    }
+
+    /// A raster that no frame shows any more is given up: the surface stops drawing for it.
+    #[test]
+    fn a_worker_raster_that_no_frame_shows_is_given_up() {
+        let (mut rasters, vector) = (Rasters::default().with_worker(), vector());
+        rasters.of(&ident(), &vector, [0.0, 0.0, 600.0, 300.0], Fit::Stretch, 0.0, 1.0, 1.0);
+        rasters.finish_frame();
+        assert!(rasters.stretched());
+        rasters.finish_frame();
+        assert!(!rasters.stretched(), "no element shows the raster, so nothing waits for it");
+    }
+
     /// A glide is stretched: a side that grows to twice the raster's side is not reached while it grows less, and is
     /// remade once it is over twice.
     #[test]
@@ -311,6 +579,28 @@ mod tests {
             assert_eq!(rasters.made(), 1, "{fit:?} with a slice of {slice}");
             assert!(!rasters.stretched(), "the raster has the wanted size already");
         }
+    }
+
+    /// A raster that the worker cannot make is asked for once: the last one stays, and the surface comes to rest.
+    #[test]
+    fn a_raster_the_worker_cannot_make_is_not_asked_for_again() {
+        let (mut rasters, vector) = (Rasters { on_worker: true, ..Rasters::default() }, vector());
+        let frame = |rasters: &mut Rasters| {
+            let shown = [0.0, 0.0, 2000.0, 2000.0];
+            let raster = rasters.of(&ident(), &vector, shown, Fit::Stretch, 0.0, 1.0, 1.0).expect("a raster");
+            rasters.finish_frame();
+            raster.width
+        };
+        assert_eq!(frame(&mut rasters), WORKER_SIDE);
+        // As if the worker had posted that it failed.
+        rasters.wait_pending();
+        rasters.ready.clear();
+        rasters.failed = rasters.kept.keys().cloned().collect();
+        for _ in 0..3 {
+            assert_eq!(frame(&mut rasters), WORKER_SIDE, "the small raster stays");
+        }
+        assert_eq!(rasters.jobs().0, 1, "one request");
+        assert!(!rasters.stretched(), "the surface rests");
     }
 
     /// A raster of an element that is not shown any more is freed: the next frame keeps nothing of it.

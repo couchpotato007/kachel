@@ -65,38 +65,10 @@ pub(crate) fn pieces(bx: [f32; 4], picture: (u32, u32), fit: Fit, slice: f32, un
     vec![piece]
 }
 
-/// The mip levels of a picture of `width` x `height` pixels, premultiplied RGBA8 (`pixels`): the picture itself, then
-/// each level halves both sides, rounding down and to at least 1 pixel, and averages the 2 x 2 pixels above it,
-/// premultiplied and rounded to the nearest value, until the level is 1 x 1. An odd last row or column is left out of
-/// the next level, as the GPU's own mip chains leave it out. Each level is `(width, height, pixels)`.
-pub(crate) fn mip_levels(width: u32, height: u32, pixels: &[u8]) -> Vec<(u32, u32, Vec<u8>)> {
-    let mut levels = vec![(width, height, pixels.to_vec())];
-    loop {
-        let (w, h, src) = levels.last().expect("the first level");
-        if *w == 1 && *h == 1 {
-            return levels;
-        }
-        let (w, h) = (*w, *h);
-        let (nw, nh) = ((w / 2).max(1), (h / 2).max(1));
-        let mut out = Vec::with_capacity((nw * nh * 4) as usize);
-        for y in 0..nh {
-            for x in 0..nw {
-                let xs = [2 * x, (2 * x + 1).min(w - 1)];
-                let ys = [2 * y, (2 * y + 1).min(h - 1)];
-                for channel in 0..4 {
-                    let mut sum = 0u32;
-                    for sy in ys {
-                        for sx in xs {
-                            sum += u32::from(src[((sy * w + sx) * 4 + channel) as usize]);
-                        }
-                    }
-                    out.push(((sum + 2) / 4) as u8);
-                }
-            }
-        }
-        levels.push((nw, nh, out));
-    }
-}
+#[cfg(test)]
+pub(crate) use kachel_image::mip_levels;
+/// The mip levels of a picture are made by `kachel_image::mip_levels`, on the worker that reads a computed one (M7-12).
+pub(crate) use kachel_image::mip_levels_below;
 
 #[cfg(test)]
 mod tests {

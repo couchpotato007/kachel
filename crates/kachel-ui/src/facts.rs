@@ -57,6 +57,12 @@ impl Facts {
         self.nodes.extend(new.nodes.into_iter().map(|(ident, (_, fact))| (ident, (commit, fact))));
     }
 
+    /// The pictures that the nodes show, by path and state, in no order (the tests of the loader read them).
+    #[cfg(test)]
+    pub(crate) fn pictures(&self) -> Vec<(String, kachel_image::State)> {
+        self.nodes.values().flat_map(|(_, fact)| fact.images.clone()).collect()
+    }
+
     /// Keeps only the facts whose identity `keep` accepts.
     pub fn retain(&mut self, keep: impl Fn(&str) -> bool) {
         self.nodes.retain(|ident, _| keep(ident));

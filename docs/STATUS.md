@@ -23,8 +23,16 @@ use when computed; the new crate `kachel-image` decodes it for checker and rende
 `styles.md` "Images", render golden `render/images`, a faint pill behind the bar's clock). #176 (M7-11): `Image` draws an
 SVG too, rastered by `resvg` (no text, no files, no network) at the size it is shown in device pixels; each element keeps its
 raster while its size rests, stretches it during a glide, and makes it again at rest (ADR 0079 "Chosen in #176", guide
-`styles.md` "Images", render goldens `render/svg_images` and `render/svg_images_scale2`, check golden `check/svg_file`). Next:
-#177.
+`styles.md` "Images", render goldens `render/svg_images` and `render/svg_images_scale2`, check golden `check/svg_file`). #177
+(M7-12): a computed `Image(PATH)` is read on a worker thread (one generic worker of jobs and results): it is `loading` until
+the loop takes the result, then `ready` or `failed` (a warning W0017 on stderr, once per path and change of its file); a
+picture that no element shows is freed, and an SVG over 512 device pixels a side is rastered on a worker on a display.
+Hot reload of pictures: a fixed picture's file is a reload (new check, the states kept, a broken file keeps the look);
+a computed picture's file is read again with its old picture kept until the new one is ready; the next generation keeps
+the pictures it had ready; `--no-reload` turns both off (ADR 0079 "Chosen in #177", guide `styles.md` "Images", guide
+`tools.md` "Hot reload", inspect golden `inspect/images`, hot reload tests `crates/kachel-cli/tests/hot_reload.rs`).
+Saving `examples/bar/pill.png` reloads the example bar (a fixed picture). Open: a FIFO that nothing writes holds a
+fake-clock run (see ADR 0079). Next: #178.
 #85 (the JIT within 2x of C) stays open without a milestone.
 
 ## M1 and M2 done

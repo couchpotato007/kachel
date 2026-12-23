@@ -12,11 +12,12 @@ use std::collections::{BTreeMap, BinaryHeap, HashMap, VecDeque};
 use std::io::Write;
 use std::path::Path;
 use std::rc::Rc;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use calloop::channel::{self, Sender};
+use calloop::ping::make_ping;
 use calloop::timer::{TimeoutAction, Timer};
 use calloop::{EventLoop, LoopHandle, RegistrationToken};
 use chrono_tz::Tz;
@@ -29,7 +30,7 @@ use crate::niri::{Answer, Backend, FakeNiri, Niri, Scripted};
 use crate::proc::{self as process, Credits, Event as ProcEvent, Running, Spec};
 use crate::shell::{SurfaceEvent, Surfaces};
 use crate::signal::NodeId;
-use crate::watch::FileWatch;
+use crate::watch::{FileEvent, FileWatch};
 use crate::{FnId, Program};
 use kachel_rt::{array_new, str_new, time, type_info, Owned};
 use kachel_sema::Ty;
@@ -192,6 +193,10 @@ pub(crate) struct Sched {
     pub(crate) connected: bool,
     /// The fake clock is held (ADR 0031): it moves only with `advance`, not when the loop is idle.
     pub(crate) hold_clock: bool,
+    /// The jobs of background threads (M7-12, `Runtime::background`): while one is in flight the loop is busy.
+    background: Option<Arc<AtomicUsize>>,
+    /// The watch of the project, once it runs (`watch_files`): the directories of the shown pictures are set in it.
+    watch: Option<Rc<RefCell<FileWatch>>>,
     /// The surfaces of a shell and the `each_output` watchers (ADR 0030).
     pub(crate) surfaces: Surfaces,
     /// The panics of the callbacks of `time.after`, `proc.spawn` and `shell.each_output`: each aborts its callback only
@@ -251,6 +256,8 @@ impl Sched {
             connected: false,
             hold_clock: false,
             surfaces: Surfaces::default(),
+            background: None,
+            watch: None,
             panics: Vec::new(),
             scripted_due: BTreeMap::new(),
             started: Instant::now(),
@@ -392,6 +399,7 @@ impl Sched {
         self.procs.values().any(|p| p.child.is_some())
             || self.niri_inflight > 0
             || (self.keep_niri && self.niri_connected())
+            || self.background.as_ref().is_some_and(|jobs| jobs.load(Ordering::SeqCst) > 0)
     }
 
     /// Opens a process of `kind` for `spec` and starts it now. Returns its id.
@@ -814,21 +822,24 @@ impl<'a> Runtime<'a> {
         while self.step() {}
     }
 
-    /// Watches the `.kl` files under `root` (ADR 0034). `on_change` runs for each batch of changes seen; `on_quiet` runs
-    /// `quiet_ms` after the last one, so that a save made of several writes is checked once.
+    /// Watches the `.kl` and `.wgsl` files under `root` (ADR 0034). `on_change` runs for each batch of changes seen;
+    /// `on_quiet` runs `quiet_ms` after the last one, so that a save made of several writes is checked once. `on_files`
+    /// gets the files of each batch that were written, moved or deleted, whatever their name (M7-12).
     pub fn watch_files(
         &mut self,
         root: &Path,
         quiet_ms: i64,
         on_change: Rc<dyn Fn()>,
         on_quiet: Rc<dyn Fn()>,
+        on_files: Rc<dyn Fn(Vec<FileEvent>)>,
     ) -> std::io::Result<()> {
         let watch = FileWatch::new(root)?;
         // The source waits on a duplicate of the descriptor; the events are read through the watch itself.
         let ready = watch.try_clone_fd()?;
         let watch = Rc::new(RefCell::new(watch));
-        // Weak: the loop holds this callback, so a strong reference would keep the scheduler, and with it the sources of the
-        // loop, alive after the runtime is dropped (a reload drops it, ADR 0034).
+        self.sched.borrow_mut().watch = Some(Rc::clone(&watch));
+        // Weak: the loop holds this callback, so a strong reference would keep the scheduler, and with it the sources
+        // of the loop, alive after the runtime is dropped (a reload drops it, ADR 0034).
         let sched = Rc::downgrade(&self.sched);
         let handle = self.sched.borrow().handle.clone();
         handle
@@ -840,6 +851,10 @@ impl<'a> Runtime<'a> {
                         if let Some(sched) = sched.upgrade() {
                             sched.borrow_mut().debounce("watch.quiet", quiet_ms, Rc::clone(&on_quiet));
                         }
+                    }
+                    let files = watch.borrow_mut().take_files();
+                    if !files.is_empty() {
+                        on_files(files);
                     }
                     Ok(calloop::PostAction::Continue)
                 },
@@ -858,10 +873,38 @@ impl<'a> Runtime<'a> {
         std::mem::take(&mut self.sched.borrow_mut().surfaces.events)
     }
 
-    /// The handle of the event loop. A backend that waits on a file descriptor (the Wayland connection, ADR 0032) inserts
-    /// its source here; the source runs between two iterations, as the inspector's listener does (ADR 0031).
+    /// Background jobs of the program (M7-12): the counter of the jobs in flight, which keeps the loop busy while it is
+    /// not zero, and a wake-up that a thread calls after it posted a job's result. The loop wakes and handles nothing
+    /// else for it: the program takes the results itself when it settles its trees.
+    pub fn background(&mut self) -> (Arc<AtomicUsize>, Arc<dyn Fn() + Send + Sync>) {
+        let jobs = Arc::new(AtomicUsize::new(0));
+        let (ping, source) = make_ping().expect("the wake-up of the event loop is created");
+        self.loop_handle()
+            .insert_source(source, |(), (), ()| {})
+            .expect("the event loop accepts the wake-up of the background jobs");
+        self.sched.borrow_mut().background = Some(Arc::clone(&jobs));
+        (jobs, Arc::new(move || ping.ping()))
+    }
+
+    /// The handle of the event loop. A backend that waits on a file descriptor (the Wayland connection, ADR 0032)
+    /// inserts its source here; the source runs between two iterations, as the inspector's listener does (ADR 0031).
     pub fn loop_handle(&self) -> LoopHandle<'static, ()> {
         self.sched.borrow().handle.clone()
+    }
+
+    /// Watches the directories `dirs` that are outside the project, and stops watching the others of that kind (M7-12).
+    /// Nothing happens before the project is watched (`watch_files`): the next call then sets them.
+    pub fn watch_extra(&mut self, dirs: &std::collections::BTreeSet<std::path::PathBuf>) {
+        let watch = self.sched.borrow().watch.clone();
+        if let Some(watch) = watch {
+            watch.borrow_mut().set_extra(dirs);
+        }
+    }
+
+    /// Calls `callback` `delay` ms after the last call with `name` (see `debounce`), for a change the shell found
+    /// itself.
+    pub fn debounce(&mut self, name: &'static str, delay: i64, callback: Rc<dyn Fn()>) {
+        self.sched.borrow_mut().debounce(name, delay, callback);
     }
 
     /// Keeps the run alive while a backend is connected (ADR 0032): the loop waits for its events, as it does for open
@@ -1153,6 +1196,44 @@ mod tests {
         assert_eq!(runtime.session().peek(cell).expect("a value"), time(2_000));
         assert_eq!(runtime.sched.borrow().now, 2_000);
         assert_eq!(runtime.sched.borrow().pending.len(), 1);
+    }
+
+    /// A background job that is held up (a decode on a FIFO that nothing writes) keeps the loop running on a real
+    /// clock, and the loop goes on meanwhile: a timer runs, and a frame or handler is not kept back by the job (M7-12).
+    /// The job ends by its own count going down and its wake-up, after which the loop is idle again.
+    #[test]
+    fn a_held_up_background_job_does_not_stop_the_timers() {
+        use std::sync::mpsc;
+        use std::time::{Duration, Instant};
+        let program = empty_program();
+        let mut out = Vec::new();
+        let mut runtime = Runtime::new(&program, &mut out, Clock::Real).expect("a runtime");
+        let (jobs, wake) = runtime.background();
+        let (release, held) = mpsc::channel::<()>();
+        jobs.fetch_add(1, Ordering::SeqCst);
+        let finisher = {
+            let jobs = Arc::clone(&jobs);
+            std::thread::spawn(move || {
+                // The job is held until the test has seen the timer run.
+                held.recv().ok();
+                jobs.fetch_sub(1, Ordering::SeqCst);
+                wake();
+            })
+        };
+        let fired = Rc::new(std::cell::Cell::new(0));
+        let counter = Rc::clone(&fired);
+        let callback: Rc<dyn Fn()> = Rc::new(move || counter.set(counter.get() + 1));
+        runtime.sched.borrow_mut().debounce("frame", 20, callback);
+        let started = Instant::now();
+        while fired.get() == 0 && started.elapsed() < Duration::from_secs(5) {
+            runtime.step();
+        }
+        assert_eq!(fired.get(), 1, "the timer ran while the job was still held up");
+        assert_eq!(jobs.load(Ordering::SeqCst), 1, "the job is still in flight");
+        release.send(()).expect("the job is still waiting");
+        finisher.join().expect("the finisher ends");
+        while runtime.step() {}
+        assert_eq!(jobs.load(Ordering::SeqCst), 0);
     }
 
     #[test]

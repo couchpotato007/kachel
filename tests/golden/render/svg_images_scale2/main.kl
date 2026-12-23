@@ -23,5 +23,10 @@ component Vectors()
     -- The third row: nine slices of an SVG frame.
     Box { id = "frame", place = TopLeft, x = 200px, y = 90px, width = 90px, height = 60px,
       paint = [Image("frame.svg", {slice = 6px})] },
+
+    -- The fourth row: a box of 280 px, so its raster is 560 px wide at scale 2, over 512 device pixels. A render has no
+    -- worker: the whole raster is made in the frame, and it is sharp (M7-12, ADR 0079).
+    Box { id = "huge", place = TopLeft, x = 10px, y = 150px, width = 280px, height = 80px,
+      paint = [Image("icon.svg")] },
   }
 end

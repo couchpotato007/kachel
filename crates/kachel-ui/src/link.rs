@@ -123,6 +123,15 @@ impl<B: SurfaceBackend> Render<B> {
         }
     }
 
+    /// The largest side of a texture the device draws, once its GPU exists (M7-12): on this thread the backend's, on a
+    /// thread the one the render thread has told.
+    pub(crate) fn texture_limit(&self) -> Option<u32> {
+        match &self.0 {
+            Place::Here(side) => side.backend().texture_limit(),
+            Place::Thread(link) => link.limit,
+        }
+    }
+
     /// Asks a question and waits for its answer. Returns the messages that came before it too.
     pub(crate) fn ask(&mut self, generation: u64, question: Question) -> (Vec<ToProgram>, Answer) {
         let mut before = Vec::new();
@@ -186,7 +195,7 @@ impl<B: Display> Render<B> {
                 Err(error) => drop(connected.send(Err(error))),
             })
             .expect("the render thread starts");
-        let mut link = Link { commands, inbox, thread: Some(thread), outputs: Outputs::new() };
+        let mut link = Link { commands, inbox, thread: Some(thread), outputs: Outputs::new(), limit: None };
         match connection.recv() {
             Ok(Ok(outputs)) => link.outputs = outputs,
             Ok(Err(error)) => return Err(error),
@@ -214,6 +223,8 @@ struct Link {
     thread: Option<JoinHandle<()>>,
     /// The outputs of the display, as the program was told last.
     outputs: Outputs,
+    /// The largest side of a texture the device draws, as the render thread told it (M7-12).
+    limit: Option<u32>,
 }
 
 impl Link {
@@ -262,6 +273,9 @@ impl Link {
     fn keep(&mut self, generation: u64, (of, message): Stamped, out: &mut Vec<ToProgram>) {
         if let ToProgram::Outputs(outputs) = &message {
             self.outputs.clone_from(outputs);
+        }
+        if let ToProgram::TextureLimit(limit) = &message {
+            self.limit = Some(*limit);
         }
         if of == generation || message.outlives_generation() {
             out.push(message);

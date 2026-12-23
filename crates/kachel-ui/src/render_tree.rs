@@ -178,8 +178,24 @@ impl RenderTree {
             touched: self.touched,
             reduced: self.reduced,
             origin: self.origin,
+            rasters: RefCell::new(self.rasters.into_inner().emptied()),
             ..RenderTree::new(false)
         }
+    }
+
+    /// The tree whose large rasters are made on a worker (M7-12), as a display's surface has them; `on` false keeps the
+    /// rasters of the frame.
+    pub(crate) fn with_worker(mut self, on: bool) -> RenderTree {
+        if on {
+            self.rasters = RefCell::new(Rasters::default().with_worker());
+        }
+        self
+    }
+
+    /// Test only: whether the rasters of this tree are made on a worker.
+    #[cfg(test)]
+    pub(crate) fn rasters_on_worker(&self) -> bool {
+        self.rasters.borrow().on_worker()
     }
 
     /// The nodes that the last frame touched: the nodes added, removed or changed in it (0 for a frame that only
@@ -1106,5 +1122,15 @@ mod time_origin_tests {
     fn a_reopened_tree_keeps_its_time_origin() {
         let tree = RenderTree::new(false).with_time_origin(Some(500));
         assert_eq!(tree.reopened().time_origin(), Some(500));
+    }
+
+    /// M7-12: a display's tree makes its large rasters on a worker, and a tree that is opened again keeps that; a tree
+    /// without a display (a headless run, `kachel render`) makes them in the frame.
+    #[test]
+    fn a_tree_of_a_display_makes_its_large_rasters_on_a_worker_and_keeps_it_when_reopened() {
+        assert!(!RenderTree::new(false).rasters_on_worker());
+        assert!(RenderTree::new(false).with_worker(true).rasters_on_worker());
+        assert!(RenderTree::new(false).with_worker(true).reopened().rasters_on_worker());
+        assert!(!RenderTree::new(false).with_worker(false).rasters_on_worker());
     }
 }

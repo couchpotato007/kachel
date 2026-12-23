@@ -2,8 +2,8 @@
 //! watch covers the project directory and its subdirectories, except those whose name starts with a dot (such as
 //! `.git`). It is a file descriptor that the event loop reads (`Runtime::watch_files`); reading never blocks.
 
-use std::collections::HashSet;
-use std::ffi::CString;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::ffi::{CString, OsStr};
 use std::fs;
 use std::io;
 use std::os::fd::{AsFd, AsRawFd, BorrowedFd, FromRawFd, OwnedFd};
@@ -18,12 +18,60 @@ const EVENTS: u32 = libc::IN_MODIFY
     | libc::IN_MOVED_FROM
     | libc::IN_MOVED_TO;
 
-/// The inotify watches of a project directory.
+/// The events that tell a file was written, moved in, deleted or moved out (M7-12): a picture file that is read again
+/// or that is missing.
+const FILE_EVENTS: u32 = libc::IN_CLOSE_WRITE | libc::IN_MOVED_TO | libc::IN_DELETE | libc::IN_MOVED_FROM;
+
+/// A file that changed: its path (the directory it was seen in, and its name), and the inotify bits of the change
+/// (`IN_CLOSE_WRITE`, `IN_MOVED_TO`, `IN_DELETE` or `IN_MOVED_FROM`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileEvent {
+    pub path: PathBuf,
+    pub mask: u32,
+}
+
+impl FileEvent {
+    /// Whether the file was written or moved in, so that its content is there to be read.
+    pub fn written(&self) -> bool {
+        self.mask & (libc::IN_CLOSE_WRITE | libc::IN_MOVED_TO) != 0
+    }
+}
+
+/// The inotify watches of a project directory, and of the directories of pictures outside it (`set_extra`).
 pub struct FileWatch {
     fd: OwnedFd,
     root: PathBuf,
     /// The directories whose watch failed, which were reported (W0010) once each.
     reported: HashSet<PathBuf>,
+    /// The directory of each watch descriptor, to name the files of the events.
+    dirs: HashMap<i32, PathBuf>,
+    /// The watches of directories outside the project, by directory.
+    extra: BTreeMap<PathBuf, i32>,
+    /// The file events read since the last `take_files`.
+    files: Vec<FileEvent>,
+}
+
+/// One record of an inotify read: the watch descriptor, the mask and the name of the file.
+struct Record {
+    wd: i32,
+    mask: u32,
+    name: Vec<u8>,
+}
+
+/// The records in `bytes`, as the kernel gives them.
+fn records(bytes: &[u8]) -> Vec<Record> {
+    let mut out = Vec::new();
+    let mut at = 0;
+    while at + 16 <= bytes.len() {
+        let wd = i32::from_ne_bytes(bytes[at..at + 4].try_into().expect("four bytes"));
+        let mask = u32::from_ne_bytes(bytes[at + 4..at + 8].try_into().expect("four bytes"));
+        let len = u32::from_ne_bytes(bytes[at + 12..at + 16].try_into().expect("four bytes")) as usize;
+        let raw = &bytes[at + 16..(at + 16 + len).min(bytes.len())];
+        let name = raw.split(|b| *b == 0).next().unwrap_or(&[]).to_vec();
+        out.push(Record { wd, mask, name });
+        at += 16 + len;
+    }
+    out
 }
 
 impl FileWatch {
@@ -36,7 +84,14 @@ impl FileWatch {
         }
         // SAFETY: `raw` is a new descriptor that nothing else owns.
         let fd = unsafe { OwnedFd::from_raw_fd(raw) };
-        let mut watch = FileWatch { fd, root: root.to_path_buf(), reported: HashSet::new() };
+        let mut watch = FileWatch {
+            fd,
+            root: root.to_path_buf(),
+            reported: HashSet::new(),
+            dirs: HashMap::new(),
+            extra: BTreeMap::new(),
+            files: Vec::new(),
+        };
         watch.add_tree(root);
         Ok(watch)
     }
@@ -59,6 +114,8 @@ impl FileWatch {
             if self.reported.insert(dir.to_path_buf()) {
                 crate::logged_eprintln!("warning[W0010]: hot reload cannot watch {}: {err}", dir.display());
             }
+        } else {
+            self.dirs.insert(added, dir.to_path_buf());
         }
         let Ok(entries) = fs::read_dir(dir) else {
             return;
@@ -73,7 +130,8 @@ impl FileWatch {
     }
 
     /// Reads the events that are waiting. True if a `.kl` or `.wgsl` file changed, or a directory was made or removed
-    /// (its watch is then added, so that the files in it are seen too).
+    /// (its watch is then added, so that the files in it are seen too). The files that were written, moved, or deleted
+    /// are kept for `take_files`, whatever their name.
     pub fn read_changes(&mut self) -> bool {
         let mut changed = false;
         let mut buf = [0u8; 4096];
@@ -83,7 +141,9 @@ impl FileWatch {
             if n <= 0 {
                 break;
             }
-            changed |= is_change(&buf[..n as usize]);
+            let bytes = &buf[..n as usize];
+            changed |= is_change(bytes);
+            self.note_files(bytes);
         }
         if changed {
             let root = self.root.clone();
@@ -91,30 +151,69 @@ impl FileWatch {
         }
         changed
     }
+
+    /// Keeps the file events of `bytes`: the files (not the directories) that were written, moved or deleted.
+    fn note_files(&mut self, bytes: &[u8]) {
+        for record in records(bytes) {
+            if record.mask & libc::IN_ISDIR != 0 || record.name.is_empty() || record.mask & FILE_EVENTS == 0 {
+                continue;
+            }
+            let Some(dir) = self.dirs.get(&record.wd) else {
+                continue;
+            };
+            let path = dir.join(OsStr::from_bytes(&record.name));
+            self.files.push(FileEvent { path, mask: record.mask & FILE_EVENTS });
+        }
+    }
+
+    /// The file events read since the last call, in the order they came.
+    pub fn take_files(&mut self) -> Vec<FileEvent> {
+        std::mem::take(&mut self.files)
+    }
+
+    /// Watches the directories `dirs` that the project watch does not cover (they are outside the project, or
+    /// hidden), and stops watching those that are no longer in it (M7-12): the directories of the computed pictures that
+    /// are shown.
+    pub fn set_extra(&mut self, dirs: &BTreeSet<PathBuf>) {
+        let watched = |dir: &PathBuf| self.dirs.values().any(|seen| seen == dir) && !self.extra.contains_key(dir);
+        let wanted: Vec<PathBuf> = dirs.iter().filter(|dir| !watched(dir)).cloned().collect();
+        let stale: Vec<PathBuf> = self.extra.keys().filter(|dir| !wanted.contains(dir)).cloned().collect();
+        for dir in stale {
+            if let Some(wd) = self.extra.remove(&dir) {
+                // SAFETY: the descriptor and the watch descriptor are ours.
+                unsafe { libc::inotify_rm_watch(self.fd.as_raw_fd(), wd) };
+                self.dirs.remove(&wd);
+            }
+        }
+        for dir in wanted {
+            if self.extra.contains_key(&dir) {
+                continue;
+            }
+            let Ok(path) = CString::new(dir.as_os_str().as_bytes()) else {
+                continue;
+            };
+            // SAFETY: as in `add_tree`: the path is a valid C string for the call, and the descriptor is ours.
+            let wd = unsafe { libc::inotify_add_watch(self.fd.as_raw_fd(), path.as_ptr(), EVENTS) };
+            // A directory that is watched under another spelling gives the same descriptor: it stays the project's.
+            if wd >= 0 && !self.dirs.contains_key(&wd) {
+                self.dirs.insert(wd, dir.clone());
+                self.extra.insert(dir, wd);
+            }
+        }
+    }
 }
 
 /// Whether the inotify records in `bytes` are a change: a `.kl` or `.wgsl` file, a directory made or removed, or an
 /// overflow of the queue (events were lost, so the project is checked again).
 fn is_change(bytes: &[u8]) -> bool {
     let structural = libc::IN_CREATE | libc::IN_DELETE | libc::IN_MOVED_FROM | libc::IN_MOVED_TO;
-    let mut changed = false;
-    let mut at = 0;
-    while at + 16 <= bytes.len() {
-        let mask = u32::from_ne_bytes(bytes[at + 4..at + 8].try_into().expect("four bytes"));
-        let len = u32::from_ne_bytes(bytes[at + 12..at + 16].try_into().expect("four bytes")) as usize;
-        let name = &bytes[at + 16..(at + 16 + len).min(bytes.len())];
-        let name = name.split(|b| *b == 0).next().unwrap_or(&[]);
-        let is_dir = mask & libc::IN_ISDIR != 0;
-        if name.ends_with(b".kl")
-            || name.ends_with(b".wgsl")
-            || (is_dir && mask & structural != 0)
-            || mask & libc::IN_Q_OVERFLOW != 0
-        {
-            changed = true;
-        }
-        at += 16 + len;
-    }
-    changed
+    records(bytes).iter().any(|record| {
+        let is_dir = record.mask & libc::IN_ISDIR != 0;
+        record.name.ends_with(b".kl")
+            || record.name.ends_with(b".wgsl")
+            || (is_dir && record.mask & structural != 0)
+            || record.mask & libc::IN_Q_OVERFLOW != 0
+    })
 }
 
 impl AsFd for FileWatch {

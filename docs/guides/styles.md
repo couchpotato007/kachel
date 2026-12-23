@@ -182,7 +182,7 @@ Colours reach the shader premultiplied, and the element's opacity and rounded co
 `paint[K].NAME`. Two shader paints of the same file glide into each other in a stack; an `int` or a `bool` member jumps.
 Under Reduce Motion the floats and colours glide, a length jumps, and a stack of shaders glides too. A change of the file
 while the shell runs is reloaded like an edit of the program: the file is watched (#173), and a faulty one keeps the running
-look and reports its diagnostic in `reload.status`.
+look and reports its diagnostic in `reload.status`. A picture file of a fixed `Image` path is reloaded the same way (#177).
 
 ```kachel check
 component Pulse()
@@ -289,7 +289,8 @@ end
 - An SVG is rasterised by `resvg` at the size it is shown in device pixels, so it is sharp at scale 2 too. While its
   size glides it is stretched, and it is made again when the size rests, or when a side is over twice the raster's. An
   SVG reads no other file and no network: an `<image>` in it is not drawn. `<text>` draws nothing, as an SVG has no
-  font. The scene shows the natural size of an SVG in logical pixels, `size` as decimals.
+  font: turn its text into paths before you use the file. The scene shows the natural size of an SVG in logical pixels,
+  `size` as decimals.
 - A string literal in `Image(...)` without interpolation is a fixed path: it is read when the program is checked, and a
   missing, unreadable or broken file is E0336 at the literal, with the reason. Any other string is a computed path: it is
   read the first time the picture is drawn, from the project root or as an absolute path. A picture that cannot be read
@@ -301,6 +302,21 @@ end
 - E0332: `Image` has no option of that name. E0336: a fixed picture cannot be read (a broken SVG is `broken SVG image`,
   with the parser's reason). E0339: the call is not written as `Image(PATH)` or `Image(PATH, {...})` with a record
   literal of options.
+
+A computed path (`Image(name)` with a value from `state`, a `let` or a parameter) is read on a worker thread, not in the
+frame. Until the read is done its `state` is `loading` and nothing is drawn; the loop takes the result in its next
+iteration and draws the picture, or the `state` is `failed` and nothing is drawn. A failed picture prints one warning on
+stderr, `warning[W0017]: cannot show the image ...` with the reason (`kachel explain W0017`). A picture is read again when
+an element shows it again. A fixed picture is ready in the first frame. An SVG over 512 device pixels a side is rastered
+on a worker on a display; the element draws its last raster stretched until the new one is there.
+
+While the shell runs, a computed picture is read again when its file is written: the directory of the file is watched,
+inside the project or outside it, for as long as the picture is shown. The old picture stays until the new one is ready,
+without a reload, and a broken file prints W0017 again. A file that is missing is read when it appears. A fixed picture
+whose file changes is a reload, like a shader file; `--no-reload` turns both off. A text in an SVG draws nothing, so
+turn it into paths before you use the file.
+- E0336 is not raised for a computed path: a computed picture that cannot be read or is larger than the device's
+  texture size (over `max_texture_dimension_2d`) is `failed`, with W0017.
 
 ## Opacity and transforms
 

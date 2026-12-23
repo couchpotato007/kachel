@@ -218,3 +218,48 @@ An unknown option of `Image` or `Shader` is E0332, as for `Shadow`.
 ## Consequences
 - A shader with an endless loop can hang the GPU; validation does not catch this.
 - PNG goldens of shaders are exact on the pinned lavapipe only, as all PNG goldens are.
+
+## Chosen in #177 (M7-12, proposed)
+
+Decided by Claude, for review.
+
+- **Computed paths are read on a worker.** `Images::get` of a computed path answers `Loading` at once and asks the
+  generic worker (`kachel-image` `Worker<T: Task>`: a queue of jobs and their results, one thread per program, started at
+  the first job). A job that panics is a failed result and the thread goes on. Dropping the worker does not wait for a
+  job in progress, so a read on a FIFO that nothing writes cannot hold up the exit of the process. The result is posted
+  and the loop is woken.
+- **The waits are blocking, not polled.** The side that asks counts its outstanding results: one more per request, one
+  less per job dropped by `retain`, one less per result taken. It blocks on the channel only while the count is above 0.
+- **The loop waits for the worker on a fake clock.** The runtime counts background jobs in flight (`background()`),
+  `busy()` includes them, and the fake clock does not advance while a job is busy (ADR 0026). `Shell` waits for the
+  pictures after each step and draws the frame before it serves the inspector. On a real clock the loop goes on
+  meanwhile: a timer, a frame or a handler is not kept back by a held-up read (test
+  `a_held_up_background_job_does_not_stop_the_timers`).
+- **A held-up read keeps a fake-clock run waiting.** A FIFO that nothing writes holds the read, so `run --headless --fake
+  time=FILE` does not end while it is open (the fake clock waits, as for a child process). On a real clock the same
+  shell is kept by the open surfaces, not by the read.
+- **Nodes that show a path are rebuilt with its state.** A result marks the elements that show the path fresh and damages
+  their surface; no handler and no `derived` runs for it.
+- **A picture no element shows is freed.** `settle` gives up the pictures of paths that no element shows, and walks the
+  elements only when a tree changed (damage, or a surface opened or closed) since the last walk. A path shown again is
+  read again.
+- **W0017** is a warning on stderr, printed once per path and per change of its file (`kachel explain W0017`). A failed
+  read or a picture over the device's texture size is `failed` and draws nothing. The texture size is read from the GPU
+  (`max_texture_dimension_2d`) and reported to the program as `ToProgram::TextureLimit`; the headless backend never draws
+  and reports 8192, so that golden runs do not depend on a GPU. This value is a decision for review.
+- **A computed picture is read again when its file changes.** The directories of the shown computed paths are watched,
+  inside the project and outside it (inotify, `close_write` and `moved_to`; a deletion is no read). The worker reads the
+  file again, the old picture stays until the new one is ready (never `loading` in between), and a failure is warned
+  about again. A path that failed because its file was missing is read when the file appears.
+- **A fixed picture that changes is a reload,** as a shader file is (#173): a new check, a new generation, the states
+  kept; a broken file keeps the running look and reports E0336.
+- **A computed picture is kept over a generation.** The next generation takes the read and failed pictures of the last
+  one, so a picture still shown is ready in its first frame without a read. A picture being read is not carried.
+- **`--no-reload` turns off both:** the reload of the fixed pictures and the reread of the computed ones.
+- **Mip levels are made on the worker** with the picture (`Picture.mips`, the levels below the picture only); the
+  renderer uses them when present and makes them itself otherwise. `mip_levels` lives in `kachel-image`. A picture is
+  equal to another of the same size and hash.
+- **SVG rasters over 512 device pixels a side** are made in the frame when the frame must be complete (`kachel render`,
+  every PNG, headless, every fake clock). On a display with a real clock they are made on a worker of the render side:
+  the element draws its last raster stretched, or a raster scaled down to 512 px a side while there is none, until the
+  new one is back. The render side takes the result at the next frame, without a wake of the loop.
