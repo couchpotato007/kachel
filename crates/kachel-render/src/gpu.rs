@@ -1077,18 +1077,28 @@ impl Gpu {
         if self.images.contains_key(&key) || picture.width > max || picture.height > max {
             return;
         }
-        let levels = image::mip_levels(picture.width, picture.height, &picture.pixels);
+        // A computed picture carries the levels below it, made by the worker that read it (M7-12); the others are made
+        // here. The picture itself is level 0.
+        let made;
+        let below: &[(u32, u32, Vec<u8>)] = if picture.mips.is_empty() {
+            made = image::mip_levels_below(picture.width, picture.height, &picture.pixels);
+            &made
+        } else {
+            &picture.mips
+        };
+        let levels = std::iter::once((picture.width, picture.height, &picture.pixels))
+            .chain(below.iter().map(|(width, height, pixels)| (*width, *height, pixels)));
         let texture = self.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("image"),
             size: wgpu::Extent3d { width: picture.width, height: picture.height, depth_or_array_layers: 1 },
-            mip_level_count: levels.len() as u32,
+            mip_level_count: (below.len() + 1) as u32,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
             format: FORMAT,
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
         });
-        for (level, (width, height, pixels)) in levels.iter().enumerate() {
+        for (level, (width, height, pixels)) in levels.enumerate() {
             self.queue.write_texture(
                 wgpu::TexelCopyTextureInfo {
                     texture: &texture,
@@ -1097,12 +1107,8 @@ impl Gpu {
                     aspect: wgpu::TextureAspect::All,
                 },
                 pixels,
-                wgpu::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(width * 4),
-                    rows_per_image: Some(*height),
-                },
-                wgpu::Extent3d { width: *width, height: *height, depth_or_array_layers: 1 },
+                wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(width * 4), rows_per_image: Some(height) },
+                wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
             );
         }
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
@@ -2425,7 +2431,7 @@ mod image_tests {
     /// A picture of `width` x `height` pixels from `pixels` (premultiplied RGBA8), with a hash of its own.
     fn picture(width: u32, height: u32, pixels: Vec<u8>, hash: u64) -> Arc<Picture> {
         assert_eq!(pixels.len(), (width * height * 4) as usize);
-        Arc::new(Picture { width, height, pixels, hash })
+        Arc::new(Picture { width, height, pixels, hash, mips: Vec::new() })
     }
 
     /// A picture of one straight colour, premultiplied.
@@ -2720,7 +2726,13 @@ mod image_tests {
         let mut fs = crate::font_system();
         on_lavapipe(|gpu| {
             let wide = gpu.texture_limit() + 1;
-            let pic = Arc::new(Picture { width: wide, height: 1, pixels: vec![255; wide as usize * 4], hash: 8 });
+            let pic = Arc::new(Picture {
+                width: wide,
+                height: 1,
+                pixels: vec![255; wide as usize * 4],
+                hash: 8,
+                mips: Vec::new(),
+            });
             let list = surface(vec![image([0.0, 0.0, 8.0, 8.0], 0.0, &pic, Fit::Stretch, 0.0)]);
             let frame = gpu.render(&list, &mut fs)?;
             assert!(frame.pixels.iter().all(|&c| c == 0), "nothing is drawn");
@@ -2734,7 +2746,7 @@ mod image_tests {
     #[test]
     fn an_image_command_is_equal_by_the_hash_of_its_picture() {
         let a = solid(2, 2, RED);
-        let same_hash = Arc::new(Picture { width: 2, height: 2, pixels: vec![0; 16], hash: a.hash });
+        let same_hash = Arc::new(Picture { width: 2, height: 2, pixels: vec![0; 16], hash: a.hash, mips: Vec::new() });
         let other = solid(2, 2, BLUE);
         assert_eq!(image([0.0; 4], 0.0, &a, Fit::Stretch, 0.0), image([0.0; 4], 0.0, &same_hash, Fit::Stretch, 0.0));
         assert_ne!(image([0.0; 4], 0.0, &a, Fit::Stretch, 0.0), image([0.0; 4], 0.0, &other, Fit::Stretch, 0.0));

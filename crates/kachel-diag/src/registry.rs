@@ -3065,6 +3065,23 @@ Wrong: `KACHEL_FRAME_LOG=missing-dir/frames.jsonl kachel run main.kl` when `miss
 Corrected: create the directory, or give a file in a directory that exists.
 ",
     },
+    CodeInfo {
+        code: "W0017",
+        title: "cannot show an image at a computed path",
+        explain: "\
+W0017: cannot show an image at a computed path
+
+An `Image` whose path is made while the program runs (a variable, an argument, a computed string) is read by a worker thread
+when the program first asks for it, so the program does not wait for the read. A file that is missing, cannot be read, or is
+neither a PNG nor an SVG gives this warning on stderr, with the path and the reason, once for the path. The element draws
+nothing in its box, and the scene shows the picture as `failed`. The run goes on.
+
+Wrong: `let name = \"gone.png\"` and `Image(name)`, when the project has no `gone.png`.
+
+Corrected: put the file in the project, or give the path of a file that exists. A path that is a string literal is checked when
+the program is checked (E0336), and a broken file is an error there, not this warning.
+",
+    },
 ];
 
 /// The registry entry for `code`, if the code is defined.

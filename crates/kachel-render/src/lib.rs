@@ -195,6 +195,14 @@ pub fn with_gpu<R>(
     })
 }
 
+/// The largest side of a texture the device of this thread allows, once its GPU exists (M7-12); None before that.
+pub fn texture_limit() -> Option<u32> {
+    GPU.with(|slot| match slot.borrow().as_ref() {
+        Some(Ok(gpu)) => Some(gpu.texture_limit()),
+        _ => None,
+    })
+}
+
 /// Frees the layer textures of the GPU of this thread that are gone (ADR 0078, M7-05). It makes no GPU: a thread
 /// that has drawn nothing has no textures to free.
 pub fn free_layers() {

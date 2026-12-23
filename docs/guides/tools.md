@@ -9,6 +9,18 @@ component of the root package to a PNG and writes the scene next to it as `FILE.
 std/json mapping; omitted props take their defaults.
 Rendering uses wgpu (ADR 0037, ADR 0060). Headless it needs a Vulkan device: lavapipe through `VK_ICD_FILENAMES`, as the devshell sets it; without one the command stops with E0028; E0029 when the frame is too small or too large for the GPU.
 
+## Pictures on the worker
+
+A computed `Image` path is read on a worker thread (`styles.md` "Images"). A picture that cannot be shown prints
+`warning[W0017]` on stderr, once per path and per change of its file; `kachel explain W0017` says what to do. The worker
+thread never holds up the exit of the process. On a fake clock (`--fake time=FILE`) the frame waits for the reads of the
+pictures before it is drawn, so a golden run is the same every time; a read held up by a FIFO that nothing writes holds
+such a run too.
+
+A picture file changes while the shell runs: a computed picture is read again, without a reload, and the old picture
+stays until the new one is ready. A fixed picture's file is a reload, as a shader file is. The next generation shows the
+pictures the last one had ready. `--no-reload` turns both off.
+
 ## Hot reload
 
 A shell reloads when its project changes (SPEC 10.6, ADR 0034). From its first surface on, `kachel run` watches the
@@ -24,6 +36,7 @@ a faulty `.kl` file: its diagnostic (E0337, E0340) names the file, and the runni
 - The JIT keeps its compiled code across reloads: a reload compiles only the functions whose keys are new or changed
   (`reload.status` `"compiled"`).
 - The fake clock and the fake niri (`--fake`) go on across a reload: the virtual time and the scripted events continue.
+- The pictures that are read or failed are kept across a reload; a picture being read is read again.
 - `kachel inspect ... reload.status` gives `{"generation", "pending", "ok", "diagnostics", "ms", "compiled"}`: `ms` is
   the time of the last reload (from the debounce to the start of the new `main`), `compiled` the instances it compiled
   on the JIT (`null` on the interpreter); both are `null` before the first reload. `--no-reload` turns the reload off.

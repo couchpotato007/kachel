@@ -223,6 +223,8 @@ pub struct RenderSide<B: SurfaceBackend> {
     open: Vec<Open>,
     /// The messages for the program side that it has not taken yet, in order.
     out: Vec<ToProgram>,
+    /// Whether the program was told the texture size (`ToProgram::TextureLimit`).
+    limit_told: bool,
     /// The time of a fake clock (`ToRender::Tick`). None on a real clock: `started` counts then.
     tick: Option<i64>,
     started: Instant,
@@ -290,6 +292,7 @@ impl<B: SurfaceBackend> RenderSide<B> {
             measure: Measure::default(),
             open: Vec::new(),
             out: Vec::new(),
+            limit_told: false,
             tick: None,
             started: Instant::now(),
             outputs: BTreeMap::new(),
@@ -368,6 +371,13 @@ impl<B: SurfaceBackend> RenderSide<B> {
 
     /// The messages for the program side since the last call, in order.
     pub(crate) fn take(&mut self) -> Vec<ToProgram> {
+        // The texture size is told once, when the device's GPU exists (M7-12).
+        if !self.limit_told {
+            if let Some(limit) = self.backend.texture_limit() {
+                self.limit_told = true;
+                self.out.push(ToProgram::TextureLimit(limit));
+            }
+        }
         std::mem::take(&mut self.out)
     }
 
@@ -453,7 +463,7 @@ impl<B: SurfaceBackend> RenderSide<B> {
                 }
             },
         };
-        let view = RenderTree::new(self.reduced_motion).with_time_origin(time_origin);
+        let view = self.new_view().with_time_origin(time_origin);
         self.open.push(Open::new(bar, id, desc, SurfaceKind::Bar, name, origin, frames, view));
         self.out.push(ToProgram::Opened);
     }
@@ -589,8 +599,9 @@ impl<B: SurfaceBackend> RenderSide<B> {
                     continue;
                 }
             }
-            // The child is animated where it is, or as a new one, whose view is given to its surface when it is opened (#125).
-            let mut fresh = RenderTree::new(self.reduced_motion);
+            // The child is animated where it is, or as a new one, whose view is given to its surface when it is opened
+            // (#125).
+            let mut fresh = self.new_view();
             let begun = match existing {
                 Some(at) => self.open[at].view.begin_child(request.node.take(), request.exit.take(), now),
                 None => fresh.begin_child(request.node.take(), request.exit.take(), now),
@@ -634,10 +645,8 @@ impl<B: SurfaceBackend> RenderSide<B> {
                         if resizable && !marked && self.resize_child(at, child, position, origin, &request.ident) {
                             Some(at)
                         } else {
-                            reopened = Some(
-                                std::mem::replace(&mut self.open[at].view, RenderTree::new(self.reduced_motion))
-                                    .reopened(),
-                            );
+                            let blank = self.new_view();
+                            reopened = Some(std::mem::replace(&mut self.open[at].view, blank).reopened());
                             self.close_popup(id);
                             self.open_child(parent, &desc, &request.ident, position, (width, height), origin, shown)
                         }
@@ -769,7 +778,7 @@ impl<B: SurfaceBackend> RenderSide<B> {
                         (kind, format!("panel-{}", self.panels_opened), (x, y))
                     }
                 };
-                let view = RenderTree::new(self.reduced_motion);
+                let view = self.new_view();
                 self.open.push(Open::new(bar, id, child, kind, name, origin, 0, view));
                 Some(self.open.len() - 1)
             }
@@ -1016,9 +1025,14 @@ impl<B: SurfaceBackend> RenderSide<B> {
         }
     }
 
-    /// Draws each bar whose tree the program changed, with its popups and panels, and presents the frames (SPEC 10.4). A
-    /// bar that is stale or runs a motion, and is not due, is drawn from its own nodes (`own_frames`, #143). The others are
-    /// not touched.
+    /// Draws each bar whose tree the program changed, with its popups and panels, and presents the frames (SPEC 10.4).
+    /// A bar that is stale or runs a motion, and is not due, is drawn from its own nodes (`own_frames`, #143). The
+    /// others are not touched. A new tree of a surface of this side: its large rasters are made on a worker when the
+    /// backend has one (M7-12).
+    fn new_view(&self) -> RenderTree {
+        RenderTree::new(self.reduced_motion).with_worker(self.backend.rasters_on_worker())
+    }
+
     fn frame_body(&mut self) {
         let now = self.now();
         let mut animating = false;

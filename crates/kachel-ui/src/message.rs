@@ -83,12 +83,15 @@ pub(crate) enum ToProgram {
     NextFrame,
     /// The answer to `ToRender::Ask`.
     Answer(Answer),
+    /// The largest side of a texture the device draws, sent once when its GPU exists (M7-12): a computed picture over
+    /// it fails.
+    TextureLimit(u32),
 }
 
 impl ToProgram {
     /// Whether the message holds for the program whatever its generation: it names no bar and no node of an older one.
     pub(crate) fn outlives_generation(&self) -> bool {
-        matches!(self, ToProgram::Outputs(_) | ToProgram::Failed(_) | ToProgram::Answer(_))
+        matches!(self, ToProgram::Outputs(_) | ToProgram::Failed(_) | ToProgram::Answer(_) | ToProgram::TextureLimit(_))
     }
 }
 

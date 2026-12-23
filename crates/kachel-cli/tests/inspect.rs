@@ -5,6 +5,7 @@
 mod common;
 
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Output, Stdio};
 use std::time::{Duration, Instant};
@@ -154,6 +155,68 @@ fn a_panicking_handler_leaves_state_unchanged_and_the_shell_running() {
         assert!(stdout(&tree).contains("surface bar-HEADLESS-1"), "{backend}: {}", stdout(&tree));
 
         assert!(shell.stderr().contains("boom"), "{backend}: the panic is reported on stderr: {}", shell.stderr());
+    }
+}
+
+/// A computed picture whose file is a FIFO that nothing writes at first (M7-12): the worker reads it and waits, and the
+/// shell goes on. The click counts the handler's runs in the state of `Host`.
+const HELD_PICTURE: &str = r#"import "kachel/shell"
+
+component Host()
+  state path = "held.png"
+  state clicks = 0
+  Box {
+    width = 200px, height = 40px,
+    on_click = fn() clicks = clicks + 1 end,
+    paint = [Image(path)],
+  }
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 40px}, Host {})
+end
+"#;
+
+/// The 1 x 1 PNG that is written into the FIFO.
+const PICTURE_BYTES: &[u8] = include_bytes!("../../../tests/golden/check/image_file/ok.png");
+
+/// M7-12: a picture that is held up in its read (a FIFO that nothing writes) does not hold up the inspector or a
+/// handler. A click runs its handler and changes the state while the picture says `loading`; writing the file into the
+/// FIFO makes the picture `ready`, and nothing is reported on stderr.
+#[test]
+fn a_held_up_picture_does_not_hold_up_the_inspector_or_a_handler() {
+    for backend in BACKENDS {
+        let dir = scratch(&format!("held-{backend}"));
+        let fifo = dir.join("held.png");
+        let made = std::process::Command::new("mkfifo").arg(&fifo).status().expect("mkfifo runs");
+        assert!(made.success(), "{backend}: the FIFO is made");
+        let shell = Shell::start(&dir, HELD_PICTURE, backend);
+
+        let tree = stdout(&shell.inspect(&["tree", "--json"]));
+        assert!(tree.contains("\"state\":\"loading\""), "{backend}: the picture waits for its file: {tree}");
+
+        let hit = shell.inspect(&["click", "surface=bar-HEADLESS-1", "x=1", "y=1"]);
+        assert!(hit.status.success(), "{backend}: {}", stderr_of(&hit));
+        assert!(!stdout(&hit).contains("nothing"), "{backend}: the click hits the box: {}", stdout(&hit));
+        let state = stdout(&shell.inspect(&["state.get", "path=Host"]));
+        assert!(state.contains("state clicks = 1"), "{backend}: the handler ran while the picture loads: {state}");
+        let tree = stdout(&shell.inspect(&["tree", "--json"]));
+        assert!(tree.contains("\"state\":\"loading\""), "{backend}: still loading after the click: {tree}");
+
+        // The worker is reading the FIFO now: writing the file lets it finish.
+        let mut file = fs::OpenOptions::new().write(true).open(&fifo).expect("the worker reads the FIFO");
+        file.write_all(PICTURE_BYTES).expect("the picture is written");
+        drop(file);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let tree = stdout(&shell.inspect(&["tree", "--json"]));
+            if tree.contains("\"state\":\"ready\"") {
+                break;
+            }
+            assert!(Instant::now() < deadline, "{backend}: the picture is ready once its file is written: {tree}");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert!(!shell.stderr().contains("W0017"), "{backend}: a picture that is shown is not reported");
     }
 }
 

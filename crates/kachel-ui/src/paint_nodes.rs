@@ -311,7 +311,7 @@ mod tests {
 
     /// A picture of 2 x 2 pixels, ready for an `Image` paint.
     fn raster() -> Arc<kachel_image::Picture> {
-        Arc::new(kachel_image::Picture { width: 2, height: 2, pixels: vec![255; 16], hash: 42 })
+        Arc::new(kachel_image::Picture { width: 2, height: 2, pixels: vec![255; 16], hash: 42, mips: Vec::new() })
     }
 
     fn picture() -> kachel_image::Source {

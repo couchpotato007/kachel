@@ -235,6 +235,33 @@ impl Shell {
         texts
     }
 
+    /// The `Image` paints of the surfaces in the tree, in the scene form (`{file, fit, slice, size, state}`, M7-12).
+    fn images(&self) -> Vec<Json> {
+        let tree = self.call("tree", json!({}));
+        let mut images = Vec::new();
+        for scene in tree["surfaces"].as_object().into_iter().flat_map(|s| s.values()) {
+            collect_images(&scene["root"], &mut images);
+        }
+        images
+    }
+
+    /// The `Image` paint of the picture: its state and its size in pixels (zero unless it is ready), `None` when the
+    /// tree shows no picture.
+    fn picture(&self) -> Option<(String, (f64, f64))> {
+        let image = self.images().into_iter().next()?;
+        let size = image["size"].as_array().map(|size| (size[0].as_f64(), size[1].as_f64()));
+        let size = match size {
+            Some((Some(w), Some(h))) => (w, h),
+            _ => (0.0, 0.0),
+        };
+        Some((image["state"].as_str()?.to_string(), size))
+    }
+
+    /// The number of `W0017` lines on the stderr of the shell.
+    fn w0017_count(&self) -> usize {
+        fs::read_to_string(self.dir.join("shell.err")).unwrap_or_default().matches("warning[W0017]").count()
+    }
+
     /// The `Shader` paints of the surfaces in the tree, in the scene form (`{file, params, state}`, ADR 0079).
     fn shaders(&self) -> Vec<Json> {
         let tree = self.call("tree", json!({}));
@@ -260,6 +287,16 @@ fn collect_shaders(node: &Json, out: &mut Vec<Json>) {
     }
     for child in node["children"].as_array().into_iter().flatten() {
         collect_shaders(child, out);
+    }
+}
+
+/// The `Image` paints of a scene node and its children, as `Shell::images` gives them (M7-12).
+fn collect_images(node: &Json, out: &mut Vec<Json>) {
+    if let Some(paint) = node.pointer("/props/paint").and_then(Json::as_array) {
+        out.extend(paint.iter().filter_map(|paint| paint.get("Image").cloned()));
+    }
+    for child in node["children"].as_array().into_iter().flatten() {
+        collect_images(child, out);
     }
 }
 
@@ -957,6 +994,186 @@ fn reload_needs_a_reloading_shell(backend: &str) {
     assert_eq!(answer["error"]["message"], "this shell does not reload", "{answer}");
 }
 
+/// Picture of 2 x 2 pixels (`tests/golden/check/image_file/ok.png`), the other size of the picture tests (M7-12).
+const OK_PICTURE: &[u8] =
+    include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/golden/check/image_file/ok.png"));
+
+/// A bar with a counter and a box that shows the fixed picture `fixed.png` (a file the checker reads).
+fn fixed_picture_bar() -> String {
+    bar(
+        "component Counter()\n  state count = 0\n  Text { text = \"counter\" }\nend\n\n\
+         component Bar()\n  Column {\n    Counter {},\n    Box { id = \"pic\", width = 12px, height = 12px, \
+         paint = [Image(\"fixed.png\")] },\n  }\nend\n",
+        "Bar {}",
+    )
+}
+
+/// A bar with a counter and a box whose picture is the file named by the state `file` of `Bar` (a computed path).
+fn computed_picture_bar(file: &str) -> String {
+    bar(
+        &format!(
+            "component Counter()\n  state count = 0\n  Text {{ text = \"counter\" }}\nend\n\n\
+             component Bar()\n  state file = \"{file}\"\n  Column {{\n    Counter {{}},\n    Box {{ id = \"pic\", \
+             width = 12px, height = 12px, paint = [Image(file)] }},\n  }}\nend\n"
+        ),
+        "Bar {}",
+    )
+}
+
+/// B1: an edit of a fixed picture is a reload, as an edit of a shader file is (#173): a new generation, and the state
+/// is kept.
+fn a_fixed_picture_edit_reloads_and_keeps_the_state(backend: &str) {
+    let dir = scratch("fixed_edit", backend);
+    fs::write(dir.join("fixed.png"), EXAMPLE_PILL).expect("the picture is written");
+    let shell = Shell::start(&dir, &fixed_picture_bar(), backend);
+    shell.call("state.set", json!({"path": "Bar/Counter", "name": "count", "value": 2}));
+    assert_eq!(shell.picture(), Some(("ready".to_string(), (12.0, 12.0))), "the fixed picture is ready");
+
+    fs::write(dir.join("fixed.png"), OK_PICTURE).expect("the picture is edited");
+    shell.reload();
+    assert_eq!(shell.status()["generation"], 2, "the reload ran");
+    assert_eq!(shell.state("Bar/Counter", "count"), json!(2), "the state is kept");
+    assert_eq!(shell.picture(), Some(("ready".to_string(), (2.0, 2.0))), "the new picture is shown");
+}
+
+/// B1: a fixed picture that is broken is a failed check (E0336): the running look stays and the reason is reported; the
+/// good version after it is taken.
+fn a_broken_fixed_picture_keeps_the_old_look_and_the_good_one_is_taken(backend: &str) {
+    let dir = scratch("fixed_broken", backend);
+    fs::write(dir.join("fixed.png"), EXAMPLE_PILL).expect("the picture is written");
+    let shell = Shell::start(&dir, &fixed_picture_bar(), backend);
+
+    fs::write(dir.join("fixed.png"), b"not a picture").expect("the broken picture is written");
+    shell.wait_for(|| shell.status()["pending"] == true, "the edit is seen");
+    shell.call("clock.advance", json!({"by": 100}));
+    shell.wait_for(|| shell.status()["ok"] == false, "the check reports the picture");
+    let status = shell.status();
+    assert_eq!(status["generation"], 1, "the running version stays: {status}");
+    assert_eq!(status["diagnostics"][0]["code"], "E0336", "{status}");
+    assert_eq!(shell.picture(), Some(("ready".to_string(), (12.0, 12.0))), "the old picture stays");
+
+    fs::write(dir.join("fixed.png"), OK_PICTURE).expect("the good picture is written");
+    shell.reload();
+    assert_eq!(shell.status()["generation"], 2, "the good version is taken");
+    assert_eq!(shell.picture(), Some(("ready".to_string(), (2.0, 2.0))), "the good picture is shown");
+}
+
+/// B2: an edit of a computed picture is read again by the worker, without a reload: the old picture stays until the new
+/// one is ready, and it is never `loading` in between.
+fn a_changed_computed_picture_is_read_again_without_a_reload(backend: &str) {
+    let dir = scratch("computed_edit", backend);
+    fs::write(dir.join("pic.png"), EXAMPLE_PILL).expect("the picture is written");
+    let shell = Shell::start(&dir, &computed_picture_bar("pic.png"), backend);
+    shell.wait_for(|| shell.picture() == Some(("ready".to_string(), (12.0, 12.0))), "the picture is ready");
+
+    fs::write(dir.join("pic.png"), OK_PICTURE).expect("the picture is edited");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let picture = shell.picture().expect("the picture is shown");
+        assert_ne!(picture.0, "loading", "{backend}: the old picture stays until the new one is ready");
+        if picture == ("ready".to_string(), (2.0, 2.0)) {
+            break;
+        }
+        assert!(Instant::now() < deadline, "{backend}: the new picture is shown");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(shell.status()["generation"], 1, "no reload ran");
+}
+
+/// B2: a computed picture outside the project is read again too: its directory is watched while the picture is shown.
+fn a_changed_computed_picture_outside_the_project_is_read_again(backend: &str) {
+    let dir = scratch("computed_outside", backend);
+    let outside = dir.with_extension("outside");
+    let _ = fs::remove_dir_all(&outside);
+    fs::create_dir_all(&outside).expect("a directory outside the project");
+    let file = outside.join("pic.png");
+    fs::write(&file, EXAMPLE_PILL).expect("the picture is written");
+    let shell = Shell::start(&dir, &computed_picture_bar(&file.display().to_string()), backend);
+    shell.wait_for(|| shell.picture() == Some(("ready".to_string(), (12.0, 12.0))), "the picture is ready");
+
+    fs::write(&file, OK_PICTURE).expect("the picture is edited");
+    shell.wait_for(|| shell.picture() == Some(("ready".to_string(), (2.0, 2.0))), "the new picture is shown");
+    assert_eq!(shell.status()["generation"], 1, "no reload ran");
+    fs::remove_dir_all(&outside).expect("the directory outside is removed");
+}
+
+/// A computed picture in a hidden directory of the project is read again too: the project watch leaves hidden
+/// directories out, so its directory is watched while the picture is shown.
+fn a_changed_computed_picture_in_a_hidden_directory_is_read_again(backend: &str) {
+    let dir = scratch("computed_hidden", backend);
+    fs::create_dir_all(dir.join(".cache")).expect("a hidden directory");
+    fs::write(dir.join(".cache/pic.png"), EXAMPLE_PILL).expect("the picture is written");
+    let shell = Shell::start(&dir, &computed_picture_bar(".cache/pic.png"), backend);
+    shell.wait_for(|| shell.picture() == Some(("ready".to_string(), (12.0, 12.0))), "the picture is ready");
+
+    fs::write(dir.join(".cache/pic.png"), OK_PICTURE).expect("the picture is edited");
+    shell.wait_for(|| shell.picture() == Some(("ready".to_string(), (2.0, 2.0))), "the new picture is shown");
+    assert_eq!(shell.status()["generation"], 1, "no reload ran");
+}
+
+/// B2: a computed picture whose file is missing fails, and is read again when the file appears.
+fn a_computed_picture_that_is_missing_is_read_when_the_file_appears(backend: &str) {
+    let dir = scratch("computed_late", backend);
+    let shell = Shell::start(&dir, &computed_picture_bar("late.png"), backend);
+    shell.wait_for(|| shell.picture().is_some_and(|p| p.0 == "failed"), "the missing picture fails");
+    assert_eq!(shell.w0017_count(), 1, "the failure is reported once");
+
+    fs::write(dir.join("late.png"), EXAMPLE_PILL).expect("the file appears");
+    shell.wait_for(|| shell.picture() == Some(("ready".to_string(), (12.0, 12.0))), "the picture is read");
+    assert_eq!(shell.status()["generation"], 1, "no reload ran");
+}
+
+/// B2: a computed picture that is broken fails once for each change of its file, and the good version after it is
+/// shown.
+fn a_broken_computed_picture_fails_once_per_change_and_the_good_one_is_taken(backend: &str) {
+    let dir = scratch("computed_broken", backend);
+    fs::write(dir.join("pic.png"), EXAMPLE_PILL).expect("the picture is written");
+    let shell = Shell::start(&dir, &computed_picture_bar("pic.png"), backend);
+    shell.wait_for(|| shell.picture() == Some(("ready".to_string(), (12.0, 12.0))), "the picture is ready");
+
+    fs::write(dir.join("pic.png"), b"not a picture").expect("the broken picture is written");
+    shell.wait_for(|| shell.picture().is_some_and(|p| p.0 == "failed"), "the broken picture fails");
+    assert_eq!(shell.w0017_count(), 1, "the first change fails once");
+
+    fs::write(dir.join("pic.png"), b"still not a picture").expect("the picture is changed again");
+    shell.wait_for(|| shell.w0017_count() == 2, "the next change fails once more");
+
+    fs::write(dir.join("pic.png"), OK_PICTURE).expect("the good picture is written");
+    shell.wait_for(|| shell.picture() == Some(("ready".to_string(), (2.0, 2.0))), "the good picture is shown");
+    assert_eq!(shell.status()["generation"], 1, "no reload ran");
+}
+
+/// B3: a computed picture that is still shown is kept over a new generation: the new generation shows it ready at once.
+fn a_computed_picture_is_kept_over_a_source_reload(backend: &str) {
+    let dir = scratch("computed_kept", backend);
+    fs::write(dir.join("pic.png"), EXAMPLE_PILL).expect("the picture is written");
+    let shell = Shell::start(&dir, &computed_picture_bar("pic.png"), backend);
+    shell.wait_for(|| shell.picture() == Some(("ready".to_string(), (12.0, 12.0))), "the picture is ready");
+
+    shell.reload_after(&computed_picture_bar("pic.png").replace("Counter {}", "Counter {}, Text { text = \"more\" }"));
+    assert_eq!(shell.status()["generation"], 2, "the reload ran");
+    assert_eq!(
+        shell.picture(),
+        Some(("ready".to_string(), (12.0, 12.0))),
+        "the picture is ready in the new generation"
+    );
+}
+
+/// M7-12: `--no-reload` turns off the reload of the fixed pictures and the re-read of the computed ones.
+fn no_reload_turns_the_pictures_off(backend: &str) {
+    let dir = scratch("no_reload_pictures", backend);
+    fs::write(dir.join("pic.png"), EXAMPLE_PILL).expect("the picture is written");
+    fs::write(dir.join("fixed.png"), EXAMPLE_PILL).expect("the fixed picture is written");
+    let shell = Shell::start_with(&dir, &computed_picture_bar("pic.png"), backend, &["--no-reload"]);
+    shell.wait_for(|| shell.picture() == Some(("ready".to_string(), (12.0, 12.0))), "the picture is ready");
+
+    fs::write(dir.join("pic.png"), OK_PICTURE).expect("the picture is edited");
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(shell.picture(), Some(("ready".to_string(), (12.0, 12.0))), "the picture is not read again");
+    assert_eq!(shell.status()["pending"], false, "no change is seen");
+    assert_eq!(shell.status()["generation"], 1);
+}
+
 on_both_backends!(
     an_edit_of_a_text_shows_in_the_next_tree,
     reload_runs_at_once_without_the_debounce,
@@ -986,4 +1203,13 @@ on_both_backends!(
     a_faulty_shader_file_keeps_the_old_look_and_reports_the_diagnostic,
     a_deleted_shader_file_keeps_the_old_look_and_reports_the_diagnostic,
     a_changed_params_of_a_shader_file_is_reported_in_the_program,
+    a_fixed_picture_edit_reloads_and_keeps_the_state,
+    a_broken_fixed_picture_keeps_the_old_look_and_the_good_one_is_taken,
+    a_changed_computed_picture_is_read_again_without_a_reload,
+    a_changed_computed_picture_outside_the_project_is_read_again,
+    a_changed_computed_picture_in_a_hidden_directory_is_read_again,
+    a_computed_picture_that_is_missing_is_read_when_the_file_appears,
+    a_broken_computed_picture_fails_once_per_change_and_the_good_one_is_taken,
+    a_computed_picture_is_kept_over_a_source_reload,
+    no_reload_turns_the_pictures_off,
 );

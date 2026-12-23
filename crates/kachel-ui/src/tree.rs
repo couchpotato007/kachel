@@ -167,6 +167,13 @@ pub struct Tree<'s, 'a> {
     root: Idx,
     /// The panics that replaced a component by an error node, in the order they happened.
     pub panics: Vec<Panic>,
+    /// The paths of the pictures whose failure was warned about (W0017): each is warned about once.
+    warned: BTreeSet<String>,
+    /// Whether a tree changed since the pictures were last released (#177): a settle walks the elements only then.
+    changed: bool,
+    /// Test only: how many times the elements were walked to release the pictures.
+    #[cfg(test)]
+    release_walks: usize,
     /// The surfaces with damage since the last `take_damage` (ADR 0030), by surface.
     dirty: BTreeSet<usize>,
     /// The states that the previous generation kept (ADR 0034), until an instance of the same place takes them.
@@ -180,10 +187,14 @@ pub struct Tree<'s, 'a> {
 impl<'s, 'a> Tree<'s, 'a> {
     pub fn new(runtime: &'s mut Runtime<'a>, program: &'a Program) -> Self {
         runtime.keep_changes();
+        let assets = Assets::of(program);
+        // The pictures of computed paths are read on the worker, which keeps the loop busy and wakes it (#177).
+        let (jobs, wake) = runtime.background();
+        assets.images.borrow_mut().connect(jobs, wake);
         Tree {
             runtime,
             program,
-            assets: Assets::of(program),
+            assets,
             entries: Vec::new(),
             births: Vec::new(),
             born: 0,
@@ -193,6 +204,10 @@ impl<'s, 'a> Tree<'s, 'a> {
             key_context: None,
             root: usize::MAX,
             panics: Vec::new(),
+            warned: BTreeSet::new(),
+            changed: true,
+            #[cfg(test)]
+            release_walks: 0,
             dirty: BTreeSet::new(),
             carried: Vec::new(),
             #[cfg(test)]
@@ -647,6 +662,10 @@ impl<'s, 'a> Tree<'s, 'a> {
     /// Brings the tree up to date with the signals that changed: flushes the runtime, and applies each changed binding to
     /// its owner, until nothing changes. A failure replaces the scope that owns the binding (ADR 0023).
     pub fn settle(&mut self) {
+        let loaded = self.assets.images.borrow_mut().take_loaded();
+        if !loaded.is_empty() {
+            self.images_loaded(&loaded);
+        }
         let mut pending = self.runtime.take_changed();
         loop {
             let flushed = self.session().flush();
@@ -654,6 +673,8 @@ impl<'s, 'a> Tree<'s, 'a> {
             if pending.is_empty() {
                 break;
             }
+            // A change is in the trees: the pictures are released once they have settled (A8).
+            self.changed = true;
             for id in std::mem::take(&mut pending) {
                 if !self.session().is_live(id) {
                     continue;
@@ -683,8 +704,163 @@ impl<'s, 'a> Tree<'s, 'a> {
                 }
             }
         }
-        // No build is running here, so every signal has its owner. A log that is kept would grow for as long as the shell runs.
+        self.release_pictures();
+        // No build is running here, so every signal has its owner. A log that is kept would grow for as long as the
+        // shell runs.
         self.session().forget_made(0);
+    }
+
+    /// The root the computed picture paths are relative to (M7-12).
+    pub fn picture_root(&self) -> std::path::PathBuf {
+        self.assets.images.borrow().root().to_path_buf()
+    }
+
+    /// The fixed picture paths of the program, as written (M7-12).
+    pub fn fixed_picture_paths(&self) -> Vec<String> {
+        self.assets.images.borrow().fixed_paths().map(str::to_string).collect()
+    }
+
+    /// The computed picture paths held, as written: the directories of their files are watched (M7-12).
+    pub fn computed_picture_paths(&self) -> Vec<String> {
+        self.assets.images.borrow().computed_paths()
+    }
+
+    /// The file of a computed picture was written: it is read again, and the old picture stays until the new one is
+    /// ready. A failure of it is warned about again (W0017, M7-12).
+    pub fn reread_picture(&mut self, path: &str) {
+        self.warned.remove(path);
+        self.assets.images.borrow_mut().reread(path);
+    }
+
+    /// The computed pictures to hand on to the next generation (M7-12).
+    pub fn carry_pictures(&self) -> Vec<(String, kachel_image::State)> {
+        self.assets.images.borrow().carried()
+    }
+
+    /// Takes the pictures of the previous generation (M7-12).
+    pub fn adopt_pictures(&mut self, pictures: Vec<(String, kachel_image::State)>) {
+        self.assets.images.borrow_mut().carry(pictures);
+    }
+
+    /// Test only: how many times the elements were walked to release the pictures.
+    #[cfg(test)]
+    pub fn release_walks(&self) -> usize {
+        self.release_walks
+    }
+
+    /// Pictures of computed paths were read: the elements that show one of them are handed over again, and their
+    /// surfaces have damage. No binding runs for it, so no handler or `derived` value is involved (#177).
+    fn images_loaded(&mut self, loaded: &[kachel_image::Loaded]) {
+        self.changed = true;
+        // A picture that cannot be read is said so once for its path (W0017, M7-12).
+        for picture in loaded {
+            if let Some(reason) = &picture.failed {
+                if self.warned.insert(picture.path.clone()) {
+                    kachel_ir::logged_eprintln!("warning[W0017]: cannot show the image `{}`: {reason}", picture.path);
+                }
+            }
+        }
+        let paths: Vec<String> = loaded.iter().map(|picture| picture.path.clone()).collect();
+        for surface in self.surface_roots() {
+            let mut shown = false;
+            for idx in self.elements_of(self.scopes[surface].root) {
+                if self.shown_by(idx).iter().any(|path| paths.contains(path)) {
+                    if let Entry::Element { fresh, .. } = &self.entries[idx] {
+                        fresh.set(true);
+                    }
+                    shown = true;
+                }
+            }
+            if shown {
+                self.dirty.insert(surface);
+            }
+        }
+    }
+
+    /// Frees the pictures that no element of the trees shows any more (#177): the paths the elements show are kept.
+    fn release_pictures(&mut self) {
+        if !std::mem::take(&mut self.changed) || self.assets.images.borrow().computed_held() == 0 {
+            return;
+        }
+        #[cfg(test)]
+        {
+            self.release_walks += 1;
+        }
+        let mut roots: Vec<Idx> = self.surface_roots().into_iter().map(|s| self.scopes[s].root).collect();
+        if self.root != usize::MAX {
+            roots.push(self.root);
+        }
+        let shown: BTreeSet<String> =
+            roots.into_iter().flat_map(|root| self.elements_of(root)).flat_map(|idx| self.shown_by(idx)).collect();
+        self.assets.images.borrow_mut().release(|path| shown.contains(path));
+    }
+
+    /// The roots of the trees of the live surfaces: the scopes of the surfaces (a surface is its own scope, ADR 0030).
+    fn surface_roots(&self) -> Vec<usize> {
+        (0..self.scopes.len()).filter(|&s| self.scopes[s].surface == s && self.scopes[s].alive).collect()
+    }
+
+    /// The elements of the tree below `idx`, through its instances and regions, in order.
+    fn elements_of(&self, idx: Idx) -> Vec<Idx> {
+        let mut out = Vec::new();
+        self.collect_elements(idx, &mut out);
+        out
+    }
+
+    fn collect_elements(&self, idx: Idx, out: &mut Vec<Idx>) {
+        match &self.entries[idx] {
+            Entry::Free | Entry::Error { .. } => {}
+            Entry::Element { children, .. } => {
+                out.push(idx);
+                for child in children {
+                    self.collect_elements(*child, out);
+                }
+            }
+            Entry::Instance { scope } => self.collect_elements(self.scopes[*scope].root, out),
+            Entry::Region { groups, .. } => {
+                for group in groups {
+                    for child in &group.children {
+                        self.collect_elements(*child, out);
+                    }
+                }
+            }
+        }
+    }
+
+    /// The paths of the pictures that the element at `idx` shows, as its props give them.
+    fn shown_by(&self, idx: Idx) -> Vec<String> {
+        let Entry::Element { props, .. } = &self.entries[idx] else {
+            return Vec::new();
+        };
+        let values: Vec<(Rc<str>, Owned)> = props
+            .iter()
+            .map(|(label, id)| (label.clone(), self.session_ref().peek(*id).unwrap_or_else(|_| owned_unit())))
+            .collect();
+        crate::paint::shown_paths(&values)
+    }
+
+    /// How many pictures the loader holds (the tests of the freeing count them).
+    #[cfg(test)]
+    pub(crate) fn pictures_held(&self) -> usize {
+        self.assets.images.borrow().held()
+    }
+
+    /// Whether a picture of a computed path is being read: the loop of the program is not idle then (#177).
+    pub fn images_loading(&self) -> bool {
+        self.assets.images.borrow().loading()
+    }
+
+    /// The device's texture size is known (M7-12): the computed pictures larger than it fail, and are said so. Returns
+    /// whether a picture failed now.
+    pub fn set_texture_limit(&mut self, limit: u32) -> bool {
+        let failed = self.assets.images.borrow_mut().set_texture_limit(limit);
+        self.images_loaded(&failed);
+        !failed.is_empty()
+    }
+
+    /// Waits for the worker's result of a picture being read, without taking it: `settle` takes it (#177).
+    pub fn wait_pictures(&self) {
+        self.assets.images.borrow_mut().wait_loading();
     }
 
     /// The data of the element at `idx` changed: it is handed over again at the next frame.
@@ -913,6 +1089,7 @@ impl<'s, 'a> Tree<'s, 'a> {
     /// Adds the surface of a `shell.bar` whose root is `element` (ADR 0030). The root is built in a scope of its own, which
     /// owns the signals of the element. The surface has damage at once. Returns the surface: the index of its scope.
     pub fn add_surface(&mut self, element: &Owned) -> usize {
+        self.changed = true;
         let ElementOrRegion::Element(element) = element_or_region(element) else {
             unreachable!("a surface's root is an element")
         };
@@ -1045,6 +1222,7 @@ impl<'s, 'a> Tree<'s, 'a> {
 
     /// Removes a surface: its tree is destroyed and the signals it owns are released (ADR 0030).
     pub fn remove_surface(&mut self, surface: usize) {
+        self.changed = true;
         let root = self.scopes[surface].root;
         if root != usize::MAX {
             self.destroy(root);
@@ -1696,5 +1874,135 @@ end
             assert_eq!(ident_of(&toggled, text), ident_of(&reordered, text), "a keyed item keeps its identity: {text}");
         }
         assert_ne!(ident_of(&before, "1"), ident_of(&before, "2"), "two items have two identities");
+    }
+
+    /// The program with one computed picture: `made` is a path that the program makes at run time (a variable).
+    const COMPUTED: &str = r#"let made = "made.png"
+
+component Host()
+  Box { width = 10px, height = 10px, paint = [Image(made)] }
+end
+"#;
+
+    /// A computed picture is loading when the tree first shows it, and ready once the loop has waited for its read: the
+    /// loop does not go idle while the worker reads the file, and the settled tree shows the picture (#177).
+    #[test]
+    fn a_computed_image_is_loading_until_the_loop_has_waited_for_its_read() {
+        let dir = std::env::temp_dir().join(format!("kachel-computed-image-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("a directory");
+        let mut png = Vec::new();
+        let mut encoder = png::Encoder::new(&mut png, 1, 1);
+        encoder.set_color(png::ColorType::Rgb);
+        encoder.set_depth(png::BitDepth::Eight);
+        encoder.write_header().expect("header").write_image_data(&[1, 2, 3]).expect("data");
+        std::fs::write(dir.join("made.png"), png).expect("the picture is written");
+        let program = lowered("computed-image", COMPUTED);
+        let image_of = |tree: &Tree| {
+            let (_, facts) = tree.snapshot();
+            facts.get("0/0").expect("the box has a fact").images.clone()
+        };
+        let ((first, settled), _) = with_host(&program, |tree| {
+            let first = image_of(tree);
+            tree.run_pending();
+            (first, image_of(tree))
+        });
+        assert_eq!(first.len(), 1, "one picture");
+        assert_eq!(first[0].0, "made.png");
+        assert_eq!(first[0].1, kachel_image::State::Loading, "the first frame asks, and does not wait");
+        assert_eq!(settled.len(), 1);
+        assert!(
+            matches!(&settled[0].1, kachel_image::State::Ready(_)),
+            "the loop waited for the read: {:?}",
+            settled[0].1
+        );
+    }
+
+    /// The program that shows the computed picture while `shown` is true.
+    const TOGGLED: &str = r#"let made = "made.png"
+
+component Host()
+  state shown = true
+  Column {
+    if shown then
+      Box { id = "made", width = 10px, height = 10px, paint = [Image(made)] }
+    end,
+  }
+end
+"#;
+
+    /// A picture that no element shows any more is freed by the settle that finds it so, and the program reads it again
+    /// when an element shows it again: the loop waits for that read as it does for the first one (#177).
+    #[test]
+    fn a_picture_that_no_element_shows_is_freed_and_read_again_when_shown() {
+        let dir = std::env::temp_dir().join(format!("kachel-toggled-image-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("a directory");
+        let mut png = Vec::new();
+        let mut encoder = png::Encoder::new(&mut png, 1, 1);
+        encoder.set_color(png::ColorType::Rgb);
+        encoder.set_depth(png::BitDepth::Eight);
+        encoder.write_header().expect("header").write_image_data(&[1, 2, 3]).expect("data");
+        std::fs::write(dir.join("made.png"), png).expect("the picture is written");
+        let program = lowered("toggled-image", TOGGLED);
+        let ((asked, shown, hidden, again), _) = with_host(&program, |tree| {
+            // The first walk asks for the picture: it is loading until the loop has waited for the worker.
+            let asked = state_of_made(tree);
+            tree.run_pending();
+            let shown = (tree.pictures_held(), state_of_made(tree));
+            tree.set_state("Host", "shown", "false").expect("the state is set");
+            tree.run_pending();
+            let hidden = tree.pictures_held();
+            tree.set_state("Host", "shown", "true").expect("the state is set");
+            let _ = state_of_made(tree);
+            tree.run_pending();
+            (asked, shown, hidden, (tree.pictures_held(), state_of_made(tree)))
+        });
+        assert_eq!(asked, "Loading", "the first walk asks, and does not wait");
+        assert_eq!(shown, (1, "Ready".to_string()), "the shown picture is read and ready");
+        assert_eq!(hidden, 0, "the picture that nothing shows is freed");
+        assert_eq!(again, (1, "Ready".to_string()), "shown again, it is read again and ready");
+    }
+
+    /// A8: a settle walks the elements to free the pictures only when a tree changed: settles with nothing changed do
+    /// not walk, and a change walks again.
+    #[test]
+    fn a_settle_walks_the_elements_only_when_a_tree_changed() {
+        let dir = std::env::temp_dir().join(format!("kachel-walks-image-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("a directory");
+        let mut png = Vec::new();
+        let mut encoder = png::Encoder::new(&mut png, 1, 1);
+        encoder.set_color(png::ColorType::Rgb);
+        encoder.set_depth(png::BitDepth::Eight);
+        encoder.write_header().expect("header").write_image_data(&[1, 2, 3]).expect("data");
+        std::fs::write(dir.join("made.png"), png).expect("the picture is written");
+        let program = lowered("walks-image", TOGGLED);
+        let ((idle, changed), _) = with_host(&program, |tree| {
+            // The first walk asks for the picture, and the loop takes its result.
+            let _ = state_of_made(tree);
+            tree.run_pending();
+            let before = tree.release_walks();
+            tree.settle();
+            tree.settle();
+            tree.settle();
+            let idle = tree.release_walks() - before;
+            let before = tree.release_walks();
+            tree.set_state("Host", "shown", "false").expect("the state is set");
+            tree.run_pending();
+            (idle, tree.release_walks() - before)
+        });
+        assert_eq!(idle, 0, "settles with nothing changed do not walk the elements");
+        assert!(changed >= 1, "a change walks the elements again");
+    }
+
+    /// The state of the one picture that the nodes show, as the facts give it.
+    fn state_of_made(tree: &Tree) -> String {
+        let (_, facts) = tree.snapshot();
+        let pictures = facts.pictures();
+        assert_eq!(pictures.len(), 1, "one picture is shown");
+        assert_eq!(pictures[0].0, "made.png");
+        match &pictures[0].1 {
+            kachel_image::State::Ready(_) => "Ready".to_string(),
+            kachel_image::State::Loading => "Loading".to_string(),
+            kachel_image::State::Failed(reason) => format!("Failed: {reason}"),
+        }
     }
 }

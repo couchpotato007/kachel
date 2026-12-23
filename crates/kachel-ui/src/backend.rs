@@ -109,9 +109,15 @@ pub trait SurfaceBackend {
     /// Frees the textures of the layers that are gone (M7-05): the shell calls it after a frame that draws no layer was
     /// shown, and after a surface closed. A backend that draws no texture does nothing.
     fn free_layers(&mut self) {}
-    /// Moves an open surface to `desc` in place, if the backend can (ADR 0073): a panel's place, size or margin on Wayland, a
-    /// popup's anchor and placement (#119).
-    /// False when it cannot; the shell then closes the surface and opens it again. The surface is drawn again after it.
+
+    /// The largest side of a texture the device draws, once its GPU exists (M7-12); None before that. A computed
+    /// picture larger than it fails.
+    fn texture_limit(&self) -> Option<u32> {
+        kachel_render::texture_limit()
+    }
+    /// Moves an open surface to `desc` in place, if the backend can (ADR 0073): a panel's place, size or margin on
+    /// Wayland, a popup's anchor and placement (#119). False when it cannot; the shell then closes the surface and
+    /// opens it again. The surface is drawn again after it.
     fn resize(&mut self, _id: SurfaceId, _desc: &SurfaceDesc) -> bool {
         false
     }
@@ -130,6 +136,12 @@ pub trait SurfaceBackend {
     /// Whether the backend paces the frames of an animation with its own callbacks (`BackendEvent::Frame`, ADR 0032). Such
     /// a backend gets no timer for the next frame: a callback damages the animating surface instead.
     fn paces_frames(&self) -> bool {
+        false
+    }
+    /// Whether the rasters of SVG pictures over 512 device pixels a side are made on a worker thread (M7-12). A display
+    /// does, so that the frame goes on while the raster is made; a backend whose frames must be complete makes them in
+    /// the frame.
+    fn rasters_on_worker(&self) -> bool {
         false
     }
 }
@@ -181,7 +193,15 @@ impl Headless {
     }
 }
 
+/// The texture size a headless run assumes (M7-12): the smallest side a WebGPU device must allow. A headless run draws
+/// no picture and has no device, so a picture that no device could draw fails here too, the same on every machine.
+pub const HEADLESS_TEXTURE_LIMIT: u32 = 8192;
+
 impl SurfaceBackend for Headless {
+    fn texture_limit(&self) -> Option<u32> {
+        Some(HEADLESS_TEXTURE_LIMIT)
+    }
+
     fn open(&mut self, desc: &SurfaceDesc) -> Result<SurfaceId, String> {
         self.next += 1;
         let id = SurfaceId(self.next);

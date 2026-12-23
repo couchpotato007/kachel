@@ -4,12 +4,13 @@
 //! On a display the render side has its own thread; else both run on the loop of the runtime, in turns (`link.rs`).
 
 use std::cell::Cell;
-use std::collections::{BTreeMap, HashMap};
-use std::path::PathBuf;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::path::{Component, Path, PathBuf};
 use std::rc::Rc;
 
 use kachel_ir::{
-    owned_bool, owned_record, owned_str, FnId, Owned, Panic, Program, Runtime, SurfaceEvent, SurfaceRequest, ROOT_OWNER,
+    owned_bool, owned_record, owned_str, FileEvent, FnId, Owned, Panic, Program, Runtime, SurfaceEvent, SurfaceRequest,
+    ROOT_OWNER,
 };
 use kachel_render::{Frame, RenderError};
 use serde_json::{json, Value as Json};
@@ -80,7 +81,12 @@ pub struct Shell<'s, 'a, B: SurfaceBackend> {
     release_memory: Option<Box<dyn FnMut()>>,
     /// The first frame that could not be drawn (E0028). The surfaces get no frame.
     render_error: Option<RenderError>,
-    /// The revision of the tree (#121): it starts at 1 and counts the changes the inspector can see (see `sync_revision`).
+    /// The texture size of the device, once it is known: the loader was given it (M7-12).
+    texture_limit: Option<u32>,
+    /// A picture changed by the texture size, which the frame after the wait of a fake clock shows (M7-12).
+    pictures_changed: bool,
+    /// The revision of the tree (#121): it starts at 1 and counts the changes the inspector can see (see
+    /// `sync_revision`).
     pub(crate) revision: u64,
     /// The hash of the tree structure the revision was last synced with. `None` before the first request.
     pub(crate) revision_seen: Option<u64>,
@@ -136,6 +142,8 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             inspector: None,
             parked: Vec::new(),
             awaits_first_frame: false,
+            texture_limit: None,
+            pictures_changed: false,
             reporter: None,
             refused: 0,
             reload: Reload::new(),
@@ -173,6 +181,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         self.reload.ms = carry.ms;
         self.reload.compiled = carry.compiled;
         self.tree.adopt(carry.states);
+        self.tree.adopt_pictures(carry.pictures);
         self.revision = carry.revision + 1;
         // The inspector lives across the reload (#122): its listener is watched before `main` runs, so the socket never
         // goes away, and a connection made in the gap waits for this generation.
@@ -209,6 +218,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             compiled: self.reload.compiled,
             inspector,
             revision: self.revision,
+            pictures: self.tree.carry_pictures(),
         };
         (self.render, carry)
     }
@@ -249,6 +259,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         loop {
             self.handle_input();
             self.apply_surface_events();
+            self.apply_file_events();
             self.tree.settle();
             self.frame();
             // A frame the GPU cannot draw ends the run with its error: the GPU is one per process, so no surface could
@@ -260,6 +271,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             // and the next iteration applies what the answers changed (#122).
             if self.awaits_first_frame && self.all_shown {
                 self.awaits_first_frame = false;
+                self.await_pictures();
                 self.serve_inspector();
                 if self.reload.reloaded.is_some() {
                     break;
@@ -269,6 +281,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             if !self.tree.runtime().step() {
                 break;
             }
+            self.await_pictures();
             self.serve_inspector();
             // A reload that `reload` (the inspector) ran is the same as one of the watcher: the loop stops for the driver (#122).
             if self.reload.run_due() || self.reload.reloaded.is_some() {
@@ -278,6 +291,31 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         let mut panics = self.tree.runtime().take_panics();
         panics.splice(0..0, std::mem::take(&mut self.tree.panics));
         Ok(panics)
+    }
+
+    /// On a fake clock the loop waits for the pictures that the worker reads (#177): each is waited for, settled and
+    /// drawn before the next thing runs, so that the inspector sees the same pictures on every run. A picture that the
+    /// texture size changed is drawn too. A real clock does not wait.
+    fn await_pictures(&mut self) {
+        if !self.tree.runtime().is_fake() {
+            return;
+        }
+        loop {
+            let changed = std::mem::take(&mut self.pictures_changed);
+            if !changed && !self.tree.images_loading() {
+                break;
+            }
+            self.tree.wait_pictures();
+            self.tree.settle();
+            self.frame();
+        }
+    }
+
+    /// The texture size of the device is given to the loader once (M7-12): the computed pictures larger than it fail.
+    fn apply_texture_limit(&mut self, limit: u32) {
+        if self.texture_limit.replace(limit).is_none() && self.tree.set_texture_limit(limit) {
+            self.pictures_changed = true;
+        }
     }
 
     /// The open surfaces, in the order they were opened, for a snapshot. Each frame is drawn now, from the last list
@@ -386,13 +424,50 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             let (pending, due) = (Rc::clone(&self.reload.pending), Rc::clone(&self.reload.due));
             let on_change: Rc<dyn Fn()> = Rc::new(move || pending.set(true));
             let on_quiet: Rc<dyn Fn()> = Rc::new(move || due.set(true));
-            if let Err(e) = self.tree.runtime().watch_files(&root, QUIET_MS, on_change, on_quiet) {
-                kachel_ir::logged_eprintln!(
+            let files = Rc::clone(&self.reload.files);
+            let on_files: Rc<dyn Fn(Vec<FileEvent>)> = Rc::new(move |events| files.borrow_mut().extend(events));
+            match self.tree.runtime().watch_files(&root, QUIET_MS, on_change, on_quiet, on_files) {
+                Ok(()) => self.reload.watching = true,
+                Err(e) => kachel_ir::logged_eprintln!(
                     "warning[W0010]: hot reload cannot watch the project root {}: {e}",
                     root.display()
-                );
+                ),
             }
         }
+    }
+
+    /// Applies the file events of the project watch (M7-12). A fixed picture that changed is a reload, as a shader file
+    /// is (#173). A computed picture whose file was written is read again, without a reload. Then the directories of
+    /// the computed pictures are watched, the ones outside the project too.
+    fn apply_file_events(&mut self) {
+        if !self.reload.watching {
+            return;
+        }
+        let events = std::mem::take(&mut *self.reload.files.borrow_mut());
+        let root = self.tree.picture_root();
+        for event in events {
+            let path = lexical(&event.path);
+            if self.tree.fixed_picture_paths().iter().any(|fixed| lexical(&root.join(fixed)) == path) {
+                self.reload.pending.set(true);
+                let due = Rc::clone(&self.reload.due);
+                self.tree.runtime().debounce("watch.quiet", QUIET_MS, Rc::new(move || due.set(true)));
+                continue;
+            }
+            if !event.written() {
+                continue;
+            }
+            let computed = self.tree.computed_picture_paths();
+            if let Some(path_as_written) = computed.iter().find(|p| lexical(&root.join(p)) == path) {
+                self.tree.reread_picture(path_as_written);
+            }
+        }
+        let dirs: BTreeSet<PathBuf> = self
+            .tree
+            .computed_picture_paths()
+            .iter()
+            .filter_map(|p| root.join(p).parent().map(Path::to_path_buf))
+            .collect();
+        self.tree.runtime().watch_extra(&dirs);
     }
 
     fn release_memory(&mut self) {
@@ -404,6 +479,11 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
     /// One turn of both sides: the program commits what changed, the render side draws what is due, and its messages are
     /// handled. The caller has settled the tree.
     pub(crate) fn frame(&mut self) {
+        if self.texture_limit.is_none() {
+            if let Some(limit) = self.render.texture_limit() {
+                self.apply_texture_limit(limit);
+            }
+        }
         self.commit();
         self.render.frame();
         self.receive();
@@ -457,6 +537,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             // A panic of a handler is reported by its transaction; the run goes on.
             ToProgram::Event(event) => drop(self.deliver(event)),
             ToProgram::Outputs(outputs) => self.tree.runtime().set_outputs(outputs),
+            ToProgram::TextureLimit(limit) => self.apply_texture_limit(limit),
             ToProgram::Opened => self.first_surface_opened(),
             ToProgram::Refused(bar) => {
                 self.refused += 1;
@@ -592,4 +673,9 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             report(panic);
         }
     }
+}
+
+/// The path without its `.` components, so that a path of the watch and a path of the program compare equal.
+fn lexical(path: &Path) -> PathBuf {
+    path.components().filter(|c| !matches!(c, Component::CurDir)).collect()
 }

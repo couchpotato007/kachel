@@ -17,6 +17,7 @@ mod shell;
 pub mod signal;
 mod signature;
 mod watch;
+pub use watch::FileEvent;
 mod words;
 
 #[cfg(test)]

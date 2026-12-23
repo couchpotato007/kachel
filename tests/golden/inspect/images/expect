@@ -24,8 +24,17 @@ step:rest #made props.paint[0].Image.state = "ready"
 step:rest #gone props.paint[0].Image.file = "gone.png"
 step:rest #gone props.paint[0].Image.state = "failed"
 step:rest #gone props.paint[0].Image.size = absent
+# A picture over the texture size of the device fails: its state is `failed`, once the render side has told the size (M7-12).
+step:rest #wide props.paint[0].Image.file = "wide.png"
+step:rest #wide props.paint[0].Image.state = "failed"
+step:rest #wide props.paint[0].Image.size = absent
 # The slice of `glide` glides on its own motion: 50 ms into its 200 ms run it is a quarter of the way, and it ends at 6px.
 step:t50 #glide paint_shown[0].layer.Image.slice = 1.5
 step:t50 #glide paint_shown[0].layer.Image.file = "ok.png"
 step:end #glide props.paint[0].Image.slice = 6.0
 step:end #glide animations = absent
+# A state change switches the picture of a computed path: from `gone`, which failed, to `made`.
+step:rest #swap props.paint[0].Image.file = "gone.png"
+step:rest #swap props.paint[0].Image.state = "failed"
+step:end #swap props.paint[0].Image.file = "made.png"
+step:end #swap props.paint[0].Image.state = "ready"
