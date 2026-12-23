@@ -1403,8 +1403,8 @@ E0340: a shader file is not of the kind it is used as
 
 A file used by `Shader` in a paint has the function `paint`, and no `effect`; in an effect it has `effect`, and no
 `paint`. Also refused: a binding (`@group`, `@binding`), an entry point (`@vertex`, `@fragment`, `@compute`), a name
-Kachel uses (`Input`, `content`, any `kachel_*` name), and a `paint` whose signature is not `fn paint(in: Input, p:
-Params) -> vec4f`. The error names the function or the declaration in the `.wgsl` file.
+Kachel uses (`Input`, `content`, any `kachel_*` name), and a `paint` whose signature is neither `fn paint(in: Input)`
+nor `fn paint(in: Input, p: Params) -> vec4f`. The error names the function or the declaration in the `.wgsl` file.
 
 Wrong: the file has only `effect`, and it is used as a paint.
 
@@ -3073,7 +3073,8 @@ W0017: cannot show an image at a computed path
 
 An `Image` whose path is made while the program runs (a variable, an argument, a computed string) is read by a worker thread
 when the program first asks for it, so the program does not wait for the read. A file that is missing, cannot be read, or is
-neither a PNG nor an SVG gives this warning on stderr, with the path and the reason, once for the path. The element draws
+neither a PNG nor an SVG gives this warning on stderr, with the path and the reason: once for the path, and once more when
+its file is written again. The element draws
 nothing in its box, and the scene shows the picture as `failed`. The run goes on.
 
 Wrong: `let name = \"gone.png\"` and `Image(name)`, when the project has no `gone.png`.

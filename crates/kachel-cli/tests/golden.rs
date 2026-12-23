@@ -28,7 +28,10 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+
+#[path = "common/mod.rs"]
+mod common;
 
 #[path = "golden/expect.rs"]
 mod expect;
@@ -220,15 +223,12 @@ fn run_steps(dir: &Path, cmd: &str, steps: &str) -> Actual {
     let child =
         case_command(dir, &shell_args).stdout(Stdio::null()).stderr(shell_err).spawn().expect("the shell starts");
     let mut shell = Shell(child);
-    let deadline = Instant::now() + Duration::from_secs(30);
     // The file is there after `bind`, but a connection is refused until `listen`: only a connection shows that it is open.
-    while std::os::unix::net::UnixStream::connect(&socket).is_err() {
+    common::wait_for_connection(&socket, Duration::from_secs(30), || {
         if let Ok(Some(status)) = shell.0.try_wait() {
             panic!("the shell exited before it opened its socket ({status})");
         }
-        assert!(Instant::now() < deadline, "the shell did not open {} within 30 s", socket.display());
-        std::thread::sleep(Duration::from_millis(20));
-    }
+    });
     let mut transcript = String::new();
     let mut step_problems = Vec::new();
     let mut step_outputs: Vec<(Option<String>, String)> = Vec::new();

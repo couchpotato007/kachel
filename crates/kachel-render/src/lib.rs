@@ -275,7 +275,8 @@ fn demultiply(pixels: &[u8]) -> Vec<u8> {
         }
         for &c in &px[..3] {
             // Round half up: (2 * c * 255 + a) / (2 * a) is c * 255 / a rounded to the nearest integer.
-            out.push(((2 * c as u32 * 255 + a) / (2 * a)) as u8);
+            // A colour above its alpha (not a valid premultiplied pixel) stops at 255 instead of wrapping.
+            out.push(((2 * c as u32 * 255 + a) / (2 * a)).min(255) as u8);
         }
         out.push(px[3]);
     }
@@ -413,6 +414,13 @@ pub(crate) fn use_lavapipe() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A colour larger than its alpha (a premultiplied pixel that is brighter than it is opaque) is at most 255 when
+    /// demultiplied: the quotient was truncated to 8 bits, and 510 wrapped to 254.
+    #[test]
+    fn a_colour_above_its_alpha_demultiplies_to_255_and_does_not_wrap() {
+        assert_eq!(demultiply(&[200, 200, 200, 100]), vec![255, 255, 255, 100]);
+    }
 
     /// A thread that rendered on the GPU ends without a panic: its GPU is dropped while the thread-local storage is being
     /// destroyed, which wgpu does not allow (the golden run of M4-10 panicked there). With lavapipe the render must work.

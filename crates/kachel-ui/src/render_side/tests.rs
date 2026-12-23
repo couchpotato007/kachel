@@ -639,6 +639,47 @@ fn a_popup_done_runs_its_on_dismiss_once_and_a_closed_popup_does_nothing() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+/// A popup that the compositor dismissed while it leaves (its node has an `exiting` style) is not opened again: the
+/// ghost finishes its exit, and no second grab is asked for (#182, `reopens` looks at `request.exit`).
+#[test]
+fn a_dismissed_popup_that_is_leaving_is_not_opened_again() {
+    const LEAVING: &str = r#"import "kachel/shell"
+
+component Bar({output})
+  state open = true
+  Box {
+    if open then
+      Popup { placement = Below, offset = 4px,
+        on_dismiss = fn() open = false end,
+        exiting = { translate_y = 8px },
+        width = 80px, height = 40px },
+    end,
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 30px}, Bar {output = o.name}) end)
+end
+"#;
+    let dir = std::env::temp_dir().join(format!("kachel-leaving-{}", std::process::id()));
+    fs::create_dir_all(&dir).expect("a directory");
+    let file = dir.join("main.kl");
+    fs::write(&file, LEAVING).expect("the program is written");
+    let queued = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let opened = Rc::new(Cell::new(0));
+    let backend = Scripted { inner: Headless::default(), queued: Rc::clone(&queued), opened: Rc::clone(&opened) };
+    with_program_on(std::slice::from_ref(&file), FAKE, backend, |shell| {
+        let popup = shell.render.open[1].id;
+        let opens = opened.get();
+        queued.borrow_mut().push(BackendEvent::PopupDone(popup));
+        for _ in 0..3 {
+            shell.handle_input();
+        }
+        assert_eq!(opened.get(), opens, "the leaving popup is not opened again, so it asks for no grab");
+    });
+    let _ = fs::remove_dir_all(&dir);
+}
+
 /// A bar with a clock button, and a panel open from the start with an `on_dismiss` that counts its runs and closes it. The
 /// panel holds a popup of its own (#125). The first text of the bar is the count of dismissals, the second the clicks.
 const PANEL_PROGRAM: &str = r#"import "kachel/shell"

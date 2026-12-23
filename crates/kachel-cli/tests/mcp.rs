@@ -253,8 +253,10 @@ fn the_shell_is_looked_up_at_each_call() {
             .stderr(fs::File::create(dir.join("shell.err")).expect("the stderr file"))
             .spawn()
             .expect("the shell starts");
+        let socket = runtime.join("kachel").join(format!("{}.sock", child.id()));
         let _shell = Shell { child };
-        wait_until("the shell's socket", || fs::read_dir(runtime.join("kachel")).is_ok_and(|mut d| d.next().is_some()));
+        // The file is there before the shell listens: the server is asked only once a connection succeeds.
+        wait_until("the shell's socket", || std::os::unix::net::UnixStream::connect(&socket).is_ok());
         let (is_error, tree) = tool_text(&server.tool(2, "tree", json!({})));
         assert!(!is_error, "{backend}: the shell that started later is found: {tree}");
     }

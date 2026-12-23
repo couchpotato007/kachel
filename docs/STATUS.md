@@ -54,6 +54,16 @@ and icons are in `programs.kl` (the user edits the entries), and each window but
 ORIGIN.md). Goldens `inspect/xp_menu` (open, start, close, Escape, press elsewhere) and `inspect/xp_taskbar` (icons).
 Headless now places a panel beside the bars, as the compositor does (ADR 0073, "Changed in #181"). Open: the look and
 the CPU use on niri, for the user. Next: #182.
+#182 (M7-17, the fixes of the final review of M7): an empty panel or popup is at least 1 x 1 px (`popup_size`; unit test
+`an_empty_popup_is_at_least_one_pixel`; no golden yet); a popup that the compositor dismissed while it
+leaves is not opened again (`render_side` test `a_dismissed_popup_that_is_leaving_is_not_opened_again`); a running raster
+job keeps its entry (`raster` test `a_running_job_keeps_its_entry_when_no_frame_shows_its_key`); images are read up to
+64 MiB (`kachel-image` test); a shader's `in` used whole reads time and pointer (`kachel-shader` test); one diagnostic per
+broken shader file (`kachel-sema` test); `demultiply` and the effect margin no longer overflow (`kachel-render` tests);
+the run's panics are kept when the render side fails (`kachel-cli/src/main.rs`, no test); the CLI socket tests wait for a
+connection (`common::wait_for_connection`). W0017 is once per path, and again when its file is written. `explain E0340`
+accepts `fn paint(in: Input)` (golden `explain/e0340`). Not done in this ticket: the Wayland resize wait (no seam without a
+compositor; the sway test answers every commit), and the measurements. Open: the user's checks on niri.
 #85 (the JIT within 2x of C) stays open without a milestone.
 
 ## M1 and M2 done

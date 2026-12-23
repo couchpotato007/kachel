@@ -58,15 +58,12 @@ impl Shell {
             .spawn()
             .expect("the shell starts");
         let mut shell = Shell { child, socket, err };
-        let deadline = Instant::now() + Duration::from_secs(30);
         // The file is there before `listen`: only a connection shows that the shell answers.
-        while std::os::unix::net::UnixStream::connect(&shell.socket).is_err() {
+        common::wait_for_connection(&shell.socket, Duration::from_secs(30), || {
             if let Ok(Some(status)) = shell.child.try_wait() {
                 panic!("the shell exited before it opened its socket ({status})");
             }
-            assert!(Instant::now() < deadline, "the shell did not open its socket within 30 s");
-            std::thread::sleep(Duration::from_millis(20));
-        }
+        });
         shell
     }
 

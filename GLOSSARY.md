@@ -23,7 +23,7 @@
 - **Ghost**: a node the program no longer has and that is still shown while its `exiting` runs. It takes no input.
 - **Headless**: running or rendering a shell without a compositor, a GPU or the host's services, with fake services
   and offscreen surfaces; everything an agent needs works this way.
-- **Inherited value**: a text value (color, size, weight) that an element takes from its parent because it does not set
+- **Inherited value**: a text value (color, size, weight, `font`) that an element takes from its parent because it does not set
   it itself. Listed as `inherited` in the scene JSON.
 - **Modifier**: a block of properties that replace an element's own values while a condition of the element holds: an
   interaction (`hover`, `pressed`) or a phase of its life (`starting` when it appears, `exiting` while it leaves). Not

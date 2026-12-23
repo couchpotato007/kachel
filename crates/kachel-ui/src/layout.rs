@@ -448,7 +448,9 @@ pub(crate) fn popup_size(node: &Node, fs: &mut FontSystem, measure: &mut Measure
     let size = tree.layout(top).expect("taffy layout").size;
     let width = node.data.look.length("width").unwrap_or(size.width);
     let height = node.data.look.length("height").unwrap_or(size.height);
-    (width.ceil(), height.ceil())
+    // A surface is at least 1 x 1: a Wayland layer surface of 0 x 0 is a protocol error, so an empty panel is drawn
+    // as one pixel on every backend (#182).
+    (width.ceil().max(1.0), height.ceil().max(1.0))
 }
 
 /// The taffy node of a flex container with the children of `node`.
@@ -654,6 +656,16 @@ mod tests {
         assert_eq!(with.bounds, without.bounds, "the row is as big as without the popup");
         assert_eq!(with.children[0].bounds, without.children[0].bounds, "the text is where it is without the popup");
         assert_eq!(with.children[1].bounds, Bounds::default(), "the popup has no bounds in its parent");
+    }
+
+    /// An empty panel or popup (no children, no `width` or `height`) has no size of its own; its surface is still at
+    /// least 1 x 1, so that a Wayland layer surface is never 0 x 0 (a protocol error) and a headless run does not fail.
+    #[test]
+    fn an_empty_popup_is_at_least_one_pixel() {
+        let mut popup = boxed(Bounds::default(), style::NONE);
+        Arc::make_mut(&mut popup.data).kind =
+            Kind::Popup { placement: Placement::Below, align: Align::Center, offset: 0.0 };
+        assert_eq!(popup_size(&popup, &mut font_system(), &mut Measure::default()), (1.0, 1.0));
     }
 
     #[test]

@@ -4,7 +4,7 @@
 //! diagnostics (E0337, E0340) are reported in the `.wgsl` file, once; a file that cannot be read is E0336 at the call,
 //! which the checker reports.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Component, Path};
 use std::sync::Arc;
@@ -30,6 +30,8 @@ pub(crate) struct ShaderFiles {
     results: BTreeMap<(String, Use), Result<Arc<Compiled>, FileFail>>,
     /// The diagnostics of the `.wgsl` files (E0337, E0340), one per file.
     pub diags: Vec<Diagnostic>,
+    /// The files whose syntax error (E0337) is reported: a file used as a paint and as an effect is reported once.
+    reported: BTreeSet<String>,
 }
 
 impl ShaderFiles {
@@ -68,17 +70,21 @@ impl ShaderFiles {
                     ErrorKind::Wgsl => "E0337",
                     ErrorKind::WrongKind => "E0340",
                 };
-                let file = join_display(&[root_display, &normal_path(path)]);
-                self.diags.push(Diagnostic {
-                    code: code.into(),
-                    severity: Severity::Error,
-                    message: e.message,
-                    file,
-                    span: span_of(&text, e.range),
-                    labels: vec![],
-                    notes: vec![],
-                    fixes: vec![],
-                });
+                // A syntax error (E0337) of a file is reported once, however many uses read it; E0340 is per use (#174).
+                let repeated = matches!(e.kind, ErrorKind::Wgsl) && !self.reported.insert(path.to_string());
+                if !repeated {
+                    let file = join_display(&[root_display, &normal_path(path)]);
+                    self.diags.push(Diagnostic {
+                        code: code.into(),
+                        severity: Severity::Error,
+                        message: e.message,
+                        file,
+                        span: span_of(&text, e.range),
+                        labels: vec![],
+                        notes: vec![],
+                        fixes: vec![],
+                    });
+                }
                 Err(FileFail::Invalid)
             }
         }
@@ -87,5 +93,24 @@ impl ShaderFiles {
     /// The compiled files that passed, by the path as written and the use.
     pub(crate) fn compiled(&self) -> BTreeMap<(String, Use), Arc<Compiled>> {
         self.results.iter().filter_map(|(k, r)| r.as_ref().ok().map(|c| (k.clone(), c.clone()))).collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// One broken file used as a paint and as an effect is one diagnostic (E0337), in the file, not one per use.
+    #[test]
+    fn a_broken_file_used_as_a_paint_and_as_an_effect_is_reported_once() {
+        let dir = std::env::temp_dir().join(format!("kachel-sema-shaders-{}", std::process::id()));
+        fs::create_dir_all(&dir).expect("a directory");
+        fs::write(dir.join("broken.wgsl"), "fn paint(in: Input) -> vec4f {\n    return nothing;\n}\n").expect("a file");
+        let mut files = ShaderFiles::default();
+        assert!(files.get(&dir, "project", "broken.wgsl", Use::Paint).is_err());
+        assert!(files.get(&dir, "project", "broken.wgsl", Use::Effect).is_err());
+        let codes: Vec<&str> = files.diags.iter().map(|d| d.code.as_str()).collect();
+        fs::remove_dir_all(&dir).expect("the directory is removed");
+        assert_eq!(codes, ["E0337"], "one diagnostic for the file");
     }
 }

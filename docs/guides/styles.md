@@ -317,7 +317,8 @@ fn effect(in: Input, p: Params) -> vec4f {
 
 `Image(PATH)`, or `Image(PATH, {slice = LENGTH, fit = FIT})`, draws a PNG or an SVG file in the box, as one entry of the
 paint stack (M7, ADR 0079, #175, #176). PATH is relative to the project root, as for `Shader`. A picture never sets the
-size of its element: the box is the element's, and the picture is drawn in it.
+size of its element: the box is the element's, and the picture is drawn in it. A file over 64 MiB is not read: it fails with
+`the file is larger than 64 MiB` (W0017 at a computed path, E0336 at a fixed one, #182).
 
 ```kachel check
 component Pictures()
