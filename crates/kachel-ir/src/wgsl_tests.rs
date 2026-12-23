@@ -803,3 +803,297 @@ end
     let text = generate(&p, &shader).expect("the subset holds");
     check(&text, &shader, &p).expect("naga accepts the text");
 }
+
+/// A Kachel function as an effect (ADR 0083, #194): its input reads `content` as a call, with a margin.
+const FADE: &str = "fn fade(input, p: {amount: float})
+  input.content(input.pos) * p.amount
+end
+
+component Fx()
+  Box { effect = Shader(fade, {amount = 0.5}, {margin = 12px}) }
+end
+";
+
+#[test]
+fn an_effect_function_checks_and_its_input_reads_content_as_a_call() {
+    let p = program("fade", FADE);
+    let shader = only(&p);
+    assert_eq!(shader.use_, kachel_shader::Use::Effect);
+    let text = generate(&p, &shader).expect("the subset holds");
+    assert!(text.contains("fn effect(in: Input, p: Params) -> vec4f"), "{text}");
+    assert!(text.contains("content(v0)") || text.contains("content(t"), "{text}");
+    check(&text, &shader, &p).expect("naga accepts the text");
+}
+
+/// A helper that gets `input.content` as a function value calls it on the GPU (ADR 0083, point 5): the helper's
+/// parameter is not in its signature, and its call samples the picture.
+const HELPER: &str = "fn sample(f, pos)
+  f(pos)
+end
+
+fn fade(input, p: {amount: float})
+  sample(input.content, input.pos) * p.amount
+end
+
+component Fx()
+  Box { effect = Shader(fade, {amount = 0.5}, {margin = 12px}) }
+end
+";
+
+#[test]
+fn an_effect_hands_content_to_a_helper_as_a_function_value() {
+    let p = program("fade", HELPER);
+    let shader = only(&p);
+    let text = generate(&p, &shader).expect("the subset holds");
+    assert!(text.contains("= content(v1);"), "the helper samples the picture: {text}");
+    assert!(text.contains("(v1: vec2f) -> vec4f {"), "the function value is no parameter: {text}");
+    check(&text, &shader, &p).expect("naga accepts the text");
+}
+
+/// A named function handed on to a helper is no `content`: it is refused on the GPU (E0346).
+const HANDED: &str = "fn apply(f, pos)
+  f(pos)
+end
+
+fn spin(q)
+  vec4(#ffffffff)
+end
+
+fn fade(input)
+  apply(spin, input.pos)
+end
+
+component Fx()
+  Box { effect = Shader(fade, {}, {margin = 12px}) }
+end
+";
+
+#[test]
+fn a_named_function_handed_on_to_a_helper_is_refused() {
+    let p = program("fade", HANDED);
+    let shader = only(&p);
+    let refusals = generate(&p, &shader).expect_err("a function value other than content is refused");
+    assert!(refusals.iter().all(|r| r.code == "E0346"), "{refusals:?}");
+    assert!(!refusals.is_empty());
+}
+
+/// A call of a function value samples `content` only when the value is `content`: a lambda or an `if` between
+/// function values is refused on the GPU (ADR 0083, #194).
+const LAMBDA_CALL: &str = "fn fade(input)
+  (fn(q) vec4(#ff0000ff) end)(input.pos)
+end
+
+component Fx()
+  Box { effect = Shader(fade, {}, {margin = 12px}) }
+end
+";
+
+#[test]
+fn a_lambda_called_in_an_effect_is_refused_and_not_sampled_as_content() {
+    let p = program("lambda_call", LAMBDA_CALL);
+    let shader = only(&p);
+    let refusals = generate(&p, &shader).expect_err("a lambda is no `content`");
+    assert!(refusals.iter().all(|r| r.code == "E0346"), "{refusals:?}");
+    assert!(!refusals.is_empty());
+}
+
+const IF_CALL: &str = "fn fade(input)
+  (if input.pos.x > 0.0 then input.content else input.content end)(input.pos)
+end
+
+component Fx()
+  Box { effect = Shader(fade, {}, {margin = 12px}) }
+end
+";
+
+#[test]
+fn an_if_between_function_values_is_refused_on_the_gpu() {
+    let p = program("if_call", IF_CALL);
+    let shader = only(&p);
+    let refusals = generate(&p, &shader).expect_err("an `if` between function values is refused");
+    assert!(refusals.iter().all(|r| r.code == "E0346"), "{refusals:?}");
+    assert!(!refusals.is_empty());
+}
+
+/// A field of function type reads `content` only when its base is the input: a record of a named function
+/// that is called through its field is refused on the GPU.
+const FIELD_OF_RECORD: &str = "fn spin(q)
+  vec4(#ffffffff)
+end
+
+fn fade(input)
+  {f = spin}.f(input.pos)
+end
+
+component Fx()
+  Box { effect = Shader(fade, {}, {margin = 12px}) }
+end
+";
+
+#[test]
+fn a_function_field_of_another_record_is_not_sampled_as_content() {
+    let p = program("field_of_record", FIELD_OF_RECORD);
+    let shader = only(&p);
+    let refusals = generate(&p, &shader).expect_err("the named function in the record is refused");
+    assert!(refusals.iter().all(|r| r.code == "E0346"), "{refusals:?}");
+    assert!(!refusals.is_empty());
+}
+
+/// A tuple member of function type is `content` and has no member in the struct; the other members keep their index.
+/// The tuple has no `.0` syntax: its items are reached by a pattern, which the lowering uses too.
+const TUPLE_CONTENT: &str = "fn fade(input)
+  let (at, f) = (input.pos, input.content)
+  let (g, _) = (input.content, at)
+  f(at) * g(at)
+end
+
+component Fx()
+  Box { effect = Shader(fade, {}, {margin = 12px}) }
+end
+";
+
+#[test]
+fn a_tuple_member_of_function_type_is_content_and_the_others_keep_their_index() {
+    let p = program("tuple_content", TUPLE_CONTENT);
+    let shader = only(&p);
+    let text = generate(&p, &shader).expect("the subset holds");
+    assert!(text.contains("content(") && text.contains("    f1: vec2f,"), "{text}");
+    assert!(text.contains("f0:"), "{text}");
+    check(&text, &shader, &p).expect("naga accepts the text");
+}
+
+/// A record pattern that binds `content` names the picture: nothing is bound for it, and the call samples it
+///. The read of `pos` counts as a read of the input.
+const RECORD_PATTERN: &str = "fn fade(input)
+  let {content, pos} = input
+  content(pos)
+end
+
+component Fx()
+  Box { effect = Shader(fade, {}, {margin = 12px}) }
+end
+";
+
+#[test]
+fn a_record_pattern_that_binds_content_samples_the_picture() {
+    let p = program("record_pattern", RECORD_PATTERN);
+    let shader = only(&p);
+    let text = generate(&p, &shader).expect("the subset holds");
+    assert!(text.contains("content(v3)"), "{text}");
+    assert!(text.contains("in.pos") && !text.contains("in.content"), "{text}");
+    check(&text, &shader, &p).expect("naga accepts the text");
+}
+
+/// A `match` on the input that names `content` binds the picture and calls it.
+const MATCH_PATTERN: &str = "fn fade(input)
+  match input
+    {content} => content(input.pos)
+  end
+end
+
+component Fx()
+  Box { effect = Shader(fade, {}, {margin = 12px}) }
+end
+";
+
+#[test]
+fn a_match_on_the_input_that_binds_content_samples_the_picture() {
+    let p = program("match_pattern", MATCH_PATTERN);
+    let shader = only(&p);
+    let text = generate(&p, &shader).expect("the subset holds");
+    assert!(text.contains("content("), "{text}");
+    assert!(!text.contains("in.content"), "{text}");
+    check(&text, &shader, &p).expect("naga accepts the text");
+}
+
+/// A `var` that holds a function value and is assigned one is refused on the GPU: `content` is no value that can be
+/// assigned. The check is by name, not by a panic.
+const VAR_CONTENT: &str = "fn fade(input)
+  var f = input.content
+  f = input.content
+  f(input.pos)
+end
+
+component Fx()
+  Box { effect = Shader(fade, {}, {margin = 12px}) }
+end
+";
+
+#[test]
+fn a_var_of_a_function_value_that_is_assigned_is_refused_with_e0346() {
+    let p = program("var_content", VAR_CONTENT);
+    let shader = only(&p);
+    let refusals = generate(&p, &shader).expect_err("a function value is not assigned on the GPU");
+    assert!(refusals.iter().all(|r| r.code == "E0346"), "{refusals:?}");
+    assert!(refusals.iter().any(|r| r.message.contains("assigned")), "{refusals:?}");
+}
+
+/// A record whose only member is `content` has no WGSL value: it is handed to a helper with no parameter and no
+/// argument, and naga accepts the text The helper calls the picture through the record's field.
+const ONLY_CONTENT: &str = "fn sample(r, pos)
+  r.f(pos)
+end
+
+fn fade(input)
+  sample({f = input.content}, input.pos)
+end
+
+component Fx()
+  Box { effect = Shader(fade, {}, {margin = 12px}) }
+end
+";
+
+#[test]
+fn a_record_whose_only_member_is_content_is_no_value_and_naga_accepts_it() {
+    let p = program("only_content", ONLY_CONTENT);
+    let shader = only(&p);
+    let text = generate(&p, &shader).expect("the subset holds");
+    assert!(text.contains("_sample(v1: vec2f) -> vec4f {"), "{text}");
+    assert!(!text.contains("f_unused"), "{text}");
+    check(&text, &shader, &p).expect("naga accepts the text");
+}
+
+/// A helper that returns a function value is refused on the GPU with E0346, and so is every path to a value that has
+/// no WGSL form.: no path may reach the `expect` of `generate`.
+const RETURNS_CONTENT: &str = "fn get(input)
+  input.content
+end
+
+fn fade(input)
+  get(input)(input.pos)
+end
+
+component Fx()
+  Box { effect = Shader(fade, {}, {margin = 12px}) }
+end
+";
+
+#[test]
+fn a_helper_that_returns_a_function_value_is_refused_with_e0346() {
+    let p = program("returns_content", RETURNS_CONTENT);
+    let shader = only(&p);
+    let refusals = generate(&p, &shader).expect_err("a helper cannot return `content`");
+    assert!(refusals.iter().all(|r| r.code == "E0346"), "{refusals:?}");
+    assert!(!refusals.is_empty());
+}
+
+/// A refused function value in a `let` does not end the block: a later violation in the same function is reported too.
+const LET_THEN_ARRAY: &str = "fn fade(input)
+  let f = fn(q) vec4(#ff0000ff) end
+  let xs = [1.0, 2.0]
+  input.content(input.pos) * 0.5
+end
+
+component Fx()
+  Box { effect = Shader(fade, {}, {margin = 12px}) }
+end
+";
+
+#[test]
+fn a_refused_function_value_in_a_let_does_not_hide_later_refusals() {
+    let p = program("let_then_array", LET_THEN_ARRAY);
+    let shader = only(&p);
+    let refusals = generate(&p, &shader).expect_err("the closure and the array are both refused");
+    assert!(refusals.iter().all(|r| r.code == "E0346"), "{refusals:?}");
+    assert!(refusals.len() >= 2, "both places are reported: {refusals:?}");
+}

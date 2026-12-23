@@ -740,8 +740,8 @@ Every element takes the same optional props: `on_click`, `on_hover`, `on_key`, `
 the inherited `color`, `size`, `weight` and `font`; `paint`, `radius`, `opacity`, transforms; and the blocks `hover`,
 `pressed`, `starting` and `exiting`. A button is a component on `Box`. No two elements of a surface share an `id`
 (W0015); a prop the element lacks is `E0306`. Looks: `kachel doc guide styles` (`Shader`, `Image`, `effect`, `font`).
-A shader paint can be a Kachel function, `Shader(gloss, {strength = 0.6})`, `fn gloss(input, p)` returning a `Vec4`
-(ADR 0083). The GPU subset is in `kachel doc guide styles`; E0345 and E0346 refuse what it lacks.
+A shader paint or effect can be a Kachel function, `Shader(gloss, {strength = 0.6})` (ADR 0083). `fn gloss(input, p)`
+returns a `Vec4`; the GPU subset is in `kachel doc guide styles`, and E0345 and E0346 refuse what it lacks.
 
 `value ~ motion` makes the shown value glide to each new value: `width = if open then 200px else 40px end ~ Bouncy` (the
 `motion` guide). It stands only at a property, an entry of a block or an argument of a paint (`E0327`).

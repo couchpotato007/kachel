@@ -128,3 +128,28 @@ Status of the build (decided by Claude, for review):
   look and prints E0345, E0346 or E0338 in `reload.status`. These worked already; they are tested in
   `tests/hot_reload.rs`.
 - The sample bar's demo box has a hover paint with a stronger glow, which glides over 300 ms (`examples/bar/bar.kl`).
+
+## Built (#194)
+Status of the build (decided by Claude, for review):
+- `effect = Shader(NAME, PARAMS, {margin})` takes a Kachel function, as a paint does. Its input has `content`, the
+  picture of the element; `input.content(p)` samples it. `content` has no value on the GPU: it is never built or
+  passed as a value. It is the one function value the GPU has, so a call of it samples the picture, and a helper may
+  be given it (the helper's parameter is not in its WGSL signature). A function value that is not `content` is
+  refused (E0346): a named function or a lambda handed to a helper, an `if` between function values, a helper that
+  returns one, and a `var` that is assigned one. Each place is refused once, at the `Shader` call that runs it.
+- `content` in a paint is E0345 (`content` exists only in an `effect`), at the call, with a note at the read when
+  it is known. The check takes the use of the call (paint or effect); the diagnostic text names `content`.
+- The input of a function that a `Shader` call uses is typed by the call, as a paint's is. A function that no call
+  uses is not a shader: it takes `input: EffectInput` to be typed as an effect input. An unannotated function that no
+  call uses is not refused by `check` (it is an ordinary function), so the annotation is what says it is for an effect.
+- A Kachel effect is the same as an effect of a file for layout, hit testing, `hover`, `starting`, `exiting` and
+  nesting; `kachel test` calls it as an ordinary function, with a `content` of its own (a lambda) if the test gives one.
+- The scene shows `"function": "NAME"` in place of `"file"` for an effect as well as for a paint (`effect_json` and
+  `shader_json` share `source_entry`).
+- Checks: `render/kachel_effect` (PNG, helper paths and a nested effect; the same as the WGSL twin within one step per
+  channel in `crates/kachel-cli/tests/shader_function.rs`), `test/shader_effect`, `inspect/effect` (hover, starting,
+  exiting, bounds, clicks, the margin), `render_side/tests.rs` (an effect that reads the time keeps drawing, another
+  one rests), `check/` cases for the refusals. The sample bar's demo box has a Kachel effect: a mirror that is the picture at rest (`amount` 0)
+  and mirrored on hover, over 300 ms.
+- Known difference: the sample bar's resting picture changes by one level in 11 pixels of the demo box, from the
+  offscreen pass of the effect (the picture at `amount` 0 is the picture itself).

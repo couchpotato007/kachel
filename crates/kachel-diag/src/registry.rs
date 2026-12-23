@@ -1404,7 +1404,8 @@ E0345: a Kachel function is not a shader
 A shader written in Kachel is a top-level function named in `Shader(NAME, PARAMS)` (ADR 0083). It takes `(input)` or
 `(input, p)` and returns a `Vec4`, premultiplied. Its input may read only `pos`, `size`, `scale`, `time` and `pointer`.
 `content` is read by an effect only, so a paint that reads it is refused, at the call, with the function's line as a
-label. A function that does not have that shape is refused at the call too, and the label at the function says what
+label. `content` is the picture under the effect: `input.content(p)` samples it at a point, and a helper may be given
+it. A function that does not have that shape is refused at the call too, and the label at the function says what
 it takes or returns. A type variable of an enclosing generic function that is left in the shader is refused as well,
 and the shader needs a type written in its parameter.
 
@@ -1440,6 +1441,10 @@ The function that a `Shader` call makes a paint is translated to WGSL, and the t
 `var`, `if`, `match`, `while`, `for` over a `range`, functions, and all of `std/math`. A string, an array, a map, an enum
 with a payload (`Option`, `Result`), a closure, a recursion, a loop without an end, `try`, `print`, a state and a service
 cannot run there. The expression that uses one is named, and the shader is not drawn.
+
+A function value is refused unless it is `content`, the picture of an effect: that is the one function value the
+GPU has, and it is a name, not a value. So a named function or a lambda that is handed to a helper, an `if` between
+function values, a helper that returns a function value, and a `var` that is assigned a function value are refused.
 
 Wrong: a string is built in a shader.
 

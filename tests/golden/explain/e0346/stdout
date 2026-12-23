@@ -6,6 +6,10 @@ The function that a `Shader` call makes a paint is translated to WGSL, and the t
 with a payload (`Option`, `Result`), a closure, a recursion, a loop without an end, `try`, `print`, a state and a service
 cannot run there. The expression that uses one is named, and the shader is not drawn.
 
+A function value is refused unless it is `content`, the picture of an effect: that is the one function value the
+GPU has, and it is a name, not a value. So a named function or a lambda that is handed to a helper, an `if` between
+function values, a helper that returns a function value, and a `var` that is assigned a function value are refused.
+
 Wrong: a string is built in a shader.
 
     fn gloss(input, p)

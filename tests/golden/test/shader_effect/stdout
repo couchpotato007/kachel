@@ -1,0 +1,3 @@
+PASS an effect with an unannotated input is called with a content of its own
+PASS an effect with EffectInput is called with a content of its own
+2 passed, 0 failed

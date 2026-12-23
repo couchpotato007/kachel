@@ -1905,6 +1905,42 @@ fn a_helper_that_reads_the_time_keeps_the_surface_drawing() {
     });
 }
 
+/// A bar whose only shader is the Kachel function `look` as the effect of its box (ADR 0083, #194).
+fn kachel_effect_program(function: &str) -> String {
+    kachel_bar_program(function).replace("paint = [Shader(look)]", "paint = [Fill(#ffffffff)], effect = Shader(look)")
+}
+
+/// An effect that reads the time through a helper keeps its surface drawing, as a paint does (ADR 0083, #194).
+#[test]
+fn a_kachel_effect_that_reads_the_time_keeps_its_surface_drawing() {
+    let function = "fn beat(i: EffectInput)\n  i.time\nend\n\n\
+                    fn look(input: EffectInput)\n  input.content(input.pos) * beat(input)\nend\n";
+    with_bar_program("kachel-effect-time", &kachel_effect_program(function), &[], false, |shell| {
+        let mut last = shell.render.open[0].frames;
+        for _ in 0..10 {
+            shell.tree.runtime().advance(16).expect("a fake clock");
+            shell.frame();
+            let frames = shell.render.open[0].frames;
+            assert!(frames > last, "a frame while the effect runs");
+            last = frames;
+        }
+    });
+}
+
+/// An effect that reads only `content` and `pos` leaves its surface at rest (ADR 0083, #194).
+#[test]
+fn a_kachel_effect_that_does_not_read_the_time_leaves_the_surface_at_rest() {
+    let function = "fn look(input: EffectInput)\n  input.content(input.pos) * 0.5\nend\n";
+    with_bar_program("kachel-effect-plain", &kachel_effect_program(function), &[], false, |shell| {
+        let at_rest = shell.render.open[0].frames;
+        for _ in 0..60 {
+            shell.tree.runtime().advance(16).expect("a fake clock");
+            shell.frame();
+        }
+        assert_eq!(shell.render.open[0].frames, at_rest, "no frame after the first one");
+    });
+}
+
 /// Under Reduce Motion the time of a Kachel shader is 0 and its surface rests (ADR 0079, #124).
 #[test]
 fn under_reduced_motion_a_kachel_time_shader_gets_zero_and_rests() {

@@ -1,0 +1,28 @@
+-- Effects as functions (ADR 0083, #194): on the CPU a function that reads `content` is an ordinary function, so a test
+-- calls it with a record whose `content` is a lambda of its own. The first effect has no annotation on its input: the
+-- component below gives it its types with its `Shader` call. The second takes `EffectInput` and needs no call. Both
+-- give the same value. The GPU samples the picture, the CPU the lambda: the values agree here, as the picture of the
+-- lambda is exact.
+fn fade(input, p: {amount: float})
+  input.content(input.pos) * p.amount
+end
+
+fn fading(input: EffectInput, p: {amount: float})
+  input.content(input.pos) * p.amount
+end
+
+component Fx()
+  Box { effect = Shader(fade, {amount = 0.5}, {margin = 12px}) }
+end
+
+test "an effect with an unannotated input is called with a content of its own"
+  let input = {pos = vec2(1.0, 2.0), size = vec2(10.0, 10.0), scale = 1.0, time = 0.0, pointer = vec2(0.0, 0.0),
+    content = fn(q: Vec2): Vec4 vec4(0.5, 0.25, 0.0, 1.0) end}
+  assert(fade(input, {amount = 0.5}) == vec4(0.25, 0.125, 0.0, 0.5))
+end
+
+test "an effect with EffectInput is called with a content of its own"
+  let input = {pos = vec2(1.0, 2.0), size = vec2(10.0, 10.0), scale = 1.0, time = 0.0, pointer = vec2(0.0, 0.0),
+    content = fn(q: Vec2): Vec4 vec4(0.5, 0.25, 0.0, 1.0) end}
+  assert(fading(input, {amount = 0.5}) == vec4(0.25, 0.125, 0.0, 0.5))
+end

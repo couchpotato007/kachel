@@ -1,0 +1,37 @@
+-- A function value other than `content` is refused on the GPU (E0346, ADR 0083, point 2): a named function and a
+-- lambda that are handed to a helper, and a helper that returns a function value.
+fn apply(f, pos)
+  f(pos)
+end
+
+fn spin(q)
+  vec4(1.0, 0.0, 0.0, 1.0)
+end
+
+fn handed(input)
+  apply(spin, input.pos)
+end
+
+fn lambda(input)
+  apply(fn(q) vec4(0.0, 1.0, 0.0, 1.0) end, input.pos)
+end
+
+fn get(input)
+  input.content
+end
+
+fn returned(input)
+  get(input)(input.pos)
+end
+
+component Handed()
+  Box { effect = Shader(handed, {}, {margin = 12px}) }
+end
+
+component Lambda()
+  Box { effect = Shader(lambda, {}, {margin = 12px}) }
+end
+
+component Returned()
+  Box { effect = Shader(returned, {}, {margin = 12px}) }
+end

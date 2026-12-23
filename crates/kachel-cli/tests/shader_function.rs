@@ -82,3 +82,46 @@ fn a_kachel_test_of_the_shader_matches_the_picture_at_three_pixels() {
         }
     }
 }
+
+/// The case of the Kachel effect beside its WGSL twin: `Pair` shows the two, and the margin of each is
+/// drawn with it.
+const EFFECT_CASE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/golden/render/kachel_effect");
+
+/// The area of the picture with the margin of an effect: the box, 96 by 48 logical pixels at (`x`, 24), grown by its
+/// margin of 12 px on each side. The pictures are 280 by 240 pixels at a scale of 1.
+fn margin_area(x: usize) -> std::ops::Range<usize> {
+    x - 12..x + 96 + 12
+}
+
+#[test]
+fn a_kachel_effect_with_margin_draws_the_same_area_as_its_wgsl_twin() {
+    let icd =
+        std::env::var("KACHEL_LAVAPIPE_ICD").expect("KACHEL_LAVAPIPE_ICD is not set: run the suite in the devshell");
+    let out = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("effect-pair.png");
+    let status = Command::new(env!("CARGO_BIN_EXE_kachel"))
+        .current_dir(EFFECT_CASE)
+        .env("VK_ICD_FILENAMES", icd)
+        .args(["render", "main.kl", "--component", "Pair", "--size", "280x240", "--out"])
+        .arg(&out)
+        .status()
+        .expect("kachel starts");
+    assert!(status.success(), "rendering `Pair` failed");
+    let (width, height, pixels) = decode(&out);
+    assert_eq!((width, height), (280, 240), "the picture has the size of the case");
+    let (kachel_x, file_x) = (24, 156);
+    let mut worst = 0;
+    let mut colours = std::collections::BTreeSet::new();
+    for y in 12..84 {
+        for (left, right) in margin_area(kachel_x).zip(margin_area(file_x)) {
+            let a = (y * width as usize + left) * 4;
+            let b = (y * width as usize + right) * 4;
+            colours.insert([pixels[a], pixels[a + 1], pixels[a + 2], pixels[a + 3]]);
+            for channel in 0..4 {
+                worst = worst.max((i32::from(pixels[a + channel]) - i32::from(pixels[b + channel])).abs());
+            }
+        }
+    }
+    eprintln!("the largest difference of a channel between the Kachel effect and its WGSL twin: {worst} of 255");
+    assert!(worst <= 1, "the Kachel effect and its WGSL twin differ by {worst} steps of 255 in a channel");
+    assert!(colours.len() > 1, "the area is not one colour: {} colours", colours.len());
+}

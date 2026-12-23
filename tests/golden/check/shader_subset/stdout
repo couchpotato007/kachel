@@ -2,8 +2,6 @@ main.kl:46:13: error[E0346]: `time.now` cannot run on the GPU
   label at main.kl:61:18: this `Shader` runs `clock` on the GPU
 main.kl:23:11: error[E0346]: a closure cannot run on the GPU
   label at main.kl:58:18: this `Shader` runs `closure` on the GPU
-main.kl:24:9: error[E0346]: a call of this kind cannot run on the GPU
-  label at main.kl:58:18: this `Shader` runs `closure` on the GPU
 main.kl:38:19: error[E0346]: the recursion `ping -> pong -> ping` cannot run on the GPU
   label at main.kl:60:18: this `Shader` runs `cycle` on the GPU
 main.kl:13:11: error[E0346]: an array cannot run on the GPU

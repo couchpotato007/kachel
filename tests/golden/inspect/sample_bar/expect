@@ -84,6 +84,8 @@ step:tooltip_tree . surfaces.popup-1.grab = false
 step:demo_100_tree #kachel-demo animations[0].property = "paint[1].strength"
 step:demo_100_tree #kachel-demo animations[0].progress = 0.333
 step:demo_100_tree #kachel-demo paint_shown[1].layer.Shader.params.strength = 0.78
+# The effect of the demo box (#194) glides with the same ease: its amount is 0 at rest and 1 at the end of the hover.
+step:demo_100_tree #kachel-demo effect.params.amount = 0.45
 step:demo_400_tree #kachel-demo animations = absent
 step:demo_400_tree #kachel-demo props.paint[1].Shader.params.strength = 0.6
 step:demo_400_tree #kachel-demo modifiers[0].props.paint[1].Shader.params.strength = 1.0
