@@ -1,0 +1,45 @@
+# At rest the effect is its own: `whole` and `arg` have amount 0, `tap` 0.5 with no margin; `plain` has no effect (#174).
+step:rest #whole effect.params.amount = 0.0
+step:rest #whole effect.margin = 0.0
+step:rest #whole animations = absent
+step:rest #tap effect.params.amount = 0.5
+step:rest #plain effect = absent
+# `whole` glides as a whole (`effect = Shader(...) ~ Linear(200ms)`): 50 ms into 200 ms it is a quarter of the way.
+step:t50 #whole animations[0].property = "effect.amount"
+step:t50 #whole animations[0].progress = 0.25
+step:t50 #whole effect.params.amount = 0.25
+step:t100 #whole effect.params.amount = 0.5
+step:end #whole effect.params.amount = 1.0
+step:end #whole animations = absent
+# `arg` glides its float argument on its own motion (`amount = ... ~ Linear(200ms)`); its box stays where it is.
+step:t50 #arg effect.params.amount = 0.25
+step:t50 #arg bounds.x = 133.0
+step:t100 #arg effect.params.amount = 0.5
+step:end #arg effect.params.amount = 1.0
+# `born` starts from its `starting` effect (amount 0, margin 4px) and glides to its own (amount 1) on a 200 ms motion.
+step:t50 #born effect.params.amount = 0.25
+step:t50 #born effect.margin = 4.0
+step:t100 #born effect.params.amount = 0.5
+step:end #born effect.params.amount = 1.0
+step:end #born effect.margin = 4.0
+# The pointer enters `hov`: the hover block's effect replaces its own, the same file, so the float glides on the block's motion.
+step:hover50 #hov effect.params.amount = 0.25
+step:hover50 #hov animations[0].property = "effect.amount"
+step:hover_end #hov effect.params.amount = 1.0
+step:hover_end #hov animations = absent
+# `tap` (with an effect) and `plain` (without) have the same size and no painted area beyond it (the effect does not move
+# the layout), and their clicks run the same handler.
+step:clicked #tap bounds.w = 60.0
+step:clicked #tap bounds.h = 30.0
+step:clicked #plain bounds.w = 60.0
+step:clicked #plain bounds.h = 30.0
+step:clicked #tap painted = absent
+step:clicked #plain painted = absent
+step:clicked #tap_text props.text = "hit"
+step:clicked #plain_text props.text = "hit"
+# The ghost of `born` goes to amount 0 from the amount it showed (1.0), 50 ms into 200 ms a quarter of the way, and its margin
+# is the one of its `exiting` effect at once (6px).
+step:left50 #born effect.params.amount = 0.75
+step:left50 #born effect.margin = 6.0
+step:left50 #born animations[0].property = "effect.amount"
+step:left100 #born effect.params.amount = 0.5

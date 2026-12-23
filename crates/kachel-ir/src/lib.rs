@@ -82,7 +82,7 @@ pub struct Program {
     pub sources: Vec<(usize, Native)>,
     /// The compiled shader files of the program, by the path as written in `Shader(PATH)` (M7, ADR 0079). They are the
     /// files that were checked: a run draws them and reads no file of its own.
-    pub shaders: std::collections::BTreeMap<String, std::sync::Arc<kachel_shader::Compiled>>,
+    pub shaders: std::collections::BTreeMap<(String, kachel_shader::Use), std::sync::Arc<kachel_shader::Compiled>>,
 }
 
 impl Program {
@@ -126,7 +126,8 @@ pub enum ElementKind {
     /// `Panel` (#120): its props `position`, `margin`, `keyboard` and `exclusive_zone` are read by the UI.
     Panel,
     Component(FnId),
-    /// A component element of a monomorphized program (70-D): the instance (`MonoProgram::instances`) that the use site's
+    /// A component element of a monomorphized program (70-D): the instance (`MonoProgram::instances`) that the use
+    /// site's
     /// props select, with the component's function. The interpreter's IR never has one; the session calls the instance.
     ComponentInstance {
         function: FnId,
@@ -134,20 +135,25 @@ pub enum ElementKind {
     },
 }
 
-/// One child of an element, in order (SPEC 10.1). Control flow is a reactive region (SPEC 10.2): the interpreter gives a
+/// One child of an element, in order (SPEC 10.1). Control flow is a reactive region (SPEC 10.2): the interpreter gives
+/// a
 /// selector binding and closures that build the children of the branch or item taken.
 #[derive(Debug, Clone)]
 pub enum Child {
     /// An element expression: one child.
     One(Box<Expr>),
     /// `if` and `match`. `select` is a closure of no parameters that gives `(index, value)`: the index of the branch
-    /// taken, and the value a `match` branch binds (`()` for `if`). `branches[index]` is a closure of one parameter, the
-    /// value, that gives the children of that branch as an array. The last branch is the one taken when none is (empty).
+    /// taken, and the value a `match` branch binds (`()` for `if`). `branches[index]` is a closure of one parameter,
+    /// the
+    /// value, that gives the children of that branch as an array. The last branch is the one taken when none is
+    /// (empty).
     Select { select: Box<Expr>, branches: Vec<Expr> },
-    /// `for`. `items` is a closure of no parameters that gives the items; `key` and `body` are closures of one parameter,
+    /// `for`. `items` is a closure of no parameters that gives the items; `key` and `body` are closures of one
+    /// parameter,
     /// an item: the key (E0508 when two items share one) and the children of the item. `key_span` is where the key is.
     /// The body gets the item as a signal (its cell), so an item whose key is kept keeps its instance when its
-    /// value changes (ADR 0028). Every pattern is lowered so: a name is the cell, and each name of a destructuring pattern
+    /// value changes (ADR 0028). Every pattern is lowered so: a name is the cell, and each name of a destructuring
+    /// pattern
     /// is a derived value of it (ADR 0028, amendment).
     Each { items: Box<Expr>, key: Box<Expr>, body: Box<Expr>, key_span: Span },
 }
@@ -226,14 +232,16 @@ pub enum ExprKind {
         func: FnId,
         captures: Vec<usize>,
     },
-    /// A lambda of a mono program (ADR 0044): the instance that makes it, and the slots it captures. It replaces `Lambda`
+    /// A lambda of a mono program (ADR 0044): the instance that makes it, and the slots it captures. It replaces
+    /// `Lambda`
     /// in the bodies of a mono program, and is only found there.
     LambdaInstance {
         instance: usize,
         captures: Vec<usize>,
     },
     Builtin(Builtin),
-    /// An intrinsic of the standard library applied to its arguments. `tys` are its type arguments in a mono program (the
+    /// An intrinsic of the standard library applied to its arguments. `tys` are its type arguments in a mono program
+    /// (the
     /// solved type variables, the result type, then the parameter types: `native_type_tys`, ADR 0047); empty before
     /// monomorphization, where the interpreter takes them from the frame.
     Native {
@@ -342,7 +350,8 @@ pub enum ExprKind {
         arms: Vec<Arm>,
     },
     /// An element (SPEC 10.1): its props and its children. Each prop is a closure of no parameters (a binding, SPEC
-    /// 10.2): the interpreter makes a binding of it, so the element's description holds a signal per prop. A component's
+    /// 10.2): the interpreter makes a binding of it, so the element's description holds a signal per prop. A
+    /// component's
     /// props are the ones given, sorted by label; the others take their defaults when the instance is built (ADR 0023).
     Element {
         kind: ElementKind,
@@ -351,7 +360,8 @@ pub enum ExprKind {
     },
     /// The children of a branch or item, as an array of element or region values (see `Child`).
     Children(Vec<Child>),
-    /// The value of a signal held by a slot: a `state`, a `derived` value, or a prop (SPEC 10.2). Reading it is tracked.
+    /// The value of a signal held by a slot: a `state`, a `derived` value, or a prop (SPEC 10.2). Reading it is
+    /// tracked.
     Signal(usize),
     /// `state x = value`: a new cell, holding the value. `name` is the name, for the scene and for `--state`; `schema`
     /// is the JSON shape of its type, if it has one (ADR 0024); `ty` is the type as the checker prints it (ADR 0034).
@@ -438,7 +448,8 @@ pub enum Stmt {
     /// panics.
     Update {
         slot: usize,
-        /// The type of the variable (the root of the path). The interpreter reads the words of the variable at their own type.
+        /// The type of the variable (the root of the path). The interpreter reads the words of the variable at their
+        /// own type.
         root: Ty,
         path: Vec<PathStep>,
         value: Expr,

@@ -1,5 +1,7 @@
-//! The paint stack of an element's box (M6, ADR 0076): the `paint` prop, a list of the prelude enum `Paint`. It is read by
-//! tag, as the other prelude enums are. The paints are drawn in the box from the first to the last; they take no room in the
+//! The paint stack of an element's box (M6, ADR 0076): the `paint` prop, a list of the prelude enum `Paint`. It is read
+//! by
+//! tag, as the other prelude enums are. The paints are drawn in the box from the first to the last; they take no room
+//! in the
 //! layout.
 
 use std::collections::BTreeMap;
@@ -30,10 +32,69 @@ pub enum PaintItem {
     Shader { file: String, shader: Arc<Compiled>, args: Vec<(String, ShaderValue)> },
 }
 
-/// The compiled shader files of a program, by the path as written in `Shader(PATH)` (ADR 0079).
-pub type Shaders = BTreeMap<String, Arc<Compiled>>;
+/// The compiled shader files of a program, by the path as written in `Shader(PATH)` and the use (ADR 0079, #174).
+pub type Shaders = BTreeMap<(String, kachel_shader::Use), Arc<Compiled>>;
 
-/// The renderer's direction of each variant of the prelude's `Direction`, in order: `Up` 0 -> 0, `Down` 1 -> 4, `ToLeft` 2 -> 6,
+/// The `effect` of an element (M7, #174): the compiled effect file `shader` of the path `file`, drawn with `args`, and
+/// the
+/// `margin` it adds on every side, in logical pixels.
+#[derive(Debug, Clone, PartialEq)]
+pub struct EffectItem {
+    pub file: String,
+    pub shader: Arc<Compiled>,
+    pub args: Vec<(String, ShaderValue)>,
+    pub margin: f32,
+}
+
+/// The scene form of an effect with its file, parameters and margin (#174), as a shown effect and the node's effective
+/// effect use it.
+pub(crate) fn effect_json(file: &str, args: &[(String, ShaderValue)], margin: f32) -> Json {
+    let params: serde_json::Map<String, Json> =
+        args.iter().map(|(name, value)| (name.clone(), value_json(value))).collect();
+    json!({"file": file, "params": params, "margin": margin, "state": "ready"})
+}
+
+/// The effect of a node's effective props (#174), if it has one that is compiled as an effect.
+pub(crate) fn effect_item<'a>(props: &'a [(&'static str, Plain)]) -> Option<&'a EffectItem> {
+    match props.iter().find(|(label, _)| *label == "effect") {
+        Some((_, Plain::Effect(Some(item)))) => Some(item),
+        _ => None,
+    }
+}
+
+/// The effect of a node's effective props as a stack (#174): none, or one shader layer, so that the effect moves with
+/// the
+/// paint stack's machinery. The margin is `effect_margin`.
+pub(crate) fn effect_stack(props: &[(&'static str, Plain)]) -> Vec<PaintItem> {
+    effect_item(props)
+        .map(|item| PaintItem::Shader { file: item.file.clone(), shader: item.shader.clone(), args: item.args.clone() })
+        .into_iter()
+        .collect()
+}
+
+/// The margin of the effect of a node's effective props (#174), 0 when it has none.
+pub(crate) fn effect_margin(props: &[(&'static str, Plain)]) -> f32 {
+    effect_item(props).map_or(0.0, |item| item.margin)
+}
+
+/// The `effect` of an element, read from its program value (the prelude's `Effect`: path, arguments and margin), or
+/// `None`
+/// when the file is not compiled for an effect (E0340 reported it).
+pub(crate) fn effect_one(value: &Owned, shaders: &Shaders) -> Option<EffectItem> {
+    if value.tag() != 0 {
+        return None;
+    }
+    let payload = value.payload();
+    let file = text_of(payload.first()?)?.to_string();
+    let shader = shaders.get(&(file.clone(), kachel_shader::Use::Effect))?.clone();
+    let list = payload.get(1)?;
+    let args = (0..list.array_len()).filter_map(|i| shader_arg(&list.element(i))).collect();
+    let margin = length(payload.get(2)?).max(0.0);
+    Some(EffectItem { file, shader, args, margin })
+}
+
+/// The renderer's direction of each variant of the prelude's `Direction`, in order: `Up` 0 -> 0, `Down` 1 -> 4,
+/// `ToLeft` 2 -> 6,
 /// `ToRight` 3 -> 2, `ToTopLeft` 4 -> 7, `ToTopRight` 5 -> 1, `ToBottomLeft` 6 -> 5, `ToBottomRight` 7 -> 3.
 const DIRECTIONS: [u8; 8] = [0, 4, 6, 2, 7, 1, 5, 3];
 
@@ -50,7 +111,8 @@ pub(crate) fn paint_slice<'a>(props: &'a [(&'static str, Plain)]) -> &'a [PaintI
     }
 }
 
-/// Whether two stacks have the same shape (M6-07): the same number of layers, the same kind at each index, and gradients
+/// Whether two stacks have the same shape (M6-07): the same number of layers, the same kind at each index, and
+/// gradients
 /// with the same number of stops. Only such stacks glide into each other; another change cross-fades.
 pub fn same_shape(a: &[PaintItem], b: &[PaintItem]) -> bool {
     a.len() == b.len()
@@ -73,8 +135,10 @@ pub fn same_shape(a: &[PaintItem], b: &[PaintItem]) -> bool {
         })
 }
 
-/// The stack between `a` and `b` at `t` (M6-07), layer by layer: colors are mixed (`motion::mix`), lengths go linearly, and a
-/// gradient takes the direction of `b`. The stacks must have the same shape (`same_shape`); a pair of other kinds is `b`.
+/// The stack between `a` and `b` at `t` (M6-07), layer by layer: colors are mixed (`motion::mix`), lengths go linearly,
+/// and a
+/// gradient takes the direction of `b`. The stacks must have the same shape (`same_shape`); a pair of other kinds is
+/// `b`.
 pub fn glide(a: &[PaintItem], b: &[PaintItem], t: f64) -> Vec<PaintItem> {
     let lerp = |x: f32, y: f32| (f64::from(x) + (f64::from(y) - f64::from(x)) * t) as f32;
     a.iter()
@@ -203,7 +267,8 @@ fn color(value: &Owned) -> [u8; 4] {
     (value.words()[0] as u32).to_le_bytes()
 }
 
-/// One `Paint` value, read by its tag. The payloads are read as the other prelude values are: a `Length` is its float bits, a
+/// One `Paint` value, read by its tag. The payloads are read as the other prelude values are: a `Length` is its float
+/// bits, a
 /// `Color` its word, a `Direction` its tag, a list its elements, a record its fields.
 fn paint_one(value: &Owned, shaders: &Shaders) -> Option<PaintItem> {
     let payload = value.payload();
@@ -239,7 +304,7 @@ fn paint_one(value: &Owned, shaders: &Shaders) -> Option<PaintItem> {
         }
         8 => {
             let file = text_of(payload.first()?)?.to_string();
-            let shader = shaders.get(&file)?.clone();
+            let shader = shaders.get(&(file.clone(), kachel_shader::Use::Paint))?.clone();
             let list = payload.get(1)?;
             let args = (0..list.array_len()).filter_map(|i| shader_arg(&list.element(i))).collect();
             Some(PaintItem::Shader { file, shader, args })
@@ -255,7 +320,8 @@ mod tests {
         include_str!("../../kachel-std/std/prelude/prelude.kl")
     }
 
-    /// The table of `PaintItem` follows the variants of `pub enum Paint` in the prelude, in order: a tag is an index into
+    /// The table of `PaintItem` follows the variants of `pub enum Paint` in the prelude, in order: a tag is an index
+    /// into
     /// the variants, so a new variant needs a new arm here.
     #[test]
     fn table_matches_the_paint_enum_of_the_prelude() {

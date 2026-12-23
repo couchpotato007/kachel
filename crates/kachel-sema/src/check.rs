@@ -1,4 +1,5 @@
-//! The checker: resolves names and infers types for one package (all its files together). Top-level items are inferred per
+//! The checker: resolves names and infers types for one package (all its files together). Top-level items are inferred
+//! per
 //! strongly connected component of their reference graph, in dependency order, and each component is
 //! generalised after it is inferred (SPEC 6.2: levels, value restriction). Every binding of a type
 //! variable records where it came from, so that a mismatch can point back to its cause.
@@ -11,7 +12,7 @@ use crate::types::Ty;
 use crate::ShaderCall;
 use crate::{elements, Annotation, Builtin, ElementRef, ItemText, JsonEnum, JsonSchema, JsonShape, Model, Res, Texts};
 use kachel_diag::{span_of, Diagnostic, Edit, Fix, Label, Severity};
-use kachel_shader::ParamTy;
+use kachel_shader::{ParamTy, Use};
 use kachel_syntax::ast::*;
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -719,6 +720,7 @@ pub(crate) fn check_package(input: &PackageIn) -> PackageOut {
         unresolved_pattern: false,
         motion_args: std::collections::HashSet::new(),
         paint_items: std::collections::HashSet::new(),
+        effect_items: std::collections::HashSet::new(),
         top: HashMap::new(),
         local: HashMap::new(),
         imports: input.imports.clone(),
@@ -1155,6 +1157,8 @@ struct Checker<'a> {
     motion_args: std::collections::HashSet<u32>,
     /// The calls that are items of the list of a `paint` prop (M6-07c), by node id, marked before the list is typed.
     paint_items: std::collections::HashSet<u32>,
+    /// The call nodes that are the value of an element's `effect` prop (#174).
+    effect_items: std::collections::HashSet<u32>,
     /// Top-level names of the package: the non-local items and the intrinsics, and the first `local` item of each
     /// name. The `local` items of each file are in `local`.
     top: HashMap<String, Top>,
@@ -2500,15 +2504,22 @@ impl<'a> Checker<'a> {
                         if matches!(prop_name.as_str(), "hover" | "pressed" | "starting" | "exiting")
                             && !matches!(target, Some(ElementRef::Component(_)))
                         {
-                            // A modifier block is checked entry by entry, not as one value of the prop's type (ADR 0076).
+                            // A modifier block is checked entry by entry, not as one value of the prop's type (ADR
+                            // 0076).
                             self.modifier_block(&prop_name, &elem_name, value, &expected, builtin_target);
                         } else if let (ExprKind::Motion { value: inner, motion }, Some(builtin)) =
                             (&value.kind, builtin_target)
                         {
                             // `prop = value ~ motion` on a built-in element (M6, ADR 0077).
                             let glides = prop_glides(builtin, &prop_name);
+                            if prop_name == "effect" {
+                                self.mark_effect_calls(inner);
+                            }
                             let ty = expected[k].1.clone();
                             self.motion_prop(&prop_name, &ty, value, inner, motion, glides);
+                        } else if prop_name == "effect" && target.is_some() {
+                            let ty = expected[k].1.clone();
+                            self.effect_prop(value, &ty);
                         } else {
                             let t = self.expr(value);
                             let ty = expected[k].1.clone();
@@ -2614,9 +2625,11 @@ impl<'a> Checker<'a> {
 
     /// The props of a built-in element, in declaration order (SPEC 10.1), each with its type and how it is filled in
     /// when it is left out. Every element also takes `width` and `height`, which are optional.
-    /// A modifier block, `hover = {...}`, `pressed = {...}`, `starting = {...}` or `exiting = {...}` (M6, ADR 0076; #139): a
+    /// A modifier block, `hover = {...}`, `pressed = {...}`, `starting = {...}` or `exiting = {...}` (M6, ADR 0076;
+    /// #139): a
     /// record literal of the element's own properties.
-    /// Each entry is checked like the element's own property of that name: E0334 if the block may not hold it, E0306 if the
+    /// Each entry is checked like the element's own property of that name: E0334 if the block may not hold it, E0306 if
+    /// the
     /// element has no such prop, and E0333 if the value is not a literal block at all.
     fn modifier_block(
         &mut self,
@@ -2664,9 +2677,18 @@ impl<'a> Checker<'a> {
                     if name == "paint" && builtin.is_some() {
                         self.mark_paint_args(&f.value);
                     }
+                    if name == "effect" && builtin.is_some() && !matches!(f.value.kind, ExprKind::Motion { .. }) {
+                        let ty = ty.clone();
+                        self.effect_prop(&f.value, &ty);
+                        pairs.push((name.to_string(), ty));
+                        continue;
+                    }
                     if let (ExprKind::Motion { value: inner, motion }, Some(builtin)) = (&f.value.kind, builtin) {
                         // `name = value ~ motion` in a block (M6-07, ADR 0077): checked as the element's own `~` is.
                         let glides = prop_glides(builtin, name);
+                        if name == "effect" {
+                            self.mark_effect_calls(inner);
+                        }
                         self.motion_prop(name, ty, &f.value, inner, motion, glides);
                     } else {
                         let t = self.expr(&f.value);
@@ -2723,13 +2745,57 @@ impl<'a> Checker<'a> {
         );
     }
 
+    /// Marks the calls that are an element's `effect` (#174): the value itself, or the tail of each branch of an `if`
+    /// that is
+    /// the value, as `paint = if ... end` takes its paints. Another value is left to the type check.
+    fn mark_effect_calls(&mut self, value: &Expr) {
+        match &value.kind {
+            ExprKind::Call { .. } => {
+                self.effect_items.insert(value.id.0);
+            }
+            ExprKind::If { then, els, .. } => {
+                self.mark_block_tail(then);
+                if let Some(els) = els {
+                    self.mark_effect_calls(els);
+                }
+            }
+            ExprKind::Block(block) => self.mark_block_tail(block),
+            _ => {}
+        }
+    }
+
+    /// `mark_effect_calls` for the tail expression of a block, if it ends with one.
+    fn mark_block_tail(&mut self, block: &kachel_syntax::ast::Block) {
+        if let Some(kachel_syntax::ast::Stmt::Expr(tail)) = block.stmts.last() {
+            self.mark_effect_calls(tail);
+        }
+    }
+
+    /// Whether `callee` is the variant `Effect` of the prelude's `Effect` (#174): made only by `Shader` in an `effect`.
+    fn is_effect_callee(&self, callee: &Expr) -> bool {
+        match self.res[callee.id.0 as usize].clone() {
+            Some(Res::Variant { enum_id, .. }) => self
+                .prelude_export()
+                .and_then(|p| p.enums.iter().find(|e| e.global == enum_id))
+                .is_some_and(|en| en.name == "Effect"),
+            _ => false,
+        }
+    }
+
+    /// The type of an element's `effect`: the prelude enum `Effect` (#174).
+    fn effect_ty(&self) -> Ty {
+        let en = self.prelude_enum("Effect").expect("the prelude declares `Effect`");
+        Ty::Enum { id: en.global, name: en.name.clone(), args: Vec::new() }
+    }
+
     /// The type of a motion: the prelude enum `Motion` (M6, ADR 0077).
     fn motion_ty(&self) -> Ty {
         let en = self.prelude_enum("Motion").expect("the prelude declares `Motion`");
         Ty::Enum { id: en.global, name: en.name.clone(), args: Vec::new() }
     }
 
-    /// Marks the `~` nodes on the gliding arguments of the paints of a `paint` value (M6-07c, ADR 0077): the value itself, or
+    /// Marks the `~` nodes on the gliding arguments of the paints of a `paint` value (M6-07c, ADR 0077): the value
+    /// itself, or
     /// its inner value under a `~`, is a list literal, and each item that is a call of a variant of `Paint` marks its
     /// `~` arguments at the positions `elements::PAINT_ARGS` lists. Other `~` stay E0327.
     fn mark_paint_args(&mut self, value: &Expr) {
@@ -2745,7 +2811,8 @@ impl<'a> Checker<'a> {
         }
     }
 
-    /// Marks the `~` arguments of a paint item at the gliding positions (`mark_paint_args`). Called once the callee is typed,
+    /// Marks the `~` arguments of a paint item at the gliding positions (`mark_paint_args`). Called once the callee is
+    /// typed,
     /// since its resolution is what says which variant it is.
     fn mark_paint_call_args(&mut self, callee: &Expr, args: &[Expr]) {
         let Some(gliding) = self.paint_glides(callee) else { return };
@@ -2756,7 +2823,8 @@ impl<'a> Checker<'a> {
         }
     }
 
-    /// The gliding argument names of a variant of the prelude's `Paint`, by position, if `callee` is one (`PAINT_ARGS`).
+    /// The gliding argument names of a variant of the prelude's `Paint`, by position, if `callee` is one
+    /// (`PAINT_ARGS`).
     fn paint_glides(&self, callee: &Expr) -> Option<&'static [&'static str]> {
         let Some(Res::Variant { enum_id, tag }) = self.res[callee.id.0 as usize].clone() else { return None };
         let en = self.prelude_export()?.enums.iter().find(|e| e.global == enum_id)?;
@@ -2768,7 +2836,8 @@ impl<'a> Checker<'a> {
     }
 
     /// A `~` on a gliding argument of a paint (M6-07c, ADR 0077): the value has the argument's type, the motion is a
-    /// `Motion`, and the whole expression has the type of the value, so the variant's own check still applies. A chained
+    /// `Motion`, and the whole expression has the type of the value, so the variant's own check still applies. A
+    /// chained
     /// `a ~ b ~ c` is E0327 (`~` does not chain), as for a prop.
     fn paint_arg_motion(&mut self, value: &Expr, motion: &Expr) -> Ty {
         let mut animated = value;
@@ -2832,7 +2901,8 @@ impl<'a> Checker<'a> {
         self.types[value.id.0 as usize] = Some(prop_ty.clone());
     }
 
-    /// The literal checks of a prop's value: the spacing props are 0px or more (E0329) and a literal opacity is 0.0 to 1.0
+    /// The literal checks of a prop's value: the spacing props are 0px or more (E0329) and a literal opacity is 0.0 to
+    /// 1.0
     /// (E0331, ADR 0076). The caller leaves out a component's props.
     fn literal_checks(&mut self, prop_name: &str, value: &Expr) {
         // E0329 (M6, ADR 0076): padding and gap are 0px or more; a margin may be negative.
@@ -2874,7 +2944,8 @@ impl<'a> Checker<'a> {
                     PropTy::Int => Ty::Int,
                     PropTy::Color => Ty::Color,
                     PropTy::Float => Ty::Float,
-                    // A placeholder: a block's type is its literal's, checked by `modifier_block` (sema) and taken from the
+                    // A placeholder: a block's type is its literal's, checked by `modifier_block` (sema) and taken from
+                    // the
                     // model (lowering).
                     PropTy::Modifier => Ty::Unit,
                     PropTy::Handler => Ty::Fn(Vec::new(), Box::new(Ty::Unit)),
@@ -2899,7 +2970,8 @@ impl<'a> Checker<'a> {
             .collect()
     }
 
-    /// The `id` prop of a built-in element (#121). A literal id that an element of the same component body already has gives
+    /// The `id` prop of a built-in element (#121). A literal id that an element of the same component body already has
+    /// gives
     /// W0015 at this id, with the first one as a second label. Ids that are not literals are not compared.
     fn element_id(&mut self, value: &Expr) {
         let ExprKind::Str(parts) = &value.kind else { return };
@@ -2923,7 +2995,8 @@ impl<'a> Checker<'a> {
         }
     }
 
-    /// E0330 (M6-02, ADR 0076): `place`, `x` and `y` work on a child of a `Box` only. A built-in element written as a child of
+    /// E0330 (M6-02, ADR 0076): `place`, `x` and `y` work on a child of a `Box` only. A built-in element written as a
+    /// child of
     /// a `Row` or `Column` that sets one of them is an error on the prop.
     fn placed_in_line(&mut self, child: &Expr, parent: &str) {
         if !matches!(parent, "Row" | "Column") {
@@ -4476,10 +4549,11 @@ impl<'a> Checker<'a> {
     /// file is read and checked once per analysis (E0336 at the path when it cannot be read; E0337 and E0340 in the
     /// file itself); the record is checked against the file's parameters (E0338). The value is a `Paint`. Every
     /// argument is checked in any case.
-    fn shader_call(&mut self, e: &Expr, paint_ty: Ty, args: &[Expr]) -> Ty {
-        let (path_arg, record) = match args {
-            [path] => (path, None),
-            [path, record] => (path, Some(record)),
+    fn shader_call(&mut self, e: &Expr, paint_ty: Ty, args: &[Expr], use_: Use) -> Ty {
+        let (path_arg, record, margin_arg) = match args {
+            [path] => (path, None, None),
+            [path, record] => (path, Some(record), None),
+            [path, record, margin] if use_ == Use::Effect => (path, Some(record), Some(margin)),
             _ => {
                 self.error(
                     "E0339",
@@ -4493,6 +4567,7 @@ impl<'a> Checker<'a> {
                 return paint_ty;
             }
         };
+        let margin = margin_arg.map_or(Some(0.0), |m| self.effect_margin(m));
         let path = match &path_arg.kind {
             ExprKind::Str(parts) => match parts.as_slice() {
                 [] => Some(String::new()),
@@ -4523,7 +4598,7 @@ impl<'a> Checker<'a> {
 
         let names: Vec<&Ident> = fields.into_iter().flatten().map(|f| &f.name).collect();
         self.check_duplicates(&names, "a shader record");
-        let file = self.shaders.borrow_mut().get(self.shader_root, self.shader_root_display, &path);
+        let file = self.shaders.borrow_mut().get(self.shader_root, self.shader_root_display, &path, use_);
         let compiled = match file {
             Ok(compiled) => compiled,
             Err(fail) => {
@@ -4620,6 +4695,7 @@ impl<'a> Checker<'a> {
         if !ok {
             return paint_ty;
         }
+        let Some(margin) = margin else { return paint_ty };
         let args: Vec<(String, usize)> = names
             .into_iter()
             .zip(chosen)
@@ -4628,11 +4704,77 @@ impl<'a> Checker<'a> {
                 (name, arg_names.iter().position(|n| n == variant).expect("the variant is in ShaderArg"))
             })
             .collect();
-        self.shader_calls.insert(e.id, ShaderCall { path, args, arg_enum });
+        self.shader_calls.insert(e.id, ShaderCall { path, args, arg_enum, use_, margin });
         paint_ty
     }
 
-    /// The options of a call's callee when it is a variant of a prelude enum that takes options (M6, ADR 0076): the variant's
+    /// The record `{margin = LENGTH}` of an effect's `Shader(PATH, PARAMS, {...})` (#174): its one option, a length of
+    /// 0px or
+    /// more (E0329 for a negative literal, E0332 for any other option, E0339 for a value that is not a record literal).
+    /// `None` when it is not valid; every field is still checked.
+    fn effect_margin(&mut self, arg: &Expr) -> Option<f64> {
+        let ExprKind::Record(fields) = &arg.kind else {
+            self.error(
+                "E0339",
+                "the options of an effect are a record literal: `{margin = 12px}`".into(),
+                arg.span.clone(),
+                vec![],
+            );
+            self.expr(arg);
+            return None;
+        };
+        let mut margin = Some(0.0);
+        for f in fields {
+            if f.name.name != "margin" {
+                self.push(
+                    "E0332",
+                    format!("`Shader` has no option `{}`", f.name.name),
+                    f.name.span.clone(),
+                    vec![(f.name.span.clone(), "not an option".into())],
+                    vec!["the one option of an effect is `margin`".into()],
+                    vec![],
+                );
+                self.expr(&f.value);
+                margin = None;
+                continue;
+            }
+            if is_negative_length(&f.value) {
+                self.push(
+                    "E0329",
+                    "`margin` cannot be negative".into(),
+                    f.value.span.clone(),
+                    vec![(f.value.span.clone(), "a negative length".into())],
+                    vec!["an effect's margin is 0px or more".into()],
+                    vec![],
+                );
+                margin = None;
+            } else if let ExprKind::Length(value) = f.value.kind {
+                // The margin is a literal: its value goes to the lowering as the effect's third field.
+                margin = Some(value);
+            } else {
+                self.error("E0339", "`margin` is a length literal, such as `4px`".into(), f.value.span.clone(), vec![]);
+                margin = None;
+            }
+            let t = self.expr(&f.value);
+            let reason = Reason { span: f.value.span.clone(), origin: None, desc: "this option" };
+            self.unify(&Ty::Length, &t, &reason);
+        }
+        self.types[arg.id.0 as usize] = Some(Ty::Unit);
+        margin
+    }
+
+    /// The value of an element's `effect` prop (#174): a `Shader(PATH, PARAMS)` call, marked as an effect before its
+    /// callee is
+    /// checked, so that `call` checks it with the effect's use.
+    fn effect_prop(&mut self, value: &Expr, ty: &Ty) {
+        self.mark_effect_calls(value);
+        let t = self.expr(value);
+        let reason = Reason { span: value.span.clone(), origin: None, desc: value_desc(value) };
+        self.unify(ty, &t, &reason);
+    }
+
+    /// The options of a call's callee when it is a variant of a prelude enum that takes options (M6, ADR 0076): the
+    /// variant's
     /// name and its options.
     fn options_callee(&self, callee: &Expr) -> Option<(String, &'static [(&'static str, elements::OptionDefault)])> {
         let Some(Res::Variant { enum_id, tag }) = self.res[callee.id.0 as usize].clone() else { return None };
@@ -4642,7 +4784,8 @@ impl<'a> Checker<'a> {
         Some((variant.name.clone(), options))
     }
 
-    /// A record literal written directly as the argument of an options variant (M6, ADR 0076). The fields it leaves out get
+    /// A record literal written directly as the argument of an options variant (M6, ADR 0076). The fields it leaves out
+    /// get
     /// their defaults, recorded in `filled`; a field the options do not have is E0332 and is not part of the type.
     fn options_literal(
         &mut self,
@@ -5018,7 +5161,37 @@ impl<'a> Checker<'a> {
                 Ty::Fn(_, ret) => *ret,
                 _ => self.fresh(),
             };
-            return self.shader_call(e, paint, args);
+            if self.effect_items.contains(&e.id.0) {
+                let effect = self.effect_ty();
+                return self.shader_call(e, effect, args, Use::Effect);
+            }
+            return self.shader_call(e, paint, args, Use::Paint);
+        }
+        if self.is_effect_callee(callee) {
+            // The variant `Effect` is made by `Shader(PATH, PARAMS)` in an `effect` only (#174).
+            self.error(
+                "E0339",
+                "`Effect` is made by `Shader(\"file.wgsl\", {...})` as the `effect` of an element".into(),
+                e.span.clone(),
+                vec![],
+            );
+            for a in args {
+                self.expr(a);
+            }
+            return self.fresh();
+        }
+        if self.effect_items.contains(&e.id.0) {
+            // An `effect` is written as `Shader(PATH, PARAMS)` only (#174): any other call is E0339.
+            self.error(
+                "E0339",
+                "`effect` takes a shader: `effect = Shader(\"file.wgsl\", {...})`".into(),
+                e.span.clone(),
+                vec![],
+            );
+            for a in args {
+                self.expr(a);
+            }
+            return self.fresh();
         }
         let options = self.options_callee(callee);
         let arg_tys: Vec<Ty> = match (options, args) {
@@ -6494,13 +6667,19 @@ fn is_float_outside_unit(value: &Expr) -> bool {
 }
 
 /// Whether a spacing value is a negative length literal: `-4px`, or a length written below zero.
-/// Whether the prop `prop_name` of the built-in element `builtin` glides (M6, ADR 0077): a length, a float, a color or a
+/// Whether the prop `prop_name` of the built-in element `builtin` glides (M6, ADR 0077): a length, a float, a color or
+/// a
 /// paint stack. Other props change at once.
 fn prop_glides(builtin: ElementRef, prop_name: &str) -> bool {
     elements::element_props(builtin).iter().find(|s| s.name == prop_name).is_some_and(|s| {
+        // An `effect` glides as a whole, as a paint stack does (#174): `effect = Shader(...) ~ Smooth`.
         matches!(
             s.ty,
-            elements::PropTy::Length | elements::PropTy::Float | elements::PropTy::Color | elements::PropTy::Paints
+            elements::PropTy::Length
+                | elements::PropTy::Float
+                | elements::PropTy::Color
+                | elements::PropTy::Paints
+                | elements::PropTy::Enum("Effect")
         )
     })
 }

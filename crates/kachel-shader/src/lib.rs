@@ -6,7 +6,7 @@
 use std::ops::Range;
 
 /// The kind of shader file. `Paint` is the one in use; `Effect` is for #174.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Use {
     Paint,
     Effect,
@@ -43,6 +43,8 @@ pub struct Compiled {
     pub reads_time: bool,
     /// The code reads `in.pointer`.
     pub reads_pointer: bool,
+    /// The use the file was checked for: `paint` or `effect` (#174).
+    pub use_: Use,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -85,6 +87,38 @@ struct Input {
     pointer: vec2f,
 }
 ";
+
+/// What an effect file reads on top of `Input` (#174): the picture of the element and its children, `content(pos)`,
+/// with
+/// `pos` in logical pixels as `in.pos`. The texture covers the box with its margin; `kachel_content_box` holds the
+/// margin
+/// (xy, added to `pos`) and the size of the texture (zw), both in logical pixels. Outside the texture it is
+/// transparent.
+const CONTENT_DECL: &str = "\
+@group(0) @binding(2) var kachel_content: texture_2d<f32>;
+@group(0) @binding(3) var kachel_content_sampler: sampler;
+@group(0) @binding(4) var<uniform> kachel_content_box: vec4f;
+
+fn content(pos: vec2f) -> vec4f {
+    let uv = (pos + kachel_content_box.xy) / kachel_content_box.zw;
+    let inside = step(vec2f(0.0, 0.0), uv) * step(uv, vec2f(1.0, 1.0));
+    let picture = textureSampleLevel(
+        kachel_content,
+        kachel_content_sampler,
+        clamp(uv, vec2f(0.0, 0.0), vec2f(1.0, 1.0)),
+        0.0,
+    );
+    return picture * (inside.x * inside.y);
+}
+";
+
+/// The declarations Kachel adds in front of the user's text, by use: `Input` for both, `content` for an effect.
+fn declarations(use_: Use) -> String {
+    match use_ {
+        Use::Paint => INPUT_DECL.to_string(),
+        Use::Effect => format!("{INPUT_DECL}{CONTENT_DECL}"),
+    }
+}
 
 /// The entry points, added once the parameter struct is known: the box is a quad over the rectangle `kachel_draw.rect`
 /// (device pixels), and the fragment stage calls the user's function with the `Input` of the pixel, multiplies the
@@ -228,8 +262,15 @@ fn param_ty(module: &naga::Module, ty: naga::Handle<naga::Type>) -> Option<Param
     }
 }
 
-fn wgsl_error(text: &str, user_len: usize, e: &naga::front::wgsl::ParseError) -> ShaderError {
+fn wgsl_error(text: &str, user_len: usize, e: &naga::front::wgsl::ParseError, use_: Use) -> ShaderError {
     let labels: Vec<(naga::Span, &str)> = e.labels().collect();
+    // `content` exists in an effect only (#174): a paint that reads it is E0340, not an unknown name (E0337).
+    if use_ == Use::Paint && e.message().ends_with("`content`") {
+        if let Some(range) = labels.iter().find_map(|(s, _)| user_range(*s, user_len)) {
+            let message = "`content` is read by an effect; a paint has no content".to_string();
+            return ShaderError { kind: ErrorKind::WrongKind, message, range };
+        }
+    }
     if e.message().starts_with("redefinition of") {
         if let Some(range) = labels.iter().find_map(|(s, _)| user_range(*s, user_len)) {
             return ShaderError { kind: ErrorKind::WrongKind, message: e.message().to_string(), range };
@@ -267,8 +308,8 @@ pub fn compile(text: &str, use_: Use) -> Result<Compiled, ShaderError> {
     };
 
     // Phase 1: Kachel's declarations that do not depend on the parameter struct.
-    let first = format!("{text}\n{INPUT_DECL}");
-    let module = naga::front::wgsl::parse_str(&first).map_err(|e| wgsl_error(text, user_len, &e))?;
+    let first = format!("{text}\n{}", declarations(use_));
+    let module = naga::front::wgsl::parse_str(&first).map_err(|e| wgsl_error(text, user_len, &e, use_))?;
     let in_user = |span: naga::Span| user_range(span, user_len).is_some();
 
     for (h, t) in module.types.iter() {
@@ -429,13 +470,13 @@ pub fn compile(text: &str, use_: Use) -> Result<Compiled, ShaderError> {
     }
 
     // Phase 2: the full text, with the uniform block and the entry points that pass the parameters.
-    let full = format!("{text}\n{INPUT_DECL}{}", stages(fn_name, params_name.as_deref()));
-    let module = naga::front::wgsl::parse_str(&full).map_err(|e| wgsl_error(text, user_len, &e))?;
+    let full = format!("{text}\n{}{}", declarations(use_), stages(fn_name, params_name.as_deref()));
+    let module = naga::front::wgsl::parse_str(&full).map_err(|e| wgsl_error(text, user_len, &e, use_))?;
     Validator::new(ValidationFlags::all(), Capabilities::empty())
         .validate(&module)
         .map_err(|e| validation_error(text, user_len, &e))?;
 
-    Ok(Compiled { wgsl: full, hash: fnv1a(text), params, params_size, reads_time, reads_pointer })
+    Ok(Compiled { wgsl: full, hash: fnv1a(text), params, params_size, reads_time, reads_pointer, use_ })
 }
 
 #[cfg(test)]

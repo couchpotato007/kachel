@@ -6,7 +6,7 @@ use std::rc::Rc;
 use kachel_ir::{Owned, Ty};
 
 use crate::motion::Driver;
-use crate::paint::{self, PaintItem, Shaders};
+use crate::paint::{self, EffectItem, PaintItem, Shaders};
 use crate::style::{Easing, ModifierKind};
 
 /// The value of a look property.
@@ -21,6 +21,8 @@ pub enum Plain {
     Tag(u64),
     /// The paint stack of a `paint` prop.
     Paint(Vec<PaintItem>),
+    /// The `effect` of an element (#174); `None` when the file is not compiled as an effect.
+    Effect(Option<EffectItem>),
 }
 
 /// Look properties by name, in the order they are written.
@@ -49,6 +51,10 @@ pub enum Site {
     /// it. `arg` is `color` or `width`. It drives the argument of layer `layer` while the stack runs
     /// (`paint_arg_drivers`).
     PaintArg { layer: usize, arg: String, modifier: Option<ModifierKind> },
+    /// A gliding argument of the `effect` (#174): `$motion:effect.ARG`, or with a block before it. It drives the
+    /// argument of
+    /// the effect's one layer while it holds (`arg_drivers`).
+    EffectArg { arg: String, modifier: Option<ModifierKind> },
 }
 
 /// The look properties: the labels of the props that the style, the motion and the paint read. A prop of another name
@@ -93,6 +99,7 @@ const LABELS: &[&str] = &[
     "x",
     "y",
     "paint",
+    "effect",
 ];
 
 /// The block props of an element: a `hover`, `pressed`, `starting` or `exiting` block (ADR 0076).
@@ -110,6 +117,9 @@ pub fn label_of(name: &str) -> Option<&'static str> {
 
 /// The look value of a prop `label` of the program value `value`, by its type. A type the look does not hold is `None`.
 pub fn plain(label: &str, value: &Owned, shaders: &Shaders) -> Option<Plain> {
+    if label == "effect" {
+        return Some(Plain::Effect(paint::effect_one(value, shaders)));
+    }
     match value.info().ty() {
         Ty::Length => Some(Plain::Length(f64::from_bits(value.words()[0]) as f32)),
         Ty::Color => Some(Plain::Color((value.words()[0] as u32).to_le_bytes())),
@@ -123,7 +133,8 @@ pub fn plain(label: &str, value: &Owned, shaders: &Shaders) -> Option<Plain> {
 }
 
 impl Look {
-    /// The length of the look property `label` (`width` or `height`, say), if the look holds one (the base properties only).
+    /// The length of the look property `label` (`width` or `height`, say), if the look holds one (the base properties
+    /// only).
     pub fn length(&self, label: &str) -> Option<f32> {
         self.props.iter().find(|(name, _)| *name == label).and_then(|(_, value)| match value {
             Plain::Length(px) => Some(*px),
@@ -186,6 +197,9 @@ fn motion_site(rest: &str) -> Option<Site> {
     };
     if let Some((layer, arg)) = paint_arg_name(name) {
         return Some(Site::PaintArg { layer, arg: arg.to_string(), modifier });
+    }
+    if let Some(arg) = name.strip_prefix("effect.") {
+        return Some(Site::EffectArg { arg: arg.to_string(), modifier });
     }
     let label = label_of(name)?;
     Some(match modifier {

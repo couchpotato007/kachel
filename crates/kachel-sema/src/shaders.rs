@@ -1,5 +1,6 @@
 //! The shader files of an analysis (M7, ADR 0079). A `Shader(PATH, PARAMS)` names a `.wgsl` file relative to the
-//! project root; the file is read and compiled once per analysis, whatever the number of calls that name it. Its
+//! project root; the file is read and compiled once per analysis and use, whatever the number of calls that name it.
+//! A file used as a paint and as an effect is compiled once for each use (#174). Its
 //! diagnostics (E0337, E0340) are reported in the `.wgsl` file, once; a file that cannot be read is E0336 at the call,
 //! which the checker reports.
 
@@ -25,25 +26,33 @@ pub(crate) enum FileFail {
 /// The shader files of one analysis, by the path as written in `Shader(PATH)`.
 #[derive(Default)]
 pub(crate) struct ShaderFiles {
-    /// The result of each file, read at its first call.
-    results: BTreeMap<String, Result<Arc<Compiled>, FileFail>>,
+    /// The result of each file and use, read at its first call.
+    results: BTreeMap<(String, Use), Result<Arc<Compiled>, FileFail>>,
     /// The diagnostics of the `.wgsl` files (E0337, E0340), one per file.
     pub diags: Vec<Diagnostic>,
 }
 
 impl ShaderFiles {
-    /// The compiled file at `path` (relative to `root`, the project root), read and checked on the first request.
+    /// The compiled file at `path` (relative to `root`, the project root) for `use_`, read and checked on the first
+    /// request.
     /// `root_display` is the display path of the project root, for the diagnostics of the file.
-    pub(crate) fn get(&mut self, root: &Path, root_display: &str, path: &str) -> Result<Arc<Compiled>, FileFail> {
-        if let Some(done) = self.results.get(path) {
+    pub(crate) fn get(
+        &mut self,
+        root: &Path,
+        root_display: &str,
+        path: &str,
+        use_: Use,
+    ) -> Result<Arc<Compiled>, FileFail> {
+        let key = (path.to_string(), use_);
+        if let Some(done) = self.results.get(&key) {
             return done.clone();
         }
-        let result = self.load(root, root_display, path);
-        self.results.insert(path.to_string(), result.clone());
+        let result = self.load(root, root_display, path, use_);
+        self.results.insert(key, result.clone());
         result
     }
 
-    fn load(&mut self, root: &Path, root_display: &str, path: &str) -> Result<Arc<Compiled>, FileFail> {
+    fn load(&mut self, root: &Path, root_display: &str, path: &str, use_: Use) -> Result<Arc<Compiled>, FileFail> {
         // An absolute path, or one that leaves the project root with `..`, is never read (E0336 at the call).
         let inside = Path::new(path).components().all(|c| matches!(c, Component::Normal(_) | Component::CurDir));
         if !inside {
@@ -52,7 +61,7 @@ impl ShaderFiles {
         let text = fs::read(root.join(path))
             .map_err(|e| FileFail::Read(e.to_string()))
             .and_then(|b| String::from_utf8(b).map_err(|_| FileFail::Read("not valid UTF-8".into())))?;
-        match kachel_shader::compile(&text, Use::Paint) {
+        match kachel_shader::compile(&text, use_) {
             Ok(compiled) => Ok(Arc::new(compiled)),
             Err(e) => {
                 let code = match e.kind {
@@ -75,8 +84,8 @@ impl ShaderFiles {
         }
     }
 
-    /// The compiled files that passed, by the path as written.
-    pub(crate) fn compiled(&self) -> BTreeMap<String, Arc<Compiled>> {
-        self.results.iter().filter_map(|(p, r)| r.as_ref().ok().map(|c| (p.clone(), c.clone()))).collect()
+    /// The compiled files that passed, by the path as written and the use.
+    pub(crate) fn compiled(&self) -> BTreeMap<(String, Use), Arc<Compiled>> {
+        self.results.iter().filter_map(|(k, r)| r.as_ref().ok().map(|c| (k.clone(), c.clone()))).collect()
     }
 }

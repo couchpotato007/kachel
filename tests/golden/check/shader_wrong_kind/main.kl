@@ -6,3 +6,14 @@ end
 component Both()
   Box { paint = [Shader("both.wgsl", {strength = 0.5})] }
 end
+
+-- A paint file used as an effect, and a file with both functions used as an effect (#174): E0340 at each call.
+component EffectUse()
+  Box { effect = Shader("paint_only.wgsl", {strength = 0.5, tint = #ff0000ff}) }
+  Box { effect = Shader("both.wgsl", {strength = 0.5}) }
+end
+
+-- `content` is the picture of an effect: a paint that reads it is E0340 (#174).
+component PaintReadsContent()
+  Box { paint = [Shader("reads_content.wgsl", {strength = 0.5})] }
+end

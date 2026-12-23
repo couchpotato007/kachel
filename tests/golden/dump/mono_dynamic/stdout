@@ -2,7 +2,7 @@
 block : ()
   call tail=true : ()
     builtin print : fn(string) -> ()
-    interp call 12 [string] : string
+    interp call 13 [string] : string
       int 2 : int
       string : string
         text "s"

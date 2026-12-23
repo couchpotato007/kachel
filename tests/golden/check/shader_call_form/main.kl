@@ -7,3 +7,18 @@ end
 component Bare()
   Box { paint = [Shader] }
 end
+
+-- The effect's call: only `Shader` with a margin record, `effect` takes nothing else, and `margin` is 0px or more.
+component EffectForm()
+  Box { effect = Effect("fx.wgsl", [], 0px) }
+  Box { paint = [Shader("gloss.wgsl", {strength = 0.5, tint = #ff0000ff}, {margin = 4px})] }
+  Box { effect = Shader("fx.wgsl", {amount = 0.3}, {margin = -2px}) }
+  Box { effect = Shader("fx.wgsl", {amount = 0.3}, {pad = 2px}) }
+  Box { effect = Shader("fx.wgsl", {amount = 0.3}, 4px) }
+end
+
+-- `Effect` is made by `Shader` as an element's `effect` only, and a margin is a length literal (#174).
+component EffectMade()
+  let made = Effect("fx.wgsl", [], 0px)
+  Box { effect = Shader("fx.wgsl", {amount = 0.3}, {margin = 2px + 1px}) }
+end
