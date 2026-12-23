@@ -889,6 +889,10 @@ impl Gen<'_> {
                 let Ty::Record(fields, _) = ty else {
                     return None;
                 };
+                // A pattern that names a field of the input reads it, as a field access does (ADR 0083, #193).
+                if self.input.as_ref() == Some(ty) {
+                    self.reads.extend(pairs.iter().map(|(label, _)| label.to_string()));
+                }
                 for (label, p) in pairs {
                     let t = fields.iter().find(|(l, _)| l.as_str() == &**label)?.1.clone();
                     self.pattern(p, &format!("{value}.{}", field_name(label)), &t, conds, binds)?;
@@ -997,6 +1001,12 @@ impl Gen<'_> {
         // Equal vectors, colours, tuples and records compare as a whole (ADR 0084, ADR 0083 point 4): the components.
         let text = match op {
             BinOp::Eq | BinOp::Ne => {
+                if self.input.as_ref() == Some(&lhs.ty) {
+                    // A comparison of the whole input reads each of its fields.
+                    if let Ty::Record(fields, _) = &lhs.ty {
+                        self.reads.extend(fields.iter().map(|(label, _)| label.clone()));
+                    }
+                }
                 let composite = matches!(lhs.ty, Ty::Vec(_) | Ty::Color | Ty::Tuple(_) | Ty::Record(..));
                 match (composite, op) {
                     (false, _) => format!("{l} {sym} {r}"),

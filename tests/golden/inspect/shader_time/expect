@@ -7,3 +7,8 @@ step:settled #clock props.paint[0].Shader.file = "time.wgsl"
 step:settled #clock animations = absent
 # `wait` on a shell whose only drawing is a time shader answers at once (the frame timer of the shader is not a motion).
 step:wait_shader . waited = 0
+# A Kachel function that reads the time keeps its surface drawing as well, and is no animation (ADR 0083).
+step:ticking #kclock props.paint[0].Shader.function = "pulse"
+step:ticking #kclock props.paint[0].Shader.state = "ready"
+step:ticking #kclock animations = absent
+step:settled #kclock props.paint[0].Shader.function = "pulse"

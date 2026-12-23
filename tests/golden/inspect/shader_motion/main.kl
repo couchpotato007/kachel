@@ -2,6 +2,24 @@ import "kachel/shell"
 
 -- Gliding shader arguments (M7, ADR 0079). One click on `switch` turns `lit` on. The `gloss` box has its strength and
 -- its tint glide on their own motions; the `stack` box glides between two shader paints of the same file.
+-- The same shader arguments as a Kachel function (ADR 0083, #193): `glint` takes a float and a color, and
+-- `glint_len` a length.
+fn glint(input, p: {strength: float, tint: Vec4})
+  let k = 1.0 - input.pos.y / input.size.y
+  p.tint * (p.strength * k)
+end
+
+fn glint_len(input, p: {strength: Length, tint: Vec4})
+  p.tint * (float(p.strength) / 4.0)
+end
+
+-- A generic function (ADR 0083): with a `float` and with a `Length` argument it is two shaders, so their
+-- paints cross-fade.
+fn mixed(input, p)
+  let s = p.strength
+  vec4(0.0, 0.0, 0.0, 1.0)
+end
+
 component Bar({output})
   state lit = false
   Row { padding = 4px, gap = 4px, align = Center, paint = [Fill(#0f172aff)],
@@ -30,6 +48,33 @@ component Bar({output})
         strength = if lit then 4px else 0px end ~ Linear(200ms),
         tint = #ffffffff,
       })],
+    },
+    -- The same three paints as Kachel functions: the float and the color of `glint` glide on their own motions.
+    Box {
+      id = "kgloss", width = 120px, height = 30px,
+      paint = [Shader(glint, {
+        strength = if lit then 1.0 else 0.0 end ~ Linear(200ms),
+        tint = if lit then #ffffffff else #000000ff end ~ Linear(200ms),
+      })],
+    },
+    -- Two Kachel shader paints of one function glide layer by layer, as two of one file do.
+    Box {
+      id = "kstack", width = 120px, height = 30px,
+      paint = if lit then [Shader(glint, {strength = 1.0, tint = #ffffffff})]
+        else [Shader(glint, {strength = 0.0, tint = #000000ff})] end ~ Linear(200ms),
+    },
+    -- A Length argument of a Kachel function glides in pixels; under Reduce Motion it jumps.
+    Box {
+      id = "klength", width = 120px, height = 30px,
+      paint = [Shader(glint_len, {
+        strength = if lit then 4px else 0px end ~ Linear(200ms),
+        tint = #ffffffff,
+      })],
+    },
+    -- Two paints of one generic function with a float and with a Length are two shaders: the stack cross-fades.
+    Box {
+      id = "kcross", width = 120px, height = 30px,
+      paint = if lit then [Shader(mixed, {strength = 1.0})] else [Shader(mixed, {strength = 2px})] end ~ Linear(200ms),
     },
   }
 end

@@ -49,3 +49,10 @@ clock_300: advance 300ms
 clock_tree: inspect --socket {socket} --json tree surface=bar-DP-1
 tooltip_tree: inspect --socket {socket} --json tree surface=popup-1
 leave: inspect --socket {socket} pointer surface=bar-DP-1 action=leave
+# Hover on the Kachel demo box (ADR 0083, #193): its hover paint has a stronger glow, which glides over 300 ms.
+demo_in: inspect --socket {socket} pointer surface=bar-DP-1 node=0/0/0/0/2 action=move
+demo_100: advance 100ms
+demo_100_tree: inspect --socket {socket} --json tree surface=bar-DP-1
+demo_400: advance 300ms
+demo_400_tree: inspect --socket {socket} --json tree surface=bar-DP-1
+demo_leave: inspect --socket {socket} pointer surface=bar-DP-1 action=leave

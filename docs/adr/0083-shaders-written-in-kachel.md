@@ -111,3 +111,20 @@ Status of the build (decided by Claude, for review):
 - `while true` without a `break` or `return` is refused. Any other loop that never ends hangs the GPU: it cannot be known.
 - The grid `render/kachel_shader_forms` draws each form and the CPU test of the same program compares them at three pixels
   of each box (`crates/kachel-cli/tests/shader_forms.rs`).
+
+## Built (#193)
+Status of the build (decided by Claude, for review):
+- A `~` on a `Length` argument of a Kachel function glides, as on a file: the checker took a `Length` parameter for a
+  non-gliding one (E0327), and a `Length` parameter was passed on as a `float` (E0338). A `Length` parameter keeps the
+  type `Length` in the function's `p`; the GPU takes it as a float. A parameter written as `Color` is kept in the same way
+  (it was E0338 for a colour).
+- A record pattern on the input (`match input {pointer} => ...`) reads the named fields, as a field access does: until
+  now such a read was not passed, so the shader rested. A comparison of the whole input reads all its fields. A read in a helper, and a `let {time} = input`, were found
+  already.
+- Two paints of one function glide into each other (their shape is the function, its use, the text hash and the
+  arguments). A renumbered `#2` is a new text hash and a new name, so it shows its own shader after a reload. The
+  paint pipelines are keyed by the hash, so nothing is keyed by the name alone.
+- A reload of an edited function or helper, in the program or in a package, keeps the state; a faulty one keeps the
+  look and prints E0345, E0346 or E0338 in `reload.status`. These worked already; they are tested in
+  `tests/hot_reload.rs`.
+- The sample bar's demo box has a hover paint with a stronger glow, which glides over 300 ms (`examples/bar/bar.kl`).

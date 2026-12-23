@@ -1,6 +1,8 @@
 # The strength of `gloss` glides on a linear curve of 200 ms: its value at each frame is t / 200 (t from the click). The frame
 # at rest is 200 ms (the glide ends there).
 step:glide #gloss values = {"paint[0].strength": [0, 0.08, 0.16, 0.32, 0.4, 0.48, 0.56, 0.64, 0.72, 0.88, 0.96, 1]}
+# The same glide of a Kachel function's argument: the record gives its values at the same frames (ADR 0083).
+step:glide #kgloss values = {"paint[0].strength": [0, 0.08, 0.16, 0.32, 0.4, 0.48, 0.56, 0.64, 0.72, 0.88, 0.96, 1]}
 step:glide . changed = true
 step:glide . frames = [0, 16, 32, 64, 80, 96, 112, 128, 144, 176, 192, 208]
 # The clock draws a shader that reads the time, so the surface does not rest: `for=500ms` runs to 500 ms and its last frame is there.

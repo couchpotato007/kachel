@@ -7,3 +7,15 @@ step:t50 #stack paint_shown[0].layer.Shader.params.strength = 0.25
 step:t50 #length paint_shown[0].layer.Shader.params.strength = 4
 step:t50 #length animations = absent
 step:end #length props.paint[0].Shader.params.strength = 4
+# Under Reduce Motion a Kachel function's float and color glide, its stack glides, and its length jumps (ADR 0079,
+# 0083).
+step:t50 #kgloss paint_shown[0].layer.Shader.params.strength = 0.25
+step:t50 #kgloss paint_shown[0].layer.Shader.params.tint = "#222222ff"
+step:t50 #kstack paint_shown[0].layer.Shader.params.strength = 0.25
+step:t50 #klength paint_shown[0].layer.Shader.params.strength = 4
+step:t50 #klength animations = absent
+step:end #klength props.paint[0].Shader.params.strength = 4
+# Two paints of one generic function with other parameter types cross-fade: at 100 ms of 200 ms each is half
+# shown (ADR 0083).
+step:t100 #kcross paint_shown[0].alpha = 0.5
+step:t100 #kcross paint_shown[1].alpha = 0.5

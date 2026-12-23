@@ -474,6 +474,126 @@ fn a_changed_params_of_a_shader_file_is_reported_in_the_program(backend: &str) {
     assert_eq!(shell.shaders(), before, "the old shader stays");
 }
 
+/// A Kachel function `look` that paints the box in `colour` (ADR 0083, #193). `top` is put before the components.
+fn look_function(colour: &str) -> String {
+    format!("fn look(input)\n  vec4({colour})\nend\n\n")
+}
+
+/// A bar with a `Counter` whose state the Kachel-shader tests keep, and a box painted with `Shader(look)`; `top` holds
+/// the declarations of the program (the function `look`, or the imports and the functions of a package).
+fn kachel_look_bar(top: &str) -> String {
+    bar(
+        &format!(
+            "{top}component Counter()\n  state count = 0\n  Text {{ text = \"counter\" }}\nend\n\n\
+             component Bar()\n  Column {{\n    Counter {{}},\n    Box {{ id = \"badge\", \
+             width = 40px, height = 20px, paint = [Shader(look)] }},\n  }}\nend\n"
+        ),
+        "Bar {}",
+    )
+}
+
+/// An edit of a Kachel shader function in `main.kl` is a reload like any other: the new look is shown and the state is
+/// kept (ADR 0083; ADR 0034).
+fn a_kachel_shader_function_edit_shows_the_new_look_and_keeps_the_state(backend: &str) {
+    let dir = scratch("kachel_edit", backend);
+    let shell = Shell::start(&dir, &kachel_look_bar(&look_function(RED)), backend);
+    shell.call("state.set", json!({"path": "Bar/Counter", "name": "count", "value": 2}));
+    let red = screenshot(&shell, "red");
+
+    shell.edit(&kachel_look_bar(&look_function(GREEN)));
+    shell.reload();
+    shell.wait_for(|| screenshot(&shell, "green") != red, "the new look is shown");
+
+    assert_eq!(shell.status()["generation"], 2, "the reload ran");
+    assert_eq!(shell.state("Bar/Counter", "count"), json!(2), "the state is kept");
+}
+
+/// A helper of a function in another package is an edit of that package's file: the reload shows the new look of the
+/// shader that calls it, and keeps the state (ADR 0083, #193).
+fn an_edited_helper_of_another_package_shows_the_new_look_and_keeps_the_state(backend: &str) {
+    let dir = scratch("kachel_helper", backend);
+    fs::create_dir_all(dir.join("geo/looks")).expect("the package directory");
+    let looks =
+        |colour: &str| format!("pub fn fade(input)\n  tint(input)\nend\n\nfn tint(input)\n  vec4({colour})\nend\n");
+    fs::write(dir.join("geo/looks/looks.kl"), looks(RED)).expect("the package is written");
+    let main = |top: &str| {
+        format!(
+            "import \"kachel/shell\"\n\nimport \"geo/looks\"\n\n{top}component Counter()\n  state count = 0\n  \
+             Text {{ text = \"counter\" }}\nend\n\ncomponent Bar()\n  Column {{\n    Counter {{}},\n    \
+             Box {{ id = \"badge\", width = 40px, height = 20px, paint = [Shader(looks.fade)] }},\n  }}\nend\n\n\
+             pub fn main()\n  shell.bar({{output = \"HEADLESS-1\", anchor = Top, height = 30px}}, Bar {{}})\nend\n"
+        )
+    };
+    let shell = Shell::start(&dir, &main(""), backend);
+    shell.call("state.set", json!({"path": "Bar/Counter", "name": "count", "value": 2}));
+    let red = screenshot(&shell, "red");
+
+    fs::write(dir.join("geo/looks/looks.kl"), looks(GREEN)).expect("the package is edited");
+    shell.reload();
+    shell.wait_for(|| screenshot(&shell, "green") != red, "the new look is shown");
+
+    assert_eq!(shell.status()["generation"], 2, "the reload ran");
+    assert_eq!(shell.state("Bar/Counter", "count"), json!(2), "the state is kept");
+}
+
+/// A faulty Kachel shader keeps the running look and reports its code in `reload.status` and on stderr: one that the
+/// GPU cannot run (E0346, a string) and one that reads a field the input does not have (E0345). The next good version
+/// is taken (ADR 0083; #173).
+fn a_faulty_kachel_shader_keeps_the_old_look_and_reports_the_code(backend: &str) {
+    let dir = scratch("kachel_faulty", backend);
+    let shell = Shell::start(&dir, &kachel_look_bar(&look_function(RED)), backend);
+    let red = screenshot(&shell, "red");
+
+    let refused = "fn look(input)\n  let s = \"x\"\n  vec4(1.0, 0.0, 0.0, 1.0)\nend\n\n";
+    let unknown = "fn look(input)\n  vec4(input.nope, 0.0, 0.0, 1.0)\nend\n\n";
+    for (top, code) in [(refused, "E0346"), (unknown, "E0345")] {
+        shell.edit(&kachel_look_bar(top));
+        shell.wait_for(|| shell.status()["pending"] == true, "the edit is seen");
+        shell.call("clock.advance", json!({"by": 100}));
+        shell.wait_for(|| shell.status()["ok"] == false, "the check reports the error");
+
+        let status = shell.status();
+        assert_eq!(status["generation"], 1, "the running version stays: {status}");
+        assert_eq!(status["diagnostics"][0]["code"], code, "{status}");
+        let stderr = fs::read_to_string(dir.join("shell.err")).expect("the stderr of the shell is read");
+        assert!(stderr.contains(code), "the diagnostic is printed: {stderr}");
+        assert_eq!(screenshot(&shell, "faulty"), red, "the old look stays");
+    }
+
+    shell.edit(&kachel_look_bar(&look_function(GREEN)));
+    let answer = shell.call("reload", json!({}));
+    assert_eq!(answer["ok"], true, "{answer}");
+    assert_eq!(answer["generation"], 2, "{answer}");
+    shell.wait_for(|| screenshot(&shell, "green") != red, "the next good version is shown");
+}
+
+/// After an edit a name can belong to another shader (ADR 0083): `same` is used with floats (`fn same`) and with colours
+/// (`fn same #2`); without the floats the shader of the colours is `fn same`. The reload shows what a new start shows.
+fn a_renumbered_kachel_shader_is_not_taken_for_the_old_one(backend: &str) {
+    let program = |first: &str| {
+        let shader = "fn same(input, p)\n  if p.a == p.b then vec4(1.0, 0.0, 0.0, 1.0) \
+                      else vec4(0.0, 1.0, 0.0, 1.0) end\nend\n\n";
+        let colours = "{a = #0000ffff, b = #000000ff}";
+        let first = if first.is_empty() { colours } else { first };
+        bar(
+            &format!(
+                "{shader}component Bar()\n  Row {{\n    Box {{ width = 40px, height = 20px, paint = \
+                 [Shader(same, {first})] }},\n    Box {{ width = 40px, height = 20px, paint = \
+                 [Shader(same, {colours})] }},\n  }}\nend\n"
+            ),
+            "Bar {}",
+        )
+    };
+    let shell = Shell::start(&scratch("kachel_renumber", backend), &program("{a = 0.5, b = 0.5}"), backend);
+    let before = screenshot(&shell, "before");
+    shell.edit(&program(""));
+    shell.reload();
+    shell.wait_for(|| screenshot(&shell, "after") != before, "the new look is shown");
+
+    let fresh = Shell::start(&scratch("kachel_renumber_fresh", backend), &program(""), backend);
+    assert_eq!(screenshot(&shell, "after"), screenshot(&fresh, "fresh"), "the reload shows what a new start shows");
+}
+
 /// A bar with a `Counter` (whose state line is `state`) and a text `label` below it.
 fn counter_bar(label: &str, state: &str) -> String {
     state_bar("", state, label)
@@ -1286,6 +1406,10 @@ on_both_backends!(
     a_faulty_shader_file_keeps_the_old_look_and_reports_the_diagnostic,
     a_deleted_shader_file_keeps_the_old_look_and_reports_the_diagnostic,
     a_changed_params_of_a_shader_file_is_reported_in_the_program,
+    a_kachel_shader_function_edit_shows_the_new_look_and_keeps_the_state,
+    an_edited_helper_of_another_package_shows_the_new_look_and_keeps_the_state,
+    a_faulty_kachel_shader_keeps_the_old_look_and_reports_the_code,
+    a_renumbered_kachel_shader_is_not_taken_for_the_old_one,
     a_fixed_picture_edit_reloads_and_keeps_the_state,
     a_font_file_change_reloads_when_the_program_uses_font,
     a_font_file_change_is_no_reload_without_font,
