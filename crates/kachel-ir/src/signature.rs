@@ -40,7 +40,9 @@ pub fn builtin_signature(builtin: Builtin) -> Option<(Vec<Ty>, Ty)> {
         // forall a where ord a. fn(a, a) -> a
         Builtin::Min | Builtin::Max => (vec![a(), a()], a()),
         // `print`, `assert` and `panic` run in the backends.
-        Builtin::Print | Builtin::Assert | Builtin::Panic => return None,
+        Builtin::Print | Builtin::Assert | Builtin::Panic | Builtin::Vec2 | Builtin::Vec3 | Builtin::Vec4 => {
+            return None
+        }
     })
 }
 

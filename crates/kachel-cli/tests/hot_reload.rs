@@ -545,6 +545,35 @@ fn a_state_is_reset_when_its_type_changes(backend: &str) {
     assert_eq!(shell.state("Bar/Counter", "count"), json!("start"), "the new type starts from its initializer");
 }
 
+/// A bar whose `Bar` has the state `pos`, of the initial value `init`, and a text that names it.
+fn vector_state_bar(init: &str, label: &str) -> String {
+    bar(&format!("component Bar()\n  state pos = {init}\n  Text {{ text = \"{label}\" }}\nend\n"), "Bar {}")
+}
+
+/// A vector in a `state` (ADR 0084) is kept by an edit elsewhere in the program: the JSON array it was set to is read
+/// back as it was.
+fn a_vector_state_survives_an_edit_elsewhere(backend: &str) {
+    let dir = scratch("vector_state_kept", backend);
+    let shell = Shell::start(&dir, &vector_state_bar("vec2(0.0, 0.0)", "one"), backend);
+    shell.call("state.set", json!({"path": "Bar", "name": "pos", "value": [3.0, 4.0]}));
+
+    shell.reload_after(&vector_state_bar("vec2(0.0, 0.0)", "two"));
+
+    assert_eq!(shell.texts(), vec!["two".to_string()], "the edit is shown");
+    assert_eq!(shell.state("Bar", "pos"), json!([3.0, 4.0]), "the vector is kept");
+}
+
+/// A vector state whose type changes (here `Vec2` to `Vec3`) starts from its new initializer, as any other type does.
+fn a_vector_state_is_reset_when_its_type_changes(backend: &str) {
+    let dir = scratch("vector_state_resets", backend);
+    let shell = Shell::start(&dir, &vector_state_bar("vec2(0.0, 0.0)", "one"), backend);
+    shell.call("state.set", json!({"path": "Bar", "name": "pos", "value": [3.0, 4.0]}));
+
+    shell.reload_after(&vector_state_bar("vec3(1.0, 2.0, 3.0)", "one"));
+
+    assert_eq!(shell.state("Bar", "pos"), json!([1.0, 2.0, 3.0]), "the new type starts from its initializer");
+}
+
 /// A bar whose `Matcher` has a state `matcher`, the compiled `pattern` (a `Result`), and shows whether it matches "xaax".
 fn regex_bar(pattern: &str) -> String {
     bar(
@@ -1240,6 +1269,8 @@ on_both_backends!(
     a_bar_is_reused_across_a_reload,
     a_state_survives_an_edit_elsewhere,
     a_state_is_reset_when_its_type_changes,
+    a_vector_state_survives_an_edit_elsewhere,
+    a_vector_state_is_reset_when_its_type_changes,
     a_regex_in_state_survives_a_reload,
     records_and_arrays_in_state_survive_a_reload,
     an_enum_in_state_is_reset_when_its_variants_change,

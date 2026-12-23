@@ -705,6 +705,7 @@ impl<'p> Mono<'p> {
             }
             K::Tuple(items) => K::Tuple(self.all(items, s)),
             K::Array(items) => K::Array(self.all(items, s)),
+            K::Vector { args } => K::Vector { args: self.all(args, s) },
             K::Index { base, index } => K::Index { base: self.boxed(base, s), index: self.boxed(index, s) },
             K::For { pat, iter, body } => {
                 K::For { pat: pat.clone(), iter: self.boxed(iter, s), body: self.boxed(body, s) }
@@ -958,6 +959,7 @@ pub(crate) fn children(e: &Expr) -> Vec<&Expr> {
         ExprKind::Native { args, .. }
         | ExprKind::Tuple(args)
         | ExprKind::Array(args)
+        | ExprKind::Vector { args }
         | ExprKind::Variant { args, .. } => args.iter().collect(),
         ExprKind::Index { base, index } => vec![&**base, &**index],
         ExprKind::For { iter, body, .. } => vec![&**iter, &**body],
@@ -1068,6 +1070,7 @@ fn head(kind: &ExprKind) -> String {
             format!("interp call {function} [{}]", types.join(", "))
         }
         ExprKind::Tuple(_) => "tuple".to_string(),
+        ExprKind::Vector { .. } => "vector".to_string(),
         ExprKind::Array(_) => "array".to_string(),
         ExprKind::Index { .. } => "index".to_string(),
         ExprKind::For { pat, .. } => format!("for {pat:?}"),
@@ -1118,6 +1121,7 @@ fn kind_lines(kind: &ExprKind, depth: usize, out: &mut Vec<String>, note: &dyn F
         ExprKind::Native { args, .. }
         | ExprKind::Tuple(args)
         | ExprKind::Array(args)
+        | ExprKind::Vector { args }
         | ExprKind::Variant { args, .. } => {
             args.iter().for_each(|a| expr_lines(a, depth, out, note));
         }
@@ -1312,6 +1316,7 @@ fn for_each_child_mut(e: &mut Expr, f: &mut dyn FnMut(&mut Expr)) {
         ExprKind::Native { args, .. }
         | ExprKind::Tuple(args)
         | ExprKind::Array(args)
+        | ExprKind::Vector { args }
         | ExprKind::Variant { args, .. } => {
             for a in args {
                 f(a);

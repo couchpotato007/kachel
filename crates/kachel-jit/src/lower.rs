@@ -1308,6 +1308,8 @@ pub(crate) fn leaves(ty: &Ty, file: &str, span: &Span) -> Result<Vec<Leaf>, JitE
         }
         // A range is its first and its last integer (ADR 0036): two words.
         Ty::Range => Ok(vec![Leaf { t: types::I64, counted: false }; 2]),
+        // A vector is one `float` word per component, never counted (ADR 0084).
+        Ty::Vec(n) => Ok(vec![Leaf { t: types::F64, counted: false }; usize::from(*n)]),
         other => match machine_repr(other) {
             Some(Some(t)) => Ok(vec![Leaf { t, counted: counted(other) }]),
             Some(None) => Ok(Vec::new()),
@@ -1729,10 +1731,18 @@ impl<'c, 'p, 'f, M: Module> FnCompiler<'c, 'p, 'f, M> {
             ExprKind::Tuple(items) => self.tuple(e, items),
             ExprKind::Record(fields) => self.record(e, fields),
             ExprKind::RecordUpdate { base, fields } => self.update(e, base, fields),
+            // A component or a swizzle of a vector: the words of the letters, in order (ADR 0084).
+            ExprKind::Field { base, label } if matches!(unaliased(&base.ty), Ty::Vec(_)) => {
+                let Out::Value(words) = self.expr(base)? else { return Ok(Out::Diverged) };
+                let picked =
+                    label.chars().map(|c| words["xyzw".find(c).expect("sema checks the components")]).collect();
+                Ok(Out::Value(picked))
+            }
             ExprKind::Field { base, label } => {
                 let index = field_index(&base.ty, label);
                 self.project(e, base, index)
             }
+            ExprKind::Vector { args } => self.vector(args),
             ExprKind::TupleItem { base, index } => self.project(e, base, *index),
             ExprKind::Neg(x) => self.neg(e, x),
             ExprKind::Not(x) => self.not(e, x),
@@ -2595,6 +2605,12 @@ impl<'c, 'p, 'f, M: Module> FnCompiler<'c, 'p, 'f, M> {
     }
 
     fn neg(&mut self, e: &Expr, x: &Expr) -> Result<Out, JitError> {
+        if matches!(unaliased(&x.ty), Ty::Vec(_)) {
+            // Each component is negated (ADR 0084).
+            let Out::Value(words) = self.expr(x)? else { return Ok(Out::Diverged) };
+            let negated = words.into_iter().map(|w| self.b.ins().fneg(w)).collect();
+            return Ok(Out::Value(negated));
+        }
         let Some(value) = self.value(x)? else {
             return Ok(Out::Diverged);
         };
@@ -2632,6 +2648,7 @@ impl<'c, 'p, 'f, M: Module> FnCompiler<'c, 'p, 'f, M> {
             BinOp::And => return self.logical(true, lhs, rhs),
             BinOp::Or => return self.logical(false, lhs, rhs),
             BinOp::Concat => return self.concat(lhs, rhs),
+            _ if matches!(unaliased(&lhs.ty), Ty::Vec(_)) => return self.vector_binary(op, lhs, rhs),
             BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge if is_structural(&lhs.ty) => {
                 return self.structural(op, lhs, rhs);
             }
@@ -2706,6 +2723,51 @@ impl<'c, 'p, 'f, M: Module> FnCompiler<'c, 'p, 'f, M> {
             BinOp::Concat | BinOp::And | BinOp::Or => unreachable!("handled above"),
         };
         Ok(Out::Value(vec![result]))
+    }
+
+    /// `vec2(...)` and the other makers (ADR 0084): the components of the arguments in order. A `Color` gives its
+    /// premultiplied components, computed as `value_ops::premultiplied` does: each channel as `c / 255 * (a / 255)`.
+    fn vector(&mut self, args: &[Expr]) -> Result<Out, JitError> {
+        let mut words = Vec::new();
+        for arg in args {
+            let Out::Value(values) = self.expr(arg)? else { return Ok(Out::Diverged) };
+            if matches!(unaliased(&arg.ty), Ty::Color) {
+                let color = values[0];
+                let alpha_byte = self.b.ins().ushr_imm_u(color, 24);
+                let alpha_byte = self.b.ins().band_imm_u(alpha_byte, 0xff);
+                let alpha = self.b.ins().fcvt_from_uint(types::F64, alpha_byte);
+                let full = self.b.ins().f64const(255.0);
+                let alpha = self.b.ins().fdiv(alpha, full);
+                for shift in [0, 8, 16] {
+                    let channel = self.b.ins().ushr_imm_u(color, shift);
+                    let channel = self.b.ins().band_imm_u(channel, 0xff);
+                    let channel = self.b.ins().fcvt_from_uint(types::F64, channel);
+                    let channel = self.b.ins().fdiv(channel, full);
+                    words.push(self.b.ins().fmul(channel, alpha));
+                }
+                words.push(alpha);
+            } else {
+                words.extend(values);
+            }
+        }
+        Ok(Out::Value(words))
+    }
+
+    /// An operator on two vectors of one type: an arithmetic operator per component, with the float meaning of each
+    /// (the `float_binary` of a `float`), and `==` and `!=` as the conjunction of the component comparisons (ADR 0084).
+    fn vector_binary(&mut self, op: BinOp, lhs: &Expr, rhs: &Expr) -> Result<Out, JitError> {
+        let Out::Value(l) = self.expr(lhs)? else { return Ok(Out::Diverged) };
+        let Out::Value(r) = self.expr(rhs)? else { return Ok(Out::Diverged) };
+        if matches!(op, BinOp::Eq | BinOp::Ne) {
+            let mut same = self.b.ins().iconst(types::I8, 1);
+            for (a, b) in l.into_iter().zip(r) {
+                let equal = self.b.ins().fcmp(FloatCC::Equal, a, b);
+                same = self.b.ins().band(same, equal);
+            }
+            return Ok(Out::Value(vec![if op == BinOp::Eq { same } else { self.b.ins().bxor_imm_u(same, 1) }]));
+        }
+        let result = l.into_iter().zip(r).map(|(a, b)| self.float_binary(op, a, b)).collect();
+        Ok(Out::Value(result))
     }
 
     /// A comparison of two tuples, records or enums (ADR 0015 order, `value_ops::eq` and `order` on the words under the

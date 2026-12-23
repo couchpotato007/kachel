@@ -25,6 +25,21 @@ arithmetic operators want the same type on both sides. The guiding principle ask
 - `vec4` also takes a `Color` and gives it premultiplied (ADR 0083).
 - The noise is hashed with integers, because the usual `fract(sin(...))` differs from one GPU to the next.
 
+### Details decided in #188 (M8-04), proposed
+- **Making (point 3).** `vec2`, `vec3` and `vec4` are built-ins without an import. Each argument is a `float` or a
+  vector and the components must add up to the number asked for; an argument whose type is still open is a `float`.
+  `vec4` also takes one `Color`, premultiplied with the formula of ADR 0079 (`value_ops::premultiplied`, the same
+  arithmetic in the JIT). A maker is only called: as a value it is E0343. A wrong number of components is E0342.
+- **Assigning (point 5).** One component is assigned in a `var` or a `state`, also deeply. A swizzle of several letters
+  cannot be assigned (E0343).
+- **Operators (point 6).** `+ - * / %` between equal vector types are per component, with the float meaning of each, and
+  unary `-` negates each component. `==` and `!=` compare per component. `num` is satisfied by vectors, so `fn twice(a)
+  a + a` takes a vector. Vectors have no `ord` and no `hash` (E0310). A vector and a `float` do not mix (#189).
+- **Texts (point 7).** `show` gives `vec2(1.0, 2.0)`. JSON is an array of exactly the components (E0006 for another
+  shape).
+- **Diagnostics.** E0341 for a component or a swizzle the vector does not have; E0342 for a wrong number of components;
+  E0343 for a maker used as a value or a swizzle assigned. Two vectors of different sizes are E0301 with a note.
+
 ## Consequences
 - Inference gets a rule for mixed operands that depends on what is known; an error there must say how to annotate.
 - Both execution backends and the generated WGSL implement the same functions; the golden cases compare them within a tolerance.

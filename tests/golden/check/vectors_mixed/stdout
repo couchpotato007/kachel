@@ -1,0 +1,6 @@
+mixed.kl:5:26: error[E0301]: expected Vec2, found Vec3
+  label at 5:22: Vec2 expected because of this operand
+  note: both sides must be the same vector type: `Vec2` and `Vec3` do not mix
+mixed.kl:6:29: error[E0301]: expected Vec2, found Vec3
+  label at 6:24: Vec2 expected because of this operand
+  note: both sides must be the same vector type: `Vec2` and `Vec3` do not mix

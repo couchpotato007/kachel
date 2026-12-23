@@ -253,6 +253,11 @@ pub enum ExprKind {
         captures: Vec<usize>,
     },
     Builtin(Builtin),
+    /// `vec2(...)`, `vec3(...)` or `vec4(...)` (ADR 0084): the components of the arguments in order, each argument a
+    /// `float`, a vector (its components) or, for `vec4` alone, a `Color` (premultiplied, each component from 0 to 1).
+    Vector {
+        args: Vec<Expr>,
+    },
     /// An intrinsic of the standard library applied to its arguments. `tys` are its type arguments in a mono program
     /// (the
     /// solved type variables, the result type, then the parameter types: `native_type_tys`, ADR 0047); empty before

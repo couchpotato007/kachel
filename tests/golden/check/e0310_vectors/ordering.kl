@@ -1,0 +1,11 @@
+-- A vector has no `ord` and no `hash` (ADR 0084): `<`, `min` and a map key are refused as usual.
+import "std/map"
+
+pub fn main()
+  let p = vec2(1.0, 2.0)
+  print("less = {show(p < p)}")
+  print("least = {show(min(p, p))}")
+  let m: Map[Vec2, int] = map.from([(p, 1)])
+  print("map = {show(m)}")
+  print("equal = {show(p == p)}")
+end

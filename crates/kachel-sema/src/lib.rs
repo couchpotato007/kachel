@@ -96,6 +96,12 @@ pub enum Builtin {
     Px,
     /// `fn(int) -> Duration` (M2).
     Ms,
+    /// `vec2(...)`, `vec3(...)`, `vec4(...)`: a vector of the given number of components. Each argument is a `float`
+    /// or a vector, and the components must add up to the number asked for; `vec4` also takes one `Color` (ADR 0084).
+    /// Only called: the checker refuses them as a value (E0343).
+    Vec2,
+    Vec3,
+    Vec4,
     /// `forall a. fn([a]) -> int`: the number of elements of an array.
     Len,
     /// `forall a. fn([a], a) -> [a]`: the array with the value added at the end (in place when unshared).
@@ -116,7 +122,7 @@ pub enum Builtin {
 
 impl Builtin {
     /// Every built-in, in the order name lookup tries them.
-    pub const ALL: [Builtin; 14] = [
+    pub const ALL: [Builtin; 17] = [
         Builtin::Print,
         Builtin::Show,
         Builtin::Int,
@@ -131,6 +137,9 @@ impl Builtin {
         Builtin::Max,
         Builtin::Px,
         Builtin::Ms,
+        Builtin::Vec2,
+        Builtin::Vec3,
+        Builtin::Vec4,
     ];
 
     /// The name the built-in is called by.
@@ -150,6 +159,9 @@ impl Builtin {
             Builtin::Max => "max",
             Builtin::Px => "px",
             Builtin::Ms => "ms",
+            Builtin::Vec2 => "vec2",
+            Builtin::Vec3 => "vec3",
+            Builtin::Vec4 => "vec4",
         }
     }
 }
@@ -204,6 +216,8 @@ pub enum JsonShape {
     /// A `Time`: its milliseconds since the epoch, as an integer (ADR 0025).
     Time,
     Color,
+    /// A vector of `float` components: a JSON array of exactly this many numbers (ADR 0084).
+    Vec(u8),
     Bool,
     Str,
     Unit,

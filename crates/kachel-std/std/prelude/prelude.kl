@@ -1,7 +1,8 @@
 -- The prelude: visible in every package without an import (SPEC 8, ADR 0014).
 
 --- The names every package sees without an import: the enums `Option`, `Result`, `Align`, `Async`, `Anchor`, `Placement`,
---- `Position`, `Keyboard`, `Direction`, `Paint` and `Motion`.
+--- `Position`, `Keyboard`, `Direction`, `Paint` and `Motion`, and the vector makers `vec2`, `vec3` and `vec4`
+--- (ADR 0084).
 
 --- An optional value: `Some(a)` holds one, `None` holds none.
 pub enum Option[a]

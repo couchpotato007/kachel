@@ -1,0 +1,122 @@
+-- Vec2, Vec3 and Vec4 (ADR 0084): making, components, swizzles, assignment (also deep), operators, `==`, `show`, JSON,
+-- and vectors as the values of functions, records (also with more than 4 words), tuples, arrays, enums with payload,
+-- closures and generic functions.
+import "std/json"
+import "std/map"
+
+type Shape = {pos: Vec2, size: Vec3, tint: Vec4, id: int}
+
+enum Mark
+  Point(Vec2)
+  Empty
+end
+
+fn twice(a)
+  a + a
+end
+
+fn lift(v: Vec2): Vec3
+  vec3(v, 0.0)
+end
+
+fn move_x(s: Shape): Shape
+  var t = s
+  t.pos.x += 1.0
+  t
+end
+
+-- A tail call that carries a vector: the accumulator is rebuilt on each step.
+fn grow(n: int, acc: Vec2): Vec2
+  if n == 0 then acc else grow(n - 1, acc + vec2(1.0, 0.5)) end
+end
+
+fn mark_y(m: Mark): float
+  match m
+    Point(v) => v.y
+    Empty => 0.0
+  end
+end
+
+pub fn main()
+  let p = vec2(1.0, 2.0)
+  let q: Vec3 = vec3(1.0, 2.0, 3.0)
+  let r = vec4(q, 4.0)
+  let s = vec4(p, vec2(3.0, 4.0))
+  print("show(p) = {show(p)}")
+  print("show(q) = {show(q)}")
+  print("show(r) = {show(r)}")
+  print("show(s) = {show(s)}")
+  print("p.x = {show(p.x)}")
+  print("r.w = {show(r.w)}")
+  print("swizzle p.yx = {show(p.yx)}")
+  print("swizzle r.wzyx = {show(r.wzyx)}")
+  print("swizzle q.xx = {show(q.xx)}")
+  print("swizzle r.xyz = {show(r.xyz)}")
+  print("sum = {show(p + p)}")
+  print("product = {show(q * q)}")
+  print("difference = {show(q - vec3(1.0, 1.0, 1.0))}")
+  print("quotient = {show(r / vec4(2.0, 2.0, 2.0, 2.0))}")
+  print("remainder = {show(vec2(7.0, 8.0) % vec2(4.0, 3.0))}")
+  print("negated = {show(-p)}")
+  print("twice = {show(twice(p))}")
+  print("lift = {show(lift(p))}")
+  print("equal = {p == vec2(1.0, 2.0)}")
+  print("not equal = {p != p.yx}")
+  print("color red = {show(vec4(#ff0000))}")
+  print("color clear = {show(vec4(#ffffff00))}")
+  print("color half = {show(vec4(#ffffff80).x)}")
+  print("json = {json.encode(r)}")
+  let back: Result[Vec2, string] = json.decode("[0.5, 2]")
+  print("decoded equal = {back == Ok(vec2(0.5, 2.0))}")
+  let short: Result[Vec2, string] = json.decode("[1.0]")
+  print("decoded short = {show(short)}")
+
+  -- A record: its vectors are read, moved by a function, and assigned in place.
+  let sh: Shape = {pos = p, size = q, tint = r, id = 7}
+  print("record size = {show(sh.size)}")
+  let moved = move_x(sh)
+  print("moved pos.x = {show(moved.pos.x)}")
+  print("original pos.x = {show(sh.pos.x)}")
+  var v = vec3(0.0, 0.0, 0.0)
+  v.y = 5.0
+  v.z += 2.5
+  print("assigned = {show(v)}")
+  var sh2 = sh
+  sh2.tint.w = 0.25
+  print("deep tint = {show(sh2.tint)}")
+  print("record equal = {sh == sh}")
+
+  -- Arrays, tuples, enums with a payload, closures and generic functions.
+  var xs = [vec2(0.0, 0.0), vec2(1.0, 1.0)]
+  xs[0].y = 2.0
+  print("array = {show(xs)}")
+  let t = (p, 3)
+  print("tuple = {show(t)}")
+  print("enum payload = {mark_y(Point(p))}")
+  let add = fn(w: Vec2) w + p end
+  print("closure = {show(add(p))}")
+  print("generic vec4 = {show(twice(r))}")
+  let m = map.from([("a", p), ("b", q.xy)])
+  print("map value = {show(map.get_or(m, "a", vec2(0.0, 0.0)))}")
+  print("map missing = {show(map.get_or(m, "z", vec2(9.0, 9.0)))}")
+  print("tail calls = {show(grow(3, vec2(0.0, 0.0)))}")
+
+  -- Vectors in a growing array, in a loop and a `while`, with whole-value compound assignment.
+  var ys = [vec2(0.0, 1.0)]
+  ys = append(ys, vec2(2.0, 3.0))
+  print("appended = {show(ys)}")
+  var acc = vec2(0.0, 0.0)
+  for y in ys do
+    acc += y
+  end
+  print("loop sum = {show(acc)}")
+  var n = 0
+  var w = vec3(1.0, 1.0, 1.0)
+  while n < 3 do
+    w = w * vec3(2.0, 2.0, 2.0)
+    n += 1
+  end
+  print("while product = {show(w)}")
+  print("remainder = {show(r % vec4(3.0, 3.0, 3.0, 3.0))}")
+  print("negated swizzle = {show(-r.wzyx)}")
+end

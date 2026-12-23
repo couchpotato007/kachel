@@ -1,0 +1,4 @@
+ordering.kl:6:23: error[E0310]: Vec2 does not support <
+  label at 6:25: ord required by this <
+ordering.kl:7:28: error[E0310]: Vec2 does not support min
+ordering.kl:8:36: error[E0310]: Vec2 does not support hash

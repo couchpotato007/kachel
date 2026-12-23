@@ -69,6 +69,8 @@ pub enum Ty {
     Option(Box<Ty>),
     /// `fn(A, B) -> R`.
     Fun(Vec<Ty>, Box<Ty>),
+    /// `Vec2`, `Vec3` or `Vec4` (ADR 0084): the number of components.
+    Vec(u8),
 }
 
 impl Ty {
@@ -91,6 +93,7 @@ impl Ty {
                 let params: Vec<String> = params.iter().map(Ty::render).collect();
                 format!("fn({}) -> {}", params.join(", "), ret.render())
             }
+            Ty::Vec(n) => format!("Vec{n}"),
         }
     }
 }
@@ -149,8 +152,10 @@ pub enum Expr {
     FloatOf(Box<Expr>),
     /// `{a = 1, x = "s"}`: the fields in declaration order.
     Record(Vec<(String, Expr)>),
-    /// `(a).name`.
+    /// `(a).name`: a field of a record, or a component or a swizzle of a vector.
     Field(Box<Expr>, String),
+    /// `vecN(a, b, ...)`: the components of the `float` arguments in order (ADR 0084).
+    Maker(u8, Vec<Expr>),
     /// `{a with name = value}`.
     With(Box<Expr>, String, Box<Expr>),
     /// A variant of an enum, with its payload (empty for a payload-less variant).
@@ -324,6 +329,10 @@ fn render_expr(expr: &Expr) -> String {
         Expr::Var(name) => name.clone(),
         Expr::Bin(op, a, b) => format!("({} {op} {})", render_expr(a), render_expr(b)),
         Expr::Neg(a) => format!("(-{})", render_expr(a)),
+        Expr::Maker(n, args) => {
+            let args: Vec<String> = args.iter().map(render_expr).collect();
+            format!("vec{n}({})", args.join(", "))
+        }
         Expr::Not(a) => format!("(not {})", render_expr(a)),
         Expr::FloatOf(a) => format!("float({})", render_expr(a)),
         Expr::Record(fields) => {
@@ -450,6 +459,18 @@ impl Gen {
             let (params, ret) = (params.clone(), (**ret).clone());
             return self.lambda(params, ret, depth);
         }
+        if let Ty::Vec(n) = ty {
+            let n = *n;
+            return self.vector(n, depth);
+        }
+        // A component of a vector, read as a `float` (ADR 0084).
+        if *ty == Ty::Float && self.rng.chance(10) {
+            self.constructs.insert("vec_component");
+            let n = [2u8, 3, 4][self.rng.below(3) as usize];
+            let base = self.expr(&Ty::Vec(n), depth - 1);
+            let letter = "xyzw".chars().nth(self.rng.below(u64::from(n)) as usize).expect("a component");
+            return Expr::Field(Box::new(base), letter.to_string());
+        }
         if !matches!(ty, Ty::Array(_) | Ty::Map(_, _) | Ty::Option(_)) && self.rng.chance(20) {
             if let Some(e) = self.collection(ty, depth) {
                 return e;
@@ -464,7 +485,7 @@ impl Gen {
             }
         }
         match ty {
-            Ty::Record(_) | Ty::Enum(_) | Ty::Fun(_, _) => unreachable!("handled above"),
+            Ty::Record(_) | Ty::Enum(_) | Ty::Fun(_, _) | Ty::Vec(_) => unreachable!("handled above"),
             Ty::Array(_) | Ty::Map(_, _) | Ty::Option(_) => {
                 self.collection(ty, depth).expect("collections always have a form")
             }
@@ -527,6 +548,36 @@ impl Gen {
         }
     }
 
+    /// A vector of `n` components: an operator on two of its type, its negation, a swizzle of a `Vec4`, or a maker of
+    /// `float`s (ADR 0084).
+    fn vector(&mut self, n: u8, depth: u32) -> Expr {
+        match self.rng.below(4) {
+            0 => {
+                self.constructs.insert("vec_arith");
+                let op = *self.rng.pick(&["+", "-", "*", "/"]);
+                Expr::Bin(op, Box::new(self.expr(&Ty::Vec(n), depth - 1)), Box::new(self.expr(&Ty::Vec(n), depth - 1)))
+            }
+            1 => {
+                self.constructs.insert("vec_neg");
+                Expr::Neg(Box::new(self.expr(&Ty::Vec(n), depth - 1)))
+            }
+            2 if n < 4 => {
+                // A swizzle of two to three letters of a `Vec4`, in any order.
+                self.constructs.insert("vec_swizzle");
+                let letters: String =
+                    (0..n).map(|_| "xyzw".chars().nth(self.rng.below(4) as usize).expect("a letter")).collect();
+                Expr::Field(Box::new(self.expr(&Ty::Vec(4), depth - 1)), letters)
+            }
+            _ => self.maker(n, depth),
+        }
+    }
+
+    /// `vecN(...)` of `float` components.
+    fn maker(&mut self, n: u8, depth: u32) -> Expr {
+        self.constructs.insert("vec_make");
+        Expr::Maker(n, (0..n).map(|_| self.expr(&Ty::Float, depth.saturating_sub(1))).collect())
+    }
+
     /// A literal or a variable of type `ty`.
     fn leaf(&mut self, ty: &Ty) -> Expr {
         let vars: Vec<String> = self.scope.iter().filter(|(_, t)| t == ty).map(|(n, _)| n.clone()).collect();
@@ -542,6 +593,10 @@ impl Gen {
             Ty::Float => {
                 self.constructs.insert("float");
                 Expr::Float(self.rng.below(1000), self.rng.below(100))
+            }
+            Ty::Vec(n) => {
+                let n = *n;
+                self.maker(n, 1)
             }
             Ty::Str => {
                 self.constructs.insert("string");
@@ -898,7 +953,7 @@ impl Gen {
     }
 
     fn scalar(&mut self) -> Ty {
-        self.rng.pick(&[Ty::Int, Ty::Float, Ty::Str, Ty::Bool]).clone()
+        self.rng.pick(&[Ty::Int, Ty::Float, Ty::Str, Ty::Bool, Ty::Vec(2), Ty::Vec(4)]).clone()
     }
 
     /// A type for a `let`: a scalar, a record of two or three scalar fields, an array or map of scalars, an enum,

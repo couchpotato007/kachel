@@ -155,6 +155,12 @@ fn write_show(out: &mut String, ty: &Ty, words: &[u64], top: bool) {
             }
         }
         Ty::Bool => out.push_str(if words[0] != 0 { "true" } else { "false" }),
+        // `vec2(1.0, 2.0)`: the components as floats (ADR 0084).
+        Ty::Vec(n) => {
+            let parts: Vec<String> =
+                words[..usize::from(*n)].iter().map(|w| format!("{:?}", f64::from_bits(*w))).collect();
+            out.push_str(&format!("vec{n}({})", parts.join(", ")));
+        }
         Ty::Unit => out.push_str("()"),
         Ty::Range => out.push_str(&format!("range({}, {})", words[0] as i64, words[1] as i64)),
         Ty::Str => {
@@ -241,6 +247,8 @@ fn write_list(out: &mut String, items: &[Child], open: &str, close: &str) {
 pub fn eq(ty: &Ty, a: &[u64], b: &[u64]) -> bool {
     match resolve(ty) {
         Ty::Float | Ty::Length => f64::from_bits(a[0]) == f64::from_bits(b[0]),
+        // Per component, as floats: a NaN component is not equal to itself (ADR 0084).
+        Ty::Vec(n) => (0..usize::from(*n)).all(|i| f64::from_bits(a[i]) == f64::from_bits(b[i])),
         Ty::Str => {
             // SAFETY: both are string words of live string objects.
             unsafe { str_get(a[0]) == str_get(b[0]) }
@@ -328,6 +336,13 @@ pub fn float_order(a: f64, b: f64) -> Ordering {
     } else {
         a.total_cmp(&b)
     }
+}
+
+/// A colour as the premultiplied components `vec4(color)` gives (ADR 0084, as the shader parameters of ADR 0079): each
+/// colour channel is multiplied by the alpha, and every component runs from 0 to 1.
+pub fn premultiplied(rgba: [u8; 4]) -> [f64; 4] {
+    let a = f64::from(rgba[3]) / 255.0;
+    [f64::from(rgba[0]) / 255.0 * a, f64::from(rgba[1]) / 255.0 * a, f64::from(rgba[2]) / 255.0 * a, a]
 }
 
 #[cfg(test)]
