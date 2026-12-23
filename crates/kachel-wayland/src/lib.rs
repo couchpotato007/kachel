@@ -249,6 +249,7 @@ impl SurfaceBackend for WaylandBackend {
             id,
             role: Role::Layer(layer),
             size: (desc.width, desc.height),
+            asked: layout_of(desc).size,
             configured: false,
             frame_pending: false,
             closed: false,
@@ -272,11 +273,16 @@ impl SurfaceBackend for WaylandBackend {
         let Role::Layer(layer) = &bar.role else {
             return false;
         };
-        apply(layer, &layout_of(desc));
+        let layout = layout_of(desc);
+        apply(layer, &layout);
         layer.commit();
-        bar.size = (desc.width, desc.height);
-        // The compositor answers the change with a configure, which brings the size; the panel is drawn again then.
-        bar.configured = false;
+        // niri sends a configure only when the size changes. A change of margin, zone or keyboard mode alone is answered by
+        // nothing, so the panel waits only for a new size and stays drawn otherwise, with the size the compositor gave.
+        if resize_waits_for_configure(bar.asked, layout.size) {
+            bar.size = (desc.width, desc.height);
+            bar.configured = false;
+        }
+        bar.asked = layout.size;
         let _ = client.conn.flush();
         true
     }
@@ -429,6 +435,7 @@ impl WaylandBackend {
             id,
             role: Role::Popup { popup: made, grabbed },
             size: (desc.width, desc.height),
+            asked: (desc.width.round().max(0.0) as u32, desc.height.round().max(0.0) as u32),
             configured: false,
             frame_pending: false,
             closed: false,
@@ -467,6 +474,13 @@ impl WaylandBackend {
     }
 }
 
+/// Whether a resize of a layer surface that was asked for `last` and is now asked for `next` (both rounded sizes) waits for
+/// a configure. Only the sizes asked count: the size the compositor gave does not, since the compositor answers the same
+/// ask with nothing (#182).
+fn resize_waits_for_configure(last: (u32, u32), next: (u32, u32)) -> bool {
+    last != next
+}
+
 /// Sets the requests of the positioner of `popup` for a popup of `size` (#119): its size, its anchor rectangle with the gap
 /// (`anchor_rect`), and the anchor, gravity and constraint adjustment of `positioner_params`. No offset is set.
 fn configure_positioner(positioner: &XdgPositioner, popup: &PopupDesc, size: (f32, f32)) {
@@ -481,7 +495,26 @@ fn configure_positioner(positioner: &XdgPositioner, popup: &PopupDesc, size: (f3
 
 #[cfg(test)]
 mod tests {
-    use super::buffer_scale;
+    use super::{buffer_scale, resize_waits_for_configure};
+
+    #[test]
+    fn a_resize_to_the_same_size_does_not_wait_for_a_configure() {
+        // A margin, zone or keyboard mode change keeps the size asked for: niri sends no configure, so none is waited for.
+        assert!(!resize_waits_for_configure((300, 40), (300, 40)));
+    }
+
+    #[test]
+    fn a_resize_to_another_size_waits_for_a_configure() {
+        assert!(resize_waits_for_configure((300, 40), (300, 41)));
+        assert!(resize_waits_for_configure((300, 40), (0, 40)));
+    }
+
+    #[test]
+    fn a_size_the_compositor_gave_otherwise_does_not_make_the_same_ask_wait() {
+        // The compositor gave 320 x 40 for an ask of 300 x 40; asking 300 x 40 again changes nothing asked, so no wait.
+        // The given size is not an input of the decision: only the asks are compared.
+        assert!(!resize_waits_for_configure((300, 40), (300, 40)));
+    }
 
     #[test]
     fn a_fractional_scale_is_rendered_at_the_next_whole_number() {

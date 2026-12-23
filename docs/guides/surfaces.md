@@ -34,7 +34,8 @@ end
 
 - Order: when the pointer moves, the nodes it left are called with `false`, deepest first, and then the nodes it entered
   are called with `true`, from the root down. A node the pointer stays over is not called. A node that is leaving gets no
-  call.
+  call. The same holds for a node that is removed while the pointer is over it, so no `on_hover(false)` comes for it: keep
+  such state in the removed component itself, not in a variable the program reads elsewhere (#182).
 - There is no readable hovered signal: a handler cannot ask whether the pointer is over its node. It sees the changes, so
   it writes its own state from them.
 - A panic in a handler is reported and undoes its state writes, as a click does. The other calls of the same move still
@@ -165,7 +166,7 @@ and removing it closes it. A `Panel` takes no room in its parent's flow, like a 
   `0px`, the gap to the edges the panel sits on. `keyboard` is `OnDemand`, the prelude enum `Keyboard`: `Never`, `OnDemand`
   (the panel takes the keyboard when it is clicked) or `Exclusive` (always, while open). `exclusive_zone` is `0px`: the
   space the panel reserves at its edge, none by default, so no window is moved. `width` and `height` set the size; without
-  them the panel is as large as its content (max-content). `on_dismiss` (`fn()`, optional) runs once when the panel is
+  them the panel is as large as its content (max-content), and at least 1 x 1 px: an empty panel is never a 0 x 0 surface. `on_dismiss` (`fn()`, optional) runs once when the panel is
   dismissed: a press on another surface of the shell, an `Escape` that no `on_key` handled, or the keyboard focus leaving
   the panel for a surface that is not the panel or one of its descendants (#125, ADR 0073). A panel without it stays open
   until its `if` closes it. `on_hover`, `on_key`, the padding, sizes,

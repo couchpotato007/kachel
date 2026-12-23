@@ -46,16 +46,6 @@ pub enum Source {
     Vector(Arc<Vector>),
 }
 
-impl Source {
-    /// The size the file has without any scaling: the pixels of a PNG, the width and height of an SVG.
-    pub fn natural_size(&self) -> (f32, f32) {
-        match self {
-            Source::Raster(picture) => (picture.width as f32, picture.height as f32),
-            Source::Vector(vector) => (vector.width, vector.height),
-        }
-    }
-}
-
 /// An SVG parsed with its natural size in logical pixels. It is rasterised at the size it is shown, by `raster`. An SVG
 /// reads nothing outside its own file: an `<image>` is not drawn, and there is no font for `<text>`, which draws
 /// nothing.
@@ -211,12 +201,22 @@ fn hash_of<T: Hash + ?Sized>(value: &T) -> u64 {
 /// absolute path as it is). The reason it cannot be used is the message: "the file is missing", the read error, or what
 /// `decode` says.
 pub fn read(root: &Path, path: &str) -> Result<Source, String> {
-    let bytes = std::fs::read(root.join(path)).map_err(|e| match e.kind() {
+    let file = std::fs::File::open(root.join(path)).map_err(|e| match e.kind() {
         io::ErrorKind::NotFound => "the file is missing".to_string(),
         _ => format!("the file cannot be read: {e}"),
     })?;
+    // One byte more than the limit tells a file that is too large from one that is exactly at it.
+    use std::io::Read;
+    let mut bytes = Vec::new();
+    file.take(MAX_FILE_BYTES + 1).read_to_end(&mut bytes).map_err(|e| format!("the file cannot be read: {e}"))?;
+    if bytes.len() as u64 > MAX_FILE_BYTES {
+        return Err(format!("the file is larger than {} MiB", MAX_FILE_BYTES >> 20));
+    }
     decode(&bytes)
 }
+
+/// The largest file an image is read from: 64 MiB. A larger one is an error of the picture, not a read without end.
+pub const MAX_FILE_BYTES: u64 = 64 << 20;
 
 /// What the picture of an `Image` path is at the moment: being read by the worker (`Loading`), ready, or failed with
 /// the reason (M7, ADR 0079, #175, #177).
@@ -433,6 +433,7 @@ impl Images {
     pub fn release(&mut self, keep: impl Fn(&str) -> bool) {
         self.pictures.retain(|path, _| keep(path));
         self.worker.retain(|job| keep(&job.path));
+        self.asked.retain(|path| keep(path));
     }
 
     /// Whether a picture is being read.
@@ -833,6 +834,43 @@ mod tests {
             Ok(Source::Vector(v)) => v,
             other => panic!("an SVG is a vector, got {other:?}"),
         }
+    }
+
+    /// A file over the 64 MiB limit is an error of the picture, and the read does not take more than the limit plus one
+    /// byte. The file is sparse, so the test writes no data. A file at the limit is the next test.
+    #[test]
+    fn a_file_over_the_size_limit_fails_with_the_limit() {
+        let dir = std::env::temp_dir().join(format!("kachel-image-limit-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("a directory");
+        let big = std::fs::File::create(dir.join("big.png")).expect("a file");
+        big.set_len(MAX_FILE_BYTES + 1).expect("a sparse file");
+        let reason = read(&dir, "big.png").expect_err("a file over the limit fails");
+        assert_eq!(reason, "the file is larger than 64 MiB");
+        std::fs::remove_dir_all(&dir).expect("the directory is removed");
+    }
+
+    /// A file of exactly the limit is read, not refused for its size: zeros are no image, so its reason is the decoder's,
+    /// and it is not the size reason.
+    #[test]
+    fn a_file_exactly_at_the_size_limit_is_read_and_fails_as_a_picture_not_as_too_large() {
+        let dir = std::env::temp_dir().join(format!("kachel-image-at-limit-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("a directory");
+        let at = std::fs::File::create(dir.join("at.png")).expect("a file");
+        at.set_len(MAX_FILE_BYTES).expect("a sparse file");
+        let reason = read(&dir, "at.png").expect_err("zeros are not an image");
+        std::fs::remove_dir_all(&dir).expect("the directory is removed");
+        assert_ne!(reason, "the file is larger than 64 MiB", "a file at the limit is not too large");
+        assert!(!reason.contains("larger"), "the reason is the decoder's: {reason}");
+    }
+
+    /// A computed path that is freed while its read is asked for is not waited for any more: its entry in `asked` goes
+    /// with the job (the paths of dropped jobs stayed in it).
+    #[test]
+    fn a_freed_path_is_no_longer_waited_for() {
+        let mut images = Images::new(PathBuf::from("/nonexistent"), &BTreeMap::new());
+        assert_eq!(images.get("gone.png"), State::Loading);
+        images.release(|_| false);
+        assert!(!images.asked.contains("gone.png"), "the freed path is not waited for");
     }
 
     /// The natural size of an SVG is its `width` and `height`.

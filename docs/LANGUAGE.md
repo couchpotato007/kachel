@@ -688,10 +688,10 @@ Reference: `kachel doc std/str`, `std/math`, `std/array`, `std/map`, `std/option
 
 ## Components, elements and kachel render
 
-A `component` is a function from a closed props record to an `Element` (ADR 0022). `Name { ... }` builds one: `Text`,
-`Row`, `Column` and `Box` are built in, as is any component of the package. A named entry sets a prop
-(`name = value`, or `name` alone); other entries are children, which `Row`, `Column` and `Box` take. `Element` has no
-`==` and no ordering. A component of an imported package is `pkg.Name { ... }` if it is `pub`.
+A `component` is a function from a closed props record to an `Element` (ADR 0022). `Name { ... }` builds one; `Text`,
+`Row`, `Column` and `Box` are built in, and so are the package's components. A named entry sets a prop (`name = value`,
+or `name` alone); other entries are children. `Element` has no `==` and no ordering. An imported `pub` component is
+`pkg.Name { ... }`.
 
 ```kachel check
 component Label({text = "default", color = #00ff00, size = 20px})
@@ -738,10 +738,10 @@ end
 | `Box` | as `Row` | any, in a column; `place`, `x` and `y` place one freely |
 | `Popup`, `Panel` | the `surfaces` guide | any, a surface of its own |
 
-Every element takes the same optional props (the `styles` guide): `on_click`, `on_hover`, `on_key`, `id`; spacing, sizes and flex
-factors as lengths and ints; the inherited text values `color`, `size`, `weight` and `font`; `paint: [Paint]`, `radius`, `opacity` and
-transforms; and the blocks `hover`, `pressed`, `starting` and `exiting`. A button is a component on `Box`. No two elements of a
-surface share an `id` (W0015). A prop the element does not have is `E0306`.
+Every element takes the same optional props: `on_click`, `on_hover`, `on_key`, `id`; spacing, sizes and flex factors;
+the inherited `color`, `size`, `weight` and `font`; `paint`, `radius`, `opacity`, transforms; and the blocks `hover`,
+`pressed`, `starting` and `exiting`. A button is a component on `Box`. No two elements of a surface share an `id`
+(W0015); a prop the element lacks is `E0306`. Looks: `kachel doc guide styles` (`Shader`, `Image`, `effect`, `font`).
 
 `value ~ motion` makes the shown value glide to each new value: `width = if open then 200px else 40px end ~ Bouncy` (the
 `motion` guide). It stands only at a property, an entry of a block or an argument of a paint (`E0327`).

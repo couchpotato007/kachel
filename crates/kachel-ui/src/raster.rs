@@ -158,14 +158,15 @@ impl Rasters {
     pub(crate) fn finish_frame(&mut self) {
         self.kept = std::mem::take(&mut self.next);
         self.seen.clear();
-        // A raster that no shown element waits for is given up; the others keep the surface drawing until they are
-        // back.
         let asked = std::mem::take(&mut self.asked);
-        let shown = |key: &Key| self.kept.contains_key(key) || asked.contains(key);
-        self.pending.retain(|key, _| shown(key));
+        // A pending raster stays pending until the worker's answer is taken (`receive`), shown or not: a second job for
+        // its key would make the first answer the answer to the second request (#182). What the surface waits for is
+        // only what the frame shows: a raster that no shown element waits for is given up, so the surface stops drawing
+        // for it, and the others keep it drawing until they are back.
+        let waited = self.pending.keys().any(|key| self.kept.contains_key(key) || asked.contains(key));
         self.ready.retain(|key, _| self.kept.contains_key(key));
         self.failed.retain(|key| self.kept.contains_key(key));
-        self.stretched = std::mem::take(&mut self.stretching) || !self.pending.is_empty();
+        self.stretched = std::mem::take(&mut self.stretching) || waited;
     }
 
     /// Takes the rasters the worker made since the last frame: each is kept for the element it was asked for, if its
@@ -472,6 +473,20 @@ mod tests {
         let back =
             rasters.of(&ident(), &vector, [0.0, 0.0, 600.0, 300.0], Fit::Stretch, 0.0, 1.0, 1.0).expect("a raster");
         assert_eq!((back.width, back.height), (600, 300));
+    }
+
+    /// A job still running keeps its entry when the frames after its request do not show its key: a request of the
+    /// key then waits for the answer, and asks no second job (#182).
+    #[test]
+    fn a_running_job_keeps_its_entry_when_no_frame_shows_its_key() {
+        let (mut rasters, vector) = (Rasters::default().with_worker(), vector());
+        rasters.of(&ident(), &vector, [0.0, 0.0, 600.0, 300.0], Fit::Stretch, 0.0, 1.0, 1.0);
+        rasters.finish_frame();
+        rasters.finish_frame();
+        assert_eq!(rasters.pending.len(), 1, "the job is still pending");
+        assert!(!rasters.stretched(), "no element shows the raster, so the surface does not wait for it");
+        rasters.of(&ident(), &vector, [0.0, 0.0, 600.0, 300.0], Fit::Stretch, 0.0, 1.0, 1.0);
+        assert_eq!(rasters.jobs().0, 1, "the key waits for its answer: no second job is asked");
     }
 
     /// A1: a raster over 512 px whose worker job takes longer than one frame is there once the worker is back, even

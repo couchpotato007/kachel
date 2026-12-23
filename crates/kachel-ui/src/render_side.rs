@@ -597,6 +597,12 @@ impl<B: SurfaceBackend> RenderSide<B> {
             let free = self.free_area(&desc.output, panel_area, (parent, &request.ident));
             let areas = (popup_area, free);
             let existing = self.open.iter().position(|open| open.kind.child() == Some((parent, &request.ident)));
+            // A child that is leaving finishes its exit where it is: a dismissal by the compositor does not reopen it,
+            // which would ask for a grab again (#182).
+            if let (Some(at), Some(_)) = (existing, &request.exit) {
+                let leaving = self.open[at].id;
+                self.compositor_dismissed.retain(|dismissed| *dismissed != leaving);
+            }
             // A child that is still is not drawn: nothing it shows changed (#143).
             if let (Some(at), None) = (existing, &request.node) {
                 if self.keep_still(at, parent, &request, areas, now) {

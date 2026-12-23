@@ -973,7 +973,8 @@ fn run_generation<B: SurfaceBackend>(
         Err(panic) => return Generation::Done(RunEnd::Panic(panic)),
     };
     if let Some(error) = shell.render_error() {
-        return Generation::Done(RunEnd::Driver(Box::new(driver_error(error.code(), error.message(), &run.project))));
+        let driver = RunEnd::Driver(Box::new(driver_error(error.code(), error.message(), &run.project)));
+        return Generation::Done(keep_panics(panics, driver));
     }
     if let Some(next) = shell.take_reloaded() {
         let refused = shell.refused();
@@ -993,7 +994,8 @@ fn run_generation<B: SurfaceBackend>(
         _ => match shell.surfaces() {
             Ok(surfaces) => Some(snapshot_files(&surfaces)),
             Err(e) => {
-                return Generation::Done(RunEnd::Driver(Box::new(driver_error(e.code(), e.message(), &run.project))))
+                let driver = RunEnd::Driver(Box::new(driver_error(e.code(), e.message(), &run.project)));
+                return Generation::Done(keep_panics(panics, driver));
             }
         },
     };

@@ -78,6 +78,8 @@ Decided by Claude in M7-01 (#166) for review, except where #151 is named.
   a queued click never reaches an element the user did not see.
 - The handler that runs is the node's handler at the delivery, with the values of that moment, not a copy from the click.
 - `on_hover` calls are queued as they happen, entered and left in pairs. Moves that change no hovered node send nothing.
+  A node that is removed or leaving while the pointer is over it gets no `on_hover(false)` (#182): its state belongs in the
+  removed component itself.
 - Which popups and panels a press outside, an `Escape` or a lost focus dismisses is decided on the render side, from the surfaces that are
   shown. While a dismissal is on its way, the popup is not asked again and consumes no further press. The commit that names the
   event as handled ends that, so a popup that stays open can be dismissed again.

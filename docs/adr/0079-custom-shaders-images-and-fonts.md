@@ -58,8 +58,9 @@ fn paint(in: Input, p: Params) -> vec4f {
 - **`is_idle`** (`wait`, `settle`) does not count a shader that reads the time (#151).
 - **Checking.** `naga`, the shader compiler inside wgpu, checks the file; it moves into a crate `kachel-shader` that the checker and the
   renderer share. Kachel's own declarations are put behind the user's text, so that lines stay as they are.
-- **Hot reload.** The watcher also follows the `.wgsl` files the program names. An error keeps the running version, as an error in a
-  `.kl` file does (ADR 0034).
+- **Hot reload.** The watcher follows every `.wgsl` file of the project, named by a program or not (#173). A change of one
+  is a reload, and an error keeps the running version, as an error in a `.kl` file does (ADR 0034). Which other files
+  cause a reload or a new picture is listed in `docs/guides/tools.md`, "Hot reload".
 
 - **Choices of the first implementation (M7-06, decided by Claude, for review).** An unsupported type in `Params` is
   E0340 at the field. `Params` is the second argument; `fn paint(in: Input)` alone is the form without parameters, and a
@@ -367,3 +368,36 @@ Status: proposed (decided by Claude, for review)
   every face, not into disk reads. A worker for the catalogue is the way out if it shows in use.
 - Not decided here: the choice of a face by the language of the text, a worker for the catalogue, and a re-scan of the
   system directories while the shell runs.
+
+## Measured in #182 (M7-17, 2026-12-23)
+
+The numbers of M7 beside those of M6 (`main` at 4652e7a, the M6 state; the branch `m7-182` at 419cd3a). Both binaries
+are release builds of `kachel-cli`, stripped, and the same program is run by both: `examples/bar` of `main`. Commands
+(scripts and logs in `.agent-notes/measure-182b/`, untracked):
+
+- Size: `strip -o OUT target/release/kachel` (stripped as in M6), then `stat -c %s`.
+- Compile: `kachel bench --json --compile-only --backend=jit|interp DIR`, 5 runs each; `compile_ms` of the bar.
+- Reload: a copy of the bar is run headless with `--inspect-socket` and a fake niri; `bar.kl` gets `%H:%M:%S` for
+  `%H:%M` and `kachel inspect ... reload` runs; `reload.status` `ms`, 5 runs per backend (the test
+  `a_reload_of_one_file_of_the_example_bar_is_fast` makes the same edit).
+- Idle: headless sway with `WLR_RENDERER=pixman` and lavapipe (`VK_ICD_FILENAMES`), `kachel run --no-reload
+  --backend=jit`, VmRSS and Pss (`smaps_rollup`) after 5 s, CPU from `/proc/PID/stat` over the next 30 s; 3 runs each,
+  medians. A text-only bar (no shader, image or font) is measured beside them.
+
+| Measure | M6 (`main`) | M7 (`m7-182`) | Change |
+| --- | --- | --- | --- |
+| Stripped binary | 26,608,048 B | 30,809,704 B | +4,201,656 B (+4.0 MiB) |
+| Compile, JIT (median, range of 5) | 58.6 ms (57.6-71.8) | 62.3 ms (61.5-62.8) | +3.7 ms |
+| Compile, interpreter (median, range of 5) | 9.3 ms (9.3-9.5) | 13.5 ms (13.2-13.5) | +4.1 ms |
+| Reload, JIT (median, range of 5) | 65 ms (47-77) | 49 ms (42-89) | -16 ms |
+| Reload, interpreter (median, range of 5) | 25 ms (20-43) | 38 ms (21-48) | +13 ms |
+| Idle `examples/bar`, VmRSS / Pss (median of 3) | 56.7 / 55.1 MB | 57.9 / 56.3 MB (`main`'s bar); 59.2 / 57.6 MB (M7's bar) | +1.2 / +1.2 MB; +2.5 / +2.5 MB |
+| Idle text-only bar, VmRSS / Pss (median of 3) | 52.8 / 51.3 MB | 54.0 / 52.4 MB | +1.1 / +1.1 MB |
+| CPU idle, 30 s (median of 3) | 0.03 % (bar), 0.00 % (text bar) | 0.03 % to 0.10 % (bar), 0.00 % (text bar) | - |
+
+Read with care: the idle numbers are on sway with lavapipe, not on niri with the GPU, so they do not compare with the 26
+MB of the acceptance list (the user's niri measurements are in STATUS). The text-only bar costs 1.1 MB more than on
+`main`, so the criterion "a shell without shaders, images or fonts costs no more than before" is not met by 1.1 MB; the
+cause is not measured. The reload times vary from run to run (the interpreter's range is 21-48 ms). A first full run,
+aborted by a bug of the measuring script in its reload part, had noisier compile times (JIT 64-97 ms, interpreter 9-17
+ms); the table holds the second full run only.

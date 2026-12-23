@@ -32,8 +32,17 @@ font file that changes is a reload when the program uses `font`, and `--no-reloa
 ## Hot reload
 
 A shell reloads when its project changes (SPEC 10.6, ADR 0034). From its first surface on, `kachel run` watches the
-`.kl` and `.wgsl` files and checks them again 100 ms after the last change. A faulty `.wgsl` file is a failed check like
-a faulty `.kl` file: its diagnostic (E0337, E0340) names the file, and the running look stays (ADR 0079).
+project and checks it again 100 ms after the last change. Which files count (ADR 0079, `kachel-ir` `watch.rs`):
+
+- A `.kl` or `.wgsl` file that is written, made or removed: a reload, whether a program names the `.wgsl` file or not.
+- A directory that is made or removed, or an overflow of the watch queue: a reload.
+- A `.ttf` or `.otf` file directly in `fonts/`: a reload when the program uses `font`.
+- The file of a fixed `Image` path: a reload.
+- The file of a computed `Image` path that is written or moved in: read again, without a reload. Its removal is no read.
+- Any other file (a `.txt`, a picture no program names, a font in a subfolder): nothing.
+
+A faulty `.wgsl` file is a failed check like a faulty `.kl` file: its diagnostic (E0337, E0340) names the file, and the
+running look stays (ADR 0079).
 - No errors: `main` runs again in a new generation; a bar on the same output and anchor is the same surface.
 - A component keeps its `state` by value if its path (`Bar/Counter`, `[key]` for a `for` item), name and printed type
   are unchanged, and every enum the type reaches (its name, variants and payload types) matches; an enum that gains or

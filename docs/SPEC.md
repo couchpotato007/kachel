@@ -461,7 +461,8 @@ ADR 0078 and 0079, with the details in both; spec issue #151.
   program in a frame. Program code stays single-threaded and handles events in the order they were made. An event whose element is
   gone when it is delivered is dropped. Headless, both sides take turns on one thread, and every step runs to completion.
 - **Shaders.** `Shader("gloss.wgsl", {strength = 0.5})` is a paint. The file has a function
-  `paint(in: Input, p: Params) -> vec4f` and the struct `Params`, which is checked against the record. `Input` has `pos`, `size`, `scale`,
+  `paint(in: Input, p: Params) -> vec4f` and the struct `Params`, which is checked against the record; a paint without
+  parameters, `paint(in: Input) -> vec4f`, is allowed too. `Input` has `pos`, `size`, `scale`,
   `time` and `pointer`. Colors are premultiplied. A `float`, a `Length` and a `Color` of the record can glide with `~`.
 - **Effects.** `effect = Shader("dissolve.wgsl", {amount = 0.3}, {margin = 12px})` changes the picture of an element with its children. The
   file has `effect(in: Input, p: Params) -> vec4f` and reads the picture with `content(pos)`. Layout and hit testing do not change.

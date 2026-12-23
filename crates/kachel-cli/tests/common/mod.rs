@@ -30,6 +30,23 @@ pub fn kachel() -> std::process::Command {
     command
 }
 
+/// Waits until a connection to `socket` succeeds, polling every 20 ms for at most `within`. The file of a socket is there
+/// before the shell listens, so the file alone proves nothing: only a connection shows that the shell answers. `while_waiting`
+/// runs before each poll (a test checks there that the shell is still running). Panics when the time is up.
+#[allow(dead_code)]
+pub fn wait_for_connection(socket: &std::path::Path, within: std::time::Duration, mut while_waiting: impl FnMut()) {
+    let deadline = std::time::Instant::now() + within;
+    while std::os::unix::net::UnixStream::connect(socket).is_err() {
+        while_waiting();
+        assert!(
+            std::time::Instant::now() < deadline,
+            "{} did not accept a connection within {within:?}",
+            socket.display()
+        );
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
 /// Sets the variables of a golden case's `env` file (one `NAME=VALUE` per line) on `command`, as the golden harness does.
 #[allow(dead_code)]
 pub fn case_env(command: &mut std::process::Command, case_dir: &std::path::Path) {

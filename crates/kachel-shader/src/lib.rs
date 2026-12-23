@@ -223,6 +223,30 @@ fn fnv1a(text: &str) -> u64 {
     text.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ b as u64).wrapping_mul(0x0100_0000_01b3))
 }
 
+/// The expressions that a statement list uses as a whole value: the values of stores and returns, and the arguments of
+/// calls, at any depth (`if`, `switch`, `loop` and blocks included).
+fn whole_uses(block: &naga::Block, out: &mut Vec<naga::Handle<naga::Expression>>) {
+    use naga::Statement;
+    for statement in block.iter() {
+        match statement {
+            Statement::Block(inner) => whole_uses(inner, out),
+            Statement::If { accept, reject, .. } => {
+                whole_uses(accept, out);
+                whole_uses(reject, out);
+            }
+            Statement::Switch { cases, .. } => cases.iter().for_each(|case| whole_uses(&case.body, out)),
+            Statement::Loop { body, continuing, .. } => {
+                whole_uses(body, out);
+                whole_uses(continuing, out);
+            }
+            Statement::Store { value, .. } => out.push(*value),
+            Statement::Return { value: Some(value) } => out.push(*value),
+            Statement::Call { arguments, .. } => out.extend(arguments.iter().copied()),
+            _ => {}
+        }
+    }
+}
+
 fn type_name(module: &naga::Module, ty: naga::Handle<naga::Type>) -> String {
     use naga::{ScalarKind, TypeInner, VectorSize};
     let suffix = |kind: ScalarKind, width: u8| match (kind, width) {
@@ -473,13 +497,22 @@ pub fn compile(text: &str, use_: Use) -> Result<Compiled, ShaderError> {
     let mut reads_time = false;
     let mut reads_pointer = false;
     for (_, f) in module.functions.iter() {
+        let is_input = |h: naga::Handle<Expression>| match f.expressions[h] {
+            Expression::FunctionArgument(k) => f.arguments[k as usize].ty == input_h,
+            _ => false,
+        };
+        // A field read is `in.field`. An `in` used whole (copied into a `var`, passed to a helper, returned) may read any
+        // field later, so it counts as reading both.
+        let mut whole = Vec::new();
+        whole_uses(&f.body, &mut whole);
+        let is_whole = |h: &naga::Handle<Expression>| is_input(*h);
+        reads_time |= whole.iter().any(is_whole);
+        reads_pointer |= whole.iter().any(is_whole);
         for (_, expr) in f.expressions.iter() {
             if let Expression::AccessIndex { base, index } = expr {
-                if let Expression::FunctionArgument(k) = f.expressions[*base] {
-                    if f.arguments[k as usize].ty == input_h {
-                        reads_time |= Some(*index) == time_i;
-                        reads_pointer |= Some(*index) == pointer_i;
-                    }
+                if is_input(*base) {
+                    reads_time |= Some(*index) == time_i;
+                    reads_pointer |= Some(*index) == pointer_i;
                 }
             }
         }
@@ -569,6 +602,24 @@ fn paint(in: Input, p: Params) -> vec4f {
         let c = ok(GLOSS);
         assert!(!c.reads_time);
         assert!(!c.reads_pointer);
+    }
+
+    /// A paint without parameters, `fn paint(in: Input)`, is a valid paint (E0340 names the signatures that are allowed).
+    #[test]
+    fn a_paint_without_parameters_is_accepted() {
+        let c = ok("fn paint(in: Input) -> vec4f { return vec4f(in.pos.x, 0.0, 0.0, 1.0); }\n");
+        assert!(c.params.is_empty());
+    }
+
+    /// `in` copied into a `var` or passed whole to a helper reads the fields the program takes from it later, so it
+    /// counts as reading both `time` and `pointer`.
+    #[test]
+    fn an_input_used_whole_reads_time_and_pointer() {
+        let copied = ok("fn paint(in: Input) -> vec4f { var v = in; return vec4f(v.time, 0.0, 0.0, 1.0); }\n");
+        assert!(copied.reads_time && copied.reads_pointer, "a copy of `in`");
+        let passed = ok("fn helper(i: Input) -> vec4f { return vec4f(i.pointer.x, 0.0, 0.0, 1.0); }\n\
+                         fn paint(in: Input) -> vec4f { return helper(in); }\n");
+        assert!(passed.reads_time && passed.reads_pointer, "`in` passed whole to a helper");
     }
 
     #[test]

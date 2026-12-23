@@ -605,10 +605,17 @@ impl<'a> Painter<'a> {
         let (left, top) = (((x - margin) * s).floor() as i32, ((y - margin) * s).floor() as i32);
         let (right, bottom) = (((x + w + margin) * s).ceil() as i32, ((y + h + margin) * s).ceil() as i32);
         // The enclosing list, grown by the margin: what the content can reach from the visible part of the list.
-        let grow = (margin * s).ceil() as i32;
-        let [ox, oy] = self.list.origin;
+        // The margin is capped at the size of the list: a larger one cannot reach more of the surface, and the sums stay
+        // in 32 bits (a huge margin overflowed here).
         let (width, height) = (self.list.width as i32, self.list.height as i32);
-        let reach = [ox - grow, oy - grow, ox + width + grow, oy + height + grow];
+        let grow = ((margin * s).ceil().min(width.max(height) as f32)) as i32;
+        let [ox, oy] = self.list.origin;
+        let reach = [
+            ox.saturating_sub(grow),
+            oy.saturating_sub(grow),
+            ox.saturating_add(width).saturating_add(grow),
+            oy.saturating_add(height).saturating_add(grow),
+        ];
         let region = [left.max(reach[0]), top.max(reach[1]), right.min(reach[2]), bottom.min(reach[3])];
         let region = (region[2] > region[0] && region[3] > region[1]).then_some(region);
         let (size, origin) = match region {
@@ -825,6 +832,20 @@ mod effect_tests {
         let list = painter.finish();
         let content = &layer_of(&list).list;
         assert_eq!((content.origin, content.width, content.height), ([-2, -2], 24, 24));
+    }
+
+    /// A margin of 3e9 px would overflow the grown list in 32 bits (a debug panic). The grown box is clipped to the
+    /// surface and its margin, which is at most the size of the list, so the layer is 60 x 60 from [-20, -20].
+    #[test]
+    fn a_huge_margin_does_not_overflow_and_the_layer_is_clipped_to_the_surface_and_its_margin() {
+        let mut fs = font_system();
+        let mut painter = Painter::new(&mut fs, 20, 20, 1.0, [0; 4]).expect("a painter");
+        painter.begin_effect([5.0, 5.0, 4.0, 4.0], 3.0e9);
+        painter.rect(5.0, 5.0, 4.0, 4.0, 0.0, [255, 0, 0, 255]);
+        painter.end_effect(effect_file(IDENTITY), &[], 1.0, 0.0, [0.0, 0.0]);
+        let list = painter.finish();
+        let content = &layer_of(&list).list;
+        assert_eq!((content.origin, content.width, content.height), ([-20, -20], 60, 60));
     }
 
     #[test]
