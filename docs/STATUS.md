@@ -46,7 +46,14 @@ colour face. #180 (M7-15, both parts): a text that does not fit its box ends in 
 `computed.ellipsis`, guide `styles.md` "Text values", render goldens `render/text*`, `render/system_fonts`). The XP
 taskbar `examples/xp` (bottom bar per output: start button with a shader for its rounded right corners, window list with
 focus and urgent looks and tooltips, clock tray; ORIGIN.md names every graphic and the font; inspect goldens
-`inspect/xp_taskbar` and `inspect/xp_taskbar_many`, check golden `check/xp_taskbar`). Next: #181 (start menu).
+`inspect/xp_taskbar` and `inspect/xp_taskbar_many`, check golden `check/xp_taskbar`). #181 (M7-16): `niri.spawn(argv)`
+starts a program as a child of niri, so it outlives the shell (ADR 0082; an empty argv is E0512; goldens
+`run/niri_focus_window`, `run/niri_spawn_empty_argv`, socket and fake tests). The start menu `examples/xp/menu.kl` opens
+above the bar on the start button, its panel revealed by `unfold.wgsl` (an effect, now also on a `Panel`); its entries
+and icons are in `programs.kl` (the user edits the entries), and each window button has its program's icon (`icons/`,
+ORIGIN.md). Goldens `inspect/xp_menu` (open, start, close, Escape, press elsewhere) and `inspect/xp_taskbar` (icons).
+Headless now places a panel beside the bars, as the compositor does (ADR 0073, "Changed in #181"). Open: the look and
+the CPU use on niri, for the user. Next: #182.
 #85 (the JIT within 2x of C) stays open without a milestone.
 
 ## M1 and M2 done

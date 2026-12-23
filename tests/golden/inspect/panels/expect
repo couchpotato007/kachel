@@ -1,10 +1,10 @@
 # Positions: corners and edges keep their margin (8 px, or none); middles are centred on their axis and ignore it.
-step:start . surfaces.panel-1.position = {"x": 8, "y": 8}
-step:start . surfaces.panel-2.position = {"x": 953.5, "y": 0}
-step:start . surfaces.panel-3.position = {"x": 1901, "y": 8}
-step:start . surfaces.panel-4.position = {"x": 8, "y": 531}
-step:start . surfaces.panel-5.position = {"x": 946.5, "y": 531}
-step:start . surfaces.panel-6.position = {"x": 1893, "y": 531}
+step:start . surfaces.panel-1.position = {"x": 8, "y": 68}
+step:start . surfaces.panel-2.position = {"x": 953.5, "y": 60}
+step:start . surfaces.panel-3.position = {"x": 1901, "y": 68}
+step:start . surfaces.panel-4.position = {"x": 8, "y": 561}
+step:start . surfaces.panel-5.position = {"x": 946.5, "y": 561}
+step:start . surfaces.panel-6.position = {"x": 1893, "y": 561}
 step:start . surfaces.panel-7.position = {"x": 8, "y": 1054}
 step:start . surfaces.panel-8.position = {"x": 951.5, "y": 1062}
 step:start . surfaces.panel-9.position = {"x": 1897, "y": 1054}
@@ -13,7 +13,7 @@ step:start . surfaces.panel-9.position = {"x": 1897, "y": 1054}
 step:start . surfaces.panel-10.keyboard = "never"
 step:start . surfaces.panel-11.keyboard = "on_demand"
 step:start . surfaces.panel-12.keyboard = "exclusive"
-step:start . surfaces.panel-12.position = {"x": 1855, "y": 0}
+step:start . surfaces.panel-12.position = {"x": 1855, "y": 60}
 
 # A popup inside a panel is a surface of the panel (its parent is panel-13). Centred under its box (at x 20 of the panel),
 # it would reach 4 px past the output's right edge, so it slides left until its right edge is on that edge: x 1864 (-12 in
@@ -46,13 +46,13 @@ step:tap_done . surfaces.bar-HEADLESS-1.root.state.taps = 1
 
 # A panel without `on_dismiss` does not grab: the count went up, and that panel (panel-18) stays on its place.
 step:count_tree . surfaces.bar-HEADLESS-1.root.state.counts = 1
-step:count_tree . surfaces.panel-18.position = {"x": 1883, "y": 0}
+step:count_tree . surfaces.panel-18.position = {"x": 1883, "y": 60}
 
 # The click gave the on-demand panel the focus (its root, path 0), and its on_key handles the key.
 step:kb_key . handled_by = "0"
 step:kb_key . focused = "0"
 
 # The toggled panel: a top-right panel of 85 x 50 (padding 16 around 53 x 18 of text, margin 4): at x 1831 (1920 - 4 - 85).
-step:toggle_open . surfaces.panel-19.position = {"x": 1831, "y": 4}
+step:toggle_open . surfaces.panel-19.position = {"x": 1831, "y": 64}
 step:toggle_open . surfaces.panel-19.size = {"w": 85, "h": 50}
 step:toggle_closed . surfaces.panel-19 = absent

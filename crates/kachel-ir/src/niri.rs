@@ -252,7 +252,7 @@ impl Niri {
                 let focused = self.state.windows.windows.values().find(|w| w.is_focused);
                 option_words(program, &window_ty(program), focused.map(|w| window_words(program, w)))
             }
-            NiriOp::FocusWorkspace | NiriOp::FocusWindow => unreachable!("an action is not a source"),
+            NiriOp::FocusWorkspace | NiriOp::FocusWindow | NiriOp::Spawn => unreachable!("an action is not a source"),
         };
         Owned::new(words, type_info(&source_ty(program, op)))
     }
@@ -336,7 +336,7 @@ pub(crate) fn source_ty(program: &Program, op: NiriOp) -> Ty {
         NiriOp::Workspaces => Ty::Array(Box::new(workspace_ty(program))),
         NiriOp::Windows => Ty::Array(Box::new(window_ty(program))),
         NiriOp::FocusedWindow => option_ty(program, &window_ty(program)),
-        NiriOp::FocusWorkspace | NiriOp::FocusWindow => unreachable!("an action is not a source"),
+        NiriOp::FocusWorkspace | NiriOp::FocusWindow | NiriOp::Spawn => unreachable!("an action is not a source"),
     }
 }
 

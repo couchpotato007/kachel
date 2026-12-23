@@ -359,8 +359,8 @@ tracked as a dependency (section 10). A source is opened inside a component (own
 
 ### 9.4 niri (normative for M2)
 Through the IPC socket (`$NIRI_SOCKET`, JSON event stream), using the `niri-ipc` crate. M2 needs sources for outputs,
-workspaces, windows and the focused window, and actions to focus a workspace and a window. The exact API is fixed in
-the M2 tickets.
+workspaces, windows and the focused window, and actions to focus a workspace and a window and to start a program
+(`spawn`, ADR 0082). The exact API is fixed in the M2 tickets.
 
 ## 10. UI and reactivity (normative for M2)
 

@@ -3,7 +3,7 @@ E0512: `proc.lines` needs a command, but its argv is empty
 `proc.lines(argv, opts, keep)` is a source of the stdout lines of a command that keeps running (SPEC 9.3). The argv is
 an array of the program and its arguments, so an empty one has no program to start. The call panics when it is made.
 The panic is reported like any other (exit code 101). `proc.run` and `proc.spawn` do not panic: they give `Err` with
-`proc: empty command`.
+`proc: empty command`. `niri.spawn` with an empty argv panics with this code too (its message names `niri.spawn`).
 
 Wrong: the argv is empty.
 

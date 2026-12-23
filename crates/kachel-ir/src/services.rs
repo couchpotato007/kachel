@@ -175,14 +175,29 @@ pub fn niri_native<H: ServiceHost>(
     if op.is_source() {
         return niri_source(h, caller, op);
     }
-    let id = args[0].words()[0] as i64;
     let name = match op {
         NiriOp::FocusWorkspace => "niri.focus_workspace",
+        NiriOp::Spawn => "niri.spawn",
         _ => "niri.focus_window",
     };
     if let Some(panic) = action_in_computation(caller, name, span) {
         return Err(panic);
     }
+    if let NiriOp::Spawn = op {
+        // SAFETY: the word is the argument of type [string] (`kachel/niri`), a live array while `args` lives.
+        let command: Vec<String> =
+            unsafe { rt::array_words(args[0].words()[0]).iter().map(|&s| rt::str_get(s).to_string()).collect() };
+        if command.is_empty() {
+            let message = "`niri.spawn` needs a command, but its argv is empty";
+            return Err(fail(caller, "E0512", message, span));
+        }
+        let events = h.state().sched.borrow_mut().niri_act(NiriAction::Spawn { command });
+        for event in events {
+            h.state().sched.borrow_mut().schedule(0, Action::Niri(event));
+        }
+        return Ok(words::owned_unit());
+    }
+    let id = args[0].words()[0] as i64;
     // A negative id names nothing: it is not sent, and the warning says so (W0005, ADR 0027).
     let Ok(id) = u64::try_from(id) else {
         crate::logged_eprintln!("warning[W0005]: niri: invalid id {id}; the action is not sent");
@@ -362,7 +377,7 @@ fn niri_source_name(op: NiriOp) -> &'static str {
         NiriOp::Workspaces => "workspaces",
         NiriOp::Windows => "windows",
         NiriOp::FocusedWindow => "focused_window",
-        NiriOp::FocusWorkspace | NiriOp::FocusWindow => unreachable!("an action is not a source"),
+        NiriOp::FocusWorkspace | NiriOp::FocusWindow | NiriOp::Spawn => unreachable!("an action is not a source"),
     }
 }
 

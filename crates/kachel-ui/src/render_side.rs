@@ -586,13 +586,16 @@ impl<B: SurfaceBackend> RenderSide<B> {
             ),
         };
         let now = self.now();
-        let areas = (popup_area, panel_area);
         let mut seen: Vec<Arc<str>> = Vec::new();
         for mut request in requests {
             seen.push(request.ident.clone());
             if self.skipped_popups.iter().any(|(p, i)| *p == parent && *i == request.ident) {
                 continue;
             }
+            // A panel is placed in what the bars and the other panels of its output leave free (#181); a popup in the
+            // whole output.
+            let free = self.free_area(&desc.output, panel_area, (parent, &request.ident));
+            let areas = (popup_area, free);
             let existing = self.open.iter().position(|open| open.kind.child() == Some((parent, &request.ident)));
             // A child that is still is not drawn: nothing it shows changed (#143).
             if let (Some(at), None) = (existing, &request.node) {
@@ -1172,6 +1175,46 @@ impl<B: SurfaceBackend> RenderSide<B> {
             self.release_nodes(bar);
         }
         self.bar_running(bar)
+    }
+
+    /// The part of `area`, the output's rectangle, that the surfaces of `output` leave free for a panel (#181, ADR 0073).
+    /// A bar takes its height at its edge. A panel with a positive exclusive zone takes it at its edge when it is placed at
+    /// the centre of one edge (`TopCenter`, `BottomCenter`) or the middle of a side (`MiddleLeft`, `MiddleRight`), as
+    /// layer-shell defines it; the other places reserve nothing. `own` is the panel being placed, which does not count.
+    fn free_area(&self, output: &str, area: Bounds, own: (SurfaceId, &Arc<str>)) -> Bounds {
+        let mut free = area;
+        for open in self.open.iter().filter(|open| open.desc.output == output) {
+            if open.kind.child() == Some(own) {
+                continue;
+            }
+            match (open.kind.child(), &open.desc.panel) {
+                (None, _) if open.desc.popup.is_none() && open.desc.panel.is_none() => match open.desc.anchor {
+                    Anchor::Top => {
+                        free.y += open.desc.height;
+                        free.h -= open.desc.height;
+                    }
+                    Anchor::Bottom => free.h -= open.desc.height,
+                },
+                (Some(_), Some(panel)) if panel.exclusive_zone > 0.0 => {
+                    let zone = panel.exclusive_zone;
+                    match panel.position {
+                        crate::Position::TopCenter => {
+                            free.y += zone;
+                            free.h -= zone;
+                        }
+                        crate::Position::BottomCenter => free.h -= zone,
+                        crate::Position::MiddleLeft => {
+                            free.x += zone;
+                            free.w -= zone;
+                        }
+                        crate::Position::MiddleRight => free.w -= zone,
+                        _ => {}
+                    }
+                }
+                _ => {}
+            }
+        }
+        free
     }
 
     /// Whether a surface shows a shader that reads the time after its last frame (M7-07, ADR 0079).

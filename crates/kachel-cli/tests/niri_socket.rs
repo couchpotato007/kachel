@@ -243,6 +243,36 @@ fn an_action_is_sent_to_niri_in_its_own_format() {
 }
 
 #[test]
+fn a_spawn_is_sent_to_niri_as_a_spawn_action() {
+    for backend in BACKENDS {
+        let dir = test_dir("spawn", backend);
+        let flag = flag(backend);
+        fs::write(
+            dir.join("main.kl"),
+            "import \"kachel/niri\"\n\npub fn main()\n  niri.spawn([\"foot\", \"-e\", \"htop\"])\nend\n",
+        )
+        .expect("the program is written");
+        let mock = Mock::start(&dir.join("s.sock"), initial_state());
+
+        let result = kachel(&dir, &["run", &flag, "--fake", "time=clock.json", "main.kl"], Some("s.sock"));
+        let requests = mock.requests();
+        drop(mock);
+
+        assert!(result.status.success(), "{backend}: the run succeeds: {}", result.stderr);
+        let action = requests
+            .iter()
+            .find(|line| line.contains("Action"))
+            .unwrap_or_else(|| panic!("{backend}: niri received no action: {requests:?}"));
+        let parsed: Request = serde_json::from_str(action).expect("the request is niri's JSON");
+        assert!(
+            matches!(&parsed, Request::Action(Action::Spawn { command }) if command == &["foot", "-e", "htop"]),
+            "{backend}: the action is a spawn of the argv: {action}"
+        );
+        assert!(!result.stderr.contains("[W0005]"), "{backend}: the action was taken: {}", result.stderr);
+    }
+}
+
+#[test]
 fn a_lost_connection_is_reported_and_retried() {
     for backend in BACKENDS {
         let dir = test_dir("lost", backend);

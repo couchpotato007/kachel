@@ -47,7 +47,7 @@ step:urgent_tree #urgent-1 bounds.w = 6
 
 # A click on the clock shows the calendar: its panel is at the top right of the output (1684 + 236 = 1920), and 200 ms of its
 # slide: 100 ms in, the starting run is half-way.
-step:cal_mid . surfaces.panel-1.position = {"x": 1684, "y": 0}
+step:cal_mid . surfaces.panel-1.position = {"x": 1684, "y": 30}
 step:cal_mid . surfaces.panel-1.root.animations[0].kind = "starting"
 step:cal_mid . surfaces.panel-1.root.animations[0].progress = 0.5
 step:cal_mid #calendar-title props.text = "December 2026"
