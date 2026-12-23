@@ -1,0 +1,23 @@
+# The family a text uses is `computed.font`, the name the file gives it or the bundled family ("DejaVu Sans") when it has none
+# (M7-13): `outer` sets it, `inherits` takes it from `outer` and lists it as inherited.
+step:rest #outer computed.font = "Kachel Mono"
+step:rest #inherits computed.font = "Kachel Mono"
+step:rest #inherits computed.inherited[0] = "font"
+# A name is found without regard to case, and the scene shows the family as the file spells it (`own`).
+step:rest #own computed.font = "Kachel Mono"
+step:rest #own computed.font_weight = 700
+# `weight600` takes the family of `outer` with its own weight; the face is chosen by the render side.
+step:rest #weight600 computed.font = "Kachel Mono"
+step:rest #weight600 computed.font_weight = 600
+# An empty name is the bundled font (`bundled`), and an unknown name is too (`missing`, a computed name warned on stderr).
+step:rest #bundled computed.font = "DejaVu Sans"
+step:rest #missing computed.font = "DejaVu Sans"
+# The same unknown name in a second text is warned about once; a literal name the checker warned about is not warned again.
+step:rest #missing_again computed.font = "DejaVu Sans"
+step:rest #literal computed.font = "DejaVu Sans"
+# A switch changes the font of `switched` at once (`switched` starts bundled, then takes the project's family).
+step:rest #switched computed.font = "DejaVu Sans"
+step:clicked #switched computed.font = "Kachel Mono"
+step:clicked #missing computed.font = "DejaVu Sans"
+# `plain` sets no font and is not inside `outer`: its computed values have no `font` (scenes without `font` do not change).
+step:rest #plain computed.font = absent

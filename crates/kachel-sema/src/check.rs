@@ -5,6 +5,7 @@
 //! variable records where it came from, so that a mismatch can point back to its cause.
 
 use crate::exhaust::{self, Pat, Sig, BOOL};
+use crate::fonts::FontFiles;
 use crate::images::ImageFiles;
 use crate::load::SourceFile;
 use crate::nodes::{visit_item, visit_test, Node};
@@ -221,6 +222,8 @@ pub(crate) struct PackageIn<'a> {
     pub shaders: &'a RefCell<ShaderFiles>,
     /// The pictures of the analysis, read and decoded for `Image(PATH)` (M7, ADR 0079, #175).
     pub images: &'a RefCell<ImageFiles>,
+    /// The project's fonts, read when a program uses `font` (M7-13, ADR 0079).
+    pub fonts: &'a RefCell<FontFiles>,
     pub shader_root: &'a Path,
     pub shader_root_display: &'a str,
 }
@@ -748,6 +751,7 @@ pub(crate) fn check_package(input: &PackageIn) -> PackageOut {
         filled: HashMap::new(),
         shaders: input.shaders,
         images: input.images,
+        fonts: input.fonts,
         image_calls: HashSet::new(),
         fit_values: HashSet::new(),
         shader_root: input.shader_root,
@@ -1218,6 +1222,8 @@ struct Checker<'a> {
     shaders: &'a RefCell<ShaderFiles>,
     /// The pictures of the analysis (M7, ADR 0079, #175).
     images: &'a RefCell<ImageFiles>,
+    /// The project's fonts (M7-13, ADR 0079): read at the first `font` prop.
+    fonts: &'a RefCell<FontFiles>,
     shader_root: &'a Path,
     shader_root_display: &'a str,
     /// Per `Shader(...)` call that is valid (its node id): the file, and the parameters in the file's order.
@@ -2934,6 +2940,9 @@ impl<'a> Checker<'a> {
     /// 1.0
     /// (E0331, ADR 0076). The caller leaves out a component's props.
     fn literal_checks(&mut self, prop_name: &str, value: &Expr) {
+        if prop_name == "font" {
+            self.font_name(value);
+        }
         // E0329 (M6, ADR 0076): padding and gap are 0px or more; a margin may be negative.
         if (prop_name.starts_with("padding") || prop_name == "gap") && is_negative_length(value) {
             self.push(
@@ -2956,6 +2965,56 @@ impl<'a> Checker<'a> {
                 vec![],
             );
         }
+    }
+
+    /// The `font` prop's value (M7-13, ADR 0079): the project's fonts are read now, so the program carries them. A
+    /// literal name that no face of `fonts/` has is W0018 at the literal, with the similar names of
+    /// the project; the empty name is the bundled font, and a computed name is checked when the program runs.
+    fn font_name(&mut self, value: &Expr) {
+        let fixed = match &value.kind {
+            ExprKind::Str(parts) => match parts.as_slice() {
+                [] => Some(String::new()),
+                [StrPart::Text(text)] => Some(text.clone()),
+                _ => None,
+            },
+            _ => None,
+        };
+        let (found, similar) = {
+            let mut files = self.fonts.borrow_mut();
+            let catalogue = files.get(self.shader_root);
+            match &fixed {
+                Some(name) if !name.is_empty() => (
+                    catalogue.find(name).is_some(),
+                    catalogue.similar(name, 3).into_iter().map(str::to_string).collect::<Vec<String>>(),
+                ),
+                _ => (true, Vec::new()),
+            }
+        };
+        let Some(name) = fixed else { return };
+        if found {
+            return;
+        }
+        self.fonts.borrow_mut().note_unknown(&name);
+        let mut notes = Vec::new();
+        match similar.as_slice() {
+            [] => {}
+            [one] => notes.push(format!("did you mean `{one}`?")),
+            [init @ .., last] => {
+                let init: Vec<String> = init.iter().map(|s| format!("`{s}`")).collect();
+                notes.push(format!("did you mean {} or `{last}`?", init.join(", ")));
+            }
+        }
+        notes.push("the bundled font is used instead".into());
+        let before = self.diags.len();
+        self.push(
+            "W0018",
+            format!("the font `{name}` is not in the project"),
+            value.span.clone(),
+            vec![(value.span.clone(), "no font file of this family in fonts/".into())],
+            notes,
+            vec![],
+        );
+        self.diags[before].severity = Severity::Warning;
     }
 
     fn builtin_props(&self, target: ElementRef) -> Vec<(String, Ty, PropFill)> {

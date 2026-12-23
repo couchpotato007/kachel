@@ -32,7 +32,11 @@ a computed picture's file is read again with its old picture kept until the new 
 the pictures it had ready; `--no-reload` turns both off (ADR 0079 "Chosen in #177", guide `styles.md` "Images", guide
 `tools.md` "Hot reload", inspect golden `inspect/images`, hot reload tests `crates/kachel-cli/tests/hot_reload.rs`).
 Saving `examples/bar/pill.png` reloads the example bar (a fixed picture). Open: a FIFO that nothing writes holds a
-fake-clock run (see ADR 0079). Next: #178.
+fake-clock run (see ADR 0079). #178 (M7-13): `font = "Name"` draws a text in a family of the project's `fonts/` (TTF and
+OTF, `kachel-font`); `font` is inherited, `font = ""` is the bundled font, the face is chosen by weight by the CSS rule and
+read at first use; W0018 for a family no file has, W0019 for a file that is not a font; a font file change is a reload when
+the program uses `font`; the demo clock is in `Kachel Mono` (ADR 0079 "Chosen in #178", guide `styles.md` "Fonts", render
+golden `render/fonts`, inspect golden `inspect/fonts`, check goldens `check/font_*`). Next: #179.
 #85 (the JIT within 2x of C) stays open without a milestone.
 
 ## M1 and M2 done

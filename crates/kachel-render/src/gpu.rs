@@ -16,7 +16,7 @@ use wgpu::rwh;
 use wgpu::util::DeviceExt;
 
 use crate::image;
-use crate::paint::{attrs, line_height, Command, DrawList, Layer, MIN_TEXT_SIZE};
+use crate::paint::{attrs_in, line_height, Command, DrawList, Layer, TextFace, MIN_TEXT_SIZE};
 use crate::{chosen_drivers, DriverChoice, Frame, RenderError};
 use kachel_image::Picture;
 
@@ -66,6 +66,8 @@ pub(crate) struct TextRun {
     pub(crate) line: f32,
     pub(crate) weight: i64,
     pub(crate) color: [u8; 4],
+    /// The face of the text when it is not the bundled font (M7-13).
+    pub(crate) face: Option<TextFace>,
 }
 
 /// A step of the GPU path, in paint order: the quads of consecutive rectangles, or the text of consecutive lines.
@@ -287,7 +289,7 @@ pub(crate) fn plan(list: &DrawList) -> Vec<Step> {
                     }));
                 }
             }
-            Command::Text { text, x, y, size, weight, color } => {
+            Command::Text { text, x, y, size, weight, color, face } => {
                 let size = size.max(MIN_TEXT_SIZE);
                 let run = TextRun {
                     text: text.clone(),
@@ -297,6 +299,7 @@ pub(crate) fn plan(list: &DrawList) -> Vec<Step> {
                     line: line_height(size) * s,
                     weight: *weight,
                     color: *color,
+                    face: face.clone(),
                 };
                 texts(&mut steps).push(run);
             }
@@ -1523,9 +1526,9 @@ fn baseline_shift(buffer: &Buffer) -> f32 {
     buffer.layout_runs().next().map_or(0.0, |line| line.line_y.round() - line.line_y.trunc())
 }
 
-/// What the shape of a text depends on: the text, its font size and line height (their bits) and its weight. Not its
-/// position and not its colour, so a text that moves or fades keeps its shape.
-type ShapeKey = (String, u32, u32, i64);
+/// What the shape of a text depends on: the text, its font size and line height (their bits), its weight and its face.
+/// Not its position and not its colour, so a text that moves or fades keeps its shape.
+type ShapeKey = (String, u32, u32, i64, Option<TextFace>);
 
 /// The shaped texts of the last frames, of all surfaces (ADR 0078): a slide or a fade draws the same texts in every frame.
 /// Like the glyph atlas it relies on every `FontSystem` having the same bundled fonts.
@@ -1549,7 +1552,7 @@ impl ShapedTexts {
     }
 
     fn get(&mut self, fs: &mut FontSystem, run: &TextRun) -> Arc<Buffer> {
-        let key = (run.text.clone(), run.size.to_bits(), run.line.to_bits(), run.weight);
+        let key = (run.text.clone(), run.size.to_bits(), run.line.to_bits(), run.weight, run.face.clone());
         let (buffer, used) = self.texts.entry(key).or_insert_with(|| (Arc::new(shape(fs, run)), 0));
         *used = self.frame;
         buffer.clone()
@@ -1563,7 +1566,7 @@ fn shape(fs: &mut FontSystem, run: &TextRun) -> Buffer {
         let mut shaped = buffer.borrow_with(fs);
         shaped.set_size(None, None);
         shaped.set_wrap(Wrap::None);
-        shaped.set_text(&run.text, &attrs(run.weight), Shaping::Advanced, None);
+        shaped.set_text(&run.text, &attrs_in(run.face.as_ref(), run.weight), Shaping::Advanced, None);
         shaped.shape_until_scroll(false);
     }
     buffer
@@ -1574,7 +1577,16 @@ mod tests {
     use super::*;
 
     fn run(text: &str) -> TextRun {
-        TextRun { text: text.into(), left: 0.0, top: 0.0, size: 12.0, line: 15.0, weight: 400, color: [255; 4] }
+        TextRun {
+            text: text.into(),
+            left: 0.0,
+            top: 0.0,
+            size: 12.0,
+            line: 15.0,
+            weight: 400,
+            color: [255; 4],
+            face: None,
+        }
     }
 
     #[test]
@@ -1655,7 +1667,8 @@ mod tests {
     #[test]
     fn text_between_two_rectangles_splits_the_quads_so_the_paint_order_holds() {
         let rect = Command::Rect { rect: [0.0, 0.0, 5.0, 5.0], radius: 0.0, color: [0, 0, 0, 255] };
-        let text = Command::Text { text: "a".into(), x: 1.0, y: 1.0, size: 10.0, weight: 400, color: [0; 4] };
+        let text =
+            Command::Text { text: "a".into(), x: 1.0, y: 1.0, size: 10.0, weight: 400, color: [0; 4], face: None };
         let steps = plan(&list(1.0, vec![rect.clone(), text, rect]));
         let kinds: Vec<&str> = steps
             .iter()
@@ -1675,7 +1688,15 @@ mod tests {
 
     #[test]
     fn text_is_planned_in_device_pixels_with_the_line_height_of_its_size() {
-        let text = Command::Text { text: "a".into(), x: 1.0, y: 2.0, size: 10.0, weight: 700, color: [1, 2, 3, 4] };
+        let text = Command::Text {
+            text: "a".into(),
+            x: 1.0,
+            y: 2.0,
+            size: 10.0,
+            weight: 700,
+            color: [1, 2, 3, 4],
+            face: None,
+        };
         let steps = plan(&list(2.0, vec![text]));
         assert_eq!(
             steps,
@@ -1687,6 +1708,7 @@ mod tests {
                 line: 25.0,
                 weight: 700,
                 color: [1, 2, 3, 4],
+                face: None,
             }])]
         );
     }

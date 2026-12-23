@@ -97,6 +97,7 @@ pub const NONE: Computed = Computed {
     radius: 0.0,
     text_size: DEFAULT_TEXT_SIZE,
     font_weight: DEFAULT_FONT_WEIGHT,
+    font: None,
     opacity: 1.0,
     translate: [0.0; 2],
     scale: 1.0,
@@ -139,6 +140,9 @@ pub struct Computed {
     pub text_size: f32,
     /// The font weight of the text: from 600 the bold face.
     pub font_weight: i64,
+    /// The font the text uses, as the program names it (M7-13, ADR 0079), interned. `Some("")` is the bundled font, and
+    /// `None` is no font set. Which face of the project that is, the look finds (`fonts::Fonts::face`).
+    pub font: Option<&'static str>,
     /// The opacity of the element and everything it paints, from 0 to 1.
     pub opacity: f32,
     /// The translate of the element as `[x, y]` in logical pixels, applied after the scale (`s.translate_x(2)`). Paint
@@ -174,6 +178,7 @@ impl Computed {
             max_height,
             text_size,
             font_weight,
+            font,
             place,
             offset,
             color: _,
@@ -199,6 +204,7 @@ impl Computed {
             && *max_height == other.max_height
             && *text_size == other.text_size
             && *font_weight == other.font_weight
+            && *font == other.font
             && *place == other.place
             && *offset == other.offset
     }
@@ -220,6 +226,7 @@ pub struct Inherit {
     pub color: Passed<[u8; 4]>,
     pub text_size: Passed<f32>,
     pub font_weight: Passed<i64>,
+    pub font: Passed<Option<&'static str>>,
 }
 
 impl Default for Inherit {
@@ -229,12 +236,13 @@ impl Default for Inherit {
             color: Passed { value: DEFAULT_COLOR, set: false },
             text_size: Passed { value: DEFAULT_TEXT_SIZE, set: false },
             font_weight: Passed { value: DEFAULT_FONT_WEIGHT, set: false },
+            font: Passed { value: None, set: false },
         }
     }
 }
 
 /// The folded style of one element: its computed values, the names of the values it inherited from its parent
-/// (`inherited`, in the order color, text size, font weight), and the values its children may inherit.
+/// (`inherited`, in the order color, text size, font weight, font), and the values its children may inherit.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Folded {
     pub computed: Computed,
@@ -248,6 +256,7 @@ pub struct OwnText {
     pub color: bool,
     pub size: bool,
     pub weight: bool,
+    pub font: bool,
 }
 
 /// Folds the computed values of an element: `start`, with the text values that the element does not set taken from
@@ -273,11 +282,18 @@ pub fn fold(start: Computed, parent: Inherit, own: OwnText) -> Folded {
             inherited.push("font_weight");
         }
     }
+    if !own.font {
+        computed.font = parent.font.value;
+        if parent.font.set {
+            inherited.push("font");
+        }
+    }
     let passes = |own: bool, name: &'static str| own || inherited.contains(&name);
     let inherit = Inherit {
         color: Passed { value: computed.color, set: passes(own.color, "color") },
         text_size: Passed { value: computed.text_size, set: passes(own.size, "text_size") },
         font_weight: Passed { value: computed.font_weight, set: passes(own.weight, "font_weight") },
+        font: Passed { value: computed.font, set: passes(own.font, "font") },
     };
     Folded { computed, inherited, inherit }
 }
@@ -286,7 +302,7 @@ pub fn fold(start: Computed, parent: Inherit, own: OwnText) -> Folded {
 /// replace them and the children inherit them.
 fn own_text(props: &[(&'static str, Plain)]) -> OwnText {
     let has = |label: &str| props.iter().any(|(l, _)| *l == label);
-    OwnText { color: has("color"), size: has("size"), weight: has("weight") }
+    OwnText { color: has("color"), size: has("size"), weight: has("weight"), font: has("font") }
 }
 
 /// Whether the node has a modifier block of `kind` (any kind for `None`): a node that has one can change its look when
@@ -460,6 +476,10 @@ fn start(kind: &Kind, props: &[(&'static str, Plain)]) -> Option<Computed> {
         radius: opt_length(props, "radius").unwrap_or(0.0),
         text_size: opt_length(props, "size").map_or(DEFAULT_TEXT_SIZE, |size| size.max(0.0)),
         font_weight: opt_int(props, "weight").map_or(DEFAULT_FONT_WEIGHT, |weight| weight.clamp(1, 1000)),
+        font: match find(props, "font") {
+            Some(Plain::Font(name)) => Some(*name),
+            _ => None,
+        },
         opacity: opt_float(props, "opacity").map_or(1.0, |o| o.clamp(0.0, 1.0)),
         translate: [opt_length(props, "translate_x").unwrap_or(0.0), opt_length(props, "translate_y").unwrap_or(0.0)],
         scale: opt_float(props, "scale").map_or(1.0, |s| s.max(0.0)),
@@ -502,7 +522,7 @@ mod tests {
     #[test]
     fn children_inherit_color_text_size_and_weight() {
         let set = Computed { color: [1, 2, 3, 4], text_size: 14.0, ..NONE };
-        let parent = fold(set, Inherit::default(), OwnText { color: true, size: true, weight: false });
+        let parent = fold(set, Inherit::default(), OwnText { color: true, size: true, weight: false, font: false });
         assert_eq!(parent.inherited, Vec::<&str>::new());
         assert_eq!(parent.inherit.color, Passed { value: [1, 2, 3, 4], set: true });
         assert_eq!(parent.inherit.text_size, Passed { value: 14.0, set: true });
@@ -562,12 +582,13 @@ mod tests {
         assert_eq!(child.inherited, vec!["color"]);
     }
 
-    /// Every computed field, with a change of it from `NONE` (the field alone differs), and whether it is a layout field
-    /// (ADR 0064). The table lists the 24 fields of `Computed`; `layout_eq` names each one, so a new field is classified there.
+    /// Every computed field, with a change of it from `NONE` (the field alone differs), and whether it is a layout
+    /// field (ADR 0064). The table lists the 25 fields of `Computed`; `layout_eq` names each one, so a new field is
+    /// classified there.
     #[test]
     fn layout_eq_tells_layout_fields_from_paint_fields_for_every_field() {
         type Change = fn(&mut Computed);
-        let table: [(&str, Change, bool); 24] = [
+        let table: [(&str, Change, bool); 25] = [
             ("padding", |c| c.padding[2] = 3.0, true),
             ("margin", |c| c.margin[1] = 3.0, true),
             ("gap", |c| c.gap = 3.0, true),
@@ -587,6 +608,7 @@ mod tests {
             ("radius", |c| c.radius = 4.0, false),
             ("text_size", |c| c.text_size = 20.0, true),
             ("font_weight", |c| c.font_weight = 700, true),
+            ("font", |c| c.font = Some("Kachel Mono"), true),
             ("opacity", |c| c.opacity = 0.5, false),
             ("translate", |c| c.translate = [3.0, 0.0], false),
             ("scale", |c| c.scale = 0.5, false),
@@ -709,5 +731,36 @@ mod effective_tests {
             Some(0.0),
             "starting wins over hover"
         );
+    }
+
+    /// A font is set and inherited like a color (M7-13, ADR 0079): a child takes the family its parent sets, and lists
+    /// it as inherited. An empty name is set too: the bundled font, which the children inherit as a set value.
+    #[test]
+    fn a_font_is_inherited_like_a_color() {
+        let parent = fold(
+            Computed { font: Some("Kachel Mono"), ..NONE },
+            Inherit::default(),
+            OwnText { font: true, ..OwnText::default() },
+        );
+        assert_eq!(parent.inherited, Vec::<&str>::new());
+        assert_eq!(parent.inherit.font, Passed { value: Some("Kachel Mono"), set: true });
+        let child = fold(NONE, parent.inherit, OwnText::default());
+        assert_eq!(child.computed.font, Some("Kachel Mono"));
+        assert_eq!(child.inherited, vec!["font"]);
+        let own =
+            fold(Computed { font: Some(""), ..NONE }, parent.inherit, OwnText { font: true, ..OwnText::default() });
+        assert_eq!(own.computed.font, Some(""), "an empty name is the bundled font, and it wins over the parent's");
+        assert_eq!(own.inherited, Vec::<&str>::new());
+        let grandchild = fold(NONE, own.inherit, OwnText::default());
+        assert_eq!(grandchild.computed.font, Some(""), "the bundled font is passed on as set");
+        assert_eq!(grandchild.inherited, vec!["font"]);
+    }
+
+    /// A child with no font of its own and no parent that sets one has no font (None): the bundled font, not listed.
+    #[test]
+    fn a_font_no_one_sets_is_none_and_not_listed() {
+        let child = fold(NONE, Inherit::default(), OwnText::default());
+        assert_eq!(child.computed.font, None);
+        assert!(child.inherited.is_empty());
     }
 }

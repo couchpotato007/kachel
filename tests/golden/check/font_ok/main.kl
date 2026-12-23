@@ -1,0 +1,6 @@
+-- A program with fonts that the project has: no warning, and the font is inherited by its children (M7-13, ADR 0079).
+component Mono()
+  Column { font = "Kachel Mono",
+    Text { text = "a" },
+    Text { text = "b", weight = 700 } }
+end

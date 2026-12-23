@@ -8,6 +8,7 @@ calloop = "0.14"
 kachel-diag = { path = "../kachel-diag" }
 kachel-ir = { path = "../kachel-ir" }
 kachel-image = { path = "../kachel-image" }
+kachel-font = { path = "../kachel-font" }
 kachel-render = { path = "../kachel-render" }
 kachel-shader = { path = "../kachel-shader" }
 niri-ipc = "26.4"

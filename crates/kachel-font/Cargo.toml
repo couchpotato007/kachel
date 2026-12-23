@@ -1,0 +1,11 @@
+[package]
+name = "kachel-font"
+version = "0.1.0"
+edition = "2021"
+
+# The catalogue of the project's fonts (M7-13, ADR 0079): the faces of `fonts/*.ttf` and `fonts/*.otf`, found by family name
+# and weight. Only the names, the weight and the style of a face are read here; the renderer loads the file of the face it
+# draws. Checker and renderer read the same directory with the same function, so what is checked is what is drawn.
+[dependencies]
+kachel-diag = { path = "../kachel-diag" }
+ttf-parser = "0.25"

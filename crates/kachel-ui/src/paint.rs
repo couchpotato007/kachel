@@ -16,6 +16,7 @@ use kachel_render::paint::ShaderValue;
 use kachel_shader::Compiled;
 use serde_json::{json, Value as Json};
 
+use crate::fonts::Fonts;
 use crate::look::Plain;
 use crate::motion::mix;
 
@@ -47,19 +48,29 @@ pub type Shaders = BTreeMap<(String, kachel_shader::Use), Arc<Compiled>>;
 pub struct Assets {
     pub shaders: Shaders,
     pub images: RefCell<Images>,
+    /// The fonts of the project's `fonts/` directory (M7-13, ADR 0079), shared by the looks of its nodes.
+    pub fonts: Fonts,
 }
 
 impl Assets {
     /// The assets of a program: its compiled shaders, and the loader of its pictures with the ones the checker read.
     pub fn of(program: &Program) -> Assets {
         let images = Images::new(program.root_dir.clone(), &program.images);
-        Assets { shaders: program.shaders.clone(), images: RefCell::new(images) }
+        Assets {
+            shaders: program.shaders.clone(),
+            images: RefCell::new(images),
+            fonts: Fonts::of(program.fonts.as_ref(), &program.unknown_fonts),
+        }
     }
 }
 
 impl Default for Assets {
     fn default() -> Assets {
-        Assets { shaders: Shaders::new(), images: RefCell::new(Images::new(PathBuf::new(), &BTreeMap::new())) }
+        Assets {
+            shaders: Shaders::new(),
+            images: RefCell::new(Images::new(PathBuf::new(), &BTreeMap::new())),
+            fonts: Fonts::default(),
+        }
     }
 }
 

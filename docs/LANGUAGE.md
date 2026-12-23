@@ -739,7 +739,7 @@ end
 | `Popup`, `Panel` | the `surfaces` guide | any, a surface of its own |
 
 Every element takes the same optional props (the `styles` guide): `on_click`, `on_hover`, `on_key`, `id`; spacing, sizes and flex
-factors as lengths and ints; the inherited text values `color`, `size` and `weight`; `paint: [Paint]`, `radius`, `opacity` and
+factors as lengths and ints; the inherited text values `color`, `size`, `weight` and `font`; `paint: [Paint]`, `radius`, `opacity` and
 transforms; and the blocks `hover`, `pressed`, `starting` and `exiting`. A button is a component on `Box`. No two elements of a
 surface share an `id` (W0015). A prop the element does not have is `E0306`.
 

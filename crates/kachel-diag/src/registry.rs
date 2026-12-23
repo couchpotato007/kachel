@@ -3082,6 +3082,38 @@ Corrected: put the file in the project, or give the path of a file that exists. 
 the program is checked (E0336), and a broken file is an error there, not this warning.
 ",
     },
+    CodeInfo {
+        code: "W0018",
+        title: "unknown font",
+        explain: "\
+W0018: the font `NAME` is not in the project
+
+`font = \"NAME\"` names a family of the project's `fonts/` directory: the family name that a font file has (TTF or OTF,
+compared without regard to case). A name that no face there has is this warning, at the literal, with the similar names of the
+project when there are some. The bundled font is used instead, and the run goes on. The empty name `font = \"\"` is the bundled
+font and gives no warning. A name that is computed while the program runs is warned about on stderr once per name (the same
+text), when it is first used.
+
+Wrong: `Text { text = \"a\", font = \"Kachel Mnoo\" }` in a project whose `fonts/` has a face of \"Kachel Mono\".
+
+Corrected: write the family name of the file, `Text { text = \"a\", font = \"Kachel Mono\" }`, or copy the font file into `fonts/`.
+",
+    },
+    CodeInfo {
+        code: "W0019",
+        title: "a font file that cannot be read",
+        explain: "\
+W0019: the font file `fonts/NAME` cannot be used
+
+A file in `fonts/` (TTF or OTF) is read for its family name, weight and style. A file that is not a font, or is broken, gives this
+warning once, at the start of the file, with the reason. The other faces stay usable, and `check` does not fail. The directory is
+read only when the program uses `font`: a program without `font` reads nothing there.
+
+Wrong: `fonts/mono.ttf` is a text file that was saved with the wrong extension.
+
+Corrected: put the font file itself in `fonts/`, or remove the file. A collection (.ttc) is not read.
+",
+    },
 ];
 
 /// The registry entry for `code`, if the code is defined.

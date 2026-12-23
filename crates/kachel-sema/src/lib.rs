@@ -6,6 +6,7 @@
 mod check;
 pub mod elements;
 mod exhaust;
+mod fonts;
 mod images;
 mod load;
 mod nodes;
@@ -13,6 +14,7 @@ pub mod query;
 mod shaders;
 mod types;
 
+use fonts::FontFiles;
 use images::ImageFiles;
 use kachel_diag::{span_of, Diagnostic, Label, Severity};
 use kachel_std::{JsonOp, Native};
@@ -304,6 +306,11 @@ pub struct Analysis {
     pub shaders: BTreeMap<(String, kachel_shader::Use), Arc<kachel_shader::Compiled>>,
     /// The pictures of the fixed `Image` paths that passed, by the path as written (M7, ADR 0079, #175).
     pub images: BTreeMap<String, kachel_image::Source>,
+    /// The fonts of the project's `fonts/` directory, when a program uses `font` (M7-13, ADR 0079): a run finds its
+    /// faces here.
+    pub fonts: Option<kachel_font::Catalogue>,
+    /// The literal font names that no face of the project has, which the checker warned about (W0018).
+    pub unknown_fonts: Vec<String>,
     /// The project root: the directory that relative paths of `Shader` and `Image` are relative to (#175).
     pub root_dir: PathBuf,
     /// The packages that were checked, dependencies before the packages that import them.
@@ -353,6 +360,7 @@ fn analyze_roots(args: &[Arg], std_roots: &[&str]) -> io::Result<Analysis> {
     // The shader files are read and checked once for the whole analysis (M7, ADR 0079).
     let shader_files = RefCell::new(ShaderFiles::default());
     let image_files = RefCell::new(ImageFiles::default());
+    let font_files = RefCell::new(FontFiles::default());
     let files_checked = pkgs.iter().filter(|p| !p.std).map(|p| p.files.len()).sum();
     let root_dir = loaded.roots.first().map(|&r| pkgs[r].root_dir.clone()).unwrap_or_default();
 
@@ -467,6 +475,7 @@ fn analyze_roots(args: &[Arg], std_roots: &[&str]) -> io::Result<Analysis> {
             intrinsics: &intrinsics,
             shaders: &shader_files,
             images: &image_files,
+            fonts: &font_files,
             shader_root: &package.root_dir,
             shader_root_display: &package.root_display,
         });
@@ -512,10 +521,30 @@ fn analyze_roots(args: &[Arg], std_roots: &[&str]) -> io::Result<Analysis> {
     let root = loaded.roots.first().and_then(|&r| checked_index[r]);
     let shader_files = shader_files.into_inner();
     diagnostics.extend(shader_files.diags.iter().cloned());
+    let (font_catalogue, unknown_fonts) = font_files.into_inner().into_parts();
+    // W0019 (M7-13): a file of `fonts/` that cannot be read as a font, once per file, at the start of the file.
+    for broken in font_catalogue.iter().flat_map(|catalogue| catalogue.broken()) {
+        diagnostics.push(Diagnostic {
+            code: "W0019".into(),
+            severity: Severity::Warning,
+            message: format!(
+                "the font file `{}` cannot be used: {}",
+                fonts::display_path(&broken.file).display(),
+                broken.reason
+            ),
+            file: fonts::display_path(&broken.file).display().to_string(),
+            span: span_of("", 0..0),
+            labels: vec![],
+            notes: vec![],
+            fixes: vec![],
+        });
+    }
     Ok(Analysis {
         diagnostics,
         shaders: shader_files.compiled(),
         images: image_files.into_inner().decoded(),
+        fonts: font_catalogue,
+        unknown_fonts,
         root_dir,
         packages: checked,
         root,

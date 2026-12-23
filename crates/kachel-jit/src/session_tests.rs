@@ -306,6 +306,8 @@ fn signal_program() -> Program {
         functions,
         global_count: 0,
         inits: Vec::new(),
+        fonts: None,
+        unknown_fonts: Vec::new(),
         main: None,
         enums: Vec::new(),
         tests: Vec::new(),
