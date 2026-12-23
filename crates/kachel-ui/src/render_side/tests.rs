@@ -2001,6 +2001,60 @@ fn with_effect_bar(name: &str, program: &str, check: impl FnOnce(&mut Shell<'_, 
     let _ = fs::remove_dir_all(&dir);
 }
 
+/// A bar with a picture of an SVG whose width glides on hover, from 40 px to 120 px in 200 ms (M7-11).
+const SVG_GLIDE_PROGRAM: &str = r#"import "kachel/shell"
+
+component Bar({output})
+  Box { id = "pic", width = 40px, height = 30px, paint = [Image("pic.svg")],
+    hover = { width = 120px ~ Linear(200ms) } }
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 60px}, Bar {output = "HEADLESS-1"})
+end
+"#;
+
+/// `with_effect_bar` for a program that shows `pic.svg` next to `main.kl`.
+fn with_svg_bar(name: &str, program: &str, check: impl FnOnce(&mut Shell<'_, '_, Headless>)) {
+    let dir = std::env::temp_dir().join(format!("kachel-svg-{name}-{}", std::process::id()));
+    fs::create_dir_all(&dir).expect("a directory");
+    let file = dir.join("main.kl");
+    fs::write(&file, program).expect("the program is written");
+    let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><circle cx="5" cy="5" r="4" fill="#ff0000"/></svg>"##;
+    fs::write(dir.join("pic.svg"), svg).expect("the picture is written");
+    with_program_on(std::slice::from_ref(&file), FAKE, Headless::default(), check);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// The width of the picture the surface draws, if it draws one.
+fn drawn_picture_width(list: &DrawList) -> Option<u32> {
+    list.commands.iter().find_map(|command| match command {
+        kachel_render::paint::Command::Image { picture, .. } => Some(picture.width),
+        _ => None,
+    })
+}
+
+/// A picture of an SVG that glides its width makes a raster at the start and few while it glides (at most one per time
+/// its shown side doubles), and one at the size it rests at (M7-11, ADR 0079). The rasters follow the shown size.
+#[test]
+fn an_svg_picture_that_glides_its_width_makes_few_rasters() {
+    with_svg_bar("glide", SVG_GLIDE_PROGRAM, |shell| {
+        let pic = shell.render.open[0].view.root().expect("a frame").children[0].bounds;
+        assert_eq!(shell.render.open[0].view.rasters_made(), 1, "the first frame makes the raster");
+        assert_eq!(drawn_picture_width(shell.render.open[0].view.list().expect("a frame")), Some(40));
+        pointer_to(shell, pic.x + pic.w / 2.0, pic.y + pic.h / 2.0);
+        let before = shell.render.open[0].view.rasters_made();
+        // 25 frames of 10 ms: the glide takes 200 ms of them, the rest is at rest at 120 px.
+        for _ in 0..25 {
+            advance_and_draw(shell, 10);
+        }
+        let during = shell.render.open[0].view.rasters_made() - before;
+        assert!(during <= 3, "a glide of 25 frames makes {during} rasters");
+        assert!(during >= 1, "the size at rest is rastered");
+        assert_eq!(drawn_picture_width(shell.render.open[0].view.list().expect("a frame")), Some(120));
+    });
+}
+
 /// The effect of the first command of `list` and its content layer, if the list starts with an effect (#174).
 fn first_effect(list: &DrawList) -> Option<(std::sync::Arc<kachel_render::paint::Layer>, Vec<u8>)> {
     list.commands.iter().find_map(|command| match command {

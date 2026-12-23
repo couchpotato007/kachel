@@ -118,10 +118,10 @@ pub fn check_blocks(label: &str, text: &str, dir: &std::path::Path) -> Vec<Strin
     let mut written: Vec<String> = Vec::new();
     for block in &blocks {
         let words: Vec<&str> = block.info.split_whitespace().collect();
-        // A `png file=NAME from=PATH` block copies the picture PATH of the repository (relative to its root) to NAME,
-        // so that `Image("NAME")` finds it (M7-10). A guide has no picture of its own, so it names one of a golden
-        // case.
-        if words.first() == Some(&"png") {
+        // A `png file=NAME from=PATH` (or `svg`, M7-11) block copies the picture PATH of the repository (relative to
+        // its root) to NAME, so that `Image("NAME")` finds it (M7-10). A guide has no picture of its own, so it names
+        // one of a golden case.
+        if matches!(words.first(), Some(&"png") | Some(&"svg")) {
             let name = words.iter().find_map(|w| w.strip_prefix("file="));
             let from = words.iter().find_map(|w| w.strip_prefix("from="));
             let (Some(name), Some(from)) = (name, from) else {

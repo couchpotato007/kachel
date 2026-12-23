@@ -7,3 +7,4 @@ edition = "2021"
 # and the renderer decodes a computed one with the same function, so what is checked is what is drawn.
 [dependencies]
 png = "0.18"
+resvg = { version = "0.51", default-features = false }

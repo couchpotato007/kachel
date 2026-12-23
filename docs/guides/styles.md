@@ -240,9 +240,9 @@ fn effect(in: Input, p: Params) -> vec4f {
 
 ### Images
 
-`Image(PATH)`, or `Image(PATH, {slice = LENGTH, fit = FIT})`, draws a PNG file in the box, as one entry of the paint
-stack (M7, ADR 0079, #175). PATH is relative to the project root, as for `Shader`. A picture never sets the size of its
-element: the box is the element's, and the picture is drawn in it.
+`Image(PATH)`, or `Image(PATH, {slice = LENGTH, fit = FIT})`, draws a PNG or an SVG file in the box, as one entry of the
+paint stack (M7, ADR 0079, #175, #176). PATH is relative to the project root, as for `Shader`. A picture never sets the
+size of its element: the box is the element's, and the picture is drawn in it.
 
 ```kachel check
 component Pictures()
@@ -260,6 +260,22 @@ end
 ```png file=frame.png from=tests/golden/render/images/frame.png
 ```
 
+An SVG is drawn at the size it is shown, so it stays sharp at every size and scale. Its natural size is its `width` and
+`height`, or its view box:
+
+```kachel check
+component Vectors()
+  Row {
+    gap = 8px,
+    Box { width = 48px, height = 48px, paint = [Image("icon.svg")] },
+    Box { width = 48px, height = 48px, radius = 8px, paint = [Fill(#1e293bff), Image("icon.svg", {fit = Cover})] },
+  }
+end
+```
+
+```svg file=icon.svg from=tests/golden/render/svg_images/icon.svg
+```
+
 - `fit` places the picture in the box: `Stretch` (the default) covers the whole box, `Contain` draws the largest centred
   part with the picture's own ratio, and `Cover` the smallest part with that ratio that fills the box, cut at its edges.
   `Stretch` is also a variant of `Align`; as the value of `fit` it is the variant of `Fit`.
@@ -268,7 +284,12 @@ end
   picture is reduced to that half. With a slice `fit` has no effect.
 - The corners of the box are rounded by its `radius`, and the opacity of the element applies to the picture.
 - A picture is drawn with its mip levels, so a picture drawn much smaller than it is averages its pixels instead of
-  shimmering. Every PNG colour type and bit depth is read; a file that is not PNG is not a picture yet.
+  shimmering. Every PNG colour type and bit depth is read. The format is found from the content, not the name: a PNG is
+  read as pixels, and a file whose text starts with `<` is an SVG.
+- An SVG is rasterised by `resvg` at the size it is shown in device pixels, so it is sharp at scale 2 too. While its
+  size glides it is stretched, and it is made again when the size rests, or when a side is over twice the raster's. An
+  SVG reads no other file and no network: an `<image>` in it is not drawn. `<text>` draws nothing, as an SVG has no
+  font. The scene shows the natural size of an SVG in logical pixels, `size` as decimals.
 - A string literal in `Image(...)` without interpolation is a fixed path: it is read when the program is checked, and a
   missing, unreadable or broken file is E0336 at the literal, with the reason. Any other string is a computed path: it is
   read the first time the picture is drawn, from the project root or as an absolute path. A picture that cannot be read
@@ -277,8 +298,9 @@ end
   path cross-fades. Under Reduce Motion the slice jumps.
 - The scene shows a picture as `{"Image": {"file", "fit", "slice", "size", "state"}}`, with `size` the picture's own size
   in pixels once it is read and `state` `ready` or `failed`.
-- E0332: `Image` has no option of that name. E0336: a fixed picture cannot be read. E0339: the call is not written as
-  `Image(PATH)` or `Image(PATH, {...})` with a record literal of options.
+- E0332: `Image` has no option of that name. E0336: a fixed picture cannot be read (a broken SVG is `broken SVG image`,
+  with the parser's reason). E0339: the call is not written as `Image(PATH)` or `Image(PATH, {...})` with a record
+  literal of options.
 
 ## Opacity and transforms
 

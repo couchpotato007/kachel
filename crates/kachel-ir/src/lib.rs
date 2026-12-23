@@ -85,7 +85,7 @@ pub struct Program {
     pub shaders: std::collections::BTreeMap<(String, kachel_shader::Use), std::sync::Arc<kachel_shader::Compiled>>,
     /// The pictures of the fixed paths of `Image(PATH)` that passed (M7, ADR 0079, #175), by the path as written. A run
     /// draws them and reads no file of its own for these paths.
-    pub images: std::collections::BTreeMap<String, std::sync::Arc<kachel_image::Picture>>,
+    pub images: std::collections::BTreeMap<String, kachel_image::Source>,
     /// The project root, the directory that a computed `Image` path is relative to (#175).
     pub root_dir: std::path::PathBuf,
 }

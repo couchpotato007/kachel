@@ -246,12 +246,13 @@ pub fn layer_json(item: &PaintItem) -> Json {
 /// picture's own size in pixels once it is known (a ready picture), and `state` `ready` or `failed`.
 pub fn image_json(path: &str, state: &State, fit: Fit, slice: f32) -> Json {
     let (size, state) = match state {
-        State::Ready(picture) => (Some([picture.width, picture.height]), "ready"),
+        State::Ready(kachel_image::Source::Raster(picture)) => (Some(json!([picture.width, picture.height])), "ready"),
+        State::Ready(kachel_image::Source::Vector(vector)) => (Some(json!([vector.width, vector.height])), "ready"),
         State::Failed(_) => (None, "failed"),
     };
     let mut image = json!({"file": path, "fit": fit.name(), "slice": slice, "state": state});
     if let Some(size) = size {
-        image["size"] = json!(size);
+        image["size"] = size;
     }
     json!({"Image": image})
 }
@@ -523,7 +524,7 @@ mod tests {
     fn image_json_shows_the_size_only_of_a_ready_picture() {
         use super::image_json;
         use kachel_image::{Fit, State};
-        let ready = State::Ready(std::sync::Arc::new(kachel_image::decode(&tiny_png()).expect("a picture")));
+        let ready = State::Ready(kachel_image::decode(&tiny_png()).expect("a picture"));
         let shown = image_json("ok.png", &ready, Fit::Contain, 2.0);
         assert_eq!(shown["Image"]["size"], serde_json::json!([1, 1]));
         assert_eq!(shown["Image"]["fit"], "Contain");

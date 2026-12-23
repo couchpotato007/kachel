@@ -15,10 +15,11 @@ pub(crate) struct ImagePiece {
 /// pixels). Without `slice` the picture is one piece, placed by `fit`: `Stretch` covers the box, `Contain` is the
 /// largest centred part with the picture's ratio, `Cover` the smallest part with that ratio that fills the box, where
 /// the picture is cut to the box. With `slice` (> 0) the picture is nine pieces, and `fit` has no effect: the corners
-/// keep `slice` logical pixels on the surface and `slice` picture pixels in the source, the edges are stretched along
-/// one axis and the middle along both. A slice over half of the box or of the picture is reduced to that half, per
-/// axis. Pieces with an empty side are left out.
-pub(crate) fn pieces(bx: [f32; 4], picture: (u32, u32), fit: Fit, slice: f32) -> Vec<ImagePiece> {
+/// keep `slice` logical pixels on the surface and `slice * unit` picture pixels in the source, the edges are stretched
+/// along one axis and the middle along both. `unit` is the picture's pixels per logical pixel of the source (1 for a
+/// PNG, the device scale for an SVG rastered at the device size). A slice over half of the box or of the picture is
+/// reduced to that half, per axis. Pieces with an empty side are left out.
+pub(crate) fn pieces(bx: [f32; 4], picture: (u32, u32), fit: Fit, slice: f32, unit: f32) -> Vec<ImagePiece> {
     let [x, y, w, h] = bx;
     let (pw, ph) = (picture.0 as f32, picture.1 as f32);
     if w <= 0.0 || h <= 0.0 || pw <= 0.0 || ph <= 0.0 {
@@ -26,9 +27,11 @@ pub(crate) fn pieces(bx: [f32; 4], picture: (u32, u32), fit: Fit, slice: f32) ->
     }
     let slice = slice.max(0.0);
     if slice > 0.0 {
-        // Screen corners and source corners, per axis: `slice`, at most half of the box or of the picture.
+        // Screen corners and source corners, per axis: `slice` on the screen, `slice * unit` in the source, at most
+        // half of the box or of the picture.
         let (cx, cy) = (slice.min(w / 2.0), slice.min(h / 2.0));
-        let (sx, sy) = (slice.min(pw / 2.0), slice.min(ph / 2.0));
+        let source = slice * unit.max(0.0);
+        let (sx, sy) = (source.min(pw / 2.0), source.min(ph / 2.0));
         let xs = [x, x + cx, x + w - cx, x + w];
         let ys = [y, y + cy, y + h - cy, y + h];
         let us = [0.0, sx, pw - sx, pw];
@@ -101,10 +104,15 @@ mod tests {
 
     const BOX: [f32; 4] = [10.0, 20.0, 40.0, 30.0];
 
+    /// `pieces` of a PNG, whose picture pixels are its logical units (`unit` 1).
+    fn pieces_px(bx: [f32; 4], picture: (u32, u32), fit: Fit, slice: f32) -> Vec<ImagePiece> {
+        pieces(bx, picture, fit, slice, 1.0)
+    }
+
     /// Stretch covers the whole box with the whole picture.
     #[test]
     fn stretch_is_the_whole_picture_in_the_whole_box() {
-        assert_eq!(pieces(BOX, (4, 2), Fit::Stretch, 0.0), [ImagePiece { dst: BOX, src: [0.0, 0.0, 4.0, 2.0] }]);
+        assert_eq!(pieces_px(BOX, (4, 2), Fit::Stretch, 0.0), [ImagePiece { dst: BOX, src: [0.0, 0.0, 4.0, 2.0] }]);
     }
 
     /// Contain is the largest centred part with the picture's ratio: a 4 x 2 picture in a 40 x 30 box is 40 x 20,
@@ -112,7 +120,7 @@ mod tests {
     #[test]
     fn contain_is_the_largest_centred_part_with_the_ratio() {
         assert_eq!(
-            pieces(BOX, (4, 2), Fit::Contain, 0.0),
+            pieces_px(BOX, (4, 2), Fit::Contain, 0.0),
             [ImagePiece { dst: [10.0, 25.0, 40.0, 20.0], src: [0.0, 0.0, 4.0, 2.0] }]
         );
     }
@@ -122,7 +130,7 @@ mod tests {
     #[test]
     fn cover_cuts_the_picture_to_the_box() {
         let shown = 8.0 / 3.0;
-        let got = pieces(BOX, (4, 2), Fit::Cover, 0.0);
+        let got = pieces_px(BOX, (4, 2), Fit::Cover, 0.0);
         assert_eq!(got.len(), 1);
         assert_eq!(got[0].dst, BOX);
         let src = got[0].src;
@@ -134,7 +142,7 @@ mod tests {
     /// the middle along both.
     #[test]
     fn nine_slices_keep_the_corners_and_stretch_the_rest() {
-        let got = pieces([0.0, 0.0, 20.0, 10.0], (10, 8), Fit::Stretch, 2.0);
+        let got = pieces_px([0.0, 0.0, 20.0, 10.0], (10, 8), Fit::Stretch, 2.0);
         assert_eq!(got.len(), 9);
         let corner_tl = ImagePiece { dst: [0.0, 0.0, 2.0, 2.0], src: [0.0, 0.0, 2.0, 2.0] };
         let corner_br = ImagePiece { dst: [18.0, 8.0, 2.0, 2.0], src: [8.0, 6.0, 2.0, 2.0] };
@@ -148,15 +156,15 @@ mod tests {
     /// `fit` has no effect with a slice: the same nine pieces for every fit.
     #[test]
     fn fit_has_no_effect_with_a_slice() {
-        let stretch = pieces(BOX, (10, 8), Fit::Stretch, 3.0);
-        assert_eq!(pieces(BOX, (10, 8), Fit::Contain, 3.0), stretch);
-        assert_eq!(pieces(BOX, (10, 8), Fit::Cover, 3.0), stretch);
+        let stretch = pieces_px(BOX, (10, 8), Fit::Stretch, 3.0);
+        assert_eq!(pieces_px(BOX, (10, 8), Fit::Contain, 3.0), stretch);
+        assert_eq!(pieces_px(BOX, (10, 8), Fit::Cover, 3.0), stretch);
     }
 
     /// A slice over half of the box is reduced to that half, and one over half of the picture to its half, per axis.
     #[test]
     fn a_slice_over_half_of_the_box_or_the_picture_is_reduced_to_that_half() {
-        let got = pieces([0.0, 0.0, 8.0, 40.0], (6, 40), Fit::Stretch, 5.0);
+        let got = pieces_px([0.0, 0.0, 8.0, 40.0], (6, 40), Fit::Stretch, 5.0);
         let corner = got.iter().find(|p| p.dst[0] == 0.0 && p.dst[1] == 0.0).expect("the top left corner");
         assert_eq!(corner.dst, [0.0, 0.0, 4.0, 5.0], "the width is half of the box, the height is the slice");
         assert_eq!(corner.src, [0.0, 0.0, 3.0, 5.0], "the width is half of the picture, the height is the slice");
@@ -165,8 +173,8 @@ mod tests {
     /// Empty boxes and empty pictures draw nothing.
     #[test]
     fn an_empty_box_or_picture_has_no_pieces() {
-        assert!(pieces([0.0, 0.0, 0.0, 5.0], (4, 4), Fit::Stretch, 0.0).is_empty());
-        assert!(pieces(BOX, (0, 4), Fit::Cover, 2.0).is_empty());
+        assert!(pieces_px([0.0, 0.0, 0.0, 5.0], (4, 4), Fit::Stretch, 0.0).is_empty());
+        assert!(pieces_px(BOX, (0, 4), Fit::Cover, 2.0).is_empty());
     }
 
     /// The mip levels halve both sides down to 1 x 1, and each pixel is the premultiplied average of the 2 x 2 above
@@ -189,5 +197,15 @@ mod tests {
         let levels = mip_levels(3, 1, &pixels);
         let sizes: Vec<(u32, u32)> = levels.iter().map(|(w, h, _)| (*w, *h)).collect();
         assert_eq!(sizes, [(3, 1), (1, 1)]);
+    }
+
+    /// The source of a slice is `slice * unit` picture pixels, and the screen corners stay `slice` logical pixels: a
+    /// picture rastered at the device scale 2 (`unit` 2) has corners of 2 logical pixels that are 4 pixels of the
+    /// raster.
+    #[test]
+    fn the_source_slice_is_the_slice_times_the_unit() {
+        let got = pieces([0.0, 0.0, 20.0, 10.0], (20, 16), Fit::Stretch, 2.0, 2.0);
+        let corner_tl = ImagePiece { dst: [0.0, 0.0, 2.0, 2.0], src: [0.0, 0.0, 4.0, 4.0] };
+        assert!(got.contains(&corner_tl), "{corner_tl:?} is one of {got:?}");
     }
 }

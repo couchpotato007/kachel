@@ -1,0 +1,27 @@
+-- Vector images at scale 2 (M7-11, ADR 0079): an `Image` of an SVG is rasterised at the size it is shown, so each box draws its
+-- picture sharp at its own size. The icon has a gradient, a clip path, a transform and a stroke. The first row shows it in
+-- three fits: `Stretch`, `Contain` and `Cover`. The second row shows it in a box of 120 px and in one of 40 px, so two rasters
+-- of different sizes. The third row shows a frame of nine slices of 6 px. Each painted box has an id.
+component Vectors()
+  Box {
+    width = 300px, height = 240px,
+
+    -- The first row: the three fits.
+    Box { id = "stretch", place = TopLeft, x = 10px, y = 10px, width = 80px, height = 60px,
+      paint = [Image("icon.svg")] },
+    Box { id = "contain", place = TopLeft, x = 100px, y = 10px, width = 80px, height = 40px,
+      paint = [Fill(#1e293bff), Image("icon.svg", {fit = Contain})] },
+    Box { id = "cover", place = TopLeft, x = 190px, y = 10px, width = 80px, height = 40px,
+      paint = [Fill(#1e293bff), Image("icon.svg", {fit = Cover})] },
+
+    -- The second row: the same icon at two sizes.
+    Box { id = "large", place = TopLeft, x = 10px, y = 90px, width = 120px, height = 120px,
+      paint = [Image("icon.svg")] },
+    Box { id = "small", place = TopLeft, x = 150px, y = 90px, width = 40px, height = 40px,
+      paint = [Image("icon.svg")] },
+
+    -- The third row: nine slices of an SVG frame.
+    Box { id = "frame", place = TopLeft, x = 200px, y = 90px, width = 90px, height = 60px,
+      paint = [Image("frame.svg", {slice = 6px})] },
+  }
+end

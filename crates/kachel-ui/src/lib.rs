@@ -43,6 +43,7 @@ use look::Look;
 use paint::PaintItem;
 use paint_nodes::*;
 mod positioner;
+mod raster;
 mod reload;
 mod render_side;
 mod render_tree;

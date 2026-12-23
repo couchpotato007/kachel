@@ -1306,10 +1306,11 @@ E0336: a shader or image file cannot be read
 missing, unreadable, or not UTF-8: the reason follows the message, and the error is at the path. The call still has
 the type `Paint`, so the rest of the program is checked.
 
-`Image(PATH)` names a PNG file the same way (#175). The reason is one of: the file is missing; the file cannot be read;
-not a PNG image (the content is not a PNG, whatever the name says); broken PNG image, with the decoder's reason (a cut
-or corrupt file). A path that is a string literal is read by `check`; a computed path is read when it is first shown,
-and then a failure shows an empty paint.
+`Image(PATH)` names a PNG or SVG file the same way (#175, #176). The reason is one of: the file is missing; the file cannot
+be read; not a PNG or SVG image (the content is neither a PNG nor an SVG, whatever the name says); broken PNG image, with the
+decoder's reason (a cut or corrupt file); broken SVG image, with the parser's reason (an SVG that is not well-formed). A
+path that is a string literal is read by `check`; a computed path is read when it is first shown, and then a failure
+shows an empty paint.
 
 Wrong: `gloss.wgsl` is not in the project.
 

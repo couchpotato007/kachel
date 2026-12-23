@@ -303,7 +303,7 @@ pub struct Analysis {
     /// The shader files that passed, by the path as written in `Shader(PATH)` (M7, ADR 0079).
     pub shaders: BTreeMap<(String, kachel_shader::Use), Arc<kachel_shader::Compiled>>,
     /// The pictures of the fixed `Image` paths that passed, by the path as written (M7, ADR 0079, #175).
-    pub images: BTreeMap<String, Arc<kachel_image::Picture>>,
+    pub images: BTreeMap<String, kachel_image::Source>,
     /// The project root: the directory that relative paths of `Shader` and `Image` are relative to (#175).
     pub root_dir: PathBuf,
     /// The packages that were checked, dependencies before the packages that import them.

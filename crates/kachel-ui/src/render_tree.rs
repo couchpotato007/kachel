@@ -5,6 +5,7 @@
 //! is the index path from the surface root (`0/2/1`). It holds no program value: the shell takes a handler from the
 //! facts.
 
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
@@ -14,7 +15,8 @@ use kachel_render::{DrawList, FontSystem, Measure, Painter};
 use crate::layout::{lay_out, resolve, set_painted, Laid, LayoutPass};
 use crate::motion::{Animation, Field, Motion, PaintRun, Value};
 use crate::paint::PaintItem;
-use crate::paint_nodes::paint;
+use crate::paint_nodes::paint_with;
+use crate::raster::Rasters;
 use crate::style::{self, Folded, ModifierKind};
 use crate::tree::Handed;
 use crate::{Bounds, Kind, Node};
@@ -56,6 +58,8 @@ pub(crate) struct RenderTree {
     /// Whether the shown frame has a shader that reads the pointer: a move of the pointer draws the surface again
     /// (M7-07).
     reads_pointer: bool,
+    /// The rasters of the SVG pictures the elements show, kept from frame to frame (M7-11).
+    rasters: RefCell<Rasters>,
 }
 
 /// How a frame draws its panel as a texture (M7-05): not at all, with a new layer (`Drawn`), or with the layer of the
@@ -151,6 +155,7 @@ impl RenderTree {
             time: 0.0,
             ticking: false,
             reads_pointer: false,
+            rasters: RefCell::new(Rasters::default()),
         }
     }
 
@@ -181,6 +186,12 @@ impl RenderTree {
     /// moves).
     pub(crate) fn touched(&self) -> usize {
         self.touched
+    }
+
+    /// How many SVG rasters this surface has made (M7-11), for the tests.
+    #[cfg(test)]
+    pub(crate) fn rasters_made(&self) -> usize {
+        self.rasters.borrow().made()
     }
 
     /// The nodes drawn last, `None` before the first frame.
@@ -371,7 +382,8 @@ impl RenderTree {
             };
             painter.set_clock(self.time, self.pointer.at);
             painter.keep_effects(self.shown_effects());
-            paint(&node, &mut painter);
+            paint_with(&node, &mut painter, &mut self.rasters.borrow_mut());
+            self.rasters.borrow_mut().finish_frame();
             let list = painter.finish();
             return Ok(Drawn { node, list, laid, pass, size, layer: None, texture: TextureUse::None });
         }
@@ -381,9 +393,11 @@ impl RenderTree {
         let slide = node.folded.as_ref().map_or([0.0, 0.0], |folded| folded.computed.translate);
         let pointer = self.pointer.at.map(|(x, y)| (x - slide[0], y - slide[1]));
         let kept = self.layer.as_ref().map_or_else(Vec::new, |layer| layer.list.effect_layers());
-        let Some(content) = content_list(&mut node, fonts, size, (self.time, pointer), kept) else {
+        let mut rasters = self.rasters.borrow_mut();
+        let Some(content) = content_list(&mut node, fonts, size, (self.time, pointer), kept, &mut rasters) else {
             return Err(node);
         };
+        rasters.finish_frame();
         let (offset, opacity) = {
             let folded = node.folded.as_ref().expect("a panel that moves as a texture is laid out");
             let [x, y] = folded.computed.translate;
@@ -571,7 +585,7 @@ impl RenderTree {
         }
         self.root = Some(drawn.node);
         self.unshown = None;
-        self.ticking = !self.reduced && drawn.list.draws_time();
+        self.ticking = !self.reduced && (drawn.list.draws_time() || self.rasters.borrow().stretched());
         self.reads_pointer = drawn.list.draws_pointer();
         self.list = Some(drawn.list);
         if let Some(laid) = drawn.laid {
@@ -1060,6 +1074,7 @@ fn content_list(
     size: (f32, f32, f32),
     clock: (f32, Option<(f32, f32)>),
     kept: Vec<Arc<Layer>>,
+    rasters: &mut Rasters,
 ) -> Option<DrawList> {
     let (width, height, scale) = size;
     let folded = node.folded.as_mut()?;
@@ -1070,7 +1085,7 @@ fn content_list(
     let list = Painter::new(fonts, width as u32, height as u32, scale, [0; 4]).map(|mut painter| {
         painter.set_clock(clock.0, clock.1);
         painter.keep_effects(kept);
-        paint(node, &mut painter);
+        paint_with(node, &mut painter, rasters);
         painter.finish()
     });
     if let Some(folded) = node.folded.as_mut() {
