@@ -65,3 +65,19 @@ arithmetic operators want the same type on both sides. The guiding principle ask
 - Inference gets a rule for mixed operands that depends on what is known (the table above); an error there says how to
   annotate.
 - Both execution backends and the generated WGSL implement the same functions; the golden cases compare them within a tolerance.
+
+### Vector forms and noise decided in #190 (M8-06), proposed
+- **The choice of the form.** A function of the table `VECTOR_FORMS` (`kachel-std`) is taken in its vector form when, at a
+  direct call, one of its arguments is known to be a vector of size `n`; the other arguments must then fit that form, and
+  an open one takes its type. Otherwise it is the number form, as before. The checker resolves the call to the form
+  (`Checker::call`, right after the argument types); used as a value, a function is its number form. Calls inside
+  `math.kl` name the form they mean. The forms are private functions of their package (`mix2`, `mix3`, `mix4`), and
+  `min` and `max` have theirs in the prelude (`min_vec2` ...), which programs do not see.
+- **Functions without a number form** (`length`, `normalize`, `distance`, `dot`): the public function is the `Vec2` form,
+  and a call without a known vector is E0344 (`the size of the vector is not known here`), as is the function used as a
+  value. A `float` beside a vector in a call that takes the vector form is E0301, and its note names the form.
+- **`noise(p: Vec2): float`** is value noise: the cell of `p` has four corners, each hashed with `u32` wrapping arithmetic
+  (`corner_hash`, `kachel-rt/src/natives/math.rs`), and the values are mixed with the smoothstep weights of `p` inside the
+  cell. A place that is not finite gives 0. The WGSL of the shader functions (#191) must repeat these steps.
+- The prelude comes first in the global numbering of items, so a new function in it moves the numbers that a `dump` of a dynamic
+  call shows (`interp call 14` became `interp call 20`). The numbers have no meaning outside of one dump.

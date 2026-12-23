@@ -431,6 +431,11 @@ fn analyze_roots(args: &[Arg], std_roots: &[&str], policy: Policy) -> io::Result
     let mut exports = (0..pkgs.len()).map(|_| None).collect::<Vec<_>>();
     // The prelude is loaded with every program; its enums are visible in every other package (SPEC 8).
     let prelude_index = pkgs.iter().position(|p| p.name == kachel_std::PRELUDE_PATH);
+    // The functions with vector forms, each with the index in `exports` of its package (ADR 0084, #190).
+    let vector_forms: Vec<(usize, &'static kachel_std::VectorForms)> = kachel_std::VECTOR_FORMS
+        .iter()
+        .filter_map(|form| Some((pkgs.iter().position(|p| p.name == form.package)?, form)))
+        .collect();
     let mut checked = Vec::new();
     let mut checked_index = vec![None; pkgs.len()];
     // The item ids: each package takes the range after the others in package order.
@@ -498,6 +503,7 @@ fn analyze_roots(args: &[Arg], std_roots: &[&str], policy: Policy) -> io::Result
             imports,
             exports: &exports,
             prelude: prelude_index,
+            vector_forms: &vector_forms,
             base: item_base,
             intrinsics: &intrinsics,
             shaders: &shader_files,

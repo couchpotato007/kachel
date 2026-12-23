@@ -45,3 +45,347 @@ pub fn clamp(x: a, lo: a, hi: a): a where ord a
     x
   end
 end
+
+--- The mix of two numbers: `a` where `t` is 0, `b` where `t` is 1, and between them for the values between. `t` is
+--- not limited to 0 to 1. With vectors (`Vec2`, `Vec3` or `Vec4`) as `a` and `b` the vector form is taken (ADR 0084).
+---
+--- ```kachel run
+--- import "std/math"
+---
+--- pub fn main()
+---   print(math.mix(1.0, 3.0, 0.5))
+--- end
+--- ```
+--- ```output
+--- 2.0
+--- ```
+pub fn mix(a: float, b: float, t: float): float
+  a + (b - a) * t
+end
+
+-- The vector forms of `mix` (ADR 0084, #190); a call takes one of them when `a` or `b` is a vector. Private: the checker
+-- reaches them through the table `VECTOR_FORMS` in `kachel-std`.
+fn mix2(a: Vec2, b: Vec2, t: float): Vec2
+  a + (b - a) * t
+end
+
+fn mix3(a: Vec3, b: Vec3, t: float): Vec3
+  a + (b - a) * t
+end
+
+fn mix4(a: Vec4, b: Vec4, t: float): Vec4
+  a + (b - a) * t
+end
+
+--- The step of `x` at `edge`: 0.0 below `edge`, else 1.0. A vector form takes three vectors (ADR 0084, #190).
+pub fn step(edge: float, x: float): float
+  if x < edge then
+    0.0
+  else
+    1.0
+  end
+end
+
+--- The smooth step of `x` from `lo` (0.0) to `hi` (1.0): 0.0 below `lo`, 1.0 above `hi`, and smooth between them with
+--- the curve `t * t * (3 - 2 t)`. With equal limits it is `step(lo, x)`. A vector form takes three vectors (ADR 0084).
+pub fn smoothstep(lo: float, hi: float, x: float): float
+  if lo == hi then
+    step(lo, x)
+  else
+    let t = clamp((x - lo) / (hi - lo), 0.0, 1.0)
+    t * t * (3.0 - 2.0 * t)
+  end
+end
+
+--- The fractional part of `x`: `x - floor(x)`, so it is from 0 up to 1 also for negative numbers. A vector form takes a
+--- vector (ADR 0084).
+pub fn fract(x: float): float
+  x - floor(x)
+end
+
+--- The length of the vector `v`: `sqrt(v.x * v.x + v.y * v.y)`. This is the `Vec2` form; `Vec3` and `Vec4` work too, as
+--- the vector forms of the same name (ADR 0084).
+pub fn length(v: Vec2): float
+  sqrt(v.x * v.x + v.y * v.y)
+end
+
+--- The vector `v` with the length 1: the same direction. The zero vector stays the zero vector. This is the `Vec2` form;
+--- `Vec3` and `Vec4` work too (ADR 0084).
+pub fn normalize(v: Vec2): Vec2
+  let l = length(v)
+  if l == 0.0 then
+    v
+  else
+    v / l
+  end
+end
+
+--- The distance between the points `a` and `b`: the length of `a - b`. This is the `Vec2` form; `Vec3` and `Vec4` work
+--- too (ADR 0084).
+pub fn distance(a: Vec2, b: Vec2): float
+  length(a - b)
+end
+
+--- The dot product of `a` and `b`: the sum of the products of their components. This is the `Vec2` form; `Vec3` and
+--- `Vec4` work too (ADR 0084).
+pub fn dot(a: Vec2, b: Vec2): float
+  a.x * b.x + a.y * b.y
+end
+
+-- The vector form of `abs` for `Vec2`: per component (ADR 0084, #190).
+fn abs2(v: Vec2): Vec2
+  vec2(fabs(v.x), fabs(v.y))
+end
+
+-- The vector form of `abs` for `Vec3`: per component (ADR 0084, #190).
+fn abs3(v: Vec3): Vec3
+  vec3(fabs(v.x), fabs(v.y), fabs(v.z))
+end
+
+-- The vector form of `abs` for `Vec4`: per component (ADR 0084, #190).
+fn abs4(v: Vec4): Vec4
+  vec4(fabs(v.x), fabs(v.y), fabs(v.z), fabs(v.w))
+end
+
+-- The vector form of `fabs` for `Vec2`: per component (ADR 0084, #190).
+fn fabs2(v: Vec2): Vec2
+  vec2(fabs(v.x), fabs(v.y))
+end
+
+-- The vector form of `fabs` for `Vec3`: per component (ADR 0084, #190).
+fn fabs3(v: Vec3): Vec3
+  vec3(fabs(v.x), fabs(v.y), fabs(v.z))
+end
+
+-- The vector form of `fabs` for `Vec4`: per component (ADR 0084, #190).
+fn fabs4(v: Vec4): Vec4
+  vec4(fabs(v.x), fabs(v.y), fabs(v.z), fabs(v.w))
+end
+
+-- The vector form of `floor` for `Vec2`: per component (ADR 0084, #190).
+fn floor2(v: Vec2): Vec2
+  vec2(floor(v.x), floor(v.y))
+end
+
+-- The vector form of `floor` for `Vec3`: per component (ADR 0084, #190).
+fn floor3(v: Vec3): Vec3
+  vec3(floor(v.x), floor(v.y), floor(v.z))
+end
+
+-- The vector form of `floor` for `Vec4`: per component (ADR 0084, #190).
+fn floor4(v: Vec4): Vec4
+  vec4(floor(v.x), floor(v.y), floor(v.z), floor(v.w))
+end
+
+-- The vector form of `ceil` for `Vec2`: per component (ADR 0084, #190).
+fn ceil2(v: Vec2): Vec2
+  vec2(ceil(v.x), ceil(v.y))
+end
+
+-- The vector form of `ceil` for `Vec3`: per component (ADR 0084, #190).
+fn ceil3(v: Vec3): Vec3
+  vec3(ceil(v.x), ceil(v.y), ceil(v.z))
+end
+
+-- The vector form of `ceil` for `Vec4`: per component (ADR 0084, #190).
+fn ceil4(v: Vec4): Vec4
+  vec4(ceil(v.x), ceil(v.y), ceil(v.z), ceil(v.w))
+end
+
+-- The vector form of `round` for `Vec2`: per component (ADR 0084, #190).
+fn round2(v: Vec2): Vec2
+  vec2(round(v.x), round(v.y))
+end
+
+-- The vector form of `round` for `Vec3`: per component (ADR 0084, #190).
+fn round3(v: Vec3): Vec3
+  vec3(round(v.x), round(v.y), round(v.z))
+end
+
+-- The vector form of `round` for `Vec4`: per component (ADR 0084, #190).
+fn round4(v: Vec4): Vec4
+  vec4(round(v.x), round(v.y), round(v.z), round(v.w))
+end
+
+-- The vector form of `trunc` for `Vec2`: per component (ADR 0084, #190).
+fn trunc2(v: Vec2): Vec2
+  vec2(trunc(v.x), trunc(v.y))
+end
+
+-- The vector form of `trunc` for `Vec3`: per component (ADR 0084, #190).
+fn trunc3(v: Vec3): Vec3
+  vec3(trunc(v.x), trunc(v.y), trunc(v.z))
+end
+
+-- The vector form of `trunc` for `Vec4`: per component (ADR 0084, #190).
+fn trunc4(v: Vec4): Vec4
+  vec4(trunc(v.x), trunc(v.y), trunc(v.z), trunc(v.w))
+end
+
+-- The vector form of `sqrt` for `Vec2`: per component (ADR 0084, #190).
+fn sqrt2(v: Vec2): Vec2
+  vec2(sqrt(v.x), sqrt(v.y))
+end
+
+-- The vector form of `sqrt` for `Vec3`: per component (ADR 0084, #190).
+fn sqrt3(v: Vec3): Vec3
+  vec3(sqrt(v.x), sqrt(v.y), sqrt(v.z))
+end
+
+-- The vector form of `sqrt` for `Vec4`: per component (ADR 0084, #190).
+fn sqrt4(v: Vec4): Vec4
+  vec4(sqrt(v.x), sqrt(v.y), sqrt(v.z), sqrt(v.w))
+end
+
+-- The vector form of `sin` for `Vec2`: per component (ADR 0084, #190).
+fn sin2(v: Vec2): Vec2
+  vec2(sin(v.x), sin(v.y))
+end
+
+-- The vector form of `sin` for `Vec3`: per component (ADR 0084, #190).
+fn sin3(v: Vec3): Vec3
+  vec3(sin(v.x), sin(v.y), sin(v.z))
+end
+
+-- The vector form of `sin` for `Vec4`: per component (ADR 0084, #190).
+fn sin4(v: Vec4): Vec4
+  vec4(sin(v.x), sin(v.y), sin(v.z), sin(v.w))
+end
+
+-- The vector form of `cos` for `Vec2`: per component (ADR 0084, #190).
+fn cos2(v: Vec2): Vec2
+  vec2(cos(v.x), cos(v.y))
+end
+
+-- The vector form of `cos` for `Vec3`: per component (ADR 0084, #190).
+fn cos3(v: Vec3): Vec3
+  vec3(cos(v.x), cos(v.y), cos(v.z))
+end
+
+-- The vector form of `cos` for `Vec4`: per component (ADR 0084, #190).
+fn cos4(v: Vec4): Vec4
+  vec4(cos(v.x), cos(v.y), cos(v.z), cos(v.w))
+end
+
+-- The vector form of `exp` for `Vec2`: per component (ADR 0084, #190).
+fn exp2(v: Vec2): Vec2
+  vec2(exp(v.x), exp(v.y))
+end
+
+-- The vector form of `exp` for `Vec3`: per component (ADR 0084, #190).
+fn exp3(v: Vec3): Vec3
+  vec3(exp(v.x), exp(v.y), exp(v.z))
+end
+
+-- The vector form of `exp` for `Vec4`: per component (ADR 0084, #190).
+fn exp4(v: Vec4): Vec4
+  vec4(exp(v.x), exp(v.y), exp(v.z), exp(v.w))
+end
+
+-- The vector form of `step` for `Vec2`: per component (ADR 0084, #190).
+fn step2(edge: Vec2, x: Vec2): Vec2
+  vec2(step(edge.x, x.x), step(edge.y, x.y))
+end
+
+-- The vector form of `smoothstep` for `Vec2`: per component (ADR 0084, #190).
+fn smoothstep2(lo: Vec2, hi: Vec2, x: Vec2): Vec2
+  vec2(smoothstep(lo.x, hi.x, x.x), smoothstep(lo.y, hi.y, x.y))
+end
+
+-- The vector form of `fract` for `Vec2`: per component (ADR 0084, #190).
+fn fract2(v: Vec2): Vec2
+  vec2(fract(v.x), fract(v.y))
+end
+
+-- The vector form of `step` for `Vec3`: per component (ADR 0084, #190).
+fn step3(edge: Vec3, x: Vec3): Vec3
+  vec3(step(edge.x, x.x), step(edge.y, x.y), step(edge.z, x.z))
+end
+
+-- The vector form of `smoothstep` for `Vec3`: per component (ADR 0084, #190).
+fn smoothstep3(lo: Vec3, hi: Vec3, x: Vec3): Vec3
+  vec3(smoothstep(lo.x, hi.x, x.x), smoothstep(lo.y, hi.y, x.y), smoothstep(lo.z, hi.z, x.z))
+end
+
+-- The vector form of `fract` for `Vec3`: per component (ADR 0084, #190).
+fn fract3(v: Vec3): Vec3
+  vec3(fract(v.x), fract(v.y), fract(v.z))
+end
+
+-- The vector form of `step` for `Vec4`: per component (ADR 0084, #190).
+fn step4(edge: Vec4, x: Vec4): Vec4
+  vec4(step(edge.x, x.x), step(edge.y, x.y), step(edge.z, x.z), step(edge.w, x.w))
+end
+
+-- The vector form of `smoothstep` for `Vec4`: per component (ADR 0084, #190).
+fn smoothstep4(lo: Vec4, hi: Vec4, x: Vec4): Vec4
+  vec4(smoothstep(lo.x, hi.x, x.x), smoothstep(lo.y, hi.y, x.y), smoothstep(lo.z, hi.z, x.z), smoothstep(lo.w, hi.w, x.w))
+end
+
+-- The vector form of `fract` for `Vec4`: per component (ADR 0084, #190).
+fn fract4(v: Vec4): Vec4
+  vec4(fract(v.x), fract(v.y), fract(v.z), fract(v.w))
+end
+
+-- The vector form of `length` for `Vec3` (ADR 0084, #190).
+fn length3(v: Vec3): float
+  sqrt(v.x * v.x + v.y * v.y + v.z * v.z)
+end
+
+-- The vector form of `normalize` for `Vec3` (ADR 0084, #190).
+fn normalize3(v: Vec3): Vec3
+  let l = length3(v)
+  if l == 0.0 then
+    v
+  else
+    v / l
+  end
+end
+
+-- The vector form of `distance` for `Vec3` (ADR 0084, #190).
+fn distance3(a: Vec3, b: Vec3): float
+  length3(a - b)
+end
+
+-- The vector form of `dot` for `Vec3` (ADR 0084, #190).
+fn dot3(a: Vec3, b: Vec3): float
+  a.x * b.x + a.y * b.y + a.z * b.z
+end
+
+-- The vector form of `length` for `Vec4` (ADR 0084, #190).
+fn length4(v: Vec4): float
+  sqrt(v.x * v.x + v.y * v.y + v.z * v.z + v.w * v.w)
+end
+
+-- The vector form of `normalize` for `Vec4` (ADR 0084, #190).
+fn normalize4(v: Vec4): Vec4
+  let l = length4(v)
+  if l == 0.0 then
+    v
+  else
+    v / l
+  end
+end
+
+-- The vector form of `distance` for `Vec4` (ADR 0084, #190).
+fn distance4(a: Vec4, b: Vec4): float
+  length4(a - b)
+end
+
+-- The vector form of `dot` for `Vec4` (ADR 0084, #190).
+fn dot4(a: Vec4, b: Vec4): float
+  a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w
+end
+
+-- The vector forms of `clamp` (ADR 0084, #190): per component.
+fn clamp2(x: Vec2, lo: Vec2, hi: Vec2): Vec2
+  vec2(clamp(x.x, lo.x, hi.x), clamp(x.y, lo.y, hi.y))
+end
+
+fn clamp3(x: Vec3, lo: Vec3, hi: Vec3): Vec3
+  vec3(clamp(x.x, lo.x, hi.x), clamp(x.y, lo.y, hi.y), clamp(x.z, lo.z, hi.z))
+end
+
+fn clamp4(x: Vec4, lo: Vec4, hi: Vec4): Vec4
+  vec4(clamp(x.x, lo.x, hi.x), clamp(x.y, lo.y, hi.y), clamp(x.z, lo.z, hi.z), clamp(x.w, lo.w, hi.w))
+end

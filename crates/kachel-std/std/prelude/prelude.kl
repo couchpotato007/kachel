@@ -142,3 +142,29 @@ pub enum Fit
   Contain
   Cover
 end
+
+-- The vector forms of `min` and `max` (ADR 0084, #190): per component. They are private, so programs do not see them;
+-- the checker takes one of them when an argument is a vector (`VECTOR_FORMS` in `kachel-std`).
+fn min_vec2(a: Vec2, b: Vec2): Vec2
+  vec2(min(a.x, b.x), min(a.y, b.y))
+end
+
+fn min_vec3(a: Vec3, b: Vec3): Vec3
+  vec3(min(a.x, b.x), min(a.y, b.y), min(a.z, b.z))
+end
+
+fn min_vec4(a: Vec4, b: Vec4): Vec4
+  vec4(min(a.x, b.x), min(a.y, b.y), min(a.z, b.z), min(a.w, b.w))
+end
+
+fn max_vec2(a: Vec2, b: Vec2): Vec2
+  vec2(max(a.x, b.x), max(a.y, b.y))
+end
+
+fn max_vec3(a: Vec3, b: Vec3): Vec3
+  vec3(max(a.x, b.x), max(a.y, b.y), max(a.z, b.z))
+end
+
+fn max_vec4(a: Vec4, b: Vec4): Vec4
+  vec4(max(a.x, b.x), max(a.y, b.y), max(a.z, b.z), max(a.w, b.w))
+end

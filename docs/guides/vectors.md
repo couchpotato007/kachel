@@ -54,7 +54,7 @@ pub fn main()
 end
 ```
 
-Vectors have no `<`, no `min` or `max`, and no `hash`: a vector is not a map key.
+Vectors have no `<` and no `hash`: a vector is not a map key. `min`, `max` and `clamp` work per component (see below).
 
 ```kachel run
 pub fn main()
@@ -85,3 +85,85 @@ end
 
 `show` gives `vec2(1.0, 2.0)`. In JSON a vector is an array of exactly its components, `[1.0,2.0]`, for `json.encode`,
 `json.decode`, and the `state` of a shell that the inspector reads and sets (`kachel inspect state.get`).
+
+## Vector forms of the functions
+
+The functions of `std/math` and the built-ins `min` and `max` have a form for vectors (ADR 0084). A call takes the form of
+the size of the vector among its arguments: `math.mix(a, b, 0.5)` with `a: Vec3` is the `Vec3` form. The number form is
+what a call with numbers takes, as it did before.
+
+| function | number form | vector form (V = `Vec2`, `Vec3` or `Vec4`) |
+|---|---|---|
+| `mix(a, b, t)` | `a + (b - a) * t` | `a`, `b`: V; `t`: `float` |
+| `step(edge, x)` | 0.0 below `edge`, else 1.0 | all V |
+| `smoothstep(lo, hi, x)` | smooth from `lo` to `hi`; equal limits give `step` | all V |
+| `fract(x)` | `x - floor(x)` | V |
+| `length(v)`, `normalize(v)` | none | V; the zero vector normalised is the zero vector |
+| `distance(a, b)`, `dot(a, b)` | none | V |
+| `min`, `max`, `clamp` | as built in | all V, per component |
+| `abs`, `fabs`, `floor`, `ceil`, `round`, `trunc`, `sqrt`, `sin`, `cos`, `exp` | as in `std/math` | V, per component |
+
+A function without a number form (`length`, `normalize`, `distance`, `dot`) needs a known vector: a parameter without a type
+is E0344, and so is the function as a value. Write the type, `v: Vec2`, or a function that takes the vector. The public
+`length` and the others are the `Vec2` form, and `Vec3` and `Vec4` work too. A `float` beside a vector in a call that takes
+the vector form is E0301, and the note names the form.
+
+```kachel run
+import "std/math"
+
+pub fn main()
+  print(show(math.mix(vec2(0.0, 10.0), vec2(10.0, 20.0), 0.5)))
+  print(show(math.normalize(vec2(0.0, 2.0))))
+  print(math.distance(vec2(1.0, 1.0), vec2(4.0, 5.0)))
+  print(show(min(vec3(1.0, 5.0, 3.0), vec3(2.0, 4.0, 3.0))))
+end
+```
+
+```output
+vec2(5.0, 15.0)
+vec2(0.0, 1.0)
+5.0
+vec3(1.0, 4.0, 3.0)
+```
+
+```kachel error=E0344
+import "std/math"
+
+fn size(v)
+  math.length(v)
+end
+
+pub fn main()
+  print(size(vec2(1.0, 2.0)))
+end
+```
+
+## Noise
+
+`math.noise(p: Vec2): float` is smooth value noise from 0 to 1. The same place always gives the same value, also for negative
+and large places, because it hashes the whole numbers of the cell of `p` with integer arithmetic. Layers of noise are a loop:
+each layer has twice the frequency and half the weight of the one before.
+
+```kachel run
+import "std/math"
+
+fn layers(p: Vec2): float
+  var sum = 0.0
+  var weight = 0.5
+  var q = p
+  for i in range(0, 3) do
+    sum += weight * math.noise(q)
+    weight /= 2.0
+    q *= 2.0
+  end
+  sum
+end
+
+pub fn main()
+  print(layers(vec2(0.5, 0.25)))
+end
+```
+
+```output
+0.36054286041738753
+```
