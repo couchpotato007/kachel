@@ -29,7 +29,7 @@ use std::io;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-pub use load::Arg;
+pub use load::{canonical, Arg, Overlay};
 
 /// What a valid `Shader(PATH, PARAMS)` call passes on: the path as written, and each parameter of the file's `Params`
 /// with the variant of `ShaderArg` it is passed as (the index of the variant in `arg_enum`, which is a prelude enum).
@@ -371,13 +371,19 @@ pub fn analyze(args: &[Arg]) -> io::Result<Analysis> {
 /// `analyze` with the system fonts of `policy` (M7-14): a headless run looks at `KACHEL_FONT_DIRS` only, so its check
 /// and its run find the same fonts.
 pub fn analyze_with(args: &[Arg], policy: Policy) -> io::Result<Analysis> {
-    analyze_roots(args, &[], policy)
+    analyze_roots(args, &[], policy, &Overlay::default())
+}
+
+/// `analyze_with` where the texts of `overlay` (unsaved buffers of the language server, #203) replace the disk texts
+/// of their files. A file of the overlay may be missing on disk.
+pub fn analyze_overlay(args: &[Arg], policy: Policy, overlay: &Overlay) -> io::Result<Analysis> {
+    analyze_roots(args, &[], policy, overlay)
 }
 
 /// Analyses the embedded standard package `path` (such as `std/str`) and everything it imports. The root of
 /// the result is that package; the queries use it to list a standard package without a project.
 pub fn analyze_std(path: &str) -> io::Result<Analysis> {
-    analyze_roots(&[], &[path], Policy::Machine)
+    analyze_roots(&[], &[path], Policy::Machine, &Overlay::default())
 }
 
 /// The note of E0207 for an import of a package that was removed (M6-141): what to write instead.
@@ -391,8 +397,8 @@ fn removed_package_note(path: &str) -> Option<String> {
     }
 }
 
-fn analyze_roots(args: &[Arg], std_roots: &[&str], policy: Policy) -> io::Result<Analysis> {
-    let loaded = load::load(args, std_roots)?;
+fn analyze_roots(args: &[Arg], std_roots: &[&str], policy: Policy, overlay: &Overlay) -> io::Result<Analysis> {
+    let loaded = load::load(args, std_roots, overlay)?;
     let mut pkgs = loaded.packages;
     let mut diagnostics = loaded.unreadable;
     // The shader files are read and checked once for the whole analysis (M7, ADR 0079).

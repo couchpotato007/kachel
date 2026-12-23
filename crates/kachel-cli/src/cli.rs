@@ -48,6 +48,8 @@ pub enum Command {
     Inspect(InspectArgs),
     /// Serves the inspector to an agent over MCP, on stdin and stdout.
     Mcp(McpArgs),
+    /// Serves the language protocol (LSP) to an editor, on stdin and stdout (ADR 0086).
+    Lsp(LspArgs),
     /// Prints the shell completions of `kachel` for bash, zsh or fish.
     Completions(CompletionsArgs),
 }
@@ -295,6 +297,14 @@ pub struct InspectArgs {
     /// The method, once, and the parameters as key=value, in any order.
     #[arg(value_name = "METHOD key=value")]
     pub words: Vec<String>,
+}
+
+#[derive(clap::Args)]
+#[command(args_override_self = true)]
+pub struct LspArgs {
+    /// Accepted and ignored: editors pass it.
+    #[arg(long)]
+    pub stdio: bool,
 }
 
 #[derive(clap::Args)]

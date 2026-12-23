@@ -633,8 +633,10 @@ stale tree is refused (ideas from the rune framework, `.scratch/recherche.md`). 
   (M8 before #185) to 31,602,184 bytes with clap, +792,480 bytes (+2.6 %), and to 32,214,488 bytes at the end of M8 (+4.6 %).
 
 ### 11.7 M9 (normative for M9)
-- **`kachel lsp`** (ADR 0086): the language server over stdin and stdout. Its project root is the nearest directory upwards with a
-  `main.kl`, else the directory of the file.
+- **`kachel lsp`** (ADR 0086): the language server over stdin and stdout. Its project root is the longest root that the client
+  names in `initializationOptions.roots` and that contains the file; else the nearest directory upwards with a `main.kl`; else
+  the file is a project of its own (checked as `kachel check FILE`). The unsaved texts of open buffers are checked; the quick
+  fixes of a diagnostic are offered as `textDocument/codeAction`.
 - **`kachel query complete FILE:LINE:COL`** and **`kachel query rename FILE:LINE:COL NAME`**, with `--json`: what the LSP offers, for
   agents. `rename` refuses record fields, a project with errors and a name that clashes.
 - **`kachel fmt [--check] PATH`** (ADR 0088) keeps the line breaks and has no settings.

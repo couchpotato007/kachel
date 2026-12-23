@@ -1,0 +1,496 @@
+//! `kachel lsp` (#203, ADR 0086) as a process: the protocol over stdin and stdout, the unsaved buffers of the overlay, the
+//! roots of the projects, the positions in UTF-16, the quick fixes and the changes on disk. Every wait has a time limit.
+//! The temporary directories are removed when a test ends.
+
+use serde_json::{json, Value};
+use std::fs;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Child, ChildStdin, Command, ExitStatus, Stdio};
+use std::sync::mpsc::{self, Receiver};
+use std::thread;
+use std::time::{Duration, Instant};
+
+const TIME_LIMIT: Duration = Duration::from_secs(20);
+
+/// A directory of its own under the temporary directory (`dev.sh` points that into the checkout), removed on drop.
+struct TempDir(PathBuf);
+
+impl TempDir {
+    fn new(name: &str) -> TempDir {
+        let dir = std::env::temp_dir().join(format!("kachel-lsp-{}-{name}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("temp dir");
+        // The server names files by their canonical path, so the test does too.
+        TempDir(fs::canonicalize(&dir).expect("canonical temp dir"))
+    }
+
+    /// Writes `text` to `name` below the directory (creating its directories).
+    fn write(&self, name: &str, text: &str) -> PathBuf {
+        let path = self.0.join(name);
+        fs::create_dir_all(path.parent().expect("a parent")).expect("directories");
+        fs::write(&path, text).expect("a file");
+        path
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn uri_of(path: &Path) -> String {
+    format!("file://{}", path.display())
+}
+
+/// A server process with a reader thread that sends every message it writes.
+struct Client {
+    child: Child,
+    stdin: ChildStdin,
+    messages: Receiver<Value>,
+    /// Messages that were read but not asked for yet.
+    pending: Vec<Value>,
+    next_id: i64,
+}
+
+impl Client {
+    fn start() -> Client {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_kachel"))
+            .arg("lsp")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("kachel lsp starts");
+        let stdin = child.stdin.take().expect("stdin");
+        let mut stdout = BufReader::new(child.stdout.take().expect("stdout"));
+        let (sender, messages) = mpsc::channel();
+        thread::spawn(move || loop {
+            let mut length = None;
+            loop {
+                let mut line = String::new();
+                match stdout.read_line(&mut line) {
+                    Ok(0) | Err(_) => return,
+                    Ok(_) => {}
+                }
+                let line = line.trim_end();
+                if line.is_empty() {
+                    break;
+                }
+                if let Some(n) = line.strip_prefix("Content-Length: ") {
+                    length = n.parse::<usize>().ok();
+                }
+            }
+            let Some(length) = length else { return };
+            let mut body = vec![0u8; length];
+            if stdout.read_exact(&mut body).is_err() {
+                return;
+            }
+            if let Ok(value) = serde_json::from_slice::<Value>(&body) {
+                if sender.send(value).is_err() {
+                    return;
+                }
+            }
+        });
+        Client { child, stdin, messages, pending: Vec::new(), next_id: 1 }
+    }
+
+    fn send_raw(&mut self, body: &[u8]) {
+        write!(self.stdin, "Content-Length: {}\r\n\r\n", body.len()).expect("header");
+        self.stdin.write_all(body).expect("body");
+        self.stdin.flush().expect("flush");
+    }
+
+    fn send(&mut self, value: &Value) {
+        self.send_raw(value.to_string().as_bytes());
+    }
+
+    fn notify(&mut self, method: &str, params: Value) {
+        self.send(&json!({"jsonrpc": "2.0", "method": method, "params": params}));
+    }
+
+    /// Sends a request and returns its response (the whole message).
+    fn request(&mut self, method: &str, params: Value) -> Value {
+        let id = self.next_id;
+        self.next_id += 1;
+        self.send(&json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}));
+        self.wait_for(|m| m["id"] == json!(id))
+    }
+
+    /// The first message that `wants` accepts, from the pending ones or the server.
+    fn wait_for(&mut self, wants: impl Fn(&Value) -> bool) -> Value {
+        if let Some(i) = self.pending.iter().position(&wants) {
+            return self.pending.remove(i);
+        }
+        let deadline = Instant::now() + TIME_LIMIT;
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            let message = self
+                .messages
+                .recv_timeout(left)
+                .unwrap_or_else(|_| panic!("no wanted message within the time limit; pending: {:?}", self.pending));
+            if wants(&message) {
+                return message;
+            }
+            self.pending.push(message);
+        }
+    }
+
+    /// The diagnostics of the next `publishDiagnostics` for `uri` whose `version` is `version` (`null`, that is no version,
+    /// for a file that is not open).
+    fn publish(&mut self, uri: &str, version: Value) -> Vec<Value> {
+        let message = self.wait_for(|m| {
+            m["method"] == "textDocument/publishDiagnostics"
+                && m["params"]["uri"] == json!(uri)
+                && m["params"]["version"] == version
+        });
+        message["params"]["diagnostics"].as_array().expect("an array").clone()
+    }
+
+    fn initialize(&mut self, roots: &[&Path]) -> Value {
+        let roots: Vec<String> = roots.iter().map(|r| r.display().to_string()).collect();
+        let response = self.request(
+            "initialize",
+            json!({"processId": null, "rootUri": null, "capabilities": {}, "initializationOptions": {"roots": roots}}),
+        );
+        self.notify("initialized", json!({}));
+        response
+    }
+
+    fn open(&mut self, path: &Path, text: &str, version: i64) {
+        self.notify(
+            "textDocument/didOpen",
+            json!({"textDocument": {"uri": uri_of(path), "languageId": "kachel", "version": version, "text": text}}),
+        );
+    }
+
+    fn change(&mut self, path: &Path, text: &str, version: i64) {
+        self.notify(
+            "textDocument/didChange",
+            json!({"textDocument": {"uri": uri_of(path), "version": version}, "contentChanges": [{"text": text}]}),
+        );
+    }
+
+    /// Sends `shutdown` and `exit`, and returns the exit status of the process.
+    fn shutdown(mut self) -> ExitStatus {
+        self.request("shutdown", json!(null));
+        self.notify("exit", json!(null));
+        self.wait_exit()
+    }
+
+    fn wait_exit(&mut self) -> ExitStatus {
+        let deadline = Instant::now() + TIME_LIMIT;
+        loop {
+            if let Some(status) = self.child.try_wait().expect("wait") {
+                return status;
+            }
+            assert!(Instant::now() < deadline, "the server did not exit");
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
+}
+
+impl Drop for Client {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+fn code_of(diagnostic: &Value) -> &str {
+    diagnostic["code"].as_str().expect("a code")
+}
+
+/// The UTF-16 length of `text`, as LSP counts a column.
+fn utf16(text: &str) -> usize {
+    text.encode_utf16().count()
+}
+
+#[test]
+fn handshake_and_exit_code_zero_after_shutdown() {
+    let mut client = Client::start();
+    let response = client.initialize(&[]);
+    assert_eq!(response["result"]["capabilities"]["textDocumentSync"]["change"], json!(1));
+    assert_eq!(response["result"]["capabilities"]["textDocumentSync"]["openClose"], json!(true));
+    assert_eq!(response["result"]["serverInfo"]["name"], json!("kachel"));
+    assert!(response["result"]["serverInfo"]["version"].is_string());
+    assert!(!response["result"]["capabilities"]["codeActionProvider"].is_null());
+    let status = client.shutdown();
+    assert_eq!(status.code(), Some(0));
+}
+
+#[test]
+fn unknown_request_is_method_not_found_and_exit_without_shutdown_is_one() {
+    let mut client = Client::start();
+    client.initialize(&[]);
+    let response = client.request("textDocument/nonsense", json!({}));
+    assert_eq!(response["error"]["code"], json!(-32601));
+    client.notify("exit", json!(null));
+    assert_eq!(client.wait_exit().code(), Some(1));
+}
+
+#[test]
+fn request_before_initialize_is_refused() {
+    let mut client = Client::start();
+    let response = client.request("shutdown", json!(null));
+    assert_eq!(response["error"]["code"], json!(-32002));
+    client.notify("exit", json!(null));
+    assert_eq!(client.wait_exit().code(), Some(1));
+}
+
+#[test]
+fn invalid_json_is_a_parse_error() {
+    let mut client = Client::start();
+    client.send_raw(b"{not json");
+    let response = client.wait_for(|m| m["error"]["code"] == json!(-32700));
+    assert_eq!(response["error"]["code"], json!(-32700));
+    client.initialize(&[]);
+    assert_eq!(client.shutdown().code(), Some(0));
+}
+
+#[test]
+fn unsaved_type_error_appears_and_disappears_without_a_save() {
+    let dir = TempDir::new("unsaved");
+    let path = dir.write("lone.kl", "fn f()\n  let x: int = 1\n  print(x)\nend\n");
+    let mut client = Client::start();
+    client.initialize(&[]);
+    client.open(&path, "fn f()\n  let x: int = true\n  print(x)\nend\n", 1);
+    let errors = client.publish(&uri_of(&path), json!(1));
+    assert!(!errors.is_empty(), "the unsaved error is reported");
+    assert_eq!(errors[0]["source"], json!("kachel"));
+    client.change(&path, "fn f()\n  let x: int = 1\n  print(x)\nend\n", 2);
+    assert!(client.publish(&uri_of(&path), json!(2)).is_empty(), "the fixed text has no error");
+    assert_eq!(fs::read_to_string(&path).unwrap(), "fn f()\n  let x: int = 1\n  print(x)\nend\n", "nothing was saved");
+    assert_eq!(client.shutdown().code(), Some(0));
+}
+
+#[test]
+fn unsaved_change_in_a_package_reaches_the_file_that_imports_it() {
+    let dir = TempDir::new("import");
+    let main = dir.write("main.kl", "import \"geo\"\n\nfn main()\n  print(geo.size())\nend\n");
+    let shapes = dir.write("geo/shapes.kl", "pub fn size(): int\n  1\nend\n");
+    let mut client = Client::start();
+    client.initialize(&[&dir.0]);
+    client.open(&main, &fs::read_to_string(&main).unwrap(), 1);
+    // `main.kl` is open, the package `geo` is not: the unsaved change of `geo` is seen in `main.kl`.
+    client.open(&shapes, "pub fn size(n: int): int\n  n\nend\n", 1);
+    let errors = client.publish(&uri_of(&main), json!(1));
+    assert!(!errors.is_empty(), "the call in main.kl no longer fits geo");
+    client.change(&shapes, "pub fn size(): int\n  1\nend\n", 2);
+    assert!(client.publish(&uri_of(&main), json!(1)).is_empty());
+    assert_eq!(client.shutdown().code(), Some(0));
+}
+
+#[test]
+fn new_unsaved_file_is_part_of_its_package() {
+    let dir = TempDir::new("new-file");
+    let main = dir.write("main.kl", "fn main()\n  print(helper())\nend\n");
+    let extra = dir.0.join("extra.kl");
+    let mut client = Client::start();
+    client.initialize(&[&dir.0]);
+    client.open(&main, &fs::read_to_string(&main).unwrap(), 1);
+    assert!(!client.publish(&uri_of(&main), json!(1)).is_empty(), "helper is unknown");
+    client.open(&extra, "pub fn helper(): int\n  1\nend\n", 1);
+    assert!(client.publish(&uri_of(&main), json!(1)).is_empty(), "helper comes from the unsaved file");
+    assert_eq!(client.shutdown().code(), Some(0));
+}
+
+#[test]
+fn two_roots_are_two_projects() {
+    let dir = TempDir::new("two-roots");
+    let a = dir.0.join("a");
+    let b = dir.0.join("b");
+    let a_main = dir.write("a/main.kl", "fn main()\n  print(1)\nend\n");
+    let b_main = dir.write("b/main.kl", "fn main()\n  print(2)\nend\n");
+    let mut client = Client::start();
+    client.initialize(&[&a, &b]);
+    client.open(&a_main, "fn main()\n  let x: int = true\n  print(x)\nend\n", 1);
+    client.open(&b_main, &fs::read_to_string(&b_main).unwrap(), 1);
+    assert!(!client.publish(&uri_of(&a_main), json!(1)).is_empty());
+    // b's own error is reported for b, and a's error is not in b's list.
+    client.change(&b_main, "fn main()\n  let y: int = true\n  print(y)\nend\n", 2);
+    let b_errors = client.publish(&uri_of(&b_main), json!(2));
+    assert!(!b_errors.is_empty());
+    assert!(b_errors.iter().all(|e| e["relatedInformation"][0]["location"]["uri"] != json!(uri_of(&a_main))));
+    assert_eq!(client.shutdown().code(), Some(0));
+}
+
+#[test]
+fn change_on_disk_of_a_file_that_is_not_open_is_noticed() {
+    let dir = TempDir::new("disk");
+    let main = dir.write("main.kl", "import \"geo\"\n\nfn main()\n  print(geo.size())\nend\n");
+    let shapes = dir.write("geo/shapes.kl", "pub fn size(): int\n  1\nend\n");
+    let mut client = Client::start();
+    client.initialize(&[&dir.0]);
+    client.open(&main, &fs::read_to_string(&main).unwrap(), 1);
+    fs::write(&shapes, "pub fn size(n: int): int\n  n\nend\n").unwrap();
+    let errors = client.publish(&uri_of(&main), json!(1));
+    assert!(!errors.is_empty(), "the file on disk changed under the open main.kl");
+    assert_eq!(client.shutdown().code(), Some(0));
+}
+
+#[test]
+fn several_changes_in_a_row_give_the_diagnostics_of_the_last_text() {
+    let dir = TempDir::new("burst");
+    let path = dir.write("lone.kl", "fn f()\n  print(1)\nend\n");
+    let mut client = Client::start();
+    client.initialize(&[]);
+    client.open(&path, "fn f()\n  print(1)\nend\n", 1);
+    // Six changes in a row: the check runs once, for the last text. Its error is on line 3, the errors of the
+    // intermediate texts (line 2) must not be published.
+    for version in 2..=6 {
+        client.change(&path, &format!("fn f()\n  let x: int = true\n  print(x) -- {version}\nend\n"), version);
+    }
+    client.change(&path, "fn f()\n  print(1)\n  let y: int = \"s\"\nend\n", 7);
+    let errors = client.publish(&uri_of(&path), json!(7));
+    assert_eq!(errors.len(), 1, "one error, of the last text: {errors:?}");
+    assert_eq!(errors[0]["range"]["start"]["line"], json!(2));
+    assert_eq!(client.shutdown().code(), Some(0));
+}
+
+#[test]
+fn syntax_error_is_reported_in_the_open_file() {
+    let dir = TempDir::new("syntax");
+    let path = dir.write("lone.kl", "fn f()\n  print(1)\nend\n");
+    let mut client = Client::start();
+    client.initialize(&[]);
+    client.open(&path, "fn f(\n  print(1)\n", 1);
+    let errors = client.publish(&uri_of(&path), json!(1));
+    assert!(!errors.is_empty(), "the syntax error is reported");
+    assert!(errors.iter().all(|e| code_of(e).starts_with('E')));
+    assert_eq!(client.shutdown().code(), Some(0));
+}
+
+#[test]
+fn positions_count_utf16_units_after_non_ascii_text() {
+    let dir = TempDir::new("utf16");
+    // `ä` is one UTF-16 unit, the emoji two; the error is the `"x"` after them on the same line.
+    let text = "fn f()\n  let pair = (\"ä😀\", 1 == \"x\")\n  print(pair)\nend\n";
+    let path = dir.write("lone.kl", text);
+    let mut client = Client::start();
+    client.initialize(&[]);
+    client.open(&path, text, 1);
+    let errors = client.publish(&uri_of(&path), json!(1));
+    assert!(!errors.is_empty(), "the comparison of an int and a string is an error");
+    let line = "  let pair = (\"ä😀\", 1 == ";
+    let start = utf16(line);
+    let range = &errors[0]["range"];
+    assert_eq!(range["start"]["line"], json!(1), "the error is on the second line");
+    assert_eq!(range["start"]["character"], json!(start), "the column counts UTF-16 units");
+    assert_eq!(client.shutdown().code(), Some(0));
+}
+
+#[test]
+fn quick_fix_offers_the_fix_and_its_edit_removes_the_diagnostic() {
+    let dir = TempDir::new("quickfix");
+    let text = "component Pad()\n  Box { paddng = 4px, radus = 2px, Text { text = \"hi\" } }\nend\n";
+    let path = dir.write("main.kl", text);
+    let mut client = Client::start();
+    client.initialize(&[]);
+    client.open(&path, text, 1);
+    let errors = client.publish(&uri_of(&path), json!(1));
+    let first =
+        errors.iter().find(|e| e["message"].as_str().is_some_and(|m| m.contains("paddng"))).expect("paddng").clone();
+    let response = client.request(
+        "textDocument/codeAction",
+        json!({"textDocument": {"uri": uri_of(&path)}, "range": first["range"], "context": {"diagnostics": [first]}}),
+    );
+    let actions = response["result"].as_array().expect("actions").clone();
+    assert_eq!(actions.len(), 1, "one fix for the diagnostic: {actions:?}");
+    assert_eq!(actions[0]["kind"], json!("quickfix"));
+    let edits = actions[0]["edit"]["changes"][uri_of(&path)].as_array().expect("edits").clone();
+    assert_eq!(edits[0]["newText"], json!("padding"));
+    // Apply the edit to the text by hand, as the editor does.
+    let fixed = text.replacen("paddng", "padding", 1);
+    client.change(&path, &fixed, 2);
+    let after = client.publish(&uri_of(&path), json!(2));
+    assert!(after.iter().all(|e| !e["message"].as_str().unwrap_or("").contains("paddng")));
+    assert!(after.len() < errors.len(), "one diagnostic fewer");
+    assert_eq!(client.shutdown().code(), Some(0));
+}
+
+#[test]
+fn bad_request_is_answered_and_the_server_lives() {
+    // A request with an unusable URI gets an error answer; the server is still there afterwards.
+    let mut client = Client::start();
+    client.initialize(&[]);
+    let response = client.request("textDocument/codeAction", json!({"textDocument": {"uri": "not a uri"}}));
+    assert!(response.get("error").is_some() || response.get("result").is_some());
+    let again = client.request("shutdown", json!(null));
+    assert!(again.get("result").is_some());
+    client.notify("exit", json!(null));
+    assert_eq!(client.wait_exit().code(), Some(0));
+}
+
+#[test]
+fn a_file_on_its_own_is_checked_apart_from_a_file_with_the_same_name() {
+    // Neither directory has a `main.kl`, so each file is a project of its own: each reports its own error only.
+    let dir = TempDir::new("alone-same-name");
+    let one = dir.write("one/lone.kl", "fn f()\n  print(1)\nend\n");
+    let two = dir.write("two/lone.kl", "fn f()\n  print(2)\nend\n");
+    let mut client = Client::start();
+    client.initialize(&[]);
+    client.open(&one, "fn f()\n  let x: int = true\n  print(x)\nend\n", 1);
+    client.open(&two, "fn f()\n  let x: int = \"s\"\n  print(x)\nend\n", 1);
+    let first = client.publish(&uri_of(&one), json!(1));
+    let second = client.publish(&uri_of(&two), json!(1));
+    assert_eq!(first.len(), 1);
+    assert_eq!(second.len(), 1);
+    assert_eq!(first[0]["message"], json!("expected int, found bool"));
+    assert_eq!(second[0]["message"], json!("expected int, found string"));
+    assert_eq!(client.shutdown().code(), Some(0));
+}
+
+#[test]
+fn an_open_file_shows_the_diagnostics_of_its_own_project_only() {
+    // `tools` is a project below another one. Seen from the outer root its import `geo` does not exist.
+    let dir = TempDir::new("nested");
+    let outer = dir.write("main.kl", "fn main()\n  print(1)\nend\n");
+    let text = "import \"geo\"\n\nfn main()\n  print(geo.size())\nend\n";
+    let inner = dir.write("tools/main.kl", text);
+    dir.write("tools/geo/geo.kl", "pub fn size(): int\n  1\nend\n");
+    let mut client = Client::start();
+    client.initialize(&[]);
+    client.open(&inner, text, 1);
+    client.open(&outer, &fs::read_to_string(&outer).unwrap(), 1);
+    client.change(&inner, &text.replace("geo.size()", "geo.size() + true"), 2);
+    let errors = client.publish(&uri_of(&inner), json!(2));
+    assert_eq!(errors.len(), 1, "the type error, without the import error of the outer project: {errors:?}");
+    assert_eq!(errors[0]["range"]["start"]["line"], json!(3));
+    assert_eq!(client.shutdown().code(), Some(0));
+}
+
+#[test]
+fn an_unsaved_main_kl_makes_the_directory_a_project() {
+    let dir = TempDir::new("new-main");
+    let text = "fn a()\n  print(helper())\nend\n";
+    let a = dir.write("a.kl", text);
+    dir.write("b.kl", "fn helper(): int\n  1\nend\n");
+    let mut client = Client::start();
+    client.initialize(&[]);
+    client.open(&a, text, 1);
+    assert!(!client.publish(&uri_of(&a), json!(1)).is_empty(), "a file on its own does not see b.kl");
+    client.open(&dir.0.join("main.kl"), "fn main()\n  a()\nend\n", 1);
+    assert!(client.publish(&uri_of(&a), json!(1)).is_empty(), "the project has b.kl");
+    client.change(&a, "fn a()\n  print(helper() + true)\nend\n", 2);
+    let errors = client.publish(&uri_of(&a), json!(2));
+    assert_eq!(errors.len(), 1, "the project of its own is gone: {errors:?}");
+    assert_eq!(client.shutdown().code(), Some(0));
+}
+
+#[test]
+fn a_directory_moved_into_the_project_is_noticed() {
+    let dir = TempDir::new("moved");
+    let text = "import \"geo\"\n\nfn main()\n  print(geo.size())\nend\n";
+    let main = dir.write("project/main.kl", text);
+    dir.write("outside/geo.kl", "pub fn size(): int\n  1\nend\n");
+    let mut client = Client::start();
+    // A root with a slash at its end names the same files.
+    client.initialize(&[&dir.0.join("project/")]);
+    client.open(&main, text, 1);
+    assert!(!client.publish(&uri_of(&main), json!(1)).is_empty(), "there is no geo yet");
+    fs::rename(dir.0.join("outside"), dir.0.join("project/geo")).unwrap();
+    assert!(client.publish(&uri_of(&main), json!(1)).is_empty(), "geo is there now");
+    assert_eq!(client.shutdown().code(), Some(0));
+}

@@ -28,6 +28,7 @@ mod cli;
 mod guides;
 mod inspect;
 mod leak;
+mod lsp;
 mod mcp;
 
 fn main() -> ExitCode {
@@ -61,6 +62,7 @@ fn dispatch() -> ExitCode {
         Command::Doc(args) => doc_command(args),
         Command::Inspect(args) => inspect::inspect_command(args),
         Command::Mcp(args) => mcp::mcp_command(args),
+        Command::Lsp(_) => lsp::lsp_command(),
         Command::Completions(args) => cli::completions(args.shell),
     }
 }
@@ -98,6 +100,14 @@ fn analyse(paths: &[&str], report: &mut Report, fonts: Policy) -> Result<Analysi
             Err(ExitCode::from(1))
         }
     }
+}
+
+/// The diagnostics of an analysis as every command reports them: the checker's, then the refusals of its shaders. The
+/// language server (#203) gives the same report as `kachel check`.
+pub(crate) fn finish_report(analysis: &mut Analysis, report: &mut Report) {
+    report.diagnostics.extend(std::mem::take(&mut analysis.diagnostics));
+    shader_step(analysis, report);
+    report.files_checked = analysis.files_checked;
 }
 
 /// The shared step of every command (ADR 0083, M8-07): the shader functions of the analysed program become WGSL shaders,
@@ -153,9 +163,7 @@ fn check(args: CheckArgs) -> ExitCode {
         Ok(analysis) => analysis,
         Err(code) => return code,
     };
-    report.diagnostics.extend(std::mem::take(&mut analysis.diagnostics));
-    shader_step(&mut analysis, &mut report);
-    report.files_checked = analysis.files_checked;
+    finish_report(&mut analysis, &mut report);
 
     print_report(&report, json);
     if report.has_errors() {
