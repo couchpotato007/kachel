@@ -106,7 +106,9 @@ operands").
 vector (`VECTOR_FORMS` in `kachel-std`, E0344), and `math.noise` (ADR 0084, guide `vectors.md`, golden `run/vector_math`).
 #191 (M8-07): `Shader(NAME, PARAMS)` with a top-level Kachel function draws a box: the compiler is `kachel-ir/src/wgsl.rs`, the
 text is shown by `kachel dump --stage=wgsl`, refusals are E0345 (shape of the function) and E0346 (outside of the GPU subset);
-the prelude has `ShaderInput` and `EffectInput` (ADR 0083, guide `styles.md`, golden `render/kachel_shaders`). Next: #192.
+the prelude has `ShaderInput` and `EffectInput` (ADR 0083, guide `styles.md`, golden `render/kachel_shaders`).
+#192 (M8-08): the whole GPU subset: `var`, `while`, `for`, `match`, tuples, enums without a payload, `==`, `math.noise`; every
+form is compared with the CPU (`render/kachel_shader_forms`, ADR 0083). Next: #193.
 
 ## M1 and M2 done
 M2 "First bar" (spec issue #16, tickets #17–#32) is done and merged into `main` (PR #33, integration branch `m2-first-bar`;

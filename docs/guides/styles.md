@@ -303,11 +303,35 @@ end
 ```
 
 The function is translated to WGSL and drawn on the GPU. `kachel dump PATH --stage=wgsl [--function NAME]` shows that text.
-The GPU subset: numbers, booleans, `Length`, `Color`, vectors, records, `let`, `var` (an assigned variable), `if`, `return`,
-arithmetic, comparison, `not`, `and`, `or`, field reads, the functions of `std/math` (except `noise`), `min`, `max`, `abs`,
-`int` and `float`. A `match`, a loop, an array, a tuple, an enum, a string or a closure in the function is E0346, at the
-expression that uses it; a shader file stays the way for what the translation does not cover. A generic function is drawn
-once per type it is called with.
+The GPU subset (ADR 0083, #191, #192):
+
+| Form | On the GPU |
+| --- | --- |
+| numbers, `bool`, `Length`, `Color`, vectors | yes; `noise` too (`math.noise`) |
+| `let`, `var`, assignment, `x.f = v` and `v.x = v` on a `var` | yes |
+| `if`, blocks, `return` (also early, in a branch) | yes |
+| `while c do ... end`, `for i in range(a, b) do ... end` | yes; `break`, `continue` too, also nested |
+| `match` with literals, variables, guards, records, tuples, payload-free enums | yes, tried in order |
+| records and tuples, `==` on them and on enums | yes |
+| helper functions, also of another package, and generic ones (one shader per type) | yes |
+| `Shader(looks.fade, ...)` of a `pub` function of another package | yes; a private one is E0208 |
+| functions of `std/math` (`kachel doc std/math` says which) | yes |
+| strings, arrays, maps, enums with payload (`Option`, `Result`), closures and functions as values | no, E0346 |
+| recursion, direct or through others (`f -> g -> f` is named) | no, E0346 |
+| `try`, `panic`, `assert`, `print`, `state`, services, elements, components | no, E0346 |
+
+The refusal is at the expression that uses the form, labelled at the `Shader` call. The same function stays allowed
+outside a `Shader` call. A `range(a, b)` is a loop head only: as a value it is refused.
+
+What differs from the CPU:
+
+- Integers are 32-bit on the GPU and wrap there; the CPU works in 64 bits and panics on overflow (E0501), as it does
+  for a `/` or `%` by zero (E0502). On the GPU `x / 0` is `x` and `x % 0` is `0`.
+- `int(x)` saturates on the GPU, and gives 0 for NaN; the CPU panics for NaN or a value outside 64 bits.
+- `is_finite` on the GPU tests the `f32` range. `math.noise` runs in `f32` and gives 0 outside it; its values agree with
+  the CPU to rounding (a few 10^-7).
+- A loop must end: one that never does hangs the GPU. Only `while true` without a `break` or `return` is refused (E0346).
+- `round` rounds half away from zero on both sides.
 
 ### Effects
 

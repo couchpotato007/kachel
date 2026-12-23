@@ -83,8 +83,31 @@ Status of the build (decided by Claude, for review):
   `std/math` (except `noise`), `min`, `max`, `abs`, `int` and `float`. Refused at the expression with E0346 (each place once,
   labelled at the `Shader` call that runs it): `match`, `while`, `for`, arrays, tuples, enums, strings, closures, `noise`.
 - Known differences from the interpreter: `int(x)` saturates on the GPU and panics (E0507) on the CPU for NaN or a value
-  outside i64; integer arithmetic wraps at 32 bits on the GPU and at 64 bits on the CPU; `is_finite` on the GPU tests the
+  outside i64; integer arithmetic wraps at 32 bits on the GPU and panics on overflow (E0501) on the CPU; `is_finite` on the GPU tests the
   `f32` range.
 - The one shared check step (`attach_shader_functions`) runs in `check`, `run`, `render`, `test`, `dump`, `reload` and
   `bench`, and in the MCP server's headless run. `kachel dump --stage=wgsl [--function NAME]` prints the WGSL.
 - The scene shows `"function": "NAME"` in place of `"file"`, and the parameters by name (a vector as its components).
+
+## Built (#192)
+Status of the build (decided by Claude, for review):
+- The GPU subset of #191 grows to the forms the ticket names. `while` is a `loop` whose condition runs at each turn;
+  `for i in range(a, b)` is a `loop` with a hidden counter `var` checked before the body and stepped in `continuing`, so a
+  `continue` steps too; the bounds are evaluated once, in order. `break`, `continue` and early `return` work from nested
+  blocks. `var` parts are assigned as members (`x.f = v`, `v.x = v`).
+- `match` is a chain of tests with a flag, not a `switch` (its `break` means something else). Guards are tried after
+  their pattern binds, in order. Tuples and records are one WGSL struct per type (`f0..` for tuples, `f_LABEL` for
+  records). An enum without payload is its tag (`i32`); `==` on vectors, colours, tuples, records and enums compares the
+  components (WGSL has no `==` on structs).
+- `math.noise` is emitted as the same steps in `u32` and `f32` (`NOISE` in `wgsl.rs`); the values agree with the CPU to
+  rounding. A place outside the `f32` range or not a number gives 0.
+- Refused at the expression (E0346, each place once, labelled at the `Shader` call): as #191, plus a recursion through
+  others names its cycle (`the recursion f -> g -> f`). A function of a package (no file of its own) is refused at its
+  call, not in the package's file. A `range` that is no loop head is refused as a value.
+- A program with errors is not lowered for its shaders (`attach_shader_functions`, and the shader step of the commands):
+  its names may not resolve; its errors are reported.
+- `kachel doc std/math`: each function says `gpu` (`--json`) and has a line in the text. All of them run on the GPU; a test
+  in `kachel-ir` compiles every one, so a new function that cannot is found there.
+- `while true` without a `break` or `return` is refused. Any other loop that never ends hangs the GPU: it cannot be known.
+- The grid `render/kachel_shader_forms` draws each form and the CPU test of the same program compares them at three pixels
+  of each box (`crates/kachel-cli/tests/shader_forms.rs`).

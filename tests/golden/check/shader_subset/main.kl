@@ -1,0 +1,67 @@
+-- E0346: the forms the GPU subset does not have, one per shader function, in one program. Each is named at the
+-- expression and labelled at the `Shader` call (ADR 0083, point 6). A recursion names its cycle (`ping -> pong -> ping`).
+-- The same functions called outside a shader raise no diagnostic: `plain` and `ping` are called in the test.
+import "std/math"
+import "std/time"
+
+fn text(input, p: {s: float, t: Vec4})
+  let s = "gloss"
+  p.t * p.s
+end
+
+fn items(input, p: {s: float, t: Vec4})
+  let a = [p.s, 1.0]
+  p.t * a[0]
+end
+
+fn maybe(input, p: {s: float, t: Vec4})
+  let o = Some(p.s)
+  p.t * p.s
+end
+
+fn closure(input, p: {s: float, t: Vec4})
+  let f = fn(x: float): float x * 2.0 end
+  p.t * f(p.s)
+end
+
+fn loud(input, p: {s: float, t: Vec4})
+  print(p.s)
+  assert(p.s > 0.0)
+  p.t * p.s
+end
+
+fn ping(x)
+  pong(x - 1.0)
+end
+
+fn pong(x)
+  if x > 0.0 then ping(x) else x end
+end
+
+fn cycle(input, p: {s: float, t: Vec4})
+  p.t * ping(p.s)
+end
+
+fn clock(input, p: {s: float, t: Vec4})
+  let now = time.now(100ms)
+  p.t * p.s
+end
+
+fn plain(x: float): float
+  x * 2.0
+end
+
+component Refused()
+  Box { paint = [Shader(text, {s = 0.5, t = #38bdf8ff})] }
+  Box { paint = [Shader(items, {s = 0.5, t = #38bdf8ff})] }
+  Box { paint = [Shader(maybe, {s = 0.5, t = #38bdf8ff})] }
+  Box { paint = [Shader(closure, {s = 0.5, t = #38bdf8ff})] }
+  Box { paint = [Shader(loud, {s = 0.5, t = #38bdf8ff})] }
+  Box { paint = [Shader(cycle, {s = 0.5, t = #38bdf8ff})] }
+  Box { paint = [Shader(clock, {s = 0.5, t = #38bdf8ff})] }
+end
+
+test "outside a shader the same functions stay allowed"
+  assert(plain(2.0) == 4.0)
+  assert(ping(0.0) == -1.0)
+end

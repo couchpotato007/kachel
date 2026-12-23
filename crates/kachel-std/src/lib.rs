@@ -931,6 +931,15 @@ pub const INTRINSICS: &[Intrinsic] = &[
     },
 ];
 
+/// Whether a native runs in a shader function on the GPU (ADR 0083, M8-08): the float functions and the math
+/// operations of `std/math`. The compiler of the shader functions (`kachel-ir`, `wgsl`) emits exactly these; a test
+/// there checks that every intrinsic of `std/math` whose native is here compiles.
+impl Native {
+    pub fn runs_on_gpu(&self) -> bool {
+        matches!(self, Native::Float(_) | Native::Math(_))
+    }
+}
+
 /// The intrinsics of one package.
 pub fn intrinsics_of(package: &str) -> impl Iterator<Item = &'static Intrinsic> + '_ {
     INTRINSICS.iter().filter(move |i| i.package == package)
@@ -1002,5 +1011,25 @@ mod tests {
             );
             assert!(!intrinsic.doc.trim().is_empty(), "intrinsic {} has an empty doc", intrinsic.name);
         }
+    }
+}
+
+#[cfg(test)]
+mod gpu_tests {
+    use super::*;
+
+    #[test]
+    fn the_float_and_math_natives_run_on_the_gpu_and_the_others_do_not() {
+        // The table of the compiler of shader functions (`kachel-ir`, `wgsl`) is these natives: a native that is added
+        // to the subset is added here too.
+        assert!(Native::Float(FloatOp::Sqrt).runs_on_gpu());
+        assert!(Native::Math(MathOp::Noise).runs_on_gpu());
+        assert!(!Native::Str(StrOp::Len).runs_on_gpu());
+    }
+
+    #[test]
+    fn noise_is_listed_as_running_on_the_gpu_by_kachel_doc_data() {
+        let noise = intrinsics_of("std/math").find(|i| i.name == "noise").expect("std/math has noise");
+        assert!(noise.native.runs_on_gpu());
     }
 }

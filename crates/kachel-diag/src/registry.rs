@@ -1436,10 +1436,10 @@ Corrected: a shader takes the input and the parameters, and returns a `Vec4`.
 E0346: a Kachel shader uses what the GPU subset does not have
 
 The function that a `Shader` call makes a paint is translated to WGSL, and the translation takes a part of the language
-(ADR 0083, point 7): numbers, booleans, `Length`, `Color`, vectors, records, `let`, `var`, `if`, blocks, arithmetic,
-comparison, `not`, `and`, `or`, field reads, components, and the float functions of `std/math`. A string, an array, a
-closure, a `while` or `for`, a `match`, a `try` and an enum value with a payload are not in the subset yet. The
-expression that uses one is named, and the shader is not drawn.
+(ADR 0083, point 7): numbers, booleans, `Length`, `Color`, vectors, records, tuples, enums without a payload, `let`,
+`var`, `if`, `match`, `while`, `for` over a `range`, functions, and all of `std/math`. A string, an array, a map, an enum
+with a payload (`Option`, `Result`), a closure, a recursion, a loop without an end, `try`, `print`, a state and a service
+cannot run there. The expression that uses one is named, and the shader is not drawn.
 
 Wrong: a string is built in a shader.
 
