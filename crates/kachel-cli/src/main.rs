@@ -663,10 +663,7 @@ fn lower_path(path: &str, fonts: Policy) -> Result<Program, Box<Diagnostic>> {
     let args = arguments(&[path], &mut report);
     let mut analysis = analyze_with(&args, fonts).map_err(|e| Box::new(driver_error("E0001", e.to_string(), path)))?;
     // The shader functions are made shaders here too (ADR 0083, M8-07): a refused one stops the run.
-    if let Some(r) = kachel_ir::attach_shader_functions(&mut analysis).into_iter().next() {
-        return Err(Box::new(refusal_diagnostic(&r)));
-    }
-    Ok(lower(&analysis))
+    kachel_ir::lower_with_shaders(&mut analysis).map_err(|refusals| Box::new(refusal_diagnostic(&refusals[0])))
 }
 
 /// What one backend captured of a shell run, as `Captured`: the callback panics as `kachel run` writes them, with its exit
@@ -806,12 +803,17 @@ fn reload_check(path: String, fonts: Policy) -> Check {
             }
         };
         report.diagnostics.extend(std::mem::take(&mut analysis.diagnostics));
-        shader_step(&mut analysis, &mut report);
         report.files_checked = analysis.files_checked;
         if report.has_errors() {
             return Err(report);
         }
-        let program = lower(&analysis);
+        let program = match kachel_ir::lower_with_shaders(&mut analysis) {
+            Ok(program) => program,
+            Err(refusals) => {
+                report.diagnostics.extend(refusals.iter().map(refusal_diagnostic));
+                return Err(report);
+            }
+        };
         if program.main.is_none() {
             report.diagnostics.push(missing_main(&path));
             return Err(report);

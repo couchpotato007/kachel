@@ -1097,3 +1097,72 @@ fn a_refused_function_value_in_a_let_does_not_hide_later_refusals() {
     assert!(refusals.iter().all(|r| r.code == "E0346"), "{refusals:?}");
     assert!(refusals.len() >= 2, "both places are reported: {refusals:?}");
 }
+
+/// The WGSL of a paint whose body is `body`, checked by naga; or its refusals.
+fn paint_of(tag: &str, body: &str) -> Result<String, Vec<Refusal>> {
+    let src = format!("fn s(input)\n  {body}\nend\n\ncomponent S()\n  Box {{ paint = [Shader(s)] }}\nend\n");
+    let p = program(tag, &src);
+    let shader = only(&p);
+    let text = generate(&p, &shader)?;
+    check(&text, &shader, &p).unwrap_or_else(|r| panic!("naga accepts `{body}`: {}\n{text}", r.message));
+    Ok(text)
+}
+
+/// `x / 0` is `x` on the GPU and `x % 0` is `0`; naga refuses both when it can see the zero, also through a `let`.
+#[test]
+fn an_int_division_by_a_zero_that_naga_sees_is_accepted() {
+    for body in [
+        "vec4(float(int(input.pos.x) / 0), 0.0, 0.0, 1.0)",
+        "vec4(float(int(input.pos.x) % 0), 0.0, 0.0, 1.0)",
+        "let z = 0\n  vec4(float(int(input.pos.x) / z), 0.0, 0.0, 1.0)",
+        "var z = 0\n  vec4(float(5 % z), 0.0, 0.0, 1.0)",
+    ] {
+        paint_of("int_zero", body).expect("the subset holds");
+    }
+}
+
+/// The smallest `i32` is written as a minus before a literal that has no place in 32 bits.
+#[test]
+fn the_smallest_int_is_in_the_subset_and_the_next_one_is_not() {
+    let text = paint_of("smallest", "vec4(float(-2147483648), 0.0, 0.0, 1.0)").expect("it fits in 32 bits");
+    assert!(text.contains("(-2147483647i - 1i)"), "{text}");
+    for body in ["vec4(float(-2147483649), 0.0, 0.0, 1.0)", "vec4(float(2147483648), 0.0, 0.0, 1.0)"] {
+        let refusals = paint_of("too_small", body).expect_err("it does not fit in 32 bits");
+        assert_eq!(refusals[0].code, "E0346");
+    }
+}
+
+/// A float literal that is finite in 64 bits and not in 32 is refused as an int is, not left to naga (E0026).
+#[test]
+fn a_float_literal_outside_32_bits_is_refused_with_e0346() {
+    let refusals = paint_of("huge", "vec4(1e39, 0.0, 0.0, 1.0)").expect_err("it does not fit in 32 bits");
+    assert_eq!(refusals[0].code, "E0346");
+    assert_eq!(refusals[0].message, "a float literal outside 32 bits cannot run on the GPU");
+}
+
+/// A shader pays for what it reaches: no component, and of the top-level lets only the ones it reads (#198).
+#[test]
+fn a_shader_makes_instances_of_what_it_reaches_only() {
+    let src = "let half = 0.5
+let other = 0.25
+
+fn s(input)
+  vec4(half, 0.0, 0.0, 1.0)
+end
+
+component Unused()
+  Box { opacity = other }
+end
+
+component S()
+  Box { paint = [Shader(s)] }
+end
+";
+    let p = program("reached", src);
+    let shader = only(&p);
+    let mono = monomorphize_shader(&p, shader.function, &shader.callee);
+    let names: Vec<&str> = mono.instances.iter().map(|i| i.func.name.as_str()).collect();
+    assert_eq!(names.len(), 2, "the shader and `half`: {names:?}");
+    let text = generate(&p, &shader).expect("the subset holds");
+    check(&text, &shader, &p).expect("naga accepts the text");
+}

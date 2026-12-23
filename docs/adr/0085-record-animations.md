@@ -1,7 +1,7 @@
 # 0085: `record` shows agents an animation over time
 
-Date: 2026-12-23 · Status: accepted (decided by the user in the M8 grilling session). To be implemented in M8. The points
-under "Details" are proposed (decided by Claude, for review).
+Date: 2026-12-23 · Status: accepted (decided by the user in the M8 grilling session). Implemented in M8. The points
+under "Details" and the "Built" parts are proposed (decided by Claude, for review); where they differ, "Built" says what is there.
 
 ## Context
 One screenshot does not show motion. The sample bar's date faded out on the wrong side of the clock and its golden recorded
@@ -53,10 +53,9 @@ that as expected; popups and panels listed `animations` that were never painted 
 - The region in the answer is in logical px from the corner of the surface's content, so that it can be read against `tree`: the
   margin of a popup's effect is negative (ADR 0083).
 
-### Not built yet (#187)
-- `for=2s` (a fixed time for a shader that reads the time, which never rests) and the course as JSON (position, size, opacity
-  and gliding shader parameters per moving element).
-- The MCP tool (#187). The CLI waits up to 120 s for a `record` answer; the MCP tool needs the same read timeout.
+### Limits
+- A strip draws every chosen frame of every surface before it crops, so 48 frames of a surface as large as a screen take a lot of
+  memory (about 8 MB per frame at 1920 x 1080). Popups and bars are far smaller.
 
 ## Consequences
 - Defects that appear only on niri are not seen. Recording a live shell is a later step.

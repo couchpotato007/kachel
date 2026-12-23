@@ -1,1 +1,1 @@
-render main.kl --component Grid --size 300x150 --out out.png
+render main.kl --component Grid --size 300x198 --out out.png

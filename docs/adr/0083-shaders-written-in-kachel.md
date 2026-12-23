@@ -1,7 +1,7 @@
 # 0083: Shaders written in Kachel
 
-Date: 2026-12-23 · Status: accepted (decided by the user in the M8 grilling session). To be implemented in M8. The points
-under "Details" are proposed (decided by Claude, for review).
+Date: 2026-12-23 · Status: accepted (decided by the user in the M8 grilling session). Implemented in M8. The points
+under "Details" and the "Built" parts are proposed (decided by Claude, for review); where they differ, "Built" says what is there.
 
 ## Context
 Since M7 a shader is a WGSL file (ADR 0079). The checker compares its `Params` with the record of the call, so a wrong type is
@@ -202,7 +202,7 @@ Status of the build (decided by Claude, for review):
 
   The change of the two files to functions costs about 2 ms on the interpreter and nothing measurable on the JIT. A bar without
   Kachel shaders compiles about as fast as with M7. The first Kachel shaders of the bar (the demos of #191 to #195) cost about
-  30 ms on both backends; #198 looks at where they go. The stripped binary has 32.2 MB, against 30.8 MB for M7.
+  30 ms on both backends ("Built (#198)" says where they go). The stripped binary has 32.2 MB, against 30.8 MB for M7.
 
 ## Built (#197)
 Status of the build (decided by Claude, for review):
@@ -216,3 +216,30 @@ Status of the build (decided by Claude, for review):
 - Nothing is drawn at rest: no shader of the example reads `time`.
 - Tests: `inspect/paper` (scene, look, tear, return, rest, the window list) and `inspect/lifecycle_surfaces` (a panel that
   returns, also one that a component builds).
+
+## Built (#198)
+Status of the build (decided by Claude, for review). The review of M8 found these defects; each has a test:
+- `math.pow` was WGSL's `pow`, which leaves a base of 0 or less to the driver: `pow(-2.0, n)` drew 0 for an `n` that is no
+  literal, and `pow(0.0, 0.0)` drew 0. It is now `kl_pow` (`POW` in `wgsl.rs`) with the values of the CPU: a negative base
+  with a whole exponent has its value, with any other exponent NaN, and the exponent 0 gives 1.
+- `math.is_nan` was `x != x`, which a driver may take for false. `is_nan` and `is_finite` now test the bits.
+- An int `/` or `%` by a zero that naga can see, also through a `let`, was E0026; it is now a value of the run (`x / 0` is
+  `x`, `x % 0` is `0`). The literal `-2147483648` was refused and is accepted. A float literal that is not finite in 32 bits
+  was E0026 and is E0346, as an int literal is.
+- The boxes f18 to f20 of `render/kachel_shader_forms` compare `pow`, `is_nan` and `is_finite` with the CPU.
+
+The ~30 ms that the bar's shaders cost (#196), measured on the interpreter: 8 ms are the import of `std/math`, which the bar did not have
+before; 11.5 ms are a second lowering of the whole program, since the shaders are made from the lowered program before it runs; the
+rest is about 2 ms per shader for its instances and WGSL and 0.7 ms for naga. Of the 2 ms, 1.5 went into instances of the whole
+program, made again for each shader. Two changes:
+- A shader makes instances only of what it reaches (`monomorphize_shader`).
+- A reload lowers the program once (`lower_with_shaders`). `run` and `check` still lower it twice: the check runs on another thread than
+  the program, and a lowered program cannot change threads.
+
+| Binary and bar | Compile JIT | Compile interp | Reload JIT | Reload interp |
+| --- | --- | --- | --- | --- |
+| M8 with the bar of #196, before | 105 ms | 51 ms | 84 to 89 ms | 61 to 64 ms |
+| M8 with the bar of #196, after #198 | 101 ms | 45 ms | 76 ms | 35 ms |
+
+The stripped binary has 32,214,488 bytes, against 30,809,704 for M7 (+4.6 %). A headless shell without shaders (`examples/busy`)
+rests at 0.00 % CPU with both, and at 6.8 MB against 6.6 MB of M7; the numbers on niri are the user's to take.

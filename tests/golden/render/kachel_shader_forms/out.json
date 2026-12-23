@@ -1,7 +1,7 @@
 {
   "size": {
     "w": 300,
-    "h": 150
+    "h": 198
   },
   "scale": 1.0,
   "root": {
@@ -11,7 +11,7 @@
       "x": 0.0,
       "y": 0.0,
       "w": 300.0,
-      "h": 150.0
+      "h": 198.0
     },
     "props": {},
     "children": [
@@ -22,10 +22,10 @@
           "x": 0.0,
           "y": 0.0,
           "w": 300.0,
-          "h": 150.0
+          "h": 198.0
         },
         "props": {
-          "height": 150.0,
+          "height": 198.0,
           "width": 300.0
         },
         "children": [
@@ -1162,6 +1162,195 @@
               "height": 40.0
             },
             "id": "f17"
+          },
+          {
+            "type": "Box",
+            "component": false,
+            "bounds": {
+              "x": 8.0,
+              "y": 152.0,
+              "w": 40.0,
+              "h": 40.0
+            },
+            "props": {
+              "height": 40.0,
+              "paint": [
+                {
+                  "Shader": {
+                    "function": "f18_pow_negative",
+                    "params": {},
+                    "state": "ready"
+                  }
+                }
+              ],
+              "place": "TopLeft",
+              "width": 40.0,
+              "x": 8.0,
+              "y": 152.0
+            },
+            "children": [],
+            "bindings": {},
+            "hovered": false,
+            "pressed": false,
+            "computed": {
+              "padding": [
+                0.0,
+                0.0,
+                0.0,
+                0.0
+              ],
+              "margin": [
+                0.0,
+                0.0,
+                0.0,
+                0.0
+              ],
+              "place": "top_left",
+              "offset": [
+                8.0,
+                152.0
+              ],
+              "gap": 0.0,
+              "radius": 0.0,
+              "text_size": 14.0,
+              "font_weight": 400,
+              "opacity": 1.0,
+              "inherited": [],
+              "grow": 0.0,
+              "shrink": 1.0,
+              "direction": "column",
+              "justify": "start",
+              "items": "start",
+              "width": 40.0,
+              "height": 40.0
+            },
+            "id": "f18"
+          },
+          {
+            "type": "Box",
+            "component": false,
+            "bounds": {
+              "x": 56.0,
+              "y": 152.0,
+              "w": 40.0,
+              "h": 40.0
+            },
+            "props": {
+              "height": 40.0,
+              "paint": [
+                {
+                  "Shader": {
+                    "function": "f19_pow_zero",
+                    "params": {},
+                    "state": "ready"
+                  }
+                }
+              ],
+              "place": "TopLeft",
+              "width": 40.0,
+              "x": 56.0,
+              "y": 152.0
+            },
+            "children": [],
+            "bindings": {},
+            "hovered": false,
+            "pressed": false,
+            "computed": {
+              "padding": [
+                0.0,
+                0.0,
+                0.0,
+                0.0
+              ],
+              "margin": [
+                0.0,
+                0.0,
+                0.0,
+                0.0
+              ],
+              "place": "top_left",
+              "offset": [
+                56.0,
+                152.0
+              ],
+              "gap": 0.0,
+              "radius": 0.0,
+              "text_size": 14.0,
+              "font_weight": 400,
+              "opacity": 1.0,
+              "inherited": [],
+              "grow": 0.0,
+              "shrink": 1.0,
+              "direction": "column",
+              "justify": "start",
+              "items": "start",
+              "width": 40.0,
+              "height": 40.0
+            },
+            "id": "f19"
+          },
+          {
+            "type": "Box",
+            "component": false,
+            "bounds": {
+              "x": 104.0,
+              "y": 152.0,
+              "w": 40.0,
+              "h": 40.0
+            },
+            "props": {
+              "height": 40.0,
+              "paint": [
+                {
+                  "Shader": {
+                    "function": "f20_not_a_number",
+                    "params": {},
+                    "state": "ready"
+                  }
+                }
+              ],
+              "place": "TopLeft",
+              "width": 40.0,
+              "x": 104.0,
+              "y": 152.0
+            },
+            "children": [],
+            "bindings": {},
+            "hovered": false,
+            "pressed": false,
+            "computed": {
+              "padding": [
+                0.0,
+                0.0,
+                0.0,
+                0.0
+              ],
+              "margin": [
+                0.0,
+                0.0,
+                0.0,
+                0.0
+              ],
+              "place": "top_left",
+              "offset": [
+                104.0,
+                152.0
+              ],
+              "gap": 0.0,
+              "radius": 0.0,
+              "text_size": 14.0,
+              "font_weight": 400,
+              "opacity": 1.0,
+              "inherited": [],
+              "grow": 0.0,
+              "shrink": 1.0,
+              "direction": "column",
+              "justify": "start",
+              "items": "start",
+              "width": 40.0,
+              "height": 40.0
+            },
+            "id": "f20"
           }
         ],
         "bindings": {},
@@ -1192,7 +1381,7 @@
           "justify": "start",
           "items": "start",
           "width": 300.0,
-          "height": 150.0
+          "height": 198.0
         }
       }
     ],
