@@ -1396,6 +1396,66 @@ Corrected: the path is written in the call.
 ",
     },
     CodeInfo {
+        code: "E0345",
+        title: "a Kachel function is not a shader",
+        explain: "\
+E0345: a Kachel function is not a shader
+
+A shader written in Kachel is a top-level function named in `Shader(NAME, PARAMS)` (ADR 0083). It takes `(input)` or
+`(input, p)` and returns a `Vec4`, premultiplied. Its input may read only `pos`, `size`, `scale`, `time` and `pointer`.
+`content` is read by an effect only, so a paint that reads it is refused, at the call, with the function's line as a
+label. A function that does not have that shape is refused at the call too, and the label at the function says what
+it takes or returns. A type variable of an enclosing generic function that is left in the shader is refused as well,
+and the shader needs a type written in its parameter.
+
+Wrong: `fade` takes three parameters.
+
+    fn fade(input, p, q)
+      vec4(1.0, 0.0, 0.0, 1.0)
+    end
+
+    component Panel()
+      Box { paint = [Shader(fade, {})] }
+    end
+
+Corrected: a shader takes the input and the parameters, and returns a `Vec4`.
+
+    fn fade(input, p)
+      vec4(1.0, 0.0, 0.0, 1.0) * p.strength
+    end
+
+    component Panel()
+      Box { paint = [Shader(fade, {strength = 0.5})] }
+    end
+",
+    },
+    CodeInfo {
+        code: "E0346",
+        title: "a Kachel shader uses what the GPU subset does not have",
+        explain: "\
+E0346: a Kachel shader uses what the GPU subset does not have
+
+The function that a `Shader` call makes a paint is translated to WGSL, and the translation takes a part of the language
+(ADR 0083, point 7): numbers, booleans, `Length`, `Color`, vectors, records, `let`, `var`, `if`, blocks, arithmetic,
+comparison, `not`, `and`, `or`, field reads, components, and the float functions of `std/math`. A string, an array, a
+closure, a `while` or `for`, a `match`, a `try` and an enum value with a payload are not in the subset yet. The
+expression that uses one is named, and the shader is not drawn.
+
+Wrong: a string is built in a shader.
+
+    fn gloss(input, p)
+      let label = \"gloss\"
+      p.tint
+    end
+
+Corrected: the shader computes numbers and vectors only; a string belongs to the program outside the shader.
+
+    fn gloss(input, p)
+      p.tint
+    end
+",
+    },
+    CodeInfo {
         code: "E0340",
         title: "a shader file is not of the kind it is used as",
         explain: "\
@@ -2991,6 +3051,10 @@ Wrong: the program is correct, and the run still ends with E0026 (`KACHEL_LEAK_C
 
 Corrected: report the program and the command to the kachel repository. Until it is fixed, run without
 `KACHEL_LEAK_CHECK=1`.
+
+A second case: the WGSL that kachel generates from a Kachel shader function (ADR 0083) is refused by naga, the message
+says `the WGSL made from NAME is refused`. The program is correct and so is the function; the generator is at fault. Run
+`kachel dump --stage=wgsl PATH` to see the text, and report it with that text.
 ",
     },
     CodeInfo {

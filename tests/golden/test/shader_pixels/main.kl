@@ -1,0 +1,26 @@
+import "std/math"
+
+-- The gloss of `render/kachel_shaders` as a function. A test prints the colour of three pixels of that
+-- picture: the shader's colour over the opaque fill #1e293b, rounded to 8 bits. The Rust test
+-- (`crates/kachel-cli/tests/shader_function.rs`) compares the printed numbers with the PNG, within 2 of 255.
+fn gloss(input: ShaderInput, p: {strength: float, tint: Vec4})
+  let k = input.pos.x / input.size.x
+  p.tint * (p.strength * k)
+end
+
+-- One line of the picture at the pixel (px, py): the pixel, then its red, green and blue. The box is at (8, 8) and is
+-- 120 by 60 logical pixels, so the shader sees the pixel centre relative to the box.
+fn line(px: int, py: int): string
+  let input = {pointer = vec2(0.0, 0.0), pos = vec2(float(px) + 0.5 - 8.0, float(py) + 0.5 - 8.0), scale = 1.0,
+    size = vec2(120.0, 60.0), time = 0.0}
+  let src = gloss(input, {strength = 0.6, tint = vec4(#38bdf8ff)})
+  let fill = vec4(30.0 / 255.0, 41.0 / 255.0, 59.0 / 255.0, 1.0)
+  let out = src + fill * (1.0 - src.w)
+  "{px} {py} {math.round(out.x * 255.0)} {math.round(out.y * 255.0)} {math.round(out.z * 255.0)}"
+end
+
+test "the shader matches the picture at three pixels"
+  print(line(12, 32))
+  print(line(68, 32))
+  print(line(116, 40))
+end

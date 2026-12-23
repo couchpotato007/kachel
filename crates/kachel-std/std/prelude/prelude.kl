@@ -98,6 +98,12 @@ pub enum Paint
   Image(string, {slice: Length, fit: Fit})
 end
 
+--- The input of a shader function (ADR 0083): the fields a paint gets. A shader function may take it as an annotation.
+pub type ShaderInput = {pointer: Vec2, pos: Vec2, scale: float, size: Vec2, time: float}
+
+--- The input of an effect (ADR 0083): the fields of `ShaderInput` and `content`, the picture of the element.
+pub type EffectInput = {content: fn(Vec2) -> Vec4, pointer: Vec2, pos: Vec2, scale: float, size: Vec2, time: float}
+
 --- One parameter of a shader paint, as the checker passes it: the name of a member of the shader's `Params` and its
 --- value. Written by `Shader(PATH, PARAMS)` only; the user does not write this value. The order of the variants is
 --- fixed: the UI reads them by tag.
@@ -107,6 +113,9 @@ pub enum ShaderArg
   IntArg(string, int)
   BoolArg(string, bool)
   ColorArg(string, Color)
+  Vec2Arg(string, Vec2)
+  Vec3Arg(string, Vec3)
+  Vec4Arg(string, Vec4)
 end
 
 --- How a property glides to a new value (M6, ADR 0077): the springs `Smooth`, `Snappy` and `Bouncy` (500 ms, bounce

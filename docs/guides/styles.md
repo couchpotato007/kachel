@@ -277,6 +277,38 @@ end
 - E0339: a shader call is written in a form that is not allowed.
 - E0340: a shader file is not of the kind it is used as.
 
+### Kachel functions as shaders
+
+`Shader(NAME)` or `Shader(NAME, PARAMS)` with a top-level function NAME draws the box with Kachel code instead of a file
+(ADR 0083, #191). The function takes `(input)` or `(input, p)` and returns a premultiplied `Vec4`. `input` has the members of
+the file's `Input` (`pos`, `size`, `scale`, `time`, `pointer`); `p` is the record of the parameters, typed by the function.
+The input has three forms: an open `input` (each field the body reads has its type), a closed record that names the fields
+(`input: {pos: Vec2, size: Vec2}`), or the prelude's `ShaderInput`. A read of a field that is not there, or with another
+type, is E0345 at the read. A `Length` arrives as a `float` in logical pixels, a `Color` as a `Vec4`, a vector as itself.
+A `~` glides a `float`, a `Length` or a `Color` argument; on a vector it is E0327. The parameters are checked where the call
+is written: a missing or wrong one is E0338, a function of another shape is E0345.
+
+```kachel check
+fn gloss(input, p: {strength: float, tint: Vec4})
+  let k = input.pos.x / input.size.x
+  p.tint * (p.strength * k)
+end
+
+component Pulse()
+  Box {
+    width = 120px, height = 60px, radius = 12px,
+    paint = [Shader(gloss, {strength = 0.6, tint = #38bdf8ff})],
+  }
+end
+```
+
+The function is translated to WGSL and drawn on the GPU. `kachel dump PATH --stage=wgsl [--function NAME]` shows that text.
+The GPU subset: numbers, booleans, `Length`, `Color`, vectors, records, `let`, `var` (an assigned variable), `if`, `return`,
+arithmetic, comparison, `not`, `and`, `or`, field reads, the functions of `std/math` (except `noise`), `min`, `max`, `abs`,
+`int` and `float`. A `match`, a loop, an array, a tuple, an enum, a string or a closure in the function is E0346, at the
+expression that uses it; a shader file stays the way for what the translation does not cover. A generic function is drawn
+once per type it is called with.
+
 ### Effects
 
 `effect = Shader(PATH, PARAMS)`, or `Shader(PATH, PARAMS, {margin = LENGTH})`, draws the element with a WGSL file of kind

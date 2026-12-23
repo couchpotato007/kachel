@@ -1,0 +1,4 @@
+./main.kl:6:31: error[E0208]: `hidden` is not pub
+  label at ./geo/looks/looks.kl:6:4: `hidden` is declared here
+  fix: write pub before the declaration
+./main.kl:10:25: error[E0339]: the first argument of `Shader` is a string literal (a WGSL file) or the name of a top-level function

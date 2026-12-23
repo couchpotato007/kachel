@@ -1,0 +1,66 @@
+-- A Kachel function as a paint: E0338 for a missing, an unknown and a wrongly typed parameter, E0345 for a function
+-- of the wrong shape and for `content` in a paint, E0345 for an input field that is unknown or of the wrong type, E0339 for a
+-- first argument that is no top-level function.
+fn gloss(input, p: {strength: float, tint: Vec4})
+  p.tint * p.strength
+end
+
+fn three(input, p, q)
+  vec4(1.0, 0.0, 0.0, 1.0)
+end
+
+fn number(input)
+  1.0
+end
+
+fn reads(input)
+  input.content(input.pos)
+end
+
+component Missing()
+  Box { paint = [Shader(gloss, {strength = 0.5})] }
+end
+
+component Unknown()
+  Box { paint = [Shader(gloss, {strength = 0.5, tint = #ff0000ff, strenght = 1.0})] }
+end
+
+component WrongType()
+  Box { paint = [Shader(gloss, {strength = #ff0000ff, tint = #ff0000ff})] }
+end
+
+component Shape()
+  Box { paint = [Shader(three, {})], radius = 8px }
+  Box { paint = [Shader(number, {})] }
+end
+
+component Content()
+  Box { paint = [Shader(reads, {})] }
+end
+
+-- A field of the input that the input does not have, and an annotated field of the wrong type.
+fn deeper(input, p: {strength: float, tint: Vec4})
+  p.tint * (p.strength * input.depth)
+end
+
+fn typed(input: {pos: float, size: Vec2}, p: {strength: float, tint: Vec4})
+  p.tint * (p.strength * input.size.x / input.pos)
+end
+
+component Deeper()
+  Box { paint = [Shader(deeper, {strength = 0.5, tint = #ff0000ff})] }
+end
+
+component Typed()
+  Box { paint = [Shader(typed, {strength = 0.5, tint = #ff0000ff})] }
+end
+
+component NotAFunction()
+  let f = gloss
+  Box { paint = [Shader(f, {strength = 0.5, tint = #ff0000ff})] }
+end
+
+-- A `~` on a vector argument: a vector jumps, so it is E0327.
+component VectorMotion()
+  Box { paint = [Shader(gloss, {strength = 0.5, tint = vec4(1.0, 0.0, 0.0, 1.0) ~ Smooth})] }
+end

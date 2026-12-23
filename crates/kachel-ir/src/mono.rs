@@ -104,6 +104,14 @@ impl MonoProgram {
 
 /// Monomorphizes what is reached from the initializers (without the sources), the components and `entries`.
 pub fn monomorphize(program: &Program, entries: &[FnId]) -> MonoProgram {
+    let typed: Vec<(FnId, Option<Ty>)> = entries.iter().map(|function| (*function, None)).collect();
+    monomorphize_typed(program, &typed)
+}
+
+/// As `monomorphize`, but each entry may give the type of its function at the call: the instance of an
+/// entry is the instance at that type (the type variables of the function are matched against it, see `item_match`).
+/// The shader functions are made this way, so that a generic one has an instance per call type.
+pub fn monomorphize_typed(program: &Program, entries: &[(FnId, Option<Ty>)]) -> MonoProgram {
     let (dynamic, polymorphic_recursion) = dynamic_functions(program);
     let read_globals = globals_of_dynamic(program, &dynamic);
     let mut mono = Mono {
@@ -120,27 +128,29 @@ pub fn monomorphize(program: &Program, entries: &[FnId]) -> MonoProgram {
         renames: HashMap::new(),
         next_slot: 0,
     };
-    let root =
-        |mono: &mut Mono, function: FnId| mono.instance(function, &Subst::new(), program.functions[function].body.span);
+    let root = |mono: &mut Mono, function: FnId, callee: Option<&Ty>| {
+        let s = callee.map_or_else(Subst::new, |t| mono.item_match(function, t));
+        mono.instance(function, &s, program.functions[function].body.span)
+    };
     // The initializers that are not sources, in order. An embedded let (see `is_embedded_let`) is made only when a made
     // body reads its global, so a program that does not use it pays nothing for it.
     let lets: Vec<(usize, FnId)> =
         program.inits.iter().filter(|(global, _)| program.source_of(*global).is_none()).copied().collect();
     let mut made: Vec<Option<usize>> = lets
         .iter()
-        .map(|(_, function)| (!is_embedded_let(program, *function)).then(|| root(&mut mono, *function)))
+        .map(|(_, function)| (!is_embedded_let(program, *function)).then(|| root(&mut mono, *function, None)))
         .collect();
     // A generic component has no instance of its own: each use site makes the instance its props select (70-D).
     let entries = entries
         .iter()
-        .filter(|function| !is_generic_component(program, **function))
-        .map(|function| (*function, root(&mut mono, *function)))
+        .filter(|(function, _)| !is_generic_component(program, *function))
+        .map(|(function, callee)| (*function, root(&mut mono, *function, callee.as_ref())))
         .collect();
     let components = program
         .components
         .iter()
         .filter(|component| !is_generic_component(program, component.function))
-        .map(|component| (component.name.clone(), root(&mut mono, component.function)))
+        .map(|component| (component.name.clone(), root(&mut mono, component.function, None)))
         .collect();
     // Make the bodies, then the embedded initializers of the globals they read, until no new one is read.
     loop {
@@ -148,7 +158,7 @@ pub fn monomorphize(program: &Program, entries: &[FnId]) -> MonoProgram {
         let mut made_more = false;
         for (slot, (global, function)) in made.iter_mut().zip(&lets) {
             if slot.is_none() && is_embedded_let(program, *function) && mono.read_globals.contains(global) {
-                *slot = Some(root(&mut mono, *function));
+                *slot = Some(root(&mut mono, *function, None));
                 made_more = true;
             }
         }

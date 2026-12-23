@@ -19,6 +19,10 @@ pub enum ParamTy {
     I32,
     U32,
     Color,
+    /// `vec2f` and `vec3f`: only in the code that `kachel-ir` generates from a Kachel function (ADR 0083, M8-07). A file
+    /// does not have them.
+    Vec2,
+    Vec3,
 }
 
 /// One member of the parameter struct: its name, its type and its byte offset in the uniform block.
@@ -284,7 +288,7 @@ fn is_vec4f(module: &naga::Module, ty: naga::Handle<naga::Type>) -> bool {
     )
 }
 
-fn param_ty(module: &naga::Module, ty: naga::Handle<naga::Type>) -> Option<ParamTy> {
+fn param_ty(module: &naga::Module, ty: naga::Handle<naga::Type>, generated: bool) -> Option<ParamTy> {
     use naga::{ScalarKind, TypeInner, VectorSize};
     match &module.types[ty].inner {
         TypeInner::Scalar(s) => match (s.kind, s.width) {
@@ -293,11 +297,12 @@ fn param_ty(module: &naga::Module, ty: naga::Handle<naga::Type>) -> Option<Param
             (ScalarKind::Uint, 4) => Some(ParamTy::U32),
             _ => None,
         },
-        TypeInner::Vector { size: VectorSize::Quad, scalar }
-            if scalar.kind == ScalarKind::Float && scalar.width == 4 =>
-        {
-            Some(ParamTy::Color)
-        }
+        TypeInner::Vector { size, scalar } if scalar.kind == ScalarKind::Float && scalar.width == 4 => match size {
+            VectorSize::Quad => Some(ParamTy::Color),
+            VectorSize::Bi if generated => Some(ParamTy::Vec2),
+            VectorSize::Tri if generated => Some(ParamTy::Vec3),
+            _ => None,
+        },
         _ => None,
     }
 }
@@ -337,6 +342,16 @@ fn wrong_kind(message: impl Into<String>, range: Range<usize>) -> ShaderError {
 
 /// Checks the text of a shader file of the given kind.
 pub fn compile(text: &str, use_: Use) -> Result<Compiled, ShaderError> {
+    compile_with(text, use_, false)
+}
+
+/// Checks the WGSL that `kachel-ir` generates from a Kachel function (ADR 0083, M8-07): as a file, and its `Params` may
+/// also have `vec2f` and `vec3f` members.
+pub fn compile_generated(text: &str, use_: Use) -> Result<Compiled, ShaderError> {
+    compile_with(text, use_, true)
+}
+
+fn compile_with(text: &str, use_: Use, generated: bool) -> Result<Compiled, ShaderError> {
     use naga::valid::{Capabilities, ValidationFlags, Validator};
     use naga::{Expression, TypeInner};
 
@@ -465,8 +480,13 @@ pub fn compile(text: &str, use_: Use) -> Result<Compiled, ShaderError> {
     };
     let mut params = Vec::new();
     for m in &members {
+        // A generated member is `f_NAME` (`kachel-ir`): the parameter is NAME, as the user wrote it.
         let name = m.name.clone().unwrap_or_default();
-        match param_ty(&module, m.ty) {
+        let name = match name.strip_prefix("f_") {
+            Some(label) if generated => label.to_string(),
+            _ => name,
+        };
+        match param_ty(&module, m.ty, generated) {
             Some(ty) => params.push(Param { name, ty, offset: m.offset }),
             None => {
                 let range = params_h.and_then(|h| user_range(module.types.get_span(h), user_len)).unwrap_or(0..0);

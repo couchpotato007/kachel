@@ -60,10 +60,11 @@ running look stays (ADR 0079).
 
 ## Inspecting code (`kachel dump`)
 
-`kachel dump PATH --stage=mono|low|clif [--function NAME] [--json]` prints the program after one stage (ADR 0041, ADR 0054):
+`kachel dump PATH --stage=mono|low|clif|wgsl [--function NAME] [--json]` prints the program after one stage (ADR 0041, ADR 0054):
 `mono` the instances of each function with their types, `low` the reference counting plan of each instance (`owned` or
 `borrowed` parameters, `dup`, `move`, `borrow`, `drop`, `drop_reuse`, `reuse`, `tail call`), `clif` the Cranelift IR the JIT
-makes of it. `--function NAME` shows one function. A construct the JIT refuses is E0017 at `low` and `clif`.
+makes of it, and `wgsl` the WGSL of each Kachel shader function (ADR 0083). `--function NAME` shows one function. A construct
+the JIT refuses is E0017 at `low` and `clif`; a construct the GPU subset refuses is E0346 at `wgsl`.
 
 ## Queries (`kachel query`)
 

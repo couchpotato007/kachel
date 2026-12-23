@@ -64,3 +64,27 @@ inference stops at the border. ADR 0079, point 8, left room for shaders in Kache
 ## Consequences
 - A shader with an endless loop can still hang the GPU.
 - Textures and images as shader parameters are not part of this.
+
+## Built (#191)
+Status of the build (decided by Claude, for review):
+- The checker: the first argument of `Shader` is a string literal or a top-level function name (E0339 otherwise). The
+  function's first parameter is the input; it is known in three forms: an open record whose fields the body reads (each
+  read gives the field its type), a closed record that names the fields (`{pos: Vec2, size: Vec2}`), or the prelude's
+  `ShaderInput` (`EffectInput` for an effect). A read of an unknown field, or of a field with another type, is E0345
+  naming the field; so is `content` in a paint (it exists only in an effect). Other shape errors are E0345 too.
+- Arguments: a `~` glides a `float`, a `Length` or a `Color` argument, as for a file; on a vector it is E0327 (a vector
+  jumps). Parameters are packed by name; the WGSL struct members are `f_LABEL`, and the compiled file strips the prefix.
+- Generic functions get one shader per call type. Their names are program-wide: `fn NAME`, then `fn NAME #2`, `#3`, in a
+  fixed order (base path, function, parameter types); the scene shows `NAME` without the number.
+- Lowering: a Kachel shader is a `ShaderFunction` of the program. `kachel-ir/src/wgsl.rs` generates its WGSL, monomorphised
+  for the call's types, and checks it with naga. Text that naga refuses is E0026, a defect of the compiler.
+- The GPU subset: numbers, booleans, `Length`, `Color`, vectors, records, `let` (a `let`; an assigned slot is a `var`),
+  `if`, blocks, `return`, arithmetic, comparison, `not`, `and`, `or`, field reads, top-level constants, the functions of
+  `std/math` (except `noise`), `min`, `max`, `abs`, `int` and `float`. Refused at the expression with E0346 (each place once,
+  labelled at the `Shader` call that runs it): `match`, `while`, `for`, arrays, tuples, enums, strings, closures, `noise`.
+- Known differences from the interpreter: `int(x)` saturates on the GPU and panics (E0507) on the CPU for NaN or a value
+  outside i64; integer arithmetic wraps at 32 bits on the GPU and at 64 bits on the CPU; `is_finite` on the GPU tests the
+  `f32` range.
+- The one shared check step (`attach_shader_functions`) runs in `check`, `run`, `render`, `test`, `dump`, `reload` and
+  `bench`, and in the MCP server's headless run. `kachel dump --stage=wgsl [--function NAME]` prints the WGSL.
+- The scene shows `"function": "NAME"` in place of `"file"`, and the parameters by name (a vector as its components).

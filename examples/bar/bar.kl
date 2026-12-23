@@ -1,5 +1,6 @@
 import "kachel/niri"
 import "std/array"
+import "std/math"
 import "std/time"
 
 -- The button of one workspace: a click focuses it. The focused one is painted in the accent color with a small shadow, and it
@@ -46,6 +47,9 @@ component Workspaces({output})
     for ws in niri.workspaces |> array.filter(fn(w) w.output == Some(output) end) key ws.id do
       WorkspaceButton { ws = ws },
     end,
+    -- The Kachel demo: a box painted by the function `highlight` (after the workspaces, so the clock keeps its place).
+    Box { id = "kachel-demo", width = 60px, height = 22px, radius = 6px, paint = [Fill(#334155ff),
+      Shader(highlight, {strength = 0.6, tint = #38bdf8ff})] },
   }
 end
 
@@ -101,6 +105,14 @@ component Clock({format = "%H:%M", color = #ffffff})
     if hovering then LongDate {} end,
     if show_date then Calendar { close = fn() show_date = false end } end,
   }
+end
+
+-- The top-edge glow of the demo box, as `gloss.wgsl` draws it: a Kachel function (ADR 0083).
+-- It brightens near the pointer.
+fn highlight(input: ShaderInput, p: {strength: float, tint: Vec4})
+  let top = math.clamp(1.0 - 2.0 * input.pos.y / input.size.y, 0.0, 1.0)
+  let near = 1.0 - math.clamp(math.distance(input.pos, input.pointer) / 120.0, 0.0, 1.0)
+  p.tint * (p.strength * top * (1.0 + near))
 end
 
 -- The bar of one output: workspaces on the left, the clock on the right. Its gradient has a faint gloss from a shader

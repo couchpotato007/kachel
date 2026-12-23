@@ -24,7 +24,7 @@ use kachel_std::{JsonOp, Native};
 use kachel_syntax::ast::{File, NodeId};
 use shaders::ShaderFiles;
 use std::cell::RefCell;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -40,6 +40,19 @@ pub struct ShaderCall {
     pub arg_enum: usize,
     /// The use of the file: a paint, or an effect (#174).
     pub use_: kachel_shader::Use,
+    /// The top-level function that a `Shader(NAME, PARAMS)` call names (ADR 0083, M8-07), by its global item id. `None`
+    /// for a WGSL file.
+    pub function: Option<usize>,
+    /// For a function: each parameter of the function's `p`, in the function's record order, with the GPU
+    /// type it takes (`float`, `int`, `bool` or `VecN`; a `Length` is a `float`). Zonked at the end of the package. Empty
+    /// for a file.
+    pub params: Vec<(String, Ty)>,
+    /// For a function: the function type at this call, with the type variables of the function fixed by the
+    /// call (zonked at the end of the package). A generic function has one instance per callee type.
+    pub callee: Option<Ty>,
+    /// For a function: the file (as the diagnostics name it) and the span of the `Shader` call, for the label
+    /// that a refusal of the shader gives at the call.
+    pub site: Option<(String, kachel_diag::Span)>,
 }
 pub use types::Ty;
 
@@ -572,6 +585,7 @@ fn analyze_roots(args: &[Arg], std_roots: &[&str], policy: Policy) -> io::Result
             fixes: vec![],
         });
     }
+    number_shader_names(&mut checked);
     Ok(Analysis {
         diagnostics,
         shaders: shader_files.compiled(),
@@ -691,5 +705,36 @@ fn cycle_diagnostic(pkgs: &[load::Package], cycle: &[(usize, usize)]) -> Diagnos
         labels,
         notes: vec![],
         fixes: vec![],
+    }
+}
+
+/// The names of the shader functions of a program: the first (function, parameters) of a name is `fn NAME`,
+/// the next ones `fn NAME #2`, `#3`, ... in the order of the function's item id and then the text of the parameters. The
+/// names are program-wide, so two private functions of the same name in two files do not share a shader.
+fn number_shader_names(packages: &mut [CheckedPackage]) {
+    let mut keys: BTreeSet<(String, usize, String)> = BTreeSet::new();
+    for pkg in packages.iter() {
+        for call in pkg.model.shader_calls.values() {
+            if let Some(function) = call.function {
+                keys.insert((call.path.clone(), function, format!("{:?}", call.params)));
+            }
+        }
+    }
+    let mut count: BTreeMap<String, usize> = BTreeMap::new();
+    let mut names: BTreeMap<(String, usize, String), String> = BTreeMap::new();
+    for key in keys {
+        let n = count.entry(key.0.clone()).or_insert(0);
+        *n += 1;
+        let name = if *n == 1 { key.0.clone() } else { format!("{} #{}", key.0, n) };
+        names.insert(key, name);
+    }
+    for pkg in packages.iter_mut() {
+        for call in pkg.model.shader_calls.values_mut() {
+            if let Some(function) = call.function {
+                if let Some(name) = names.get(&(call.path.clone(), function, format!("{:?}", call.params))) {
+                    call.path = name.clone();
+                }
+            }
+        }
     }
 }

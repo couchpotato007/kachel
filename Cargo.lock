@@ -1059,6 +1059,7 @@ dependencies = [
  "glyphon",
  "kachel-font",
  "kachel-image",
+ "kachel-rt",
  "kachel-shader",
  "libloading",
  "png",

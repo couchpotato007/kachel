@@ -303,6 +303,7 @@ fn signal_program() -> Program {
         sig_make_derived("make_bad_text", 12, Ty::Str), // 13
     ];
     Program {
+        shader_functions: Vec::new(),
         functions,
         global_count: 0,
         inits: Vec::new(),

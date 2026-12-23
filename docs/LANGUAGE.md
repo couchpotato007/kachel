@@ -1,10 +1,8 @@
 <!--
 Code blocks in this file and in the guides of docs/guides/*.md are checked by crates/kachel-cli/tests/language_md.rs (ADR 0061).
-- A fenced block with the info string `kachel check` must check with no diagnostics.
-- A fenced block with the info string `kachel error=CODE,CODE` must produce exactly these diagnostic codes.
-- A fenced block with the info string `kachel run` is run on the JIT, the default backend, and on the interpreter (ADR 0048,
-  ADR 0059) and must exit 0 with the same output both times. It must be followed directly by a fenced block with the info string `output`, which
-  holds the exact expected stdout.
+- A fenced block with the info string `kachel check` must check with no diagnostics; `kachel error=CODE,CODE` must produce exactly these codes.
+- A fenced block with the info string `kachel run` is run on the JIT, the default backend, and on the interpreter (ADR 0048, ADR 0059)
+  and must exit 0 with the same output both times. It must be followed directly by a fenced block with the info string `output`, which holds the exact expected stdout.
 - A `kachel run fake=NAME` block also gets `--fake NAME=FILE`, FILE being the nearest preceding block with the info string `json fake=NAME`.
 - A `kachel` block with any other mode fails the check. Other info strings (sh, text, json, output) are not checked.
 -->
@@ -742,6 +740,8 @@ Every element takes the same optional props: `on_click`, `on_hover`, `on_key`, `
 the inherited `color`, `size`, `weight` and `font`; `paint`, `radius`, `opacity`, transforms; and the blocks `hover`,
 `pressed`, `starting` and `exiting`. A button is a component on `Box`. No two elements of a surface share an `id`
 (W0015); a prop the element lacks is `E0306`. Looks: `kachel doc guide styles` (`Shader`, `Image`, `effect`, `font`).
+A shader paint can be a Kachel function, `Shader(gloss, {strength = 0.6})` with `fn gloss(input, p)` returning a `Vec4`
+(ADR 0083); `kachel dump --stage=wgsl` shows its WGSL, and E0345/E0346 refuse what the GPU subset lacks.
 
 `value ~ motion` makes the shown value glide to each new value: `width = if open then 200px else 40px end ~ Bouncy` (the
 `motion` guide). It stands only at a property, an entry of a block or an argument of a paint (`E0327`).

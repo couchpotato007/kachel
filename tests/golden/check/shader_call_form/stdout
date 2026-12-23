@@ -1,4 +1,4 @@
-main.kl:4:25: error[E0339]: `Shader` takes a string literal path and a record literal: `Shader("file.wgsl", {...})`
+main.kl:4:25: error[E0339]: the first argument of `Shader` is a string literal (a WGSL file) or the name of a top-level function
 main.kl:8:18: error[E0339]: `Shader` is written as a call: `Shader("file.wgsl", {...})`
 main.kl:13:18: error[E0339]: `Effect` is made by `Shader("file.wgsl", {...})` as the `effect` of an element
 main.kl:14:18: error[E0339]: `Shader` takes a path and an optional record: `Shader("file.wgsl", {...})`

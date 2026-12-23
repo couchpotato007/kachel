@@ -19,3 +19,7 @@ kachel-image = { path = "../kachel-image" }
 kachel-font = { path = "../kachel-font" }
 # The Vulkan loader is opened before wgpu, to report a missing library as E0030 (ADR 0065).
 libloading = "0.8"
+
+[dev-dependencies]
+# The CPU's premultiplication of a colour, which a `Color` parameter must match on the GPU.
+kachel-rt = { path = "../kachel-rt" }

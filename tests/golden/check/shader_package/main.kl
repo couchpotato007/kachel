@@ -1,0 +1,10 @@
+-- A Kachel function of another package is a paint: `looks.fade` is `pub`, so this file may call it.
+import "geo/looks"
+
+component Faded()
+  Box { paint = [Shader(looks.fade, {strength = 0.5})] }
+end
+
+pub fn main()
+  print("checked")
+end
