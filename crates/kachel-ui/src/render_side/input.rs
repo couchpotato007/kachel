@@ -37,7 +37,7 @@ impl Open {
 
 /// The node of an event.
 fn named(node: &Node, path: &str) -> NodeRef {
-    NodeRef { ident: Arc::clone(&node.ident), path: path.to_string() }
+    NodeRef { ident: Arc::clone(&node.ident), birth: node.birth, path: path.to_string() }
 }
 
 /// The hovers that a change of the hovered paths from `before` to `after` causes (#117): the nodes the pointer left, deepest

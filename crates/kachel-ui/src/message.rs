@@ -11,7 +11,7 @@ use kachel_render::{Frame, RenderError};
 use crate::backend::{PointerAction, SurfaceDesc, SurfaceId};
 use crate::layout::LayoutPass;
 use crate::render_side::SurfaceKind;
-use crate::tree::Handed;
+use crate::tree::{Birth, Handed};
 use crate::Node;
 
 /// The name of a bar between the sides: the id of its request in the runtime, which is never used again in a generation. The
@@ -112,9 +112,10 @@ pub(crate) enum Action {
     Dismiss(NodeRef),
 }
 
-/// A node as an event names it: its identity, and its path in the tree that was shown (what the inspector answers).
+/// A node as an event names it: its identity and its birth, and its path in the tree that was shown (what the inspector answers).
 pub(crate) struct NodeRef {
     pub(crate) ident: Arc<str>,
+    pub(crate) birth: Birth,
     pub(crate) path: String,
 }
 

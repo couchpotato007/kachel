@@ -231,6 +231,9 @@ pub struct RenderSide<B: SurfaceBackend> {
     /// The generation of the program and the number of the commit that was applied last.
     generation: u64,
     committed: u64,
+    /// A question is being answered: what waits for a surface the backend is not ready for is laid out now, and presented later
+    /// (`catch_up`).
+    answering: bool,
     /// The program was told that every surface of the generation has shown a frame.
     all_shown: bool,
     /// The bars that get a frame of their whole tree: the program committed a change of it, or a surface of the bar could
@@ -291,6 +294,7 @@ impl<B: SurfaceBackend> RenderSide<B> {
             events: 0,
             generation: 0,
             committed: 0,
+            answering: false,
             all_shown: false,
             due: BTreeSet::new(),
             moving: BTreeSet::new(),
@@ -352,6 +356,11 @@ impl<B: SurfaceBackend> RenderSide<B> {
 
     pub(crate) fn backend(&self) -> &B {
         &self.backend
+    }
+
+    #[cfg(test)]
+    pub(crate) fn backend_mut(&mut self) -> &mut B {
+        &mut self.backend
     }
 
     /// The messages for the program side since the last call, in order.
@@ -870,6 +879,14 @@ impl<B: SurfaceBackend> RenderSide<B> {
             return Some(false);
         }
         let id = open.id;
+        if self.answering && self.backend.ready(id).is_none() {
+            // The surface shows this to the inspector now, and to the user with the next frame.
+            let open = &mut self.open[index];
+            open.frame = None;
+            open.must_present = true;
+            self.moving.insert(open.bar);
+            return Some(false);
+        }
         match present_timed(&mut self.backend, &mut self.frame_log, id, &drawn.list, &mut self.fonts) {
             Ok(true) => {
                 if !std::mem::replace(&mut self.presented, true) {
@@ -900,7 +917,7 @@ impl<B: SurfaceBackend> RenderSide<B> {
     fn draw_popup(&mut self, index: usize, node: Node, (width, height): (f32, f32)) {
         // A surface the backend is not ready to draw (a layer surface before its configure) is drawn on a later wake: its
         // bar stays due, which keeps the frame loop going (ADR 0073).
-        if self.backend.ready(self.open[index].id).is_none() {
+        if self.ready(index).is_none() {
             // The node was stepped by `begin_child`: it is given back, and drawn on the later wake.
             self.open[index].view.not_shown(node);
             self.due.insert(self.open[index].bar);
@@ -962,6 +979,28 @@ impl<B: SurfaceBackend> RenderSide<B> {
         }
     }
 
+    /// The size of the open surface at `index` when it can be drawn: the backend is ready for it, or it has shown a frame and a
+    /// question needs its state now (`catch_up`).
+    fn ready(&self, index: usize) -> Option<(f32, f32)> {
+        let open = &self.open[index];
+        let waits = self.answering && open.view.root().is_some();
+        self.backend.ready(open.id).or_else(|| waits.then_some((open.desc.width, open.desc.height)))
+    }
+
+    /// Brings the surfaces that wait for the backend to the state of the last commit, so that an answer holds the nodes of the
+    /// commit whose facts the program has (ADR 0078). They are laid out and painted, but presented only when the backend is
+    /// ready: that may never be on an output that is off. A surface that has shown no frame yet is left out.
+    fn catch_up(&mut self) {
+        let waits = |open: &Open| {
+            (self.due.contains(&open.bar) || open.view.is_stale()) && self.backend.ready(open.id).is_none()
+        };
+        if self.open.iter().any(waits) {
+            self.answering = true;
+            self.frame();
+            self.answering = false;
+        }
+    }
+
     /// Draws each bar whose tree the program changed, with its popups and panels, and presents the frames (SPEC 10.4). A
     /// bar that is stale or runs a motion, and is not due, is drawn from its own nodes (`own_frames`, #143). The others are
     /// not touched.
@@ -969,13 +1008,14 @@ impl<B: SurfaceBackend> RenderSide<B> {
         let now = self.now();
         let mut animating = false;
         let due = std::mem::take(&mut self.due);
+        // Taken before anything is drawn: a bar that is put in from here on is meant for the next frame.
+        let mut own = std::mem::take(&mut self.moving);
         for &bar in &due {
-            self.moving.remove(&bar);
             let Some(at) = self.open.iter().position(|open| open.bar == bar) else {
                 continue;
             };
             // A backend that cannot take a frame yet (ADR 0032) keeps the bar due for the next iteration.
-            let Some((width, height)) = self.backend.ready(self.open[at].id) else {
+            let Some((width, height)) = self.ready(at) else {
                 self.due.insert(bar);
                 continue;
             };
@@ -1012,7 +1052,6 @@ impl<B: SurfaceBackend> RenderSide<B> {
             animating |= self.bar_running(bar);
         }
         // The bars that moved or were restyled without the program (#143), unless they were drawn above.
-        let mut own = std::mem::take(&mut self.moving);
         own.extend(self.open.iter().filter(|open| open.view.is_stale()).map(|open| open.bar));
         for bar in own {
             if !due.contains(&bar) {
@@ -1037,7 +1076,7 @@ impl<B: SurfaceBackend> RenderSide<B> {
         let Some(at) = self.open.iter().position(|open| open.bar == bar) else {
             return false;
         };
-        let Some((width, height)) = self.backend.ready(self.open[at].id) else {
+        let Some((width, height)) = self.ready(at) else {
             self.moving.insert(bar);
             return false;
         };

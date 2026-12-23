@@ -441,7 +441,7 @@ impl RenderTree {
 /// a frame: the identities and the data of the nodes. A restyle is drawn from them (`own_nodes`).
 fn bare(node: &Node) -> Node {
     let children = node.children.iter().filter(|child| !child.exiting).map(bare).collect();
-    Node::new(node.ident.clone(), Arc::clone(&node.data), children)
+    Node::new(node.ident.clone(), Arc::clone(&node.data), children).born(node.birth)
 }
 
 /// Whether a change from `before` to `after` restyles the nodes: a node whose hovered or pressed state changes and
@@ -476,7 +476,7 @@ impl<'o> Finder<'o> {
             let matched = self.child(old, index, &child.ident);
             children.push(self.build(child, matched));
         }
-        Node::new(handed.ident, data, children)
+        Node::new(handed.ident, data, children).born(handed.birth)
     }
 
     /// The old node of the child with the identity `ident` at `index` of the old node `parent`, if there is one.
@@ -739,6 +739,7 @@ pub(crate) fn path_of_ident(node: &Node, path: &str, ident: &str) -> Option<Stri
 mod tests {
     use super::*;
     use crate::look::Look;
+    use crate::tree::Birth;
     use crate::{Handlers, NodeData};
 
     fn data(kind: Kind) -> Arc<NodeData> {
@@ -754,7 +755,7 @@ mod tests {
     }
 
     fn hand(ident: &str, data: Option<Arc<NodeData>>, children: Vec<Handed>) -> Handed {
-        Handed { ident: Arc::from(ident), data, children }
+        Handed { ident: Arc::from(ident), birth: Birth::default(), data, children }
     }
 
     /// The text of a text node.

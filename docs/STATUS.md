@@ -8,7 +8,7 @@ integration branch `test-overhaul`), which cuts the golden suite by theme (ADR 0
 fixed (PR #165). Now: M7 "Freedom" (#151, tickets #166-#182 as M7-01 to M7-17, integration branch `m7-freedom`, strictly one
 after another; SPEC 10.8): the render thread (ADR 0078), custom shaders, images and fonts (ADR 0079). Done: #166 (the open details), #167 (the program side and the render
 side exchange messages only), #168 (on a display the render side has its own thread, `kachel-ui/src/link.rs`: motion, hover and
-press go on while a handler is busy). Next: #169. #85 (the JIT within 2x
+press go on while a handler is busy), #169 (a request waits for a running handler, a panic and a reload while a handler is busy, sway runs). Next: #170. #85 (the JIT within 2x
 of C) stays open without a milestone.
 
 ## M1 and M2 done

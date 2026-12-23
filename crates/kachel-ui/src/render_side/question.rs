@@ -26,6 +26,7 @@ fn shape_of(node: &Node, hasher: &mut impl Hasher) {
 
 impl<B: SurfaceBackend> RenderSide<B> {
     pub(super) fn answer(&mut self, question: Question) -> Answer {
+        self.catch_up();
         match question {
             Question::Structure => Answer::Structure(self.structure()),
             Question::Moving => Answer::Yes(self.open.iter().any(|open| open.view.motion().is_animating())),

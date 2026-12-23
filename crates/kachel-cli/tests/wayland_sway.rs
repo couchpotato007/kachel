@@ -395,29 +395,35 @@ fn run_shell(sway: &Sway, base: &Path, backend: &str, shell: &Path) -> (PathBuf,
 fn run_shell_to(sway: &Sway, base: &Path, backend: &str, shell: &Path, stdout: Stdio) -> (PathBuf, Process) {
     // The shell runs on the display; the inspector socket opens with its first bar.
     let socket = base.join("inspect.sock");
+    let kachel = spawn_kachel(sway, base, backend, shell, stdout);
+    wait_for("the bar of HEADLESS-1 to be drawn", || {
+        try_surfaces(&socket).is_some_and(|s| s.get("bar-HEADLESS-1").is_some_and(|bar| bar.get("root").is_some()))
+    });
+    (socket, kachel)
+}
+
+/// `kachel run` of `shell` on the display of `sway`, without waiting for anything: its inspector socket is `base`/inspect.sock,
+/// its stderr goes to `base`/kachel.err. The process is killed when the returned guard is dropped.
+fn spawn_kachel(sway: &Sway, base: &Path, backend: &str, shell: &Path, stdout: Stdio) -> Process {
     let mut command = Command::new(KACHEL);
     command
         .arg("run")
         .arg(flag(backend))
         .arg("--inspect-socket")
-        .arg(&socket)
+        .arg(base.join("inspect.sock"))
         .arg(shell)
         .env("XDG_RUNTIME_DIR", &sway.dir)
         .env("WAYLAND_DISPLAY", &sway.display)
         .env_remove("NIRI_SOCKET")
         .env("KACHEL_FRAME_LOG", base.join("frames.jsonl"))
         .env("VK_ICD_FILENAMES", lavapipe_icd());
-    let kachel = Process(
+    Process(
         command
             .stdout(stdout)
             .stderr(fs::File::create(base.join("kachel.err")).expect("the stderr log is created"))
             .spawn()
             .expect("kachel runs"),
-    );
-    wait_for("the bar of HEADLESS-1 to be drawn", || {
-        try_surfaces(&socket).is_some_and(|s| s.get("bar-HEADLESS-1").is_some_and(|bar| bar.get("root").is_some()))
-    });
-    (socket, kachel)
+    )
 }
 
 /// A bar whose button fades to its hover colour in 300 ms (`transition_colors`, ADR 0067).
@@ -1242,6 +1248,157 @@ fn busy_on(backend: &str) {
     std::thread::spawn(move || std::io::copy(&mut printed.by_ref(), &mut std::io::sink()));
     wait_for("the handlers to run in order", || bar_state(&socket, "log").as_deref() == Some("busy a Down b "));
 
+    drop(kachel);
+    drop(sway);
+    let _ = fs::remove_dir_all(&base);
+}
+
+/// A bar per output. `boom` blocks as `busy` of `BUSY_SHELL` does, and then panics. `log` keeps what the handlers wrote.
+const SPECIAL_SHELL: &str = "import \"kachel/shell\"
+
+component Bar({output})
+  state log = \"\"
+  Row { gap = 6px,
+    Text { text = \"boom\", padding = 4px, color = #ffffff,
+      on_click = fn()
+        log = log .. \"boom \"
+        var i = 0
+        while i < 3000 do
+          print(\"0123456789012345678901234567890123456789\")
+          i = i + 1
+        end
+        panic(\"boom\")
+      end },
+    Text { text = \"a\", on_click = fn() log = log .. \"a \" end, padding = 4px, color = #ffffff },
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 30px}, Bar {output = o.name}) end)
+end
+";
+
+#[test]
+fn a_panic_a_reload_and_a_lost_output_while_a_handler_is_busy_on_sway() {
+    for tool in ["sway", "grim", "timeout"] {
+        if !on_path(tool) {
+            eprintln!("skipped: `{tool}` is not on PATH; the Wayland test runs in the devshell (`nix develop`)");
+            return;
+        }
+    }
+    for backend in BACKENDS {
+        special_cases_on(backend);
+    }
+}
+
+/// The size of the whole layout of the outputs of `sway`: a pointer position maps onto it.
+fn layout_size(sway: &Sway) -> (u32, u32) {
+    let outputs: Json = serde_json::from_str(&sway.msg(&["-t", "get_outputs", "-r"])).expect("sway lists its outputs");
+    outputs.as_array().into_iter().flatten().fold((0, 0), |(w, h), output| {
+        let rect = &output["rect"];
+        let right = rect["x"].as_u64().unwrap_or(0) + rect["width"].as_u64().unwrap_or(0);
+        let bottom = rect["y"].as_u64().unwrap_or(0) + rect["height"].as_u64().unwrap_or(0);
+        (w.max(right as u32), h.max(bottom as u32))
+    })
+}
+
+/// A click at `at` on a layout of `size`: a move, a pause for the enter, then press and release.
+fn click_on(pointer: &mut VirtualPointer, at: (u32, u32), size: (u32, u32)) {
+    pointer.move_to(at.0, at.1, size);
+    sleep(Duration::from_millis(300));
+    pointer.press();
+    pointer.release();
+}
+
+/// Whether the scene `node` has a text node that shows `text`.
+fn shows_text(node: &Json, text: &str) -> bool {
+    node["props"]["text"].as_str() == Some(text)
+        || node["children"].as_array().is_some_and(|children| children.iter().any(|child| shows_text(child, text)))
+}
+
+/// While a handler blocks, a button is clicked, an output goes away and the program is edited (M7-04, ADR 0078). Then the
+/// handler panics: its write is undone and the panic is reported, the click runs, the bar of the output closes, and the reload
+/// keeps the state.
+fn special_cases_on(backend: &str) {
+    let base = std::env::temp_dir().join(format!("kachel-sway-{}-s{backend}", std::process::id()));
+    let sway = Sway::start(&base.join("run"));
+    let shell = base.join("main.kl");
+    fs::write(&shell, SPECIAL_SHELL).expect("the shell is written");
+    let (socket, mut kachel) = run_shell_to(&sway, &base, backend, &shell, Stdio::piped());
+    let mut printed = kachel.0.stdout.take().expect("the output of the shell is a pipe");
+    let mut pointer = VirtualPointer::connect(&sway.dir, &sway.display);
+    // The centres are read on HEADLESS-1 at the origin, which keeps its place when HEADLESS-2 is created to its right.
+    let [boom, a] = [0, 1].map(|index| bar_button_centre(&socket, index));
+    sway.msg(&["create_output"]);
+    let second = |s: Json| s.get("bar-HEADLESS-2").is_some_and(|bar| bar.get("root").is_some());
+    wait_for("the bar of HEADLESS-2", || try_surfaces(&socket).is_some_and(second));
+    // The pointer maps onto the whole layout, which is two outputs wide now.
+    let layout = layout_size(&sway);
+
+    click_on(&mut pointer, boom, layout);
+    sleep(Duration::from_millis(300));
+    // The handler of `boom` blocks on the full pipe: the click on `a` waits behind it.
+    click_on(&mut pointer, a, layout);
+    sway.msg(&["output", "HEADLESS-2", "unplug"]);
+    let edited = fs::read_to_string(&shell).expect("the shell is read").replace("text = \"a\"", "text = \"edited\"");
+    fs::write(&shell, edited).expect("the edited shell is written");
+    sleep(Duration::from_millis(300));
+
+    std::thread::spawn(move || std::io::copy(&mut printed.by_ref(), &mut std::io::sink()));
+    wait_for("the panic to undo the write, the click to run and the reload to keep the state", || {
+        bar_state(&socket, "log").as_deref() == Some("a ")
+            && try_inspect(&socket, &["reload.status"]).is_some_and(|status| status["generation"] == 2)
+            && try_surfaces(&socket).is_some_and(|s| {
+                s.get("bar-HEADLESS-2").is_none() && shows_text(&s["bar-HEADLESS-1"]["root"], "edited")
+            })
+    });
+
+    let err = fs::read_to_string(base.join("kachel.err")).expect("the error log is read");
+    assert!(err.contains("E0505") && err.contains("boom"), "the panic of `boom` is reported: {err}");
+    drop(kachel);
+    drop(sway);
+    let _ = fs::remove_dir_all(&base);
+}
+
+#[test]
+fn a_panic_of_main_ends_the_run_on_sway() {
+    for tool in ["sway", "grim", "timeout"] {
+        if !on_path(tool) {
+            eprintln!("skipped: `{tool}` is not on PATH; the Wayland test runs in the devshell (`nix develop`)");
+            return;
+        }
+    }
+    for backend in BACKENDS {
+        main_panic_on(backend);
+    }
+}
+
+/// A bar, then a panic in `main`: the run ends with its error, and the render thread does not keep the process (M7-04).
+const MAIN_PANIC_SHELL: &str = "import \"kachel/shell\"
+
+pub fn main()
+  shell.bar({output = \"HEADLESS-1\", anchor = Top, height = 30px}, Text { text = \"x\" })
+  panic(\"main\")
+end
+";
+
+fn main_panic_on(backend: &str) {
+    let base = std::env::temp_dir().join(format!("kachel-sway-{}-m{backend}", std::process::id()));
+    let sway = Sway::start(&base.join("run"));
+    let shell = base.join("main.kl");
+    fs::write(&shell, MAIN_PANIC_SHELL).expect("the shell is written");
+    let mut kachel = spawn_kachel(&sway, &base, backend, &shell, Stdio::null());
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let status = loop {
+        if let Some(status) = kachel.0.try_wait().expect("the run is waited for") {
+            break status;
+        }
+        assert!(Instant::now() < deadline, "the run of a panicking main ends within 10 s");
+        sleep(Duration::from_millis(100));
+    };
+    assert_eq!(status.code(), Some(101), "the run ends with the panic's exit code");
+    let err = fs::read_to_string(base.join("kachel.err")).expect("the error log is read");
+    assert!(err.contains("E0505"), "the panic is reported with its code: {err}");
     drop(kachel);
     drop(sway);
     let _ = fs::remove_dir_all(&base);
