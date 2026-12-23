@@ -133,8 +133,9 @@ M9 "Editor" was settled with the user in a grilling session (2026-12-23), spec i
 grammar and a Neovim plugin, without `kachel serve` (ADR 0086); error nodes (ADR 0087); `kachel fmt` (ADR 0088). Theming is now M10, the
 later milestones moved by one (SPEC 13). Tickets #201-#213 (M9-01 to M9-13, milestone M9, native "blocked by" dependencies), integration
 branch `m9-editor`, one after another. M9 in progress: #201 done (the tree-sitter grammar and its tests, ADR 0086); #202 done (the Neovim plugin `kachel-nvim` and its
-headless test, ADR 0086).
-Next: #203.
+headless test, ADR 0086); #203 done (`kachel lsp` with diagnostics of unsaved text and quick fixes, the overlay of the
+loader; ADR 0086 "Built (#203)").
+Next: #204.
 
 ## M1 and M2 done
 M2 "First bar" (spec issue #16, tickets #17–#32) is done and merged into `main` (PR #33, integration branch `m2-first-bar`;

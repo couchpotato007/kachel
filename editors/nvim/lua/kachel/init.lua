@@ -4,9 +4,11 @@ local M = {}
 
 M.opts = {}
 
---- Keeps the options. Nothing needs a call of it.
+--- Keeps the options and starts the language server (`kachel lsp`, see `kachel.lsp`) for the open Kachel buffers.
+--- Nothing needs a call of it: the server starts with the first Kachel buffer.
 function M.setup(opts)
   M.opts = vim.tbl_extend('force', M.opts, opts or {})
+  require('kachel.lsp').setup(opts or {})
 end
 
 --- Selects the smallest text object `name` around the cursor: `function.outer`, `function.inner`, `element.outer` or

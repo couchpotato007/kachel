@@ -10,7 +10,6 @@ use kachel_std::PRELUDE_PATH;
 use kachel_syntax::ast::{Expr, ExprKind, Item, NodeId, Pattern, Visibility};
 use serde::Serialize;
 use std::collections::HashMap;
-use std::fs;
 use std::ops::Range;
 use std::path::Path;
 
@@ -162,10 +161,10 @@ impl<'a> Query<'a> {
 
     /// The file of the analysed project at `path` (canonical or not), if it was checked.
     pub fn locate(&self, path: &Path) -> Option<FileRef> {
-        let wanted = fs::canonicalize(path).ok()?;
+        let wanted = crate::load::canonical(path)?;
         for (p, pkg) in self.analysis.packages.iter().enumerate() {
             for (f, file) in pkg.files.iter().enumerate() {
-                if fs::canonicalize(&file.disk_path).ok().as_ref() == Some(&wanted) {
+                if crate::load::canonical(&file.disk_path).as_ref() == Some(&wanted) {
                     return Some(FileRef { package: p, file: f });
                 }
             }

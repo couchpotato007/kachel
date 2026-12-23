@@ -70,3 +70,21 @@ does nothing when there is no such object around the cursor.
 
 `kachel doc guide editor` prints this page. The plugin is tested by `cargo test -p kachel-cli --test neovim` in a
 headless Neovim: file type, highlighting, indentation, folds, text objects and the missing parser.
+
+## Language server
+
+The plugin starts `kachel lsp` (`lua/kachel/lsp.lua`) for the first Kachel buffer; one client serves all of them. The
+binary is `kachel` from `PATH`. Without it the plugin prints one message that names the path it looked for, and only the
+highlighting works. Name another binary, or a list of the binary and its arguments, or turn the server off:
+
+```lua
+require('kachel').setup({
+  cmd = '/path/to/kachel',               -- or { '/path/to/kachel', ... }; `false` turns the server off
+  roots = { '/home/me/projects/bar' },   -- optional: the project roots of your workspace (absolute paths)
+})
+```
+
+`setup` works before or after the first file is opened; the buffers that are open are attached then. The diagnostics
+come while you type, without a save, and a diagnostic's fixes are the quick fixes of `vim.lsp.buf.code_action()`.
+A server that exits with a code other than 0 prints one message with the code: an older `kachel` without `lsp` does that.
+

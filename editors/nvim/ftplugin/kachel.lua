@@ -28,3 +28,6 @@ else
   )
 end
 vim.b.undo_ftplugin = undo
+
+-- The language server (#203): one client for all Kachel buffers, started with the first one.
+require('kachel.lsp').start(buf)

@@ -80,6 +80,15 @@ fn path_without_kachel() -> String {
 /// `body` is Lua; `dir` is the work directory and `out` the table the result is read from. With `grammar`, the compiled
 /// grammar is on the runtime path too. Returns `out` as JSON; a Lua error in `body` fails the test.
 fn nvim(name: &str, files: &[(&str, &str)], grammar: bool, body: &str) -> Value {
+    run(name, files, grammar, false, body)
+}
+
+/// `nvim` with the built `kachel` on its `PATH` (a symbolic link in a directory of the work area).
+fn nvim_on_path(name: &str, files: &[(&str, &str)], grammar: bool, body: &str) -> Value {
+    run(name, files, grammar, true, body)
+}
+
+fn run(name: &str, files: &[(&str, &str)], grammar: bool, kachel_on_path: bool, body: &str) -> Value {
     let root = std::env::temp_dir().join(format!("kachel-nvim-{}-{name}", std::process::id()));
     let _ = fs::remove_dir_all(&root);
     let work = root.join("work");
@@ -113,12 +122,20 @@ fn nvim(name: &str, files: &[(&str, &str)], grammar: bool, body: &str) -> Value 
     );
     fs::write(&script, lua).expect("the script can be written");
 
+    let path = if kachel_on_path {
+        let bin = root.join("bin");
+        fs::create_dir_all(&bin).expect("the bin directory can be created");
+        std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_kachel"), bin.join("kachel")).expect("kachel can be linked");
+        format!("{}:{}", bin.display(), path_without_kachel())
+    } else {
+        path_without_kachel()
+    };
     let mut command = Command::new("nvim");
     command
         .args(["--headless", "--clean", "-n", "-c"])
         .arg(format!("luafile {}", script.display()))
         .current_dir(&work)
-        .env("PATH", path_without_kachel())
+        .env("PATH", path)
         .env("HOME", root.join("home"))
         .env("XDG_CONFIG_HOME", root.join("config"))
         .env("XDG_DATA_HOME", root.join("data"))
@@ -174,6 +191,8 @@ local function maps(buf)
   return r
 end
 local before = maps(0)
+-- The server is off here (`cmd = false`): without a binary it would print its one message (#203).
+require('kachel.lsp').setup({ cmd = false })
 vim.cmd('messages clear')
 vim.cmd.edit(dir .. '/main.kl')
 local buf = vim.api.nvim_get_current_buf()
@@ -369,4 +388,98 @@ out.messages = vim.api.nvim_exec2('messages', { output = true }).output
     let messages = value["messages"].as_str().unwrap_or("");
     assert_eq!(messages.matches("parser/kachel.so").count(), 1, "one message names the missing parser:\n{messages}");
     assert!(messages.contains("kachel doc guide editor"), "the message names the guide:\n{messages}");
+}
+
+// The language server (#203): `kachel lsp` with the built binary, and the messages of the plugin when it is missing.
+
+#[test]
+fn lsp_type_error_typed_into_a_buffer_is_a_diagnostic_at_its_place() {
+    let value = nvim_on_path(
+        "lsp-diagnostic",
+        &[],
+        false,
+        r#"
+require('kachel.lsp').setup({})
+vim.cmd.edit(dir .. '/scratch.kl')
+local buf = vim.api.nvim_get_current_buf()
+vim.api.nvim_buf_set_lines(buf, 0, -1, false, { 'fn f()', '  let x: int = true', '  print(x)', 'end' })
+vim.wait(15000, function() return #vim.diagnostic.get(buf) > 0 end, 50)
+local found = vim.diagnostic.get(buf)
+out.count = #found
+out.clients = #vim.lsp.get_clients({ name = 'kachel' })
+if found[1] then
+  out.lnum = found[1].lnum
+  out.col = found[1].col
+  out.source = found[1].source
+  out.code = found[1].code
+end
+"#,
+    );
+    assert_eq!(value["clients"], 1, "one client for the buffer: {value}");
+    assert_eq!(value["count"], 1, "the typed error is reported without a save: {value}");
+    assert_eq!(value["lnum"], 1, "on the second line (0-based): {value}");
+    assert_eq!(value["col"], 15, "at `true`: {value}");
+    assert_eq!(value["source"], "kachel");
+    assert_eq!(value["code"], "E0301");
+}
+
+#[test]
+fn lsp_missing_binary_prints_one_message_and_highlighting_works() {
+    let value = nvim(
+        "lsp-missing",
+        &[],
+        true,
+        r#"
+local seen = {}
+vim.notify_once = function(message) table.insert(seen, message) end
+vim.cmd.edit(dir .. '/main.kl')
+local buf = vim.api.nvim_get_current_buf()
+out.highlighter_active = vim.treesitter.highlighter.active[buf] ~= nil
+out.clients = #vim.lsp.get_clients({ name = 'kachel' })
+out.messages = seen
+"#,
+    );
+    assert_eq!(value["highlighter_active"], true, "highlighting works without the binary: {value}");
+    assert_eq!(value["clients"], 0);
+    let messages = value["messages"].as_array().expect("messages");
+    assert_eq!(messages.len(), 1, "one message: {messages:?}");
+    let text = messages[0].as_str().unwrap_or("");
+    assert!(text.contains("`kachel`"), "the message names the binary it looked for: {text}");
+    assert!(text.contains("require('kachel').setup({ cmd"), "the message says how to set it: {text}");
+}
+
+#[test]
+fn lsp_setup_with_a_path_attaches_buffers_opened_before_and_reports_an_exit_code() {
+    let value = nvim(
+        "lsp-setup",
+        &[],
+        false,
+        &format!(
+            r#"
+local seen = {{}}
+vim.notify = function(message) table.insert(seen, message) end
+vim.cmd.edit(dir .. '/main.kl')
+local buf = vim.api.nvim_get_current_buf()
+require('kachel.lsp').setup({{ cmd = {bin:?} }})
+vim.wait(15000, function() return #vim.lsp.get_clients({{ name = 'kachel', bufnr = buf }}) > 0 end, 50)
+out.attached = #vim.lsp.get_clients({{ name = 'kachel', bufnr = buf }})
+-- A server that exits with an error gives one message with its code.
+vim.lsp.stop_client(vim.lsp.get_clients({{ name = 'kachel' }}), true)
+vim.wait(15000, function() return #vim.lsp.get_clients({{ name = 'kachel' }}) == 0 end, 50)
+require('kachel.lsp').setup({{ cmd = {{ 'false' }} }})
+vim.cmd.edit(dir .. '/other.kl')
+vim.wait(15000, function() for _, m in ipairs(seen) do if m:find('exited with code', 1, true) then return true end end return false end, 50)
+out.messages = seen
+"#,
+            bin = env!("CARGO_BIN_EXE_kachel")
+        ),
+    );
+    assert_eq!(value["attached"], 1, "the buffer opened before setup is attached: {value}");
+    // The other messages are the plugin's own: the grammar is not on this run's path, and `main.kl` was opened before
+    // `setup` named a binary. Only the exit is asked for here.
+    let messages = value["messages"].as_array().expect("messages");
+    let exits: Vec<&str> =
+        messages.iter().filter_map(|m| m.as_str()).filter(|m| m.contains("exited with code")).collect();
+    assert_eq!(exits.len(), 1, "one message for the exit: {messages:?}");
+    assert!(exits[0].contains("code 1"), "the message names the code: {messages:?}");
 }

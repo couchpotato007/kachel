@@ -128,3 +128,14 @@ names the argument (a mistyped flag comes with a similar one, such as `'--json'`
 - bash: `kachel completions bash > ~/.local/share/bash-completion/completions/kachel`
 - zsh: `kachel completions zsh > "${fpath[1]}/_kachel"`, into a directory of `fpath`; the shell then loads it with `compinit`
 - fish: `kachel completions fish > ~/.config/fish/completions/kachel.fish`
+
+## Language server (`kachel lsp`)
+
+`kachel lsp` serves the Language Server Protocol on stdin and stdout (ADR 0086). It checks the project of the open file
+with the unsaved texts of the open buffers, so the errors show while you type, in files that import the changed one too,
+and a change on disk of a file that is not open is seen. A diagnostic's fixes are offered as quick fixes
+(`textDocument/codeAction`). The project of a file is the root that the client names in `initializationOptions.roots`
+(the longest one that contains it), else the nearest directory upwards with a `main.kl`, else the file on its own.
+Positions are UTF-16, as LSP asks. It takes no arguments; `--stdio` is accepted and ignored. Exit code 0 after `shutdown`
+and `exit`, else 1. The Neovim plugin starts it (`kachel doc guide editor`).
+

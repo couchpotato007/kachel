@@ -56,3 +56,34 @@ and wants a plugin and a tree-sitter grammar.
 - The test `crates/kachel-cli/tests/neovim.rs` runs a headless Neovim: file type, highlighting, indentation, folds, text
   objects and the missing parser. The examples are indented by the rules as they are.
 - The guide is `docs/guides/editor.md` (`kachel doc guide editor`).
+
+## Built (#203)
+- `kachel lsp` (`crates/kachel-cli/src/lsp/`) is written by hand on `serde_json`, one thread for stdin, one per root that
+  sleeps on its inotify watch, and the main loop with all state. The base protocol and the positions are in `wire.rs` and
+  `position.rs`; `uri.rs` maps `file://` URIs; `project.rs` holds the roots, the analysis and the kept diagnostics.
+- The checker reads the unsaved texts through `kachel_sema::Overlay` (`crates/kachel-sema/src/load.rs`); a file that is
+  only in the overlay is a file of its directory, and a directory that is only in the overlay is a package.
+- What differs from "Details" above, or what "Details" left open:
+  - A file that is in no root and has no `main.kl` above it is a project of its own, checked as `kachel check FILE` does.
+    It has no watch: a change on disk of such a file is seen when it is next checked, not by itself.
+  - The roots come from `initializationOptions.roots`; the longest one that contains the file wins. Without a root, the
+    nearest directory upwards with a `main.kl` (on disk or unsaved) is the root.
+  - Two projects can hold the same file, one below the other. An open document shows the diagnostics of its own project only, a
+    file that is not open those of every project. The projects are those of the open documents at any time.
+  - The server watches the files itself (inotify, as `kachel run` does); no client file watch is needed.
+  - Positions are UTF-16 units, as LSP asks; our columns count characters. A position past its line is the line's end.
+  - Full text sync. A client that sends a burst of changes gets the diagnostics of the last text only; a file that never
+    had diagnostics gets no `publishDiagnostics` for a clean check (LSP allows it, and `publishDiagnostics` is sent for
+    the files with diagnostics and for the files that had some).
+  - `KACHEL_LSP_DELAY_MS` replaces the 100 ms delay. It exists for the measurement below, not for users.
+- Measurement (`scripts/lsp-delay.py KACHEL examples/bar 30`, debug build, 2026-12-23): with the 100 ms delay the median
+  from a change to its diagnostics is 194 ms (maximum 438 ms); with 0 ms it is 89 ms (maximum 315 ms). So the check of
+  `examples/bar` takes about 90 ms here and the delay adds 100 ms on top, which is what it is for: a burst of keystrokes
+  checks once. The release build: median 140 ms (maximum 271 ms), and 30 ms (maximum 114 ms) without the delay.
+- The plugin (`editors/nvim/lua/kachel/lsp.lua`) starts one client for all Kachel buffers with `kachel lsp`;
+  `setup({ cmd = ..., roots = {...} })` names the binary (a path or a list) or turns the server off (`cmd = false`).
+  A missing binary gives one message that names the path it looked for; a server that exits with a code other than 0 gives
+  one message with the code.
+- Tests: `crates/kachel-cli/tests/lsp.rs` (the protocol, unsaved text, packages, roots, UTF-16, quick fixes, changes on
+  disk, bursts, a file on its own), the unit tests of `lsp/` and of `load.rs`, and three headless Neovim tests in
+  `neovim.rs`.

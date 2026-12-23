@@ -5,7 +5,7 @@
 use kachel_diag::{span_of, Diagnostic, Severity};
 use kachel_std::PACKAGES as STD;
 use kachel_syntax::ast;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::io;
 use std::path::{Component, Path, PathBuf};
@@ -66,10 +66,93 @@ pub struct Loaded {
     pub unreadable: Vec<Diagnostic>,
 }
 
+/// Unsaved texts of source files (the language server, #203): the loader reads these instead of the disk. The keys
+/// are canonical paths (see `canonical`), so a file that is not on disk yet has a key of its own.
+#[derive(Debug, Default, Clone)]
+pub struct Overlay {
+    files: BTreeMap<PathBuf, String>,
+}
+
+impl Overlay {
+    /// Puts `text` in place of the file at `path`, which need not exist on disk.
+    pub fn insert(&mut self, path: &Path, text: String) {
+        self.files.insert(key_of(path), text);
+    }
+
+    /// Drops the text of `path`: the loader reads the disk again.
+    pub fn remove(&mut self, path: &Path) {
+        self.files.remove(&key_of(path));
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.files.is_empty()
+    }
+
+    /// The unsaved text of `path`, if the overlay has one.
+    pub fn get(&self, path: &Path) -> Option<&String> {
+        self.files.get(&key_of(path))
+    }
+
+    /// The names of the `.kl` files of the overlay that lie directly in `dir`.
+    fn names_in(&self, dir: &Path) -> Vec<String> {
+        let Some(dir) = canonical(dir) else { return Vec::new() };
+        self.files
+            .keys()
+            .filter(|key| key.parent() == Some(dir.as_path()))
+            .filter_map(|key| key.file_name())
+            .map(|name| name.to_string_lossy().into_owned())
+            .filter(|name| name.ends_with(".kl"))
+            .collect()
+    }
+
+    /// The names of the directories below `dir` that hold an overlay file, directly or further down.
+    fn subdirs_in(&self, dir: &Path) -> Vec<String> {
+        let Some(dir) = canonical(dir) else { return Vec::new() };
+        let mut names = BTreeSet::new();
+        for key in self.files.keys() {
+            if let Ok(rest) = key.strip_prefix(&dir) {
+                let mut parts = rest.components();
+                if let (Some(Component::Normal(first)), Some(_)) = (parts.next(), parts.next()) {
+                    names.insert(first.to_string_lossy().into_owned());
+                }
+            }
+        }
+        names.into_iter().collect()
+    }
+
+    /// Whether an overlay file lies below `dir`, which may not exist on disk.
+    fn has_under(&self, dir: &Path) -> bool {
+        match canonical(dir) {
+            Some(dir) => self.files.keys().any(|key| key.starts_with(&dir) && *key != dir),
+            None => false,
+        }
+    }
+}
+
+/// The key of `path` in an overlay: its canonical path, or the path as given if it has none.
+fn key_of(path: &Path) -> PathBuf {
+    canonical(path).unwrap_or_else(|| path.to_path_buf())
+}
+
+/// The canonical form of `path`, also for a file or directory that is not on disk yet: the canonical form of its
+/// nearest existing ancestor, with the rest of the path joined on. `None` if no ancestor exists.
+pub fn canonical(path: &Path) -> Option<PathBuf> {
+    if let Ok(found) = fs::canonicalize(path) {
+        return Some(found);
+    }
+    let name = path.file_name()?;
+    let parent = match path.parent() {
+        Some(p) if !p.as_os_str().is_empty() => p,
+        _ => Path::new("."),
+    };
+    Some(canonical(parent)?.join(name))
+}
+
 struct Loader {
     packages: Vec<Package>,
     by_key: HashMap<String, usize>,
     unreadable: Vec<Diagnostic>,
+    overlay: Overlay,
 }
 
 /// E0005 for a source file that could not be read: `reason` is "not valid UTF-8" or the I/O error.
@@ -86,8 +169,11 @@ fn unreadable_diag(file: &str, reason: &str) -> Diagnostic {
     }
 }
 
-/// Reads a source file, which must be UTF-8. The error is the reason for E0005.
-fn read_source(path: &Path) -> Result<String, String> {
+/// Reads a source file, which must be UTF-8, or takes its text from the overlay. The error is the reason for E0005.
+fn read_source(path: &Path, overlay: &Overlay) -> Result<String, String> {
+    if let Some(text) = overlay.get(path) {
+        return Ok(text.clone());
+    }
     let bytes = fs::read(path).map_err(|e| e.to_string())?;
     String::from_utf8(bytes).map_err(|_| "not valid UTF-8".to_string())
 }
@@ -97,13 +183,20 @@ pub(crate) fn join_display(parts: &[&str]) -> String {
     parts.iter().filter(|p| !p.is_empty()).map(|p| p.trim_end_matches('/')).collect::<Vec<_>>().join("/")
 }
 
-/// The `.kl` files directly in `dir`, sorted by name, with their text.
-fn kl_files(dir: &Path) -> io::Result<Vec<(String, Result<String, String>)>> {
+/// The `.kl` files directly in `dir` (on disk or in the overlay), sorted by name, with their text.
+fn kl_files(dir: &Path, overlay: &Overlay) -> io::Result<Vec<(String, Result<String, String>)>> {
     let mut names: Vec<String> = Vec::new();
-    for entry in fs::read_dir(dir)? {
-        let entry = entry?;
-        let name = entry.file_name().to_string_lossy().into_owned();
-        if name.ends_with(".kl") && entry.file_type()?.is_file() {
+    if dir.is_dir() {
+        for entry in fs::read_dir(dir)? {
+            let entry = entry?;
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name.ends_with(".kl") && entry.file_type()?.is_file() {
+                names.push(name);
+            }
+        }
+    }
+    for name in overlay.names_in(dir) {
+        if !names.contains(&name) {
             names.push(name);
         }
     }
@@ -111,7 +204,7 @@ fn kl_files(dir: &Path) -> io::Result<Vec<(String, Result<String, String>)>> {
     Ok(names
         .into_iter()
         .map(|n| {
-            let text = read_source(&dir.join(&n));
+            let text = read_source(&dir.join(&n), overlay);
             (n, text)
         })
         .collect())
@@ -134,12 +227,12 @@ impl Loader {
     /// Adds a package for the directory `dir` (which has `.kl` files) unless it is already there.
     /// Returns its index, or `None` if the directory has no `.kl` files.
     fn add_dir(&mut self, dir: &Path, name: &str, root_dir: &Path, root_display: &str) -> io::Result<Option<usize>> {
-        let canonical = fs::canonicalize(dir)?;
-        let key = canonical.to_string_lossy().into_owned();
+        let real = canonical(dir).ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no such directory"))?;
+        let key = real.to_string_lossy().into_owned();
         if let Some(&i) = self.by_key.get(&key) {
             return Ok(Some(i));
         }
-        let texts = kl_files(dir)?;
+        let texts = kl_files(dir, &self.overlay)?;
         if texts.is_empty() {
             return Ok(None);
         }
@@ -172,7 +265,8 @@ impl Loader {
 
     /// Adds a package for a single file, which is a package of its own.
     fn add_file(&mut self, path: &Path, display: &str, text: String) -> io::Result<usize> {
-        let key = fs::canonicalize(path)?.to_string_lossy().into_owned();
+        let key = canonical(path).ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no such file"))?;
+        let key = key.to_string_lossy().into_owned();
         let root_dir = match path.parent() {
             Some(p) if !p.as_os_str().is_empty() => p.to_path_buf(),
             _ => PathBuf::from("."),
@@ -254,7 +348,7 @@ impl Loader {
         let root_dir = self.packages[from].root_dir.clone();
         let root_display = self.packages[from].root_display.clone();
         let dir = root_dir.join(&rel);
-        if !dir.is_dir() {
+        if !dir.is_dir() && !self.overlay.has_under(&dir) {
             return Ok(None);
         }
         self.add_dir(&dir, &rel, &root_dir, &root_display)
@@ -268,9 +362,11 @@ impl Loader {
 }
 
 /// Loads the packages of the arguments and of everything they import, parses their files, and
-/// records the import edges. Syntax errors are kept in `Package::syntax`; checking is not done here.
-pub fn load(args: &[Arg], std_roots: &[&str]) -> io::Result<Loaded> {
-    let mut loader = Loader { packages: Vec::new(), by_key: HashMap::new(), unreadable: Vec::new() };
+/// records the import edges. Syntax errors are kept in `Package::syntax`; checking is not done here. The texts
+/// of `overlay` replace the disk texts of their files, and count as files that exist.
+pub fn load(args: &[Arg], std_roots: &[&str], overlay: &Overlay) -> io::Result<Loaded> {
+    let mut loader =
+        Loader { packages: Vec::new(), by_key: HashMap::new(), unreadable: Vec::new(), overlay: overlay.clone() };
     // The prelude comes first, so that it is checked before every package that uses it (SPEC 8).
     loader.add_std(kachel_std::PRELUDE_PATH);
     let mut roots = Vec::new();
@@ -298,7 +394,7 @@ pub fn load(args: &[Arg], std_roots: &[&str]) -> io::Result<Loaded> {
             // Every directory below the root with `.kl` files is a package too.
             walk(&mut loader, &arg.path, "", &arg.path, &display)?;
         } else {
-            match read_source(&arg.path) {
+            match read_source(&arg.path, &loader.overlay) {
                 Ok(text) => {
                     let index = loader.add_file(&arg.path, &arg.display, text)?;
                     roots.push(index);
@@ -388,17 +484,24 @@ fn parse_package(package: &mut Package) {
     package.node_count = next_id as usize;
 }
 
-/// Adds the packages in the subdirectories of `dir` (recursively, sorted, hidden ones skipped).
+/// Adds the packages in the subdirectories of `dir` (recursively, sorted, hidden ones skipped). A directory that
+/// is only in the overlay counts too.
 fn walk(loader: &mut Loader, dir: &Path, rel: &str, root_dir: &Path, root_display: &str) -> io::Result<()> {
-    let mut subdirs: Vec<String> = Vec::new();
-    for entry in fs::read_dir(dir)? {
-        let entry = entry?;
-        let name = entry.file_name().to_string_lossy().into_owned();
-        if entry.file_type()?.is_dir() && !name.starts_with('.') {
-            subdirs.push(name);
+    let mut subdirs: BTreeSet<String> = BTreeSet::new();
+    if dir.is_dir() {
+        for entry in fs::read_dir(dir)? {
+            let entry = entry?;
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if entry.file_type()?.is_dir() && !name.starts_with('.') {
+                subdirs.insert(name);
+            }
         }
     }
-    subdirs.sort();
+    for name in loader.overlay.subdirs_in(dir) {
+        if !name.starts_with('.') {
+            subdirs.insert(name);
+        }
+    }
     for sub in subdirs {
         let path = dir.join(&sub);
         let sub_rel = if rel.is_empty() { sub.clone() } else { format!("{rel}/{sub}") };
@@ -413,7 +516,12 @@ mod tests {
     use super::*;
 
     fn loader_with_std_package() -> Loader {
-        let mut loader = Loader { packages: Vec::new(), by_key: HashMap::new(), unreadable: Vec::new() };
+        let mut loader = Loader {
+            packages: Vec::new(),
+            by_key: HashMap::new(),
+            unreadable: Vec::new(),
+            overlay: Overlay::default(),
+        };
         loader.push(Package {
             name: "std/math".into(),
             std: true,
@@ -451,5 +559,109 @@ mod tests {
     #[test]
     fn intrinsic_with_a_fresh_name_is_accepted() {
         check_std_names("std/math", &["pi".to_string()], &["sqrt"]);
+    }
+}
+
+#[cfg(test)]
+mod overlay_tests {
+    use super::*;
+
+    /// A fresh directory under the temporary directory (`dev.sh` points it into the checkout), removed on drop.
+    struct TempDir(PathBuf);
+
+    impl TempDir {
+        fn new(name: &str) -> TempDir {
+            let dir = std::env::temp_dir().join(format!("kachel-overlay-{}-{name}", std::process::id()));
+            let _ = fs::remove_dir_all(&dir);
+            fs::create_dir_all(&dir).expect("temp dir");
+            TempDir(dir)
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn arg_for(path: &Path) -> Arg {
+        Arg { display: path.display().to_string(), path: path.to_path_buf() }
+    }
+
+    /// The text the loader holds for the file that is reported as `display`, if any package has it.
+    fn text_of(loaded: &Loaded, display: &str) -> Option<String> {
+        loaded.packages.iter().flat_map(|p| p.files.iter()).find(|f| f.display == display).map(|f| f.text.clone())
+    }
+
+    fn has_file(loaded: &Loaded, display: &str) -> bool {
+        text_of(loaded, display).is_some()
+    }
+
+    #[test]
+    fn replaced_text_is_read_from_the_overlay() {
+        let dir = TempDir::new("replaced");
+        fs::write(dir.0.join("main.kl"), "let x = 1\n").unwrap();
+        let mut overlay = Overlay::default();
+        overlay.insert(&dir.0.join("main.kl"), "let x = 2\n".into());
+        let loaded = load(&[arg_for(&dir.0)], &[], &overlay).expect("load");
+        let shown = format!("{}/main.kl", dir.0.display());
+        assert_eq!(text_of(&loaded, &shown).as_deref(), Some("let x = 2\n"));
+        assert_eq!(fs::read_to_string(dir.0.join("main.kl")).unwrap(), "let x = 1\n", "the disk is not changed");
+    }
+
+    #[test]
+    fn new_file_joins_the_package_of_its_directory() {
+        let dir = TempDir::new("new-file");
+        fs::write(dir.0.join("main.kl"), "let x = 1\n").unwrap();
+        let mut overlay = Overlay::default();
+        overlay.insert(&dir.0.join("extra.kl"), "let y = 2\n".into());
+        let loaded = load(&[arg_for(&dir.0)], &[], &overlay).expect("load");
+        let root = &loaded.packages[loaded.roots[0]];
+        let names: Vec<&str> = root.files.iter().map(|f| f.display.as_str()).collect();
+        assert_eq!(names.len(), 2, "the unsaved file is a file of the package: {names:?}");
+        assert!(has_file(&loaded, &format!("{}/extra.kl", dir.0.display())));
+    }
+
+    #[test]
+    fn new_file_in_a_directory_without_kl_files_makes_a_package() {
+        let dir = TempDir::new("new-package");
+        fs::write(dir.0.join("main.kl"), "let x = 1\n").unwrap();
+        let mut overlay = Overlay::default();
+        overlay.insert(&dir.0.join("geo").join("shapes.kl"), "let s = 3\n".into());
+        let loaded = load(&[arg_for(&dir.0)], &[], &overlay).expect("load");
+        let shown = format!("{}/geo/shapes.kl", dir.0.display());
+        assert!(has_file(&loaded, &shown), "a package for the directory `geo` that is only in the overlay");
+        let geo = loaded.packages.iter().find(|p| p.name == "geo").expect("package geo");
+        assert_eq!(geo.files.len(), 1);
+    }
+
+    #[test]
+    fn file_argument_that_exists_only_in_the_overlay_is_loaded() {
+        let dir = TempDir::new("file-argument");
+        let path = dir.0.join("solo.kl");
+        let mut overlay = Overlay::default();
+        overlay.insert(&path, "let z = 4\n".into());
+        let loaded = load(&[arg_for(&path)], &[], &overlay).expect("load");
+        assert_eq!(text_of(&loaded, &path.display().to_string()).as_deref(), Some("let z = 4\n"));
+    }
+
+    #[test]
+    fn canonical_of_a_missing_file_is_its_directory_plus_its_name() {
+        let dir = TempDir::new("canonical");
+        let missing = dir.0.join("not-yet.kl");
+        let expected = fs::canonicalize(&dir.0).unwrap().join("not-yet.kl");
+        assert_eq!(canonical(&missing), Some(expected));
+    }
+
+    #[test]
+    fn removing_an_overlay_file_gives_the_disk_text_again() {
+        let dir = TempDir::new("remove");
+        fs::write(dir.0.join("main.kl"), "let x = 1\n").unwrap();
+        let mut overlay = Overlay::default();
+        overlay.insert(&dir.0.join("main.kl"), "let x = 2\n".into());
+        overlay.remove(&dir.0.join("main.kl"));
+        assert!(overlay.is_empty());
+        let loaded = load(&[arg_for(&dir.0)], &[], &overlay).expect("load");
+        assert_eq!(text_of(&loaded, &format!("{}/main.kl", dir.0.display())).as_deref(), Some("let x = 1\n"));
     }
 }
