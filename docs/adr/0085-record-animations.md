@@ -22,6 +22,19 @@ that as expected; popups and panels listed `animations` that were never painted 
 - A motion that does not rest within the limit of `settle` ends with the diagnostic of `settle` (E0032).
 - The first frame is the one before the action, the last one the frame at rest.
 
+### Built (#187)
+- `for` is a whole number of ms or a text `150ms`/`2s`, more than 0 and at most 60 s, else `invalid`. With it `record` steps
+  until the fake clock is `for` ms after the recording starts, sampling after each step, and does not wait for rest (no E0032).
+- The course (`course`, in the answer beside `changed`, `[]` when nothing changed) is built from the nodes of each sample, read
+  from the shell's trees (`place`), not from the scene JSON: the painted box, `folded` opacity, and the shader and effect
+  arguments. A shader argument is taken from the motion while it runs, else from the `paint` prop (`paint_prop`), so it has
+  a value at rest. An element is listed when its box relative to its parent changes, when an argument or its opacity changes, or
+  when it appears or leaves while its parent stays (what is inside a closing popup is not listed); its identity is `ident` with its surface. Values are rounded to 3 decimals. A popup or panel is listed on its own surface only, not where it stands in the tree of its
+  parent; an element without a size is not listed.
+- `png=false` draws nothing: no `surfaces`, `png`, `w` or `h`; `changed` is whether the course has an entry or two draw lists differ (a colour that eases). The CLI needs
+  `--out` for a record unless `--json` or `png=false` is given.
+- The MCP tool `record` answers the image block, then the JSON without `png`, as text.
+
 ### Built (#186)
 - `record` is an inspector method (`kachel inspect record`, the film strip; `kachel mcp` gets its tool in #187). Its
   parameters are checked before the action: `do` (`click`, `key`, `pointer`, `state.set`) and `frames` (2 to 48, 12 by

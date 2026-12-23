@@ -1,0 +1,25 @@
+import "kachel/shell"
+
+-- `record` with `for` (#187): one click on `switch` turns `lit` on, and the strength of the `gloss` shader glides from 0 to 1 in
+-- 200 ms (a linear curve). The `clock` box draws a shader that reads the time, so the surface never rests.
+component Bar({output})
+  state lit = false
+  Row { padding = 4px, gap = 4px, align = Center, paint = [Fill(#0f172aff)],
+    Text {
+      id = "switch", text = "switch", padding = 8px, paint = [Fill(#334155ff)],
+      on_click = fn() lit = not lit end,
+    },
+    Box {
+      id = "gloss", width = 120px, height = 30px,
+      paint = [Shader("gloss.wgsl", {
+        strength = if lit then 1.0 else 0.0 end ~ Linear(200ms),
+        tint = #ffffffff,
+      })],
+    },
+    Box { id = "clock", width = 40px, height = 20px, paint = [Shader("time.wgsl")] },
+  }
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 60px}, Bar {output = "HEADLESS-1"})
+end

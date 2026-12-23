@@ -47,7 +47,10 @@ pub fn inspect_command(args: InspectArgs) -> ExitCode {
         let message = "a METHOD is missing: `inspect METHOD [key=value ...]`";
         return crate::cli::usage("inspect", ErrorKind::MissingRequiredArgument, message);
     };
-    if (method == "screenshot" || method == "record") && out.is_none() {
+    // A `record` without a picture (`png=false`) or with `--json` (whose answer has the picture) needs no file (ADR
+    // 0085, #187).
+    let picture_out = method == "record" && !json_out && params.get("png") != Some(&Json::Bool(false));
+    if (method == "screenshot" || picture_out) && out.is_none() {
         eprintln!("error[E0024]: `{method}` writes its PNG to a file: give it `--out FILE`");
         return ExitCode::from(1);
     }
@@ -158,7 +161,7 @@ fn live_sockets(dir: &Path) -> Vec<PathBuf> {
 }
 
 /// How long a `record` may take before its answer, in ms (ADR 0085): many frames on a software renderer.
-const RECORD_PATIENCE_MS: u64 = 120_000;
+pub(crate) const RECORD_PATIENCE_MS: u64 = 120_000;
 
 /// Sends the request on the socket and reads the answer line, within 30 s and `patience` ms more (a `wait` answers after its
 /// timeout, #122). A socket that does not answer is E0013.
@@ -243,10 +246,13 @@ fn show(method: &str, result: &Json, out: Option<&Path>) -> Result<String, Failu
 /// The text of a `record` (ADR 0085): the film strip is written to `out`, and one line tells its duration, frame times and
 /// surfaces. Nothing that changed writes no file.
 fn film_text(result: &Json, out: Option<&Path>) -> Result<String, Failure> {
+    let course = course_text(result);
     if result["changed"].as_bool() == Some(false) {
-        return Ok("nothing changed\n".to_string());
+        return Ok(format!("nothing changed\n{course}"));
     }
-    let path = out.expect("the caller checked --out");
+    let Some(path) = out else {
+        return Ok(course);
+    };
     let bytes = kachel_ui::unbase64(result["png"].as_str().unwrap_or(""))
         .ok_or_else(|| fail("E0013", "the film strip is not base64".into()))?;
     fs::write(path, &bytes).map_err(|e| fail("E0013", format!("cannot write {}: {e}", path.display())))?;
@@ -254,7 +260,7 @@ fn film_text(result: &Json, out: Option<&Path>) -> Result<String, Failure> {
     let surfaces: Vec<&str> =
         result["surfaces"].as_array().into_iter().flatten().filter_map(|s| s["surface"].as_str()).collect();
     Ok(format!(
-        "wrote {} ({}x{}): {} ms, frames at {} ms, changed: {}\n",
+        "wrote {} ({}x{}): {} ms, frames at {} ms, changed: {}\n{course}",
         path.display(),
         result["w"],
         result["h"],
@@ -262,6 +268,42 @@ fn film_text(result: &Json, out: Option<&Path>) -> Result<String, Failure> {
         frames.join(" "),
         surfaces.join(", ")
     ))
+}
+
+/// The course of a `record` as text (ADR 0085, #187): one line per element, `#id Type surface node: x 40 -> 164, ...
+/// (0-208 ms)`, each value from its first to its last shown frame, or once when it is the same in all of them.
+fn course_text(result: &Json) -> String {
+    let mut text = String::new();
+    for entry in result["course"].as_array().into_iter().flatten() {
+        let id = entry["id"].as_str().map(|id| format!("#{id} ")).unwrap_or_default();
+        let part = |name: &str| entry[name].as_str().unwrap_or("?");
+        let node = format!("{id}{} {} {}", part("type"), part("surface"), part("node"));
+        let changes: Vec<String> = entry["values"]
+            .as_object()
+            .into_iter()
+            .flatten()
+            .filter_map(|(name, column)| {
+                let shown: Vec<&Json> = column.as_array()?.iter().filter(|value| !value.is_null()).collect();
+                let (first, last) = (shown.first()?, shown.last()?);
+                if shown.iter().all(|value| value == first) {
+                    return Some(format!("{name} {}", number_text(first)));
+                }
+                Some(format!("{name} {} -> {}", number_text(first), number_text(last)))
+            })
+            .collect();
+        let span = format!("({}-{} ms)", entry["from"], entry["to"]);
+        let head = if changes.is_empty() { span } else { format!("{} {span}", changes.join(", ")) };
+        text.push_str(&format!("{node}: {head}\n"));
+    }
+    text
+}
+
+/// A value of the course as text: a whole number without decimals, anything else as JSON.
+fn number_text(value: &Json) -> String {
+    match value.as_f64() {
+        Some(number) if number.fract() == 0.0 => format!("{number:.0}"),
+        _ => value.to_string(),
+    }
 }
 
 /// One line per node, indented by depth: `Type [x,y wxh] text=...` (the scene JSON of `kachel render`, ADR 0031).
@@ -299,5 +341,16 @@ mod tests {
         let found = live_sockets(&dir);
         fs::remove_dir_all(&dir).expect("the test directory is removed");
         assert_eq!(found, vec![dir.join(&own)]);
+    }
+
+    #[test]
+    fn the_course_is_one_line_per_element() {
+        let result = json!({"course": [
+            {"surface": "bar-DP-1", "node": "0/1", "id": "slider", "type": "Box", "from": 0, "to": 208,
+             "values": {"x": [4, 54.5, 104], "y": [null, 8, 8]}},
+            {"surface": "popup-1", "node": "0", "type": "Popup", "from": 0, "to": 192, "values": {}},
+        ]});
+        let expected = "#slider Box bar-DP-1 0/1: x 4 -> 104, y 8 (0-208 ms)\nPopup popup-1 0: (0-192 ms)\n";
+        assert_eq!(course_text(&result), expected);
     }
 }

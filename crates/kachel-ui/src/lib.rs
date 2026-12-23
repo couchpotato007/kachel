@@ -486,6 +486,16 @@ fn fact_of<'f>(node: &Node, facts: &'f Facts) -> &'f Fact {
     facts.get(&node.ident).expect("a node has its facts")
 }
 
+/// The `paint` prop of a node as the scene shows it (`props.paint`): the shader paints it holds when no motion shows
+/// them (`record`, #187). Null without a `paint` prop.
+pub(crate) fn paint_prop(node: &Node, facts: &Facts) -> Json {
+    let fact = fact_of(node, facts);
+    match fact.props.iter().find(|(label, _)| &**label == "paint") {
+        Some((_, value)) => scene_value(value, &fact.images),
+        None => Json::Null,
+    }
+}
+
 fn node_json(node: &Node, facts: &Facts) -> Json {
     let (kind, component) = kind_of(node);
     let fact = fact_of(node, facts);
