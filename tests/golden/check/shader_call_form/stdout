@@ -10,4 +10,3 @@ main.kl:16:53: error[E0332]: `Shader` has no option `pad`
   note: the one option of an effect is `margin`
 main.kl:17:52: error[E0339]: the options of an effect are a record literal: `{margin = 12px}`
 main.kl:22:14: error[E0339]: `Effect` is made by `Shader("file.wgsl", {...})` as the `effect` of an element
-main.kl:23:62: error[E0339]: `margin` is a length literal, such as `4px`

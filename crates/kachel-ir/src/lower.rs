@@ -688,7 +688,14 @@ impl<'a> Lowerer<'a> {
         let list = Expr { ty: Ty::Array(Box::new(arg_ty)), span: span.clone(), kind: ExprKind::Array(items) };
         let mut fields = vec![path, list];
         if call.use_ == kachel_shader::Use::Effect {
-            fields.push(Expr { ty: Ty::Length, span, kind: ExprKind::Length(call.margin) });
+            // The margin is any length expression (#174); a value below 0 counts as 0px (the UI clamps it).
+            let margin = match args.get(2).map(|r| &r.kind) {
+                Some(kachel_syntax::ast::ExprKind::Record(fields)) => {
+                    fields.iter().find(|f| f.name.name == "margin").map(|f| self.expr(&f.value))
+                }
+                _ => None,
+            };
+            fields.push(margin.unwrap_or(Expr { ty: Ty::Length, span, kind: ExprKind::Length(0.0) }));
         }
         ExprKind::Variant { enum_id: self.enums.index[&paint_enum], tag: paint_tag, args: fields }
     }

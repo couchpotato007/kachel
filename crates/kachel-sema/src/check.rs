@@ -4567,7 +4567,7 @@ impl<'a> Checker<'a> {
                 return paint_ty;
             }
         };
-        let margin = margin_arg.map_or(Some(0.0), |m| self.effect_margin(m));
+        let margin = margin_arg.map_or(Some(()), |m| self.effect_margin(m));
         let path = match &path_arg.kind {
             ExprKind::Str(parts) => match parts.as_slice() {
                 [] => Some(String::new()),
@@ -4695,7 +4695,9 @@ impl<'a> Checker<'a> {
         if !ok {
             return paint_ty;
         }
-        let Some(margin) = margin else { return paint_ty };
+        if margin.is_none() {
+            return paint_ty;
+        }
         let args: Vec<(String, usize)> = names
             .into_iter()
             .zip(chosen)
@@ -4704,7 +4706,7 @@ impl<'a> Checker<'a> {
                 (name, arg_names.iter().position(|n| n == variant).expect("the variant is in ShaderArg"))
             })
             .collect();
-        self.shader_calls.insert(e.id, ShaderCall { path, args, arg_enum, use_, margin });
+        self.shader_calls.insert(e.id, ShaderCall { path, args, arg_enum, use_ });
         paint_ty
     }
 
@@ -4712,7 +4714,7 @@ impl<'a> Checker<'a> {
     /// 0px or
     /// more (E0329 for a negative literal, E0332 for any other option, E0339 for a value that is not a record literal).
     /// `None` when it is not valid; every field is still checked.
-    fn effect_margin(&mut self, arg: &Expr) -> Option<f64> {
+    fn effect_margin(&mut self, arg: &Expr) -> Option<()> {
         let ExprKind::Record(fields) = &arg.kind else {
             self.error(
                 "E0339",
@@ -4723,7 +4725,7 @@ impl<'a> Checker<'a> {
             self.expr(arg);
             return None;
         };
-        let mut margin = Some(0.0);
+        let mut margin = Some(());
         for f in fields {
             if f.name.name != "margin" {
                 self.push(
@@ -4747,12 +4749,6 @@ impl<'a> Checker<'a> {
                     vec!["an effect's margin is 0px or more".into()],
                     vec![],
                 );
-                margin = None;
-            } else if let ExprKind::Length(value) = f.value.kind {
-                // The margin is a literal: its value goes to the lowering as the effect's third field.
-                margin = Some(value);
-            } else {
-                self.error("E0339", "`margin` is a length literal, such as `4px`".into(), f.value.span.clone(), vec![]);
                 margin = None;
             }
             let t = self.expr(&f.value);

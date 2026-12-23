@@ -33,8 +33,6 @@ pub struct ShaderCall {
     pub arg_enum: usize,
     /// The use of the file: a paint, or an effect (#174).
     pub use_: kachel_shader::Use,
-    /// The `margin` option of an effect, in logical pixels; 0 for a paint and for an effect without the option.
-    pub margin: f64,
 }
 pub use types::Ty;
 
