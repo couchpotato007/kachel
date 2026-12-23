@@ -266,9 +266,9 @@ pub(crate) fn plan(list: &DrawList) -> Vec<Step> {
                 };
                 steps.push(Step::Effect(EffectDraw { draw, layer: layer.clone(), content_box }));
             }
-            Command::Image { rect: [x, y, w, h], radius, picture, fit, slice, opacity } => {
+            Command::Image { rect: [x, y, w, h], radius, picture, fit, slice, unit, opacity } => {
                 let pieces: Vec<([f32; 4], [f32; 4])> =
-                    image::pieces([*x, *y, *w, *h], (picture.width, picture.height), *fit, *slice)
+                    image::pieces([*x, *y, *w, *h], (picture.width, picture.height), *fit, *slice, *unit)
                         .into_iter()
                         .map(|piece| {
                             let [px, py, pw, ph] = piece.dst;
@@ -2442,7 +2442,7 @@ mod image_tests {
     }
 
     fn image(rect: [f32; 4], radius: f32, picture: &Arc<Picture>, fit: Fit, slice: f32) -> Command {
-        Command::Image { rect, radius, picture: picture.clone(), fit, slice, opacity: 1.0 }
+        Command::Image { rect, radius, picture: picture.clone(), fit, slice, unit: 1.0, opacity: 1.0 }
     }
 
     /// Runs `f` on the GPU of this thread, on lavapipe (the software Vulkan driver of the devshell).
@@ -2636,6 +2636,7 @@ mod image_tests {
             picture: pic.clone(),
             fit: Fit::Stretch,
             slice: 0.0,
+            unit: 1.0,
             opacity: 0.5,
         }]);
         on_lavapipe(|gpu| {
@@ -2655,7 +2656,7 @@ mod image_tests {
         on_lavapipe(|gpu| {
             let direct = gpu.render(&surface(vec![command.clone()]), &mut fs)?.pixels;
             let mut painter = Painter::new(&mut fs, SIZE, SIZE, 1.0, [0; 4]).expect("a painter");
-            painter.image([2.0, 2.0, 10.0, 10.0], 3.0, pic.clone(), Fit::Stretch, 2.0, 1.0);
+            painter.image([2.0, 2.0, 10.0, 10.0], 3.0, pic.clone(), Fit::Stretch, 2.0, 1.0, 1.0);
             let layer = Arc::new(Layer { list: painter.finish() });
             let layered =
                 gpu.render(&surface(vec![Command::Layer { layer, offset: [0, 0], opacity: 1.0 }]), &mut fs)?;
@@ -2682,7 +2683,7 @@ mod image_tests {
                 gpu.render(&surface(vec![image([2.0, 2.0, 10.0, 10.0], 0.0, &pic, Fit::Contain, 0.0)]), &mut fs)?;
             let mut painter = Painter::new(&mut fs, SIZE, SIZE, 1.0, [0; 4]).expect("a painter");
             painter.begin_effect([2.0, 2.0, 10.0, 10.0], 2.0);
-            painter.image([2.0, 2.0, 10.0, 10.0], 0.0, pic.clone(), Fit::Contain, 0.0, 1.0);
+            painter.image([2.0, 2.0, 10.0, 10.0], 0.0, pic.clone(), Fit::Contain, 0.0, 1.0, 1.0);
             painter.end_effect(identity.clone(), &[], 1.0, 0.0, [0.0, 0.0]);
             let through = gpu.render(&painter.finish(), &mut fs)?;
             assert!(largest_difference(&direct.pixels, &through.pixels) <= 2, "the effect draws the picture it holds");

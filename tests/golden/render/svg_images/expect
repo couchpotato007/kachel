@@ -1,0 +1,16 @@
+# An SVG picture is ready in the scene with its natural size, 24 x 24 logical pixels, in any box: the rasters at the shown
+# size are in the PNG (M7-11, ADR 0079). The fits and the slice are as the call says.
+out.json #large props.paint[0].Image.file = "icon.svg"
+out.json #large props.paint[0].Image.size = [24.0, 24.0]
+out.json #large props.paint[0].Image.state = "ready"
+out.json #small props.paint[0].Image.size = [24.0, 24.0]
+out.json #contain props.paint[1].Image.fit = "Contain"
+out.json #cover props.paint[1].Image.fit = "Cover"
+out.json #contain bounds.w = 80.0
+out.json #contain bounds.h = 40.0
+out.json #cover bounds.w = 80.0
+out.json #cover bounds.h = 40.0
+out.json #frame props.paint[0].Image.file = "frame.svg"
+out.json #frame props.paint[0].Image.slice = 6.0
+out.json #frame props.paint[0].Image.size = [24.0, 24.0]
+out.json #frame props.paint[0].Image.state = "ready"

@@ -20,7 +20,11 @@ margin; nested effects, a moving panel with an effect inside, and a glide that d
 `styles.md` "Effects", render golden `render/effect`). #175 (M7-10): `Image(PATH)` and `Image(PATH, {slice, fit})` draw a PNG
 as a paint: `fit` Stretch, Contain or Cover, `slice` as nine slices with mip levels, checked when fixed (E0336), read at first
 use when computed; the new crate `kachel-image` decodes it for checker and renderer (ADR 0079 "Chosen in #175", guide
-`styles.md` "Images", render golden `render/images`, a faint pill behind the bar's clock). Next: #176.
+`styles.md` "Images", render golden `render/images`, a faint pill behind the bar's clock). #176 (M7-11): `Image` draws an
+SVG too, rastered by `resvg` (no text, no files, no network) at the size it is shown in device pixels; each element keeps its
+raster while its size rests, stretches it during a glide, and makes it again at rest (ADR 0079 "Chosen in #176", guide
+`styles.md` "Images", render goldens `render/svg_images` and `render/svg_images_scale2`, check golden `check/svg_file`). Next:
+#177.
 #85 (the JIT within 2x of C) stays open without a milestone.
 
 ## M1 and M2 done

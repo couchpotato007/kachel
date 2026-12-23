@@ -121,7 +121,7 @@ fn paint(in: Input, p: Params) -> vec4f {
   again when the size rests, or when the shown side is over twice the raster's. The rasteriser is chosen in M7-11 (#176).
 - **Chosen in #175** (decided by Claude, for review):
   - The decoder is the crate `kachel-image`, shared by the checker and the renderer. `decode` gives a `Picture` of premultiplied
-    RGBA8 with a hash of its pixels; only PNG is read, and anything else is "not a PNG image". A fixed path is decoded by the
+    RGBA8 with a hash of its pixels; a PNG or an SVG is read, and anything else is "not a PNG or SVG image". A fixed path is decoded by the
     checker and the same picture is drawn, so what is checked is what is shown. A computed path is read by the loader `Images`,
     the one type that #177 changes.
   - The call takes `Image(PATH)` alone or with its options record; the options are `slice` and `fit`, and `fit` names the
@@ -138,6 +138,45 @@ fn paint(in: Input, p: Params) -> vec4f {
     picture stays `ready` in the scene (an open doubt).
   - Two pictures of one path glide their `slice` in a stack, as a length of another paint does; another path cross-fades, and
     under Reduce Motion the slice jumps.
+
+- **Chosen in #176** (decided by Claude, for review):
+  - The rasteriser is `resvg` 0.51 with `default-features = false`: no text, no system fonts, no raster images, no
+    gif, webp or other codecs. It is the crate `kachel-image`, so the checker and the renderer decode an SVG the same way.
+    Its `<image>` elements are dropped: the resolver of `usvg` returns nothing for a data URL or a path, so an SVG reads no
+    file and no network. An SVG with `<text>` shows no text (usvg has no font without the `text` feature).
+  - Measured as the stripped release binary of `kachel` (`cargo build --release -p kachel-cli`, `strip`), on the same
+    checkout with only the dependency changed:
+
+    | Build | Stripped size | Growth | New packages in Cargo.lock |
+    | --- | --- | --- | --- |
+    | HEAD (#175) | 27,353,472 B | - | - |
+    | `usvg` 0.51 + `tiny-skia` 0.12, own renderer (paths, solid and gradient paints, strokes, clip paths, group opacity; no filters, masks or patterns) | 28,327,888 B | +974,416 B (0.93 MiB) | 14 |
+    | `resvg` 0.51, `default-features = false` | 28,644,680 B | +1,291,208 B (1.23 MiB) | 20 |
+    | `resvg` 0.51, `default-features = false`, as shipped in #176 (with the raster code of the render side) | 28,667,464 B | +1,313,992 B (1.25 MiB) | 20 |
+
+    The first two rows measure the rasteriser alone, a probe; the last row is the binary as shipped, and all are under
+    the 2 MB limit. The own renderer is 316,792 B smaller with 6 packages fewer, but it would be a second SVG renderer
+    with no masks, patterns or markers, and an SVG using them would draw wrong without a warning. `resvg` is the
+    reference renderer of `usvg`'s tree, so it is chosen; the price is six packages and 0.3 MiB.
+
+  - The file: `Source` is `Raster(Arc<Picture>)` or `Vector(Arc<Vector>)`. `decode` finds the format from the content: the PNG
+    signature, else text that starts with `<` after white space and a byte order mark is an SVG, and anything else is "not a
+    PNG or SVG image". An SVG is parsed by `usvg` with a resolver that returns nothing, so an `<image>`
+    reads no file and no data URL. A broken SVG is "broken SVG image" with the parser's reason, and E0336 at a fixed path,
+    as a broken PNG is. `Vector::raster(width, height)` is the SVG stretched to that many pixels, premultiplied RGBA8.
+  - The raster: its size in device pixels is the box times the device scale; with a `slice` it is the natural size times the
+    device scale and the element's `scale` (a slice is a length of the element); for `Contain` it is the picture fitted, for
+    `Cover` the picture before the cut. The raster is made on the render side, in the paint of the surface.
+  - The keep: the surface keeps the rasters from frame to frame (`Rasters` of `RenderTree`), keyed by the element, the
+    SVG (its address) and the index of that SVG's paint in the element, so two SVGs or one SVG with two fits keep apart. A box that differs from the last frame's is a glide: the raster is stretched while no shown side is
+    over twice the raster's side (the sides of the drawn picture, not of the box). A box equal to the last frame's is at rest: its raster must have the wanted size, else
+    it is made again. A stretched frame keeps the surface drawing, as a time shader does, so that the rest is drawn. A
+    raster of an element that no frame shows is dropped at the end of the frame, so a picture that no list holds is freed.
+  - The source of a slice is `slice * unit` picture pixels, where `slice` is scaled by the element: `unit` is 1 over that
+    scale for a PNG, and for an SVG the pixels of its raster per pixel of its natural size, over that scale.
+  - The largest side: no side of a raster is over 8192 px (`MAX_SIDE`). A bigger one is scaled down together with the
+    other side by the same factor, so the picture is stretched to its box, as a smaller raster is.
+  - Open: only a glide of `width` is tested (render side). The scene shows the natural size of an SVG as decimals, `24.0`.
 
 ## Details of fonts (M7, proposed)
 - `font` is a text value of type `string`, inherited like `color`. The name is the family name in the file, compared without regard to

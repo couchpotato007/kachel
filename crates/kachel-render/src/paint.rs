@@ -119,8 +119,10 @@ pub enum Command {
     Layer { layer: Arc<Layer>, offset: [i32; 2], opacity: f32 },
     /// An `Image` paint of the rectangle `rect` (`[x, y, w, h]`, logical pixels) with corners of `radius`: the decoded
     /// `picture` is placed by `fit` (`slice` = 0) or drawn as nine slices of `slice` logical pixels (M7-10, ADR 0079),
-    /// its colour multiplied by `opacity` (0 to 1). Two commands are equal when their pictures have the same hash.
-    Image { rect: [f32; 4], radius: f32, picture: Arc<Picture>, fit: Fit, slice: f32, opacity: f32 },
+    /// its colour multiplied by `opacity` (0 to 1). `unit` is the picture's pixels per logical pixel of the slice's
+    /// source: 1 for a PNG, the device scale for an SVG rastered at the device size (M7-11). Two commands are equal
+    /// when their pictures have the same hash.
+    Image { rect: [f32; 4], radius: f32, picture: Arc<Picture>, fit: Fit, slice: f32, unit: f32, opacity: f32 },
     /// A `Shader` paint of the rectangle `rect` (`[x, y, w, h]`) with corners of `radius`: the compiled file `shader`
     /// is drawn with the parameter block `params` (the bytes of `shader_params`, empty without parameters), and its
     /// colour is multiplied by `opacity` (0 to 1). Two commands are equal when their files have the same hash (ADR
@@ -180,9 +182,9 @@ impl PartialEq for Command {
                 Command::Layer { layer: b, offset: ob, opacity: pb },
             ) => oa == ob && pa == pb && (Arc::ptr_eq(a, b) || **a == **b),
             (
-                Command::Image { rect: a, radius: ra, picture: pa, fit: fa, slice: sa, opacity: oa },
-                Command::Image { rect: b, radius: rb, picture: pb, fit: fb, slice: sb, opacity: ob },
-            ) => a == b && ra == rb && pa.hash == pb.hash && fa == fb && sa == sb && oa == ob,
+                Command::Image { rect: a, radius: ra, picture: pa, fit: fa, slice: sa, unit: ua, opacity: oa },
+                Command::Image { rect: b, radius: rb, picture: pb, fit: fb, slice: sb, unit: ub, opacity: ob },
+            ) => a == b && ra == rb && pa.hash == pb.hash && fa == fb && sa == sb && ua == ub && oa == ob,
             (
                 Command::Shader { rect: a, radius: ra, shader: sa, params: pa, opacity: oa, time: ta, pointer: pa2 },
                 Command::Shader { rect: b, radius: rb, shader: sb, params: pb, opacity: ob, time: tb, pointer: pb2 },
@@ -432,8 +434,22 @@ impl<'a> Painter<'a> {
     /// Records an `Image` paint of the rectangle `rect` (`[x, y, w, h]`, logical pixels) with corners of `radius`: the
     /// `picture` placed by `fit`, or as nine slices of `slice` logical pixels when `slice` is over 0 (M7-10, ADR 0079).
     /// The colour is multiplied by `opacity` (0 to 1).
-    pub fn image(&mut self, rect: [f32; 4], radius: f32, picture: Arc<Picture>, fit: Fit, slice: f32, opacity: f32) {
-        self.list.commands.push(Command::Image { rect, radius, picture, fit, slice, opacity });
+    pub fn image(
+        &mut self,
+        rect: [f32; 4],
+        radius: f32,
+        picture: Arc<Picture>,
+        fit: Fit,
+        slice: f32,
+        unit: f32,
+        opacity: f32,
+    ) {
+        self.list.commands.push(Command::Image { rect, radius, picture, fit, slice, unit, opacity });
+    }
+
+    /// The scale of the surface: device pixels per logical pixel.
+    pub fn scale(&self) -> f32 {
+        self.list.scale
     }
 
     /// The time (seconds) and the pointer (logical pixels, None off the surface) that the shader paints of the list

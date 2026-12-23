@@ -1,29 +1,35 @@
 //! Paints a render tree on a surface (SPEC 10.5, ADR 0033): every node draws its paint stack, its box and its text.
 
 use super::*;
+use crate::raster::Rasters;
 
 /// Paints the tree in order (SPEC 10.5): every built-in element paints its paint stack (`paint`), with corners of its
 /// radius. A text draws its line at its bounds in its font size and weight, a button centres its label, and an error
 /// node shows its line on the red background. The opacity of an element multiplies the alpha of everything it paints
 /// and of its children (ADR 0033).
 pub fn paint(node: &Node, painter: &mut Painter) {
+    paint_with(node, painter, &mut Rasters::default());
+}
+
+/// `paint` with the rasters of the SVG pictures of the surface, which a frame keeps from the one before (M7-11).
+pub(crate) fn paint_with(node: &Node, painter: &mut Painter, rasters: &mut Rasters) {
     // The root of a popup or panel surface is painted itself; the popups and panels below it are on their own surfaces
     // (#118, #120).
     if node.data.kind.is_own_surface() {
         let c = computed(node);
         with_effect(node, painter, c.opacity, |painter, opacity| {
-            paint_box(node, painter, &c, opacity);
+            paint_box(node, painter, &c, opacity, rasters);
             for child in &node.children {
-                paint_at(child, painter, opacity);
+                paint_at(child, painter, opacity, rasters);
             }
         });
     } else {
-        paint_at(node, painter, 1.0);
+        paint_at(node, painter, 1.0, rasters);
     }
 }
 
 /// `paint` with the product of the opacities of the ancestors (`opacity`), the node's own included once it is applied.
-fn paint_at(node: &Node, painter: &mut Painter, opacity: f32) {
+fn paint_at(node: &Node, painter: &mut Painter, opacity: f32, rasters: &mut Rasters) {
     // A popup or a panel below a surface root is painted on its own surface, not in its parent (#118, #120).
     if node.data.kind.is_own_surface() {
         return;
@@ -35,12 +41,12 @@ fn paint_at(node: &Node, painter: &mut Painter, opacity: f32) {
     with_effect(node, painter, opacity, |painter, opacity| {
         match &node.data.kind {
             Kind::Text { text, .. } => {
-                paint_box(node, painter, &c, opacity);
+                paint_box(node, painter, &c, opacity, rasters);
                 // The line starts in the content box: inside the padding (left and top).
                 let (x, y) = (b.x + c.padding[3] * s, b.y + c.padding[0] * s);
                 painter.text(text, x, y, c.text_size * s, c.font_weight, scaled(c.color, opacity));
             }
-            Kind::Box | Kind::Row | Kind::Column => paint_box(node, painter, &c, opacity),
+            Kind::Box | Kind::Row | Kind::Column => paint_box(node, painter, &c, opacity, rasters),
             Kind::Error { component, code, .. } => {
                 painter.rect(b.x, b.y, b.w, b.h, 0.0, scaled(ERROR_BACKGROUND, opacity));
                 centred_text(
@@ -56,7 +62,7 @@ fn paint_at(node: &Node, painter: &mut Painter, opacity: f32) {
             Kind::Component { .. } | Kind::Popup { .. } | Kind::Panel { .. } => {}
         }
         for child in &node.children {
-            paint_at(child, painter, opacity);
+            paint_at(child, painter, opacity, rasters);
         }
     });
 }
@@ -112,7 +118,7 @@ pub(crate) fn paint_of(node: &Node) -> Cow<'_, [PaintItem]> {
 
 /// Paints the box of `node`: its paint stack (M6, ADR 0076), drawn in order from the first paint to the last. A stack that
 /// runs (M6-07) is drawn as its motion shows it.
-fn paint_box(node: &Node, painter: &mut Painter, c: &Computed, opacity: f32) {
+fn paint_box(node: &Node, painter: &mut Painter, c: &Computed, opacity: f32, rasters: &mut Rasters) {
     let b = node.painted;
     let s = node.paint_scale;
     let rect = [b.x, b.y, b.w, b.h];
@@ -157,8 +163,26 @@ fn paint_box(node: &Node, painter: &mut Painter, c: &Computed, opacity: f32) {
             // A picture that is ready is drawn in the box, its slice and radius scaled as the box is (#175); a picture
             // that failed draws nothing.
             PaintItem::Image { state, fit, slice, .. } => {
-                if let kachel_image::State::Ready(picture) = state {
-                    painter.image(rect, c.radius * s, picture.clone(), *fit, slice * s, opacity);
+                if let kachel_image::State::Ready(source) = state {
+                    // `unit` is the picture pixels per pixel of the scaled slice: a slice is the same pixels of a PNG
+                    // at every scale of the element. An SVG is rastered at the device scale (M7-11), and its `unit`
+                    // comes from the raster, so one kept from before a glide of the scale still cuts its slices right.
+                    let device = painter.scale();
+                    let drawn = match source {
+                        kachel_image::Source::Raster(picture) => {
+                            Some((picture.clone(), if s > 0.0 { 1.0 / s } else { 1.0 }))
+                        }
+                        kachel_image::Source::Vector(vector) => {
+                            rasters.of(&node.ident, vector, rect, *fit, *slice, device, s).map(|p| {
+                                // Without a slice `unit` is not read, and it stays the device scale.
+                                let unit = if *slice > 0.0 { p.width as f32 / (vector.width * s) } else { device };
+                                (p, unit)
+                            })
+                        }
+                    };
+                    if let Some((picture, unit)) = drawn {
+                        painter.image(rect, c.radius * s, picture, *fit, slice * s, unit, opacity);
+                    }
                 }
             }
         }
@@ -286,8 +310,12 @@ mod tests {
     }
 
     /// A picture of 2 x 2 pixels, ready for an `Image` paint.
-    fn picture() -> Arc<kachel_image::Picture> {
+    fn raster() -> Arc<kachel_image::Picture> {
         Arc::new(kachel_image::Picture { width: 2, height: 2, pixels: vec![255; 16], hash: 42 })
+    }
+
+    fn picture() -> kachel_image::Source {
+        kachel_image::Source::Raster(raster())
     }
 
     fn image(state: State, fit: Fit, slice: f32) -> Props {
@@ -303,12 +331,60 @@ mod tests {
             vec![Command::Image {
                 rect: [10.0, 20.0, 30.0, 40.0],
                 radius: 0.0,
-                picture: picture(),
+                picture: raster(),
                 fit: Fit::Contain,
                 slice: 2.0,
+                unit: 1.0,
                 opacity: 1.0,
             }]
         );
+    }
+
+    /// An SVG of a red square of 10 x 10 units, the whole picture.
+    const SQUARE_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10" fill="red"/></svg>"#;
+
+    /// An SVG picture is rastered at the device size: on a surface of scale 2, a box of 30 x 40 logical pixels is a
+    /// raster of 60 x 80 pixels, drawn with `unit` 2 (M7-11). A PNG is drawn at its own pixels, with `unit` 1.
+    #[test]
+    fn an_svg_picture_is_rastered_at_the_device_size() {
+        let svg = kachel_image::decode(SQUARE_SVG).expect("an SVG");
+        let root = boxed("0", [10.0, 20.0, 30.0, 40.0], image(State::Ready(svg), Fit::Stretch, 0.0), vec![]);
+        let mut fs = kachel_render::font_system();
+        let mut painter = Painter::new(&mut fs, 100, 100, 2.0, [0; 4]).expect("a surface");
+        paint(&root, &mut painter);
+        let list = painter.finish();
+        let [Command::Image { picture, unit, .. }] = list.commands.as_slice() else {
+            panic!("one picture is drawn: {:?}", list.commands);
+        };
+        assert_eq!((picture.width, picture.height), (60, 80));
+        assert_eq!(*unit, 2.0);
+    }
+
+    /// A slice drawn from a raster kept from the frame before, at the element's old scale: the picture pixels per slice
+    /// pixel come from the raster itself, its width over the natural width times the element's scale (M7-11). Here the
+    /// element glides from scale 1 to scale 2 and keeps its raster of 10 px; the corners of 2 natural units are then 2 px
+    /// of the raster, drawn as 4 logical pixels.
+    #[test]
+    fn a_slice_of_a_kept_raster_takes_its_units_from_the_raster() {
+        let svg = kachel_image::decode(SQUARE_SVG).expect("an SVG");
+        let mut rasters = Rasters::default();
+        let mut fs = kachel_render::font_system();
+        let mut root = boxed("0", [10.0, 20.0, 10.0, 10.0], image(State::Ready(svg), Fit::Stretch, 2.0), vec![]);
+        let mut painter = Painter::new(&mut fs, 100, 100, 1.0, [0; 4]).expect("a surface");
+        paint_with(&root, &mut painter, &mut rasters);
+        rasters.finish_frame();
+        root.paint_scale = 2.0;
+        root.painted = Bounds { x: 10.0, y: 20.0, w: 10.5, h: 10.5 };
+        root.bounds = root.painted;
+        let mut painter = Painter::new(&mut fs, 100, 100, 1.0, [0; 4]).expect("a surface");
+        paint_with(&root, &mut painter, &mut rasters);
+        let list = painter.finish();
+        let [Command::Image { picture, slice, unit, .. }] = list.commands.as_slice() else {
+            panic!("one picture is drawn: {:?}", list.commands);
+        };
+        assert_eq!(picture.width, 10, "the raster of the old scale is kept while the box glides");
+        assert_eq!(*slice, 4.0, "the corners are the slice times the element's scale");
+        assert_eq!(*unit, 0.5, "10 px of raster over 10 natural units at scale 2");
     }
 
     /// A picture that failed draws nothing: the box is painted without it.
@@ -319,16 +395,17 @@ mod tests {
         assert!(painted(&root).commands.is_empty());
     }
 
-    /// The slice and the radius of an image are scaled by the element's scale, as the other lengths of its box are.
+    /// The slice of an image is scaled on the surface by the element's scale, as the other lengths of its box are. In the
+    /// picture it stays the same pixels: `slice * unit` is the 2 pixels of the property.
     #[test]
     fn the_slice_of_an_image_is_scaled_by_the_element() {
         let mut root = boxed("0", [0.0, 0.0, 30.0, 40.0], image(State::Ready(picture()), Fit::Stretch, 2.0), vec![]);
         root.paint_scale = 2.0;
         let commands = painted(&root).commands;
-        let [Command::Image { slice, .. }] = commands.as_slice() else {
+        let [Command::Image { slice, unit, .. }] = commands.as_slice() else {
             panic!("one image is recorded: {commands:?}");
         };
-        assert_eq!(*slice, 4.0);
+        assert_eq!((*slice, *slice * *unit), (4.0, 2.0));
     }
 
     /// An image takes the opacity of its ancestors, as the other paints do.

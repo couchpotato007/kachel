@@ -1,0 +1,12 @@
+# The same scene at scale 2: the scene keeps the logical size of the file, 24 x 24, and the scale of the surface is 2. The
+# PNG is 600 x 480 device pixels and each SVG is rasterised at twice its shown size (M7-11, ADR 0079).
+out.json . scale = 2.0
+out.json #large props.paint[0].Image.size = [24.0, 24.0]
+out.json #large props.paint[0].Image.state = "ready"
+out.json #contain props.paint[1].Image.fit = "Contain"
+out.json #contain bounds.w = 80.0
+out.json #contain bounds.h = 40.0
+out.json #cover bounds.w = 80.0
+out.json #cover bounds.h = 40.0
+out.json #frame props.paint[0].Image.slice = 6.0
+out.json #frame props.paint[0].Image.size = [24.0, 24.0]
