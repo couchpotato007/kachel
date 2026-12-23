@@ -1,0 +1,1 @@
+run --headless --inspect-socket {socket} --fake time=clock.json --fake niri=niri.json ../../../../examples/xp

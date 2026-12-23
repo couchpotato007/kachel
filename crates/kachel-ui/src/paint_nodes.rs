@@ -46,7 +46,18 @@ fn paint_at(node: &Node, painter: &mut Painter, opacity: f32, rasters: &mut Rast
                 let (x, y) = (b.x + c.padding[3] * s, b.y + c.padding[0] * s);
                 let face = node.data.look.fonts.face(c.font, c.font_weight);
                 let system = node.data.look.fonts.system();
-                painter.text_in(face, system, text, x, y, c.text_size * s, c.font_weight, scaled(c.color, opacity));
+                let cut = node.cut.map(|width| width * s);
+                painter.text_in(
+                    face,
+                    system,
+                    text,
+                    x,
+                    y,
+                    c.text_size * s,
+                    c.font_weight,
+                    scaled(c.color, opacity),
+                    cut,
+                );
             }
             Kind::Box | Kind::Row | Kind::Column => paint_box(node, painter, &c, opacity, rasters),
             Kind::Error { component, code, .. } => {

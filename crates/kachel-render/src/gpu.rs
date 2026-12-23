@@ -2,7 +2,7 @@
 //! texture, glyphon draws the text with the `FontSystem` the caller laid it out with. Commands are drawn in paint order: the
 //! rectangles between two lines of text form one draw call, each run of text its own text renderer.
 
-use glyphon::cosmic_text::{Buffer, Metrics, Wrap};
+use glyphon::cosmic_text::{Buffer, Ellipsize, EllipsizeHeightLimit, Metrics, Shaping, Wrap};
 use glyphon::{
     Cache, Color, ColorMode, FontSystem, Resolution, SwashCache, TextArea, TextAtlas, TextBounds, TextRenderer,
     Viewport,
@@ -16,7 +16,7 @@ use wgpu::rwh;
 use wgpu::util::DeviceExt;
 
 use crate::image;
-use crate::paint::{line_height, set_pieces, Command, DrawList, Layer, Pieces, MIN_TEXT_SIZE};
+use crate::paint::{attrs_in, line_height, set_pieces, Command, DrawList, Layer, Pieces, MIN_TEXT_SIZE};
 use crate::{chosen_drivers, DriverChoice, Frame, RenderError};
 use kachel_image::Picture;
 
@@ -68,6 +68,8 @@ pub(crate) struct TextRun {
     pub(crate) color: [u8; 4],
     /// The faces of the text: the bundled font, or the project's and system faces of its runs (M7-13, M7-14).
     pub(crate) faces: Pieces,
+    /// The width the line is cut to, in device pixels (M7-15): the line ends in "…" inside it. None: not cut.
+    pub(crate) width: Option<f32>,
 }
 
 /// A step of the GPU path, in paint order: the quads of consecutive rectangles, or the text of consecutive lines.
@@ -289,7 +291,7 @@ pub(crate) fn plan(list: &DrawList) -> Vec<Step> {
                     }));
                 }
             }
-            Command::Text { text, x, y, size, weight, color, faces } => {
+            Command::Text { text, x, y, size, weight, color, faces, width } => {
                 let size = size.max(MIN_TEXT_SIZE);
                 let run = TextRun {
                     text: text.clone(),
@@ -300,6 +302,7 @@ pub(crate) fn plan(list: &DrawList) -> Vec<Step> {
                     weight: *weight,
                     color: *color,
                     faces: faces.clone(),
+                    width: width.map(|w| w * s),
                 };
                 texts(&mut steps).push(run);
             }
@@ -1528,7 +1531,7 @@ fn baseline_shift(buffer: &Buffer) -> f32 {
 
 /// What the shape of a text depends on: the text, its font size and line height (their bits), its weight and its face.
 /// Not its position and not its colour, so a text that moves or fades keeps its shape.
-type ShapeKey = (String, u32, u32, i64, Pieces);
+type ShapeKey = (String, u32, u32, i64, Pieces, Option<u32>);
 
 /// The shaped texts of the last frames, of all surfaces (ADR 0078): a slide or a fade draws the same texts in every frame.
 /// Like the glyph atlas it relies on every `FontSystem` having the same bundled fonts.
@@ -1552,22 +1555,38 @@ impl ShapedTexts {
     }
 
     fn get(&mut self, fs: &mut FontSystem, run: &TextRun) -> Arc<Buffer> {
-        let key = (run.text.clone(), run.size.to_bits(), run.line.to_bits(), run.weight, run.faces.clone());
+        let key = (
+            run.text.clone(),
+            run.size.to_bits(),
+            run.line.to_bits(),
+            run.weight,
+            run.faces.clone(),
+            run.width.map(f32::to_bits),
+        );
         let (buffer, used) = self.texts.entry(key).or_insert_with(|| (Arc::new(shape(fs, run)), 0));
         *used = self.frame;
         buffer.clone()
     }
 }
 
-/// Shapes one run of text with the bundled font, at its device size (no hinting, no wrapping).
+/// Shapes one run of text at its device size (no hinting, no wrapping). A run with a width is one line cut to it, with
+/// "…" at its end (M7-15, `Ellipsize`: without wrapping the height limit is one line).
 fn shape(fs: &mut FontSystem, run: &TextRun) -> Buffer {
     let mut buffer = Buffer::new(fs, Metrics::new(run.size, run.line));
     {
         let mut shaped = buffer.borrow_with(fs);
-        shaped.set_size(None, None);
+        shaped.set_size(run.width, None);
         shaped.set_wrap(Wrap::None);
+        let cut = if run.width.is_some() { Ellipsize::End(EllipsizeHeightLimit::Lines(1)) } else { Ellipsize::None };
+        shaped.set_ellipsize(cut);
         set_pieces(&mut shaped, &run.text, &run.faces, run.weight);
         shaped.shape_until_scroll(false);
+        // A box too narrow for the ellipsis: cosmic-text then keeps one glyph wider than the box, so the run is emptied
+        // and nothing is drawn outside the box (M7-15).
+        if run.width.is_some_and(|width| shaped.layout_runs().any(|line| line.line_w > width + 0.5)) {
+            shaped.set_text("", &attrs_in(None, run.weight), Shaping::Advanced, None);
+            shaped.shape_until_scroll(false);
+        }
     }
     buffer
 }
@@ -1587,6 +1606,7 @@ mod tests {
             weight: 400,
             color: [255; 4],
             faces: single(text, None),
+            width: None,
         }
     }
 
@@ -1599,14 +1619,46 @@ mod tests {
         texts.begin_frame();
         let moved = TextRun { left: 7.5, top: 3.0, color: [1, 2, 3, 4], ..run("Mo") };
         assert!(Arc::ptr_eq(&first, &texts.get(&mut fs, &moved)));
+        // A text cut to a width is shaped on its own: the same text at two widths has two shapes (M7-15).
+        let narrow = TextRun { width: Some(20.0), ..run("Mo") };
+        let cut = texts.get(&mut fs, &narrow);
+        assert!(Arc::ptr_eq(&cut, &texts.get(&mut fs, &TextRun { width: Some(20.0), left: 1.0, ..run("Mo") })));
+        assert!(!Arc::ptr_eq(&cut, &first), "a cut text is not the uncut one");
         for other in [
             run("Tu"),
             TextRun { size: 13.0, ..run("Mo") },
             TextRun { line: 16.0, ..run("Mo") },
             TextRun { weight: 700, ..run("Mo") },
+            TextRun { width: Some(40.0), ..run("Mo") },
         ] {
             assert!(!Arc::ptr_eq(&first, &texts.get(&mut fs, &other)), "{other:?}");
         }
+    }
+
+    /// A cut run is one line no wider than its width, at scale 1 and at scale 2 (M7-15): its width is in device pixels,
+    /// and the uncut run of the same text is wider.
+    #[test]
+    fn a_cut_run_is_one_line_within_its_width_at_any_scale() {
+        let mut fs = crate::font_system();
+        let title = "a window title that is far too long for its box";
+        for scale in [1.0_f32, 2.0] {
+            let width = 90.0 * scale;
+            let cut = TextRun { size: 12.0 * scale, line: 15.0 * scale, width: Some(width), ..run(title) };
+            let lines: Vec<f32> = shape(&mut fs, &cut).layout_runs().map(|line| line.line_w).collect();
+            assert_eq!(lines.len(), 1, "one line at scale {scale}");
+            assert!(lines[0] <= width, "the line is {} wide, the box {width}, at scale {scale}", lines[0]);
+            let uncut = TextRun { width: None, ..cut };
+            let full: f32 = shape(&mut fs, &uncut).layout_runs().map(|line| line.line_w).sum();
+            assert!(full > width, "the uncut line is {full} wide, more than the box {width}, at scale {scale}");
+        }
+    }
+
+    /// A box too narrow for the ellipsis draws no glyph (M7-15): nothing is drawn outside the box.
+    #[test]
+    fn a_box_too_narrow_for_the_ellipsis_draws_no_glyph() {
+        let mut fs = crate::font_system();
+        let buffer = shape(&mut fs, &TextRun { width: Some(1.0), ..run("a window title") });
+        assert!(buffer.layout_runs().all(|line| line.glyphs.is_empty()), "no glyph in a box of 1 px");
     }
 
     #[test]
@@ -1676,6 +1728,7 @@ mod tests {
             weight: 400,
             color: [0; 4],
             faces: single("a", None),
+            width: None,
         };
         let steps = plan(&list(1.0, vec![rect.clone(), text, rect]));
         let kinds: Vec<&str> = steps
@@ -1704,6 +1757,7 @@ mod tests {
             weight: 700,
             color: [1, 2, 3, 4],
             faces: single("a", None),
+            width: None,
         };
         let steps = plan(&list(2.0, vec![text]));
         assert_eq!(
@@ -1717,6 +1771,7 @@ mod tests {
                 weight: 700,
                 color: [1, 2, 3, 4],
                 faces: single("a", None),
+                width: None,
             }])]
         );
     }

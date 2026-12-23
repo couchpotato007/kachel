@@ -173,6 +173,10 @@ pub struct Node {
     /// Set
     /// by `layout` (`set_painted`); equal to `bounds` for an untransformed node.
     pub(crate) painted: Bounds,
+    /// The width of the line of a text, in logical pixels, as layout measured it (0 for the other kinds).
+    pub(crate) line_w: f32,
+    /// The content width a text is cut to (M7-15, ADR 0081): Some when its line is wider than its box, else None.
+    pub(crate) cut: Option<f32>,
     /// The product of the scales of the node and its ancestors: the factor of its radius, its paint layers and its text
     /// size
     /// on paint.
@@ -226,6 +230,8 @@ impl Node {
             children,
             bounds: Bounds::default(),
             painted: Bounds::default(),
+            line_w: 0.0,
+            cut: None,
             paint_scale: 1.0,
             hovered: false,
             pressed: false,
@@ -566,10 +572,12 @@ fn node_json(node: &Node, facts: &Facts) -> Json {
     }
     if let Some(folded) = &node.folded {
         let object = out.as_object_mut().expect("the node is an object");
-        object.insert(
-            "computed".into(),
-            computed_json(&node.data.kind, &folded.computed, &folded.inherited, &node.data.look.fonts),
-        );
+        let mut computed = computed_json(&node.data.kind, &folded.computed, &folded.inherited, &node.data.look.fonts);
+        // A text whose line is cut to its box says so; the key is absent otherwise (M7-15, ADR 0081).
+        if node.cut.is_some() {
+            computed["ellipsis"] = json!(true);
+        }
+        object.insert("computed".into(), computed);
     }
     if let Some(id) = node_id(node) {
         out["id"] = json!(id);

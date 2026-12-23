@@ -3,7 +3,7 @@
 import "kachel/palette" as p
 
 component Texts()
-  Box { width = 600px, height = 420px, paint = [Fill(#0f172aff)],
+  Box { width = 600px, height = 500px, paint = [Fill(#0f172aff)],
 
     -- sizes: each Text takes its own size; a 30px line is wider than a 12px one.
     Column { id = "sizes", place = TopLeft, x = 8px, y = 8px, gap = 4px, color = #f1f5f9ff,
@@ -69,6 +69,21 @@ component Texts()
     Row { id = "palette", place = TopLeft, x = 420px, y = 320px, padding = 10px, color = p.sky_400,
       Box { id = "pal_b", width = 40px, height = 40px, paint = [Fill(p.slate_700)] },
       Text { id = "pal_t", text = "p" },
+    },
+
+    -- a line that does not fit its box ends in "…" (M7-15, ADR 0081): the box is the width it is given, and the line is
+    -- cut to it. A line that is exactly as wide as its box is not cut; a width set by shrink in a Row cuts the same
+    -- way.
+    Column { id = "cut", place = TopLeft, x = 8px, y = 430px, gap = 4px, color = #f1f5f9ff, size = 16px,
+      Text { id = "cut_width", text = "a window title that is far too long for its box", width = 200px },
+      Row { id = "cut_row", width = 200px,
+        Text { id = "cut_shrink", text = "a window title that is far too long for its box", min_width = 0px, shrink = 1,
+          grow = 1 },
+      },
+      -- the line's own width: the box of cut_fits is the same width.
+      Text { id = "cut_natural", text = "short" },
+      -- exactly as wide as the line: 41px is the line's own width, so the text is not cut.
+      Text { id = "cut_fits", text = "short", width = 41px },
     },
   }
 end

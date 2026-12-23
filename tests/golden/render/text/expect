@@ -48,3 +48,17 @@ out.json #col_custom props.paint = [{"Fill": "#2e3440ff"}]
 out.json #col_slate computed.color = "#e2e8f0ff"
 out.json #pal_b props.paint = [{"Fill": "#334155ff"}]
 out.json #pal_t computed.color = "#38bdf8ff"
+# a line that does not fit its box is cut: the box keeps the width it is given, and the scene says it ends in "…"
+# (M7-15).
+out.json #cut_width props.text = "a window title that is far too long for its box"
+out.json #cut_width computed.ellipsis = true
+out.json #cut_width bounds.w = 200
+# a width that a shrinking Row gives the text cuts the line the same way (min_width 0 and shrink 1 in the Row).
+out.json #cut_shrink computed.ellipsis = true
+out.json #cut_shrink bounds.w = 200
+# a line that fits its box is not cut: the key is absent. The box is the width of the same text without a width
+# (cut_natural).
+out.json #cut_natural bounds.w = 41
+out.json #cut_natural computed.ellipsis = absent
+out.json #cut_fits computed.ellipsis = absent
+out.json #cut_fits bounds.w = 41

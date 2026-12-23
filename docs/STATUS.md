@@ -42,7 +42,11 @@ without it; the catalogue is read lazily and shared per directory list) and a fa
 the font lacks (grapheme clusters, colour faces first for emoji, the nearest weight of the family,
 `computed.font_fallback`) (ADR 0079 "Chosen in #179", guide `styles.md` "Fonts", render goldens `render/system_fonts*`,
 check golden `check/system_fonts`). Variable fonts draw the weight of the text, and an emoji in the bundled font takes a
-colour face. Next: #180.
+colour face. #180 (M7-15, both parts): a text that does not fit its box ends in "…" (ADR 0081, `Text` with
+`computed.ellipsis`, guide `styles.md` "Text values", render goldens `render/text*`, `render/system_fonts`). The XP
+taskbar `examples/xp` (bottom bar per output: start button with a shader for its rounded right corners, window list with
+focus and urgent looks and tooltips, clock tray; ORIGIN.md names every graphic and the font; inspect goldens
+`inspect/xp_taskbar` and `inspect/xp_taskbar_many`, check golden `check/xp_taskbar`). Next: #181 (start menu).
 #85 (the JIT within 2x of C) stays open without a milestone.
 
 ## M1 and M2 done
