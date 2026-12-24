@@ -1,0 +1,5 @@
+main.kl:11:3: error[E0101]: expected identifier, found `let`
+main.kl:5:3: error[E0301]: expected int, found string
+  label at 4:13: int expected because of this annotation
+main.kl:9:18: error[E0301]: expected int, found string
+  label at 9:12: int expected because of this annotation

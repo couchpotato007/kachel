@@ -1,0 +1,15 @@
+-- An arm without a body or with a broken pattern: the match is not called incomplete.
+fn arms(o: Option[int]): int
+  let bad: int = "match"
+  match o
+    Some(x) =>
+    None => 0
+  end
+end
+
+fn patterns(o: Option[int]): int
+  match o
+    Some( => 1
+    None => "pattern"
+  end
+end

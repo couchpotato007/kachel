@@ -2108,7 +2108,7 @@ fn query_at(sub: &str, argument: &str, root: &PathBuf, json: bool) -> ExitCode {
         Err(code) => return code,
     };
     let q = Query::new(&analysis);
-    // A file in a package that did not check (syntax errors) has no answers: they are empty, not errors.
+    // A file outside the packages of the project has no answers: they are empty, not errors.
     let at: Option<FileRef> = q.locate(&path);
     match (sub, at) {
         ("type-at", Some(at)) => print_answer(&q.type_at(at, offset), json, type_text),

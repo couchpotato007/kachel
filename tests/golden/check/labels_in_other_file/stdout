@@ -1,0 +1,8 @@
+./uses.kl:5:7: error[E0301]: expected int, found string
+  label at ./declared.kl:8:11: int expected because of this annotation
+./uses.kl:6:12: error[E0301]: expected int, found string
+  label at ./declared.kl:12:13: int expected because of this parameter
+./uses.kl:10:25: error[E0345]: `glow` reads `content`, which exists only in an `effect`
+  label at ./declared.kl:16:4: this function reads `content`
+./uses.kl:10:39: error[E0345]: `number` is no shader function: a shader takes `(input)` or `(input, p)` and returns a Vec4
+  label at ./declared.kl:20:4: it returns a int

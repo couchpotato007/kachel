@@ -15,6 +15,10 @@ pub struct File {
     pub items: Vec<Item>,
     /// The `test` blocks of the file, in source order (SPEC 4). They are not items: nothing refers to them.
     pub tests: Vec<TestItem>,
+    /// The names in the text that the parser skipped after a syntax error (ADR 0087). A use of such a name is not
+    /// reported as undefined, because its declaration can be in the skipped text. The empty name stands for an item whose
+    /// name is missing: no name is reported then.
+    pub skipped: std::collections::BTreeSet<String>,
 }
 
 /// `test "name" block end` (SPEC 4): a block that `kachel test` runs. Its body is checked like a function body that
@@ -243,6 +247,8 @@ pub struct FieldInit {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Pattern {
+    /// Where the parser found no pattern after a syntax error (ADR 0087). It binds nothing and can match anything.
+    Error { span: Range<usize> },
     /// `_`
     Wild { span: Range<usize> },
     /// A name that binds the value.
@@ -278,7 +284,8 @@ impl Pattern {
     /// The source range of the pattern.
     pub fn span(&self) -> Range<usize> {
         match self {
-            Pattern::Wild { span }
+            Pattern::Error { span }
+            | Pattern::Wild { span }
             | Pattern::Tuple { span, .. }
             | Pattern::Record { span, .. }
             | Pattern::Lit { span, .. }
@@ -368,6 +375,9 @@ pub struct Expr {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum ExprKind {
+    /// Where the parser could not go on after a syntax error (ADR 0087), with the expressions that it did read. Its type
+    /// is not known, and a program with one does not run.
+    Error(Vec<Expr>),
     Int(i64),
     Float(f64),
     /// `8px`: a `Length` in pixels (M2).

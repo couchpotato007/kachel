@@ -25,9 +25,9 @@ Each takes `--json`. The guides explain concepts across packages:
 This file explains the language and its concepts.
 
 **Diagnostics.** Every diagnostic has a stable code, a span (1-based lines, Unicode-scalar columns), labels, notes and
-some a fix. `kachel check --json` reports all errors in one run; `kachel explain CODE` gives the rule with a wrong and a
-corrected example. Codes: `E00xx` driver, `E01xx` syntax, `E02xx` names, `E03xx` types, `E04xx` patterns, `E05xx`
-panics at run time, `W0xxx` warnings (they do not stop the program).
+some a fix. `kachel check --json` reports all errors in one run, of syntax and of types; `kachel explain CODE` gives
+the rule with a wrong and a corrected example. Codes: `E00xx` driver, `E01xx` syntax, `E02xx` names, `E03xx` types,
+`E04xx` patterns, `E05xx` panics at run time, `W0xxx` warnings (they do not stop the program).
 
 ## Functions, values and operators
 
@@ -287,11 +287,11 @@ end
 ## Tuples and records
 
 A tuple is `(a, b)` (two or more items); `()` is the unit value, `(x)` only groups, `(x,)` is `E0108`. A record is
-`{x = 1.0, y = 2.0}`; `{x}` is `{x = x}`. Fields print alphabetically; `e.x` reads one. Records are structural: `p.x`
-takes any record with that field (printed as `{x: float | r}`). A record literal is closed (`E0312` for a missing
-field); a label appears once (`E0313`). `{e with x = v}` copies `e` with a field replaced (`E0314` if missing or
-type-changing). In a `var`, `r.x = v` and `r.x += v` set a field (on a `let`: `E0203`). `let` destructures:
-`let (a, b) = pair`, `let {x, y = yy} = p`.
+`{x = 1.0, y = 2.0}`; `{x}` is `{x = x}`. Fields print alphabetically; `e.x` reads one (`x` on the line of the `.`).
+Records are structural: `p.x` takes any record with that field (printed as `{x: float | r}`). A record literal is closed
+(`E0312` for a missing field); a label appears once (`E0313`). `{e with x = v}` copies `e` with a field replaced
+(`E0314` if missing or type-changing). In a `var`, `r.x = v` and `r.x += v` set a field (on a `let`: `E0203`). `let`
+destructures: `let (a, b) = pair`, `let {x, y = yy} = p`.
 
 ```kachel run
 fn norm(p)

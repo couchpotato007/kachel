@@ -592,6 +592,7 @@ impl<'a> Lowerer<'a> {
     /// the value in a temporary slot; each name then takes its part from that slot.
     fn destructure(&mut self, pattern: &Pattern, value: Expr, out: &mut Vec<Stmt>) {
         match pattern {
+            Pattern::Error { .. } => unreachable!("a program with a syntax error is not lowered"),
             Pattern::Wild { .. } => out.push(Stmt::Expr(value)),
             // A variant pattern in a `let` is irrefutable (sema checks it): a one-variant enum. It is matched once
             // and its names are bound by that match.
@@ -1026,6 +1027,7 @@ impl<'a> Lowerer<'a> {
     /// enum and tag from the resolution sema recorded at the pattern.
     fn match_pat(&mut self, p: &Pattern) -> MatchPat {
         match p {
+            Pattern::Error { .. } => unreachable!("a program with a syntax error is not lowered"),
             Pattern::Wild { .. } => MatchPat::Wild,
             Pattern::Bind { id, .. } => MatchPat::Bind(self.bind(*id)),
             Pattern::Lit { value, .. } => MatchPat::Lit(match value {
@@ -1584,6 +1586,7 @@ impl<'a> Lowerer<'a> {
                     })
                     .collect(),
             ),
+            AKind::Error(_) => unreachable!("a program with a syntax error is not lowered"),
             AKind::Bool(b) => ExprKind::Bool(*b),
             AKind::Unit => ExprKind::Unit,
             AKind::Tuple(items) => ExprKind::Tuple(items.iter().map(|x| self.expr(x)).collect()),
@@ -1788,7 +1791,7 @@ fn pattern_names(pattern: &Pattern) -> Vec<(NodeId, String)> {
             Pattern::Tuple { items, .. } => items.iter().for_each(|p| collect(p, out)),
             Pattern::Record { fields, .. } => fields.iter().for_each(|f| collect(&f.pattern, out)),
             Pattern::Variant { args, .. } => args.iter().for_each(|p| collect(p, out)),
-            Pattern::Wild { .. } | Pattern::Lit { .. } => {}
+            Pattern::Error { .. } | Pattern::Wild { .. } | Pattern::Lit { .. } => {}
         }
     }
     let mut out = Vec::new();

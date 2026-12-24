@@ -1,0 +1,9 @@
+-- A package that imports a package with syntax errors is checked. The type of `open` is not known, so its use is fine.
+import "parts"
+
+pub fn main()
+  print(parts.area("s"))
+  print(parts.half(1) .. "half")
+  print(parts.open({a = 1}) .. "open")
+  print(parts.gone(1))
+end
