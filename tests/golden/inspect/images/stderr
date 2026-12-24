@@ -1,2 +1,4 @@
 warning[W0017]: cannot show the image `gone.png`: the file is missing
 warning[W0017]: cannot show the image `wide.png`: the picture is 20000 x 1 pixels, larger than the device's texture size
+warning[W0017]: cannot show the image `cut.jpg`: broken JPEG image: the file is cut short
+warning[W0017]: cannot show the image `animated.webp`: an animated WebP image is not supported

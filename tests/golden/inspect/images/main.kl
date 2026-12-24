@@ -8,6 +8,9 @@ import "kachel/shell"
 let made = "made.png"
 let gone = "gone.png"
 let wide = "wide.png"
+let photo = "photo.jpg"
+let cut = "cut.jpg"
+let animated = "animated.webp"
 
 component Bar({output})
   state lit = false
@@ -30,6 +33,11 @@ component Bar({output})
     -- The slice glides on its own motion (`~`), as a length argument of a shader does; the picture stays where it is.
     Box { id = "glide", width = 40px, height = 20px,
       paint = [Image("ok.png", {slice = if lit then 6px else 0px end ~ Linear(200ms)})] },
+    -- JPEG and WebP at computed paths (M10, ADR 0091): `photo` is a JPEG that is ready; `cut` is a JPEG cut short, and
+    -- `animated` an animated WebP, which fail with their reasons.
+    Box { id = "photo", width = 40px, height = 20px, paint = [Image(photo)] },
+    Box { id = "cut", width = 40px, height = 20px, paint = [Image(cut)] },
+    Box { id = "animated", width = 40px, height = 20px, paint = [Image(animated)] },
   }
 end
 

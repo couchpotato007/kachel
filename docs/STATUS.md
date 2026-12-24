@@ -159,6 +159,7 @@ by" dependencies), integration branch `m10-theming`, strictly one after another.
 #219 done. Next: #220.
 #220 done. Next: #221.
 #221 done. Next: #222.
+#222 done. Next: #218.
 
 ## M1 and M2 done
 M2 "First bar" (spec issue #16, tickets #17–#32) is done and merged into `main` (PR #33, integration branch `m2-first-bar`;

@@ -58,6 +58,8 @@ component Workspaces({output})
       effect = Shader(mirror, {amount = 0.0}),
       hover = { paint = [Fill(#334155ff), Shader(highlight, {strength = 1.0, tint = #38bdf8ff})] ~ Ease(300ms),
         effect = Shader(mirror, {amount = 1.0}) ~ Ease(300ms) } },
+    -- A JPEG photo, cut to a rounded box: the format is read from its content (M10, ADR 0091).
+    Box { id = "photo-demo", width = 33px, height = 22px, radius = 6px, paint = [Image("photo.jpg", {fit = Cover})] },
   }
 end
 

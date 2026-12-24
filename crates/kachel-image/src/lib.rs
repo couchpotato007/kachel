@@ -1,5 +1,5 @@
-//! Decodes the files of `Image` paints: PNG pixels, or an SVG with its natural size (M7, ADR 0079). The format is found
-//! from the content, not the name.
+//! Decodes the files of `Image` paints: the pixels of a PNG, JPEG or WebP, or an SVG with its natural size (M7, ADR 0079,
+//! ADR 0091). The format is found from the content, not the name.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::hash::{Hash, Hasher};
@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicUsize;
 use std::sync::Arc;
 
+mod formats;
 mod rasterizer;
 mod worker;
 pub use rasterizer::{RasterTask, Rastered};
@@ -39,7 +40,7 @@ impl PartialEq for Picture {
 
 impl Eq for Picture {}
 
-/// A file of an `Image` paint, by its content: PNG pixels, or an SVG parsed with its natural size (#176).
+/// A file of an `Image` paint, by its content: the pixels of a PNG, JPEG or WebP, or an SVG parsed with its natural size (#176).
 #[derive(Debug, Clone, PartialEq)]
 pub enum Source {
     Raster(Arc<Picture>),
@@ -100,17 +101,26 @@ impl PartialEq for Vector {
 
 const PNG_SIGNATURE: &[u8] = &[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
 
-/// Decodes a file from its content: a PNG, or an SVG when the text starts with `<` (after white space and a byte order
-/// mark). Anything else is "not a PNG or SVG image". The name of the file is not looked at.
+/// What a file is that no decoder takes.
+const UNKNOWN_FORMAT: &str = "not a PNG, JPEG, WebP or SVG image";
+
+/// Decodes a file from its content: a PNG, a JPEG, a WebP, or an SVG when the text starts with `<` (after white space and
+/// a byte order mark). Anything else is `UNKNOWN_FORMAT`. The name of the file is not looked at.
 pub fn decode(bytes: &[u8]) -> Result<Source, String> {
     if bytes.starts_with(PNG_SIGNATURE) {
         return decode_png(bytes).map(|p| Source::Raster(Arc::new(p)));
+    }
+    if formats::is_jpeg(bytes) {
+        return formats::decode_jpeg(bytes).map(|p| Source::Raster(Arc::new(p)));
+    }
+    if formats::is_webp(bytes) {
+        return formats::decode_webp(bytes).map(|p| Source::Raster(Arc::new(p)));
     }
     let text = bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(bytes);
     if text.iter().find(|b| !b.is_ascii_whitespace()) == Some(&b'<') {
         return Vector::parse(bytes).map(|v| Source::Vector(Arc::new(v)));
     }
-    Err("not a PNG or SVG image".to_string())
+    Err(UNKNOWN_FORMAT.to_string())
 }
 
 /// Decodes a picture from its bytes. Every PNG colour type and bit depth is read: low bit depths and palettes are expanded,
@@ -558,8 +568,8 @@ mod tests {
 
     #[test]
     fn a_file_that_is_not_png_is_refused() {
-        assert_eq!(decode(b"GIF89a....").unwrap_err(), "not a PNG or SVG image");
-        assert_eq!(decode(&[]).unwrap_err(), "not a PNG or SVG image");
+        assert_eq!(decode(b"GIF89a....").unwrap_err(), UNKNOWN_FORMAT);
+        assert_eq!(decode(&[]).unwrap_err(), UNKNOWN_FORMAT);
     }
 
     #[test]
@@ -814,7 +824,7 @@ mod tests {
         std::fs::write(dir.0.join("text.png"), b"text").expect("the file");
         let mut images = Images::new(dir.0.clone(), &BTreeMap::new());
         assert!(matches!(settled(&mut images, "gone.png"), State::Failed(r) if r == "the file is missing"));
-        assert!(matches!(settled(&mut images, "text.png"), State::Failed(r) if r == "not a PNG or SVG image"));
+        assert!(matches!(settled(&mut images, "text.png"), State::Failed(r) if r == UNKNOWN_FORMAT));
     }
 
     #[test]
@@ -909,7 +919,7 @@ mod tests {
     /// Text that is neither a PNG nor an SVG is named as such.
     #[test]
     fn a_text_file_is_neither_a_png_nor_an_svg() {
-        assert_eq!(decode(b"not a PNG image, just text").unwrap_err(), "not a PNG or SVG image");
+        assert_eq!(decode(b"not a PNG image, just text").unwrap_err(), UNKNOWN_FORMAT);
     }
 
     /// The raster has the size asked for: the square stretched to 4 x 2 is red and opaque everywhere.

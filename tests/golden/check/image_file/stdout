@@ -1,4 +1,7 @@
-main.kl:8:24: error[E0336]: the image `nope.png` cannot be used: the file is missing
-main.kl:12:24: error[E0336]: the image `notpng.txt` cannot be used: not a PNG or SVG image
-main.kl:16:24: error[E0336]: the image `broken.png` cannot be used: broken PNG image: unexpected end of file
-main.kl:20:24: error[E0336]: the image `../ok.png` cannot be used: the path must be relative to the project root and stay in it
+main.kl:9:24: error[E0336]: the image `nope.png` cannot be used: the file is missing
+main.kl:13:24: error[E0336]: the image `notpng.txt` cannot be used: not a PNG, JPEG, WebP or SVG image
+main.kl:17:24: error[E0336]: the image `broken.png` cannot be used: broken PNG image: unexpected end of file
+main.kl:21:24: error[E0336]: the image `../ok.png` cannot be used: the path must be relative to the project root and stay in it
+main.kl:25:24: error[E0336]: the image `cut.jpg` cannot be used: broken JPEG image: the file is cut short
+main.kl:29:24: error[E0336]: the image `cut.webp` cannot be used: broken WebP image: the file is cut short
+main.kl:33:24: error[E0336]: the image `animated.webp` cannot be used: an animated WebP image is not supported

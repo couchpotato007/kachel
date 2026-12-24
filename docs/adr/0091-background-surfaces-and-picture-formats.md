@@ -24,3 +24,12 @@ Bars and panels sit on the layer `Top`; the shell cannot draw behind the windows
 - The orientation in the EXIF data of a JPEG is applied. A picture is taken as sRGB; embedded color profiles are ignored.
 - A picture much larger than its element is scaled down when it is decoded, so that thumbnails of large photos stay cheap.
 - An idle background draws nothing. Its memory is measured for one and two outputs and recorded here.
+
+## Built (#222)
+- Decoders: `zune-jpeg` (pinned to 0.5.15) and `image-webp` (0.2.5), both pure Rust. The format is found by the content:
+  a JPEG by its start marker, a WebP by its RIFF header.
+- Small damage in a JPEG is passed over, as browsers do; a file cut short is broken (JPEG: "the file is cut short").
+  A panic of a decoder is caught and is a reason of the broken image.
+- CMYK JPEGs are decoded as RGB, because zune-jpeg 0.5.15 writes wrong pixels for CMYK to RGBA.
+- An animated WebP is refused. A side is at most 16384 pixels.
+- The stripped release binary grows by 0.45 MB (33.35 MB to 33.79 MB).
