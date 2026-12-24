@@ -2,5 +2,5 @@ import "kachel/shell"
 
 -- One taskbar per output, at the bottom edge (#180, M7-15). Its parts are in `taskbar.kl`.
 pub fn main()
-  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Bottom, height = 30px}, Taskbar {output = o.name}) end)
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Bottom, height = 30px}, Taskbar { output = o.name }) end)
 end

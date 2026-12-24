@@ -34,6 +34,8 @@ pub enum Command {
     Test(TestArgs),
     /// Writes the inferred signature into every function at PATH that has none.
     Annotate(AnnotateArgs),
+    /// Formats the source files at PATH: indentation, spacing and blank lines. The line breaks stay.
+    Fmt(FmtArgs),
     /// Prints one compiler stage of PATH.
     Dump(DumpArgs),
     /// Measures the compile and the runs of the benchmark programs at PATH.
@@ -162,6 +164,20 @@ pub struct TestArgs {
     /// The file or project directory to test (the current directory by default).
     #[arg(value_name = "PATH", value_hint = ValueHint::AnyPath)]
     pub path: Option<String>,
+}
+
+#[derive(clap::Args)]
+#[command(args_override_self = true)]
+pub struct FmtArgs {
+    /// Changes nothing and names the files that are not formatted (exit code 3 if there is one).
+    #[arg(long)]
+    pub check: bool,
+    /// Prints the result as JSON.
+    #[arg(long)]
+    pub json: bool,
+    /// The file or directory to format.
+    #[arg(value_name = "PATH", value_hint = ValueHint::AnyPath)]
+    pub path: String,
 }
 
 #[derive(clap::Args)]

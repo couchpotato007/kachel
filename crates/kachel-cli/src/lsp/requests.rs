@@ -268,6 +268,19 @@ impl Server {
         found.unwrap_or(Ok(Value::Null))
     }
 
+    /// `textDocument/formatting`: the edits of `kachel fmt` (ADR 0088) for the text in the editor. Only the white space that
+    /// changes is replaced, so the cursor stays. A text with a syntax error is left as it is; its diagnostics say why.
+    pub(super) fn formatting(&mut self, params: &Value) -> Result<Value, Failure> {
+        let invalid = || (INVALID_PARAMS, "textDocument.uri is needed".to_string());
+        let uri = params["textDocument"]["uri"].as_str().ok_or_else(invalid)?;
+        let path = uri::path_of_uri(uri).ok_or_else(invalid)?;
+        let text = self.text_of(&path.display().to_string());
+        let edits = kachel_syntax::format::format_edits(&text).unwrap_or_default();
+        let edit =
+            |(span, gap): (Range<usize>, String)| json!({"range": position::range_bytes(&text, span), "newText": gap});
+        Ok(edits.into_iter().map(edit).collect())
+    }
+
     fn key_of_document(&self, params: &Value) -> Result<Key, Failure> {
         let invalid = || (INVALID_PARAMS, "textDocument.uri is needed".to_string());
         let uri = params["textDocument"]["uri"].as_str().ok_or_else(invalid)?;

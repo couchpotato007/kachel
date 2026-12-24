@@ -774,3 +774,23 @@ out.path = last('Kachel run')
     assert_eq!(value["windows"], 1, "no empty terminal is left");
     assert!(value["path"].as_str().is_some_and(|t| t.contains("/no/such/kachel")), "{value}");
 }
+
+#[test]
+fn a_save_formats_the_buffer_with_the_autocommand_of_the_guide() {
+    let guide = fs::read_to_string(manifest("../../docs/guides/editor.md")).expect("the guide");
+    let from = guide.find("vim.api.nvim_create_autocmd(\"BufWritePre\"").expect("the autocommand of the guide");
+    let command = &guide[from..from + guide[from..].find("```").expect("the end of the block")];
+    let body = format!(
+        r#"{command}
+local buf = open('scratch.kl', {{ 'fn f(x)', 'x+1', 'end' }})
+vim.cmd('silent write')
+out.formatted = vim.fn.readfile(dir .. '/scratch.kl')
+vim.api.nvim_buf_set_lines(buf, 0, -1, false, {{ 'fn f(' }})
+vim.cmd('silent write')
+out.broken = vim.fn.readfile(dir .. '/scratch.kl')
+"#
+    );
+    let value = nvim_on_path("format-on-save", &[], false, &format!("{COMMANDS}{body}"));
+    assert_eq!(value["formatted"], serde_json::json!(["fn f(x)", "  x + 1", "end"]));
+    assert_eq!(value["broken"], serde_json::json!(["fn f("]), "a syntax error does not stop the save");
+}
