@@ -11,13 +11,13 @@ use crate::load::SourceFile;
 use crate::nodes::{visit_item, visit_test, Node};
 use crate::shaders::{FileFail, ShaderFiles};
 use crate::types::Ty;
-use crate::ShaderCall;
 use crate::{elements, Annotation, Builtin, ElementRef, ItemText, JsonEnum, JsonSchema, JsonShape, Model, Res, Texts};
+use crate::{ShaderCall, TypeUse};
 use kachel_diag::{span_of, Diagnostic, Edit, Fix, Label, Severity};
 use kachel_shader::{ParamTy, Use};
 use kachel_syntax::ast::*;
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Range;
 use std::path::Path;
 
@@ -94,6 +94,8 @@ pub(crate) struct AliasExport {
     pub name: String,
     /// The item index of the declaration in the package (for its file and body).
     pub item: usize,
+    /// The global id of the declaration.
+    pub global: usize,
     pub vis: Visibility,
     pub file: usize,
     pub name_span: Range<usize>,
@@ -793,6 +795,7 @@ pub(crate) fn check_package(input: &PackageIn) -> PackageOut {
         images: input.images,
         fonts: input.fonts,
         image_calls: HashSet::new(),
+        type_uses: BTreeMap::new(),
         fit_values: HashSet::new(),
         shader_root: input.shader_root,
         shader_root_display: input.shader_root_display,
@@ -875,6 +878,7 @@ pub(crate) fn check_package(input: &PackageIn) -> PackageOut {
         filled,
         shader_calls,
         image_calls,
+        type_uses: std::mem::take(&mut c.type_uses),
     };
     PackageOut {
         diags: c.diags,
@@ -1307,6 +1311,8 @@ struct Checker<'a> {
     /// The `Image(...)` calls (their node ids), and the expressions that are the value of a `fit` option (M7, ADR
     /// 0079, #175): a bare variant name in them is a variant of `Fit` first.
     image_calls: HashSet<NodeId>,
+    /// The names of enums and aliases in written types (`Model::type_uses`).
+    type_uses: BTreeMap<(usize, usize), TypeUse>,
     fit_values: HashSet<NodeId>,
     /// The constructors of every enum a pattern has named, by global id (for exhaustiveness).
     sigs: HashMap<usize, Sig>,
@@ -1542,6 +1548,7 @@ impl<'a> Checker<'a> {
         self.aliases.push(AliasExport {
             name: a.name.name.clone(),
             item: index,
+            global: self.base + index,
             vis: a.vis,
             file: self.cur_file,
             name_span: a.name.span.clone(),
@@ -1886,9 +1893,21 @@ impl<'a> Checker<'a> {
         self.push_marks("E0208", format!("`{}` is not pub", en.name), name.span.clone(), vec![mark], vec![], vec![fix]);
     }
 
+    /// `find_type_name`, and the use is kept for the queries (`Model::type_uses`).
+    fn resolve_type_name(&mut self, qual: Option<&Ident>, name: &Ident, span: &Range<usize>) -> Option<TypeRef> {
+        let found = self.find_type_name(qual, name, span)?;
+        let global = match &found {
+            TypeRef::Enum(en) => en.global,
+            TypeRef::Alias(al) => al.global,
+        };
+        let qual = qual.map(|q| q.span.clone());
+        self.type_uses.insert((self.cur_file, name.span.start), TypeUse { name: name.span.clone(), qual, global });
+        Some(found)
+    }
+
     /// The type a name in an annotation refers to: an enum or an alias of this package or the prelude, or of an
     /// imported package (`pkg.Name`). E0215 if there is none; E0216 for an alias that is being resolved again.
-    fn resolve_type_name(&mut self, qual: Option<&Ident>, name: &Ident, span: &Range<usize>) -> Option<TypeRef> {
+    fn find_type_name(&mut self, qual: Option<&Ident>, name: &Ident, span: &Range<usize>) -> Option<TypeRef> {
         let Some(q) = qual else {
             if let Some(en) = self.own_enums.iter().find(|e| e.name == name.name).cloned() {
                 return Some(TypeRef::Enum(en));
@@ -4320,8 +4339,14 @@ impl<'a> Checker<'a> {
                 keep_alias: true,
                 ..AnnNamer::default()
             };
-            if let Some(scheme) = self.item_schemes[i].clone() {
-                let ty = self.zonk(&scheme.ty);
+            // A `let` whose value is not generalised (a call) has no scheme, but a type.
+            let ty = match (&self.item_schemes[i], item) {
+                (Some(scheme), _) => Some(&scheme.ty),
+                (None, Item::Let(_)) => Some(&self.item_tys[i]),
+                (None, _) => None,
+            };
+            if let Some(ty) = ty {
+                let ty = self.zonk(ty);
                 texts.items[i].ty = Some(self.typed_text(&ty, file, &mut namer));
             }
             let mut visit = |v: Node| self.visit_text(&mut texts, v, file, &mut namer);

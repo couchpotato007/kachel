@@ -74,7 +74,9 @@ the current one), analysed even with errors. Positions are `FILE:LINE:COL` (1-ba
 - `symbols PATH`: the top-level items, tests and intrinsics under PATH, or of a standard package (`symbols std/option`),
   with kind, visibility, type, span and the `---` doc comment.
 - `defs FILE:LINE:COL`: the definition of the name at the position. A record field has no definition.
-- `refs FILE:LINE:COL`: the symbol at the position and all its references, its definition included.
+- `refs FILE:LINE:COL`: the symbol at the position and all its references, its definition included. It finds components
+  and types too: a component's uses are the elements that name it, a type's are the annotations that name it. A prop of a
+  component element counts as a use of the prop in the component's head.
 
 Errors: `E0003` (position outside the file), `E0004` (malformed position); a missing file is `E0001`, and a source file
 that is not valid UTF-8 or cannot be read is `E0005`.
@@ -134,7 +136,13 @@ names the argument (a mistyped flag comes with a similar one, such as `'--json'`
 `kachel lsp` serves the Language Server Protocol on stdin and stdout (ADR 0086). It checks the project of the open file
 with the unsaved texts of the open buffers, so the errors show while you type, in files that import the changed one too,
 and a change on disk of a file that is not open is seen. A diagnostic's fixes are offered as quick fixes
-(`textDocument/codeAction`). The project of a file is the root that the client names in `initializationOptions.roots`
+(`textDocument/codeAction`). It also answers hover (the signature, the doc comment and the package of a name; a built-in
+function or element has no doc text, only its signature), definition, references (`context.includeDeclaration` is honoured),
+document symbols (hierarchical: the variants are children of their enum) and workspace symbols (letters in order, ignoring
+case, over the projects; the standard packages are not listed).
+A definition in a standard package (`std/...`, `kachel/...`) opens a real read-only file in the cache directory,
+`$XDG_CACHE_HOME/kachel/std/...` (else `~/.cache`); see ADR 0086 "Built (#204)". A name Kachel implements itself (an intrinsic,
+a built-in) has no source: the definition is null and the server says so. The project of a file is the root that the client names in `initializationOptions.roots`
 (the longest one that contains it), else the nearest directory upwards with a `main.kl`, else the file on its own.
 Positions are UTF-16, as LSP asks. It takes no arguments; `--stdio` is accepted and ignored. Exit code 0 after `shutdown`
 and `exit`, else 1. The Neovim plugin starts it (`kachel doc guide editor`).

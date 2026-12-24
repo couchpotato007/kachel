@@ -3,6 +3,7 @@
 
 use kachel_diag::{Pos, Span};
 use serde_json::{json, Value};
+use std::ops::Range;
 
 /// The byte offset where the 1-based line `line` starts (the end of the text for a line past the last one).
 fn line_start(text: &str, line: usize) -> usize {
@@ -49,6 +50,31 @@ pub fn range(text: &str, span: Span) -> Value {
     json!({"start": lsp_pos(text, span.start), "end": lsp_pos(text, span.end)})
 }
 
+/// The byte offset of an LSP position (0-based line, UTF-16 column) in `text`. A column past the end of its line is the
+/// end of the line.
+pub fn byte_of_lsp(text: &str, line: u64, character: u64) -> usize {
+    let start = line_start(text, line as usize + 1);
+    let end = text[start..].find('\n').map_or(text.len(), |i| start + i);
+    let mut units = 0u64;
+    for (offset, c) in text[start..end].char_indices() {
+        if units >= character {
+            return start + offset;
+        }
+        units += c.len_utf16() as u64;
+    }
+    end
+}
+
+/// The LSP `Range` of a byte range of `text`.
+pub fn range_bytes(text: &str, range: Range<usize>) -> Value {
+    let (start_line, start_character) = lsp_of(text, range.start);
+    let (end_line, end_character) = lsp_of(text, range.end);
+    json!({
+        "start": {"line": start_line, "character": start_character},
+        "end": {"line": end_line, "character": end_character},
+    })
+}
+
 /// The `(line, character)` pairs of an LSP range, start and end.
 pub fn bounds(range: &Value) -> Option<((u64, u64), (u64, u64))> {
     let at = |pos: &Value| Some((pos["line"].as_u64()?, pos["character"].as_u64()?));
@@ -66,6 +92,16 @@ mod tests {
         let x = Pos { line: 2, col: 3 };
         assert_eq!(lsp_of(text, byte_of(text, x)), (1, 3));
         assert_eq!(byte_of(text, x), "first\nä😀".len());
+    }
+
+    #[test]
+    fn lsp_columns_map_back_to_bytes() {
+        // `ä` is one unit, the emoji two: column 3 is the `x`.
+        let text = "first\nä😀x\n";
+        assert_eq!(byte_of_lsp(text, 1, 0), "first\n".len());
+        assert_eq!(byte_of_lsp(text, 1, 3), "first\nä😀".len());
+        assert_eq!(byte_of_lsp(text, 9, 0), text.len());
+        assert_eq!(range_bytes(text, "first\nä".len().."first\nä😀".len())["end"]["character"], 3);
     }
 
     #[test]

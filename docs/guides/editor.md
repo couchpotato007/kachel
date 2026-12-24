@@ -88,3 +88,7 @@ require('kachel').setup({
 come while you type, without a save, and a diagnostic's fixes are the quick fixes of `vim.lsp.buf.code_action()`.
 A server that exits with a code other than 0 prints one message with the code: an older `kachel` without `lsp` does that.
 
+The server answers hover, definition, references and the symbols. Neovim's LSP defaults reach them: `K` (hover, the
+signature in a `kachel` block), `grr` (references), `gO` (the document symbols) and `<C-]>` (definition). `gd` is not a
+default. A definition in a standard package opens its file in the cache directory (`$XDG_CACHE_HOME/kachel/std/...`),
+read-only. A name Kachel implements itself, such as `str.len`, has no source, and the server says so in a message.

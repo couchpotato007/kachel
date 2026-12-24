@@ -3,11 +3,14 @@
 //! arguments and prints the results. Queries work on the packages that were checked, so a project with errors
 //! still answers for the packages without syntax errors.
 
+use crate::elements::{element_props, PropTy};
 use crate::nodes::{visit_item, visit_test, Node};
-use crate::{Analysis, CheckedPackage, Res};
+use crate::{Analysis, CheckedPackage, ElementRef, ItemText, Res};
 use kachel_diag::{span_of, Diagnostic, Pos, Severity, Span};
 use kachel_std::PRELUDE_PATH;
-use kachel_syntax::ast::{Expr, ExprKind, Item, NodeId, Pattern, Visibility};
+use kachel_syntax::ast::{
+    ElementEntry, EnumItem, Expr, ExprKind, FieldInit, Item, NodeId, Pattern, Stmt, Visibility, COMPONENT_PARAM,
+};
 use serde::Serialize;
 use std::collections::HashMap;
 use std::ops::Range;
@@ -84,6 +87,16 @@ pub struct TypeAt {
     pub span: Option<Span>,
 }
 
+/// What `hover` shows for a name or an expression: the signature (or the type), the doc of the item if it has one, the
+/// import path of the package the item is in (if it is not the package of the file), and the span of the name.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct HoverAt {
+    pub signature: String,
+    pub doc: Option<String>,
+    pub package: Option<String>,
+    pub span: Span,
+}
+
 /// A definition as the queries print it (`defs`, and the symbol of `refs`). `file` and `span` are empty for a
 /// standard intrinsic, which is implemented in Rust and has no source.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -138,11 +151,52 @@ pub struct Query<'a> {
     occurrences: Vec<Occurrence>,
     candidates: Vec<Candidate>,
     locals: HashMap<(usize, NodeId), Decl>,
+    /// The names that have no occurrence but a hover: built-in functions, built-in elements and element props.
+    named: Vec<Named>,
+}
+
+/// A name without an occurrence (see `Query::named`): its span and what `hover` shows for it. `builtin` is the kind of
+/// a built-in function or element (`function`, `element`), which has no source; a prop of an element has none.
+struct Named {
+    file: FileRef,
+    span: Range<usize>,
+    signature: String,
+    builtin: Option<&'static str>,
+}
+
+/// Where the name at an offset is defined, as `Query::place_at` answers it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Place {
+    /// A definition in the analysed files: the file and the byte span of its name.
+    Source { file: FileRef, span: Range<usize> },
+    /// A function of a standard package that Kachel implements in Rust, qualified by its package (`str.len`).
+    Intrinsic(String),
+    /// A built-in function or element (`Row`), of the kind `function` or `element`.
+    BuiltIn { name: String, kind: &'static str },
+    /// There is no definition to show.
+    Nothing,
+}
+
+/// One item of a file for `outline`: an item, a test, or a variant of an enum (as its child). `kind` is one of `fn`,
+/// `component`, `let`, `enum`, `variant`, `type`, `test`. `span` is the whole item, `name_span` its name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Outline {
+    pub name: String,
+    pub kind: &'static str,
+    pub span: Range<usize>,
+    pub name_span: Range<usize>,
+    pub children: Vec<Outline>,
 }
 
 impl<'a> Query<'a> {
     pub fn new(analysis: &'a Analysis) -> Query<'a> {
-        let mut q = Query { analysis, occurrences: Vec::new(), candidates: Vec::new(), locals: HashMap::new() };
+        let mut q = Query {
+            analysis,
+            occurrences: Vec::new(),
+            candidates: Vec::new(),
+            locals: HashMap::new(),
+            named: Vec::new(),
+        };
         for (p, pkg) in analysis.packages.iter().enumerate() {
             let mut global = pkg.item_base;
             for (f, file) in pkg.files.iter().enumerate() {
@@ -153,6 +207,13 @@ impl<'a> Query<'a> {
                 }
                 for test in &file.file.tests {
                     visit_test(test, &mut |v| q.visit(fr, pkg, v));
+                }
+            }
+            for (&(f, _), used) in &pkg.model.type_uses {
+                let file = FileRef { package: p, file: f };
+                q.occurrences.push(Occurrence { file, span: used.name.clone(), target: Target::Item(used.global) });
+                if let Some(qual) = &used.qual {
+                    q.qualifier(file, pkg, &pkg.files[f].text[qual.clone()], qual.clone());
                 }
             }
         }
@@ -196,6 +257,228 @@ impl<'a> Query<'a> {
             }
             _ => TypeAt { ty: None, kind: None, span: None },
         }
+    }
+
+    /// `hover`: what the editor shows for the name or expression at `offset`. A name with a target shows its
+    /// signature (`hover_target`), a built-in function, element or prop shows what its `named` entry says, and any
+    /// other expression shows its type. `None` if there is nothing to show.
+    pub fn hover(&self, at: FileRef, offset: usize) -> Option<HoverAt> {
+        let inside = |span: &Range<usize>| span.start <= offset && offset < span.end;
+        if let Some(o) = self.occurrences.iter().find(|o| o.file == at && inside(&o.span)) {
+            return self.hover_target(at, &o.target, o.span.clone());
+        }
+        if let Some(n) = self.named.iter().find(|n| n.file == at && inside(&n.span)) {
+            let span = span_of(self.text(at), n.span.clone());
+            return Some(HoverAt { signature: n.signature.clone(), doc: None, package: None, span });
+        }
+        let ty = self.type_at(at, offset);
+        let (Some(signature), Some(span)) = (ty.ty, ty.span) else {
+            return None;
+        };
+        Some(HoverAt { signature, doc: None, package: None, span })
+    }
+
+    /// The hover of a name with a target: the signature of the definition, its doc, and the import path of its package
+    /// if that is another package than the one of the file `at`.
+    fn hover_target(&self, at: FileRef, target: &Target, span: Range<usize>) -> Option<HoverAt> {
+        let (signature, doc, package) = match target {
+            Target::Item(global) => match self.item_by_global(*global) {
+                Some((file, item)) => {
+                    let (signature, doc) = self.item_hover(*global, file, item);
+                    (signature, doc, file.package)
+                }
+                None => self.intrinsic_hover(*global)?,
+            },
+            Target::Variant { enum_id, tag } => {
+                let (file, item) = self.item_by_global(*enum_id)?;
+                let Item::Enum(en) = item else {
+                    return None;
+                };
+                let variant = &en.variants.get(*tag)?.name.name;
+                let ctor = self.item_text(file.package, *enum_id).and_then(|t| t.variants.get(*tag));
+                let name = format!("{}.{variant}", en.name.name);
+                (typed(&name, ctor.map(String::as_str)), None, file.package)
+            }
+            Target::Local { package, id } => {
+                let decl = self.locals.get(&(*package, *id))?;
+                let ty = self.analysis.packages[*package].model.texts.nodes.get(id.0 as usize).cloned().flatten();
+                (typed(&decl.name, ty.as_deref()), None, *package)
+            }
+            Target::Import { package, file, decl } => {
+                let imp = &self.analysis.packages[*package].files[*file].file.imports[*decl];
+                (format!("import \"{}\"", imp.path), self.package_doc(&imp.path), *package)
+            }
+        };
+        let package = (package != at.package).then(|| self.analysis.packages[package].name.clone());
+        Some(HoverAt { signature, doc, package, span: span_of(self.text(at), span) })
+    }
+
+    /// The signature and the doc of the item with the global id `global`, which is in `file`. A function shows its
+    /// source signature if the source writes all its types (and every component), else its inferred type; a `let`
+    /// shows its inferred type; an enum its head and its variants, one per line; an alias its declaration.
+    fn item_hover(&self, global: usize, file: FileRef, item: &Item) -> (String, Option<String>) {
+        let text = self.text(file);
+        let inferred = self.item_text(file.package, global).and_then(|t| t.ty.clone());
+        match item {
+            Item::Fn(f) => {
+                let written = f.component.is_some() || (f.ret.is_some() && f.params.iter().all(|p| p.ty.is_some()));
+                let signature = if written {
+                    one_line(&text[f.span.start..f.sig_end])
+                } else {
+                    typed(&f.name.name, inferred.as_deref())
+                };
+                (signature, doc_above(text, f.span.start))
+            }
+            Item::Let(l) => {
+                let name = match &l.pattern {
+                    Pattern::Bind { name, .. } => name.name.as_str(),
+                    _ => "",
+                };
+                (typed(name, inferred.as_deref()), doc_above(text, l.span.start))
+            }
+            Item::Enum(en) => {
+                let ctors = self.item_text(file.package, global).map(|t| t.variants.clone()).unwrap_or_default();
+                let mut lines = vec![enum_head(en)];
+                for (tag, v) in en.variants.iter().enumerate() {
+                    lines.push(typed(&format!("  {}", v.name.name), ctors.get(tag).map(String::as_str)));
+                }
+                (lines.join("\n"), doc_above(text, en.span.start))
+            }
+            Item::Alias(a) => (one_line(&text[a.span.clone()]), doc_above(text, a.span.start)),
+        }
+    }
+
+    /// The signature and the doc of an intrinsic of a standard package, which has no source: `fn name: TYPE`, its doc
+    /// from the intrinsic table, and the index of its package.
+    fn intrinsic_hover(&self, global: usize) -> Option<(String, Option<String>, usize)> {
+        for (p, pkg) in self.analysis.packages.iter().enumerate() {
+            if let Some((k, intrinsic)) = pkg.intrinsics.iter().enumerate().find(|(_, i)| i.global == global) {
+                let ty = pkg.model.texts.intrinsics.get(k).map(String::as_str);
+                let doc =
+                    kachel_std::intrinsics_of(&pkg.name).find(|i| i.name == intrinsic.name).map(|i| i.doc.to_string());
+                return Some((format!("fn {}", typed(&intrinsic.name, ty)), doc, p));
+            }
+        }
+        None
+    }
+
+    /// The type texts of the item with the global id `global` in package `package`.
+    fn item_text(&self, package: usize, global: usize) -> Option<&ItemText> {
+        let pkg = &self.analysis.packages[package];
+        pkg.model.texts.items.get(global.checked_sub(pkg.item_base)?)
+    }
+
+    /// The text of a file of the analysis: the unsaved text if the file is open in the language server.
+    pub fn source(&self, at: FileRef) -> &str {
+        self.text(at)
+    }
+
+    /// The path on disk of a file (empty for an embedded standard file, which has none).
+    pub fn disk_path(&self, at: FileRef) -> &Path {
+        &self.analysis.packages[at.package].files[at.file].disk_path
+    }
+
+    /// Whether a file is an embedded standard file (it has no path on disk).
+    pub fn embedded(&self, at: FileRef) -> bool {
+        self.disk_path(at).as_os_str().is_empty()
+    }
+
+    /// Every file of the analysis, the embedded ones included, in package and file order.
+    pub fn files(&self) -> Vec<FileRef> {
+        let mut out = Vec::new();
+        for (p, pkg) in self.analysis.packages.iter().enumerate() {
+            out.extend((0..pkg.files.len()).map(|f| FileRef { package: p, file: f }));
+        }
+        out
+    }
+
+    /// `place_at`: where the name at `offset` is defined. A name that Kachel implements itself answers with its kind,
+    /// so an editor can say so instead of jumping nowhere.
+    pub fn place_at(&self, at: FileRef, offset: usize) -> Place {
+        if let Some(target) = self.target_at(at, offset) {
+            return match self.definition(&target) {
+                Some(Def { file: Some(file), span: Some(span), .. }) => Place::Source { file, span },
+                Some(Def { file: None, .. }) => match target {
+                    Target::Item(global) => self.intrinsic_name(global).map_or(Place::Nothing, Place::Intrinsic),
+                    _ => Place::Nothing,
+                },
+                _ => Place::Nothing,
+            };
+        }
+        let inside = |span: &Range<usize>| span.start <= offset && offset < span.end;
+        match self.named.iter().find(|n| n.file == at && inside(&n.span)) {
+            Some(Named { builtin: Some(kind), span, file, .. }) => {
+                let name = span_text(self.text(*file), span);
+                Place::BuiltIn { name, kind }
+            }
+            _ => Place::Nothing,
+        }
+    }
+
+    /// The name of an intrinsic qualified by the last segment of its package (`str.len`).
+    fn intrinsic_name(&self, global: usize) -> Option<String> {
+        self.analysis.packages.iter().find_map(|pkg| {
+            let intrinsic = pkg.intrinsics.iter().find(|i| i.global == global)?;
+            let stem = pkg.name.rsplit('/').next().unwrap_or(&pkg.name);
+            Some(format!("{stem}.{}", intrinsic.name))
+        })
+    }
+
+    /// `references_at`: the byte spans of every occurrence of the symbol at `offset`, with the declaration if
+    /// `include_declaration`. `None` if there is no name at the offset.
+    pub fn references_at(
+        &self,
+        at: FileRef,
+        offset: usize,
+        include_declaration: bool,
+    ) -> Option<Vec<(FileRef, Range<usize>)>> {
+        let target = self.target_at(at, offset)?;
+        let declaration = match self.definition(&target) {
+            Some(Def { file: Some(file), span: Some(span), .. }) => Some((file, span)),
+            _ => None,
+        };
+        let mut found: Vec<(FileRef, Range<usize>)> =
+            self.occurrences.iter().filter(|o| o.target == target).map(|o| (o.file, o.span.clone())).collect();
+        if let Some(declaration) = declaration {
+            found.retain(|occurrence| *occurrence != declaration);
+            if include_declaration {
+                found.push(declaration);
+            }
+        }
+        Some(found)
+    }
+
+    /// `outline`: the items, tests and enum variants of a file, in source order, as `documentSymbol` lists them.
+    pub fn outline(&self, at: FileRef) -> Vec<Outline> {
+        let file = &self.analysis.packages[at.package].files[at.file].file;
+        let mut out = Vec::new();
+        for item in &file.items {
+            out.push(match item {
+                Item::Fn(f) => {
+                    let kind = if f.component.is_some() { "component" } else { "fn" };
+                    outline_of(&f.name.name, kind, f.span.clone(), f.name.span.clone())
+                }
+                Item::Let(l) => match &l.pattern {
+                    Pattern::Bind { name, .. } => outline_of(&name.name, "let", l.span.clone(), name.span.clone()),
+                    _ => continue,
+                },
+                Item::Enum(en) => {
+                    let mut o = outline_of(&en.name.name, "enum", en.span.clone(), en.name.span.clone());
+                    o.children = en
+                        .variants
+                        .iter()
+                        .map(|v| outline_of(&v.name.name, "variant", v.span.clone(), v.name.span.clone()))
+                        .collect();
+                    o
+                }
+                Item::Alias(a) => outline_of(&a.name.name, "type", a.span.clone(), a.name.span.clone()),
+            });
+        }
+        for test in &file.tests {
+            out.push(outline_of(&test.name, "test", test.span.clone(), test.name_span.clone()));
+        }
+        out.sort_by_key(|o| o.span.start);
+        out
     }
 
     /// `defs`: the definition of the name at `offset`; empty if there is no name there, or it has no definition.
@@ -291,14 +574,9 @@ impl<'a> Query<'a> {
                             }
                         }
                         Item::Enum(en) => {
-                            let mut head = format!("enum {}", en.name.name);
-                            if !en.params.is_empty() {
-                                let params: Vec<&str> = en.params.iter().map(|p| p.name.as_str()).collect();
-                                head.push_str(&format!("[{}]", params.join(", ")));
-                            }
                             entries.push((
                                 en.span.start,
-                                symbol(&en.name.name, "enum", &en.vis, Some(head), en.span.clone()),
+                                symbol(&en.name.name, "enum", &en.vis, Some(enum_head(en)), en.span.clone()),
                             ));
                             let variants = texts.items.get(local).map(|t| t.variants.clone()).unwrap_or_default();
                             for (tag, v) in en.variants.iter().enumerate() {
@@ -474,6 +752,8 @@ impl<'a> Query<'a> {
                     });
                 }
             },
+            // The hidden parameter of a component spans its whole head and has no name in the source.
+            Node::Param(param) if param.name.name == COMPONENT_PARAM => {}
             Node::Param(param) => {
                 self.local_decl(at, param.id, param.name.name.clone(), "param", param.name.span.clone());
                 self.candidates.push(Candidate {
@@ -505,7 +785,56 @@ impl<'a> Query<'a> {
     fn expr_occurrences(&mut self, at: FileRef, pkg: &CheckedPackage, e: &Expr) {
         let res = pkg.model.res.get(e.id.0 as usize).cloned().flatten();
         match &e.kind {
+            ExprKind::Name(name) if name == COMPONENT_PARAM => {}
+            ExprKind::Element { qual, name, entries } => {
+                match &res {
+                    Some(Res::Element(ElementRef::Component(global))) => self.occurrences.push(Occurrence {
+                        file: at,
+                        span: name.span.clone(),
+                        target: Target::Item(*global),
+                    }),
+                    Some(Res::Element(_)) => self.named.push(Named {
+                        file: at,
+                        span: name.span.clone(),
+                        signature: format!("element {}", name.name),
+                        builtin: Some("element"),
+                    }),
+                    _ => {}
+                }
+                if let Some(q) = qual {
+                    self.qualifier(at, pkg, &q.name, q.span.clone());
+                }
+                let mut props = Vec::new();
+                prop_entries(entries, &mut props);
+                for prop in props {
+                    let (name, span) = (&prop.name.name, prop.name.span.clone());
+                    match &res {
+                        // The prop of a component is a use of the name in the component's head.
+                        Some(Res::Element(ElementRef::Component(global))) => {
+                            if let Some(target) = self.component_prop(*global, name) {
+                                self.occurrences.push(Occurrence { file: at, span, target });
+                            }
+                        }
+                        Some(Res::Element(element)) => {
+                            if let Some(spec) = element_props(*element).iter().find(|s| s.name == name) {
+                                let signature = typed(name, Some(&prop_text(spec.ty)));
+                                self.named.push(Named { file: at, span, signature, builtin: None });
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
             ExprKind::Name(name) => match res {
+                Some(Res::Builtin(builtin)) => {
+                    let ty = pkg.model.texts.nodes.get(e.id.0 as usize).cloned().flatten();
+                    self.named.push(Named {
+                        file: at,
+                        span: e.span.clone(),
+                        signature: typed(builtin.name(), ty.as_deref()),
+                        builtin: Some("function"),
+                    });
+                }
                 Some(r) => {
                     if let Some(target) = self.target_of(at.package, &r) {
                         self.occurrences.push(Occurrence { file: at, span: e.span.clone(), target });
@@ -520,6 +849,22 @@ impl<'a> Query<'a> {
             }
             _ => {}
         }
+    }
+
+    /// The binding of the prop `name` in the head of the component with the global id `global`: the parser makes the head's
+    /// record pattern the first statement of the body.
+    fn component_prop(&self, global: usize, name: &str) -> Option<Target> {
+        let (file, Item::Fn(component)) = self.item_by_global(global)? else {
+            return None;
+        };
+        let Some(Stmt::Let { pattern: Pattern::Record { fields, .. }, .. }) = component.body.stmts.first() else {
+            return None;
+        };
+        let field = fields.iter().find(|f| f.name.name == name)?;
+        let Pattern::Bind { id, .. } = &field.pattern else {
+            return None;
+        };
+        Some(Target::Local { package: file.package, id: *id })
     }
 
     fn target_of(&self, package: usize, res: &Res) -> Option<Target> {
@@ -638,6 +983,80 @@ fn import_name(imp: &kachel_syntax::ast::Import) -> String {
     match &imp.alias {
         Some(alias) => alias.name.clone(),
         None => imp.path.rsplit('/').find(|s| !s.is_empty()).unwrap_or(&imp.path).to_string(),
+    }
+}
+
+/// `name: TYPE`, or the name alone if its type is not known.
+fn outline_of(name: &str, kind: &'static str, span: Range<usize>, name_span: Range<usize>) -> Outline {
+    Outline { name: name.to_string(), kind, span, name_span, children: Vec::new() }
+}
+
+fn span_text(text: &str, span: &Range<usize>) -> String {
+    text[span.clone()].to_string()
+}
+
+fn typed(name: &str, ty: Option<&str>) -> String {
+    match ty {
+        Some(ty) => format!("{name}: {ty}"),
+        None => name.to_string(),
+    }
+}
+
+/// The text of a source span with every run of white space turned into one space, so a signature that is written
+/// over several lines is one line.
+fn one_line(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// The head of an enum as the signature shows it: `enum Option[a]`.
+fn enum_head(en: &EnumItem) -> String {
+    let mut head = format!("enum {}", en.name.name);
+    if !en.params.is_empty() {
+        let params: Vec<&str> = en.params.iter().map(|p| p.name.as_str()).collect();
+        head.push_str(&format!("[{}]", params.join(", ")));
+    }
+    head
+}
+
+/// The type of a built-in prop, as the hover shows it.
+fn prop_text(ty: PropTy) -> String {
+    match ty {
+        PropTy::Str => "string".into(),
+        PropTy::Bool => "bool".into(),
+        PropTy::Length => "Length".into(),
+        PropTy::Handler => "fn() -> ()".into(),
+        PropTy::KeyHandler => "fn({key, text, ctrl, alt, shift, super}) -> bool".into(),
+        PropTy::HoverHandler => "fn(bool) -> ()".into(),
+        PropTy::Enum(name) => name.into(),
+        PropTy::Paints => "[Paint]".into(),
+        PropTy::Int => "int".into(),
+        PropTy::Color => "Color".into(),
+        PropTy::Float => "float".into(),
+        PropTy::Modifier => "{...}".into(),
+    }
+}
+
+/// The props of an element's entries, those of `if`, `for` and `match` entries included.
+fn prop_entries<'e>(entries: &'e [ElementEntry], out: &mut Vec<&'e FieldInit>) {
+    for entry in entries {
+        match entry {
+            ElementEntry::Prop(field) => out.push(field),
+            ElementEntry::If { branches, otherwise } => {
+                for (_, body) in branches {
+                    prop_entries(body, out);
+                }
+                if let Some(body) = otherwise {
+                    prop_entries(body, out);
+                }
+            }
+            ElementEntry::For { body, .. } => prop_entries(body, out),
+            ElementEntry::Match { arms, .. } => {
+                for arm in arms {
+                    prop_entries(std::slice::from_ref(&arm.body), out);
+                }
+            }
+            ElementEntry::Bare(_) | ElementEntry::Child(_) => {}
+        }
     }
 }
 
@@ -787,5 +1206,227 @@ mod tests {
             signature_of(text, text.find("fn run").unwrap(), "fn", None).as_deref(),
             Some("fn run(argv: [string]): int")
         );
+    }
+}
+
+#[cfg(test)]
+mod hover_tests {
+    use super::{HoverAt, Query};
+    use crate::load::Arg;
+    use crate::{analyze, Analysis};
+    use std::path::PathBuf;
+
+    /// A project in a fresh directory of the temporary directory, removed when the test ends.
+    struct Project {
+        dir: PathBuf,
+        analysis: Analysis,
+    }
+
+    impl Project {
+        fn new(name: &str, files: &[(&str, &str)]) -> Project {
+            let dir = std::env::temp_dir().join(format!("kachel-hover-{}-{name}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            for (path, text) in files {
+                let file = dir.join(path);
+                std::fs::create_dir_all(file.parent().expect("a directory")).expect("a directory");
+                std::fs::write(&file, text).expect("a file");
+            }
+            let args = [Arg { display: dir.display().to_string(), path: dir.clone() }];
+            let analysis = analyze(&args).expect("the project loads");
+            Project { dir, analysis }
+        }
+
+        /// The hover at the `nth` occurrence of `needle` in `file` (0 is the first), at its first character.
+        fn hover(&self, file: &str, needle: &str, nth: usize) -> Option<HoverAt> {
+            let path = self.dir.join(file);
+            let text = std::fs::read_to_string(&path).expect("the file");
+            let offset = text.match_indices(needle).nth(nth).expect("the needle occurs").0;
+            let query = Query::new(&self.analysis);
+            let at = query.locate(&path).expect("the file was checked");
+            query.hover(at, offset)
+        }
+    }
+
+    impl Drop for Project {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    fn show(hover: &HoverAt) -> &str {
+        &hover.signature
+    }
+
+    #[test]
+    fn a_function_shows_its_written_signature_and_its_doc() {
+        let p = Project::new(
+            "fn",
+            &[("main.kl", "--- Doubles a number.\nfn twice(n: int): int\n  n * 2\nend\n\nlet answer = twice(4)\n")],
+        );
+        let h = p.hover("main.kl", "twice(4)", 0).expect("a hover");
+        assert_eq!(show(&h), "fn twice(n: int): int");
+        assert_eq!(h.doc.as_deref(), Some("Doubles a number."));
+        assert_eq!(h.package, None);
+    }
+
+    #[test]
+    fn a_function_without_written_types_shows_its_inferred_type() {
+        let p = Project::new("fn_inferred", &[("main.kl", "fn inc(n)\n  n + 1\nend\n\nlet next = inc(1)\n")]);
+        let h = p.hover("main.kl", "inc(1)", 0).expect("a hover");
+        assert_eq!(show(&h), "inc: fn(int) -> int");
+    }
+
+    #[test]
+    fn a_let_and_a_parameter_show_their_type() {
+        let p = Project::new(
+            "locals",
+            &[(
+                "main.kl",
+                "let limit = 10\n\nfn clamp(n: int): int\n  let low = 0\n  max(low, n)\nend\n\nlet top = limit\n",
+            )],
+        );
+        assert_eq!(show(&p.hover("main.kl", "limit = 10", 0).expect("a hover")), "limit: int");
+        assert_eq!(show(&p.hover("main.kl", "n)", 0).expect("a hover")), "n: int");
+        assert_eq!(show(&p.hover("main.kl", "low, n", 0).expect("a hover")), "low: int");
+        // The value of `top` is a call, which is not generalised: it has a type all the same.
+        let p = Project::new("let_call", &[("main.kl", "fn one(): int\n  1\nend\n\nlet top = one()\n")]);
+        assert_eq!(show(&p.hover("main.kl", "top = ", 0).expect("a hover")), "top: int");
+    }
+
+    #[test]
+    fn an_enum_shows_its_head_and_its_variants() {
+        let p = Project::new(
+            "enum",
+            &[(
+                "main.kl",
+                "enum Shape\n  Circle(float)\n  Square\nend\n\nlet s: Shape = Square\nlet t: Shape = Shape.Square\n",
+            )],
+        );
+        let h = p.hover("main.kl", "Shape\n", 0).expect("a hover");
+        assert!(show(&h).starts_with("enum Shape\n"), "{}", show(&h));
+        assert!(show(&h).contains("Circle"), "{}", show(&h));
+        assert!(show(&h).contains("Square"), "{}", show(&h));
+    }
+
+    #[test]
+    fn a_variant_shows_its_enum_and_its_constructor_type() {
+        let p = Project::new(
+            "variant",
+            &[("main.kl", "enum Shape\n  Circle(float)\n  Square\nend\n\nlet s: Shape = Shape.Square\n")],
+        );
+        let h = p.hover("main.kl", "Square\n", 0).expect("a hover");
+        assert_eq!(show(&h), "Shape.Square: Shape");
+    }
+
+    #[test]
+    fn an_alias_shows_its_declaration() {
+        let p = Project::new("alias", &[("main.kl", "type Name = string\n\nlet n: Name = \"x\"\n")]);
+        let h = p.hover("main.kl", "Name = \"x\"", 0).expect("a hover");
+        assert_eq!(show(&h), "type Name = string");
+    }
+
+    #[test]
+    fn a_component_shows_its_head_as_written() {
+        let p = Project::new(
+            "component",
+            &[(
+                "main.kl",
+                "component Badge({label}: {label: string})\n  Text {text = label}\nend\n\n\
+                 let b = Badge {label = \"x\"}\n",
+            )],
+        );
+        let h = p.hover("main.kl", "Badge {", 0).expect("a hover");
+        assert_eq!(show(&h), "component Badge({label}: {label: string})");
+    }
+
+    #[test]
+    fn a_prop_of_a_component_element_shows_the_type_of_the_prop() {
+        let p = Project::new(
+            "component_prop",
+            &[(
+                "main.kl",
+                "component Badge({label}: {label: string})\n  Text {text = label}\nend\n\n\
+                 let b = Badge {label = \"x\"}\n",
+            )],
+        );
+        let h = p.hover("main.kl", "label = \"x\"", 0).expect("a hover");
+        assert_eq!(show(&h), "label: string");
+        // The declared type, also when the value has another one.
+        let p = Project::new(
+            "component_prop_wrong",
+            &[(
+                "main.kl",
+                "component Badge({label}: {label: string})\n  Text {text = label}\nend\n\nlet b = Badge {label = 1}\n",
+            )],
+        );
+        let h = p.hover("main.kl", "label = 1", 0).expect("a hover");
+        assert_eq!(show(&h), "label: string");
+    }
+
+    #[test]
+    fn a_prop_of_a_built_in_element_shows_the_type_from_its_spec() {
+        let p = Project::new("builtin_prop", &[("main.kl", "let t = Text {text = \"a\"}\n")]);
+        let h = p.hover("main.kl", "text = ", 0).expect("a hover");
+        assert_eq!(show(&h), "text: string");
+    }
+
+    #[test]
+    fn a_built_in_element_shows_its_name() {
+        let p = Project::new("builtin_element", &[("main.kl", "let t = Text {text = \"a\"}\n")]);
+        let h = p.hover("main.kl", "Text {", 0).expect("a hover");
+        assert_eq!(show(&h), "element Text");
+    }
+
+    #[test]
+    fn a_built_in_function_shows_its_name_and_type() {
+        let p = Project::new("builtin_fn", &[("main.kl", "fn show(): ()\n  print(1)\nend\n")]);
+        let h = p.hover("main.kl", "print(1)", 0).expect("a hover");
+        assert!(show(&h).starts_with("print"), "{}", show(&h));
+        assert_eq!(h.doc, None);
+    }
+
+    #[test]
+    fn an_intrinsic_of_a_standard_package_shows_its_type_and_its_doc() {
+        let p = Project::new("intrinsic", &[("main.kl", "import \"std/str\"\n\nlet t = str.trim(\"  a \")\n")]);
+        let h = p.hover("main.kl", "trim(", 0).expect("a hover");
+        assert!(show(&h).starts_with("fn trim: "), "{}", show(&h));
+        assert!(h.doc.is_some(), "the intrinsic has a doc");
+        assert_eq!(h.package.as_deref(), Some("std/str"));
+    }
+
+    #[test]
+    fn an_import_shows_its_path_and_the_package_doc() {
+        let p = Project::new("import", &[("main.kl", "import \"std/str\"\n\nlet t = str.trim(\"  a \")\n")]);
+        let h = p.hover("main.kl", "str.trim", 0).expect("a hover");
+        assert_eq!(show(&h), "import \"std/str\"");
+        assert!(h.doc.is_some(), "std/str has a package doc");
+    }
+
+    #[test]
+    fn a_function_of_another_package_shows_that_package() {
+        let p = Project::new(
+            "other_package",
+            &[
+                ("geo/shapes/shapes.kl", "--- Width times two.\npub fn area(w: int): int\n  w * 2\nend\n"),
+                ("main.kl", "import \"geo/shapes\"\n\nlet a = shapes.area(2)\n"),
+            ],
+        );
+        let h = p.hover("main.kl", "area(2)", 0).expect("a hover");
+        assert_eq!(show(&h), "fn area(w: int): int");
+        assert_eq!(h.doc.as_deref(), Some("Width times two."));
+        assert_eq!(h.package.as_deref(), Some("geo/shapes"));
+    }
+
+    #[test]
+    fn an_expression_after_an_emoji_shows_its_type() {
+        let p = Project::new("emoji", &[("main.kl", "let face = \"🙂\"\nlet both = [\"🙂\", face]\n")]);
+        let h = p.hover("main.kl", "face]", 0).expect("a hover");
+        assert_eq!(show(&h), "face: string");
+    }
+
+    #[test]
+    fn nothing_at_a_position_without_a_node_gives_no_hover() {
+        let p = Project::new("nothing", &[("main.kl", "let a = 1\n")]);
+        assert_eq!(p.hover("main.kl", "= 1", 0), None);
     }
 }

@@ -87,3 +87,32 @@ and wants a plugin and a tree-sitter grammar.
 - Tests: `crates/kachel-cli/tests/lsp.rs` (the protocol, unsaved text, packages, roots, UTF-16, quick fixes, changes on
   disk, bursts, a file on its own), the unit tests of `lsp/` and of `load.rs`, and three headless Neovim tests in
   `neovim.rs`.
+
+## Built (#204)
+- Hover, definition, references, document symbols and workspace symbols (`crates/kachel-cli/src/lsp/requests.rs`, the
+  queries of `crates/kachel-sema/src/query.rs`). A request answers from the analysis that its project kept at the last
+  check; a changed project is checked first. `refs` and the references of the server find components and types too
+  (the index knows the uses of a component and the type names of the annotations). A prop of a component element counts as
+  a use of the prop in the component's head.
+- The choice for the embedded packages: a definition or a reference that lands in `std/...` or `kachel/...` opens a real,
+  read-only file at `$XDG_CACHE_HOME/kachel/std/VERSION-HASH/std/str/str.kl` (else `$HOME/.cache/...`). `VERSION` is the
+  version of the binary and `HASH` a hash of all embedded package paths, file names and texts, so a file of another
+  binary never shows a wrong text. All files of a package are written at the first jump into it: a temporary name, then a
+  rename, mode 0444. A file whose text equals the embedded text is kept; any other is written again. Every editor opens
+  such a file without a custom protocol. The reasons: a virtual document would need a client that asks for it, and a
+  copy in the project would be seen as the user's code. No new crate: `DefaultHasher` is not stable between Rust
+  versions, which does not matter here (the same binary writes and reads).
+- An embedded file is a project of its own kind, `Key::Embedded(package)`: its analysis is `analyze_std(package)`, it has
+  no diagnostics and no watch. Hover, definition and symbols work in it. `key_of` recognises the directory before the
+  other rules. References asked in a user's project include uses in embedded files; a user's name has none there.
+- An intrinsic (no source) and a built-in function or element answer a definition with null and send
+  `window/showMessage`: the name has no source, and hover shows what there is. A directory that cannot be written answers
+  null with a message that gives the path and the reason.
+- Hover shows the signature of the name, its doc comment, and its package in italics. A built-in function or element has no
+  documentation text in the hover: its signature is all there is. A top-level `let` whose value is a call has a type in
+  `query symbols` too.
+- The two gaps: an intrinsic has no definition in Kachel, so a jump to it shows a message and no file; the version
+  directories of the cache are not removed, so an old binary's files stay until the user deletes the cache.
+- Tests: `crates/kachel-cli/tests/lsp.rs` (hover, definition into `std/str` with its read-only file and no diagnostics,
+  the unwritable cache, intrinsics, references with the declaration, document and workspace symbols), and
+  `crates/kachel-cli/tests/neovim.rs` (the keys `<C-]>` from an import use and `K`).

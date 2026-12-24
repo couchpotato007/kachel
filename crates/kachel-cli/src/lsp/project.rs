@@ -1,32 +1,41 @@
 //! Projects: which project a file belongs to, the analysis of a project, and the diagnostics it keeps (#203).
 
+use super::embedded;
 use kachel_diag::{Diagnostic, Report};
-use kachel_sema::{Arg, Overlay, Policy};
+use kachel_sema::{Analysis, Arg, Overlay, Policy};
 use std::collections::BTreeMap;
 use std::panic::{self, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-/// What a project is checked from: a root directory (a project, with its packages), or a file on its own.
+/// What a project is checked from: a root directory (a project, with its packages), a file on its own, or an embedded
+/// standard package (`std/str`) whose files are in the cache directory (#204). An embedded project has no diagnostics
+/// and no watch.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Key {
     Root(PathBuf),
     Alone(PathBuf),
+    Embedded(String),
 }
 
 impl Key {
-    /// The analysis argument of the project: the root directory, or the file.
+    /// The analysis argument of the project: the root directory, or the file (the package path for an embedded one).
     pub fn arg(&self) -> Arg {
         let path = match self {
             Key::Root(path) | Key::Alone(path) => path.clone(),
+            Key::Embedded(package) => PathBuf::from(package),
         };
         Arg { display: path.display().to_string(), path }
     }
 }
 
 /// The project of `file`: the longest of `roots` that contains it; else the nearest directory upwards with a
-/// `main.kl` (on disk or unsaved); else the file on its own.
+/// `main.kl` (on disk or unsaved); else the file on its own. A file of the directory of embedded packages is the
+/// embedded project of its package, before any other rule.
 pub fn key_of(file: &Path, roots: &[PathBuf], overlay: &Overlay) -> Key {
+    if let Some(package) = embedded::package_of_path(file) {
+        return Key::Embedded(package);
+    }
     if let Some(root) = roots.iter().filter(|root| file.starts_with(root)).max_by_key(|root| root.components().count())
     {
         return Key::Root(root.clone());
@@ -51,23 +60,29 @@ pub struct Project {
     pub due: Instant,
     /// The diagnostics of the last check, by the file they are in (the path as the diagnostic names it).
     pub diagnostics: BTreeMap<String, Vec<Diagnostic>>,
+    /// The analysis of the last successful check: the requests (hover, definition, ...) answer from it.
+    pub analysis: Option<Analysis>,
 }
 
 impl Project {
     pub fn new(key: Key) -> Project {
-        Project { key, dirty: true, due: Instant::now(), diagnostics: BTreeMap::new() }
+        Project { key, dirty: true, due: Instant::now(), diagnostics: BTreeMap::new(), analysis: None }
     }
 }
 
-/// The result of checking a project: the diagnostics, or the reason the check failed (a panic of the checker or an I/O
-/// error), in which case the last diagnostics stay.
-pub fn analyse(key: &Key, overlay: &Overlay) -> Result<Vec<Diagnostic>, String> {
+/// The result of checking a project: the analysis (which the requests keep) and the diagnostics, or the reason the
+/// check failed (a panic of the checker or an I/O error), in which case the last diagnostics and analysis stay.
+pub fn analyse(key: &Key, overlay: &Overlay) -> Result<(Analysis, Vec<Diagnostic>), String> {
     let args = [key.arg()];
     let run = panic::catch_unwind(AssertUnwindSafe(|| {
+        if let Key::Embedded(package) = key {
+            // An embedded package has no diagnostics for the server: its checked texts are the embedded ones.
+            return kachel_sema::analyze_std(package).map(|analysis| (analysis, Vec::new())).map_err(|e| e.to_string());
+        }
         let mut analysis = kachel_sema::analyze_overlay(&args, Policy::Machine, overlay).map_err(|e| e.to_string())?;
         let mut report = Report { diagnostics: Vec::new(), files_checked: 0 };
         crate::finish_report(&mut analysis, &mut report);
-        Ok(report.diagnostics)
+        Ok((analysis, report.diagnostics))
     }));
     match run {
         Ok(result) => result,
