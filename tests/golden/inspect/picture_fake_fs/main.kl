@@ -1,0 +1,33 @@
+import "kachel/material"
+import "kachel/shell"
+
+-- A picture follows the fake file system too (ADR 0093, point 7): `~/` in an `Image` path and in `from_picture` reads
+-- the file below the fake home, `/home/user` in `disk`; a missing one is `failed` and an `Err`.
+fn say(r: Result[material.Scheme, string]): string
+  match r
+    Ok(s) => "{s.light.primary} {s.dark.primary}"
+    Err(e) => "err: {e}"
+  end
+end
+
+fn see(path: string): string
+  match material.from_picture(path, material.TonalSpot)
+    Pending => "pending"
+    Done(r) => say(r)
+  end
+end
+
+component Page()
+  state picture = "~/pictures/a.png"
+  state gone_picture = "~/pictures/none.png"
+  Column { align = Start, gap = 2px,
+    Box { id = "image", width = 40px, height = 20px, paint = [Image(picture)] },
+    Box { id = "gone", width = 40px, height = 20px, paint = [Image(gone_picture)] },
+    Text { id = "scheme", text = see("~/pictures/a.png") },
+    Text { id = "missing", text = see("~/pictures/none.png") },
+  }
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 120px}, Page {})
+end

@@ -1,0 +1,4 @@
+panic[E0510]: `material.load_picture` is called in a binding or derived value, computed at 5:1
+  at kachel/material.load_picture (kachel/material/material.kl:166:3)
+  at <closure> (main.kl:5:18)
+  at loaded (main.kl:5:1)

@@ -40,3 +40,7 @@ ordinary needs of a shell. With an asynchronous read alone, a shell would show w
 - A path is followed piece by piece, over links and missing directories, so a directory that appears is picked up.
 - At most one read per 100 ms and source; a source of an open file or directory keeps `kachel run` alive, as a connected niri does.
 - A change of the time of an entry inside a listed subdirectory is not followed (only the directory's own entries are).
+
+## Built (#227)
+- Pictures follow the fake file system too: under `--fake fs=DIR`, `~/` in a computed `Image` path and in `from_picture`
+  is read below `DIR/home/user`.

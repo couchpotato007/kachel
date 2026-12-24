@@ -41,3 +41,12 @@ code. The standard library also has no function to change a `Color`.
   gray there.
 - The table is made by `crates/kachel-rt/reference/material.mjs`; the unit test compares 3524 of the values.
 - The stripped release binary grows by 0.19 MB (33.88 MB to 34.07 MB).
+
+## Built (#227)
+- The color is chosen from a copy with no side over 128 pixels (Google's library advises a small copy), with the
+  quantizer and the score of `material-colors`.
+- Google's library starts from random clusters, so its choice moves by about 3 in hue and chroma; ours is always the
+  same and within that.
+- A gray picture gives `Monochrome` instead of the blue of the library.
+- Measured (release, 2 cores): a JPEG photo of 3840 x 2160 has its scheme after about 0.2 s, with a peak of 66 MB for
+  the whole process; the stripped binary grows by 0.23 MB (34.07 MB to 34.30 MB).

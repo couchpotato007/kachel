@@ -7,13 +7,14 @@ use crate::event::{Action, ProcKind};
 use crate::follow::What;
 use crate::fs::UserDir;
 use crate::interp::{show_nested_of, show_of, word_of, SessionState};
+use crate::picture::{Outcome, Waiting};
 use crate::shell::{Anchor, Watcher};
 use crate::signal::{self, Host, NodeId};
 use crate::words;
 use crate::{proc as process, FnId, Panic, Program, Ty};
 use kachel_diag::Span;
 use kachel_rt::{self as rt, Owned};
-use kachel_std::{FsOp, NiriOp, ProcOp, ShellOp, TimeOp};
+use kachel_std::{FsOp, NiriOp, PictureOp, ProcOp, ShellOp, TimeOp};
 use niri_ipc::{Action as NiriAction, WorkspaceReferenceArg};
 
 /// What a service needs from the evaluator that runs it (ADR 0049): the state of the session, the closures it calls, and
@@ -307,6 +308,73 @@ pub fn fs_op<H: ServiceHost>(
             Ok(string(&path))
         }
     }
+}
+
+/// The pictures of `kachel/material` (ADR 0092). `Color` is a source, identified by the path alone, so that a program
+/// changes the style without another read; `Load` is an action.
+pub fn picture_op<H: ServiceHost>(
+    h: &mut H,
+    caller: Caller<'_>,
+    op: PictureOp,
+    mut args: Vec<Owned>,
+    span: Span,
+) -> Result<Owned, Panic> {
+    let file = caller_places(h, caller).file(text(&args[0]));
+    match op {
+        PictureOp::Color => {
+            let cell = match open_source(h, caller, &args, span) {
+                Some(cell) => cell,
+                None => {
+                    let cell = h.state().signals.clone().cell(picture_state(None));
+                    let name = format!("source material.from_picture({})", show_nested_of(&args[0]));
+                    record_source(h, caller, args, span, name, cell);
+                    h.state().sched.borrow_mut().pictures.ask(file, Waiting::Source(cell));
+                    cell
+                }
+            };
+            read_source(h, cell)
+        }
+        PictureOp::Load => {
+            if let Some(panic) = action_in_computation(caller, "material.load_picture", span) {
+                return Err(panic);
+            }
+            let callback = args.pop().expect("two arguments");
+            h.state().sched.borrow_mut().pictures.ask(file, Waiting::Action { callback, span });
+            Ok(words::owned_unit())
+        }
+    }
+}
+
+/// Where the paths of pictures are, for the program of `caller`.
+fn caller_places<H: ServiceHost>(h: &H, caller: Caller<'_>) -> kachel_image::Places {
+    h.state().sched.borrow().files.places(&caller.program.root_dir)
+}
+
+/// The words of a color of a picture; a picture without a usable one is transparent.
+fn picture_color(color: Option<[u8; 3]>) -> u64 {
+    color.map_or(0, |[r, g, b]| u64::from(u32::from_le_bytes([r, g, b, 255])))
+}
+
+/// The value of `picture_raw`: the picture is still read (None), its color, or the error.
+pub(crate) fn picture_state(outcome: Option<Outcome>) -> Owned {
+    let (state, error, color) = match outcome {
+        None => (0, String::new(), 0),
+        Some(Ok(color)) => (1, String::new(), picture_color(color)),
+        Some(Err(error)) => (2, error, 0),
+    };
+    Owned::new(vec![state, rt::str_new(&error), color], rt::type_info(&Ty::Tuple(vec![Ty::Int, Ty::Str, Ty::Color])))
+}
+
+/// The arguments of the callback of `load_picture_raw`.
+pub(crate) fn picture_answer(outcome: Outcome) -> Vec<Owned> {
+    let (error, color) = match outcome {
+        Ok(color) => (String::new(), picture_color(color)),
+        Err(error) => (error, 0),
+    };
+    vec![
+        Owned::new(vec![rt::str_new(&error)], rt::type_info(&Ty::Str)),
+        Owned::new(vec![color], rt::type_info(&Ty::Color)),
+    ]
 }
 
 /// The operations of `std/proc` (SPEC 9.3, ADR 0026). `run_raw` and `lines_raw` are sources, identified like `time.now`;

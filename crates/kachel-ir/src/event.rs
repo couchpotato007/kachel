@@ -29,7 +29,9 @@ use crate::follow::{Follow, What};
 use crate::fs::{FakeFs, Files};
 use crate::interp::{shorten_overflow, Evaluator, Machine, Panic, Session, SessionState, ROOT_OWNER};
 use crate::niri::{Answer, Backend, FakeNiri, Niri, Scripted};
+use crate::picture::{Outcome as PictureOutcome, Pictures, Waiting};
 use crate::proc::{self as process, Credits, Event as ProcEvent, Running, Spec};
+use crate::services;
 use crate::shell::{SurfaceEvent, Surfaces};
 use crate::signal::NodeId;
 use crate::watch::{FileEvent, FileWatch};
@@ -99,6 +101,8 @@ pub(crate) enum Action {
     Files,
     /// A `lines` source whose process exited waits for its backoff, then starts the process again (SPEC 9.3).
     Restart { proc: u64 },
+    /// The color of the picture `id` of `kachel/material`, posted by its thread (ADR 0092). It is not a timer.
+    Picture { id: u64, outcome: PictureOutcome },
     /// An event of process `proc`, posted by its worker thread (SPEC 9.3). It is not a timer.
     Proc { proc: u64, event: ProcEvent },
     /// An event of the niri service: a scripted one of the fake, or one that an action makes niri report (ADR 0027), or
@@ -189,6 +193,8 @@ pub(crate) struct Sched {
     next_proc: u64,
     /// The channel the worker threads post their events to.
     tx: Sender<(u64, ProcEvent)>,
+    /// The pictures whose colors `kachel/material` waits for (ADR 0092).
+    pub(crate) pictures: Pictures,
     /// The files that `std/fs` reads and writes: the real ones or a fake (ADR 0093).
     pub(crate) files: Files,
     /// The open sources of `std/fs`, and the token of the source that waits for their inotify.
@@ -248,6 +254,15 @@ impl Sched {
                 }
             })
             .expect("the event loop accepts the channel of the processes");
+        let (colors, chosen) = channel::channel::<(u64, PictureOutcome)>();
+        let posted = Rc::clone(&queue);
+        handle
+            .insert_source(chosen, move |event, _, _| {
+                if let channel::Event::Msg((id, outcome)) = event {
+                    posted.borrow_mut().push_back((None, Action::Picture { id, outcome }));
+                }
+            })
+            .expect("the event loop accepts the channel of the pictures");
         let (reply, answers) = channel::channel::<Answer>();
         let posted = Rc::clone(&queue);
         handle
@@ -268,6 +283,7 @@ impl Sched {
             procs: HashMap::new(),
             next_proc: 0,
             tx,
+            pictures: Pictures::new(colors),
             files: Files::default(),
             follow: Follow::default(),
             follow_token: None,
@@ -420,10 +436,12 @@ impl Sched {
             && !self.connected
     }
 
-    /// Whether a child is running or a request to niri is unanswered: their events are still to come, so the loop waits
-    /// for them. A connected niri counts too while the run is kept alive (ADR 0029).
+    /// Whether a child is running, the color of a picture is still to come, or a request to niri is unanswered: their
+    /// events are still to come, so the loop waits for them. A connected niri counts too while the run is kept alive
+    /// (ADR 0029).
     fn busy(&self) -> bool {
         self.procs.values().any(|p| p.child.is_some())
+            || self.pictures.busy()
             || self.niri_inflight > 0
             || (self.keep_sources && self.niri_connected())
             || self.background.as_ref().is_some_and(|jobs| jobs.load(Ordering::SeqCst) > 0)
@@ -505,6 +523,7 @@ impl Sched {
 
     /// Destroys the sources of `cells` (SPEC 9.1): their timers are cancelled, and their processes killed (SPEC 9.3).
     pub(crate) fn release_cells(&mut self, cells: &[NodeId]) {
+        self.pictures.release(cells);
         if self.follow.release(cells, &self.files) {
             if let Some(token) = self.follow_token.take() {
                 self.handle.remove(token);
@@ -863,6 +882,21 @@ impl<'a> Runtime<'a> {
         Ok(())
     }
 
+    /// Whether a color of a picture is still to come (`kachel/material`, ADR 0092).
+    pub fn colors_loading(&self) -> bool {
+        self.sched.borrow().pictures.busy()
+    }
+
+    /// Waits until the colors of all pictures are there, and hands them to the program. Time does not move.
+    pub fn wait_colors(&mut self) {
+        while self.colors_loading() {
+            if self.sched.borrow().queue.borrow().is_empty() {
+                self.events.dispatch(None, &mut ()).expect("the event loop dispatches");
+            }
+            self.iterate();
+        }
+    }
+
     /// The fakes of the run as the runtime leaves them, for the next generation of a reloaded run (ADR 0053, point 1): the
     /// fake clock starts at the virtual time reached (a real clock stays real); the fake niri has its state now, the scripted
     /// events still waiting (due at the same time, relative to now), and its log; the fake files have the writes so far.
@@ -957,6 +991,11 @@ impl<'a> Runtime<'a> {
     /// The surface events since the last call, in order: the UI opens and closes its surfaces with them.
     pub fn take_surface_events(&mut self) -> Vec<SurfaceEvent> {
         std::mem::take(&mut self.sched.borrow_mut().surfaces.events)
+    }
+
+    /// Where the paths of the pictures of the program are: the disk, or the fake one of `--fake fs=DIR`.
+    pub fn picture_places(&self) -> kachel_image::Places {
+        self.sched.borrow().files.places(&self.program.root_dir)
     }
 
     /// Background jobs of the program (M7-12): the counter of the jobs in flight, which keeps the loop busy while it is
@@ -1088,6 +1127,7 @@ impl<'a> Runtime<'a> {
                 }
                 Action::Restart { proc } => self.sched.borrow_mut().launch(proc),
                 Action::Proc { proc, event } => self.proc_event(proc, event),
+                Action::Picture { id, outcome } => self.picture_event(id, outcome),
                 Action::Niri(event) => self.niri_event(event),
                 Action::NiriRetry => {
                     self.sched.borrow_mut().with_backend(|backend, sched| backend.retry(sched));
@@ -1134,6 +1174,21 @@ impl<'a> Runtime<'a> {
             Answer::Outputs(Err(message)) => crate::logged_eprintln!("warning[W0004]: niri: {message}"),
             Answer::Action(Ok(())) => {}
             Answer::Action(Err(message)) => crate::logged_eprintln!("warning[W0005]: niri: {message}"),
+        }
+    }
+
+    /// The color of a picture is known (ADR 0092): its source gets it, or its callback is called as a handler.
+    fn picture_event(&mut self, id: u64, outcome: PictureOutcome) {
+        let waiting = self.sched.borrow_mut().pictures.answered(id);
+        match waiting {
+            None => {}
+            Some(Waiting::Source(cell)) => self.session.write(cell, services::picture_state(Some(outcome))),
+            Some(Waiting::Action { callback, span }) => {
+                let args = services::picture_answer(outcome);
+                if let Err(panic) = self.session.call_closure(ROOT_OWNER, &callback, args, span) {
+                    self.sched.borrow_mut().panics.push(panic);
+                }
+            }
         }
     }
 

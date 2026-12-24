@@ -297,7 +297,8 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
     }
 
     /// On a fake clock the loop waits for the pictures that the worker reads (#177): each is waited for, settled and
-    /// drawn before the next thing runs, so that the inspector sees the same pictures on every run. A picture that the
+    /// drawn before the next thing runs, so that the inspector sees the same pictures on every run. The colors of
+    /// `kachel/material` are waited for as well (ADR 0092). A picture that the
     /// texture size changed is drawn too. A real clock does not wait.
     fn await_pictures(&mut self) {
         if !self.tree.runtime().is_fake() {
@@ -305,9 +306,11 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         }
         loop {
             let changed = std::mem::take(&mut self.pictures_changed);
-            if !changed && !self.tree.images_loading() {
+            let colors = self.tree.runtime().colors_loading();
+            if !changed && !colors && !self.tree.images_loading() {
                 break;
             }
+            self.tree.runtime().wait_colors();
             self.tree.wait_pictures();
             self.tree.settle();
             self.frame();
@@ -480,7 +483,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
                 continue;
             }
             let computed = self.tree.computed_picture_paths();
-            if let Some(path_as_written) = computed.iter().find(|p| lexical(&root.join(p)) == path) {
+            if let Some(path_as_written) = computed.iter().find(|p| lexical(&self.tree.picture_file(p)) == path) {
                 self.tree.reread_picture(path_as_written);
             }
         }
@@ -488,7 +491,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             .tree
             .computed_picture_paths()
             .iter()
-            .filter_map(|p| root.join(p).parent().map(Path::to_path_buf))
+            .filter_map(|p| self.tree.picture_file(p).parent().map(Path::to_path_buf))
             .collect();
         self.tree.runtime().watch_extra(&dirs);
     }
