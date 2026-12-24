@@ -76,8 +76,8 @@ Bars and panels sit on the layer `Top`; the shell cannot draw behind the windows
 ## Measured in #231
 Release binary, `examples/bar`, a headless sway with lavapipe, outputs of 3840 x 2160, 2 cores; two runs each, which differ by less
 than 1 MB. lavapipe keeps the GPU's memory in the process, so a real GPU shows less here and the rest as GPU memory.
-`scripts/background-cost.sh BINARY PICTURE_A PICTURE_B` measures the same on a real niri; those numbers are still to be measured by
-the user.
+`scripts/background-cost.sh BINARY PICTURE_A PICTURE_B` measures the same on a real niri; the
+user's numbers are below.
 
 | VmRSS / Pss in MB | without a picture | with a 4K JPEG | difference |
 |---|---|---|---|
@@ -95,6 +95,15 @@ the user.
 - Reload of `examples/bar` (JIT, headless, five edits each): 137 to 175 ms for an edit within a line of `bar.kl`, 146 to 152 ms for one of
   `theme.kl`; with the example of `main` 52 to 77 ms. An edit that inserts a line at the top of a file takes 180 to 221 ms (`main`: 64 to 116 ms),
   since every function of the file is compiled again.
+
+On the user's niri with a real GPU (2026-12-24, three runs each, which differ by less than 1 MB; accepted by the user):
+
+| | without a picture | with a picture | difference |
+|---|---|---|---|
+| VmRSS / Pss in MB | 61 / 55 | 106 / 100 | +44 / +44 |
+| GPU memory reported by the driver in MB | 131 | 183 | +52 |
+| CPU idle | 0.0 % | 0.0 % | |
+| CPU during ten changes in a row | | 17 % | |
 
 **Open question:** the example misses the goal of ADR 0053 (a reload under 100 ms). `kachel check` takes 100 ms for it instead of 42 ms;
 the example has 986 lines instead of 321, and a profile shows no single expensive place. Checking only the changed packages again would be
