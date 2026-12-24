@@ -1,11 +1,11 @@
-//! A worker thread (M7-12, ADR 0079): the tasks of a program or of the render side are made one at a time, in the order
-//! they were asked for, and each result is posted back. The asking side does not wait; it takes the results later, and
-//! the worker wakes the loop of the program when the loop waits for it. The thread is detached: it never holds up the
+//! A worker (M7-12, ADR 0079): the tasks of a program or of the render side are made on one thread or a few (ADR 0091), and
+//! the results are posted back in the order the tasks were asked for. The asking side does not wait; it takes the results later, and
+//! the worker wakes the loop of the program when the loop waits for it. A thread is detached: it never holds up the
 //! exit of the process, not even while a task is held up (a FIFO that nobody writes to). A task that panics is a failed
 //! result, and the thread goes on with the next task.
 
 use std::any::Any;
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -13,7 +13,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 
-use crate::{mip_levels_below, read, Source};
+use crate::{read_for, Need, Source};
 
 /// One piece of work of a worker: `run` makes its output on the worker thread, and `failed` is the output of a task
 /// whose `run` panicked, with the reason of the panic.
@@ -40,22 +40,34 @@ struct Job<T> {
 /// The tasks waiting, and whether the worker is to stop.
 struct Queue<T> {
     jobs: VecDeque<Job<T>>,
+    /// How many tasks the threads have taken: the number of the next one.
+    taken: u64,
     closed: bool,
 }
 
-/// What the asking side and the thread share: the queue, and the condition that wakes the thread.
-struct Shared<T> {
-    queue: Mutex<Queue<T>>,
-    ready: Condvar,
+/// The results that wait for the result of an earlier task, by the number of their task, and the number that is posted next.
+struct Order<O> {
+    next: u64,
+    held: BTreeMap<u64, (O, Option<Loop>)>,
 }
 
-/// A worker of tasks of `T`. Its thread starts with the first request. Dropping it stops the thread after the task it
-/// is making, and the tasks still queued are not made.
+/// What the asking side and the threads share: the queue, the condition that wakes a thread, and the order of the results.
+struct Shared<T: Task> {
+    queue: Mutex<Queue<T>>,
+    ready: Condvar,
+    order: Mutex<Order<T::Output>>,
+}
+
+/// A worker of tasks of `T`. A thread starts with a request that finds the others busy, up to the most the worker may have.
+/// Dropping it stops each thread after the task it is making, and the tasks still queued are not made.
 pub struct Worker<T: Task> {
     shared: Arc<Shared<T>>,
     loop_: Option<Loop>,
-    /// The sender of the results, kept until the thread starts.
-    posted: Option<Sender<T::Output>>,
+    /// The sender of the results, which each thread gets.
+    posted: Sender<T::Output>,
+    /// How many threads run, and how many may.
+    threads: usize,
+    most: usize,
     results: Receiver<T::Output>,
     /// The results that `wait_result` took from the channel, until `take_done` gives them out.
     stash: Vec<T::Output>,
@@ -71,15 +83,25 @@ impl<T: Task> Default for Worker<T> {
 }
 
 impl<T: Task> Worker<T> {
-    /// A worker that has no thread yet, and no loop that waits for it.
+    /// A worker of one thread, which does not run yet, and with no loop that waits for it.
     pub fn new() -> Worker<T> {
-        let shared =
-            Shared { queue: Mutex::new(Queue { jobs: VecDeque::new(), closed: false }), ready: Condvar::new() };
+        Worker::with_threads(1)
+    }
+
+    /// A worker that makes up to `most` tasks at a time.
+    pub fn with_threads(most: usize) -> Worker<T> {
+        let shared = Shared {
+            queue: Mutex::new(Queue { jobs: VecDeque::new(), taken: 0, closed: false }),
+            ready: Condvar::new(),
+            order: Mutex::new(Order { next: 0, held: BTreeMap::new() }),
+        };
         let (posted, results) = mpsc::channel();
         Worker {
             shared: Arc::new(shared),
             loop_: None,
-            posted: Some(posted),
+            posted,
+            threads: 0,
+            most,
             results,
             stash: Vec::new(),
             outstanding: 0,
@@ -92,9 +114,11 @@ impl<T: Task> Worker<T> {
         self.loop_ = Some(Loop { jobs, wake });
     }
 
-    /// Asks for the output of `task`. It is made after the tasks asked before it.
+    /// Asks for the output of `task`. It is begun after the tasks asked before it, and posted after them.
     pub fn request(&mut self, task: T) {
-        self.start();
+        if self.threads < self.most && self.threads <= self.outstanding {
+            self.start();
+        }
         let loop_ = self.loop_.clone();
         if let Some(loop_) = &loop_ {
             loop_.jobs.fetch_add(1, Ordering::SeqCst);
@@ -149,11 +173,10 @@ impl<T: Task> Worker<T> {
         }
     }
 
-    /// Starts the thread, once.
+    /// Starts another thread.
     fn start(&mut self) {
-        let Some(posted) = self.posted.take() else {
-            return;
-        };
+        self.threads += 1;
+        let posted = self.posted.clone();
         let shared = Arc::clone(&self.shared);
         thread::Builder::new().name("worker".into()).spawn(move || run(&shared, &posted)).expect("the worker starts");
     }
@@ -168,18 +191,19 @@ impl<T: Task> Drop for Worker<T> {
     }
 }
 
-/// The loop of the thread: the next task is made and its result posted, then the count of its loop goes down and the
-/// loop is woken.
+/// The loop of a thread: the next task is made and its result posted once those of the tasks before it are, then the count of
+/// its loop goes down and the loop is woken.
 fn run<T: Task>(shared: &Shared<T>, posted: &Sender<T::Output>) {
     loop {
-        let job = {
+        let (number, job) = {
             let mut queue = shared.queue.lock().expect("the queue of the worker");
             loop {
                 if queue.closed {
                     return;
                 }
                 if let Some(job) = queue.jobs.pop_front() {
-                    break job;
+                    queue.taken += 1;
+                    break (queue.taken - 1, job);
                 }
                 queue = shared.ready.wait(queue).expect("the queue of the worker");
             }
@@ -188,12 +212,20 @@ fn run<T: Task>(shared: &Shared<T>, posted: &Sender<T::Output>) {
             Ok(output) => output,
             Err(payload) => job.task.failed(panic_reason(payload.as_ref())),
         };
-        // The result is posted before the count goes down, so that a loop that sees no job in flight has the result
-        // too.
-        let _ = posted.send(output);
-        if let Some(loop_) = &job.loop_ {
-            loop_.jobs.fetch_sub(1, Ordering::SeqCst);
-            (loop_.wake)();
+        let mut order = shared.order.lock().expect("the results of the worker");
+        order.held.insert(number, (output, job.loop_));
+        while let Some((output, loop_)) = {
+            let next = order.next;
+            order.held.remove(&next)
+        } {
+            order.next += 1;
+            // The result is posted before the count goes down, so that a loop that sees no job in flight has the result
+            // too.
+            let _ = posted.send(output);
+            if let Some(loop_) = &loop_ {
+                loop_.jobs.fetch_sub(1, Ordering::SeqCst);
+                (loop_.wake)();
+            }
         }
     }
 }
@@ -213,6 +245,8 @@ fn panic_reason(payload: &(dyn Any + Send)) -> String {
 #[derive(Debug)]
 pub struct Done {
     pub path: String,
+    /// The number of the read (`ReadPath::number`).
+    pub number: u64,
     pub result: Result<Source, String>,
 }
 
@@ -220,30 +254,23 @@ pub struct Done {
 pub struct ReadPath {
     pub root: PathBuf,
     pub path: String,
+    /// How large the picture is shown.
+    pub need: Need,
+    /// Tells this read from the others of its path.
+    pub number: u64,
 }
 
 impl Task for ReadPath {
     type Output = Done;
 
     fn run(&self) -> Done {
-        Done { path: self.path.clone(), result: read(&self.root, &self.path).map(with_mips) }
+        Done { path: self.path.clone(), number: self.number, result: read_for(&self.root, &self.path, self.need) }
     }
 
     fn failed(&self, _reason: String) -> Done {
-        Done { path: self.path.clone(), result: Err("the file cannot be decoded: a defect of Kachel".to_string()) }
+        let result = Err("the file cannot be decoded: a defect of Kachel".to_string());
+        Done { path: self.path.clone(), number: self.number, result }
     }
-}
-
-/// A picture read by the worker, with its mip levels made here (M7-12); an SVG is kept as it is.
-fn with_mips(source: Source) -> Source {
-    if let Source::Raster(mut picture) = source {
-        // The picture was just read, so nothing else holds it: its levels are added in place.
-        if let Some(made) = Arc::get_mut(&mut picture) {
-            made.mips = mip_levels_below(made.width, made.height, &made.pixels);
-        }
-        return Source::Raster(picture);
-    }
-    source
 }
 
 #[cfg(test)]
@@ -326,7 +353,7 @@ mod tests {
     }
 
     fn read_of(root: &std::path::Path, path: &str) -> ReadPath {
-        ReadPath { root: root.to_path_buf(), path: path.to_string() }
+        ReadPath { root: root.to_path_buf(), path: path.to_string(), need: Need::WHOLE, number: 0 }
     }
 
     /// The file asked for is read on the worker: its picture is posted, the loop is woken once, and no job is in flight
@@ -445,6 +472,29 @@ mod tests {
         fn failed(&self, reason: String) -> String {
             format!("{} failed: {reason}", self.name)
         }
+    }
+
+    /// A worker of several threads reads beside a file that is held up, and posts in the order of the requests.
+    #[test]
+    fn several_threads_read_at_a_time_and_post_in_order() {
+        let dir = Dir::new("threads");
+        fifo(&dir.0.join("gate.png"));
+        std::fs::write(dir.0.join("a.png"), png([1, 2, 3])).expect("the file");
+        let mut worker: Worker<ReadPath> = Worker::with_threads(2);
+        for name in ["gate.png", "a.png", "a.png"] {
+            worker.request(read_of(&dir.0, name));
+        }
+        // The second thread reads both files while the first is held up.
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while worker.shared.order.lock().expect("the results").held.len() < 2 && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(1));
+        }
+        assert_eq!(worker.shared.order.lock().expect("the results").held.len(), 2, "both wait for the gate");
+        assert!(worker.take_done().is_empty(), "nothing is posted before the first");
+        release(&dir.0.join("gate.png"));
+        let paths: Vec<String> = results_of(&mut worker, 3).into_iter().map(|d| d.path).collect();
+        assert_eq!(paths, ["gate.png", "a.png", "a.png"]);
+        assert_eq!(worker.threads, 2);
     }
 
     /// A panic in a task is a failed result, with the reason of the panic, and the thread goes on with the next task

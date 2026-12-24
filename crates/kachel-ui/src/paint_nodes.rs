@@ -129,6 +129,19 @@ pub(crate) fn paint_of(node: &Node) -> Cow<'_, [PaintItem]> {
     Cow::Owned(paint::of_props(&style::effective_props(&node.data.look, state)))
 }
 
+/// Notes how large the pictures of `node` are shown (ADR 0091), in every state of the node: the picture of a `hover` block is
+/// read before the pointer comes.
+fn want_pictures(node: &Node, [_, _, w, h]: [f32; 4], device: f32, rasters: &mut Rasters) {
+    let look = &node.data.look;
+    let stacks = std::iter::once(&look.props).chain(look.blocks.iter().map(|(_, props)| props));
+    for item in stacks.flat_map(|props| paint::paint_slice(props)) {
+        if let PaintItem::Image { path, state, slice, .. } = item {
+            let shown = kachel_image::Need { width: w * device, height: h * device };
+            rasters.want(path, state, if *slice > 0.0 { kachel_image::Need::WHOLE } else { shown });
+        }
+    }
+}
+
 /// Paints the box of `node`: its paint stack (M6, ADR 0076), drawn in order from the first paint to the last. A stack that
 /// runs (M6-07) is drawn as its motion shows it.
 fn paint_box(node: &Node, painter: &mut Painter, c: &Computed, opacity: f32, rasters: &mut Rasters) {
@@ -137,6 +150,7 @@ fn paint_box(node: &Node, painter: &mut Painter, c: &Computed, opacity: f32, ras
     let rect = [b.x, b.y, b.w, b.h];
     // A stack that runs (M6-07) is drawn as the motion shows it, each layer with its alpha; else the stack of the node.
     let own = paint_of(node);
+    want_pictures(node, rect, painter.scale(), rasters);
     let layers: Vec<(&PaintItem, f32)> = match &node.paint_shown {
         Some(shown) => shown.iter().map(|(item, alpha)| (item, *alpha)).collect(),
         None => own.iter().map(|item| (item, 1.0)).collect(),
@@ -324,7 +338,14 @@ mod tests {
 
     /// A picture of 2 x 2 pixels, ready for an `Image` paint.
     fn raster() -> Arc<kachel_image::Picture> {
-        Arc::new(kachel_image::Picture { width: 2, height: 2, pixels: vec![255; 16], hash: 42, mips: Vec::new() })
+        Arc::new(kachel_image::Picture {
+            width: 2,
+            height: 2,
+            full: (2, 2),
+            pixels: vec![255; 16],
+            hash: 42,
+            mips: Vec::new(),
+        })
     }
 
     fn picture() -> kachel_image::Source {

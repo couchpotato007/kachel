@@ -272,7 +272,7 @@ pub(crate) fn plan(list: &DrawList) -> Vec<Step> {
             }
             Command::Image { rect: [x, y, w, h], radius, picture, fit, slice, unit, opacity } => {
                 let pieces: Vec<([f32; 4], [f32; 4])> =
-                    image::pieces([*x, *y, *w, *h], (picture.width, picture.height), *fit, *slice, *unit)
+                    image::pieces([*x, *y, *w, *h], picture.full, *fit, *slice, *unit)
                         .into_iter()
                         .map(|piece| {
                             let [px, py, pw, ph] = piece.dst;
@@ -1355,7 +1355,7 @@ impl Gpu {
         for step in &steps {
             if let Step::Image(draw) = step {
                 let view = &self.images[&(Arc::as_ptr(&draw.picture) as usize)].view;
-                let size = [draw.picture.width as f32, draw.picture.height as f32];
+                let size = [draw.picture.full.0 as f32, draw.picture.full.1 as f32];
                 for (dst, src) in &draw.pieces {
                     let uniform = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                         label: Some("image piece"),
@@ -2516,7 +2516,7 @@ mod image_tests {
     /// A picture of `width` x `height` pixels from `pixels` (premultiplied RGBA8), with a hash of its own.
     fn picture(width: u32, height: u32, pixels: Vec<u8>, hash: u64) -> Arc<Picture> {
         assert_eq!(pixels.len(), (width * height * 4) as usize);
-        Arc::new(Picture { width, height, pixels, hash, mips: Vec::new() })
+        Arc::new(Picture { width, height, full: (width, height), pixels, hash, mips: Vec::new() })
     }
 
     /// A picture of one straight colour, premultiplied.
@@ -2814,6 +2814,7 @@ mod image_tests {
             let pic = Arc::new(Picture {
                 width: wide,
                 height: 1,
+                full: (wide, 1),
                 pixels: vec![255; wide as usize * 4],
                 hash: 8,
                 mips: Vec::new(),
@@ -2831,7 +2832,14 @@ mod image_tests {
     #[test]
     fn an_image_command_is_equal_by_the_hash_of_its_picture() {
         let a = solid(2, 2, RED);
-        let same_hash = Arc::new(Picture { width: 2, height: 2, pixels: vec![0; 16], hash: a.hash, mips: Vec::new() });
+        let same_hash = Arc::new(Picture {
+            width: 2,
+            height: 2,
+            full: (2, 2),
+            pixels: vec![0; 16],
+            hash: a.hash,
+            mips: Vec::new(),
+        });
         let other = solid(2, 2, BLUE);
         assert_eq!(image([0.0; 4], 0.0, &a, Fit::Stretch, 0.0), image([0.0; 4], 0.0, &same_hash, Fit::Stretch, 0.0));
         assert_ne!(image([0.0; 4], 0.0, &a, Fit::Stretch, 0.0), image([0.0; 4], 0.0, &other, Fit::Stretch, 0.0));

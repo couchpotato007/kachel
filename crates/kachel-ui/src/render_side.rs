@@ -1108,6 +1108,12 @@ impl<B: SurfaceBackend> RenderSide<B> {
         if animating && !self.backend.paces_frames() {
             self.out.push(ToProgram::NextFrame);
         }
+        for open in &self.open {
+            let wants = open.view.take_wants();
+            if !wants.is_empty() {
+                self.out.push(ToProgram::Pictures(wants));
+            }
+        }
         let shown = self.committed > 0 && self.open.iter().all(|open| open.view.root().is_some());
         if shown && !std::mem::replace(&mut self.all_shown, true) {
             self.out.push(ToProgram::AllShown);

@@ -1,0 +1,10 @@
+
+running 5 tests
+test environment_only_codes_are_explained_and_emitted_where_named ... ok
+test every_stderr_message_carries_a_code ... ok
+test registry_check_reports_codes_without_explain_or_golden_test ... ok
+test retired_codes_are_not_registered_again ... ok
+test every_registered_code_has_explain_text_and_a_golden_test ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.26s
+

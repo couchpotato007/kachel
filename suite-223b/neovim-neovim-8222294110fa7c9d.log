@@ -1,0 +1,24 @@
+
+running 19 tests
+test command_annotate_writes_the_types_into_the_unsaved_text ... ok
+test a_save_formats_the_buffer_with_the_autocommand_of_the_guide ... ok
+test command_explain_shows_the_text_of_a_code ... ok
+test command_run_starts_the_project_in_a_split ... ok
+test commands_complete_and_say_what_is_wrong ... ok
+test file_type_highlighting_and_no_binary ... ok
+test folds ... ok
+test lsp_colors_and_hints_are_shown ... ok
+test lsp_completion_suggests_the_contents_of_a_package_after_a_dot ... ok
+test lsp_definition_from_an_import_use_jumps_to_the_file_and_line ... ok
+test lsp_hover_k_shows_the_signature_and_the_doc_in_a_kachel_block ... ok
+test lsp_missing_binary_prints_one_message_and_highlighting_works ... ok
+test lsp_type_error_typed_into_a_buffer_is_a_diagnostic_at_its_place ... ok
+test lsp_setup_with_a_path_attaches_buffers_opened_before_and_reports_an_exit_code ... ok
+test lsp_works_in_a_neovim_without_document_colors ... ok
+test new_lines_are_indented ... ok
+test text_objects ... ok
+test without_the_grammar ... ok
+test reindenting_the_examples_changes_nothing ... ok
+
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.15s
+

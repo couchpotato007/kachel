@@ -747,6 +747,19 @@ impl<'s, 'a> Tree<'s, 'a> {
         self.assets.images.borrow_mut().reread(path);
     }
 
+    /// The computed pictures are read when a frame has said how large they are shown (ADR 0091).
+    pub fn read_pictures_by_need(&self) {
+        self.assets.images.borrow_mut().read_by_need();
+    }
+
+    /// What a frame needs of the computed pictures: those not read yet, or kept too small, are read.
+    pub fn need_pictures(&self, wants: &[(String, kachel_image::Need)]) {
+        let mut images = self.assets.images.borrow_mut();
+        for (path, need) in wants {
+            images.need(path, *need);
+        }
+    }
+
     /// The computed pictures to hand on to the next generation (M7-12).
     pub fn carry_pictures(&self) -> Vec<(String, kachel_image::State)> {
         self.assets.images.borrow().carried()
