@@ -1,0 +1,34 @@
+# 0094: Monitors in `kachel/niri`
+
+Date: 2026-12-24 · Status: accepted (decided by the user in the M11 grilling session). The points under "Details" are proposed
+(decided by Claude, for review). Amends ADR 0027 (sources and actions) and 0029 (when the outputs are read).
+
+## Context
+A shell can list the active outputs, but not the monitors that are turned off, nor the modes, and it can change nothing. niri changes
+a monitor at runtime through its IPC (`Request::Output`): on, off, mode, scale, transform, position and VRR. Such a change is temporary:
+niri forgets it when the `output` part of its configuration changes. This answers the open question of SPEC 14.
+
+## Decision
+1. **Kachel gives the base only** (ADR 0089): a source of the monitors and an action that changes one. Monitor profiles, the question
+   "keep this?", the arrangement editor and the files for niri are program code in `examples/bar`.
+2. **A monitor is not an output.** `niri.monitors` lists the connected devices, also those turned off. `niri.outputs` stays as it is, so
+   that `shell.each_output` never sees a monitor without an area.
+3. **Only modes the monitor reports** can be set. Custom modes and modelines are left out: niri warns that they may damage the device.
+
+## Details (proposed by Claude, for review)
+- A monitor has its connector name, make, model, serial number, physical size, modes (width, height, refresh rate, preferred), the current
+  mode, whether VRR is supported and on, and its output (position, logical size, scale, transform) or `None` when it is off.
+- One action takes the connector name, a list of changes and a callback with a `Result`. niri takes one property per request, so the
+  changes are sent in order, and the first refusal ends the list. What was applied before it stays.
+- Mode, scale and position can also be set to automatic.
+- `Ok` means that niri accepted the change, not that the picture is there. The program sees the result in `niri.monitors`.
+- niri has no event for outputs. They are read again when the workspaces change (as before), after an own change, after niri loaded
+  its configuration, and when the Wayland connection reports a change of an output. The ticket checks on niri which cases remain, such
+  as plugging in a monitor that is configured as off.
+- The fake niri applies the changes, places outputs as niri does, and can plug and unplug monitors at a scripted time. Each change is a
+  line in the fake log.
+
+## Alternatives
+- The protocol wlr-output-management: independent of niri, but a second connection for what the IPC already offers.
+- Disabled monitors in `niri.outputs`: every bar would have to filter them.
+- A profile service like kanshi: what a program can write is not built in.

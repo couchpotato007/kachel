@@ -35,10 +35,16 @@
   "state", which is the reactive cell, and not "variant", which means an enum variant.
 - **Language server**: `kachel lsp`, which answers an editor's questions about the code. Not the *inspector*, which answers about a
   running shell, and not a *service*.
+- **Monitor**: a connected display device with its maker, model, serial number and modes, also while it is turned off. Not an *output*,
+  which is the area an active monitor shows.
+- **Monitor profile**: the arrangement (which monitors are on, their modes, scales, transforms and positions) that a shell remembers for one
+  set of connected monitors. Written by the program, not a part of Kachel.
 - **Motion**: how a shown value glides to a new target, a spring or a curve with a duration, written after the value with `~`.
 - **Nine slices**: stretching an image so that its corners keep their size, its edges stretch along one axis and its middle along
   both; asked for with `slice`.
 - **Oracle**: the interpreter in its role as the reference that the JIT's results are compared against.
+- **Output**: the area of the desktop that an active monitor shows, with a position, a size and a scale; bars and backgrounds belong to one.
+  A monitor that is turned off has no output.
 - **Package**: a directory of source files sharing one namespace; the unit of import.
 - **Package state**: a `state` at the top level of a package. Every reader follows it; only its own package writes it.
 - **Paint**: one entry of the stack that makes up an element's look: a fill, gradient, border, shadow, image or shader. Not

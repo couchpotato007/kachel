@@ -510,6 +510,16 @@ ADR 0089 to 0093, with the details in each. Kachel ships capabilities; themes, p
 - **Files.** `std/fs` reads small text files directly, watches a file, writes one without leaving half a file, lists a directory and knows
   the user's directories. `--fake fs=DIR` replaces the real files.
 
+### 10.11 Monitors (normative for M11)
+ADR 0094 to 0096, with the details in each. Kachel gives the base; the editor, the monitor profiles and the files for niri are program
+code in `examples/bar`.
+
+- **Monitors.** `niri.monitors` lists the connected monitors with their modes, also those that are off. An action changes one at runtime:
+  on or off, mode, scale, transform, position, VRR. Custom modes are not offered.
+- **Dragging.** `on_drag` is a prop of every element.
+- **Keeping an arrangement.** A shell writes files of its own that niri's configuration includes; it never changes `config.kdl`.
+- `--fake niri=FILE` applies the changes and can plug and unplug monitors.
+
 ## 11. Tooling and agent interfaces
 
 ADR 0010. Every command writes JSON to stdout with `--json` and human-readable text otherwise.
@@ -675,9 +685,7 @@ stale tree is refused (ideas from the rune framework, `.scratch/recherche.md`). 
 
 - Surfaces: layer-shell (bars, panels, OSD, notifications, desktop widgets, wallpaper), session-lock, popups with
   positioning, keyboard focus modes.
-- **Monitor management:** list outputs and modes; change mode, scale, transform, position and enabled state at
-  runtime; persist by rewriting the `output` blocks of niri's `config.kdl`; profiles per set of connected monitors
-  (like kanshi); a visual arrangement editor. The niri mechanism is decided before its milestone.
+- **Monitor management:** section 10.11.
 - Services: PipeWire, MPRIS, NetworkManager, BlueZ, UPower, logind, PAM, polkit, notifications (server), tray (server),
   clipboard, freedesktop icons and `.desktop` files.
 - Configuration: settings are records with `serde`, stored as TOML, hot reloaded; GUI changes go to a separate
@@ -702,7 +710,7 @@ stale tree is refused (ideas from the rune framework, `.scratch/recherche.md`). 
 | M8 | Shaders in Kachel | shaders written as Kachel functions (ADR 0083), vector types and `math.noise` (ADR 0084), `record` for agents (ADR 0085), the CLI on clap with completions; the shaders of the examples are Kachel code, and a paper shell with a tearing popup as the demo |
 | M9 | Editor | `kachel lsp` (ADR 0086), error nodes (ADR 0087), `kachel fmt` (ADR 0088), a tree-sitter grammar and a Neovim plugin; the user works on `examples/bar` with them in their own Neovim |
 | M10 | Theming | package state (ADR 0090), background surfaces, JPEG and WebP (ADR 0091), `kachel/material` and `std/color` (ADR 0092), `std/fs` (ADR 0093); in `examples/bar` the user picks a wallpaper or Catppuccin and light or dark, the shell glides to the new colors and remembers the choice, all in Kachel code |
-| M11 | Monitor management | runtime changes, persistence to the niri config (generated KDL, also for border colors and beside a config managed by Nix), profiles, arrangement editor |
+| M11 | Monitor management | `niri.monitors` and its action (ADR 0094), files that niri includes (ADR 0095), `on_drag` (ADR 0096), a reload of `examples/bar` under 100 ms (#233); in `examples/bar` the user arranges monitors with the mouse, an unconfirmed change goes back, a known set of monitors gets its arrangement back, and niri's border colors follow the theme, all in Kachel code |
 | M12 | Daily shell | notifications, launcher (with a text field), OSD, audio and media, tray, clipboard, D-Bus generation |
 | M13 | Complete shell | lock screen, settings UI, control center (network, bluetooth, power), plugins |
 
@@ -726,5 +734,4 @@ later milestones moved by one. Before M9 (2026-12-23) "Editor and theming" was s
   built-in or "unit times float" are candidates); single-line strings (whether multi-line raw strings are needed for
   help texts, templates and commands); and single-threaded program code.
 - Rasterizer, text and layout libraries (spike at the start of M2).
-- The exact niri mechanism for output changes (before M11).
 - Exact APIs of built-in services and elements (M2 tickets).

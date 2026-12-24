@@ -1,7 +1,7 @@
 # 0090: `state` and `derived` at the top level of a package
 
-Date: 2026-12-24 · Status: accepted (decided by the user in the M10 grilling session). The points under "Details" are proposed
-(decided by Claude, for review). Amends ADR 0024 (point 1: a top-level `state` is a parse error).
+Date: 2026-12-24 · Status: accepted (decided by the user in the M10 grilling session). The points under "Details" were
+proposed by Claude and accepted by the user on 2026-12-24. Amends ADR 0024 (point 1: a top-level `state` is a parse error).
 
 ## Context
 A program has no changeable value that all components can read: `state` lives in a component and is handed down as props. A theme
@@ -19,7 +19,7 @@ pub derived colors = if dark then scheme.dark else scheme.light end
 pub fn toggle() dark = not dark end
 ```
 
-## Details (proposed by Claude, for review)
+## Details (proposed by Claude, accepted by the user)
 - The first value is computed with the top-level `let`s, in the order of their dependencies; a cycle is E0204.
 - A write from another package is a check error with its own code. A write while a binding or `derived` value is computed stays E0510.
 - A named function may write package state. The body of a component may not (E0326).

@@ -1,7 +1,7 @@
 # 0091: Background surfaces, JPEG and WebP
 
-Date: 2026-12-24 · Status: accepted (decided by the user in the M10 grilling session). The points under "Details" are proposed
-(decided by Claude, for review). Amends ADR 0079 (picture formats).
+Date: 2026-12-24 · Status: accepted (decided by the user in the M10 grilling session). The points under "Details" were
+proposed by Claude and accepted by the user on 2026-12-24. Amends ADR 0079 (picture formats).
 
 ## Context
 Bars and panels sit on the layer `Top`; the shell cannot draw behind the windows. Wallpapers are mostly JPEG or WebP, and
@@ -16,7 +16,7 @@ Bars and panels sit on the layer `Top`; the shell cannot draw behind the windows
 5. **The change of a picture is program code**, made of `starting`, `exiting`, `~` and `effect`. If that is not enough, those are improved.
 6. **Video is not part of M10** (SPEC 14). A `Video` element could later be used on the same surface.
 
-## Details (proposed by Claude, for review)
+## Details (proposed by Claude, accepted by the user)
 - The surface is on the layer `Background`, covers the whole output, also below bars, reserves nothing and takes no keyboard. Its
   namespace is `kachel-background`, so that a niri layer rule can address it (for example `place-within-backdrop`).
 - A `starting` glide of an element whose own `paint` holds a picture that is `loading` begins when the picture is `ready` or `failed`.

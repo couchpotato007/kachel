@@ -155,9 +155,17 @@ shell features (ADR 0089); package state (ADR 0090); background surfaces, JPEG a
 "Details" of ADR 0090 to 0093 are proposed by Claude, for review. Tickets #216-#231 (M10-01 to M10-16, milestone M10, native "blocked
 by" dependencies), integration branch `m10-theming`, strictly one after another. Next: #216 (package state).
 #216 to #230 are done. #231: reviewed (ADR 0089 to 0093 and the stories of #215) and measured (ADR 0091 "Measured in #231"); the review
-added the accent row of the picker (story 48), three repairs of `fs.write` (ADR 0093) and tests. Accepted by the user on niri on 2026-12-24 (numbers in ADR 0091). Open: the review of the
-proposed parts of ADR 0090 to 0093. Open question: a reload of the example
+added the accent row of the picker (story 48), three repairs of `fs.write` (ADR 0093) and tests. Accepted by the user on niri on 2026-12-24 (numbers in ADR 0091). Open question: a reload of the example
 takes about 150 ms, over the goal of ADR 0053.
+
+## M11 specified
+M10 is merged into `main` (PR #232). M11 "Monitor management" was settled with the user in a grilling session (2026-12-24), spec issue
+#234. Decisions: `niri.monitors` and its action (ADR 0094); files of the shell that niri includes, `config.kdl` is never written
+(ADR 0095); `on_drag` (ADR 0096). The editor, the monitor profiles and the confirmation are Kachel code in `examples/bar`. The "Details" of
+the three ADRs are proposed by Claude, for review; those of ADR 0090 to 0093 and ADR 0082 are accepted. #233 (the reload) is the first
+ticket; #85 stays open without a milestone.
+Tickets #233 and #235-#244 (M11-01 to M11-11, milestone M11, native "blocked by" dependencies), integration branch `m11-monitors`,
+strictly one after another. Next: #233.
 
 ## M1 and M2 done
 M2 "First bar" (spec issue #16, tickets #17–#32) is done and merged into `main` (PR #33, integration branch `m2-first-bar`;
