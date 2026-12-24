@@ -1,0 +1,6 @@
+local n_before: int
+param n_first: int
+let n_broken: int
+fn n_twice(n_number: int): int  -- Doubles a number.
+fn n_run(n_first: int): int
+let n_shared: int  -- Seen in the whole package.

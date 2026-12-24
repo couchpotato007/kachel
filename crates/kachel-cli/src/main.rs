@@ -11,6 +11,7 @@ use kachel_diag::{
     report_to_json, report_to_text, span_of, to_json_line, Diagnostic, Edit, Label, Pos, Report, Severity, Span,
 };
 use kachel_ir::{lower, parse_fake_niri, run, Clock, Fake, FakeNiri, FnId, Panic, Program, Runtime};
+use kachel_sema::complete::Completion;
 use kachel_sema::query::{self, Definition, FileRef, Query, Reference, Symbol, TypeAt};
 use kachel_sema::{analyze_std, analyze_with, Analysis, Arg, Policy};
 use kachel_ui::{Carry, Check, Headless, NoDisplay, Render, RenderSettings, Shell, SurfaceBackend, SurfaceView};
@@ -2057,7 +2058,7 @@ struct ReferencesOut {
     references: Vec<Reference>,
 }
 
-/// `kachel query type-at|defs|refs FILE:LINE:COL` and `kachel query symbols PATH` (SPEC 11.1, ADR 0010). The project
+/// `kachel query type-at|defs|refs|complete FILE:LINE:COL` and `kachel query symbols PATH` (SPEC 11.1, ADR 0010). The project
 /// is the directory `--root` (default: the current directory); every package under it is analysed, and the queries
 /// answer for the packages that were checked, even when the project has errors (those are not printed).
 fn query_command(args: QueryArgs) -> ExitCode {
@@ -2070,6 +2071,7 @@ fn query_command(args: QueryArgs) -> ExitCode {
         Question::TypeAt { position } => query_at("type-at", &position, &root_path, json),
         Question::Defs { position } => query_at("defs", &position, &root_path, json),
         Question::Refs { position } => query_at("refs", &position, &root_path, json),
+        Question::Complete { position } => query_at("complete", &position, &root_path, json),
         Question::Symbols { path } => query_symbols(&path, &root_path, json),
     }
 }
@@ -2085,7 +2087,7 @@ fn project(root: &Path) -> Result<Analysis, ExitCode> {
     }
 }
 
-/// `type-at`, `defs` and `refs` at one `FILE:LINE:COL`.
+/// `type-at`, `defs`, `refs` and `complete` at one `FILE:LINE:COL`.
 fn query_at(sub: &str, argument: &str, root: &PathBuf, json: bool) -> ExitCode {
     let (file, pos) = match query::parse_position(argument) {
         Ok(parsed) => parsed,
@@ -2117,6 +2119,10 @@ fn query_at(sub: &str, argument: &str, root: &PathBuf, json: bool) -> ExitCode {
             let definitions = q.defs(at, offset);
             print_answer(&DefsOut { definitions: &definitions }, json, |_| defs_text(&definitions))
         }
+        ("complete", at) => {
+            let completions = at.map(|at| q.complete(at, offset)).unwrap_or_default();
+            print_answer(&CompletionsOut { completions: &completions }, json, |_| completions_text(&completions))
+        }
         ("defs", None) => print_answer(&DefsOut { definitions: &[] }, json, |_| defs_text(&[])),
         _ => {
             let answer = at.and_then(|at| q.refs(at, offset));
@@ -2132,6 +2138,11 @@ fn query_at(sub: &str, argument: &str, root: &PathBuf, json: bool) -> ExitCode {
 #[derive(Serialize)]
 struct DefsOut<'a> {
     definitions: &'a [Definition],
+}
+
+#[derive(Serialize)]
+struct CompletionsOut<'a> {
+    completions: &'a [Completion],
 }
 
 /// Prints an answer as one line of JSON, or as the text form.
@@ -2166,6 +2177,25 @@ fn defs_text(definitions: &[Definition]) -> String {
         return "no definition here\n".to_string();
     }
     definitions.iter().map(definition_line).collect()
+}
+
+/// One line per name: its kind, its signature (or the name alone), and the first line of its doc.
+fn completions_text(completions: &[Completion]) -> String {
+    if completions.is_empty() {
+        return "no completion here\n".to_string();
+    }
+    let line = |c: &Completion| {
+        // The signature of an item starts with its keyword, that of a local with its name. Another one follows the name.
+        let shown = match &c.signature {
+            Some(signature) if signature.starts_with(&format!("{} ", c.kind)) => signature.clone(),
+            Some(signature) if signature.starts_with(&c.name) => format!("{} {signature}", c.kind),
+            Some(signature) => format!("{} {} ({signature})", c.kind, c.name),
+            None => format!("{} {}", c.kind, c.name),
+        };
+        let doc = c.doc.as_deref().and_then(|d| d.lines().next()).map(|d| format!("  -- {d}")).unwrap_or_default();
+        format!("{shown}{doc}\n")
+    };
+    completions.iter().map(line).collect()
 }
 
 fn definition_line(d: &Definition) -> String {

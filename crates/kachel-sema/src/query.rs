@@ -25,7 +25,7 @@ pub struct FileRef {
 
 /// What a name refers to, as the queries see it. Items are global ids, as in `Res`.
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum Target {
+pub(crate) enum Target {
     Item(usize),
     Variant {
         enum_id: usize,
@@ -147,7 +147,7 @@ pub struct Symbol {
 /// The index of an analysis: every occurrence of a name, every expression and pattern with its type, and the
 /// local declarations. Built once per command.
 pub struct Query<'a> {
-    analysis: &'a Analysis,
+    pub(crate) analysis: &'a Analysis,
     occurrences: Vec<Occurrence>,
     candidates: Vec<Candidate>,
     locals: HashMap<(usize, NodeId), Decl>,
@@ -280,7 +280,7 @@ impl<'a> Query<'a> {
 
     /// The hover of a name with a target: the signature of the definition, its doc, and the import path of its package
     /// if that is another package than the one of the file `at`.
-    fn hover_target(&self, at: FileRef, target: &Target, span: Range<usize>) -> Option<HoverAt> {
+    pub(crate) fn hover_target(&self, at: FileRef, target: &Target, span: Range<usize>) -> Option<HoverAt> {
         let (signature, doc, package) = match target {
             Target::Item(global) => match self.item_by_global(*global) {
                 Some((file, item)) => {
@@ -633,7 +633,7 @@ impl<'a> Query<'a> {
     }
 
     /// The name of an enum a package sees by a bare name: its own enum, else a prelude enum (SPEC 8).
-    fn enum_by_name(&self, pkg: &CheckedPackage, name: &str) -> Option<usize> {
+    pub(crate) fn enum_by_name(&self, pkg: &CheckedPackage, name: &str) -> Option<usize> {
         let own = pkg.enums.iter().find(|e| e.name == name).map(|e| e.global);
         own.or_else(|| {
             let prelude = self.analysis.packages.iter().find(|p| p.name == PRELUDE_PATH)?;
@@ -752,6 +752,7 @@ impl<'a> Query<'a> {
                     });
                 }
             },
+            Node::Stmt(_) => {}
             // The hidden parameter of a component spans its whole head and has no name in the source.
             Node::Param(param) if param.name.name == COMPONENT_PARAM => {}
             Node::Param(param) => {
@@ -773,6 +774,13 @@ impl<'a> Query<'a> {
                 });
             }
         }
+    }
+
+    /// The local names declared in a file: the target, the name, its kind and the start of its declaration.
+    pub(crate) fn local_decls(&self, at: FileRef) -> impl Iterator<Item = (Target, String, &'static str, usize)> + '_ {
+        self.locals.iter().filter(move |(_, decl)| decl.file == at).map(|(&(package, id), decl)| {
+            (Target::Local { package, id }, decl.name.clone(), decl.kind, decl.span.start)
+        })
     }
 
     fn local_decl(&mut self, at: FileRef, id: NodeId, name: String, kind: &'static str, span: Range<usize>) {
@@ -945,7 +953,7 @@ impl<'a> Query<'a> {
     }
 
     /// The file and the item with the global id `global`.
-    fn item_by_global(&self, global: usize) -> Option<(FileRef, &'a Item)> {
+    pub(crate) fn item_by_global(&self, global: usize) -> Option<(FileRef, &'a Item)> {
         let analysis = self.analysis;
         for (p, pkg) in analysis.packages.iter().enumerate() {
             let Some(mut index) = global.checked_sub(pkg.item_base) else {
@@ -979,7 +987,7 @@ impl<'a> Query<'a> {
 }
 
 /// The name an import binds: its alias, else the last segment of its path.
-fn import_name(imp: &kachel_syntax::ast::Import) -> String {
+pub(crate) fn import_name(imp: &kachel_syntax::ast::Import) -> String {
     match &imp.alias {
         Some(alias) => alias.name.clone(),
         None => imp.path.rsplit('/').find(|s| !s.is_empty()).unwrap_or(&imp.path).to_string(),

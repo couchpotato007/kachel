@@ -1,0 +1,5 @@
+-- `local`: not seen in `main.kl`.
+local let n_hidden = 1
+
+--- Seen in the whole package.
+let n_shared = n_hidden + 1

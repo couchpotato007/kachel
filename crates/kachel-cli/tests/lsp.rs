@@ -568,6 +568,35 @@ fn hover_shows_signature_doc_and_package_of_a_name() {
 }
 
 #[test]
+fn completion_knows_a_package_and_a_name_that_was_just_typed() {
+    let dir = TempDir::new("completion");
+    let text = "import \"std/math\"\n\nlet wrong: int = true\n";
+    let path = dir.write("main.kl", text);
+    let mut client = Client::start(&dir.cache());
+    let capabilities = client.initialize(&[]);
+    assert_eq!(capabilities["result"]["capabilities"]["completionProvider"]["triggerCharacters"], json!(["."]));
+    client.open(&path, text, 1);
+    // Typed without a save, with an error above and an unfinished name at the cursor.
+    let typed = format!("{text}\nfn f()\n  let fresh_name = 1\n  let a = math.\n  fresh\nend\n");
+    client.change(&path, &typed, 2);
+    let position = |needle: &str| {
+        let mut position = at(&typed, needle);
+        position["character"] = json!(position["character"].as_u64().expect("a column") + needle.len() as u64);
+        position
+    };
+    let members = at_document(&mut client, "textDocument/completion", &path, position("let a = math."));
+    let items = members["items"].as_array().expect("a list");
+    let sqrt = items.iter().find(|i| i["label"] == "sqrt").unwrap_or_else(|| panic!("`sqrt` in {members}"));
+    assert_eq!(sqrt["kind"], json!(3), "a function: {sqrt}");
+    assert!(sqrt["detail"].as_str().is_some_and(|d| d.contains("sqrt")), "its type: {sqrt}");
+    assert!(sqrt["documentation"]["value"].as_str().is_some_and(|d| !d.is_empty()), "its doc: {sqrt}");
+    assert!(items.iter().all(|i| i["label"] != "fresh_name"), "only the contents of the package: {members}");
+    let locals = at_document(&mut client, "textDocument/completion", &path, position("  fresh\n".trim_end()));
+    assert_eq!(locals["items"][0]["label"], json!("fresh_name"), "{locals}");
+    assert_eq!(client.shutdown().code(), Some(0));
+}
+
+#[test]
 fn hover_on_nothing_is_null() {
     let dir = TempDir::new("hover_none");
     let text = "let total = 1\n\n--- \n";
