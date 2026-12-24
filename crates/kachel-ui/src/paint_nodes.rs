@@ -17,6 +17,7 @@ pub(crate) fn paint_with(node: &Node, painter: &mut Painter, rasters: &mut Raste
     // (#118, #120).
     if node.data.kind.is_own_surface() {
         let c = computed(node);
+        want_pictures(node, painter.scale(), rasters);
         with_effect(node, painter, c.opacity, |painter, opacity| {
             paint_box(node, painter, &c, opacity, rasters);
             for child in &node.children {
@@ -38,6 +39,7 @@ fn paint_at(node: &Node, painter: &mut Painter, opacity: f32, rasters: &mut Rast
     let opacity = opacity * c.opacity;
     let b = node.painted;
     let s = node.paint_scale;
+    want_pictures(node, painter.scale(), rasters);
     with_effect(node, painter, opacity, |painter, opacity| {
         match &node.data.kind {
             Kind::Text { text, .. } => {
@@ -130,8 +132,10 @@ pub(crate) fn paint_of(node: &Node) -> Cow<'_, [PaintItem]> {
 }
 
 /// Notes how large the pictures of `node` are shown (ADR 0091), in every state of the node: the picture of a `hover` block is
-/// read before the pointer comes.
-fn want_pictures(node: &Node, [_, _, w, h]: [f32; 4], device: f32, rasters: &mut Rasters) {
+/// read before the pointer comes. It is called for every node of the frame, also for one that draws nothing: it may wait for its
+/// picture to begin its `starting` glide.
+fn want_pictures(node: &Node, device: f32, rasters: &mut Rasters) {
+    let (w, h) = (node.painted.w, node.painted.h);
     let look = &node.data.look;
     let stacks = std::iter::once(&look.props).chain(look.blocks.iter().map(|(_, props)| props));
     for item in stacks.flat_map(|props| paint::paint_slice(props)) {
@@ -150,7 +154,6 @@ fn paint_box(node: &Node, painter: &mut Painter, c: &Computed, opacity: f32, ras
     let rect = [b.x, b.y, b.w, b.h];
     // A stack that runs (M6-07) is drawn as the motion shows it, each layer with its alpha; else the stack of the node.
     let own = paint_of(node);
-    want_pictures(node, rect, painter.scale(), rasters);
     let layers: Vec<(&PaintItem, f32)> = match &node.paint_shown {
         Some(shown) => shown.iter().map(|(item, alpha)| (item, *alpha)).collect(),
         None => own.iter().map(|item| (item, 1.0)).collect(),

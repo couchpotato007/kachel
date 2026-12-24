@@ -176,6 +176,8 @@ end
 
 /// The 1 x 1 PNG that is written into the FIFO.
 const PICTURE_BYTES: &[u8] = include_bytes!("../../../tests/golden/check/image_file/ok.png");
+/// A 48 x 32 JPEG, the picture the FIFO of `WAITING_PICTURES` gets.
+const PICTURE_JPEG: &[u8] = include_bytes!("../../../tests/golden/inspect/large_pictures/small.jpg");
 
 /// M7-12: a picture that is held up in its read (a FIFO that nothing writes) does not hold up the inspector or a
 /// handler. A click runs its handler and changes the state while the picture says `loading`; writing the file into the
@@ -214,6 +216,134 @@ fn a_held_up_picture_does_not_hold_up_the_inspector_or_a_handler() {
             std::thread::sleep(Duration::from_millis(50));
         }
         assert!(!shell.stderr().contains("W0017"), "{backend}: a picture that is shown is not reported");
+    }
+}
+
+/// Four pictures of one FIFO and a shader, in a bar on the real clock (ADR 0091). `fade`, `grow` and `other` have a
+/// picture of their own and wait for it; `plain` has only a child with one, so it glides at once. `same` is the shader
+/// of `grow`.
+const WAITING_PICTURES: &str = r#"import "kachel/shell"
+
+fn same(input, p: {amount: float})
+  input.content(input.pos) * p.amount
+end
+
+let held = "held.jpg"
+
+component Bar()
+  state show_it = true
+  Row { gap = 4px,
+    if show_it then
+      Box { id = "fade", width = 60px, height = 30px, paint = [Image(held)], opacity = 1.0 ~ Ease(400ms),
+        starting = { opacity = 0.0 }, exiting = { opacity = 0.0 } }
+    end,
+    Box { id = "grow", width = 60px ~ Ease(400ms), height = 30px, paint = [Image(held)],
+      effect = Shader(same, {amount = 1.0}), starting = { width = 0px } },
+    Box { id = "plain", width = 60px, height = 30px, paint = [Fill(#ff0000)], opacity = 1.0 ~ Ease(400ms),
+      starting = { opacity = 0.0 },
+      Box { id = "inner", width = 10px, height = 10px, paint = [Image(held)] } },
+    Box { id = "other", width = 60px, height = 30px, paint = [Image(held)], opacity = 1.0 ~ Ease(400ms),
+      starting = { opacity = 0.5, paint = [Fill(#00ff00)] } },
+  }
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 40px}, Bar {})
+end
+"#;
+
+/// The node with the id `id` in a tree of `kachel inspect tree --json`, if there is one.
+fn find_node<'a>(value: &'a serde_json::Value, id: &str) -> Option<&'a serde_json::Value> {
+    match value {
+        serde_json::Value::Object(map) => {
+            if map.get("id").and_then(serde_json::Value::as_str) == Some(id) && map.contains_key("computed") {
+                return Some(value);
+            }
+            map.values().find_map(|child| find_node(child, id))
+        }
+        serde_json::Value::Array(items) => items.iter().find_map(|child| find_node(child, id)),
+        _ => None,
+    }
+}
+
+/// The node `id` of the shell's tree, if it is there.
+fn node_in_tree(shell: &Shell, id: &str) -> Option<serde_json::Value> {
+    let tree: serde_json::Value = serde_json::from_str(&stdout(&shell.inspect(&["tree", "--json"]))).expect("JSON");
+    find_node(&tree, id).cloned()
+}
+
+fn waits_for_picture(node: &serde_json::Value) -> bool {
+    node.get("waits_for_picture").and_then(serde_json::Value::as_bool).unwrap_or(false)
+}
+
+fn opacity_of(node: &serde_json::Value) -> f64 {
+    node["computed"]["opacity"].as_f64().expect("the node has an opacity")
+}
+
+fn width_of(node: &serde_json::Value) -> f64 {
+    node["bounds"]["w"].as_f64().expect("the node has a width")
+}
+
+#[test]
+fn a_starting_glide_waits_for_its_loading_picture_and_the_waiting_nodes_are_shown_so() {
+    for backend in BACKENDS {
+        let dir = scratch(&format!("waiting-{backend}"));
+        let fifo = dir.join("held.jpg");
+        let made = std::process::Command::new("mkfifo").arg(&fifo).status().expect("mkfifo runs");
+        assert!(made.success(), "{backend}: the FIFO is made");
+        let shell = Shell::start(&dir, WAITING_PICTURES, backend);
+        std::thread::sleep(Duration::from_millis(600));
+
+        // The FIFO is not written, so the pictures are still loading: the glides wait, and the nodes show their
+        // `starting` values.
+        let fade = node_in_tree(&shell, "fade").expect("fade is in the tree");
+        assert!(waits_for_picture(&fade), "{backend}: fade waits: {fade}");
+        assert_eq!(opacity_of(&fade), 0.0, "{backend}: fade shows its starting opacity: {fade}");
+        assert!(fade["animations"].as_array().is_none_or(Vec::is_empty), "{backend}: no glide runs: {fade}");
+        assert!(
+            fade["modifiers"].to_string().contains("starting"),
+            "{backend}: the starting modifier is active: {fade}"
+        );
+
+        let grow = node_in_tree(&shell, "grow").expect("grow is in the tree");
+        assert!(waits_for_picture(&grow), "{backend}: grow waits: {grow}");
+        assert_eq!(width_of(&grow), 0.0, "{backend}: grow is as wide as its starting width: {grow}");
+
+        let plain = node_in_tree(&shell, "plain").expect("plain is in the tree");
+        assert!(!waits_for_picture(&plain), "{backend}: plain has no picture of its own: {plain}");
+        assert_eq!(opacity_of(&plain), 1.0, "{backend}: plain glided to its opacity: {plain}");
+
+        let other = node_in_tree(&shell, "other").expect("other is in the tree");
+        assert!(waits_for_picture(&other), "{backend}: other waits: {other}");
+        assert_eq!(opacity_of(&other), 0.5, "{backend}: other shows its starting opacity: {other}");
+
+        // Nothing is ready, so the wait gives up (E0035): a waiting node is not idle.
+        let waited = shell.inspect(&["wait", "timeout=500"]);
+        assert!(!waited.status.success(), "{backend}: a waiting picture keeps the shell busy");
+        assert!(stderr_of(&waited).contains("E0035"), "{backend}: {}", stderr_of(&waited));
+
+        // A waiting node that leaves runs its `exiting` block and is gone after its time, without an error.
+        let hidden = shell.inspect(&["state.set", "path=Bar", "name=show_it", "value=false"]);
+        assert!(hidden.status.success(), "{backend}: {}", stderr_of(&hidden));
+        std::thread::sleep(Duration::from_millis(600));
+        assert!(node_in_tree(&shell, "fade").is_none(), "{backend}: fade is gone after its exit");
+        let log = shell.stderr();
+        assert!(!log.contains("error") && !log.contains("panicked"), "{backend}: no error on stderr: {log}");
+
+        // The FIFO is written: `grow` and `other` stop waiting and end at their own values.
+        let mut file = fs::OpenOptions::new().write(true).open(&fifo).expect("the worker reads the FIFO");
+        file.write_all(PICTURE_JPEG).expect("the picture is written");
+        drop(file);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while ["grow", "other"].iter().any(|id| node_in_tree(&shell, id).is_some_and(|node| waits_for_picture(&node))) {
+            assert!(Instant::now() < deadline, "{backend}: the pictures are ready once their file is written");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        std::thread::sleep(Duration::from_millis(600));
+        let grow = node_in_tree(&shell, "grow").expect("grow is in the tree");
+        assert_eq!(width_of(&grow), 60.0, "{backend}: grow ends at its own width: {grow}");
+        let other = node_in_tree(&shell, "other").expect("other is in the tree");
+        assert_eq!(opacity_of(&other), 1.0, "{backend}: other ends at its own opacity: {other}");
     }
 }
 

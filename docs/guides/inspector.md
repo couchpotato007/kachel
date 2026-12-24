@@ -27,6 +27,8 @@ of `examples/bar`: its `cmd` starts the shell, its `steps` file runs one request
   the focused node (or null for the surface root). An unknown modifier is `E0033`. In a `steps` file a line `key ARGS` is
   this method.
 - The scene marks the focused node with `"focused": true`; no other node carries the key.
+- A node whose `starting` glide waits for its loading picture (ADR 0091, #224) has `"waits_for_picture": true`; it
+  shows its `starting` values until the picture is ready or failed. `wait` does not answer meanwhile.
 - Popups are surfaces (the surfaces guide): `popup-N` with `kind`, `parent`, `position` and `grab` in the tree. A press
   on a surface (a `click`, or a `pointer` `down`) outside a grabbing popup dismisses it, and the reply gets `dismissed`:
   the names of the popups dismissed, in call order, and no press or `on_click` runs. `key` with `Escape` on a popup
