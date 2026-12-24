@@ -1,8 +1,0 @@
-
-running 3 tests
-test a_kachel_effect_with_margin_draws_the_same_area_as_its_wgsl_twin ... ok
-test a_kachel_shader_draws_the_same_picture_as_its_wgsl_file ... ok
-test a_kachel_test_of_the_shader_matches_the_picture_at_three_pixels ... ok
-
-test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.50s
-

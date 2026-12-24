@@ -1,7 +1,0 @@
-
-running 2 tests
-test every_embedded_package_and_pub_item_has_a_doc_comment ... ok
-test every_doc_example_runs_on_both_backends_with_its_output ... ok
-
-test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.47s
-
