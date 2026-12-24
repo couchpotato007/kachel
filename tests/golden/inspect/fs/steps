@@ -1,3 +1,14 @@
+# The fake clock is held: the callbacks of the startup writes and the sources run after an advance (100 ms each).
+start_advance: advance 100ms
 logs: inspect --socket {socket} --json logs
 log: inspect --socket {socket} --json fake.log service=fs
 tree: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+# The sources before any click, and the program's writes after it: `go` (0/0/5) writes the files, `close` (0/0/6) ends `inner`.
+before: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+click_go: inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/5
+advance_go: advance 100ms
+after: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+fake_after: inspect --socket {socket} --json fake.log service=fs
+click_close: inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/6
+advance_close: advance 100ms
+closed: inspect --socket {socket} --json tree surface=bar-HEADLESS-1

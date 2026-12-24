@@ -1,0 +1,38 @@
+std/fs: Small text files: read one directly, write one without leaving half a file, and the usual directories of the user. A path
+starts with `/`, or with `~/` for the home directory.
+
+fn read(path: string): Result[string, string]
+  The text of the file at `path`, read now. An error for a file that is missing, unreadable, not UTF-8 or longer than 1 MiB.
+  Read a file when the program starts or in a handler; in a binding or `derived` value it is an error (E0510).
+
+fn watch(path: string): Result[string, string]
+  A source of the text of the file at `path`: it follows the file when it is written, replaced, deleted or made again. An
+  error as for `read`; a file that is missing is picked up when it appears. A file is read when its writer closes it.
+
+enum Kind
+  What an entry of a directory is: a file, a directory, or something else (a pipe, a link that points nowhere).
+
+type Entry = {name: string, kind: Kind, modified: Time}
+  An entry of a directory: its name without the path, what it is, and when it was changed last. A link is what it points to.
+
+fn list(path: string): Result[[Entry], string]
+  A source of the entries of the directory at `path`, sorted by name, hidden ones too. It follows the directory; an error if
+  it is missing or cannot be read, until it can.
+
+fn write(path: string, text: string, callback: fn(Result[(), string]) -> ()): ()
+  An action: writes `text` as the file at `path`, makes the directories that are missing, and calls `callback` with the
+  result as a handler. A reader sees the old text or the new one, never a part. The text has at most 1 MiB. Not allowed in a
+  binding or `derived` value (E0510).
+
+fn state_dir(): string
+  The directory for what a program remembers between runs: `$XDG_STATE_HOME`, else `~/.local/state`.
+
+fn config_dir(): string
+  The directory for the settings of the user: `$XDG_CONFIG_HOME`, else `~/.config`.
+
+fn cache_dir(): string
+  The directory for what can be made again: `$XDG_CACHE_HOME`, else `~/.cache`.
+
+fn home_dir(): string
+  The home directory of the user.
+

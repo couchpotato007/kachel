@@ -1,6 +1,7 @@
 //! The typed IR: lowering from the checked model (`lower`) and a tree-walking interpreter (`run`).
 
 mod event;
+mod follow;
 mod fs;
 mod interp;
 pub use interp::{shorten_overflow, MAX_DEPTH};

@@ -4,6 +4,7 @@
 //! here once.
 
 use crate::event::{Action, ProcKind};
+use crate::follow::What;
 use crate::fs::UserDir;
 use crate::interp::{show_nested_of, show_of, word_of, SessionState};
 use crate::shell::{Anchor, Watcher};
@@ -248,7 +249,8 @@ pub fn shell_op<H: ServiceHost>(
     }
 }
 
-/// The operations of `std/fs` (ADR 0093). A read and a write are errors inside a binding (E0510): the read would go stale there.
+/// The operations of `std/fs` (ADR 0093). A read and a write are errors inside a binding (E0510): the read would go stale
+/// there. `watch` and `list` are sources, identified like `time.now`.
 pub fn fs_op<H: ServiceHost>(
     h: &mut H,
     caller: Caller<'_>,
@@ -274,10 +276,31 @@ pub fn fs_op<H: ServiceHost>(
                 return Err(panic);
             }
             let callback = args.pop().expect("three arguments");
-            let written = h.state().sched.borrow_mut().files.write(text(&args[0]), text(&args[1]));
+            let written = {
+                let mut sched = h.state().sched.borrow_mut();
+                let now = sched.now_ms();
+                let written = sched.files.write(text(&args[0]), text(&args[1]), now);
+                sched.wrote_file();
+                written
+            };
             let value = string(&written.err().unwrap_or_default());
             h.state().sched.borrow_mut().schedule(0, Action::Answer { callback, value, span });
             Ok(words::owned_unit())
+        }
+        FsOp::Watch | FsOp::List => {
+            let cell = match open_source(h, caller, &args, span) {
+                Some(cell) => cell,
+                None => {
+                    let (what, name) = if op == FsOp::Watch { (What::Text, "watch") } else { (What::Entries, "list") };
+                    let signals = h.state().signals.clone();
+                    let cell =
+                        h.state().sched.borrow_mut().follow_path(what, text(&args[0]), |first| signals.cell(first));
+                    let name = format!("source fs.{name}({})", show_nested_of(&args[0]));
+                    record_source(h, caller, args, span, name, cell);
+                    cell
+                }
+            };
+            read_source(h, cell)
         }
         FsOp::Dir => {
             let dir = UserDir::from_tag(args[0].words()[0] as i64);

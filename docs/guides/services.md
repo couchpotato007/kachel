@@ -142,6 +142,51 @@ The example is checked, not run: the checked examples of this guide run without 
 `--fake fs=DIR` (for `run` and `render`) gives the files of a directory `DIR` that stands for `/`; the home directory is
 `/home/user` there. Writes stay in memory, later reads see them, and each write is recorded with `--fake-log FILE` as
 `{"WriteFile": {"path", "text"}}`; `fake.log service=fs` in the inspector gives the same lines. `DIR` itself is not changed.
+
+`fs.watch(path)` and `fs.list(path)` are sources (ADR 0093): a binding reads them like `time.now`, and they update when the
+file or the directory changes. Use `watch` for a file that another program writes and the shell shows (a setting, a state),
+and `read` for a file that is read once, at the start or in a handler. A file is read when its writer closes it, at most
+every 100 ms; a missing file is `Err` until it appears, and a file that is deleted and made again is picked up. `list`
+gives `Entry` values (`{name, kind, modified}`, `kind` is `File`, `Dir` or `Other`), sorted by name, hidden ones too; a
+link is what it points to. Both follow links, and a missing directory is picked up when it appears. The example lists the
+pictures of a directory, filtered by the end of the name and newest first:
+
+```kachel check
+import "kachel/shell"
+import "std/fs"
+import "std/array"
+import "std/str"
+
+fn is_picture(e: fs.Entry): bool
+  e.kind == fs.File and str.ends_with(e.name, ".png")
+end
+
+fn name_of(p: (Time, string)): string
+  let (_, name) = p
+  name
+end
+
+fn newest_first(entries: [fs.Entry]): [string]
+  let timed = array.map(array.filter(entries, is_picture), fn(e) (e.modified, e.name) end)
+  array.map(array.reverse(sort(timed)), fn(p) name_of(p) end)
+end
+
+-- The names of the pictures of `dir`, newest first.
+pub fn pictures(dir: string): [string]
+  match fs.list(dir)
+    Ok(entries) => newest_first(entries)
+    Err(_) => []
+  end
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 30px}, Text { text = show(pictures("~/Pictures")) })
+end
+```
+
+Under `--fake fs=DIR` the files of `DIR` have the time 1970-01-01, and the files the program writes have the fake time of the
+run, so a golden test can check them.
+
 Reference: `kachel doc std/fs`.
 
 ## kachel/niri

@@ -18,3 +18,21 @@ step:logs . entries[9].text = "write failed: cannot write ~/.local/state/demo: i
 step:logs . entries[10] = absent
 # The fake log has the one write, in the shape of ADR 0093.
 step:log . . = [{"WriteFile":{"path":"/home/user/.local/state/demo/sub/new.txt","text":"made"}}]
+# Before the click: the file of `note` is read, `late` is missing (an error with the path as written), and `listing` has the
+# file and the directory of the disk, both at the fake time 1970-01-01. `nodir` is an error too. The sources name their paths.
+step:before #note props.text = "one"
+step:before #note bindings.text = ["source fs.watch(\"~/note\")"]
+step:before #late props.text = "err: cannot read ~/late: there is no such file"
+step:before #listing props.text = "Ok([{kind = File, modified = 1970-01-01T00:00:00Z, name = \"a.png\"}, {kind = Dir, modified = 1970-01-01T00:00:00Z, name = \"sub\"}])"
+step:before #nodir props.text = "Err(\"cannot list ~/nodir: there is no such directory\")"
+step:before #inner props.text = "inner"
+# After `go`: `note` has the new text and `late` (missing before) has its text; `listing` has `new.txt`, written by the program at
+# the fake time 2026-12-19T10:00:00Z (the clock of clock.json), between the other two.
+step:after #note props.text = "two"
+step:after #late props.text = "now"
+step:after #listing props.text = "Ok([{kind = File, modified = 1970-01-01T00:00:00Z, name = \"a.png\"}, {kind = File, modified = 2026-12-19T10:00:00.100Z, name = \"new.txt\"}, {kind = Dir, modified = 1970-01-01T00:00:00Z, name = \"sub\"}])"
+# The fake log has the startup write and the three writes of `go`, in order.
+step:fake_after . . = [{"WriteFile":{"path":"/home/user/.local/state/demo/sub/new.txt","text":"made"}},{"WriteFile":{"path":"/home/user/note","text":"two"}},{"WriteFile":{"path":"/home/user/late","text":"now"}},{"WriteFile":{"path":"/home/user/inbox/new.txt","text":"fresh"}}]
+# `close` ends the branch of `inner`: its node is gone, and the source it had is no longer named by the tree (`note` still is).
+step:closed #inner . = absent
+step:closed #note bindings.text = ["source fs.watch(\"~/note\")"]
