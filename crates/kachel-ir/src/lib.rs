@@ -1,6 +1,7 @@
 //! The typed IR: lowering from the checked model (`lower`) and a tree-walking interpreter (`run`).
 
 mod event;
+mod fs;
 mod interp;
 pub use interp::{shorten_overflow, MAX_DEPTH};
 mod json;
@@ -32,7 +33,8 @@ mod verify_tests;
 
 use std::rc::Rc;
 
-pub use event::{parse_fake_time, run_program, Clock, DetachedSession, Fake, Runtime};
+pub use event::{parse_fake_time, run_program, Clock, DetachedSession, Fake, Runtime, ServiceFakes};
+pub use fs::FakeFs;
 pub use interp::{
     call_from_compiled, run, Declared, ElementValue, Evaluator, Frame, Panic, Region, Session, SessionState, ROOT_OWNER,
 };

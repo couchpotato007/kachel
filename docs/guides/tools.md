@@ -55,6 +55,7 @@ running look stays (ADR 0079).
 - The JIT keeps its compiled code across reloads: a reload compiles only the functions whose keys are new or changed
   (`reload.status` `"compiled"`).
 - The fake clock and the fake niri (`--fake`) go on across a reload: the virtual time and the scripted events continue.
+- The fake files (`--fake fs=DIR`) go on across a reload too: a write before the reload is read after it.
 - The pictures that are read or failed are kept across a reload; a picture being read is read again.
 - `kachel inspect ... reload.status` gives `{"generation", "pending", "ok", "diagnostics", "ms", "compiled"}`: `ms` is
   the time of the last reload (from the debounce to the start of the new `main`), `compiled` the instances it compiled

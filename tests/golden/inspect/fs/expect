@@ -1,0 +1,20 @@
+# The four directories of the fake are fixed paths: `disk` stands for `/`, and home is `/home/user`.
+step:logs . entries[0].text = "state: /home/user/.local/state"
+step:logs . entries[1].text = "config: /home/user/.config"
+step:logs . entries[2].text = "cache: /home/user/.cache"
+step:logs . entries[3].text = "home: /home/user"
+# A file that is there is read: `Ok("dark")`. The state `choice` has the text of the file from the start.
+step:logs . entries[4].text = "Ok(\"dark\")"
+step:tree #choice props.text = "dark"
+# A missing file is `Err` with the path as the program wrote it; a directory is `Err` too.
+step:logs . entries[5].text = "Err(\"cannot read /home/user/nothere: there is no such file\")"
+step:logs . entries[6].text = "Err(\"cannot read ~/.local/state/demo: it is a directory\")"
+# A relative path is refused.
+step:logs . entries[7].text = "Err(\"cannot read choice: the path must start with / or ~/\")"
+# The write makes `sub`, its callback is `Ok` as a handler, and a read in that handler sees the new text.
+step:logs . entries[8].text = "written: Ok(\"made\")"
+# A write to a directory is `Err` in the callback, and nothing is written.
+step:logs . entries[9].text = "write failed: cannot write ~/.local/state/demo: it is a directory"
+step:logs . entries[10] = absent
+# The fake log has the one write, in the shape of ADR 0093.
+step:log . . = [{"WriteFile":{"path":"/home/user/.local/state/demo/sub/new.txt","text":"made"}}]

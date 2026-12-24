@@ -960,6 +960,37 @@ fn scripted_niri_events_and_the_fake_log_go_on_across_a_reload(backend: &str) {
     );
 }
 
+/// A program of `--fake fs=DIR` (ADR 0093): each generation prints what it reads first, then writes `one` to a note.
+const FS_NOTE: &str = r#"import "kachel/shell"
+import "std/fs"
+
+pub fn main()
+  print(fs.read("~/note.txt"))
+  fs.write("~/note.txt", "one", fn(r) end)
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 30px}, Text { text = "note" })
+end
+"#;
+
+/// The fake files go on across a reload (ADR 0093, ADR 0053, point 1): the write of the first generation is read by the
+/// second one, and the fake log keeps both writes.
+fn a_write_before_a_reload_is_read_after_it(backend: &str) {
+    let dir = scratch("fs_across", backend);
+    fs::create_dir_all(dir.join("disk")).expect("the directory of the fake files");
+    let shell = Shell::start_with(&dir, FS_NOTE, backend, &["--fake", "fs=disk"]);
+    shell.call("clock.advance", json!({"by": 1000}));
+    let first = shell.call("logs", json!({}));
+    assert!(first.to_string().contains("Err("), "the first generation finds no note: {first}");
+
+    shell.reload_after(&format!("{FS_NOTE}-- an edit\n"));
+    assert_eq!(shell.status()["generation"], 2, "the reload ran");
+    shell.call("clock.advance", json!({"by": 1000}));
+
+    let logs = shell.call("logs", json!({}));
+    assert!(logs.to_string().contains(r#"Ok(\"one\")"#), "the second generation reads the note of the first: {logs}");
+    let log = shell.call("fake.log", json!({"service": "fs"}));
+    assert_eq!(log.as_array().map(Vec::len), Some(2), "both writes are in the fake log: {log}");
+}
+
 /// A reload from a program the JIT compiles to one it refuses keeps the state: the generation runs on the interpreter, and
 /// its W0011 warning is printed (ADR 0059, point 2). The state of a generation is carried across the engine switch.
 #[test]
@@ -1485,6 +1516,7 @@ on_both_backends!(
     virtual_time_goes_on_across_a_reload,
     a_reload_of_one_file_of_the_example_bar_is_fast,
     scripted_niri_events_and_the_fake_log_go_on_across_a_reload,
+    a_write_before_a_reload_is_read_after_it,
     a_reload_compiles_only_what_the_edit_changes,
     a_shader_added_by_an_edit_is_shown_after_the_reload,
     a_shader_file_edit_shows_the_new_look_and_keeps_the_state,

@@ -321,7 +321,7 @@ M1 (normative): built-ins `print`, `show`, `assert`, `panic`, `len`, `append`, `
 tickets and documented in `docs/LANGUAGE.md`.
 
 M2 (normative): `std/json` (encode and decode for `serde` types), `std/re` (regular expressions), `std/time`,
-`std/proc` (section 9.3).
+`std/proc` (section 9.3), `std/fs` (ADR 0093).
 
 M10 (normative): `std/color` (`mix`, `opacity`, `lighter`, `darker` and `parse`, ADR 0092).
 

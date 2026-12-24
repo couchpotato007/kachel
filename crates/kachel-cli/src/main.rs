@@ -10,7 +10,9 @@ use kachel_diag::registry;
 use kachel_diag::{
     report_to_json, report_to_text, span_of, to_json_line, Diagnostic, Edit, Label, Pos, Report, Severity, Span,
 };
-use kachel_ir::{lower, parse_fake_niri, run, Clock, Fake, FakeNiri, FnId, Panic, Program, Runtime};
+use kachel_ir::{
+    lower, parse_fake_niri, run, Clock, Fake, FakeFs, FakeNiri, FnId, Panic, Program, Runtime, ServiceFakes,
+};
 use kachel_sema::complete::Completion;
 use kachel_sema::query::{self, Definition, FileRef, Query, Reference, Symbol, TypeAt};
 use kachel_sema::rename::RenameEdit;
@@ -783,8 +785,8 @@ impl ShellRun {
 /// output of its own (ADR 0030), unless `NIRI_SOCKET` names a real niri.
 fn fakes_of(run: &ShellRun) -> Result<Fakes, Box<Diagnostic>> {
     let mut fakes = fake_options(&run.fake_args, run.fake_log.as_deref(), None)?;
-    if run.headless && fakes.niri.is_none() && std::env::var_os("NIRI_SOCKET").is_none() {
-        fakes.niri = Some(headless_outputs());
+    if run.headless && fakes.services.niri.is_none() && std::env::var_os("NIRI_SOCKET").is_none() {
+        fakes.services.niri = Some(headless_outputs());
     }
     Ok(fakes)
 }
@@ -942,11 +944,11 @@ fn run_generation<B: SurfaceBackend>(
     let runtime = match compiled {
         Some(compiled) => {
             compiled_count = Some(compiled.compiled_instances());
-            Runtime::with_evaluator(program, fakes.clock, fakes.niri, move |state| {
+            Runtime::with_evaluator(program, fakes.clock, fakes.services, move |state| {
                 Box::new(kachel_jit::JitEvaluator::new(compiled, program, out, state))
             })
         }
-        None => Runtime::with_niri(program, out, fakes.clock, fakes.niri),
+        None => Runtime::with_niri(program, out, fakes.clock, fakes.services),
     };
     let mut runtime = match runtime {
         Ok(runtime) => runtime,
@@ -988,12 +990,12 @@ fn run_generation<B: SurfaceBackend>(
     if let Some(next) = shell.take_reloaded() {
         let refused = shell.refused();
         let (render, carry) = shell.into_parts();
-        let (clock, niri) = runtime.take_fakes();
+        let (clock, services) = runtime.take_fakes();
         return Generation::Reloaded {
             program: next,
             render,
             carry: Box::new(carry),
-            fakes: Box::new(Fakes { clock, niri }),
+            fakes: Box::new(Fakes { clock, services }),
             panics,
             refused,
         };
@@ -1087,10 +1089,10 @@ fn headless_outputs() -> FakeNiri {
     }
 }
 
-/// The fakes of a run: its clock (ADR 0025) and its fake niri service (ADR 0027).
+/// The fakes of a run: its clock (ADR 0025) and its services (ADR 0027, ADR 0093).
 struct Fakes {
     clock: Clock,
-    niri: Option<FakeNiri>,
+    services: ServiceFakes,
 }
 
 /// The fakes of the `--fake SERVICE=FILE` options, with `--fake-log FILE` (the actions of the fake niri) and `--advance MS`
@@ -1100,6 +1102,7 @@ struct Fakes {
 fn fake_options(fakes: &[String], log: Option<&str>, advance: Option<i64>) -> Result<Fakes, Box<Diagnostic>> {
     let mut clock = Clock::Real;
     let mut niri = None;
+    let mut fs = None;
     for fake in fakes {
         let Some((service, file)) = fake.split_once('=') else {
             return Err(Box::new(driver_error("E0010", format!("`--fake` takes SERVICE=FILE, found `{fake}`"), fake)));
@@ -1120,6 +1123,14 @@ fn fake_options(fakes: &[String], log: Option<&str>, advance: Option<i64>) -> Re
                     .map_err(|message| Box::new(driver_error("E0513", message, file)))?;
                 niri = Some(FakeNiri { file: parsed, log: None, recorded: Vec::new() });
             }
+            "fs" => {
+                let dir = PathBuf::from(file);
+                if !dir.is_dir() {
+                    let message = "`--fake fs=DIR` needs a directory, which stands for `/`".to_string();
+                    return Err(Box::new(driver_error("E0010", message, file)));
+                }
+                fs = Some(FakeFs { dir, ..FakeFs::default() });
+            }
             _ => {
                 return Err(Box::new(driver_error(
                     "E0010",
@@ -1130,11 +1141,15 @@ fn fake_options(fakes: &[String], log: Option<&str>, advance: Option<i64>) -> Re
         }
     }
     if let Some(log) = log {
-        match niri.as_mut() {
-            Some(fake) => fake.log = Some(PathBuf::from(log)),
-            None => {
-                return Err(Box::new(driver_error("E0010", "`--fake-log` needs `--fake niri=FILE`".into(), log)));
-            }
+        if niri.is_none() && fs.is_none() {
+            let message = "`--fake-log` needs `--fake niri=FILE` or `--fake fs=DIR`".into();
+            return Err(Box::new(driver_error("E0010", message, log)));
+        }
+        if let Some(fake) = &mut niri {
+            fake.log = Some(PathBuf::from(log));
+        }
+        if let Some(fake) = &mut fs {
+            fake.log = Some(PathBuf::from(log));
         }
     }
     if let Some(ms) = advance {
@@ -1143,7 +1158,7 @@ fn fake_options(fakes: &[String], log: Option<&str>, advance: Option<i64>) -> Re
             Clock::Real => Clock::Fake(Fake { start: 0, until: ms, zone: None }),
         };
     }
-    Ok(Fakes { clock, niri })
+    Ok(Fakes { clock, services: ServiceFakes { niri, fs } })
 }
 
 /// `kachel render PATH --component Name [--backend=jit|interp|both] [--props JSON] [--state PATH.NAME=JSON]... --size WxH
@@ -1444,7 +1459,7 @@ fn render_once(
         settle: request.settle,
         reduced: kachel_ui::reduced_from_env(),
     };
-    let (clock, niri) = (fakes.clock, fakes.niri);
+    let (clock, services) = (fakes.clock, fakes.services);
     let rendered = match compiled {
         None => kachel_ui::render(
             program,
@@ -1454,7 +1469,7 @@ fn render_once(
             &request.states,
             request.size,
             options,
-            move |program| Runtime::with_niri(program, output, clock, niri),
+            move |program| Runtime::with_niri(program, output, clock, services),
         ),
         Some(compiled) => kachel_ui::render(
             program,
@@ -1465,7 +1480,7 @@ fn render_once(
             request.size,
             options,
             move |program| {
-                Runtime::with_evaluator(program, clock, niri, move |state| {
+                Runtime::with_evaluator(program, clock, services, move |state| {
                     Box::new(kachel_jit::JitEvaluator::new(compiled, program, output, state))
                 })
             },

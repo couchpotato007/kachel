@@ -191,8 +191,8 @@ Corrected: write the time as RFC 3339, with a zone.
 E0010: there is no fake for the service `dbus`
 
 `--fake SERVICE=FILE` gives the fake of a built-in service, which runs from a file instead of the real system
-(ADR 0025, ADR 0027). The fakes are `time` and `niri`. The option must have the form SERVICE=FILE, and
-`--fake-log` needs `--fake niri=FILE`.
+(ADR 0025, ADR 0027). The fakes are `time`, `niri` and `fs` (ADR 0093), where `fs=DIR` names a directory that stands for
+`/`. The option must have the form SERVICE=FILE, and `--fake-log` needs `--fake niri=FILE` or `--fake fs=DIR`.
 
 Wrong: `dbus` has no fake.
 
@@ -2019,6 +2019,10 @@ A binding of an element prop, a `derived` value and a `for` key are computed whe
 write a `state`: the write would change the value that is being read. The message gives where the write is. The
 component whose tree needed the value is replaced by an error node, and the panic is reported with this code (ADR 0023,
 ADR 0024).
+
+The same holds for `std/fs` (ADR 0093): `fs.write` is an action and is refused there, and `fs.read` is refused because a
+direct read in a binding or `derived` value would keep the text of the first run and not follow the file. Read the file in
+`main`, in a handler or in the initial value of a `state`.
 
 Wrong: the `derived` value `d` writes `n` through `bump`.
 

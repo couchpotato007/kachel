@@ -1,0 +1,38 @@
+-- std/fs under `--fake fs=disk`: `disk` stands for `/`, and the user directories are `/home/user` and below. Reads see the
+-- files of `disk`; writes stay in memory, later reads see them, and each write is in the fake log. Each result is printed.
+import "kachel/shell"
+import "std/fs"
+
+-- The first value is read from a file when the program starts.
+state choice = remembered()
+
+fn remembered(): string
+  match fs.read("~/.local/state/demo/choice")
+    Ok(text) => text
+    Err(e) => "none ({e})"
+  end
+end
+
+pub fn main()
+  print("state: {fs.state_dir()}")
+  print("config: {fs.config_dir()}")
+  print("cache: {fs.cache_dir()}")
+  print("home: {fs.home_dir()}")
+  print(fs.read("~/.local/state/demo/choice"))
+  print(fs.read("/home/user/nothere"))
+  print(fs.read("~/.local/state/demo"))
+  print(fs.read("choice"))
+  fs.write("~/.local/state/demo/sub/new.txt", "made", fn(r)
+    match r
+      Ok(_) => print("written: {fs.read("~/.local/state/demo/sub/new.txt")}")
+      Err(e) => print("write failed: {e}")
+    end
+  end)
+  fs.write("~/.local/state/demo", "x", fn(r)
+    match r
+      Ok(_) => print("written")
+      Err(e) => print("write failed: {e}")
+    end
+  end)
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 30px}, Text { id = "choice", text = choice })
+end

@@ -1,6 +1,6 @@
 # Services
 
-Connections to the outside: `std/json`, `std/re`, `std/time`, `std/proc` and `kachel/niri`.
+Connections to the outside: `std/json`, `std/re`, `std/time`, `std/proc`, `std/fs` and `kachel/niri`.
 
 ## std/json and serde
 
@@ -104,6 +104,45 @@ started
 
 Under `--fake time` the clock waits while a child runs; children still running at the end are killed.
 Reference: `kachel doc std/proc`.
+
+## Files (`std/fs`)
+
+`fs.read(path)` reads a small text file now: `Ok(text)`, or `Err` for a file that is missing, a directory, not UTF-8 or
+longer than 1 MiB. A path starts with `/`, or with `~/` for the home directory (ADR 0093). `fs.write(path, text, callback)`
+is an action: it makes the missing directories, replaces the file without leaving half of it, and calls `callback` with
+`Ok(())` or `Err(text)` as a handler. `fs.state_dir()`, `fs.config_dir()`, `fs.cache_dir()` and `fs.home_dir()` give the
+directories of the user, following `$XDG_STATE_HOME` and its neighbours.
+
+A read in a binding or `derived` value is `E0510`, and so is a write there: read the file in `main`, in a handler or in
+the first value of a `state`.
+
+```kachel check
+import "std/fs"
+
+state choice = remembered()
+
+fn remembered(): string
+  match fs.read("~/.local/state/demo/choice")
+    Ok(text) => text
+    Err(_) => "none"
+  end
+end
+
+pub fn save(text: string)
+  fs.write("~/.local/state/demo/choice", text, fn(r)
+    match r
+      Ok(_) => print("saved")
+      Err(e) => print(e)
+    end
+  end)
+end
+```
+
+The example is checked, not run: the checked examples of this guide run without a fake, and a run would write the real home.
+`--fake fs=DIR` (for `run` and `render`) gives the files of a directory `DIR` that stands for `/`; the home directory is
+`/home/user` there. Writes stay in memory, later reads see them, and each write is recorded with `--fake-log FILE` as
+`{"WriteFile": {"path", "text"}}`; `fake.log service=fs` in the inspector gives the same lines. `DIR` itself is not changed.
+Reference: `kachel doc std/fs`.
 
 ## kachel/niri
 

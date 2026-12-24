@@ -2,6 +2,8 @@
 
 Date: 2026-12-19 · Status: accepted (decided by the user)
 
+Amended by ADR 0093: `fs.read` reads a small file directly (point 4 has this exception).
+
 ## Context
 The value of a shell lies in its connections to the system (niri, D-Bus services, PipeWire, CLI tools). Writing all of
 them in the language would need a C FFI with pointers, layout control and callbacks: the complexity the language must

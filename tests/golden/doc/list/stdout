@@ -3,6 +3,7 @@ kachel/palette  The Tailwind v3 palette as `Color` constants (ADR 0076).
 kachel/shell    The surfaces of a shell: bars on the outputs, anchored to an edge.
 std/array       Functions on arrays: lookups, transforms, folds, sorting and sums.
 std/color       Colors made from other colors: `mix`, `opacity`, `lighter`, `darker`, and `parse` for a color written as text.
+std/fs          Small text files: read one directly, write one without leaving half a file, and the usual directories of the user.
 std/json        Encoding and decoding of `serde` values as JSON.
 std/map         The operations of `Map[k, v]`: lookups, updates, and the keys and values in insertion order.
 std/math        Constants and functions on numbers: `pi`, `e`, the float functions, `abs`, `clamp` and the wrapping integer arithmetic.
