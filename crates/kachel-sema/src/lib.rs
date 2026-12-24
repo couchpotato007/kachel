@@ -373,8 +373,8 @@ enum State {
     Done,
 }
 
-/// Parses, resolves and type-checks the packages of the arguments and everything they import. A
-/// package with syntax errors is not type-checked, and neither is a package that imports one.
+/// Parses, resolves and type-checks the packages of the arguments and everything they import, also after syntax errors
+/// (ADR 0087): where the parser could not go on, the tree has an error node.
 pub fn analyze(args: &[Arg]) -> io::Result<Analysis> {
     analyze_with(args, Policy::Machine)
 }
@@ -474,14 +474,11 @@ fn analyze_roots(args: &[Arg], std_roots: &[&str], policy: Policy, overlay: &Ove
     };
     let mut bases = vec![0; pkgs.len()];
     let mut total = 0;
-    for &p in order.iter().filter(|&&p| pkgs[p].syntax.is_empty()) {
+    for &p in &order {
         bases[p] = total;
         total += package_items(p);
     }
     for &p in &order {
-        if !pkgs[p].syntax.is_empty() {
-            continue;
-        }
         let item_base = bases[p];
         let item_count: usize = pkgs[p].asts.iter().map(|a| a.items.len()).sum();
         let intrinsics: Vec<check::IntrinsicIn> = kachel_std::intrinsics_of(&pkgs[p].name)
@@ -529,6 +526,7 @@ fn analyze_roots(args: &[Arg], std_roots: &[&str], policy: Policy, overlay: &Ove
         let out = check::check_package(&check::PackageIn {
             files: &package.files,
             asts: &package.asts,
+            syntax_errors: !package.syntax.is_empty(),
             node_count: package.node_count,
             imports,
             exports: &exports,

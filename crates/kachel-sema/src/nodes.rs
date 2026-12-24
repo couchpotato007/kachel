@@ -92,7 +92,7 @@ fn visit_pattern<'a>(p: &'a Pattern, f: &mut NodeVisitor<'_, 'a>) {
                 visit_pattern(a, f);
             }
         }
-        Pattern::Wild { .. } | Pattern::Bind { .. } | Pattern::Lit { .. } => {}
+        Pattern::Error { .. } | Pattern::Wild { .. } | Pattern::Bind { .. } | Pattern::Lit { .. } => {}
     }
 }
 
@@ -122,7 +122,7 @@ fn visit_expr<'a>(e: &'a Expr, f: &mut NodeVisitor<'_, 'a>) {
                 }
             }
         }
-        ExprKind::Tuple(items) | ExprKind::Array(items) => {
+        ExprKind::Error(items) | ExprKind::Tuple(items) | ExprKind::Array(items) => {
             for i in items {
                 visit_expr(i, f);
             }

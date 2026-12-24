@@ -1,0 +1,9 @@
+-- An operand that is missing. The other one is checked if the operator tells what it must be.
+fn operator(x: int): int
+  let y = x +
+  let z = true + 
+  let two = x * * 2
+  let text: string = x >
+  let bad: int = "operator"
+  y + z + two
+end

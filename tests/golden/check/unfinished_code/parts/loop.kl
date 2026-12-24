@@ -1,0 +1,17 @@
+-- Each loop has an unfinished head, and its body is checked.
+fn loops(xs: [int]): int
+  var sum = 0
+  for x in
+    sum = sum + "in"
+  end
+  for in xs do
+    sum = sum + "for"
+  end
+  for x in xs
+    sum = sum + "x"
+  end
+  while sum < do
+    sum += "while"
+  end
+  sum
+end

@@ -1,0 +1,22 @@
+-- The functions that `uses.kl` calls with wrong types. A label names the file when it is not the one of the error; the
+-- positions of this file lie behind the end of the other one.
+--
+-- An annotation, a constraint of a body without annotations, and the name of a function that is no shader for a paint
+-- are the places a label can point to. Before #205 such a label was looked up in the file of the error: it was at a wrong
+-- place, or the check ended with a panic when that file was too short.
+
+fn add(a: int, b: int): int
+  a + b
+end
+
+fn inferred(x)
+  x + 1
+end
+
+fn glow(input): Vec4
+  input.content(input.pos)
+end
+
+fn number(input): int
+  1
+end

@@ -64,6 +64,9 @@ fn ptrs_of(ty: &Ty, decls: &dyn Decls) -> Vec<bool> {
         Ty::Record(_, Some(_)) => {
             panic!("kachel-rt: a record with an open row has no layout (a type variable is a bug)")
         }
+        Ty::Error => {
+            panic!("kachel-rt: the type of an error node has no layout (a program with a syntax error does not run)")
+        }
         Ty::Var(_) => panic!("kachel-rt: a type variable has no layout (a type variable is a bug)"),
         // An element or a control-flow region is an opaque object (ADR 0036, "Signals and UI").
         Ty::Element => vec![true],

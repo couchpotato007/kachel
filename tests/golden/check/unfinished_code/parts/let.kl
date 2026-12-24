@@ -1,0 +1,22 @@
+-- The names of unfinished declarations are declared; those in skipped text are not undefined.
+fn names(x: int): int
+  let
+  let a
+  let b =
+  let c: = 4
+  let (d, = (1, 2)
+  var e
+  let bad: int = "let"
+  let f + g = 1
+  a + b + c + d + e + f + g
+end
+
+-- A name that no skipped text has is reported.
+fn unknown_name(): int
+  let y = (1 +
+  let z = 2
+  unknown
+end
+
+let top = 5 +
+let next: int = "top"

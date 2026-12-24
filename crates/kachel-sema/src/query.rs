@@ -1,7 +1,7 @@
 //! The queries of `kachel query` (SPEC 11.1, ADR 0010): the type at a position, the symbols of packages, the
 //! definition of a name and its references. They are functions over the `Analysis` of a project; the CLI parses the
-//! arguments and prints the results. Queries work on the packages that were checked, so a project with errors
-//! still answers for the packages without syntax errors.
+//! arguments and prints the results. A project with errors still answers, also in a
+//! package with a syntax error (ADR 0087).
 
 use crate::elements::{element_props, PropTy};
 use crate::nodes::{visit_item, visit_test, Node};
