@@ -277,7 +277,13 @@ fn run_command(args: RunArgs) -> ExitCode {
             return Some(run_main_both(&program, main, &run.project, run.json));
         }
         let stdout = std::io::stdout();
-        let mut out = BufWriter::new(stdout.lock());
+        // A shell runs until it is stopped, often by a signal: its output is written line by line, or `print` would be seen
+        // late or never (#230). Any other program ends by itself and may print a lot: its output is buffered.
+        let mut out: Box<dyn Write> = if program.components.is_empty() {
+            Box::new(BufWriter::new(stdout.lock()))
+        } else {
+            Box::new(stdout.lock())
+        };
         let end = if headless {
             run_shell(program, &mut out, &run, Render::here(Headless::default(), &render_settings()), backend)
         } else if display {

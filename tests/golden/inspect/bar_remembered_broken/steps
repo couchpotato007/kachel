@@ -1,0 +1,6 @@
+# Both remembered files cannot be used: the default theme (Catppuccin Mocha, dark, Mauve) and no picture. The two notes that
+# name the files are on stdout, which a step does not read (see the Rust test beside this case).
+start_state: inspect --socket {socket} --json state.get path=theme
+start_wallpaper: inspect --socket {socket} --json state.get path=wallpaper
+start_tree: inspect --socket {socket} --json tree surface=bar-DP-1
+start_bg: inspect --socket {socket} --json tree surface=background-DP-1

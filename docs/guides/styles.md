@@ -656,7 +656,7 @@ end
 ## Colors and themes
 
 `kachel/palette` has the Tailwind v3 palette as `Color` constants (`p.slate_800`, `p.white`, `p.transparent`). A theme is an
-ordinary package of constants, functions and components; there is no theme mechanism.
+ordinary package with a `state` for the choice and a `derived` value for the colors: see the `theming` guide.
 
 ```kachel run
 import "kachel/palette" as p

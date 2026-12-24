@@ -1,0 +1,13 @@
+# Both remembered files cannot be used (`theme.json` is cut off, `wallpaper.json` has no path): the default theme
+# (Catppuccin Mocha, dark, Mauve) and no picture. The two notes that name the files are on stdout of the shell, which the
+# Rust test `remembered_files_that_cannot_be_used_are_named` checks.
+step:start_state . state.source = "Catppuccin"
+step:start_state . state.dark = true
+step:start_state . state.flavor = "Mocha"
+step:start_state . state.accent = "Mauve"
+step:start_state . derived.colors.accent = "#cba6f7ff"
+step:start_wallpaper . state.layers = []
+step:start_wallpaper . state.shown = 0
+step:start_wallpaper . state.problem = ""
+step:start_tree #clock computed.color = "#cdd6f4ff"
+step:start_bg . surfaces.background-DP-1.root.children[0].children = []

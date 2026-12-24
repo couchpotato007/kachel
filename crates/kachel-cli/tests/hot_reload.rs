@@ -1589,6 +1589,9 @@ on_both_backends!(
     fs_sources_follow_real_files,
     the_picker_follows_its_directory,
     the_picker_without_a_background_changes_the_colors,
+    the_remembered_choice_survives_a_restart,
+    the_remembered_files_that_cannot_be_used_are_named,
+    a_running_shell_prints_its_lines_at_once,
 );
 
 /// The program of the `std/fs` sources on the real files of the home directory (ADR 0093): the text of `~/note` and the
@@ -1804,4 +1807,198 @@ fn the_picker_without_a_background_changes_the_colors(backend: &str) {
     within_2_seconds("the colors are those of the picture", || shell.state("theme", "source") == json!("Material"));
     let layers = shell.state("wallpaper", "layers");
     assert_eq!(layers.as_array().map(Vec::len), Some(1), "{backend}: the choice is held: {layers}");
+}
+
+/// The node `id` in the tree below `node`, with its path as `inspect click` takes it: `root` for the node itself, then
+/// the indices of the children (`0/0/1/2/0`).
+fn node_path(node: &Json, id: &str, root: &str) -> Option<String> {
+    if node["id"].as_str() == Some(id) {
+        return Some(root.to_string());
+    }
+    for (index, child) in node["children"].as_array().into_iter().flatten().enumerate() {
+        if let Some(path) = node_path(child, id, &format!("{root}/{index}")) {
+            return Some(path);
+        }
+    }
+    None
+}
+
+/// Clicks the node at `path` of `surface` on the shell, and asserts that the click is answered.
+fn click_path(shell: &Shell, surface: &str, path: &str) {
+    let out = inspect_cli(&shell.socket, &["click", &format!("surface={surface}"), &format!("node={path}")]);
+    assert!(out.status.success(), "the click on {surface} {path}: {}", stderr_of(&out));
+}
+
+/// The remembered choice of the example bar (M10-15): a picture and the light theme that were chosen are written to the
+/// state directory, and a shell that starts again shows the same colors and the same picture from its first frame. The
+/// run's `HOME` and state directory are in the scratch directory, so the real state is not touched.
+fn the_remembered_choice_survives_a_restart(backend: &str) {
+    let dir = scratch("remember", backend);
+    write_picker_bar(&dir, EXAMPLE_WALLPAPER);
+    let home = dir.join("home");
+    let pictures = home.join("Pictures").join("Wallpapers");
+    fs::create_dir_all(&pictures).expect("the directory of the pictures");
+    fs::write(pictures.join("a.png"), OK_PICTURE).expect("the picture is written");
+    let xdg = dir.join("xdg");
+    let env = home_env(&home, &xdg);
+    let env: Vec<(&str, &str)> = env.iter().map(|(name, value)| (*name, value.as_str())).collect();
+    let state = xdg.join("kachel-bar");
+
+    let shell = Shell::start_env(&dir, EXAMPLE_MAIN, backend, &[], true, &env);
+    open_picker(&shell);
+    within_2_seconds("the thumbnail is shown", || has_node(&shell, "thumbnail-a.png"));
+    let tree = shell.call("tree", json!({}));
+    let path =
+        node_path(&tree["surfaces"]["panel-1"]["root"], "thumbnail-a.png", "0").expect("the thumbnail has a path");
+    click_path(&shell, "panel-1", &path);
+    within_2_seconds("the picture is shown", || shell.state("wallpaper", "shown") == json!(1));
+
+    // The first click after the picker is open only closes it (a click outside the picker); a second one switches to
+    // light.
+    for _ in 0..2 {
+        if shell.state("theme", "dark") == json!(false) {
+            break;
+        }
+        click_path(&shell, "bar-HEADLESS-1", "0/0/1/2/0");
+        shell.call("clock.advance", json!({"by": 400}));
+    }
+    assert_eq!(shell.state("theme", "dark"), json!(false), "{backend}: the light theme is chosen");
+
+    let theme: Json =
+        serde_json::from_str(&fs::read_to_string(state.join("theme.json")).expect("theme.json is written"))
+            .expect("theme.json is JSON");
+    assert_eq!(theme["dark"], json!(false), "{backend}: the memory has the light theme");
+    assert_eq!(theme["source"], json!("Material"), "{backend}: the memory has the Material scheme of the picture");
+    let wallpaper: Json =
+        serde_json::from_str(&fs::read_to_string(state.join("wallpaper.json")).expect("wallpaper.json is written"))
+            .expect("wallpaper.json is JSON");
+    assert_eq!(wallpaper["path"], json!("~/Pictures/Wallpapers/a.png"), "{backend}: the memory has the picture");
+    let colors = shell.call("state.get", json!({"path": "theme"}))["derived"]["colors"].clone();
+    let layers = shell.call("state.get", json!({"path": "wallpaper"}))["state"]["layers"].clone();
+    drop(shell);
+
+    // A new run reads the memory before its first frame: the same state, with no fade to wait for.
+    let shell = Shell::start_env(&dir, EXAMPLE_MAIN, backend, &[], true, &env);
+    assert_eq!(shell.state("theme", "dark"), json!(false), "{backend}: the light theme is remembered");
+    assert_eq!(shell.state("theme", "source"), json!("Material"), "{backend}: the Material scheme is remembered");
+    assert_eq!(shell.call("state.get", json!({"path": "theme"}))["derived"]["colors"], colors, "{backend}: the colors");
+    assert_eq!(
+        shell.call("state.get", json!({"path": "wallpaper"}))["state"]["layers"],
+        layers,
+        "{backend}: the layers"
+    );
+    assert_eq!(shell.state("wallpaper", "shown"), json!(1), "{backend}: the picture is shown from the start");
+}
+
+/// A shell started in `dir` with its stdout on a pipe: the lines of the stdout come on the returned channel as they are
+/// written. The shell is stopped when the guard goes out of scope.
+fn shell_with_stdout(
+    dir: &Path,
+    backend: &str,
+    env: &[(&str, &str)],
+) -> (KillOnDrop, std::sync::mpsc::Receiver<String>) {
+    let mut command = common::kachel();
+    command
+        .envs(env.iter().copied())
+        .current_dir(dir)
+        .args(["run", "--headless", "--backend", backend, "."])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    let mut child = command.spawn().expect("the shell starts");
+    let stdout = child.stdout.take().expect("the stdout is a pipe");
+    let (sender, receiver) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+            if sender.send(line).is_err() {
+                break;
+            }
+        }
+    });
+    (KillOnDrop(child), receiver)
+}
+
+/// Kills a child process when it goes out of scope, so that a failed test leaves no shell running.
+struct KillOnDrop(Child);
+
+impl Drop for KillOnDrop {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// The lines on `lines` until `done` holds for them, for at most 20 s. Returns the lines that came.
+fn lines_until(lines: &std::sync::mpsc::Receiver<String>, done: impl Fn(&[String]) -> bool) -> Vec<String> {
+    let mut seen = Vec::new();
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !done(&seen) {
+        match lines.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+            Ok(line) => seen.push(line),
+            Err(_) => break,
+        }
+    }
+    seen
+}
+
+/// The program that prints in `main` and in a timer (#230): a shell is a program that runs until it is stopped.
+const PRINTING_BAR: &str = r#"import "kachel/shell"
+import "std/time"
+
+component Bar()
+  Text { text = "bar" }
+end
+
+pub fn main()
+  print("main line")
+  time.after(200ms, fn() print("timer line") end)
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 30px}, Bar {})
+end
+"#;
+
+/// The output of a running shell (#230): the lines of `print` in `main` and in a timer are on its stdout pipe while it
+/// runs, not at its end, and a signal that stops it loses none of them. A shell that holds its output in a buffer until
+/// it ends shows neither line while it runs.
+fn a_running_shell_prints_its_lines_at_once(backend: &str) {
+    let dir = scratch("print", backend);
+    fs::write(dir.join("main.kl"), PRINTING_BAR).expect("the program is written");
+    let (shell, lines) = shell_with_stdout(&dir, backend, &[]);
+    let seen = lines_until(&lines, |seen| {
+        seen.iter().any(|line| line == "main line") && seen.iter().any(|line| line == "timer line")
+    });
+    assert!(
+        seen.iter().any(|line| line == "main line") && seen.iter().any(|line| line == "timer line"),
+        "{backend}: the lines are not on the pipe while the shell runs: {seen:?}"
+    );
+
+    // Stopped by SIGTERM: what was printed is on the pipe, and nothing comes after the stop either.
+    let _ = std::process::Command::new("kill").args(["-TERM", &shell.0.id().to_string()]).status();
+    let mut shell = shell;
+    let _ = shell.0.wait();
+    let rest: Vec<String> = lines.try_iter().collect();
+    assert!(rest.iter().all(|line| line == "main line" || line == "timer line"), "{backend}: {rest:?}");
+}
+
+/// The two notes of the example bar about remembered files that cannot be used are on the stdout of the shell (M10-15):
+/// the theme file is cut off, the wallpaper file has no path. The shell runs with the default theme and no picture.
+fn the_remembered_files_that_cannot_be_used_are_named(backend: &str) {
+    let dir = scratch("broken", backend);
+    write_picker_bar(&dir, EXAMPLE_WALLPAPER);
+    fs::write(dir.join("main.kl"), EXAMPLE_MAIN).expect("the example main is written");
+    let home = dir.join("home");
+    let xdg = dir.join("xdg");
+    let state = xdg.join("kachel-bar");
+    fs::create_dir_all(&state).expect("the state directory is made");
+    fs::write(state.join("theme.json"), r#"{"source":"Mat"#).expect("theme.json is written");
+    fs::write(state.join("wallpaper.json"), "{}").expect("wallpaper.json is written");
+    let env = home_env(&home, &xdg);
+    let env: Vec<(&str, &str)> = env.iter().map(|(name, value)| (*name, value.as_str())).collect();
+    let (_shell, lines) = shell_with_stdout(&dir, backend, &env);
+    let seen = lines_until(&lines, |seen| {
+        seen.iter().any(|line| line.starts_with("theme: ")) && seen.iter().any(|line| line.starts_with("wallpaper: "))
+    });
+    let theme = seen.iter().find(|line| line.starts_with("theme: ")).unwrap_or_else(|| panic!("{backend}: {seen:?}"));
+    let wallpaper =
+        seen.iter().find(|line| line.starts_with("wallpaper: ")).unwrap_or_else(|| panic!("{backend}: {seen:?}"));
+    assert!(theme.contains("kachel-bar/theme.json is not used"), "{backend}: {theme}");
+    assert!(wallpaper.contains("kachel-bar/wallpaper.json is not used"), "{backend}: {wallpaper}");
 }

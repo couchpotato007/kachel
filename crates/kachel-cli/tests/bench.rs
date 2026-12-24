@@ -11,6 +11,7 @@ fn bench_json(args: &[&str]) -> Value {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/golden/bench/json_format");
     let output = Command::new(env!("CARGO_BIN_EXE_kachel"))
         .env("VK_ICD_FILENAMES", common::lavapipe_icd())
+        .env("XDG_STATE_HOME", common::fresh_state_home())
         .arg("bench")
         .arg("--json")
         .args(args)
@@ -53,6 +54,7 @@ fn the_sample_bar_compiles_well_within_its_budget() {
     let bar = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/bar");
     let output = Command::new(env!("CARGO_BIN_EXE_kachel"))
         .env("VK_ICD_FILENAMES", common::lavapipe_icd())
+        .env("XDG_STATE_HOME", common::fresh_state_home())
         .args(["bench", "--json", "--compile-only", "--backend", "jit"])
         .arg(&bar)
         .output()

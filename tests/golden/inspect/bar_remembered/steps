@@ -1,0 +1,12 @@
+# A remembered choice (the theme and the wallpaper of the last run) is there at the first frame: the colors, the picture and
+# its layer, with no animation.
+start_state: inspect --socket {socket} --json state.get path=theme
+start_wallpaper: inspect --socket {socket} --json state.get path=wallpaper
+start_tree: inspect --socket {socket} --json tree surface=bar-DP-1
+start_bg: inspect --socket {socket} --json tree surface=background-DP-1
+# A click on `theme-dark` (light, remembered) switches to dark. The write of `theme.json` is read back by a Rust test: its text
+# is too long for an expectation.
+dark_click: inspect --socket {socket} click surface=bar-DP-1 node=0/0/1/2/0
+dark_300: advance 300ms
+dark_state: inspect --socket {socket} --json state.get path=theme
+dark_tree: inspect --socket {socket} --json tree surface=bar-DP-1
