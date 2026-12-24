@@ -1,0 +1,3 @@
+-- The type error in the second line: a use of a name can be missing, so nothing is renamed.
+let width = 3
+let total: string = width

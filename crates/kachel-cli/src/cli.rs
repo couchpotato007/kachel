@@ -266,6 +266,15 @@ pub enum Question {
         #[arg(value_name = "FILE:LINE:COL", value_hint = ValueHint::FilePath)]
         position: String,
     },
+    /// The edits that rename the name at FILE:LINE:COL in the whole project. No file is changed.
+    Rename {
+        /// The position, as FILE:LINE:COL.
+        #[arg(value_name = "FILE:LINE:COL", value_hint = ValueHint::FilePath)]
+        position: String,
+        /// The new name.
+        #[arg(value_name = "NAME", allow_hyphen_values = true)]
+        name: String,
+    },
     /// The symbols of the file PATH.
     Symbols {
         /// The file to list.

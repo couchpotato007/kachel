@@ -2966,6 +2966,117 @@ Corrected: start the shell with a fake clock, and record on that.
 ",
     },
     CodeInfo {
+        code: "E0037",
+        title: "no rename in a project with errors",
+        explain: "\
+E0037: cannot rename in a project with errors
+
+A rename (`kachel query rename`, or the editor) finds the uses of a name in the checked project. Where the project has an
+error, a use can be missing from it, so nothing is renamed. The message names the first error.
+
+Wrong: `total` has a type error, and `width` is to be renamed.
+
+    let width = 3
+    let total: string = width
+
+Corrected: fix the errors that `kachel check` reports, then rename.
+
+    let width = 3
+    let total: int = width
+",
+    },
+    CodeInfo {
+        code: "E0038",
+        title: "this name cannot be renamed",
+        explain: "\
+E0038: cannot rename the record field `a`: a record type has no single definition
+
+A rename needs one definition in the project. Functions, constants, components, types, variants, parameters, local names,
+import aliases and the props of components have one. These have none, and the message says which it is:
+
+- a record field: a function can take any record that has the field, so no list of its uses is complete;
+- a prop of a component whose props have a named type: it is a field of that type;
+- a name of a standard package, a built-in function or element, and a property of a built-in element;
+- `pub fn main()`, which `kachel run` starts by its name.
+
+Wrong: a rename of the field `size`.
+
+    fn area(box: {size: int}): int
+      box.size * box.size
+    end
+
+Corrected: change a field by hand. `kachel check` reports each use that no longer fits.
+
+    fn area(box: {side: int}): int
+      box.side * box.side
+    end
+",
+    },
+    CodeInfo {
+        code: "E0039",
+        title: "not a valid name",
+        explain: "\
+E0039: `my-name` is not a valid name
+
+The new name of a rename must be one identifier: ASCII letters, digits and `_`, not starting with a digit, and not a keyword
+such as `end` or `match`. A lone `_` is the pattern that binds nothing.
+
+Wrong: a name with a hyphen.
+
+    kachel query rename main.kl:3:5 my-name
+
+Corrected:
+
+    kachel query rename main.kl:3:5 my_name
+",
+    },
+    CodeInfo {
+        code: "E0040",
+        title: "the new name clashes",
+        explain: "\
+E0040: cannot rename `a` to `b`: the result would have an error
+
+A rename checks the project with the new name before it gives any edit. The message names the first error of the result, most
+often a second item of the same name (E0202). No file is changed.
+
+Wrong: rename `a` to `b`, which the package already defines.
+
+    let a = 1
+    let b = 2
+
+Corrected: take a name that is free, or rename the other one first.
+
+    let first = 1
+    let b = 2
+",
+    },
+    CodeInfo {
+        code: "E0041",
+        title: "a rename would change what a name means",
+        explain: "\
+E0041: cannot rename `a` to `b`: a name at main.kl:4 would mean something else
+
+The project would still have no error with the new name, but a name would refer to another definition: a parameter or a local
+name in between hides the renamed one, or the renamed one hides another. The message names the first such place.
+
+Wrong: rename the constant `a` to `b`. In `f`, `b` is the parameter.
+
+    let a = 1
+
+    fn f(b: int): int
+      a + b
+    end
+
+Corrected: take a name that is not used in between.
+
+    let base = 1
+
+    fn f(b: int): int
+      base + b
+    end
+",
+    },
+    CodeInfo {
         code: "W0009",
         title: "shell.bar with a height below 1px",
         explain: "\

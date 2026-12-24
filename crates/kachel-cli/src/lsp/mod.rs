@@ -4,7 +4,7 @@
 
 mod embedded;
 mod position;
-mod project;
+pub(crate) mod project;
 mod requests;
 mod uri;
 mod wire;
@@ -234,6 +234,8 @@ impl Server {
             "textDocument/colorPresentation" => requests::color_presentation(params),
             "textDocument/definition" => self.definition(params),
             "textDocument/references" => self.references(params),
+            "textDocument/prepareRename" => self.prepare_rename(params),
+            "textDocument/rename" => self.rename(params),
             "textDocument/documentSymbol" => self.document_symbol(params),
             "workspace/symbol" => self.workspace_symbol(params),
             _ => Err((METHOD_NOT_FOUND, format!("unknown method `{method}`"))),
@@ -282,6 +284,7 @@ impl Server {
                 "colorProvider": true,
                 "definitionProvider": true,
                 "referencesProvider": true,
+                "renameProvider": {"prepareProvider": true},
                 "documentSymbolProvider": true,
                 "workspaceSymbolProvider": true,
             },

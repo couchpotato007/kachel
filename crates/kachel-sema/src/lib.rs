@@ -14,6 +14,7 @@ mod images;
 mod load;
 mod nodes;
 pub mod query;
+pub mod rename;
 mod shaders;
 mod types;
 

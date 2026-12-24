@@ -155,3 +155,17 @@ and wants a plugin and a tree-sitter grammar.
   (`textDocument/colorPresentation`), without an alpha of 1. Computed colors are not shown.
 - The plugin calls no function for colors: Neovim 0.12 asks on its own, and an older one does not ask.
 - No `kachel query` for the three: an agent gets the same from `query type-at`, `query defs` and `annotate --dry-run`.
+
+## Built (#210) (proposed, decided by Claude, for review)
+- **Rename** is `Query::rename` in `crates/kachel-sema/src/rename.rs`: the edits come from the references. Before it answers, the
+  project is analysed again with the edited texts. It must have no error (`E0040`), and every name must refer to the same
+  definition as before (`E0041`). So shadowing needs no rules of its own, and a use that the index missed cannot be broken silently.
+- **Refused** are a project with errors (`E0037`), names without one definition in the project (`E0038`, with the reason) and
+  invalid names (`E0039`). `pub fn main()` is refused too: `kachel run` finds it by its name. So is a prop whose props type is a named
+  type, because it is a field of that type.
+- **Shorthand** is written out where only one of its two sides is renamed: `{text}` becomes `{text = label}`, and `Card { title }`
+  becomes `Card { heading = title }`. An import without an alias gets ` as NAME`; the directory and the path stay.
+- **LSP**: `prepareRename` refuses before the user types a name; a refusal is the error `RequestFailed` with the code and the reason.
+- `refs` now also finds a prop that is set by a bare name (`Card { title }`).
+- Not renamed: words in comments, and names that other places hold as text (`--component`, `--state`, JSON keys of variants).
+- **Found on the way**: a component whose props type is an alias was refused with E0301, although aliases are structural. It is accepted now.

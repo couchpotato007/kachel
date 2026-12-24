@@ -3,7 +3,9 @@
 
 use super::project::{self, Key};
 use super::{embedded, overlaps, position, uri, Failure, Server, INVALID_PARAMS};
+use kachel_diag::Diagnostic;
 use kachel_sema::query::{FileRef, HoverAt, Outline, Place, Query};
+use kachel_sema::rename::Refusal;
 use serde_json::{json, Map, Value};
 use std::collections::BTreeSet;
 use std::ops::Range;
@@ -11,6 +13,8 @@ use std::path::{Path, PathBuf};
 
 /// `InlayHintKind.Type`.
 const TYPE_HINT: u8 = 1;
+/// `ErrorCodes.RequestFailed`.
+const REQUEST_FAILED: i64 = -32803;
 /// `MessageType.Info` of `window/showMessage`.
 const INFO: u8 = 3;
 
@@ -229,6 +233,58 @@ impl Server {
         Ok(Value::Array(locations))
     }
 
+    /// `textDocument/prepareRename`: the range of the name at the position, or the reason why it cannot be renamed.
+    pub(super) fn prepare_rename(&mut self, params: &Value) -> Result<Value, Failure> {
+        let diagnostics = self.project_diagnostics(params)?;
+        let found = self.with_query(params, true, |q, at, offset| {
+            let span = q.rename_range(at, offset, &diagnostics).map_err(refused)?;
+            let name = q.source(at)[span.clone()].to_string();
+            Ok(json!({"range": position::range_bytes(q.source(at), span), "placeholder": name}))
+        })?;
+        found.unwrap_or(Ok(Value::Null))
+    }
+
+    /// `textDocument/rename`: the edits of the whole project (#210). A refusal is an error with its code and reason,
+    /// which the editor shows.
+    pub(super) fn rename(&mut self, params: &Value) -> Result<Value, Failure> {
+        let missing = || (INVALID_PARAMS, "newName is needed".to_string());
+        let name = params["newName"].as_str().ok_or_else(missing)?;
+        let diagnostics = self.project_diagnostics(params)?;
+        let key = self.key_of_document(params)?;
+        let overlay = self.overlay.clone();
+        let found = self.with_query(params, true, |q, at, offset| {
+            let recheck = |texts| project::analyse(&key, &crate::overlay_of(overlay, texts));
+            let edits = q.rename(at, offset, name, &diagnostics, recheck).map_err(refused)?;
+            let mut changes: Map<String, Value> = Map::new();
+            for edit in edits {
+                let range = position::range_bytes(q.source(edit.file), edit.span);
+                let entry = changes.entry(uri::uri_of_path(q.disk_path(edit.file))).or_insert_with(|| json!([]));
+                if let Value::Array(items) = entry {
+                    items.push(json!({"range": range, "newText": edit.text}));
+                }
+            }
+            Ok(json!({"changes": changes}))
+        })?;
+        found.unwrap_or(Ok(Value::Null))
+    }
+
+    fn key_of_document(&self, params: &Value) -> Result<Key, Failure> {
+        let invalid = || (INVALID_PARAMS, "textDocument.uri is needed".to_string());
+        let uri = params["textDocument"]["uri"].as_str().ok_or_else(invalid)?;
+        let path = uri::path_of_uri(uri).ok_or_else(invalid)?;
+        Ok(project::key_of(&path, &self.roots, &self.overlay))
+    }
+
+    /// The diagnostics of the project of the document of `params`, checked again if it changed.
+    fn project_diagnostics(&mut self, params: &Value) -> Result<Vec<Diagnostic>, Failure> {
+        let key = self.key_of_document(params)?;
+        if self.projects.get(&key).is_some_and(|p| p.dirty) {
+            self.check(&key);
+        }
+        let project = self.projects.get(&key);
+        Ok(project.map(|p| p.diagnostics.values().flatten().cloned().collect()).unwrap_or_default())
+    }
+
     /// `textDocument/documentSymbol`: the outline of the file, hierarchical.
     pub(super) fn document_symbol(&mut self, params: &Value) -> Result<Value, Failure> {
         let found = self.with_query(params, false, |q, at, _| {
@@ -303,6 +359,11 @@ fn location_of(q: &Query, file: FileRef, span: Range<usize>, written: &mut BTree
     }
     let path = embedded::root().unwrap_or_default().join(q.path(file));
     Ok(json!({"uri": uri::uri_of_path(&path), "range": position::range_bytes(q.source(file), span)}))
+}
+
+/// The error of a refused rename (LSP `RequestFailed`).
+fn refused(refusal: Refusal) -> Failure {
+    (REQUEST_FAILED, format!("{}: {}", refusal.code, refusal.message))
 }
 
 /// `textDocument/colorPresentation`: the literal of a color that the user picked, without an alpha of 1.

@@ -1,0 +1,1 @@
+../rename_project/main.kl:17:4: error[E0040]: cannot rename `clamped` to `wide`: the result would have an error, main.kl:21: E0202: `wide` is already defined

@@ -327,6 +327,8 @@ fn folds() {
         r#"
 vim.cmd.edit(dir .. '/main.kl')
 -- The component is lines 6 to 11, the element Row lines 7 to 10 (1-based).
+-- Neovim computes the folds in the background when the machine is busy.
+vim.wait(15000, function() return vim.fn.foldlevel(8) >= 2 end, 20)
 out.open = { vim.fn.foldclosed(6), vim.fn.foldclosed(7) }
 vim.cmd('normal! zM')
 out.closed = { vim.fn.foldclosed(6), vim.fn.foldclosedend(6) }

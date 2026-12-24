@@ -1,0 +1,2 @@
+main.kl:6:7-6:11 `text` -> `label`
+main.kl:7:10-7:14 `text` -> `text = label`
