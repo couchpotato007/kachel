@@ -1,0 +1,1 @@
+run --fake-log fs.log main.kl

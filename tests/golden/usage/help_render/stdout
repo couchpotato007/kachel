@@ -15,7 +15,7 @@ Options:
       --out <FILE.png>          The PNG file to write
       --scale <N>               The scale of the surface (a positive number)
       --background <COLOR>      The background colour, as #RRGGBB or #RRGGBBAA
-      --fake <SERVICE=FILE>     Answers the service SERVICE with the fake of FILE (repeatable)
+      --fake <SERVICE=FILE>     Answers the service SERVICE with the fake of FILE, or `fs` with DIR (repeatable)
       --fake-log <FILE>         Writes the calls of the fakes to FILE
       --advance <MS>            Advances the fake clock by MS milliseconds before the picture
       --at <DURATION>           Advances the fake clock to DURATION before the picture, such as `150ms` or `2s`

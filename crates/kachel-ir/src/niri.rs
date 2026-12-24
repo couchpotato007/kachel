@@ -5,7 +5,6 @@
 //! records its actions in a log; the socket backend (`niri_socket.rs`) talks to `$NIRI_SOCKET`.
 
 use std::collections::BTreeMap;
-use std::io::Write;
 use std::path::PathBuf;
 
 use kachel_rt::{array_new, str_new, type_info, Owned};
@@ -135,16 +134,8 @@ impl FakeBackend {
     fn record(&self, action: &Action) {
         let line = serde_json::to_string(action).expect("an action is JSON");
         self.recorded.borrow_mut().push(line.clone());
-        let Some(path) = &self.log else {
-            return;
-        };
-        let written = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(path)
-            .and_then(|mut file| writeln!(file, "{line}"));
-        if let Err(e) = written {
-            crate::logged_eprintln!("error[E0513]: cannot write the fake log {}: {e}", path.display());
+        if let Some(path) = &self.log {
+            crate::fs::append_log(path, &line);
         }
     }
 }

@@ -25,6 +25,7 @@ use kachel_diag::Span;
 
 use kachel_std::NiriOp;
 
+use crate::fs::{FakeFs, Files};
 use crate::interp::{shorten_overflow, Evaluator, Machine, Panic, Session, SessionState, ROOT_OWNER};
 use crate::niri::{Answer, Backend, FakeNiri, Niri, Scripted};
 use crate::proc::{self as process, Credits, Event as ProcEvent, Running, Spec};
@@ -91,6 +92,8 @@ pub(crate) enum Action {
     /// The callback of `time.after`: a closure of the program, as runtime words, called at `span` (the call of
     /// `time.after`).
     Once { callback: Owned, span: Span },
+    /// The callback of a finished action of `std/fs` (ADR 0093), called at `span` with `value`.
+    Answer { callback: Owned, value: Owned, span: Span },
     /// A `lines` source whose process exited waits for its backoff, then starts the process again (SPEC 9.3).
     Restart { proc: u64 },
     /// An event of process `proc`, posted by its worker thread (SPEC 9.3). It is not a timer.
@@ -175,6 +178,8 @@ pub(crate) struct Sched {
     next_proc: u64,
     /// The channel the worker threads post their events to.
     tx: Sender<(u64, ProcEvent)>,
+    /// The files that `std/fs` reads and writes: the real ones or a fake (ADR 0093).
+    pub(crate) files: Files,
     /// The niri service of the run: its state (ADR 0027).
     pub(crate) niri: Niri,
     /// The backend of the niri service, set by the runtime. It is taken out while it runs (see `with_backend`).
@@ -246,6 +251,7 @@ impl Sched {
             procs: HashMap::new(),
             next_proc: 0,
             tx,
+            files: Files::default(),
             niri: Niri::empty(),
             niri_backend: None,
             niri_started: false,
@@ -540,6 +546,19 @@ impl DetachedSession {
     }
 }
 
+/// The fakes of the services of a run (`--fake SERVICE=...`). A service without one is the real one.
+#[derive(Default)]
+pub struct ServiceFakes {
+    pub niri: Option<FakeNiri>,
+    pub fs: Option<FakeFs>,
+}
+
+impl From<Option<FakeNiri>> for ServiceFakes {
+    fn from(niri: Option<FakeNiri>) -> ServiceFakes {
+        ServiceFakes { niri, fs: None }
+    }
+}
+
 /// The runtime of a program: its session of the interpreter and its event loop. `kachel run` and `kachel render` both use
 /// one (SPEC 7, ADR 0025).
 pub struct Runtime<'a> {
@@ -560,37 +579,38 @@ impl<'a> Runtime<'a> {
         Self::with_niri(program, out, clock, None)
     }
 
-    /// A runtime with the fake niri `fake` (`--fake niri=FILE`), or the real backend, which is not there yet (ADR 0027). The
+    /// A runtime with the fakes of its services (`--fake niri=FILE`, `--fake fs=DIR`); a service without one is the real one. The
     /// scripted events of the fake are scheduled on the loop's clock.
     pub fn with_niri(
         program: &'a Program,
         out: &'a mut dyn Write,
         clock: Clock,
-        fake: Option<FakeNiri>,
+        fakes: impl Into<ServiceFakes>,
     ) -> Result<Self, Panic> {
-        Self::build(program, clock, fake, |state| Machine::boxed(program, out, state))
+        Self::build(program, clock, fakes.into(), |state| Machine::boxed(program, out, state))
     }
 
     /// A runtime of `program` whose code runs in the evaluator that `make` builds from the state of the session (ADR 0049),
-    /// for example the JIT, with the fake niri `fake` as `with_niri` takes it. The top-level lets are set by that evaluator.
+    /// for example the JIT, with the fakes that `with_niri` takes. The top-level lets are set by that evaluator.
     pub fn with_evaluator(
         program: &'a Program,
         clock: Clock,
-        fake: Option<FakeNiri>,
+        fakes: impl Into<ServiceFakes>,
         make: impl FnOnce(SessionState) -> Box<dyn Evaluator + 'a>,
     ) -> Result<Self, Panic> {
-        Self::build(program, clock, fake, make)
+        Self::build(program, clock, fakes.into(), make)
     }
 
     fn build(
         program: &'a Program,
         clock: Clock,
-        fake: Option<FakeNiri>,
+        fakes: ServiceFakes,
         make: impl FnOnce(SessionState) -> Box<dyn Evaluator + 'a>,
     ) -> Result<Self, Panic> {
         let events = EventLoop::try_new().expect("the event loop starts");
         let mut sched = Sched::new(clock, events.handle());
-        let (niri, scripted, backend) = Niri::new(fake);
+        sched.files = Files::new(fakes.fs);
+        let (niri, scripted, backend) = Niri::new(fakes.niri);
         sched.niri = niri;
         sched.niri_backend = Some(backend);
         for event in scripted {
@@ -780,8 +800,8 @@ impl<'a> Runtime<'a> {
 
     /// The fakes of the run as the runtime leaves them, for the next generation of a reloaded run (ADR 0053, point 1): the
     /// fake clock starts at the virtual time reached (a real clock stays real); the fake niri has its state now, the scripted
-    /// events still waiting (due at the same time, relative to now), and its log. None for the socket.
-    pub fn take_fakes(&mut self) -> (Clock, Option<FakeNiri>) {
+    /// events still waiting (due at the same time, relative to now), and its log; the fake files have the writes so far.
+    pub fn take_fakes(&mut self) -> (Clock, ServiceFakes) {
         let sched = self.sched.borrow();
         let now = sched.now_ms();
         let clock = match &sched.fake {
@@ -804,17 +824,18 @@ impl<'a> Runtime<'a> {
             let events = waiting.into_iter().map(|(_, scripted)| scripted).collect();
             FakeNiri { file: sched.niri.as_file(events), log, recorded }
         });
-        (clock, niri)
+        (clock, ServiceFakes { niri, fs: sched.files.fake().cloned() })
     }
 
     /// The actions that the fake of `service` recorded so far, as JSON lines (`fake.log`, ADR 0031). None for a service
     /// that has no fake in this run.
     pub fn fake_log(&self, service: &str) -> Option<Vec<String>> {
-        if service != "niri" {
-            return None;
-        }
         let sched = self.sched.borrow();
-        sched.niri_backend.as_ref()?.recorded()
+        match service {
+            "niri" => sched.niri_backend.as_ref()?.recorded(),
+            "fs" => Some(sched.files.fake()?.recorded.clone()),
+            _ => None,
+        }
     }
 
     /// The loop until nothing is pending (see `step`).
@@ -989,6 +1010,11 @@ impl<'a> Runtime<'a> {
                         self.sched.borrow_mut().panics.push(panic);
                     }
                 }
+                Action::Answer { callback, value, span } => {
+                    if let Err(panic) = self.session.call_closure(ROOT_OWNER, &callback, vec![value], span) {
+                        self.sched.borrow_mut().panics.push(panic);
+                    }
+                }
                 Action::Restart { proc } => self.sched.borrow_mut().launch(proc),
                 Action::Proc { proc, event } => self.proc_event(proc, event),
                 Action::Niri(event) => self.niri_event(event),
@@ -1126,9 +1152,9 @@ pub fn run_program(
     main: FnId,
     out: &mut dyn Write,
     clock: Clock,
-    fake: Option<FakeNiri>,
+    fakes: impl Into<ServiceFakes>,
 ) -> Result<Vec<Panic>, Panic> {
-    let mut runtime = Runtime::with_niri(program, out, clock, fake)?;
+    let mut runtime = Runtime::with_niri(program, out, clock, fakes)?;
     runtime.run_main(main)
 }
 

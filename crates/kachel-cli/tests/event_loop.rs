@@ -113,3 +113,79 @@ fn a_destroyed_component_kills_the_process_of_its_lines_source() {
         assert_eq!(tree.open_procs(), 0, "{backend}: destroying Watcher released its process");
     }
 }
+
+/// A program without a fake writes a real file below `fs.state_dir()` (ADR 0093). The run has its own `HOME` and
+/// `XDG_STATE_HOME`, so no file of the real home is touched; the file has the text once the run has ended.
+#[test]
+fn a_write_without_a_fake_makes_the_real_file_in_the_state_directory() {
+    for backend in BACKENDS {
+        let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("event_loop_fs_real_{backend}"));
+        let _ = fs::remove_dir_all(&root);
+        let (home, state) = (root.join("home"), root.join("state"));
+        fs::create_dir_all(&home).expect("a home directory");
+        fs::create_dir_all(&state).expect("a state directory");
+        let file = root.join("main.kl");
+        fs::write(&file, FS_REAL_PROGRAM).expect("the program is written");
+
+        let output = common::kachel()
+            .arg("run")
+            .arg(format!("--backend={backend}"))
+            .arg(&file)
+            .env("HOME", &home)
+            .env("XDG_STATE_HOME", &state)
+            .output()
+            .expect("kachel runs");
+        assert!(output.status.success(), "{backend}: the run exits 0: {}", String::from_utf8_lossy(&output.stderr));
+        let written =
+            fs::read_to_string(state.join("demo/choice")).expect("the file is made below the state directory");
+        assert_eq!(written, "real", "{backend}: the file has the text of the write");
+    }
+}
+
+/// `--fake-log FILE` with `--fake fs=DIR` (ADR 0093): the writes go to the log as JSON lines, and `DIR` is not changed. The
+/// log is new for the run, so it has only this run's lines.
+#[test]
+fn a_fake_fs_writes_to_the_fake_log_and_leaves_its_directory_alone() {
+    for backend in BACKENDS {
+        let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("event_loop_fs_fake_{backend}"));
+        let _ = fs::remove_dir_all(&root);
+        let disk = root.join("disk");
+        fs::create_dir_all(disk.join("home/user")).expect("the fake directory");
+        fs::write(disk.join("home/user/kept"), "old").expect("a file of the fake directory");
+        let file = root.join("main.kl");
+        fs::write(&file, FS_FAKE_PROGRAM).expect("the program is written");
+        let log = root.join("fs.log");
+
+        let output = common::kachel()
+            .arg("run")
+            .arg(format!("--backend={backend}"))
+            .arg("--fake")
+            .arg(format!("fs={}", disk.display()))
+            .arg("--fake-log")
+            .arg(&log)
+            .arg(&file)
+            .output()
+            .expect("kachel runs");
+        assert!(output.status.success(), "{backend}: the run exits 0: {}", String::from_utf8_lossy(&output.stderr));
+        let lines = fs::read_to_string(&log).expect("the fake log is written");
+        assert_eq!(lines, "{\"WriteFile\":{\"path\":\"/home/user/note.txt\",\"text\":\"made\"}}\n", "{backend}");
+        assert_eq!(fs::read_to_string(disk.join("home/user/kept")).expect("the file"), "old", "{backend}");
+        assert!(!disk.join("home/user/note.txt").exists(), "{backend}: the write stays in memory");
+    }
+}
+
+/// Writes a note in the home directory of the fake, and makes no window.
+const FS_FAKE_PROGRAM: &str = r#"import "std/fs"
+
+pub fn main()
+  fs.write("~/note.txt", "made", fn(r) end)
+end
+"#;
+
+/// Writes `real` below the state directory of the user, and makes no window: the run ends when the write is done.
+const FS_REAL_PROGRAM: &str = r#"import "std/fs"
+
+pub fn main()
+  fs.write(fs.state_dir() .. "/demo/choice", "real", fn(r) end)
+end
+"#;

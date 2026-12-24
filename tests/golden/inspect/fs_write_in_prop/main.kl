@@ -1,0 +1,13 @@
+-- An element prop cannot write a file: `fs.write` is refused at run time (E0510), so the bar is an Error node and nothing
+-- is written. The fake log does not get the write, and `fs.log` is not made.
+import "kachel/shell"
+import "std/fs"
+
+fn writer(): string
+  fs.write("~/.local/state/demo/refused", "no", fn(r) print("never") end)
+  "refused"
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 30px}, Text { id = "writer", text = writer() })
+end

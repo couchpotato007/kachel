@@ -4,6 +4,7 @@
 //! here once.
 
 use crate::event::{Action, ProcKind};
+use crate::fs::UserDir;
 use crate::interp::{show_nested_of, show_of, word_of, SessionState};
 use crate::shell::{Anchor, Watcher};
 use crate::signal::{self, Host, NodeId};
@@ -11,7 +12,7 @@ use crate::words;
 use crate::{proc as process, FnId, Panic, Program, Ty};
 use kachel_diag::Span;
 use kachel_rt::{self as rt, Owned};
-use kachel_std::{NiriOp, ProcOp, ShellOp, TimeOp};
+use kachel_std::{FsOp, NiriOp, ProcOp, ShellOp, TimeOp};
 use niri_ipc::{Action as NiriAction, WorkspaceReferenceArg};
 
 /// What a service needs from the evaluator that runs it (ADR 0049): the state of the session, the closures it calls, and
@@ -243,6 +244,45 @@ pub fn shell_op<H: ServiceHost>(
             h.state().sched.borrow_mut().surfaces.watchers.push(Watcher { callback, span, known: Vec::new() });
             check_outputs(h);
             Ok(words::owned_unit())
+        }
+    }
+}
+
+/// The operations of `std/fs` (ADR 0093). A read and a write are errors inside a binding (E0510): the read would go stale there.
+pub fn fs_op<H: ServiceHost>(
+    h: &mut H,
+    caller: Caller<'_>,
+    op: FsOp,
+    mut args: Vec<Owned>,
+    span: Span,
+) -> Result<Owned, Panic> {
+    let string = |s: &str| Owned::new(vec![rt::str_new(s)], rt::type_info(&Ty::Str));
+    match op {
+        FsOp::Read => {
+            if let Some(panic) = action_in_computation(caller, "fs.read", span) {
+                return Err(panic);
+            }
+            let read = h.state().sched.borrow().files.read(text(&args[0]));
+            let (ok, text) = match read {
+                Ok(text) => (1, text),
+                Err(error) => (0, error),
+            };
+            Ok(Owned::new(vec![ok, rt::str_new(&text)], rt::type_info(&Ty::Tuple(vec![Ty::Bool, Ty::Str]))))
+        }
+        FsOp::Write => {
+            if let Some(panic) = action_in_computation(caller, "fs.write", span) {
+                return Err(panic);
+            }
+            let callback = args.pop().expect("three arguments");
+            let written = h.state().sched.borrow_mut().files.write(text(&args[0]), text(&args[1]));
+            let value = string(&written.err().unwrap_or_default());
+            h.state().sched.borrow_mut().schedule(0, Action::Answer { callback, value, span });
+            Ok(words::owned_unit())
+        }
+        FsOp::Dir => {
+            let dir = UserDir::from_tag(args[0].words()[0] as i64);
+            let path = h.state().sched.borrow().files.dir(dir);
+            Ok(string(&path))
         }
     }
 }

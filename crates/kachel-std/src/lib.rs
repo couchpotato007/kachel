@@ -16,6 +16,7 @@ pub enum Native {
     Re(ReOp),
     Time(TimeOp),
     Proc(ProcOp),
+    Fs(FsOp),
     Niri(NiriOp),
     Shell(ShellOp),
 }
@@ -77,6 +78,17 @@ pub enum ProcOp {
     Lines,
     /// `spawn_raw(argv, stdin, env, cwd, callback)`: an action; the callback runs as a handler when the process exits.
     Spawn,
+}
+
+/// The operations of `std/fs` (ADR 0093). The Kachel functions of the package give them their public types.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FsOp {
+    /// `read_raw(path): (bool, string)`: the text of a small file now, or the error; not in a binding.
+    Read,
+    /// `write_raw(path, text, callback)`: an action; the callback runs as a handler with the error, empty if there is none.
+    Write,
+    /// `dir_raw(which): string`: a directory of the user.
+    Dir,
 }
 
 /// The operations of `kachel/shell` (M2 ticket #28, SPEC 10.6, ADR 0030). Both are actions: the interpreter opens the
@@ -337,6 +349,7 @@ pub const PACKAGES: &[StdPackage] = &[
     StdPackage { path: "std/re", files: &[("re.kl", include_str!("../std/re/re.kl"))] },
     StdPackage { path: "std/time", files: &[("time.kl", include_str!("../std/time/time.kl"))] },
     StdPackage { path: "std/proc", files: &[("proc.kl", include_str!("../std/proc/proc.kl"))] },
+    StdPackage { path: "std/fs", files: &[("fs.kl", include_str!("../std/fs/fs.kl"))] },
     StdPackage { path: "kachel/niri", files: &[("niri.kl", include_str!("../kachel/niri/niri.kl"))] },
     StdPackage { path: "kachel/shell", files: &[("shell.kl", include_str!("../kachel/shell/shell.kl"))] },
     StdPackage { path: PALETTE_PATH, files: &[("palette.kl", include_str!("../kachel/palette/palette.kl"))] },
@@ -344,6 +357,30 @@ pub const PACKAGES: &[StdPackage] = &[
 
 /// The intrinsics of all standard packages.
 pub const INTRINSICS: &[Intrinsic] = &[
+    Intrinsic {
+        package: "std/fs",
+        name: "read_raw",
+        signature: "fn(string) -> (bool, string)",
+        native: Native::Fs(FsOp::Read),
+        public: false,
+        doc: "Whether the file at the path can be read, and its text, or the error if not; used by `read`.",
+    },
+    Intrinsic {
+        package: "std/fs",
+        name: "write_raw",
+        signature: "fn(string, string, fn(string) -> ()) -> ()",
+        native: Native::Fs(FsOp::Write),
+        public: false,
+        doc: "Writes the text to the path and calls the callback with the error, empty if there is none; used by `write`.",
+    },
+    Intrinsic {
+        package: "std/fs",
+        name: "dir_raw",
+        signature: "fn(int) -> string",
+        native: Native::Fs(FsOp::Dir),
+        public: false,
+        doc: "A directory of the user: state 0, config 1, cache 2, home 3.",
+    },
     Intrinsic {
         package: "std/color",
         name: "mix",

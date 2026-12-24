@@ -1,0 +1,6 @@
+# The bar is an Error node: the write in the element prop is refused with E0510, computed at the call of `fs.write`.
+step:tree . surfaces.bar-HEADLESS-1.root.type = "Error"
+step:tree . surfaces.bar-HEADLESS-1.root.props.code = "E0510"
+step:tree . surfaces.bar-HEADLESS-1.root.props.at = "std/fs/fs.kl:24:3"
+# No write was made, so the fake log is empty.
+step:log . . = []
