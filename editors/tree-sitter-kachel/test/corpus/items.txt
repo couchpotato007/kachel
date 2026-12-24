@@ -1,0 +1,237 @@
+================================================================================
+Import with and without alias
+================================================================================
+
+import "std/math"
+import "ui/bar" as bar
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (import
+    (string
+      (string_content)))
+  (import
+    (string
+      (string_content))
+    (identifier)))
+
+================================================================================
+Functions with visibility, result and where clause
+================================================================================
+
+pub fn add(a: int, b: int): int
+  return a + b
+end
+
+local fn show(x: a): string where show a
+  return "x"
+end
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (function
+    (visibility)
+    (identifier)
+    (parameters
+      (parameter
+        (identifier)
+        (primitive_type))
+      (parameter
+        (identifier)
+        (primitive_type)))
+    (primitive_type)
+    (block
+      (return_statement
+        (binary
+          (identifier)
+          (identifier)))))
+  (function
+    (visibility)
+    (identifier)
+    (parameters
+      (parameter
+        (identifier)
+        (type_variable
+          (identifier))))
+    (primitive_type)
+    (where_clause
+      (constraint
+        (identifier)
+        (identifier)))
+    (block
+      (return_statement
+        (string
+          (string_content))))))
+
+================================================================================
+Component with props and default values
+================================================================================
+
+pub component Badge({ label, count = 0 }: string)
+  let n = count
+end
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (component
+    (visibility)
+    (type_identifier)
+    (props
+      (prop
+        (identifier))
+      (prop
+        (identifier)
+        (integer))
+      (primitive_type))
+    (block
+      (let_statement
+        (binding
+          (identifier))
+        (identifier)))))
+
+================================================================================
+Constants with and without visibility
+================================================================================
+
+pub let limit: int = 10
+let name = "kachel"
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (constant
+    (visibility)
+    (identifier)
+    (primitive_type)
+    (integer))
+  (constant
+    (identifier)
+    (string
+      (string_content))))
+
+================================================================================
+Type alias, enum with fields, and type parameters
+================================================================================
+
+type Point = {x: float, y: float}
+local type Pair[A, B] = (A, B)
+pub enum Shape
+  Circle(radius: float)
+  Square(float)
+  Empty
+end
+enum Option[T]
+  Some(T)
+  None
+end
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (type_alias
+    (type_identifier)
+    (record_type
+      (type_field
+        (field_identifier)
+        (primitive_type))
+      (type_field
+        (field_identifier)
+        (primitive_type))))
+  (type_alias
+    (visibility)
+    (type_identifier)
+    (type_parameters
+      (type_identifier)
+      (type_identifier))
+    (tuple_type
+      (named_type
+        (type_identifier))
+      (named_type
+        (type_identifier))))
+  (enum
+    (visibility)
+    (type_identifier)
+    (variant
+      (type_identifier)
+      (variant_field
+        (identifier)
+        (primitive_type)))
+    (variant
+      (type_identifier)
+      (variant_field
+        (primitive_type)))
+    (variant
+      (type_identifier)))
+  (enum
+    (type_identifier)
+    (type_parameters
+      (type_identifier))
+    (variant
+      (type_identifier)
+      (variant_field
+        (named_type
+          (type_identifier))))
+    (variant
+      (type_identifier))))
+
+================================================================================
+Test with a name
+================================================================================
+
+test "adds two numbers"
+  let x = 1 + 1
+end
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (test
+    (string
+      (string_content))
+    (block
+      (let_statement
+        (binding
+          (identifier))
+        (binary
+          (integer)
+          (integer))))))
+
+================================================================================
+Doc comments before items
+================================================================================
+
+--- Adds two numbers.
+pub fn add(a: int, b: int): int
+  a + b
+end
+
+--- The label of the bar.
+let label = "bar"
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (doc_comment)
+  (function
+    (visibility)
+    (identifier)
+    (parameters
+      (parameter
+        (identifier)
+        (primitive_type))
+      (parameter
+        (identifier)
+        (primitive_type)))
+    (primitive_type)
+    (block
+      (binary
+        (identifier)
+        (identifier))))
+  (doc_comment)
+  (constant
+    (identifier)
+    (string
+      (string_content))))

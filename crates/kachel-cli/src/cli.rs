@@ -34,6 +34,8 @@ pub enum Command {
     Test(TestArgs),
     /// Writes the inferred signature into every function at PATH that has none.
     Annotate(AnnotateArgs),
+    /// Formats the source files at PATH: indentation, spacing and blank lines. The line breaks stay.
+    Fmt(FmtArgs),
     /// Prints one compiler stage of PATH.
     Dump(DumpArgs),
     /// Measures the compile and the runs of the benchmark programs at PATH.
@@ -48,6 +50,8 @@ pub enum Command {
     Inspect(InspectArgs),
     /// Serves the inspector to an agent over MCP, on stdin and stdout.
     Mcp(McpArgs),
+    /// Serves the language protocol (LSP) to an editor, on stdin and stdout (ADR 0086).
+    Lsp(LspArgs),
     /// Prints the shell completions of `kachel` for bash, zsh or fish.
     Completions(CompletionsArgs),
 }
@@ -164,6 +168,20 @@ pub struct TestArgs {
 
 #[derive(clap::Args)]
 #[command(args_override_self = true)]
+pub struct FmtArgs {
+    /// Changes nothing and names the files that are not formatted (exit code 3 if there is one).
+    #[arg(long)]
+    pub check: bool,
+    /// Prints the result as JSON.
+    #[arg(long)]
+    pub json: bool,
+    /// The file or directory to format.
+    #[arg(value_name = "PATH", value_hint = ValueHint::AnyPath)]
+    pub path: String,
+}
+
+#[derive(clap::Args)]
+#[command(args_override_self = true)]
 pub struct AnnotateArgs {
     /// Only the functions marked `pub`.
     #[arg(long = "pub")]
@@ -258,6 +276,21 @@ pub enum Question {
         #[arg(value_name = "FILE:LINE:COL", value_hint = ValueHint::FilePath)]
         position: String,
     },
+    /// The names that can stand at FILE:LINE:COL.
+    Complete {
+        /// The position, as FILE:LINE:COL.
+        #[arg(value_name = "FILE:LINE:COL", value_hint = ValueHint::FilePath)]
+        position: String,
+    },
+    /// The edits that rename the name at FILE:LINE:COL in the whole project. No file is changed.
+    Rename {
+        /// The position, as FILE:LINE:COL.
+        #[arg(value_name = "FILE:LINE:COL", value_hint = ValueHint::FilePath)]
+        position: String,
+        /// The new name.
+        #[arg(value_name = "NAME", allow_hyphen_values = true)]
+        name: String,
+    },
     /// The symbols of the file PATH.
     Symbols {
         /// The file to list.
@@ -295,6 +328,14 @@ pub struct InspectArgs {
     /// The method, once, and the parameters as key=value, in any order.
     #[arg(value_name = "METHOD key=value")]
     pub words: Vec<String>,
+}
+
+#[derive(clap::Args)]
+#[command(args_override_self = true)]
+pub struct LspArgs {
+    /// Accepted and ignored: editors pass it.
+    #[arg(long)]
+    pub stdio: bool,
 }
 
 #[derive(clap::Args)]

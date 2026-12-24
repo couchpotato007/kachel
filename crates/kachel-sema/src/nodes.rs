@@ -1,4 +1,4 @@
-//! A walk over the nodes of the items and tests of a file: every expression, every pattern, every parameter and
+//! A walk over the nodes of the items and tests of a file: every statement, every expression, every pattern, every parameter and
 //! every `var` name, parents before children. Top-level `let` patterns are not visited: the item names are
 //! handled by the callers, since they are items and not local bindings.
 
@@ -7,6 +7,7 @@ use kachel_syntax::ast::{Ident, NodeId};
 
 /// One node of a walk.
 pub(crate) enum Node<'a> {
+    Stmt(&'a Stmt),
     Expr(&'a Expr),
     Pattern(&'a Pattern),
     Param(&'a Param),
@@ -51,6 +52,7 @@ fn visit_block<'a>(b: &'a Block, f: &mut NodeVisitor<'_, 'a>) {
 }
 
 fn visit_stmt<'a>(s: &'a Stmt, f: &mut NodeVisitor<'_, 'a>) {
+    f(Node::Stmt(s));
     match s {
         Stmt::Let { pattern, value, .. } => {
             visit_pattern(pattern, f);
@@ -92,7 +94,7 @@ fn visit_pattern<'a>(p: &'a Pattern, f: &mut NodeVisitor<'_, 'a>) {
                 visit_pattern(a, f);
             }
         }
-        Pattern::Wild { .. } | Pattern::Bind { .. } | Pattern::Lit { .. } => {}
+        Pattern::Error { .. } | Pattern::Wild { .. } | Pattern::Bind { .. } | Pattern::Lit { .. } => {}
     }
 }
 
@@ -122,7 +124,7 @@ fn visit_expr<'a>(e: &'a Expr, f: &mut NodeVisitor<'_, 'a>) {
                 }
             }
         }
-        ExprKind::Tuple(items) | ExprKind::Array(items) => {
+        ExprKind::Error(items) | ExprKind::Tuple(items) | ExprKind::Array(items) => {
             for i in items {
                 visit_expr(i, f);
             }

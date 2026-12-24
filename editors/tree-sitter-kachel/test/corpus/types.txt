@@ -1,0 +1,194 @@
+================================================================================
+Primitive, named, generic and unit types
+================================================================================
+
+fn f(a: int, b: float, c: bool, d: string, e: Point, g: Result[int, string], h: mod.Thing): ()
+  a
+end
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (function
+    (identifier)
+    (parameters
+      (parameter
+        (identifier)
+        (primitive_type))
+      (parameter
+        (identifier)
+        (primitive_type))
+      (parameter
+        (identifier)
+        (primitive_type))
+      (parameter
+        (identifier)
+        (primitive_type))
+      (parameter
+        (identifier)
+        (named_type
+          (type_identifier)))
+      (parameter
+        (identifier)
+        (named_type
+          (type_identifier)
+          (primitive_type)
+          (primitive_type)))
+      (parameter
+        (identifier)
+        (named_type
+          (identifier)
+          (type_identifier))))
+    (unit_type)
+    (block
+      (identifier))))
+
+================================================================================
+Tuple, array, record and function types
+================================================================================
+
+fn f(a: (int, string), b: [int], c: {x: int, y: int | rest}, d: fn(int, bool) -> int): int
+  0
+end
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (function
+    (identifier)
+    (parameters
+      (parameter
+        (identifier)
+        (tuple_type
+          (primitive_type)
+          (primitive_type)))
+      (parameter
+        (identifier)
+        (array_type
+          (primitive_type)))
+      (parameter
+        (identifier)
+        (record_type
+          (type_field
+            (field_identifier)
+            (primitive_type))
+          (type_field
+            (field_identifier)
+            (primitive_type))
+          (identifier)))
+      (parameter
+        (identifier)
+        (function_type
+          (primitive_type)
+          (primitive_type)
+          (primitive_type))))
+    (primitive_type)
+    (block
+      (integer))))
+
+================================================================================
+Type variables in a where clause
+================================================================================
+
+fn f(x: a): a where eq a, num a
+  x
+end
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (function
+    (identifier)
+    (parameters
+      (parameter
+        (identifier)
+        (type_variable
+          (identifier))))
+    (type_variable
+      (identifier))
+    (where_clause
+      (constraint
+        (identifier)
+        (identifier))
+      (constraint
+        (identifier)
+        (identifier)))
+    (block
+      (identifier))))
+
+================================================================================
+Patterns: wildcard, binding, variant, tuple, record and literals
+================================================================================
+
+fn f(v)
+  match v
+    _ => 0
+    n => n
+    Shape.Circle(r) => r
+    Empty => 1
+    (a, b) => a
+    {x, y = 0} => x
+    -1 => 2
+    "text" => 3
+    true => 4
+  end
+end
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (function
+    (identifier)
+    (parameters
+      (parameter
+        (identifier)))
+    (block
+      (match
+        (identifier)
+        (arm
+          (wildcard)
+          (integer))
+        (arm
+          (binding
+            (identifier))
+          (identifier))
+        (arm
+          (variant_pattern
+            (type_identifier)
+            (type_identifier)
+            (binding
+              (identifier)))
+          (identifier))
+        (arm
+          (variant_pattern
+            (type_identifier))
+          (integer))
+        (arm
+          (tuple_pattern
+            (binding
+              (identifier))
+            (binding
+              (identifier)))
+          (identifier))
+        (arm
+          (record_pattern
+            (field_pattern
+              (field_identifier))
+            (field_pattern
+              (field_identifier)
+              (literal_pattern
+                (integer))))
+          (identifier))
+        (arm
+          (literal_pattern
+            (integer))
+          (integer))
+        (arm
+          (literal_pattern
+            (string
+              (string_content)))
+          (integer))
+        (arm
+          (literal_pattern
+            (boolean))
+          (integer))))))

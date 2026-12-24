@@ -1,0 +1,20 @@
+-- A call without its `)` has no wrong number of arguments; those that are there are checked.
+pub fn half(x)
+  let y = add(1, x
+  let z = add("call", 2)
+  y
+end
+
+fn add(a: int, b: int): int
+  a + b
+end
+
+fn nested(xs: [int]): int
+  print(add("first", , )
+  let after: int = "nested"
+  let extra = add(1, 2))
+  let index = xs[
+  let array = [1, 2
+  let pair = (1, 2
+  extra
+end

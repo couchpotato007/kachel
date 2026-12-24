@@ -66,6 +66,16 @@ running look stays (ADR 0079).
 makes of it, and `wgsl` the WGSL of each Kachel shader function (ADR 0083). `--function NAME` shows one function. A construct
 the JIT refuses is E0017 at `low` and `clif`; a construct the GPU subset refuses is E0346 at `wgsl`.
 
+## Formatting (`kachel fmt`)
+
+`kachel fmt [--check] [--json] PATH` formats a file, or every `.kl` file of a directory, in place (ADR 0088). It has no settings:
+2 spaces of indentation, one space round operators, `{a = 1}` for a record and `Row { gap = 1px }` for an element, at most one blank
+line, and one round every item of several lines. Your line breaks, strings and comments stay. It prints the files that it changed.
+- `--check` changes nothing and prints the files that are not formatted. Exit codes: 0 all are formatted, 3 one is not, 1 an error.
+- `--json` prints `{"files": [...], "files_checked": N, "diagnostics": [...]}`; `files` are the changed ones, or with `--check` the ones
+  that are not formatted.
+- A file with a syntax error is left as it is and its diagnostics are printed; the other files are formatted.
+
 ## Queries (`kachel query`)
 
 `kachel query` answers questions about a project for agents (ADR 0010). The project is the `--root` directory (default:
@@ -74,7 +84,23 @@ the current one), analysed even with errors. Positions are `FILE:LINE:COL` (1-ba
 - `symbols PATH`: the top-level items, tests and intrinsics under PATH, or of a standard package (`symbols std/option`),
   with kind, visibility, type, span and the `---` doc comment.
 - `defs FILE:LINE:COL`: the definition of the name at the position. A record field has no definition.
-- `refs FILE:LINE:COL`: the symbol at the position and all its references, its definition included.
+- `refs FILE:LINE:COL`: the symbol at the position and all its references, its definition included. It finds components
+  and types too: a component's uses are the elements that name it, a type's are the annotations that name it. A prop of a
+  component element counts as a use of the prop in the component's head.
+- `complete FILE:LINE:COL`: the names that can stand at the position and start with the letters before it: local names (the
+  nearest first), the items of the package, imported packages, built-in names and keywords; only types where a type stands.
+  After `geo.` the public contents of the package, after an enum's name and a dot its variants, after a record its fields.
+  Inside an element or a modifier block the props that it does not set yet come first, the required ones (`required`) before
+  the others; where an enum is expected (`justify = `, an argument, `==`, an arm of a `match`) its variants come first. Each has
+  `name`, `kind`, `signature` and `doc`. The file can be unfinished there and have errors elsewhere. Where a new name is written, and in
+  a comment or a string, the answer is empty.
+- `rename FILE:LINE:COL NAME`: the edits that rename the name at the position in the whole project, interpolations included.
+  No file is changed: apply `edits` (`file`, `span`, `text`; the paths are relative to the root) from the last to the first. A
+  shorthand keeps its meaning (`{text}` becomes `{text = label}`), a prop is renamed in the head, the component and all calls,
+  and an import without an alias gets one. The project with the edits is checked before the answer. A refusal has exit code 1:
+  `E0037` the project has errors, `E0038` the name has no single definition in the project (a record field, a name of a
+  standard package or of the language), `E0039` the new name is not valid, `E0040` it clashes, `E0041` a name would mean
+  something else. Comments and the names in other tools' files are not changed.
 
 Errors: `E0003` (position outside the file), `E0004` (malformed position); a missing file is `E0001`, and a source file
 that is not valid UTF-8 or cannot be read is `E0005`.
@@ -128,3 +154,20 @@ names the argument (a mistyped flag comes with a similar one, such as `'--json'`
 - bash: `kachel completions bash > ~/.local/share/bash-completion/completions/kachel`
 - zsh: `kachel completions zsh > "${fpath[1]}/_kachel"`, into a directory of `fpath`; the shell then loads it with `compinit`
 - fish: `kachel completions fish > ~/.config/fish/completions/kachel.fish`
+
+## Language server (`kachel lsp`)
+
+`kachel lsp` serves the Language Server Protocol on stdin and stdout (ADR 0086). It checks the project of the open file
+with the unsaved texts of the open buffers, so the errors show while you type, in files that import the changed one too,
+and a change on disk of a file that is not open is seen. A diagnostic's fixes are offered as quick fixes
+(`textDocument/codeAction`). It also answers hover (the signature, the doc comment and the package of a name; a built-in
+function or element has no doc text, only its signature), definition, references (`context.includeDeclaration` is honoured),
+document symbols (hierarchical: the variants are children of their enum) and workspace symbols (letters in order, ignoring
+case, over the projects; the standard packages are not listed).
+A definition in a standard package (`std/...`, `kachel/...`) opens a real read-only file in the cache directory,
+`$XDG_CACHE_HOME/kachel/std/...` (else `~/.cache`); see ADR 0086 "Built (#204)". A name Kachel implements itself (an intrinsic,
+a built-in) has no source: the definition is null and the server says so. The project of a file is the root that the client names in `initializationOptions.roots`
+(the longest one that contains it), else the nearest directory upwards with a `main.kl`, else the file on its own.
+Positions are UTF-16, as LSP asks. It takes no arguments; `--stdio` is accepted and ignored. Exit code 0 after `shutdown`
+and `exit`, else 1. The Neovim plugin starts it (`kachel doc guide editor`).
+

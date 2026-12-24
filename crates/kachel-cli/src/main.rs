@@ -11,8 +11,10 @@ use kachel_diag::{
     report_to_json, report_to_text, span_of, to_json_line, Diagnostic, Edit, Label, Pos, Report, Severity, Span,
 };
 use kachel_ir::{lower, parse_fake_niri, run, Clock, Fake, FakeNiri, FnId, Panic, Program, Runtime};
+use kachel_sema::complete::Completion;
 use kachel_sema::query::{self, Definition, FileRef, Query, Reference, Symbol, TypeAt};
-use kachel_sema::{analyze_std, analyze_with, Analysis, Arg, Policy};
+use kachel_sema::rename::RenameEdit;
+use kachel_sema::{analyze_std, analyze_with, Analysis, Arg, Overlay, Policy};
 use kachel_ui::{Carry, Check, Headless, NoDisplay, Render, RenderSettings, Shell, SurfaceBackend, SurfaceView};
 use kachel_wayland::{BackendError, WaylandBackend};
 use serde::Serialize;
@@ -25,9 +27,11 @@ use std::time::Instant;
 
 mod bench;
 mod cli;
+mod fmt;
 mod guides;
 mod inspect;
 mod leak;
+mod lsp;
 mod mcp;
 
 fn main() -> ExitCode {
@@ -54,6 +58,7 @@ fn dispatch() -> ExitCode {
         Command::Render(args) => render_command(args),
         Command::Test(args) => test_command(args),
         Command::Annotate(args) => annotate(args),
+        Command::Fmt(args) => fmt::command(args),
         Command::Dump(args) => dump_command(args),
         Command::Bench(args) => bench::bench_command(args),
         Command::Explain(args) => explain(args),
@@ -61,6 +66,7 @@ fn dispatch() -> ExitCode {
         Command::Doc(args) => doc_command(args),
         Command::Inspect(args) => inspect::inspect_command(args),
         Command::Mcp(args) => mcp::mcp_command(args),
+        Command::Lsp(_) => lsp::lsp_command(),
         Command::Completions(args) => cli::completions(args.shell),
     }
 }
@@ -98,6 +104,14 @@ fn analyse(paths: &[&str], report: &mut Report, fonts: Policy) -> Result<Analysi
             Err(ExitCode::from(1))
         }
     }
+}
+
+/// The diagnostics of an analysis as every command reports them: the checker's, then the refusals of its shaders. The
+/// language server (#203) gives the same report as `kachel check`.
+pub(crate) fn finish_report(analysis: &mut Analysis, report: &mut Report) {
+    report.diagnostics.extend(std::mem::take(&mut analysis.diagnostics));
+    shader_step(analysis, report);
+    report.files_checked = analysis.files_checked;
 }
 
 /// The shared step of every command (ADR 0083, M8-07): the shader functions of the analysed program become WGSL shaders,
@@ -153,9 +167,7 @@ fn check(args: CheckArgs) -> ExitCode {
         Ok(analysis) => analysis,
         Err(code) => return code,
     };
-    report.diagnostics.extend(std::mem::take(&mut analysis.diagnostics));
-    shader_step(&mut analysis, &mut report);
-    report.files_checked = analysis.files_checked;
+    finish_report(&mut analysis, &mut report);
 
     print_report(&report, json);
     if report.has_errors() {
@@ -2049,7 +2061,7 @@ struct ReferencesOut {
     references: Vec<Reference>,
 }
 
-/// `kachel query type-at|defs|refs FILE:LINE:COL` and `kachel query symbols PATH` (SPEC 11.1, ADR 0010). The project
+/// `kachel query type-at|defs|refs|complete FILE:LINE:COL`, `kachel query rename FILE:LINE:COL NAME` and `kachel query symbols PATH` (SPEC 11.1, ADR 0010). The project
 /// is the directory `--root` (default: the current directory); every package under it is analysed, and the queries
 /// answer for the packages that were checked, even when the project has errors (those are not printed).
 fn query_command(args: QueryArgs) -> ExitCode {
@@ -2062,6 +2074,8 @@ fn query_command(args: QueryArgs) -> ExitCode {
         Question::TypeAt { position } => query_at("type-at", &position, &root_path, json),
         Question::Defs { position } => query_at("defs", &position, &root_path, json),
         Question::Refs { position } => query_at("refs", &position, &root_path, json),
+        Question::Complete { position } => query_at("complete", &position, &root_path, json),
+        Question::Rename { position, name } => query_rename(&position, &name, &root_path, json),
         Question::Symbols { path } => query_symbols(&path, &root_path, json),
     }
 }
@@ -2077,22 +2091,84 @@ fn project(root: &Path) -> Result<Analysis, ExitCode> {
     }
 }
 
-/// `type-at`, `defs` and `refs` at one `FILE:LINE:COL`.
-fn query_at(sub: &str, argument: &str, root: &PathBuf, json: bool) -> ExitCode {
-    let (file, pos) = match query::parse_position(argument) {
-        Ok(parsed) => parsed,
+/// The file and the byte offset of a `FILE:LINE:COL` argument, which must be in a file under `root`.
+fn position_argument(argument: &str, root: &PathBuf) -> Result<(PathBuf, usize), Diagnostic> {
+    let (file, pos) = query::parse_position(argument)?;
+    let path = PathBuf::from(&file);
+    let text = std::fs::read_to_string(&path).map_err(|_| file_not_found(&file))?;
+    if !under_root(&path, root) {
+        return Err(query_error("E0001", "file is outside the project root".into(), &file));
+    }
+    let offset = query::offset_of(&file, &text, pos)?;
+    Ok((path, offset))
+}
+
+/// The answer of `rename`: the edits, by file and position.
+#[derive(Serialize)]
+struct RenameOut {
+    edits: Vec<Edit>,
+}
+
+/// `rename FILE:LINE:COL NAME` (#210): the edits of a rename, or the refusal with exit code 1. No file is changed.
+fn query_rename(argument: &str, name: &str, root: &PathBuf, json: bool) -> ExitCode {
+    let (path, offset) = match position_argument(argument, root) {
+        Ok(found) => found,
         Err(diagnostic) => return query_failed(vec![diagnostic], json),
     };
-    let path = PathBuf::from(&file);
-    let text = match std::fs::read_to_string(&path) {
-        Ok(text) => text,
-        Err(_) => return query_failed(vec![file_not_found(&file)], json),
+    let args = [Arg { display: String::new(), path: root.clone() }];
+    let (analysis, diagnostics) = match lsp::project::analyse_args(&args, &Overlay::default()) {
+        Ok(result) => result,
+        Err(reason) => {
+            eprintln!("error[E0023]: cannot read a project directory: {reason}");
+            return ExitCode::from(1);
+        }
     };
-    if !under_root(&path, root) {
-        return query_failed(vec![query_error("E0001", "file is outside the project root".into(), &file)], json);
+    let q = Query::new(&analysis);
+    let refused = |code: &str, message: String| {
+        let mut diagnostic = query_error(code, message, &path.display().to_string());
+        let text = std::fs::read_to_string(&path).unwrap_or_default();
+        diagnostic.span = span_of(&text, offset..offset);
+        query_failed(vec![diagnostic], json)
+    };
+    let Some(at) = q.locate(&path) else {
+        return refused("E0038", "there is no name to rename here: the file is in no package of the project".into());
+    };
+    let recheck = |texts| lsp::project::analyse_args(&args, &overlay_of(Overlay::default(), texts));
+    match q.rename(at, offset, name, &diagnostics, recheck) {
+        Err(refusal) => refused(refusal.code, refusal.message),
+        Ok(edits) => {
+            let edit = |e: &RenameEdit| Edit {
+                file: q.path(e.file).to_string(),
+                span: span_of(q.source(e.file), e.span.clone()),
+                text: e.text.clone(),
+            };
+            let out = RenameOut { edits: edits.iter().map(edit).collect() };
+            print_answer(&out, json, |out| {
+                if out.edits.is_empty() {
+                    return "no edits: this is the name already\n".to_string();
+                }
+                let line = |(e, r): (&Edit, &RenameEdit)| {
+                    let old = &q.source(r.file)[r.span.clone()];
+                    format!("{}:{}-{} `{old}` -> `{}`\n", e.file, pos_text(e.span.start), pos_text(e.span.end), e.text)
+                };
+                out.edits.iter().zip(&edits).map(line).collect()
+            })
+        }
     }
-    let offset = match query::offset_of(&file, &text, pos) {
-        Ok(offset) => offset,
+}
+
+/// `overlay` with the texts of a rename in place of the files.
+pub(crate) fn overlay_of(mut overlay: Overlay, texts: Vec<(PathBuf, String)>) -> Overlay {
+    for (path, text) in texts {
+        overlay.insert(&path, text);
+    }
+    overlay
+}
+
+/// `type-at`, `defs`, `refs` and `complete` at one `FILE:LINE:COL`.
+fn query_at(sub: &str, argument: &str, root: &PathBuf, json: bool) -> ExitCode {
+    let (path, offset) = match position_argument(argument, root) {
+        Ok(found) => found,
         Err(diagnostic) => return query_failed(vec![diagnostic], json),
     };
     let analysis = match project(root) {
@@ -2100,7 +2176,7 @@ fn query_at(sub: &str, argument: &str, root: &PathBuf, json: bool) -> ExitCode {
         Err(code) => return code,
     };
     let q = Query::new(&analysis);
-    // A file in a package that did not check (syntax errors) has no answers: they are empty, not errors.
+    // A file outside the packages of the project has no answers: they are empty, not errors.
     let at: Option<FileRef> = q.locate(&path);
     match (sub, at) {
         ("type-at", Some(at)) => print_answer(&q.type_at(at, offset), json, type_text),
@@ -2108,6 +2184,10 @@ fn query_at(sub: &str, argument: &str, root: &PathBuf, json: bool) -> ExitCode {
         ("defs", Some(at)) => {
             let definitions = q.defs(at, offset);
             print_answer(&DefsOut { definitions: &definitions }, json, |_| defs_text(&definitions))
+        }
+        ("complete", at) => {
+            let completions = at.map(|at| q.complete(at, offset)).unwrap_or_default();
+            print_answer(&CompletionsOut { completions: &completions }, json, |_| completions_text(&completions))
         }
         ("defs", None) => print_answer(&DefsOut { definitions: &[] }, json, |_| defs_text(&[])),
         _ => {
@@ -2124,6 +2204,11 @@ fn query_at(sub: &str, argument: &str, root: &PathBuf, json: bool) -> ExitCode {
 #[derive(Serialize)]
 struct DefsOut<'a> {
     definitions: &'a [Definition],
+}
+
+#[derive(Serialize)]
+struct CompletionsOut<'a> {
+    completions: &'a [Completion],
 }
 
 /// Prints an answer as one line of JSON, or as the text form.
@@ -2158,6 +2243,25 @@ fn defs_text(definitions: &[Definition]) -> String {
         return "no definition here\n".to_string();
     }
     definitions.iter().map(definition_line).collect()
+}
+
+/// One line per name: its kind, its signature (or the name alone), and the first line of its doc.
+fn completions_text(completions: &[Completion]) -> String {
+    if completions.is_empty() {
+        return "no completion here\n".to_string();
+    }
+    let line = |c: &Completion| {
+        // The signature of an item starts with its keyword, that of a local with its name. Another one follows the name.
+        let shown = match &c.signature {
+            Some(signature) if signature.starts_with(&format!("{} ", c.kind)) => signature.clone(),
+            Some(signature) if signature.starts_with(&c.name) => format!("{} {signature}", c.kind),
+            Some(signature) => format!("{} {} ({signature})", c.kind, c.name),
+            None => format!("{} {}", c.kind, c.name),
+        };
+        let doc = c.doc.as_deref().and_then(|d| d.lines().next()).map(|d| format!("  -- {d}")).unwrap_or_default();
+        format!("{shown}{}{doc}\n", if c.required { " (required)" } else { "" })
+    };
+    completions.iter().map(line).collect()
 }
 
 fn definition_line(d: &Definition) -> String {

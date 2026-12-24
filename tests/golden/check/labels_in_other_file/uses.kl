@@ -1,0 +1,11 @@
+import "kachel/shell"
+
+-- Each label is in `declared.kl`, which is longer than this file.
+fn calls()
+  add("x", 1)
+  inferred("s")
+end
+
+component Bar()
+  Box { paint = [Shader(glow), Shader(number)] }
+end

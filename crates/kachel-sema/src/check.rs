@@ -11,13 +11,13 @@ use crate::load::SourceFile;
 use crate::nodes::{visit_item, visit_test, Node};
 use crate::shaders::{FileFail, ShaderFiles};
 use crate::types::Ty;
-use crate::ShaderCall;
 use crate::{elements, Annotation, Builtin, ElementRef, ItemText, JsonEnum, JsonSchema, JsonShape, Model, Res, Texts};
+use crate::{ShaderCall, TypeUse};
 use kachel_diag::{span_of, Diagnostic, Edit, Fix, Label, Severity};
 use kachel_shader::{ParamTy, Use};
 use kachel_syntax::ast::*;
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 use std::path::Path;
 
@@ -30,10 +30,18 @@ enum Loc {
 }
 
 /// A label of a diagnostic, in any file.
+#[derive(Clone)]
 struct Mark {
     loc: Loc,
     span: Range<usize>,
     msg: String,
+}
+
+impl Mark {
+    /// Whether both labels are at the same place.
+    fn is_at(&self, other: &Mark) -> bool {
+        self.loc == other.loc && self.span == other.span
+    }
 }
 
 /// A fix that replaces `span` of the file at `loc` with `text`.
@@ -85,6 +93,8 @@ pub(crate) struct Export {
     /// The props of each component of the package, by name, in declaration order: the name and whether it has a
     /// default (SPEC 10.1).
     pub components: HashMap<String, Vec<(String, bool)>>,
+    /// The names in the text that the parser skipped after a syntax error (`File::skipped`).
+    pub skipped: BTreeSet<String>,
 }
 
 /// A type alias (SPEC 6.2) as the checker and the importing packages see it. The body is resolved once: its
@@ -94,6 +104,8 @@ pub(crate) struct AliasExport {
     pub name: String,
     /// The item index of the declaration in the package (for its file and body).
     pub item: usize,
+    /// The global id of the declaration.
+    pub global: usize,
     pub vis: Visibility,
     pub file: usize,
     pub name_span: Range<usize>,
@@ -208,6 +220,8 @@ pub(crate) struct Named {
 pub(crate) struct PackageIn<'a> {
     pub files: &'a [SourceFile],
     pub asts: &'a [File],
+    /// Whether a file of the package has a syntax error.
+    pub syntax_errors: bool,
     pub node_count: usize,
     /// Per file, its imports in source order.
     pub imports: Vec<Vec<ImportIn>>,
@@ -344,8 +358,19 @@ struct Need {
     op_span: Range<usize>,
     /// The span of the expression that asked for the constraint (for E0317).
     at: Range<usize>,
+    /// The file of both spans, a file of the package being checked.
+    file: usize,
     /// Whether the constraint was copied from a scheme at an instantiation (not written at this use).
     from_scheme: bool,
+}
+
+impl Need {
+    /// The label at the operator that asked for the constraint. A constraint of an intrinsic or of another package has no
+    /// position (its `op_span` is empty) and no label.
+    fn required_by(&self) -> Option<Mark> {
+        let msg = format!("{} required by this {}", self.constraint.text(), self.op);
+        (!self.op_span.is_empty()).then(|| Mark { loc: Loc::Own(self.file), span: self.op_span.clone(), msg })
+    }
 }
 
 /// A type scheme: the quantified variables with their constraints, and the type that mentions them.
@@ -449,6 +474,7 @@ const STYLE_REMOVED_NOTE: &str =
 /// intrinsic signatures, which have no duplicate fields, use this function directly.
 pub(crate) fn ty_of(t: &TypeExpr) -> Ty {
     match &t.kind {
+        TypeKind::Error => Ty::Error,
         TypeKind::Int => Ty::Int,
         TypeKind::Float => Ty::Float,
         TypeKind::Length => Ty::Length,
@@ -563,7 +589,8 @@ fn has_var(t: &Ty) -> bool {
         | Ty::Str
         | Ty::Unit
         | Ty::Range
-        | Ty::Signal => false,
+        | Ty::Signal
+        | Ty::Error => false,
     }
 }
 
@@ -757,12 +784,14 @@ pub(crate) fn check_package(input: &PackageIn) -> PackageOut {
         subst: Vec::new(),
         levels: Vec::new(),
         origin: Vec::new(),
+        origin_file: None,
         cons: Vec::new(),
         level: 0,
         diags: Vec::new(),
         ambiguous: Vec::new(),
         body_ids: Vec::new(),
         unresolved_pattern: false,
+        skipped: input.asts.iter().flat_map(|ast| ast.skipped.iter().cloned()).collect(),
         motion_args: std::collections::HashSet::new(),
         paint_items: std::collections::HashSet::new(),
         effect_items: std::collections::HashSet::new(),
@@ -793,6 +822,7 @@ pub(crate) fn check_package(input: &PackageIn) -> PackageOut {
         images: input.images,
         fonts: input.fonts,
         image_calls: HashSet::new(),
+        type_uses: BTreeMap::new(),
         fit_values: HashSet::new(),
         shader_root: input.shader_root,
         shader_root_display: input.shader_root_display,
@@ -829,7 +859,8 @@ pub(crate) fn check_package(input: &PackageIn) -> PackageOut {
     // Test blocks come last: nothing refers to them, and they see the generalised items of the package.
     let mut test_names: Vec<(&str, usize, Range<usize>)> = Vec::new();
     for (f, ast) in input.asts.iter().enumerate() {
-        for test in &ast.tests {
+        // A test without a name has a syntax error.
+        for test in ast.tests.iter().filter(|t| !t.name_span.is_empty()) {
             match test_names.iter().find(|(name, _, _)| *name == test.name.as_str()) {
                 Some((_, first_file, first)) => c.duplicate_test(test, *first_file, first.clone(), f),
                 None => test_names.push((test.name.as_str(), f, test.name_span.clone())),
@@ -842,7 +873,7 @@ pub(crate) fn check_package(input: &PackageIn) -> PackageOut {
     let states = c.state_schemas();
     let state_types = c.state_types();
     // E0317 is reported only when the package has no other error (ADR 0015 point 7). Warnings do not count.
-    if !c.diags.iter().any(|d| d.severity == Severity::Error) {
+    if !input.syntax_errors && !c.diags.iter().any(|d| d.severity == Severity::Error) {
         let ambiguous = std::mem::take(&mut c.ambiguous);
         c.diags.extend(ambiguous);
     }
@@ -875,6 +906,7 @@ pub(crate) fn check_package(input: &PackageIn) -> PackageOut {
         filled,
         shader_calls,
         image_calls,
+        type_uses: std::mem::take(&mut c.type_uses),
     };
     PackageOut {
         diags: c.diags,
@@ -993,7 +1025,7 @@ impl RefFinder<'_> {
     /// Declares every name a pattern binds.
     fn bind_pattern(&mut self, p: &Pattern) {
         match p {
-            Pattern::Wild { .. } => {}
+            Pattern::Error { .. } | Pattern::Wild { .. } => {}
             Pattern::Bind { name, .. } => self.bind(&name.name),
             Pattern::Tuple { items, .. } => {
                 for item in items {
@@ -1048,6 +1080,11 @@ impl RefFinder<'_> {
 
     fn expr(&mut self, e: &Expr) {
         match &e.kind {
+            ExprKind::Error(parts) => {
+                for part in parts {
+                    self.expr(part);
+                }
+            }
             ExprKind::Int(_)
             | ExprKind::Float(_)
             | ExprKind::Length(_)
@@ -1220,7 +1257,9 @@ struct Checker<'a> {
     /// variables above the level of a `let` are generalised by it.
     levels: Vec<u32>,
     /// Where each bound variable got its binding: the span and a short text, for origin chains.
-    origin: Vec<Option<(Range<usize>, String)>>,
+    origin: Vec<Option<Mark>>,
+    /// The file of `Reason::origin`, while an argument is unified with a parameter that another file declares.
+    origin_file: Option<usize>,
     /// The constraints of each variable. Only roots (unbound variables) carry them.
     cons: Vec<Vec<Need>>,
     /// The current level.
@@ -1232,6 +1271,8 @@ struct Checker<'a> {
     body_ids: Vec<(String, Range<usize>)>,
     /// Set when a variant pattern did not resolve, until the match that owns it reads it.
     unresolved_pattern: bool,
+    /// The names in the text that the parser skipped after a syntax error (`File::skipped`).
+    skipped: BTreeSet<String>,
     /// The `~` nodes that stand on a gliding argument of a paint (M6-07c, ADR 0077), by node id: the one place a `~` is
     /// allowed inside a call. Filled when the call of a paint item is typed (`mark_paint_call_args`).
     motion_args: std::collections::HashSet<u32>,
@@ -1279,7 +1320,7 @@ struct Checker<'a> {
     /// that is not quantified is ambiguous when it is found in `main` (E0317).
     quantified: Vec<u32>,
     /// The spans of all integer literals, so that a mismatch can offer `1.0` as a fix.
-    int_lits: Vec<Range<usize>>,
+    int_lits: Vec<(usize, Range<usize>)>,
     /// The enums declared by this package, in declaration order.
     own_enums: Vec<EnumExport>,
     /// The index in `exports` of the prelude.
@@ -1307,6 +1348,8 @@ struct Checker<'a> {
     /// The `Image(...)` calls (their node ids), and the expressions that are the value of a `fit` option (M7, ADR
     /// 0079, #175): a bare variant name in them is a variant of `Fit` first.
     image_calls: HashSet<NodeId>,
+    /// The names of enums and aliases in written types (`Model::type_uses`).
+    type_uses: BTreeMap<(usize, usize), TypeUse>,
     fit_values: HashSet<NodeId>,
     /// The constructors of every enum a pattern has named, by global id (for exhaustiveness).
     sigs: HashMap<usize, Sig>,
@@ -1368,7 +1411,7 @@ impl<'a> Checker<'a> {
                     self.param_spans.push(Vec::new());
                     match &l.pattern {
                         Pattern::Bind { name, .. } => self.declare(i, name),
-                        Pattern::Wild { .. } => {}
+                        Pattern::Error { .. } | Pattern::Wild { .. } => {}
                         // The parser rejects every other top-level `let` pattern (E0101).
                         Pattern::Tuple { .. }
                         | Pattern::Record { .. }
@@ -1542,6 +1585,7 @@ impl<'a> Checker<'a> {
         self.aliases.push(AliasExport {
             name: a.name.name.clone(),
             item: index,
+            global: self.base + index,
             vis: a.vis,
             file: self.cur_file,
             name_span: a.name.span.clone(),
@@ -1886,9 +1930,21 @@ impl<'a> Checker<'a> {
         self.push_marks("E0208", format!("`{}` is not pub", en.name), name.span.clone(), vec![mark], vec![], vec![fix]);
     }
 
+    /// `find_type_name`, and the use is kept for the queries (`Model::type_uses`).
+    fn resolve_type_name(&mut self, qual: Option<&Ident>, name: &Ident, span: &Range<usize>) -> Option<TypeRef> {
+        let found = self.find_type_name(qual, name, span)?;
+        let global = match &found {
+            TypeRef::Enum(en) => en.global,
+            TypeRef::Alias(al) => al.global,
+        };
+        let qual = qual.map(|q| q.span.clone());
+        self.type_uses.insert((self.cur_file, name.span.start), TypeUse { name: name.span.clone(), qual, global });
+        Some(found)
+    }
+
     /// The type a name in an annotation refers to: an enum or an alias of this package or the prelude, or of an
     /// imported package (`pkg.Name`). E0215 if there is none; E0216 for an alias that is being resolved again.
-    fn resolve_type_name(&mut self, qual: Option<&Ident>, name: &Ident, span: &Range<usize>) -> Option<TypeRef> {
+    fn find_type_name(&mut self, qual: Option<&Ident>, name: &Ident, span: &Range<usize>) -> Option<TypeRef> {
         let Some(q) = qual else {
             if let Some(en) = self.own_enums.iter().find(|e| e.name == name.name).cloned() {
                 return Some(TypeRef::Enum(en));
@@ -2384,8 +2440,14 @@ impl<'a> Checker<'a> {
 
     fn expr(&mut self, e: &Expr) -> Ty {
         let ty = match &e.kind {
+            ExprKind::Error(parts) => {
+                for part in parts {
+                    self.unfinished(part);
+                }
+                Ty::Error
+            }
             ExprKind::Int(_) => {
-                self.int_lits.push(e.span.clone());
+                self.int_lits.push((self.cur_file, e.span.clone()));
                 Ty::Int
             }
             ExprKind::Float(_) => Ty::Float,
@@ -2437,6 +2499,7 @@ impl<'a> Checker<'a> {
                             op: "-",
                             op_span: op_span.clone(),
                             at: op_span.start..operand.span.end,
+                            file: self.cur_file,
                         });
                         self.unify(
                             &a,
@@ -2502,6 +2565,25 @@ impl<'a> Checker<'a> {
         ty
     }
 
+    /// The part of an error node: an expression that can be unfinished (ADR 0087). A name is checked if it is a value: it
+    /// can be the start of `package.item` or of `label = value`. A `~` can belong to a property.
+    fn unfinished(&mut self, part: &Expr) {
+        match &part.kind {
+            ExprKind::Name(name) => {
+                if self.lookup_local(name).is_some() || self.top_in(self.cur_file, name).is_some() {
+                    self.expr(part);
+                }
+            }
+            ExprKind::Motion { value, motion } => {
+                self.expr(value);
+                self.expr(motion);
+            }
+            _ => {
+                self.expr(part);
+            }
+        }
+    }
+
     /// An element `Name { entries }` (SPEC 10.1). The name is a built-in element or a component of the package; a name
     /// that is neither is E0217 and its entries are only checked for their own types. Each property is checked against
     /// the prop of the target (E0306 if there is none, or it is set twice); a required prop that is not set is E0305;
@@ -2516,7 +2598,7 @@ impl<'a> Checker<'a> {
             }),
             None => match self.top_in(self.cur_file, &name.name) {
                 Some(Top::Item(i)) => match &self.items[i] {
-                    Item::Fn(f) if f.component.is_some() => Some(ElementRef::Component(self.base + i)),
+                    Item::Fn(f) if f.component.is_some() && !f.unfinished => Some(ElementRef::Component(self.base + i)),
                     _ => None,
                 },
                 Some(Top::Intrinsic(_)) => None,
@@ -2553,7 +2635,7 @@ impl<'a> Checker<'a> {
                     unreachable!("a component has a function type");
                 };
                 let props_ty = params[0].clone();
-                let fields = match self.zonk(&props_ty) {
+                let fields = match self.zonk(&self.shallow(&props_ty)) {
                     Ty::Record(fields, _) => Some(fields),
                     _ => None,
                 };
@@ -2684,7 +2766,9 @@ impl<'a> Checker<'a> {
             // A child, or control flow that yields children.
             self.child_entry(entry, rule, &elem_name);
         }
-        if target.is_some() {
+        // With a syntax error among the entries, a prop can be in the text that was not read (ADR 0087).
+        let broken = entries.iter().any(is_error_entry);
+        if target.is_some() && !broken {
             for (k, (prop, _, fill)) in expected.iter().enumerate() {
                 if !set[k] && *fill == PropFill::Required {
                     self.error(
@@ -2696,7 +2780,7 @@ impl<'a> Checker<'a> {
                 }
             }
         }
-        if let Some(props_ty) = open_props {
+        if let Some(props_ty) = open_props.filter(|_| !broken) {
             // The component's props record is not known yet: it is the record of the props this element sets.
             let fields =
                 expected.iter().zip(&set).filter(|(_, s)| **s).map(|((n, t, _), _)| (n.clone(), t.clone())).collect();
@@ -2767,6 +2851,9 @@ impl<'a> Checker<'a> {
         builtin: Option<ElementRef>,
     ) {
         let ExprKind::Record(fields) = &value.kind else {
+            if self.is_error_node(value) {
+                return;
+            }
             self.push(
                 "E0333",
                 format!("`{prop_name}` takes a block of properties"),
@@ -3216,6 +3303,7 @@ impl<'a> Checker<'a> {
                 self.placed_in_line(child, elem);
                 let t = self.expr(child);
                 match rule {
+                    _ if self.shallow(&t) == Ty::Error => {}
                     ChildRule::Unknown => {}
                     ChildRule::Allowed => self.unify(
                         &Ty::Element,
@@ -3261,6 +3349,7 @@ impl<'a> Checker<'a> {
                         op: "key",
                         op_span: key.span.clone(),
                         at: key.span.clone(),
+                        file: self.cur_file,
                     };
                     if let Err(clash) = self.constrain(&need, &kt, &mut Vec::new()) {
                         self.report_constraint(clash, key.span.clone(), true);
@@ -3274,15 +3363,25 @@ impl<'a> Checker<'a> {
             ElementEntry::Match { scrutinee, arms } => {
                 let heads: Vec<(&Pattern, Option<&Expr>)> =
                     arms.iter().map(|a| (&a.pattern, a.guard.as_ref())).collect();
-                self.match_arms(scrutinee, &heads, |s, i| s.child_entry(&arms[i].body, rule, elem));
+                let unfinished = arms.iter().any(|a| is_error_entry(&a.body));
+                self.match_arms(scrutinee, &heads, unfinished, |s, i| s.child_entry(&arms[i].body, rule, elem));
             }
         }
+    }
+
+    /// Checks an error node that stands where only a certain kind of expression may, and tells whether `e` is one.
+    fn is_error_node(&mut self, e: &Expr) -> bool {
+        let found = matches!(e.kind, ExprKind::Error(_));
+        if found {
+            self.expr(e);
+        }
+        found
     }
 
     /// The props of a component are the closed record its bindings describe (SPEC 10.1). Called after the body is
     /// checked: the record is closed, and each default has the type of its prop. A default sees no local name.
     fn component_props(&mut self, props_ty: &Ty, spec: &ComponentSpec, name_span: Range<usize>) {
-        let fields = match self.zonk(props_ty) {
+        let fields = match self.zonk(&self.shallow(props_ty)) {
             Ty::Record(fields, _) => fields,
             _ => Vec::new(),
         };
@@ -3384,6 +3483,9 @@ impl<'a> Checker<'a> {
         };
         let ot = self.expr(operand);
         let ret = self.ret.clone();
+        if self.shallow(&ot) == Ty::Error {
+            return Ty::Error;
+        }
         let is_kind = |t: &Ty, en: &EnumExport| matches!(t, Ty::Enum { id, .. } if *id == en.global);
         let operand_shape = self.shallow(&ot);
         let kind_is_result = if is_kind(&operand_shape, &result) {
@@ -3428,7 +3530,7 @@ impl<'a> Checker<'a> {
                 let back_args = if kind_is_result { vec![self.fresh(), err.clone()] } else { vec![self.fresh()] };
                 let back = Ty::Enum { id: own.global, name: own.name.clone(), args: back_args };
                 let rs = self.shallow(&rt);
-                if matches!(rs, Ty::Var(_)) || is_kind(&rs, own) {
+                if matches!(rs, Ty::Var(_) | Ty::Error) || is_kind(&rs, own) {
                     self.unify(
                         &rt,
                         &back,
@@ -3440,9 +3542,11 @@ impl<'a> Checker<'a> {
                     );
                 } else {
                     let shown = self.show(&rs);
-                    let mut labels = vec![(op_span.clone(), "`try` is used here".to_string())];
+                    let mut labels = vec![self.mark(op_span.clone(), "`try` is used here".into())];
                     match &origin {
-                        Some(o) => labels.push((o.clone(), format!("this annotation gives the return type {shown}"))),
+                        Some(o) => {
+                            labels.push(self.mark(o.clone(), format!("this annotation gives the return type {shown}")))
+                        }
                         None => labels.extend(self.chain(&rt)),
                     }
                     let needed = if kind_is_result {
@@ -3454,10 +3558,7 @@ impl<'a> Checker<'a> {
                         "E0322",
                         "try needs a function that returns Option or Result".into(),
                         op_span.clone(),
-                        labels
-                            .into_iter()
-                            .map(|(span, msg)| Mark { loc: Loc::Own(self.cur_file), span, msg })
-                            .collect(),
+                        labels,
                         vec![format!("the function must return {needed}")],
                         vec![],
                     );
@@ -3697,6 +3798,7 @@ impl<'a> Checker<'a> {
                     op: compound_text(bin),
                     op_span: op_span.clone(),
                     at: target.span.start..value.span.end,
+                    file: self.cur_file,
                 };
                 self.numeric(need, target.span.clone(), value.span.clone(), &target_ty, &value_ty, true);
             }
@@ -3708,6 +3810,7 @@ impl<'a> Checker<'a> {
     fn element_ty(&mut self, base: Ty, base_span: Range<usize>, index: &Expr, index_ty: Ty) -> Ty {
         self.unify(&Ty::Int, &index_ty, &Reason { span: index.span.clone(), origin: None, desc: "this index" });
         match self.shallow(&base) {
+            Ty::Error => Ty::Error,
             Ty::Array(item) => *item,
             Ty::Var(_) => {
                 let item = self.fresh();
@@ -3735,6 +3838,7 @@ impl<'a> Checker<'a> {
     /// map `(key, value)` pairs. A type that is not known yet is taken to be an array. Anything else is E0320.
     fn iter_elem(&mut self, iter: &Expr, t: &Ty) -> Ty {
         match self.shallow(t) {
+            Ty::Error => Ty::Error,
             Ty::Array(item) => *item,
             Ty::Range => Ty::Int,
             Ty::Map(k, v) => Ty::Tuple(vec![*k, *v]),
@@ -3785,7 +3889,10 @@ impl<'a> Checker<'a> {
             let Some(&(_, v)) = vars.iter().find(|(n, _)| *n == w.var.name) else {
                 unreachable!("internal error: an intrinsic constrains a variable its signature lacks")
             };
-            self.push_need(v, Need { constraint, from_scheme: false, op: constraint.text(), op_span: 0..0, at: 0..0 });
+            self.push_need(
+                v,
+                Need { constraint, from_scheme: false, op: constraint.text(), op_span: 0..0, at: 0..0, file: 0 },
+            );
         }
         let mut quantified = Vec::new();
         for &(_, v) in &vars {
@@ -3837,6 +3944,9 @@ impl<'a> Checker<'a> {
     /// The type of a use of a top-level item: its scheme instance, or its monomorphic type while its
     /// component is being inferred.
     fn item_use(&mut self, index: usize) -> Ty {
+        if matches!(self.items[index], Item::Fn(f) if f.unfinished) {
+            return Ty::Error;
+        }
         match self.item_schemes[index].clone() {
             Some(s) => self.instantiate(&s),
             None => self.item_tys[index].clone(),
@@ -3939,6 +4049,7 @@ impl<'a> Checker<'a> {
                         op: b.name(),
                         op_span: e.span.clone(),
                         at: e.span.clone(),
+                        file: self.cur_file,
                     });
                     Ty::Fn(vec![arg], Box::new(Ty::Float))
                 }
@@ -3961,6 +4072,7 @@ impl<'a> Checker<'a> {
                         op: b.name(),
                         op_span: e.span.clone(),
                         at: e.span.clone(),
+                        file: self.cur_file,
                     });
                     match b {
                         Builtin::Sort => {
@@ -4025,6 +4137,20 @@ impl<'a> Checker<'a> {
     }
 
     fn member(&mut self, e: &Expr, base: &Expr, name: &Ident) -> Ty {
+        if name.name.is_empty() {
+            // `base.` without a name (ADR 0087). The name of an enum or a package is not a value: it is not checked.
+            let known = match &base.kind {
+                ExprKind::Name(n) => {
+                    self.lookup_local(n).is_none()
+                        && (self.enum_named(n).is_some() || self.imports[self.cur_file].iter().any(|i| i.name == *n))
+                }
+                _ => false,
+            };
+            if !known {
+                self.expr(base);
+            }
+            return Ty::Error;
+        }
         // `Option.Some`: a variant of an enum named by a bare name, unless a local or an item shadows it.
         if let ExprKind::Name(n) = &base.kind {
             if self.lookup_local(n).is_none() && self.top_in(self.cur_file, n).is_none() && self.enum_named(n).is_some()
@@ -4262,6 +4388,7 @@ impl<'a> Checker<'a> {
             Ty::Map(k, v) => format!("Map[{}, {}]", self.ann_text(k, file, namer), self.ann_text(v, file, namer)),
             Ty::Range => "Range".into(),
             Ty::Signal => "signal".into(),
+            Ty::Error => "?".into(),
             Ty::Var(v) => self.var_name(*v, false, namer),
         }
     }
@@ -4310,6 +4437,7 @@ impl<'a> Checker<'a> {
         let mut texts = Texts {
             nodes: vec![None; self.types.len()],
             patterns: HashMap::new(),
+            fields: HashMap::new(),
             items: vec![ItemText::default(); items.len()],
             intrinsics: Vec::new(),
         };
@@ -4320,8 +4448,14 @@ impl<'a> Checker<'a> {
                 keep_alias: true,
                 ..AnnNamer::default()
             };
-            if let Some(scheme) = self.item_schemes[i].clone() {
-                let ty = self.zonk(&scheme.ty);
+            // A `let` whose value is not generalised (a call) has no scheme, but a type.
+            let ty = match (&self.item_schemes[i], item) {
+                (Some(scheme), _) => Some(&scheme.ty),
+                (None, Item::Let(_)) => Some(&self.item_tys[i]),
+                (None, _) => None,
+            };
+            if let Some(ty) = ty {
+                let ty = self.zonk(ty);
                 texts.items[i].ty = Some(self.typed_text(&ty, file, &mut namer));
             }
             let mut visit = |v: Node| self.visit_text(&mut texts, v, file, &mut namer);
@@ -4354,7 +4488,16 @@ impl<'a> Checker<'a> {
     /// Adds the query text of one visited node (see `texts`).
     fn visit_text(&self, texts: &mut Texts, v: Node, file: usize, namer: &mut AnnNamer) {
         match v {
-            Node::Expr(e) => self.node_text(texts, e.id, file, namer),
+            Node::Stmt(_) => {}
+            Node::Expr(e) => {
+                self.node_text(texts, e.id, file, namer);
+                let ExprKind::Member { base, .. } = &e.kind else { return };
+                let base_ty = self.types[base.id.0 as usize].as_ref().map(|t| self.shallow(t));
+                if let Some(Ty::Record(fields, _)) = base_ty.map(|t| self.zonk(&t)) {
+                    let fields = fields.iter().map(|(l, t)| (l.clone(), self.typed_text(t, file, namer))).collect();
+                    texts.fields.insert(base.id, fields);
+                }
+            }
             Node::Param(p) => self.node_text(texts, p.id, file, namer),
             Node::VarName(_, id) => self.node_text(texts, id, file, namer),
             Node::Pattern(Pattern::Bind { id, .. }) => self.node_text(texts, *id, file, namer),
@@ -4515,6 +4658,9 @@ impl<'a> Checker<'a> {
         let Some(found) = self.resolve_type_name(qual, name, span) else {
             return self.fresh();
         };
+        if matches!(&found, TypeRef::Alias(al) if al.body == Some(Ty::Error)) {
+            return Ty::Error;
+        }
         let (what, arity) = match &found {
             TypeRef::Enum(en) => (en.name.clone(), en.arity),
             TypeRef::Alias(al) => (al.name.clone(), al.arity),
@@ -4560,6 +4706,7 @@ impl<'a> Checker<'a> {
                         op: "where clause",
                         op_span: wc.class.span.clone(),
                         at: wc.span.clone(),
+                        file: self.cur_file,
                     },
                 );
             }
@@ -4634,18 +4781,13 @@ impl<'a> Checker<'a> {
         let info = self.rigid[&v].clone();
         let class = need.constraint.text();
         let message = format!("{} needs `{class}` here", info.name);
-        let marks = vec![
-            Mark {
-                loc: Loc::Own(self.cur_file),
-                span: need.op_span.clone(),
-                msg: format!("{class} required by this {}", need.op),
-            },
-            Mark {
-                loc: Loc::Own(info.file),
-                span: info.span.clone(),
-                msg: format!("`{}` is declared here without `{class}`", info.name),
-            },
-        ];
+        let mut marks = Vec::new();
+        marks.extend(need.required_by());
+        marks.push(Mark {
+            loc: Loc::Own(info.file),
+            span: info.span.clone(),
+            msg: format!("`{}` is declared here without `{class}`", info.name),
+        });
         let mut fixes = Vec::new();
         if let Some(spot) = info.where_at {
             let (message, text) = if spot.extend {
@@ -4895,6 +5037,9 @@ impl<'a> Checker<'a> {
             self.unify(&open, &shown, &reason);
             return Ok(accepted[0].1);
         }
+        if shown == Ty::Error {
+            return Ok(accepted[0].1);
+        }
         match accepted.iter().find(|(t, _)| *t == shown) {
             Some((_, variant)) => Ok(variant),
             None => Err((takes, self.show(&shown))),
@@ -5109,8 +5254,16 @@ impl<'a> Checker<'a> {
     /// The input of a shader function at its call: every field of the record is a field of the input with the
     /// type the input has (`input_field_ty`); `content` is E0345 in a paint, and an unknown field or a wrong type is E0345
     /// naming the field. The open row is closed. Returns false after an error.
-    fn check_input(&mut self, input: &Ty, name: &str, call: Range<usize>, decl: Range<usize>, use_: Use) -> bool {
-        let reason = Reason { span: decl.clone(), origin: None, desc: "the input of the shader" };
+    fn check_input(
+        &mut self,
+        input: &Ty,
+        name: &str,
+        call: Range<usize>,
+        decl: (Loc, Range<usize>),
+        use_: Use,
+    ) -> bool {
+        let reason = Reason { span: call.clone(), origin: None, desc: "the input of the shader" };
+        let at_decl = |msg: String| Mark { loc: decl.0, span: decl.1.clone(), msg };
         let (fields, tail) = match self.shallow(input) {
             Ty::Var(v) => {
                 let closed = Ty::Record(Vec::new(), None);
@@ -5121,11 +5274,11 @@ impl<'a> Checker<'a> {
             other => {
                 let shown = self.show(&other);
                 let label = format!("it takes {shown}, not an input record");
-                self.push(
+                self.push_marks(
                     "E0345",
                     format!("`{name}` takes its input as {shown}: the first parameter is the input of a shader"),
                     call,
-                    vec![(decl, label)],
+                    vec![at_decl(label)],
                     vec![],
                     vec![],
                 );
@@ -5136,11 +5289,11 @@ impl<'a> Checker<'a> {
         for (label, found) in &fields {
             if label == "content" && use_ == Use::Paint {
                 ok = false;
-                self.push(
+                self.push_marks(
                     "E0345",
                     format!("`{name}` reads `content`, which exists only in an `effect`"),
                     call.clone(),
-                    vec![(decl.clone(), "this function reads `content`".into())],
+                    vec![at_decl("this function reads `content`".into())],
                     vec![],
                     vec![],
                 );
@@ -5148,11 +5301,11 @@ impl<'a> Checker<'a> {
             }
             let Some(known) = Self::input_field_ty(label) else {
                 ok = false;
-                self.push(
+                self.push_marks(
                     "E0345",
                     format!("`{name}` reads `{label}`, which is not a field of the input"),
                     call.clone(),
-                    vec![(decl.clone(), "not a field of the input".into())],
+                    vec![at_decl("not a field of the input".into())],
                     vec!["the input has pointer, pos, scale, size and time".into()],
                     vec![],
                 );
@@ -5161,11 +5314,11 @@ impl<'a> Checker<'a> {
             if self.try_unify(&known, found, &reason).is_err() {
                 ok = false;
                 let shown = self.show(&self.shallow(found));
-                self.push(
+                self.push_marks(
                     "E0345",
                     format!("`{name}` reads `{label}` as {shown}, but the input's `{label}` is {}", self.show(&known)),
                     call.clone(),
-                    vec![(decl.clone(), format!("`{label}` has the wrong type"))],
+                    vec![at_decl(format!("`{label}` has the wrong type"))],
                     vec![],
                     vec![],
                 );
@@ -5203,12 +5356,22 @@ impl<'a> Checker<'a> {
             Some(Res::Item(g)) if matches!(self.items[g - self.base], Item::Fn(_)) => Some(g),
             _ => None,
         };
+        if self.shallow(&path_ty) == Ty::Error || self.is_skipped(&self.text_of(&path_arg.span)) {
+            if let Some(record) = record {
+                self.expr(record);
+            }
+            return paint_ty;
+        }
         let shape = match (function, self.shallow(&path_ty)) {
             (Some(function), Ty::Fn(params, ret)) => Some((function, params, *ret)),
             _ => None,
         };
         let Some((function, params, ret)) = shape else {
-            self.error("E0339", SHADER_NOT_FUNCTION.into(), path_arg.span.clone(), vec![]);
+            // An undefined name is E0201 already.
+            let undefined = matches!(path_arg.kind, ExprKind::Name(_)) && self.res[path_arg.id.0 as usize].is_none();
+            if !undefined {
+                self.error("E0339", SHADER_NOT_FUNCTION.into(), path_arg.span.clone(), vec![]);
+            }
             if let Some(record) = record {
                 self.expr(record);
             }
@@ -5223,21 +5386,31 @@ impl<'a> Checker<'a> {
             },
             _ => String::new(),
         };
+        // The function's name, which can be in another file of the package.
         let decl_at = if function >= self.base && function - self.base < self.items.len() {
-            name_span(&self.items[function - self.base])
+            let item = function - self.base;
+            (Loc::Own(self.item_file[item]), name_span(&self.items[item]))
         } else {
-            path_arg.span.clone()
+            (Loc::Own(self.cur_file), path_arg.span.clone())
         };
+        if self.shallow(&ret) == Ty::Error {
+            // The function has a syntax error (ADR 0087).
+            if let Some(record) = record {
+                self.expr(record);
+            }
+            return paint_ty;
+        }
         let not_shader =
             format!("`{name}` is no shader function: a shader takes `(input)` or `(input, p)` and returns a Vec4");
-        if !matches!(params.len(), 1 | 2) || !self.returns_vec4(&ret, &decl_at) {
+        if !matches!(params.len(), 1 | 2) || !self.returns_vec4(&ret, &path_arg.span) {
             let label = if matches!(params.len(), 1 | 2) {
                 let shown = self.shallow(&ret);
                 format!("it returns a {}", self.show(&shown))
             } else {
                 format!("it takes {} parameters", params.len())
             };
-            self.push("E0345", not_shader, path_arg.span.clone(), vec![(decl_at, label)], vec![], vec![]);
+            let mark = Mark { loc: decl_at.0, span: decl_at.1, msg: label };
+            self.push_marks("E0345", not_shader, path_arg.span.clone(), vec![mark], vec![], vec![]);
             if let Some(record) = record {
                 self.expr(record);
             }
@@ -5321,6 +5494,8 @@ impl<'a> Checker<'a> {
             let takes = takes_text(want.as_ref().unwrap_or(&Ty::Float));
             let shown = self.shallow(&found);
             let fits = match &shown {
+                Ty::Error => true,
+                _ if want == Some(Ty::Error) => true,
                 Ty::Var(_) => {
                     let w = self.shallow(&want_ty);
                     let target = if matches!(w, Ty::Var(_)) { Ty::Float } else { w };
@@ -5473,6 +5648,9 @@ impl<'a> Checker<'a> {
     /// `None` when it is not valid; every field is still checked.
     fn effect_margin(&mut self, arg: &Expr) -> Option<()> {
         let ExprKind::Record(fields) = &arg.kind else {
+            if self.is_error_node(arg) {
+                return None;
+            }
             self.error(
                 "E0339",
                 "the options of an effect are a record literal: `{margin = 12px}`".into(),
@@ -5626,7 +5804,7 @@ impl<'a> Checker<'a> {
                 let from = self.show(ft);
                 let to = self.show(vt);
                 let labels = self.chain(ft);
-                self.push(
+                self.push_marks(
                     "E0314",
                     format!("update changes the type of `{}` from {from} to {to}", name.name),
                     value.span.clone(),
@@ -5679,7 +5857,12 @@ impl<'a> Checker<'a> {
     /// is E0312, and a value that is not a record is E0301. A record with a row variable, or a type not known
     /// yet, gets the field in its row.
     fn field_ty(&mut self, base: Ty, name: &Ident, base_span: Range<usize>) -> Ty {
+        if name.name.is_empty() {
+            // `base.` without a name (ADR 0087).
+            return Ty::Error;
+        }
         match self.shallow(&base) {
+            Ty::Error => return Ty::Error,
             Ty::Vec(n) => return self.vector_field(n, name),
             Ty::Record(fields, _) => {
                 if let Some((_, t)) = fields.iter().find(|(l, _)| *l == name.name) {
@@ -5722,6 +5905,24 @@ impl<'a> Checker<'a> {
             self.pat_tys.insert((self.cur_file, span.start, span.end), t.clone());
         }
         match p {
+            Pattern::Error { span } => {
+                self.unresolved_pattern = true;
+                self.demote(&t);
+                // It can declare any name: a local without a name stands for it (`is_skipped`).
+                if let Some(scope) = self.scopes.last_mut() {
+                    scope.push(Local {
+                        name: String::new(),
+                        id: NodeId(0),
+                        ty: Ty::Error,
+                        scheme: None,
+                        mutable: false,
+                        let_kw: None,
+                        decl: span.clone(),
+                        destructured: true,
+                    });
+                }
+                Pat::Wild
+            }
             Pattern::Wild { .. } => {
                 self.demote(&t);
                 Pat::Wild
@@ -5891,7 +6092,8 @@ impl<'a> Checker<'a> {
         let rt = self.fresh();
         let mut first_body: Option<Range<usize>> = None;
         let heads: Vec<(&Pattern, Option<&Expr>)> = arms.iter().map(|a| (&a.pattern, a.guard.as_ref())).collect();
-        self.match_arms(scrutinee, &heads, |s, i| {
+        let unfinished = arms.iter().any(|a| matches!(a.body.kind, ExprKind::Error(_)));
+        self.match_arms(scrutinee, &heads, unfinished, |s, i| {
             let arm = &arms[i];
             let bt = s.expr(&arm.body);
             let origin = first_body.clone().map(|span| (span, "the first arm"));
@@ -5903,11 +6105,13 @@ impl<'a> Checker<'a> {
 
     /// The checks of a `match` that do not depend on what the arms produce (SPEC 4): the scrutinee, then for each arm
     /// its pattern and guard in the scope of its bindings, then `body(i)` for arm `i` in that scope. Then W0001 and
-    /// E0401. `arms` holds each arm's pattern and guard.
+    /// E0401. `arms` holds each arm's pattern and guard. With an `unfinished` arm, one without its body, the `match` is
+    /// being written: neither is reported.
     fn match_arms(
         &mut self,
         scrutinee: &Expr,
         arms: &[(&Pattern, Option<&Expr>)],
+        unfinished: bool,
         mut body: impl FnMut(&mut Self, usize),
     ) {
         let st = self.expr(scrutinee);
@@ -5915,7 +6119,7 @@ impl<'a> Checker<'a> {
         // The arms no value reaches. They are reported after the loop, and only when every pattern resolved:
         // an unresolved pattern is a wildcard, and the arms after it would look unreachable.
         let mut unreachable: Vec<Range<usize>> = Vec::new();
-        let mut unresolved = false;
+        let mut unresolved = unfinished;
         for (i, (pattern, guard)) in arms.iter().enumerate() {
             self.scopes.push(Vec::new());
             self.unresolved_pattern = false;
@@ -6025,9 +6229,12 @@ impl<'a> Checker<'a> {
             _ => 4,
         };
         let mut have = 0;
+        // An argument with a syntax error can have any number of components.
+        let mut unknown = false;
         for a in args {
             let t = self.expr(a);
             match self.shallow(&t) {
+                Ty::Error => unknown = true,
                 Ty::Vec(k) => have += usize::from(k),
                 Ty::Color if n == 4 && args.len() == 1 => have += 4,
                 _ => {
@@ -6040,7 +6247,7 @@ impl<'a> Checker<'a> {
             }
         }
         let name = b.name();
-        if have != n {
+        if have != n && !unknown {
             let forms = match n {
                 2 => "`vec2(x, y)` or `vec2(xy)`: each part a `float` or a vector",
                 3 => "`vec3(x, y, z)`, `vec3(xy, z)`, `vec3(x, yz)` or `vec3(xyz)`: each part a `float` or a vector",
@@ -6056,10 +6263,46 @@ impl<'a> Checker<'a> {
         Ty::Vec(n as u8)
     }
 
+    /// A call with a syntax error (ADR 0087): the callee or an argument is an error node. The arguments before the first
+    /// error node are checked against the parameters, but not their number. The type is what the function returns, if it
+    /// does not depend on the arguments.
+    fn broken_call(&mut self, callee: &Expr, callee_ty: &Ty, args: &[Expr]) -> Ty {
+        let special = self.is_shader_callee(callee)
+            || self.is_image_callee(callee)
+            || self.is_effect_callee(callee)
+            || self.vector_form_of(callee).is_some()
+            || self.options_callee(callee).is_some();
+        let shape = match self.shallow(callee_ty) {
+            Ty::Fn(params, ret) if !special => Some((params, *ret)),
+            _ => None,
+        };
+        let mut before = true;
+        for (i, a) in args.iter().enumerate() {
+            let t = self.expr(a);
+            before &= !matches!(a.kind, ExprKind::Error(_));
+            if let Some(p) = shape.as_ref().and_then(|(params, _)| params.get(i)).filter(|_| before) {
+                self.unify(p, &t, &Reason { span: a.span.clone(), origin: None, desc: "this argument" });
+            }
+        }
+        match shape {
+            Some((_, ret)) if !self.has_open(&ret) => ret,
+            _ => Ty::Error,
+        }
+    }
+
+    /// Whether a type has a variable in it.
+    fn has_open(&self, t: &Ty) -> bool {
+        has_var(&self.zonk(t))
+    }
+
     fn call(&mut self, e: &Expr, callee: &Expr, args: &[Expr]) -> Ty {
         let saved = self.calling.replace((e.id, callee.id));
         let callee_ty = self.expr(callee);
         self.calling = saved;
+        let unknown = self.shallow(&callee_ty) == Ty::Error;
+        if unknown || args.iter().any(|a| matches!(a.kind, ExprKind::Error(_))) {
+            return self.broken_call(callee, &callee_ty, args);
+        }
         if self.paint_items.contains(&e.id.0) {
             self.mark_paint_call_args(callee, args);
         }
@@ -6154,6 +6397,12 @@ impl<'a> Checker<'a> {
                 None => {}
             }
         }
+        let origins_file = match self.res[callee.id.0 as usize] {
+            Some(Res::Item(g)) if g >= self.base && g - self.base < self.items.len() => {
+                Some(self.item_file[g - self.base]).filter(|&file| file != self.cur_file)
+            }
+            _ => None,
+        };
         let origins: Option<Vec<(Range<usize>, &'static str)>> = match &self.res[callee.id.0 as usize] {
             Some(Res::Item(g)) if *g >= self.base && *g - self.base < self.items.len() => {
                 match self.items[*g - self.base] {
@@ -6180,7 +6429,7 @@ impl<'a> Checker<'a> {
                     if let Some((form, n)) = chosen {
                         // The vector form takes vectors only: a number beside a vector is named as the mismatch (ADR 0084).
                         let (pt, at) = (self.shallow(p), self.shallow(a));
-                        if matches!(pt, Ty::Vec(_)) && !matches!(at, Ty::Var(_) | Ty::Vec(_)) {
+                        if matches!(pt, Ty::Vec(_)) && !matches!(at, Ty::Var(_) | Ty::Vec(_) | Ty::Error) {
                             let found = self.show(&at);
                             let want = self.show(&pt);
                             self.error(
@@ -6200,7 +6449,9 @@ impl<'a> Checker<'a> {
                         }
                     }
                     let origin = origins.as_ref().and_then(|o| o.get(i)).map(|(s, desc)| (s.clone(), *desc));
+                    self.origin_file = origins_file;
                     self.unify(p, a, &Reason { span: args[i].span.clone(), origin, desc: "this argument" });
+                    self.origin_file = None;
                 }
                 *ret
             }
@@ -6252,10 +6503,12 @@ impl<'a> Checker<'a> {
                     op: op_text(op),
                     op_span: op_span.clone(),
                     at: lhs.span.start..rhs.span.end,
+                    file: self.cur_file,
                 };
                 self.numeric(need, lhs.span.clone(), rhs.span.clone(), &lt, &rt, false)
             }
             BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge | BinOp::Eq | BinOp::Ne => {
+                let lt = if self.shallow(&lt) == Ty::Error { rt.clone() } else { lt };
                 self.unify(
                     &lt,
                     &rt,
@@ -6272,6 +6525,7 @@ impl<'a> Checker<'a> {
                     op: cmp_text(op),
                     op_span: op_span.clone(),
                     at: lhs.span.start..rhs.span.end,
+                    file: self.cur_file,
                 };
                 if let Err(clash) = self.constrain(&need, &lt, &mut Vec::new()) {
                     self.report_constraint(clash, lhs.span.clone(), true);
@@ -6297,6 +6551,15 @@ impl<'a> Checker<'a> {
     fn numeric(&mut self, need: Need, lhs: Range<usize>, rhs: Range<usize>, lt: &Ty, rt: &Ty, compound: bool) -> Ty {
         if let Some(ty) = self.vector_mix(&need, &lhs, &rhs, lt, rt, compound) {
             return ty;
+        }
+        if self.shallow(lt) == Ty::Error || self.shallow(rt) == Ty::Error {
+            // The other operand can be a vector or a number: only that it is one of them is checked.
+            for (t, span) in [(lt, &lhs), (rt, &rhs)] {
+                if let Err(clash) = self.constrain(&need, t, &mut Vec::new()) {
+                    self.report_constraint(clash, span.clone(), true);
+                }
+            }
+            return Ty::Error;
         }
         let op_span = need.op_span.clone();
         let result = self.fresh_need(need);
@@ -6694,7 +6957,11 @@ impl<'a> Checker<'a> {
         for (v, needs) in &s.vars {
             let fresh = self.fresh();
             if let Ty::Var(w) = fresh {
-                self.cons[w as usize] = needs.iter().map(|n| Need { from_scheme: true, ..n.clone() }).collect();
+                self.cons[w as usize] = needs
+                    .iter()
+                    // The spans are of a file of the other package: such a constraint has no position here.
+                    .map(|n| Need { from_scheme: true, op_span: 0..0, at: 0..0, file: 0, ..n.clone() })
+                    .collect();
             }
             map.insert(*v, fresh);
         }
@@ -6746,8 +7013,11 @@ impl<'a> Checker<'a> {
         let sb = self.shallow(b);
         match (&sa, &sb) {
             (Ty::Var(x), Ty::Var(y)) if x == y => Ok(()),
+            // A rigid variable is not bound to it.
+            (Ty::Error, Ty::Var(v)) | (Ty::Var(v), Ty::Error) if self.is_rigid(*v) => Ok(()),
             (Ty::Var(x), _) => self.bind(*x, &sb, reason),
             (_, Ty::Var(y)) => self.bind(*y, &sa, reason),
+            (Ty::Error, _) | (_, Ty::Error) => Ok(()),
             (Ty::Vec(x), Ty::Vec(y)) if x == y => Ok(()),
             (Ty::Int, Ty::Int)
             | (Ty::Float, Ty::Float)
@@ -6871,7 +7141,7 @@ impl<'a> Checker<'a> {
             Ty::Var(_) => format!("the same type because of {}", reason.desc),
             _ => format!("{} because of {}", self.show(t), reason.desc),
         };
-        self.origin[v as usize] = Some((reason.span.clone(), text));
+        self.origin[v as usize] = Some(Mark { loc: Loc::Own(self.cur_file), span: reason.span.clone(), msg: text });
         let level = self.levels[v as usize];
         self.lower_levels(t, level);
         let needs = std::mem::take(&mut self.cons[v as usize]);
@@ -6913,17 +7183,20 @@ impl<'a> Checker<'a> {
         }
         if need.constraint == Constraint::Num {
             return match t {
+                Ty::Error => Ok(()),
                 Ty::Int | Ty::Float | Ty::Length | Ty::Duration | Ty::Vec(_) => Ok(()),
                 other => Err(Clash::Unsatisfied(need.clone(), other)),
             };
         }
         if need.constraint == Constraint::Conv {
             return match t {
+                Ty::Error => Ok(()),
                 Ty::Int | Ty::Length | Ty::Duration => Ok(()),
                 other => Err(Clash::Unsatisfied(need.clone(), other)),
             };
         }
         match &t {
+            Ty::Error => Ok(()),
             // A function is not data: `serde` reports it as an unsatisfied constraint, not as a comparison (ADR 0020).
             Ty::Fn(..) if need.constraint == Constraint::Serde => Err(Clash::Unsatisfied(need.clone(), t.clone())),
             Ty::Fn(..) => Err(Clash::Function(need.clone(), src.clone())),
@@ -7102,6 +7375,7 @@ impl<'a> Checker<'a> {
                 op: "state",
                 op_span: span.clone(),
                 at: span,
+                file: self.cur_file,
             };
             if self.constrain(&need, &t, &mut Vec::new()).is_err() {
                 continue;
@@ -7137,6 +7411,7 @@ impl<'a> Checker<'a> {
                 op: "component",
                 op_span: f.name.span.clone(),
                 at: f.name.span.clone(),
+                file: self.cur_file,
             };
             if self.constrain(&need, &props, &mut Vec::new()).is_err() {
                 continue;
@@ -7201,6 +7476,8 @@ impl<'a> Checker<'a> {
                 enums[index].variants = variants;
                 JsonShape::Enum(index)
             }
+            // Such a program does not run, so the shape is never used (ADR 0087).
+            Ty::Error => JsonShape::Unit,
             Ty::Fn(..) | Ty::Range | Ty::Regex | Ty::Element | Ty::Signal | Ty::Var(_) => {
                 unreachable!("serde rejects functions, ranges, regexes, elements, signals and variables")
             }
@@ -7238,11 +7515,11 @@ impl<'a> Checker<'a> {
     /// E0316: functions cannot be compared. The labels show the operator and where the function type came from.
     fn report_function(&mut self, need: &Need, src: &Ty, span: Range<usize>, direct: bool) {
         let mut labels = Vec::new();
-        if (direct || need.from_scheme) && !need.op_span.is_empty() {
-            labels.push((need.op_span.clone(), format!("{} required by this {}", need.constraint.text(), need.op)));
+        if direct || need.from_scheme {
+            labels.extend(need.required_by());
         }
         labels.extend(self.chain(src));
-        self.push("E0316", "functions cannot be compared".into(), span, labels, vec![], vec![]);
+        self.push_marks("E0316", "functions cannot be compared".into(), span, labels, vec![], vec![]);
     }
 
     /// E0317: after `main` is checked, a variable that still carries a constraint and is not quantified by a
@@ -7269,6 +7546,8 @@ impl<'a> Checker<'a> {
                 Some(n) => (n.at.clone(), vec![(n.at.clone(), "no type is known for this expression".to_string())]),
                 None => (fallback.clone(), vec![]),
             };
+            let file = needs.iter().find(|n| !n.from_scheme).map_or(self.cur_file, |n| n.file);
+            let saved = std::mem::replace(&mut self.cur_file, file);
             self.push(
                 "E0317",
                 format!("cannot infer the type here: {shown}"),
@@ -7277,6 +7556,7 @@ impl<'a> Checker<'a> {
                 vec!["add an annotation".to_string()],
                 vec![],
             );
+            self.cur_file = saved;
         }
     }
 
@@ -7302,15 +7582,22 @@ impl<'a> Checker<'a> {
     /// E0312: a closed record has no field `label`. The labels show where the records came from.
     fn report_missing(&mut self, label: &str, record: &Ty, expected: &Ty, found: &Ty, reason: &Reason) {
         let shown = self.show(record);
-        let mut labels: Vec<(Range<usize>, String)> = Vec::new();
+        let mut labels: Vec<Mark> = Vec::new();
         for list in [self.chain(expected), self.chain(found)] {
             for l in list {
-                if labels.len() < 4 && !labels.iter().any(|x| x.0 == l.0) {
+                if labels.len() < 4 && !labels.iter().any(|x| x.is_at(&l)) {
                     labels.push(l);
                 }
             }
         }
-        self.push("E0312", format!("{shown} has no field `{label}`"), reason.span.clone(), labels, vec![], vec![]);
+        self.push_marks(
+            "E0312",
+            format!("{shown} has no field `{label}`"),
+            reason.span.clone(),
+            labels,
+            vec![],
+            vec![],
+        );
     }
 
     /// `T does not support OP` (E0310). For `string` with `+` the fix is `..`. `direct` is a comparison at
@@ -7321,7 +7608,15 @@ impl<'a> Checker<'a> {
         let (notes, fixes) = match (t, need.op) {
             (Ty::Str, "+") => (
                 vec!["use .. to concatenate strings".to_string()],
-                vec![("replace + with ..".to_string(), need.op_span.clone(), "..".to_string())],
+                match need.op_span.is_empty() {
+                    true => vec![],
+                    false => vec![FixEdit {
+                        message: "replace + with ..".to_string(),
+                        loc: Loc::Own(need.file),
+                        span: need.op_span.clone(),
+                        text: "..".to_string(),
+                    }],
+                },
             ),
             (Ty::Str, "+=") => (vec!["use `x = x .. y` to concatenate strings".to_string()], vec![]),
             _ if need.constraint == Constraint::Serde => (
@@ -7332,12 +7627,8 @@ impl<'a> Checker<'a> {
             _ => (vec![], vec![]),
         };
         // A constraint of an intrinsic has no position in a file (its `op_span` is empty): no label for it.
-        let labels = if (need.from_scheme || direct) && !need.op_span.is_empty() {
-            vec![(need.op_span.clone(), format!("{} required by this {}", need.constraint.text(), need.op))]
-        } else {
-            vec![]
-        };
-        self.push("E0310", message, span, labels, notes, fixes);
+        let labels = if need.from_scheme || direct { need.required_by().into_iter().collect() } else { vec![] };
+        self.push_marks("E0310", message, span, labels, notes, fixes);
     }
 
     /// E0311: a variable would have to contain itself. The message names the variable and its type.
@@ -7346,14 +7637,17 @@ impl<'a> Checker<'a> {
         let (names, wh) = self.render(&[&var, t]);
         let message = format!("cannot construct the infinite type {} = {}{wh}", names[0], names[1]);
         let labels = self.chain(&var);
-        self.push("E0311", message, reason.span.clone(), labels, vec![], vec![]);
+        self.push_marks("E0311", message, reason.span.clone(), labels, vec![], vec![]);
     }
 
     fn report_mismatch(&mut self, expected: &Ty, found: &Ty, a: &Ty, b: &Ty, reason: &Reason) {
         let (names, wh) = self.render(&[expected, found]);
         let (e, f) = (&names[0], &names[1]);
         let mut labels = match &reason.origin {
-            Some((span, desc)) => vec![(span.clone(), format!("{e} expected because of {desc}"))],
+            Some((span, desc)) => {
+                let loc = Loc::Own(self.origin_file.unwrap_or(self.cur_file));
+                vec![Mark { loc, span: span.clone(), msg: format!("{e} expected because of {desc}") }]
+            }
             None => vec![],
         };
         // The origin chain of both sides, nearest first, at most four labels: where the conflicting
@@ -7361,7 +7655,7 @@ impl<'a> Checker<'a> {
         let mut chained = 0;
         for list in [self.chain(expected), self.chain(found), self.chain(a), self.chain(b)] {
             for label in list {
-                let known = labels.iter().any(|l| l.0 == label.0);
+                let known = labels.iter().any(|l| l.is_at(&label));
                 if !known && chained < 4 {
                     labels.push(label);
                     chained += 1;
@@ -7377,11 +7671,11 @@ impl<'a> Checker<'a> {
             notes.push("int and float are never converted implicitly".to_string());
             // The int side is the expected side when it is `e`, and the found side otherwise.
             let int_side = if ze == Ty::Int {
-                reason.origin.as_ref().map(|(span, _)| span.clone())
+                reason.origin.as_ref().filter(|_| self.origin_file.is_none()).map(|(span, _)| span.clone())
             } else {
                 Some(reason.span.clone())
             };
-            match int_side.filter(|s| self.int_lits.contains(s)) {
+            match int_side.filter(|s| self.int_lits.contains(&(self.cur_file, s.clone()))) {
                 Some(span) => {
                     let lit = &self.files[self.cur_file].text[span.clone()];
                     fixes.push((format!("write {lit}.0"), span, format!("{lit}.0")));
@@ -7416,19 +7710,19 @@ impl<'a> Checker<'a> {
                     .to_string(),
             );
         }
-        self.push("E0301", format!("expected {e}, found {f}{wh}"), reason.span.clone(), labels, notes, fixes);
+        let loc = Loc::Own(self.cur_file);
+        let fixes = fixes.into_iter().map(|(message, span, text)| FixEdit { message, loc, span, text }).collect();
+        self.push_marks("E0301", format!("expected {e}, found {f}{wh}"), reason.span.clone(), labels, notes, fixes);
     }
 
     /// The origin records along the bindings of a type: the variable's own binding first, then the
     /// variables it is bound to. At most 4 entries.
-    fn chain(&self, t: &Ty) -> Vec<(Range<usize>, String)> {
+    fn chain(&self, t: &Ty) -> Vec<Mark> {
         let mut out = Vec::new();
         let mut t = t.clone();
         while let Ty::Var(v) = &t {
             let v = *v as usize;
-            if let Some((span, text)) = &self.origin[v] {
-                out.push((span.clone(), text.clone()));
-            }
+            out.extend(self.origin[v].clone());
             match &self.subst[v] {
                 Some(next) => t = next.clone(),
                 None => break,
@@ -7526,6 +7820,7 @@ impl<'a> Checker<'a> {
             Ty::Map(k, v) => format!("Map[{}, {}]", self.render_ty(k, names), self.render_ty(v, names)),
             Ty::Range => "Range".into(),
             Ty::Signal => "signal".into(),
+            Ty::Error => "?".into(),
             Ty::Tuple(items) => {
                 let parts: Vec<String> = items.iter().map(|i| self.render_ty(i, names)).collect();
                 format!("({})", parts.join(", "))
@@ -7581,6 +7876,11 @@ impl<'a> Checker<'a> {
         self.push(code, message, span, labels, vec![], vec![]);
     }
 
+    /// A label in the current file.
+    fn mark(&self, span: Range<usize>, msg: String) -> Mark {
+        Mark { loc: Loc::Own(self.cur_file), span, msg }
+    }
+
     /// Records a diagnostic whose labels are in the current file. A fix is given as (message, span to
     /// replace, new text).
     fn push(
@@ -7622,6 +7922,14 @@ impl<'a> Checker<'a> {
         fixes: Vec<FixEdit>,
     ) {
         let (file, text) = self.source(Loc::Own(self.cur_file));
+        if matches!(code, "E0201" | "E0210" | "E0215" | "E0217") {
+            let name = &text[span.clone()];
+            // The name of an item of an import that has an item without a name.
+            let qualified = name.contains('.') || text[..span.start].ends_with('.');
+            if self.is_skipped(name) || qualified && self.import_skips("") {
+                return;
+            }
+        }
         let mut d = Diagnostic {
             code: code.to_string(),
             severity: Severity::Error,
@@ -7650,6 +7958,22 @@ impl<'a> Checker<'a> {
         self.diags.push(d);
     }
 
+    /// Whether the declaration of the unknown name `path` (`name` or `package.name`) can be in text that the parser
+    /// skipped after a syntax error, in this package or in one that the file imports (ADR 0087).
+    fn is_skipped(&self, path: &str) -> bool {
+        let name = path.rsplit('.').next().unwrap_or(path);
+        self.scopes.iter().flatten().any(|local| local.name.is_empty())
+            || self.skipped.contains("")
+            || self.skipped.contains(name)
+            || self.import_skips(name)
+    }
+
+    /// Whether the parser skipped `name` in a package that the current file imports.
+    fn import_skips(&self, name: &str) -> bool {
+        let mut exports = self.imports[self.cur_file].iter().filter_map(|i| self.exports[i.target?].as_ref());
+        exports.any(|export| export.skipped.contains(name))
+    }
+
     /// The export of the package: its top-level names with their schemes. Items whose type was not
     /// generalised (top-level lets that are not values) get a scheme over their free variables.
     fn export(&mut self) -> Export {
@@ -7657,6 +7981,8 @@ impl<'a> Checker<'a> {
         let mut names = HashMap::new();
         for (j, item) in items.iter().enumerate() {
             let (name, vis, vis_span, item_start) = match item {
+                // Its name is one of the skipped names.
+                Item::Fn(f) if f.unfinished => continue,
                 Item::Fn(f) => (f.name.clone(), f.vis, f.vis_span.clone(), f.span.start),
                 Item::Let(l) => match &l.pattern {
                     Pattern::Bind { name, .. } => (name.clone(), l.vis, l.vis_span.clone(), l.span.start),
@@ -7716,6 +8042,7 @@ impl<'a> Checker<'a> {
             enums: self.own_enums.clone(),
             aliases: self.aliases.clone(),
             components,
+            skipped: self.skipped.clone(),
         }
     }
 
@@ -7727,6 +8054,11 @@ impl<'a> Checker<'a> {
     }
 }
 
+/// Whether an entry of an element is an error node (ADR 0087).
+fn is_error_entry(entry: &ElementEntry) -> bool {
+    matches!(entry, ElementEntry::Child(c) | ElementEntry::Bare(c) if matches!(c.kind, ExprKind::Error(_)))
+}
+
 /// Whether a literal `opacity` is a float outside 0.0 to 1.0: `1.5`, or `-0.5` (E0331).
 fn is_float_outside_unit(value: &Expr) -> bool {
     match &value.kind {
@@ -7736,10 +8068,8 @@ fn is_float_outside_unit(value: &Expr) -> bool {
     }
 }
 
-/// Whether a spacing value is a negative length literal: `-4px`, or a length written below zero.
 /// Whether the prop `prop_name` of the built-in element `builtin` glides (M6, ADR 0077): a length, a float, a color or
-/// a
-/// paint stack. Other props change at once.
+/// a paint stack. Other props change at once.
 fn prop_glides(builtin: ElementRef, prop_name: &str) -> bool {
     elements::element_props(builtin).iter().find(|s| s.name == prop_name).is_some_and(|s| {
         // An `effect` glides as a whole, as a paint stack does (#174): `effect = Shader(...) ~ Smooth`.
@@ -7754,6 +8084,7 @@ fn prop_glides(builtin: ElementRef, prop_name: &str) -> bool {
     })
 }
 
+/// Whether a spacing value is a negative length literal: `-4px`, or a length written below zero.
 fn is_negative_length(value: &Expr) -> bool {
     match &value.kind {
         ExprKind::Unary { op: UnOp::Neg, operand, .. } => matches!(operand.kind, ExprKind::Length(_)),

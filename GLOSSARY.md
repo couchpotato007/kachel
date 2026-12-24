@@ -11,6 +11,7 @@
 - **Effect**: a shader set with the property `effect`, which changes the painted picture of an element together with its children. Not a
   side effect, and not a paint, which fills only the element's own box.
 - **Element**: a node of a UI tree, `Name { props, children }`.
+- **Error node**: the place in a parsed program where the source could not be read. The rest is checked around it.
 - **Execution backend**: what runs a checked program: the JIT (the product) or the interpreter (the oracle). Say
   "execution backend" where "backend" alone could also mean a service backend (real or fake) or a surface backend
   (Wayland or headless).
@@ -23,6 +24,7 @@
 - **Frame clock**: the one time base every running animation advances on; fake time when headless, the compositor's frame
   callbacks on Wayland. It ticks only while an animation runs.
 - **Ghost**: a node the program no longer has and that is still shown while its `exiting` runs. It takes no input.
+- **Grammar**: the tree-sitter description of the syntax, used by editors only. Not the *parser*, which is the compiler's.
 - **Headless**: running or rendering a shell without a compositor, a GPU or the host's services, with fake services
   and offscreen surfaces; everything an agent needs works this way.
 - **Inherited value**: a text value (color, size, weight, `font`) that an element takes from its parent because it does not set
@@ -30,6 +32,8 @@
 - **Modifier**: a block of properties that replace an element's own values while a condition of the element holds: an
   interaction (`hover`, `pressed`) or a phase of its life (`starting` when it appears, `exiting` while it leaves). Not
   "state", which is the reactive cell, and not "variant", which means an enum variant.
+- **Language server**: `kachel lsp`, which answers an editor's questions about the code. Not the *inspector*, which answers about a
+  running shell, and not a *service*.
 - **Motion**: how a shown value glides to a new target, a spring or a curve with a duration, written after the value with `~`.
 - **Nine slices**: stretching an image so that its corners keep their size, its edges stretch along one axis and its middle along
   both; asked for with `slice`.

@@ -1,0 +1,1 @@
+{"completions": [{"name": "area", "kind": "fn", "signature": "fn area(side: float): float", "doc": "The area of a square.\nIts side is not negative."}, {"name": "Round", "kind": "variant", "signature": "Shape.Round: Shape"}, {"name": "Flat", "kind": "variant", "signature": "Shape.Flat: fn(int) -> Shape"}]}

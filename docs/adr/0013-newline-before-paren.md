@@ -29,3 +29,8 @@ A `-` that is the first token on its line never continues the previous expressio
 new statement or a new `match` arm. Negative integer literal patterns (`-1 => ...`) become possible. A multi-line
 subtraction breaks after the operator (`a -` newline `b`). `-` is the only binary operator that is also a prefix, so
 the rule covers no other operator. Ticket under #34.
+
+## Amendment (2026-12-24, proposed, decided by Claude, for review)
+The name after a `.` is on the same line as the `.`. A `.` that starts a line still continues the expression of the line before. An unfinished
+`math.` then does not take the first word of the next line as its name (ADR 0087). The same holds for the type after the `:` of a parameter,
+a result, a `let` or a `var`; the type can go on on the next lines (`: {` newline).

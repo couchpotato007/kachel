@@ -1,6 +1,6 @@
 # Status
 
-Last update: 2026-12-23
+Last update: 2026-12-24
 
 ## Where we are
 M1 to M6 are done and merged into `main` (M6 "Look and motion", #130, PR #148). The test overhaul (#150, tickets
@@ -127,6 +127,26 @@ reload of the bar takes 76 ms (JIT) and 35 ms (interpreter), before 84 to 89 and
 Confirmed by the user on niri (2026-12-23): the look of the bar, the XP taskbar and the paper shell, and the cost: 43,372 kB VmRSS for M6's
 bar, which has no shaders (M7: 47.2 MB). The CPU use at idle and of the tear was accepted without a number.
 **M8 is done**; pull request #199 to `main`.
+
+## M9 specified
+M9 "Editor" was settled with the user in a grilling session (2026-12-23), spec issue #200. Decisions: `kachel lsp`, a tree-sitter
+grammar and a Neovim plugin, without `kachel serve` (ADR 0086); error nodes (ADR 0087); `kachel fmt` (ADR 0088). Theming is now M10, the
+later milestones moved by one (SPEC 13). Tickets #201-#213 (M9-01 to M9-13, milestone M9, native "blocked by" dependencies), integration
+branch `m9-editor`, one after another. M9 in progress: #201 done (the tree-sitter grammar and its tests, ADR 0086); #202 done (the Neovim plugin `kachel-nvim` and its
+headless test, ADR 0086); #203 done (`kachel lsp` with diagnostics of unsaved text and quick fixes, the overlay of the
+loader; ADR 0086 "Built (#203)"); #204 done (hover, definition, references and symbols in `kachel lsp`; the embedded
+standard packages are read-only files in the cache directory; ADR 0086 "Built (#204)").
+#205 done (error nodes in expressions and statements: a syntax error no longer hides
+type errors; labels that point into another file of the package no longer panic; ADR 0087 "Built (#205)").
+#206 done (the same for heads, enums, aliases, types and patterns; ADR 0087 "Built (#206)").
+#207 done (completion of names and of the contents of a package, `kachel query complete` and `kachel lsp`; ADR 0086 "Built (#207)").
+#208 done (completion of record fields, props, modifier blocks and expected variants; ADR 0086 "Built (#208)").
+#209 done (signature help, inlay hints and document colors in `kachel lsp`; ADR 0086 "Built (#209)").
+#210 done (rename in `kachel lsp` and `kachel query rename`, codes E0037-E0041; ADR 0086 "Built (#210)"). The props of a component
+can have a named type now (`component A({a}: P)` was E0301).
+#211 done (`:Kachel explain`, `:Kachel annotate`, `:Kachel run`; ADR 0086 "Built (#211)").
+#212 done (`kachel fmt`, formatting in `kachel lsp`, the examples are formatted and a test keeps them so; ADR 0088 "Rules").
+#213: reviewed and measured (ADR 0086 "Review of M9"). Accepted by the user on 2026-12-24. Merged into `main` (PR #214). Next: M10 (theming, SPEC 13).
 
 ## M1 and M2 done
 M2 "First bar" (spec issue #16, tickets #17–#32) is done and merged into `main` (PR #33, integration branch `m2-first-bar`;

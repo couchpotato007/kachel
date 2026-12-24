@@ -1,0 +1,2 @@
+field inner: {name: string}
+field x: int

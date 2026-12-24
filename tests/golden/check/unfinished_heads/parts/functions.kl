@@ -1,0 +1,53 @@
+-- The list ends in front of the next line, which is the body.
+pub fn half(a: int,
+  let x: int = "a"
+  a + x
+end
+
+-- Its closing bracket comes later in the head: only `b` is not known.
+fn no_name(a: int, , c: string): int
+  c
+end
+
+-- A type is missing, the number of parameters is known.
+fn no_type(a: , b: int): int
+  let x: int = "a"
+  a + b
+end
+
+fn no_result(a: int):
+  let x: int = "a"
+  a
+end
+
+fn no_list
+  let x: int = "a"
+  x
+end
+
+fn no_constraint(a: a, b: a): a where num
+  let x: int = "a"
+  a + b
+end
+
+fn uses()
+  half("a") .. "b"
+  no_name(1)
+  no_type("a", "b")
+  no_result("a") + 1
+  no_list(1, 2)
+  no_constraint(1, 2) .. "a"
+end
+
+test
+  let x: int = "a"
+end
+
+-- Without its name the function is lost, and any unknown name can be the one of this function.
+fn (a: int)
+  a
+end
+
+fn last(): int
+  unknown + "a"
+end

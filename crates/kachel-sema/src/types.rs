@@ -4,6 +4,9 @@ use std::fmt;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Ty {
+    /// The type of an error node (ADR 0087). It equals every type and satisfies every constraint, so nothing that
+    /// follows from a syntax error is reported. A program with one does not run.
+    Error,
     Int,
     Float,
     /// `Length`: pixels, an `f64` (M2).
@@ -134,6 +137,7 @@ impl fmt::Display for Ty {
             Ty::Map(k, v) => write!(f, "Map[{k}, {v}]"),
             Ty::Range => write!(f, "Range"),
             Ty::Signal => write!(f, "signal"),
+            Ty::Error => write!(f, "?"),
             Ty::Var(_) => write!(f, "_"),
         }
     }

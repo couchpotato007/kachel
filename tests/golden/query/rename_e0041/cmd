@@ -1,0 +1,1 @@
+query rename --root ../rename_project ../rename_project/main.kl:3:5 width

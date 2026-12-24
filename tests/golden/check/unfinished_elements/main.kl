@@ -1,0 +1,56 @@
+import "kachel/shell"
+
+component Item({label, size})
+  Text { text = label, width = size }
+end
+
+-- An element with an error lacks no prop; the entries around the error are checked.
+component Values()
+  Column {
+    Item { label = "x", size = },
+    Item { label = "x", size = true },
+    Item { label = 1. },
+    Item { label = "x" },
+  }
+end
+
+-- A missing comma, and a `}` that is missing at the end.
+component Commas()
+  Column {
+    Text { text = "a" }
+    Text { text = 5 },
+    Row {
+      Text { text = "b" },
+end
+
+-- Control flow without its keywords.
+component Flow({n})
+  Column {
+    if n > then
+      Text { text = 6 }
+    end,
+    for x in [1, 2] do
+      Text { text = x }
+    end,
+  }
+end
+
+enum Kind
+  Small
+  Large
+  Named(name: string)
+end
+
+-- An arm without its child, and one with a broken pattern: no arm is called missing or unreachable.
+component Arms({kind}: {kind: Kind})
+  Column {
+    match kind
+      Small =>
+      Large => Text { text = 7 }
+    end,
+    match kind
+      Small => Text { text = "a" }
+      Named( => Text { text = 8 }
+    end,
+  }
+end

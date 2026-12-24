@@ -1,0 +1,9 @@
+fn paren_a(a: int): int
+  let b = (a + 1
+  let c: int = "a"
+  c
+end
+
+fn paren_b(): int
+  paren_a("a")
+end

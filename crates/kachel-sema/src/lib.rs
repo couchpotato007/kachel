@@ -4,13 +4,17 @@
 #![allow(clippy::result_large_err)] // the error of a check is a whole `Diagnostic`, by design
 
 mod check;
+pub mod complete;
+mod cursor;
 pub mod elements;
 mod exhaust;
 mod fonts;
+pub mod help;
 mod images;
 mod load;
 mod nodes;
 pub mod query;
+pub mod rename;
 mod shaders;
 mod types;
 
@@ -29,7 +33,7 @@ use std::io;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-pub use load::Arg;
+pub use load::{canonical, Arg, Overlay};
 
 /// What a valid `Shader(PATH, PARAMS)` call passes on: the path as written, and each parameter of the file's `Params`
 /// with the variant of `ShaderArg` it is passed as (the index of the variant in `arg_enum`, which is a prelude enum).
@@ -208,6 +212,17 @@ pub struct Model {
     /// The valid `Image(PATH)` and `Image(PATH, OPTIONS)` calls, by node id (M7, ADR 0079, #175). Their value is the
     /// `Paint` variant `Image` with the path and the record of its options, defaults filled in.
     pub image_calls: std::collections::HashSet<NodeId>,
+    /// Every name of an enum or an alias written in a type, by its file and the start of the name (the queries).
+    pub type_uses: BTreeMap<(usize, usize), TypeUse>,
+}
+
+/// A use of an enum or an alias in a written type: the span of its name, the span of its package qualifier, and the global
+/// id of the declaration.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TypeUse {
+    pub name: std::ops::Range<usize>,
+    pub qual: Option<std::ops::Range<usize>>,
+    pub global: usize,
 }
 
 /// What `json.decode` needs: the shape of the decoded type, and the enums it uses (an enum refers to its entry
@@ -261,6 +276,8 @@ pub struct Texts {
     pub nodes: Vec<Option<String>>,
     /// Per pattern that is not a binding: its type, by (file index, start, end) of its span.
     pub patterns: HashMap<(usize, usize, usize), String>,
+    /// Per record value before a `.` (its node id): its known fields and their types (`Query::complete`).
+    pub fields: HashMap<NodeId, Vec<(String, String)>>,
     /// Per item of the package (package order): its type and, for an enum, its constructor types.
     pub items: Vec<ItemText>,
     /// Per intrinsic of the package (table order): its type.
@@ -362,8 +379,8 @@ enum State {
     Done,
 }
 
-/// Parses, resolves and type-checks the packages of the arguments and everything they import. A
-/// package with syntax errors is not type-checked, and neither is a package that imports one.
+/// Parses, resolves and type-checks the packages of the arguments and everything they import, also after syntax errors
+/// (ADR 0087): where the parser could not go on, the tree has an error node.
 pub fn analyze(args: &[Arg]) -> io::Result<Analysis> {
     analyze_with(args, Policy::Machine)
 }
@@ -371,13 +388,19 @@ pub fn analyze(args: &[Arg]) -> io::Result<Analysis> {
 /// `analyze` with the system fonts of `policy` (M7-14): a headless run looks at `KACHEL_FONT_DIRS` only, so its check
 /// and its run find the same fonts.
 pub fn analyze_with(args: &[Arg], policy: Policy) -> io::Result<Analysis> {
-    analyze_roots(args, &[], policy)
+    analyze_roots(args, &[], policy, &Overlay::default())
+}
+
+/// `analyze_with` where the texts of `overlay` (unsaved buffers of the language server, #203) replace the disk texts
+/// of their files. A file of the overlay may be missing on disk.
+pub fn analyze_overlay(args: &[Arg], policy: Policy, overlay: &Overlay) -> io::Result<Analysis> {
+    analyze_roots(args, &[], policy, overlay)
 }
 
 /// Analyses the embedded standard package `path` (such as `std/str`) and everything it imports. The root of
 /// the result is that package; the queries use it to list a standard package without a project.
 pub fn analyze_std(path: &str) -> io::Result<Analysis> {
-    analyze_roots(&[], &[path], Policy::Machine)
+    analyze_roots(&[], &[path], Policy::Machine, &Overlay::default())
 }
 
 /// The note of E0207 for an import of a package that was removed (M6-141): what to write instead.
@@ -391,8 +414,8 @@ fn removed_package_note(path: &str) -> Option<String> {
     }
 }
 
-fn analyze_roots(args: &[Arg], std_roots: &[&str], policy: Policy) -> io::Result<Analysis> {
-    let loaded = load::load(args, std_roots)?;
+fn analyze_roots(args: &[Arg], std_roots: &[&str], policy: Policy, overlay: &Overlay) -> io::Result<Analysis> {
+    let loaded = load::load(args, std_roots, overlay)?;
     let mut pkgs = loaded.packages;
     let mut diagnostics = loaded.unreadable;
     // The shader files are read and checked once for the whole analysis (M7, ADR 0079).
@@ -457,14 +480,11 @@ fn analyze_roots(args: &[Arg], std_roots: &[&str], policy: Policy) -> io::Result
     };
     let mut bases = vec![0; pkgs.len()];
     let mut total = 0;
-    for &p in order.iter().filter(|&&p| pkgs[p].syntax.is_empty()) {
+    for &p in &order {
         bases[p] = total;
         total += package_items(p);
     }
     for &p in &order {
-        if !pkgs[p].syntax.is_empty() {
-            continue;
-        }
         let item_base = bases[p];
         let item_count: usize = pkgs[p].asts.iter().map(|a| a.items.len()).sum();
         let intrinsics: Vec<check::IntrinsicIn> = kachel_std::intrinsics_of(&pkgs[p].name)
@@ -512,6 +532,7 @@ fn analyze_roots(args: &[Arg], std_roots: &[&str], policy: Policy) -> io::Result
         let out = check::check_package(&check::PackageIn {
             files: &package.files,
             asts: &package.asts,
+            syntax_errors: !package.syntax.is_empty(),
             node_count: package.node_count,
             imports,
             exports: &exports,

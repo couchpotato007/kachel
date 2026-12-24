@@ -1,0 +1,20 @@
+--- Areas and shapes.
+
+--- The area of a square.
+--- Its side is not negative.
+pub fn area(side: float): float
+  side * side
+end
+
+-- Not public: never offered in another package.
+fn half(n: float): float
+  n / 2.0
+end
+
+--- What a card looks like.
+pub enum Shape
+  Round
+  Flat(int)
+end
+
+pub type Pair = {a: int, b: int}

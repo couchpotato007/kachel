@@ -1,0 +1,179 @@
+================================================================================
+Element with properties and children
+================================================================================
+
+component Bar()
+  Box {
+    width = 100px,
+    color = #123456,
+    Label {text = "hi"},
+    Icon {},
+  }
+end
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (component
+    (type_identifier)
+    (props)
+    (block
+      (element
+        (type_identifier)
+        (entries
+          (property
+            (property_identifier)
+            (length))
+          (property
+            (property_identifier)
+            (color))
+          (element
+            (type_identifier)
+            (entries
+              (property
+                (property_identifier)
+                (string
+                  (string_content)))))
+          (element
+            (type_identifier)))))))
+
+================================================================================
+Element of a package, qualified
+================================================================================
+
+component Bar()
+  a.B {
+    x = 1,
+  }
+end
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (component
+    (type_identifier)
+    (props)
+    (block
+      (element
+        (qualified
+          (identifier)
+          (type_identifier))
+        (entries
+          (property
+            (property_identifier)
+            (integer)))))))
+
+================================================================================
+A record after a name, not an element
+================================================================================
+
+fn main()
+  let y = a.b
+  {x = 1}
+end
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (function
+    (identifier)
+    (parameters)
+    (block
+      (let_statement
+        (binding
+          (identifier))
+        (member
+          (identifier)
+          (field_identifier)))
+      (record
+        (field
+          (field_identifier)
+          (integer))))))
+
+================================================================================
+Control flow inside an element
+================================================================================
+
+component List({ items })
+  Column {
+    if ready then
+      Text {text = "ok"}
+    elseif loading then
+      Spinner {}
+    else
+      Text {text = "no"}
+    end,
+    for item in items key item.id do
+      Row {id = item.id}
+    end,
+    match mode
+      Mode.Wide => Wide {}
+      _ => Narrow {}
+    end,
+  }
+end
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (component
+    (type_identifier)
+    (props
+      (prop
+        (identifier)))
+    (block
+      (element
+        (type_identifier)
+        (entries
+          (if
+            (identifier)
+            (entries
+              (element
+                (type_identifier)
+                (entries
+                  (property
+                    (property_identifier)
+                    (string
+                      (string_content))))))
+            (elseif_clause
+              (identifier)
+              (entries
+                (element
+                  (type_identifier))))
+            (else_clause
+              (entries
+                (element
+                  (type_identifier)
+                  (entries
+                    (property
+                      (property_identifier)
+                      (string
+                        (string_content))))))))
+          (for
+            (binding
+              (identifier))
+            (identifier)
+            (member
+              (identifier)
+              (field_identifier))
+            (entries
+              (element
+                (type_identifier)
+                (entries
+                  (property
+                    (property_identifier)
+                    (member
+                      (identifier)
+                      (field_identifier)))))))
+          (match
+            (identifier)
+            (arm
+              (variant_pattern
+                (type_identifier)
+                (type_identifier))
+              (element
+                (type_identifier)))
+            (arm
+              (wildcard)
+              (element
+                (type_identifier)))))))))

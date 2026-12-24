@@ -613,7 +613,7 @@ and a golden test.
   and `kachel doc guide NAME` print the feature guides of `docs/guides/` (E0031 for an unknown name, ADR 0061 amendment).
 
 ### 11.5 Later (provisional)
-`kachel serve` (JSON-RPC over stdio with cached results) and an LSP adapter over it; an MCP server over the inspector
+An MCP server over the inspector
 socket with `key`, `scroll`, `eval`, `reload`, `logs`, `perf`; recording and replaying source event streams;
 `kachel snapshot` for image comparisons. With the MCP server (M5): `find` (nodes by text, key or a stable element id
 instead of index paths) and a revision in `tree` results that `click` and `pointer` may send, so that an action on a
@@ -631,6 +631,21 @@ stale tree is refused (ideas from the rune framework, `.scratch/recherche.md`). 
   `kachel completions bash|zsh|fish` prints the completions of a shell.
   Growth: the stripped release binary (`cargo build --release -p kachel-cli`, then `strip`) grows from 30,809,704 bytes
   (M8 before #185) to 31,602,184 bytes with clap, +792,480 bytes (+2.6 %), and to 32,214,488 bytes at the end of M8 (+4.6 %).
+
+### 11.7 M9 (normative for M9)
+- **`kachel lsp`** (ADR 0086): the language server over stdin and stdout. Its project root is the longest root that the client
+  names in `initializationOptions.roots` and that contains the file; else the nearest directory upwards with a `main.kl`; else
+  the file is a project of its own (checked as `kachel check FILE`). The unsaved texts of open buffers are checked; the quick
+  fixes of a diagnostic are offered as `textDocument/codeAction`.
+- **`kachel query complete FILE:LINE:COL`** and **`kachel query rename FILE:LINE:COL NAME`**, with `--json`: what the LSP offers, for
+  agents. `rename` refuses record fields, a project with errors and a name that clashes.
+- **`kachel fmt [--check] [--json] PATH`** (ADR 0088) keeps the line breaks and has no settings. `--check` has exit code 3 if a file is not
+  formatted; 1 is an error.
+- A syntax error does not hide the type errors of its function, its package or the packages that import it (ADR 0087). Queries answer in
+  such a package too. The name after a `.` and the type after a `:` are on the same line as the `.` or `:` (ADR 0013).
+- **Neovim plugin** `editors/nvim` (ADR 0086): file type, highlighting, indentation, folds and text objects, the client of `kachel lsp` and
+  `:Kachel explain`, `annotate` and `run`; the package `kachel-nvim` (flake).
+- Growth: the stripped release binary grows from 32,214,488 bytes (the end of M8) to 33,136,392 bytes at the end of M9 (+2.9 %).
 
 ## 12. Shell domain after M2 (provisional)
 
@@ -662,16 +677,18 @@ stale tree is refused (ideas from the rune framework, `.scratch/recherche.md`). 
 | M6 | Look and motion | named properties and paint stacks instead of style utilities (ADR 0076), motion with `~` (ADR 0077), the retained render tree (ADR 0078); `kachel/style`, `kachel/motion` and `Button` are gone; the calendar's slide under 7 % CPU on the user's niri (ADR 0078) |
 | M7 | Freedom | the render thread (ADR 0078), WGSL shaders as paints and as `effect`, images, fonts (ADR 0079); a Windows XP taskbar as the demo |
 | M8 | Shaders in Kachel | shaders written as Kachel functions (ADR 0083), vector types and `math.noise` (ADR 0084), `record` for agents (ADR 0085), the CLI on clap with completions; the shaders of the examples are Kachel code, and a paper shell with a tearing popup as the demo |
-| M9 | Editor and theming | `kachel serve` and the LSP adapter, Material 3 palettes from the wallpaper as a reactive source, theme templates |
-| M10 | Monitor management | runtime changes, persistence to the niri config, profiles, arrangement editor |
-| M11 | Daily shell | notifications, launcher (with a text field), OSD, audio and media, tray, clipboard, D-Bus generation |
-| M12 | Complete shell | lock screen, settings UI, control center (network, bluetooth, power), plugins |
+| M9 | Editor | `kachel lsp` (ADR 0086), error nodes (ADR 0087), `kachel fmt` (ADR 0088), a tree-sitter grammar and a Neovim plugin; the user works on `examples/bar` with them in their own Neovim |
+| M10 | Theming | Material 3 palettes from the wallpaper as a reactive source, theme templates |
+| M11 | Monitor management | runtime changes, persistence to the niri config, profiles, arrangement editor |
+| M12 | Daily shell | notifications, launcher (with a text field), OSD, audio and media, tray, clipboard, D-Bus generation |
+| M13 | Complete shell | lock screen, settings UI, control center (network, bluetooth, power), plugins |
 
 The order was reviewed with the user after M2 (2026-12-19); M4 of the first plan was split into M4 and M5. Before M5
 (2026-12-21) `serve`, the LSP and theming from the wallpaper moved out of M5 into a new M6; later milestones moved by one.
 Before M6 (2026-12-22) the styles were decided again (ADR 0076 to 0079): two new milestones, M6 and M7, came before "Editor and
 theming", which builds on the syntax; later milestones moved by two. After M7 (2026-12-23) "Shaders in Kachel" became M8, and the
-later milestones moved by one.
+later milestones moved by one. Before M9 (2026-12-23) "Editor and theming" was split into M9 and M10; later milestones moved by one.
+`kachel serve` was dropped (ADR 0086).
 
 ## 14. Open questions
 - Glass effects that read what is behind a surface (after M7, ADR 0079).
@@ -684,5 +701,5 @@ later milestones moved by one.
   built-in or "unit times float" are candidates); single-line strings (whether multi-line raw strings are needed for
   help texts, templates and commands); and single-threaded program code.
 - Rasterizer, text and layout libraries (spike at the start of M2).
-- The exact niri mechanism for output changes (before M10).
+- The exact niri mechanism for output changes (before M11).
 - Exact APIs of built-in services and elements (M2 tickets).

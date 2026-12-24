@@ -14,8 +14,10 @@ fn pad(e: Element): Element
   Row { padding = 2px, e }
 end
 
--- A destructured prop with a type and a default for `right`. Its Labels take the defaults, and the second overrides the colour.
-component Pair({left, right = "r"}: {left: string, right: string})
+-- Destructured props with a named type (an alias is the type it stands for) and a default for `right`. Its Labels take the defaults, and the second overrides the colour.
+type PairProps = {left: string, right: string}
+
+component Pair({left, right = "r"}: PairProps)
   Row { id = "pair", gap = 4px, Label { text = left }, Label { text = right, color = #ff8800 } }
 end
 

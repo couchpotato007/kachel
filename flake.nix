@@ -54,6 +54,25 @@
             patchelf --add-rpath ${runtimeLibraries pkgs} $out/bin/kachel
           '';
         });
+      # The Neovim plugin with the compiled grammar (ADR 0086): `vim.extraPlugins` in nvf takes it as it is. Neovim
+      # compiles nothing; the grammar's `parser` is copied to `parser/kachel.so`, where the plugin looks for it.
+      kachel-nvim = pkgs:
+        let
+          grammar = pkgs.tree-sitter.buildGrammar {
+            language = "kachel";
+            version = "0.1.0";
+            src = ./editors/tree-sitter-kachel;
+          };
+        in
+        pkgs.vimUtils.buildVimPlugin {
+          pname = "kachel-nvim";
+          version = "0.1.0";
+          src = ./editors/nvim;
+          postInstall = ''
+            mkdir -p $out/parser
+            cp ${grammar}/parser $out/parser/kachel.so
+          '';
+        };
     in
     {
       devShells = forAllSystems (pkgs: {
@@ -82,6 +101,10 @@
             pkgs.bashInteractive
             pkgs.zsh
             pkgs.fish
+            # The grammar of the editors (ADR 0086): `tree-sitter generate` writes its parser, and the suite parses with it.
+            pkgs.tree-sitter
+            # The headless Neovim of the plugin test (tests/neovim.rs, ADR 0086). The plugin needs Neovim 0.11 or later.
+            pkgs.neovim-unwrapped
           ];
           # wgpu dlopens libvulkan and libwayland at run time.
           LD_LIBRARY_PATH = runtimeLibraries pkgs;
@@ -101,6 +124,7 @@
       packages = forAllSystems (pkgs: {
         default = kachel pkgs;
         kachel = kachel pkgs;
+        kachel-nvim = kachel-nvim pkgs;
       });
     };
 }

@@ -1,4 +1,6 @@
 pub fn main()
   let x = 1
   let y: string = 2
+  -- A syntax error of the same function (ADR 0087): the type of `x` is still known.
+  let z = (x +
 end

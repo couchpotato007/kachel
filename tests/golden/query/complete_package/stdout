@@ -1,0 +1,1 @@
+fn sqrt: fn(float) -> float  -- The square root; NaN for a negative argument.
