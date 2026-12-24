@@ -18,7 +18,7 @@ Not chosen: answering from the last version without errors. It is cheaper, but d
 - Parser and checker change at their core, and some golden cases show more diagnostics.
 - An agent needs fewer rounds to repair a file. A wrong follow-up error would cost it one, so point 2 needs tests of its own.
 
-## Built (#205) (proposed, decided by Claude, for review)
+## Built (#205) (proposed by Claude, accepted by the user 2026-12-24)
 - **What an error node is.** `ExprKind::Error(parts)` in the place of an expression, with the parts that were read; `Pattern::Error` in the
   place of a pattern, `TypeKind::Error` in the place of a type.
 - **Its type** is `Ty::Error`, not a fresh type variable: it is equal to every type and stays unknown. A variable would take the type of
@@ -41,7 +41,7 @@ Not chosen: answering from the last version without errors. It is cheaper, but d
   written: a missing `(` in `f x)`, a missing `.` in `1.0`, a missing `]` or `}` before the next child, a missing `--`. Text that is cut off
   at the end, which is what typing produces, gives few of them.
 
-## Built (#206) (proposed, decided by Claude, for review)
+## Built (#206) (proposed by Claude, accepted by the user 2026-12-24)
 - **Heads.** An unfinished head keeps what was read, and the body is parsed and checked. If the parameters of a `fn` or the props of a
   `component` are not known, or its `where` clause is not, the item is `unfinished`: every use of its name has the type of an error node, also in
   packages that import it. If only the type of a parameter is missing, the number of parameters is known and is checked.

@@ -1,7 +1,7 @@
 # 0088: `kachel fmt` keeps the line breaks
 
 Date: 2026-12-23 · Status: accepted (decided by the user in the M9 grilling session). For M9. The points under "Details" are
-proposed (decided by Claude, for review).
+accepted too (proposed by Claude, accepted by the user 2026-12-24).
 
 ## Decision
 1. `kachel fmt` unifies indentation (2 spaces), spacing and blank lines, and **keeps the author's line breaks**, as `gofmt` does.
@@ -11,14 +11,14 @@ proposed (decided by Claude, for review).
 Not chosen: breaking lines anew at a fixed width, as `rustfmt` does. It is much more work, and it would tear apart properties that
 are grouped on purpose; the examples have 118 lines over 100 characters.
 
-## Details (proposed)
+## Details (proposed by Claude, accepted by the user 2026-12-24)
 - A file with a syntax error is left unchanged, with its diagnostics.
 - `--check` changes nothing and names the files that are not formatted.
 - Formatting twice gives the same text as formatting once, and never changes the tokens or comments of a program.
 - `--check` has exit code 3 when a file is not formatted, 1 for an error (a syntax error, a missing file), 0 otherwise. A directory
   is formatted with its subdirectories, without the hidden ones.
 
-## Rules (proposed; built in #212, `crates/kachel-syntax/src/format.rs`)
+## Rules (proposed by Claude, accepted by the user 2026-12-24; built in #212, `crates/kachel-syntax/src/format.rs`)
 The formatter replaces only the white space between two tokens. It needs no tree beyond the check that there is no syntax error.
 1. **Line breaks** stay where the author wrote them. No line is joined or broken.
 2. **Indentation.** A line is 2 spaces deeper than the line on which its innermost open block or bracket starts; a line that starts

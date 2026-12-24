@@ -1,7 +1,7 @@
 # 0086: `kachel lsp`, a tree-sitter grammar and a Neovim plugin; no `kachel serve`
 
 Date: 2026-12-23 · Status: accepted (decided by the user in the M9 grilling session). For M9. The points under "Details" are
-proposed (decided by Claude, for review). Amends ADR 0010 (point 4).
+accepted too (proposed by Claude, accepted by the user 2026-12-24). Amends ADR 0010 (point 4).
 
 ## Context
 ADR 0010 and SPEC 11.5 planned `kachel serve`, a JSON-RPC protocol of our own, with an LSP adapter over it. Since then agents got
@@ -25,7 +25,7 @@ and wants a plugin and a tree-sitter grammar.
    keymaps, and takes `kachel` from `PATH` unless told otherwise. The flake packages it with the compiled grammar as `kachel-nvim`; in nvf
    it is one entry of `vim.extraPlugins`. There is no nvf module.
 
-## Details (proposed)
+## Details (proposed by Claude, accepted by the user 2026-12-24)
 - Every change checks the whole project again after a short delay. `kachel check` takes 95 to 154 ms for the examples in a debug build
   (2026-12-23), so incremental analysis waits until a measurement asks for it.
 - The checker reads unsaved buffers through an overlay over the files on disk.
@@ -117,7 +117,7 @@ and wants a plugin and a tree-sitter grammar.
   the unwritable cache, intrinsics, references with the declaration, document and workspace symbols), and
   `crates/kachel-cli/tests/neovim.rs` (the keys `<C-]>` from an import use and `K`).
 
-## Built (#207) (proposed, decided by Claude, for review)
+## Built (#207) (proposed by Claude, accepted by the user 2026-12-24)
 - One function, `Query::complete` (`crates/kachel-sema/src/complete.rs`), answers `kachel query complete` and
   `textDocument/completion`. It offers local names, items, imported packages, the prelude, built-in names and keywords, and the
   public contents of a package or the variants of an enum after a dot.
@@ -130,7 +130,7 @@ and wants a plugin and a tree-sitter grammar.
 - The answer is filtered by the letters before the cursor, ignoring case. The client filters further while the word grows
   (`isIncomplete` is false); `sortText` keeps the order of the query: the nearest local names first, keywords last.
 
-## Built (#208) (proposed, decided by Claude, for review)
+## Built (#208) (proposed by Claude, accepted by the user 2026-12-24)
 - **Fields.** After a value and a dot its fields are offered with their types, of an open record those that are known; of a vector its
   components. The word at the cursor is left out for an open record, because its use there made it a field.
 - **Props.** At the start of an entry of an element the props that it does not set come first, the required ones before the others, then what a
@@ -143,7 +143,7 @@ and wants a plugin and a tree-sitter grammar.
   for an imported package.
 - `required` marks a prop that must be set, in the JSON and in the text.
 
-## Built (#209) (proposed, decided by Claude, for review)
+## Built (#209) (proposed by Claude, accepted by the user 2026-12-24)
 - **Signature help** (`crates/kachel-sema/src/help.rs`): the innermost call around the cursor, found in the tokens as for the completion
   (`cursor.rs`), so an unfinished call works. The value before a `|>` is the first argument. A named function shows its names and
   types, the inferred ones too; an intrinsic, a variant or a function value shows its type, whose parameters have no names. Inside the
@@ -156,7 +156,7 @@ and wants a plugin and a tree-sitter grammar.
 - The plugin calls no function for colors: Neovim 0.12 asks on its own, and an older one does not ask.
 - No `kachel query` for the three: an agent gets the same from `query type-at`, `query defs` and `annotate --dry-run`.
 
-## Built (#210) (proposed, decided by Claude, for review)
+## Built (#210) (proposed by Claude, accepted by the user 2026-12-24)
 - **Rename** is `Query::rename` in `crates/kachel-sema/src/rename.rs`: the edits come from the references. Before it answers, the
   project is analysed again with the edited texts. It must have no error (`E0040`), and every name must refer to the same
   definition as before (`E0041`). So shadowing needs no rules of its own, and a use that the index missed cannot be broken silently.
@@ -170,7 +170,7 @@ and wants a plugin and a tree-sitter grammar.
 - Not renamed: words in comments, and names that other places hold as text (`--component`, `--state`, JSON keys of variants).
 - **Found on the way**: a component whose props type is an alias was refused with E0301, although aliases are structural. It is accepted now.
 
-## Built (#211) (proposed, decided by Claude, for review)
+## Built (#211) (proposed by Claude, accepted by the user 2026-12-24)
 - **`:Kachel`** is defined in `editors/nvim/plugin/kachel.lua`, its subcommands in `lua/kachel/command.lua`. A command that fails gives
   one message with the reason; a missing binary is named with the way to set it.
 - **`annotate`** inserts the inlay hints of the server (#209), not the output of the CLI: the server knows the unsaved text, so no file is
