@@ -434,7 +434,9 @@ without a compositor or host access (ADR 0038).
 
 ### 10.6 The shell as a project
 A shell is an ordinary Kachel project whose `pub fn main()` opens surfaces, e.g.
-`shell.bar({output = o, anchor = Top, height = 30px}, Bar {})`. It runs with `kachel run ~/.config/kachel`. Hot reload
+`shell.bar({output = o, anchor = Top, height = 30px}, Bar {})`. `shell.background({output = o}, Root {})` opens a surface
+behind all windows of an output that covers it, with any element as its root (ADR 0091). It runs with
+`kachel run ~/.config/kachel`. Hot reload
 watches the project: on a change the project is checked again; with errors the running version stays and the
 diagnostics are reported; otherwise the tree is rebuilt, and a component keeps its `state` if its position in the
 tree, its name and the state's name and type are unchanged. From M3 on the value itself is handed over (closures

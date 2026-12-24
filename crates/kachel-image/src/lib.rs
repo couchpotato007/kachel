@@ -340,6 +340,14 @@ impl Fit {
     }
 }
 
+/// A read whose result the loader waits for.
+struct Asked {
+    /// The number of the read.
+    number: u64,
+    /// The file changed since the read was asked for: it is read again after the result (M7-12).
+    again: bool,
+}
+
 /// The pictures of a running program, by the path as written in `Image(PATH)` (#175). The fixed paths are the pictures
 /// the checker read and are ready at once. A computed path is read by the worker (#177): the first request gives `Loading`,
 /// and the result is taken with `take_loaded`, which the program makes after the worker wakes its loop. In a shell the
@@ -353,10 +361,9 @@ pub struct Images {
     fixed: BTreeMap<String, Source>,
     /// The worker that reads the computed paths; it has no thread until the first read.
     worker: Worker<ReadPath>,
-    /// The computed paths whose result the loader waits for, with the number of the read that was asked last: for the first
-    /// time, again after a change of their file (M7-12), or in a larger size. The results of the reads before it are taken too:
-    /// a file that changes again and again is shown all the same.
-    asked: HashMap<String, u64>,
+    /// The computed paths whose result the loader waits for. A path is read once at a time, also with several threads: what
+    /// is asked meanwhile is read after the result. A result for a path that was freed since is dropped.
+    asked: HashMap<String, Asked>,
     /// The number of the last read.
     reads: u64,
     /// Whether a first read waits for `need`. Off, a picture is read whole when it is first asked for.
@@ -440,7 +447,7 @@ impl Images {
     /// Asks the worker for the file of `path`, and waits for its result.
     fn request(&mut self, path: &str) {
         self.reads += 1;
-        self.asked.insert(path.to_string(), self.reads);
+        self.asked.insert(path.to_string(), Asked { number: self.reads, again: false });
         let need = self.needs.get(path).copied().unwrap_or(Need::WHOLE);
         self.worker.request(ReadPath { root: self.root.clone(), path: path.to_string(), need, number: self.reads });
     }
@@ -448,7 +455,13 @@ impl Images {
     /// Reads the file of the computed `path` again, as its file changed (M7-12). A picture that is shown stays shown
     /// until the new one is there: its state is not `Loading` in between. A fixed or unknown path is not read.
     pub fn reread(&mut self, path: &str) {
-        if self.pictures.contains_key(path) && !self.fixed.contains_key(path) {
+        if self.fixed.contains_key(path) || !self.pictures.contains_key(path) {
+            return;
+        }
+        if let Some(asked) = self.asked.get_mut(path) {
+            asked.again = true;
+        } else if self.pictures[path] != State::Loading {
+            // One that is loading and not asked for waits for `need`, and is read then.
             self.request(path);
         }
     }
@@ -458,10 +471,11 @@ impl Images {
     pub fn take_loaded(&mut self) -> Vec<Loaded> {
         let mut loaded = Vec::new();
         for done in self.worker.take_done() {
-            match self.asked.get(&done.path) {
-                None => continue,
-                Some(last) if *last == done.number => drop(self.asked.remove(&done.path)),
-                Some(_) => {}
+            if self.asked.get(&done.path).is_none_or(|asked| asked.number != done.number) {
+                continue;
+            }
+            if self.asked.remove(&done.path).is_some_and(|asked| asked.again) {
+                self.request(&done.path);
             }
             let Some(state) = self.pictures.get_mut(&done.path) else {
                 continue;
@@ -1002,9 +1016,12 @@ mod tests {
         std::fs::write(&fifo, &bytes).expect("the first read gets the file");
         images.worker.wait_result();
         images.reread("held.png");
+        images.reread("held.png");
+        assert_eq!(images.reads, 1, "a path is not read twice at a time: two readers would share the FIFO");
         assert_eq!(images.take_loaded(), [Loaded { path: "held.png".to_string(), failed: None }]);
         assert!(matches!(images.get("held.png"), State::Ready(_)));
         assert!(images.loading(), "the second read is still waited for");
+        assert_eq!(images.reads, 2, "both changes are one read");
         std::fs::write(&fifo, &bytes).expect("the second read gets the file");
     }
 

@@ -58,6 +58,13 @@ pub(crate) enum BarChange {
         height: f32,
         scale: f32,
     },
+    /// The output of the bar has a new size or scale: the bar with its new size.
+    Fit {
+        bar: BarId,
+        width: f32,
+        height: f32,
+        scale: f32,
+    },
     Close(BarId),
 }
 

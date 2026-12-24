@@ -226,14 +226,13 @@ pub fn shell_op<H: ServiceHost>(
 ) -> Result<Owned, Panic> {
     match op {
         ShellOp::Bar => {
-            if let Some(panic) = action_in_computation(caller, "shell.bar", span) {
+            let anchor = Anchor::from_tag(args[1].words()[0] as usize);
+            if let Some(panic) = action_in_computation(caller, anchor.names().0, span) {
                 return Err(panic);
             }
             let root = args.pop().expect("four arguments");
             let height = f64::from_bits(args.pop().expect("three arguments").words()[0]);
-            let tag = args.pop().expect("two arguments").words()[0] as i64;
-            let output = text(&args.pop().expect("one argument")).to_string();
-            let anchor = Anchor::from_tag(tag as usize);
+            let output = text(&args[0]).to_string();
             h.state().sched.borrow_mut().open_surface(&output, anchor, height, root);
             Ok(words::owned_unit())
         }
@@ -386,6 +385,7 @@ fn spec_args(args: &[Owned]) -> Vec<Owned> {
 /// the group of that output. The surfaces of an output that is gone are closed and the output is forgotten, so that it
 /// is called again if it comes back. A callback that panics is reported and the others still run (ADR 0009, ADR 0030).
 pub fn check_outputs<H: ServiceHost + ?Sized>(h: &mut H) {
+    h.state().sched.borrow_mut().fit_surfaces();
     let watchers = h.state().sched.borrow().surfaces.watchers.len();
     for index in 0..watchers {
         let names: Vec<String> = {

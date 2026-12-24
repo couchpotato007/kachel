@@ -385,13 +385,14 @@ fn keyboard_name(keyboard: Keyboard) -> &'static str {
     }
 }
 
-/// The `kind` of an open surface in `tree` (#118, #120): `bar`, or `popup` or `panel` with the name of its `parent` and its
-/// `position`. A panel also has its `output`, `keyboard` and `exclusive_zone`.
+/// The `kind` of an open surface in `tree` (#118, #120): `bar`, `background`, or `popup` or `panel` with the name of
+/// its `parent` and its `position`. A panel also has its `output`, `keyboard` and `exclusive_zone`.
 fn surface_kind(map: &mut Map<String, Json>, surface: &Shown, all: &[Shown]) {
     let name_of = |id: SurfaceId| all.iter().find(|other| other.id == id).map(|other| other.name.clone());
     match &surface.kind {
         SurfaceKind::Bar => {
-            map.insert("kind".into(), json!("bar"));
+            let background = surface.desc.anchor == kachel_ir::Anchor::All;
+            map.insert("kind".into(), json!(if background { "background" } else { "bar" }));
         }
         SurfaceKind::Popup { parent, position, .. } => {
             map.insert("kind".into(), json!("popup"));

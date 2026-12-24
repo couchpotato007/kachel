@@ -3,7 +3,7 @@
 
 import "kachel/niri"
 
---- The surfaces of a shell: bars on the outputs, anchored to an edge.
+--- The surfaces of a shell: bars on the outputs, anchored to an edge, and backgrounds behind the windows.
 --- `Anchor` is a prelude enum: `Top` or `Bottom`.
 
 --- The options of a bar: the output it is on (by name), the edge it is anchored to, and its height in logical pixels.
@@ -16,7 +16,15 @@ pub fn bar(opts: Options, root: Element): ()
   bar_raw(opts.output, anchor_tag(opts.anchor), opts.height, root)
 end
 
---- The tag of an anchor, for the native side: 0 for Top, 1 for Bottom (intrinsic signatures name no enums).
+--- An action: opens a background on the output with the root element. It covers the whole output, behind the windows and the
+--- bars, reserves no space and takes no keyboard. An output that is not known gives a warning (W0007), a second background
+--- of an output too (W0020), and neither is opened. Its root is built in a scope of its own. Not allowed in a binding or
+--- `derived` value (E0510).
+pub fn background(opts: {output: string}, root: Element): ()
+  bar_raw(opts.output, 2, 0px, root)
+end
+
+--- The tag of an anchor, for the native side: 0 for Top, 1 for Bottom, 2 is a background (intrinsic signatures name no enums).
 fn anchor_tag(a: Anchor): int
   match a
     Top => 0

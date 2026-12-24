@@ -503,7 +503,7 @@ pub const INTRINSICS: &[Intrinsic] = &[
         signature: "fn(string, int, Length, Element) -> ()",
         native: Native::Shell(ShellOp::Bar),
         public: false,
-        doc: "The action of `bar`: opens a bar on the output named, anchored to the edge, with the height and the root element. A surface of an unknown output is not opened (W0007). Not allowed in a binding or `derived` value (E0510).",
+        doc: "The action of `bar` and `background`: opens a surface on the output named, anchored to the edge (0 top, 1 bottom, 2 all edges: a background), with the height of a bar and the root element. A surface of an unknown output is not opened (W0007). Not allowed in a binding or `derived` value (E0510).",
     },
     Intrinsic {
         package: "kachel/shell",

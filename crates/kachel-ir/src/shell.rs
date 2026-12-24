@@ -7,26 +7,38 @@ use kachel_diag::Span;
 use crate::event::Sched;
 use crate::Owned;
 
-/// The edge a surface is anchored to: the prelude enum `Anchor` (SPEC 10.6). Left and Right come with vertical bars.
+/// The edge a surface is anchored to: the prelude enum `Anchor` (SPEC 10.6), or all edges for a background (ADR 0091).
+/// Left and Right come with vertical bars.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Anchor {
     Top,
     Bottom,
+    /// A background: it covers its output, behind the windows and the bars.
+    All,
 }
 
 impl Anchor {
-    /// The anchor of a variant of the prelude enum `Anchor`, by its tag (Top is 0, in declaration order).
+    /// The anchor of a tag of `bar_raw`: a variant of the prelude enum `Anchor` in declaration order, or 2 for a
+    /// background.
     pub(crate) fn from_tag(tag: usize) -> Anchor {
-        if tag == 0 {
-            Anchor::Top
-        } else {
-            Anchor::Bottom
+        match tag {
+            0 => Anchor::Top,
+            1 => Anchor::Bottom,
+            _ => Anchor::All,
+        }
+    }
+
+    /// The function of `kachel/shell` that opens a surface with this anchor, and what it opens.
+    pub(crate) fn names(self) -> (&'static str, &'static str) {
+        match self {
+            Anchor::Top | Anchor::Bottom => ("shell.bar", "bar"),
+            Anchor::All => ("shell.background", "background"),
         }
     }
 }
 
-/// A surface that `shell.bar` asked for: its id, its output with the logical size and scale of that output, its anchor and
-/// height, and its root element (built by the UI in a scope of its own).
+/// A surface that `shell.bar` or `shell.background` asked for: its id, its output with the logical size and scale of
+/// that output, its anchor and height, and its root element (built by the UI in a scope of its own).
 #[derive(Debug, Clone, PartialEq)]
 pub struct SurfaceRequest {
     pub id: u64,
@@ -38,10 +50,12 @@ pub struct SurfaceRequest {
     pub root: Owned,
 }
 
-/// A change of the surfaces that the UI makes, in order: a surface to open, or one to close (SPEC 10.4).
+/// A change of the surfaces that the UI makes, in order: a surface to open, one whose output has a new size or scale,
+/// or one to close (SPEC 10.4).
 #[derive(Debug, Clone, PartialEq)]
 pub enum SurfaceEvent {
     Open(SurfaceRequest),
+    Fit { id: u64, width: f64, height: f64, scale: f64 },
     Close(u64),
 }
 
@@ -52,6 +66,16 @@ pub(crate) struct Watcher {
     pub known: Vec<String>,
 }
 
+/// An open surface: its output, the `each_output` call that opened it by its output (`group`), if one did, and its size
+/// and the scale of its output.
+pub(crate) struct OpenSurface {
+    pub id: u64,
+    pub group: Option<String>,
+    output: String,
+    anchor: Anchor,
+    size: (f64, f64, f64),
+}
+
 /// The surface state of the runtime. `enabled` is set by a UI that takes the surfaces; without one a bar is not opened.
 #[derive(Default)]
 pub(crate) struct Surfaces {
@@ -59,8 +83,8 @@ pub(crate) struct Surfaces {
     next: u64,
     /// The events not taken by the UI yet.
     pub events: Vec<SurfaceEvent>,
-    /// The surfaces that are open: their id, and the output whose `each_output` call opened them, if one did.
-    pub open: Vec<(u64, Option<String>)>,
+    /// The surfaces that are open.
+    pub open: Vec<OpenSurface>,
     pub watchers: Vec<Watcher>,
     /// The output whose callback is running: the surfaces it opens belong to that output.
     pub group: Option<String>,
@@ -76,34 +100,44 @@ impl Surfaces {
 }
 
 impl Sched {
-    /// `shell.bar`: asks for a surface on `output`, `height` logical pixels tall and anchored to `anchor`. A height below
-    /// 1px gives W0009 and no surface, and so does an output that niri does not list (W0007). Without a UI to take surfaces
+    /// `shell.bar` and `shell.background`: asks for a surface on `output`, anchored to `anchor`, and `height` logical
+    /// pixels tall if it is a bar. A second background of an output gives W0020 and no surface. A height below 1px
+    /// gives W0009 and no surface, and so does an output that niri does not list (W0007). Without a UI to take surfaces
     /// it gives E0016 (W0008 before ADR 0032). Returns whether it was queued.
     pub(crate) fn open_surface(&mut self, output: &str, anchor: Anchor, height: f64, root: Owned) -> bool {
-        if height < 1.0 {
+        let (function, kind) = anchor.names();
+        if anchor != Anchor::All && height < 1.0 {
             crate::logged_eprintln!(
                 "warning[W0009]: shell.bar: height {height}px is less than 1px; the bar is not opened"
             );
             return false;
         }
         self.niri_start();
-        let Some((width, _height, scale)) = self.niri.output_geometry(output) else {
+        let Some((width, output_height, scale)) = self.niri.output_geometry(output) else {
             let known = self.niri.output_names().join(", ");
             crate::logged_eprintln!(
-                "warning[W0007]: shell.bar: there is no output `{output}` (outputs: {known}); the bar is not opened"
+                "warning[W0007]: {function}: there is no output `{output}` (outputs: {known}); the {kind} is not opened"
             );
             return false;
         };
         if !self.surfaces.enabled {
             crate::logged_eprintln!(
-                "error[E0016]: shell.bar: this run has no surface backend (use --headless); the bar is not opened"
+                "error[E0016]: {function}: this run has no surface backend (use --headless); the {kind} is not opened"
+            );
+            return false;
+        }
+        let height = if anchor == Anchor::All { output_height } else { height };
+        if anchor == Anchor::All && self.surfaces.open.iter().any(|o| o.anchor == anchor && o.output == output) {
+            crate::logged_eprintln!(
+                "warning[W0020]: shell.background: the output `{output}` has a background already; the second one is not opened"
             );
             return false;
         }
         self.surfaces.next += 1;
         let id = self.surfaces.next;
         let group = self.surfaces.group.clone();
-        self.surfaces.open.push((id, group));
+        let size = (width, height, scale);
+        self.surfaces.open.push(OpenSurface { id, group, output: output.to_string(), anchor, size });
         self.surfaces.events.push(SurfaceEvent::Open(SurfaceRequest {
             id,
             output: output.to_string(),
@@ -116,14 +150,29 @@ impl Sched {
         true
     }
 
+    /// Tells the UI the new sizes of the surfaces whose output changed its size or scale.
+    pub(crate) fn fit_surfaces(&mut self) {
+        for surface in &mut self.surfaces.open {
+            // The surface of an output that is gone is closed by its `each_output`.
+            let Some((width, output_height, scale)) = self.niri.output_geometry(&surface.output) else {
+                continue;
+            };
+            let height = if surface.anchor == Anchor::All { output_height } else { surface.size.1 };
+            if surface.size != (width, height, scale) {
+                surface.size = (width, height, scale);
+                self.surfaces.events.push(SurfaceEvent::Fit { id: surface.id, width, height, scale });
+            }
+        }
+    }
+
     /// Closes the surfaces that were opened for `output` by `each_output` (the output disappeared).
     pub(crate) fn close_group(&mut self, output: &str) {
         let (closed, open): (Vec<_>, Vec<_>) = std::mem::take(&mut self.surfaces.open)
             .into_iter()
-            .partition(|(_, group)| group.as_deref() == Some(output));
+            .partition(|surface| surface.group.as_deref() == Some(output));
         self.surfaces.open = open;
-        for (id, _) in closed {
-            self.surfaces.events.push(SurfaceEvent::Close(id));
+        for surface in closed {
+            self.surfaces.events.push(SurfaceEvent::Close(surface.id));
         }
     }
 }

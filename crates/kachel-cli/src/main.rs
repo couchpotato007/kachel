@@ -1050,19 +1050,17 @@ struct SnapshotFile {
     bytes: Vec<u8>,
 }
 
-/// The snapshot of the open surfaces (ADR 0030): for each, `bar-OUTPUT.png` (the frame) and `bar-OUTPUT.json` (the scene,
+/// The snapshot of the open surfaces (ADR 0030): for each, `NAME.png` (the frame; NAME is `bar-OUTPUT` or
+/// `background-OUTPUT`) and `NAME.json` (the scene,
 /// pretty printed).
 fn snapshot_files(surfaces: &[SurfaceView]) -> Result<Vec<SnapshotFile>, String> {
     let mut files = Vec::new();
     for surface in surfaces {
         let png =
             surface.frame.encode_png().map_err(|e| format!("cannot encode the frame of {}: {e}", surface.output))?;
-        files.push(SnapshotFile { name: format!("bar-{}.png", surface.output), bytes: png });
+        files.push(SnapshotFile { name: format!("{}.png", surface.name), bytes: png });
         let text = serde_json::to_string_pretty(&surface.scene).expect("a scene is JSON");
-        files.push(SnapshotFile {
-            name: format!("bar-{}.json", surface.output),
-            bytes: format!("{text}\n").into_bytes(),
-        });
+        files.push(SnapshotFile { name: format!("{}.json", surface.name), bytes: format!("{text}\n").into_bytes() });
     }
     Ok(files)
 }

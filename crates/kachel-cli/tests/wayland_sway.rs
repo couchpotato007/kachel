@@ -41,7 +41,7 @@ const SHELL: &str = "import \"kachel/shell\"
 component Bar({output})
   state clicks = 0
   state hot = false
-  Row { gap = 6px,
+  Row { paint = [Fill(#000000)], gap = 6px,
     Text { text = \"{output} {clicks}\", size = 16px },
     Text {
       text = \"+\",
@@ -586,7 +586,7 @@ component Bar({output})
   state open = false
   state hot = false
   state wide = false
-  Row { gap = 6px,
+  Row { paint = [Fill(#000000)], gap = 6px,
     Text { text = \"{output}\", size = 16px },
     Text {
       text = \"panel\",
@@ -915,7 +915,7 @@ component Bar({output})
   state keys_open = false
   state keys_menu = false
   state last = \"none\"
-  Row { gap = 6px,
+  Row { paint = [Fill(#000000)], gap = 6px,
     Box {
       Text { text = \"menu\", on_click = fn() open = true end, padding = 4px, color = #ffffff, paint = [Fill(#333333)] },
       if open then
@@ -1725,6 +1725,156 @@ fn margin_popup_on(backend: &str) {
     click_at(&mut pointer, (leaving.2 as u32 + 6, ((leaving.1 + leaving.3) / 2) as u32));
     wait_for("the ring while the popup leaves", || ring_sides(&sway, &shot, leaving).iter().any(|side| *side));
     wait_for("the leaving popup to be gone", || try_surfaces(&socket).is_some_and(|s| s.get("popup-5").is_none()));
+
+    drop(kachel);
+    drop(sway);
+    let _ = fs::remove_dir_all(&base);
+}
+
+/// A blue background on each output, and a bar of a translucent black fill with a magenta panel at its top right: the
+/// bar shows the blue below it (ADR 0091).
+const BACKGROUND_SHELL: &str = "import \"kachel/shell\"
+
+component Back({output})
+  Column { paint = [Fill(#0000ff)] }
+end
+
+component Bar({output})
+  Row { paint = [Fill(#00000080)], gap = 6px,
+    Text { text = \"{output}\", size = 16px },
+    Panel { position = TopRight, margin = 8px, width = 100px, height = 50px, paint = [Fill(#ff00ff)] },
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o)
+    shell.background({output = o.name}, Back {output = o.name})
+    shell.bar({output = o.name, anchor = Top, height = 30px}, Bar {output = o.name})
+  end)
+end
+";
+
+#[test]
+fn a_background_is_a_layer_below_the_bar_on_sway() {
+    for tool in ["sway", "grim", "timeout"] {
+        if !on_path(tool) {
+            eprintln!("skipped: `{tool}` is not on PATH; the Wayland test runs in the devshell (`nix develop`)");
+            return;
+        }
+    }
+    for backend in BACKENDS {
+        background_on(backend);
+    }
+}
+
+/// `kachel run` of `shell` as `spawn_kachel` runs it, with WAYLAND_DEBUG=1: the requests of the client are in its
+/// stderr log (`base`/kachel.err). Sway 1.12 lists no layer surfaces, so the layer, the namespace and the zone are read
+/// from there.
+fn spawn_debug_kachel(sway: &Sway, base: &Path, backend: &str, shell: &Path) -> Process {
+    let mut command = Command::new(KACHEL);
+    command
+        .arg("run")
+        .arg(flag(backend))
+        .arg("--inspect-socket")
+        .arg(base.join("inspect.sock"))
+        .arg(shell)
+        .env("XDG_RUNTIME_DIR", &sway.dir)
+        .env("WAYLAND_DISPLAY", &sway.display)
+        .env_remove("NIRI_SOCKET")
+        .env("WAYLAND_DEBUG", "1")
+        .env("VK_ICD_FILENAMES", lavapipe_icd());
+    Process(
+        command
+            .stdout(Stdio::null())
+            .stderr(fs::File::create(base.join("kachel.err")).expect("the stderr log is created"))
+            .spawn()
+            .expect("kachel runs"),
+    )
+}
+
+/// The background of `BACKGROUND_SHELL` on `backend`: it is on the layer Background with the namespace
+/// `kachel-background`, it covers HEADLESS-1 and the bar keeps its place at the top; the bar's translucent fill shows
+/// the blue; the workspace keeps the whole output; a change of the output's scale is followed; and an idle background
+/// draws no frame (ADR 0091).
+fn background_on(backend: &str) {
+    let base = std::env::temp_dir().join(format!("kachel-sway-{}-b{backend}", std::process::id()));
+    let sway = Sway::start(&base.join("run"));
+    let shell = base.join("main.kl");
+    fs::write(&shell, BACKGROUND_SHELL).expect("the shell is written");
+    let socket = base.join("inspect.sock");
+    // The desktop colour is a surface of the layer Background too (swaybg), and the one that comes last is on top.
+    let shot = base.join("background.ppm");
+    wait_for("the desktop to be drawn", || {
+        sway.grim("HEADLESS-1", "ppm", &shot);
+        let bytes = fs::read(&shot).expect("the screenshot is read");
+        let (width, _, data) = read_ppm(&bytes);
+        pixel(data, width, 400, 300) == DESKTOP
+    });
+    let kachel = spawn_debug_kachel(&sway, &base, backend, &shell);
+    wait_for("the background and the bar of HEADLESS-1 to be drawn", || {
+        try_surfaces(&socket).is_some_and(|s| {
+            s.get("background-HEADLESS-1").is_some_and(|b| b.get("root").is_some())
+                && s.get("bar-HEADLESS-1").is_some_and(|b| b.get("root").is_some())
+        })
+    });
+    // The blue is drawn below the transparent part of the bar, so a pixel of the bar's free space is a mix (not black).
+    wait_for("the background to be drawn", || {
+        sway.grim("HEADLESS-1", "ppm", &shot);
+        let bytes = fs::read(&shot).expect("the screenshot is read");
+        let (width, _, data) = read_ppm(&bytes);
+        pixel(data, width, 400, 300) == [0, 0, 255]
+    });
+    sway.grim("HEADLESS-1", "ppm", &shot);
+    let bytes = fs::read(&shot).expect("the screenshot is read");
+    let (width, _, data) = read_ppm(&bytes);
+    let bar = pixel(data, width, 400, 5);
+    eprintln!("{backend}: the bar's free pixel is {bar:?}");
+    assert!(
+        bar[0] <= 2 && bar[1] <= 2 && (120..=135).contains(&bar[2]),
+        "the bar's translucent fill shows the blue: {bar:?}"
+    );
+
+    // The layer request: the namespace `kachel-background`, the layer 0 (Background), an exclusive zone of -1 (it
+    // reserves nothing, and the bars do not push it aside) and no keyboard (0).
+    let log = fs::read_to_string(base.join("kachel.err")).expect("the log is read");
+    let request = log
+        .lines()
+        .find(|line| line.contains("get_layer_surface") && line.contains("\"kachel-background\""))
+        .expect("the background asks for a layer surface with its namespace");
+    let layer = request.split(", \"kachel-background\")").next().expect("the arguments").rsplit(", ").next();
+    assert_eq!(layer, Some("0"), "the background is on the layer Background: {request}");
+    assert!(log.contains("set_exclusive_zone(-1)"), "the background reserves no space");
+    assert!(log.contains("set_keyboard_interactivity(0)"), "the background takes no keyboard");
+
+    // Windows and bars keep their place: the workspace is the whole output, and the panel of the bar is where it is
+    // without a background (8 px in from the right edge, 8 px below the bar).
+    assert_eq!(workspace_rect(&sway)["width"], 800, "the workspace keeps the whole output");
+    assert_eq!(
+        surfaces(&socket)["panel-1"]["position"],
+        serde_json::json!({"x": 692.0, "y": 38.0}),
+        "the panel keeps its place"
+    );
+    assert_eq!(surfaces(&socket)["background-HEADLESS-1"]["size"], serde_json::json!({"w": 800, "h": 600}));
+
+    // A change of the output's scale is followed: the background and the bar take the new logical size.
+    sway.msg(&["output", "HEADLESS-1", "scale", "2"]);
+    wait_for("the background to follow the scale", || {
+        try_surfaces(&socket).is_some_and(|s| {
+            s["background-HEADLESS-1"]["size"] == serde_json::json!({"w": 400, "h": 300})
+                && s["background-HEADLESS-1"]["scale"] == 2.0
+        })
+    });
+    assert_eq!(
+        surfaces(&socket)["bar-HEADLESS-1"]["size"],
+        serde_json::json!({"w": 400, "h": 30}),
+        "the bar follows the scale"
+    );
+
+    // Idle: a second without a change draws no frame of the background.
+    sleep(Duration::from_millis(500));
+    let before = surfaces(&socket)["background-HEADLESS-1"]["frames"].clone();
+    sleep(Duration::from_millis(1000));
+    assert_eq!(surfaces(&socket)["background-HEADLESS-1"]["frames"], before, "an idle background draws no frame");
 
     drop(kachel);
     drop(sway);
