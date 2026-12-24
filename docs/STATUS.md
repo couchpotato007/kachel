@@ -144,7 +144,8 @@ type errors; labels that point into another file of the package no longer panic;
 #209 done (signature help, inlay hints and document colors in `kachel lsp`; ADR 0086 "Built (#209)").
 #210 done (rename in `kachel lsp` and `kachel query rename`, codes E0037-E0041; ADR 0086 "Built (#210)"). The props of a component
 can have a named type now (`component A({a}: P)` was E0301).
-Next: #211.
+#211 done (`:Kachel explain`, `:Kachel annotate`, `:Kachel run`; ADR 0086 "Built (#211)").
+Next: #212.
 
 ## M1 and M2 done
 M2 "First bar" (spec issue #16, tickets #17–#32) is done and merged into `main` (PR #33, integration branch `m2-first-bar`;

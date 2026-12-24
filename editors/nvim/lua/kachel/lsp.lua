@@ -16,25 +16,18 @@ function M.setup(opts)
   end
 end
 
---- The command of the server, or nil with a message when no binary is found.
-local function command()
-  local cmd = M.opts.cmd
-  if type(cmd) == 'table' then
-    local list = vim.deepcopy(cmd)
-    table.insert(list, 'lsp')
-    return list
+--- The command `kachel ARGS...` as a list, or nil and the reason when no binary is found. With `cmd = false` the binary
+--- is the one on PATH.
+function M.command(...)
+  local cmd = M.opts.cmd or nil
+  local list = type(cmd) == 'table' and vim.deepcopy(cmd) or { cmd or 'kachel' }
+  local found = vim.fn.exepath(list[1])
+  if found == '' then
+    return nil,
+      'the binary `' .. list[1] .. "` was not found. Set it with require('kachel').setup({ cmd = '/path/to/kachel' })."
   end
-  local path = cmd or 'kachel'
-  local found = cmd and path or vim.fn.exepath('kachel')
-  if found == '' or vim.fn.executable(found) == 0 then
-    vim.notify_once(
-      "kachel: the binary `" .. path .. "` was not found, so only highlighting works. "
-        .. "Set it with require('kachel').setup({ cmd = '/path/to/kachel' }).",
-      vim.log.levels.WARN
-    )
-    return nil
-  end
-  return { found, 'lsp' }
+  list[1] = found
+  return vim.list_extend(list, { ... })
 end
 
 --- Starts the server for `buf` (or attaches the buffer to the running one).
@@ -42,8 +35,9 @@ function M.start(buf)
   if M.opts.cmd == false then
     return
   end
-  local cmd = command()
+  local cmd, missing = M.command('lsp')
   if not cmd then
+    vim.notify_once('kachel: only highlighting works: ' .. missing, vim.log.levels.WARN)
     return
   end
   vim.lsp.start({

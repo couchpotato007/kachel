@@ -110,6 +110,7 @@ fn run(name: &str, files: &[(&str, &str)], grammar: bool, kachel_on_path: bool, 
          local grammar = vim.env.KACHEL_NVIM_GRAMMAR\n\
          if grammar then vim.opt.runtimepath:prepend(grammar) end\n\
          vim.cmd('filetype off | filetype plugin indent on')\n\
+         vim.cmd('runtime plugin/kachel.lua')\n\
          local dir = {work:?}\n\
          local out = {{}}\n\
          local ok, err = pcall(function()\n{body}\nend)\n\
@@ -633,4 +634,143 @@ fn lsp_works_in_a_neovim_without_document_colors() {
     assert_eq!(value["hints"], 2, "the other features work: {value}");
     assert_eq!(value["colors"], 0, "{value}");
     assert_eq!(value["errmsg"], "", "{value}");
+}
+
+/// Collects the messages of the plugin, and waits for the server and for its diagnostics.
+const COMMANDS: &str = r#"
+local messages = {}
+vim.notify = function(message) table.insert(messages, message) end
+local function last(command)
+  messages = {}
+  vim.cmd(command)
+  return table.concat(messages, '\n')
+end
+local function open(file, lines)
+  vim.cmd.edit(dir .. '/' .. file)
+  local buf = vim.api.nvim_get_current_buf()
+  if lines then vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines) end
+  vim.wait(15000, function() return #vim.lsp.get_clients({ name = 'kachel', bufnr = buf }) > 0 end, 20)
+  return buf
+end
+local function float()
+  for _, win in ipairs(vim.api.nvim_list_wins()) do
+    if vim.api.nvim_win_get_config(win).relative ~= '' then
+      return table.concat(vim.api.nvim_buf_get_lines(vim.api.nvim_win_get_buf(win), 0, -1, false), '\n')
+    end
+  end
+  return ''
+end
+"#;
+
+#[test]
+fn command_explain_shows_the_text_of_a_code() {
+    let body = r#"
+local buf = open('scratch.kl', { 'let a: int = "x"', 'let b = 1', 'let c = missing' })
+vim.wait(15000, function() return #vim.diagnostic.get(buf) == 2 end, 20)
+out.codes = vim.fn.getcompletion('Kachel explain ', 'cmdline')
+vim.api.nvim_win_set_cursor(0, { 1, 14 })
+vim.cmd('Kachel explain')
+out.at_cursor = float()
+vim.cmd('fclose!')
+vim.cmd('Kachel explain e0012')
+out.named = float()
+vim.cmd('fclose!')
+vim.api.nvim_win_set_cursor(0, { 2, 0 })
+out.nothing = last('Kachel explain')
+out.unknown = last('Kachel explain E9999')
+"#;
+    let value = nvim_on_path("command-explain", &[], false, &format!("{COMMANDS}{body}"));
+    assert_eq!(value["codes"].as_array().map(Vec::len), Some(2), "the codes in the buffer: {value}");
+    assert!(value["at_cursor"].as_str().is_some_and(|t| t.starts_with("E0301")), "{value}");
+    assert!(value["named"].as_str().is_some_and(|t| t.starts_with("E0012")), "{value}");
+    assert!(value["nothing"].as_str().is_some_and(|t| t.contains("no diagnostic in this line")), "{value}");
+    assert!(value["unknown"].as_str().is_some_and(|t| t.contains("E9999")), "{value}");
+}
+
+#[test]
+fn command_annotate_writes_the_types_into_the_unsaved_text() {
+    let body = r#"
+local buf = open('scratch.kl', { '-- not saved', 'fn twice(n)', '  n * 2', 'end' })
+-- The text above is an undo step of its own.
+vim.cmd('let &undolevels = &undolevels')
+vim.cmd('Kachel annotate')
+out.annotated = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
+out.on_disk = vim.fn.filereadable(dir .. '/scratch.kl')
+out.again = last('Kachel annotate')
+vim.cmd('undo')
+out.undone = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
+vim.api.nvim_buf_set_lines(buf, -1, -1, false, { 'let a: int = ""' })
+out.errors = last('Kachel annotate')
+out.unchanged = vim.api.nvim_buf_get_lines(buf, 1, 2, false)
+"#;
+    let value = nvim_on_path("command-annotate", &[], false, &format!("{COMMANDS}{body}"));
+    let annotated = serde_json::json!(["-- not saved", "fn twice(n: int): int", "  n * 2", "end"]);
+    assert_eq!(value["annotated"], annotated);
+    assert_eq!(value["on_disk"], 0, "nothing is written to the disk");
+    assert!(value["again"].as_str().is_some_and(|t| t.contains("already")), "{value}");
+    assert_eq!(value["undone"][1], "fn twice(n)", "one undo takes all types back");
+    assert!(value["errors"].as_str().is_some_and(|t| t.contains("has errors")), "{value}");
+    assert_eq!(value["unchanged"][0], "fn twice(n)");
+}
+
+#[test]
+fn command_run_starts_the_project_in_a_split() {
+    let body = r#"
+local function text(buf) return table.concat(vim.api.nvim_buf_get_lines(buf, 0, -1, false), '\n') end
+local function terminals()
+  return vim.tbl_filter(function(b) return vim.bo[b].buftype == 'terminal' end, vim.api.nvim_list_bufs())
+end
+-- A file in a package of the project: the project is the directory above with the `main.kl`.
+local buf = open('shell/geo/shapes.kl')
+vim.cmd('Kachel run')
+out.windows = #vim.api.nvim_tabpage_list_wins(0)
+out.same_buffer = vim.api.nvim_get_current_buf() == buf
+local terminal = terminals()[1]
+vim.wait(15000, function() return text(terminal):find('area') ~= nil end, 20)
+out.output = text(terminal)
+vim.api.nvim_buf_set_lines(buf, 0, 0, false, { '-- a change' })
+out.unsaved = last('Kachel run')
+out.terminals = #terminals()
+vim.cmd('enew!')
+out.no_file = last('Kachel run')
+"#;
+    let files = [
+        ("shell/main.kl", "import \"geo\"\n\npub fn main()\n  print(\"area {geo.area(3)}\")\nend\n"),
+        ("shell/geo/shapes.kl", "pub fn area(side: int): int\n  side * side\nend\n"),
+    ];
+    let value = nvim_on_path("command-run", &files, false, &format!("{COMMANDS}{body}"));
+    assert!(value["output"].as_str().is_some_and(|t| t.contains("area 9")), "{value}");
+    assert_eq!(value["windows"], 2, "the terminal is in a split");
+    assert_eq!(value["same_buffer"], true, "the cursor stays in the code");
+    assert!(value["unsaved"].as_str().is_some_and(|t| t.contains("unsaved changes")), "{value}");
+    assert_eq!(value["terminals"], 1, "a second run takes the place of the first");
+    assert!(value["no_file"].as_str().is_some_and(|t| t.contains("not a `.kl` file")), "{value}");
+}
+
+#[test]
+fn commands_complete_and_say_what_is_wrong() {
+    let body = r#"
+vim.cmd.edit(dir .. '/main.kl')
+out.all = vim.fn.getcompletion('Kachel ', 'cmdline')
+out.some = vim.fn.getcompletion('Kachel a', 'cmdline')
+out.unknown = last('Kachel format')
+out.none = last('Kachel')
+out.explain = last('Kachel explain E0301')
+out.annotate = last('Kachel annotate')
+out.run = last('Kachel run')
+out.windows = #vim.api.nvim_tabpage_list_wins(0)
+require('kachel').setup({ cmd = '/no/such/kachel' })
+out.path = last('Kachel run')
+"#;
+    let value = nvim("command-missing", &[], false, &format!("{COMMANDS}{body}"));
+    assert_eq!(value["all"], serde_json::json!(["annotate", "explain", "run"]));
+    assert_eq!(value["some"], serde_json::json!(["annotate"]));
+    assert!(value["unknown"].as_str().is_some_and(|t| t.contains("no subcommand `format`")), "{value}");
+    assert!(value["none"].as_str().is_some_and(|t| t.contains("a subcommand is missing")), "{value}");
+    for command in ["explain", "annotate", "run"] {
+        let message = value[command].as_str().unwrap_or_default();
+        assert!(message.contains("the binary `kachel` was not found"), "{command}: {value}");
+    }
+    assert_eq!(value["windows"], 1, "no empty terminal is left");
+    assert!(value["path"].as_str().is_some_and(|t| t.contains("/no/such/kachel")), "{value}");
 }

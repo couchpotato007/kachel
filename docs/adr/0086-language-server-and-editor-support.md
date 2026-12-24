@@ -169,3 +169,11 @@ and wants a plugin and a tree-sitter grammar.
 - `refs` now also finds a prop that is set by a bare name (`Card { title }`).
 - Not renamed: words in comments, and names that other places hold as text (`--component`, `--state`, JSON keys of variants).
 - **Found on the way**: a component whose props type is an alias was refused with E0301, although aliases are structural. It is accepted now.
+
+## Built (#211) (proposed, decided by Claude, for review)
+- **`:Kachel`** is defined in `editors/nvim/plugin/kachel.lua`, its subcommands in `lua/kachel/command.lua`. A command that fails gives
+  one message with the reason; a missing binary is named with the way to set it.
+- **`annotate`** inserts the inlay hints of the server (#209), not the output of the CLI: the server knows the unsaved text, so no file is
+  written and no change is lost. It refuses a file with errors, as the CLI does.
+- **`run`** finds the project with the rule of the server. One program runs at a time, because two shells on one screen are in each
+  other's way. It does not save, and says so when there are unsaved changes.
