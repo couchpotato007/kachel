@@ -88,8 +88,8 @@ require('kachel').setup({
 come while you type, without a save, and a diagnostic's fixes are the quick fixes of `vim.lsp.buf.code_action()`.
 A server that exits with a code other than 0 prints one message with the code: an older `kachel` without `lsp` does that.
 
-The server completes names while you type and after a `.`: local names, items, packages and their contents, built-in names and
-keywords. The plugin sets no completion up: a completion plugin such as blink.cmp or nvim-cmp asks the server on its own, and
+The server completes names while you type and after a `.`: local names, items, packages and their contents, the fields of
+records, the props of elements and components, variants, built-in names and keywords. The plugin sets no completion up: a completion plugin such as blink.cmp or nvim-cmp asks the server on its own, and
 without one `<C-x><C-o>` does (`omnifunc`, a default of Neovim).
 
 The server answers hover, definition, references and the symbols. Neovim's LSP defaults reach them: `K` (hover, the

@@ -861,7 +861,7 @@ impl<'a> Query<'a> {
 
     /// The binding of the prop `name` in the head of the component with the global id `global`: the parser makes the head's
     /// record pattern the first statement of the body.
-    fn component_prop(&self, global: usize, name: &str) -> Option<Target> {
+    pub(crate) fn component_prop(&self, global: usize, name: &str) -> Option<Target> {
         let (file, Item::Fn(component)) = self.item_by_global(global)? else {
             return None;
         };
@@ -1003,7 +1003,7 @@ fn span_text(text: &str, span: &Range<usize>) -> String {
     text[span.clone()].to_string()
 }
 
-fn typed(name: &str, ty: Option<&str>) -> String {
+pub(crate) fn typed(name: &str, ty: Option<&str>) -> String {
     match ty {
         Some(ty) => format!("{name}: {ty}"),
         None => name.to_string(),
@@ -1027,7 +1027,7 @@ fn enum_head(en: &EnumItem) -> String {
 }
 
 /// The type of a built-in prop, as the hover shows it.
-fn prop_text(ty: PropTy) -> String {
+pub(crate) fn prop_text(ty: PropTy) -> String {
     match ty {
         PropTy::Str => "string".into(),
         PropTy::Bool => "bool".into(),

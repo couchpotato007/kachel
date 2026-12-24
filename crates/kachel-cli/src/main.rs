@@ -2193,7 +2193,7 @@ fn completions_text(completions: &[Completion]) -> String {
             None => format!("{} {}", c.kind, c.name),
         };
         let doc = c.doc.as_deref().and_then(|d| d.lines().next()).map(|d| format!("  -- {d}")).unwrap_or_default();
-        format!("{shown}{doc}\n")
+        format!("{shown}{}{doc}\n", if c.required { " (required)" } else { "" })
     };
     completions.iter().map(line).collect()
 }

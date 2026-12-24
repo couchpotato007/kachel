@@ -79,8 +79,10 @@ the current one), analysed even with errors. Positions are `FILE:LINE:COL` (1-ba
   component element counts as a use of the prop in the component's head.
 - `complete FILE:LINE:COL`: the names that can stand at the position and start with the letters before it: local names (the
   nearest first), the items of the package, imported packages, built-in names and keywords; only types where a type stands.
-  After `geo.` the public contents of the package, after an enum's name and a dot its variants. Each has `name`, `kind`,
-  `signature` and `doc`. The file can be unfinished there and have errors elsewhere. Where a new name is written, and in
+  After `geo.` the public contents of the package, after an enum's name and a dot its variants, after a record its fields.
+  Inside an element or a modifier block the props that it does not set yet come first, the required ones (`required`) before
+  the others; where an enum is expected (`justify = `, an argument, `==`, an arm of a `match`) its variants come first. Each has
+  `name`, `kind`, `signature` and `doc`. The file can be unfinished there and have errors elsewhere. Where a new name is written, and in
   a comment or a string, the answer is empty.
 
 Errors: `E0003` (position outside the file), `E0004` (malformed position); a missing file is `E0001`, and a source file

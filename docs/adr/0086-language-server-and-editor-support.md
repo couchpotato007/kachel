@@ -129,4 +129,16 @@ and wants a plugin and a tree-sitter grammar.
 - **A name of the package that is not imported is not offered**, and no import is added.
 - The answer is filtered by the letters before the cursor, ignoring case. The client filters further while the word grows
   (`isIncomplete` is false); `sortText` keeps the order of the query: the nearest local names first, keywords last.
-- After `value.` nothing is offered yet: the fields of a record are #208.
+
+## Built (#208) (proposed, decided by Claude, for review)
+- **Fields.** After a value and a dot its fields are offered with their types, of an open record those that are known; of a vector its
+  components. The word at the cursor is left out for an open record, because its use there made it a field.
+- **Props.** At the start of an entry of an element the props that it does not set come first, the required ones before the others, then what a
+  child can be. `Text` and components take no children, so they get props only. A block such as `hover = {...}` gets the props that a
+  modifier can change. Which props are set is read from the tokens, on both sides of the cursor.
+- **Variants.** Where the place says that an enum is expected, its variants come first; everything else follows, because a name of that
+  type can stand there too. The places: the value of a prop, a declaration with the enum as its type, an argument (also after a pipe), the
+  right side of `==` and `!=`, an item or a field of a literal in such a place, and a pattern of `match`. Not yet: the result of a function.
+- **A variant is offered as the file must write it**: `Center`, `Align.Center` if an own variant hides it or two enums have it, `geo.Round`
+  for an imported package.
+- `required` marks a prop that must be set, in the JSON and in the text.
