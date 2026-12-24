@@ -3354,8 +3354,8 @@ Installing the libraries system-wide also works.",
         explain: "\
 E0031: no such guide for kachel doc
 
-`kachel doc guide NAME` prints one feature guide. NAME is the name of a guide as `kachel doc guides` lists them: `styles`,
-`motion`, `surfaces`, `services`, `inspector` or `tools`. The command stops with exit code 1 when NAME is none of them,
+`kachel doc guide NAME` prints one feature guide. NAME is the name of a guide as `kachel doc guides` lists them, such
+as `styles`, `theming`, `motion` or `services`. The command stops with exit code 1 when NAME is none of them,
 and the note lists the names.
 
 Wrong: `kachel doc guide motions` (the guide is called `motion`).

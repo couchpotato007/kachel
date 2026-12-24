@@ -91,3 +91,5 @@ step:mono_100_tree #clock computed.color = "#8c92b2ff"
 step:mono_200_tree #clock computed.color = "#555873ff"
 step:mono_300_tree #clock computed.color = "#4c4f69ff"
 step:mono_300_tree #clock animations = absent
+# Without the files of the memory (`~/.local/state/kachel-bar`) the theme is the default one, as here; the files that cannot
+# be used are the case `bar_remembered_broken`.

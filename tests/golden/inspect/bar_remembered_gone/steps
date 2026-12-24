@@ -1,0 +1,8 @@
+# The remembered picture is gone from the disk: the colors of the memory stay, the picture is not shown, and the problem names
+# the file. The shell warns on stderr.
+start_state: inspect --socket {socket} --json state.get path=theme
+start_wallpaper: inspect --socket {socket} --json state.get path=wallpaper
+start_tree: inspect --socket {socket} --json tree surface=bar-DP-1
+start_bg: inspect --socket {socket} --json tree surface=background-DP-1
+advance 300ms
+settle_bg: inspect --socket {socket} --json tree surface=background-DP-1

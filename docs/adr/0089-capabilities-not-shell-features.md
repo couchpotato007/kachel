@@ -27,3 +27,9 @@ cross-fade: Quickshell and AGS do not ship such things either, and what matters 
   over 300 ms.
 - Cases: `inspect/bar_theme` (switch, glide, record strip, monotone numbers), `test/bar_theme` (contrast and calendar
   tests).
+
+## Built (#230)
+- The choice is remembered in `~/.local/state/kachel-bar/theme.json` and `wallpaper.json`, read before the first frame; a
+  file that cannot be used gives the default theme or no picture, with a note on stdout.
+- Cases: `inspect/bar_remembered`, `_gone` and `_broken`; the Rust tests `the_remembered_choice_survives_a_restart` and
+  `the_remembered_files_that_cannot_be_used_are_named`, and `a_running_shell_prints_its_lines_at_once` (#230).

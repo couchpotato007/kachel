@@ -1,6 +1,8 @@
 import "catppuccin"
 import "kachel/material"
 import "std/array"
+import "std/fs"
+import "std/json"
 import "std/math"
 import "std/option"
 
@@ -31,45 +33,99 @@ pub enum Flavor
   Mocha
 end
 
+--- What is remembered of the theme until the next start: the whole choice, with the colors that were computed for it.
+pub type Memory = {source: Source, dark: bool, flavor: Flavor, accent: catppuccin.Accent, scheme: material.Scheme}
+
+-- The theme of the first start, and of a start with a file that cannot be used.
+let default = {
+  source = Catppuccin, dark = true, flavor = Mocha, accent = catppuccin.Mauve,
+  scheme = material.from_color(#5e81ac, material.TonalSpot),
+}
+
+--- The file of the memory.
+pub let file = "{fs.state_dir()}/kachel-bar/theme.json"
+
+-- Read before the first frame, so the shell starts with the remembered colors and never shows others.
+let remembered = recall(fs.read(file))
+
 --- What the user chose. Each is changed by the function below that is named after it.
-pub state source = Catppuccin
-pub state dark = true
-pub state flavor = Mocha
-pub state accent = catppuccin.Mauve
-pub state scheme = material.from_color(#5e81ac, material.TonalSpot)
+pub state source = remembered.source
+pub state dark = remembered.dark
+pub state flavor = remembered.flavor
+pub state accent = remembered.accent
+pub state scheme = remembered.scheme
 
 --- The colors of the choice.
 pub derived colors = colors_of(source, dark, flavor, accent, scheme)
 
+--- The memory in the text of its file. Without a file, or with one that cannot be read as a memory, the default theme.
+fn recall(text: Result[string, string]): Memory
+  match text
+    Ok(text) => decoded(text)
+    Err(_) => default
+  end
+end
+
+fn decoded(text: string): Memory
+  let memory: Result[Memory, string] = json.decode(text)
+  match memory
+    Ok(memory) => memory
+    Err(why) => forget(why)
+  end
+end
+
+fn forget(why: string): Memory
+  print("theme: {file} is not used: {why}")
+  default
+end
+
+--- Writes the choice to its file.
+fn remember()
+  let memory: Memory = {source = source, dark = dark, flavor = flavor, accent = accent, scheme = scheme}
+  fs.write(file, json.encode(memory), written)
+end
+
+fn written(r: Result[(), string])
+  match r
+    Ok(_) => ()
+    Err(why) => print("theme: the choice is not remembered: {why}")
+  end
+end
+
 --- Changes where the colors come from.
 pub fn set_source(value: Source)
   source = value
+  remember()
 end
 
 --- Changes between the two sources.
 pub fn next_source()
-  source = if source == Catppuccin then Material else Catppuccin end
+  set_source(if source == Catppuccin then Material else Catppuccin end)
 end
 
 --- Changes between light and dark.
 pub fn toggle_dark()
   dark = not dark
+  remember()
 end
 
 --- Changes the dark flavor of Catppuccin.
 pub fn set_flavor(value: Flavor)
   flavor = value
+  remember()
 end
 
 --- Changes the accent of Catppuccin.
 pub fn set_accent(value: catppuccin.Accent)
   accent = value
+  remember()
 end
 
 --- Takes the colors of a Material scheme, such as the one of a wallpaper.
 pub fn use_scheme(value: material.Scheme)
   scheme = value
   source = Material
+  remember()
 end
 
 --- How a color glides to the next theme: `color = theme.colors.text ~ theme.glide`.
