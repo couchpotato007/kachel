@@ -20,7 +20,7 @@ Not chosen: answering from the last version without errors. It is cheaper, but d
 
 ## Built (#205) (proposed, decided by Claude, for review)
 - **What an error node is.** `ExprKind::Error(parts)` in the place of an expression, with the parts that were read; `Pattern::Error` in the
-  place of a pattern. An unfinished head of an item (`fn f(`) still loses the item; #206 changes that.
+  place of a pattern, `TypeKind::Error` in the place of a type.
 - **Its type** is `Ty::Error`, not a fresh type variable: it is equal to every type and stays unknown. A variable would take the type of
   its first use and make the second one an error.
 - **Where the parser goes on.** At the next statement, entry, argument or arm, and never past the brackets, the `end` or the item that is
@@ -40,3 +40,15 @@ Not chosen: answering from the last version without errors. It is cheaper, but d
 - **Known follow-up errors.** A deleted token can leave a program that is valid up to another place, and then the report is about the program as
   written: a missing `(` in `f x)`, a missing `.` in `1.0`, a missing `]` or `}` before the next child, a missing `--`. Text that is cut off
   at the end, which is what typing produces, gives few of them.
+
+## Built (#206) (proposed, decided by Claude, for review)
+- **Heads.** An unfinished head keeps what was read, and the body is parsed and checked. If the parameters of a `fn` or the props of a
+  `component` are not known, or its `where` clause is not, the item is `unfinished`: every use of its name has the type of an error node, also in
+  packages that import it. If only the type of a parameter is missing, the number of parameters is known and is checked.
+- **Where the list of a head ends.** If its closing bracket comes later in the head, the parser goes on after the next comma. If not, the list
+  ends before the line of the error, because that line is already the body.
+- **Enums and aliases.** A variant with an unfinished list of fields is left out and its name is a skipped name, so a `match` that uses it is not
+  checked for missing arms. An enum without variants or with unfinished parameters, and an unfinished alias, is a type that is not known.
+- **An item without its name** is lost up to the next item.
+- **`match`.** With an error node as a pattern or as the body of an arm, no arm is reported as missing or unreachable.
+- **The type after a `:`** must be on the same line, like the name after a `.`.

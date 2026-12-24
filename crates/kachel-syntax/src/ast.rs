@@ -130,6 +130,9 @@ pub struct FnItem {
     /// `params` is the one parameter `<props>` (see `COMPONENT_PARAM`), annotated with the props type if one is
     /// written; `ret` is `Element`.
     pub component: Option<ComponentSpec>,
+    /// Whether the head has a syntax error that leaves its parameters unknown (ADR 0087). The body is checked with the
+    /// parameters that were read; for its uses the function has the type of an error node.
+    pub unfinished: bool,
 }
 
 /// The name of the one parameter of a component: the record of its props. It is not a valid identifier, so
@@ -187,6 +190,8 @@ pub struct TypeExpr {
 /// The types M1 can write in annotations: the primitives, `()`, function types, tuples and records.
 #[derive(Debug, Clone, PartialEq)]
 pub enum TypeKind {
+    /// A type with a syntax error (ADR 0087).
+    Error,
     Int,
     Float,
     /// `Length`: pixels (M2).

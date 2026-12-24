@@ -1,0 +1,18 @@
+-- Heads of declarations with a syntax error (ADR 0087): one file of the package `parts` for each kind of declaration. The
+-- bodies and the other items are checked, and a use of a broken declaration is not reported, not even here.
+import "kachel/shell"
+import "parts"
+
+fn uses(s: parts.Shape, p: parts.Point): int
+  let a: int = "a"
+  let made = parts.Square(1, 2, 3)
+  let half = parts.half(1, 2, 3) + 1
+  p.x.y + parts.gone + made
+end
+
+component Page()
+  Column {
+    parts.Card { any = 1, Text { text = "a" } },
+    Text { text = 5 },
+  }
+end

@@ -30,6 +30,20 @@
 ./parts/operator.kl:5:3: error[E0101]: expected expression, found `let`
 ./parts/operator.kl:5:17: error[E0101]: expected expression, found `*`
 ./parts/operator.kl:7:3: error[E0101]: expected expression, found `let`
+./parts/patterns.kl:11:13: error[E0101]: expected identifier, found `=>`
+./parts/patterns.kl:18:5: error[E0101]: expected expression, found identifier `Green`
+./parts/patterns.kl:24:9: error[E0101]: expected `=>`, found integer `1`
+./parts/patterns.kl:33:13: error[E0101]: expected identifier, found `,`
+./parts/patterns.kl:41:5: error[E0101]: expected `=>`, found identifier `Green`
+./parts/record.kl:3:16: error[E0101]: expected expression, found `,`
+./parts/record.kl:4:18: error[E0101]: expected `}`, found identifier `y`
+./parts/record.kl:6:3: error[E0101]: expected `}`, found `let`
+./parts/record.kl:6:23: error[E0101]: expected expression, found `,`
+./parts/record.kl:7:15: error[E0101]: expected identifier, found `}`
+./parts/record.kl:12:15: error[E0101]: expected expression, found `,`
+./parts/record.kl:13:26: error[E0101]: expected `]`, found integer `3`
+./parts/record.kl:15:3: error[E0101]: expected expression, found `let`
+./parts/record.kl:15:15: error[E0101]: expected `]`, found `=`
 ./parts/string.kl:4:18: error[E0101]: expected identifier, found string
 ./parts/string.kl:4:37: error[E0101]: expected expression, found string
 ./parts/call.kl:4:15: error[E0301]: expected int, found string
@@ -68,6 +82,28 @@
   label at 6:13: string expected because of this annotation
 ./parts/operator.kl:7:18: error[E0301]: expected int, found string
   label at 7:12: int expected because of this annotation
+./parts/patterns.kl:18:18: error[E0301]: expected int, found string
+  label at 18:14: int expected because of this operand
+./parts/patterns.kl:26:30: error[E0301]: expected int, found string
+  label at 26:22: int expected because of this operand
+./parts/patterns.kl:34:23: error[E0301]: expected int, found string
+  label at 34:19: int expected because of this operand
+./parts/patterns.kl:41:18: error[E0301]: expected int, found string
+  label at 41:14: int expected because of this operand
+./parts/record.kl:3:26: error[E0301]: expected int, found string
+  label at 3:22: int expected because of this operand
+./parts/record.kl:5:27: error[E0301]: expected int, found string
+  label at 5:23: int expected because of this operand
+./parts/record.kl:6:33: error[E0301]: expected int, found string
+  label at 6:29: int expected because of this operand
+./parts/record.kl:12:21: error[E0301]: expected int, found string
+  label at 12:17: int expected because of this operand
+./parts/record.kl:13:19: error[E0301]: expected int, found string
+  label at 13:15: int expected because of this operand
+./parts/record.kl:14:16: error[E0301]: expected int, found string
+  label at 14:12: int expected because of this operand
+./parts/record.kl:16:16: error[E0301]: expected int, found string
+  label at 16:10: int expected because of this annotation
 ./parts/string.kl:3:18: error[E0301]: expected int, found string
   label at 3:12: int expected because of this annotation
 ./parts/string.kl:4:26: error[E0312]: {a: int} has no field `b`

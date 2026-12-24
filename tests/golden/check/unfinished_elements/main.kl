@@ -34,3 +34,23 @@ component Flow({n})
     end,
   }
 end
+
+enum Kind
+  Small
+  Large
+  Named(name: string)
+end
+
+-- An arm without its child, and one with a broken pattern: no arm is called missing or unreachable.
+component Arms({kind}: {kind: Kind})
+  Column {
+    match kind
+      Small =>
+      Large => Text { text = 7 }
+    end,
+    match kind
+      Small => Text { text = "a" }
+      Named( => Text { text = 8 }
+    end,
+  }
+end

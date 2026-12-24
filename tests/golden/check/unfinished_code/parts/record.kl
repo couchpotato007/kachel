@@ -1,0 +1,18 @@
+-- Records and arrays: the fields and items around the error are checked, and the value has no known type.
+fn records(n: int): int
+  let a = {x = , y = n + "a"}
+  let b = {x = 1 y = n + "a"}
+  let c = {x = 1, y = n + "a", z
+  let d = {a with x = , y = n + "a"}
+  let {x, y = } = {x = 1, y = "a"}
+  b.gone + c.gone + d.x + x + y
+end
+
+fn arrays(n: int): [int]
+  let a = [1, , n + "a"]
+  let b = [1, n + "a", 2 3]
+  let c = [n + "a",
+  let d: [int = [1]
+  let e: int = "a"
+  append(a, b[0] + c[0] + d[0])
+end

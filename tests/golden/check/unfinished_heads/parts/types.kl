@@ -1,0 +1,42 @@
+-- An enum keeps the variants without an error. Those with one are not checked where they are used.
+pub enum Shape
+  Circle(r: float)
+  Square(w: float
+  Line(from: , to: int)
+  dot
+end
+
+pub type Point = {x: float, y
+
+-- A missing comma: one error, and the type is not known.
+type Size = {
+  w: int
+  h: int,
+}
+
+type Name =
+
+enum Tree[a
+  Leaf(a)
+  Node(Tree[a], Tree[a])
+end
+
+enum Empty
+end
+
+fn area(s: Shape): float
+  match s
+    Circle(r) => r + "a"
+    Square(w, h) => w * h
+    Line(_, to) => to
+  end
+end
+
+fn use_types(p: Point, s: Size, n: Name, t: Tree[int, int], e: Empty): int
+  let x: int = "a"
+  match t
+    Leaf(a) => a
+    Node(l) => l.x
+  end
+  p.z + s.d + n + e
+end

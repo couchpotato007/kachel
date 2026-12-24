@@ -1,0 +1,17 @@
+./main.kl:10:1: error[E0101]: expected `}`, found `end`
+./no_brace.kl:3:3: error[E0101]: expected `}`, found `let`
+./no_end.kl:8:1: error[E0101]: expected `end`, found `fn`
+./no_paren.kl:3:3: error[E0101]: expected `)`, found `let`
+./main.kl:13:17: error[E0301]: expected string, found int
+./no_brace.kl:3:16: error[E0301]: expected int, found string
+  label at 3:10: int expected because of this annotation
+./no_brace.kl:8:3: error[E0301]: expected int, found string
+  label at 7:15: int expected because of this annotation
+./no_end.kl:9:3: error[E0301]: expected int, found string
+  label at 8:14: int expected because of this annotation
+./no_end.kl:13:9: error[E0301]: expected int, found string
+  label at 1:13: int expected because of this annotation
+./no_paren.kl:3:16: error[E0301]: expected int, found string
+  label at 3:10: int expected because of this annotation
+./no_paren.kl:8:11: error[E0301]: expected int, found string
+  label at 1:15: int expected because of this annotation
