@@ -1,0 +1,30 @@
+import "kachel/shell"
+
+-- Loading pictures (M10, ADR 0091, #224). A `starting` glide of an element whose own picture is loading waits for the
+-- picture: `fade`, `grow`, `other` and `bad` have their glides at progress 0 in the first tree, and the fake clock
+-- shows them half way after half their time. `bad` is a file that is not a picture: it fails, and its glide runs
+-- as well. `swap` is there already when its picture changes, so no glide starts on it.
+let good = "small.jpg"
+let broken = "broken.jpg"
+
+component Bar({output})
+  state swap_path = good
+  Column { align = Start, gap = 4px,
+    Row { gap = 4px, align = Center,
+      Box { id = "swap", width = 60px, height = 30px, paint = [Image(swap_path)],
+        on_click = fn() swap_path = broken end },
+      Box { id = "fade", width = 60px, height = 30px, paint = [Image(good)], opacity = 1.0 ~ Linear(400ms),
+        starting = { opacity = 0.0 } },
+      Box { id = "grow", width = 60px ~ Linear(400ms), height = 30px, paint = [Image(good)],
+        starting = { width = 0px } },
+      Box { id = "other", width = 60px, height = 30px, paint = [Image(good)], opacity = 1.0 ~ Linear(400ms),
+        starting = { opacity = 0.5, paint = [Fill(#00ff00)] } },
+      Box { id = "bad", width = 60px, height = 30px, paint = [Image(broken)], opacity = 1.0 ~ Linear(400ms),
+        starting = { opacity = 0.0 } },
+    },
+  }
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 200px}, Bar {output = "HEADLESS-1"})
+end

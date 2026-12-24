@@ -1,0 +1,11 @@
+# The pictures are read before the shell answers, so the glides begin at once: at progress 0 in the first tree.
+first: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+advance 200ms
+half: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+advance 200ms
+settle
+inspect --socket {socket} wait
+done: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+# The click sets the path of `swap` to a file that is not a picture: `swap` is there already, so it starts no glide.
+inspect --socket {socket} click surface=bar-HEADLESS-1 x=1 y=1
+clicked: inspect --socket {socket} --json tree surface=bar-HEADLESS-1

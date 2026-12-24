@@ -807,6 +807,19 @@ fn node_stack(
     }
 }
 
+/// Whether a stack has a picture that is still being read (ADR 0091).
+fn loads_picture(stack: &[PaintItem]) -> bool {
+    stack.iter().any(|item| matches!(item, PaintItem::Image { state: kachel_image::State::Loading, .. }))
+}
+
+/// The stack of a node that waits for its picture (ADR 0091): the one of its `starting` block, else its own.
+fn waiting_stack(node: &Node, own: Vec<PaintItem>, kind: StackKind) -> StackProp {
+    let state = State { hovered: node.hovered, pressed: node.pressed, starting: true, exiting: false };
+    let starting = block_has_paint(node, ModifierKind::Starting, kind);
+    let target = if starting { block_stack(&node.data.look, state, kind) } else { own };
+    StackProp { target, run: None, lifecycle: false, exit: false }
+}
+
 /// Whether the block `kind` (`starting` or `exiting`) of a node has a `paint` entry (M6-08).
 fn block_has_paint(node: &Node, block: ModifierKind, kind: StackKind) -> bool {
     node.data
@@ -1130,6 +1143,8 @@ pub struct Motion {
     nodes: HashMap<String, NodeProps>,
     stacks: HashMap<String, StackProp>,
     ghosts: Vec<Ghost>,
+    /// The nodes that show their `starting` values until their picture is there (ADR 0091), by identity.
+    waiting: HashSet<String>,
     running: bool,
     /// A popup or a panel below the root of the surface has a run or leaves: its own surface shows it, so `running` is
     /// not set
@@ -1198,6 +1213,8 @@ pub(crate) struct LeavingRuns {
 struct Pass<'a> {
     prev: &'a HashMap<String, NodeProps>,
     prev_stacks: &'a HashMap<String, StackProp>,
+    prev_waiting: &'a HashSet<String>,
+    next_waiting: HashSet<String>,
     now: i64,
     next: HashMap<String, NodeProps>,
     next_stacks: HashMap<String, StackProp>,
@@ -1297,6 +1314,8 @@ impl Motion {
         let mut pass = Pass {
             prev: &self.nodes,
             prev_stacks: &self.stacks,
+            prev_waiting: &self.waiting,
+            next_waiting: HashSet::new(),
             now: now_ms,
             next: HashMap::new(),
             next_stacks: HashMap::new(),
@@ -1305,7 +1324,7 @@ impl Motion {
             reduced: self.reduced,
         };
         visit(&mut pass, root, None, style::Inherit::default(), true);
-        let Pass { next, next_stacks, mut running, mut child_runs, .. } = pass;
+        let Pass { next, next_stacks, next_waiting, mut running, mut child_runs, .. } = pass;
         // The nodes of the last tree that are gone now, whose parent is still there, become ghosts (in tree order).
         let mut left = Vec::new();
         if let Some(last) = last {
@@ -1337,6 +1356,7 @@ impl Motion {
         }
         self.nodes = next;
         self.stacks = next_stacks;
+        self.waiting = next_waiting;
         self.ghosts = ghosts;
         self.running = running;
         self.child_runs = child_runs;
@@ -1863,8 +1883,9 @@ fn visit(
     let prev = pass.prev;
     let now = pass.now;
     let ident = Arc::clone(&node.ident);
-    let first_sight = !prev.contains_key(&*ident);
-    let previous: &[(Field, Prop)] = prev.get(&*ident).map_or(&[], Vec::as_slice);
+    // A node that waited for its picture is seen as if for the first time, until its `starting` glide begins (ADR 0091).
+    let first_sight = !prev.contains_key(&*ident) || pass.prev_waiting.contains(&*ident);
+    let previous: &[(Field, Prop)] = prev.get(&*ident).filter(|_| !first_sight).map_or(&[], Vec::as_slice);
     let drives = field_drivers(node);
     // The content of a popup or a panel that is not the root is drawn by its own surface (#128).
     let own_surface = node.data.kind.is_own_surface() && !is_root;
@@ -1875,6 +1896,7 @@ fn visit(
     } else {
         None
     };
+    let waits = from_values.is_some() && loads_picture(&crate::paint_of(node));
     let mut animations = Vec::new();
     let mut props: NodeProps = Vec::new();
     let mut child_color = parent_color;
@@ -1884,7 +1906,11 @@ fn visit(
     let arg_drivers = paint_arg_drivers(node);
     let stack = node.folded.is_some().then(|| {
         let target = crate::paint_of(node).into_owned();
-        node_stack(pass.prev_stacks.get(&*ident), node, target, &arg_drivers, now, reduced, StackKind::Paint)
+        if waits {
+            return waiting_stack(node, target, StackKind::Paint);
+        }
+        let prev = pass.prev_stacks.get(&*ident).filter(|_| !first_sight);
+        node_stack(prev, node, target, &arg_drivers, now, reduced, StackKind::Paint)
     });
     // The `effect` of the node (#174) is a stack of its own, under its own key.
     let effect_key = effect_ident(&ident);
@@ -1892,11 +1918,27 @@ fn visit(
     let effect = node.folded.is_some().then(|| {
         let state = State { hovered: node.hovered, pressed: node.pressed, ..State::default() };
         let target = paint::effect_stack(&style::effective_props(&node.data.look, state));
-        node_stack(pass.prev_stacks.get(&effect_key), node, target, &effect_args, now, reduced, StackKind::Effect)
+        if waits {
+            return waiting_stack(node, target, StackKind::Effect);
+        }
+        let prev = pass.prev_stacks.get(&effect_key).filter(|_| !first_sight);
+        node_stack(prev, node, target, &effect_args, now, reduced, StackKind::Effect)
     });
     node.paint_shown = None;
     node.paint_run = None;
     node.effect_shown = None;
+    node.waiting = waits;
+    if waits {
+        pass.next_waiting.insert(ident.to_string());
+        if let Some(stack) = stack.as_ref().filter(|_| block_has_paint(node, ModifierKind::Starting, StackKind::Paint))
+        {
+            node.paint_shown = Some(stack.target.iter().map(|item| (item.clone(), 1.0)).collect());
+        }
+        if block_has_paint(node, ModifierKind::Starting, StackKind::Effect) {
+            let state = State { hovered: node.hovered, pressed: node.pressed, starting: true, exiting: false };
+            node.effect_shown = paint::effect_item(&style::effective_props(&node.data.look, state)).cloned();
+        }
+    }
     // A lifecycle block (M6-08): its `starting` drivers of every field, which its entering and returning runs use.
     let blocks =
         node.data.look.blocks.iter().any(|(kind, _)| matches!(kind, ModifierKind::Starting | ModifierKind::Exiting));
@@ -1930,6 +1972,14 @@ fn visit(
                     Value::Length(_) | Value::Float(_) => unreachable!("the text colour is a colour"),
                 };
                 Prop { target: Value::Color(parent_color.unwrap_or(own)), run: None }
+            } else if waits {
+                // The values its glide will start from, held until the picture is there.
+                let held = match from_values.as_ref().and_then(|values| field.get(values)) {
+                    _ if fades_in && field == Field::Opacity => Value::Length(0.0),
+                    Some(from) if !reduced || moves_under_reduced(field) => from,
+                    _ => fresh,
+                };
+                Prop { target: held, run: None }
             } else if reduced && !moves_under_reduced(field) {
                 // Reduce Motion (#124): the field shows its target at once, and no run starts on it.
                 Prop { target: fresh, run: None }
@@ -1959,7 +2009,7 @@ fn visit(
                     _ => animate(before, fresh, drive, now, field, &mut animations),
                 }
             };
-            if prop.run.is_some() || inherited {
+            if prop.run.is_some() || inherited || waits {
                 field.set(c, prop.shown(now));
             }
             props.push((field, prop));
@@ -2607,6 +2657,53 @@ mod tests {
         assert_eq!(idents, ["a", "b", "c"]);
         let leaving: Vec<bool> = third.children.iter().map(|child| child.exiting).collect();
         assert_eq!(leaving, [false, true, true]);
+    }
+
+    /// A box that moves in from a `starting` width of 0 with a picture in `state` (ADR 0091): its own width is 60,
+    /// its opacity 1, and `starting` sets no opacity.
+    fn waiting_box(state: kachel_image::State) -> Node {
+        use crate::look::Plain;
+        let picture = PaintItem::Image { path: "held.jpg".into(), state, fit: kachel_image::Fit::Stretch, slice: 0.0 };
+        let props = vec![
+            ("width", Plain::Length(60.0)),
+            ("opacity", Plain::Float(1.0)),
+            ("paint", Plain::Paint(vec![picture].into())),
+        ];
+        let blocks = vec![(ModifierKind::Starting, vec![("width", Plain::Length(0.0))])];
+        let look = Look { props, blocks, ..Look::default() };
+        let data = crate::NodeData { kind: Kind::Box, look, id: None, handlers: crate::Handlers::default() };
+        let mut node = Node::new(Arc::from("picture"), Arc::new(data), Vec::new());
+        // The style as the layout folds it: the box is 60 wide and fully opaque.
+        let computed = Computed { width: Some(60.0), opacity: 1.0, ..style::NONE };
+        let folded = style::Folded { computed, inherited: Vec::new(), inherit: style::Inherit::default() };
+        node.folded = Some(folded);
+        node
+    }
+
+    /// Reduce Motion (#124) with a picture that waits (ADR 0091): a box that moves in shows opacity 0 at its place
+    /// while its picture loads, then fades in once the picture has failed (a failed picture ends the wait too).
+    #[test]
+    fn reduced_a_waiting_box_shows_opacity_zero_then_fades_in() {
+        let mut motion = Motion::new(true);
+        let mut waiting = waiting_box(kachel_image::State::Loading);
+        assert!(!motion.step(&mut waiting, None, 0), "a waiting box runs nothing");
+        let shown = waiting.folded.as_ref().expect("a built-in node").computed;
+        assert_eq!(shown.opacity, 0.0, "it shows opacity 0");
+        assert_eq!(shown.width, Some(60.0), "at its own width, at its place");
+
+        let failed = || waiting_box(kachel_image::State::Failed("unread".into()));
+        let mut n = failed();
+        assert!(motion.step(&mut n, None, 0), "the fade runs once the picture has failed");
+        assert_eq!(n.folded.as_ref().expect("a built-in node").computed.opacity, 0.0, "the fade starts at 0");
+
+        let mut n = failed();
+        assert!(motion.step(&mut n, None, REDUCED_FADE_MS / 2), "the fade goes on");
+        let halfway = n.folded.as_ref().expect("a built-in node").computed.opacity;
+        assert!(halfway > 0.0 && halfway < 1.0, "halfway the fade is between 0 and 1: {halfway}");
+
+        let mut n = failed();
+        assert!(!motion.step(&mut n, None, REDUCED_FADE_MS), "the fade is over");
+        assert_eq!(n.folded.as_ref().expect("a built-in node").computed.opacity, 1.0, "it is shown at its opacity");
     }
 }
 

@@ -594,7 +594,8 @@ and a golden test.
   from when it appears (its first frame, or the `if` or `for` that builds it), `exiting` the values it glides to while it
   leaves. An exiting node stays in the layout with `"exiting": true` in the scene and takes no pointer input; `animations`
   entries of `kind` `starting` or `exiting` carry the same fields. It is removed when its glide is done. A node's identity in
-  the scene is stable across frames (ADR 0069).
+  the scene is stable across frames (ADR 0069). From M10 (ADR 0091, #224), a `starting` glide waits while the element's
+  own picture is loading.
 - M5 (#111): transforms are paint only: the scene node adds `painted` `{x, y, w, h}` when it differs from `bounds`, `computed`
   shows `translate` (`["8px", "0px"]`) and `scale` when not default. `click`, `pointer node=`, `screenshot node=` and hit
   testing use the painted box.

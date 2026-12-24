@@ -47,3 +47,9 @@ Bars and panels sit on the layer `Top`; the shell cannot draw behind the windows
 - A file that changes while it is read is read again; what the first read found is shown until then.
 - Measured with 30 photos of 3840 x 2160 in boxes of 240 x 135 (release, headless, 2 cores): the peak memory is 135 MB
   instead of 1292 MB, and all are ready after 2.3 s instead of 4.6 s.
+
+## Built (#224)
+- A `starting` glide waits while the element's own `paint` holds a `loading` picture: it shows its `starting` values,
+  and the scene has `waits_for_picture`. Only a first sight waits, so a picture that changes later starts no glide.
+- Under Reduce Motion a waiting element that moves in shows opacity 0 at its place, then fades in once the wait is over.
+- `wait` does not answer while such a picture loads (E0035 on its timeout).

@@ -1,0 +1,36 @@
+# The first tree: the pictures are read before the shell answers, so the glides start at progress 0 and nothing waits.
+# `fade` starts at its `starting` opacity 0, `grow` at width 0 (its own width is 60), `other` at 0.5, and `bad` (a file
+# that is not a picture) glides as well: its failure is a picture that is done (ADR 0091).
+step:first #fade computed.opacity = 0.0
+step:first #fade animations[0].property = "opacity"
+step:first #fade animations[0].progress = 0.0
+step:first #fade waits_for_picture = absent
+step:first #grow bounds.w = 0.0
+step:first #grow animations[0].progress = 0.0
+step:first #other computed.opacity = 0.5
+step:first #other animations[0].progress = 0.0
+step:first #bad computed.opacity = 0.0
+step:first #bad animations[0].progress = 0.0
+step:first #swap animations = absent
+# Half of the 400 ms glides, 200 ms later: `grow` is half its width, `fade` and `bad` at half their opacity and `other`
+# at 0.75 of the way from 0.5 to 1.
+step:half #fade animations[0].progress = 0.5
+step:half #fade computed.opacity = 0.5
+step:half #grow animations[0].progress = 0.5
+step:half #grow bounds.w = 30.0
+step:half #other computed.opacity = 0.75
+step:half #bad computed.opacity = 0.5
+# After `settle` and `wait` every glide has ended and no node waits.
+step:done #fade computed.opacity = 1.0
+step:done #fade animations = absent
+step:done #grow bounds.w = 60.0
+step:done #grow animations = absent
+step:done #other computed.opacity = 1.0
+step:done #bad computed.opacity = 1.0
+step:done #bad animations = absent
+step:done #fade waits_for_picture = absent
+# The click puts a file that is not a picture into `swap`, which is there already: its picture changes, and no glide starts.
+step:clicked #swap props.paint[0].Image.file = "broken.jpg"
+step:clicked #swap props.paint[0].Image.state = "failed"
+step:clicked #swap animations = absent
+step:clicked #swap waits_for_picture = absent
