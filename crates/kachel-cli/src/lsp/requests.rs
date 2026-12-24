@@ -302,7 +302,9 @@ fn completion_kind(kind: &str) -> u8 {
     match kind {
         "fn" | "function" => 3,
         "component" | "element" => 7,
+        "field" => 5,
         "package" => 9,
+        "prop" => 10,
         "enum" => 13,
         "keyword" => 14,
         "variant" => 20,

@@ -2,18 +2,19 @@
 //! read from the tokens before the position, because the text there is unfinished and its tree has an error node
 //! (ADR 0087). The names, their types and their docs come from the analysis, as for the other queries.
 
+use crate::elements::{element_props, PropFill, PropTy, NOT_IN_BLOCK};
 use crate::nodes::{visit_item, visit_test, Node};
-use crate::query::{import_name, FileRef, Query, Target};
-use crate::{Builtin, CheckedPackage};
+use crate::query::{import_name, prop_text, typed, FileRef, Query, Target};
+use crate::{Builtin, CheckedEnum, CheckedPackage, ElementRef, Res, Ty};
 use kachel_std::PRELUDE_PATH;
-use kachel_syntax::ast::{ElementEntry, ExprKind, Item, Pattern, Stmt, Visibility};
+use kachel_syntax::ast::{ElementEntry, Expr, ExprKind, Item, NodeId, Pattern, Stmt, Visibility};
 use kachel_syntax::{lex, Kind, Token};
 use serde::Serialize;
 use std::collections::HashSet;
 use std::ops::Range;
 
 /// A name that can stand at the position. `kind` is one of `local`, `param`, `fn`, `component`, `let`, `enum`, `variant`,
-/// `type`, `package`, `function` (built in), `element` (built in) and `keyword`. `signature` is what `hover` shows for the
+/// `type`, `package`, `field` (of a record), `prop` (of an element), `function` (built in), `element` (built in) and `keyword`. `signature` is what `hover` shows for the
 /// name, on one line.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Completion {
@@ -23,6 +24,15 @@ pub struct Completion {
     pub signature: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub doc: Option<String>,
+    /// Whether it is a prop that the element must set.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub required: bool,
+}
+
+impl Completion {
+    fn new(name: &str, kind: &'static str, signature: Option<String>) -> Completion {
+        Completion { name: name.to_string(), kind, signature, doc: None, required: false }
+    }
 }
 
 /// The built-in elements (SPEC 10.1).
@@ -32,6 +42,8 @@ const TYPES: [&str; 15] = [
     "int", "float", "bool", "string", "Length", "Duration", "Color", "Vec2", "Vec3", "Vec4", "Regex", "Time",
     "Element", "Map", "Range",
 ];
+/// The props that hold a modifier block.
+const MODIFIERS: [&str; 4] = ["hover", "pressed", "starting", "exiting"];
 /// The keywords that start an item.
 const ITEM_KEYWORDS: [&str; 9] = ["fn", "component", "let", "enum", "type", "pub", "local", "import", "test"];
 /// The keywords that start an expression.
@@ -42,8 +54,13 @@ enum Context {
     Nothing,
     Keywords(Vec<&'static str>),
     Type,
-    /// After `name.`: the contents of the package or the enum of that name.
-    Member(String, bool),
+    /// After the `.` with this index: the contents of a package or an enum, or the fields of a record. The flag says that a
+    /// type stands there.
+    Member(usize, bool),
+    /// An entry of the element whose `{` has this index: a prop, or a child with these keywords.
+    Entry(usize, Vec<&'static str>),
+    /// The pattern of an arm of the `match` with this index.
+    Pattern(usize),
     /// A value, with the keywords that can stand there besides the names.
     Value(Vec<&'static str>),
 }
@@ -255,13 +272,8 @@ impl Cursor {
         let prev = self.before.checked_sub(1).map(|at| &self.tokens[at].kind);
         // The name after a dot is on its line (ADR 0013).
         if let (Some(Kind::Punct(".")), false) = (prev, line_start) {
-            // `a.b.` has a value before its dot, not a package.
-            let base = self.before.checked_sub(2).filter(|&at| self.tokens[at].kind == Kind::Ident);
-            let base = base.filter(|&at| at == 0 || !self.is(at - 1, ".") || self.tokens[at].newline_before);
-            return match base {
-                Some(at) => Context::Member(self.text(at).to_string(), self.is_type_place(at)),
-                None => Context::Nothing,
-            };
+            let Some(base) = self.before.checked_sub(2) else { return Context::Nothing };
+            return Context::Member(self.before - 1, self.is_type_place(base));
         }
         match prev {
             Some(Kind::Keyword("pub" | "local")) => {
@@ -296,6 +308,7 @@ impl Cursor {
                 Some("if") => keywords.push("then"),
                 Some("while") => keywords.push("do"),
                 Some("for") => keywords.extend(["in", "key", "do"]),
+                Some("match") => keywords.push("if"),
                 _ => {}
             }
             return Context::Keywords(keywords);
@@ -304,6 +317,9 @@ impl Cursor {
             let continues = matches!(prev, Some(Kind::Punct(p)) if !matches!(*p, ")" | "]" | "}" | "."));
             if continues {
                 return Context::Value(VALUE_KEYWORDS.to_vec());
+            }
+            if let Some(block) = block.filter(|b| b.by == "match") {
+                return Context::Pattern(block.at);
             }
             let Some(block) = block else { return Context::Keywords(ITEM_KEYWORDS.to_vec()) };
             let mut keywords = VALUE_KEYWORDS.to_vec();
@@ -319,11 +335,68 @@ impl Cursor {
             return Context::Value(keywords);
         }
         let mut keywords = VALUE_KEYWORDS.to_vec();
-        // The entries of an element.
-        if here.last().is_some_and(|o| o.by == "{" && o.at > 0 && self.tokens[o.at - 1].kind == Kind::Ident) {
+        let starts_entry = operand || matches!(prev, Some(Kind::Punct("{" | ",")));
+        if let Some(open) = here.last().filter(|o| starts_entry && self.block_of(o).is_some()) {
             keywords.push("for");
+            return Context::Entry(open.at, keywords);
         }
         Context::Value(keywords)
+    }
+
+    /// The index of the name of the element whose entries the bracket holds, and whether it is a modifier block of it
+    /// (`hover = {`). `None` for the bracket of a record.
+    fn block_of(&self, open: &Open) -> Option<(usize, bool)> {
+        let before = open.at.checked_sub(1).filter(|_| open.by == "{")?;
+        if self.tokens[before].kind == Kind::Ident && self.text(before).starts_with(|c: char| c.is_ascii_uppercase()) {
+            return Some((before, false));
+        }
+        let name = before.checked_sub(1).filter(|&n| self.is(before, "=") && MODIFIERS.contains(&self.text(n)))?;
+        match self.block_of(self.open[name].last()?)? {
+            (element, false) => Some((element, true)),
+            _ => None,
+        }
+    }
+
+    /// The names that the entries in the bracket with the index `open` set, before and after the word. They are read from
+    /// the tokens, because the tree does not hold the entries that a syntax error hides.
+    fn entries_set(&self, open: usize) -> HashSet<&str> {
+        let mut out = HashSet::new();
+        let mut depth = 0usize;
+        for at in open + 1..self.tokens.len() {
+            let token = &self.tokens[at];
+            match token.kind {
+                Kind::Punct("(" | "[" | "{") | Kind::StrOpen => depth += 1,
+                Kind::Punct(")" | "]" | "}") | Kind::StrClose if depth == 0 => break,
+                Kind::Punct(")" | "]" | "}") | Kind::StrClose => depth -= 1,
+                // The next item: the bracket is not closed.
+                Kind::Keyword(k) if ITEM_KEYWORDS.contains(&k) && self.text[..token.span.start].ends_with('\n') => {
+                    break;
+                }
+                Kind::Ident if depth == 0 && token.span.start != self.word => {
+                    let starts = token.newline_before || matches!(self.tokens[at - 1].kind, Kind::Punct("{" | ","));
+                    let next = &self.tokens[at + 1];
+                    let ends = next.newline_before || matches!(next.kind, Kind::Punct("=" | "," | "}"));
+                    if starts && ends {
+                        out.insert(self.text(at));
+                    }
+                }
+                _ => {}
+            }
+        }
+        out
+    }
+
+    /// The call whose arguments the bracket with the index `open` holds: the end of the name that is called, and the index
+    /// of the argument before the token `at`. The value before a `|>` is the first argument.
+    fn call_at(&self, open: usize, at: usize) -> Option<(usize, usize)> {
+        let name = open.checked_sub(1).filter(|&n| self.is(open, "(") && self.tokens[n].kind == Kind::Ident)?;
+        let mut first = name;
+        while first >= 2 && self.is(first - 1, ".") && self.tokens[first - 2].kind == Kind::Ident {
+            first -= 2;
+        }
+        let piped = first > 0 && self.is(first - 1, "|>");
+        let commas = (open + 1..at).filter(|&i| self.is(i, ",") && self.open[i] == self.open[open + 1]).count();
+        Some((self.tokens[name].span.end, commas + usize::from(piped)))
     }
 
     /// Whether the bracket before the word closes the list in the head of the function whose keyword is at `at`.
@@ -364,6 +437,8 @@ impl Cursor {
 struct Limits {
     arms: Vec<Range<usize>>,
     declarations: Vec<Range<usize>>,
+    /// The start and the node of the value of each `match`.
+    scrutinees: Vec<(usize, NodeId)>,
 }
 
 impl Limits {
@@ -381,7 +456,8 @@ impl Limits {
                     otherwise.iter().for_each(|body| self.entries(body));
                 }
                 ElementEntry::For { body, .. } => self.entries(body),
-                ElementEntry::Match { arms, .. } => {
+                ElementEntry::Match { scrutinee, arms } => {
+                    self.scrutinees.push((scrutinee.span.start, scrutinee.id));
                     self.arms_of(arms.iter().map(|a| a.pattern.span().start).collect(), usize::MAX);
                     arms.iter().for_each(|a| self.entries(std::slice::from_ref(&a.body)));
                 }
@@ -396,7 +472,8 @@ impl Limits {
                 self.declarations.push(span.clone());
             }
             Node::Expr(e) => match &e.kind {
-                ExprKind::Match { arms, .. } => {
+                ExprKind::Match { scrutinee, arms } => {
+                    self.scrutinees.push((scrutinee.span.start, scrutinee.id));
                     self.arms_of(arms.iter().map(|a| a.pattern.span().start).collect(), usize::MAX);
                 }
                 ExprKind::Element { entries, .. } => self.entries(entries),
@@ -435,18 +512,27 @@ impl Query<'_> {
             Context::Nothing => Vec::new(),
             Context::Keywords(keywords) => keywords.into_iter().map(keyword).collect(),
             Context::Type => self.visible_types(at),
-            Context::Member(base, in_type) => {
-                let locals = self.visible_locals(at, &cursor);
-                if locals.iter().any(|l| l.name == base) {
-                    Vec::new()
-                } else {
-                    self.members(at, &base, in_type)
+            Context::Member(dot, in_type) => self.after_dot(at, &cursor, dot, in_type),
+            Context::Entry(open, keywords) => {
+                let (props, children) = self.entry(at, &cursor, open);
+                let mut out = props;
+                if children {
+                    out.extend(self.values(at, &cursor, keywords));
                 }
+                out
+            }
+            Context::Pattern(at_match) => {
+                let value = cursor.tokens.get(at_match + 1).map(|t| t.span.start);
+                let scrutinee = self.limits(at).scrutinees.into_iter().find(|(start, _)| Some(*start) == value);
+                let ty = scrutinee.and_then(|(_, id)| self.type_of(at, id));
+                let mut out = ty.map(|ty| self.variants_of(at, &ty)).unwrap_or_default();
+                out.extend(["true", "false", "end"].map(keyword));
+                out
             }
             Context::Value(keywords) => {
-                let mut out = self.visible_locals(at, &cursor);
-                out.extend(self.visible_items(at));
-                out.extend(keywords.into_iter().map(keyword));
+                let expected = self.expected(at, &cursor, cursor.before);
+                let mut out = expected.map(|ty| self.variants_of(at, &ty)).unwrap_or_default();
+                out.extend(self.values(at, &cursor, keywords));
                 out
             }
         };
@@ -456,16 +542,243 @@ impl Query<'_> {
         out
     }
 
-    /// The local names that the position sees, the nearest first.
-    fn visible_locals(&self, at: FileRef, cursor: &Cursor) -> Vec<Completion> {
-        let mut limits = Limits::default();
+    /// Calls `f` with every node of a file.
+    fn visit_file<'q>(&'q self, at: FileRef, f: &mut dyn FnMut(Node<'q>)) {
         let file = &self.package(at).files[at.file].file;
         for item in &file.items {
-            visit_item(item, &mut |node| limits.visit(node));
+            visit_item(item, f);
         }
         for test in &file.tests {
-            visit_test(test, &mut |node| limits.visit(node));
+            visit_test(test, f);
         }
+    }
+
+    fn limits(&self, at: FileRef) -> Limits {
+        let mut limits = Limits::default();
+        self.visit_file(at, &mut |node| limits.visit(node));
+        limits
+    }
+
+    /// The first expression of a file, outer ones first, for which `find` has an answer.
+    fn find_expr<'q, T>(&'q self, at: FileRef, find: impl Fn(&'q Expr) -> Option<T>) -> Option<T> {
+        let mut found = None;
+        self.visit_file(at, &mut |node| {
+            if let (Node::Expr(e), None) = (node, &found) {
+                found = find(e);
+            }
+        });
+        found
+    }
+
+    /// The type of a node of the package of `at`. A node without a type has `()`.
+    fn type_of(&self, at: FileRef, id: NodeId) -> Option<Ty> {
+        self.package(at).model.types.get(id.0 as usize).cloned()
+    }
+
+    fn values(&self, at: FileRef, cursor: &Cursor, keywords: Vec<&'static str>) -> Vec<Completion> {
+        let mut out = self.visible_locals(at, cursor);
+        out.extend(self.visible_items(at));
+        out.extend(keywords.into_iter().map(keyword));
+        out
+    }
+
+    /// What can follow the `.` with the index `dot`: the contents of a package, the variants of an enum, the fields of a
+    /// record or the components of a vector.
+    fn after_dot(&self, at: FileRef, cursor: &Cursor, dot: usize, in_type: bool) -> Vec<Completion> {
+        let base = dot - 1;
+        let is_name = cursor.tokens[base].kind == Kind::Ident
+            && (base == 0 || !cursor.is(base - 1, ".") || cursor.tokens[base].newline_before);
+        if is_name && !self.visible_locals(at, cursor).iter().any(|l| l.name == cursor.text(base)) {
+            let members = self.members(at, cursor.text(base), in_type);
+            if !members.is_empty() || in_type {
+                return members;
+            }
+        }
+        let end = cursor.tokens[base].span.end;
+        let value = self.find_expr(at, |e| match &e.kind {
+            ExprKind::Member { base, .. } if base.span.end == end => Some(base.id),
+            _ => None,
+        });
+        let Some(value) = value else { return Vec::new() };
+        let field = |name: &str, ty: &str| Completion::new(name, "field", Some(typed(name, Some(ty))));
+        match self.type_of(at, value) {
+            Some(Ty::Vec(n)) => ["x", "y", "z", "w"][..usize::from(n)].iter().map(|c| field(c, "float")).collect(),
+            Some(Ty::Record(_, tail)) => {
+                let fields = self.package(at).model.texts.fields.get(&value).into_iter().flatten();
+                // An open record has got the word at the position as a field, because it is used here.
+                let word = cursor.tokens.get(dot + 1).filter(|t| t.span.start == cursor.word && tail.is_some());
+                let word = word.map(|t| &cursor.text[t.span.clone()]);
+                fields.filter(|(name, _)| Some(name.as_str()) != word).map(|(name, ty)| field(name, ty)).collect()
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    /// The element whose name is the token at `name`.
+    fn element_at(&self, at: FileRef, cursor: &Cursor, name: usize) -> Option<ElementRef> {
+        let start = cursor.tokens[name].span.start;
+        self.find_expr(at, |e| match &e.kind {
+            ExprKind::Element { name, .. } if name.span.start == start => {
+                match self.package(at).model.res.get(e.id.0 as usize) {
+                    Some(Some(Res::Element(element))) => Some(*element),
+                    _ => None,
+                }
+            }
+            _ => None,
+        })
+    }
+
+    /// The props that the block with the `{` at `open` can still set, the required ones first, and whether a child can stand
+    /// there too.
+    fn entry(&self, at: FileRef, cursor: &Cursor, open: usize) -> (Vec<Completion>, bool) {
+        let block = cursor.block_of(&Open { by: "{", at: open });
+        let Some((element, modifier)) = block.and_then(|(name, m)| Some((self.element_at(at, cursor, name)?, m)))
+        else {
+            return (Vec::new(), true);
+        };
+        let set = cursor.entries_set(open);
+        let mut props: Vec<Completion> = self.props(element).into_iter().map(|(prop, _)| prop).collect();
+        props.retain(|p| !set.contains(p.name.as_str()) && !(modifier && NOT_IN_BLOCK.contains(&p.name.as_str())));
+        props.sort_by_key(|p| !p.required);
+        (props, !modifier && !matches!(element, ElementRef::Component(_) | ElementRef::Text))
+    }
+
+    /// The props of an element in the order of their declaration, each with its type.
+    fn props(&self, element: ElementRef) -> Vec<(Completion, Option<Ty>)> {
+        let ElementRef::Component(global) = element else {
+            let prelude_enum = |name: &str| {
+                let package = self.package(FileRef { package: self.prelude()?, file: 0 });
+                let id = package.enums.iter().find(|e| e.name == name)?.global;
+                Some(Ty::Enum { id, name: name.to_string(), args: Vec::new() })
+            };
+            let specs = element_props(element).iter().map(|spec| {
+                let signature = typed(spec.name, Some(&prop_text(spec.ty)));
+                let mut prop = Completion::new(spec.name, "prop", Some(signature));
+                prop.required = spec.fill == PropFill::Required;
+                let ty = match spec.ty {
+                    PropTy::Enum(name) => prelude_enum(name),
+                    PropTy::Paints => prelude_enum("Paint").map(|paint| Ty::Array(Box::new(paint))),
+                    _ => None,
+                };
+                (prop, ty)
+            });
+            return specs.collect();
+        };
+        let Some((file, Item::Fn(component))) = self.item_by_global(global) else { return Vec::new() };
+        let props = component.component.iter().flat_map(|c| &c.props).map(|spec| {
+            let name = &spec.name.name;
+            let binding = self.component_prop(global, name);
+            let hover = binding.as_ref().and_then(|target| self.hover_target(file, target, 0..0));
+            let mut prop = Completion::new(name, "prop", hover.map(|h| h.signature));
+            prop.required = spec.default.is_none();
+            let ty = match binding {
+                Some(Target::Local { id, .. }) => self.type_of(file, id),
+                _ => None,
+            };
+            (prop, ty)
+        });
+        props.collect()
+    }
+
+    /// The type that the value before which `index` tokens stand must have, where its place says so: a prop, a declaration with
+    /// an enum as its type, an argument, the other side of `==`, or a part of a literal in such a place.
+    fn expected(&self, at: FileRef, cursor: &Cursor, index: usize) -> Option<Ty> {
+        let prev = index.checked_sub(1)?;
+        let open = cursor.open[index].last().filter(|o| o.is_bracket());
+        match cursor.tokens[prev].kind {
+            Kind::Punct("=") => {
+                let name = prev.checked_sub(1).filter(|&n| cursor.tokens[n].kind == Kind::Ident)?;
+                if let Some(uses) = self.package(at).model.type_uses.get(&(at.file, cursor.tokens[name].span.start)) {
+                    // `let side: Side =`
+                    return Some(Ty::Enum { id: uses.global, name: String::new(), args: Vec::new() });
+                }
+                let open = open.filter(|o| o.by == "{")?;
+                if let Some((element, _)) = cursor.block_of(open) {
+                    let element = self.element_at(at, cursor, element)?;
+                    let mut props = self.props(element).into_iter();
+                    return props.find(|(p, _)| p.name == cursor.text(name))?.1;
+                }
+                match self.expected(at, cursor, open.at)? {
+                    Ty::Record(fields, _) => fields.into_iter().find(|(l, _)| l == cursor.text(name)).map(|(_, t)| t),
+                    _ => None,
+                }
+            }
+            Kind::Punct("==" | "!=") => {
+                let operator = cursor.tokens[prev].span.start;
+                let left = self.find_expr(at, |e| match &e.kind {
+                    ExprKind::Binary { op_span, lhs, .. } if op_span.start == operator => Some(lhs.id),
+                    _ => None,
+                })?;
+                self.type_of(at, left)
+            }
+            Kind::Punct("(" | "[" | ",") => {
+                let open = open?;
+                if open.by == "[" {
+                    return match self.expected(at, cursor, open.at)? {
+                        Ty::Array(item) => Some(*item),
+                        _ => None,
+                    };
+                }
+                let (callee, argument) = cursor.call_at(open.at, index)?;
+                match self.callee_type(at, callee)? {
+                    Ty::Fn(params, _) => params.into_iter().nth(argument),
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
+    }
+
+    /// The type of the called name that ends at `end`.
+    fn callee_type(&self, at: FileRef, end: usize) -> Option<Ty> {
+        let callee = self.find_expr(at, |e| {
+            let is_name = matches!(e.kind, ExprKind::Name(_) | ExprKind::Member { .. });
+            (is_name && e.span.end == end).then_some(e.id)
+        })?;
+        self.type_of(at, callee)
+    }
+
+    /// The variants of an enum type, as the file writes them.
+    fn variants_of(&self, at: FileRef, ty: &Ty) -> Vec<Completion> {
+        let Ty::Enum { id, .. } = ty else { return Vec::new() };
+        let Some((_, Item::Enum(en))) = self.item_by_global(*id) else { return Vec::new() };
+        let variants = (0..en.variants.len()).filter_map(|tag| {
+            let name = self.variant_name(at, *id, tag)?;
+            self.completion(at, &Target::Variant { enum_id: *id, tag }, name, "variant")
+        });
+        variants.collect()
+    }
+
+    /// How the file `at` writes a variant (SPEC 6.4): its name alone, with its enum if the name alone means another variant or
+    /// none, or with the package it is imported from. `None` if the file cannot name it.
+    fn variant_name(&self, at: FileRef, enum_id: usize, tag: usize) -> Option<String> {
+        let own = self.package(at);
+        let (file, item) = self.item_by_global(enum_id)?;
+        let Item::Enum(en) = item else { return None };
+        let name = &en.variants.get(tag)?.name.name;
+        // The enums of a package with a variant of this name. A variant of `Fit` alone is not found (ADR 0079).
+        let having = |package: &CheckedPackage| {
+            let has = |e: &&CheckedEnum| e.name != "Fit" && e.variants.iter().any(|(v, _)| v == name);
+            package.enums.iter().filter(has).count()
+        };
+        let unique = if file.package == at.package {
+            having(own) == 1
+        } else if Some(file.package) == self.prelude() {
+            having(own) == 0 && en.name.name != "Fit" && having(self.package(file)) == 1
+        } else {
+            let path = &self.package(file).name;
+            let import = own.files[at.file].file.imports.iter().find(|i| i.path == *path)?;
+            return (en.vis == Visibility::Pub).then(|| format!("{}.{name}", import_name(import)));
+        };
+        if unique {
+            return Some(name.clone());
+        }
+        (self.enum_by_name(own, &en.name.name) == Some(enum_id)).then(|| format!("{}.{name}", en.name.name))
+    }
+
+    /// The local names that the position sees, the nearest first.
+    fn visible_locals(&self, at: FileRef, cursor: &Cursor) -> Vec<Completion> {
+        let limits = self.limits(at);
         let text = self.source(at);
         let mut found: Vec<_> = self
             .local_decls(at)
@@ -485,8 +798,7 @@ impl Query<'_> {
         if let Some(prelude) = self.prelude().filter(|&p| p != at.package) {
             self.items_of(at, prelude, &|vis, _| vis == Visibility::Pub, false, &mut out);
         }
-        let builtin =
-            |name: &str, kind: &'static str| Completion { name: name.into(), kind, signature: None, doc: None };
+        let builtin = |name: &str, kind: &'static str| Completion::new(name, kind, None);
         out.extend(Builtin::ALL.iter().map(|b| builtin(b.name(), "function")));
         out.extend(ELEMENTS.iter().map(|name| builtin(name, "element")));
         out
@@ -498,12 +810,7 @@ impl Query<'_> {
         if let Some(prelude) = self.prelude().filter(|&p| p != at.package) {
             self.items_of(at, prelude, &|vis, _| vis == Visibility::Pub, true, &mut out);
         }
-        out.extend(TYPES.iter().map(|name| Completion {
-            name: name.to_string(),
-            kind: "type",
-            signature: None,
-            doc: None,
-        }));
+        out.extend(TYPES.iter().map(|name| Completion::new(name, "type", None)));
         out.extend(self.imports(at));
         out
     }
@@ -548,13 +855,7 @@ impl Query<'_> {
         out: &mut Vec<Completion>,
     ) {
         let pkg = self.package(FileRef { package, file: 0 });
-        let variants = |name: &str| {
-            let enums = pkg.files.iter().flat_map(|f| &f.file.items).filter_map(|item| match item {
-                Item::Enum(en) => Some(en),
-                _ => None,
-            });
-            enums.flat_map(|en| &en.variants).filter(|v| v.name.name == name).count()
-        };
+        let after_dot = package != at.package && Some(package) != self.prelude();
         let mut global = pkg.item_base;
         for (f, file) in pkg.files.iter().enumerate() {
             for item in &file.file.items {
@@ -581,9 +882,9 @@ impl Query<'_> {
                 if let (Item::Enum(en), false) = (item, types) {
                     let Target::Item(enum_id) = target else { continue };
                     for (tag, v) in en.variants.iter().enumerate() {
-                        let shared = package == at.package && variants(&v.name.name) > 1;
                         let name =
-                            if shared { format!("{}.{}", en.name.name, v.name.name) } else { v.name.name.clone() };
+                            if after_dot { Some(v.name.name.clone()) } else { self.variant_name(at, enum_id, tag) };
+                        let Some(name) = name else { continue };
                         out.extend(self.completion(at, &Target::Variant { enum_id, tag }, name, "variant"));
                     }
                 }
@@ -602,7 +903,7 @@ impl Query<'_> {
     fn completion(&self, at: FileRef, target: &Target, name: String, kind: &'static str) -> Option<Completion> {
         let hover = self.hover_target(at, target, 0..0)?;
         let signature = hover.signature.lines().next().unwrap_or("").to_string();
-        Some(Completion { name, kind, signature: Some(signature), doc: hover.doc })
+        Some(Completion { doc: hover.doc, ..Completion::new(&name, kind, Some(signature)) })
     }
 
     fn prelude(&self) -> Option<usize> {
@@ -619,7 +920,7 @@ impl Query<'_> {
 }
 
 fn keyword(name: &'static str) -> Completion {
-    Completion { name: name.to_string(), kind: "keyword", signature: None, doc: None }
+    Completion::new(name, "keyword", None)
 }
 
 #[cfg(test)]
@@ -774,5 +1075,104 @@ mod tests {
     fn a_shared_variant_name_is_written_with_its_enum() {
         let main = "enum A\n  On\n  Off\nend\n\nenum B\n  On\nend\n\nlet a = @\n";
         check("shared_variant", main, &["A.On", "B.On", "Off"], &["On"]);
+    }
+
+    /// The names at the `@`, up to the first one that is neither a field, a prop nor a variant.
+    fn first(name: &str, main: &str) -> Vec<String> {
+        let found = complete(name, main);
+        found
+            .into_iter()
+            .take_while(|c| matches!(c.kind, "field" | "prop" | "variant"))
+            .map(|c| c.signature.filter(|_| c.kind != "variant").unwrap_or(c.name))
+            .collect()
+    }
+
+    #[test]
+    fn a_dot_after_a_value_offers_its_fields() {
+        let record = "let r = {size = 1, inner = {deep = \"a\"}}\n\n";
+        assert_eq!(first("item", &format!("{record}let a = r.@\n")), ["inner: {deep: string}", "size: int"]);
+        assert_eq!(first("nested", &format!("{record}let a = r.inner.@\n")), ["deep: string"]);
+        assert_eq!(first("prefix", &format!("{record}let a = r.si@\n")), ["size: int"]);
+        assert_eq!(first("inside", &format!("{record}let a = \"{{r.@}}\"\n")), ["inner: {deep: string}", "size: int"]);
+        let call = "fn make(): {x: int}\n  {x = 1}\nend\n\nfn f()\n  let a = make().@\nend\n";
+        assert_eq!(first("call", call), ["x: int"]);
+        // An open record: the fields that the function uses elsewhere, without the word at the position.
+        let open = "fn f(p)\n  let a: int = p.known\n  p.kn@\nend\n";
+        assert_eq!(first("open", open), ["known: int"]);
+        assert_eq!(first("vector", "fn f(v: Vec2)\n  v.@\nend\n"), ["x: float", "y: float"]);
+        check_nothing("no_record", "fn f(n: int)\n  n.@\nend\n");
+        // A local name hides the package.
+        let hidden = "import \"geo\"\n\nfn f(geo: {side: int})\n  geo.@\nend\n";
+        assert_eq!(first("hides_package", hidden), ["side: int"]);
+    }
+
+    #[test]
+    fn an_element_offers_the_props_that_it_does_not_set() {
+        let body = |entries: &str| format!("component Bar()\n  Row {{\n{entries}\n  }}\nend\n");
+        check(
+            "props",
+            &body("    gap = 4px,\n    @\n    padding = 2px,"),
+            &["justify", "hover", "Text"],
+            &["gap", "padding"],
+        );
+        check("no_comma", &body("    gap = 4px\n    @"), &["justify"], &["gap"]);
+        check("own_word", &body("    ga@"), &["gap"], &["padding"]);
+        check(
+            "block",
+            &body("    hover = {opacity = 0.5, @},"),
+            &["padding"],
+            &["opacity", "on_click", "hover", "Text", "if"],
+        );
+        check("not_closed", "component Bar()\n  Row { gap = 4px, @\nend\n\nfn f()\nend\n", &["justify"], &["gap"]);
+        // `Text` has no children, and its text is required.
+        assert_eq!(first("text", "component Bar()\n  Text { @ }\nend\n")[0], "text: string");
+        check("child", "component Bar()\n  Text { @ }\nend\n", &["color"], &["Row", "print"]);
+        // The value of a prop and a record are no entries.
+        check("value", &body("    gap = @"), &["Bar"], &["justify"]);
+        check("record", "let r = {a = 1, @}\n", &[], &["justify", "gap"]);
+    }
+
+    #[test]
+    fn a_component_offers_its_required_props_first() {
+        let pad = "component Pad({wide = false, text, tone}: {wide: bool, text: string, tone: Option[int]})\n  \
+                   Text { text = text }\nend\n\n";
+        let call = |entries: &str| format!("{pad}component Bar()\n  Pad {{ {entries} }}\nend\n");
+        assert_eq!(first("component", &call("@")), ["text: string", "tone: Option[int]", "wide: bool"]);
+        assert_eq!(first("component_set", &call("text = \"a\", @")), ["tone: Option[int]", "wide: bool"]);
+        let required: Vec<bool> = complete("required", &call("@")).iter().map(|c| c.required).collect();
+        assert_eq!(required, [true, true, false], "and no child is offered");
+    }
+
+    #[test]
+    fn variants_come_first_where_an_enum_is_expected() {
+        let side = "enum Side\n  Left\n  Right\nend\n\n";
+        for (i, rest) in [
+            "let s: Side = @\n",
+            "fn f(s: Side): bool\n  s == @\nend\n",
+            "fn f(n: int, s: Side)\nend\n\nfn g()\n  f(1, @\nend\n",
+            "fn f(n: int, s: Side)\nend\n\nfn g()\n  1 |> f(@)\nend\n",
+            "fn f(o: {s: Side})\nend\n\nfn g()\n  f({s = @})\nend\n",
+            "fn f(s: Side): int\n  match s\n    Left => 1\n    @\n  end\nend\n",
+            "component Pad({s}: {s: Side})\n  Row {}\nend\n\ncomponent Bar()\n  Pad { s = @ }\nend\n",
+        ]
+        .iter()
+        .enumerate()
+        {
+            let names = first(&format!("expected{i}"), &format!("{side}{rest}"));
+            assert_eq!(names[..2], ["Left", "Right"], "{rest}: {names:?}");
+        }
+        let prop = |value: &str| format!("component Bar()\n  Row {{ {value} }}\nend\n");
+        assert_eq!(first("justify", &prop("justify = @"))[..2], ["Start", "Center"]);
+        assert_eq!(first("paint", &prop("paint = [Fill(#ffffff), @]"))[..2], ["Fill", "Gradient"]);
+    }
+
+    #[test]
+    fn a_variant_is_written_as_the_file_must_name_it() {
+        let geo = "import \"geo\"\n\nfn f(s: geo.Shape): bool\n  s == @\nend\n";
+        assert_eq!(first("of_package", geo)[..2], ["geo.Round", "geo.Flat"]);
+        // An own variant hides the one of the prelude. A variant of `Fit` is never found by its name alone.
+        let own = "enum Mine\n  Center\nend\n\ncomponent Bar()\n  Row { justify = @ }\nend\n";
+        assert_eq!(first("hidden_variant", own)[..2], ["Start", "Align.Center"]);
+        check("fit", "let a = @\n", &["Stretch", "Fit.Stretch", "Fit.Contain"], &["Contain"]);
     }
 }

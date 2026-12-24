@@ -273,6 +273,8 @@ pub struct Texts {
     pub nodes: Vec<Option<String>>,
     /// Per pattern that is not a binding: its type, by (file index, start, end) of its span.
     pub patterns: HashMap<(usize, usize, usize), String>,
+    /// Per record value before a `.` (its node id): its known fields and their types (`Query::complete`).
+    pub fields: HashMap<NodeId, Vec<(String, String)>>,
     /// Per item of the package (package order): its type and, for an enum, its constructor types.
     pub items: Vec<ItemText>,
     /// Per intrinsic of the package (table order): its type.

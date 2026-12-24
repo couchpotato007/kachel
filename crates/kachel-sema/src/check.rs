@@ -4437,6 +4437,7 @@ impl<'a> Checker<'a> {
         let mut texts = Texts {
             nodes: vec![None; self.types.len()],
             patterns: HashMap::new(),
+            fields: HashMap::new(),
             items: vec![ItemText::default(); items.len()],
             intrinsics: Vec::new(),
         };
@@ -4488,7 +4489,15 @@ impl<'a> Checker<'a> {
     fn visit_text(&self, texts: &mut Texts, v: Node, file: usize, namer: &mut AnnNamer) {
         match v {
             Node::Stmt(_) => {}
-            Node::Expr(e) => self.node_text(texts, e.id, file, namer),
+            Node::Expr(e) => {
+                self.node_text(texts, e.id, file, namer);
+                let ExprKind::Member { base, .. } = &e.kind else { return };
+                let base_ty = self.types[base.id.0 as usize].as_ref().map(|t| self.shallow(t));
+                if let Some(Ty::Record(fields, _)) = base_ty.map(|t| self.zonk(&t)) {
+                    let fields = fields.iter().map(|(l, t)| (l.clone(), self.typed_text(t, file, namer))).collect();
+                    texts.fields.insert(base.id, fields);
+                }
+            }
             Node::Param(p) => self.node_text(texts, p.id, file, namer),
             Node::VarName(_, id) => self.node_text(texts, id, file, namer),
             Node::Pattern(Pattern::Bind { id, .. }) => self.node_text(texts, *id, file, namer),

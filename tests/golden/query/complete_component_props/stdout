@@ -1,0 +1,1 @@
+{"completions": [{"name": "title", "kind": "prop", "signature": "title: string", "required": true}, {"name": "wide", "kind": "prop", "signature": "wide: bool"}]}
