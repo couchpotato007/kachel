@@ -260,6 +260,12 @@ pub enum Question {
         #[arg(value_name = "FILE:LINE:COL", value_hint = ValueHint::FilePath)]
         position: String,
     },
+    /// The names that can stand at FILE:LINE:COL.
+    Complete {
+        /// The position, as FILE:LINE:COL.
+        #[arg(value_name = "FILE:LINE:COL", value_hint = ValueHint::FilePath)]
+        position: String,
+    },
     /// The symbols of the file PATH.
     Symbols {
         /// The file to list.

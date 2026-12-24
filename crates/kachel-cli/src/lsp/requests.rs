@@ -1,4 +1,4 @@
-//! The requests of `kachel lsp` (#203 quick fixes, #204 hover, definition, references, outline and symbols). A request
+//! The requests of `kachel lsp` (quick fixes, hover, completion, definition, references, outline and symbols). A request
 //! answers from the analysis that its project kept at the last check; a project that changed is checked first.
 
 use super::project::{self, Key};
@@ -106,6 +106,25 @@ impl Server {
             Some(json!({"contents": contents, "range": position::range(q.source(at), hover.span)}))
         })?;
         Ok(found.flatten().unwrap_or(Value::Null))
+    }
+
+    /// `textDocument/completion`: the names of `Query::complete`, in its order (`sortText`), each with its signature and
+    /// doc. The editor filters them while the user goes on typing the word.
+    pub(super) fn completion(&mut self, params: &Value) -> Result<Value, Failure> {
+        let found = self.with_query(params, true, |q, at, offset| {
+            let items = q.complete(at, offset).into_iter().enumerate().map(|(i, c)| {
+                let mut item = json!({"label": c.name, "kind": completion_kind(c.kind), "sortText": format!("{i:05}")});
+                if let Some(signature) = c.signature {
+                    item["detail"] = json!(signature);
+                }
+                if let Some(doc) = c.doc {
+                    item["documentation"] = json!({"kind": "markdown", "value": doc});
+                }
+                item
+            });
+            items.collect::<Vec<Value>>()
+        })?;
+        Ok(json!({"isIncomplete": false, "items": found.unwrap_or_default()}))
     }
 
     /// `textDocument/definition`: one `Location`, or null. A name that Kachel implements itself (an intrinsic, a
@@ -275,6 +294,21 @@ fn lsp_kind(kind: &str) -> u8 {
         "test" => 6,
         // `let`, and nothing else: a variable.
         _ => 13,
+    }
+}
+
+/// The LSP `CompletionItemKind` of one of the kinds of `Completion`.
+fn completion_kind(kind: &str) -> u8 {
+    match kind {
+        "fn" | "function" => 3,
+        "component" | "element" => 7,
+        "package" => 9,
+        "enum" => 13,
+        "keyword" => 14,
+        "variant" => 20,
+        "type" => 22,
+        // `local`, `param` and `let`: a variable.
+        _ => 6,
     }
 }
 

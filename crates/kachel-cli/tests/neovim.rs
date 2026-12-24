@@ -550,3 +550,34 @@ end
     assert!(text.contains("Doubles a number."), "the doc is in the hover: {value}");
     assert_eq!(value["kachel_block"], true, "the fence is `kachel`, highlighted by the grammar: {value}");
 }
+
+#[test]
+fn lsp_completion_suggests_the_contents_of_a_package_after_a_dot() {
+    let value = nvim_on_path(
+        "lsp-completion",
+        &[],
+        false,
+        r#"
+require('kachel.lsp').setup({})
+vim.cmd.edit(dir .. '/scratch.kl')
+local buf = vim.api.nvim_get_current_buf()
+vim.api.nvim_buf_set_lines(buf, 0, -1, false, { 'import "std/math"', '', 'let a = math.' })
+vim.wait(15000, function() return #vim.lsp.get_clients({ name = 'kachel', bufnr = buf }) > 0 end, 50)
+-- A text or a function, by the version of Neovim.
+out.omnifunc = vim.bo[buf].omnifunc ~= ''
+local answer = vim.lsp.buf_request_sync(buf, 'textDocument/completion', {
+  textDocument = vim.lsp.util.make_text_document_params(buf),
+  position = { line = 2, character = 13 },
+}, 15000)
+out.labels = {}
+for _, response in pairs(answer or {}) do
+  for _, item in ipairs((response.result or {}).items or {}) do
+    table.insert(out.labels, item.label)
+  end
+end
+"#,
+    );
+    let labels = value["labels"].as_array().cloned().unwrap_or_default();
+    assert!(labels.contains(&serde_json::json!("sqrt")), "`math.` suggests `sqrt`: {value}");
+    assert_eq!(value["omnifunc"], true, "`<C-x><C-o>` asks the server: {value}");
+}

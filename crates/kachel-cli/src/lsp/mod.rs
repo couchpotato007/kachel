@@ -227,6 +227,7 @@ impl Server {
         match method {
             "textDocument/codeAction" => self.code_action(params),
             "textDocument/hover" => self.hover(params),
+            "textDocument/completion" => self.completion(params),
             "textDocument/definition" => self.definition(params),
             "textDocument/references" => self.references(params),
             "textDocument/documentSymbol" => self.document_symbol(params),
@@ -271,6 +272,7 @@ impl Server {
                 "textDocumentSync": {"openClose": true, "change": 1, "save": false},
                 "codeActionProvider": {"codeActionKinds": ["quickfix"]},
                 "hoverProvider": true,
+                "completionProvider": {"triggerCharacters": ["."]},
                 "definitionProvider": true,
                 "referencesProvider": true,
                 "documentSymbolProvider": true,

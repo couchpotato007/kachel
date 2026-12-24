@@ -61,7 +61,7 @@ const COMMANDS: &[(&str, &[&str])] = &[
     ("dump", &["--stage", "--function", "--json", "PATH"]),
     ("bench", &["--json", "--runs", "--backend", "--compile-only", "PATH"]),
     ("explain", &["CODE"]),
-    ("query", &["--json", "--root", "type-at", "defs", "refs", "symbols"]),
+    ("query", &["--json", "--root", "type-at", "defs", "refs", "complete", "symbols"]),
     ("doc", &["--json", "guides", "guide", "NAME"]),
     ("inspect", &["--socket", "--pid", "--out", "--json", "METHOD"]),
     ("mcp", &["--attach", "--socket", "--headless", "--backend", "--fake", "--fake-log", "--no-reload"]),

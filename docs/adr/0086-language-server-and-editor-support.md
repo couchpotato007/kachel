@@ -116,3 +116,17 @@ and wants a plugin and a tree-sitter grammar.
 - Tests: `crates/kachel-cli/tests/lsp.rs` (hover, definition into `std/str` with its read-only file and no diagnostics,
   the unwritable cache, intrinsics, references with the declaration, document and workspace symbols), and
   `crates/kachel-cli/tests/neovim.rs` (the keys `<C-]>` from an import use and `K`).
+
+## Built (#207) (proposed, decided by Claude, for review)
+- One function, `Query::complete` (`crates/kachel-sema/src/complete.rs`), answers `kachel query complete` and
+  `textDocument/completion`. It offers local names, items, imported packages, the prelude, built-in names and keywords, and the
+  public contents of a package or the variants of an enum after a dot.
+- **The place is read from the tokens before the cursor**, not from the tree: the text there is unfinished, and an error node does not say
+  whether a type, a value or a new name was to come. Which blocks are open decides which local names are seen; an item at the
+  start of a line closes all blocks, so a missing `end` above does no harm. The names, types and docs come from the analysis.
+- **Only what fits the kind of place is offered**: types after a `:`, no names where a new one is written, after a finished operand only
+  the keywords that can go on. The type that is expected there is not looked at (#208 does it for enums).
+- **A name of the package that is not imported is not offered**, and no import is added.
+- The answer is filtered by the letters before the cursor, ignoring case. The client filters further while the word grows
+  (`isIncomplete` is false); `sortText` keeps the order of the query: the nearest local names first, keywords last.
+- After `value.` nothing is offered yet: the fields of a record are #208.

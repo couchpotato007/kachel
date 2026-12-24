@@ -4487,6 +4487,7 @@ impl<'a> Checker<'a> {
     /// Adds the query text of one visited node (see `texts`).
     fn visit_text(&self, texts: &mut Texts, v: Node, file: usize, namer: &mut AnnNamer) {
         match v {
+            Node::Stmt(_) => {}
             Node::Expr(e) => self.node_text(texts, e.id, file, namer),
             Node::Param(p) => self.node_text(texts, p.id, file, namer),
             Node::VarName(_, id) => self.node_text(texts, id, file, namer),
