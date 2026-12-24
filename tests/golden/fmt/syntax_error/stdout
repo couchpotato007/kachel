@@ -1,0 +1,1 @@
+{"files": ["../broken/spacing.kl"], "files_checked": 2, "diagnostics": [{"code": "E0101", "severity": "error", "message": "expected expression, found end of file", "file": "../broken/broken.kl", "span": {"start": {"line": 2, "col": 1}, "end": {"line": 2, "col": 1}}, "labels": [], "notes": [], "fixes": []}]}

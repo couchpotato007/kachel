@@ -698,6 +698,33 @@ fn rename_edits_every_file_of_the_project_and_refuses_with_a_reason() {
 }
 
 #[test]
+fn formatting_edits_the_unsaved_text_and_leaves_a_broken_one() {
+    let dir = TempDir::new("formatting");
+    let path = dir.write("main.kl", "let saved = 1\n");
+    let mut client = Client::start(&dir.cache());
+    let capabilities = client.initialize(&[])["result"]["capabilities"].clone();
+    assert_eq!(capabilities["documentFormattingProvider"], json!(true));
+    client.open(&path, "let a = \"ä𝄞\"  ..\"b\"\nfn f()\na\nend\n", 1);
+    let params = json!({"textDocument": {"uri": uri_of(&path)}, "options": {"tabSize": 8, "insertSpaces": false}});
+    let edits = client.request("textDocument/formatting", params.clone())["result"].clone();
+    let edit = |from: (u32, u32), to: (u32, u32), text: &str| {
+        let position = |(line, character)| json!({"line": line, "character": character});
+        json!({"range": {"start": position(from), "end": position(to)}, "newText": text})
+    };
+    // Columns count UTF-16 units: the clef is two.
+    let wanted = json!([
+        edit((0, 13), (0, 15), " "),
+        edit((0, 17), (0, 17), " "),
+        edit((0, 20), (1, 0), "\n\n"),
+        edit((1, 6), (2, 0), "\n  "),
+    ]);
+    assert_eq!(edits, wanted, "the options of the editor change nothing");
+    client.change(&path, "let  a = \n", 2);
+    assert_eq!(client.request("textDocument/formatting", params)["result"], json!([]));
+    assert_eq!(client.shutdown().code(), Some(0));
+}
+
+#[test]
 fn hover_on_nothing_is_null() {
     let dir = TempDir::new("hover_none");
     let text = "let total = 1\n\n--- \n";

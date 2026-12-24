@@ -27,6 +27,7 @@ use std::time::Instant;
 
 mod bench;
 mod cli;
+mod fmt;
 mod guides;
 mod inspect;
 mod leak;
@@ -57,6 +58,7 @@ fn dispatch() -> ExitCode {
         Command::Render(args) => render_command(args),
         Command::Test(args) => test_command(args),
         Command::Annotate(args) => annotate(args),
+        Command::Fmt(args) => fmt::command(args),
         Command::Dump(args) => dump_command(args),
         Command::Bench(args) => bench::bench_command(args),
         Command::Explain(args) => explain(args),

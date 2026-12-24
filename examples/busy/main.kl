@@ -33,5 +33,5 @@ component Bar({output})
 end
 
 pub fn main()
-  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 34px}, Bar {output = o.name}) end)
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 34px}, Bar { output = o.name }) end)
 end

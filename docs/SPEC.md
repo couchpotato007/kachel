@@ -639,7 +639,8 @@ stale tree is refused (ideas from the rune framework, `.scratch/recherche.md`). 
   fixes of a diagnostic are offered as `textDocument/codeAction`.
 - **`kachel query complete FILE:LINE:COL`** and **`kachel query rename FILE:LINE:COL NAME`**, with `--json`: what the LSP offers, for
   agents. `rename` refuses record fields, a project with errors and a name that clashes.
-- **`kachel fmt [--check] PATH`** (ADR 0088) keeps the line breaks and has no settings.
+- **`kachel fmt [--check] [--json] PATH`** (ADR 0088) keeps the line breaks and has no settings. `--check` has exit code 3 if a file is not
+  formatted; 1 is an error.
 - A syntax error does not hide the type errors of its function, its package or the packages that import it (ADR 0087). Queries answer in
   such a package too. The name after a `.` and the type after a `:` are on the same line as the `.` or `:` (ADR 0013).
 - **Neovim plugin** `editors/nvim` (ADR 0086): file type, highlighting, indentation, folds and text objects; the package `kachel-nvim` (flake).

@@ -1,0 +1,11 @@
+Formats the source files at PATH: indentation, spacing and blank lines. The line breaks stay
+
+Usage: kachel fmt [OPTIONS] <PATH>
+
+Arguments:
+  <PATH>  The file or directory to format
+
+Options:
+      --check  Changes nothing and names the files that are not formatted (exit code 3 if there is one)
+      --json   Prints the result as JSON
+  -h, --help   Print help

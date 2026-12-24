@@ -66,6 +66,16 @@ running look stays (ADR 0079).
 makes of it, and `wgsl` the WGSL of each Kachel shader function (ADR 0083). `--function NAME` shows one function. A construct
 the JIT refuses is E0017 at `low` and `clif`; a construct the GPU subset refuses is E0346 at `wgsl`.
 
+## Formatting (`kachel fmt`)
+
+`kachel fmt [--check] [--json] PATH` formats a file, or every `.kl` file of a directory, in place (ADR 0088). It has no settings:
+2 spaces of indentation, one space round operators, `{a = 1}` for a record and `Row { gap = 1px }` for an element, at most one blank
+line, and one round every item of several lines. Your line breaks, strings and comments stay. It prints the files that it changed.
+- `--check` changes nothing and prints the files that are not formatted. Exit codes: 0 all are formatted, 3 one is not, 1 an error.
+- `--json` prints `{"files": [...], "files_checked": N, "diagnostics": [...]}`; `files` are the changed ones, or with `--check` the ones
+  that are not formatted.
+- A file with a syntax error is left as it is and its diagnostics are printed; the other files are formatted.
+
 ## Queries (`kachel query`)
 
 `kachel query` answers questions about a project for agents (ADR 0010). The project is the `--root` directory (default:

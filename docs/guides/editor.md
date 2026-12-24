@@ -93,6 +93,34 @@ The server completes names while you type and after a `.`: local names, items, p
 records, the props of elements and components, variants, built-in names and keywords. The plugin sets no completion up: a completion plugin such as blink.cmp or nvim-cmp asks the server on its own, and
 without one `<C-x><C-o>` does (`omnifunc`, a default of Neovim).
 
+Formatting (`vim.lsp.buf.format()`) is `kachel fmt` for the text in the editor. It has no settings and keeps your line breaks. To
+format on every save, add this autocommand:
+
+```lua
+vim.api.nvim_create_autocmd("BufWritePre", {
+  pattern = "*.kl",
+  callback = function(args)
+    vim.lsp.buf.format({ bufnr = args.buf, name = "kachel", timeout_ms = 2000 })
+  end,
+})
+```
+
+With nvf the same goes into the configuration:
+
+```nix
+vim.autocmds = [{
+  event = [ "BufWritePre" ];
+  pattern = [ "*.kl" ];
+  callback = lib.generators.mkLuaInline ''
+    function(args)
+      vim.lsp.buf.format({ bufnr = args.buf, name = "kachel", timeout_ms = 2000 })
+    end
+  '';
+}];
+```
+
+`lib` is an argument of the module (`{ inputs, pkgs, lib, ... }:`). A file with a syntax error is saved as it is.
+
 Rename (`grn`, a default of Neovim) changes a name in the whole project, also in files that are not open; `:wa` writes them. What
 cannot be renamed safely is refused with a reason, such as a record field (`kachel explain E0038`).
 

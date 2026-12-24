@@ -1,6 +1,7 @@
 //! Syntax: the lexer, the abstract syntax tree and the recursive-descent parser (SPEC sections 3 and 4).
 
 pub mod ast;
+pub mod format;
 mod lexer;
 mod parser;
 

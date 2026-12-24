@@ -3100,7 +3100,7 @@ Corrected: give the bar a height of at least 1px, such as `height = 30px`.
 E0022: cannot write an output file
 
 `kachel render` writes the PNG to the file given with `--out`, and the scene as JSON next to it (the same name with the
-extension `.json`). `kachel annotate` writes the files it changes in place. A write fails when the directory of the file
+extension `.json`). `kachel annotate` and `kachel fmt` write the files they change in place. A write fails when the directory of the file
 does not exist, or when the file or its directory cannot be written. The command stops with exit code 1, and the message
 names the cause.
 

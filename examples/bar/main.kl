@@ -2,5 +2,5 @@ import "kachel/shell"
 
 -- One bar per output, at the top edge.
 pub fn main()
-  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 30px}, Bar {output = o.name}) end)
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 30px}, Bar { output = o.name }) end)
 end

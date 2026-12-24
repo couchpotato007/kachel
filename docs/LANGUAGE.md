@@ -550,7 +550,7 @@ directly or through others (`E0216`); recursive data is an enum.
 
 **`kachel annotate PATH [--pub] [--dry-run] [--json]`** adds the inferred signature to each function without one
 (existing annotations stay; variables are `a`, `b`, ..., rows `r`, `r2`, ...). A package with errors is not changed;
-`--pub` only touches `pub` functions; `--dry-run --json` lists the edits without writing.
+`--pub` only touches `pub` functions; `--dry-run --json` lists the edits without writing. `kachel fmt PATH` formats code.
 
 ## Arrays, ranges, maps and `for`
 
