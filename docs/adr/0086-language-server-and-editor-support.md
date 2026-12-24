@@ -142,3 +142,16 @@ and wants a plugin and a tree-sitter grammar.
 - **A variant is offered as the file must write it**: `Center`, `Align.Center` if an own variant hides it or two enums have it, `geo.Round`
   for an imported package.
 - `required` marks a prop that must be set, in the JSON and in the text.
+
+## Built (#209) (proposed, decided by Claude, for review)
+- **Signature help** (`crates/kachel-sema/src/help.rs`): the innermost call around the cursor, found in the tokens as for the completion
+  (`cursor.rs`), so an unfinished call works. The value before a `|>` is the first argument. A named function shows its names and
+  types, the inferred ones too; an intrinsic, a variant or a function value shows its type, whose parameters have no names. Inside the
+  body of a function that is an argument, and after more arguments than there are parameters, nothing is shown.
+- **Inlay hints** are the insertions of `kachel annotate`: accepting that command writes exactly what the hints show, `where` clauses and the
+  props type of a component included. So a function that `annotate` leaves out has no hints. A type that is unknown because of a syntax error
+  is not shown.
+- **Colors** are the color literals of the file, also in broken code, with their alpha; a color picked in the editor becomes a literal
+  (`textDocument/colorPresentation`), without an alpha of 1. Computed colors are not shown.
+- The plugin calls no function for colors: Neovim 0.12 asks on its own, and an older one does not ask.
+- No `kachel query` for the three: an agent gets the same from `query type-at`, `query defs` and `annotate --dry-run`.

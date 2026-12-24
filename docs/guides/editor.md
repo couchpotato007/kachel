@@ -92,6 +92,11 @@ The server completes names while you type and after a `.`: local names, items, p
 records, the props of elements and components, variants, built-in names and keywords. The plugin sets no completion up: a completion plugin such as blink.cmp or nvim-cmp asks the server on its own, and
 without one `<C-x><C-o>` does (`omnifunc`, a default of Neovim).
 
+While you write a call, the server gives the signature of the function with the current parameter: in insert mode `<C-s>` shows it (a
+default of Neovim). After `|>` the first argument counts as given. The inferred types of named functions without annotations are
+inlay hints, which Neovim shows after `vim.lsp.inlay_hint.enable()`. Color literals are shown in their color from Neovim 0.12 on
+(`vim.lsp.document_color`, on by default); an older version shows them as plain text.
+
 The server answers hover, definition, references and the symbols. Neovim's LSP defaults reach them: `K` (hover, the
 signature in a `kachel` block), `grr` (references), `gO` (the document symbols) and `<C-]>` (definition). `gd` is not a
 default. A definition in a standard package opens its file in the cache directory (`$XDG_CACHE_HOME/kachel/std/...`),

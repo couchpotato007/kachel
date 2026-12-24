@@ -885,7 +885,7 @@ impl<'a> Query<'a> {
     }
 
     /// The target of the occurrence that contains `offset` in `at`.
-    fn target_at(&self, at: FileRef, offset: usize) -> Option<Target> {
+    pub(crate) fn target_at(&self, at: FileRef, offset: usize) -> Option<Target> {
         self.occurrences
             .iter()
             .find(|o| o.file == at && o.span.start <= offset && offset < o.span.end)

@@ -141,7 +141,8 @@ type errors; labels that point into another file of the package no longer panic;
 #206 done (the same for heads, enums, aliases, types and patterns; ADR 0087 "Built (#206)").
 #207 done (completion of names and of the contents of a package, `kachel query complete` and `kachel lsp`; ADR 0086 "Built (#207)").
 #208 done (completion of record fields, props, modifier blocks and expected variants; ADR 0086 "Built (#208)").
-Next: #209.
+#209 done (signature help, inlay hints and document colors in `kachel lsp`; ADR 0086 "Built (#209)").
+Next: #210.
 
 ## M1 and M2 done
 M2 "First bar" (spec issue #16, tickets #17–#32) is done and merged into `main` (PR #33, integration branch `m2-first-bar`;
