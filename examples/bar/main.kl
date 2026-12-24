@@ -1,12 +1,12 @@
 import "kachel/shell"
-import "kachel/palette" as p
+import "theme"
 
 -- Set to false and there is no wallpaper: the bars are then the only surfaces (ADR 0091).
 let wallpaper: bool = true
 
 -- A quiet gradient of the theme's colours, behind the windows: one per output.
 component Wallpaper()
-  Column { paint = [Gradient(Down, [p.slate_900, p.slate_700])] }
+  Column { paint = [Gradient(Down, [theme.colors.ground, theme.colors.button])] ~ theme.glide }
 end
 
 -- One bar per output, at the top edge, with the wallpaper behind it.
