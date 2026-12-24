@@ -19,14 +19,29 @@ pub fn lavapipe_icd() -> String {
         .expect("KACHEL_LAVAPIPE_ICD is not set: run the suite with `nix develop -c cargo test`")
 }
 
+/// A new, empty `XDG_STATE_HOME` below the temporary directory, for one run of a `kachel` process. The example bar
+/// keeps the choices of its user there (`~/.local/state/kachel-bar`), so a run gets its own directory: no test reads or
+/// writes the state of the person who runs the tests. Every call gets a directory of its own.
+#[allow(dead_code)]
+pub fn fresh_state_home() -> std::path::PathBuf {
+    static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!("kachel-state-{}-{n}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("a state directory is created");
+    dir
+}
+
 /// A `kachel` command that never reaches the developer's desktop: the niri socket and the Wayland display of the
 /// session running the tests are removed, as the golden harness does. Without this, a test run inside niri or another
-/// Wayland compositor talks to it, and a program waiting on its event stream never ends.
+/// Wayland compositor talks to it, and a program waiting on its event stream never ends. Its state directory is a new
+/// one (`fresh_state_home`), so that the state of the person who runs the tests is not read.
 #[allow(dead_code)]
 pub fn kachel() -> std::process::Command {
     let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_kachel"));
     command.env_remove("NIRI_SOCKET").env_remove("WAYLAND_DISPLAY");
     command.env("VK_ICD_FILENAMES", lavapipe_icd());
+    command.env("XDG_STATE_HOME", fresh_state_home());
     command
 }
 

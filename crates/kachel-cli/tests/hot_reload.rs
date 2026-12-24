@@ -26,6 +26,19 @@ const EXAMPLE_BAR: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../
 const EXAMPLE_CALENDAR: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/bar/calendar.kl"));
 /// The picture of the clock's pill (M7-10): the bar paints it with `Image`, so the scratch copy needs it too.
 const EXAMPLE_PILL: &[u8] = include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/bar/pill.png"));
+/// The theme packages of the example bar (M10, ADR 0089): `main.kl` and `bar.kl` import them, so the scratch copy needs
+/// them too.
+const EXAMPLE_THEME: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/bar/theme/theme.kl"));
+const EXAMPLE_CATPPUCCIN: &str =
+    include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/bar/catppuccin/catppuccin.kl"));
+
+/// The theme packages of the example bar, written beside its files (the imports are relative to the project).
+fn write_example_packages(dir: &Path) {
+    fs::create_dir_all(dir.join("theme")).expect("the theme directory is made");
+    fs::write(dir.join("theme").join("theme.kl"), EXAMPLE_THEME).expect("theme.kl is written");
+    fs::create_dir_all(dir.join("catppuccin")).expect("the catppuccin directory is made");
+    fs::write(dir.join("catppuccin").join("catppuccin.kl"), EXAMPLE_CATPPUCCIN).expect("catppuccin.kl is written");
+}
 
 /// A scratch directory of one test on one backend. Its name is short: a Unix socket path has a length limit.
 fn scratch(name: &str, backend: &str) -> PathBuf {
@@ -119,11 +132,17 @@ impl Shell {
     }
 
     fn start_clock(dir: &Path, program: &str, backend: &str, extra: &[&str], fake: bool) -> Shell {
+        Shell::start_env(dir, program, backend, extra, fake, &[])
+    }
+
+    /// As `start_clock`, with the environment entries `env` for the shell (a test that reads the files of a home directory
+    /// sets `HOME` and the `XDG_*` directories, so that no file of the real home is touched).
+    fn start_env(dir: &Path, program: &str, backend: &str, extra: &[&str], fake: bool, env: &[(&str, &str)]) -> Shell {
         fs::write(dir.join("main.kl"), program).expect("the program is written");
         fs::write(dir.join("clock.json"), CLOCK).expect("the clock is written");
         let socket = dir.join("s.sock");
         let mut command = common::kachel();
-        command.current_dir(dir).args(["run", "--headless", "--inspect-socket"]).arg(&socket);
+        command.envs(env.iter().copied()).current_dir(dir).args(["run", "--headless", "--inspect-socket"]).arg(&socket);
         if fake {
             command.args(["--fake", "time=clock.json"]);
         }
@@ -848,6 +867,9 @@ fn a_reload_of_one_file_of_the_example_bar_is_fast(backend: &str) {
     fs::write(dir.join("bar.kl"), EXAMPLE_BAR).expect("bar.kl is written");
     fs::write(dir.join("calendar.kl"), EXAMPLE_CALENDAR).expect("calendar.kl is written");
     fs::write(dir.join("pill.png"), EXAMPLE_PILL).expect("pill.png is written");
+    write_example_packages(&dir);
+    write_wallpaper_package(&dir, EXAMPLE_WALLPAPER);
+    fs::write(dir.join("photo.jpg"), BASELINE_JPEG).expect("photo.jpg is written");
     // The clock is in `Kachel Mono` (M7-13): its faces are the bar's `fonts/`.
     fs::create_dir_all(dir.join("fonts")).expect("the fonts directory is made");
     let example_fonts = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/bar/fonts");
@@ -880,6 +902,9 @@ fn a_reload_compiles_only_what_the_edit_changes(backend: &str) {
     fs::write(dir.join("bar.kl"), EXAMPLE_BAR).expect("bar.kl is written");
     fs::write(dir.join("calendar.kl"), EXAMPLE_CALENDAR).expect("calendar.kl is written");
     fs::write(dir.join("pill.png"), EXAMPLE_PILL).expect("pill.png is written");
+    write_example_packages(&dir);
+    write_wallpaper_package(&dir, EXAMPLE_WALLPAPER);
+    fs::write(dir.join("photo.jpg"), BASELINE_JPEG).expect("photo.jpg is written");
     let shell = Shell::start(&dir, EXAMPLE_MAIN, backend);
     assert_eq!(shell.status()["compiled"], Json::Null, "no reload has run yet");
     // A comment after the code changes no instance.
@@ -958,6 +983,37 @@ fn scripted_niri_events_and_the_fake_log_go_on_across_a_reload(backend: &str) {
         ]),
         "the log of the first generation goes on with the actions of the second"
     );
+}
+
+/// A program of `--fake fs=DIR` (ADR 0093): each generation prints what it reads first, then writes `one` to a note.
+const FS_NOTE: &str = r#"import "kachel/shell"
+import "std/fs"
+
+pub fn main()
+  print(fs.read("~/note.txt"))
+  fs.write("~/note.txt", "one", fn(r) end)
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 30px}, Text { text = "note" })
+end
+"#;
+
+/// The fake files go on across a reload (ADR 0093, ADR 0053, point 1): the write of the first generation is read by the
+/// second one, and the fake log keeps both writes.
+fn a_write_before_a_reload_is_read_after_it(backend: &str) {
+    let dir = scratch("fs_across", backend);
+    fs::create_dir_all(dir.join("disk")).expect("the directory of the fake files");
+    let shell = Shell::start_with(&dir, FS_NOTE, backend, &["--fake", "fs=disk"]);
+    shell.call("clock.advance", json!({"by": 1000}));
+    let first = shell.call("logs", json!({}));
+    assert!(first.to_string().contains("Err("), "the first generation finds no note: {first}");
+
+    shell.reload_after(&format!("{FS_NOTE}-- an edit\n"));
+    assert_eq!(shell.status()["generation"], 2, "the reload ran");
+    shell.call("clock.advance", json!({"by": 1000}));
+
+    let logs = shell.call("logs", json!({}));
+    assert!(logs.to_string().contains(r#"Ok(\"one\")"#), "the second generation reads the note of the first: {logs}");
+    let log = shell.call("fake.log", json!({"service": "fs"}));
+    assert_eq!(log.as_array().map(Vec::len), Some(2), "both writes are in the fake log: {log}");
 }
 
 /// A reload from a program the JIT compiles to one it refuses keeps the state: the generation runs on the interpreter, and
@@ -1147,6 +1203,99 @@ macro_rules! on_both_backends {
     };
 }
 
+/// A bar of the root package and of the package `theme` (its file is `theme/theme.kl`): the text shows `label` and then
+/// `expression`, which reads the package state.
+fn package_bar(label: &str, expression: &str) -> String {
+    format!(
+        "import \"kachel/shell\"\nimport \"theme\"\n\n\
+         component Bar()\n  Text {{ text = \"{label} {expression}\" }}\nend\n\n\
+         pub fn main()\n  shell.bar({{output = \"HEADLESS-1\", anchor = Top, height = 30px}}, Bar {{}})\nend\n"
+    )
+}
+
+/// Writes the package `theme` of a scratch directory: its file declares `declarations`.
+fn write_theme(dir: &Path, declarations: &str) {
+    fs::create_dir_all(dir.join("theme")).expect("the package directory is made");
+    fs::write(dir.join("theme").join("theme.kl"), declarations).expect("the package is written");
+}
+
+/// A bar whose root package has the state `count` (of the initializer `init`) and a text that shows `label`, `count`, and
+/// the `count` that `main` read when it ran.
+fn root_state_bar(label: &str, init: &str) -> String {
+    format!(
+        "import \"kachel/shell\"\n\nstate count = {init}\n\n\
+         component Bar({{seen}})\n  Text {{ text = \"{label} {{count}} {{seen}}\" }}\nend\n\n\
+         pub fn main()\n  let seen = count\n  \
+         shell.bar({{output = \"HEADLESS-1\", anchor = Top, height = 30px}}, Bar {{ seen }})\nend\n"
+    )
+}
+
+/// The package state of `theme` is kept across an edit elsewhere, and a `derived` value of the package is computed from
+/// the kept state (ADR 0090, ADR 0034 point 6).
+fn a_package_state_survives_an_edit_elsewhere(backend: &str) {
+    let dir = scratch("pkg_keeps", backend);
+    write_theme(&dir, "pub state dark = true\npub derived name = if dark then \"dark\" else \"light\" end\n");
+    let shell = Shell::start(&dir, &package_bar("one", "{theme.name}"), backend);
+    shell.call("state.set", json!({"path": "theme", "name": "dark", "value": false}));
+
+    shell.reload_after(&package_bar("two", "{theme.name}"));
+
+    assert_eq!(shell.texts(), vec!["two light".to_string()], "the derived value is computed from the kept state");
+    assert_eq!(shell.state("theme", "dark"), json!(false), "the package state is kept");
+    assert_eq!(
+        shell.call("state.get", json!({"path": "theme"}))["derived"]["name"],
+        json!("light"),
+        "the derived value of the package is read at its path"
+    );
+}
+
+/// The package state starts over when its type changes, and again when the type is changed back: a value of the old
+/// type is not taken for the new one (ADR 0034 point 6).
+fn a_package_state_is_reset_when_its_type_changes_and_back(backend: &str) {
+    let dir = scratch("pkg_type", backend);
+    write_theme(&dir, "pub state level = 1\n");
+    let shell = Shell::start(&dir, &package_bar("one", "{theme.level}"), backend);
+    shell.call("state.set", json!({"path": "theme", "name": "level", "value": 5}));
+
+    write_theme(&dir, "pub state level = \"one\"\n");
+    shell.reload_after(&package_bar("two", "{theme.level}"));
+    assert_eq!(shell.state("theme", "level"), json!("one"), "the new type starts from its initializer");
+
+    write_theme(&dir, "pub state level = 1\n");
+    shell.reload_after(&package_bar("three", "{theme.level}"));
+    assert_eq!(shell.state("theme", "level"), json!(1), "the type changed back: the value starts again, it is not 5");
+}
+
+/// A package state that is renamed starts from its initializer: the name is part of its place (ADR 0034 point 6).
+fn a_package_state_is_reset_when_it_is_renamed(backend: &str) {
+    let dir = scratch("pkg_rename", backend);
+    write_theme(&dir, "pub state level = 1\n");
+    let shell = Shell::start(&dir, &package_bar("one", "{theme.level}"), backend);
+    shell.call("state.set", json!({"path": "theme", "name": "level", "value": 5}));
+
+    write_theme(&dir, "pub state power = 9\n");
+    shell.reload_after(&package_bar("two", "{theme.power}"));
+
+    assert_eq!(shell.state("theme", "power"), json!(9), "the renamed state starts from its initializer");
+    assert_eq!(
+        shell.call("state.get", json!({"path": "theme"}))["state"]["level"],
+        Json::Null,
+        "no state `level` is left"
+    );
+}
+
+/// The state of the root package is kept too, and the component that reads it shows the kept value (ADR 0090).
+fn a_root_package_state_survives_an_edit_and_its_readers_show_it(backend: &str) {
+    let dir = scratch("pkg_root", backend);
+    let shell = Shell::start(&dir, &root_state_bar("one", "0"), backend);
+    shell.call("state.set", json!({"path": "main", "name": "count", "value": 4}));
+
+    shell.reload_after(&root_state_bar("two", "0"));
+
+    assert_eq!(shell.texts(), vec!["two 4 4".to_string()], "the reader and `main` see the kept value");
+    assert_eq!(shell.state("main", "count"), json!(4), "the state of the root package is read at `main`");
+}
+
 /// `reload` checks the project at once, without the debounce (#122): the new generation is installed, and its tree shows the
 /// edit. The answer is `reload.status` after the reload, with `ok` true.
 fn reload_runs_at_once_without_the_debounce(backend: &str) {
@@ -1190,6 +1339,11 @@ fn reload_needs_a_reloading_shell(backend: &str) {
 /// Picture of 2 x 2 pixels (`tests/golden/check/image_file/ok.png`), the other size of the picture tests (M7-12).
 const OK_PICTURE: &[u8] =
     include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/golden/check/image_file/ok.png"));
+
+/// A JPEG of 48 x 32 pixels (`crates/kachel-image/tests/files/baseline.jpg`): a picture under a PNG name is read by its
+/// content (M10, ADR 0091).
+const BASELINE_JPEG: &[u8] =
+    include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../kachel-image/tests/files/baseline.jpg"));
 
 /// A bar with a counter and a box that shows the fixed picture `fixed.png` (a file the checker reads).
 fn fixed_picture_bar() -> String {
@@ -1336,6 +1490,19 @@ fn a_broken_computed_picture_fails_once_per_change_and_the_good_one_is_taken(bac
     assert_eq!(shell.status()["generation"], 1, "no reload ran");
 }
 
+/// M10: a computed picture whose PNG file is replaced by a JPEG under the same name shows the JPEG at its size, with no
+/// reload (ADR 0091).
+fn a_computed_png_replaced_by_a_jpeg_under_the_same_name_shows_the_jpeg(backend: &str) {
+    let dir = scratch("computed_jpeg", backend);
+    fs::write(dir.join("pic.png"), EXAMPLE_PILL).expect("the picture is written");
+    let shell = Shell::start(&dir, &computed_picture_bar("pic.png"), backend);
+    shell.wait_for(|| shell.picture() == Some(("ready".to_string(), (12.0, 12.0))), "the picture is ready");
+
+    fs::write(dir.join("pic.png"), BASELINE_JPEG).expect("the JPEG is written under the PNG name");
+    shell.wait_for(|| shell.picture() == Some(("ready".to_string(), (48.0, 32.0))), "the JPEG is shown");
+    assert_eq!(shell.status()["generation"], 1, "no reload ran");
+}
+
 /// B3: a computed picture that is still shown is kept over a new generation: the new generation shows it ready at once.
 fn a_computed_picture_is_kept_over_a_source_reload(backend: &str) {
     let dir = scratch("computed_kept", backend);
@@ -1392,6 +1559,7 @@ on_both_backends!(
     virtual_time_goes_on_across_a_reload,
     a_reload_of_one_file_of_the_example_bar_is_fast,
     scripted_niri_events_and_the_fake_log_go_on_across_a_reload,
+    a_write_before_a_reload_is_read_after_it,
     a_reload_compiles_only_what_the_edit_changes,
     a_shader_added_by_an_edit_is_shown_after_the_reload,
     a_shader_file_edit_shows_the_new_look_and_keeps_the_state,
@@ -1411,6 +1579,426 @@ on_both_backends!(
     a_changed_computed_picture_in_a_hidden_directory_is_read_again,
     a_computed_picture_that_is_missing_is_read_when_the_file_appears,
     a_broken_computed_picture_fails_once_per_change_and_the_good_one_is_taken,
+    a_computed_png_replaced_by_a_jpeg_under_the_same_name_shows_the_jpeg,
     a_computed_picture_is_kept_over_a_source_reload,
     no_reload_turns_the_pictures_off,
+    a_package_state_survives_an_edit_elsewhere,
+    a_package_state_is_reset_when_its_type_changes_and_back,
+    a_package_state_is_reset_when_it_is_renamed,
+    a_root_package_state_survives_an_edit_and_its_readers_show_it,
+    fs_sources_follow_real_files,
+    the_picker_follows_its_directory,
+    the_picker_without_a_background_changes_the_colors,
+    the_remembered_choice_survives_a_restart,
+    the_remembered_files_that_cannot_be_used_are_named,
+    a_running_shell_prints_its_lines_at_once,
 );
+
+/// The program of the `std/fs` sources on the real files of the home directory (ADR 0093): the text of `~/note` and the
+/// entries of `~/inbox`, each in one text of the bar.
+const FS_SOURCES: &str = r#"import "kachel/shell"
+import "std/fs"
+
+fn text_of(result: Result[string, string]): string
+  match result
+    Ok(text) => text
+    Err(e) => "err: {e}"
+  end
+end
+
+component Bar()
+  Column {
+    Text { id = "note", text = text_of(fs.watch("~/note")) },
+    Text { id = "listing", text = show(fs.list("~/inbox")) },
+  }
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 30px}, Bar {})
+end
+"#;
+
+/// Whether one of the texts of the shell is `text` or contains it.
+fn has_text(shell: &Shell, text: &str) -> bool {
+    shell.texts().iter().any(|shown| shown == text || shown.contains(text))
+}
+
+/// Waits until `condition` holds, for at most 2 s. The sources of `std/fs` are seen within that time (ADR 0093).
+fn within_2_seconds(what: &str, condition: impl Fn() -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while !condition() {
+        assert!(Instant::now() < deadline, "{what} within 2 s");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// The CPU time of a process in clock ticks (utime and stime of `/proc/PID/stat`, fields 14 and 15).
+fn cpu_ticks(pid: u32) -> u64 {
+    let stat = fs::read_to_string(format!("/proc/{pid}/stat")).expect("the stat of the shell");
+    // The name of the program is in parentheses and may hold spaces: the fields count from after the last `)`.
+    let after = stat.rsplit_once(')').expect("the stat has a name").1;
+    let fields: Vec<&str> = after.split_whitespace().collect();
+    fields[11].parse::<u64>().expect("utime") + fields[12].parse::<u64>().expect("stime")
+}
+
+/// The sources of `std/fs` follow the real files: a file that is replaced, deleted and made again, and a listed directory
+/// that gets a file, each shown in the tree within 2 s. Then the idle shell uses at most 2 clock ticks in 1 s. The run has
+/// its own `HOME` and `XDG_*` directories, so the real home is not touched.
+fn fs_sources_follow_real_files(backend: &str) {
+    let dir = scratch("fs", backend);
+    let home = dir.join("home");
+    fs::create_dir_all(home.join("inbox")).expect("the home directory");
+    fs::write(home.join("note"), "one").expect("the file is written");
+    fs::write(home.join("inbox/a.png"), "png").expect("the entry is written");
+    let xdg = dir.join("xdg");
+    let env = [
+        ("HOME", home.to_str().expect("a UTF-8 path")),
+        ("XDG_STATE_HOME", xdg.to_str().expect("a UTF-8 path")),
+        ("XDG_CONFIG_HOME", xdg.to_str().expect("a UTF-8 path")),
+        ("XDG_CACHE_HOME", xdg.to_str().expect("a UTF-8 path")),
+    ];
+    let shell = Shell::start_env(&dir, FS_SOURCES, backend, &[], false, &env);
+
+    within_2_seconds("the text of the file is shown", || has_text(&shell, "one"));
+    within_2_seconds("the listing has the file", || has_text(&shell, "a.png"));
+
+    // A replace by `rename`, as an editor does it.
+    fs::write(home.join("note.new"), "two").expect("the new file is written");
+    fs::rename(home.join("note.new"), home.join("note")).expect("the file is replaced");
+    within_2_seconds("the replaced file is shown", || has_text(&shell, "two"));
+
+    // Deleted: the error, with the path as the program wrote it.
+    fs::remove_file(home.join("note")).expect("the file is deleted");
+    within_2_seconds("the deleted file is an error", || has_text(&shell, "err: cannot read ~/note"));
+
+    // Made again: the text is back.
+    fs::write(home.join("note"), "three").expect("the file is made again");
+    within_2_seconds("the file made again is shown", || has_text(&shell, "three"));
+
+    // A file added to the listed directory is in the listing.
+    fs::write(home.join("inbox/new.txt"), "x").expect("the entry is added");
+    within_2_seconds("the listing has the added file", || has_text(&shell, "new.txt"));
+
+    // Idle: the sources wait on inotify, so the shell does not spin.
+    let pid = shell.child.id();
+    let before = cpu_ticks(pid);
+    std::thread::sleep(Duration::from_secs(1));
+    let used = cpu_ticks(pid) - before;
+    assert!(used <= 2, "{backend}: the idle shell used {used} clock ticks in 1 s");
+}
+
+/// The picker of the example bar and its wallpaper package (M10-14, ADR 0091): the scratch copy has them beside the
+/// other files of the bar (the root package takes every file of its directory, the package `wallpaper` its own
+/// directory).
+const EXAMPLE_PICKER: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/bar/picker.kl"));
+const EXAMPLE_WALLPAPER: &str =
+    include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/bar/wallpaper/wallpaper.kl"));
+
+/// The picker and the wallpaper package of the example bar in the scratch directory `dir`, with `wallpaper_kl` as the
+/// file of the package. The example `main.kl` needs them.
+fn write_wallpaper_package(dir: &Path, wallpaper_kl: &str) {
+    fs::write(dir.join("picker.kl"), EXAMPLE_PICKER).expect("picker.kl is written");
+    fs::create_dir_all(dir.join("wallpaper")).expect("the wallpaper directory is made");
+    fs::write(dir.join("wallpaper").join("wallpaper.kl"), wallpaper_kl).expect("wallpaper.kl is written");
+}
+
+/// The example bar in the scratch directory `dir`, with `wallpaper_kl` as the file of the wallpaper package.
+fn write_picker_bar(dir: &Path, wallpaper_kl: &str) {
+    fs::write(dir.join("bar.kl"), EXAMPLE_BAR).expect("bar.kl is written");
+    fs::write(dir.join("calendar.kl"), EXAMPLE_CALENDAR).expect("calendar.kl is written");
+    fs::write(dir.join("pill.png"), EXAMPLE_PILL).expect("pill.png is written");
+    write_example_packages(dir);
+    write_wallpaper_package(dir, wallpaper_kl);
+    // The photo demo of the bar and the clock's font (`Kachel Mono`) are files of the project too.
+    fs::write(dir.join("photo.jpg"), BASELINE_JPEG).expect("photo.jpg is written");
+    fs::create_dir_all(dir.join("fonts")).expect("the fonts directory is made");
+    let example_fonts = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/bar/fonts");
+    for file in ["KachelMono-Regular.ttf", "KachelMono-Bold.ttf", "LICENSE-DejaVu.txt"] {
+        fs::copy(example_fonts.join(file), dir.join("fonts").join(file)).expect("a font of the bar is copied");
+    }
+}
+
+/// The environment of a run whose `HOME` is `home`: the real home and its `XDG_*` directories are not touched.
+fn home_env(home: &Path, xdg: &Path) -> [(&'static str, String); 4] {
+    let text = |path: &Path| path.to_str().expect("a UTF-8 path").to_string();
+    [("HOME", text(home)), ("XDG_STATE_HOME", text(xdg)), ("XDG_CONFIG_HOME", text(xdg)), ("XDG_CACHE_HOME", text(xdg))]
+}
+
+/// Clicks the wallpaper button of the example bar on HEADLESS-1 (node 0/0/1/0/0): the picker opens.
+fn open_picker(shell: &Shell) {
+    let out = inspect_cli(&shell.socket, &["click", "surface=bar-HEADLESS-1", "node=0/0/1/0/0"]);
+    assert!(out.status.success(), "the picker opens: {}", stderr_of(&out));
+}
+
+/// The ids of the nodes of the tree, the nodes of every surface included.
+fn collect_ids(node: &Json, out: &mut Vec<String>) {
+    if let Some(id) = node["id"].as_str() {
+        out.push(id.to_string());
+    }
+    for child in node["children"].as_array().into_iter().flatten() {
+        collect_ids(child, out);
+    }
+}
+
+/// Whether a node with `id` is in the tree of some surface.
+fn has_node(shell: &Shell, id: &str) -> bool {
+    let tree = shell.call("tree", json!({}));
+    let mut ids = Vec::new();
+    for scene in tree["surfaces"].as_object().into_iter().flat_map(|s| s.values()) {
+        collect_ids(&scene["root"], &mut ids);
+    }
+    ids.iter().any(|shown| shown == id)
+}
+
+/// The names of the surfaces in the tree.
+fn surface_names(shell: &Shell) -> Vec<String> {
+    let tree = shell.call("tree", json!({}));
+    tree["surfaces"].as_object().into_iter().flat_map(|s| s.keys().cloned()).collect()
+}
+
+/// The wallpaper picker follows its directory (M10-14, ADR 0091): with no directory the panel says so, an empty one
+/// gets the other hint, a picture added to it is a thumbnail, and a removed picture is gone again. The run's `HOME` is
+/// the scratch directory.
+fn the_picker_follows_its_directory(backend: &str) {
+    let dir = scratch("picker", backend);
+    write_picker_bar(&dir, EXAMPLE_WALLPAPER);
+    let home = dir.join("home");
+    fs::create_dir_all(&home).expect("the home directory");
+    let env = home_env(&home, &dir.join("xdg"));
+    let env: Vec<(&str, &str)> = env.iter().map(|(name, value)| (*name, value.as_str())).collect();
+    let shell = Shell::start_env(&dir, EXAMPLE_MAIN, backend, &[], false, &env);
+
+    open_picker(&shell);
+    within_2_seconds("the picker says there is no directory", || has_text(&shell, "there is no such directory yet"));
+    let pictures = home.join("Pictures").join("Wallpapers");
+    fs::create_dir_all(&pictures).expect("the directory of the pictures");
+    within_2_seconds("the picker says the directory has no pictures", || {
+        has_text(&shell, "it has no JPEG, PNG or WebP yet")
+    });
+    fs::write(pictures.join("a.png"), OK_PICTURE).expect("the picture is written");
+    within_2_seconds("a picture of the directory is a thumbnail", || has_node(&shell, "thumbnail-a.png"));
+    fs::remove_file(pictures.join("a.png")).expect("the picture is removed");
+    within_2_seconds("the removed picture is gone", || !has_node(&shell, "thumbnail-a.png"));
+}
+
+/// Without a background (`wallpaper.enabled` is false, for users of another wallpaper program) no `background-*`
+/// surface is made, and a choice changes the colors only (M10-14, ADR 0091).
+fn the_picker_without_a_background_changes_the_colors(backend: &str) {
+    let dir = scratch("picker-off", backend);
+    let disabled = EXAMPLE_WALLPAPER.replace("pub let enabled: bool = true", "pub let enabled: bool = false");
+    assert_ne!(disabled, EXAMPLE_WALLPAPER, "the example wallpaper is enabled");
+    write_picker_bar(&dir, &disabled);
+    let home = dir.join("home");
+    let pictures = home.join("Pictures").join("Wallpapers");
+    fs::create_dir_all(&pictures).expect("the directory of the pictures");
+    fs::write(pictures.join("a.png"), OK_PICTURE).expect("the picture is written");
+    let env = home_env(&home, &dir.join("xdg"));
+    let env: Vec<(&str, &str)> = env.iter().map(|(name, value)| (*name, value.as_str())).collect();
+    let shell = Shell::start_env(&dir, EXAMPLE_MAIN, backend, &[], false, &env);
+
+    open_picker(&shell);
+    within_2_seconds("the thumbnail is shown", || has_node(&shell, "thumbnail-a.png"));
+    let backgrounds: Vec<String> =
+        surface_names(&shell).into_iter().filter(|name| name.starts_with("background-")).collect();
+    assert!(backgrounds.is_empty(), "{backend}: no background is made: {backgrounds:?}");
+
+    let out = inspect_cli(&shell.socket, &["click", "surface=panel-1", "node=0/0/1/0/0/0/0"]);
+    assert!(out.status.success(), "{backend}: the picture is chosen: {}", stderr_of(&out));
+    within_2_seconds("the colors are those of the picture", || shell.state("theme", "source") == json!("Material"));
+    let layers = shell.state("wallpaper", "layers");
+    assert_eq!(layers.as_array().map(Vec::len), Some(1), "{backend}: the choice is held: {layers}");
+}
+
+/// The node `id` in the tree below `node`, with its path as `inspect click` takes it: `root` for the node itself, then
+/// the indices of the children (`0/0/1/2/0`).
+fn node_path(node: &Json, id: &str, root: &str) -> Option<String> {
+    if node["id"].as_str() == Some(id) {
+        return Some(root.to_string());
+    }
+    for (index, child) in node["children"].as_array().into_iter().flatten().enumerate() {
+        if let Some(path) = node_path(child, id, &format!("{root}/{index}")) {
+            return Some(path);
+        }
+    }
+    None
+}
+
+/// Clicks the node at `path` of `surface` on the shell, and asserts that the click is answered.
+fn click_path(shell: &Shell, surface: &str, path: &str) {
+    let out = inspect_cli(&shell.socket, &["click", &format!("surface={surface}"), &format!("node={path}")]);
+    assert!(out.status.success(), "the click on {surface} {path}: {}", stderr_of(&out));
+}
+
+/// The remembered choice of the example bar (M10-15): a picture and the light theme that were chosen are written to the
+/// state directory, and a shell that starts again shows the same colors and the same picture from its first frame. The
+/// run's `HOME` and state directory are in the scratch directory, so the real state is not touched.
+fn the_remembered_choice_survives_a_restart(backend: &str) {
+    let dir = scratch("remember", backend);
+    write_picker_bar(&dir, EXAMPLE_WALLPAPER);
+    let home = dir.join("home");
+    let pictures = home.join("Pictures").join("Wallpapers");
+    fs::create_dir_all(&pictures).expect("the directory of the pictures");
+    fs::write(pictures.join("a.png"), OK_PICTURE).expect("the picture is written");
+    let xdg = dir.join("xdg");
+    let env = home_env(&home, &xdg);
+    let env: Vec<(&str, &str)> = env.iter().map(|(name, value)| (*name, value.as_str())).collect();
+    let state = xdg.join("kachel-bar");
+
+    let shell = Shell::start_env(&dir, EXAMPLE_MAIN, backend, &[], true, &env);
+    open_picker(&shell);
+    within_2_seconds("the thumbnail is shown", || has_node(&shell, "thumbnail-a.png"));
+    let tree = shell.call("tree", json!({}));
+    let path =
+        node_path(&tree["surfaces"]["panel-1"]["root"], "thumbnail-a.png", "0").expect("the thumbnail has a path");
+    click_path(&shell, "panel-1", &path);
+    within_2_seconds("the picture is shown", || shell.state("wallpaper", "shown") == json!(1));
+
+    // The first click after the picker is open only closes it (a click outside the picker); a second one switches to
+    // light.
+    for _ in 0..2 {
+        if shell.state("theme", "dark") == json!(false) {
+            break;
+        }
+        click_path(&shell, "bar-HEADLESS-1", "0/0/1/2/0");
+        shell.call("clock.advance", json!({"by": 400}));
+    }
+    assert_eq!(shell.state("theme", "dark"), json!(false), "{backend}: the light theme is chosen");
+
+    let theme: Json =
+        serde_json::from_str(&fs::read_to_string(state.join("theme.json")).expect("theme.json is written"))
+            .expect("theme.json is JSON");
+    assert_eq!(theme["dark"], json!(false), "{backend}: the memory has the light theme");
+    assert_eq!(theme["source"], json!("Material"), "{backend}: the memory has the Material scheme of the picture");
+    let wallpaper: Json =
+        serde_json::from_str(&fs::read_to_string(state.join("wallpaper.json")).expect("wallpaper.json is written"))
+            .expect("wallpaper.json is JSON");
+    assert_eq!(wallpaper["path"], json!("~/Pictures/Wallpapers/a.png"), "{backend}: the memory has the picture");
+    let colors = shell.call("state.get", json!({"path": "theme"}))["derived"]["colors"].clone();
+    let layers = shell.call("state.get", json!({"path": "wallpaper"}))["state"]["layers"].clone();
+    drop(shell);
+
+    // A new run reads the memory before its first frame: the same state, with no fade to wait for.
+    let shell = Shell::start_env(&dir, EXAMPLE_MAIN, backend, &[], true, &env);
+    assert_eq!(shell.state("theme", "dark"), json!(false), "{backend}: the light theme is remembered");
+    assert_eq!(shell.state("theme", "source"), json!("Material"), "{backend}: the Material scheme is remembered");
+    assert_eq!(shell.call("state.get", json!({"path": "theme"}))["derived"]["colors"], colors, "{backend}: the colors");
+    assert_eq!(
+        shell.call("state.get", json!({"path": "wallpaper"}))["state"]["layers"],
+        layers,
+        "{backend}: the layers"
+    );
+    assert_eq!(shell.state("wallpaper", "shown"), json!(1), "{backend}: the picture is shown from the start");
+}
+
+/// A shell started in `dir` with its stdout on a pipe: the lines of the stdout come on the returned channel as they are
+/// written. The shell is stopped when the guard goes out of scope.
+fn shell_with_stdout(
+    dir: &Path,
+    backend: &str,
+    env: &[(&str, &str)],
+) -> (KillOnDrop, std::sync::mpsc::Receiver<String>) {
+    let mut command = common::kachel();
+    command
+        .envs(env.iter().copied())
+        .current_dir(dir)
+        .args(["run", "--headless", "--backend", backend, "."])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    let mut child = command.spawn().expect("the shell starts");
+    let stdout = child.stdout.take().expect("the stdout is a pipe");
+    let (sender, receiver) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+            if sender.send(line).is_err() {
+                break;
+            }
+        }
+    });
+    (KillOnDrop(child), receiver)
+}
+
+/// Kills a child process when it goes out of scope, so that a failed test leaves no shell running.
+struct KillOnDrop(Child);
+
+impl Drop for KillOnDrop {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// The lines on `lines` until `done` holds for them, for at most 20 s. Returns the lines that came.
+fn lines_until(lines: &std::sync::mpsc::Receiver<String>, done: impl Fn(&[String]) -> bool) -> Vec<String> {
+    let mut seen = Vec::new();
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !done(&seen) {
+        match lines.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+            Ok(line) => seen.push(line),
+            Err(_) => break,
+        }
+    }
+    seen
+}
+
+/// The program that prints in `main` and in a timer (#230): a shell is a program that runs until it is stopped.
+const PRINTING_BAR: &str = r#"import "kachel/shell"
+import "std/time"
+
+component Bar()
+  Text { text = "bar" }
+end
+
+pub fn main()
+  print("main line")
+  time.after(200ms, fn() print("timer line") end)
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 30px}, Bar {})
+end
+"#;
+
+/// The output of a running shell (#230): the lines of `print` in `main` and in a timer are on its stdout pipe while it
+/// runs, not at its end, and a signal that stops it loses none of them. A shell that holds its output in a buffer until
+/// it ends shows neither line while it runs.
+fn a_running_shell_prints_its_lines_at_once(backend: &str) {
+    let dir = scratch("print", backend);
+    fs::write(dir.join("main.kl"), PRINTING_BAR).expect("the program is written");
+    let (shell, lines) = shell_with_stdout(&dir, backend, &[]);
+    let seen = lines_until(&lines, |seen| {
+        seen.iter().any(|line| line == "main line") && seen.iter().any(|line| line == "timer line")
+    });
+    assert!(
+        seen.iter().any(|line| line == "main line") && seen.iter().any(|line| line == "timer line"),
+        "{backend}: the lines are not on the pipe while the shell runs: {seen:?}"
+    );
+
+    // Stopped by SIGTERM: what was printed is on the pipe, and nothing comes after the stop either.
+    let _ = std::process::Command::new("kill").args(["-TERM", &shell.0.id().to_string()]).status();
+    let mut shell = shell;
+    let _ = shell.0.wait();
+    let rest: Vec<String> = lines.try_iter().collect();
+    assert!(rest.iter().all(|line| line == "main line" || line == "timer line"), "{backend}: {rest:?}");
+}
+
+/// The two notes of the example bar about remembered files that cannot be used are on the stdout of the shell (M10-15):
+/// the theme file is cut off, the wallpaper file has no path. The shell runs with the default theme and no picture.
+fn the_remembered_files_that_cannot_be_used_are_named(backend: &str) {
+    let dir = scratch("broken", backend);
+    write_picker_bar(&dir, EXAMPLE_WALLPAPER);
+    fs::write(dir.join("main.kl"), EXAMPLE_MAIN).expect("the example main is written");
+    let home = dir.join("home");
+    let xdg = dir.join("xdg");
+    let state = xdg.join("kachel-bar");
+    fs::create_dir_all(&state).expect("the state directory is made");
+    fs::write(state.join("theme.json"), r#"{"source":"Mat"#).expect("theme.json is written");
+    fs::write(state.join("wallpaper.json"), "{}").expect("wallpaper.json is written");
+    let env = home_env(&home, &xdg);
+    let env: Vec<(&str, &str)> = env.iter().map(|(name, value)| (*name, value.as_str())).collect();
+    let (_shell, lines) = shell_with_stdout(&dir, backend, &env);
+    let seen = lines_until(&lines, |seen| {
+        seen.iter().any(|line| line.starts_with("theme: ")) && seen.iter().any(|line| line.starts_with("wallpaper: "))
+    });
+    let theme = seen.iter().find(|line| line.starts_with("theme: ")).unwrap_or_else(|| panic!("{backend}: {seen:?}"));
+    let wallpaper =
+        seen.iter().find(|line| line.starts_with("wallpaper: ")).unwrap_or_else(|| panic!("{backend}: {seen:?}"));
+    assert!(theme.contains("kachel-bar/theme.json is not used"), "{backend}: {theme}");
+    assert!(wallpaper.contains("kachel-bar/wallpaper.json is not used"), "{backend}: {wallpaper}");
+}

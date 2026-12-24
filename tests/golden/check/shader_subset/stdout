@@ -1,18 +1,22 @@
-main.kl:46:13: error[E0346]: `time.now` cannot run on the GPU
-  label at main.kl:61:18: this `Shader` runs `clock` on the GPU
-main.kl:23:11: error[E0346]: a closure cannot run on the GPU
-  label at main.kl:58:18: this `Shader` runs `closure` on the GPU
-main.kl:38:19: error[E0346]: the recursion `ping -> pong -> ping` cannot run on the GPU
-  label at main.kl:60:18: this `Shader` runs `cycle` on the GPU
-main.kl:13:11: error[E0346]: an array cannot run on the GPU
-  label at main.kl:56:18: this `Shader` runs `items` on the GPU
-main.kl:14:9: error[E0346]: an array cannot run on the GPU
-  label at main.kl:56:18: this `Shader` runs `items` on the GPU
-main.kl:28:3: error[E0346]: `print` cannot run on the GPU
-  label at main.kl:59:18: this `Shader` runs `loud` on the GPU
-main.kl:29:3: error[E0346]: `assert` cannot run on the GPU
-  label at main.kl:59:18: this `Shader` runs `loud` on the GPU
-main.kl:18:11: error[E0346]: an enum value cannot run on the GPU
-  label at main.kl:57:18: this `Shader` runs `maybe` on the GPU
-main.kl:8:11: error[E0346]: a string cannot run on the GPU
-  label at main.kl:55:18: this `Shader` runs `text` on the GPU
+main.kl:48:13: error[E0346]: `time.now` cannot run on the GPU
+  label at main.kl:75:18: this `Shader` runs `clock` on the GPU
+main.kl:25:11: error[E0346]: a closure cannot run on the GPU
+  label at main.kl:72:18: this `Shader` runs `closure` on the GPU
+main.kl:40:19: error[E0346]: the recursion `ping -> pong -> ping` cannot run on the GPU
+  label at main.kl:74:18: this `Shader` runs `cycle` on the GPU
+main.kl:15:11: error[E0346]: an array cannot run on the GPU
+  label at main.kl:70:18: this `Shader` runs `items` on the GPU
+main.kl:16:9: error[E0346]: an array cannot run on the GPU
+  label at main.kl:70:18: this `Shader` runs `items` on the GPU
+main.kl:30:3: error[E0346]: `print` cannot run on the GPU
+  label at main.kl:73:18: this `Shader` runs `loud` on the GPU
+main.kl:31:3: error[E0346]: `assert` cannot run on the GPU
+  label at main.kl:73:18: this `Shader` runs `loud` on the GPU
+main.kl:20:11: error[E0346]: an enum value cannot run on the GPU
+  label at main.kl:71:18: this `Shader` runs `maybe` on the GPU
+main.kl:54:11: error[E0346]: `color.mix` cannot run on the GPU
+  label at main.kl:76:18: this `Shader` runs `mixed` on the GPU
+main.kl:60:16: error[E0346]: `material.from_color` cannot run on the GPU
+  label at main.kl:77:18: this `Shader` runs `picked` on the GPU
+main.kl:10:11: error[E0346]: a string cannot run on the GPU
+  label at main.kl:69:18: this `Shader` runs `text` on the GPU

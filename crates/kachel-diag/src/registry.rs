@@ -191,8 +191,8 @@ Corrected: write the time as RFC 3339, with a zone.
 E0010: there is no fake for the service `dbus`
 
 `--fake SERVICE=FILE` gives the fake of a built-in service, which runs from a file instead of the real system
-(ADR 0025, ADR 0027). The fakes are `time` and `niri`. The option must have the form SERVICE=FILE, and
-`--fake-log` needs `--fake niri=FILE`.
+(ADR 0025, ADR 0027). The fakes are `time`, `niri` and `fs` (ADR 0093), where `fs=DIR` names a directory that stands for
+`/`. The option must have the form SERVICE=FILE, and `--fake-log` needs `--fake niri=FILE` or `--fake fs=DIR`.
 
 Wrong: `dbus` has no fake.
 
@@ -1063,9 +1063,9 @@ Corrected: put the two texts in a `Row`.
         explain: "\
 E0325: `state` outside a component body
 
-`state` and `derived` declare reactive values (SPEC 10.2). They belong to a component: the body of a `component`
-declares them, directly and not inside an `if` or a nested block. A function, a `pub fn main()` or a top-level `let`
-cannot declare them. The label marks the keyword.
+`state` and `derived` declare reactive values (SPEC 10.2). They belong to a component or to a package: the body of a
+`component` declares them, directly and not inside an `if` or a nested block, and so does the top level of a file
+(package state). A function or `pub fn main()` cannot declare them. The label marks the keyword.
 
 Wrong: `state` in a function.
 
@@ -1090,7 +1090,8 @@ E0326: cannot write `x` in the body of its component
 
 A `state` is written by a closure of its component, such as an event handler: `x = e` or `x += e` inside a `fn`.
 Written directly in the body, the write would run when the component is built, and the body runs once (ADR 0009).
-A `derived` value cannot be written at all (E0203). The label shows where the state is declared.
+A `derived` value cannot be written at all (E0203). The label shows where the state is declared. The same holds for the
+package state that a component of the package writes; a named function of the package may write it too.
 
 Wrong: `count` is written in the body.
 
@@ -1107,6 +1108,64 @@ Corrected: the write is in a closure, which runs when it is called.
       let bump = fn() count += 1 end
       Text { text = \"{count}\" }
     end
+",
+    },
+    CodeInfo {
+        code: "E0347",
+        title: "package state written by another package",
+        explain: "\
+E0347: cannot write `theme.dark`: only its own package writes package state
+
+A `state` at the top level of a package can be read wherever its name is visible, but only the functions and handlers of
+the package that declares it write it (ADR 0090). So every change of it is found in one package. The label shows
+the declaration. `pub` does not change this: it makes the name readable.
+
+Wrong: another package writes the state.
+
+    -- theme/theme.kl
+    pub state dark = true
+
+    -- main.kl
+    import \"theme\"
+
+    pub fn main()
+      theme.dark = false
+    end
+
+Corrected: the package offers a function for the change.
+
+    -- theme/theme.kl
+    pub state dark = true
+    pub fn toggle() dark = not dark end
+
+    -- main.kl
+    import \"theme\"
+
+    pub fn main()
+      theme.toggle()
+    end
+",
+    },
+    CodeInfo {
+        code: "E0348",
+        title: "package state read by a top-level let",
+        explain: "\
+E0348: a top-level `let` reads the state value `dark`
+
+A top-level `let` is computed once, when the program starts. If its value reads package state (a `state` or a `derived`
+at the top level, ADR 0090), it would keep the first value for ever, while the state goes on changing. A `derived` value is
+computed again whenever something it read changes. A lambda in the value of a `let` may read package state: it reads
+it at each call. The second label shows the declaration of what is read.
+
+Wrong: `label` stays \"dark\".
+
+    state dark = true
+    let label = if dark then \"dark\" else \"light\" end
+
+Corrected: `label` follows `dark`.
+
+    state dark = true
+    derived label = if dark then \"dark\" else \"light\" end
 ",
     },
     CodeInfo {
@@ -1256,9 +1315,9 @@ Corrected: the block written in place.
         explain: "\
 E0334: an entry cannot change in a modifier
 
-A modifier block holds look and layout properties. The handlers (`on_click`, `on_key`, `on_hover`, `on_dismiss`), `id`,
-`text`, `place` and the modifiers themselves (`hover`, `pressed`) are not allowed in a block, and the label shows
-the name. A handler belongs on the element itself.
+A modifier block holds look and layout properties. The handlers (`on_click`, `on_key`, `on_hover`, `on_load`,
+`on_dismiss`), `id`, `text`, `place` and the modifiers themselves (`hover`, `pressed`) are not allowed in a block, and
+the label shows the name. A handler belongs on the element itself.
 
 Wrong: a handler in a block.
 
@@ -1306,11 +1365,12 @@ E0336: a shader or image file cannot be read
 missing, unreadable, or not UTF-8: the reason follows the message, and the error is at the path. The call still has
 the type `Paint`, so the rest of the program is checked.
 
-`Image(PATH)` names a PNG or SVG file the same way (#175, #176). The reason is one of: the file is missing; the file cannot
-be read; not a PNG or SVG image (the content is neither a PNG nor an SVG, whatever the name says); broken PNG image, with the
-decoder's reason (a cut or corrupt file); broken SVG image, with the parser's reason (an SVG that is not well-formed). A
-path that is a string literal is read by `check`; a computed path is read when it is first shown, and then a failure
-shows an empty paint.
+`Image(PATH)` names a PNG, JPEG, WebP or SVG file the same way (#175, #176, ADR 0091). The reason is one of: the file
+is missing; the file cannot be read; not a PNG, JPEG, WebP or SVG image (the content is none of them, whatever the
+name says); broken PNG image, broken JPEG image or broken WebP image, with the decoder's reason (a cut or corrupt
+file, a JPEG cut short); an animated WebP image is not supported; broken SVG image, with the parser's reason (an SVG
+that is not well-formed). A path that is a string literal is read by `check`; a computed path is read when it is first
+shown, and then a failure shows an empty paint.
 
 Wrong: `gloss.wgsl` is not in the project.
 
@@ -1960,6 +2020,10 @@ A binding of an element prop, a `derived` value and a `for` key are computed whe
 write a `state`: the write would change the value that is being read. The message gives where the write is. The
 component whose tree needed the value is replaced by an error node, and the panic is reported with this code (ADR 0023,
 ADR 0024).
+
+The same holds for `std/fs` (ADR 0093): `fs.write` is an action and is refused there, and `fs.read` is refused because a
+direct read in a binding or `derived` value would keep the text of the first run and not follow the file. Read the file in
+`main`, in a handler or in the initial value of a `state`.
 
 Wrong: the `derived` value `d` writes `n` through `bump`.
 
@@ -2797,14 +2861,14 @@ Corrected: nothing to do; the state of the next event that names known ids is ap
     },
     CodeInfo {
         code: "W0007",
-        title: "shell.bar names an output that does not exist",
+        title: "a surface names an output that does not exist",
         explain: "\
-W0007: shell.bar names an output that does not exist
+W0007: a surface names an output that does not exist
 
-`shell.bar` opens a bar on the output it names, and the output must be one that niri lists (`niri.outputs`). When the
-name is not listed, the warning names the output and the outputs that are known, and no bar is opened. The run goes on,
-and the exit code is not changed. Outputs come from niri, so a name that is right on one machine can be wrong on another;
-`shell.each_output` gives a bar for every output that exists.
+`shell.bar` and `shell.background` open a surface on the output they name, and the output must be one that niri lists
+(`niri.outputs`). When the name is not listed, the warning names the output and the outputs that are known, and nothing is
+opened. The run goes on, and the exit code is not changed. Outputs come from niri, so a name that is right on one machine
+can be wrong on another; `shell.each_output` gives every output that exists.
 
 Wrong: the bar names a monitor that the fake niri file does not list.
 
@@ -2840,15 +2904,16 @@ run it with the JIT alone: `kachel run --backend=jit main.kl`.
     },
     CodeInfo {
         code: "W0010",
-        title: "hot reload cannot watch a directory",
+        title: "a directory cannot be watched",
         explain: "\
-W0010: hot reload cannot watch a directory
+W0010: a directory cannot be watched
 
 Hot reload watches the `.kl` files of the project directory and its subdirectories (ADR 0034). When inotify cannot watch a
 directory (it cannot be read, or the user's watch limit is reached), the warning names the directory and the cause, once
 for each directory. The run goes on, but a change in that directory is not seen, so it needs a restart. The exit code is
 not changed. The project root of a shell run is watched the same way: when the root cannot be watched, the warning names
-it, and a change to the program is not seen until the shell is restarted.
+it, and a change to the program is not seen until the shell is restarted. The sources `fs.watch` and `fs.list` (ADR 0093)
+give the warning for a directory that they follow: they keep the value they have.
 
 Wrong: a subdirectory of the project cannot be read by the user who runs `kachel run`.
 
@@ -3289,8 +3354,8 @@ Installing the libraries system-wide also works.",
         explain: "\
 E0031: no such guide for kachel doc
 
-`kachel doc guide NAME` prints one feature guide. NAME is the name of a guide as `kachel doc guides` lists them: `styles`,
-`motion`, `surfaces`, `services`, `inspector` or `tools`. The command stops with exit code 1 when NAME is none of them,
+`kachel doc guide NAME` prints one feature guide. NAME is the name of a guide as `kachel doc guides` lists them, such
+as `styles`, `theming`, `motion` or `services`. The command stops with exit code 1 when NAME is none of them,
 and the note lists the names.
 
 Wrong: `kachel doc guide motions` (the guide is called `motion`).
@@ -3382,11 +3447,11 @@ Corrected: create the directory, or give a file in a directory that exists.
         explain: "\
 W0017: cannot show an image at a computed path
 
-An `Image` whose path is made while the program runs (a variable, an argument, a computed string) is read by a worker thread
-when the program first asks for it, so the program does not wait for the read. A file that is missing, cannot be read, or is
-neither a PNG nor an SVG gives this warning on stderr, with the path and the reason: once for the path, and once more when
-its file is written again. The element draws
-nothing in its box, and the scene shows the picture as `failed`. The run goes on.
+An `Image` whose path is made while the program runs (a variable, an argument, a computed string) is read by a worker
+thread when the program first asks for it, so the program does not wait for the read. A file that is missing, cannot
+be read, is broken, is an animated WebP, or is none of a PNG, JPEG, WebP or SVG gives this warning on stderr, with the
+path and the reason: once for the path, and once more when its file is written again. The element draws nothing in its
+box, and the scene shows the picture as `failed`. The run goes on.
 
 Wrong: `let name = \"gone.png\"` and `Image(name)`, when the project has no `gone.png`.
 
@@ -3424,6 +3489,25 @@ read only when the program uses `font`: a program without `font` reads nothing t
 Wrong: `fonts/mono.ttf` is a text file that was saved with the wrong extension.
 
 Corrected: put the font file itself in `fonts/`, or remove the file. A collection (.ttc) is not read.
+",
+    },
+    CodeInfo {
+        code: "W0020",
+        title: "an output has a background already",
+        explain: "\
+W0020: an output has a background already
+
+`shell.background` covers the whole output, so an output has one. A second one is not opened, and the warning names the
+output. The first one stays, the run goes on, and the exit code is not changed.
+
+Wrong: two backgrounds on the same output.
+
+    shell.background({output = \"DP-1\"}, Photo {})
+    shell.background({output = \"DP-1\"}, Clock {})
+
+Corrected: one background, whose root holds both.
+
+    shell.background({output = \"DP-1\"}, Column { Photo {}, Clock {} })
 ",
     },
 ];

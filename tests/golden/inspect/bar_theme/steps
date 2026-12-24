@@ -1,0 +1,64 @@
+# The theme of the example bar at start: Catppuccin, dark (Mocha), accent Mauve. The bar's colors come from
+# `theme.colors`.
+start_state: inspect --socket {socket} --json state.get path=theme
+start_tree: inspect --socket {socket} --json tree surface=bar-DP-1
+# A click on `theme-dark` switches to light (Latte). 150 ms in the colors are half-way; after 300 ms they are Latte
+# and nothing runs.
+dark_click: inspect --socket {socket} click surface=bar-DP-1 node=0/0/1/2/0
+dark_150: advance 150ms
+dark_150_tree: inspect --socket {socket} --json tree surface=bar-DP-1
+dark_150_bg: inspect --socket {socket} --json tree surface=background-DP-1
+dark_300: advance 150ms
+dark_300_tree: inspect --socket {socket} --json tree surface=bar-DP-1
+dark_300_bg: inspect --socket {socket} --json tree surface=background-DP-1
+dark_state: inspect --socket {socket} --json state.get path=theme
+# A click on `theme-source` switches to the Material scheme (light, since the switch above); its label says
+# "Material".
+source_click: inspect --socket {socket} click surface=bar-DP-1 node=0/0/1/1/0
+source_150: advance 150ms
+source_150_bg: inspect --socket {socket} --json tree surface=background-DP-1
+source_300: advance 150ms
+source_tree: inspect --socket {socket} --json tree surface=bar-DP-1
+source_bg: inspect --socket {socket} --json tree surface=background-DP-1
+source_state: inspect --socket {socket} --json state.get path=theme
+# The calendar opens on a click on the clock (node 0/0/1/3/0/0), and the pointer moves over the clock: the tooltip
+# with the long date opens too. Then the dark flag is set (Material dark) with `state.set`: the calendar and the
+# tooltip glide with the bar.
+cal_click: inspect --socket {socket} click surface=bar-DP-1 node=0/0/1/3/0/0
+cal_settle: settle
+tip_move: inspect --socket {socket} pointer surface=bar-DP-1 node=0/0/1/3/0/0 action=move
+tip_settle: settle
+cal_open: inspect --socket {socket} --json tree surface=panel-1
+set_dark: inspect --socket {socket} --json state.set path=theme name=dark value=true
+set_150: advance 150ms
+set_150_panel: inspect --socket {socket} --json tree surface=panel-1
+set_150_popup: inspect --socket {socket} --json tree surface=popup-1
+set_300: advance 150ms
+set_300_panel: inspect --socket {socket} --json tree surface=panel-1
+set_300_popup: inspect --socket {socket} --json tree surface=popup-1
+# The choice of the colors by `state.set` (the calendar stays open): Catppuccin again, then accent Peach and flavor
+# Frappe.
+set_source: inspect --socket {socket} --json state.set path=theme name=source value="Catppuccin"
+set_accent: inspect --socket {socket} --json state.set path=theme name=accent value="Peach"
+set_flavor: inspect --socket {socket} --json state.set path=theme name=flavor value="Frappe"
+set_settle: settle
+set_state: inspect --socket {socket} --json state.get path=theme
+set_tree: inspect --socket {socket} --json tree surface=bar-DP-1
+set_bg: inspect --socket {socket} --json tree surface=background-DP-1
+# The switch to light as a record of 6 frames (the calendar and the tooltip are open): a PNG strip, so the colors can
+# be looked at. The dark flag is set back first.
+back_dark: inspect --socket {socket} --json state.set path=theme name=dark value=true
+back_settle: settle
+switch_record: inspect --socket {socket} record do=state.set path=theme name=dark value=false frames=6 --out switch.png
+# The clock's color in 4 frames of the switch to light (dark first): 0 ms, 100 ms, 200 ms and 300 ms. Each channel
+# must move one way.
+mono_dark: inspect --socket {socket} --json state.set path=theme name=dark value=true
+mono_settle: settle
+mono_set: inspect --socket {socket} --json state.set path=theme name=dark value=false
+mono_0_tree: inspect --socket {socket} --json tree surface=bar-DP-1
+mono_100: advance 100ms
+mono_100_tree: inspect --socket {socket} --json tree surface=bar-DP-1
+mono_200: advance 100ms
+mono_200_tree: inspect --socket {socket} --json tree surface=bar-DP-1
+mono_300: advance 100ms
+mono_300_tree: inspect --socket {socket} --json tree surface=bar-DP-1

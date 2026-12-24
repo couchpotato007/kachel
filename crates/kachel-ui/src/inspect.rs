@@ -385,13 +385,14 @@ fn keyboard_name(keyboard: Keyboard) -> &'static str {
     }
 }
 
-/// The `kind` of an open surface in `tree` (#118, #120): `bar`, or `popup` or `panel` with the name of its `parent` and its
-/// `position`. A panel also has its `output`, `keyboard` and `exclusive_zone`.
+/// The `kind` of an open surface in `tree` (#118, #120): `bar`, `background`, or `popup` or `panel` with the name of
+/// its `parent` and its `position`. A panel also has its `output`, `keyboard` and `exclusive_zone`.
 fn surface_kind(map: &mut Map<String, Json>, surface: &Shown, all: &[Shown]) {
     let name_of = |id: SurfaceId| all.iter().find(|other| other.id == id).map(|other| other.name.clone());
     match &surface.kind {
         SurfaceKind::Bar => {
-            map.insert("kind".into(), json!("bar"));
+            let background = surface.desc.anchor == kachel_ir::Anchor::All;
+            map.insert("kind".into(), json!(if background { "background" } else { "bar" }));
         }
         SurfaceKind::Popup { parent, position, .. } => {
             map.insert("kind".into(), json!("popup"));
@@ -842,9 +843,10 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         Begun::Answer(response(id, outcome))
     }
 
-    /// Whether the shell is idle (#122): no surface's motion runs, and no timer of the program is due within `FRAME_MS`.
+    /// Whether the shell is idle (#122): no surface's motion runs, no picture is read, and no timer of the program is
+    /// due within `FRAME_MS`.
     fn is_idle(&mut self) -> bool {
-        if self.is(Question::Moving) || self.tree.images_loading() {
+        if self.is(Question::Moving) || self.tree.images_loading() || self.tree.runtime().colors_loading() {
             return false;
         }
         // A shader that reads the time keeps a frame timer, which is no motion: it does not keep the shell busy
@@ -1227,6 +1229,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         }
         self.tree.settle();
         self.frame();
+        self.await_pictures();
         let start = self.tree.runtime().now_ms();
         let mut samples = Samples { kept: Vec::new(), every: 1, steps: 0 };
         let before = self.sample(0)?;
@@ -1236,6 +1239,8 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         }
         self.tree.settle();
         self.frame();
+        // What the action asked for is there before the recording starts, or it would end at once: nothing moves yet (#229).
+        self.await_pictures();
         let time = self.tree.runtime().now_ms() - start;
         let after = self.sample(time)?;
         samples.push(after);

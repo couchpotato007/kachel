@@ -8,3 +8,23 @@ out.json #small props.paint[0].Image.slice = 3
 out.json #small props.paint[0].Image.size = [12, 12]
 # The checker of 64 x 64 pixels is read at its first use, so it is ready in the scene.
 out.json #shrunk props.paint[0].Image.state = "ready"
+# The fourth row (M10, ADR 0091): each JPEG and WebP is ready with its natural size, 48 x 32, the turned JPEG too.
+# A JPEG under a PNG name is read by its content, and the slice of the WebP is kept.
+out.json #jpeg props.paint[1].Image.file = "baseline.jpg"
+out.json #jpeg props.paint[1].Image.state = "ready"
+out.json #jpeg props.paint[1].Image.size = [48, 32]
+out.json #turned props.paint[1].Image.size = [48, 32]
+out.json #turned props.paint[1].Image.state = "ready"
+out.json #lossy props.paint[1].Image.size = [48, 32]
+out.json #lossy props.paint[1].Image.state = "ready"
+out.json #alpha props.paint[1].Image.size = [48, 32]
+out.json #alpha props.paint[1].Image.state = "ready"
+out.json #photo props.paint[1].Image.fit = "Cover"
+out.json #photo props.paint[1].Image.size = [48, 32]
+out.json #photo props.paint[1].Image.state = "ready"
+out.json #sliced props.paint[0].Image.slice = 4.0
+out.json #sliced props.paint[0].Image.size = [48, 32]
+out.json #sliced props.paint[0].Image.state = "ready"
+out.json #named props.paint[1].Image.file = "named.png"
+out.json #named props.paint[1].Image.size = [48, 32]
+out.json #named props.paint[1].Image.state = "ready"

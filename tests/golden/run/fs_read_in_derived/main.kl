@@ -1,0 +1,16 @@
+-- A `derived` value cannot read a file: `fs.read` is refused at run time (E0510). The trace names the function and the
+-- derived value; the file is not read.
+import "std/fs"
+
+derived peek = peeked()
+
+fn peeked(): string
+  match fs.read("~/.local/state/demo/choice")
+    Ok(text) => text
+    Err(e) => e
+  end
+end
+
+pub fn main()
+  print(peek)
+end

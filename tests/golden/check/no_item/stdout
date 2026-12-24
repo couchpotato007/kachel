@@ -1,2 +1,4 @@
-./main.kl:4:16: error[E0210]: package `shapes` has no item `nope`
-  label at 4:16: not defined in this package
+./main.kl:5:16: error[E0210]: package `shapes` has no item `nope`
+  label at 5:16: not defined in this package
+./main.kl:7:47: error[E0210]: package `material` has no item `Glow`
+  label at 7:47: not defined in this package

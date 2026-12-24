@@ -1,6 +1,7 @@
 import "kachel/shell"
 import "kachel/palette" as p
 import "std/time"
+import "theme"
 
 -- The film strip of `record` (ADR 0085). A panel fades in and out (200 ms, its `starting` and `exiting` props); a popup opens
 -- under a button; a colour eases (200 ms); a label changes at once; a text that does nothing when clicked; and a flicker that
@@ -47,6 +48,8 @@ component Bar({output})
         opacity = 1.0 ~ Ease(200ms), starting = { opacity = 0.0 }, exiting = { opacity = 0.0 },
         Text { text = "panel" } },
     end,
+    -- Package state (#217): `dark` of `theme` is written by `record do=state.set path=theme`; the text changes at once.
+    Text { id = "theme", text = if theme.dark then "dark" else "light" end },
   }
 end
 

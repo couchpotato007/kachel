@@ -220,6 +220,8 @@ pub struct Node {
     pub(crate) effect_shown: Option<paint::EffectItem>,
     /// A run of the motion is going on the node: `Motion::advance` looks at it. Set by `visit`.
     pub(crate) moving: bool,
+    /// The node shows its `starting` values until the picture of its `paint` is there (ADR 0091).
+    pub(crate) waiting: bool,
 }
 
 impl Node {
@@ -246,6 +248,7 @@ impl Node {
             paint_run: None,
             effect_shown: None,
             moving: false,
+            waiting: false,
         }
     }
 
@@ -547,7 +550,7 @@ fn node_json(node: &Node, facts: &Facts) -> Json {
     });
     // A `starting` block is active while a run of kind `starting` runs on the node, an `exiting` block on a ghost
     // (#139).
-    let starting = node.animations.iter().any(|a| a.kind == "starting");
+    let starting = node.waiting || node.animations.iter().any(|a| a.kind == "starting");
     let modifiers: Vec<Json> =
         [("hover", node.hovered), ("pressed", node.pressed), ("starting", starting), ("exiting", node.exiting)]
             .into_iter()
@@ -592,6 +595,9 @@ fn node_json(node: &Node, facts: &Facts) -> Json {
     }
     if let Some(id) = node_id(node) {
         out["id"] = json!(id);
+    }
+    if node.waiting {
+        out["waits_for_picture"] = json!(true);
     }
     if node.focused {
         let object = out.as_object_mut().expect("the node is an object");

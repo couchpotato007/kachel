@@ -56,3 +56,11 @@ component TildeMotion()
   -- E0301: the `~` after `10px` expects a Motion, and `3` is an int
   Box { width = 10px ~ 3 }
 end
+
+-- E0301, on_load: the handler gets a Result[(), string], and this one takes an int.
+component LoadHandler()
+  Box {
+    -- E0301: `on_load` must be fn(Result[(), string]) -> (), and this function is fn(int) -> int
+    on_load = fn(n) n + 1 end,
+  }
+end

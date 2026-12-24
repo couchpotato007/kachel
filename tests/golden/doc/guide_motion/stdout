@@ -152,6 +152,19 @@ end
 - An element that returns while its exit glide runs starts from the values its ghost shows, with the motions of `starting`.
 - `starting` also applies on the first frame of a surface: a bar or a panel whose root has `starting` animates in when it
   opens.
+- A `starting` glide waits for the element's own picture. While the `paint` of the element holds a picture that is
+  `loading`, the element shows its `starting` values and the scene marks it `waits_for_picture` (ADR 0091). The glide
+  begins when the picture is `ready` or `failed`, so a photo fades in however long it takes to load. Only the first
+  frame of an element waits: a picture that changes later starts no glide. A photo that fades in:
+
+```kachel check
+component Photo({path})
+  Box {
+    width = 200px, height = 120px, paint = [Image(path, {fit = Cover})],
+    opacity = 1.0 ~ Ease(400ms), starting = { opacity = 0.0 },
+  }
+end
+```
 
 ## Reduce Motion (#124)
 

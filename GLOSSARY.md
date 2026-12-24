@@ -1,6 +1,7 @@
 # Glossary
 
 - **Action**: an operation a service offers, such as focusing a workspace or setting a volume.
+- **Background**: the surface behind all windows of an output. The wallpaper is a picture that may be shown there.
 - **Binding**: a property expression in an element that reads state, a derived value or a source; re-evaluated when
   a dependency changes. Only this meaning: the connection to a system component is a *service*, not a binding.
 - **Component**: a named, reusable piece of UI that takes props and produces an element tree, with its own scope.
@@ -39,6 +40,7 @@
   both; asked for with `slice`.
 - **Oracle**: the interpreter in its role as the reference that the JIT's results are compared against.
 - **Package**: a directory of source files sharing one namespace; the unit of import.
+- **Package state**: a `state` at the top level of a package. Every reader follows it; only its own package writes it.
 - **Paint**: one entry of the stack that makes up an element's look: a fill, gradient, border, shadow, image or shader. Not
   "layer", which means the Wayland layer a surface sits on.
 - **Paint stack**: the list of paints of an element, painted from the first (bottom) to the last (top).
@@ -48,7 +50,8 @@
   and `y`. Not "placement", which is the side a popup opens on.
 - **Face**: one font file of the project's `fonts/` with its family, weight and style, as `kachel-font` reads it. Not "font",
   which is the prop `font` and the family name it gives.
-- **Picture**: an image read from a PNG file and decoded for an `Image` paint, with its pixels as premultiplied RGBA8. Not
+- **Picture**: an image read from a PNG, JPEG or WebP file and decoded for an `Image` paint, with its pixels as premultiplied
+  RGBA8. Not
   "image", which is the word of the paint, and not "texture", which is the GPU's copy of a picture.
 - **Popup**: a surface anchored to an element of another surface, shown while it is rendered and dismissed by a click
   outside it.
@@ -59,7 +62,10 @@
 - **Render tree**: the retained tree of plain data that owns layout, motion, modifiers and hit testing of the surfaces. The
   program sets targets in it; it runs no program code.
 - **Revision**: a number that changes when the structure of a shell's tree changes, so that a node path may name another node; an action that names an older revision is refused.
+- **Role**: a color of a scheme named by its use (`primary`, `on_primary`, `surface`, `outline`), after Material 3. Not a color of
+  `kachel/palette`, which is named by its hue.
 - **Row variable**: the `| r` in a record type `{x: float | r}`, standing for "any further fields".
+- **Scheme**: the Material 3 roles made from a picture or from one color, in a light and a dark form. A theme may use it.
 - **Scope**: owns a component's state, derived values, opened sources and child scopes; releasing it releases them.
 - **Service**: the connection to one system component (niri, PipeWire, NetworkManager, MPRIS, a CLI tool, ...). It
   offers sources and actions; some services also act as a server (notification daemon, tray host). Built in, or written
@@ -72,3 +78,6 @@
   fake, recordable.
 - **State**: a reactive mutable cell owned by a scope.
 - **Surface**: a Wayland surface of the shell (layer-shell bar or panel, popup, session-lock surface).
+- **Theme**: the colors a shell shows at a time, named by their use; written by the program, not a part of Kachel. Not a "palette", which
+  is a collection of colors without a use.
+- **Wallpaper**: the picture shown behind all windows of an output, by the shell or by another program. Not the surface it is shown on.

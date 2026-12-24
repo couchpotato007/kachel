@@ -1,0 +1,25 @@
+-- Package state of `theme`: `pub` and `local` visibility, `derived` over two of its states, a `let` of the package read
+-- by a first value, and a state that a later state initialises (dependency order, ADR 0090).
+pub state dark = true
+state clicks = 0
+local state pos = {x = 1, y = [1, 2]}
+pub derived name = if dark then "dark" else "light" end
+pub derived line = "{name} {twice}"
+derived twice = clicks * 2
+-- `total` needs the state `base` and the `let` `step`, both declared after it.
+pub state total = base + step
+state base = 2
+let step = 3
+state start: float = 1.0
+-- A lambda in a top-level `let`: it reads `clicks` when it is called, not when the program starts.
+pub let peek = fn() clicks end
+
+-- Writes of the own package: a state, a field and an element of an array, and `+=`.
+pub fn toggle()
+  dark = not dark
+  clicks += step
+  pos.x += 10
+  pos.y[1] = clicks
+end
+
+pub fn shown() "{pos.x} {pos.y} {start}" end

@@ -13,7 +13,7 @@ use crate::{
 use kachel_diag::Span;
 use kachel_rt::subst::{self, Subst};
 use kachel_rt::{self as rt, value_ops, NativeFn, OutOfBounds, Owned, RtCtx, Step, TypeInfo, OK, PANIC};
-use kachel_std::{NiriOp, ProcOp, ShellOp, TimeOp};
+use kachel_std::{FsOp, NiriOp, PictureOp, ProcOp, ShellOp, TimeOp};
 use serde::Serialize;
 use std::borrow::Cow;
 use std::cell::RefCell;
@@ -30,8 +30,8 @@ pub enum Region {
     Each { items: NodeId, key: Owned, body: Owned, key_span: Span, span: Span },
 }
 
-/// What a signal of a component body is: its name, whether it is a `derived` value (else a `state`), and the JSON shape
-/// of a `state`'s type (what `--state` decodes into).
+/// What a signal of a component body or of a package is: its name (`PACKAGE.NAME` for package state, ADR 0090), whether it
+/// is a `derived` value (else a `state`), and the JSON shape of a `state`'s type (what `--state` decodes into).
 #[derive(Debug, Clone)]
 pub struct Declared {
     pub name: Rc<str>,
@@ -1244,6 +1244,8 @@ impl<'a> Machine<'a> {
                 Native::Float(_)
                 | Native::Math(_)
                 | Native::Str(_)
+                | Native::Color(_)
+                | Native::Material(_)
                 | Native::Array(_)
                 | Native::Map(_)
                 | Native::Re(_) => {
@@ -1252,6 +1254,8 @@ impl<'a> Machine<'a> {
                 Native::Json(_) => unreachable!("kachel-rt runs json.encode; json.decode is lowered with its type"),
                 Native::Time(op) => self.time_op(*op, words, e.span)?,
                 Native::Proc(op) => self.proc_op(*op, words, e.span)?,
+                Native::Fs(op) => self.fs_op(*op, words, e.span)?,
+                Native::Picture(op) => self.picture_op(*op, words, e.span)?,
                 Native::Niri(op) => self.niri_native(*op, words, e.span)?,
                 Native::Shell(op) => self.shell_op(*op, words, e.span)?,
             };
@@ -1734,6 +1738,18 @@ impl<'a> Machine<'a> {
     fn shell_op(&mut self, op: ShellOp, args: Vec<Owned>, span: Span) -> Result<Owned, Flow> {
         let caller = self.caller();
         services::shell_op(self, caller, op, args, span).map_err(panic_flow)
+    }
+
+    /// The operations of `std/fs` (ADR 0093), called by `eval_native` (`services::fs_op`).
+    fn fs_op(&mut self, op: FsOp, args: Vec<Owned>, span: Span) -> Result<Owned, Flow> {
+        let caller = self.caller();
+        services::fs_op(self, caller, op, args, span).map_err(panic_flow)
+    }
+
+    /// The pictures of `kachel/material` (ADR 0092), called by `eval_native` (`services::picture_op`).
+    fn picture_op(&mut self, op: PictureOp, args: Vec<Owned>, span: Span) -> Result<Owned, Flow> {
+        let caller = self.caller();
+        services::picture_op(self, caller, op, args, span).map_err(panic_flow)
     }
 
     /// The operations of `std/proc` (SPEC 9.3), called by `eval_native` (`services::proc_op`).

@@ -88,7 +88,7 @@ pub struct RunArgs {
     /// Does not reload the program when its files change.
     #[arg(long)]
     pub no_reload: bool,
-    /// Answers the service SERVICE with the fake of FILE (repeatable).
+    /// Answers the service SERVICE with the fake of FILE, or `fs` with DIR (repeatable).
     #[arg(long = "fake", value_name = "SERVICE=FILE")]
     pub fake: Vec<String>,
     /// Writes the calls of the fakes to FILE.
@@ -114,7 +114,7 @@ pub struct RenderArgs {
     /// The props of the component, as JSON.
     #[arg(long, value_name = "JSON", default_value = "{}", allow_hyphen_values = true)]
     pub props: String,
-    /// The state of an instance, as PATH.NAME=JSON (repeatable).
+    /// The state of an instance or package (`theme.dark=false`, `main.count=3`), as PATH.NAME=JSON (repeatable).
     #[arg(long, value_name = "PATH.NAME=JSON", value_parser = state_argument)]
     pub state: Vec<String>,
     /// The size of the surface, as WxH.
@@ -129,7 +129,7 @@ pub struct RenderArgs {
     /// The background colour, as #RRGGBB or #RRGGBBAA.
     #[arg(long, value_name = "COLOR", value_parser = color_argument)]
     pub background: Option<[u8; 4]>,
-    /// Answers the service SERVICE with the fake of FILE (repeatable).
+    /// Answers the service SERVICE with the fake of FILE, or `fs` with DIR (repeatable).
     #[arg(long = "fake", value_name = "SERVICE=FILE")]
     pub fake: Vec<String>,
     /// Writes the calls of the fakes to FILE.
@@ -353,7 +353,7 @@ pub struct McpArgs {
     /// The execution backend of the headless shell.
     #[arg(long, value_enum)]
     pub backend: Option<McpBackend>,
-    /// Answers the service SERVICE with the fake of FILE (repeatable; headless only).
+    /// Answers the service SERVICE with the fake of FILE, or `fs` with DIR (repeatable; headless only).
     #[arg(long = "fake", value_name = "SERVICE=FILE")]
     pub fake: Vec<String>,
     /// Writes the calls of the fakes to FILE (headless only).

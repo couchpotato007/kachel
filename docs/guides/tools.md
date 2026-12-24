@@ -50,9 +50,12 @@ running look stays (ADR 0079).
   reaches an element or a signal starts over. On the JIT a closure in state keeps running its old code until the state
   is replaced, even when its function was edited; on the interpreter (see Limits in docs/LANGUAGE.md) such a state starts over. Errors keep
   the running version and go to stderr.
+- Package state (ADR 0090) is kept by its package path (`theme`, `main` for the root package), its name and its
+  type, by the same rules; a `derived` value is computed again from the kept state.
 - The JIT keeps its compiled code across reloads: a reload compiles only the functions whose keys are new or changed
   (`reload.status` `"compiled"`).
 - The fake clock and the fake niri (`--fake`) go on across a reload: the virtual time and the scripted events continue.
+- The fake files (`--fake fs=DIR`) go on across a reload too: a write before the reload is read after it.
 - The pictures that are read or failed are kept across a reload; a picture being read is read again.
 - `kachel inspect ... reload.status` gives `{"generation", "pending", "ok", "diagnostics", "ms", "compiled"}`: `ms` is
   the time of the last reload (from the debounce to the start of the new `main`), `compiled` the instances it compiled

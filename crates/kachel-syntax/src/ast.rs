@@ -163,8 +163,11 @@ pub struct WhereConstraint {
     pub span: Range<usize>,
 }
 
+/// `[vis] let x [: type] = value`, or package state (ADR 0090): `[vis] state x = value` and `[vis] derived x = value`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct LetItem {
+    /// Set for package state. Its pattern then binds one name.
+    pub reactive: Option<ReactiveKind>,
     pub vis: Visibility,
     /// The span of the `pub` or `local` keyword, if written.
     pub vis_span: Option<Range<usize>>,
@@ -362,6 +365,22 @@ pub enum Stmt {
 pub enum ReactiveKind {
     State,
     Derived,
+}
+
+impl ReactiveKind {
+    pub fn keyword(self) -> &'static str {
+        match self {
+            ReactiveKind::State => "state",
+            ReactiveKind::Derived => "derived",
+        }
+    }
+}
+
+impl LetItem {
+    /// The keyword of the declaration: `let`, `state` or `derived`.
+    pub fn keyword(&self) -> &'static str {
+        self.reactive.map_or("let", ReactiveKind::keyword)
+    }
 }
 
 /// The operator of an assignment: `=`, or a compound operator with the binary operator it applies.

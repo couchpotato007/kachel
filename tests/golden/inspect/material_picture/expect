@@ -1,0 +1,27 @@
+# The source of a picture is read before the first frame: the loop waits for the color, so no node shows `pending`. The
+# scheme of a PNG, a JPEG and a WebP of one color (#6750a4) is the scheme of that color: `light.primary` and `dark.primary`
+# (the JPEG's dark primary differs by one step, as its colors are a little off).
+step:rest #png props.text = "#65558f #cfbdfe"
+step:rest #jpg props.text = "#65558f #d0bcfe"
+step:rest #webp props.text = "#65558f #cfbdfe"
+# A gray picture gives grays: the primary of light is black, the primary of dark white.
+step:rest #gray props.text = "#000000 #ffffff"
+# A broken PNG, a text file and a missing file are `Err`s with the reasons of `Image` (ADR 0091).
+step:rest #broken props.text = "err: broken PNG image: unexpected end of file"
+step:rest #text props.text = "err: not a PNG, JPEG, WebP or SVG image"
+step:rest #missing props.text = "err: the file is missing"
+# The path of `current` is `solid.png` in TonalSpot, and `shown` waits for a click.
+step:rest #current props.text = "#65558f #cfbdfe"
+step:rest #shown props.text = "none"
+step:rest #calls props.text = "calls 0"
+# `pick` sets the path and the style and loads the JPEG in one handler: the source of `current` and of every
+# picture in the new style change at once, with no `pending`; the callback runs once and sets `shown`.
+step:picked #png props.text = "#6f19ff #cfbcff"
+step:picked #current props.text = "#7016ff #d0bcff"
+step:picked #shown props.text = "#7016ff #d0bcff"
+step:picked #calls props.text = "calls 1"
+# `restyle` changes the style of the same path: new colors, the callback does not run again, and `shown` keeps its scheme.
+step:restyled #png props.text = "#4f378a #cfbcff"
+step:restyled #current props.text = "#4f3689 #d0bcff"
+step:restyled #shown props.text = "#7016ff #d0bcff"
+step:restyled #calls props.text = "calls 1"

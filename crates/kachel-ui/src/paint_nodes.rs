@@ -17,6 +17,7 @@ pub(crate) fn paint_with(node: &Node, painter: &mut Painter, rasters: &mut Raste
     // (#118, #120).
     if node.data.kind.is_own_surface() {
         let c = computed(node);
+        want_pictures(node, painter.scale(), rasters);
         with_effect(node, painter, c.opacity, |painter, opacity| {
             paint_box(node, painter, &c, opacity, rasters);
             for child in &node.children {
@@ -38,6 +39,7 @@ fn paint_at(node: &Node, painter: &mut Painter, opacity: f32, rasters: &mut Rast
     let opacity = opacity * c.opacity;
     let b = node.painted;
     let s = node.paint_scale;
+    want_pictures(node, painter.scale(), rasters);
     with_effect(node, painter, opacity, |painter, opacity| {
         match &node.data.kind {
             Kind::Text { text, .. } => {
@@ -127,6 +129,21 @@ pub(crate) fn paint_of(node: &Node) -> Cow<'_, [PaintItem]> {
     }
     let state = State { hovered: node.hovered, pressed: node.pressed, ..State::default() };
     Cow::Owned(paint::of_props(&style::effective_props(&node.data.look, state)))
+}
+
+/// Notes how large the pictures of `node` are shown (ADR 0091), in every state of the node: the picture of a `hover` block is
+/// read before the pointer comes. It is called for every node of the frame, also for one that draws nothing: it may wait for its
+/// picture to begin its `starting` glide.
+fn want_pictures(node: &Node, device: f32, rasters: &mut Rasters) {
+    let (w, h) = (node.painted.w, node.painted.h);
+    let look = &node.data.look;
+    let stacks = std::iter::once(&look.props).chain(look.blocks.iter().map(|(_, props)| props));
+    for item in stacks.flat_map(|props| paint::paint_slice(props)) {
+        if let PaintItem::Image { path, state, slice, .. } = item {
+            let shown = kachel_image::Need { width: w * device, height: h * device };
+            rasters.want(path, state, if *slice > 0.0 { kachel_image::Need::WHOLE } else { shown });
+        }
+    }
 }
 
 /// Paints the box of `node`: its paint stack (M6, ADR 0076), drawn in order from the first paint to the last. A stack that
@@ -324,7 +341,14 @@ mod tests {
 
     /// A picture of 2 x 2 pixels, ready for an `Image` paint.
     fn raster() -> Arc<kachel_image::Picture> {
-        Arc::new(kachel_image::Picture { width: 2, height: 2, pixels: vec![255; 16], hash: 42, mips: Vec::new() })
+        Arc::new(kachel_image::Picture {
+            width: 2,
+            height: 2,
+            full: (2, 2),
+            pixels: vec![255; 16],
+            hash: 42,
+            mips: Vec::new(),
+        })
     }
 
     fn picture() -> kachel_image::Source {

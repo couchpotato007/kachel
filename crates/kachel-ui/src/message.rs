@@ -58,6 +58,13 @@ pub(crate) enum BarChange {
         height: f32,
         scale: f32,
     },
+    /// The output of the bar has a new size or scale: the bar with its new size.
+    Fit {
+        bar: BarId,
+        width: f32,
+        height: f32,
+        scale: f32,
+    },
     Close(BarId),
 }
 
@@ -83,6 +90,9 @@ pub(crate) enum ToProgram {
     NextFrame,
     /// The answer to `ToRender::Ask`.
     Answer(Answer),
+    /// The computed pictures that a frame shows and that are not read yet, or were kept too small for it, with how large they
+    /// are shown (ADR 0091).
+    Pictures(Vec<(String, kachel_image::Need)>),
     /// The largest side of a texture the device draws, sent once when its GPU exists (M7-12): a computed picture over
     /// it fails.
     TextureLimit(u32),

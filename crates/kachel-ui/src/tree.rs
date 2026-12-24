@@ -81,6 +81,13 @@ struct ScopeData {
     fresh: Cell<bool>,
 }
 
+/// The `state` and `derived` values of a package (ADR 0090): they are made before the tree and live as long as the program.
+struct PackageScope {
+    /// The path of the package, `main` for the root package: its place in the inspector and in `--state`.
+    path: String,
+    declared: Vec<Declaration>,
+}
+
 /// One item of a `for` region, or the branch of an `if` or `match` (its key is then the index): its children, and the
 /// signals made for it.
 struct Group {
@@ -106,9 +113,12 @@ enum Entry {
     Error { component: String, code: &'static str, message: String, at: String, fresh: Cell<bool> },
 }
 
+/// The pictures of an element with an `on_load`, and whether they can be shown.
+type Told = (Vec<String>, Result<(), String>);
+
 /// The birth of a node (ADR 0078): the place of its entry in the arena, and a number that no other entry has or had. An identity
 /// is used again when an element comes back; its birth is not.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct Birth {
     slot: Idx,
     number: u64,
@@ -161,6 +171,7 @@ pub struct Tree<'s, 'a> {
     born: u64,
     free: Vec<Idx>,
     scopes: Vec<ScopeData>,
+    packages: Vec<PackageScope>,
     owners: HashMap<NodeId, Owner>,
     /// The key of the `for` item being built, if any: the instances built for it are keyed by it.
     key_context: Option<String>,
@@ -171,6 +182,12 @@ pub struct Tree<'s, 'a> {
     warned: BTreeSet<String>,
     /// Whether a tree changed since the pictures were last released (#177): a settle walks the elements only then.
     changed: bool,
+    /// Whether an element with an `on_load` was made: without one no element is walked for it (ADR 0091).
+    has_on_load: bool,
+    /// Whether a tree or a picture changed since `loads_due` last looked.
+    look_for_loads: bool,
+    /// What each `on_load` was last told: the pictures of its element, and whether they can be shown.
+    told: HashMap<Birth, Told>,
     /// Test only: how many times the elements were walked to release the pictures.
     #[cfg(test)]
     release_walks: usize,
@@ -191,6 +208,8 @@ impl<'s, 'a> Tree<'s, 'a> {
         // The pictures of computed paths are read on the worker, which keeps the loop busy and wakes it (#177).
         let (jobs, wake) = runtime.background();
         assets.images.borrow_mut().connect(jobs, wake);
+        assets.images.borrow_mut().set_places(runtime.picture_places());
+        let packages = package_scopes(runtime.session_ref());
         Tree {
             runtime,
             program,
@@ -200,12 +219,16 @@ impl<'s, 'a> Tree<'s, 'a> {
             born: 0,
             free: Vec::new(),
             scopes: Vec::new(),
+            packages,
             owners: HashMap::new(),
             key_context: None,
             root: usize::MAX,
             panics: Vec::new(),
             warned: BTreeSet::new(),
             changed: true,
+            has_on_load: false,
+            look_for_loads: false,
+            told: HashMap::new(),
             #[cfg(test)]
             release_walks: 0,
             dirty: BTreeSet::new(),
@@ -506,6 +529,7 @@ impl<'s, 'a> Tree<'s, 'a> {
         }
         // The props point at the element, which is allocated first (`Target::Prop`).
         let ids: Vec<NodeId> = props.iter().map(|(_, id)| *id).collect();
+        self.has_on_load |= props.iter().any(|(label, _)| &**label == "on_load");
         let idx = self.alloc(Entry::Element { kind: element.kind, props, children, fresh: Cell::new(true) });
         for id in ids {
             self.owners.insert(id, Owner { scope, target: Target::Prop(idx) });
@@ -675,6 +699,7 @@ impl<'s, 'a> Tree<'s, 'a> {
             }
             // A change is in the trees: the pictures are released once they have settled (A8).
             self.changed = true;
+            self.look_for_loads = true;
             for id in std::mem::take(&mut pending) {
                 if !self.session().is_live(id) {
                     continue;
@@ -725,6 +750,11 @@ impl<'s, 'a> Tree<'s, 'a> {
         self.assets.images.borrow().fixed_paths().map(str::to_string).collect()
     }
 
+    /// The file of the computed picture at `path` (as written).
+    pub fn picture_file(&self, path: &str) -> std::path::PathBuf {
+        self.assets.images.borrow().file(path)
+    }
+
     /// The computed picture paths held, as written: the directories of their files are watched (M7-12).
     pub fn computed_picture_paths(&self) -> Vec<String> {
         self.assets.images.borrow().computed_paths()
@@ -735,6 +765,19 @@ impl<'s, 'a> Tree<'s, 'a> {
     pub fn reread_picture(&mut self, path: &str) {
         self.warned.remove(path);
         self.assets.images.borrow_mut().reread(path);
+    }
+
+    /// The computed pictures are read when a frame has said how large they are shown (ADR 0091).
+    pub fn read_pictures_by_need(&self) {
+        self.assets.images.borrow_mut().read_by_need();
+    }
+
+    /// What a frame needs of the computed pictures: those not read yet, or kept too small, are read.
+    pub fn need_pictures(&self, wants: &[(String, kachel_image::Need)]) {
+        let mut images = self.assets.images.borrow_mut();
+        for (path, need) in wants {
+            images.need(path, *need);
+        }
     }
 
     /// The computed pictures to hand on to the next generation (M7-12).
@@ -757,6 +800,7 @@ impl<'s, 'a> Tree<'s, 'a> {
     /// surfaces have damage. No binding runs for it, so no handler or `derived` value is involved (#177).
     fn images_loaded(&mut self, loaded: &[kachel_image::Loaded]) {
         self.changed = true;
+        self.look_for_loads = true;
         // A picture that cannot be read is said so once for its path (W0017, M7-12).
         for picture in loaded {
             if let Some(reason) = &picture.failed {
@@ -780,6 +824,48 @@ impl<'s, 'a> Tree<'s, 'a> {
                 self.dirty.insert(surface);
             }
         }
+    }
+
+    /// The `on_load` handlers to call now, each with its element's outcome (ADR 0091): `Ok` when every picture of the element
+    /// can be shown, or the first reason why one cannot. An element whose pictures are not all known yet waits. A handler is
+    /// called again only when the paths or the outcome change, not when a file is read again.
+    pub(crate) fn loads_due(&mut self) -> Vec<(Birth, Owned, Result<(), String>)> {
+        if !std::mem::take(&mut self.look_for_loads) || !self.has_on_load {
+            return Vec::new();
+        }
+        let mut due = Vec::new();
+        let mut before_all = std::mem::take(&mut self.told);
+        let mut told = HashMap::new();
+        for surface in self.surface_roots() {
+            for idx in self.elements_of(self.scopes[surface].root) {
+                let Entry::Element { props, .. } = &self.entries[idx] else {
+                    continue;
+                };
+                let Some((_, id)) = props.iter().find(|(label, _)| &**label == "on_load") else {
+                    continue;
+                };
+                let Ok(handler) = self.session_ref().peek(*id) else {
+                    continue;
+                };
+                let birth = Birth { slot: idx, number: self.births[idx] };
+                let before = before_all.remove(&birth);
+                let paths = self.shown_by(idx);
+                let images = self.assets.images.borrow();
+                let known: Option<Vec<_>> = paths.iter().map(|path| images.outcome(path)).collect();
+                let Some(outcomes) = known.filter(|_| !paths.is_empty()) else {
+                    told.extend(before.map(|before| (birth, before)));
+                    continue;
+                };
+                let now = (paths, outcomes.into_iter().collect::<Result<(), String>>());
+                if before.as_ref() != Some(&now) {
+                    due.push((birth, handler, now.1.clone()));
+                }
+                told.insert(birth, now);
+            }
+        }
+        // An element that is gone is forgotten.
+        self.told = told;
+        due
     }
 
     /// Frees the pictures that no element of the trees shows any more (#177): the paths the elements show are kept.
@@ -1083,6 +1169,12 @@ impl<'s, 'a> Tree<'s, 'a> {
                 names.insert(*id, format!("prop {path}.{label}"));
             }
         }
+        for package in &self.packages {
+            for (name, id, derived, _, _) in &package.declared {
+                let kind = if *derived { "derived" } else { "state" };
+                names.insert(*id, format!("{kind} {}.{name}", package.path));
+            }
+        }
         for (id, owner, name) in self.session_ref().sources() {
             if owner < self.scopes.len() && self.scopes[owner].alive && !paths[owner].is_empty() {
                 names.insert(id, name);
@@ -1095,6 +1187,7 @@ impl<'s, 'a> Tree<'s, 'a> {
     /// owns the signals of the element. The surface has damage at once. Returns the surface: the index of its scope.
     pub fn add_surface(&mut self, element: &Owned) -> usize {
         self.changed = true;
+        self.look_for_loads = true;
         let ElementOrRegion::Element(element) = element_or_region(element) else {
             unreachable!("a surface's root is an element")
         };
@@ -1139,10 +1232,17 @@ impl<'s, 'a> Tree<'s, 'a> {
         surface
     }
 
-    /// Sets the states that the previous generation kept: the instances built from now on take the ones of their place
-    /// (ADR 0034).
+    /// Sets the states that the previous generation kept: the packages take theirs now (ADR 0090), and the instances built
+    /// from now on take the ones of their place (ADR 0034).
     pub fn adopt(&mut self, states: Vec<CarriedState>) {
         self.carried = states;
+        for package in 0..self.packages.len() {
+            let PackageScope { path, declared } = &self.packages[package];
+            let (path, declared) = (path.clone(), declared.clone());
+            self.take_carried(&path, "", declared);
+        }
+        // Every package is there from the start: what it did not take has no place in this program.
+        self.carried.retain(|c| !c.component.is_empty());
     }
 
     /// The states of the instances of the tree, by value, for the next generation (ADR 0034, ADR 0053 points 3 and 4): the
@@ -1150,11 +1250,12 @@ impl<'s, 'a> Tree<'s, 'a> {
     pub fn carry_out(&self) -> Vec<CarriedState> {
         let paths = self.paths();
         let mut out = Vec::new();
-        for (scope, data) in self.scopes.iter().enumerate() {
-            if !data.alive || paths[scope].is_empty() {
-                continue;
-            }
-            for (name, id, derived, _, ty) in &data.declared {
+        let instances = self.scopes.iter().zip(&paths).filter(|(data, path)| data.alive && !path.is_empty());
+        let places = instances
+            .map(|(data, path)| (path, data.component.as_str(), &data.declared))
+            .chain(self.packages.iter().map(|package| (&package.path, "", &package.declared)));
+        for (path, component, declared) in places {
+            for (name, id, derived, _, ty) in declared {
                 let (false, Some(printed)) = (*derived, ty) else {
                     continue;
                 };
@@ -1168,8 +1269,8 @@ impl<'s, 'a> Tree<'s, 'a> {
                 }
                 self.session_ref().hold_code(&value);
                 out.push(CarriedState {
-                    path: paths[scope].clone(),
-                    component: data.component.clone(),
+                    path: path.clone(),
+                    component: component.to_string(),
                     name: name.to_string(),
                     fingerprint: kachel_ir::fingerprint(printed, value.info().ty()),
                     value,
@@ -1195,32 +1296,34 @@ impl<'s, 'a> Tree<'s, 'a> {
             }
             let component = self.scopes[scope].component.clone();
             let declared = self.scopes[scope].declared.clone();
-            for (name, id, derived, _, ty) in declared {
-                let (false, Some(printed)) = (derived, ty) else {
-                    continue;
-                };
-                let Ok(current) = self.session_ref().peek(id) else {
-                    continue;
-                };
-                let info = current.info();
-                let fingerprint = kachel_ir::fingerprint(&printed, info.ty());
-                let at = self.carried.iter().position(|c| {
-                    c.path == paths[scope]
-                        && c.component == component
-                        && c.name.as_str() == &*name
-                        && c.fingerprint == fingerprint
-                });
-                let Some(at) = at else {
-                    continue;
-                };
-                let kept = self.carried.remove(at);
-                assert_eq!(kept.value.layout(), info.layout(), "kachel-ui: a carried state has another layout");
-                // The evaluator decides whether this program can run the closures the value reaches (ADR 0053, point 8).
-                // When it cannot, the value is dropped (and its pins with it), and the state keeps its initializer's value.
-                let adopted = Owned::new(kept.value.into_words(), info);
-                if self.session_ref().can_adopt(&adopted) {
-                    self.session().write(id, adopted);
-                }
+            self.take_carried(&paths[scope], &component, declared);
+        }
+    }
+
+    /// Gives the states `declared` of one place (an instance, or a package with an empty `component`) the values kept for it.
+    fn take_carried(&mut self, path: &str, component: &str, declared: Vec<Declaration>) {
+        for (name, id, derived, _, ty) in declared {
+            let (false, Some(printed)) = (derived, ty) else {
+                continue;
+            };
+            let Ok(current) = self.session_ref().peek(id) else {
+                continue;
+            };
+            let info = current.info();
+            let fingerprint = kachel_ir::fingerprint(&printed, info.ty());
+            let at = self.carried.iter().position(|c| {
+                c.path == path && c.component == component && c.name.as_str() == &*name && c.fingerprint == fingerprint
+            });
+            let Some(at) = at else {
+                continue;
+            };
+            let kept = self.carried.remove(at);
+            assert_eq!(kept.value.layout(), info.layout(), "kachel-ui: a carried state has another layout");
+            // The evaluator decides whether this program can run the closures the value reaches (ADR 0053, point 8).
+            // When it cannot, the value is dropped (and its pins with it), and the state keeps its initializer's value.
+            let adopted = Owned::new(kept.value.into_words(), info);
+            if self.session_ref().can_adopt(&adopted) {
+                self.session().write(id, adopted);
             }
         }
     }
@@ -1228,6 +1331,7 @@ impl<'s, 'a> Tree<'s, 'a> {
     /// Removes a surface: its tree is destroyed and the signals it owns are released (ADR 0030).
     pub fn remove_surface(&mut self, surface: usize) {
         self.changed = true;
+        self.look_for_loads = true;
         let root = self.scopes[surface].root;
         if root != usize::MAX {
             self.destroy(root);
@@ -1420,21 +1524,23 @@ impl<'s, 'a> Tree<'s, 'a> {
         self.session_ref().open_procs()
     }
 
-    /// The scope of the instance at `path` (E0007 if there is none).
-    fn scope_at(&self, path: &str) -> Result<usize, StateError> {
+    /// The declarations of the instance at `path`, or of the package with this path (ADR 0090). E0007 if there is neither.
+    fn declared_at(&self, path: &str) -> Result<&[Declaration], StateError> {
         let paths = self.paths();
         paths
             .iter()
             .position(|p| p == path && !p.is_empty())
+            .map(|scope| &self.scopes[scope].declared)
+            .or_else(|| self.packages.iter().find(|package| package.path == path).map(|package| &package.declared))
+            .map(Vec::as_slice)
             .ok_or_else(|| StateError { code: "E0007", message: format!("no component at `{path}`") })
     }
 
-    /// The `state` and the `derived` values of the instance at `path`, by name (`state.get`, ADR 0031).
+    /// The `state` and the `derived` values of the instance or the package at `path`, by name (`state.get`, ADR 0031).
     pub fn state_of(&self, path: &str) -> Result<(NamedValues, NamedValues), StateError> {
-        let scope = self.scope_at(path)?;
-        let data = &self.scopes[scope];
+        let declared = self.declared_at(path)?;
         let values = |derived: bool| -> NamedValues {
-            data.declared
+            declared
                 .iter()
                 .filter(|(_, _, d, _, _)| *d == derived)
                 .filter_map(|(name, id, _, _, _)| self.session_ref().peek(*id).ok().map(|v| (name.clone(), v)))
@@ -1443,11 +1549,10 @@ impl<'s, 'a> Tree<'s, 'a> {
         Ok((values(false), values(true)))
     }
 
-    /// Sets the `state` named `name` of the instance at `path` from the JSON text `json` (`--state`, SPEC 10.2), and
+    /// Sets the `state` named `name` of the instance or the package at `path` from the JSON text `json` (`--state`, SPEC 10.2), and
     /// settles the tree.
     pub fn set_state(&mut self, path: &str, name: &str, json: &str) -> Result<(), StateError> {
-        let scope = self.scope_at(path)?;
-        let declared = self.scopes[scope].declared.iter().find(|(n, _, _, _, _)| &**n == name).cloned();
+        let declared = self.declared_at(path)?.iter().find(|(n, _, _, _, _)| &**n == name).cloned();
         let (id, schema) = match declared {
             Some((_, id, false, Some(schema), _)) => (id, schema),
             Some((_, _, false, None, _)) => {
@@ -1464,6 +1569,21 @@ impl<'s, 'a> Tree<'s, 'a> {
         self.settle();
         Ok(())
     }
+}
+
+/// The package state of a program whose top-level values are set, by package, in the order it was made (ADR 0090).
+fn package_scopes(session: &Session<'_>) -> Vec<PackageScope> {
+    let mut packages: Vec<PackageScope> = Vec::new();
+    for (id, declared) in session.made_since(0) {
+        let Some(declared) = declared else { continue };
+        let Some((path, name)) = declared.name.rsplit_once('.') else { continue };
+        let declaration = (name.into(), id, declared.derived, declared.schema.clone(), declared.ty.clone());
+        match packages.iter_mut().find(|package| package.path == path) {
+            Some(package) => package.declared.push(declaration),
+            None => packages.push(PackageScope { path: path.to_string(), declared: vec![declaration] }),
+        }
+    }
+    packages
 }
 
 /// The index and value of a region's selection: the pair `(index, value)` the selector gives.

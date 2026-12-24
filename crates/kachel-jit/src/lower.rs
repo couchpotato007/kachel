@@ -4486,6 +4486,8 @@ fn native_compiled(native: Native, session: bool) -> bool {
         Native::Float(_)
             | Native::Math(_)
             | Native::Str(_)
+            | Native::Color(_)
+            | Native::Material(_)
             | Native::Array(_)
             | Native::Map(_)
             | Native::Re(_)
@@ -4494,13 +4496,13 @@ fn native_compiled(native: Native, session: bool) -> bool {
     )
 }
 
-/// Whether `native` is a service (ADR 0025–0030): time, processes, niri and the shell. It runs on the state of a session,
+/// Whether `native` is a service (ADR 0025–0030, 0093): time, processes, files, niri and the shell. It runs on the state of a session,
 /// through `kachel_ir::services`.
 fn is_service(native: Native) -> bool {
     match native {
         // `time.format` is a native of kachel-rt (`natives::time_fn`); `time.now` and `time.after` are services.
         Native::Time(_) => kachel_rt::natives::native_fn(native).is_none(),
-        Native::Proc(_) | Native::Niri(_) | Native::Shell(_) => true,
+        Native::Proc(_) | Native::Fs(_) | Native::Picture(_) | Native::Niri(_) | Native::Shell(_) => true,
         _ => false,
     }
 }

@@ -495,10 +495,21 @@ end
 
 ### Images
 
-`Image(PATH)`, or `Image(PATH, {slice = LENGTH, fit = FIT})`, draws a PNG or an SVG file in the box, as one entry of the
+`Image(PATH)`, or `Image(PATH, {slice = LENGTH, fit = FIT})`, draws a PNG, JPEG, WebP or SVG file in the box, as one entry of the
 paint stack (M7, ADR 0079, #175, #176). PATH is relative to the project root, as for `Shader`. A picture never sets the
 size of its element: the box is the element's, and the picture is drawn in it. A file over 64 MiB is not read: it fails with
 `the file is larger than 64 MiB` (W0017 at a computed path, E0336 at a fixed one, #182).
+
+The format is found by the content of the file, not its name (M10, ADR 0091). A JPEG is baseline or progressive, grey
+or CMYK (a CMYK file is drawn as RGB); a WebP is lossy, lossless, or either with alpha. The EXIF orientation of a JPEG
+is applied, and color profiles are ignored: a picture is taken as sRGB. A side is at most 16384 pixels. An animated
+WebP and an AVIF file are refused, and a cut JPEG or WebP is broken, with its reason.
+
+A computed picture is kept as large as its element shows it, in device pixels (M10, ADR 0091, #223): one much larger is
+made smaller when it is read, to the smallest mip level that covers the box (a box counts as at least 256 x 256). A
+picture that is shown larger is read again, and the old one stays until the new one is ready. Fixed pictures are kept
+whole, so many photos belong in computed paths. The scene shows the file's size as `size`, and `decoded` only when the
+picture is kept smaller.
 
 ```kachel check
 component Pictures()
@@ -514,6 +525,29 @@ end
 ```
 
 ```png file=frame.png from=tests/golden/render/images/frame.png
+```
+
+`on_load` is a prop of every element: a function `fn(r) -> ()` that is called with a `Result[(), string]` once the pictures in
+the element's own `paint` can all be shown (`Ok(())`), or when one cannot (`Err`, with the reason of W0017). It is called
+again when the paths or the outcome change, not when a file is only read again, and never without a picture. What it changes is
+in the same frame as the picture. So a program can prepare a picture unseen, with `opacity = 0.0`, and show it when it is
+there (M10, ADR 0091; `examples/bar/wallpaper` changes the wallpaper this way):
+
+```kachel check
+component Photo({path})
+  state loaded: Option[Result[(), string]] = None
+  Column {
+    Box {
+      width = 160px, height = 90px, paint = [Image(path, {fit = Cover})],
+      opacity = if loaded == Some(Ok(())) then 1.0 else 0.0 end ~ Ease(500ms),
+      on_load = fn(r) loaded = Some(r) end,
+    },
+    match loaded
+      Some(Err(why)) => Text { text = why }
+      _ => Text { text = "" }
+    end,
+  }
+end
 ```
 
 An SVG is drawn at the size it is shown, so it stays sharp at every size and scale. Its natural size is its `width` and
@@ -549,7 +583,8 @@ end
   `size` as decimals.
 - A string literal in `Image(...)` without interpolation is a fixed path: it is read when the program is checked, and a
   missing, unreadable or broken file is E0336 at the literal, with the reason. Any other string is a computed path: it is
-  read the first time the picture is drawn, from the project root or as an absolute path. A picture that cannot be read
+  read the first time the picture is drawn, from the project root, as an absolute path, or with `~/` below the
+  home directory (M10, ADR 0093). A picture that cannot be read
   draws nothing, and the scene shows its `state` as `failed`.
 - In a stack, two pictures of one path glide their `slice` into each other, as the lengths of other paints do; another
   path cross-fades. Under Reduce Motion the slice jumps.
@@ -621,7 +656,7 @@ end
 ## Colors and themes
 
 `kachel/palette` has the Tailwind v3 palette as `Color` constants (`p.slate_800`, `p.white`, `p.transparent`). A theme is an
-ordinary package of constants, functions and components; there is no theme mechanism.
+ordinary package with a `state` for the choice and a `derived` value for the colors: see the `theming` guide.
 
 ```kachel run
 import "kachel/palette" as p
@@ -636,3 +671,110 @@ end
 ```output
 [Fill(#1e293b), Border(1px, #475569)]
 ```
+
+## Derived colors
+
+`std/color` makes colors from other colors (ADR 0092): `mix`, `opacity`, `lighter` and `darker`, and `parse` for a
+`#rrggbb` or `#rrggbbaa` text. A hover color is the base color made lighter, and a translucent border is an opacity.
+
+```kachel check
+import "std/color"
+import "kachel/palette" as p
+
+component Chip({text})
+  Box {
+    color = p.white, padding_x = 8px, padding_y = 4px, radius = 4px,
+    paint = [Fill(p.sky_600), Border(1px, color.opacity(p.white, 0.25))],
+    hover = { paint = [Fill(color.lighter(p.sky_600, 0.12)), Border(1px, color.opacity(p.white, 0.25))] },
+    Text { text },
+  }
+end
+```
+
+- `lighter` and `darker` move the perceived lightness; a negative amount changes nothing.
+  `mix(a, b, t)` is `a` at 0 and `b` at 1.
+- Reference: `kachel doc std/color`.
+
+## Schemes from a color
+
+`kachel/material` makes a Material 3 scheme from one color (ADR 0092): `from_color(color, style)` gives a record with
+the roles `light` and `dark`, and each role, such as `primary`, `on_primary` or `surface`, is a `Color`. The styles are
+`TonalSpot` (the usual one), `Vibrant`, `Content` and `Monochrome`. A bar that takes its colors from a scheme:
+
+```kachel check
+import "kachel/material"
+import "kachel/shell"
+
+-- The colors of the bar come from one seed color: `dark` is the scheme of a dark theme.
+let roles = material.from_color(#6750a4, material.TonalSpot).dark
+
+component Bar()
+  Box {
+    paint = [Fill(roles.surface)],
+    color = roles.on_surface,
+    padding_x = 8px,
+    justify = Center,
+    Text { text = "clock" },
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o)
+    shell.bar({output = o.name, anchor = Top, height = 30px}, Bar {})
+  end)
+end
+```
+
+A theme does not have to use a scheme: it may write its own record of roles by hand, with names of its own.
+
+### Schemes from a picture
+
+`material.from_picture(path, style)` is a source (M10, ADR 0092): `Pending` while the picture is read, then `Ok` with
+the scheme of its color, or `Err` with the reason, as for `Image`: a missing, broken or text file. A path is as for
+`Image`: relative to the project, absolute, or with `~/`. The color is chosen from a small copy of the picture, with no
+side over 128 pixels, beside the program; the loop waits for it, so a headless run is deterministic. A picture is read
+once: another style of the same path gives its colors without a second read. A picture without a usable color, such as a
+gray one, gives `Monochrome`, which has grays.
+
+`material.load_picture(path, style, callback)` is an action: it calls `callback` once, with the same `Result`. A
+program that waits for it changes the picture and the colors together, and keeps both when the picture is broken (not
+allowed in a binding or `derived` value, E0510):
+
+```kachel check
+import "kachel/material"
+import "kachel/shell"
+
+component Bar()
+  state path = "photo.jpg"
+  state scheme = material.from_color(#5e81ac, material.TonalSpot)
+  state problem = ""
+  let change = fn(to: string, colors: material.Scheme)
+    path = to
+    scheme = colors
+    problem = ""
+  end
+  let refuse = fn(why: string) problem = why end
+  Row { gap = 8px, paint = [Fill(scheme.dark.surface)], color = scheme.dark.on_surface,
+    Box {
+      width = 50px, height = 30px, paint = [Image(path)],
+      on_click = fn()
+        material.load_picture("other.jpg", material.TonalSpot, fn(r)
+          match r
+            Ok(s) => change("other.jpg", s)
+            Err(e) => refuse(e)
+          end
+        end)
+      end,
+    },
+    Text { text = problem },
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o)
+    shell.bar({output = o.name, anchor = Top, height = 30px}, Bar {})
+  end)
+end
+```
+
+Reference: `kachel doc kachel/material`.

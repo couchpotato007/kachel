@@ -25,7 +25,7 @@ mod question;
 #[cfg(test)]
 mod tests;
 
-/// The background of a surface: opaque black, as `kachel render` paints it by default.
+/// The ground of a background surface, which nothing is behind: opaque black, as `kachel render` paints it by default.
 const BACKGROUND: [u8; 4] = [0, 0, 0, 0xff];
 
 /// What an open surface is (#118, #120): a bar of an output, a popup of another surface, or a panel of another surface, with
@@ -183,7 +183,8 @@ pub(crate) struct Open {
     pub(crate) desc: SurfaceDesc,
     /// A bar, or a popup of its parent (#118).
     pub(crate) kind: SurfaceKind,
-    /// The name of the surface in the inspector: `bar-OUTPUT`, or `popup-N` counted from 1 per run (#118).
+    /// The name of the surface in the inspector: `bar-OUTPUT`, `background-OUTPUT`, or `popup-N` counted from 1 per run
+    /// (#118).
     pub(crate) name: String,
     /// Where the surface sits on its output, in logical pixels: a bar at its anchor, a popup at its parent's origin plus its
     /// position.
@@ -202,6 +203,11 @@ pub(crate) struct Open {
 }
 
 impl Open {
+    /// Whether it is the background of its output (ADR 0091).
+    pub(crate) fn is_background(&self) -> bool {
+        self.kind == SurfaceKind::Bar && self.desc.anchor == Anchor::All
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn new(
         bar: BarId,
@@ -416,6 +422,10 @@ impl<B: SurfaceBackend> RenderSide<B> {
                     let scale = self.backend.render_scale(scale);
                     self.open_bar(bar, SurfaceDesc { output, anchor, width, height, scale, popup: None, panel: None });
                 }
+                BarChange::Fit { bar, width, height, scale } => {
+                    let scale = self.backend.render_scale(scale);
+                    self.fit_bar(bar, (width, height), scale);
+                }
                 BarChange::Close(bar) => self.close_bar(bar),
             }
         }
@@ -443,13 +453,35 @@ impl<B: SurfaceBackend> RenderSide<B> {
         }
     }
 
-    fn open_bar(&mut self, bar: BarId, desc: SurfaceDesc) {
-        // A bar sits at the top of its output, or at the bottom of it (its height from the bottom edge).
-        let origin = match (desc.anchor, self.outputs.get(&desc.output)) {
+    /// Where a bar sits on its output: at the top, or at the bottom (its height from the bottom edge). A background
+    /// covers it.
+    fn origin_of(&self, desc: &SurfaceDesc) -> (f32, f32) {
+        match (desc.anchor, self.outputs.get(&desc.output)) {
             (Anchor::Bottom, Some((_, height))) => (0.0, height - desc.height),
             _ => (0.0, 0.0),
+        }
+    }
+
+    /// The output of `bar` has a new size or scale: the surface is kept and drawn again from its nodes.
+    fn fit_bar(&mut self, bar: BarId, (width, height): (f32, f32), scale: f32) {
+        let Some(at) = self.open.iter().position(|open| open.bar == bar && open.kind == SurfaceKind::Bar) else {
+            return;
         };
-        let name = format!("bar-{}", desc.output);
+        let desc = SurfaceDesc { width, height, scale, ..self.open[at].desc.clone() };
+        let origin = self.origin_of(&desc);
+        // A backend that cannot do it keeps the surface as it is.
+        if !self.backend.resize(self.open[at].id, &desc) {
+            return;
+        }
+        let open = &mut self.open[at];
+        (open.desc, open.origin, open.must_present) = (desc, origin, true);
+        self.moving.insert(bar);
+    }
+
+    fn open_bar(&mut self, bar: BarId, desc: SurfaceDesc) {
+        let origin = self.origin_of(&desc);
+        let kind = if desc.anchor == Anchor::All { "background" } else { "bar" };
+        let name = format!("{kind}-{}", desc.output);
         // A surface of the last generation on the same output and anchor is reused (ADR 0034): it is shown on the same
         // backend surface, and its frames go on counting.
         let reused = self.carried.iter().position(|c| c.desc.output == desc.output && c.desc.anchor == desc.anchor);
@@ -468,7 +500,10 @@ impl<B: SurfaceBackend> RenderSide<B> {
             },
         };
         let view = self.new_view().with_time_origin(time_origin);
-        self.open.push(Open::new(bar, id, desc, SurfaceKind::Bar, name, origin, frames, view));
+        // The backgrounds come first: they are below the bars.
+        let behind = self.open.iter().take_while(|open| open.is_background()).count();
+        let at = if desc.anchor == Anchor::All { behind } else { self.open.len() };
+        self.open.insert(at, Open::new(bar, id, desc, SurfaceKind::Bar, name, origin, frames, view));
         self.out.push(ToProgram::Opened);
     }
 
@@ -1049,6 +1084,15 @@ impl<B: SurfaceBackend> RenderSide<B> {
         RenderTree::new(self.reduced_motion).with_worker(self.backend.rasters_on_worker())
     }
 
+    /// What the bar or background at `at` is drawn on.
+    fn ground(&self, at: usize) -> [u8; 4] {
+        if self.open[at].is_background() {
+            BACKGROUND
+        } else {
+            self.backend.bar_ground()
+        }
+    }
+
     fn frame_body(&mut self) {
         let now = self.now();
         let mut animating = false;
@@ -1064,6 +1108,7 @@ impl<B: SurfaceBackend> RenderSide<B> {
                 self.due.insert(bar);
                 continue;
             };
+            let ground = self.ground(at);
             let open = &mut self.open[at];
             open.desc.width = width;
             open.desc.height = height;
@@ -1072,8 +1117,7 @@ impl<B: SurfaceBackend> RenderSide<B> {
                 continue;
             }
             // The last layout is reused only at the same size and scale (ADR 0064); a hot reload has no last layout.
-            let Some(drawn) =
-                open.view.frame((width, height, scale), now, &mut self.fonts, &mut self.measure, BACKGROUND)
+            let Some(drawn) = open.view.frame((width, height, scale), now, &mut self.fonts, &mut self.measure, ground)
             else {
                 // The surface is empty after scaling: the GPU cannot draw it (E0029), and the run ends (ADR 0063).
                 let (width, height) = (width as u32, height as u32);
@@ -1107,6 +1151,12 @@ impl<B: SurfaceBackend> RenderSide<B> {
         // A paced backend answers each frame with a callback (`frame_callback`): no timer is needed (ADR 0032).
         if animating && !self.backend.paces_frames() {
             self.out.push(ToProgram::NextFrame);
+        }
+        for open in &self.open {
+            let wants = open.view.take_wants();
+            if !wants.is_empty() {
+                self.out.push(ToProgram::Pictures(wants));
+            }
         }
         let shown = self.committed > 0 && self.open.iter().all(|open| open.view.root().is_some());
         if shown && !std::mem::replace(&mut self.all_shown, true) {
@@ -1144,6 +1194,7 @@ impl<B: SurfaceBackend> RenderSide<B> {
         };
         match reason {
             Some(reason) => {
+                let ground = self.ground(at);
                 let open = &mut self.open[at];
                 open.desc.width = width;
                 open.desc.height = height;
@@ -1154,7 +1205,7 @@ impl<B: SurfaceBackend> RenderSide<B> {
                     now,
                     &mut self.fonts,
                     &mut self.measure,
-                    BACKGROUND,
+                    ground,
                 );
                 let Some(drawn) = drawn else {
                     // The surface is empty after scaling (E0029), or it is kept (`not_shown`) when only that failed.
@@ -1209,6 +1260,7 @@ impl<B: SurfaceBackend> RenderSide<B> {
                         free.h -= open.desc.height;
                     }
                     Anchor::Bottom => free.h -= open.desc.height,
+                    Anchor::All => {}
                 },
                 (Some(_), Some(panel)) if panel.exclusive_zone > 0.0 => {
                     let zone = panel.exclusive_zone;

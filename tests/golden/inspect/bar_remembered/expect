@@ -1,0 +1,20 @@
+# The remembered choice of the last run (`~/.local/state/kachel-bar`, the files of `disk/`): the light Material scheme of
+# the picture `blue.webp`. The very first tree already has its colors, its picture and its layer; no fade runs (the clock,
+# the workspace and the background have no animation). The demo picture of the bar (`photo-demo`) fades in on every start.
+step:start_state . state.source = "Material"
+step:start_state . state.dark = false
+step:start_wallpaper . state.layers = [{"number":1,"path":"~/Pictures/Wallpapers/blue.webp"}]
+step:start_wallpaper . state.shown = 1
+step:start_wallpaper . state.problem = ""
+step:start_tree #clock computed.color = "#191c20ff"
+step:start_tree #clock animations = absent
+step:start_tree #ws-1 animations = absent
+step:start_bg . surfaces.background-DP-1.root.children[0].children[0].id = "wallpaper-1"
+step:start_bg . surfaces.background-DP-1.root.children[0].children[0].props.paint[0].Image.state = "ready"
+step:start_bg . surfaces.background-DP-1.root.children[0].paint_run = absent
+
+# A click on `theme-dark` (node 0/0/1/2/0) makes the choice dark; the colors of the dark scheme are there after 300 ms.
+step:dark_state . state.source = "Material"
+step:dark_state . state.dark = true
+step:dark_tree #clock computed.color = "#e2e2e9ff"
+step:dark_tree #clock animations = absent

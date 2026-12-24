@@ -35,3 +35,8 @@ component Lifecycle()
   -- E0334 twice on one line: `hover` is not allowed in `starting`, and `on_click` not in `exiting`
   Box { starting = { hover = { opacity = 0.5 } }, exiting = { on_click = fn() end } }
 end
+
+component HoverLoad()
+  -- E0334: `on_load` is a handler, and handlers are not allowed in `hover`
+  Box { hover = { on_load = fn(r) end } }
+end

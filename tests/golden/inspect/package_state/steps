@@ -1,0 +1,23 @@
+# The outline before the click, as JSON: the text of `Show` with the state, the `if` branch and the two items of the `for`.
+before: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+# A click on `b` calls `bump()` and `theme.toggle()`: the state of the program and the one of `theme` both change.
+click: inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/1
+after: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+# The bindings that ran: `counted` twice, `still` once.
+ran: inspect --socket {socket} --json logs
+# The package states by their package path: `theme` has `dark` (false after the click) and the derived `name`;
+# `main` has `count` (1), `other` and `double`.
+theme_get: inspect --socket {socket} --json state.get path=theme
+main_get: inspect --socket {socket} --json state.get path=main
+# A state set by the inspector is read by its readers at once: `dark` is true again, so the branch and the text follow.
+set_theme: inspect --socket {socket} state.set path=theme name=dark value=true
+set_tree: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+# A `derived` value cannot be set (E0008), nor a name that does not exist (E0008), nor a value of the wrong
+# type (E0006).
+set_derived: ! inspect --socket {socket} --json state.set path=theme name=name value="x"
+set_unknown: ! inspect --socket {socket} --json state.set path=main name=nope value=1
+set_type: ! inspect --socket {socket} --json state.set path=main name=count value="x"
+# A path that is neither a component nor a package is E0007.
+get_unknown: ! inspect --socket {socket} --json state.get path=Nope
+# The bindings of a text name the package state it reads: `Show` reads the derived `main.double` and `theme.name`.
+bindings_show: inspect --socket {socket} --json tree surface=bar-HEADLESS-1

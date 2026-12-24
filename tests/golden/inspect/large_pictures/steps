@@ -1,0 +1,11 @@
+# The first frame shows the pictures in their boxes: `small` and `second` are 60 x 30, `grow` too. The click on `switch`
+# grows `second` and `grow` to 600 x 300, and their pictures are read again; `wait` lets the worker finish before `end`.
+rest: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/0/0
+advance 50ms
+t50: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+advance 150ms
+settle
+inspect --socket {socket} wait
+end: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+inspect --socket {socket} screenshot surface=bar-HEADLESS-1 --out small-box.png

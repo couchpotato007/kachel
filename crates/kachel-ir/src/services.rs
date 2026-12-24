@@ -4,14 +4,17 @@
 //! here once.
 
 use crate::event::{Action, ProcKind};
+use crate::follow::What;
+use crate::fs::UserDir;
 use crate::interp::{show_nested_of, show_of, word_of, SessionState};
+use crate::picture::{Outcome, Waiting};
 use crate::shell::{Anchor, Watcher};
 use crate::signal::{self, Host, NodeId};
 use crate::words;
 use crate::{proc as process, FnId, Panic, Program, Ty};
 use kachel_diag::Span;
 use kachel_rt::{self as rt, Owned};
-use kachel_std::{NiriOp, ProcOp, ShellOp, TimeOp};
+use kachel_std::{FsOp, NiriOp, PictureOp, ProcOp, ShellOp, TimeOp};
 use niri_ipc::{Action as NiriAction, WorkspaceReferenceArg};
 
 /// What a service needs from the evaluator that runs it (ADR 0049): the state of the session, the closures it calls, and
@@ -224,14 +227,13 @@ pub fn shell_op<H: ServiceHost>(
 ) -> Result<Owned, Panic> {
     match op {
         ShellOp::Bar => {
-            if let Some(panic) = action_in_computation(caller, "shell.bar", span) {
+            let anchor = Anchor::from_tag(args[1].words()[0] as usize);
+            if let Some(panic) = action_in_computation(caller, anchor.names().0, span) {
                 return Err(panic);
             }
             let root = args.pop().expect("four arguments");
             let height = f64::from_bits(args.pop().expect("three arguments").words()[0]);
-            let tag = args.pop().expect("two arguments").words()[0] as i64;
-            let output = text(&args.pop().expect("one argument")).to_string();
-            let anchor = Anchor::from_tag(tag as usize);
+            let output = text(&args[0]).to_string();
             h.state().sched.borrow_mut().open_surface(&output, anchor, height, root);
             Ok(words::owned_unit())
         }
@@ -245,6 +247,134 @@ pub fn shell_op<H: ServiceHost>(
             Ok(words::owned_unit())
         }
     }
+}
+
+/// The operations of `std/fs` (ADR 0093). A read and a write are errors inside a binding (E0510): the read would go stale
+/// there. `watch` and `list` are sources, identified like `time.now`.
+pub fn fs_op<H: ServiceHost>(
+    h: &mut H,
+    caller: Caller<'_>,
+    op: FsOp,
+    mut args: Vec<Owned>,
+    span: Span,
+) -> Result<Owned, Panic> {
+    let string = |s: &str| Owned::new(vec![rt::str_new(s)], rt::type_info(&Ty::Str));
+    match op {
+        FsOp::Read => {
+            if let Some(panic) = action_in_computation(caller, "fs.read", span) {
+                return Err(panic);
+            }
+            let read = h.state().sched.borrow().files.read(text(&args[0]));
+            let (ok, text) = match read {
+                Ok(text) => (1, text),
+                Err(error) => (0, error),
+            };
+            Ok(Owned::new(vec![ok, rt::str_new(&text)], rt::type_info(&Ty::Tuple(vec![Ty::Bool, Ty::Str]))))
+        }
+        FsOp::Write => {
+            if let Some(panic) = action_in_computation(caller, "fs.write", span) {
+                return Err(panic);
+            }
+            let callback = args.pop().expect("three arguments");
+            let written = {
+                let mut sched = h.state().sched.borrow_mut();
+                let now = sched.now_ms();
+                let written = sched.files.write(text(&args[0]), text(&args[1]), now);
+                sched.wrote_file();
+                written
+            };
+            let value = string(&written.err().unwrap_or_default());
+            h.state().sched.borrow_mut().schedule(0, Action::Answer { callback, value, span });
+            Ok(words::owned_unit())
+        }
+        FsOp::Watch | FsOp::List => {
+            let cell = match open_source(h, caller, &args, span) {
+                Some(cell) => cell,
+                None => {
+                    let (what, name) = if op == FsOp::Watch { (What::Text, "watch") } else { (What::Entries, "list") };
+                    let signals = h.state().signals.clone();
+                    let cell =
+                        h.state().sched.borrow_mut().follow_path(what, text(&args[0]), |first| signals.cell(first));
+                    let name = format!("source fs.{name}({})", show_nested_of(&args[0]));
+                    record_source(h, caller, args, span, name, cell);
+                    cell
+                }
+            };
+            read_source(h, cell)
+        }
+        FsOp::Dir => {
+            let dir = UserDir::from_tag(args[0].words()[0] as i64);
+            let path = h.state().sched.borrow().files.dir(dir);
+            Ok(string(&path))
+        }
+    }
+}
+
+/// The pictures of `kachel/material` (ADR 0092). `Color` is a source, identified by the path alone, so that a program
+/// changes the style without another read; `Load` is an action.
+pub fn picture_op<H: ServiceHost>(
+    h: &mut H,
+    caller: Caller<'_>,
+    op: PictureOp,
+    mut args: Vec<Owned>,
+    span: Span,
+) -> Result<Owned, Panic> {
+    let file = caller_places(h, caller).file(text(&args[0]));
+    match op {
+        PictureOp::Color => {
+            let cell = match open_source(h, caller, &args, span) {
+                Some(cell) => cell,
+                None => {
+                    let cell = h.state().signals.clone().cell(picture_state(None));
+                    let name = format!("source material.from_picture({})", show_nested_of(&args[0]));
+                    record_source(h, caller, args, span, name, cell);
+                    h.state().sched.borrow_mut().pictures.ask(file, Waiting::Source(cell));
+                    cell
+                }
+            };
+            read_source(h, cell)
+        }
+        PictureOp::Load => {
+            if let Some(panic) = action_in_computation(caller, "material.load_picture", span) {
+                return Err(panic);
+            }
+            let callback = args.pop().expect("two arguments");
+            h.state().sched.borrow_mut().pictures.ask(file, Waiting::Action { callback, span });
+            Ok(words::owned_unit())
+        }
+    }
+}
+
+/// Where the paths of pictures are, for the program of `caller`.
+fn caller_places<H: ServiceHost>(h: &H, caller: Caller<'_>) -> kachel_image::Places {
+    h.state().sched.borrow().files.places(&caller.program.root_dir)
+}
+
+/// The words of a color of a picture; a picture without a usable one is transparent.
+fn picture_color(color: Option<[u8; 3]>) -> u64 {
+    color.map_or(0, |[r, g, b]| u64::from(u32::from_le_bytes([r, g, b, 255])))
+}
+
+/// The value of `picture_raw`: the picture is still read (None), its color, or the error.
+pub(crate) fn picture_state(outcome: Option<Outcome>) -> Owned {
+    let (state, error, color) = match outcome {
+        None => (0, String::new(), 0),
+        Some(Ok(color)) => (1, String::new(), picture_color(color)),
+        Some(Err(error)) => (2, error, 0),
+    };
+    Owned::new(vec![state, rt::str_new(&error), color], rt::type_info(&Ty::Tuple(vec![Ty::Int, Ty::Str, Ty::Color])))
+}
+
+/// The arguments of the callback of `load_picture_raw`.
+pub(crate) fn picture_answer(outcome: Outcome) -> Vec<Owned> {
+    let (error, color) = match outcome {
+        Ok(color) => (String::new(), picture_color(color)),
+        Err(error) => (error, 0),
+    };
+    vec![
+        Owned::new(vec![rt::str_new(&error)], rt::type_info(&Ty::Str)),
+        Owned::new(vec![color], rt::type_info(&Ty::Color)),
+    ]
 }
 
 /// The operations of `std/proc` (SPEC 9.3, ADR 0026). `run_raw` and `lines_raw` are sources, identified like `time.now`;
@@ -323,6 +453,7 @@ fn spec_args(args: &[Owned]) -> Vec<Owned> {
 /// the group of that output. The surfaces of an output that is gone are closed and the output is forgotten, so that it
 /// is called again if it comes back. A callback that panics is reported and the others still run (ADR 0009, ADR 0030).
 pub fn check_outputs<H: ServiceHost + ?Sized>(h: &mut H) {
+    h.state().sched.borrow_mut().fit_surfaces();
     let watchers = h.state().sched.borrow().surfaces.watchers.len();
     for index in 0..watchers {
         let names: Vec<String> = {

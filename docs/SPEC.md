@@ -321,7 +321,9 @@ M1 (normative): built-ins `print`, `show`, `assert`, `panic`, `len`, `append`, `
 tickets and documented in `docs/LANGUAGE.md`.
 
 M2 (normative): `std/json` (encode and decode for `serde` types), `std/re` (regular expressions), `std/time`,
-`std/proc` (section 9.3).
+`std/proc` (section 9.3), `std/fs` (ADR 0093): `read` and `write` as functions and actions, `watch` and `list` as sources.
+
+M10 (normative): `kachel/material` (`from_color`, ADR 0092) and `std/color` (`mix`, `opacity`, `lighter`, `darker` and `parse`, ADR 0092).
 
 ## 9. Services
 
@@ -401,6 +403,7 @@ end
 
 ### 10.2 State, derived values and bindings
 - `state x = e` declares a reactive cell; `x = e`, `x += e` write it, but only in event handlers and in `main`.
+  From M10 on `state` and `derived` are also allowed at the top level of a package (10.10, ADR 0090).
 - `derived x = e` is a named value recomputed when its dependencies change.
 - A **binding** is a property expression of an element. It is re-evaluated when a state, derived value or source it
   read changes; then the node is updated and layout or redraw is requested.
@@ -431,7 +434,9 @@ without a compositor or host access (ADR 0038).
 
 ### 10.6 The shell as a project
 A shell is an ordinary Kachel project whose `pub fn main()` opens surfaces, e.g.
-`shell.bar({output = o, anchor = Top, height = 30px}, Bar {})`. It runs with `kachel run ~/.config/kachel`. Hot reload
+`shell.bar({output = o, anchor = Top, height = 30px}, Bar {})`. `shell.background({output = o}, Root {})` opens a surface
+behind all windows of an output that covers it, with any element as its root (ADR 0091). It runs with
+`kachel run ~/.config/kachel`. Hot reload
 watches the project: on a change the project is checked again; with errors the running version stays and the
 diagnostics are reported; otherwise the tree is rebuilt, and a component keeps its `state` if its position in the
 tree, its name and the state's name and type are unchanged. From M3 on the value itself is handed over (closures
@@ -442,7 +447,7 @@ ADR 0076, 0077 and 0078. It replaces the style utilities, the motion package and
 (#141) removes from the code.
 
 - **Properties.** Layout, text and behaviour are named properties, in any order. Every element takes `on_click`, `on_hover`,
-  `on_key`, `id`, the modifiers, `paint`, `radius`, `opacity`, `translate_x`, `translate_y`, `scale`, sizes, spacing and the text
+  `on_key`, `on_load` (its pictures can be shown, or not; ADR 0091), `id`, the modifiers, `paint`, `radius`, `opacity`, `translate_x`, `translate_y`, `scale`, sizes, spacing and the text
   values. `Row`, `Column` and `Box` are flex containers; a child of a `Box` can be placed with `place`, `x` and `y`.
 - **Paint.** `paint: [Paint]` is painted from the first entry to the last, inside the element's box with its `radius`; a shadow
   is painted outside it. Paints take no room in the layout.
@@ -466,7 +471,7 @@ ADR 0078 and 0079, with the details in both; spec issue #151.
   `time` and `pointer`. Colors are premultiplied. A `float`, a `Length` and a `Color` of the record can glide with `~`.
 - **Effects.** `effect = Shader("dissolve.wgsl", {amount = 0.3}, {margin = 12px})` changes the picture of an element with its children. The
   file has `effect(in: Input, p: Params) -> vec4f` and reads the picture with `content(pos)`. Layout and hit testing do not change.
-- **Images.** `Image("start.png", {slice = 6px, fit = Contain})` is a paint, for PNG and SVG. `fit` is `Stretch` (default), `Contain` or
+- **Images.** `Image("start.png", {slice = 6px, fit = Contain})` is a paint, for PNG, JPEG, WebP and SVG (ADR 0091). `fit` is `Stretch` (default), `Contain` or
   `Cover`. A literal path is checked; a computed one is loaded in the background and is empty until then.
 - **Fonts.** `font = "Name"` is an inherited text value: a font of the project's `fonts/`, else of the system, else the bundled one.
   On a display system fonts fill in for missing characters. Headless only project and bundled fonts count.
@@ -491,6 +496,19 @@ ADR 0083 and 0084, with the details in both; spec issue #184.
   `Vec * float`, `float * Vec` and `Vec / float` are allowed; `float / Vec` is E0301 (ADR 0084). The functions,
   `math.noise` among them, are in `std/math`.
 - **Popups.** `effect` is allowed on a `Popup`; its surface grows by `margin`, and a press in the margin counts as outside.
+
+### 10.10 Theming (normative for M10)
+ADR 0089 to 0093, with the details in each. Kachel ships capabilities; themes, pickers and transitions are program code.
+
+- **Package state.** `state` and `derived` at the top level, read by everyone who sees the name, written only by the declaring package,
+  kept across a hot reload.
+- **Background.** `shell.background` opens a surface behind the windows of an output with any element as its root.
+- **Pictures.** `Image` also reads JPEG and WebP.
+- **Colors.** `kachel/material` gives the Material 3 roles, light and dark, from a picture or from one color, as an ordinary record, in the
+  styles `TonalSpot`, `Vibrant`, `Content` and `Monochrome`. `std/color` mixes colors, sets their opacity, makes them lighter or
+  darker and reads them from a text.
+- **Files.** `std/fs` reads small text files directly, watches a file, writes one without leaving half a file, lists a directory and knows
+  the user's directories. `--fake fs=DIR` replaces the real files.
 
 ## 11. Tooling and agent interfaces
 
@@ -578,7 +596,8 @@ and a golden test.
   from when it appears (its first frame, or the `if` or `for` that builds it), `exiting` the values it glides to while it
   leaves. An exiting node stays in the layout with `"exiting": true` in the scene and takes no pointer input; `animations`
   entries of `kind` `starting` or `exiting` carry the same fields. It is removed when its glide is done. A node's identity in
-  the scene is stable across frames (ADR 0069).
+  the scene is stable across frames (ADR 0069). From M10 (ADR 0091, #224), a `starting` glide waits while the element's
+  own picture is loading.
 - M5 (#111): transforms are paint only: the scene node adds `painted` `{x, y, w, h}` when it differs from `bounds`, `computed`
   shows `translate` (`["8px", "0px"]`) and `scale` when not default. `click`, `pointer node=`, `screenshot node=` and hit
   testing use the painted box.
@@ -647,6 +666,11 @@ stale tree is refused (ideas from the rune framework, `.scratch/recherche.md`). 
   `:Kachel explain`, `annotate` and `run`; the package `kachel-nvim` (flake).
 - Growth: the stripped release binary grows from 32,214,488 bytes (the end of M8) to 33,136,392 bytes at the end of M9 (+2.9 %).
 
+### 11.8 M10 (normative for M10)
+- `--fake fs=DIR` replaces the files that `std/fs` reads and writes, and the user's directories, by a directory (ADR 0093).
+- `kachel inspect` shows the package state and sets it with `state.set`; `record` and `wait` wait for the pictures of the frame.
+- Growth: the stripped release binary grows from 33,137,032 bytes to 34,326,712 bytes at the end of M10 (+3.6 %).
+
 ## 12. Shell domain after M2 (provisional)
 
 - Surfaces: layer-shell (bars, panels, OSD, notifications, desktop widgets, wallpaper), session-lock, popups with
@@ -658,8 +682,7 @@ stale tree is refused (ideas from the rune framework, `.scratch/recherche.md`). 
   clipboard, freedesktop icons and `.desktop` files.
 - Configuration: settings are records with `serde`, stored as TOML, hot reloaded; GUI changes go to a separate
   overrides file.
-- Theming: Material 3 palettes from the wallpaper as a reactive source; templates export the palette to GTK, Qt,
-  terminals and editors.
+- Theming: section 10.10. Themes are program code; there are no templates for other programs (ADR 0089).
 - Plugins: Kachel packages loaded at runtime, registering entries of kinds `widget`, `panel`, `launcher_provider`,
   `service`, `shortcut`, `desktop_widget`.
 - Look and motion: section 10.7 (ADR 0076, 0077); GPU rendering with wgpu (ADR 0037); custom shaders, images and fonts in M7
@@ -678,8 +701,8 @@ stale tree is refused (ideas from the rune framework, `.scratch/recherche.md`). 
 | M7 | Freedom | the render thread (ADR 0078), WGSL shaders as paints and as `effect`, images, fonts (ADR 0079); a Windows XP taskbar as the demo |
 | M8 | Shaders in Kachel | shaders written as Kachel functions (ADR 0083), vector types and `math.noise` (ADR 0084), `record` for agents (ADR 0085), the CLI on clap with completions; the shaders of the examples are Kachel code, and a paper shell with a tearing popup as the demo |
 | M9 | Editor | `kachel lsp` (ADR 0086), error nodes (ADR 0087), `kachel fmt` (ADR 0088), a tree-sitter grammar and a Neovim plugin; the user works on `examples/bar` with them in their own Neovim |
-| M10 | Theming | Material 3 palettes from the wallpaper as a reactive source, theme templates |
-| M11 | Monitor management | runtime changes, persistence to the niri config, profiles, arrangement editor |
+| M10 | Theming | package state (ADR 0090), background surfaces, JPEG and WebP (ADR 0091), `kachel/material` and `std/color` (ADR 0092), `std/fs` (ADR 0093); in `examples/bar` the user picks a wallpaper or Catppuccin and light or dark, the shell glides to the new colors and remembers the choice, all in Kachel code |
+| M11 | Monitor management | runtime changes, persistence to the niri config (generated KDL, also for border colors and beside a config managed by Nix), profiles, arrangement editor |
 | M12 | Daily shell | notifications, launcher (with a text field), OSD, audio and media, tray, clipboard, D-Bus generation |
 | M13 | Complete shell | lock screen, settings UI, control center (network, bluetooth, power), plugins |
 
@@ -688,10 +711,12 @@ The order was reviewed with the user after M2 (2026-12-19); M4 of the first plan
 Before M6 (2026-12-22) the styles were decided again (ADR 0076 to 0079): two new milestones, M6 and M7, came before "Editor and
 theming", which builds on the syntax; later milestones moved by two. After M7 (2026-12-23) "Shaders in Kachel" became M8, and the
 later milestones moved by one. Before M9 (2026-12-23) "Editor and theming" was split into M9 and M10; later milestones moved by one.
-`kachel serve` was dropped (ADR 0086).
+`kachel serve` was dropped (ADR 0086). In the M10 session (2026-12-24) the theme templates were dropped (ADR 0089).
 
 ## 14. Open questions
 - Glass effects that read what is behind a surface (after M7, ADR 0079).
+- Video as an element, wanted by the user for backgrounds (ADR 0091): needs a decoder (ffmpeg or GStreamer), best in hardware, and a
+  surface that draws all the time.
 - Parallelism for program code in the style of BEAM (isolated processes with messages), for later. Program code is
   single-threaded until then (ADR 0004); whether that causes problems in complex shells is checked by the validation
   shell below.

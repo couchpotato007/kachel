@@ -1,15 +1,22 @@
-# The paths below reach the nodes of one bar by their position: the ids of the workspaces and the clock are the same on both bars,
-# so a selector by id would find two of them. DP-1 workspace 1 is `surfaces.bar-DP-1.root.children[0].children[0].children[0].children[0].children[0]`; its clock is `surfaces.bar-DP-1.root.children[0].children[1].children[0].children[0]`.
+# The paths below reach the nodes of one bar by their position: the ids of the workspaces and the clock are the same
+# on both bars, so a selector by id would find two of them. DP-1 workspace 1 is
+# `surfaces.bar-DP-1.root.children[0].children[0].children[0].children[0].children[0]`; its clock is
+# `surfaces.bar-DP-1.root.children[0].children[1].children[3].children[0].children[0]`.
 
 # At rest: DP-1 has workspace 1 (focused, 32 px wide) and workspace 2 (20 px, at x 42); the clock shows 10:00 at the right edge.
 step:start . surfaces.bar-DP-1.root.children[0].children[0].children[0].children[0].children[0].bounds.w = 32
 step:start #ws-2 bounds = {"x": 42, "y": 2, "w": 20, "h": 26}
-step:start . surfaces.bar-DP-1.root.children[0].children[1].children[0].children[0].props.text = "10:00"
-step:start . surfaces.bar-DP-1.root.children[0].children[1].children[0].children[0].bounds.x = 1868
+step:start . surfaces.bar-DP-1.root.children[0].children[1].children[3].children[0].children[0].props.text = "10:00"
+step:start . surfaces.bar-DP-1.root.children[0].children[1].children[3].children[0].children[0].bounds.x = 1868
 # HDMI-A-1 workspace 1 has an urgent window: the red dot (`urgent-1`, unique to that bar) starts from a scale of 0.
 step:start #urgent-1 bounds = {"x": 16, "y": 4, "w": 6, "h": 6}
 step:start #urgent-1 animations[0].kind = "starting"
-step:start . surfaces.bar-HDMI-A-1.root.children[0].children[1].children[0].children[0].props.text = "10:00"
+step:start . surfaces.bar-HDMI-A-1.root.children[0].children[1].children[3].children[0].children[0].props.text = "10:00"
+# The button `wallpaper` (ADR 0089, M10-14) stands first on the right side, 72 px wide; the theme buttons follow it.
+step:start . surfaces.bar-DP-1.root.children[0].children[1].children[0].children[0].children[0].props.text = "Wallpaper"
+step:start . surfaces.bar-DP-1.root.children[0].children[1].children[0].children[0].bounds = {"x": 1652, "y": 4, "w": 72, "h": 22}
+step:start . surfaces.bar-DP-1.root.children[0].children[1].children[1].children[0].bounds.x = 1730
+step:start . surfaces.bar-DP-1.root.children[0].children[1].children[2].children[0].bounds.x = 1815
 
 # Hover: the pointer over workspace 2 makes it hovered, and its hover paint fades in over 300 ms: 100 ms in, the fade is a third
 # of the way (progress 0.333); after 300 ms it has settled.
@@ -19,6 +26,9 @@ step:hover_100_tree #ws-2 animations[0].property = "paint[2].color"
 step:hover_100_tree #ws-2 animations[0].progress = 0.333
 step:hover_300_tree #ws-2 animations = absent
 step:hover_300_tree #ws-2 hovered = true
+# The hover fill is the fill of the button, `theme.colors.button` (Catppuccin Mocha surface0, #313244), lightened by 0.12
+# (`color.lighter`, ADR 0092).
+step:hover_300_tree #ws-2 modifiers[0].props.paint[2].Fill = "#505265ff"
 
 # Pressed: the button shrinks to 0.95 of its size, about its centre (20 px become 19 px, so it moves 0.5 px right).
 step:press_down . pressed = "0/0/0/0/1/0"
@@ -38,7 +48,7 @@ step:click_tree . surfaces.bar-DP-1.root.children[0].children[0].children[0].chi
 step:focus_log . . = [{"FocusWorkspace": {"reference": {"Id": 2}}}]
 
 # A minute later the clock shows 10:01, and the focus has moved to workspace 2 (32 px), workspace 1 is 20 px and settled.
-step:minute_tree . surfaces.bar-DP-1.root.children[0].children[1].children[0].children[0].props.text = "10:01"
+step:minute_tree . surfaces.bar-DP-1.root.children[0].children[1].children[3].children[0].children[0].props.text = "10:01"
 step:minute_tree #ws-2 bounds.w = 32
 step:minute_tree #ws-2 animations = absent
 step:minute_tree . surfaces.bar-DP-1.root.children[0].children[0].children[0].children[0].children[0].bounds.w = 20
@@ -57,8 +67,8 @@ step:cal_tree #calendar-title props.text = "December 2026"
 # Escape on the calendar closes it through its on_dismiss; the date beside the clock goes with it, and the clock is the first
 # child of its row again.
 step:esc_tree . surfaces.panel-1 = absent
-step:esc_tree . surfaces.bar-DP-1.root.children[0].children[1].children[0].children[0].props.text = "10:01"
-step:esc_tree . surfaces.bar-DP-1.root.children[0].children[1].children[0].children[0].id = "clock"
+step:esc_tree . surfaces.bar-DP-1.root.children[0].children[1].children[3].children[0].children[0].props.text = "10:01"
+step:esc_tree . surfaces.bar-DP-1.root.children[0].children[1].children[3].children[0].children[0].id = "clock"
 
 # Reopen the calendar, then a press on workspace 2: the calendar is dismissed by the press and the press is consumed, so the
 # calendar is gone, nothing is pressed or clicked on the workspace, and niri got no second request.
@@ -71,10 +81,10 @@ step:ws2_tree #ws-2 bounds.w = 32
 # The pointer over the clock: the clock is hovered and its text shows the seconds (10:01:01 after 1.136 s of the fake clock), in
 # its own bounds (67 px in `Kachel Mono`, right-aligned: 1920 - 4 - 6 of the pill - 67 = 1843). The long date is a tooltip below the clock's row (y 24), slid
 # left to the output's right edge (1727 + 193 = 1920). A tooltip does not grab.
-step:clock_move . hovered = ["0", "0/0", "0/0/1", "0/0/1/0", "0/0/1/0/0"]
-step:clock_tree . surfaces.bar-DP-1.root.children[0].children[1].children[0].children[0].props.text = "10:01:01"
-step:clock_tree . surfaces.bar-DP-1.root.children[0].children[1].children[0].children[0].hovered = true
-step:clock_tree . surfaces.bar-DP-1.root.children[0].children[1].children[0].children[0].bounds = {"x": 1843, "y": 6, "w": 67, "h": 18}
+step:clock_move . hovered = ["0", "0/0", "0/0/1", "0/0/1/3", "0/0/1/3/0", "0/0/1/3/0/0"]
+step:clock_tree . surfaces.bar-DP-1.root.children[0].children[1].children[3].children[0].children[0].props.text = "10:01:01"
+step:clock_tree . surfaces.bar-DP-1.root.children[0].children[1].children[3].children[0].children[0].hovered = true
+step:clock_tree . surfaces.bar-DP-1.root.children[0].children[1].children[3].children[0].children[0].bounds = {"x": 1843, "y": 6, "w": 67, "h": 18}
 step:tooltip_tree . surfaces.popup-1.parent = "bar-DP-1"
 step:tooltip_tree . surfaces.popup-1.position = {"x": 1727, "y": 24}
 step:tooltip_tree . surfaces.popup-1.grab = false

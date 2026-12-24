@@ -1,0 +1,84 @@
+-- std/fs (SPEC 9, ADR 0093): small text files. The raw functions are native (`kachel-ir/src/fs.rs`).
+
+import "std/array"
+
+--- Small text files: read one directly, write one without leaving half a file, and the usual directories of the user. A path
+--- starts with `/`, or with `~/` for the home directory.
+
+--- The text of the file at `path`, read now. An error for a file that is missing, unreadable, not UTF-8 or longer than 1 MiB.
+--- Read a file when the program starts or in a handler; in a binding or `derived` value it is an error (E0510).
+pub fn read(path: string): Result[string, string]
+  let (ok, text) = read_raw(path)
+  if ok then
+    Ok(text)
+  else
+    Err(text)
+  end
+end
+
+--- A source of the text of the file at `path`: it follows the file when it is written, replaced, deleted or made again. An
+--- error as for `read`; a file that is missing is picked up when it appears. A file is read when its writer closes it.
+pub fn watch(path: string): Result[string, string]
+  let (ok, text) = watch_raw(path)
+  if ok then
+    Ok(text)
+  else
+    Err(text)
+  end
+end
+
+--- What an entry of a directory is: a file, a directory, or something else (a pipe, a link that points nowhere).
+pub enum Kind
+  File
+  Dir
+  Other
+end
+
+--- An entry of a directory: its name without the path, what it is, and when it was changed last. A link is what it points to.
+pub type Entry = {name: string, kind: Kind, modified: Time}
+
+--- A source of the entries of the directory at `path`, sorted by name, hidden ones too. It follows the directory; an error if
+--- it is missing or cannot be read, until it can.
+pub fn list(path: string): Result[[Entry], string]
+  let (ok, error, entries) = list_raw(path)
+  if ok then
+    Ok(entries |> array.map(entry_of))
+  else
+    Err(error)
+  end
+end
+
+fn entry_of(raw: (string, int, Time)): Entry
+  let (name, kind, modified) = raw
+  {name, kind = if kind == 0 then File elseif kind == 1 then Dir else Other end, modified}
+end
+
+--- An action: writes `text` as the file at `path`, makes the directories that are missing, and calls `callback` with the
+--- result as a handler. A reader sees the old text or the new one, never a part. The text has at most 1 MiB. Not allowed in a
+--- binding or `derived` value (E0510).
+pub fn write(path: string, text: string, callback: fn(Result[(), string]) -> ()): ()
+  let answer = fn(error: string)
+    callback(if error == "" then Ok(()) else Err(error) end)
+  end
+  write_raw(path, text, answer)
+end
+
+--- The directory for what a program remembers between runs: `$XDG_STATE_HOME`, else `~/.local/state`.
+pub fn state_dir(): string
+  dir_raw(0)
+end
+
+--- The directory for the settings of the user: `$XDG_CONFIG_HOME`, else `~/.config`.
+pub fn config_dir(): string
+  dir_raw(1)
+end
+
+--- The directory for what can be made again: `$XDG_CACHE_HOME`, else `~/.cache`.
+pub fn cache_dir(): string
+  dir_raw(2)
+end
+
+--- The home directory of the user.
+pub fn home_dir(): string
+  dir_raw(3)
+end

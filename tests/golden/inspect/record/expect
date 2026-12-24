@@ -46,3 +46,7 @@ step:slide_back #appear values.opacity[0] = 1.0
 step:slide_back #appear values.opacity[11] = null
 step:slide_back #slider values.x[0] = 104
 step:slide_back #slider values.x[11] = 4
+# The package state is set at once: two frames at 0 ms, and the change is seen.
+step:theme_set . frames = [0, 0]
+step:theme_set . duration = 0
+step:theme_set . changed = true

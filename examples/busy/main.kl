@@ -14,7 +14,7 @@ end
 component Bar({output})
   state wide = false
   state rounds = 0
-  Row { gap = 12px, padding = 2px,
+  Row { gap = 12px, padding = 2px, paint = [Fill(#000000)],
     Knob { text = "start", on_click = fn() wide = not wide end },
     Knob { text = "block", on_click = fn()
       var i = 0

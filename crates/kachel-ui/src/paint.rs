@@ -265,10 +265,15 @@ pub fn layer_json(item: &PaintItem) -> Json {
 }
 
 /// The scene form of an image paint (#175): `{"Image": {"file", "fit", "slice", "size", "state"}}`, `size` being the
-/// picture's own size in pixels once it is known (a ready picture), and `state` `ready` or `failed`.
+/// picture's own size in pixels once it is known (a ready picture), and `state` `ready`, `loading` or `failed`. A picture that
+/// is kept smaller than its file also has `decoded`, the size in pixels it is kept in (ADR 0091).
 pub fn image_json(path: &str, state: &State, fit: Fit, slice: f32) -> Json {
+    let decoded = match state {
+        State::Ready(kachel_image::Source::Raster(p)) if p.full != (p.width, p.height) => Some((p.width, p.height)),
+        _ => None,
+    };
     let (size, state) = match state {
-        State::Ready(kachel_image::Source::Raster(picture)) => (Some(json!([picture.width, picture.height])), "ready"),
+        State::Ready(kachel_image::Source::Raster(picture)) => (Some(json!([picture.full.0, picture.full.1])), "ready"),
         State::Ready(kachel_image::Source::Vector(vector)) => (Some(json!([vector.width, vector.height])), "ready"),
         State::Loading => (None, "loading"),
         State::Failed(_) => (None, "failed"),
@@ -276,6 +281,9 @@ pub fn image_json(path: &str, state: &State, fit: Fit, slice: f32) -> Json {
     let mut image = json!({"file": path, "fit": fit.name(), "slice": slice, "state": state});
     if let Some(size) = size {
         image["size"] = size;
+    }
+    if let Some((width, height)) = decoded {
+        image["decoded"] = json!([width, height]);
     }
     json!({"Image": image})
 }

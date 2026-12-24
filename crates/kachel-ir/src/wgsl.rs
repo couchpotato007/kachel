@@ -278,6 +278,17 @@ fn assigned_slots(body: &Expr) -> BTreeSet<usize> {
     out
 }
 
+/// Whether a function of this file belongs to a package that Kachel brings along: an intrinsic has no file, the others are
+/// in the package's source, which the author of the shader cannot change.
+fn of_package(file: &str) -> bool {
+    file.is_empty()
+        || kachel_std::PACKAGES.iter().any(|p| {
+            p.files
+                .iter()
+                .any(|(name, _)| file.strip_prefix(p.path).is_some_and(|f| f.strip_prefix('/') == Some(*name)))
+        })
+}
+
 /// A record field is `f_LABEL` in WGSL, so that no label is a keyword.
 fn field_name(label: &str) -> String {
     format!("f_{label}")
@@ -390,7 +401,10 @@ impl Gen<'_> {
     fn refuse(&mut self, span: &Span, message: String) -> Option<String> {
         // The span of an expression of a package is a place in its file: the refusal is placed at the call instead.
         let span = if self.cur.external { self.cur.span.clone() } else { span.clone() };
-        self.refusals.push(Refusal { code: "E0346", file: self.cur.file.clone(), span, message, site: None });
+        // One refusal per place: the read of package state is a handle and a signal at the same span.
+        if !self.refusals.iter().any(|r| r.file == self.cur.file && r.span == span) {
+            self.refusals.push(Refusal { code: "E0346", file: self.cur.file.clone(), span, message, site: None });
+        }
         None
     }
 
@@ -513,8 +527,8 @@ impl Gen<'_> {
             return None;
         };
         self.visiting.push(i);
-        // A function of the packages (no file of its own) is refused at its call: the place is the caller's expression.
-        let external = func.file.is_empty() && at.is_some();
+        // A function of the packages is refused at its call: the place is the caller's expression.
+        let external = of_package(&func.file) && at.is_some();
         let (file, place) = match at {
             Some(call) if external => (self.cur.file.clone(), call.clone()),
             _ => (func.file.clone(), func.body.span.clone()),
@@ -735,7 +749,7 @@ impl Gen<'_> {
                 let before = self.refusals.len();
                 let name = self.instance(i, Some(&e.span))?;
                 let func = &self.mono.instances[i].func;
-                if self.refusals.len() > before && func.file.is_empty() {
+                if self.refusals.len() > before && of_package(&func.file) {
                     // A standard function: one refusal with its name (`time.now`), not one for each thing in its body.
                     let name = func.name.rsplit('/').next().unwrap_or_default().to_string();
                     self.refusals.truncate(before);
@@ -1214,6 +1228,10 @@ impl Gen<'_> {
     /// A top-level `let` that a shader reads: its initializer is a function without parameters, called at the read. A `let`
     /// that has no initializer (a source) is refused.
     fn global(&mut self, e: &Expr, global: usize) -> Option<String> {
+        if matches!(e.ty, Ty::Signal) {
+            return self
+                .refuse(&e.span, "package state cannot run on the GPU: hand its value over as a parameter".into());
+        }
         let Some(&(_, init)) = self.mono.inits.iter().find(|(g, _)| *g == global) else {
             return self.refuse(&e.span, "a source cannot run on the GPU".into());
         };

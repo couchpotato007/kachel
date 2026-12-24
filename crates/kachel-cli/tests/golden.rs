@@ -179,6 +179,10 @@ fn case_command(dir: &Path, args: &[String]) -> Command {
         .env_remove("WAYLAND_DISPLAY")
         .env_remove("KACHEL_FONT_DIRS")
         .env("VK_ICD_FILENAMES", lavapipe_icd())
+        // The state of the example bar (its choices) goes to a new directory: no case reads or writes the state of
+        // the person who runs the tests. Two runs never share one; a case that needs a state of its own sets
+        // `XDG_STATE_HOME` in its `env` file.
+        .env("XDG_STATE_HOME", common::fresh_state_home())
         .current_dir(dir);
     if let Ok(env) = fs::read_to_string(dir.join("env")) {
         for line in env.lines().filter(|line| !line.trim().is_empty()) {

@@ -6,7 +6,7 @@
 //! is ready, it jumps to the earliest due timer. Those timers wait in a heap ordered by their due time and enter the
 //! queue one at a time, so their order is the order of their due times and the same run gives the same output.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BinaryHeap, HashMap, VecDeque};
 use std::io::Write;
@@ -25,9 +25,13 @@ use kachel_diag::Span;
 
 use kachel_std::NiriOp;
 
+use crate::follow::{Follow, What};
+use crate::fs::{FakeFs, Files};
 use crate::interp::{shorten_overflow, Evaluator, Machine, Panic, Session, SessionState, ROOT_OWNER};
 use crate::niri::{Answer, Backend, FakeNiri, Niri, Scripted};
+use crate::picture::{Outcome as PictureOutcome, Pictures, Waiting};
 use crate::proc::{self as process, Credits, Event as ProcEvent, Running, Spec};
+use crate::services;
 use crate::shell::{SurfaceEvent, Surfaces};
 use crate::signal::NodeId;
 use crate::watch::{FileEvent, FileWatch};
@@ -91,8 +95,14 @@ pub(crate) enum Action {
     /// The callback of `time.after`: a closure of the program, as runtime words, called at `span` (the call of
     /// `time.after`).
     Once { callback: Owned, span: Span },
+    /// The callback of a finished action of `std/fs` (ADR 0093), called at `span` with `value`.
+    Answer { callback: Owned, value: Owned, span: Span },
+    /// The files that the sources of `std/fs` follow may have changed (ADR 0093). It is not a timer.
+    Files,
     /// A `lines` source whose process exited waits for its backoff, then starts the process again (SPEC 9.3).
     Restart { proc: u64 },
+    /// The color of the picture `id` of `kachel/material`, posted by its thread (ADR 0092). It is not a timer.
+    Picture { id: u64, outcome: PictureOutcome },
     /// An event of process `proc`, posted by its worker thread (SPEC 9.3). It is not a timer.
     Proc { proc: u64, event: ProcEvent },
     /// An event of the niri service: a scripted one of the fake, or one that an action makes niri report (ADR 0027), or
@@ -143,6 +153,14 @@ impl ProcKind {
 /// The events that are due, in order (see `Sched::queue`).
 pub(crate) type Queue = VecDeque<(Option<u64>, Action)>;
 
+/// Queues a look at the files of `std/fs`, if none is queued.
+fn queue_files(queue: &RefCell<Queue>) {
+    let mut queue = queue.borrow_mut();
+    if !queue.iter().any(|(_, action)| matches!(action, Action::Files)) {
+        queue.push_back((None, Action::Files));
+    }
+}
+
 /// A timer that is scheduled and not yet handled: its action, and its calloop token (real time only).
 struct Pending {
     action: Action,
@@ -175,6 +193,15 @@ pub(crate) struct Sched {
     next_proc: u64,
     /// The channel the worker threads post their events to.
     tx: Sender<(u64, ProcEvent)>,
+    /// The pictures whose colors `kachel/material` waits for (ADR 0092).
+    pub(crate) pictures: Pictures,
+    /// The files that `std/fs` reads and writes: the real ones or a fake (ADR 0093).
+    pub(crate) files: Files,
+    /// The open sources of `std/fs`, and the token of the source that waits for their inotify.
+    follow: Follow,
+    follow_token: Option<RegistrationToken>,
+    /// Whether a timer runs that looks at the files again (`Follow::changes`).
+    follow_again: Rc<Cell<bool>>,
     /// The niri service of the run: its state (ADR 0027).
     pub(crate) niri: Niri,
     /// The backend of the niri service, set by the runtime. It is taken out while it runs (see `with_backend`).
@@ -185,8 +212,9 @@ pub(crate) struct Sched {
     pub(crate) niri_inflight: usize,
     /// The channel the worker threads of niri post their answers to.
     pub(crate) reply: Sender<Answer>,
-    /// Whether a connected niri keeps the loop waiting, as a running child does (`kachel run`, not `render --advance`).
-    keep_niri: bool,
+    /// Whether a connected niri and followed files keep the loop waiting, as a running child does (`kachel run`, not `render
+    /// --advance`).
+    keep_sources: bool,
     /// An inspector socket is open (ADR 0031): the run is kept alive while it is open.
     pub(crate) inspector: bool,
     /// A backend is connected to the display (ADR 0032): the run is kept alive while it is connected.
@@ -226,6 +254,15 @@ impl Sched {
                 }
             })
             .expect("the event loop accepts the channel of the processes");
+        let (colors, chosen) = channel::channel::<(u64, PictureOutcome)>();
+        let posted = Rc::clone(&queue);
+        handle
+            .insert_source(chosen, move |event, _, _| {
+                if let channel::Event::Msg((id, outcome)) = event {
+                    posted.borrow_mut().push_back((None, Action::Picture { id, outcome }));
+                }
+            })
+            .expect("the event loop accepts the channel of the pictures");
         let (reply, answers) = channel::channel::<Answer>();
         let posted = Rc::clone(&queue);
         handle
@@ -246,12 +283,17 @@ impl Sched {
             procs: HashMap::new(),
             next_proc: 0,
             tx,
+            pictures: Pictures::new(colors),
+            files: Files::default(),
+            follow: Follow::default(),
+            follow_token: None,
+            follow_again: Rc::default(),
             niri: Niri::empty(),
             niri_backend: None,
             niri_started: false,
             niri_inflight: 0,
             reply,
-            keep_niri: false,
+            keep_sources: false,
             inspector: false,
             connected: false,
             hold_clock: false,
@@ -389,17 +431,59 @@ impl Sched {
             && self.queue.borrow().is_empty()
             && !self.busy()
             && !self.surfaces.has_open()
+            && !(self.keep_sources && self.follow.waits())
             && !self.inspector
             && !self.connected
     }
 
-    /// Whether a child is running or a request to niri is unanswered: their events are still to come, so the loop waits
-    /// for them. A connected niri counts too while the run is kept alive (ADR 0029).
+    /// Whether a child is running, the color of a picture is still to come, or a request to niri is unanswered: their
+    /// events are still to come, so the loop waits for them. A connected niri counts too while the run is kept alive
+    /// (ADR 0029).
     fn busy(&self) -> bool {
         self.procs.values().any(|p| p.child.is_some())
+            || self.pictures.busy()
             || self.niri_inflight > 0
-            || (self.keep_niri && self.niri_connected())
+            || (self.keep_sources && self.niri_connected())
             || self.background.as_ref().is_some_and(|jobs| jobs.load(Ordering::SeqCst) > 0)
+    }
+
+    /// Opens a source of `std/fs` that follows `path`; `make` makes its cell from its first value.
+    pub(crate) fn follow_path(&mut self, what: What, path: &str, make: impl FnOnce(Owned) -> NodeId) -> NodeId {
+        let (cell, made) = self.follow.open(what, path, &self.files, make);
+        if let Some(fd) = made.then(|| self.follow.fd()).flatten() {
+            let queue = Rc::clone(&self.queue);
+            let source = calloop::generic::Generic::new(fd, calloop::Interest::READ, calloop::Mode::Level);
+            let token = self.handle.insert_source(source, move |_, _, _| {
+                queue_files(&queue);
+                Ok(calloop::PostAction::Continue)
+            });
+            self.follow_token = token.ok();
+        }
+        cell
+    }
+
+    /// The program wrote a file. A real one is seen by inotify, one of the fake is told here.
+    pub(crate) fn wrote_file(&mut self) {
+        if self.files.fake().is_some() && self.follow.count() > 0 {
+            self.follow.touch();
+            queue_files(&self.queue);
+        }
+    }
+
+    /// The new values of the sources of `std/fs` whose files changed. Sources that were read a moment ago are looked at
+    /// again soon, in real time.
+    fn changed_files(&mut self) -> Vec<(NodeId, Owned)> {
+        let changes = self.follow.changes(&self.files);
+        if let Some(delay) = changes.again_in.filter(|_| !self.follow_again.replace(true)) {
+            let (queue, again) = (Rc::clone(&self.queue), Rc::clone(&self.follow_again));
+            let timer = self.handle.insert_source(Timer::from_duration(delay), move |_, _, _| {
+                again.set(false);
+                queue_files(&queue);
+                TimeoutAction::Drop
+            });
+            timer.expect("the event loop accepts a timer");
+        }
+        changes.values
     }
 
     /// Opens a process of `kind` for `spec` and starts it now. Returns its id.
@@ -439,6 +523,12 @@ impl Sched {
 
     /// Destroys the sources of `cells` (SPEC 9.1): their timers are cancelled, and their processes killed (SPEC 9.3).
     pub(crate) fn release_cells(&mut self, cells: &[NodeId]) {
+        self.pictures.release(cells);
+        if self.follow.release(cells, &self.files) {
+            if let Some(token) = self.follow_token.take() {
+                self.handle.remove(token);
+            }
+        }
         let gone: Vec<u64> = self
             .procs
             .iter()
@@ -540,6 +630,19 @@ impl DetachedSession {
     }
 }
 
+/// The fakes of the services of a run (`--fake SERVICE=...`). A service without one is the real one.
+#[derive(Default)]
+pub struct ServiceFakes {
+    pub niri: Option<FakeNiri>,
+    pub fs: Option<FakeFs>,
+}
+
+impl From<Option<FakeNiri>> for ServiceFakes {
+    fn from(niri: Option<FakeNiri>) -> ServiceFakes {
+        ServiceFakes { niri, fs: None }
+    }
+}
+
 /// The runtime of a program: its session of the interpreter and its event loop. `kachel run` and `kachel render` both use
 /// one (SPEC 7, ADR 0025).
 pub struct Runtime<'a> {
@@ -560,37 +663,38 @@ impl<'a> Runtime<'a> {
         Self::with_niri(program, out, clock, None)
     }
 
-    /// A runtime with the fake niri `fake` (`--fake niri=FILE`), or the real backend, which is not there yet (ADR 0027). The
+    /// A runtime with the fakes of its services (`--fake niri=FILE`, `--fake fs=DIR`); a service without one is the real one. The
     /// scripted events of the fake are scheduled on the loop's clock.
     pub fn with_niri(
         program: &'a Program,
         out: &'a mut dyn Write,
         clock: Clock,
-        fake: Option<FakeNiri>,
+        fakes: impl Into<ServiceFakes>,
     ) -> Result<Self, Panic> {
-        Self::build(program, clock, fake, |state| Machine::boxed(program, out, state))
+        Self::build(program, clock, fakes.into(), |state| Machine::boxed(program, out, state))
     }
 
     /// A runtime of `program` whose code runs in the evaluator that `make` builds from the state of the session (ADR 0049),
-    /// for example the JIT, with the fake niri `fake` as `with_niri` takes it. The top-level lets are set by that evaluator.
+    /// for example the JIT, with the fakes that `with_niri` takes. The top-level lets are set by that evaluator.
     pub fn with_evaluator(
         program: &'a Program,
         clock: Clock,
-        fake: Option<FakeNiri>,
+        fakes: impl Into<ServiceFakes>,
         make: impl FnOnce(SessionState) -> Box<dyn Evaluator + 'a>,
     ) -> Result<Self, Panic> {
-        Self::build(program, clock, fake, make)
+        Self::build(program, clock, fakes.into(), make)
     }
 
     fn build(
         program: &'a Program,
         clock: Clock,
-        fake: Option<FakeNiri>,
+        fakes: ServiceFakes,
         make: impl FnOnce(SessionState) -> Box<dyn Evaluator + 'a>,
     ) -> Result<Self, Panic> {
         let events = EventLoop::try_new().expect("the event loop starts");
         let mut sched = Sched::new(clock, events.handle());
-        let (niri, scripted, backend) = Niri::new(fake);
+        sched.files = Files::new(fakes.fs);
+        let (niri, scripted, backend) = Niri::new(fakes.niri);
         sched.niri = niri;
         sched.niri_backend = Some(backend);
         for event in scripted {
@@ -648,7 +752,7 @@ impl<'a> Runtime<'a> {
     /// shell is kept alive by its sources (ADR 0029). The UI runs the loop with `step`, so that it can build the surfaces.
     pub fn start_main(&mut self, main: FnId) -> Result<(), Panic> {
         self.session.call(ROOT_OWNER, main, Vec::new()).map_err(shorten_overflow)?;
-        self.sched.borrow_mut().keep_niri = true;
+        self.sched.borrow_mut().keep_sources = true;
         Ok(())
     }
 
@@ -778,10 +882,25 @@ impl<'a> Runtime<'a> {
         Ok(())
     }
 
+    /// Whether a color of a picture is still to come (`kachel/material`, ADR 0092).
+    pub fn colors_loading(&self) -> bool {
+        self.sched.borrow().pictures.busy()
+    }
+
+    /// Waits until the colors of all pictures are there, and hands them to the program. Time does not move.
+    pub fn wait_colors(&mut self) {
+        while self.colors_loading() {
+            if self.sched.borrow().queue.borrow().is_empty() {
+                self.events.dispatch(None, &mut ()).expect("the event loop dispatches");
+            }
+            self.iterate();
+        }
+    }
+
     /// The fakes of the run as the runtime leaves them, for the next generation of a reloaded run (ADR 0053, point 1): the
     /// fake clock starts at the virtual time reached (a real clock stays real); the fake niri has its state now, the scripted
-    /// events still waiting (due at the same time, relative to now), and its log. None for the socket.
-    pub fn take_fakes(&mut self) -> (Clock, Option<FakeNiri>) {
+    /// events still waiting (due at the same time, relative to now), and its log; the fake files have the writes so far.
+    pub fn take_fakes(&mut self) -> (Clock, ServiceFakes) {
         let sched = self.sched.borrow();
         let now = sched.now_ms();
         let clock = match &sched.fake {
@@ -804,17 +923,18 @@ impl<'a> Runtime<'a> {
             let events = waiting.into_iter().map(|(_, scripted)| scripted).collect();
             FakeNiri { file: sched.niri.as_file(events), log, recorded }
         });
-        (clock, niri)
+        (clock, ServiceFakes { niri, fs: sched.files.fake().cloned() })
     }
 
     /// The actions that the fake of `service` recorded so far, as JSON lines (`fake.log`, ADR 0031). None for a service
     /// that has no fake in this run.
     pub fn fake_log(&self, service: &str) -> Option<Vec<String>> {
-        if service != "niri" {
-            return None;
-        }
         let sched = self.sched.borrow();
-        sched.niri_backend.as_ref()?.recorded()
+        match service {
+            "niri" => sched.niri_backend.as_ref()?.recorded(),
+            "fs" => Some(sched.files.fake()?.recorded.clone()),
+            _ => None,
+        }
     }
 
     /// The loop until nothing is pending (see `step`).
@@ -871,6 +991,11 @@ impl<'a> Runtime<'a> {
     /// The surface events since the last call, in order: the UI opens and closes its surfaces with them.
     pub fn take_surface_events(&mut self) -> Vec<SurfaceEvent> {
         std::mem::take(&mut self.sched.borrow_mut().surfaces.events)
+    }
+
+    /// Where the paths of the pictures of the program are: the disk, or the fake one of `--fake fs=DIR`.
+    pub fn picture_places(&self) -> kachel_image::Places {
+        self.sched.borrow().files.places(&self.program.root_dir)
     }
 
     /// Background jobs of the program (M7-12): the counter of the jobs in flight, which keeps the loop busy while it is
@@ -936,7 +1061,7 @@ impl<'a> Runtime<'a> {
 
     /// The UI could not open the surface `request` (ADR 0032): it is not open, so it does not keep the loop running.
     pub fn refuse_surface(&mut self, request: u64) {
-        self.sched.borrow_mut().surfaces.open.retain(|(id, _)| *id != request);
+        self.sched.borrow_mut().surfaces.open.retain(|surface| surface.id != request);
     }
 
     /// Waits until an event is ready. False when the loop has nothing left to wait for.
@@ -989,8 +1114,20 @@ impl<'a> Runtime<'a> {
                         self.sched.borrow_mut().panics.push(panic);
                     }
                 }
+                Action::Answer { callback, value, span } => {
+                    if let Err(panic) = self.session.call_closure(ROOT_OWNER, &callback, vec![value], span) {
+                        self.sched.borrow_mut().panics.push(panic);
+                    }
+                }
+                Action::Files => {
+                    let changed = self.sched.borrow_mut().changed_files();
+                    for (cell, value) in changed {
+                        self.session.write(cell, value);
+                    }
+                }
                 Action::Restart { proc } => self.sched.borrow_mut().launch(proc),
                 Action::Proc { proc, event } => self.proc_event(proc, event),
+                Action::Picture { id, outcome } => self.picture_event(id, outcome),
                 Action::Niri(event) => self.niri_event(event),
                 Action::NiriRetry => {
                     self.sched.borrow_mut().with_backend(|backend, sched| backend.retry(sched));
@@ -1037,6 +1174,21 @@ impl<'a> Runtime<'a> {
             Answer::Outputs(Err(message)) => crate::logged_eprintln!("warning[W0004]: niri: {message}"),
             Answer::Action(Ok(())) => {}
             Answer::Action(Err(message)) => crate::logged_eprintln!("warning[W0005]: niri: {message}"),
+        }
+    }
+
+    /// The color of a picture is known (ADR 0092): its source gets it, or its callback is called as a handler.
+    fn picture_event(&mut self, id: u64, outcome: PictureOutcome) {
+        let waiting = self.sched.borrow_mut().pictures.answered(id);
+        match waiting {
+            None => {}
+            Some(Waiting::Source(cell)) => self.session.write(cell, services::picture_state(Some(outcome))),
+            Some(Waiting::Action { callback, span }) => {
+                let args = services::picture_answer(outcome);
+                if let Err(panic) = self.session.call_closure(ROOT_OWNER, &callback, args, span) {
+                    self.sched.borrow_mut().panics.push(panic);
+                }
+            }
         }
     }
 
@@ -1126,9 +1278,9 @@ pub fn run_program(
     main: FnId,
     out: &mut dyn Write,
     clock: Clock,
-    fake: Option<FakeNiri>,
+    fakes: impl Into<ServiceFakes>,
 ) -> Result<Vec<Panic>, Panic> {
-    let mut runtime = Runtime::with_niri(program, out, clock, fake)?;
+    let mut runtime = Runtime::with_niri(program, out, clock, fakes)?;
     runtime.run_main(main)
 }
 

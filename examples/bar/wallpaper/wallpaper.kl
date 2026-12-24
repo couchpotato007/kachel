@@ -1,0 +1,184 @@
+import "kachel/material"
+import "kachel/niri"
+import "std/array"
+import "std/fs"
+import "std/json"
+import "std/option"
+import "std/str"
+import "std/time"
+import "theme"
+
+--- The wallpaper of the example bar (M10, ADR 0091): what is shown behind the windows, and how it changes. Picture and colors
+--- change together: a chosen picture is put on top unseen, and once it can be drawn and its colors are known, both glide.
+
+--- The directory whose pictures the picker offers.
+pub let folder = "~/Pictures/Wallpapers"
+
+--- Set to false when another program shows the wallpaper: a choice then changes the colors only.
+pub let enabled: bool = true
+
+--- What is remembered until the next start; the theme package remembers the colors.
+pub type Memory = {path: string}
+
+--- The file of the memory.
+pub let file = "{fs.state_dir()}/kachel-bar/wallpaper.json"
+
+-- The picture of the last run; empty for none, and for a file that cannot be used.
+let remembered = recall(fs.read(file))
+
+--- A picture of the background. The layers are drawn in their order, the newest on top.
+pub type Layer = {number: int, path: string}
+
+--- The layers: the one that is shown, those that it still fades over, and at most one that is not ready yet.
+pub state layers: [Layer] = if remembered == "" then [] else [{number = 1, path = remembered}] end
+
+--- The number of the layer that is shown; 0 for none.
+pub state shown = if remembered == "" then 0 else 1 end
+
+--- Why the last choice could not be used; empty if it could.
+pub state problem = ""
+
+-- The number of the last choice, and what is known of it: only the last one counts.
+state asked = if remembered == "" then 0 else 1 end
+state scheme: Option[material.Scheme] = None
+state drawable = false
+
+let fade = 500ms
+
+--- The path of the picture that is shown; empty for none.
+pub derived current = path_of(layers, shown)
+
+--- The path in the text of the memory's file.
+fn recall(text: Result[string, string]): string
+  match text
+    Ok(text) => decoded(text)
+    Err(_) => ""
+  end
+end
+
+fn decoded(text: string): string
+  let memory: Result[Memory, string] = json.decode(text)
+  match memory
+    Ok(memory) => memory.path
+    Err(why) => forget(why)
+  end
+end
+
+fn forget(why: string): string
+  print("wallpaper: {file} is not used: {why}")
+  ""
+end
+
+fn written(r: Result[(), string])
+  match r
+    Ok(_) => ()
+    Err(why) => print("wallpaper: the choice is not remembered: {why}")
+  end
+end
+
+--- Chooses the picture at `path`. Until it is ready nothing changes; a picture that cannot be used changes nothing at all.
+pub fn choose(path: string)
+  asked = asked + 1
+  scheme = None
+  drawable = not enabled
+  problem = ""
+  layers = array.concat(array.filter(layers, fn(l) l.number <= shown end), [{number = asked, path = path}])
+  let number = asked
+  material.load_picture(path, material.TonalSpot, fn(r) got_scheme(number, r) end)
+end
+
+--- The colors of choice `number` are there.
+fn got_scheme(number: int, r: Result[material.Scheme, string])
+  if number == asked then
+    match r
+      Ok(s) => keep_scheme(s)
+      Err(why) => refuse(why)
+    end
+  end
+end
+
+fn keep_scheme(s: material.Scheme)
+  scheme = Some(s)
+  show_when_ready()
+end
+
+--- The picture of choice `number` can be drawn, or not.
+fn got_picture(number: int, r: Result[(), string])
+  if number == asked then
+    match r
+      Ok(_) => keep_picture()
+      Err(why) => refuse(why)
+    end
+  end
+end
+
+fn keep_picture()
+  drawable = true
+  show_when_ready()
+end
+
+--- Shows the last choice if its picture and its colors are there.
+fn show_when_ready()
+  match scheme
+    Some(s) if drawable => show(s)
+    _ => ()
+  end
+end
+
+fn show(s: material.Scheme)
+  let number = asked
+  shown = number
+  scheme = None
+  theme.use_scheme(s)
+  let memory: Memory = {path = current}
+  fs.write(file, json.encode(memory), written)
+  -- What lies under the new picture is not seen any more once it has faded in.
+  time.after(fade, fn() layers = array.filter(layers, fn(l) l.number >= number end) end)
+end
+
+--- The last choice cannot be used: it is dropped, and what is shown stays. The same for a remembered picture that is gone: the
+--- colors stay, and the gradient of the theme is behind the windows.
+fn refuse(why: string)
+  let name = str.split(path_of(layers, asked), "/") |> array.last |> option.unwrap_or("")
+  problem = "{name} cannot be used: {why}"
+  asked = asked + 1
+  layers = array.filter(layers, fn(l) l.number <= shown end)
+end
+
+fn path_of(layers: [Layer], number: int): string
+  layers |> array.find(fn(l) l.number == number end) |> option.map(fn(l) l.path end) |> option.unwrap_or("")
+end
+
+--- Whether a file is a picture that the picker offers, by its name.
+pub fn is_picture(entry: fs.Entry): bool
+  let name = str.lower(entry.name)
+  entry.kind == fs.File and array.any([".jpg", ".jpeg", ".png", ".webp"], fn(ending) str.ends_with(name, ending) end)
+end
+
+--- The background of one output: the pictures over a quiet gradient of the theme.
+pub component Wallpaper({output})
+  derived size = niri.outputs |> array.find(fn(o) o.name == output end)
+    |> option.map(fn(o)(px(float(o.width)), px(float(o.height))) end) |> option.unwrap_or((0px, 0px))
+  derived width = first(size)
+  derived height = second(size)
+  Box {
+    paint = [Gradient(Down, [theme.colors.ground, theme.colors.button])] ~ theme.glide,
+    for l in layers key l.number do
+      Box {
+        id = "wallpaper-{l.number}", place = TopLeft, width = width, height = height, paint = [Image(l.path, {fit = Cover})],
+        opacity = if l.number <= shown then 1.0 else 0.0 end ~ Ease(fade),
+        on_load = fn(r) got_picture(l.number, r) end,
+      }
+    end,
+  }
+end
+
+fn first(size: (Length, Length)): Length
+  let (width, _) = size
+  width
+end
+
+fn second(size: (Length, Length)): Length
+  let (_, height) = size
+  height
+end

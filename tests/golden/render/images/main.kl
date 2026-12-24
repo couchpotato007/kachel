@@ -3,9 +3,11 @@
 -- `Contain` keeps it inside the box and `Cover` fills the box and cuts it. The second row shows nine slices of a 12 x 12
 -- picture: the corners keep 3 px, on a small and on a large box. The third row shows a 64 x 64 picture drawn in 16 px
 -- (its mip levels make it grey) and a picture at half opacity over a red fill. Each painted box has an id.
+-- The fourth row shows JPEG and WebP pictures (M10, ADR 0091): a JPEG, a turned JPEG, two WebP,
+-- and a JPEG named `.png`.
 component Images()
   Box {
-    width = 300px, height = 240px,
+    width = 300px, height = 300px,
 
     -- The first row: Stretch, Contain, Cover, and Cover in a box with a radius of 12 px.
     Box { id = "stretch", place = TopLeft, x = 10px, y = 10px, width = 80px, height = 60px,
@@ -30,5 +32,23 @@ component Images()
       paint = [Image("checker.png")] },
     Box { id = "faded", place = TopLeft, x = 60px, y = 190px, width = 64px, height = 32px, opacity = 0.5,
       paint = [Fill(#ef4444ff), Image("photo.png")] },
+
+    -- The fourth row: each picture is 48 x 32 pixels. `turned.jpg` is stored turned and is set upright by its EXIF
+    -- orientation; `named.png` is a JPEG under a PNG name, so the content decides. `photo` is a JPEG cut to a cover,
+    -- and `sliced` a lossy WebP in nine slices of 4 px.
+    Box { id = "jpeg", place = TopLeft, x = 8px, y = 250px, width = 40px, height = 40px,
+      paint = [Fill(#1e293bff), Image("baseline.jpg", {fit = Contain})] },
+    Box { id = "turned", place = TopLeft, x = 50px, y = 250px, width = 40px, height = 40px,
+      paint = [Fill(#1e293bff), Image("turned.jpg", {fit = Contain})] },
+    Box { id = "lossy", place = TopLeft, x = 92px, y = 250px, width = 40px, height = 40px,
+      paint = [Fill(#1e293bff), Image("lossy.webp", {fit = Contain})] },
+    Box { id = "alpha", place = TopLeft, x = 134px, y = 250px, width = 40px, height = 40px,
+      paint = [Fill(#1e293bff), Image("alpha.webp", {fit = Contain})] },
+    Box { id = "photo", place = TopLeft, x = 176px, y = 250px, width = 40px, height = 40px,
+      paint = [Fill(#1e293bff), Image("baseline.jpg", {fit = Cover})] },
+    Box { id = "sliced", place = TopLeft, x = 218px, y = 250px, width = 40px, height = 40px,
+      paint = [Image("lossy.webp", {slice = 4px})] },
+    Box { id = "named", place = TopLeft, x = 260px, y = 250px, width = 40px, height = 40px,
+      paint = [Fill(#1e293bff), Image("named.png", {fit = Contain})] },
   }
 end

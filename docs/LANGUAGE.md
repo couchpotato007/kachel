@@ -14,10 +14,10 @@ The compact reference for Kachel: what the compiler accepts today.
 **Finding things.** `kachel doc` lists the embedded packages, `kachel doc PKG` one package's functions, types and enums,
 and `kachel doc PKG.NAME` one item; `kachel doc guides` lists the feature guides, `kachel doc guide NAME` prints one.
 Each takes `--json`. The guides explain concepts across packages:
-- `styles`: the properties, paints and modifiers of the elements, `kachel/palette`.
+- `styles`: the properties, paints and modifiers of the elements. `theming`: a theme package, from a picture, remembered.
 - `motion`: values that glide (`~`), the frame clock and stepping through animations.
-- `surfaces`: bars on the outputs of a shell, and `--headless`.
-- `services`: `std/json`, `std/re`, `std/time`, `std/proc` and `kachel/niri`.
+- `surfaces`: bars and backgrounds on the outputs of a shell, and `--headless`.
+- `services`: `std/json`, `std/re`, `std/time`, `std/proc`, `std/fs` and `kachel/niri`.
 - `inspector`: `kachel inspect`, the requests of a running shell.
 - `tools`: `kachel render`, `kachel dump`, `kachel query`, `kachel bench` and hot reload.
 - `vectors`: `Vec2`, `Vec3` and `Vec4`: making, components, swizzles and operators.
@@ -652,21 +652,13 @@ end
 `assert(cond)` panics with `E0504` (`assertion failed: cond`) when `cond` is false; `panic(msg)` panics with `E0505`.
 A panic stops `kachel run` with exit code 101; `--json` prints one line of JSON with code, message, location and stack.
 
-```kachel check
-fn down(n: int): int
-  if n == 0 then 0 else down(n - 1) end
-end
-```
-
 A `test "name" ... end` block is not a function. `kachel test [--json] [--filter TEXT] [PATH]` runs each test whose name
 contains `TEXT`, alone, with its output captured; it prints `PASS`/`FAIL name` and `N passed, M failed`, and exits 1 on
 failure. `--json` gives
 `{"tests": [{"name", "file", "span", "status", "duration_ms", "panic", "output"}], "passed", "failed"}`.
 
 ```kachel check
-fn double(n: int): int
-  n * 2
-end
+fn double(n: int): int n * 2 end
 
 test "doubles two"
   assert(double(2) == 4)
@@ -682,7 +674,7 @@ bounds or `start > end`; `unwrap` of `None` or `Err` (E0505); `abs` of the small
 never panic.
 
 `sort(xs: [a]): [a] where ord a` and `min(a, b)`, `max(a, b): a where ord a` are built-ins; with vectors they work per component (`kachel doc guide vectors`).
-Reference: `kachel doc std/str`, `std/math`, `std/array`, `std/map`, `std/option` and `std/result`.
+Reference: `kachel doc std/str`, `std/math`, `std/array`, `std/map`, `std/option`, `std/result`, `std/color` and `kachel/material`.
 
 ## Components, elements and kachel render
 
@@ -736,7 +728,7 @@ end
 | `Box` | as `Row` | any, in a column; `place`, `x` and `y` place one freely |
 | `Popup`, `Panel` | the `surfaces` guide | any, a surface of its own |
 
-Every element takes the same optional props: `on_click`, `on_hover`, `on_key`, `id`; spacing, sizes and flex factors;
+Every element takes the same optional props: `on_click`, `on_hover`, `on_key`, `on_load`, `id`; spacing, sizes, flex factors;
 the inherited `color`, `size`, `weight` and `font`; `paint`, `radius`, `opacity`, transforms; and the blocks `hover`,
 `pressed`, `starting` and `exiting`. A button is a component on `Box`. No two elements of a surface share an `id`
 (W0015); a prop the element lacks is `E0306`. Looks: `kachel doc guide styles` (`Shader`, `Image`, `effect`, `font`).
@@ -761,10 +753,9 @@ are in the `tools` guide (`kachel doc guide tools`).
 
 ## State, derived values and bindings
 
-A component body may declare `state` and `derived` (ADR 0024). A `state` is written by a lambda of the body (an
-`on_click`, say); a `derived` value is computed and read-only. Both are statements directly in the body (`E0325`), and
-the body itself cannot write a state (`E0326`). A lambda that writes a state while an element prop, a `derived` value or
-a `for` key is computed fails with `E0510` at run time.
+A component body may declare `state` and `derived` (ADR 0024): a `state` is written by a lambda of the body (an `on_click`,
+say), a `derived` value is computed and read-only. Both are statements directly in the body (`E0325`); the body itself
+cannot write a state (`E0326`), and a lambda that writes one while a binding or a `for` key is computed fails with `E0510`.
 
 ```kachel check
 component Counter({start = 0})
@@ -777,12 +768,21 @@ component Counter({start = 0})
 end
 ```
 
+**Package state** (ADR 0090): `state` and `derived` at the top level, with `pub`, package or `local` visibility; every
+package that sees the name reads it, only its own package writes it, from its functions (`E0347`). A top-level `let` cannot
+read it (`E0348`: use `derived`), a shader cannot (`E0346`), and the type must be known (`E0317`). Each `test` starts fresh.
+
+```kachel check
+pub state dark = true
+pub derived name = if dark then "dark" else "light" end
+pub fn toggle() dark = not dark end
+```
+
 Every element prop is a binding: re-evaluated when what it reads changes; only what it feeds updates. `if`, `match` and
-`for` follow their selector and items: a branch is rebuilt on selection change; a `for` keeps unchanged items'
-instances.
+`for` follow their selector and items: a branch is rebuilt on selection change; a `for` keeps unchanged items' instances.
 
 `kachel render PATH --component NAME --state PATH.NAME=JSON` sets a `state` before the render; the path is the root
-component, then child instances (`Counter/Badge[0]`). A missing state or a value of the wrong type is `E0008` or `E0006`.
+component, then instances (`Counter/Badge[0]`) or a package (`theme`, `main`). Missing: `E0008`; wrong type: `E0006`.
 
 ## Calls, the stack limit and limits
 

@@ -995,3 +995,65 @@ fn references_of_a_standard_function_include_its_declaration_in_the_cache() {
     assert!(without.iter().all(|l| l["uri"] == json!(uri_of(&path))), "{without:?}");
     assert_eq!(client.shutdown().code(), Some(0));
 }
+
+#[test]
+fn package_state_is_known_to_the_editor() {
+    let dir = TempDir::new("package_state");
+    // Saved: the package `theme` with its pub state, a pub derived value, a state of the package and a local state.
+    let theme = "--- Whether the dark colors are used.\npub state dark = true\n\n\
+                 --- The name of the scheme in use.\npub derived name = if dark then \"dark\" else \"light\" end\n\n\
+                 state turns = 0\n\nlocal state hidden = 0\n\n\
+                 --- Turns the theme.\npub fn turn()\n  dark = not dark\n  turns += 1\nend\n";
+    let theme_path = dir.write("theme/theme.kl", theme);
+    // Unsaved: the entry point reads the pub state of `theme` in a function.
+    let saved = "import \"theme\"\n\npub fn main()\n  print(1)\nend\n";
+    let main_path = dir.write("main.kl", saved);
+    let text = "import \"theme\"\n\npub fn main()\n  print(1)\nend\n\nfn show(): bool\n  theme.dark\nend\n";
+    let mut client = Client::start(&dir.cache());
+    client.initialize(&[]);
+    client.open(&main_path, text, 1);
+    client.open(&theme_path, theme, 1);
+
+    // Hover on `theme.dark`: the keyword with the type, the doc comment and the package.
+    let hover = at_document(&mut client, "textDocument/hover", &main_path, at(text, "dark\nend"));
+    let hover = hover["contents"]["value"].as_str().unwrap_or_default().to_string();
+    assert!(hover.contains("```kachel\nstate dark: bool\n```"), "{hover}");
+    assert!(hover.contains("Whether the dark colors are used."), "{hover}");
+    assert!(hover.contains("*theme*"), "{hover}");
+
+    // Rename from the unsaved read: the declaration and the writes and reads of the other file, and the read here.
+    let params =
+        json!({"textDocument": {"uri": uri_of(&main_path)}, "position": at(text, "dark\nend"), "newName": "lit"});
+    let changes = client.request("textDocument/rename", params)["result"]["changes"].clone();
+    assert_eq!(changes.as_object().map(|c| c.len()), Some(2), "{changes}");
+    assert_eq!(changes[uri_of(&main_path)].as_array().map(|e| e.len()), Some(1), "{changes}");
+    let edits = changes[uri_of(&theme_path)].as_array().expect("the edits of the theme").clone();
+    assert_eq!(edits.len(), 4, "{changes}");
+    let declared = json!({"line": 1, "character": 10});
+    assert!(edits.iter().any(|e| e["range"]["start"] == declared), "{changes}");
+
+    // Completion after `theme.` in the unsaved text: the pub state and the pub derived value, not the rest of the package.
+    let typed = format!("{text}\nfn more(): bool\n  theme.\nend\n");
+    client.change(&main_path, &typed, 2);
+    let mut position = at(&typed, "theme.\nend");
+    position["character"] = json!(position["character"].as_u64().expect("a column") + "theme.".len() as u64);
+    let members = at_document(&mut client, "textDocument/completion", &main_path, position);
+    let items = members["items"].as_array().expect("a list").clone();
+    let labels: Vec<&str> = items.iter().map(|i| i["label"].as_str().unwrap_or_default()).collect();
+    assert!(labels.contains(&"dark") && labels.contains(&"name"), "{labels:?}");
+    assert!(!labels.contains(&"turns") && !labels.contains(&"hidden"), "only what is pub: {labels:?}");
+    let dark = items.iter().find(|i| i["label"] == "dark").expect("`dark`");
+    assert_eq!(dark["kind"], json!(6), "a variable: {dark}");
+    assert!(dark["detail"].as_str().is_some_and(|d| d.contains("state dark: bool")), "{dark}");
+
+    // The outline of the theme: state and derived values are variables (13), the function keeps its kind.
+    let response = client.request("textDocument/documentSymbol", json!({"textDocument": {"uri": uri_of(&theme_path)}}));
+    let names: Vec<(&str, i64)> = response["result"]
+        .as_array()
+        .expect("symbols")
+        .iter()
+        .map(|s| (s["name"].as_str().expect("a name"), s["kind"].as_i64().expect("a kind")))
+        .collect();
+    assert_eq!(names, vec![("dark", 13), ("name", 13), ("turns", 13), ("hidden", 13), ("turn", 12)], "{response}");
+    assert_eq!(client.shutdown().code(), Some(0));
+}

@@ -1,0 +1,73 @@
+# The first tree: the pictures are read before the shell answers, so the glides start at progress 0 and nothing waits.
+# `fade` starts at its `starting` opacity 0, `grow` at width 0 (its own width is 60), `other` at 0.5, and `bad` (a file
+# that is not a picture) glides as well: its failure is a picture that is done (ADR 0091).
+step:first #fade computed.opacity = 0.0
+step:first #fade animations[0].property = "opacity"
+step:first #fade animations[0].progress = 0.0
+step:first #fade waits_for_picture = absent
+step:first #grow bounds.w = 0.0
+step:first #grow animations[0].progress = 0.0
+step:first #other computed.opacity = 0.5
+step:first #other animations[0].progress = 0.0
+step:first #bad computed.opacity = 0.0
+step:first #bad animations[0].progress = 0.0
+step:first #swap animations = absent
+# `kfx` is a shader function (`glow`) as its effect, over a picture that is ready. Its starting effect has amount 0,
+# and the argument `amount` glides from 0 to 1 on a 400 ms motion: 0 at 0 ms, half way at 200 ms, 1 at the end.
+step:first #kfx effect.function = "glow"
+step:first #kfx effect.params.amount = 0.0
+step:first #kfx props.paint[0].Image.state = "ready"
+step:half #kfx effect.params.amount = 0.5
+step:done #kfx effect.params.amount = 1.0
+step:done #kfx animations = absent
+# Half of the 400 ms glides, 200 ms later: `grow` is half its width, `fade` and `bad` at half their opacity and `other`
+# at 0.75 of the way from 0.5 to 1.
+step:half #fade animations[0].progress = 0.5
+step:half #fade computed.opacity = 0.5
+step:half #grow animations[0].progress = 0.5
+step:half #grow bounds.w = 30.0
+step:half #other computed.opacity = 0.75
+step:half #bad computed.opacity = 0.5
+# After `settle` and `wait` every glide has ended and no node waits.
+step:done #fade computed.opacity = 1.0
+step:done #fade animations = absent
+step:done #grow bounds.w = 60.0
+step:done #grow animations = absent
+step:done #other computed.opacity = 1.0
+step:done #bad computed.opacity = 1.0
+step:done #bad animations = absent
+step:done #fade waits_for_picture = absent
+# The click puts a file that is not a picture into `swap`, which is there already: its picture changes, and no glide starts.
+step:clicked #swap props.paint[0].Image.file = "broken.jpg"
+step:clicked #swap props.paint[0].Image.state = "failed"
+step:clicked #swap animations = absent
+step:clicked #swap waits_for_picture = absent
+
+# `on_load` (M10, ADR 0091, #229): the handlers of the `Loads` element write into the state of their line, what they were
+# told and how often they were called, so the order in which the handlers run does not matter. At the first tree every
+# one has been called once with its outcome: `once` (a readable computed picture) ok, `two` (two good pictures) and
+# `mixed` (one good, one broken) once each, `bad_once` and `gone` with their reasons, `flip` and `steady` ok, `fixed` (a
+# literal picture) ok. `plain` (no picture) is never called.
+step:first #out-once props.text = "once: ok, 1 call(s)"
+step:first #out-bad props.text = "bad_once: err not a PNG, JPEG, WebP or SVG image, 1 call(s)"
+step:first #out-gone props.text = "gone: err the file is missing, 1 call(s)"
+step:first #out-two props.text = "two: ok, 1 call(s)"
+step:first #out-mixed props.text = "mixed: err not a PNG, JPEG, WebP or SVG image, 1 call(s)"
+step:first #out-flip props.text = "flip: ok, 1 call(s)"
+step:first #out-steady props.text = "steady: ok, 1 call(s)"
+step:first #out-fixed props.text = "fixed: ok, 1 call(s)"
+step:first #out-plain props.text = "plain: 0 call(s)"
+step:first #cycler props.paint[0].Image.state = "ready"
+step:done #out-once props.text = "once: ok, 1 call(s)"
+step:done #out-gone props.text = "gone: err the file is missing, 1 call(s)"
+step:done #out-mixed props.text = "mixed: err not a PNG, JPEG, WebP or SVG image, 1 call(s)"
+step:clicked #out-once props.text = "once: ok, 1 call(s)"
+# `flip` changes its path to a broken picture: its handler is called again with the reason.
+step:flip_tree #out-flip props.text = "flip: err not a PNG, JPEG, WebP or SVG image, 2 call(s)"
+step:flip_tree #flip props.paint[0].Image.state = "failed"
+# The change back to small.jpg (a path it had before) calls the handler again.
+step:flip_back_tree #out-flip props.text = "flip: ok, 3 call(s)"
+step:flip_back_tree #flip props.paint[0].Image.state = "ready"
+# `steady` is dimmed by its click: its handler is not called (still one call), and its opacity is 0.5 at once.
+step:steady_tree #out-steady props.text = "steady: ok, 1 call(s)"
+step:steady_tree #steady props.opacity = 0.5

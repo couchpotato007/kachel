@@ -1,0 +1,108 @@
+# The wallpaper picker of the example bar (M10-14, ADR 0091): a panel of thumbnails of `~/Pictures/Wallpapers` (here
+# `disk/home/user/Pictures/Wallpapers`), the themes, and the wallpaper behind every output. The layers of the background
+# are the children of the background's Box (`root.children[0]`): `wallpaper-N` by choice number N.
+#
+# 1. The panel opens: thumbnails of the three pictures and of `broken.jpg` (a picture by its name), none of `notes.txt`.
+#    No thumbnail is marked (a border of 0 px), and `pick-mocha` is the chosen theme.
+step:open_tree #thumbnail-blue.webp props.paint[1].Image.state = "ready"
+step:open_tree #thumbnail-broken.jpg props.paint[1].Image.state = "failed"
+step:open_tree #thumbnail-purple.jpg props.paint[1].Image.state = "ready"
+step:open_tree #thumbnail-red.png props.paint[1].Image.state = "ready"
+step:open_tree #thumbnail-notes.txt . = absent
+step:open_tree #picker-hint . = absent
+step:open_tree #picker-problem . = absent
+step:open_tree #thumbnail-blue.webp props.paint[2].Border[0] = 0.0
+step:open_tree #thumbnail-purple.jpg props.paint[2].Border[0] = 0.0
+step:open_tree #thumbnail-red.png props.paint[2].Border[0] = 0.0
+step:open_tree . surfaces.panel-1.root.children[0].children[0].children[1].children[0].props.paint[0].Fill = "#cba6f7ff"
+step:open_tree . surfaces.panel-1.root.children[0].children[0].children[0].children[0].props.paint[0].Fill = "#313244ff"
+step:open_wallpaper . state.layers = []
+step:open_wallpaper . state.shown = 0
+step:open_theme . state.source = "Catppuccin"
+step:open_theme . state.flavor = "Mocha"
+step:open_theme . state.dark = true
+
+# The accent row shows with Catppuccin: a swatch per accent, `accent-NAME`. The accent is Mauve, which has a border of
+# 3 px; Red and Peach have none. A click on the Peach swatch chooses Peach, and the picker stays (its size is the same).
+step:accent_tree #accent-Mauve props.paint[1].Border[0] = 3.0
+step:accent_tree #accent-Peach props.paint[1].Border[0] = 0.0
+step:accent_tree #accent-Red props.paint[1].Border[0] = 0.0
+step:peach_tree #accent-Peach props.paint[1].Border[0] = 3.0
+step:peach_tree #accent-Mauve props.paint[1].Border[0] = 0.0
+step:peach_theme . state.accent = "Peach"
+
+# 2. The first choice (blue.webp) at 0 ms: its layer is on top with opacity 0, and the theme is Material with the
+#    scheme of the picture (the colors are already there). At 250 ms the fade runs, at 500 ms it is at 1 and nothing
+#    runs. Both outputs have the layer.
+step:blue_0_bg . surfaces.background-DP-1.root.children[0].children[0].id = "wallpaper-1"
+step:blue_0_bg . surfaces.background-DP-1.root.children[0].children[0].computed.opacity = 0.0
+step:blue_0_theme . state.source = "Material"
+step:blue_0_theme . state.dark = true
+step:blue_0_tree #thumbnail-blue.webp props.paint[2].Border[0] = 3.0
+step:blue_250_bg . surfaces.background-DP-1.root.children[0].children[0].animations[0].progress = 0.5
+step:blue_500_bg . surfaces.background-DP-1.root.children[0].children[0].computed.opacity = 1.0
+step:blue_500_bg . surfaces.background-DP-1.root.children[0].children[0].animations = absent
+step:blue_500_bg . surfaces.background-DP-1.root.children[1] = absent
+step:blue_500_out . surfaces.background-HDMI-A-1.root.children[0].children[0].id = "wallpaper-1"
+step:blue_500_out . surfaces.background-HDMI-A-1.root.children[0].children[0].computed.opacity = 1.0
+step:blue_500_tree #thumbnail-blue.webp props.paint[2].Border[0] = 3.0
+step:blue_500_tree #thumbnail-purple.jpg props.paint[2].Border[0] = 0.0
+step:blue_500_tree #thumbnail-red.png props.paint[2].Border[0] = 0.0
+step:blue_500_tree #thumbnail-broken.jpg props.paint[2].Border[0] = 0.0
+
+# 3. The second choice (purple.jpg): its layer fades in on top, the first one stays at opacity 1 meanwhile; the
+#    opacity grows from 100 to 400 ms, and after 500 ms only the new layer is left.
+step:purple_100_bg . surfaces.background-DP-1.root.children[0].children[1].id = "wallpaper-2"
+step:purple_100_bg . surfaces.background-DP-1.root.children[0].children[0].computed.opacity = 1.0
+step:purple_100_bg . surfaces.background-DP-1.root.children[0].children[1].computed.opacity = 0.1339
+step:purple_200_bg . surfaces.background-DP-1.root.children[0].children[1].computed.opacity = 0.6136
+step:purple_200_bg . surfaces.background-DP-1.root.children[0].children[0].computed.opacity = 1.0
+step:purple_300_bg . surfaces.background-DP-1.root.children[0].children[1].computed.opacity = 0.876
+step:purple_300_bg . surfaces.background-DP-1.root.children[0].children[0].computed.opacity = 1.0
+step:purple_400_bg . surfaces.background-DP-1.root.children[0].children[1].computed.opacity = 0.9753
+step:purple_400_bg . surfaces.background-DP-1.root.children[0].children[0].computed.opacity = 1.0
+step:purple_500_bg . surfaces.background-DP-1.root.children[0].children[0].id = "wallpaper-2"
+step:purple_500_bg . surfaces.background-DP-1.root.children[0].children[0].computed.opacity = 1.0
+step:purple_500_bg . surfaces.background-DP-1.root.children[0].children[0].animations = absent
+step:purple_500_bg . surfaces.background-DP-1.root.children[1] = absent
+step:purple_500_theme . state.source = "Material"
+
+# 4. Two clicks one after another (red.png, then blue.webp) with no time between: the last one is shown at the end,
+#    and one layer is left.
+step:double_bg . surfaces.background-DP-1.root.children[0].children[0].id = "wallpaper-4"
+step:double_bg . surfaces.background-DP-1.root.children[0].children[1] = absent
+step:double_wallpaper . state.layers = [{"number":4,"path":"~/Pictures/Wallpapers/blue.webp"}]
+step:double_wallpaper . state.shown = 4
+
+# 5. The broken picture: the layers, `shown` and the colors stay; the picker names the file and the reason.
+step:broken_wallpaper . state.problem = "broken.jpg cannot be used: not a PNG, JPEG, WebP or SVG image"
+step:broken_wallpaper . state.shown = 4
+step:broken_wallpaper . state.layers = [{"number":4,"path":"~/Pictures/Wallpapers/blue.webp"}]
+step:broken_bg . surfaces.background-DP-1.root.children[0].children[0].id = "wallpaper-4"
+step:broken_tree . surfaces.panel-3.root.children[0].children[2].children[0].props.text = "broken.jpg cannot be used: not a PNG, JPEG, WebP or SVG image"
+step:broken_tree #thumbnail-broken.jpg props.paint[1].Image.state = "failed"
+step:broken_tree #thumbnail-blue.webp props.paint[2].Border[0] = 3.0
+
+# 6. A good choice (red.png) afterwards clears the problem: the note is gone and red.png is marked.
+step:red_wallpaper . state.problem = ""
+step:red_wallpaper . derived.current = "~/Pictures/Wallpapers/red.png"
+step:red_tree #picker-problem . = absent
+step:red_tree #thumbnail-red.png props.paint[2].Border[0] = 3.0
+step:red_tree #thumbnail-blue.webp props.paint[2].Border[0] = 0.0
+
+# 7. The themes: Mocha, Frappe, the dark flag and the Material scheme again; the wallpaper stays.
+step:mocha_theme . state.source = "Catppuccin"
+step:mocha_theme . state.flavor = "Mocha"
+step:frappe_theme . state.flavor = "Frappe"
+step:dark_theme . state.dark = false
+step:material_theme . state.source = "Material"
+step:material_wallpaper . derived.current = "~/Pictures/Wallpapers/red.png"
+
+# Material has no accent row: the swatches are gone.
+step:material_tree #accent-Peach . = absent
+step:material_tree #accent-Mauve . = absent
+
+# 8. The choice as a record: the 6 frames are a PNG strip (`choice.png`, looked at). After it the fade runs on, and
+#    the blue picture (number 8) is the only layer left.
+step:choice_bg . surfaces.background-DP-1.root.children[0].children[0].id = "wallpaper-8"
+step:choice_bg . surfaces.background-DP-1.root.children[0].children[1] = absent

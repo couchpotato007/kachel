@@ -9,8 +9,8 @@ use std::path::{Component, Path, PathBuf};
 use std::rc::Rc;
 
 use kachel_ir::{
-    owned_bool, owned_record, owned_str, FileEvent, FnId, Owned, Panic, Program, Runtime, SurfaceEvent, SurfaceRequest,
-    ROOT_OWNER,
+    load_argument, owned_bool, owned_record, owned_str, FileEvent, FnId, Owned, Panic, Program, Runtime, SurfaceEvent,
+    SurfaceRequest, ROOT_OWNER,
 };
 use kachel_render::{Frame, RenderError};
 use serde_json::{json, Value as Json};
@@ -26,9 +26,10 @@ use crate::motion::FRAME_MS;
 use crate::reload::{Carry, Check, Reload, QUIET_MS};
 use crate::{scene, Tree};
 
-/// One open bar as the snapshot of a run shows it (ADR 0030): its output, the number of frames rendered for it, its scene (as
-/// `kachel render` writes it, with `frames`), and its last frame.
+/// One open bar as the snapshot of a run shows it (ADR 0030): its name, its output, the number of frames rendered for
+/// it, its scene (as `kachel render` writes it, with `frames`), and its last frame.
 pub struct SurfaceView {
+    pub name: String,
     pub output: String,
     pub frames: u64,
     pub scene: Json,
@@ -116,6 +117,9 @@ fn key_record(press: &KeyPress) -> Owned {
     ])
 }
 
+/// How often a frame looks for `on_load` handlers, as one may show another picture that is ready.
+const LOAD_ROUNDS: usize = 16;
+
 impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
     /// A shell of `program` on `runtime`, presented on `backend` from the thread of the program.
     pub fn new(runtime: &'s mut Runtime<'a>, program: &'a Program, backend: B) -> Self {
@@ -125,8 +129,10 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
     /// A shell of `program` on `runtime`, shown by `render`. The runtime takes the surfaces of `shell.bar` from now on.
     pub fn on(runtime: &'s mut Runtime<'a>, program: &'a Program, render: Render<B>) -> Self {
         runtime.enable_surfaces();
+        let tree = Tree::new(runtime, program);
+        tree.read_pictures_by_need();
         Shell {
-            tree: Tree::new(runtime, program),
+            tree,
             render,
             generation: 1,
             later: Vec::new(),
@@ -294,17 +300,20 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
     }
 
     /// On a fake clock the loop waits for the pictures that the worker reads (#177): each is waited for, settled and
-    /// drawn before the next thing runs, so that the inspector sees the same pictures on every run. A picture that the
+    /// drawn before the next thing runs, so that the inspector sees the same pictures on every run. The colors of
+    /// `kachel/material` are waited for as well (ADR 0092). A picture that the
     /// texture size changed is drawn too. A real clock does not wait.
-    fn await_pictures(&mut self) {
+    pub(crate) fn await_pictures(&mut self) {
         if !self.tree.runtime().is_fake() {
             return;
         }
         loop {
             let changed = std::mem::take(&mut self.pictures_changed);
-            if !changed && !self.tree.images_loading() {
+            let colors = self.tree.runtime().colors_loading();
+            if !changed && !colors && !self.tree.images_loading() {
                 break;
             }
+            self.tree.runtime().wait_colors();
             self.tree.wait_pictures();
             self.tree.settle();
             self.frame();
@@ -327,7 +336,13 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             .filter_map(|mut surface| {
                 let frame = surface.frame.take()?;
                 let scene = self.scene_of(&surface);
-                Some(SurfaceView { output: surface.desc.output, frames: surface.frames, scene, frame })
+                Some(SurfaceView {
+                    name: surface.name.clone(),
+                    output: surface.desc.output,
+                    frames: surface.frames,
+                    scene,
+                    frame,
+                })
             })
             .collect())
     }
@@ -384,6 +399,12 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
                     self.bars.push((bar, scope));
                     let (width, height, scale) = (width as f32, height as f32, scale as f32);
                     self.changes.push(BarChange::Open { bar, output, anchor, width, height, scale });
+                }
+                SurfaceEvent::Fit { id: bar, width, height, scale } => {
+                    if self.bars.iter().any(|(open, _)| *open == bar) {
+                        let (width, height, scale) = (width as f32, height as f32, scale as f32);
+                        self.changes.push(BarChange::Fit { bar, width, height, scale });
+                    }
                 }
                 SurfaceEvent::Close(bar) => {
                     if self.remove_bar(bar) {
@@ -465,7 +486,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
                 continue;
             }
             let computed = self.tree.computed_picture_paths();
-            if let Some(path_as_written) = computed.iter().find(|p| lexical(&root.join(p)) == path) {
+            if let Some(path_as_written) = computed.iter().find(|p| lexical(&self.tree.picture_file(p)) == path) {
                 self.tree.reread_picture(path_as_written);
             }
         }
@@ -473,7 +494,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             .tree
             .computed_picture_paths()
             .iter()
-            .filter_map(|p| root.join(p).parent().map(Path::to_path_buf))
+            .filter_map(|p| self.tree.picture_file(p).parent().map(Path::to_path_buf))
             .collect();
         self.tree.runtime().watch_extra(&dirs);
     }
@@ -492,9 +513,30 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
                 self.apply_texture_limit(limit);
             }
         }
+        self.tell_loaded();
         self.commit();
         self.render.frame();
         self.receive();
+    }
+
+    /// Calls the `on_load` handlers whose pictures are ready or failed (ADR 0091), before the frame that shows the pictures: what
+    /// a handler changes is in the same frame. A handler may show another picture that is there already, so it is looked again,
+    /// but not without end.
+    fn tell_loaded(&mut self) {
+        for _ in 0..LOAD_ROUNDS {
+            let due = self.tree.loads_due();
+            if due.is_empty() {
+                return;
+            }
+            for (birth, handler, outcome) in due {
+                if self.tree.lives(birth) {
+                    let outcome = load_argument(&handler, outcome);
+                    // A panic is reported by the transaction; the run goes on.
+                    drop(self.run_closure(&handler, vec![outcome]));
+                }
+            }
+            self.tree.settle();
+        }
     }
 
     /// Tells the render side what changed since the last commit: the time and the outputs, the bars, and the trees with
@@ -546,6 +588,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             ToProgram::Event(event) => drop(self.deliver(event)),
             ToProgram::Outputs(outputs) => self.tree.runtime().set_outputs(outputs),
             ToProgram::TextureLimit(limit) => self.apply_texture_limit(limit),
+            ToProgram::Pictures(wants) => self.tree.need_pictures(&wants),
             ToProgram::Opened => self.first_surface_opened(),
             ToProgram::Refused(bar) => {
                 self.refused += 1;

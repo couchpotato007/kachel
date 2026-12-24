@@ -1,7 +1,7 @@
-//! Decodes the files of `Image` paints: PNG pixels, or an SVG with its natural size (M7, ADR 0079). The format is found
-//! from the content, not the name.
+//! Decodes the files of `Image` paints: the pixels of a PNG, JPEG or WebP, or an SVG with its natural size (M7, ADR 0079,
+//! ADR 0091). The format is found from the content, not the name.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 use std::hash::{Hash, Hasher};
 use std::io;
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -9,10 +9,17 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicUsize;
 use std::sync::Arc;
 
+mod formats;
 mod rasterizer;
 mod worker;
 pub use rasterizer::{RasterTask, Rastered};
 pub use worker::{Done, ReadPath, Task, Worker};
+
+mod need;
+pub use need::Need;
+
+mod places;
+pub use places::Places;
 
 use resvg::{tiny_skia, usvg};
 
@@ -22,6 +29,9 @@ use resvg::{tiny_skia, usvg};
 pub struct Picture {
     pub width: u32,
     pub height: u32,
+    /// The size of the picture in its file. It is larger than `width` x `height` when the picture is kept smaller because it
+    /// is shown small (`Need`, ADR 0091); `fit` and `slice` count in these pixels.
+    pub full: (u32, u32),
     pub pixels: Vec<u8>,
     pub hash: u64,
     /// The mip levels below the picture (`mip_levels_below`), made by the worker of a computed picture (M7-12). Empty
@@ -39,7 +49,7 @@ impl PartialEq for Picture {
 
 impl Eq for Picture {}
 
-/// A file of an `Image` paint, by its content: PNG pixels, or an SVG parsed with its natural size (#176).
+/// A file of an `Image` paint, by its content: the pixels of a PNG, JPEG or WebP, or an SVG parsed with its natural size (#176).
 #[derive(Debug, Clone, PartialEq)]
 pub enum Source {
     Raster(Arc<Picture>),
@@ -100,17 +110,37 @@ impl PartialEq for Vector {
 
 const PNG_SIGNATURE: &[u8] = &[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
 
-/// Decodes a file from its content: a PNG, or an SVG when the text starts with `<` (after white space and a byte order
-/// mark). Anything else is "not a PNG or SVG image". The name of the file is not looked at.
+/// What a file is that no decoder takes.
+const UNKNOWN_FORMAT: &str = "not a PNG, JPEG, WebP or SVG image";
+
+/// Decodes a file from its content: a PNG, a JPEG, a WebP, or an SVG when the text starts with `<` (after white space and
+/// a byte order mark). Anything else is `UNKNOWN_FORMAT`. The name of the file is not looked at.
 pub fn decode(bytes: &[u8]) -> Result<Source, String> {
+    let mut source = decode_unhashed(bytes)?;
+    if let Source::Raster(picture) = &mut source {
+        if let Some(made) = Arc::get_mut(picture) {
+            made.hash = pixel_hash(made);
+        }
+    }
+    Ok(source)
+}
+
+/// `decode`, with the hash of a raster still to be made.
+fn decode_unhashed(bytes: &[u8]) -> Result<Source, String> {
     if bytes.starts_with(PNG_SIGNATURE) {
-        return decode_png(bytes).map(|p| Source::Raster(Arc::new(p)));
+        return decode_png_unhashed(bytes).map(|p| Source::Raster(Arc::new(p)));
+    }
+    if formats::is_jpeg(bytes) {
+        return formats::decode_jpeg(bytes).map(|p| Source::Raster(Arc::new(p)));
+    }
+    if formats::is_webp(bytes) {
+        return formats::decode_webp(bytes).map(|p| Source::Raster(Arc::new(p)));
     }
     let text = bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(bytes);
     if text.iter().find(|b| !b.is_ascii_whitespace()) == Some(&b'<') {
         return Vector::parse(bytes).map(|v| Source::Vector(Arc::new(v)));
     }
-    Err("not a PNG or SVG image".to_string())
+    Err(UNKNOWN_FORMAT.to_string())
 }
 
 /// Decodes a picture from its bytes. Every PNG colour type and bit depth is read: low bit depths and palettes are expanded,
@@ -118,6 +148,12 @@ pub fn decode(bytes: &[u8]) -> Result<Source, String> {
 /// Anything else is an error: "not a PNG image" when the signature is missing, "broken PNG image" with the reason when the
 /// file is cut short or corrupt.
 pub fn decode_png(bytes: &[u8]) -> Result<Picture, String> {
+    let mut picture = decode_png_unhashed(bytes)?;
+    picture.hash = pixel_hash(&picture);
+    Ok(picture)
+}
+
+fn decode_png_unhashed(bytes: &[u8]) -> Result<Picture, String> {
     if !bytes.starts_with(PNG_SIGNATURE) {
         return Err("not a PNG image".to_string());
     }
@@ -142,13 +178,24 @@ pub fn decode_png(bytes: &[u8]) -> Result<Picture, String> {
         png::ColorType::Grayscale => buf.iter().flat_map(|&g| premultiply(g, g, g, 255)).collect(),
         png::ColorType::Indexed => return Err(broken("the palette was not expanded".to_string())),
     };
-    Ok(picture(width, height, pixels))
+    Ok(unhashed(width, height, pixels))
 }
 
 /// A picture of these pixels, with the hash of its size and pixels.
 fn picture(width: u32, height: u32, pixels: Vec<u8>) -> Picture {
-    let hash = hash_of(&(width, height, &pixels));
-    Picture { width, height, pixels, hash, mips: Vec::new() }
+    let mut picture = unhashed(width, height, pixels);
+    picture.hash = pixel_hash(&picture);
+    picture
+}
+
+/// A picture of these pixels whose hash is still to be made: a decoder gives one, since a large picture may be made smaller
+/// first.
+fn unhashed(width: u32, height: u32, pixels: Vec<u8>) -> Picture {
+    Picture { width, height, full: (width, height), pixels, hash: 0, mips: Vec::new() }
+}
+
+fn pixel_hash(picture: &Picture) -> u64 {
+    hash_of(&(picture.width, picture.height, &picture.pixels))
 }
 
 /// The mip levels of a picture of `width` x `height` pixels, premultiplied RGBA8 (`pixels`): the picture itself, then
@@ -167,28 +214,34 @@ pub fn mip_levels_below(width: u32, height: u32, pixels: &[u8]) -> Vec<(u32, u32
     let mut levels: Vec<(u32, u32, Vec<u8>)> = Vec::new();
     let (mut w, mut h) = (width, height);
     while !(w == 1 && h == 1) {
-        let (nw, nh) = ((w / 2).max(1), (h / 2).max(1));
         let src: &[u8] = levels.last().map_or(pixels, |(_, _, src)| src);
-        let mut out = Vec::with_capacity((nw * nh * 4) as usize);
-        for y in 0..nh {
-            for x in 0..nw {
-                let xs = [2 * x, (2 * x + 1).min(w - 1)];
-                let ys = [2 * y, (2 * y + 1).min(h - 1)];
-                for channel in 0..4 {
-                    let mut sum = 0u32;
-                    for sy in ys {
-                        for sx in xs {
-                            sum += u32::from(src[((sy * w + sx) * 4 + channel) as usize]);
-                        }
-                    }
-                    out.push(((sum + 2) / 4) as u8);
-                }
-            }
-        }
-        levels.push((nw, nh, out));
-        (w, h) = (nw, nh);
+        let level = halved(w, h, src);
+        (w, h) = (level.0, level.1);
+        levels.push(level);
     }
     levels
+}
+
+/// The next mip level of `src`, a picture of `w` x `h` pixels.
+fn halved(w: u32, h: u32, src: &[u8]) -> (u32, u32, Vec<u8>) {
+    let (nw, nh) = ((w / 2).max(1), (h / 2).max(1));
+    let mut out = Vec::with_capacity((nw * nh * 4) as usize);
+    for y in 0..nh {
+        for x in 0..nw {
+            let xs = [2 * x, (2 * x + 1).min(w - 1)];
+            let ys = [2 * y, (2 * y + 1).min(h - 1)];
+            for channel in 0..4 {
+                let mut sum = 0u32;
+                for sy in ys {
+                    for sx in xs {
+                        sum += u32::from(src[((sy * w + sx) * 4 + channel) as usize]);
+                    }
+                }
+                out.push(((sum + 2) / 4) as u8);
+            }
+        }
+    }
+    (nw, nh, out)
 }
 
 fn hash_of<T: Hash + ?Sized>(value: &T) -> u64 {
@@ -201,7 +254,53 @@ fn hash_of<T: Hash + ?Sized>(value: &T) -> u64 {
 /// absolute path as it is). The reason it cannot be used is the message: "the file is missing", the read error, or what
 /// `decode` says.
 pub fn read(root: &Path, path: &str) -> Result<Source, String> {
-    let file = std::fs::File::open(root.join(path)).map_err(|e| match e.kind() {
+    decode(&read_bytes(&root.join(path))?)
+}
+
+/// The pixels (premultiplied RGBA) of a small copy of the picture in `file`, no side longer than `side`: enough to tell
+/// its colors. The error is as for `read`.
+pub fn read_small(file: &Path, side: u32) -> Result<Vec<u8>, String> {
+    match decode_unhashed(&read_bytes(file)?)? {
+        Source::Raster(picture) => {
+            let picture = Arc::try_unwrap(picture).unwrap_or_else(|shared| (*shared).clone());
+            let (mut w, mut h, mut pixels) = (picture.width, picture.height, picture.pixels);
+            while w.max(h) > side {
+                (w, h, pixels) = halved(w, h, &pixels);
+            }
+            Ok(pixels)
+        }
+        Source::Vector(vector) => {
+            let scale = side as f32 / vector.width.max(vector.height);
+            let at = |length: f32| ((length * scale).round() as u32).clamp(1, side);
+            let small = vector.raster(at(vector.width), at(vector.height));
+            small.map(|picture| picture.pixels).ok_or_else(|| "the SVG cannot be drawn".to_string())
+        }
+    }
+}
+
+/// `read` of `file` for a picture that is shown as `need` says, with its mip levels: one that is much too large is kept as the
+/// smallest of its mip levels that is enough, so it is drawn as the whole picture would be.
+pub(crate) fn read_for(file: &Path, need: Need) -> Result<Source, String> {
+    let mut source = decode_unhashed(&read_bytes(file)?)?;
+    // The picture was just decoded, so nothing else holds it.
+    if let Source::Raster(picture) = &mut source {
+        if let Some(made) = Arc::get_mut(picture) {
+            loop {
+                let next = ((made.width / 2).max(1), (made.height / 2).max(1));
+                if next == (made.width, made.height) || !need.is_met(made.full, next) {
+                    break;
+                }
+                (made.width, made.height, made.pixels) = halved(made.width, made.height, &made.pixels);
+            }
+            made.mips = mip_levels_below(made.width, made.height, &made.pixels);
+            made.hash = pixel_hash(made);
+        }
+    }
+    Ok(source)
+}
+
+fn read_bytes(file: &Path) -> Result<Vec<u8>, String> {
+    let file = std::fs::File::open(file).map_err(|e| match e.kind() {
         io::ErrorKind::NotFound => "the file is missing".to_string(),
         _ => format!("the file cannot be read: {e}"),
     })?;
@@ -212,7 +311,7 @@ pub fn read(root: &Path, path: &str) -> Result<Source, String> {
     if bytes.len() as u64 > MAX_FILE_BYTES {
         return Err(format!("the file is larger than {} MiB", MAX_FILE_BYTES >> 20));
     }
-    decode(&bytes)
+    Ok(bytes)
 }
 
 /// The largest file an image is read from: 64 MiB. A larger one is an error of the picture, not a read without end.
@@ -265,12 +364,20 @@ impl Fit {
     }
 }
 
+/// A read whose result the loader waits for.
+struct Asked {
+    /// The number of the read.
+    number: u64,
+    /// The file changed since the read was asked for: it is read again after the result (M7-12).
+    again: bool,
+}
+
 /// The pictures of a running program, by the path as written in `Image(PATH)` (#175). The fixed paths are the pictures
-/// the checker read and are ready at once. A computed path is read by the worker thread on its first request, one at a
-/// time (#177): the request gives `Loading`, and the result is taken with `take_loaded`, which the program makes after
-/// the worker wakes its loop. Nothing is freed yet.
+/// the checker read and are ready at once. A computed path is read by the worker (#177): the first request gives `Loading`,
+/// and the result is taken with `take_loaded`, which the program makes after the worker wakes its loop. In a shell the
+/// read waits until a frame has said how large the picture is shown (`need`, ADR 0091).
 pub struct Images {
-    root: PathBuf,
+    places: Places,
     /// The largest side of a texture the device has, once the render side knows it (`set_texture_limit`).
     texture_limit: Option<u32>,
     pictures: HashMap<String, State>,
@@ -278,22 +385,67 @@ pub struct Images {
     fixed: BTreeMap<String, Source>,
     /// The worker that reads the computed paths; it has no thread until the first read.
     worker: Worker<ReadPath>,
-    /// The computed paths whose result the loader waits for: asked for the first time, or read again after a change of
-    /// their file (M7-12). A result for a path that is not in it is a duplicate, and is dropped.
-    asked: HashSet<String>,
+    /// The computed paths whose result the loader waits for. A path is read once at a time, also with several threads: what
+    /// is asked meanwhile is read after the result. A result for a path that was freed since is dropped.
+    asked: HashMap<String, Asked>,
+    /// The number of the last read.
+    reads: u64,
+    /// Whether a first read waits for `need`. Off, a picture is read whole when it is first asked for.
+    by_need: bool,
+    /// How large the computed pictures are shown, by path: the most that was said while the picture is held.
+    needs: HashMap<String, Need>,
 }
+
+/// How many pictures are decoded at a time (ADR 0091), on a machine with enough cores. Each holds its whole pixels until it
+/// is made smaller.
+const DECODERS: usize = 4;
 
 impl Images {
     /// The loader of the project at `root`, with the pictures the checker read for the fixed paths.
     pub fn new(root: PathBuf, fixed: &BTreeMap<String, Source>) -> Images {
         let pictures = fixed.iter().map(|(path, source)| (path.clone(), State::Ready(source.clone()))).collect();
         Images {
-            root,
+            places: Places::of(root),
             texture_limit: None,
             pictures,
             fixed: fixed.clone(),
-            worker: Worker::new(),
-            asked: HashSet::new(),
+            worker: Worker::with_threads(DECODERS.min(std::thread::available_parallelism().map_or(1, usize::from))),
+            asked: HashMap::new(),
+            reads: 0,
+            by_need: false,
+            needs: HashMap::new(),
+        }
+    }
+
+    /// The places of a run, whose files may be fakes.
+    pub fn set_places(&mut self, places: Places) {
+        self.places = places;
+    }
+
+    /// From now on a computed picture is read when `need` says how large it is shown, not when it is first asked for.
+    pub fn read_by_need(&mut self) {
+        self.by_need = true;
+    }
+
+    /// A frame shows the computed picture at `path` as large as `need`. The first time it is read; later it is read again
+    /// when the picture that is held is too small, and that one stays until the new one is ready.
+    pub fn need(&mut self, path: &str, need: Need) {
+        if self.fixed.contains_key(path) {
+            return;
+        }
+        let Some(state) = self.pictures.get(path) else {
+            return;
+        };
+        let most = self.needs.get(path).map_or(need, |known| known.most(need));
+        let read = match state {
+            State::Loading => true,
+            State::Ready(Source::Raster(p)) => !most.is_met(p.full, (p.width, p.height)),
+            State::Ready(Source::Vector(_)) | State::Failed(_) => false,
+        };
+        self.needs.insert(path.to_string(), most);
+        // A read in flight may be for a smaller size: the frame that shows its picture says the need again.
+        if read && !self.asked.contains_key(path) {
+            self.request(path);
         }
     }
 
@@ -315,20 +467,45 @@ impl Images {
             return state;
         }
         self.pictures.insert(path.to_string(), State::Loading);
-        self.request(path);
+        if !self.by_need {
+            self.request(path);
+        }
         State::Loading
+    }
+
+    /// Whether the picture at `path` can be shown, or why not. None while it is not known yet; nothing is asked for.
+    pub fn outcome(&self, path: &str) -> Option<Result<(), String>> {
+        match self.pictures.get(path) {
+            Some(State::Ready(_)) => Some(Ok(())),
+            Some(State::Failed(reason)) => Some(Err(reason.clone())),
+            Some(State::Loading) => None,
+            None => self.fixed.contains_key(path).then_some(Ok(())),
+        }
     }
 
     /// Asks the worker for the file of `path`, and waits for its result.
     fn request(&mut self, path: &str) {
-        self.asked.insert(path.to_string());
-        self.worker.request(ReadPath { root: self.root.clone(), path: path.to_string() });
+        self.reads += 1;
+        self.asked.insert(path.to_string(), Asked { number: self.reads, again: false });
+        let need = self.needs.get(path).copied().unwrap_or(Need::WHOLE);
+        self.worker.request(ReadPath {
+            file: self.places.file(path),
+            path: path.to_string(),
+            need,
+            number: self.reads,
+        });
     }
 
     /// Reads the file of the computed `path` again, as its file changed (M7-12). A picture that is shown stays shown
     /// until the new one is there: its state is not `Loading` in between. A fixed or unknown path is not read.
     pub fn reread(&mut self, path: &str) {
-        if self.pictures.contains_key(path) && !self.fixed.contains_key(path) {
+        if self.fixed.contains_key(path) || !self.pictures.contains_key(path) {
+            return;
+        }
+        if let Some(asked) = self.asked.get_mut(path) {
+            asked.again = true;
+        } else if self.pictures[path] != State::Loading {
+            // One that is loading and not asked for waits for `need`, and is read then.
             self.request(path);
         }
     }
@@ -338,8 +515,11 @@ impl Images {
     pub fn take_loaded(&mut self) -> Vec<Loaded> {
         let mut loaded = Vec::new();
         for done in self.worker.take_done() {
-            if !self.asked.remove(&done.path) {
+            if self.asked.get(&done.path).is_none_or(|asked| asked.number != done.number) {
                 continue;
+            }
+            if self.asked.remove(&done.path).is_some_and(|asked| asked.again) {
+                self.request(&done.path);
             }
             let Some(state) = self.pictures.get_mut(&done.path) else {
                 continue;
@@ -361,9 +541,14 @@ impl Images {
         loaded
     }
 
-    /// The root of the project: the computed paths are relative to it, unless they are absolute.
+    /// The file of the computed picture at `path`.
+    pub fn file(&self, path: &str) -> PathBuf {
+        self.places.file(path)
+    }
+
+    /// The root of the project.
     pub fn root(&self) -> &Path {
-        &self.root
+        &self.places.root
     }
 
     /// The fixed paths, as written in the program.
@@ -433,12 +618,13 @@ impl Images {
     pub fn release(&mut self, keep: impl Fn(&str) -> bool) {
         self.pictures.retain(|path, _| keep(path));
         self.worker.retain(|job| keep(&job.path));
-        self.asked.retain(|path| keep(path));
+        self.asked.retain(|path, _| keep(path));
+        self.needs.retain(|path, _| keep(path));
     }
 
-    /// Whether a picture is being read.
+    /// Whether a picture is being read. One that waits for `need` is not: no frame shows it yet.
     pub fn loading(&self) -> bool {
-        self.pictures.values().any(|state| *state == State::Loading)
+        !self.asked.is_empty()
     }
 
     /// Waits until the worker has a result for the program, if a picture is being read (`take_loaded` takes it).
@@ -558,8 +744,8 @@ mod tests {
 
     #[test]
     fn a_file_that_is_not_png_is_refused() {
-        assert_eq!(decode(b"GIF89a....").unwrap_err(), "not a PNG or SVG image");
-        assert_eq!(decode(&[]).unwrap_err(), "not a PNG or SVG image");
+        assert_eq!(decode(b"GIF89a....").unwrap_err(), UNKNOWN_FORMAT);
+        assert_eq!(decode(&[]).unwrap_err(), UNKNOWN_FORMAT);
     }
 
     #[test]
@@ -613,7 +799,8 @@ mod tests {
     /// read is not carried (the next generation reads it again).
     #[test]
     fn a_carried_picture_is_ready_at_once_and_a_loading_one_is_not() {
-        let picture = Picture { width: 1, height: 1, pixels: vec![1, 2, 3, 4], hash: 7, mips: Vec::new() };
+        let picture =
+            Picture { width: 1, height: 1, full: (1, 1), pixels: vec![1, 2, 3, 4], hash: 7, mips: Vec::new() };
         let mut images = Images::new(PathBuf::from("/nonexistent-kachel-root"), &BTreeMap::new());
         images.carry(vec![("shown.png".to_string(), State::Ready(Source::Raster(Arc::new(picture.clone()))))]);
         match images.get("shown.png") {
@@ -742,9 +929,10 @@ mod tests {
     /// A picture is equal to another of the same size and hash: its pixels and its levels are not compared (M7-12).
     #[test]
     fn a_picture_is_equal_by_its_size_and_hash_only() {
-        let made = Picture { width: 2, height: 1, pixels: vec![1; 8], hash: 5, mips: Vec::new() };
-        let same_hash = Picture { width: 2, height: 1, pixels: vec![9; 8], hash: 5, mips: vec![(1, 1, vec![0; 4])] };
-        let other_hash = Picture { width: 2, height: 1, pixels: vec![1; 8], hash: 6, mips: Vec::new() };
+        let made = Picture { width: 2, height: 1, full: (2, 1), pixels: vec![1; 8], hash: 5, mips: Vec::new() };
+        let same_hash =
+            Picture { width: 2, height: 1, full: (2, 1), pixels: vec![9; 8], hash: 5, mips: vec![(1, 1, vec![0; 4])] };
+        let other_hash = Picture { width: 2, height: 1, full: (2, 1), pixels: vec![1; 8], hash: 6, mips: Vec::new() };
         assert_eq!(made, same_hash, "the same size and hash are the same picture");
         assert_ne!(made, other_hash);
     }
@@ -814,7 +1002,7 @@ mod tests {
         std::fs::write(dir.0.join("text.png"), b"text").expect("the file");
         let mut images = Images::new(dir.0.clone(), &BTreeMap::new());
         assert!(matches!(settled(&mut images, "gone.png"), State::Failed(r) if r == "the file is missing"));
-        assert!(matches!(settled(&mut images, "text.png"), State::Failed(r) if r == "not a PNG or SVG image"));
+        assert!(matches!(settled(&mut images, "text.png"), State::Failed(r) if r == UNKNOWN_FORMAT));
     }
 
     #[test]
@@ -863,6 +1051,29 @@ mod tests {
         assert!(!reason.contains("larger"), "the reason is the decoder's: {reason}");
     }
 
+    /// A file that changes while it is read is read again, and what the first read found is shown until then: a file that
+    /// changes all the time must not stay `loading`. The first read is taken before the second can be made, which waits for a
+    /// FIFO that nobody writes again.
+    #[test]
+    fn a_read_is_taken_although_the_file_changed_since() {
+        let dir = Dir::new("changed");
+        let fifo = dir.0.join("held.png");
+        assert!(std::process::Command::new("mkfifo").arg(&fifo).status().expect("mkfifo runs").success());
+        let mut images = Images::new(dir.0.clone(), &BTreeMap::new());
+        assert_eq!(images.get("held.png"), State::Loading);
+        let bytes = plain(1, 1, png::ColorType::Rgb, png::BitDepth::Eight, &[9, 8, 7]);
+        std::fs::write(&fifo, &bytes).expect("the first read gets the file");
+        images.worker.wait_result();
+        images.reread("held.png");
+        images.reread("held.png");
+        assert_eq!(images.reads, 1, "a path is not read twice at a time: two readers would share the FIFO");
+        assert_eq!(images.take_loaded(), [Loaded { path: "held.png".to_string(), failed: None }]);
+        assert!(matches!(images.get("held.png"), State::Ready(_)));
+        assert!(images.loading(), "the second read is still waited for");
+        assert_eq!(images.reads, 2, "both changes are one read");
+        std::fs::write(&fifo, &bytes).expect("the second read gets the file");
+    }
+
     /// A computed path that is freed while its read is asked for is not waited for any more: its entry in `asked` goes
     /// with the job (the paths of dropped jobs stayed in it).
     #[test]
@@ -870,7 +1081,7 @@ mod tests {
         let mut images = Images::new(PathBuf::from("/nonexistent"), &BTreeMap::new());
         assert_eq!(images.get("gone.png"), State::Loading);
         images.release(|_| false);
-        assert!(!images.asked.contains("gone.png"), "the freed path is not waited for");
+        assert!(!images.asked.contains_key("gone.png"), "the freed path is not waited for");
     }
 
     /// The natural size of an SVG is its `width` and `height`.
@@ -909,7 +1120,7 @@ mod tests {
     /// Text that is neither a PNG nor an SVG is named as such.
     #[test]
     fn a_text_file_is_neither_a_png_nor_an_svg() {
-        assert_eq!(decode(b"not a PNG image, just text").unwrap_err(), "not a PNG or SVG image");
+        assert_eq!(decode(b"not a PNG image, just text").unwrap_err(), UNKNOWN_FORMAT);
     }
 
     /// The raster has the size asked for: the square stretched to 4 x 2 is red and opaque everywhere.
@@ -925,6 +1136,37 @@ mod tests {
     fn a_raster_of_an_svg_is_premultiplied_and_keeps_transparency() {
         let bytes = br#"<svg xmlns="http://www.w3.org/2000/svg" width="2" height="1"><rect width="1" height="1" fill="red"/></svg>"#;
         assert_eq!(vector(bytes).raster(2, 1).expect("a picture").pixels, [255, 0, 0, 255, 0, 0, 0, 0]);
+    }
+
+    /// `read_small` halves a picture until no side is longer than the side asked for: 300 x 100 gives 75 x 25 (kachel/material).
+    #[test]
+    fn read_small_halves_a_large_picture_until_its_longest_side_fits() {
+        let dir = Dir::new("read-small-large");
+        let file = dir.0.join("wide.png");
+        let pixels = [200u8, 100, 50].repeat(300 * 100);
+        std::fs::write(&file, plain(300, 100, png::ColorType::Rgb, png::BitDepth::Eight, &pixels)).expect("a file");
+        let small = read_small(&file, 128).expect("a picture");
+        assert_eq!(small.len(), 75 * 25 * 4, "300 x 100 is halved twice, to 75 x 25 pixels");
+    }
+
+    /// `read_small` keeps a picture that is small already.
+    #[test]
+    fn read_small_keeps_a_small_picture_as_it_is() {
+        let dir = Dir::new("read-small-small");
+        let file = dir.0.join("small.png");
+        let pixels = [9u8, 8, 7].repeat(16 * 16);
+        std::fs::write(&file, plain(16, 16, png::ColorType::Rgb, png::BitDepth::Eight, &pixels)).expect("a file");
+        assert_eq!(read_small(&file, 128).expect("a picture").len(), 16 * 16 * 4);
+    }
+
+    /// `read_small` draws an SVG so that its longest side is the side asked for: 200 x 100 becomes 64 x 32.
+    #[test]
+    fn read_small_draws_an_svg_with_its_longest_side_at_the_side() {
+        let dir = Dir::new("read-small-svg");
+        let file = dir.0.join("wide.svg");
+        let bytes = br#"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100"><rect width="200" height="100" fill="red"/></svg>"#;
+        std::fs::write(&file, bytes).expect("a file");
+        assert_eq!(read_small(&file, 64).expect("a picture").len(), 64 * 32 * 4);
     }
 
     /// An `<image>` of an SVG reads no file: a PNG on the disk, named by its absolute path, is not drawn.
@@ -956,5 +1198,157 @@ mod tests {
         let mut images = Images::new(dir.0.clone(), &BTreeMap::new());
         assert!(matches!(settled(&mut images, "icon.svg"), State::Ready(Source::Vector(_))));
         assert!(matches!(settled(&mut images, "bad.svg"), State::Failed(r) if r.starts_with("broken SVG image: ")));
+    }
+
+    /// A picture of `width` x `height` pixels in RGB with a pattern of its own, so that its mip levels differ.
+    fn patterned(width: u32, height: u32) -> Vec<u8> {
+        (0..width * height)
+            .flat_map(|i| {
+                let (x, y) = (i % width, i / width);
+                [(x * 7 + y * 3) as u8, (x ^ y) as u8, (x * y) as u8]
+            })
+            .collect()
+    }
+
+    /// The results of the worker, taken until one comes (ten seconds at most).
+    fn next_loaded(images: &mut Images) -> Vec<Loaded> {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        loop {
+            let loaded = images.take_loaded();
+            if !loaded.is_empty() || std::time::Instant::now() >= deadline {
+                return loaded;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+    }
+
+    fn raster_size(state: State) -> (u32, u32) {
+        match state {
+            State::Ready(Source::Raster(p)) => (p.width, p.height),
+            other => panic!("a ready raster is expected, got {other:?}"),
+        }
+    }
+
+    /// A computed picture is not read before a frame says how large it is shown (ADR 0091).
+    #[test]
+    fn nothing_is_read_before_a_need_is_said() {
+        let dir = Dir::new("need-none");
+        std::fs::write(dir.0.join("made.png"), plain(4, 4, png::ColorType::Rgb, png::BitDepth::Eight, &[7; 48]))
+            .expect("the file");
+        let mut images = Images::new(dir.0.clone(), &BTreeMap::new());
+        images.read_by_need();
+        assert_eq!(images.get("made.png"), State::Loading);
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        assert!(images.take_loaded().is_empty(), "no read is asked for before the need");
+        assert!(!images.loading(), "a picture that waits for its need is not being read");
+        images.need("made.png", Need { width: 4.0, height: 4.0 });
+        assert!(images.loading(), "the need starts the read");
+        assert_eq!(raster_size(settled(&mut images, "made.png")), (4, 4));
+    }
+
+    /// A larger need reads the picture again; the held one stays ready until the new one is taken.
+    #[test]
+    fn a_larger_need_reads_again_and_the_held_picture_stays_until_it_is_taken() {
+        let dir = Dir::new("need-larger");
+        std::fs::write(
+            dir.0.join("big.png"),
+            plain(1024, 1024, png::ColorType::Rgb, png::BitDepth::Eight, &patterned(1024, 1024)),
+        )
+        .expect("the file");
+        let mut images = Images::new(dir.0.clone(), &BTreeMap::new());
+        images.read_by_need();
+        images.get("big.png");
+        // A box of 60 x 30 counts as 256 x 256: the mip level of 256 x 256 covers it.
+        images.need("big.png", Need { width: 60.0, height: 30.0 });
+        assert_eq!(raster_size(settled(&mut images, "big.png")), (256, 256));
+        // 600 x 300 is more than the level of 512 x 512 covers, so the whole picture is read.
+        images.need("big.png", Need { width: 600.0, height: 300.0 });
+        assert!(images.loading());
+        assert_eq!(raster_size(images.get("big.png")), (256, 256), "the held picture stays until the new one is taken");
+        assert_eq!(next_loaded(&mut images), [Loaded { path: "big.png".into(), failed: None }]);
+        assert_eq!(raster_size(images.get("big.png")), (1024, 1024));
+    }
+
+    /// A need that is smaller than the held picture's does not read again.
+    #[test]
+    fn a_smaller_need_does_not_read() {
+        let dir = Dir::new("need-smaller");
+        std::fs::write(
+            dir.0.join("big.png"),
+            plain(1024, 1024, png::ColorType::Rgb, png::BitDepth::Eight, &patterned(1024, 1024)),
+        )
+        .expect("the file");
+        let mut images = Images::new(dir.0.clone(), &BTreeMap::new());
+        images.read_by_need();
+        images.get("big.png");
+        images.need("big.png", Need { width: 60.0, height: 30.0 });
+        assert_eq!(raster_size(settled(&mut images, "big.png")), (256, 256));
+        images.need("big.png", Need { width: 20.0, height: 20.0 });
+        assert!(!images.loading(), "the held picture is large enough for a smaller box");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        assert!(images.take_loaded().is_empty());
+        assert_eq!(raster_size(images.get("big.png")), (256, 256));
+    }
+
+    /// `reread` keeps the need of the path: the file that changed is read at the size it is shown.
+    #[test]
+    fn a_reread_keeps_the_need() {
+        let dir = Dir::new("need-reread");
+        let file = dir.0.join("big.png");
+        std::fs::write(&file, plain(1024, 1024, png::ColorType::Rgb, png::BitDepth::Eight, &patterned(1024, 1024)))
+            .expect("the file");
+        let mut images = Images::new(dir.0.clone(), &BTreeMap::new());
+        images.read_by_need();
+        images.get("big.png");
+        images.need("big.png", Need { width: 60.0, height: 30.0 });
+        assert_eq!(raster_size(settled(&mut images, "big.png")), (256, 256));
+        std::fs::write(&file, plain(1024, 1024, png::ColorType::Rgb, png::BitDepth::Eight, &[3; 1024 * 1024 * 3]))
+            .expect("the file");
+        images.reread("big.png");
+        assert_eq!(raster_size(settled(&mut images, "big.png")), (256, 256));
+    }
+
+    /// A released path forgets its need, so a picture that is read again waits for a new one.
+    #[test]
+    fn a_released_path_forgets_its_need() {
+        let dir = Dir::new("need-released");
+        std::fs::write(
+            dir.0.join("big.png"),
+            plain(1024, 1024, png::ColorType::Rgb, png::BitDepth::Eight, &patterned(1024, 1024)),
+        )
+        .expect("the file");
+        let mut images = Images::new(dir.0.clone(), &BTreeMap::new());
+        images.read_by_need();
+        images.get("big.png");
+        images.need("big.png", Need { width: 60.0, height: 30.0 });
+        settled(&mut images, "big.png");
+        images.release(|_| false);
+        assert!(images.needs.is_empty(), "the freed path has no need");
+        assert_eq!(images.get("big.png"), State::Loading);
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        assert!(images.take_loaded().is_empty(), "the freed path waits for a need again");
+    }
+
+    /// A picture kept smaller is the mip level of the whole picture, pixel by pixel (the drawn pixels are the same).
+    #[test]
+    fn a_picture_kept_smaller_is_the_whole_pictures_mip_level() {
+        let dir = Dir::new("need-levels");
+        let pixels = patterned(1024, 1024);
+        std::fs::write(dir.0.join("big.png"), plain(1024, 1024, png::ColorType::Rgb, png::BitDepth::Eight, &pixels))
+            .expect("the file");
+        let whole = decode_png(&std::fs::read(dir.0.join("big.png")).expect("the file")).expect("a picture");
+        let levels = mip_levels(whole.width, whole.height, &whole.pixels);
+        let mut images = Images::new(dir.0.clone(), &BTreeMap::new());
+        images.read_by_need();
+        images.get("big.png");
+        images.need("big.png", Need { width: 60.0, height: 30.0 });
+        let State::Ready(Source::Raster(kept)) = settled(&mut images, "big.png") else {
+            panic!("the picture is ready")
+        };
+        let (width, height, expected) = &levels[2];
+        assert_eq!((kept.width, kept.height), (*width, *height));
+        assert!(kept.pixels == *expected, "the kept picture is the mip level of the whole picture");
+        assert_eq!(kept.full, (1024, 1024));
+        assert_eq!(kept.mips, mip_levels_below(kept.width, kept.height, &kept.pixels));
     }
 }

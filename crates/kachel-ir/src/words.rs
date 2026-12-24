@@ -193,3 +193,17 @@ pub fn function_of(owned: &Owned) -> Option<usize> {
     let func = unsafe { rt::closure_func(owned.words()[0]) };
     (func < BUILTIN_BASE).then_some(func as usize)
 }
+
+/// The argument of the handler `on_load` (ADR 0091): the outcome as the `Result[(), string]` that it takes.
+pub fn load_argument(handler: &Owned, outcome: Result<(), String>) -> Owned {
+    let Ty::Fn(params, _) = handler.info().ty() else { unreachable!("sema checks that `on_load` is a function") };
+    let info = rt::type_info(&params[0]);
+    let words = match outcome {
+        Ok(()) => rt::build::variant(info, rt::build::tag_of(info, "Ok"), vec![(Ty::Unit, Vec::new())], &[]),
+        Err(why) => {
+            let words = [rt::str_new(&why)];
+            rt::build::variant(info, rt::build::tag_of(info, "Err"), vec![(Ty::Str, vec![true])], &words)
+        }
+    };
+    Owned::new(words, info)
+}

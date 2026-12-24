@@ -235,3 +235,41 @@ let label = "bar"
     (identifier)
     (string
       (string_content))))
+
+================================================================================
+Package state with and without visibility and type
+================================================================================
+
+pub state dark = true
+state clicks: int = 0
+local derived name = if dark then "dark" else "light" end
+derived twice = clicks * 2
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (package_state
+    (visibility)
+    (identifier)
+    (boolean))
+  (package_state
+    (identifier)
+    (primitive_type)
+    (integer))
+  (package_state
+    (visibility)
+    (identifier)
+    (if
+      (identifier)
+      (block
+        (string
+          (string_content)))
+      (else_clause
+        (block
+          (string
+            (string_content))))))
+  (package_state
+    (identifier)
+    (binary
+      (identifier)
+      (integer))))

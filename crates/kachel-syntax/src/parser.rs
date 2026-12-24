@@ -256,11 +256,11 @@ impl<'a> Parser<'a> {
         }
     }
 
-    /// Keeps the names of the `let`s since `from` that stand at the column of the item: if an `end` is missing, they are
-    /// items that the body swallowed.
+    /// Keeps the names of the `let`s, `state`s and `derived`s since `from` that stand at the column of the item: if an
+    /// `end` is missing, they are items that the body swallowed.
     fn keep_lets(&mut self, from: usize) {
         for at in from + 1..self.pos {
-            if matches!(self.toks[at].kind, Kind::Keyword("let"))
+            if matches!(self.toks[at].kind, Kind::Keyword("let" | "state" | "derived"))
                 && self.toks[at].newline_before
                 && self.column(at) <= self.item_column
             {
@@ -767,12 +767,14 @@ impl<'a> Parser<'a> {
             self.component_item(vis, vis_span).map(Item::Fn)
         } else if self.at_kw("let") {
             self.let_item(vis, vis_span).map(Item::Let)
+        } else if self.at_kw("state") || self.at_kw("derived") {
+            self.reactive_item(vis, vis_span).map(Item::Let)
         } else if self.at_kw("enum") {
             self.enum_item(vis, vis_span)
         } else if self.at_kw("type") {
             self.alias_item(vis, vis_span).map(Item::Alias)
         } else if had_vis {
-            Err(self.unexpected("`fn`, `let`, `enum` or `type`"))
+            Err(self.unexpected("`fn`, `let`, `state`, `derived`, `enum` or `type`"))
         } else {
             Err(self.unexpected("item"))
         }
@@ -1118,7 +1120,24 @@ impl<'a> Parser<'a> {
         }
         let ty = self.type_or_none(&["="]);
         let value = self.value()?;
-        Ok(LetItem { vis, vis_span, pattern, ty, value, span: start..self.prev_end })
+        Ok(LetItem { reactive: None, vis, vis_span, pattern, ty, value, span: start..self.prev_end })
+    }
+
+    /// `state name [: type] = value` or `derived name [: type] = value` at the top level (ADR 0090).
+    fn reactive_item(&mut self, vis: Visibility, vis_span: Option<Range<usize>>) -> PResult<LetItem> {
+        let (kind, start) = self.reactive_keyword();
+        let name = self.ident()?;
+        let pattern = Pattern::Bind { name, id: self.id() };
+        let ty = self.type_or_none(&["="]);
+        let value = self.value()?;
+        Ok(LetItem { reactive: Some(kind), vis, vis_span, pattern, ty, value, span: start..self.prev_end })
+    }
+
+    /// Reads the keyword `state` or `derived`: its kind and where it starts.
+    fn reactive_keyword(&mut self) -> (ReactiveKind, usize) {
+        let kw = self.bump();
+        let kind = if self.text(&kw.span) == "state" { ReactiveKind::State } else { ReactiveKind::Derived };
+        (kind, kw.span.start)
     }
 
     // ----- types and patterns -------------------------------------------------------------------
@@ -1505,9 +1524,7 @@ impl<'a> Parser<'a> {
 
     /// `state name [: type] = value` or `derived name [: type] = value`. Where it may appear is sema's business.
     fn reactive_stmt(&mut self) -> PResult<Stmt> {
-        let kw = self.bump();
-        let start = kw.span.start;
-        let kind = if self.text(&kw.span) == "state" { ReactiveKind::State } else { ReactiveKind::Derived };
+        let (kind, start) = self.reactive_keyword();
         let Some(name) = self.name_or_none() else { return self.nameless(start) };
         let id = self.id();
         let ty = self.type_or_none(&["="]);
@@ -2647,5 +2664,51 @@ fn is_place(e: &Expr) -> bool {
         ExprKind::Name(_) => true,
         ExprKind::Member { base, .. } | ExprKind::Index { base, .. } => is_place(base),
         _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::ast::Item;
+    use crate::parse;
+
+    /// The names of the functions of the file, in order.
+    fn fn_names(src: &str) -> Vec<String> {
+        let (file, _, _) = parse(src);
+        let names = file.items.iter().filter_map(|item| match item {
+            Item::Fn(f) => Some(f.name.name.clone()),
+            _ => None,
+        });
+        names.collect()
+    }
+
+    #[test]
+    fn package_state_without_a_value_is_one_error_and_the_next_item_is_read() {
+        // A top-level `state` without `=` (ADR 0090): one error, and the function after it is still read.
+        let (_, errors, _) = parse("state x\nfn f() 1 end\n");
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert_eq!(fn_names("state x\nfn f() 1 end\n"), ["f"]);
+    }
+
+    #[test]
+    fn package_state_without_a_name_is_one_error_and_the_next_item_is_read() {
+        let (_, errors, _) = parse("state = 1\nfn f() 1 end\n");
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert_eq!(fn_names("state = 1\nfn f() 1 end\n"), ["f"]);
+    }
+
+    #[test]
+    fn a_visible_package_state_without_a_name_is_one_error_and_the_next_item_is_read() {
+        let (_, errors, _) = parse("pub state\nfn f() 1 end\n");
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert_eq!(fn_names("pub state\nfn f() 1 end\n"), ["f"]);
+    }
+
+    #[test]
+    fn a_visibility_before_a_number_lists_state_and_derived_as_expected_words() {
+        let (_, errors, _) = parse("pub 1\n");
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        let message = &errors[0].message;
+        assert!(message.contains("`state`") && message.contains("`derived`"), "{message}");
     }
 }

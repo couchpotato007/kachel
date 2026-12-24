@@ -9,12 +9,16 @@ pub enum Native {
     Float(FloatOp),
     Math(MathOp),
     Str(StrOp),
+    Color(ColorOp),
+    Material(MaterialOp),
+    Picture(PictureOp),
     Array(ArrayOp),
     Map(MapOp),
     Json(JsonOp),
     Re(ReOp),
     Time(TimeOp),
     Proc(ProcOp),
+    Fs(FsOp),
     Niri(NiriOp),
     Shell(ShellOp),
 }
@@ -78,6 +82,21 @@ pub enum ProcOp {
     Spawn,
 }
 
+/// The operations of `std/fs` (ADR 0093). The Kachel functions of the package give them their public types.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FsOp {
+    /// `read_raw(path): (bool, string)`: the text of a small file now, or the error; not in a binding.
+    Read,
+    /// `write_raw(path, text, callback)`: an action; the callback runs as a handler with the error, empty if there is none.
+    Write,
+    /// `watch_raw(path): (bool, string)`: a source of what `read_raw` gives.
+    Watch,
+    /// `list_raw(path): (bool, string, [(string, int, Time)])`: a source of the entries of a directory.
+    List,
+    /// `dir_raw(which): string`: a directory of the user.
+    Dir,
+}
+
 /// The operations of `kachel/shell` (M2 ticket #28, SPEC 10.6, ADR 0030). Both are actions: the interpreter opens the
 /// surfaces and calls the callbacks of the output watchers (`bar_raw` takes the tag of the anchor, Top 0 and Bottom 1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -86,6 +105,37 @@ pub enum ShellOp {
     Bar,
     /// `each_output_raw(callback)`: calls the callback for every output, and again when one appears.
     EachOutput,
+}
+
+/// The operations of `kachel/material` that read a picture (ADR 0092). They run as services, beside the program.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PictureOp {
+    /// `picture_raw(path): (int, string, Color)`: a source of the color of a picture.
+    Color,
+    /// `load_picture_raw(path, callback)`: an action; the callback runs as a handler with the color of the picture.
+    Load,
+}
+
+/// The operations of `kachel/material` (ADR 0092).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum MaterialOp {
+    /// `scheme_raw(color, style): Scheme`
+    Scheme,
+}
+
+/// The operations of `std/color` (ADR 0092). A color is one word, and none of them panics.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ColorOp {
+    /// `mix(a: Color, b: Color, t: float): Color`
+    Mix,
+    /// `opacity(c: Color, alpha: float): Color`
+    Opacity,
+    /// `lighter(c: Color, amount: float): Color`
+    Lighter,
+    /// `darker(c: Color, amount: float): Color`
+    Darker,
+    /// `parse_raw(s: string): (bool, Color)`
+    Parse,
 }
 
 /// The operations of `std/re` (M2 ticket #23, ADR 0021). A `Regex` is compiled by `compile`; the others take one.
@@ -314,19 +364,126 @@ pub const PACKAGES: &[StdPackage] = &[
     StdPackage { path: "std/map", files: &[("map.kl", include_str!("../std/map/map.kl"))] },
     StdPackage { path: "std/array", files: &[("array.kl", include_str!("../std/array/array.kl"))] },
     StdPackage { path: "std/str", files: &[("str.kl", include_str!("../std/str/str.kl"))] },
+    StdPackage { path: "std/color", files: &[("color.kl", include_str!("../std/color/color.kl"))] },
     StdPackage { path: "std/option", files: &[("option.kl", include_str!("../std/option/option.kl"))] },
     StdPackage { path: "std/result", files: &[("result.kl", include_str!("../std/result/result.kl"))] },
     StdPackage { path: "std/json", files: &[("json.kl", include_str!("../std/json/json.kl"))] },
     StdPackage { path: "std/re", files: &[("re.kl", include_str!("../std/re/re.kl"))] },
     StdPackage { path: "std/time", files: &[("time.kl", include_str!("../std/time/time.kl"))] },
     StdPackage { path: "std/proc", files: &[("proc.kl", include_str!("../std/proc/proc.kl"))] },
+    StdPackage { path: "std/fs", files: &[("fs.kl", include_str!("../std/fs/fs.kl"))] },
     StdPackage { path: "kachel/niri", files: &[("niri.kl", include_str!("../kachel/niri/niri.kl"))] },
+    StdPackage { path: "kachel/material", files: &[("material.kl", include_str!("../kachel/material/material.kl"))] },
     StdPackage { path: "kachel/shell", files: &[("shell.kl", include_str!("../kachel/shell/shell.kl"))] },
     StdPackage { path: PALETTE_PATH, files: &[("palette.kl", include_str!("../kachel/palette/palette.kl"))] },
 ];
 
 /// The intrinsics of all standard packages.
 pub const INTRINSICS: &[Intrinsic] = &[
+    Intrinsic {
+        package: "std/fs",
+        name: "read_raw",
+        signature: "fn(string) -> (bool, string)",
+        native: Native::Fs(FsOp::Read),
+        public: false,
+        doc: "Whether the file at the path can be read, and its text, or the error if not; used by `read`.",
+    },
+    Intrinsic {
+        package: "std/fs",
+        name: "write_raw",
+        signature: "fn(string, string, fn(string) -> ()) -> ()",
+        native: Native::Fs(FsOp::Write),
+        public: false,
+        doc: "Writes the text to the path and calls the callback with the error, empty if there is none; used by `write`.",
+    },
+    Intrinsic {
+        package: "std/fs",
+        name: "watch_raw",
+        signature: "fn(string) -> (bool, string)",
+        native: Native::Fs(FsOp::Watch),
+        public: false,
+        doc: "The source of `watch`: whether the file can be read, and its text, or the error if not.",
+    },
+    Intrinsic {
+        package: "std/fs",
+        name: "list_raw",
+        signature: "fn(string) -> (bool, string, [(string, int, Time)])",
+        native: Native::Fs(FsOp::List),
+        public: false,
+        doc: "The source of `list`: whether the directory can be read, the error if not, and its entries by name: the name, the kind (0 a file, 1 a directory, 2 anything else) and the time of the last change.",
+    },
+    Intrinsic {
+        package: "std/fs",
+        name: "dir_raw",
+        signature: "fn(int) -> string",
+        native: Native::Fs(FsOp::Dir),
+        public: false,
+        doc: "A directory of the user: state 0, config 1, cache 2, home 3.",
+    },
+    Intrinsic {
+        package: "std/color",
+        name: "mix",
+        signature: "fn(Color, Color, float) -> Color",
+        native: Native::Color(ColorOp::Mix),
+        public: true,
+        doc: "The color `t` of the way from `a` to `b`: `mix(a, b, t)` is `a` at 0 and `b` at 1; `t` is limited to that range. The colors between look evenly spaced (OKLab), and a transparent color gives no tint.",
+    },
+    Intrinsic {
+        package: "std/color",
+        name: "opacity",
+        signature: "fn(Color, float) -> Color",
+        native: Native::Color(ColorOp::Opacity),
+        public: true,
+        doc: "The color with this opacity in place of its own: 0 is transparent, 1 is opaque; other values are limited to that range.",
+    },
+    Intrinsic {
+        package: "std/color",
+        name: "lighter",
+        signature: "fn(Color, float) -> Color",
+        native: Native::Color(ColorOp::Lighter),
+        public: true,
+        doc: "The color with its perceived lightness raised by an amount from 0 to 1, where 1 always gives white. The hue and the opacity stay.",
+    },
+    Intrinsic {
+        package: "std/color",
+        name: "darker",
+        signature: "fn(Color, float) -> Color",
+        native: Native::Color(ColorOp::Darker),
+        public: true,
+        doc: "The color with its perceived lightness lowered by an amount from 0 to 1, where 1 always gives black. The hue and the opacity stay.",
+    },
+    Intrinsic {
+        package: "std/color",
+        name: "parse_raw",
+        signature: "fn(string) -> (bool, Color)",
+        native: Native::Color(ColorOp::Parse),
+        public: false,
+        doc: "Whether `s` is `#rrggbb` or `#rrggbbaa`, and its color (transparent if not); used by `parse`.",
+    },
+    Intrinsic {
+        package: "kachel/material",
+        name: "scheme_raw",
+        signature: "fn(Color, int) -> {dark: {background: Color, error: Color, error_container: Color, inverse_on_surface: Color, inverse_primary: Color, inverse_surface: Color, on_background: Color, on_error: Color, on_error_container: Color, on_primary: Color, on_primary_container: Color, on_primary_fixed: Color, on_primary_fixed_variant: Color, on_secondary: Color, on_secondary_container: Color, on_secondary_fixed: Color, on_secondary_fixed_variant: Color, on_surface: Color, on_surface_variant: Color, on_tertiary: Color, on_tertiary_container: Color, on_tertiary_fixed: Color, on_tertiary_fixed_variant: Color, outline: Color, outline_variant: Color, primary: Color, primary_container: Color, primary_fixed: Color, primary_fixed_dim: Color, scrim: Color, secondary: Color, secondary_container: Color, secondary_fixed: Color, secondary_fixed_dim: Color, shadow: Color, surface: Color, surface_bright: Color, surface_container: Color, surface_container_high: Color, surface_container_highest: Color, surface_container_low: Color, surface_container_lowest: Color, surface_dim: Color, surface_tint: Color, surface_variant: Color, tertiary: Color, tertiary_container: Color, tertiary_fixed: Color, tertiary_fixed_dim: Color}, light: {background: Color, error: Color, error_container: Color, inverse_on_surface: Color, inverse_primary: Color, inverse_surface: Color, on_background: Color, on_error: Color, on_error_container: Color, on_primary: Color, on_primary_container: Color, on_primary_fixed: Color, on_primary_fixed_variant: Color, on_secondary: Color, on_secondary_container: Color, on_secondary_fixed: Color, on_secondary_fixed_variant: Color, on_surface: Color, on_surface_variant: Color, on_tertiary: Color, on_tertiary_container: Color, on_tertiary_fixed: Color, on_tertiary_fixed_variant: Color, outline: Color, outline_variant: Color, primary: Color, primary_container: Color, primary_fixed: Color, primary_fixed_dim: Color, scrim: Color, secondary: Color, secondary_container: Color, secondary_fixed: Color, secondary_fixed_dim: Color, shadow: Color, surface: Color, surface_bright: Color, surface_container: Color, surface_container_high: Color, surface_container_highest: Color, surface_container_low: Color, surface_container_lowest: Color, surface_dim: Color, surface_tint: Color, surface_variant: Color, tertiary: Color, tertiary_container: Color, tertiary_fixed: Color, tertiary_fixed_dim: Color}}",
+        native: Native::Material(MaterialOp::Scheme),
+        public: false,
+        doc: "The scheme of a color in the style of the tag (0 TonalSpot, 1 Vibrant, 2 Content, 3 Monochrome); used by `from_color`.",
+    },
+    Intrinsic {
+        package: "kachel/material",
+        name: "picture_raw",
+        signature: "fn(string) -> (int, string, Color)",
+        native: Native::Picture(PictureOp::Color),
+        public: false,
+        doc: "The source of `from_picture`: 0 while the picture is read, 1 with its color (transparent if it has none that is usable), or 2 with the error.",
+    },
+    Intrinsic {
+        package: "kachel/material",
+        name: "load_picture_raw",
+        signature: "fn(string, fn(string, Color) -> ()) -> ()",
+        native: Native::Picture(PictureOp::Load),
+        public: false,
+        doc: "The action of `load_picture`: calls the callback with the error (empty if there is none) and the color as `picture_raw` gives it. Not allowed in a binding or `derived` value (E0510).",
+    },
     Intrinsic {
         package: "kachel/niri",
         name: "outputs_raw",
@@ -389,7 +546,7 @@ pub const INTRINSICS: &[Intrinsic] = &[
         signature: "fn(string, int, Length, Element) -> ()",
         native: Native::Shell(ShellOp::Bar),
         public: false,
-        doc: "The action of `bar`: opens a bar on the output named, anchored to the edge, with the height and the root element. A surface of an unknown output is not opened (W0007). Not allowed in a binding or `derived` value (E0510).",
+        doc: "The action of `bar` and `background`: opens a surface on the output named, anchored to the edge (0 top, 1 bottom, 2 all edges: a background), with the height of a bar and the root element. A surface of an unknown output is not opened (W0007). Not allowed in a binding or `derived` value (E0510).",
     },
     Intrinsic {
         package: "kachel/shell",

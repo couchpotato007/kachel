@@ -10,8 +10,9 @@ of `examples/bar`: its `cmd` starts the shell, its `steps` file runs one request
 
 - `kachel inspect [--socket PATH | --pid PID] METHOD [key=value ...] [--out FILE] [--json]`: without a socket the only
   one in the directory is used (`E0011` if none, `E0012` if several). A value is JSON, else a string.
-- `tree [surface=NAME]`: the scene of each open surface, named `bar-OUTPUT`, as an outline; the JSON gives each surface its `frames` and its `layout` (`full`, or `reused` when the last frame kept the previous layout, ADR 0064).
-- `state.get path=P` and `state.set path=P name=N value=JSON`: the `state` and `derived` values of the component at `P`.
+- `tree [surface=NAME]`: the scene of each open surface, named `bar-OUTPUT` (a background is `background-OUTPUT`), as an outline; the JSON gives each surface its `frames` and its `layout` (`full`, or `reused` when the last frame kept the previous layout, ADR 0064).
+- `state.get path=P` and `state.set path=P name=N value=JSON`: the `state` and `derived` values of the component at `P`,
+  or of a package (`path=theme`, `path=main` for the root package). A `derived` value cannot be set (`E0008`).
 - `screenshot surface=NAME [node=P] --out FILE.png`: the frame, or the part a node covers. A node path is `0` (the
   surface root), then child indices: `0/0/2` is the third child of the root's first child.
 - `click surface=NAME x=X y=Y` or `node=P`: runs the `on_click` of the topmost node at the point (logical pixels), or of
@@ -26,6 +27,8 @@ of `examples/bar`: its `cmd` starts the shell, its `steps` file runs one request
   the focused node (or null for the surface root). An unknown modifier is `E0033`. In a `steps` file a line `key ARGS` is
   this method.
 - The scene marks the focused node with `"focused": true`; no other node carries the key.
+- A node whose `starting` glide waits for its loading picture (ADR 0091, #224) has `"waits_for_picture": true`; it
+  shows its `starting` values until the picture is ready or failed. `wait` does not answer meanwhile.
 - Popups are surfaces (the surfaces guide): `popup-N` with `kind`, `parent`, `position` and `grab` in the tree. A press
   on a surface (a `click`, or a `pointer` `down`) outside a grabbing popup dismisses it, and the reply gets `dismissed`:
   the names of the popups dismissed, in call order, and no press or `on_click` runs. `key` with `Escape` on a popup
@@ -47,10 +50,10 @@ of `examples/bar`: its `cmd` starts the shell, its `steps` file runs one request
 - `settle` does not wait for a shader that reads `in.time`: it ends with that shader on screen, drawn at the time of the clock
   (ADR 0079, #172).
   Both are refused with E0014 on a real clock (a shell started without `--fake time=FILE`).
-- `wait [timeout=MS]`: answers `{"waited": ms}` once the shell is idle, i.e. no surface's motion runs and no timer of the
-  program is due within a frame. On a real clock the answer comes when the shell is idle, while other requests keep being
-  answered. After `timeout` (5000 ms by default) without idle it is E0035 (`kachel explain E0035`): a repeating timer or an
-  endless animation keeps the shell busy.
+- `wait [timeout=MS]`: answers `{"waited": ms}` once the shell is idle, i.e. no surface's motion runs, no picture or its
+  colors are read, and no timer of the program is due within a frame. On a real clock the answer comes when the shell is
+  idle, while other requests keep being answered. After `timeout` (5000 ms by default) without idle it is E0035
+  (`kachel explain E0035`): a repeating timer or an endless animation keeps the shell busy.
 - `logs [since=N]`: the last 1000 entries of the run, each as `out: text` (what the program prints) or `err: text` (the
   warnings, errors and panic reports on stderr). `--json` gives `seq`, `time` (the run's clock in ms), `stream`, `text`,
   and `next`: pass `next` as `since` next time to get only the new entries.

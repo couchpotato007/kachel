@@ -1,0 +1,1 @@
+fs.log:1:1: error[E0010]: `--fake-log` needs `--fake niri=FILE` or `--fake fs=DIR`

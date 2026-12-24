@@ -5,7 +5,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Weak};
 
-use kachel_image::{Fit, Picture, RasterTask, Vector, Worker};
+use kachel_image::{Fit, Need, Picture, RasterTask, Source, State, Vector, Worker};
 
 /// The side (device pixels) over which an SVG is rastered on the worker rather than on the frame (M7-12, ADR 0079).
 const WORKER_SIDE: u32 = 512;
@@ -42,6 +42,9 @@ pub(crate) struct Rasters {
     failed: HashSet<Key>,
     /// The keys asked of the worker in the frame being drawn: a frame that draws nothing for them still keeps them.
     asked: Vec<Key>,
+    /// The pictures the painted frames need the program to read, by path, until `take_wants` (ADR 0091): the place of the
+    /// path in the order they were first wanted, and how large.
+    wants: HashMap<String, (usize, Need)>,
     /// Test only: the jobs asked of the worker, and the most jobs of one key in flight at a time.
     #[cfg(test)]
     requests: usize,
@@ -151,6 +154,28 @@ impl Rasters {
         let kept = Kept { vector: Arc::downgrade(vector), shown, raster: raster.clone() };
         self.next.insert(key, kept);
         Some(raster)
+    }
+
+    /// The picture at `path` is shown as large as `need` says: when it is not read yet, or was kept smaller than that, the
+    /// program is to read it.
+    pub(crate) fn want(&mut self, path: &str, state: &State, need: Need) {
+        let read = match state {
+            State::Loading => true,
+            State::Ready(Source::Raster(p)) => !need.is_met(p.full, (p.width, p.height)),
+            State::Ready(Source::Vector(_)) | State::Failed(_) => false,
+        };
+        if read {
+            let (place, most) =
+                self.wants.get(path).map_or((self.wants.len(), need), |(place, known)| (*place, known.most(need)));
+            self.wants.insert(path.to_string(), (place, most));
+        }
+    }
+
+    /// What `want` noted since the last call, in the order the elements are drawn: the pictures are read and reported in it.
+    pub(crate) fn take_wants(&mut self) -> Vec<(String, Need)> {
+        let mut wants: Vec<_> = std::mem::take(&mut self.wants).into_iter().collect();
+        wants.sort_by_key(|(_, (place, _))| *place);
+        wants.into_iter().map(|(path, (_, need))| (path, need)).collect()
     }
 
     /// The end of a frame: what it showed is what the next frame keeps; the rasters of the elements it does not show
