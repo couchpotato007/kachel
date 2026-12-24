@@ -1099,7 +1099,6 @@ pub(crate) fn import_name(imp: &kachel_syntax::ast::Import) -> String {
     }
 }
 
-/// `name: TYPE`, or the name alone if its type is not known.
 fn outline_of(name: &str, kind: &'static str, span: Range<usize>, name_span: Range<usize>) -> Outline {
     Outline { name: name.to_string(), kind, span, name_span, children: Vec::new() }
 }
@@ -1108,6 +1107,7 @@ fn span_text(text: &str, span: &Range<usize>) -> String {
     text[span.clone()].to_string()
 }
 
+/// `name: TYPE`, or the name alone if its type is not known.
 pub(crate) fn typed(name: &str, ty: Option<&str>) -> String {
     match ty {
         Some(ty) => format!("{name}: {ty}"),

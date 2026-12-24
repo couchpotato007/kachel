@@ -8068,10 +8068,8 @@ fn is_float_outside_unit(value: &Expr) -> bool {
     }
 }
 
-/// Whether a spacing value is a negative length literal: `-4px`, or a length written below zero.
 /// Whether the prop `prop_name` of the built-in element `builtin` glides (M6, ADR 0077): a length, a float, a color or
-/// a
-/// paint stack. Other props change at once.
+/// a paint stack. Other props change at once.
 fn prop_glides(builtin: ElementRef, prop_name: &str) -> bool {
     elements::element_props(builtin).iter().find(|s| s.name == prop_name).is_some_and(|s| {
         // An `effect` glides as a whole, as a paint stack does (#174): `effect = Shader(...) ~ Smooth`.
@@ -8086,6 +8084,7 @@ fn prop_glides(builtin: ElementRef, prop_name: &str) -> bool {
     })
 }
 
+/// Whether a spacing value is a negative length literal: `-4px`, or a length written below zero.
 fn is_negative_length(value: &Expr) -> bool {
     match &value.kind {
         ExprKind::Unary { op: UnOp::Neg, operand, .. } => matches!(operand.kind, ExprKind::Length(_)),
