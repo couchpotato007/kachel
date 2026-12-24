@@ -330,7 +330,8 @@ impl<'a> Query<'a> {
 
     /// The signature and the doc of the item with the global id `global`, which is in `file`. A function shows its
     /// source signature if the source writes all its types (and every component), else its inferred type; a `let`
-    /// shows its inferred type; an enum its head and its variants, one per line; an alias its declaration.
+    /// shows its inferred type, package state also its keyword; an enum its head and its variants, one per line; an alias
+    /// its declaration.
     fn item_hover(&self, global: usize, file: FileRef, item: &Item) -> (String, Option<String>) {
         let text = self.text(file);
         let inferred = self.item_text(file.package, global).and_then(|t| t.ty.clone());
@@ -349,7 +350,10 @@ impl<'a> Query<'a> {
                     Pattern::Bind { name, .. } => name.name.as_str(),
                     _ => "",
                 };
-                (typed(name, inferred.as_deref()), doc_above(text, l.span.start))
+                let shown = typed(name, inferred.as_deref());
+                // Package state says so: it is read like a `let`, but it changes.
+                let signature = if l.reactive.is_some() { format!("{} {shown}", l.keyword()) } else { shown };
+                (signature, doc_above(text, l.span.start))
             }
             Item::Enum(en) => {
                 let ctors = self.item_text(file.package, global).map(|t| t.variants.clone()).unwrap_or_default();
@@ -473,7 +477,9 @@ impl<'a> Query<'a> {
                     outline_of(&f.name.name, kind, f.span.clone(), f.name.span.clone())
                 }
                 Item::Let(l) => match &l.pattern {
-                    Pattern::Bind { name, .. } => outline_of(&name.name, "let", l.span.clone(), name.span.clone()),
+                    Pattern::Bind { name, .. } => {
+                        outline_of(&name.name, l.keyword(), l.span.clone(), name.span.clone())
+                    }
                     _ => continue,
                 },
                 Item::Enum(en) => {
@@ -579,8 +585,8 @@ impl<'a> Query<'a> {
                         }
                         Item::Let(l) => {
                             if let Pattern::Bind { name, .. } = &l.pattern {
-                                entries
-                                    .push((l.span.start, symbol(&name.name, "let", &l.vis, ty_text, l.span.clone())));
+                                let kind = l.keyword();
+                                entries.push((l.span.start, symbol(&name.name, kind, &l.vis, ty_text, l.span.clone())));
                             }
                         }
                         Item::Enum(en) => {
@@ -1045,7 +1051,7 @@ impl<'a> Query<'a> {
             let (name, kind, span) = match item {
                 Item::Fn(f) => (f.name.name.clone(), "fn", f.name.span.clone()),
                 Item::Let(l) => match &l.pattern {
-                    Pattern::Bind { name, .. } => (name.name.clone(), "let", name.span.clone()),
+                    Pattern::Bind { name, .. } => (name.name.clone(), l.keyword(), name.span.clone()),
                     _ => return None,
                 },
                 Item::Enum(en) => (en.name.name.clone(), "enum", en.name.span.clone()),
@@ -1209,13 +1215,18 @@ fn doc_text(line: &str) -> &str {
 }
 
 /// The signature line of an item at byte offset `start`: its source line from the keyword on, without the value of a
-/// `let`. An enum's signature is its head (`enum Option[a]`, the type text). Variants and intrinsics have none.
+/// `let` or of package state. An enum's signature is its head (`enum Option[a]`, the type text). Variants and intrinsics
+/// have none.
 fn signature_of(text: &str, start: usize, kind: &str, ty: Option<&str>) -> Option<String> {
     match kind {
         "enum" => ty.map(str::to_string),
-        "fn" | "let" | "type" => {
+        "fn" | "let" | "state" | "derived" | "type" => {
             let line = text.get(start..)?.lines().next()?.trim_end();
-            let line = if kind == "let" { line.split(" = ").next().unwrap_or(line) } else { line };
+            let line = if matches!(kind, "let" | "state" | "derived") {
+                line.split(" = ").next().unwrap_or(line)
+            } else {
+                line
+            };
             Some(line.to_string())
         }
         _ => None,
@@ -1315,6 +1326,8 @@ mod tests {
     fn a_let_signature_leaves_out_its_value_and_a_fn_signature_is_its_line() {
         let text = "let defaults: Options = {stdin = \"\"}\nfn run(argv: [string]): int\n";
         assert_eq!(signature_of(text, 0, "let", None).as_deref(), Some("let defaults: Options"));
+        let state = "state dark: bool = true\n";
+        assert_eq!(signature_of(state, 0, "state", None).as_deref(), Some("state dark: bool"));
         assert_eq!(
             signature_of(text, text.find("fn run").unwrap(), "fn", None).as_deref(),
             Some("fn run(argv: [string]): int")

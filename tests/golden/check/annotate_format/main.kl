@@ -17,3 +17,7 @@ pub fn main()
   print(pair("a", 1))
   print(with_ann({x = 1.0, y = 2.0}, 0.5))
 end
+
+--- Package state beside functions without signatures: annotate leaves its lines alone.
+state count = 0
+pub derived twice = count * 2

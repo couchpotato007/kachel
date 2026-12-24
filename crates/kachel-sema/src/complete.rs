@@ -477,7 +477,7 @@ impl Query<'_> {
                     Item::Fn(f) if f.component.is_some() => (&f.name, "component", f.vis),
                     Item::Fn(f) => (&f.name, "fn", f.vis),
                     Item::Let(l) => match &l.pattern {
-                        Pattern::Bind { name, .. } => (name, "let", l.vis),
+                        Pattern::Bind { name, .. } => (name, l.keyword(), l.vis),
                         _ => continue,
                     },
                     Item::Enum(en) => (&en.name, "enum", en.vis),
@@ -656,8 +656,8 @@ mod tests {
 
     #[test]
     fn keywords_fit_their_place() {
-        check("top", "@\n", &["fn", "component", "import"], &["if", "end", "f"]);
-        check("after_pub", "pub @\n", &["fn", "enum"], &["import", "pub"]);
+        check("top", "@\n", &["fn", "component", "import", "state", "derived"], &["if", "end", "f"]);
+        check("after_pub", "pub @\n", &["fn", "enum", "state", "derived"], &["import", "pub"]);
         check("condition", "fn f(a: bool)\n  if a @\nend\n", &["then", "and"], &["f", "do"]);
         check("while", "fn f(a: bool)\n  while a @\nend\n", &["do", "or"], &["then"]);
         check("branch", "fn f(a: bool)\n  if a then\n    @\nend\n", &["else", "elseif", "end"], &[]);

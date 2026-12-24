@@ -1,0 +1,22 @@
+# The state of package `theme` in its own file, as JSON: kind `state` or `derived`, never `let`. `dark` is pub state with its type
+# and its doc comment; `turns` is state of the package; `name` is a pub derived value; `hidden` is local state.
+stdout . symbols[0].name = "dark"
+stdout . symbols[0].kind = "state"
+stdout . symbols[0].visibility = "pub"
+stdout . symbols[0].type = "bool"
+stdout . symbols[0].doc = "Whether the dark colors are used."
+stdout . symbols[1].name = "turns"
+stdout . symbols[1].kind = "state"
+stdout . symbols[1].visibility = "package"
+stdout . symbols[1].type = "int"
+stdout . symbols[2].name = "name"
+stdout . symbols[2].kind = "derived"
+stdout . symbols[2].visibility = "pub"
+stdout . symbols[2].type = "string"
+stdout . symbols[2].doc = "The name of the scheme in use."
+stdout . symbols[3].name = "hidden"
+stdout . symbols[3].kind = "state"
+stdout . symbols[3].visibility = "local"
+# A function of the package keeps its kind.
+stdout . symbols[4].name = "turn"
+stdout . symbols[4].kind = "fn"

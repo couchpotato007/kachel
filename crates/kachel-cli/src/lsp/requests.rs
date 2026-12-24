@@ -427,7 +427,7 @@ fn lsp_kind(kind: &str) -> u8 {
         "variant" => 22,
         "type" => 23,
         "test" => 6,
-        // `let`, and nothing else: a variable.
+        // `let`, `state` and `derived`, and nothing else: a variable.
         _ => 13,
     }
 }
@@ -444,7 +444,7 @@ fn completion_kind(kind: &str) -> u8 {
         "keyword" => 14,
         "variant" => 20,
         "type" => 22,
-        // `local`, `param` and `let`: a variable.
+        // `local`, `param`, `let`, `state` and `derived`: a variable.
         _ => 6,
     }
 }

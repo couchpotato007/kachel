@@ -1,0 +1,6 @@
+theme/theme.kl:4:11-4:15 `dark` -> `flag`
+theme/theme.kl:10:23-10:27 `dark` -> `flag`
+theme/theme.kl:17:3-17:7 `dark` -> `flag`
+theme/theme.kl:17:14-17:18 `dark` -> `flag`
+main.kl:10:28-10:32 `dark` -> `flag`
+main.kl:11:27-11:31 `dark` -> `flag`

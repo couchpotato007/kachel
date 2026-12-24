@@ -1,0 +1,19 @@
+import "kachel/shell"
+import "theme"
+
+--- The clicks on the bar.
+state clicks = 0
+
+--- The bar shows the theme and the clicks.
+component Bar()
+  Row { gap = 4px,
+    Text { text = if theme.dark then "on" else "off" end },
+    Text { text = "{theme.dark} {theme.name} {clicks}", on_click = fn() clicks += 1 end },
+    Text { text = "turn", on_click = fn() theme.turn() end },
+  }
+end
+
+--- The entry point.
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 40px}, Bar {})
+end
