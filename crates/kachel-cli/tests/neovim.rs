@@ -483,3 +483,70 @@ out.messages = seen
     assert_eq!(exits.len(), 1, "one message for the exit: {messages:?}");
     assert!(exits[0].contains("code 1"), "the message names the code: {messages:?}");
 }
+
+#[test]
+fn lsp_definition_from_an_import_use_jumps_to_the_file_and_line() {
+    let value = nvim_on_path(
+        "lsp-definition",
+        &[("cards/cards.kl", "pub enum Tone\n  Calm\n  Loud\nend\n")],
+        false,
+        r#"
+require('kachel.lsp').setup({})
+vim.cmd.edit(dir .. '/scratch.kl')
+local buf = vim.api.nvim_get_current_buf()
+vim.api.nvim_buf_set_lines(buf, 0, -1, false, { 'import "cards"', '', 'let tone: cards.Tone = cards.Calm' })
+vim.wait(15000, function() return #vim.lsp.get_clients({ name = 'kachel', bufnr = buf }) > 0 end, 50)
+vim.api.nvim_win_set_cursor(0, { 3, 30 })
+vim.cmd.normal(vim.keycode('<C-]>'))
+vim.wait(15000, function() return vim.api.nvim_buf_get_name(0):find('cards.kl', 1, true) ~= nil end, 50)
+out.file = vim.api.nvim_buf_get_name(0)
+out.cursor = vim.api.nvim_win_get_cursor(0)
+out.readonly = vim.bo.readonly
+"#,
+    );
+    let file = value["file"].as_str().unwrap_or("");
+    assert!(file.ends_with("cards/cards.kl"), "the jump opens the file of the variant: {value}");
+    assert_eq!(value["cursor"], serde_json::json!([2, 2]), "on `Calm` (line 2, column 2): {value}");
+}
+
+#[test]
+fn lsp_hover_k_shows_the_signature_and_the_doc_in_a_kachel_block() {
+    let value = nvim_on_path(
+        "lsp-hover",
+        &[],
+        true,
+        r#"
+require('kachel.lsp').setup({})
+vim.cmd.edit(dir .. '/scratch.kl')
+local buf = vim.api.nvim_get_current_buf()
+vim.api.nvim_buf_set_lines(buf, 0, -1, false, { '--- Doubles a number.', 'fn twice(n: int): int', '  n * 2', 'end', '', 'let total = twice(2)' })
+vim.wait(15000, function() return #vim.lsp.get_clients({ name = 'kachel', bufnr = buf }) > 0 end, 50)
+vim.api.nvim_win_set_cursor(0, { 6, 14 })
+vim.cmd.normal('K')
+local float
+vim.wait(15000, function()
+  for _, w in ipairs(vim.api.nvim_list_wins()) do
+    if vim.api.nvim_win_get_config(w).relative ~= '' then
+      float = w
+      return true
+    end
+  end
+  return false
+end, 50)
+if float then
+  local fbuf = vim.api.nvim_win_get_buf(float)
+  out.float = table.concat(vim.api.nvim_buf_get_lines(fbuf, 0, -1, false), '\n')
+  -- The fence `kachel` of the hover is a language of its own: the markdown parser injects the kachel parser.
+  local ok, parser = pcall(vim.treesitter.get_parser, fbuf, 'markdown')
+  if ok then
+    parser:parse(true)
+    out.kachel_block = parser:children()['kachel'] ~= nil
+  end
+end
+"#,
+    );
+    let text = value["float"].as_str().unwrap_or("");
+    assert!(text.contains("fn twice(n: int): int"), "the signature is in the hover: {value}");
+    assert!(text.contains("Doubles a number."), "the doc is in the hover: {value}");
+    assert_eq!(value["kachel_block"], true, "the fence is `kachel`, highlighted by the grammar: {value}");
+}

@@ -2,8 +2,10 @@
 //! as `mcp.rs` is. The checker is called directly; the unsaved texts of the open documents form an overlay that the
 //! loader reads. A main loop owns all state; one reader thread takes stdin, and one thread per root watches its files.
 
+mod embedded;
 mod position;
 mod project;
+mod requests;
 mod uri;
 mod wire;
 
@@ -11,7 +13,7 @@ use kachel_diag::{Diagnostic, Severity};
 use kachel_ir::FileWatch;
 use kachel_sema::Overlay;
 use project::{Key, Project};
-use serde_json::{json, Map, Value};
+use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, BufReader};
 use std::os::fd::AsRawFd;
@@ -224,6 +226,11 @@ impl Server {
     fn dispatch(&mut self, method: &str, params: &Value) -> Result<Value, Failure> {
         match method {
             "textDocument/codeAction" => self.code_action(params),
+            "textDocument/hover" => self.hover(params),
+            "textDocument/definition" => self.definition(params),
+            "textDocument/references" => self.references(params),
+            "textDocument/documentSymbol" => self.document_symbol(params),
+            "workspace/symbol" => self.workspace_symbol(params),
             _ => Err((METHOD_NOT_FOUND, format!("unknown method `{method}`"))),
         }
     }
@@ -263,6 +270,11 @@ impl Server {
             "capabilities": {
                 "textDocumentSync": {"openClose": true, "change": 1, "save": false},
                 "codeActionProvider": {"codeActionKinds": ["quickfix"]},
+                "hoverProvider": true,
+                "definitionProvider": true,
+                "referencesProvider": true,
+                "documentSymbolProvider": true,
+                "workspaceSymbolProvider": true,
             },
             "serverInfo": {"name": "kachel", "version": env!("CARGO_PKG_VERSION")},
         }))
@@ -370,7 +382,8 @@ impl Server {
                     key_name(key)
                 ));
             }
-            Ok(diagnostics) => {
+            Ok((analysis, diagnostics)) => {
+                project.analysis = Some(analysis);
                 let grouped = project::group(diagnostics);
                 let mut files: BTreeSet<String> = grouped.keys().cloned().collect();
                 files.extend(std::mem::replace(&mut project.diagnostics, grouped).into_keys());
@@ -472,56 +485,6 @@ impl Server {
         })
     }
 
-    /// `textDocument/codeAction`: one quick fix per fix of a diagnostic that overlaps the range. A project that changed is
-    /// checked first.
-    fn code_action(&mut self, params: &Value) -> Result<Value, Failure> {
-        let invalid = || (INVALID_PARAMS, "textDocument.uri and range are needed".to_string());
-        let uri = params["textDocument"]["uri"].as_str().ok_or_else(invalid)?;
-        let path = uri::path_of_uri(uri).ok_or_else(invalid)?;
-        let range = params.get("range").filter(|r| position::bounds(r).is_some()).ok_or_else(invalid)?;
-        if let Some(only) = params["context"]["only"].as_array() {
-            let wanted = only.iter().any(|kind| kind.as_str().is_some_and(|k| "quickfix".starts_with(k)));
-            if !only.is_empty() && !wanted {
-                return Ok(json!([]));
-            }
-        }
-        let key = project::key_of(&path, &self.roots, &self.overlay);
-        if self.projects.get(&key).is_some_and(|p| p.dirty) {
-            self.check(&key);
-        }
-        let file = path.display().to_string();
-        let text = self.text_of(&file);
-        let Some(project) = self.projects.get(&key) else { return Ok(json!([])) };
-        let wanted = position::bounds(range);
-        let mut actions = Vec::new();
-        for diagnostic in project.diagnostics.get(&file).into_iter().flatten() {
-            let span = position::range(&text, diagnostic.span);
-            if !overlaps(wanted, position::bounds(&span)) {
-                continue;
-            }
-            for fix in &diagnostic.fixes {
-                let mut changes: Map<String, Value> = Map::new();
-                for edit in &fix.edits {
-                    let edit_text = self.text_of(&edit.file);
-                    let item = json!({"range": position::range(&edit_text, edit.span), "newText": edit.text});
-                    let entry = changes
-                        .entry(uri::uri_of_path(Path::new(&edit.file)))
-                        .or_insert_with(|| Value::Array(Vec::new()));
-                    if let Value::Array(items) = entry {
-                        items.push(item);
-                    }
-                }
-                actions.push(json!({
-                    "title": fix.message,
-                    "kind": "quickfix",
-                    "diagnostics": [self.lsp_diagnostic(&file, diagnostic)],
-                    "edit": {"changes": changes},
-                }));
-            }
-        }
-        Ok(Value::Array(actions))
-    }
-
     fn respond(&self, id: Value, result: Value) {
         self.send(&json!({"jsonrpc": "2.0", "id": id, "result": result}));
     }
@@ -551,6 +514,7 @@ fn overlaps(a: Option<((u64, u64), (u64, u64))>, b: Option<((u64, u64), (u64, u6
 fn key_name(key: &Key) -> String {
     match key {
         Key::Root(path) | Key::Alone(path) => path.display().to_string(),
+        Key::Embedded(package) => package.clone(),
     }
 }
 

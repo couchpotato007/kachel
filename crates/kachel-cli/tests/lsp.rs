@@ -25,6 +25,11 @@ impl TempDir {
         TempDir(fs::canonicalize(&dir).expect("canonical temp dir"))
     }
 
+    /// The `XDG_CACHE_HOME` of the servers of this test: the embedded standard files are written there.
+    fn cache(&self) -> PathBuf {
+        self.0.join("cache")
+    }
+
     /// Writes `text` to `name` below the directory (creating its directories).
     fn write(&self, name: &str, text: &str) -> PathBuf {
         let path = self.0.join(name);
@@ -55,9 +60,11 @@ struct Client {
 }
 
 impl Client {
-    fn start() -> Client {
+    /// A server whose `XDG_CACHE_HOME` is `cache`.
+    fn start(cache: &Path) -> Client {
         let mut child = Command::new(env!("CARGO_BIN_EXE_kachel"))
             .arg("lsp")
+            .env("XDG_CACHE_HOME", cache)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -209,7 +216,8 @@ fn utf16(text: &str) -> usize {
 
 #[test]
 fn handshake_and_exit_code_zero_after_shutdown() {
-    let mut client = Client::start();
+    let dir = TempDir::new("handshake_and_exit_c");
+    let mut client = Client::start(&dir.cache());
     let response = client.initialize(&[]);
     assert_eq!(response["result"]["capabilities"]["textDocumentSync"]["change"], json!(1));
     assert_eq!(response["result"]["capabilities"]["textDocumentSync"]["openClose"], json!(true));
@@ -222,7 +230,8 @@ fn handshake_and_exit_code_zero_after_shutdown() {
 
 #[test]
 fn unknown_request_is_method_not_found_and_exit_without_shutdown_is_one() {
-    let mut client = Client::start();
+    let dir = TempDir::new("unknown_request_is_m");
+    let mut client = Client::start(&dir.cache());
     client.initialize(&[]);
     let response = client.request("textDocument/nonsense", json!({}));
     assert_eq!(response["error"]["code"], json!(-32601));
@@ -232,7 +241,8 @@ fn unknown_request_is_method_not_found_and_exit_without_shutdown_is_one() {
 
 #[test]
 fn request_before_initialize_is_refused() {
-    let mut client = Client::start();
+    let dir = TempDir::new("request_before_initi");
+    let mut client = Client::start(&dir.cache());
     let response = client.request("shutdown", json!(null));
     assert_eq!(response["error"]["code"], json!(-32002));
     client.notify("exit", json!(null));
@@ -241,7 +251,8 @@ fn request_before_initialize_is_refused() {
 
 #[test]
 fn invalid_json_is_a_parse_error() {
-    let mut client = Client::start();
+    let dir = TempDir::new("invalid_json_is_a_pa");
+    let mut client = Client::start(&dir.cache());
     client.send_raw(b"{not json");
     let response = client.wait_for(|m| m["error"]["code"] == json!(-32700));
     assert_eq!(response["error"]["code"], json!(-32700));
@@ -253,7 +264,7 @@ fn invalid_json_is_a_parse_error() {
 fn unsaved_type_error_appears_and_disappears_without_a_save() {
     let dir = TempDir::new("unsaved");
     let path = dir.write("lone.kl", "fn f()\n  let x: int = 1\n  print(x)\nend\n");
-    let mut client = Client::start();
+    let mut client = Client::start(&dir.cache());
     client.initialize(&[]);
     client.open(&path, "fn f()\n  let x: int = true\n  print(x)\nend\n", 1);
     let errors = client.publish(&uri_of(&path), json!(1));
@@ -270,7 +281,7 @@ fn unsaved_change_in_a_package_reaches_the_file_that_imports_it() {
     let dir = TempDir::new("import");
     let main = dir.write("main.kl", "import \"geo\"\n\nfn main()\n  print(geo.size())\nend\n");
     let shapes = dir.write("geo/shapes.kl", "pub fn size(): int\n  1\nend\n");
-    let mut client = Client::start();
+    let mut client = Client::start(&dir.cache());
     client.initialize(&[&dir.0]);
     client.open(&main, &fs::read_to_string(&main).unwrap(), 1);
     // `main.kl` is open, the package `geo` is not: the unsaved change of `geo` is seen in `main.kl`.
@@ -287,7 +298,7 @@ fn new_unsaved_file_is_part_of_its_package() {
     let dir = TempDir::new("new-file");
     let main = dir.write("main.kl", "fn main()\n  print(helper())\nend\n");
     let extra = dir.0.join("extra.kl");
-    let mut client = Client::start();
+    let mut client = Client::start(&dir.cache());
     client.initialize(&[&dir.0]);
     client.open(&main, &fs::read_to_string(&main).unwrap(), 1);
     assert!(!client.publish(&uri_of(&main), json!(1)).is_empty(), "helper is unknown");
@@ -303,7 +314,7 @@ fn two_roots_are_two_projects() {
     let b = dir.0.join("b");
     let a_main = dir.write("a/main.kl", "fn main()\n  print(1)\nend\n");
     let b_main = dir.write("b/main.kl", "fn main()\n  print(2)\nend\n");
-    let mut client = Client::start();
+    let mut client = Client::start(&dir.cache());
     client.initialize(&[&a, &b]);
     client.open(&a_main, "fn main()\n  let x: int = true\n  print(x)\nend\n", 1);
     client.open(&b_main, &fs::read_to_string(&b_main).unwrap(), 1);
@@ -321,7 +332,7 @@ fn change_on_disk_of_a_file_that_is_not_open_is_noticed() {
     let dir = TempDir::new("disk");
     let main = dir.write("main.kl", "import \"geo\"\n\nfn main()\n  print(geo.size())\nend\n");
     let shapes = dir.write("geo/shapes.kl", "pub fn size(): int\n  1\nend\n");
-    let mut client = Client::start();
+    let mut client = Client::start(&dir.cache());
     client.initialize(&[&dir.0]);
     client.open(&main, &fs::read_to_string(&main).unwrap(), 1);
     fs::write(&shapes, "pub fn size(n: int): int\n  n\nend\n").unwrap();
@@ -334,7 +345,7 @@ fn change_on_disk_of_a_file_that_is_not_open_is_noticed() {
 fn several_changes_in_a_row_give_the_diagnostics_of_the_last_text() {
     let dir = TempDir::new("burst");
     let path = dir.write("lone.kl", "fn f()\n  print(1)\nend\n");
-    let mut client = Client::start();
+    let mut client = Client::start(&dir.cache());
     client.initialize(&[]);
     client.open(&path, "fn f()\n  print(1)\nend\n", 1);
     // Six changes in a row: the check runs once, for the last text. Its error is on line 3, the errors of the
@@ -353,7 +364,7 @@ fn several_changes_in_a_row_give_the_diagnostics_of_the_last_text() {
 fn syntax_error_is_reported_in_the_open_file() {
     let dir = TempDir::new("syntax");
     let path = dir.write("lone.kl", "fn f()\n  print(1)\nend\n");
-    let mut client = Client::start();
+    let mut client = Client::start(&dir.cache());
     client.initialize(&[]);
     client.open(&path, "fn f(\n  print(1)\n", 1);
     let errors = client.publish(&uri_of(&path), json!(1));
@@ -368,7 +379,7 @@ fn positions_count_utf16_units_after_non_ascii_text() {
     // `ä` is one UTF-16 unit, the emoji two; the error is the `"x"` after them on the same line.
     let text = "fn f()\n  let pair = (\"ä😀\", 1 == \"x\")\n  print(pair)\nend\n";
     let path = dir.write("lone.kl", text);
-    let mut client = Client::start();
+    let mut client = Client::start(&dir.cache());
     client.initialize(&[]);
     client.open(&path, text, 1);
     let errors = client.publish(&uri_of(&path), json!(1));
@@ -386,7 +397,7 @@ fn quick_fix_offers_the_fix_and_its_edit_removes_the_diagnostic() {
     let dir = TempDir::new("quickfix");
     let text = "component Pad()\n  Box { paddng = 4px, radus = 2px, Text { text = \"hi\" } }\nend\n";
     let path = dir.write("main.kl", text);
-    let mut client = Client::start();
+    let mut client = Client::start(&dir.cache());
     client.initialize(&[]);
     client.open(&path, text, 1);
     let errors = client.publish(&uri_of(&path), json!(1));
@@ -413,7 +424,8 @@ fn quick_fix_offers_the_fix_and_its_edit_removes_the_diagnostic() {
 #[test]
 fn bad_request_is_answered_and_the_server_lives() {
     // A request with an unusable URI gets an error answer; the server is still there afterwards.
-    let mut client = Client::start();
+    let dir = TempDir::new("bad_request");
+    let mut client = Client::start(&dir.cache());
     client.initialize(&[]);
     let response = client.request("textDocument/codeAction", json!({"textDocument": {"uri": "not a uri"}}));
     assert!(response.get("error").is_some() || response.get("result").is_some());
@@ -429,7 +441,7 @@ fn a_file_on_its_own_is_checked_apart_from_a_file_with_the_same_name() {
     let dir = TempDir::new("alone-same-name");
     let one = dir.write("one/lone.kl", "fn f()\n  print(1)\nend\n");
     let two = dir.write("two/lone.kl", "fn f()\n  print(2)\nend\n");
-    let mut client = Client::start();
+    let mut client = Client::start(&dir.cache());
     client.initialize(&[]);
     client.open(&one, "fn f()\n  let x: int = true\n  print(x)\nend\n", 1);
     client.open(&two, "fn f()\n  let x: int = \"s\"\n  print(x)\nend\n", 1);
@@ -450,7 +462,7 @@ fn an_open_file_shows_the_diagnostics_of_its_own_project_only() {
     let text = "import \"geo\"\n\nfn main()\n  print(geo.size())\nend\n";
     let inner = dir.write("tools/main.kl", text);
     dir.write("tools/geo/geo.kl", "pub fn size(): int\n  1\nend\n");
-    let mut client = Client::start();
+    let mut client = Client::start(&dir.cache());
     client.initialize(&[]);
     client.open(&inner, text, 1);
     client.open(&outer, &fs::read_to_string(&outer).unwrap(), 1);
@@ -467,7 +479,7 @@ fn an_unsaved_main_kl_makes_the_directory_a_project() {
     let text = "fn a()\n  print(helper())\nend\n";
     let a = dir.write("a.kl", text);
     dir.write("b.kl", "fn helper(): int\n  1\nend\n");
-    let mut client = Client::start();
+    let mut client = Client::start(&dir.cache());
     client.initialize(&[]);
     client.open(&a, text, 1);
     assert!(!client.publish(&uri_of(&a), json!(1)).is_empty(), "a file on its own does not see b.kl");
@@ -485,12 +497,344 @@ fn a_directory_moved_into_the_project_is_noticed() {
     let text = "import \"geo\"\n\nfn main()\n  print(geo.size())\nend\n";
     let main = dir.write("project/main.kl", text);
     dir.write("outside/geo.kl", "pub fn size(): int\n  1\nend\n");
-    let mut client = Client::start();
+    let mut client = Client::start(&dir.cache());
     // A root with a slash at its end names the same files.
     client.initialize(&[&dir.0.join("project/")]);
     client.open(&main, text, 1);
     assert!(!client.publish(&uri_of(&main), json!(1)).is_empty(), "there is no geo yet");
     fs::rename(dir.0.join("outside"), dir.0.join("project/geo")).unwrap();
     assert!(client.publish(&uri_of(&main), json!(1)).is_empty(), "geo is there now");
+    assert_eq!(client.shutdown().code(), Some(0));
+}
+
+/// The LSP position of the first `needle` of `text`, 0-based line and UTF-16 column.
+fn at(text: &str, needle: &str) -> Value {
+    let byte = text.find(needle).unwrap_or_else(|| panic!("`{needle}` is in the text"));
+    let before = &text[..byte];
+    let line = before.matches('\n').count();
+    let start = before.rfind('\n').map_or(0, |i| i + 1);
+    json!({"line": line, "character": utf16(&before[start..])})
+}
+
+/// The `result` of a request of the document `path` at `position`.
+fn at_document(client: &mut Client, method: &str, path: &Path, position: Value) -> Value {
+    client.request(method, json!({"textDocument": {"uri": uri_of(path)}, "position": position}))["result"].clone()
+}
+
+/// The `window/showMessage` the server sent (the text of its message).
+fn shown(client: &mut Client) -> String {
+    let message = client.wait_for(|m| m["method"] == "window/showMessage");
+    assert_eq!(message["params"]["type"], json!(3), "an information message");
+    message["params"]["message"].as_str().expect("a text").to_string()
+}
+
+#[test]
+fn hover_shows_signature_doc_and_package_of_a_name() {
+    let dir = TempDir::new("hover");
+    let text =
+        "import \"std/str\"\nimport \"kachel/niri\"\n\n--- Doubles a number.\nfn twice(n: int): int\n  n * 2\nend\n\n\
+                let total = twice(2)\nlet big = str.len(\"\u{1F600}\") + twice(3)\n\n\
+                component Pad()\n  Box { padding = 4px, Text { text = str.trim(\"  x  \") } }\nend\n\n\
+                let windows = niri.workspaces\n\
+                fn run(): int\n  let inner = twice(2)\n  inner\nend\n";
+    let path = dir.write("main.kl", text);
+    let mut client = Client::start(&dir.cache());
+    client.initialize(&[]);
+    client.open(&path, text, 1);
+    let hover_of = |client: &mut Client, needle: &str| {
+        let hover = at_document(client, "textDocument/hover", &path, at(text, needle));
+        hover["contents"]["value"].as_str().unwrap_or_else(|| panic!("a hover at {needle}: {hover}")).to_string()
+    };
+    // A function with a doc comment: its source signature and its doc.
+    let on_twice = hover_of(&mut client, "twice(2)");
+    assert!(on_twice.contains("```kachel\nfn twice(n: int): int\n```"), "{on_twice}");
+    assert!(on_twice.contains("Doubles a number."), "{on_twice}");
+    // A local binding with an inferred type shows the type.
+    let on_inner = hover_of(&mut client, "inner = twice");
+    assert!(on_inner.contains("inner: int"), "{on_inner}");
+    // A name of a standard package: its package in italics.
+    assert!(hover_of(&mut client, "trim(").contains("*std/str*"));
+    // A name of `kachel/niri`.
+    assert!(hover_of(&mut client, "workspaces").contains("*kachel/niri*"));
+    // A property of a built-in element.
+    assert!(hover_of(&mut client, "padding = 4px").contains("padding"));
+    // A function after an emoji in the same line: the range starts at the UTF-16 column of the name.
+    let hover = at_document(&mut client, "textDocument/hover", &path, at(text, "twice(3)"));
+    let line = text.lines().find(|l| l.contains("twice(3)")).expect("the line");
+    let column = utf16(&line[..line.find("twice(3)").expect("the call")]);
+    assert_eq!(hover["range"]["start"]["character"], json!(column), "{hover}");
+    assert_eq!(hover["range"]["end"]["character"], json!(column + "twice".len()), "{hover}");
+    assert_eq!(client.shutdown().code(), Some(0));
+}
+
+#[test]
+fn hover_on_nothing_is_null() {
+    let dir = TempDir::new("hover_none");
+    let text = "let total = 1\n\n--- \n";
+    let path = dir.write("main.kl", text);
+    let mut client = Client::start(&dir.cache());
+    client.initialize(&[]);
+    client.open(&path, text, 1);
+    let hover = at_document(&mut client, "textDocument/hover", &path, json!({"line": 2, "character": 0}));
+    assert_eq!(hover, Value::Null);
+    assert_eq!(client.shutdown().code(), Some(0));
+}
+
+#[test]
+fn definition_is_a_location_in_the_same_or_another_file() {
+    let dir = TempDir::new("definition");
+    let cards = dir.write("cards/cards.kl", "pub enum Tone\n  Calm\n  Loud\nend\n");
+    let text = "import \"cards\"\n\nfn twice(n: int): int\n  n * 2\nend\n\n\
+                let tone: cards.Tone = cards.Calm\nlet again = twice(2)\n";
+    let path = dir.write("main.kl", text);
+    let mut client = Client::start(&dir.cache());
+    client.initialize(&[]);
+    client.open(&path, text, 1);
+    let definition =
+        |client: &mut Client, needle: &str| at_document(client, "textDocument/definition", &path, at(text, needle));
+    // A function of the same file: its name.
+    let twice = definition(&mut client, "twice(2)");
+    assert_eq!(twice["uri"], json!(uri_of(&path)));
+    assert_eq!(twice["range"]["start"], json!({"line": 2, "character": 3}), "{twice}");
+    // A variant of an enum of another file of the project: its name in that file.
+    let calm = definition(&mut client, "Calm");
+    assert_eq!(calm["uri"], json!(uri_of(&cards)));
+    assert_eq!(calm["range"]["start"], json!({"line": 1, "character": 2}), "{calm}");
+    assert_eq!(client.shutdown().code(), Some(0));
+}
+
+#[test]
+fn definition_of_an_intrinsic_or_a_built_in_is_null_and_says_why() {
+    let dir = TempDir::new("definition_builtin");
+    let text =
+        "import \"std/str\"\n\ncomponent Pad()\n  Box { Text { text = str.trim(\"x\") } }\nend\n\nlet n = print(1)\n";
+    let path = dir.write("main.kl", text);
+    let mut client = Client::start(&dir.cache());
+    client.initialize(&[]);
+    client.open(&path, text, 1);
+    let trim = at_document(&mut client, "textDocument/definition", &path, at(text, "trim("));
+    assert_eq!(trim, Value::Null);
+    assert_eq!(shown(&mut client), "`str.trim` is built into Kachel and has no source; hover shows its documentation");
+    let function = at_document(&mut client, "textDocument/definition", &path, at(text, "print(1)"));
+    assert_eq!(function, Value::Null);
+    assert_eq!(shown(&mut client), "`print` is a built-in function and has no source; hover shows its documentation");
+    let element = at_document(&mut client, "textDocument/definition", &path, at(text, "Box {"));
+    assert_eq!(element, Value::Null);
+    assert_eq!(shown(&mut client), "`Box` is a built-in element and has no source; hover shows its documentation");
+    assert_eq!(client.shutdown().code(), Some(0));
+}
+
+#[test]
+fn references_follow_the_unsaved_buffer_with_and_without_the_declaration() {
+    let dir = TempDir::new("references");
+    let saved = "fn twice(n: int): int\n  n * 2\nend\n\nlet a = twice(1)\n";
+    let path = dir.write("main.kl", saved);
+    let mut client = Client::start(&dir.cache());
+    client.initialize(&[]);
+    client.open(&path, saved, 1);
+    // The unsaved buffer adds a use: the references are those of the buffer, not of the disk.
+    let unsaved = format!("{saved}let b = twice(2)\n");
+    client.change(&path, &unsaved, 2);
+    let with = |client: &mut Client, declaration: bool| {
+        client.request(
+            "textDocument/references",
+            json!({
+                "textDocument": {"uri": uri_of(&path)},
+                "position": at(&unsaved, "twice(1)"),
+                "context": {"includeDeclaration": declaration},
+            }),
+        )["result"]
+            .as_array()
+            .expect("locations")
+            .clone()
+    };
+    let all = with(&mut client, true);
+    let lines: Vec<i64> = all.iter().map(|l| l["range"]["start"]["line"].as_i64().expect("a line")).collect();
+    assert_eq!(lines, vec![0, 4, 5], "the declaration and both uses: {all:?}");
+    let uses = with(&mut client, false);
+    let lines: Vec<i64> = uses.iter().map(|l| l["range"]["start"]["line"].as_i64().expect("a line")).collect();
+    assert_eq!(lines, vec![4, 5], "without the declaration: {uses:?}");
+    assert_eq!(client.shutdown().code(), Some(0));
+}
+
+#[test]
+fn references_of_a_component_and_of_an_enum_through_annotations() {
+    let dir = TempDir::new("references_types");
+    let cards = dir.write(
+        "cards/cards.kl",
+        "pub enum Tone\n  Calm\n  Loud\nend\n\n\
+         pub component Card({title}: {title: string})\n  Text {text = title}\nend\n",
+    );
+    let text =
+        "import \"cards\"\n\nlet tone: cards.Tone = cards.Calm\n\ncomponent Bar()\n  cards.Card {title = \"a\"}\nend\n";
+    let main = dir.write("main.kl", text);
+    let card_text = fs::read_to_string(&cards).expect("the file");
+    let mut client = Client::start(&dir.cache());
+    client.initialize(&[]);
+    client.open(&main, text, 1);
+    let in_main = |client: &mut Client, file: &Path, file_text: &str, needle: &str| {
+        let locations = client.request(
+            "textDocument/references",
+            json!({
+                "textDocument": {"uri": uri_of(file)},
+                "position": at(file_text, needle),
+                "context": {"includeDeclaration": true},
+            }),
+        )["result"]
+            .as_array()
+            .expect("locations")
+            .clone();
+        locations.iter().filter(|l| l["uri"] == json!(uri_of(&main))).count()
+    };
+    // The enum: the annotation `cards.Tone` and the variant's type are uses in the main file.
+    assert!(in_main(&mut client, &cards, &card_text, "Tone") >= 1, "the annotation is a reference");
+    // The component: its use `cards.Card` in the main file.
+    assert!(in_main(&mut client, &cards, &card_text, "Card") >= 1, "the element is a reference");
+    assert_eq!(client.shutdown().code(), Some(0));
+}
+
+#[test]
+fn document_symbol_lists_the_items_with_their_variants_and_tests() {
+    let dir = TempDir::new("document_symbol");
+    let text = "fn twice(n: int): int\n  n * 2\nend\n\nenum Mode\n  Dark\n  Light(level: int)\nend\n\n\
+                component Pad()\n  Box {}\nend\n\n\
+                let total = twice(2)\n\ntest \"doubles\"\n  assert(twice(1) == 2)\nend\n";
+    let path = dir.write("main.kl", text);
+    let mut client = Client::start(&dir.cache());
+    client.initialize(&[]);
+    client.open(&path, text, 1);
+    let response = client.request("textDocument/documentSymbol", json!({"textDocument": {"uri": uri_of(&path)}}));
+    let symbols = response["result"].as_array().expect("symbols").clone();
+    let names: Vec<(&str, i64)> =
+        symbols.iter().map(|s| (s["name"].as_str().expect("a name"), s["kind"].as_i64().expect("a kind"))).collect();
+    assert_eq!(names, vec![("twice", 12), ("Mode", 10), ("Pad", 5), ("total", 13), ("doubles", 6)], "{symbols:?}");
+    let mode = &symbols[1];
+    let variants: Vec<(&str, i64)> = mode["children"]
+        .as_array()
+        .expect("variants")
+        .iter()
+        .map(|v| (v["name"].as_str().expect("a name"), v["kind"].as_i64().expect("a kind")))
+        .collect();
+    assert_eq!(variants, vec![("Dark", 22), ("Light", 22)]);
+    // The selection is the name, inside the range of the whole item.
+    assert_eq!(mode["selectionRange"]["start"], json!({"line": 4, "character": 5}));
+    assert_eq!(mode["range"]["start"], json!({"line": 4, "character": 0}));
+    assert_eq!(mode["range"]["end"]["line"], json!(7));
+    assert_eq!(client.shutdown().code(), Some(0));
+}
+
+#[test]
+fn workspace_symbol_matches_letters_in_order_over_the_projects_only() {
+    let dir = TempDir::new("workspace_symbol");
+    let text = "import \"std/str\"\n\nfn twice(n: int): int\n  n * 2\nend\n\nenum Mode\n  Dark\nend\n";
+    let path = dir.write("main.kl", text);
+    let mut client = Client::start(&dir.cache());
+    client.initialize(&[]);
+    client.open(&path, text, 1);
+    let search = |client: &mut Client, query: &str| {
+        client.request("workspace/symbol", json!({"query": query}))["result"].as_array().expect("symbols").clone()
+    };
+    // `twc` is a subsequence of `twice`, in any case.
+    let found = search(&mut client, "TWC");
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0]["name"], json!("twice"));
+    assert_eq!(found[0]["kind"], json!(12));
+    assert_eq!(found[0]["location"]["uri"], json!(uri_of(&path)));
+    // A variant names its enum as the container.
+    let dark = search(&mut client, "dark");
+    assert_eq!(dark.len(), 1, "{dark:?}");
+    assert_eq!(dark[0]["kind"], json!(22));
+    assert_eq!(dark[0]["containerName"], json!("Mode"));
+    // Nothing of the embedded standard packages: every location is a file of the project.
+    let everything = search(&mut client, "");
+    let root = format!("file://{}/", dir.0.display());
+    assert!(
+        everything.iter().all(|s| s["location"]["uri"].as_str().is_some_and(|u| u.starts_with(&root))),
+        "{everything:?}"
+    );
+    assert!(search(&mut client, "trim").is_empty(), "a standard function is not a symbol of the project");
+    assert_eq!(client.shutdown().code(), Some(0));
+}
+
+/// The file name and the text of the first file of an embedded package, as the binary has them.
+fn embedded_file(package: &str) -> (&'static str, &'static str) {
+    let found = kachel_std::PACKAGES.iter().find(|p| p.path == package).expect("an embedded package");
+    found.files[0]
+}
+
+#[test]
+fn definition_into_a_standard_package_opens_a_read_only_file_with_its_text() {
+    let dir = TempDir::new("std_definition");
+    let text = "import \"std/str\"\n\nlet empty = str.is_empty(\"\")\n";
+    let path = dir.write("main.kl", text);
+    let mut client = Client::start(&dir.cache());
+    client.initialize(&[]);
+    client.open(&path, text, 1);
+    let definition = at_document(&mut client, "textDocument/definition", &path, at(text, "is_empty"));
+    let uri = definition["uri"].as_str().expect("a location in the standard package").to_string();
+    let file = PathBuf::from(uri.strip_prefix("file://").expect("a file uri"));
+    // The file is `std/str/str.kl` in the cache directory of the server, with the embedded text.
+    let (name, embedded) = embedded_file("std/str");
+    assert!(file.starts_with(dir.cache()), "{uri}");
+    assert!(file.ends_with(format!("std/str/{name}")), "{uri}");
+    assert_eq!(fs::read_to_string(&file).expect("the file is written"), embedded);
+    assert!(fs::metadata(&file).expect("metadata").permissions().readonly(), "{uri} is read-only");
+    // The name of `is_empty` in its declaration.
+    let declared = at(embedded, "pub fn is_empty");
+    let name = json!({"line": declared["line"], "character": declared["character"].as_u64().expect("a column") + 7});
+    assert_eq!(definition["range"]["start"], name, "{definition}");
+    // Opening the file gives it no diagnostics: nothing is published for it before the hover answers.
+    client.open(&file, embedded, 1);
+    let hover = at_document(&mut client, "textDocument/hover", &file, at(embedded, "is_empty(s"));
+    let shown_hover = hover["contents"]["value"].as_str().unwrap_or_else(|| panic!("a hover in the file: {hover}"));
+    assert!(shown_hover.contains("is_empty(s: string): bool"), "{shown_hover}");
+    assert!(
+        !client
+            .pending
+            .iter()
+            .any(|m| m["method"] == "textDocument/publishDiagnostics" && m["params"]["uri"] == json!(uri)),
+        "no diagnostics for the embedded file"
+    );
+    assert_eq!(client.shutdown().code(), Some(0));
+}
+
+#[test]
+fn an_unwritable_cache_directory_gives_null_and_says_why() {
+    let dir = TempDir::new("std_unwritable");
+    // The cache directory is below a file: it cannot be created.
+    let blocked = dir.write("blocked", "a file, not a directory\n");
+    let text = "import \"std/str\"\n\nlet empty = str.is_empty(\"\")\n";
+    let path = dir.write("main.kl", text);
+    let mut client = Client::start(&blocked.join("cache"));
+    client.initialize(&[]);
+    client.open(&path, text, 1);
+    let definition = at_document(&mut client, "textDocument/definition", &path, at(text, "is_empty"));
+    assert_eq!(definition, Value::Null);
+    let message = shown(&mut client);
+    assert!(message.contains("the standard package cannot be opened"), "{message}");
+    assert_eq!(client.shutdown().code(), Some(0));
+}
+
+#[test]
+fn references_of_a_standard_function_include_its_declaration_in_the_cache() {
+    let dir = TempDir::new("std_references");
+    let text = "import \"std/str\"\n\nlet empty = str.is_empty(\"\")\n";
+    let path = dir.write("main.kl", text);
+    let mut client = Client::start(&dir.cache());
+    client.initialize(&[]);
+    client.open(&path, text, 1);
+    let request = |client: &mut Client, declaration: bool| {
+        let params = json!({
+            "textDocument": {"uri": uri_of(&path)},
+            "position": at(text, "is_empty"),
+            "context": {"includeDeclaration": declaration},
+        });
+        client.request("textDocument/references", params)["result"].as_array().expect("an array").clone()
+    };
+    let with = request(&mut client, true);
+    let without = request(&mut client, false);
+    assert!(with.iter().any(|l| l["uri"].as_str().is_some_and(|u| u.ends_with("std/str/str.kl"))), "{with:?}");
+    assert_eq!(with.len(), without.len() + 1, "the declaration is the one more: {with:?}");
+    assert!(without.iter().all(|l| l["uri"] == json!(uri_of(&path))), "{without:?}");
     assert_eq!(client.shutdown().code(), Some(0));
 }

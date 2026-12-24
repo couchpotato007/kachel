@@ -208,6 +208,17 @@ pub struct Model {
     /// The valid `Image(PATH)` and `Image(PATH, OPTIONS)` calls, by node id (M7, ADR 0079, #175). Their value is the
     /// `Paint` variant `Image` with the path and the record of its options, defaults filled in.
     pub image_calls: std::collections::HashSet<NodeId>,
+    /// Every name of an enum or an alias written in a type, by its file and the start of the name (the queries).
+    pub type_uses: BTreeMap<(usize, usize), TypeUse>,
+}
+
+/// A use of an enum or an alias in a written type: the span of its name, the span of its package qualifier, and the global
+/// id of the declaration.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TypeUse {
+    pub name: std::ops::Range<usize>,
+    pub qual: Option<std::ops::Range<usize>>,
+    pub global: usize,
 }
 
 /// What `json.decode` needs: the shape of the decoded type, and the enums it uses (an enum refers to its entry
