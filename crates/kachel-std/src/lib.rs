@@ -9,6 +9,7 @@ pub enum Native {
     Float(FloatOp),
     Math(MathOp),
     Str(StrOp),
+    Color(ColorOp),
     Array(ArrayOp),
     Map(MapOp),
     Json(JsonOp),
@@ -86,6 +87,21 @@ pub enum ShellOp {
     Bar,
     /// `each_output_raw(callback)`: calls the callback for every output, and again when one appears.
     EachOutput,
+}
+
+/// The operations of `std/color` (ADR 0092). A color is one word, and none of them panics.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ColorOp {
+    /// `mix(a: Color, b: Color, t: float): Color`
+    Mix,
+    /// `opacity(c: Color, alpha: float): Color`
+    Opacity,
+    /// `lighter(c: Color, amount: float): Color`
+    Lighter,
+    /// `darker(c: Color, amount: float): Color`
+    Darker,
+    /// `parse_raw(s: string): (bool, Color)`
+    Parse,
 }
 
 /// The operations of `std/re` (M2 ticket #23, ADR 0021). A `Regex` is compiled by `compile`; the others take one.
@@ -314,6 +330,7 @@ pub const PACKAGES: &[StdPackage] = &[
     StdPackage { path: "std/map", files: &[("map.kl", include_str!("../std/map/map.kl"))] },
     StdPackage { path: "std/array", files: &[("array.kl", include_str!("../std/array/array.kl"))] },
     StdPackage { path: "std/str", files: &[("str.kl", include_str!("../std/str/str.kl"))] },
+    StdPackage { path: "std/color", files: &[("color.kl", include_str!("../std/color/color.kl"))] },
     StdPackage { path: "std/option", files: &[("option.kl", include_str!("../std/option/option.kl"))] },
     StdPackage { path: "std/result", files: &[("result.kl", include_str!("../std/result/result.kl"))] },
     StdPackage { path: "std/json", files: &[("json.kl", include_str!("../std/json/json.kl"))] },
@@ -327,6 +344,46 @@ pub const PACKAGES: &[StdPackage] = &[
 
 /// The intrinsics of all standard packages.
 pub const INTRINSICS: &[Intrinsic] = &[
+    Intrinsic {
+        package: "std/color",
+        name: "mix",
+        signature: "fn(Color, Color, float) -> Color",
+        native: Native::Color(ColorOp::Mix),
+        public: true,
+        doc: "The color `t` of the way from `a` to `b`: `mix(a, b, t)` is `a` at 0 and `b` at 1; `t` is limited to that range. The colors between look evenly spaced (OKLab), and a transparent color gives no tint.",
+    },
+    Intrinsic {
+        package: "std/color",
+        name: "opacity",
+        signature: "fn(Color, float) -> Color",
+        native: Native::Color(ColorOp::Opacity),
+        public: true,
+        doc: "The color with this opacity in place of its own: 0 is transparent, 1 is opaque; other values are limited to that range.",
+    },
+    Intrinsic {
+        package: "std/color",
+        name: "lighter",
+        signature: "fn(Color, float) -> Color",
+        native: Native::Color(ColorOp::Lighter),
+        public: true,
+        doc: "The color with its perceived lightness raised by an amount from 0 to 1, where 1 always gives white. The hue and the opacity stay.",
+    },
+    Intrinsic {
+        package: "std/color",
+        name: "darker",
+        signature: "fn(Color, float) -> Color",
+        native: Native::Color(ColorOp::Darker),
+        public: true,
+        doc: "The color with its perceived lightness lowered by an amount from 0 to 1, where 1 always gives black. The hue and the opacity stay.",
+    },
+    Intrinsic {
+        package: "std/color",
+        name: "parse_raw",
+        signature: "fn(string) -> (bool, Color)",
+        native: Native::Color(ColorOp::Parse),
+        public: false,
+        doc: "Whether `s` is `#rrggbb` or `#rrggbbaa`, and its color (transparent if not); used by `parse`.",
+    },
     Intrinsic {
         package: "kachel/niri",
         name: "outputs_raw",

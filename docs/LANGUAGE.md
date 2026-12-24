@@ -674,7 +674,7 @@ bounds or `start > end`; `unwrap` of `None` or `Err` (E0505); `abs` of the small
 never panic.
 
 `sort(xs: [a]): [a] where ord a` and `min(a, b)`, `max(a, b): a where ord a` are built-ins; with vectors they work per component (`kachel doc guide vectors`).
-Reference: `kachel doc std/str`, `std/math`, `std/array`, `std/map`, `std/option` and `std/result`.
+Reference: `kachel doc std/str`, `std/math`, `std/array`, `std/map`, `std/option`, `std/result` and `std/color`.
 
 ## Components, elements and kachel render
 

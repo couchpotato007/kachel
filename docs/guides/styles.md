@@ -636,3 +636,26 @@ end
 ```output
 [Fill(#1e293b), Border(1px, #475569)]
 ```
+
+## Derived colors
+
+`std/color` makes colors from other colors (ADR 0092): `mix`, `opacity`, `lighter` and `darker`, and `parse` for a
+`#rrggbb` or `#rrggbbaa` text. A hover color is the base color made lighter, and a translucent border is an opacity.
+
+```kachel check
+import "std/color"
+import "kachel/palette" as p
+
+component Chip({text})
+  Box {
+    color = p.white, padding_x = 8px, padding_y = 4px, radius = 4px,
+    paint = [Fill(p.sky_600), Border(1px, color.opacity(p.white, 0.25))],
+    hover = { paint = [Fill(color.lighter(p.sky_600, 0.12)), Border(1px, color.opacity(p.white, 0.25))] },
+    Text { text },
+  }
+end
+```
+
+- `lighter` and `darker` move the perceived lightness; a negative amount changes nothing.
+  `mix(a, b, t)` is `a` at 0 and `b` at 1.
+- Reference: `kachel doc std/color`.

@@ -1,6 +1,7 @@
 -- E0346: the forms the GPU subset does not have, one per shader function, in one program. Each is named at the
 -- expression and labelled at the `Shader` call (ADR 0083, point 6). A recursion names its cycle (`ping -> pong -> ping`).
 -- The same functions called outside a shader raise no diagnostic: `plain` and `ping` are called in the test.
+import "std/color"
 import "std/math"
 import "std/time"
 
@@ -47,6 +48,12 @@ fn clock(input, p: {s: float, t: Vec4})
   p.t * p.s
 end
 
+-- A call of a std package function (`color.mix`, ADR 0092) is a call of a native: it cannot run on the GPU.
+fn mixed(input, p: {s: float, t: Vec4})
+  let c = color.mix(#ff0000ff, #0000ffff, p.s)
+  p.t * p.s
+end
+
 fn plain(x: float): float
   x * 2.0
 end
@@ -59,6 +66,7 @@ component Refused()
   Box { paint = [Shader(loud, {s = 0.5, t = #38bdf8ff})] }
   Box { paint = [Shader(cycle, {s = 0.5, t = #38bdf8ff})] }
   Box { paint = [Shader(clock, {s = 0.5, t = #38bdf8ff})] }
+  Box { paint = [Shader(mixed, {s = 0.5, t = #38bdf8ff})] }
 end
 
 test "outside a shader the same functions stay allowed"

@@ -323,6 +323,8 @@ tickets and documented in `docs/LANGUAGE.md`.
 M2 (normative): `std/json` (encode and decode for `serde` types), `std/re` (regular expressions), `std/time`,
 `std/proc` (section 9.3).
 
+M10 (normative): `std/color` (`mix`, `opacity`, `lighter`, `darker` and `parse`, ADR 0092).
+
 ## 9. Services
 
 ADR 0008.
