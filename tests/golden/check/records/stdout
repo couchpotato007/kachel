@@ -1,12 +1,13 @@
-records.kl:2:18: error[E0313]: duplicate field `x` in a record type
-  label at 2:10: first given here
-records.kl:8:19: error[E0313]: duplicate field `x` in a record literal
-  label at 8:12: first given here
-records.kl:14:11: error[E0313]: duplicate field `y` in a record pattern
-  label at 14:8: first given here
-records.kl:26:14: error[E0312]: {y: float} has no field `x`
-  label at 24:11: {y: float} because of this record
-records.kl:32:19: error[E0312]: {x: float, y: float} has no field `z`
-  label at 30:11: {x: float, y: float} because of this record
-records.kl:40:23: error[E0314]: update changes the type of `x` from float to string
-  label at 38:12: float because of this field
+records.kl:4:18: error[E0313]: duplicate field `x` in a record type
+  label at 4:10: first given here
+records.kl:10:19: error[E0313]: duplicate field `x` in a record literal
+  label at 10:12: first given here
+records.kl:16:11: error[E0313]: duplicate field `y` in a record pattern
+  label at 16:8: first given here
+records.kl:28:14: error[E0312]: {y: float} has no field `x`
+  label at 26:11: {y: float} because of this record
+records.kl:34:19: error[E0312]: {x: float, y: float} has no field `z`
+  label at 32:11: {x: float, y: float} because of this record
+records.kl:42:23: error[E0314]: update changes the type of `x` from float to string
+  label at 40:12: float because of this field
+records.kl:48:11: error[E0312]: {background: Color, error: Color, error_container: Color, inverse_on_surface: Color, inverse_primary: Color, inverse_surface: Color, on_background: Color, on_error: Color, on_error_container: Color, on_primary: Color, on_primary_container: Color, on_primary_fixed: Color, on_primary_fixed_variant: Color, on_secondary: Color, on_secondary_container: Color, on_secondary_fixed: Color, on_secondary_fixed_variant: Color, on_surface: Color, on_surface_variant: Color, on_tertiary: Color, on_tertiary_container: Color, on_tertiary_fixed: Color, on_tertiary_fixed_variant: Color, outline: Color, outline_variant: Color, primary: Color, primary_container: Color, primary_fixed: Color, primary_fixed_dim: Color, scrim: Color, secondary: Color, secondary_container: Color, secondary_fixed: Color, secondary_fixed_dim: Color, shadow: Color, surface: Color, surface_bright: Color, surface_container: Color, surface_container_high: Color, surface_container_highest: Color, surface_container_low: Color, surface_container_lowest: Color, surface_dim: Color, surface_tint: Color, surface_variant: Color, tertiary: Color, tertiary_container: Color, tertiary_fixed: Color, tertiary_fixed_dim: Color} has no field `primery`

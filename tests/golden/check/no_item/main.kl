@@ -1,5 +1,8 @@
+import "kachel/material"
 import "geo/shapes"
 
 pub fn main()
   print(shapes.nope)
+  -- E0210: `material` has no style `Glow`, only TonalSpot, Vibrant, Content and Monochrome.
+  print(material.from_color(#6750a4, material.Glow))
 end

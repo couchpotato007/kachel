@@ -1,16 +1,17 @@
-kachel/niri     The niri compositor: outputs, workspaces, windows and the focus actions.
-kachel/palette  The Tailwind v3 palette as `Color` constants (ADR 0076).
-kachel/shell    The surfaces of a shell: bars on the outputs, anchored to an edge, and backgrounds behind the windows.
-std/array       Functions on arrays: lookups, transforms, folds, sorting and sums.
-std/color       Colors made from other colors: `mix`, `opacity`, `lighter`, `darker`, and `parse` for a color written as text.
-std/fs          Small text files: read one directly, write one without leaving half a file, and the usual directories of the user.
-std/json        Encoding and decoding of `serde` values as JSON.
-std/map         The operations of `Map[k, v]`: lookups, updates, and the keys and values in insertion order.
-std/math        Constants and functions on numbers: `pi`, `e`, the float functions, `abs`, `clamp` and the wrapping integer arithmetic.
-std/option      Functions on the prelude's `Option`.
-std/prelude     The names every package sees without an import: the enums `Option`, `Result`, `Align`, `Async`, `Anchor`, `Placement`, `Position`, `Keyboard`, `Direction`, `Paint` and `Motion`, and the vector makers `vec2`, `vec3` and `vec4` (ADR 0084).
-std/proc        Processes: run a command as a source (`run`, `lines`) or as an action (`spawn`).
-std/re          Regular expressions in the dialect of the Rust `regex` crate (ADR 0021).
-std/result      Functions on the prelude's `Result`.
-std/str         Functions on strings.
-std/time        The current time and its formatting.
+kachel/material  Material 3 color schemes: the colors of a shell for light and for dark, made from one color.
+kachel/niri      The niri compositor: outputs, workspaces, windows and the focus actions.
+kachel/palette   The Tailwind v3 palette as `Color` constants (ADR 0076).
+kachel/shell     The surfaces of a shell: bars on the outputs, anchored to an edge, and backgrounds behind the windows.
+std/array        Functions on arrays: lookups, transforms, folds, sorting and sums.
+std/color        Colors made from other colors: `mix`, `opacity`, `lighter`, `darker`, and `parse` for a color written as text.
+std/fs           Small text files: read one directly, write one without leaving half a file, and the usual directories of the user.
+std/json         Encoding and decoding of `serde` values as JSON.
+std/map          The operations of `Map[k, v]`: lookups, updates, and the keys and values in insertion order.
+std/math         Constants and functions on numbers: `pi`, `e`, the float functions, `abs`, `clamp` and the wrapping integer arithmetic.
+std/option       Functions on the prelude's `Option`.
+std/prelude      The names every package sees without an import: the enums `Option`, `Result`, `Align`, `Async`, `Anchor`, `Placement`, `Position`, `Keyboard`, `Direction`, `Paint` and `Motion`, and the vector makers `vec2`, `vec3` and `vec4` (ADR 0084).
+std/proc         Processes: run a command as a source (`run`, `lines`) or as an action (`spawn`).
+std/re           Regular expressions in the dialect of the Rust `regex` crate (ADR 0021).
+std/result       Functions on the prelude's `Result`.
+std/str          Functions on strings.
+std/time         The current time and its formatting.

@@ -278,6 +278,17 @@ fn assigned_slots(body: &Expr) -> BTreeSet<usize> {
     out
 }
 
+/// Whether a function of this file belongs to a package that Kachel brings along: an intrinsic has no file, the others are
+/// in the package's source, which the author of the shader cannot change.
+fn of_package(file: &str) -> bool {
+    file.is_empty()
+        || kachel_std::PACKAGES.iter().any(|p| {
+            p.files
+                .iter()
+                .any(|(name, _)| file.strip_prefix(p.path).is_some_and(|f| f.strip_prefix('/') == Some(*name)))
+        })
+}
+
 /// A record field is `f_LABEL` in WGSL, so that no label is a keyword.
 fn field_name(label: &str) -> String {
     format!("f_{label}")
@@ -516,8 +527,8 @@ impl Gen<'_> {
             return None;
         };
         self.visiting.push(i);
-        // A function of the packages (no file of its own) is refused at its call: the place is the caller's expression.
-        let external = func.file.is_empty() && at.is_some();
+        // A function of the packages is refused at its call: the place is the caller's expression.
+        let external = of_package(&func.file) && at.is_some();
         let (file, place) = match at {
             Some(call) if external => (self.cur.file.clone(), call.clone()),
             _ => (func.file.clone(), func.body.span.clone()),
@@ -738,7 +749,7 @@ impl Gen<'_> {
                 let before = self.refusals.len();
                 let name = self.instance(i, Some(&e.span))?;
                 let func = &self.mono.instances[i].func;
-                if self.refusals.len() > before && func.file.is_empty() {
+                if self.refusals.len() > before && of_package(&func.file) {
                     // A standard function: one refusal with its name (`time.now`), not one for each thing in its body.
                     let name = func.name.rsplit('/').next().unwrap_or_default().to_string();
                     self.refusals.truncate(before);

@@ -670,3 +670,37 @@ end
 - `lighter` and `darker` move the perceived lightness; a negative amount changes nothing.
   `mix(a, b, t)` is `a` at 0 and `b` at 1.
 - Reference: `kachel doc std/color`.
+
+## Schemes from a color
+
+`kachel/material` makes a Material 3 scheme from one color (ADR 0092): `from_color(color, style)` gives a record with
+the roles `light` and `dark`, and each role, such as `primary`, `on_primary` or `surface`, is a `Color`. The styles are
+`TonalSpot` (the usual one), `Vibrant`, `Content` and `Monochrome`. A bar that takes its colors from a scheme:
+
+```kachel check
+import "kachel/material"
+import "kachel/shell"
+
+-- The colors of the bar come from one seed color: `dark` is the scheme of a dark theme.
+let roles = material.from_color(#6750a4, material.TonalSpot).dark
+
+component Bar()
+  Box {
+    paint = [Fill(roles.surface)],
+    color = roles.on_surface,
+    padding_x = 8px,
+    justify = Center,
+    Text { text = "clock" },
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o)
+    shell.bar({output = o.name, anchor = Top, height = 30px}, Bar {})
+  end)
+end
+```
+
+A theme does not have to use a scheme: it may write its own record of roles by hand, with names of its own.
+
+Reference: `kachel doc kachel/material`.
