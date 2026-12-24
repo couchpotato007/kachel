@@ -1,7 +1,8 @@
 //! Recursive-descent parser of SPEC section 4. After an error in a body the parser goes on (ADR 0087): it records the
 //! error, puts an error node where it could not go on (`ExprKind::Error`, `Pattern::Error`) and continues with the next
-//! statement, arm or entry. After an error in the head of an item it skips to the next item. The names in the text it
-//! skips are kept in `File::skipped`, so the checker does not report their uses as undefined.
+//! statement, arm or entry. An unfinished head keeps what was read of it (`FnItem::unfinished`, `TypeKind::Error`), and the
+//! body is parsed; only an item without a name is lost. The names in the text it skips are kept in `File::skipped`, so
+//! the checker does not report their uses as undefined.
 
 use crate::ast::*;
 use crate::lexer::{color_rgba, duration_ms, int_value, length_px, lex, unescape, Kind, Token};
@@ -41,6 +42,9 @@ pub(crate) fn parse_type(src: &str) -> Result<TypeExpr, SyntaxError> {
         tokens.into_iter().filter(|t| !matches!(t.kind, Kind::LineComment | Kind::DocComment)).collect();
     let mut parser = Parser::new(src, toks, 0);
     let ty = parser.type_expr()?;
+    if let Some(e) = parser.errors.pop() {
+        return Err(e);
+    }
     if !parser.at_eof() {
         return Err(parser.unexpected("end of type"));
     }
@@ -58,6 +62,9 @@ pub(crate) fn parse_signature(src: &str) -> Result<(TypeExpr, Vec<WhereConstrain
     let mut parser = Parser::new(src, toks, 0);
     let ty = parser.type_expr()?;
     let wheres = parser.where_clause()?;
+    if let Some(e) = parser.errors.pop() {
+        return Err(e);
+    }
     if !parser.at_eof() {
         return Err(parser.unexpected("end of signature"));
     }
@@ -433,6 +440,141 @@ impl<'a> Parser<'a> {
         }
     }
 
+    /// A type that must stand here. After an error it is an error node (`TypeKind::Error`), and the parser is lost.
+    fn type_or_error(&mut self) -> TypeExpr {
+        let start = self.pos;
+        match self.type_expr() {
+            Ok(ty) => ty,
+            Err(e) => {
+                self.fail_on_line(start, e, "type");
+                self.keep_names(start, self.pos);
+                TypeExpr { kind: TypeKind::Error, span: self.prev_end..self.prev_end }
+            }
+        }
+    }
+
+    /// An optional annotation in a head, `: type`. After an error its type is an error node.
+    fn head_type(&mut self) -> Option<TypeExpr> {
+        if !self.at_punct(":") {
+            return None;
+        }
+        self.bump();
+        if self.peek().newline_before {
+            self.fail(self.unexpected("type"));
+            return Some(TypeExpr { kind: TypeKind::Error, span: self.prev_end..self.prev_end });
+        }
+        Some(self.type_or_error())
+    }
+
+    /// Records the error `e` of text that began at the token `start`. If the error is on a later line, that line was
+    /// taken for a part of the unfinished text: the parser goes back to its start and says that `expected` is missing.
+    fn fail_on_line(&mut self, start: usize, e: SyntaxError, expected: &str) {
+        let line = (start + 1..=self.pos).rev().find(|&at| self.toks[at].newline_before);
+        let Some(at) = line.filter(|&at| at < self.pos) else { return self.fail(e) };
+        self.pos = at;
+        self.prev_end = self.toks[at - 1].span.end;
+        let from = self.toks[at].span.start;
+        self.errors.retain(|e| e.span.start < from);
+        self.error_pos = self.error_pos.filter(|&pos| pos < at);
+        self.fail(self.unexpected(expected));
+    }
+
+    /// The entries of a list in a head, after its opening bracket and up to `close` (or the `|` of a record type), which
+    /// is left to the caller. `entry` reads one entry; the list is complete if it returns `true`. In an unfinished list
+    /// the parser goes on with the next entry if `close` comes later in the head, else with the line after the list.
+    fn head_list<T>(&mut self, close: &'static str, mut entry: impl FnMut(&mut Self) -> PResult<T>) -> (Vec<T>, bool) {
+        let first = self.pos;
+        let nest = self.nest.len();
+        self.nest.push(close);
+        let mut entries: Vec<(usize, T)> = Vec::new();
+        let mut complete = true;
+        while !self.at_punct(close) && !self.at_punct("|") {
+            let start = self.pos;
+            let error = match entry(self) {
+                Ok(value) => {
+                    entries.push((start, value));
+                    if self.at_punct(",") {
+                        self.bump();
+                        self.lost = false;
+                        continue;
+                    }
+                    if self.at_punct(close) || self.at_punct("|") {
+                        break;
+                    }
+                    self.unexpected(&format!("`{close}`"))
+                }
+                Err(e) => e,
+            };
+            complete = false;
+            let read = self.pos;
+            if self.closes_later(close) {
+                self.fail(error);
+                if self.pos > start && self.peek().newline_before && matches!(self.kind(), Kind::Ident) {
+                    // Only the comma is missing: the next entry stands on the next line.
+                    continue;
+                }
+                self.keep_names(start, read);
+                let end = |p: &Self, at: usize| matches!(p.toks[at].kind, Kind::Punct("," | ")" | "]" | "}"));
+                let to = self.scan(self.pos, end).unwrap_or(self.pos);
+                self.skip_to(to);
+                if self.at_punct(",") {
+                    self.bump();
+                }
+                continue;
+            }
+            self.fail_on_line(first, error, &format!("`{close}`"));
+            entries.retain(|(at, _)| *at < self.pos);
+            self.keep_names(start.min(self.pos), read.max(self.pos));
+            self.skip_line(false, &[")", "]", "}"]);
+            break;
+        }
+        self.lost = false;
+        self.nest.truncate(nest);
+        (entries.into_iter().map(|(_, value)| value).collect(), complete)
+    }
+
+    /// Whether the bracket `close` of the list around the current position comes before the text of a body.
+    fn closes_later(&self, close: &str) -> bool {
+        let to = self.scan(self.pos, |p, at| match p.toks[at].kind {
+            Kind::Punct(")" | "]" | "}") => true,
+            Kind::Keyword(k) => !OPENERS.contains(&k) && !matches!(k, "and" | "or" | "not" | "true" | "false"),
+            _ => false,
+        });
+        to.is_some_and(|to| matches!(self.toks[to].kind, Kind::Punct(p) if p == close))
+    }
+
+    /// The closing bracket `p` of a list in a head, and whether it stood here. An incomplete list has its error already.
+    fn close_head(&mut self, p: &str, complete: bool) -> bool {
+        if self.at_punct(p) {
+            self.bump();
+            return complete;
+        }
+        if complete {
+            self.fail(self.unexpected(&format!("`{p}`")));
+            self.skip_line(false, &[p]);
+            self.lost = false;
+            if self.at_punct(p) {
+                self.bump();
+            }
+        }
+        false
+    }
+
+    /// The opening bracket `p` of a list that a head must have. Text before it on the line is skipped.
+    fn open_head(&mut self, p: &str) -> (bool, bool) {
+        let complete = self.at_punct(p);
+        if !complete {
+            self.fail(self.unexpected(&format!("`{p}`")));
+            self.skip_line(false, &[p]);
+            self.lost = false;
+        }
+        let open = self.at_punct(p) && !(self.peek().newline_before && !complete);
+        if open {
+            self.bump();
+        }
+        (open, complete)
+    }
+
     /// `= value` of a declaration. Without the `=` the value is an error node, so the name is declared.
     fn value(&mut self) -> PResult<Expr> {
         if self.at_punct("=") {
@@ -471,9 +613,9 @@ impl<'a> Parser<'a> {
                 }
                 self.lost = true;
                 self.item_failed = true;
-                let head = |tok: &&Token| matches!(tok.kind, Kind::Keyword(_));
+                let head = |tok: &&Token| matches!(tok.kind, Kind::Keyword(k) if k != "import");
                 let name = start + self.toks[start..].iter().take_while(head).count();
-                if name > start && !matches!(self.toks[name].kind, Kind::Ident | Kind::Str) {
+                if name > start && !matches!(self.toks[name].kind, Kind::Ident) {
                     // An item without its name: every unknown name can be the one that is missing.
                     self.skipped.insert(String::new());
                 }
@@ -494,18 +636,21 @@ impl<'a> Parser<'a> {
     fn test_item(&mut self) -> PResult<TestItem> {
         let start = self.bump().span.start;
         let tok = self.peek().clone();
-        if !matches!(tok.kind, Kind::Str) {
-            return Err(self.unexpected("a plain string with the name of the test"));
-        }
-        self.bump();
-        let name = unescape(self.piece_text(&tok.span));
+        let (name, name_span) = if matches!(tok.kind, Kind::Str) {
+            self.bump();
+            (unescape(self.piece_text(&tok.span)), tok.span)
+        } else {
+            self.fail(self.unexpected("a plain string with the name of the test"));
+            self.skip_line(false, &[]);
+            (String::new(), self.prev_end..self.prev_end)
+        };
         self.open += 1;
         self.in_fn = false;
         self.loop_depth = 0;
         let mut body = self.block();
         self.end_of(&mut body);
         self.open -= 1;
-        Ok(TestItem { name, name_span: tok.span, body, span: start..self.prev_end })
+        Ok(TestItem { name, name_span, body, span: start..self.prev_end })
     }
 
     /// `import "path" [as name]`
@@ -534,6 +679,9 @@ impl<'a> Parser<'a> {
         let mut depth = 0usize;
         while !self.at_eof() {
             let kind = self.kind().clone();
+            if self.pos > start && self.is_item_start(self.pos) {
+                break;
+            }
             if need == 0
                 && depth == 0
                 && self.pos > start
@@ -620,7 +768,7 @@ impl<'a> Parser<'a> {
         } else if self.at_kw("let") {
             self.let_item(vis, vis_span).map(Item::Let)
         } else if self.at_kw("enum") {
-            self.enum_item(vis, vis_span).map(Item::Enum)
+            self.enum_item(vis, vis_span)
         } else if self.at_kw("type") {
             self.alias_item(vis, vis_span).map(Item::Alias)
         } else if had_vis {
@@ -634,11 +782,26 @@ impl<'a> Parser<'a> {
         let start = self.bump().span.start;
         self.open += 1;
         let name = self.ident()?;
-        let params = self.params()?;
+        let (mut params, mut complete) = self.params();
         let params_end = self.prev_end;
-        let ret = self.opt_type()?;
+        let mut ret = self.head_type();
+        if self.lost {
+            self.skip_line(false, &["where"]);
+        }
         let sig_end = self.prev_end;
-        let where_clause = self.where_clause()?;
+        let start_where = self.pos;
+        let where_clause = self.where_clause().unwrap_or_else(|e| {
+            self.fail_on_line(start_where, e, "a constraint");
+            self.skip_line(false, &[]);
+            // A type variable can need a constraint that was not read, so the annotations say nothing.
+            let types = params.iter_mut().filter_map(|p| p.ty.as_mut()).chain(ret.as_mut());
+            types.for_each(|ty| ty.kind = TypeKind::Error);
+            complete = false;
+            Vec::new()
+        });
+        if !complete {
+            self.skipped.insert(name.name.clone());
+        }
         let saved = (self.in_fn, self.loop_depth);
         self.in_fn = true;
         self.loop_depth = 0;
@@ -658,6 +821,7 @@ impl<'a> Parser<'a> {
             body,
             span: start..self.prev_end,
             component: None,
+            unfinished: !complete,
         })
     }
 
@@ -667,30 +831,32 @@ impl<'a> Parser<'a> {
         let start = self.bump().span.start;
         self.open += 1;
         let name = self.ident()?;
-        self.expect_punct("(")?;
+        let (open, mut complete) = self.open_head("(");
         let mut props = Vec::new();
         let mut props_ty = None;
-        if self.at_punct("{") {
-            self.bump();
-            while !self.at_punct("}") {
-                let prop = self.ident()?;
-                let default = if self.at_punct("=") {
-                    self.bump();
-                    Some(self.expr()?)
-                } else {
-                    None
-                };
-                props.push(PropDecl { name: prop, default });
-                if self.at_punct(",") {
-                    self.bump();
-                } else {
-                    break;
+        if open {
+            if self.at_punct("{") {
+                self.bump();
+                let nest = self.nest.len();
+                self.nest.push(")");
+                let (list, whole) = self.head_list("}", Self::prop_decl);
+                props = list;
+                complete &= self.close_head("}", whole);
+                if complete || self.at_punct(":") {
+                    props_ty = self.head_type();
                 }
+                self.nest.truncate(nest);
             }
-            self.expect_punct("}")?;
-            props_ty = self.opt_type()?;
+            if self.lost {
+                self.skip_line(false, &[")"]);
+                self.lost = false;
+            }
+            complete = self.close_head(")", complete);
         }
-        self.expect_punct(")")?;
+        if !complete {
+            self.skipped.insert(name.name.clone());
+            props_ty = Some(TypeExpr { kind: TypeKind::Error, span: self.prev_end..self.prev_end });
+        }
         let params_end = self.prev_end;
         let head = start..params_end;
         let saved = (self.in_fn, self.loop_depth);
@@ -736,7 +902,26 @@ impl<'a> Parser<'a> {
             body,
             span: start..self.prev_end,
             component: Some(ComponentSpec { props }),
+            unfinished: !complete,
         })
+    }
+
+    /// `name` or `name = default`: a prop in the head of a component.
+    fn prop_decl(&mut self) -> PResult<PropDecl> {
+        let name = self.ident()?;
+        let mut default = None;
+        if self.at_punct("=") {
+            self.bump();
+            let first = self.pos;
+            let value = self.expr().unwrap_or_else(|e| {
+                self.fail(e);
+                self.keep_names(first, self.pos);
+                self.error_expr(Vec::new())
+            });
+            let ends = self.at_punct(",") || self.at_punct("}");
+            default = Some(if ends { value } else { self.doubt(value) });
+        }
+        Ok(PropDecl { name, default })
     }
 
     /// `where constraint ("," constraint)*` after the return type of a function (SPEC 4). The class must be a
@@ -759,6 +944,9 @@ impl<'a> Parser<'a> {
                     span: class.span.clone(),
                 });
             }
+            if self.peek().newline_before {
+                return Err(self.unexpected("a type variable"));
+            }
             let var = self.ident()?;
             if !var.name.starts_with(|c: char| c.is_ascii_lowercase()) {
                 return Err(SyntaxError {
@@ -778,6 +966,27 @@ impl<'a> Parser<'a> {
         Ok(out)
     }
 
+    /// The optional parameters of an alias or an enum, `[a, b]`, and whether the list is complete.
+    fn type_params(&mut self, lower: bool) -> (Vec<Ident>, bool) {
+        if !self.at_punct("[") {
+            return (Vec::new(), true);
+        }
+        self.bump();
+        let (params, complete) = self.head_list("]", |p| {
+            let param = p.ident()?;
+            if lower && !param.name.starts_with(|c: char| c.is_ascii_lowercase()) {
+                return Err(SyntaxError {
+                    code: "E0101",
+                    message: "a type parameter is a lower-case name".into(),
+                    span: param.span.clone(),
+                });
+            }
+            Ok(param)
+        });
+        let complete = self.close_head("]", complete);
+        (params, complete)
+    }
+
     /// `type Name[a, b] = type` (SPEC 4): a structural alias. The name is upper-case, the parameters lower-case.
     fn alias_item(&mut self, vis: Visibility, vis_span: Option<Range<usize>>) -> PResult<AliasItem> {
         let start = self.bump().span.start;
@@ -785,124 +994,116 @@ impl<'a> Parser<'a> {
             return Err(self.unexpected("a type name starting with an upper-case letter"));
         }
         let name = self.ident()?;
-        let mut params = Vec::new();
-        if self.at_punct("[") {
+        let (params, mut complete) = self.type_params(true);
+        if self.at_punct("=") {
             self.bump();
-            loop {
-                if self.at_punct("]") {
-                    break;
-                }
-                let param = self.ident()?;
-                if !param.name.starts_with(|c: char| c.is_ascii_lowercase()) {
-                    return Err(SyntaxError {
-                        code: "E0101",
-                        message: "a type parameter is a lower-case name".into(),
-                        span: param.span.clone(),
-                    });
-                }
-                params.push(param);
-                if self.at_punct(",") {
-                    self.bump();
-                } else {
-                    break;
-                }
+        } else {
+            if complete {
+                self.fail(self.unexpected("`=`"));
             }
-            self.expect_punct("]")?;
+            self.skip_line(false, &["="]);
+            if self.at_punct("=") {
+                self.bump();
+            } else {
+                complete = false;
+            }
         }
-        self.expect_punct("=")?;
-        let body = self.type_expr()?;
+        self.lost = false;
+        let unknown = TypeExpr { kind: TypeKind::Error, span: self.prev_end..self.prev_end };
+        let body = if complete { self.type_or_error() } else { unknown };
+        if self.lost || !complete {
+            self.skip_line(false, &[]);
+        }
         Ok(AliasItem { vis, vis_span, name, params, body, span: start..self.prev_end })
     }
 
     /// `enum Name[a, b] Variant(T, ...) ... end` (SPEC 4). At least one variant is required.
-    fn enum_item(&mut self, vis: Visibility, vis_span: Option<Range<usize>>) -> PResult<EnumItem> {
+    fn enum_item(&mut self, vis: Visibility, vis_span: Option<Range<usize>>) -> PResult<Item> {
         let start = self.bump().span.start;
         self.open += 1;
         if !self.upper_at(0) {
             return Err(self.unexpected("an enum name starting with an upper-case letter"));
         }
         let name = self.ident()?;
-        let mut params = Vec::new();
-        if self.at_punct("[") {
-            self.bump();
-            loop {
-                if self.at_punct("]") {
-                    break;
-                }
-                params.push(self.ident()?);
-                if self.at_punct(",") {
-                    self.bump();
-                } else {
-                    break;
-                }
-            }
-            self.expect_punct("]")?;
+        let (params, complete) = self.type_params(false);
+        if !complete {
+            self.skip_line(false, &[]);
         }
         let mut variants = Vec::new();
         while !self.at_kw("end") || variants.is_empty() {
-            variants.push(self.variant()?);
+            let first = self.pos;
+            if self.at_eof() || self.is_item_start(first) || self.at_kw("end") {
+                break;
+            }
+            match self.variant() {
+                Ok((variant, true)) => variants.push(variant),
+                // The fields of the variant are not known: it is not a variant, and its uses are not checked.
+                Ok((_, false)) => self.keep_names(first, self.pos),
+                Err(e) => {
+                    self.fail(e);
+                    self.skip_line(self.pos == first, &[]);
+                    self.keep_names(first, self.pos);
+                }
+            }
         }
-        let end = self.expect_kw("end")?;
+        if self.at_kw("end") && !variants.is_empty() {
+            self.bump();
+        } else if self.at_kw("end") {
+            self.fail(self.unexpected("a variant name starting with an upper-case letter"));
+            self.bump();
+        } else {
+            self.end_kw();
+        }
+        self.lost = false;
         self.open -= 1;
-        Ok(EnumItem { vis, vis_span, name, params, variants, span: start..end.end })
+        let span = start..self.prev_end;
+        if complete && !variants.is_empty() {
+            return Ok(Item::Enum(EnumItem { vis, vis_span, name, params, variants, span }));
+        }
+        // Without its parameters or its variants the enum is a type that is not known, and so are its variants.
+        self.skipped.extend(variants.into_iter().map(|v| v.name.name));
+        let body = TypeExpr { kind: TypeKind::Error, span: self.prev_end..self.prev_end };
+        Ok(Item::Alias(AliasItem { vis, vis_span, name, params, body, span }))
     }
 
-    /// `Name` or `Name(field, name: type, ...)`: a variant of an enum.
-    fn variant(&mut self) -> PResult<Variant> {
+    /// `Name` or `Name(field, name: type, ...)`: a variant of an enum, and whether its list of fields is complete.
+    fn variant(&mut self) -> PResult<(Variant, bool)> {
         if !self.upper_at(0) {
             return Err(self.unexpected("a variant name starting with an upper-case letter"));
         }
         let name = self.ident()?;
         let start = name.span.start;
-        let mut fields = Vec::new();
+        let (mut fields, mut complete) = (Vec::new(), true);
         if self.at_punct("(") {
             self.bump();
-            loop {
-                if self.at_punct(")") {
-                    break;
+            (fields, complete) = self.head_list(")", |p| {
+                let mut name = None;
+                if matches!(p.kind(), Kind::Ident) && matches!(p.kind_at(1), Kind::Punct(":")) {
+                    name = Some(p.ident()?);
+                    p.bump();
                 }
-                let field_name = if matches!(self.kind(), Kind::Ident) && matches!(self.kind_at(1), Kind::Punct(":")) {
-                    let ident = self.ident()?;
-                    self.bump();
-                    Some(ident)
-                } else {
-                    None
-                };
-                let ty = self.type_expr()?;
-                fields.push(VariantField { name: field_name, ty });
-                if self.at_punct(",") {
-                    self.bump();
-                } else {
-                    break;
-                }
-            }
-            self.expect_punct(")")?;
+                Ok(VariantField { name, ty: p.type_or_error() })
+            });
+            complete = self.close_head(")", complete);
         }
-        Ok(Variant { name, fields, span: start..self.prev_end })
+        Ok((Variant { name, fields, span: start..self.prev_end }, complete))
     }
 
-    /// The parenthesised parameter list of a function or lambda: `(a, b: int, c: fn(int) -> int)`.
-    fn params(&mut self) -> PResult<Vec<Param>> {
-        self.expect_punct("(")?;
-        let mut params = Vec::new();
-        if !self.at_punct(")") {
-            loop {
-                let name = self.ident()?;
-                let ty = self.opt_type()?;
-                let id = self.id();
-                params.push(Param { name, ty, id });
-                if self.at_punct(",") {
-                    self.bump();
-                    if self.at_punct(")") {
-                        break;
-                    }
-                } else {
-                    break;
-                }
-            }
+    /// The parenthesised parameter list of a function or lambda, `(a, b: int, c: fn(int) -> int)`, and whether it is
+    /// complete.
+    fn params(&mut self) -> (Vec<Param>, bool) {
+        let (open, complete) = self.open_head("(");
+        if !open {
+            return (Vec::new(), false);
         }
-        self.expect_punct(")")?;
-        Ok(params)
+        let (params, whole) = self.head_list(")", |p| {
+            let name = p.ident()?;
+            let ty = p.head_type();
+            let id = p.id();
+            Ok(Param { name, ty, id })
+        });
+        let whole = self.close_head(")", whole);
+        (params, complete && whole)
     }
 
     fn let_item(&mut self, vis: Visibility, vis_span: Option<Range<usize>>) -> PResult<LetItem> {
@@ -925,6 +1126,9 @@ impl<'a> Parser<'a> {
     fn opt_type(&mut self) -> PResult<Option<TypeExpr>> {
         if self.at_punct(":") {
             self.bump();
+            if self.peek().newline_before {
+                return Err(self.unexpected("type"));
+            }
             Ok(Some(self.type_expr()?))
         } else {
             Ok(None)
@@ -934,6 +1138,8 @@ impl<'a> Parser<'a> {
     fn type_expr(&mut self) -> PResult<TypeExpr> {
         let tok = self.peek().clone();
         match &tok.kind {
+            // `type A =` before the next item.
+            Kind::Keyword("fn") if self.is_item_start(self.pos) => Err(self.unexpected("type")),
             Kind::Ident => {
                 let text = self.text(&tok.span);
                 // The M2 built-in types have their names; a qualified name is a package's type.
@@ -991,20 +1197,14 @@ impl<'a> Parser<'a> {
             }
             Kind::Punct("{") => {
                 self.bump();
-                let mut fields = Vec::new();
-                loop {
-                    if self.at_punct("}") || self.at_punct("|") {
-                        break;
-                    }
-                    let name = self.ident()?;
-                    self.expect_punct(":")?;
-                    let ty = self.type_expr()?;
-                    fields.push(TypeField { name, ty });
-                    if self.at_punct(",") {
-                        self.bump();
-                    } else {
-                        break;
-                    }
+                let (fields, complete) = self.head_list("}", |p| {
+                    let name = p.ident()?;
+                    p.expect_punct(":")?;
+                    Ok(TypeField { name, ty: p.type_or_error() })
+                });
+                if !complete {
+                    self.close_head("}", false);
+                    return Ok(TypeExpr { kind: TypeKind::Error, span: tok.span.start..self.prev_end });
                 }
                 let mut row = None;
                 if self.at_punct("|") {
@@ -2137,14 +2337,8 @@ impl<'a> Parser<'a> {
             self.skip_to(self.pos + 1);
             complete = false;
         }
-        let first = self.pos;
-        let params = self.params().unwrap_or_else(|e| {
-            self.fail(e);
-            self.keep_names(first, self.pos);
-            self.close(")");
-            complete = false;
-            Vec::new()
-        });
+        let (params, whole) = self.params();
+        complete &= whole;
         let ret = self.type_or_none(&[]);
         let saved = (self.in_fn, self.loop_depth);
         self.in_fn = true;
@@ -2428,14 +2622,6 @@ impl<'a> Parser<'a> {
             Ok(self.bump().span)
         } else {
             Err(self.unexpected(&format!("`{p}`")))
-        }
-    }
-
-    fn expect_kw(&mut self, kw: &str) -> PResult<Range<usize>> {
-        if self.at_kw(kw) {
-            Ok(self.bump().span)
-        } else {
-            Err(self.unexpected(&format!("`{kw}`")))
         }
     }
 

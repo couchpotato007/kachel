@@ -138,7 +138,8 @@ loader; ADR 0086 "Built (#203)"); #204 done (hover, definition, references and s
 standard packages are read-only files in the cache directory; ADR 0086 "Built (#204)").
 #205 done (error nodes in expressions and statements: a syntax error no longer hides
 type errors; labels that point into another file of the package no longer panic; ADR 0087 "Built (#205)").
-Next: #206.
+#206 done (the same for heads, enums, aliases, types and patterns; ADR 0087 "Built (#206)").
+Next: #207.
 
 ## M1 and M2 done
 M2 "First bar" (spec issue #16, tickets #17–#32) is done and merged into `main` (PR #33, integration branch `m2-first-bar`;

@@ -1,0 +1,43 @@
+-- A `match` with an error in a pattern or without the body of an arm says nothing about missing or unreachable arms.
+enum Light
+  Red
+  Green
+  Dimmed(level: int)
+end
+
+fn broken_pattern(l: Light): int
+  match l
+    Red => 1
+    Dimmed( => 2
+  end
+end
+
+fn no_body(l: Light): int
+  match l
+    Red =>
+    Green => 2 + "a"
+  end
+end
+
+fn no_arrow(l: Light): int
+  match l
+    Red 1
+    Green => 2
+    Dimmed(level) => level + "a"
+  end
+end
+
+fn nested_pattern(p: (Light, int)): int
+  match p
+    (Red, 1) => 1
+    (Dimmed(, n) => n
+    (Green, n) => n + "a"
+  end
+end
+
+fn no_arrow_yet(l: Light): int
+  match l
+    Red
+    Green => 2 + "a"
+  end
+end

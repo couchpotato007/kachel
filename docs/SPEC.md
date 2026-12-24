@@ -641,7 +641,7 @@ stale tree is refused (ideas from the rune framework, `.scratch/recherche.md`). 
   agents. `rename` refuses record fields, a project with errors and a name that clashes.
 - **`kachel fmt [--check] PATH`** (ADR 0088) keeps the line breaks and has no settings.
 - A syntax error does not hide the type errors of its function, its package or the packages that import it (ADR 0087). Queries answer in
-  such a package too. The name after a `.` is on the same line as the `.` (ADR 0013).
+  such a package too. The name after a `.` and the type after a `:` are on the same line as the `.` or `:` (ADR 0013).
 - **Neovim plugin** `editors/nvim` (ADR 0086): file type, highlighting, indentation, folds and text objects; the package `kachel-nvim` (flake).
 
 ## 12. Shell domain after M2 (provisional)

@@ -474,6 +474,7 @@ const STYLE_REMOVED_NOTE: &str =
 /// intrinsic signatures, which have no duplicate fields, use this function directly.
 pub(crate) fn ty_of(t: &TypeExpr) -> Ty {
     match &t.kind {
+        TypeKind::Error => Ty::Error,
         TypeKind::Int => Ty::Int,
         TypeKind::Float => Ty::Float,
         TypeKind::Length => Ty::Length,
@@ -858,7 +859,8 @@ pub(crate) fn check_package(input: &PackageIn) -> PackageOut {
     // Test blocks come last: nothing refers to them, and they see the generalised items of the package.
     let mut test_names: Vec<(&str, usize, Range<usize>)> = Vec::new();
     for (f, ast) in input.asts.iter().enumerate() {
-        for test in &ast.tests {
+        // A test without a name has a syntax error.
+        for test in ast.tests.iter().filter(|t| !t.name_span.is_empty()) {
             match test_names.iter().find(|(name, _, _)| *name == test.name.as_str()) {
                 Some((_, first_file, first)) => c.duplicate_test(test, *first_file, first.clone(), f),
                 None => test_names.push((test.name.as_str(), f, test.name_span.clone())),
@@ -2596,7 +2598,7 @@ impl<'a> Checker<'a> {
             }),
             None => match self.top_in(self.cur_file, &name.name) {
                 Some(Top::Item(i)) => match &self.items[i] {
-                    Item::Fn(f) if f.component.is_some() => Some(ElementRef::Component(self.base + i)),
+                    Item::Fn(f) if f.component.is_some() && !f.unfinished => Some(ElementRef::Component(self.base + i)),
                     _ => None,
                 },
                 Some(Top::Intrinsic(_)) => None,
@@ -2765,9 +2767,7 @@ impl<'a> Checker<'a> {
             self.child_entry(entry, rule, &elem_name);
         }
         // With a syntax error among the entries, a prop can be in the text that was not read (ADR 0087).
-        let broken = entries.iter().any(|entry| {
-            matches!(entry, ElementEntry::Child(c) | ElementEntry::Bare(c) if matches!(c.kind, ExprKind::Error(_)))
-        });
+        let broken = entries.iter().any(is_error_entry);
         if target.is_some() && !broken {
             for (k, (prop, _, fill)) in expected.iter().enumerate() {
                 if !set[k] && *fill == PropFill::Required {
@@ -3363,7 +3363,8 @@ impl<'a> Checker<'a> {
             ElementEntry::Match { scrutinee, arms } => {
                 let heads: Vec<(&Pattern, Option<&Expr>)> =
                     arms.iter().map(|a| (&a.pattern, a.guard.as_ref())).collect();
-                self.match_arms(scrutinee, &heads, |s, i| s.child_entry(&arms[i].body, rule, elem));
+                let unfinished = arms.iter().any(|a| is_error_entry(&a.body));
+                self.match_arms(scrutinee, &heads, unfinished, |s, i| s.child_entry(&arms[i].body, rule, elem));
             }
         }
     }
@@ -3943,6 +3944,9 @@ impl<'a> Checker<'a> {
     /// The type of a use of a top-level item: its scheme instance, or its monomorphic type while its
     /// component is being inferred.
     fn item_use(&mut self, index: usize) -> Ty {
+        if matches!(self.items[index], Item::Fn(f) if f.unfinished) {
+            return Ty::Error;
+        }
         match self.item_schemes[index].clone() {
             Some(s) => self.instantiate(&s),
             None => self.item_tys[index].clone(),
@@ -4644,6 +4648,9 @@ impl<'a> Checker<'a> {
         let Some(found) = self.resolve_type_name(qual, name, span) else {
             return self.fresh();
         };
+        if matches!(&found, TypeRef::Alias(al) if al.body == Some(Ty::Error)) {
+            return Ty::Error;
+        }
         let (what, arity) = match &found {
             TypeRef::Enum(en) => (en.name.clone(), en.arity),
             TypeRef::Alias(al) => (al.name.clone(), al.arity),
@@ -6075,7 +6082,8 @@ impl<'a> Checker<'a> {
         let rt = self.fresh();
         let mut first_body: Option<Range<usize>> = None;
         let heads: Vec<(&Pattern, Option<&Expr>)> = arms.iter().map(|a| (&a.pattern, a.guard.as_ref())).collect();
-        self.match_arms(scrutinee, &heads, |s, i| {
+        let unfinished = arms.iter().any(|a| matches!(a.body.kind, ExprKind::Error(_)));
+        self.match_arms(scrutinee, &heads, unfinished, |s, i| {
             let arm = &arms[i];
             let bt = s.expr(&arm.body);
             let origin = first_body.clone().map(|span| (span, "the first arm"));
@@ -6087,11 +6095,13 @@ impl<'a> Checker<'a> {
 
     /// The checks of a `match` that do not depend on what the arms produce (SPEC 4): the scrutinee, then for each arm
     /// its pattern and guard in the scope of its bindings, then `body(i)` for arm `i` in that scope. Then W0001 and
-    /// E0401. `arms` holds each arm's pattern and guard.
+    /// E0401. `arms` holds each arm's pattern and guard. With an `unfinished` arm, one without its body, the `match` is
+    /// being written: neither is reported.
     fn match_arms(
         &mut self,
         scrutinee: &Expr,
         arms: &[(&Pattern, Option<&Expr>)],
+        unfinished: bool,
         mut body: impl FnMut(&mut Self, usize),
     ) {
         let st = self.expr(scrutinee);
@@ -6099,7 +6109,7 @@ impl<'a> Checker<'a> {
         // The arms no value reaches. They are reported after the loop, and only when every pattern resolved:
         // an unresolved pattern is a wildcard, and the arms after it would look unreachable.
         let mut unreachable: Vec<Range<usize>> = Vec::new();
-        let mut unresolved = false;
+        let mut unresolved = unfinished;
         for (i, (pattern, guard)) in arms.iter().enumerate() {
             self.scopes.push(Vec::new());
             self.unresolved_pattern = false;
@@ -7902,8 +7912,13 @@ impl<'a> Checker<'a> {
         fixes: Vec<FixEdit>,
     ) {
         let (file, text) = self.source(Loc::Own(self.cur_file));
-        if matches!(code, "E0201" | "E0210" | "E0215" | "E0217") && self.is_skipped(&text[span.clone()]) {
-            return;
+        if matches!(code, "E0201" | "E0210" | "E0215" | "E0217") {
+            let name = &text[span.clone()];
+            // The name of an item of an import that has an item without a name.
+            let qualified = name.contains('.') || text[..span.start].ends_with('.');
+            if self.is_skipped(name) || qualified && self.import_skips("") {
+                return;
+            }
         }
         let mut d = Diagnostic {
             code: code.to_string(),
@@ -7940,10 +7955,13 @@ impl<'a> Checker<'a> {
         self.scopes.iter().flatten().any(|local| local.name.is_empty())
             || self.skipped.contains("")
             || self.skipped.contains(name)
-            || self.imports[self.cur_file]
-                .iter()
-                .filter_map(|import| self.exports[import.target?].as_ref())
-                .any(|export| export.skipped.contains(name))
+            || self.import_skips(name)
+    }
+
+    /// Whether the parser skipped `name` in a package that the current file imports.
+    fn import_skips(&self, name: &str) -> bool {
+        let mut exports = self.imports[self.cur_file].iter().filter_map(|i| self.exports[i.target?].as_ref());
+        exports.any(|export| export.skipped.contains(name))
     }
 
     /// The export of the package: its top-level names with their schemes. Items whose type was not
@@ -7953,6 +7971,8 @@ impl<'a> Checker<'a> {
         let mut names = HashMap::new();
         for (j, item) in items.iter().enumerate() {
             let (name, vis, vis_span, item_start) = match item {
+                // Its name is one of the skipped names.
+                Item::Fn(f) if f.unfinished => continue,
                 Item::Fn(f) => (f.name.clone(), f.vis, f.vis_span.clone(), f.span.start),
                 Item::Let(l) => match &l.pattern {
                     Pattern::Bind { name, .. } => (name.clone(), l.vis, l.vis_span.clone(), l.span.start),
@@ -8022,6 +8042,11 @@ impl<'a> Checker<'a> {
         self.free_vars(&ty, &mut vars);
         Scheme { vars: vars.into_iter().map(|v| (v, self.cons[v as usize].clone())).collect(), ty }
     }
+}
+
+/// Whether an entry of an element is an error node (ADR 0087).
+fn is_error_entry(entry: &ElementEntry) -> bool {
+    matches!(entry, ElementEntry::Child(c) | ElementEntry::Bare(c) if matches!(c.kind, ExprKind::Error(_)))
 }
 
 /// Whether a literal `opacity` is a float outside 0.0 to 1.0: `1.5`, or `-0.5` (E0331).
