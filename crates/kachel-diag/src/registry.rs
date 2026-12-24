@@ -1315,9 +1315,9 @@ Corrected: the block written in place.
         explain: "\
 E0334: an entry cannot change in a modifier
 
-A modifier block holds look and layout properties. The handlers (`on_click`, `on_key`, `on_hover`, `on_dismiss`), `id`,
-`text`, `place` and the modifiers themselves (`hover`, `pressed`) are not allowed in a block, and the label shows
-the name. A handler belongs on the element itself.
+A modifier block holds look and layout properties. The handlers (`on_click`, `on_key`, `on_hover`, `on_load`,
+`on_dismiss`), `id`, `text`, `place` and the modifiers themselves (`hover`, `pressed`) are not allowed in a block, and
+the label shows the name. A handler belongs on the element itself.
 
 Wrong: a handler in a block.
 

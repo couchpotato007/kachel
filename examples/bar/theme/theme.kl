@@ -36,10 +36,10 @@ pub state source = Catppuccin
 pub state dark = true
 pub state flavor = Mocha
 pub state accent = catppuccin.Mauve
-pub state seed = #5e81ac
+pub state scheme = material.from_color(#5e81ac, material.TonalSpot)
 
 --- The colors of the choice.
-pub derived colors = colors_of(source, dark, flavor, accent, seed)
+pub derived colors = colors_of(source, dark, flavor, accent, scheme)
 
 --- Changes where the colors come from.
 pub fn set_source(value: Source)
@@ -66,19 +66,20 @@ pub fn set_accent(value: catppuccin.Accent)
   accent = value
 end
 
---- Changes the color that the Material scheme is made from.
-pub fn set_seed(value: Color)
-  seed = value
+--- Takes the colors of a Material scheme, such as the one of a wallpaper.
+pub fn use_scheme(value: material.Scheme)
+  scheme = value
+  source = Material
 end
 
 --- How a color glides to the next theme: `color = theme.colors.text ~ theme.glide`.
 pub let glide = Ease(300ms)
 
 --- The colors of a choice.
-fn colors_of(source: Source, dark: bool, flavor: Flavor, accent: catppuccin.Accent, seed: Color): Colors
+fn colors_of(source: Source, dark: bool, flavor: Flavor, accent: catppuccin.Accent, scheme: material.Scheme): Colors
   match source
     Catppuccin => of_catppuccin(if dark then dark_flavor(flavor) else catppuccin.latte end, accent)
-    Material => of_scheme(material.from_color(seed, material.TonalSpot), dark)
+    Material => of_scheme(scheme, dark)
   end
 end
 

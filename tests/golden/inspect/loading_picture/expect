@@ -34,3 +34,32 @@ step:clicked #swap props.paint[0].Image.file = "broken.jpg"
 step:clicked #swap props.paint[0].Image.state = "failed"
 step:clicked #swap animations = absent
 step:clicked #swap waits_for_picture = absent
+
+# `on_load` (M10, ADR 0091, #229): the handlers of the `Loads` element write into the state of their line, what they were
+# told and how often they were called, so the order in which the handlers run does not matter. At the first tree every
+# one has been called once with its outcome: `once` (a readable computed picture) ok, `two` (two good pictures) and
+# `mixed` (one good, one broken) once each, `bad_once` and `gone` with their reasons, `flip` and `steady` ok, `fixed` (a
+# literal picture) ok. `plain` (no picture) is never called.
+step:first #out-once props.text = "once: ok, 1 call(s)"
+step:first #out-bad props.text = "bad_once: err not a PNG, JPEG, WebP or SVG image, 1 call(s)"
+step:first #out-gone props.text = "gone: err the file is missing, 1 call(s)"
+step:first #out-two props.text = "two: ok, 1 call(s)"
+step:first #out-mixed props.text = "mixed: err not a PNG, JPEG, WebP or SVG image, 1 call(s)"
+step:first #out-flip props.text = "flip: ok, 1 call(s)"
+step:first #out-steady props.text = "steady: ok, 1 call(s)"
+step:first #out-fixed props.text = "fixed: ok, 1 call(s)"
+step:first #out-plain props.text = "plain: 0 call(s)"
+step:first #cycler props.paint[0].Image.state = "ready"
+step:done #out-once props.text = "once: ok, 1 call(s)"
+step:done #out-gone props.text = "gone: err the file is missing, 1 call(s)"
+step:done #out-mixed props.text = "mixed: err not a PNG, JPEG, WebP or SVG image, 1 call(s)"
+step:clicked #out-once props.text = "once: ok, 1 call(s)"
+# `flip` changes its path to a broken picture: its handler is called again with the reason.
+step:flip_tree #out-flip props.text = "flip: err not a PNG, JPEG, WebP or SVG image, 2 call(s)"
+step:flip_tree #flip props.paint[0].Image.state = "failed"
+# The change back to small.jpg (a path it had before) calls the handler again.
+step:flip_back_tree #out-flip props.text = "flip: ok, 3 call(s)"
+step:flip_back_tree #flip props.paint[0].Image.state = "ready"
+# `steady` is dimmed by its click: its handler is not called (still one call), and its opacity is 0.5 at once.
+step:steady_tree #out-steady props.text = "steady: ok, 1 call(s)"
+step:steady_tree #steady props.opacity = 0.5

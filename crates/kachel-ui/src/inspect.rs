@@ -1229,6 +1229,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         }
         self.tree.settle();
         self.frame();
+        self.await_pictures();
         let start = self.tree.runtime().now_ms();
         let mut samples = Samples { kept: Vec::new(), every: 1, steps: 0 };
         let before = self.sample(0)?;
@@ -1238,6 +1239,8 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         }
         self.tree.settle();
         self.frame();
+        // What the action asked for is there before the recording starts, or it would end at once: nothing moves yet (#229).
+        self.await_pictures();
         let time = self.tree.runtime().now_ms() - start;
         let after = self.sample(time)?;
         samples.push(after);

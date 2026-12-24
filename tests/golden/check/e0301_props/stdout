@@ -8,3 +8,5 @@ props.kl:41:19: error[E0301]: expected Placement, found string
 props.kl:51:25: error[E0301]: expected {blur: Length, color: Color, spread: Length, x: Length, y: Length}, found {y: Length}
   label at 49:11: {y: Length} because of this record
 props.kl:57:24: error[E0301]: expected Motion, found int
+props.kl:64:15: error[E0301]: expected fn(Result[(), string]) -> (), found fn(int) -> int
+  label at 64:25: int because of this operand

@@ -23,7 +23,7 @@ minute_tree: inspect --socket {socket} --json tree surface=bar-DP-1
 urgent_tree: inspect --socket {socket} --json tree surface=bar-HDMI-A-1
 # A click on the clock shows the date beside it and opens the calendar under it (#125): the calendar slides in, 100 ms in it is
 # half-way; then it settles and its surface is screenshotted.
-cal_click: inspect --socket {socket} click surface=bar-DP-1 node=0/0/1/2/0/0
+cal_click: inspect --socket {socket} click surface=bar-DP-1 node=0/0/1/3/0/0
 cal_100: advance 100ms
 cal_mid: inspect --socket {socket} --json tree surface=panel-1
 cal_settle: settle
@@ -35,7 +35,7 @@ esc_settle: settle
 esc_tree: inspect --socket {socket} --json tree
 # The clock opens the calendar again. A press on workspace 2 is another surface's press: it closes the calendar and is
 # consumed, so the workspace is not focused: fake.log keeps one focus request, the click on the workspace above.
-reopen_click: inspect --socket {socket} click surface=bar-DP-1 node=0/0/1/2/0/0
+reopen_click: inspect --socket {socket} click surface=bar-DP-1 node=0/0/1/3/0/0
 reopen_settle: settle
 ws2_down: inspect --socket {socket} --json pointer surface=bar-DP-1 node=0/0/0/0/1/0 action=down
 ws2_up: inspect --socket {socket} --json pointer surface=bar-DP-1 node=0/0/0/0/1/0 action=up
@@ -44,7 +44,7 @@ ws2_settle: settle
 ws2_tree: inspect --socket {socket} --json tree surface=bar-DP-1
 # The pointer over the clock: the clock's row is hovered, so its text shows the seconds, and the long date is a tooltip
 # below it (#118). Then the pointer leaves.
-clock_move: inspect --socket {socket} pointer surface=bar-DP-1 node=0/0/1/2/0/0 action=move
+clock_move: inspect --socket {socket} pointer surface=bar-DP-1 node=0/0/1/3/0/0 action=move
 clock_300: advance 300ms
 clock_tree: inspect --socket {socket} --json tree surface=bar-DP-1
 tooltip_tree: inspect --socket {socket} --json tree surface=popup-1

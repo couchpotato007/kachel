@@ -12,10 +12,12 @@ step:start_state . derived.colors.ground_end = "#1e1e2eff"
 step:start_state . derived.colors.button = "#313244ff"
 step:start_state . derived.colors.urgent = "#f38ba8ff"
 step:start_tree #clock computed.color = "#cdd6f4ff"
-step:start_tree . surfaces.bar-DP-1.root.children[0].children[1].children[0].children[0].children[0].props.text = "Catppuccin"
-step:start_tree . surfaces.bar-DP-1.root.children[0].children[1].children[1].children[0].children[0].props.text = "Dark"
+# The button `wallpaper` stands first on the right side (M10-14): its label is "Wallpaper".
+step:start_tree . surfaces.bar-DP-1.root.children[0].children[1].children[0].children[0].children[0].props.text = "Wallpaper"
+step:start_tree . surfaces.bar-DP-1.root.children[0].children[1].children[1].children[0].children[0].props.text = "Catppuccin"
+step:start_tree . surfaces.bar-DP-1.root.children[0].children[1].children[2].children[0].children[0].props.text = "Dark"
 
-# A click on `theme-dark` (node 0/0/1/1/0) switches to light: the label says "Light" at once, the colors glide over
+# A click on `theme-dark` (node 0/0/1/2/0) switches to light: the label says "Light" at once, the colors glide over
 # 300 ms. 150 ms in they are half-way (the clock's text from #cdd6f4 to #4c4f69: #676b86), the focused workspace's
 # fill from Mauve to Latte's mauve.
 step:dark_150_tree #clock computed.color = "#676b86ff"
@@ -23,7 +25,7 @@ step:dark_150_tree #clock animations[0].property = "color"
 step:dark_150_tree #clock animations[0].progress = 0.5
 step:dark_150_tree #ws-1 animations[0].property = "paint[2].color"
 step:dark_150_tree #ws-1 animations[0].progress = 0.5
-step:dark_150_tree . surfaces.bar-DP-1.root.children[0].children[1].children[1].children[0].children[0].props.text = "Light"
+step:dark_150_tree . surfaces.bar-DP-1.root.children[0].children[1].children[2].children[0].children[0].props.text = "Light"
 # The background (`Wallpaper`, `examples/bar/main.kl`) glides the same way: its gradient is half-way at 150 ms.
 step:dark_150_bg . surfaces.background-DP-1.root.children[0].paint_shown[0].layer.Gradient.stops = ["#b2b5bdff", "#a6aab6ff"]
 step:dark_150_bg . surfaces.background-DP-1.root.children[0].paint_run.progress = 0.5
@@ -39,11 +41,11 @@ step:dark_state . derived.colors.accent = "#8839efff"
 step:dark_state . derived.colors.text = "#4c4f69ff"
 step:dark_state . derived.colors.ground = "#e6e9efff"
 
-# A click on `theme-source` (node 0/0/1/0/0) switches to the Material scheme, from one color (#5e81ac), in light: the
+# A click on `theme-source` (node 0/0/1/1/0) switches to the Material scheme, from one color (#5e81ac), in light: the
 # label says "Material" at once. 150 ms in the background is half-way, and the bar is at rest after 300 ms.
 step:source_150_bg . surfaces.background-DP-1.root.children[0].paint_shown[0].layer.Gradient.stops = ["#f4f5fbff", "#dcdee5ff"]
 step:source_150_bg . surfaces.background-DP-1.root.children[0].paint_run.progress = 0.5
-step:source_tree . surfaces.bar-DP-1.root.children[0].children[1].children[0].children[0].children[0].props.text = "Material"
+step:source_tree . surfaces.bar-DP-1.root.children[0].children[1].children[1].children[0].children[0].props.text = "Material"
 step:source_tree #clock computed.color = "#191c20ff"
 step:source_tree #clock animations = absent
 step:source_bg . surfaces.background-DP-1.root.children[0].props.paint[0].Gradient[1] = ["#f8f9ffff", "#e1e2e8ff"]

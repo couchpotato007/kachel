@@ -1,0 +1,72 @@
+# The picker opens on a click on the wallpaper button (node 0/0/1/0/0) of DP-1: the panel settles.
+open_click: inspect --socket {socket} click surface=bar-DP-1 node=0/0/1/0/0
+open_settle: settle
+open_tree: inspect --socket {socket} --json tree surface=panel-1
+open_bg: inspect --socket {socket} --json tree surface=background-DP-1
+open_wallpaper: inspect --socket {socket} --json state.get path=wallpaper
+open_theme: inspect --socket {socket} --json state.get path=theme
+# The first picture (blue.webp) is chosen. Its picture and its colors are read on a worker, which the fake clock waits
+# for: the choice is complete at once, and the fade starts at 0 ms.
+blue_click: inspect --socket {socket} click surface=panel-1 node=0/0/1/0/0/0/0
+blue_0_bg: inspect --socket {socket} --json tree surface=background-DP-1
+blue_0_theme: inspect --socket {socket} --json state.get path=theme
+blue_0_tree: inspect --socket {socket} --json tree surface=panel-1
+advance 250ms
+blue_250_bg: inspect --socket {socket} --json tree surface=background-DP-1
+advance 250ms
+blue_500_bg: inspect --socket {socket} --json tree surface=background-DP-1
+blue_500_bar: inspect --socket {socket} --json tree surface=bar-DP-1
+blue_500_tree: inspect --socket {socket} --json tree surface=panel-1
+blue_500_out: inspect --socket {socket} --json tree surface=background-HDMI-A-1
+# The second good picture (purple.jpg) is chosen: the new layer is put on top of the one shown, and it fades in while
+# that layer stays at opacity 1. Looked at 100, 200, 300 and 400 ms in.
+purple_click: inspect --socket {socket} click surface=panel-1 node=0/0/1/0/0/2/0
+advance 100ms
+purple_100_bg: inspect --socket {socket} --json tree surface=background-DP-1
+advance 100ms
+purple_200_bg: inspect --socket {socket} --json tree surface=background-DP-1
+advance 100ms
+purple_300_bg: inspect --socket {socket} --json tree surface=background-DP-1
+advance 100ms
+purple_400_bg: inspect --socket {socket} --json tree surface=background-DP-1
+advance 100ms
+purple_500_bg: inspect --socket {socket} --json tree surface=background-DP-1
+purple_500_theme: inspect --socket {socket} --json state.get path=theme
+# Two clicks one after another, no time between them: red.png, then blue.webp. The last one is shown at the end.
+double_red: inspect --socket {socket} click surface=panel-1 node=0/0/1/0/0/3/0
+double_blue: inspect --socket {socket} click surface=panel-1 node=0/0/1/0/0/0/0
+double_settle: settle
+double_bg: inspect --socket {socket} --json tree surface=background-DP-1
+double_wallpaper: inspect --socket {socket} --json state.get path=wallpaper
+# The broken picture: the wallpaper and the colors stay, and the picker says which file and why. The picker gets a line
+# more, so its panel is opened again under the name `panel-2` (a headless panel whose size changes; ADR 0073).
+broken_click: inspect --socket {socket} click surface=panel-1 node=0/0/1/0/0/1/0
+broken_settle: settle
+broken_bg: inspect --socket {socket} --json tree surface=background-DP-1
+broken_wallpaper: inspect --socket {socket} --json state.get path=wallpaper
+broken_theme: inspect --socket {socket} --json state.get path=theme
+broken_tree: inspect --socket {socket} --json tree surface=panel-2
+# A good choice afterwards clears the problem: red.png is shown.
+red_click: inspect --socket {socket} click surface=panel-2 node=0/0/1/0/0/3/0
+red_settle: settle
+red_tree: inspect --socket {socket} --json tree surface=panel-3
+red_wallpaper: inspect --socket {socket} --json state.get path=wallpaper
+# The colors and the flavor: Mocha, Frappe, dark off, and Material again (from the picture). The wallpaper stays.
+mocha_click: inspect --socket {socket} click surface=panel-3 node=0/0/0/1/0
+mocha_settle: settle
+mocha_theme: inspect --socket {socket} --json state.get path=theme
+frappe_click: inspect --socket {socket} click surface=panel-3 node=0/0/0/3/0
+frappe_settle: settle
+frappe_theme: inspect --socket {socket} --json state.get path=theme
+dark_click: inspect --socket {socket} click surface=panel-3 node=0/0/0/4/0
+dark_settle: settle
+dark_theme: inspect --socket {socket} --json state.get path=theme
+material_click: inspect --socket {socket} click surface=panel-3 node=0/0/0/0/0
+material_settle: settle
+material_theme: inspect --socket {socket} --json state.get path=theme
+material_wallpaper: inspect --socket {socket} --json state.get path=wallpaper
+# A choice (blue.webp) as a record of 6 frames until rest (a record waits for the picture and the colors that
+# the action asked for), with the picker open: the picture, the bar and the panel change together.
+choice_record: inspect --socket {socket} record do=click surface=panel-3 node=0/0/1/0/0/0/0 frames=6 --out choice.png
+advance 600ms
+choice_bg: inspect --socket {socket} --json tree surface=background-DP-1

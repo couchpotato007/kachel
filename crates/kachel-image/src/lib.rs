@@ -473,6 +473,16 @@ impl Images {
         State::Loading
     }
 
+    /// Whether the picture at `path` can be shown, or why not. None while it is not known yet; nothing is asked for.
+    pub fn outcome(&self, path: &str) -> Option<Result<(), String>> {
+        match self.pictures.get(path) {
+            Some(State::Ready(_)) => Some(Ok(())),
+            Some(State::Failed(reason)) => Some(Err(reason.clone())),
+            Some(State::Loading) => None,
+            None => self.fixed.contains_key(path).then_some(Ok(())),
+        }
+    }
+
     /// Asks the worker for the file of `path`, and waits for its result.
     fn request(&mut self, path: &str) {
         self.reads += 1;

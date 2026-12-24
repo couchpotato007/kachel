@@ -17,6 +17,9 @@ pub enum PropTy {
     /// `fn(bool) -> ()`: a hover handler, called with `true` when the pointer enters the node and `false` when it
     /// leaves (#117).
     HoverHandler,
+    /// `fn(Result[(), string]) -> ()`: called when the pictures of the element's `paint` are ready, or one cannot be shown
+    /// (ADR 0091).
+    LoadHandler,
     /// A prelude enum by name (`Placement`, `Align`), a value of it (#118).
     Enum(&'static str),
     /// `[Paint]`: the paint stack of an element's box, a list of the prelude enum `Paint` (M6, ADR 0076).
@@ -64,12 +67,13 @@ pub struct PropSpec {
 /// `justify`, `align` or `wrap`, since it has no children. Every built-in element takes `id` last: an optional string
 /// that names
 /// the node for the inspector (#121); it changes neither layout nor paint.
-static TEXT_PROPS: [PropSpec; 46] = [
+static TEXT_PROPS: [PropSpec; 47] = [
     PropSpec { name: "text", ty: PropTy::Str, fill: PropFill::Required },
     PropSpec { name: "width", ty: PropTy::Length, fill: PropFill::Optional },
     PropSpec { name: "height", ty: PropTy::Length, fill: PropFill::Optional },
     PropSpec { name: "on_key", ty: PropTy::KeyHandler, fill: PropFill::Optional },
     PropSpec { name: "on_hover", ty: PropTy::HoverHandler, fill: PropFill::Optional },
+    PropSpec { name: "on_load", ty: PropTy::LoadHandler, fill: PropFill::Optional },
     PropSpec { name: "on_click", ty: PropTy::Handler, fill: PropFill::Optional },
     PropSpec { name: "place", ty: PropTy::Enum("Position"), fill: PropFill::Optional },
     PropSpec { name: "x", ty: PropTy::Length, fill: PropFill::Optional },
@@ -126,16 +130,29 @@ pub static PAINT_ARGS: &[(&str, &[&str])] = &[
 ];
 
 /// The properties a modifier block may not hold (E0334, ADR 0076).
-pub const NOT_IN_BLOCK: &[&str] =
-    &["on_click", "on_key", "on_hover", "on_dismiss", "id", "text", "place", "hover", "pressed", "starting", "exiting"];
+pub const NOT_IN_BLOCK: &[&str] = &[
+    "on_click",
+    "on_key",
+    "on_hover",
+    "on_load",
+    "on_dismiss",
+    "id",
+    "text",
+    "place",
+    "hover",
+    "pressed",
+    "starting",
+    "exiting",
+];
 
 /// The props of `Row`, `Column` and `Box`, in declaration order. The named properties of M6 (ADR 0076) are `on_click`,
 /// the
 /// spacing props (`padding` and its sides and axes, `margin` and its family, `gap`), the size limits, the flex props,
 /// `radius`, `paint`, and the placement `place`, `x`, `y`.
-static CONTAINER_PROPS: [PropSpec; 49] = [
+static CONTAINER_PROPS: [PropSpec; 50] = [
     PropSpec { name: "on_key", ty: PropTy::KeyHandler, fill: PropFill::Optional },
     PropSpec { name: "on_hover", ty: PropTy::HoverHandler, fill: PropFill::Optional },
+    PropSpec { name: "on_load", ty: PropTy::LoadHandler, fill: PropFill::Optional },
     PropSpec { name: "on_click", ty: PropTy::Handler, fill: PropFill::Optional },
     PropSpec { name: "width", ty: PropTy::Length, fill: PropFill::Optional },
     PropSpec { name: "height", ty: PropTy::Length, fill: PropFill::Optional },
@@ -190,12 +207,13 @@ static CONTAINER_PROPS: [PropSpec; 49] = [
 /// (`padding` and its sides and axes, `gap`), the size limits (`min_width` and the rest), `radius` and `paint`; a popup
 /// has no
 /// margin or flex props (its `align` is the placement align), and is no flex child. Its children are its content.
-static POPUP_PROPS: [PropSpec; 36] = [
+static POPUP_PROPS: [PropSpec; 37] = [
     PropSpec { name: "placement", ty: PropTy::Enum("Placement"), fill: PropFill::Variant("Below") },
     PropSpec { name: "align", ty: PropTy::Enum("Align"), fill: PropFill::Variant("Center") },
     PropSpec { name: "offset", ty: PropTy::Length, fill: PropFill::Pixels(0.0) },
     PropSpec { name: "on_dismiss", ty: PropTy::Handler, fill: PropFill::Optional },
     PropSpec { name: "on_hover", ty: PropTy::HoverHandler, fill: PropFill::Optional },
+    PropSpec { name: "on_load", ty: PropTy::LoadHandler, fill: PropFill::Optional },
     PropSpec { name: "on_key", ty: PropTy::KeyHandler, fill: PropFill::Optional },
     PropSpec { name: "padding", ty: PropTy::Length, fill: PropFill::Optional },
     PropSpec { name: "padding_x", ty: PropTy::Length, fill: PropFill::Optional },
@@ -236,13 +254,14 @@ static POPUP_PROPS: [PropSpec; 36] = [
 /// distance to the output edge, not the spacing family. Its children are its content. A panel is open while it is
 /// rendered,
 /// on the output of the surface that holds it.
-static PANEL_PROPS: [PropSpec; 37] = [
+static PANEL_PROPS: [PropSpec; 38] = [
     PropSpec { name: "position", ty: PropTy::Enum("Position"), fill: PropFill::Variant("TopCenter") },
     PropSpec { name: "margin", ty: PropTy::Length, fill: PropFill::Pixels(0.0) },
     PropSpec { name: "keyboard", ty: PropTy::Enum("Keyboard"), fill: PropFill::Variant("OnDemand") },
     PropSpec { name: "exclusive_zone", ty: PropTy::Length, fill: PropFill::Pixels(0.0) },
     PropSpec { name: "on_dismiss", ty: PropTy::Handler, fill: PropFill::Optional },
     PropSpec { name: "on_hover", ty: PropTy::HoverHandler, fill: PropFill::Optional },
+    PropSpec { name: "on_load", ty: PropTy::LoadHandler, fill: PropFill::Optional },
     PropSpec { name: "on_key", ty: PropTy::KeyHandler, fill: PropFill::Optional },
     PropSpec { name: "padding", ty: PropTy::Length, fill: PropFill::Optional },
     PropSpec { name: "padding_x", ty: PropTy::Length, fill: PropFill::Optional },

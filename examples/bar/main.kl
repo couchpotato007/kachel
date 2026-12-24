@@ -1,18 +1,10 @@
 import "kachel/shell"
-import "theme"
+import "wallpaper"
 
--- Set to false and there is no wallpaper: the bars are then the only surfaces (ADR 0091).
-let wallpaper: bool = true
-
--- A quiet gradient of the theme's colours, behind the windows: one per output.
-component Wallpaper()
-  Column { paint = [Gradient(Down, [theme.colors.ground, theme.colors.button])] ~ theme.glide }
-end
-
--- One bar per output, at the top edge, with the wallpaper behind it.
+-- One bar per output, at the top edge, with the wallpaper behind it (`wallpaper.enabled`, ADR 0091).
 pub fn main()
   shell.each_output(fn(o)
-    if wallpaper then shell.background({output = o.name}, Wallpaper {}) end
+    if wallpaper.enabled then shell.background({output = o.name}, wallpaper.Wallpaper { output = o.name }) end
     shell.bar({output = o.name, anchor = Top, height = 30px}, Bar { output = o.name })
   end)
 end

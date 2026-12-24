@@ -162,6 +162,7 @@ end
 -- The bar of one output: workspaces on the left, the clock on the right. Its gradient has a faint gloss over it, the
 -- Kachel function `highlight` (ADR 0079, ADR 0083), which brightens under the pointer (M7-07).
 component Bar({output})
+  state picking = false
   Row {
     padding = 4px, justify = Between, align = Center,
     paint = [Gradient(ToRight, [theme.colors.ground, theme.colors.ground_end]),
@@ -169,6 +170,8 @@ component Bar({output})
     Workspaces { output = output },
     Row {
       gap = 6px, align = Center,
+      ThemeButton { id = "wallpaper", label = "Wallpaper", on_press = fn() picking = not picking end },
+      if picking then Picker { close = fn() picking = false end } end,
       ThemeButton { id = "theme-source", label = if theme.source == theme.Catppuccin then "Catppuccin" else "Material" end, on_press = theme.next_source },
       ThemeButton { id = "theme-dark", label = if theme.dark then "Dark" else "Light" end, on_press = theme.toggle_dark },
       Clock {},

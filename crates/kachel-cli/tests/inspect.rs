@@ -219,6 +219,60 @@ fn a_held_up_picture_does_not_hold_up_the_inspector_or_a_handler() {
     }
 }
 
+/// A computed picture that is a FIFO nothing writes at first, with an `on_load` that counts its calls in the state of
+/// `Host` (M10, ADR 0091).
+const HELD_ON_LOAD: &str = r#"import "kachel/shell"
+
+component Host()
+  state path = "held.png"
+  state loads = 0
+  Box {
+    width = 200px, height = 40px,
+    paint = [Image(path)],
+    on_load = fn(r) loads = loads + 1 end,
+  }
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 40px}, Host {})
+end
+"#;
+
+/// M10, ADR 0091: an `on_load` handler is not called while its picture is read, and it is called once the picture is
+/// ready (a FIFO written by the test). The handler runs on the real clock, and nothing is reported on stderr.
+#[test]
+fn an_on_load_handler_waits_for_its_picture_to_be_read() {
+    for backend in BACKENDS {
+        let dir = scratch(&format!("on-load-{backend}"));
+        let fifo = dir.join("held.png");
+        let made = std::process::Command::new("mkfifo").arg(&fifo).status().expect("mkfifo runs");
+        assert!(made.success(), "{backend}: the FIFO is made");
+        let shell = Shell::start(&dir, HELD_ON_LOAD, backend);
+
+        let tree = stdout(&shell.inspect(&["tree", "--json"]));
+        assert!(tree.contains("\"state\":\"loading\""), "{backend}: the picture waits for its file: {tree}");
+        let state = stdout(&shell.inspect(&["state.get", "path=Host"]));
+        assert!(state.contains("state loads = 0"), "{backend}: the handler is not called while loading: {state}");
+
+        // The worker is reading the FIFO now: writing the file lets it finish, and the handler is called.
+        let mut file = fs::OpenOptions::new().write(true).open(&fifo).expect("the worker reads the FIFO");
+        file.write_all(PICTURE_BYTES).expect("the picture is written");
+        drop(file);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let state = stdout(&shell.inspect(&["state.get", "path=Host"]));
+            if state.contains("state loads = 1") {
+                break;
+            }
+            assert!(Instant::now() < deadline, "{backend}: the handler is called once the picture is ready: {state}");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let state = stdout(&shell.inspect(&["state.get", "path=Host"]));
+        assert!(state.contains("state loads = 1"), "{backend}: the handler is called once, not again: {state}");
+        assert!(!shell.stderr().contains("W0017"), "{backend}: a picture that is shown is not reported");
+    }
+}
+
 /// A source of `kachel/material` whose picture is a FIFO that nothing writes at first (ADR 0092). `go` closes the
 /// branch that holds the source.
 const HELD_SOURCE: &str = r#"import "kachel/material"

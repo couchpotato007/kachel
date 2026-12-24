@@ -1146,6 +1146,7 @@ pub(crate) fn prop_text(ty: PropTy) -> String {
         PropTy::Handler => "fn() -> ()".into(),
         PropTy::KeyHandler => "fn({key, text, ctrl, alt, shift, super}) -> bool".into(),
         PropTy::HoverHandler => "fn(bool) -> ()".into(),
+        PropTy::LoadHandler => "fn(Result[(), string]) -> ()".into(),
         PropTy::Enum(name) => name.into(),
         PropTy::Paints => "[Paint]".into(),
         PropTy::Int => "int".into(),
