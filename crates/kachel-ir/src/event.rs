@@ -6,7 +6,7 @@
 //! is ready, it jumps to the earliest due timer. Those timers wait in a heap ordered by their due time and enter the
 //! queue one at a time, so their order is the order of their due times and the same run gives the same output.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BinaryHeap, HashMap, VecDeque};
 use std::io::Write;
@@ -25,6 +25,7 @@ use kachel_diag::Span;
 
 use kachel_std::NiriOp;
 
+use crate::follow::{Follow, What};
 use crate::fs::{FakeFs, Files};
 use crate::interp::{shorten_overflow, Evaluator, Machine, Panic, Session, SessionState, ROOT_OWNER};
 use crate::niri::{Answer, Backend, FakeNiri, Niri, Scripted};
@@ -94,6 +95,8 @@ pub(crate) enum Action {
     Once { callback: Owned, span: Span },
     /// The callback of a finished action of `std/fs` (ADR 0093), called at `span` with `value`.
     Answer { callback: Owned, value: Owned, span: Span },
+    /// The files that the sources of `std/fs` follow may have changed (ADR 0093). It is not a timer.
+    Files,
     /// A `lines` source whose process exited waits for its backoff, then starts the process again (SPEC 9.3).
     Restart { proc: u64 },
     /// An event of process `proc`, posted by its worker thread (SPEC 9.3). It is not a timer.
@@ -146,6 +149,14 @@ impl ProcKind {
 /// The events that are due, in order (see `Sched::queue`).
 pub(crate) type Queue = VecDeque<(Option<u64>, Action)>;
 
+/// Queues a look at the files of `std/fs`, if none is queued.
+fn queue_files(queue: &RefCell<Queue>) {
+    let mut queue = queue.borrow_mut();
+    if !queue.iter().any(|(_, action)| matches!(action, Action::Files)) {
+        queue.push_back((None, Action::Files));
+    }
+}
+
 /// A timer that is scheduled and not yet handled: its action, and its calloop token (real time only).
 struct Pending {
     action: Action,
@@ -180,6 +191,11 @@ pub(crate) struct Sched {
     tx: Sender<(u64, ProcEvent)>,
     /// The files that `std/fs` reads and writes: the real ones or a fake (ADR 0093).
     pub(crate) files: Files,
+    /// The open sources of `std/fs`, and the token of the source that waits for their inotify.
+    follow: Follow,
+    follow_token: Option<RegistrationToken>,
+    /// Whether a timer runs that looks at the files again (`Follow::changes`).
+    follow_again: Rc<Cell<bool>>,
     /// The niri service of the run: its state (ADR 0027).
     pub(crate) niri: Niri,
     /// The backend of the niri service, set by the runtime. It is taken out while it runs (see `with_backend`).
@@ -190,8 +206,9 @@ pub(crate) struct Sched {
     pub(crate) niri_inflight: usize,
     /// The channel the worker threads of niri post their answers to.
     pub(crate) reply: Sender<Answer>,
-    /// Whether a connected niri keeps the loop waiting, as a running child does (`kachel run`, not `render --advance`).
-    keep_niri: bool,
+    /// Whether a connected niri and followed files keep the loop waiting, as a running child does (`kachel run`, not `render
+    /// --advance`).
+    keep_sources: bool,
     /// An inspector socket is open (ADR 0031): the run is kept alive while it is open.
     pub(crate) inspector: bool,
     /// A backend is connected to the display (ADR 0032): the run is kept alive while it is connected.
@@ -252,12 +269,15 @@ impl Sched {
             next_proc: 0,
             tx,
             files: Files::default(),
+            follow: Follow::default(),
+            follow_token: None,
+            follow_again: Rc::default(),
             niri: Niri::empty(),
             niri_backend: None,
             niri_started: false,
             niri_inflight: 0,
             reply,
-            keep_niri: false,
+            keep_sources: false,
             inspector: false,
             connected: false,
             hold_clock: false,
@@ -395,6 +415,7 @@ impl Sched {
             && self.queue.borrow().is_empty()
             && !self.busy()
             && !self.surfaces.has_open()
+            && !(self.keep_sources && self.follow.waits())
             && !self.inspector
             && !self.connected
     }
@@ -404,8 +425,47 @@ impl Sched {
     fn busy(&self) -> bool {
         self.procs.values().any(|p| p.child.is_some())
             || self.niri_inflight > 0
-            || (self.keep_niri && self.niri_connected())
+            || (self.keep_sources && self.niri_connected())
             || self.background.as_ref().is_some_and(|jobs| jobs.load(Ordering::SeqCst) > 0)
+    }
+
+    /// Opens a source of `std/fs` that follows `path`; `make` makes its cell from its first value.
+    pub(crate) fn follow_path(&mut self, what: What, path: &str, make: impl FnOnce(Owned) -> NodeId) -> NodeId {
+        let (cell, made) = self.follow.open(what, path, &self.files, make);
+        if let Some(fd) = made.then(|| self.follow.fd()).flatten() {
+            let queue = Rc::clone(&self.queue);
+            let source = calloop::generic::Generic::new(fd, calloop::Interest::READ, calloop::Mode::Level);
+            let token = self.handle.insert_source(source, move |_, _, _| {
+                queue_files(&queue);
+                Ok(calloop::PostAction::Continue)
+            });
+            self.follow_token = token.ok();
+        }
+        cell
+    }
+
+    /// The program wrote a file. A real one is seen by inotify, one of the fake is told here.
+    pub(crate) fn wrote_file(&mut self) {
+        if self.files.fake().is_some() && self.follow.count() > 0 {
+            self.follow.touch();
+            queue_files(&self.queue);
+        }
+    }
+
+    /// The new values of the sources of `std/fs` whose files changed. Sources that were read a moment ago are looked at
+    /// again soon, in real time.
+    fn changed_files(&mut self) -> Vec<(NodeId, Owned)> {
+        let changes = self.follow.changes(&self.files);
+        if let Some(delay) = changes.again_in.filter(|_| !self.follow_again.replace(true)) {
+            let (queue, again) = (Rc::clone(&self.queue), Rc::clone(&self.follow_again));
+            let timer = self.handle.insert_source(Timer::from_duration(delay), move |_, _, _| {
+                again.set(false);
+                queue_files(&queue);
+                TimeoutAction::Drop
+            });
+            timer.expect("the event loop accepts a timer");
+        }
+        changes.values
     }
 
     /// Opens a process of `kind` for `spec` and starts it now. Returns its id.
@@ -445,6 +505,11 @@ impl Sched {
 
     /// Destroys the sources of `cells` (SPEC 9.1): their timers are cancelled, and their processes killed (SPEC 9.3).
     pub(crate) fn release_cells(&mut self, cells: &[NodeId]) {
+        if self.follow.release(cells, &self.files) {
+            if let Some(token) = self.follow_token.take() {
+                self.handle.remove(token);
+            }
+        }
         let gone: Vec<u64> = self
             .procs
             .iter()
@@ -668,7 +733,7 @@ impl<'a> Runtime<'a> {
     /// shell is kept alive by its sources (ADR 0029). The UI runs the loop with `step`, so that it can build the surfaces.
     pub fn start_main(&mut self, main: FnId) -> Result<(), Panic> {
         self.session.call(ROOT_OWNER, main, Vec::new()).map_err(shorten_overflow)?;
-        self.sched.borrow_mut().keep_niri = true;
+        self.sched.borrow_mut().keep_sources = true;
         Ok(())
     }
 
@@ -1013,6 +1078,12 @@ impl<'a> Runtime<'a> {
                 Action::Answer { callback, value, span } => {
                     if let Err(panic) = self.session.call_closure(ROOT_OWNER, &callback, vec![value], span) {
                         self.sched.borrow_mut().panics.push(panic);
+                    }
+                }
+                Action::Files => {
+                    let changed = self.sched.borrow_mut().changed_files();
+                    for (cell, value) in changed {
+                        self.session.write(cell, value);
                     }
                 }
                 Action::Restart { proc } => self.sched.borrow_mut().launch(proc),

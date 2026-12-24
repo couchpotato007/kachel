@@ -52,14 +52,14 @@ pub struct FileWatch {
 }
 
 /// One record of an inotify read: the watch descriptor, the mask and the name of the file.
-struct Record {
-    wd: i32,
-    mask: u32,
-    name: Vec<u8>,
+pub(crate) struct Record {
+    pub wd: i32,
+    pub mask: u32,
+    pub name: Vec<u8>,
 }
 
 /// The records in `bytes`, as the kernel gives them.
-fn records(bytes: &[u8]) -> Vec<Record> {
+pub(crate) fn records(bytes: &[u8]) -> Vec<Record> {
     let mut out = Vec::new();
     let mut at = 0;
     while at + 16 <= bytes.len() {

@@ -87,6 +87,10 @@ pub enum FsOp {
     Read,
     /// `write_raw(path, text, callback)`: an action; the callback runs as a handler with the error, empty if there is none.
     Write,
+    /// `watch_raw(path): (bool, string)`: a source of what `read_raw` gives.
+    Watch,
+    /// `list_raw(path): (bool, string, [(string, int, Time)])`: a source of the entries of a directory.
+    List,
     /// `dir_raw(which): string`: a directory of the user.
     Dir,
 }
@@ -372,6 +376,22 @@ pub const INTRINSICS: &[Intrinsic] = &[
         native: Native::Fs(FsOp::Write),
         public: false,
         doc: "Writes the text to the path and calls the callback with the error, empty if there is none; used by `write`.",
+    },
+    Intrinsic {
+        package: "std/fs",
+        name: "watch_raw",
+        signature: "fn(string) -> (bool, string)",
+        native: Native::Fs(FsOp::Watch),
+        public: false,
+        doc: "The source of `watch`: whether the file can be read, and its text, or the error if not.",
+    },
+    Intrinsic {
+        package: "std/fs",
+        name: "list_raw",
+        signature: "fn(string) -> (bool, string, [(string, int, Time)])",
+        native: Native::Fs(FsOp::List),
+        public: false,
+        doc: "The source of `list`: whether the directory can be read, the error if not, and its entries by name: the name, the kind (0 a file, 1 a directory, 2 anything else) and the time of the last change.",
     },
     Intrinsic {
         package: "std/fs",

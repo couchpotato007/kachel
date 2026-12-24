@@ -34,3 +34,9 @@ ordinary needs of a shell. With an asynchronous read alone, a shell would show w
 - The size limit of 1 MiB holds for writes too.
 - `DIR` of `--fake fs=DIR` stands for `/`; home is `/home/user` there, and `XDG_*` is not read.
 - The line in the fake log is `{"WriteFile": {"path", "text"}}`.
+
+## Built (#221)
+- One inotify per run, made with the first source and closed with the last.
+- A path is followed piece by piece, over links and missing directories, so a directory that appears is picked up.
+- At most one read per 100 ms and source; a source of an open file or directory keeps `kachel run` alive, as a connected niri does.
+- A change of the time of an entry inside a listed subdirectory is not followed (only the directory's own entries are).

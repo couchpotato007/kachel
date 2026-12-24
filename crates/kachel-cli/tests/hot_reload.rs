@@ -119,11 +119,17 @@ impl Shell {
     }
 
     fn start_clock(dir: &Path, program: &str, backend: &str, extra: &[&str], fake: bool) -> Shell {
+        Shell::start_env(dir, program, backend, extra, fake, &[])
+    }
+
+    /// As `start_clock`, with the environment entries `env` for the shell (a test that reads the files of a home directory
+    /// sets `HOME` and the `XDG_*` directories, so that no file of the real home is touched).
+    fn start_env(dir: &Path, program: &str, backend: &str, extra: &[&str], fake: bool, env: &[(&str, &str)]) -> Shell {
         fs::write(dir.join("main.kl"), program).expect("the program is written");
         fs::write(dir.join("clock.json"), CLOCK).expect("the clock is written");
         let socket = dir.join("s.sock");
         let mut command = common::kachel();
-        command.current_dir(dir).args(["run", "--headless", "--inspect-socket"]).arg(&socket);
+        command.envs(env.iter().copied()).current_dir(dir).args(["run", "--headless", "--inspect-socket"]).arg(&socket);
         if fake {
             command.args(["--fake", "time=clock.json"]);
         }
@@ -1542,4 +1548,98 @@ on_both_backends!(
     a_package_state_is_reset_when_its_type_changes_and_back,
     a_package_state_is_reset_when_it_is_renamed,
     a_root_package_state_survives_an_edit_and_its_readers_show_it,
+    fs_sources_follow_real_files,
 );
+
+/// The program of the `std/fs` sources on the real files of the home directory (ADR 0093): the text of `~/note` and the
+/// entries of `~/inbox`, each in one text of the bar.
+const FS_SOURCES: &str = r#"import "kachel/shell"
+import "std/fs"
+
+fn text_of(result: Result[string, string]): string
+  match result
+    Ok(text) => text
+    Err(e) => "err: {e}"
+  end
+end
+
+component Bar()
+  Column {
+    Text { id = "note", text = text_of(fs.watch("~/note")) },
+    Text { id = "listing", text = show(fs.list("~/inbox")) },
+  }
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 30px}, Bar {})
+end
+"#;
+
+/// Whether one of the texts of the shell is `text` or contains it.
+fn has_text(shell: &Shell, text: &str) -> bool {
+    shell.texts().iter().any(|shown| shown == text || shown.contains(text))
+}
+
+/// Waits until `condition` holds, for at most 2 s. The sources of `std/fs` are seen within that time (ADR 0093).
+fn within_2_seconds(what: &str, condition: impl Fn() -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while !condition() {
+        assert!(Instant::now() < deadline, "{what} within 2 s");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// The CPU time of a process in clock ticks (utime and stime of `/proc/PID/stat`, fields 14 and 15).
+fn cpu_ticks(pid: u32) -> u64 {
+    let stat = fs::read_to_string(format!("/proc/{pid}/stat")).expect("the stat of the shell");
+    // The name of the program is in parentheses and may hold spaces: the fields count from after the last `)`.
+    let after = stat.rsplit_once(')').expect("the stat has a name").1;
+    let fields: Vec<&str> = after.split_whitespace().collect();
+    fields[11].parse::<u64>().expect("utime") + fields[12].parse::<u64>().expect("stime")
+}
+
+/// The sources of `std/fs` follow the real files: a file that is replaced, deleted and made again, and a listed directory
+/// that gets a file, each shown in the tree within 2 s. Then the idle shell uses at most 2 clock ticks in 1 s. The run has
+/// its own `HOME` and `XDG_*` directories, so the real home is not touched.
+fn fs_sources_follow_real_files(backend: &str) {
+    let dir = scratch("fs", backend);
+    let home = dir.join("home");
+    fs::create_dir_all(home.join("inbox")).expect("the home directory");
+    fs::write(home.join("note"), "one").expect("the file is written");
+    fs::write(home.join("inbox/a.png"), "png").expect("the entry is written");
+    let xdg = dir.join("xdg");
+    let env = [
+        ("HOME", home.to_str().expect("a UTF-8 path")),
+        ("XDG_STATE_HOME", xdg.to_str().expect("a UTF-8 path")),
+        ("XDG_CONFIG_HOME", xdg.to_str().expect("a UTF-8 path")),
+        ("XDG_CACHE_HOME", xdg.to_str().expect("a UTF-8 path")),
+    ];
+    let shell = Shell::start_env(&dir, FS_SOURCES, backend, &[], false, &env);
+
+    within_2_seconds("the text of the file is shown", || has_text(&shell, "one"));
+    within_2_seconds("the listing has the file", || has_text(&shell, "a.png"));
+
+    // A replace by `rename`, as an editor does it.
+    fs::write(home.join("note.new"), "two").expect("the new file is written");
+    fs::rename(home.join("note.new"), home.join("note")).expect("the file is replaced");
+    within_2_seconds("the replaced file is shown", || has_text(&shell, "two"));
+
+    // Deleted: the error, with the path as the program wrote it.
+    fs::remove_file(home.join("note")).expect("the file is deleted");
+    within_2_seconds("the deleted file is an error", || has_text(&shell, "err: cannot read ~/note"));
+
+    // Made again: the text is back.
+    fs::write(home.join("note"), "three").expect("the file is made again");
+    within_2_seconds("the file made again is shown", || has_text(&shell, "three"));
+
+    // A file added to the listed directory is in the listing.
+    fs::write(home.join("inbox/new.txt"), "x").expect("the entry is added");
+    within_2_seconds("the listing has the added file", || has_text(&shell, "new.txt"));
+
+    // Idle: the sources wait on inotify, so the shell does not spin.
+    let pid = shell.child.id();
+    let before = cpu_ticks(pid);
+    std::thread::sleep(Duration::from_secs(1));
+    let used = cpu_ticks(pid) - before;
+    assert!(used <= 2, "{backend}: the idle shell used {used} clock ticks in 1 s");
+}

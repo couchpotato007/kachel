@@ -3,6 +3,7 @@
 
 use std::collections::BTreeMap;
 use std::io::{ErrorKind, Read, Write};
+use std::os::unix::fs::MetadataExt;
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -14,13 +15,13 @@ pub const LIMIT: usize = 1 << 20;
 /// The home directory of the user in a run with a fake.
 const FAKE_HOME: &str = "/home/user";
 
-/// The `--fake fs=DIR` of a run: the directory that stands for `/`, the texts written so far by path, and the log. An earlier
+/// The `--fake fs=DIR` of a run: the directory that stands for `/`, the texts written so far by path, each with its time, and the log. An earlier
 /// generation of the run hands them on (ADR 0053, point 1).
 #[derive(Debug, Clone, Default)]
 pub struct FakeFs {
     pub dir: PathBuf,
     pub log: Option<PathBuf>,
-    pub written: BTreeMap<PathBuf, String>,
+    pub written: BTreeMap<PathBuf, (String, i64)>,
     /// The writes as the JSON lines of the fake log, for `fake.log` of the inspector (ADR 0031).
     pub recorded: Vec<String>,
 }
@@ -54,6 +55,15 @@ impl UserDir {
             UserDir::Home => None,
         }
     }
+}
+
+/// An entry of a directory: its name, its kind (0 a file, 1 a directory, 2 anything else) and when it was changed last (ms
+/// since the epoch). A link counts as what it points to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Entry {
+    pub name: String,
+    pub kind: i64,
+    pub modified: i64,
 }
 
 /// The files of a run: the real ones, or a fake.
@@ -90,7 +100,7 @@ impl Files {
     }
 
     /// The absolute path that `path` names: it starts with `/`, or with `~/` for the home directory.
-    fn resolve(&self, path: &str) -> Result<PathBuf, String> {
+    pub(crate) fn resolve(&self, path: &str) -> Result<PathBuf, String> {
         let full = match path.strip_prefix("~/") {
             Some(rest) => Path::new(&self.dir(UserDir::Home)).join(rest),
             None if path.starts_with('/') => PathBuf::from(path),
@@ -111,18 +121,31 @@ impl Files {
         };
         let full = plain(&full);
         match fake.written.get(&full) {
-            Some(text) => Ok(text.clone()),
+            Some((text, _)) => Ok(text.clone()),
             None => read_file(&fake.real(&full)),
         }
     }
 
-    /// Writes `text` as the file `path`, with the directories that are missing. Whoever reads the file sees the old or the new
-    /// text, never a part of it.
-    pub fn write(&mut self, path: &str, text: &str) -> Result<(), String> {
-        self.write_at(path, text).map_err(|why| format!("cannot write {path}: {why}"))
+    /// The entries of the directory `path`, sorted by name.
+    pub fn list(&self, path: &str) -> Result<Vec<Entry>, String> {
+        self.list_at(path).map_err(|why| format!("cannot list {path}: {why}"))
     }
 
-    fn write_at(&mut self, path: &str, text: &str) -> Result<(), String> {
+    fn list_at(&self, path: &str) -> Result<Vec<Entry>, String> {
+        let full = self.resolve(path)?;
+        let Some(fake) = &self.fake else {
+            return list_dir(&full);
+        };
+        fake.list(&plain(&full))
+    }
+
+    /// Writes `text` as the file `path`, with the directories that are missing. Whoever reads the file sees the old or the new
+    /// text, never a part of it. `now` is the time a fake gives the file.
+    pub fn write(&mut self, path: &str, text: &str, now: i64) -> Result<(), String> {
+        self.write_at(path, text, now).map_err(|why| format!("cannot write {path}: {why}"))
+    }
+
+    fn write_at(&mut self, path: &str, text: &str, now: i64) -> Result<(), String> {
         let full = self.resolve(path)?;
         if text.len() > LIMIT {
             return Err(too_long());
@@ -133,7 +156,7 @@ impl Files {
         let full = plain(&full);
         fake.check(&full)?;
         fake.record(json!({"WriteFile": {"path": full.to_string_lossy(), "text": text}}).to_string());
-        fake.written.insert(full, text.to_string());
+        fake.written.insert(full, (text.to_string(), now));
         Ok(())
     }
 }
@@ -156,6 +179,35 @@ impl FakeFs {
             }
         }
         Ok(())
+    }
+
+    /// The entries of a directory of the fake: those of the disk, which all have the time 0 (a checkout gives its files the
+    /// time it was made), and what the program wrote.
+    fn list(&self, path: &Path) -> Result<Vec<Entry>, String> {
+        if self.written.contains_key(path) {
+            return Err("it is not a directory".to_string());
+        }
+        let real = list_dir(&self.real(path));
+        let mut entries: BTreeMap<String, Entry> = BTreeMap::new();
+        for (file, (_, at)) in &self.written {
+            let Some(first) = file.strip_prefix(path).ok().and_then(|below| below.components().next()) else {
+                continue;
+            };
+            let name = first.as_os_str().to_string_lossy().into_owned();
+            let kind = i64::from(path.join(first) != *file);
+            let entry = entries.entry(name.clone()).or_insert(Entry { name, kind, modified: *at });
+            entry.modified = entry.modified.max(*at);
+        }
+        match real {
+            Ok(real) => {
+                for entry in real {
+                    entries.entry(entry.name.clone()).or_insert(Entry { modified: 0, ..entry });
+                }
+            }
+            Err(why) if entries.is_empty() => return Err(why),
+            Err(_) => {}
+        }
+        Ok(entries.into_values().collect())
     }
 
     fn record(&mut self, line: String) {
@@ -222,6 +274,31 @@ fn read_file(path: &Path) -> Result<String, String> {
     String::from_utf8(bytes).map_err(|_| "it is not UTF-8".to_string())
 }
 
+fn list_dir(path: &Path) -> Result<Vec<Entry>, String> {
+    let entries = std::fs::read_dir(path).map_err(|e| match e.kind() {
+        ErrorKind::NotFound => "there is no such directory".to_string(),
+        ErrorKind::NotADirectory => "it is not a directory".to_string(),
+        _ => reason(&e),
+    })?;
+    let mut out = Vec::new();
+    for entry in entries {
+        let entry = entry.map_err(|e| reason(&e))?;
+        // An entry that is gone by now is left out; a link that points nowhere is its own.
+        let Ok(meta) = std::fs::metadata(entry.path()).or_else(|_| entry.metadata()) else {
+            continue;
+        };
+        let kind = match (meta.is_file(), meta.is_dir()) {
+            (true, _) => 0,
+            (_, true) => 1,
+            _ => 2,
+        };
+        let modified = meta.mtime().saturating_mul(1000).saturating_add(meta.mtime_nsec() / 1_000_000);
+        out.push(Entry { name: entry.file_name().to_string_lossy().into_owned(), kind, modified });
+    }
+    out.sort_by(|a, b| a.name.cmp(&b.name));
+    Ok(out)
+}
+
 fn write_file(path: &Path, text: &str) -> Result<(), String> {
     // A link keeps pointing to its file: the file is replaced, not the link.
     let target = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
@@ -280,9 +357,9 @@ mod tests {
         let dir = scratch("write");
         let mut files = Files::default();
         let path = at(&dir, "a/b/choice.json");
-        files.write(&path, "one").expect("the file is new");
+        files.write(&path, "one", 0).expect("the file is new");
         assert_eq!(files.read(&path), Ok("one".to_string()));
-        files.write(&path, "two").expect("the file is replaced");
+        files.write(&path, "two", 0).expect("the file is replaced");
         assert_eq!(files.read(&path), Ok("two".to_string()));
         assert_eq!(names(&dir.join("a/b")), ["choice.json"], "nothing is left beside it");
     }
@@ -294,7 +371,7 @@ mod tests {
         std::fs::write(&file, "old").expect("a file");
         std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).expect("permissions");
         std::os::unix::fs::symlink(&file, &link).expect("a link");
-        Files::default().write(&at(&dir, "link"), "new").expect("the write goes through the link");
+        Files::default().write(&at(&dir, "link"), "new", 0).expect("the write goes through the link");
         assert!(std::fs::symlink_metadata(&link).expect("the link").is_symlink());
         assert_eq!(std::fs::read_to_string(&file).expect("the file"), "new");
         assert_eq!(std::fs::metadata(&file).expect("the file").permissions().mode() & 0o777, 0o600);
@@ -307,7 +384,7 @@ mod tests {
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o500)).expect("permissions");
         // The superuser may write everywhere.
         let refused = std::fs::write(dir.join("probe"), "").is_err();
-        let result = Files::default().write(&at(&dir, "kept"), "new");
+        let result = Files::default().write(&at(&dir, "kept"), "new", 0);
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).expect("permissions");
         if refused {
             let path = at(&dir, "kept");
@@ -345,15 +422,34 @@ mod tests {
         let mut files = Files::new(Some(FakeFs { dir: dir.clone(), ..FakeFs::default() }));
         assert_eq!(files.dir(UserDir::State), "/home/user/.local/state");
         assert_eq!(files.read("~/a"), Ok("old".to_string()));
-        files.write("~/a", "new").expect("the write is kept");
-        files.write("/home/user/../b/c", "deep").expect("the directory is made up");
+        files.write("~/a", "new", 0).expect("the write is kept");
+        files.write("/home/user/../b/c", "deep", 0).expect("the directory is made up");
         assert_eq!(files.read("/home/user/a"), Ok("new".to_string()));
         assert_eq!(files.read("/home/b/c"), Ok("deep".to_string()));
-        assert_eq!(files.write("/home/b", "x"), Err("cannot write /home/b: it is a directory".to_string()));
-        assert_eq!(files.write("~/a/x", "x"), Err("cannot write ~/a/x: /home/user/a is not a directory".to_string()));
+        assert_eq!(files.write("/home/b", "x", 0), Err("cannot write /home/b: it is a directory".to_string()));
+        assert_eq!(
+            files.write("~/a/x", "x", 0),
+            Err("cannot write ~/a/x: /home/user/a is not a directory".to_string())
+        );
         assert_eq!(files.read("/../../etc/passwd"), Err("cannot read /../../etc/passwd: there is no such file".into()));
         assert_eq!(std::fs::read_to_string(dir.join("home/user/a")).expect("the file"), "old");
         assert!(!dir.join("home/b").exists());
         assert_eq!(files.fake().expect("the fake").recorded.len(), 2);
+    }
+
+    #[test]
+    fn the_fake_lists_the_disk_and_what_was_written() {
+        let dir = scratch("fake-list");
+        std::fs::create_dir_all(dir.join("home/user/pictures/old")).expect("directories");
+        std::fs::write(dir.join("home/user/pictures/b"), "").expect("a file");
+        let mut files = Files::new(Some(FakeFs { dir, ..FakeFs::default() }));
+        files.write("~/pictures/a", "x", 7).expect("written");
+        files.write("~/pictures/new/deep/c", "x", 9).expect("written");
+        let entry = |name: &str, kind, modified| Entry { name: name.to_string(), kind, modified };
+        let all = [entry("a", 0, 7), entry("b", 0, 0), entry("new", 1, 9), entry("old", 1, 0)];
+        assert_eq!(files.list("~/pictures").expect("a directory"), all);
+        assert_eq!(files.list("~/pictures/new").expect("a written directory"), [entry("deep", 1, 9)]);
+        assert_eq!(files.list("~/pictures/a"), Err("cannot list ~/pictures/a: it is not a directory".to_string()));
+        assert_eq!(files.list("~/gone"), Err("cannot list ~/gone: there is no such directory".to_string()));
     }
 }

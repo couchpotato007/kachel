@@ -2903,15 +2903,16 @@ run it with the JIT alone: `kachel run --backend=jit main.kl`.
     },
     CodeInfo {
         code: "W0010",
-        title: "hot reload cannot watch a directory",
+        title: "a directory cannot be watched",
         explain: "\
-W0010: hot reload cannot watch a directory
+W0010: a directory cannot be watched
 
 Hot reload watches the `.kl` files of the project directory and its subdirectories (ADR 0034). When inotify cannot watch a
 directory (it cannot be read, or the user's watch limit is reached), the warning names the directory and the cause, once
 for each directory. The run goes on, but a change in that directory is not seen, so it needs a restart. The exit code is
 not changed. The project root of a shell run is watched the same way: when the root cannot be watched, the warning names
-it, and a change to the program is not seen until the shell is restarted.
+it, and a change to the program is not seen until the shell is restarted. The sources `fs.watch` and `fs.list` (ADR 0093)
+give the warning for a directory that they follow: they keep the value they have.
 
 Wrong: a subdirectory of the project cannot be read by the user who runs `kachel run`.
 
