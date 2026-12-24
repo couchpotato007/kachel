@@ -1,8 +1,0 @@
-
-running 3 tests
-test a_vector_only_function_has_its_vec2_form_under_its_own_name ... ok
-test every_form_takes_the_vector_of_its_size_and_no_other ... ok
-test every_number_form_is_a_function_or_an_intrinsic_of_its_package ... ok
-
-test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
-

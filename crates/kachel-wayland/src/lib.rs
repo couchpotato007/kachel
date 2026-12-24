@@ -38,6 +38,9 @@ use wgpu::CurrentSurfaceTexture;
 /// The namespace of the layer surfaces: a compositor may use it for its rules.
 const NAMESPACE: &str = "kachel";
 
+/// The namespace of the backgrounds (ADR 0091), so that a rule can place them alone (niri: `place-within-backdrop`).
+const BACKGROUND_NAMESPACE: &str = "kachel-background";
+
 /// The layer-shell parameters of a surface (ADR 0032, ADR 0073): its anchor, the margins of its anchored edges (top, right,
 /// bottom, left), its size, the space it reserves and its keyboard mode.
 struct Layout {
@@ -53,11 +56,16 @@ struct Layout {
 /// keyboard mode of its props (ADR 0073). The keyboard requests are set here; `wl_keyboard` is #116.
 fn layout_of(desc: &SurfaceDesc) -> Layout {
     match &desc.panel {
+        // The size 0 is the size between the edges; the zone -1 means that the bars do not push it aside.
+        None if desc.anchor == Anchor::All => Layout {
+            anchor: EdgeAnchor::all(),
+            margin: (0, 0, 0, 0),
+            size: (0, 0),
+            exclusive_zone: -1,
+            keyboard: KeyboardInteractivity::None,
+        },
         None => {
-            let edge = match desc.anchor {
-                Anchor::Top => EdgeAnchor::TOP,
-                Anchor::Bottom => EdgeAnchor::BOTTOM,
-            };
+            let edge = if desc.anchor == Anchor::Top { EdgeAnchor::TOP } else { EdgeAnchor::BOTTOM };
             Layout {
                 anchor: edge | EdgeAnchor::LEFT | EdgeAnchor::RIGHT,
                 margin: (0, 0, 0, 0),
@@ -221,6 +229,10 @@ impl Display for WaylandBackend {
 }
 
 impl SurfaceBackend for WaylandBackend {
+    fn bar_ground(&self) -> [u8; 4] {
+        [0, 0, 0, 0]
+    }
+
     fn render_scale(&self, scale: f32) -> f32 {
         buffer_scale(scale) as f32
     }
@@ -237,8 +249,12 @@ impl SurfaceBackend for WaylandBackend {
         let qh = client.queue.handle();
         let surface = client.app.compositor.create_surface(&qh);
         surface.set_buffer_scale(buffer_scale(desc.scale));
-        let layer =
-            client.app.layer_shell.create_layer_surface(&qh, surface, Layer::Top, Some(NAMESPACE), Some(&output));
+        let (layer, namespace) = if desc.anchor == Anchor::All && desc.panel.is_none() {
+            (Layer::Background, BACKGROUND_NAMESPACE)
+        } else {
+            (Layer::Top, NAMESPACE)
+        };
+        let layer = client.app.layer_shell.create_layer_surface(&qh, surface, layer, Some(namespace), Some(&output));
         apply(&layer, &layout_of(desc));
         // The first commit has no buffer: the compositor answers with the configure that allows the first frame.
         layer.commit();
@@ -264,14 +280,16 @@ impl SurfaceBackend for WaylandBackend {
         if let Some(popup) = &desc.popup {
             return self.reposition(id, desc, popup);
         }
-        // Only panels move in place: a bar belongs to its output and is reopened instead.
-        if desc.panel.is_none() {
-            return false;
-        }
         let client = &mut self.client;
         let Some(bar) = client.app.bars.iter_mut().find(|bar| bar.id == id) else {
             return false;
         };
+        // A bar or a background follows its output: the compositor gives its size with a configure. The scale is sent
+        // with the next frame, whose buffer has it: the last buffer need not be a multiple of it.
+        if desc.panel.is_none() {
+            bar.wl_surface().set_buffer_scale(buffer_scale(desc.scale));
+            return true;
+        }
         let Role::Layer(layer) = &bar.role else {
             return false;
         };

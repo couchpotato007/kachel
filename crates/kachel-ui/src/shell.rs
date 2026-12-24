@@ -26,9 +26,10 @@ use crate::motion::FRAME_MS;
 use crate::reload::{Carry, Check, Reload, QUIET_MS};
 use crate::{scene, Tree};
 
-/// One open bar as the snapshot of a run shows it (ADR 0030): its output, the number of frames rendered for it, its scene (as
-/// `kachel render` writes it, with `frames`), and its last frame.
+/// One open bar as the snapshot of a run shows it (ADR 0030): its name, its output, the number of frames rendered for
+/// it, its scene (as `kachel render` writes it, with `frames`), and its last frame.
 pub struct SurfaceView {
+    pub name: String,
     pub output: String,
     pub frames: u64,
     pub scene: Json,
@@ -329,7 +330,13 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             .filter_map(|mut surface| {
                 let frame = surface.frame.take()?;
                 let scene = self.scene_of(&surface);
-                Some(SurfaceView { output: surface.desc.output, frames: surface.frames, scene, frame })
+                Some(SurfaceView {
+                    name: surface.name.clone(),
+                    output: surface.desc.output,
+                    frames: surface.frames,
+                    scene,
+                    frame,
+                })
             })
             .collect())
     }
@@ -386,6 +393,12 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
                     self.bars.push((bar, scope));
                     let (width, height, scale) = (width as f32, height as f32, scale as f32);
                     self.changes.push(BarChange::Open { bar, output, anchor, width, height, scale });
+                }
+                SurfaceEvent::Fit { id: bar, width, height, scale } => {
+                    if self.bars.iter().any(|(open, _)| *open == bar) {
+                        let (width, height, scale) = (width as f32, height as f32, scale as f32);
+                        self.changes.push(BarChange::Fit { bar, width, height, scale });
+                    }
                 }
                 SurfaceEvent::Close(bar) => {
                     if self.remove_bar(bar) {

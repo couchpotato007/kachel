@@ -44,7 +44,8 @@ Bars and panels sit on the layer `Top`; the shell cannot draw behind the windows
 - Slices and fixed pictures are kept whole. Up to 4 pictures are decoded at a time, and results come in the order they
   were asked for.
 - The scene has `decoded` beside `size` (the file), only when the picture is kept smaller.
-- A file that changes while it is read is read again; what the first read found is shown until then.
+- A file that changes while it is read is read again after that; what the first read found is shown until then. One path is
+  never read twice at a time.
 - Measured with 30 photos of 3840 x 2160 in boxes of 240 x 135 (release, headless, 2 cores): the peak memory is 135 MB
   instead of 1292 MB, and all are ready after 2.3 s instead of 4.6 s.
 
@@ -53,3 +54,10 @@ Bars and panels sit on the layer `Top`; the shell cannot draw behind the windows
   and the scene has `waits_for_picture`. Only a first sight waits, so a picture that changes later starts no glide.
 - Under Reduce Motion a waiting element that moves in shows opacity 0 at its place, then fades in once the wait is over.
 - `wait` does not answer while such a picture loads (E0035 on its timeout).
+
+## Built (#225)
+- `shell.background` opens the surface on the layer Background with the namespace `kachel-background`, covering its output,
+  in the manner of a bar. Its nodes, pointer, snapshot and `record` work, and it is named `background-OUTPUT` in the tree.
+- A second background of an output gives W0020, and an unknown output W0007 names `shell.background`.
+- Bars now follow a changed size and scale of their output too, and so does a background. A bar on Wayland is no longer drawn
+  on opaque black: what it does not paint, or paints translucent, shows what is behind it (a bar without a `paint` was black).

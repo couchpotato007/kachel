@@ -16,7 +16,7 @@ and `kachel doc PKG.NAME` one item; `kachel doc guides` lists the feature guides
 Each takes `--json`. The guides explain concepts across packages:
 - `styles`: the properties, paints and modifiers of the elements, `kachel/palette`.
 - `motion`: values that glide (`~`), the frame clock and stepping through animations.
-- `surfaces`: bars on the outputs of a shell, and `--headless`.
+- `surfaces`: bars and backgrounds on the outputs of a shell, and `--headless`.
 - `services`: `std/json`, `std/re`, `std/time`, `std/proc`, `std/fs` and `kachel/niri`.
 - `inspector`: `kachel inspect`, the requests of a running shell.
 - `tools`: `kachel render`, `kachel dump`, `kachel query`, `kachel bench` and hot reload.

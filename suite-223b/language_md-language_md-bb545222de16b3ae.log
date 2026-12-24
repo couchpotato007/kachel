@@ -1,9 +1,0 @@
-
-running 4 tests
-test every_guide_file_is_embedded ... ok
-test language_md_code_blocks_hold ... ok
-test language_md_stays_within_its_line_budget ... ok
-test guide_code_blocks_hold ... ok
-
-test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.61s
-

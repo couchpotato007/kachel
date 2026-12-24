@@ -1,9 +1,0 @@
-
-running 4 tests
-test component_cases_check_after_annotate ... ok
-test dry_run_changes_nothing ... ok
-test writing_mode_annotates_the_file ... ok
-test annotated_run_cases_check_and_run_the_same ... ok
-
-test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 11.29s
-

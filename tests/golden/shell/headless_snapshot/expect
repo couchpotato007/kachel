@@ -19,3 +19,11 @@ out/bar-HDMI-A-1.json #ws_3 props.text = "-"
 out/bar-HDMI-A-1.json #ws_3 bounds.x = 75
 out/bar-HDMI-A-1.json #ws_1 . = absent
 out/bar-HDMI-A-1.json #ws_2 . = absent
+
+# Each output has a background beside its bar, written with the same size and scale: `background-OUTPUT.json` (its PNG is
+# written too, and is not kept). Its root covers the output.
+out/background-DP-1.json . size = {"w": 1920, "h": 1080}
+out/background-DP-1.json . scale = 1.0
+out/background-DP-1.json #wall-DP-1 bounds = {"x": 0, "y": 0, "w": 1920, "h": 1080}
+out/background-HDMI-A-1.json . size = {"w": 2560, "h": 1440}
+out/background-HDMI-A-1.json . scale = 2.0

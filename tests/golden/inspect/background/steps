@@ -1,0 +1,27 @@
+# At rest: a background on each output and a bar on each output (the second background of DP-1 and the one on `nowhere`
+# are not opened).
+start: inspect --socket {socket} --json tree
+# The pointer over the box of the background: the box is hovered, and its hover paint is on at once.
+hover_in: inspect --socket {socket} pointer surface=background-DP-1 node=0/0/0 action=move
+hover_tree: inspect --socket {socket} --json tree surface=background-DP-1
+hover_out: inspect --socket {socket} pointer surface=background-DP-1 action=leave
+# A click on the box turns the gradient red: a 500 ms glide, and 100 ms in it is a fifth of the way. The popup of the
+# box opens.
+click: inspect --socket {socket} click surface=background-DP-1 node=0/0/0
+click_100: advance 100ms
+glide_tree: inspect --socket {socket} --json tree surface=background-DP-1
+click_settle: settle
+settled_tree: inspect --socket {socket} --json tree surface=background-DP-1
+popup_tree: inspect --socket {socket} --json tree surface=popup-1
+# A click on the bar is outside the popup: it dismisses the popup (its `on_dismiss` turns the gradient back to blue),
+# and the click is consumed.
+bar_click: inspect --socket {socket} click surface=bar-DP-1 node=0/0/0
+dismissed: inspect --socket {socket} --json tree
+# Idle: after settling, a second of fake time without a change draws no frame.
+idle_settle: settle
+idle_a: inspect --socket {socket} --json tree surface=background-DP-1
+idle_wait: advance 1s
+idle_b: inspect --socket {socket} --json tree surface=background-DP-1
+shot: inspect --socket {socket} screenshot surface=background-DP-1 --out background-DP-1.png
+# A click on the box again glides back to blue: recorded in 4 frames, without pictures.
+record_glide: inspect --socket {socket} --json record do=click surface=background-DP-1 node=0/0/0 frames=4 png=false

@@ -1,8 +1,0 @@
-
-running 3 tests
-test compile_only_runs_nothing_and_reports_null_run_times ... ok
-test both_backends_report_one_entry_each_with_the_spec_keys ... ok
-test the_sample_bar_compiles_well_within_its_budget ... ok
-
-test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.28s
-

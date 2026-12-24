@@ -16,6 +16,14 @@ component Bar({output})
   }
 end
 
+-- The background of each output is a fill, written as `background-OUTPUT` beside the bar (ADR 0091).
+component Wall({output})
+  Column { id = "wall-{output}", paint = [Fill(#203040ff)] }
+end
+
 pub fn main()
-  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 30px}, Bar {output = o.name}) end)
+  shell.each_output(fn(o)
+    shell.background({output = o.name}, Wall {output = o.name})
+    shell.bar({output = o.name, anchor = Top, height = 30px}, Bar {output = o.name})
+  end)
 end

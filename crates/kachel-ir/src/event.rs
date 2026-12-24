@@ -1022,7 +1022,7 @@ impl<'a> Runtime<'a> {
 
     /// The UI could not open the surface `request` (ADR 0032): it is not open, so it does not keep the loop running.
     pub fn refuse_surface(&mut self, request: u64) {
-        self.sched.borrow_mut().surfaces.open.retain(|(id, _)| *id != request);
+        self.sched.borrow_mut().surfaces.open.retain(|surface| surface.id != request);
     }
 
     /// Waits until an event is ready. False when the loop has nothing left to wait for.

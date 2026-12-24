@@ -2861,14 +2861,14 @@ Corrected: nothing to do; the state of the next event that names known ids is ap
     },
     CodeInfo {
         code: "W0007",
-        title: "shell.bar names an output that does not exist",
+        title: "a surface names an output that does not exist",
         explain: "\
-W0007: shell.bar names an output that does not exist
+W0007: a surface names an output that does not exist
 
-`shell.bar` opens a bar on the output it names, and the output must be one that niri lists (`niri.outputs`). When the
-name is not listed, the warning names the output and the outputs that are known, and no bar is opened. The run goes on,
-and the exit code is not changed. Outputs come from niri, so a name that is right on one machine can be wrong on another;
-`shell.each_output` gives a bar for every output that exists.
+`shell.bar` and `shell.background` open a surface on the output they name, and the output must be one that niri lists
+(`niri.outputs`). When the name is not listed, the warning names the output and the outputs that are known, and nothing is
+opened. The run goes on, and the exit code is not changed. Outputs come from niri, so a name that is right on one machine
+can be wrong on another; `shell.each_output` gives every output that exists.
 
 Wrong: the bar names a monitor that the fake niri file does not list.
 
@@ -3489,6 +3489,25 @@ read only when the program uses `font`: a program without `font` reads nothing t
 Wrong: `fonts/mono.ttf` is a text file that was saved with the wrong extension.
 
 Corrected: put the font file itself in `fonts/`, or remove the file. A collection (.ttc) is not read.
+",
+    },
+    CodeInfo {
+        code: "W0020",
+        title: "an output has a background already",
+        explain: "\
+W0020: an output has a background already
+
+`shell.background` covers the whole output, so an output has one. A second one is not opened, and the warning names the
+output. The first one stays, the run goes on, and the exit code is not changed.
+
+Wrong: two backgrounds on the same output.
+
+    shell.background({output = \"DP-1\"}, Photo {})
+    shell.background({output = \"DP-1\"}, Clock {})
+
+Corrected: one background, whose root holds both.
+
+    shell.background({output = \"DP-1\"}, Column { Photo {}, Clock {} })
 ",
     },
 ];

@@ -103,6 +103,11 @@ pub enum BackendEvent {
 pub trait SurfaceBackend {
     /// Opens a surface and returns its id. An error is shown and the surface is not opened.
     fn open(&mut self, desc: &SurfaceDesc) -> Result<SurfaceId, String>;
+    /// What a bar is drawn on, where it paints nothing or something translucent: opaque black, as `kachel render` does
+    /// it, or nothing, when a compositor puts the surface over what is behind it (ADR 0091).
+    fn bar_ground(&self) -> [u8; 4] {
+        [0, 0, 0, 0xff]
+    }
     /// The scale a surface is rendered at, for the scale its output asks for. The default is the scale itself; a display
     /// whose buffers have whole-number scales renders at the next whole number (ADR 0032).
     fn render_scale(&self, scale: f32) -> f32 {
@@ -211,6 +216,15 @@ impl SurfaceBackend for Headless {
         let id = SurfaceId(self.next);
         self.sizes.insert(id, (desc.width, desc.height));
         Ok(id)
+    }
+
+    fn resize(&mut self, id: SurfaceId, desc: &SurfaceDesc) -> bool {
+        // Popups and panels are opened again, as before; a bar or a background follows its output.
+        let follows = desc.popup.is_none() && desc.panel.is_none();
+        if follows {
+            self.sizes.insert(id, (desc.width, desc.height));
+        }
+        follows
     }
 
     fn close(&mut self, id: SurfaceId) {

@@ -10,11 +10,44 @@ Bars on the outputs of a shell, and the `--headless` mode that renders them offs
 - `kachel run DIR` shows the bars on `$WAYLAND_DISPLAY` (layer-shell, ADR 0032); a click runs its `on_click`. The
   bar is drawn on a GPU surface of the same display (ADR 0063).
   `kachel run --headless [--snapshot DIR]` renders offscreen: without niri there is one output, `HEADLESS-1`, 1920 by
-  1080, and `--snapshot DIR` writes `bar-OUTPUT.png` and `.json` at the end.
+  1080, and `--snapshot DIR` writes `bar-OUTPUT.png` and `.json` at the end (`background-OUTPUT` for a background).
+- A bar without a `paint` is see-through on Wayland, where nothing is drawn under it, and black in a headless picture.
+  A bar that paints a translucent fill shows what is behind it on Wayland, such as a background.
 - A bar outside the devshell needs the `kachel` package: `nix build .#kachel`, then `result/bin/kachel run DIR`. Without
   libwayland or libvulkan the run stops with `E0030` (ADR 0065). On a display kachel loads only the Vulkan drivers of the
   machine's GPU unless a `VK_*` driver variable is set (ADR 0066).
 - A surface is rendered only when a binding in its tree changed or it opens: an idle shell renders nothing.
+
+## Backgrounds
+
+`shell.background({output = o.name}, Root {})` opens a surface that covers its output, behind the windows and the bars
+(ADR 0091). It is opened like a bar: `shell.each_output` closes it with its output, and an unknown output (W0007) or a second
+background of an output (W0020) gives a warning and no surface. Its root is any element, and it is checked like one:
+
+```
+component Wallpaper()
+  Column { paint = [Fill(#203040ff)] }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.background({output = o.name}, Wallpaper {}) end)
+end
+```
+
+- It reserves no space and takes no keyboard. Its elements take the pointer and hovers like a bar's, and its popups are
+  behind the windows too, while its panels stay above them.
+- It is one surface of the output, so an output has one background. Put several pictures or shaders in one root.
+- It draws nothing while it is idle, like a bar. Another program may show the wallpaper instead: nothing else depends on it.
+- Run one of the two: another wallpaper program has a surface on the same layer, and the one that opens last hides the other.
+- On niri the overview draws its own backdrop over the windows. To keep the background in the overview, place it within
+  the backdrop with a layer rule:
+
+```
+layer-rule {
+  match namespace="^kachel-background$"
+  place-within-backdrop true
+}
+```
 
 ## Hover
 

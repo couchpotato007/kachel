@@ -2421,3 +2421,137 @@ fn the_layer_of_an_effect_is_freed_when_its_content_changes() {
             .any(|c| matches!(c, Command::Rect { color, .. } if *color == [255, 0, 0, 255])));
     });
 }
+
+/// A background on each output (ADR 0091), and a bar on each output below it: its root is a column of one fill.
+const BACKGROUND_PROGRAM: &str = r#"import "kachel/shell"
+
+component Back({output})
+  Column { paint = [Fill(#203040ff)] }
+end
+
+component Bar({output})
+  Row { padding = 4px, Text { text = "bar" } }
+end
+
+pub fn main()
+  shell.each_output(fn(o)
+    shell.background({output = o.name}, Back {output = o.name})
+    shell.bar({output = o.name, anchor = Top, height = 30px}, Bar {output = o.name})
+  end)
+end
+"#;
+
+/// The same, with a bar at the bottom of the output.
+const BOTTOM_BAR_PROGRAM: &str = r#"import "kachel/shell"
+
+component Bar({output})
+  Row { padding = 4px, Text { text = "bar" } }
+end
+
+pub fn main()
+  shell.each_output(fn(o)
+    shell.bar({output = o.name, anchor = Bottom, height = 30px}, Bar {output = o.name})
+  end)
+end
+"#;
+
+/// A background is opened first, so it is below the bar of its output, and it covers the whole output (ADR 0091).
+#[test]
+fn a_background_is_opened_below_the_bar_of_its_output_and_covers_the_output() {
+    with_source(BACKGROUND_PROGRAM, |shell| {
+        let open = &shell.render.open;
+        assert_eq!(open.len(), 2, "one background and one bar");
+        assert_eq!(open[0].name, "background-HEADLESS-1");
+        assert_eq!(open[0].desc.anchor, Anchor::All);
+        assert_eq!((open[0].desc.width, open[0].desc.height), (1920.0, 1080.0));
+        assert_eq!(open[0].origin, (0.0, 0.0));
+        assert_eq!(open[1].name, "bar-HEADLESS-1");
+        assert_eq!((open[1].desc.width, open[1].desc.height), (1920.0, 30.0));
+    });
+}
+
+/// A change of the size and scale of the output gives the background its new size and scale: its nodes are kept, and
+/// one more frame is drawn (ADR 0091).
+#[test]
+fn a_fit_gives_a_background_the_new_size_and_scale_and_keeps_its_nodes() {
+    with_source(BACKGROUND_PROGRAM, |shell| {
+        let bar = shell.render.open[0].bar;
+        let frames = shell.render.open[0].frames;
+        let commit = Commit {
+            generation: shell.render.generation,
+            number: shell.render.committed + 1,
+            bars: vec![BarChange::Fit { bar, width: 800.0, height: 500.0, scale: 2.0 }],
+            ..Default::default()
+        };
+        shell.render.commit(commit);
+        let open = &shell.render.open[0];
+        assert_eq!((open.desc.width, open.desc.height, open.desc.scale), (800.0, 500.0, 2.0));
+        assert_eq!(open.origin, (0.0, 0.0));
+        assert!(open.view.root().is_some(), "the nodes of the background are kept");
+        shell.frame();
+        assert_eq!(shell.render.open[0].frames, frames + 1, "one more frame after the change");
+    });
+}
+
+/// A bar at the bottom of an output that grows keeps its height and sits at the new bottom edge (ADR 0091).
+#[test]
+fn a_fit_puts_a_bottom_bar_at_the_bottom_edge_of_its_new_size() {
+    with_source(BOTTOM_BAR_PROGRAM, |shell| {
+        let bar = shell.render.open[0].bar;
+        assert_eq!(shell.render.open[0].origin, (0.0, 1080.0 - 30.0));
+        shell
+            .render
+            .apply(ToRender::Outputs(std::collections::BTreeMap::from([("HEADLESS-1".to_string(), (1920.0, 600.0))])));
+        let commit = Commit {
+            generation: shell.render.generation,
+            number: shell.render.committed + 1,
+            bars: vec![BarChange::Fit { bar, width: 1920.0, height: 30.0, scale: 1.0 }],
+            ..Default::default()
+        };
+        shell.render.commit(commit);
+        assert_eq!(shell.render.open[0].origin, (0.0, 600.0 - 30.0));
+    });
+}
+
+/// A hot reload reuses the background of its output for the new background, and the bar for the new bar, and never the
+/// bar for the background (ADR 0034, ADR 0091).
+#[test]
+fn a_hot_reload_reuses_the_background_and_not_the_bar_of_its_output() {
+    with_source(BACKGROUND_PROGRAM, |shell| {
+        let (background_id, bar_id) = (shell.render.open[0].id, shell.render.open[1].id);
+        let (background, bar) = (shell.render.open[0].bar, shell.render.open[1].bar);
+        let generation = shell.render.generation + 1;
+        // The new generation opens the bar first, so a reuse by output alone would give the bar the background's
+        // surface.
+        let commit = Commit {
+            generation,
+            number: 1,
+            bars: vec![
+                BarChange::Open {
+                    bar,
+                    output: "HEADLESS-1".into(),
+                    anchor: Anchor::Top,
+                    width: 1920.0,
+                    height: 30.0,
+                    scale: 1.0,
+                },
+                BarChange::Open {
+                    bar: background,
+                    output: "HEADLESS-1".into(),
+                    anchor: Anchor::All,
+                    width: 1920.0,
+                    height: 1080.0,
+                    scale: 1.0,
+                },
+            ],
+            ..Default::default()
+        };
+        shell.render.commit(commit);
+        // The background is opened below the bar whatever the order of the commit.
+        let open = &shell.render.open;
+        assert_eq!(open[0].name, "background-HEADLESS-1");
+        assert_eq!(open[0].id, background_id, "the background keeps its surface");
+        assert_eq!(open[1].name, "bar-HEADLESS-1");
+        assert_eq!(open[1].id, bar_id, "the bar keeps its surface");
+    });
+}
