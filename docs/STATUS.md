@@ -152,7 +152,8 @@ can have a named type now (`component A({a}: P)` was E0301).
 M10 "Theming" was settled with the user in a grilling session (2026-12-24), spec issue #215. Decisions: Kachel ships capabilities, not
 shell features (ADR 0089); package state (ADR 0090); background surfaces, JPEG and WebP (ADR 0091); `kachel/material` and `std/color`
 (ADR 0092); `std/fs` (ADR 0093). No templates for other programs; niri's KDL moved to M11, video is an open question (SPEC 14). The
-"Details" of ADR 0090 to 0093 are proposed by Claude, for review. Next: the tickets.
+"Details" of ADR 0090 to 0093 are proposed by Claude, for review. Tickets #216-#231 (M10-01 to M10-16, milestone M10, native "blocked
+by" dependencies), integration branch `m10-theming`, strictly one after another. Next: #216 (package state).
 
 ## M1 and M2 done
 M2 "First bar" (spec issue #16, tickets #17–#32) is done and merged into `main` (PR #33, integration branch `m2-first-bar`;
