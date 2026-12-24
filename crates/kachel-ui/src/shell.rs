@@ -125,8 +125,10 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
     /// A shell of `program` on `runtime`, shown by `render`. The runtime takes the surfaces of `shell.bar` from now on.
     pub fn on(runtime: &'s mut Runtime<'a>, program: &'a Program, render: Render<B>) -> Self {
         runtime.enable_surfaces();
+        let tree = Tree::new(runtime, program);
+        tree.read_pictures_by_need();
         Shell {
-            tree: Tree::new(runtime, program),
+            tree,
             render,
             generation: 1,
             later: Vec::new(),
@@ -546,6 +548,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             ToProgram::Event(event) => drop(self.deliver(event)),
             ToProgram::Outputs(outputs) => self.tree.runtime().set_outputs(outputs),
             ToProgram::TextureLimit(limit) => self.apply_texture_limit(limit),
+            ToProgram::Pictures(wants) => self.tree.need_pictures(&wants),
             ToProgram::Opened => self.first_surface_opened(),
             ToProgram::Refused(bar) => {
                 self.refused += 1;

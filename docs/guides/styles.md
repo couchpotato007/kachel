@@ -505,6 +505,12 @@ or CMYK (a CMYK file is drawn as RGB); a WebP is lossy, lossless, or either with
 is applied, and color profiles are ignored: a picture is taken as sRGB. A side is at most 16384 pixels. An animated
 WebP and an AVIF file are refused, and a cut JPEG or WebP is broken, with its reason.
 
+A computed picture is kept as large as its element shows it, in device pixels (M10, ADR 0091, #223): one much larger is
+made smaller when it is read, to the smallest mip level that covers the box (a box counts as at least 256 x 256). A
+picture that is shown larger is read again, and the old one stays until the new one is ready. Fixed pictures are kept
+whole, so many photos belong in computed paths. The scene shows the file's size as `size`, and `decoded` only when the
+picture is kept smaller.
+
 ```kachel check
 component Pictures()
   Row {

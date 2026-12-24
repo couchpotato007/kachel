@@ -33,3 +33,17 @@ Bars and panels sit on the layer `Top`; the shell cannot draw behind the windows
 - CMYK JPEGs are decoded as RGB, because zune-jpeg 0.5.15 writes wrong pixels for CMYK to RGBA.
 - An animated WebP is refused. A side is at most 16384 pixels.
 - The stripped release binary grows by 0.45 MB (33.35 MB to 33.79 MB).
+
+## Built (#223)
+- A computed picture is read when a frame has said how large it is shown (`ToProgram::Pictures`). It is kept as the
+  smallest mip level that covers the box in device pixels, a box counting as at least 256 x 256: a 2048 x 1024 JPEG in a
+  60 x 30 box is kept at 512 x 256, and in a 600 x 300 box at 1024 x 512. A larger box reads it again; the old picture
+  stays ready until the new is taken.
+- A mip level, not a resize: the drawn pixels are the same, a kept picture equals the whole picture's level pixel by
+  pixel.
+- Slices and fixed pictures are kept whole. Up to 4 pictures are decoded at a time, and results come in the order they
+  were asked for.
+- The scene has `decoded` beside `size` (the file), only when the picture is kept smaller.
+- A file that changes while it is read is read again; what the first read found is shown until then.
+- Measured with 30 photos of 3840 x 2160 in boxes of 240 x 135 (release, headless, 2 cores): the peak memory is 135 MB
+  instead of 1292 MB, and all are ready after 2.3 s instead of 4.6 s.

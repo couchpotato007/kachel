@@ -367,6 +367,11 @@ impl RenderTree {
         self.time = if self.reduced { 0.0 } else { (now - origin).rem_euclid(4_096_000) as f32 / 1000.0 };
     }
 
+    /// The pictures that the frames painted since the last call need the program to read (ADR 0091).
+    pub(crate) fn take_wants(&self) -> Vec<(String, kachel_image::Need)> {
+        self.rasters.borrow_mut().take_wants()
+    }
+
     /// Whether the surface keeps drawing, because the shown frame has a shader that reads the time (M7-07).
     pub(crate) fn ticking(&self) -> bool {
         self.ticking

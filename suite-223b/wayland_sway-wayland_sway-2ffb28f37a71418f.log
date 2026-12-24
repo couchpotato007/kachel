@@ -1,0 +1,16 @@
+
+running 11 tests
+test a_panel_maps_on_open_and_unmaps_on_close_on_sway ... ok
+test a_hover_transition_draws_frames_until_it_settles_on_sway ... ok
+test a_panic_a_reload_and_a_lost_output_while_a_handler_is_busy_on_sway ... ok
+test a_panic_of_main_ends_the_run_on_sway ... ok
+test a_panel_with_on_dismiss_closes_when_it_loses_the_focus_on_sway ... ok
+test a_popup_flips_takes_keys_and_is_dismissed_on_sway ... ok
+test a_pointer_move_draws_a_shader_that_reads_the_pointer_on_sway ... ok
+test bars_show_on_each_output_take_clicks_and_close_with_their_output ... ok
+test keyboard_focus_follows_the_keyboard_mode_on_sway ... ok
+test motion_and_hover_go_on_while_a_handler_is_busy_on_sway ... ok
+test a_popup_with_a_margin_on_sway ... ok
+
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 49.22s
+

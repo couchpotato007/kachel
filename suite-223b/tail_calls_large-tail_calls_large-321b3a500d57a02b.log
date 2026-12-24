@@ -1,0 +1,10 @@
+
+running 5 tests
+test countdown_of_ten_million_runs_on_both_backends ... ignored, large: run with --release -- --ignored
+test mutual_tail_recursion_of_depth_one_million_runs_on_both_backends ... ignored, large: run with --release -- --ignored
+test mutual_tail_recursion_with_an_owned_argument_of_depth_ten_million_runs_on_both_backends ... ignored, large: run with --release -- --ignored
+test recursion_through_a_borrowing_function_value_of_depth_sixty_million_runs_on_the_jit ... ignored, large: run with --release -- --ignored
+test recursion_through_a_borrowing_function_value_of_depth_ten_million_runs_on_both_backends ... ignored, large: run with --release -- --ignored
+
+test result: ok. 0 passed; 0 failed; 5 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

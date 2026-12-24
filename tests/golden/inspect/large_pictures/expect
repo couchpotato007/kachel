@@ -1,0 +1,31 @@
+# At rest the JPEG of 2048 x 1024 is kept at 512 x 256 in a 60 x 30 box, and the PNG of 1024 x 1024 at 256 x 256: a box
+# counts as at least 256 x 256 (ADR 0091). `small` and `second` share the JPEG, and both are 60 x 30 at rest.
+step:rest #small props.paint[0].Image.file = "big.jpg"
+step:rest #small props.paint[0].Image.state = "ready"
+step:rest #small props.paint[0].Image.size = [2048, 1024]
+step:rest #small props.paint[0].Image.decoded = [512, 256]
+step:rest #second props.paint[0].Image.decoded = [512, 256]
+step:rest #grow props.paint[0].Image.size = [1024, 1024]
+step:rest #grow props.paint[0].Image.decoded = [256, 256]
+# A slice shows the corners pixel by pixel, so its picture is kept whole: no `decoded` (ADR 0091).
+step:rest #sliced props.paint[0].Image.size = [1024, 1024]
+step:rest #sliced props.paint[0].Image.decoded = absent
+# A picture of 48 x 32 is never kept smaller than its file: no `decoded`.
+step:rest #tiny props.paint[0].Image.size = [48, 32]
+step:rest #tiny props.paint[0].Image.decoded = absent
+# The click grows `second` and `grow` to 600 x 300. Their pictures stay ready while the larger ones are read (`t50`);
+# which size they have in that step depends on how fast the worker is, so only the state is said there.
+step:t50 #grow props.paint[0].Image.state = "ready"
+step:t50 #second props.paint[0].Image.state = "ready"
+# Both boxes of `big.jpg` are kept at 1024 x 512, the one picture for both, which is the mip level that covers 600 px.
+step:end #second props.paint[0].Image.decoded = [1024, 512]
+step:end #small props.paint[0].Image.decoded = [1024, 512]
+# `grow` is 600 x 300 too, and 1024 x 1024 is the whole picture: the mip level of 512 x 512 does not cover 600 px.
+step:end #grow props.paint[0].Image.state = "ready"
+step:end #grow props.paint[0].Image.decoded = absent
+step:end #grow props.paint[0].Image.size = [1024, 1024]
+# A picture of a `hover` block is read before the pointer comes: it is ready at rest, a 48 x 32 picture that is
+# not kept smaller.
+step:rest #hovered modifiers[0].props.paint[0].Image.file = "hover.jpg"
+step:rest #hovered modifiers[0].props.paint[0].Image.state = "ready"
+step:rest #hovered modifiers[0].props.paint[0].Image.size = [48, 32]

@@ -1,0 +1,9 @@
+
+running 4 tests
+test a_destroyed_component_takes_its_source_and_timer_with_it ... ok
+test a_destroyed_component_kills_the_process_of_its_lines_source ... ok
+test a_fake_fs_writes_to_the_fake_log_and_leaves_its_directory_alone ... ok
+test a_write_without_a_fake_makes_the_real_file_in_the_state_directory ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.18s
+

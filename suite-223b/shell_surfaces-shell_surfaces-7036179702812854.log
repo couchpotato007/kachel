@@ -1,0 +1,10 @@
+
+running 5 tests
+test a_scripted_event_renders_only_the_bar_whose_workspaces_changed ... ok
+test an_idle_shell_draws_no_frame_as_ten_seconds_pass ... ok
+test the_first_frame_the_gpu_cannot_draw_ends_the_run ... ok
+test two_fake_outputs_open_two_bars_of_their_output_width_and_the_bar_height ... ok
+test with_no_source_changes_each_surface_is_rendered_once ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.63s
+

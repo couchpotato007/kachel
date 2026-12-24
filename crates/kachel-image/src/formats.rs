@@ -8,7 +8,7 @@ use zune_core::bytestream::ZCursor;
 use zune_core::colorspace::ColorSpace;
 use zune_core::options::DecoderOptions;
 
-use crate::{picture, premultiply, Picture};
+use crate::{premultiply, unhashed, Picture};
 
 /// The largest side of a JPEG or WebP in pixels: the largest a lossy WebP can have, and what the JPEG decoder takes. It
 /// keeps a damaged header from asking for all the memory there is.
@@ -63,7 +63,7 @@ pub(crate) fn decode_jpeg(bytes: &[u8]) -> Result<Picture, String> {
         }
         let orientation = decoder.exif().map_or(1, |exif| orientation(exif));
         let (width, height, pixels) = upright(width, height, pixels, orientation);
-        Ok(picture(width as u32, height as u32, pixels))
+        Ok(unhashed(width as u32, height as u32, pixels))
     })
 }
 
@@ -161,7 +161,7 @@ pub(crate) fn decode_webp(bytes: &[u8]) -> Result<Picture, String> {
         } else {
             buf.chunks_exact(3).flat_map(|p| [p[0], p[1], p[2], 255]).collect()
         };
-        Ok(picture(width, height, pixels))
+        Ok(unhashed(width, height, pixels))
     });
     if animated.get() {
         return Err("an animated WebP image is not supported".to_string());

@@ -1,0 +1,6 @@
+wayland_sway /home/dev/projects/kachel/.agent-notes/target/debug/build/kachel-cli/2ffb28f37a71418f/out/wayland_sway-2ffb28f37a71418f /home/dev/projects/kachel/.worktrees/ticket/crates/kachel-cli
+bench /home/dev/projects/kachel/.agent-notes/target/debug/build/kachel-cli/e7ad8c01ef667770/out/bench-e7ad8c01ef667770 /home/dev/projects/kachel/.worktrees/ticket/crates/kachel-cli
+hot_reload /home/dev/projects/kachel/.agent-notes/target/debug/build/kachel-cli/df9ceb7f5f0bae0c/out/hot_reload-df9ceb7f5f0bae0c /home/dev/projects/kachel/.worktrees/ticket/crates/kachel-cli
+event_loop /home/dev/projects/kachel/.agent-notes/target/debug/build/kachel-cli/619463377127a636/out/event_loop-619463377127a636 /home/dev/projects/kachel/.worktrees/ticket/crates/kachel-cli
+bench_compare /home/dev/projects/kachel/.agent-notes/target/debug/build/kachel-cli/826444c720260c75/out/bench_compare-826444c720260c75 /home/dev/projects/kachel/.worktrees/ticket/crates/kachel-cli
+leak_check /home/dev/projects/kachel/.agent-notes/target/debug/build/kachel-cli/54f35a29a5be0bfa/out/leak_check-54f35a29a5be0bfa /home/dev/projects/kachel/.worktrees/ticket/crates/kachel-cli

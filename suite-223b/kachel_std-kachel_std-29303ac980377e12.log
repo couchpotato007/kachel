@@ -1,0 +1,9 @@
+
+running 4 tests
+test gpu_tests::noise_is_listed_as_running_on_the_gpu_by_kachel_doc_data ... ok
+test gpu_tests::the_float_and_math_natives_run_on_the_gpu_and_the_others_do_not ... ok
+test tests::every_intrinsic_has_a_signature_and_a_doc ... ok
+test tests::every_public_item_of_a_standard_source_is_annotated_and_documented ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
