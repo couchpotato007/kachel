@@ -1,0 +1,189 @@
+import "catppuccin"
+import "kachel/material"
+import "std/array"
+import "std/math"
+import "std/option"
+
+--- The theme of the example bar (M10, ADR 0089): what the user chose, and the colors that follow from it. Copy this package into
+--- your own shell and give the colors the names that your shell needs.
+
+--- The colors of the shell by what they are for; every component reads `theme.colors`. `ground` and `ground_end` are the two ends
+--- of the bar's gradient, `card` and `card_end` those of a panel or tooltip. `text` and `quiet` (for what matters less) are
+--- readable on all four, `text` also on `button` and `hover`, and `on_accent` on `accent`.
+pub type Colors = {
+  ground: Color, ground_end: Color, card: Color, card_end: Color,
+  text: Color, quiet: Color,
+  button: Color, hover: Color,
+  accent: Color, on_accent: Color,
+  urgent: Color,
+}
+
+--- Where the colors come from.
+pub enum Source
+  Catppuccin
+  Material
+end
+
+--- The dark flavor of Catppuccin; its light one is always Latte.
+pub enum Flavor
+  Frappe
+  Macchiato
+  Mocha
+end
+
+--- What the user chose. Each is changed by the function below that is named after it.
+pub state source = Catppuccin
+pub state dark = true
+pub state flavor = Mocha
+pub state accent = catppuccin.Mauve
+pub state seed = #5e81ac
+
+--- The colors of the choice.
+pub derived colors = colors_of(source, dark, flavor, accent, seed)
+
+--- Changes where the colors come from.
+pub fn set_source(value: Source)
+  source = value
+end
+
+--- Changes between the two sources.
+pub fn next_source()
+  source = if source == Catppuccin then Material else Catppuccin end
+end
+
+--- Changes between light and dark.
+pub fn toggle_dark()
+  dark = not dark
+end
+
+--- Changes the dark flavor of Catppuccin.
+pub fn set_flavor(value: Flavor)
+  flavor = value
+end
+
+--- Changes the accent of Catppuccin.
+pub fn set_accent(value: catppuccin.Accent)
+  accent = value
+end
+
+--- Changes the color that the Material scheme is made from.
+pub fn set_seed(value: Color)
+  seed = value
+end
+
+--- How a color glides to the next theme: `color = theme.colors.text ~ theme.glide`.
+pub let glide = Ease(300ms)
+
+--- The colors of a choice.
+fn colors_of(source: Source, dark: bool, flavor: Flavor, accent: catppuccin.Accent, seed: Color): Colors
+  match source
+    Catppuccin => of_catppuccin(if dark then dark_flavor(flavor) else catppuccin.latte end, accent)
+    Material => of_scheme(material.from_color(seed, material.TonalSpot), dark)
+  end
+end
+
+--- The palette of a dark flavor.
+fn dark_flavor(flavor: Flavor): catppuccin.Flavor
+  match flavor
+    Frappe => catppuccin.frappe
+    Macchiato => catppuccin.macchiato
+    Mocha => catppuccin.mocha
+  end
+end
+
+--- The colors of a Catppuccin flavor. The flavor names no color for text on an accent: the first of its own that is readable.
+fn of_catppuccin(f: catppuccin.Flavor, choice: catppuccin.Accent): Colors
+  let accent = catppuccin.accent(f, choice)
+  {
+    ground = f.mantle, ground_end = f.base, card = f.base, card_end = f.mantle,
+    text = f.text, quiet = f.subtext1,
+    button = f.surface0, hover = f.surface0,
+    accent = accent, on_accent = readable(accent, [f.base, f.crust, f.text]),
+    urgent = f.red,
+  }
+end
+
+--- The colors of a Material scheme in light or dark.
+fn of_scheme(scheme: material.Scheme, dark: bool): Colors
+  of_material(if dark then scheme.dark else scheme.light end)
+end
+
+--- The colors of a set of Material roles.
+fn of_material(r: material.Roles): Colors
+  {
+    ground = r.surface, ground_end = r.surface_container, card = r.surface_container_high, card_end = r.surface_container,
+    text = r.on_surface, quiet = r.on_surface_variant,
+    button = r.surface_container_highest, hover = r.surface_container_highest,
+    accent = r.primary, on_accent = r.on_primary,
+    urgent = r.error,
+  }
+end
+
+--- The first of `colors` that is readable as text on `ground`, else black or white: one of the two always is.
+fn readable(ground: Color, colors: [Color]): Color
+  let rest = if contrast(ground, #000000) >= 4.5 then #000000 else #ffffff end
+  colors |> array.find(fn(c) contrast(ground, c) >= 4.5 end) |> option.unwrap_or(rest)
+end
+
+--- The contrast of two opaque colors as WCAG 2 defines it, from 1 to 21. Text needs 4.5 to be readable.
+fn contrast(a: Color, b: Color): float
+  let (x, y) = (luminance(a), luminance(b))
+  (max(x, y) + 0.05) / (min(x, y) + 0.05)
+end
+
+--- How bright a color is, from 0 (black) to 1 (white).
+fn luminance(c: Color): float
+  let v = vec4(c)
+  0.2126 * linear(v.x) + 0.7152 * linear(v.y) + 0.0722 * linear(v.z)
+end
+
+--- One channel of a color without the curve of sRGB.
+fn linear(channel: float): float
+  if channel <= 0.04045 then channel / 12.92 else math.pow((channel + 0.055) / 1.055, 2.4) end
+end
+
+--- Whether a pair (its name, the text, the ground) cannot be read.
+fn fails(pair: (string, Color, Color)): bool
+  let (_, text, ground) = pair
+  contrast(text, ground) < 4.5
+end
+
+--- The name of a pair.
+fn name_of(pair: (string, Color, Color)): string
+  let (name, _, _) = pair
+  name
+end
+
+--- The pairs of `c` that cannot be read, by name: empty for a good theme.
+fn unreadable(c: Colors): [string]
+  let pairs = [
+    ("text on ground", c.text, c.ground), ("text on ground_end", c.text, c.ground_end),
+    ("text on card", c.text, c.card), ("text on card_end", c.text, c.card_end),
+    ("text on button", c.text, c.button), ("text on hover", c.text, c.hover),
+    ("quiet on ground", c.quiet, c.ground), ("quiet on ground_end", c.quiet, c.ground_end),
+    ("quiet on card", c.quiet, c.card), ("quiet on card_end", c.quiet, c.card_end),
+    ("on_accent on accent", c.on_accent, c.accent),
+  ]
+  pairs |> array.filter(fails) |> array.map(name_of)
+end
+
+test "contrast: black on white is 21, a color on itself 1"
+  assert(contrast(#000000, #ffffff) > 20.99)
+  assert(contrast(#808080, #808080) == 1.0)
+end
+
+test "Catppuccin is readable in every flavor and accent"
+  for f in [catppuccin.latte, catppuccin.frappe, catppuccin.macchiato, catppuccin.mocha] do
+    for a in catppuccin.accents do
+      assert(unreadable(of_catppuccin(f, a)) == [])
+    end
+  end
+end
+
+test "a Material scheme is readable in light and dark"
+  for seed in [#5e81ac, #6750a4, #b3261e, #f9e2af, #00ff00, #000000, #ffffff] do
+    let scheme = material.from_color(seed, material.TonalSpot)
+    assert(unreadable(of_material(scheme.light)) == [])
+    assert(unreadable(of_material(scheme.dark)) == [])
+  end
+end

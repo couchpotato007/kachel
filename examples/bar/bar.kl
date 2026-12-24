@@ -3,6 +3,7 @@ import "std/array"
 import "std/color"
 import "std/math"
 import "std/time"
+import "theme"
 
 -- The button of one workspace: a click focuses it. The focused one is painted in the accent color with a small shadow, and it
 -- springs wider (`~ Bouncy`, ADR 0077): 32px against 20px, so a click shows the spring. The unfocused one has the same shadow
@@ -10,15 +11,15 @@ import "std/time"
 -- ADR 0076) marks a workspace with an urgent window.
 -- The hover is the fill lightened by 0.12 (`color.lighter`, ADR 0092): the focused button gets lighter on hover too.
 component WorkspaceButton({ws})
-  derived fill = if ws.is_focused then #5e81acff else #333333ff end
+  derived fill = if ws.is_focused then theme.colors.accent else theme.colors.button end
   Box {
-    id = "ws-{ws.idx}", padding = 4px, radius = 4px, color = #ffffffff, justify = Center, align = Center,
+    id = "ws-{ws.idx}", padding = 4px, radius = 4px, justify = Center, align = Center,
     min_width = if ws.is_focused then 32px else 20px end ~ Bouncy,
     paint = [
       Shadow({x = 0px, y = 1px, blur = 2px, spread = -1px, color = if ws.is_focused then #0000001a else #00000000 end}),
       Shadow({x = 0px, y = 1px, blur = 3px, spread = 0px, color = if ws.is_focused then #0000001a else #00000000 end}),
       Fill(fill),
-    ] ~ Ease(300ms),
+    ] ~ theme.glide,
     scale = 1.0 ~ Ease(300ms),
     hover = {
       paint = [
@@ -31,11 +32,11 @@ component WorkspaceButton({ws})
     on_click = fn()
       niri.focus_workspace(ws.id)
     end,
-    Text { text = "{ws.idx}" },
+    Text { text = "{ws.idx}", color = if ws.is_focused then theme.colors.on_accent else theme.colors.text end ~ theme.glide },
     if ws.is_urgent then
       Box {
         id = "urgent-{ws.idx}", place = TopRight, x = 2px, y = -2px, width = 6px, height = 6px, radius = 3px,
-        paint = [Fill(#bf616aff)], scale = 1.0 ~ Bouncy,
+        paint = [Fill(theme.colors.urgent)] ~ theme.glide, scale = 1.0 ~ Bouncy,
         starting = { scale = 0.0 },
         exiting = { scale = 0.0 },
       }
@@ -52,11 +53,11 @@ component Workspaces({output})
     end,
     -- The Kachel demo: a box painted by the function `highlight` (after the workspaces, so the clock keeps its place).
     -- Hover: the same box with a stronger glow. The strength glides on the hover motion (ADR 0083, #193).
-    Box { id = "kachel-demo", width = 60px, height = 22px, radius = 6px, paint = [Fill(#334155ff),
-      Shader(highlight, {strength = 0.6, tint = #38bdf8ff})],
+    Box { id = "kachel-demo", width = 60px, height = 22px, radius = 6px, paint = [Fill(theme.colors.button),
+      Shader(highlight, {strength = 0.6, tint = theme.colors.accent})] ~ theme.glide,
       -- An effect (#194): the picture as it is at rest; on hover it is mirrored, over 300 ms.
       effect = Shader(mirror, {amount = 0.0}),
-      hover = { paint = [Fill(#334155ff), Shader(highlight, {strength = 1.0, tint = #38bdf8ff})] ~ Ease(300ms),
+      hover = { paint = [Fill(theme.colors.button), Shader(highlight, {strength = 1.0, tint = theme.colors.accent})] ~ Ease(300ms),
         effect = Shader(mirror, {amount = 1.0}) ~ Ease(300ms) } },
     -- A JPEG photo, cut to a rounded box: the format is read from its content (M10, ADR 0091). It fades in at
     -- the start; with a computed path the fade would wait until the photo is loaded (#224).
@@ -67,8 +68,8 @@ end
 
 -- The date beside the clock. It does not glide with the calendar: a motion in the bar would present the bar in every frame of
 -- the calendar's slide, which is the frame's largest cost (ADR 0078).
-component Date({color})
-  Text { text = time.format(time.now(1s), "%a %d %b"), color = color, size = 12px, align_self = End }
+component Date()
+  Text { text = time.format(time.now(1s), "%a %d %b"), color = theme.colors.text ~ theme.glide, size = 12px, align_self = End }
 end
 
 -- The halo of the date tooltip (#195): a soft light round its box that fades in as the tooltip opens; the 8 px margin
@@ -90,11 +91,12 @@ component LongDate()
     starting = { effect = Shader(halo, {amount = 0.0}, {margin = 8px}) ~ Ease(300ms) },
     Text {
       text = time.format(time.now(1s), "%A, %d %B %Y"), size = 12px, padding = 8px, radius = 6px,
+      color = theme.colors.text ~ theme.glide,
       paint = [
         Shadow({x = 0px, y = 2px, blur = 4px, spread = -2px, color = #0000001a}),
         Shadow({x = 0px, y = 4px, blur = 6px, spread = -1px, color = #0000001a}),
-        Fill(#3b4252ff),
-      ],
+        Fill(theme.colors.card),
+      ] ~ theme.glide,
     },
   }
 end
@@ -104,7 +106,7 @@ end
 -- same (#115). While the pointer is over the clock it shows the seconds too (#117). The row sits on a faint pill
 -- (`pill.png`, M7-10): a picture in nine slices of 5 px, so its corners keep their round shape while it grows with the
 -- date beside the time.
-component Clock({format = "%H:%M", color = #ffffff})
+component Clock({format = "%H:%M"})
   state show_date = false
   state hovering = false
   Row {
@@ -120,9 +122,9 @@ component Clock({format = "%H:%M", color = #ffffff})
       end
     end,
     on_hover = fn(h) hovering = h end,
-    if show_date then Date { color = color } end,
+    if show_date then Date {} end,
     Text {
-      id = "clock", text = time.format(time.now(1s), if hovering then "%H:%M:%S" else format end), color = color,
+      id = "clock", text = time.format(time.now(1s), if hovering then "%H:%M:%S" else format end), color = theme.colors.text ~ theme.glide,
       font = "Kachel Mono",
       on_click = fn() show_date = not show_date end,
     },
@@ -146,13 +148,30 @@ fn highlight(input, p: {strength: float, tint: Vec4})
   p.tint * (p.strength * top * (1.0 + near))
 end
 
+-- A button that changes the theme (M10, ADR 0089): its label says what is chosen now.
+component ThemeButton({id, label, on_press})
+  Box {
+    id = id, padding_x = 6px, height = 22px, radius = 4px, justify = Center, align = Center,
+    paint = [Fill(theme.colors.button)] ~ theme.glide,
+    hover = { paint = [Fill(color.lighter(theme.colors.button, 0.12))] },
+    on_click = on_press,
+    Text { text = label, size = 12px, color = theme.colors.text ~ theme.glide },
+  }
+end
+
 -- The bar of one output: workspaces on the left, the clock on the right. Its gradient has a faint gloss over it, the
 -- Kachel function `highlight` (ADR 0079, ADR 0083), which brightens under the pointer (M7-07).
 component Bar({output})
   Row {
     padding = 4px, justify = Between, align = Center,
-    paint = [Gradient(ToRight, [#2e3440ff, #3b4252ff]), Shader(highlight, {strength = 0.12, tint = #ffffffff})],
+    paint = [Gradient(ToRight, [theme.colors.ground, theme.colors.ground_end]),
+      Shader(highlight, {strength = 0.12, tint = theme.colors.text})] ~ theme.glide,
     Workspaces { output = output },
-    Clock {},
+    Row {
+      gap = 6px, align = Center,
+      ThemeButton { id = "theme-source", label = if theme.source == theme.Catppuccin then "Catppuccin" else "Material" end, on_press = theme.next_source },
+      ThemeButton { id = "theme-dark", label = if theme.dark then "Dark" else "Light" end, on_press = theme.toggle_dark },
+      Clock {},
+    },
   }
 end

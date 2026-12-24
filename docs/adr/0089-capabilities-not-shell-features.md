@@ -18,3 +18,12 @@ cross-fade: Quickshell and AGS do not ship such things either, and what matters 
 - M10 has no templates for other programs. A program can write a file itself. Writing niri's KDL is part of M11, where the
   `output` blocks need it too, also for a `config.kdl` that Nix manages.
 - Users write a little more code, and agents have examples to copy from.
+
+## Built (#228)
+- The theme is the package `examples/bar/theme` (the choice as package state, `theme.colors` with names of its own,
+  `theme.glide`); Catppuccin is `examples/bar/catppuccin` (four flavors, eight accents, Latte for light), a Material
+  scheme comes from one seed.
+- The bar switches with `theme-source` and `theme-dark`; the bar, the calendar, the tooltips and the wallpaper glide
+  over 300 ms.
+- Cases: `inspect/bar_theme` (switch, glide, record strip, monotone numbers), `test/bar_theme` (contrast and calendar
+  tests).

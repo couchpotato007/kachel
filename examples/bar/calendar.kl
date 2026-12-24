@@ -2,6 +2,7 @@ import "std/array"
 import "std/option"
 import "std/str"
 import "std/time"
+import "theme"
 
 --- The empty cells before day 1 of a month, 0 to 6, counted from Monday. `day` is the day of the month of a date and
 --- `weekday` its weekday (1 = Monday, 7 = Sunday): the weekday of day 1 follows from the two.
@@ -74,10 +75,10 @@ component Calendar({close})
       paint = [
         Shadow({x = 0px, y = 8px, blur = 10px, spread = -6px, color = #0000001a}),
         Shadow({x = 0px, y = 20px, blur = 25px, spread = -5px, color = #0000001a}),
-        Gradient(Down, [#3b4252ff, #2e3440ff]),
-      ],
+        Gradient(Down, [theme.colors.card, theme.colors.card_end]),
+      ] ~ theme.glide,
       -- The title dissolves in and out with the calendar: its effect fades the picture, and its motion gives the amount (#174).
-      Text { text = time.format(now, "%B %Y"), id = "calendar-title", weight = 700, size = 14px, color = #eceff4ff, align_self = Center,
+      Text { text = time.format(now, "%B %Y"), id = "calendar-title", weight = 700, size = 14px, color = theme.colors.text ~ theme.glide, align_self = Center,
         effect = Shader(fade, {amount = 1.0}),
         starting = { effect = Shader(fade, {amount = 0.0}) ~ Linear(200ms) },
         exiting = { effect = Shader(fade, {amount = 0.0}) ~ Linear(200ms) } },
@@ -86,7 +87,7 @@ component Calendar({close})
         for name in ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"] key name do
           Box {
             width = 24px, height = 18px, justify = Center, align = Center,
-            Text { text = name, size = 12px, color = #81a1c1ff },
+            Text { text = name, size = 12px, color = theme.colors.quiet ~ theme.glide },
           },
         end,
       },
@@ -99,9 +100,10 @@ component Calendar({close})
             else
               Box {
                 id = "day-{row[at]}", width = 24px, height = 18px, justify = Center, align = Center, radius = 6px,
-                paint = [Fill(if row[at] == day then #5e81acff else #00000000 end)] ~ Ease(150ms),
-                hover = { paint = [Fill(#4c566aff)] },
-                Text { text = "{row[at]}", size = 12px, color = #eceff4ff },
+                paint = [Fill(if row[at] == day then theme.colors.accent else #00000000 end)] ~ theme.glide,
+                hover = { paint = [Fill(if row[at] == day then theme.colors.accent else theme.colors.hover end)] },
+                Text { text = "{row[at]}", size = 12px,
+                  color = if row[at] == day then theme.colors.on_accent else theme.colors.text end ~ theme.glide },
               }
             end
           end,

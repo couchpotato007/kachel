@@ -26,6 +26,19 @@ const EXAMPLE_BAR: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../
 const EXAMPLE_CALENDAR: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/bar/calendar.kl"));
 /// The picture of the clock's pill (M7-10): the bar paints it with `Image`, so the scratch copy needs it too.
 const EXAMPLE_PILL: &[u8] = include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/bar/pill.png"));
+/// The theme packages of the example bar (M10, ADR 0089): `main.kl` and `bar.kl` import them, so the scratch copy needs
+/// them too.
+const EXAMPLE_THEME: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/bar/theme/theme.kl"));
+const EXAMPLE_CATPPUCCIN: &str =
+    include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/bar/catppuccin/catppuccin.kl"));
+
+/// The theme packages of the example bar, written beside its files (the imports are relative to the project).
+fn write_example_packages(dir: &Path) {
+    fs::create_dir_all(dir.join("theme")).expect("the theme directory is made");
+    fs::write(dir.join("theme").join("theme.kl"), EXAMPLE_THEME).expect("theme.kl is written");
+    fs::create_dir_all(dir.join("catppuccin")).expect("the catppuccin directory is made");
+    fs::write(dir.join("catppuccin").join("catppuccin.kl"), EXAMPLE_CATPPUCCIN).expect("catppuccin.kl is written");
+}
 
 /// A scratch directory of one test on one backend. Its name is short: a Unix socket path has a length limit.
 fn scratch(name: &str, backend: &str) -> PathBuf {
@@ -854,6 +867,7 @@ fn a_reload_of_one_file_of_the_example_bar_is_fast(backend: &str) {
     fs::write(dir.join("bar.kl"), EXAMPLE_BAR).expect("bar.kl is written");
     fs::write(dir.join("calendar.kl"), EXAMPLE_CALENDAR).expect("calendar.kl is written");
     fs::write(dir.join("pill.png"), EXAMPLE_PILL).expect("pill.png is written");
+    write_example_packages(&dir);
     fs::write(dir.join("photo.jpg"), BASELINE_JPEG).expect("photo.jpg is written");
     // The clock is in `Kachel Mono` (M7-13): its faces are the bar's `fonts/`.
     fs::create_dir_all(dir.join("fonts")).expect("the fonts directory is made");
@@ -887,6 +901,7 @@ fn a_reload_compiles_only_what_the_edit_changes(backend: &str) {
     fs::write(dir.join("bar.kl"), EXAMPLE_BAR).expect("bar.kl is written");
     fs::write(dir.join("calendar.kl"), EXAMPLE_CALENDAR).expect("calendar.kl is written");
     fs::write(dir.join("pill.png"), EXAMPLE_PILL).expect("pill.png is written");
+    write_example_packages(&dir);
     fs::write(dir.join("photo.jpg"), BASELINE_JPEG).expect("photo.jpg is written");
     let shell = Shell::start(&dir, EXAMPLE_MAIN, backend);
     assert_eq!(shell.status()["compiled"], Json::Null, "no reload has run yet");
