@@ -1,0 +1,22 @@
+-- The tests change the package state of `theme` and read it back, directly and through a `derived` value.
+import "theme"
+
+pub fn main()
+  print(theme.name)
+end
+
+-- The first block changes the state; the second one sees the first value again.
+test "changes the state"
+  theme.toggle()
+  assert(not theme.dark)
+end
+
+test "starts again from the first value"
+  assert(theme.dark)
+end
+
+-- A third block reads the change through the `derived` value of the package.
+test "reads the change through a derived value"
+  theme.toggle()
+  assert(theme.name == "light")
+end

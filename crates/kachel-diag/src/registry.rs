@@ -1063,9 +1063,9 @@ Corrected: put the two texts in a `Row`.
         explain: "\
 E0325: `state` outside a component body
 
-`state` and `derived` declare reactive values (SPEC 10.2). They belong to a component: the body of a `component`
-declares them, directly and not inside an `if` or a nested block. A function, a `pub fn main()` or a top-level `let`
-cannot declare them. The label marks the keyword.
+`state` and `derived` declare reactive values (SPEC 10.2). They belong to a component or to a package: the body of a
+`component` declares them, directly and not inside an `if` or a nested block, and so does the top level of a file
+(package state). A function or `pub fn main()` cannot declare them. The label marks the keyword.
 
 Wrong: `state` in a function.
 
@@ -1090,7 +1090,8 @@ E0326: cannot write `x` in the body of its component
 
 A `state` is written by a closure of its component, such as an event handler: `x = e` or `x += e` inside a `fn`.
 Written directly in the body, the write would run when the component is built, and the body runs once (ADR 0009).
-A `derived` value cannot be written at all (E0203). The label shows where the state is declared.
+A `derived` value cannot be written at all (E0203). The label shows where the state is declared. The same holds for the
+package state that a component of the package writes; a named function of the package may write it too.
 
 Wrong: `count` is written in the body.
 
@@ -1107,6 +1108,64 @@ Corrected: the write is in a closure, which runs when it is called.
       let bump = fn() count += 1 end
       Text { text = \"{count}\" }
     end
+",
+    },
+    CodeInfo {
+        code: "E0347",
+        title: "package state written by another package",
+        explain: "\
+E0347: cannot write `theme.dark`: only its own package writes package state
+
+A `state` at the top level of a package can be read wherever its name is visible, but only the functions and handlers of
+the package that declares it write it (ADR 0090). So every change of it is found in one package. The label shows
+the declaration. `pub` does not change this: it makes the name readable.
+
+Wrong: another package writes the state.
+
+    -- theme/theme.kl
+    pub state dark = true
+
+    -- main.kl
+    import \"theme\"
+
+    pub fn main()
+      theme.dark = false
+    end
+
+Corrected: the package offers a function for the change.
+
+    -- theme/theme.kl
+    pub state dark = true
+    pub fn toggle() dark = not dark end
+
+    -- main.kl
+    import \"theme\"
+
+    pub fn main()
+      theme.toggle()
+    end
+",
+    },
+    CodeInfo {
+        code: "E0348",
+        title: "package state read by a top-level let",
+        explain: "\
+E0348: a top-level `let` reads the state value `dark`
+
+A top-level `let` is computed once, when the program starts. If its value reads package state (a `state` or a `derived`
+at the top level, ADR 0090), it would keep the first value for ever, while the state goes on changing. A `derived` value is
+computed again whenever something it read changes. A lambda in the value of a `let` may read package state: it reads
+it at each call. The second label shows the declaration of what is read.
+
+Wrong: `label` stays \"dark\".
+
+    state dark = true
+    let label = if dark then \"dark\" else \"light\" end
+
+Corrected: `label` follows `dark`.
+
+    state dark = true
+    derived label = if dark then \"dark\" else \"light\" end
 ",
     },
     CodeInfo {

@@ -1,0 +1,4 @@
+PASS changes the state
+PASS starts again from the first value
+PASS reads the change through a derived value
+3 passed, 0 failed

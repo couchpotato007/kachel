@@ -195,3 +195,21 @@ end
         (binding
           (identifier)))
       (integer))))
+
+================================================================================
+Package state without a value before a function
+================================================================================
+
+state x
+fn f() 1 end
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (package_state
+    (identifier))
+  (function
+    (identifier)
+    (parameters)
+    (block
+      (integer))))

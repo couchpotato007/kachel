@@ -36,3 +36,10 @@ pub fn toggle() dark = not dark end
 
 ## Consequences
 - A program can have global state. The rule that only the own package writes keeps the places of change easy to find.
+
+## Built (#216)
+- The global holds the handle of a signal; a read is a handle in a slot plus a signal read, so neither backend has a new node.
+- A compiled run without a session makes the signal at the first use.
+- A write from another package is E0347; a top-level `let` that reads package state is E0348.
+- A number that nothing fixes is an `int`.
+- `state a = b` copies the first value of `b`.

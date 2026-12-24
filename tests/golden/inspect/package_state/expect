@@ -1,0 +1,18 @@
+# Before the click: `Show` reads `double` (0), `local_sum` (1) and `theme.name` ("dark"); the branch shows its text.
+step:before #show props.text = "0 1 dark"
+step:before #d props.text = "dark"
+# The items of the `for` read `count` (0): `i + count` is 1 and 2.
+step:before #i1 props.text = "1"
+step:before #i2 props.text = "2"
+# After the click `count` is 1 and `theme.dark` is false: `double` is 2, `local_sum` is 3, and the name is "light".
+step:after #show props.text = "2 3 light"
+# The branch is gone, since `theme.dark` is false.
+step:after #d . = absent
+# The items follow `count`: 2 and 3.
+step:after #i1 props.text = "2"
+step:after #i2 props.text = "3"
+# Only the binding that reads `count` ran again.
+step:ran . entries[0].text = "counted 0"
+step:ran . entries[1].text = "still 0"
+step:ran . entries[2].text = "counted 1"
+step:ran . entries[3] = absent

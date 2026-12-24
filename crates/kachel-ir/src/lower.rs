@@ -11,8 +11,8 @@ use kachel_diag::{span_of, Span};
 use kachel_sema::elements;
 use kachel_sema::{Analysis, Builtin, CheckedIntrinsic, CheckedPackage, ElementRef, Model, Res, Ty};
 use kachel_syntax::ast::{
-    Arm as AArm, AssignOp, Block, ElementEntry, Expr as AExpr, ExprKind as AKind, FnItem, Item, LetItem, LitValue,
-    NodeId, Pattern, ReactiveKind, Stmt as AStmt, StrPart, UnOp, Visibility,
+    Arm as AArm, AssignOp, Block, ElementEntry, Expr as AExpr, ExprKind as AKind, FnItem, Ident, Item, LetItem,
+    LitValue, NodeId, Pattern, ReactiveKind, Stmt as AStmt, StrPart, UnOp, Visibility,
 };
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
@@ -21,6 +21,14 @@ use std::rc::Rc;
 /// The props of each component by global item id, in declaration order: the label, and the function and type of the
 /// default if the prop has one (SPEC 10.1).
 type PropTable = HashMap<usize, Vec<(Rc<str>, Option<(FnId, Ty)>)>>;
+
+/// The global of a top-level `let`, `state` or `derived`.
+#[derive(Clone, Copy)]
+struct Global {
+    index: usize,
+    /// Whether it is package state (ADR 0090): the global holds the handle of a signal, not a value.
+    signal: bool,
+}
 
 /// Lowers the checked packages into one program. Functions are numbered by global item id: the items
 /// of the packages in order, then one function per intrinsic. Lambdas follow.
@@ -48,13 +56,13 @@ pub fn lower(analysis: &Analysis) -> Program {
     let enums = build_enums(analysis, &mut program);
 
     // Globals: one per top-level let, numbered in package order.
-    let mut global_of: Vec<Option<usize>> = vec![None; analysis.item_count];
+    let mut global_of: Vec<Option<Global>> = vec![None; analysis.item_count];
     for pkg in analysis.packages.iter() {
         let mut g = pkg.item_base;
         for file in &pkg.files {
             for item in &file.file.items {
-                if let Item::Let(_) = item {
-                    global_of[g] = Some(program.global_count);
+                if let Item::Let(l) = item {
+                    global_of[g] = Some(Global { index: program.global_count, signal: l.reactive.is_some() });
                     program.global_count += 1;
                 }
                 g += 1;
@@ -113,7 +121,7 @@ pub fn lower(analysis: &Analysis) -> Program {
         }
         // Initialisers run in the order sema computed, so that every global is set before it is read.
         for &g in &pkg.model.init_order {
-            program.inits.push((global_of[g].expect("the init order holds lets only"), g));
+            program.inits.push((global_of[g].expect("the init order holds lets only").index, g));
         }
     }
     // The shader functions of the program, each named by its call (ADR 0083, M8-07).
@@ -284,7 +292,7 @@ fn build_enums(analysis: &Analysis, program: &mut Program) -> EnumTable {
 
 fn lower_package(
     pkg: &CheckedPackage,
-    global_of: &[Option<usize>],
+    global_of: &[Option<Global>],
     enums: &EnumTable,
     props: &PropTable,
     program: &mut Program,
@@ -462,7 +470,7 @@ struct Lowerer<'a> {
     /// The checked model of the item's package: types and resolutions by package-wide node id.
     model: &'a Model,
     /// The global of each top-level let, by global item id.
-    global_of: &'a [Option<usize>],
+    global_of: &'a [Option<Global>],
     /// The enums of the program and their constructors.
     enums: &'a EnumTable,
     /// The frames being lowered, the innermost last. The first one is the item's own frame.
@@ -553,10 +561,16 @@ impl<'a> Lowerer<'a> {
     }
 
     fn initializer(mut self, l: &LetItem) -> Function {
-        let body = self.expr_in(&l.value, true);
         let name = match &l.pattern {
             Pattern::Bind { name, .. } => name.name.clone(),
             _ => "_".to_string(),
+        };
+        let body = match (l.reactive, &l.pattern) {
+            (Some(kind), Pattern::Bind { name, id }) => {
+                let at = self.span(&l.span);
+                Expr { ty: Ty::Signal, span: at, kind: self.new_signal(kind, name, *id, &l.value, at) }
+            }
+            _ => self.expr_in(&l.value, true),
         };
         let ctx = self.ctxs.pop().expect("one frame per item");
         Function {
@@ -568,6 +582,54 @@ impl<'a> Lowerer<'a> {
             captures: Vec::new(),
             capture_tys: Vec::new(),
             body,
+        }
+    }
+
+    /// The signal of a `state` (a cell) or a `derived` value (a memo) with the value `value`.
+    fn new_signal(&mut self, kind: ReactiveKind, name: &Ident, id: NodeId, value: &AExpr, at: Span) -> ExprKind {
+        match kind {
+            ReactiveKind::State => ExprKind::NewState {
+                value: Box::new(self.expr(value)),
+                name: label(&name.name),
+                schema: self.model.states.get(&id).cloned(),
+                ty: self.model.state_types.get(&id).cloned(),
+            },
+            ReactiveKind::Derived => {
+                let thunk = self.closure(0, at, |lw| lw.expr(value));
+                ExprKind::NewDerived { thunk: Box::new(thunk), name: label(&name.name) }
+            }
+        }
+    }
+
+    /// Reads package state (ADR 0090): the handle that the global holds goes into a slot of the frame, and the signal is
+    /// read there, as that of a component.
+    fn package_signal(&mut self, global: usize, ty: Ty, span: Span) -> ExprKind {
+        let (slot, handle) = self.package_handle(global, span);
+        let read = Expr { ty, span, kind: ExprKind::Signal(slot) };
+        ExprKind::Block { stmts: vec![handle], tail: Some(Box::new(read)) }
+    }
+
+    /// The statement that puts the handle of package state into a fresh slot, and the slot.
+    fn package_handle(&mut self, global: usize, span: Span) -> (usize, Stmt) {
+        let slot = self.temp();
+        (slot, Stmt::Let { slot, value: Expr { ty: Ty::Signal, span, kind: ExprKind::Global(global) } })
+    }
+
+    /// The slot with the handle of the signal that the name `e` refers to, if it is a `state` or `derived` value of the
+    /// component or of the package.
+    fn signal_slot(&mut self, e: &AExpr, stmts: &mut Vec<Stmt>) -> Option<usize> {
+        match self.model.res[e.id.0 as usize].clone()? {
+            Res::Local(binding) if self.signal_ids.contains(&binding) => {
+                let top = self.top();
+                Some(self.local_slot(binding, top))
+            }
+            Res::Item(g) => {
+                let global = self.global_of[g].filter(|global| global.signal)?;
+                let (slot, handle) = self.package_handle(global.index, self.span(&e.span));
+                stmts.push(handle);
+                Some(slot)
+            }
+            _ => None,
         }
     }
 
@@ -792,33 +854,29 @@ impl<'a> Lowerer<'a> {
     fn assign(&mut self, target: &AExpr, op: AssignOp, value: &AExpr, span: &Range<usize>, stmts: &mut Vec<Stmt>) {
         // A write of a whole state is a write of its cell (SPEC 10.2); a part of one is written below.
         if let AKind::Name(name) = &target.kind {
-            if let Some(Res::Local(binding)) = self.model.res[target.id.0 as usize].clone() {
-                if self.signal_ids.contains(&binding) {
-                    let top = self.top();
-                    let slot = self.local_slot(binding, top);
-                    let rhs = self.expr(value);
-                    let new_value = match op {
-                        AssignOp::Set => rhs,
-                        AssignOp::Compound(bin) => {
-                            let current = Expr {
-                                ty: self.ty(target.id),
-                                span: self.span(&target.span),
-                                kind: ExprKind::Signal(slot),
-                            };
-                            Expr {
-                                ty: current.ty.clone(),
-                                span: self.span(&value.span),
-                                kind: ExprKind::Binary { op: bin, lhs: Box::new(current), rhs: Box::new(rhs) },
-                            }
+            if let Some(slot) = self.signal_slot(target, stmts) {
+                let rhs = self.expr(value);
+                let new_value = match op {
+                    AssignOp::Set => rhs,
+                    AssignOp::Compound(bin) => {
+                        let current = Expr {
+                            ty: self.ty(target.id),
+                            span: self.span(&target.span),
+                            kind: ExprKind::Signal(slot),
+                        };
+                        Expr {
+                            ty: current.ty.clone(),
+                            span: self.span(&value.span),
+                            kind: ExprKind::Binary { op: bin, lhs: Box::new(current), rhs: Box::new(rhs) },
                         }
-                    };
-                    stmts.push(Stmt::WriteState { slot, value: new_value, name: label(name), span: self.span(span) });
-                    return;
-                }
+                    }
+                };
+                stmts.push(Stmt::WriteState { slot, value: new_value, name: label(name), span: self.span(span) });
+                return;
             }
         }
+        let state = self.state_of_place(target, stmts);
         let (mut slot, root_ty, steps) = self.place(target, stmts);
-        let state = self.state_of_place(target);
         let rhs = self.expr(value);
         let mut new_value = match op {
             AssignOp::Set => rhs,
@@ -876,18 +934,13 @@ impl<'a> Lowerer<'a> {
 
     /// The state that a place below a name is in (`pos.x` of a `state pos`): its cell's slot, its type and its name.
     /// `None` for a place that is not below a state.
-    fn state_of_place(&mut self, target: &AExpr) -> Option<(usize, Ty, Rc<str>)> {
+    fn state_of_place(&mut self, target: &AExpr, stmts: &mut Vec<Stmt>) -> Option<(usize, Ty, Rc<str>)> {
         let mut e = target;
         loop {
             match &e.kind {
                 AKind::Member { base, .. } | AKind::Index { base, .. } => e = base,
                 AKind::Name(name) => {
-                    let Some(Res::Local(binding)) = self.model.res[e.id.0 as usize].clone() else { return None };
-                    if !self.signal_ids.contains(&binding) {
-                        return None;
-                    }
-                    let top = self.top();
-                    let slot = self.local_slot(binding, top);
+                    let slot = self.signal_slot(e, stmts)?;
                     return Some((slot, self.ty(e.id), label(name)));
                 }
                 _ => return None,
@@ -900,8 +953,11 @@ impl<'a> Lowerer<'a> {
     fn place(&mut self, target: &AExpr, stmts: &mut Vec<Stmt>) -> (usize, Ty, Vec<PlaceStep>) {
         match &target.kind {
             AKind::Name(_) => {
-                let Some(Res::Local(binding)) = self.model.res[target.id.0 as usize].clone() else {
-                    unreachable!("sema resolves an assignment target to a local")
+                let binding = match self.model.res[target.id.0 as usize].clone() {
+                    Some(Res::Local(binding)) => binding,
+                    // Package state: `assign` reads its cell into a slot of its own, and replaces the part there.
+                    Some(Res::Item(_)) => return (usize::MAX, self.ty(target.id), Vec::new()),
+                    _ => unreachable!("sema resolves an assignment target to a local or to package state"),
                 };
                 let top = self.top();
                 let slot = self.local_slot(binding, top);
@@ -947,21 +1003,7 @@ impl<'a> Lowerer<'a> {
                 AStmt::Assign { target, op, value, span, .. } => self.assign(target, *op, value, span, &mut stmts),
                 AStmt::Reactive { kind, name, id, value, span, .. } => {
                     let at = self.span(span);
-                    let made = match kind {
-                        ReactiveKind::State => {
-                            let v = self.expr(value);
-                            ExprKind::NewState {
-                                value: Box::new(v),
-                                name: label(&name.name),
-                                schema: self.model.states.get(id).cloned(),
-                                ty: self.model.state_types.get(id).cloned(),
-                            }
-                        }
-                        ReactiveKind::Derived => {
-                            let thunk = self.closure(0, at, |lw| lw.expr(value));
-                            ExprKind::NewDerived { thunk: Box::new(thunk), name: label(&name.name) }
-                        }
-                    };
+                    let made = self.new_signal(*kind, name, *id, value, at);
                     let slot = self.bind(*id);
                     self.signal_ids.insert(*id);
                     // The slot of a signal holds its handle, a word of `Ty::Signal` (ADR 0036, "Signals and UI").
@@ -1632,7 +1674,8 @@ impl<'a> Lowerer<'a> {
                     }
                 }
                 Some(Res::Item(g)) => match self.global_of[g] {
-                    Some(global) => ExprKind::Global(global),
+                    Some(global) if global.signal => self.package_signal(global.index, ty.clone(), self.span(&e.span)),
+                    Some(global) => ExprKind::Global(global.index),
                     None => ExprKind::Function(g),
                 },
                 Some(Res::Builtin(b)) => ExprKind::Builtin(b),

@@ -1,0 +1,30 @@
+E0347: cannot write `theme.dark`: only its own package writes package state
+
+A `state` at the top level of a package can be read wherever its name is visible, but only the functions and handlers of
+the package that declares it write it (ADR 0090). So every change of it is found in one package. The label shows
+the declaration. `pub` does not change this: it makes the name readable.
+
+Wrong: another package writes the state.
+
+    -- theme/theme.kl
+    pub state dark = true
+
+    -- main.kl
+    import "theme"
+
+    pub fn main()
+      theme.dark = false
+    end
+
+Corrected: the package offers a function for the change.
+
+    -- theme/theme.kl
+    pub state dark = true
+    pub fn toggle() dark = not dark end
+
+    -- main.kl
+    import "theme"
+
+    pub fn main()
+      theme.toggle()
+    end

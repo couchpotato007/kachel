@@ -368,6 +368,8 @@ mod tests {
         is("let r = { a=1,b = {r with c=2} }\nlet u = ( )\n", "let r = {a = 1, b = {r with c = 2}}\nlet u = ()\n");
         is("type F=fn( int ,[ a ] )->Option [ a ]\n", "type F = fn(int, [a]) -> Option[a]\n");
         is("let f = fn ( x )x|>g end\nlet n = not(a and(b))\n", "let f = fn(x) x |> g end\nlet n = not (a and (b))\n");
+        // Package state (ADR 0090) at the top level: the visibility stays, the spacing is unified.
+        is("pub state   x=1\nderived y=x\n", "pub state x = 1\nderived y = x\n");
     }
 
     #[test]
