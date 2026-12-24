@@ -2635,7 +2635,7 @@ impl<'a> Checker<'a> {
                     unreachable!("a component has a function type");
                 };
                 let props_ty = params[0].clone();
-                let fields = match self.zonk(&props_ty) {
+                let fields = match self.zonk(&self.shallow(&props_ty)) {
                     Ty::Record(fields, _) => Some(fields),
                     _ => None,
                 };
@@ -3381,7 +3381,7 @@ impl<'a> Checker<'a> {
     /// The props of a component are the closed record its bindings describe (SPEC 10.1). Called after the body is
     /// checked: the record is closed, and each default has the type of its prop. A default sees no local name.
     fn component_props(&mut self, props_ty: &Ty, spec: &ComponentSpec, name_span: Range<usize>) {
-        let fields = match self.zonk(props_ty) {
+        let fields = match self.zonk(&self.shallow(props_ty)) {
             Ty::Record(fields, _) => fields,
             _ => Vec::new(),
         };

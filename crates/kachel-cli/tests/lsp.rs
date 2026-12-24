@@ -659,6 +659,45 @@ fn document_colors_are_exact_and_a_picked_color_is_a_literal() {
 }
 
 #[test]
+fn rename_edits_every_file_of_the_project_and_refuses_with_a_reason() {
+    let dir = TempDir::new("rename");
+    let shapes = dir.write("geo/shapes.kl", "pub fn area(side: int): int\n  side * side\nend\n");
+    let text = "import \"geo\"\n\nfn f(box: {size: int}): string\n  \"ä {geo.area(box.size)}\"\nend\n";
+    let path = dir.write("main.kl", text);
+    let mut client = Client::start(&dir.cache());
+    let capabilities = client.initialize(&[])["result"]["capabilities"].clone();
+    assert_eq!(capabilities["renameProvider"], json!({"prepareProvider": true}));
+    client.open(&path, text, 1);
+    let place = |needle: &str| json!({"textDocument": {"uri": uri_of(&path)}, "position": at(text, needle)});
+
+    let prepared = client.request("textDocument/prepareRename", place("area(box"));
+    assert_eq!(prepared["result"]["placeholder"], json!("area"), "{prepared}");
+    let start = json!({"line": 3, "character": "  \"ä {geo.".chars().count()});
+    assert_eq!(prepared["result"]["range"]["start"], start, "{prepared}");
+    let mut params = place("area(box");
+    params["newName"] = json!("surface");
+    let changes = client.request("textDocument/rename", params.clone())["result"]["changes"].clone();
+    assert_eq!(changes.as_object().map(|c| c.len()), Some(2), "{changes}");
+    assert_eq!(changes[uri_of(&path)][0]["range"], prepared["result"]["range"], "{changes}");
+    let declared = json!([{"range": {"start": {"line": 0, "character": 7}, "end": {"line": 0, "character": 11}}, "newText": "surface"}]);
+    assert_eq!(changes[uri_of(&shapes)], declared);
+
+    // A record field: refused before the user types a name.
+    let refused = client.request("textDocument/prepareRename", place("size)"));
+    let message = refused["error"]["message"].as_str().unwrap_or_default().to_string();
+    assert!(message.starts_with("E0038: cannot rename the record field `size`"), "{refused}");
+    params["newName"] = json!("end");
+    let invalid = client.request("textDocument/rename", params.clone());
+    assert!(invalid["error"]["message"].as_str().is_some_and(|m| m.starts_with("E0039")), "{invalid}");
+    // The unsaved text counts: it has an error now.
+    client.change(&path, &format!("{text}let broken: int = \"\"\n"), 2);
+    params["newName"] = json!("surface");
+    let errors = client.request("textDocument/rename", params);
+    assert!(errors["error"]["message"].as_str().is_some_and(|m| m.starts_with("E0037")), "{errors}");
+    assert_eq!(client.shutdown().code(), Some(0));
+}
+
+#[test]
 fn hover_on_nothing_is_null() {
     let dir = TempDir::new("hover_none");
     let text = "let total = 1\n\n--- \n";

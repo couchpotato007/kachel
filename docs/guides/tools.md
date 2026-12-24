@@ -84,6 +84,13 @@ the current one), analysed even with errors. Positions are `FILE:LINE:COL` (1-ba
   the others; where an enum is expected (`justify = `, an argument, `==`, an arm of a `match`) its variants come first. Each has
   `name`, `kind`, `signature` and `doc`. The file can be unfinished there and have errors elsewhere. Where a new name is written, and in
   a comment or a string, the answer is empty.
+- `rename FILE:LINE:COL NAME`: the edits that rename the name at the position in the whole project, interpolations included.
+  No file is changed: apply `edits` (`file`, `span`, `text`; the paths are relative to the root) from the last to the first. A
+  shorthand keeps its meaning (`{text}` becomes `{text = label}`), a prop is renamed in the head, the component and all calls,
+  and an import without an alias gets one. The project with the edits is checked before the answer. A refusal has exit code 1:
+  `E0037` the project has errors, `E0038` the name has no single definition in the project (a record field, a name of a
+  standard package or of the language), `E0039` the new name is not valid, `E0040` it clashes, `E0041` a name would mean
+  something else. Comments and the names in other tools' files are not changed.
 
 Errors: `E0003` (position outside the file), `E0004` (malformed position); a missing file is `E0001`, and a source file
 that is not valid UTF-8 or cannot be read is `E0005`.

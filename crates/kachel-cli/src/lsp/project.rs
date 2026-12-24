@@ -73,18 +73,26 @@ impl Project {
 /// The result of checking a project: the analysis (which the requests keep) and the diagnostics, or the reason the
 /// check failed (a panic of the checker or an I/O error), in which case the last diagnostics and analysis stay.
 pub fn analyse(key: &Key, overlay: &Overlay) -> Result<(Analysis, Vec<Diagnostic>), String> {
-    let args = [key.arg()];
-    let run = panic::catch_unwind(AssertUnwindSafe(|| {
-        if let Key::Embedded(package) = key {
-            // An embedded package has no diagnostics for the server: its checked texts are the embedded ones.
-            return kachel_sema::analyze_std(package).map(|analysis| (analysis, Vec::new())).map_err(|e| e.to_string());
-        }
-        let mut analysis = kachel_sema::analyze_overlay(&args, Policy::Machine, overlay).map_err(|e| e.to_string())?;
+    if let Key::Embedded(package) = key {
+        // An embedded package has no diagnostics for the server: its checked texts are the embedded ones.
+        return caught(|| Ok((kachel_sema::analyze_std(package).map_err(|e| e.to_string())?, Vec::new())));
+    }
+    analyse_args(&[key.arg()], overlay)
+}
+
+/// `analyse` for the project of `args`, as `kachel query rename` names it.
+pub fn analyse_args(args: &[Arg], overlay: &Overlay) -> Result<(Analysis, Vec<Diagnostic>), String> {
+    caught(|| {
+        let mut analysis = kachel_sema::analyze_overlay(args, Policy::Machine, overlay).map_err(|e| e.to_string())?;
         let mut report = Report { diagnostics: Vec::new(), files_checked: 0 };
         crate::finish_report(&mut analysis, &mut report);
         Ok((analysis, report.diagnostics))
-    }));
-    match run {
+    })
+}
+
+/// The result of `run`, with a panic as its error.
+fn caught<T>(run: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+    match panic::catch_unwind(AssertUnwindSafe(run)) {
         Ok(result) => result,
         Err(payload) => Err(match payload.downcast_ref::<&str>() {
             Some(text) => text.to_string(),

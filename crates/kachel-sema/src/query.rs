@@ -12,7 +12,7 @@ use kachel_syntax::ast::{
     ElementEntry, EnumItem, Expr, ExprKind, FieldInit, Item, NodeId, Pattern, Stmt, Visibility, COMPONENT_PARAM,
 };
 use serde::Serialize;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::path::Path;
 
@@ -153,6 +153,20 @@ pub struct Query<'a> {
     locals: HashMap<(usize, NodeId), Decl>,
     /// The names that have no occurrence but a hover: built-in functions, built-in elements and element props.
     named: Vec<Named>,
+    shorthands: Shorthands,
+}
+
+/// The names that are a label and a value at once: `{text}` is `{text = text}`, and so is `text` in an element.
+#[derive(Default)]
+struct Shorthands {
+    /// The places where such a name can be written out, in records, record patterns and elements.
+    spans: Vec<(FileRef, Range<usize>)>,
+    /// The props of components that are set by a bare name. The name at the place is the value; this is the label.
+    props: Vec<Occurrence>,
+    /// The bare names in elements that are children.
+    children: Vec<(FileRef, usize)>,
+    /// The props in the heads of the components, where a name is the declaration and no shorthand.
+    heads: HashSet<(usize, usize, usize)>,
 }
 
 /// A name without an occurrence (see `Query::named`): its span and what `hover` shows for it. `builtin` is the kind of
@@ -196,6 +210,7 @@ impl<'a> Query<'a> {
             candidates: Vec::new(),
             locals: HashMap::new(),
             named: Vec::new(),
+            shorthands: Shorthands::default(),
         };
         for (p, pkg) in analysis.packages.iter().enumerate() {
             let mut global = pkg.item_base;
@@ -437,8 +452,7 @@ impl<'a> Query<'a> {
             Some(Def { file: Some(file), span: Some(span), .. }) => Some((file, span)),
             _ => None,
         };
-        let mut found: Vec<(FileRef, Range<usize>)> =
-            self.occurrences.iter().filter(|o| o.target == target).map(|o| (o.file, o.span.clone())).collect();
+        let mut found = self.occurrences_of(&target);
         if let Some(declaration) = declaration {
             found.retain(|occurrence| *occurrence != declaration);
             if include_declaration {
@@ -494,12 +508,8 @@ impl<'a> Query<'a> {
     pub fn refs(&self, at: FileRef, offset: usize) -> Option<References> {
         let target = self.target_at(at, offset)?;
         let def = self.definition(&target);
-        let mut references: Vec<Reference> = self
-            .occurrences
-            .iter()
-            .filter(|o| o.target == target)
-            .map(|o| self.reference(o.file, o.span.clone()))
-            .collect();
+        let mut references: Vec<Reference> =
+            self.occurrences_of(&target).into_iter().map(|(file, span)| self.reference(file, span)).collect();
         if let Some(Def { file: Some(file), span: Some(span), .. }) = &def {
             let reference = self.reference(*file, span.clone());
             if !references.contains(&reference) {
@@ -665,7 +675,9 @@ impl<'a> Query<'a> {
         let texts = &pkg.model.texts;
         match item {
             Item::Fn(f) => {
-                self.occurrences.push(Occurrence { file: at, span: f.name.span.clone(), target: Target::Item(global) })
+                self.occurrences.push(Occurrence { file: at, span: f.name.span.clone(), target: Target::Item(global) });
+                let props = f.component.iter().flat_map(|c| &c.props);
+                self.shorthands.heads.extend(props.map(|p| (at.package, at.file, p.name.span.start)));
             }
             Item::Let(l) => {
                 if let Pattern::Bind { name, .. } = &l.pattern {
@@ -743,6 +755,13 @@ impl<'a> Query<'a> {
                     });
                 }
                 other => {
+                    if let Pattern::Record { fields, .. } = other {
+                        for field in fields.iter().filter(|f| f.pattern.span() == f.name.span) {
+                            if !self.shorthands.heads.contains(&(at.package, at.file, field.name.span.start)) {
+                                self.shorthands.spans.push((at, field.name.span.clone()));
+                            }
+                        }
+                    }
                     let span = other.span();
                     self.candidates.push(Candidate {
                         file: at,
@@ -793,6 +812,10 @@ impl<'a> Query<'a> {
     fn expr_occurrences(&mut self, at: FileRef, pkg: &CheckedPackage, e: &Expr) {
         let res = pkg.model.res.get(e.id.0 as usize).cloned().flatten();
         match &e.kind {
+            ExprKind::Record(fields) | ExprKind::RecordUpdate { fields, .. } => {
+                let short = fields.iter().filter(|f| f.value.span == f.name.span);
+                self.shorthands.spans.extend(short.map(|f| (at, f.name.span.clone())));
+            }
             ExprKind::Name(name) if name == COMPONENT_PARAM => {}
             ExprKind::Element { qual, name, entries } => {
                 match &res {
@@ -812,6 +835,7 @@ impl<'a> Query<'a> {
                 if let Some(q) = qual {
                     self.qualifier(at, pkg, &q.name, q.span.clone());
                 }
+                self.bare_entries(at, &res, entries);
                 let mut props = Vec::new();
                 prop_entries(entries, &mut props);
                 for prop in props {
@@ -857,6 +881,87 @@ impl<'a> Query<'a> {
             }
             _ => {}
         }
+    }
+
+    /// The bare names among the entries of an element: a prop of that name, or a child (SPEC 10.1).
+    fn bare_entries(&mut self, at: FileRef, element: &Option<Res>, entries: &[ElementEntry]) {
+        for entry in entries {
+            let ElementEntry::Bare(Expr { kind: ExprKind::Name(name), span, .. }) = entry else { continue };
+            let is_prop = match element {
+                Some(Res::Element(ElementRef::Component(global))) => {
+                    let target = self.component_prop(*global, name);
+                    let label = target.map(|target| Occurrence { file: at, span: span.clone(), target });
+                    self.shorthands.props.extend(label);
+                    self.shorthands.props.last().is_some_and(|o| o.file == at && o.span == *span)
+                }
+                Some(Res::Element(element)) => element_props(*element).iter().any(|p| p.name == name),
+                _ => false,
+            };
+            if is_prop {
+                self.shorthands.spans.push((at, span.clone()));
+            } else {
+                self.shorthands.children.push((at, span.start));
+            }
+        }
+    }
+
+    /// Every place of `target`, without its declaration if that is an import.
+    pub(crate) fn occurrences_of(&self, target: &Target) -> Vec<(FileRef, Range<usize>)> {
+        let all = self.occurrences.iter().chain(&self.shorthands.props);
+        let mut found: Vec<(FileRef, Range<usize>)> = Vec::new();
+        for o in all.filter(|o| o.target == *target) {
+            // The prop of a component that hands it on to itself (`Tree { depth }`) is the label and the value.
+            if !self.shorthands.props.iter().any(|p| p.file == o.file && p.span == o.span)
+                || !found.contains(&(o.file, o.span.clone()))
+            {
+                found.push((o.file, o.span.clone()));
+            }
+        }
+        found
+    }
+
+    /// Every occurrence of a name: its file, its start, whether it is the label of a shorthand, and its target.
+    pub(crate) fn all_occurrences(&self) -> impl Iterator<Item = (FileRef, usize, bool, &Target)> + '_ {
+        let labels = self.shorthands.props.iter().map(|o| (o.file, o.span.start, true, &o.target));
+        self.occurrences.iter().map(|o| (o.file, o.span.start, false, &o.target)).chain(labels)
+    }
+
+    /// The names without a target whose meaning a rename can change: built-in functions and elements, and the bare names
+    /// that are children of an element (a new name can make them a prop).
+    pub(crate) fn unnamed_uses(&self) -> impl Iterator<Item = (FileRef, usize, String)> + '_ {
+        let built_in = self.named.iter().filter_map(|n| {
+            let name = span_text(self.text(n.file), &n.span);
+            n.builtin.map(|kind| (n.file, n.span.start, format!("{kind} {name}")))
+        });
+        built_in.chain(self.shorthands.children.iter().map(|&(file, start)| (file, start, "child".to_string())))
+    }
+
+    /// Whether the name at `span` is a shorthand with `target` as its label, and as its value.
+    pub(crate) fn shorthand_at(&self, at: FileRef, span: &Range<usize>, target: &Target) -> (bool, bool) {
+        if !self.shorthands.spans.iter().any(|(file, s)| *file == at && s == span) {
+            return (false, false);
+        }
+        let is = |o: &Occurrence| o.file == at && o.span == *span && o.target == *target;
+        (self.shorthands.props.iter().any(is), self.occurrences.iter().any(is))
+    }
+
+    /// The target of the name at `offset` and the span of the name.
+    pub(crate) fn occurrence_at(&self, at: FileRef, offset: usize) -> Option<(Target, Range<usize>)> {
+        let found = self.occurrences.iter().find(|o| o.file == at && o.span.contains(&offset))?;
+        Some((found.target.clone(), found.span.clone()))
+    }
+
+    /// Where `target` is defined (`Place::Nothing` for a name without a source).
+    pub(crate) fn target_place(&self, target: &Target) -> Place {
+        match self.definition(target) {
+            Some(Def { file: Some(file), span: Some(span), .. }) => Place::Source { file, span },
+            _ => Place::Nothing,
+        }
+    }
+
+    /// Whether the name at `offset` is a property of a built-in element.
+    pub(crate) fn built_in_prop(&self, at: FileRef, offset: usize) -> bool {
+        self.named.iter().any(|n| n.file == at && n.builtin.is_none() && n.span.contains(&offset))
     }
 
     /// The binding of the prop `name` in the head of the component with the global id `global`: the parser makes the head's

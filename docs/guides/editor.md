@@ -92,6 +92,9 @@ The server completes names while you type and after a `.`: local names, items, p
 records, the props of elements and components, variants, built-in names and keywords. The plugin sets no completion up: a completion plugin such as blink.cmp or nvim-cmp asks the server on its own, and
 without one `<C-x><C-o>` does (`omnifunc`, a default of Neovim).
 
+Rename (`grn`, a default of Neovim) changes a name in the whole project, also in files that are not open; `:wa` writes them. What
+cannot be renamed safely is refused with a reason, such as a record field (`kachel explain E0038`).
+
 While you write a call, the server gives the signature of the function with the current parameter: in insert mode `<C-s>` shows it (a
 default of Neovim). After `|>` the first argument counts as given. The inferred types of named functions without annotations are
 inlay hints, which Neovim shows after `vim.lsp.inlay_hint.enable()`. Color literals are shown in their color from Neovim 0.12 on
