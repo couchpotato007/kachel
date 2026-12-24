@@ -10,6 +10,7 @@ pub enum Native {
     Math(MathOp),
     Str(StrOp),
     Color(ColorOp),
+    Material(MaterialOp),
     Array(ArrayOp),
     Map(MapOp),
     Json(JsonOp),
@@ -103,6 +104,13 @@ pub enum ShellOp {
     Bar,
     /// `each_output_raw(callback)`: calls the callback for every output, and again when one appears.
     EachOutput,
+}
+
+/// The operations of `kachel/material` (ADR 0092).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum MaterialOp {
+    /// `scheme_raw(color, style): Scheme`
+    Scheme,
 }
 
 /// The operations of `std/color` (ADR 0092). A color is one word, and none of them panics.
@@ -355,6 +363,7 @@ pub const PACKAGES: &[StdPackage] = &[
     StdPackage { path: "std/proc", files: &[("proc.kl", include_str!("../std/proc/proc.kl"))] },
     StdPackage { path: "std/fs", files: &[("fs.kl", include_str!("../std/fs/fs.kl"))] },
     StdPackage { path: "kachel/niri", files: &[("niri.kl", include_str!("../kachel/niri/niri.kl"))] },
+    StdPackage { path: "kachel/material", files: &[("material.kl", include_str!("../kachel/material/material.kl"))] },
     StdPackage { path: "kachel/shell", files: &[("shell.kl", include_str!("../kachel/shell/shell.kl"))] },
     StdPackage { path: PALETTE_PATH, files: &[("palette.kl", include_str!("../kachel/palette/palette.kl"))] },
 ];
@@ -440,6 +449,14 @@ pub const INTRINSICS: &[Intrinsic] = &[
         native: Native::Color(ColorOp::Parse),
         public: false,
         doc: "Whether `s` is `#rrggbb` or `#rrggbbaa`, and its color (transparent if not); used by `parse`.",
+    },
+    Intrinsic {
+        package: "kachel/material",
+        name: "scheme_raw",
+        signature: "fn(Color, int) -> {dark: {background: Color, error: Color, error_container: Color, inverse_on_surface: Color, inverse_primary: Color, inverse_surface: Color, on_background: Color, on_error: Color, on_error_container: Color, on_primary: Color, on_primary_container: Color, on_primary_fixed: Color, on_primary_fixed_variant: Color, on_secondary: Color, on_secondary_container: Color, on_secondary_fixed: Color, on_secondary_fixed_variant: Color, on_surface: Color, on_surface_variant: Color, on_tertiary: Color, on_tertiary_container: Color, on_tertiary_fixed: Color, on_tertiary_fixed_variant: Color, outline: Color, outline_variant: Color, primary: Color, primary_container: Color, primary_fixed: Color, primary_fixed_dim: Color, scrim: Color, secondary: Color, secondary_container: Color, secondary_fixed: Color, secondary_fixed_dim: Color, shadow: Color, surface: Color, surface_bright: Color, surface_container: Color, surface_container_high: Color, surface_container_highest: Color, surface_container_low: Color, surface_container_lowest: Color, surface_dim: Color, surface_tint: Color, surface_variant: Color, tertiary: Color, tertiary_container: Color, tertiary_fixed: Color, tertiary_fixed_dim: Color}, light: {background: Color, error: Color, error_container: Color, inverse_on_surface: Color, inverse_primary: Color, inverse_surface: Color, on_background: Color, on_error: Color, on_error_container: Color, on_primary: Color, on_primary_container: Color, on_primary_fixed: Color, on_primary_fixed_variant: Color, on_secondary: Color, on_secondary_container: Color, on_secondary_fixed: Color, on_secondary_fixed_variant: Color, on_surface: Color, on_surface_variant: Color, on_tertiary: Color, on_tertiary_container: Color, on_tertiary_fixed: Color, on_tertiary_fixed_variant: Color, outline: Color, outline_variant: Color, primary: Color, primary_container: Color, primary_fixed: Color, primary_fixed_dim: Color, scrim: Color, secondary: Color, secondary_container: Color, secondary_fixed: Color, secondary_fixed_dim: Color, shadow: Color, surface: Color, surface_bright: Color, surface_container: Color, surface_container_high: Color, surface_container_highest: Color, surface_container_low: Color, surface_container_lowest: Color, surface_dim: Color, surface_tint: Color, surface_variant: Color, tertiary: Color, tertiary_container: Color, tertiary_fixed: Color, tertiary_fixed_dim: Color}}",
+        native: Native::Material(MaterialOp::Scheme),
+        public: false,
+        doc: "The scheme of a color in the style of the tag (0 TonalSpot, 1 Vibrant, 2 Content, 3 Monochrome); used by `from_color`.",
     },
     Intrinsic {
         package: "kachel/niri",

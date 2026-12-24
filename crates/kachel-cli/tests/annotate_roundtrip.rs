@@ -93,25 +93,33 @@ fn annotate_and_check(work: &Path, target: &str, problems: &mut Vec<String>) -> 
     true
 }
 
+/// Runs the case's own command in `work`, so that its flags (such as `--fake time=FILE`) apply as in the golden run.
+fn run_case(case: &Path, work: &Path) -> Output {
+    let run_cmd = fs::read_to_string(case.join("cmd")).expect("a case has a cmd file");
+    // The run gets the case's `env` file, as in the golden harness (a case may name a socket that does not exist).
+    let mut command = common::kachel();
+    command.args(run_cmd.split_whitespace()).current_dir(work);
+    common::case_env(&mut command, work);
+    command.output().expect("kachel runs")
+}
+
 /// Runs the round trip for one case; returns the problems found (empty when it holds).
 fn round_trip(case: &Path) -> Vec<String> {
     let name = case.file_name().expect("a case has a name").to_string_lossy().into_owned();
     let work = copy_case(case, &name);
     let target = target_of(&work);
     let mut problems = Vec::new();
+    // A case with expectations has no full output (ADR 0080): there the program before `annotate` says what is expected.
+    let want_out = if case.join("expect").is_file() {
+        String::from_utf8_lossy(&run_case(case, &work).stdout).into_owned()
+    } else {
+        expected(case, "stdout", "")
+    };
     if !annotate_and_check(&work, &target, &mut problems) {
         return problems;
     }
 
-    // The case's own command runs the program, so that its flags (such as `--fake time=FILE`) apply as in the golden run.
-    let run_cmd = fs::read_to_string(case.join("cmd")).expect("a case has a cmd file");
-    let run_words: Vec<&str> = run_cmd.split_whitespace().collect();
-    // The run gets the case's `env` file, as in the golden harness (a case may name a socket that does not exist).
-    let mut command = common::kachel();
-    command.args(&run_words).current_dir(&work);
-    common::case_env(&mut command, &work);
-    let run = command.output().expect("kachel runs");
-    let want_out = expected(case, "stdout", "");
+    let run = run_case(case, &work);
     let want_exit: i32 = expected(case, "exit", "0").trim().parse().expect("a numeric exit file");
     let got_out = String::from_utf8_lossy(&run.stdout).into_owned();
     if got_out != want_out {

@@ -7,6 +7,7 @@ mod builtins;
 mod color;
 pub mod json;
 mod map;
+mod material;
 mod math;
 pub mod re;
 mod str;
@@ -35,6 +36,7 @@ pub fn native_fn(native: Native) -> Option<NativeFn> {
         Native::Math(op) => Some(math::math_fn(op)),
         Native::Str(op) => Some(str::str_fn(op)),
         Native::Color(op) => Some(color::color_fn(op)),
+        Native::Material(op) => Some(material::material_fn(op)),
         Native::Array(op) => Some(array::array_fn(op)),
         Native::Map(op) => Some(map::map_fn(op)),
         Native::Re(op) => Some(re::re_fn(op)),

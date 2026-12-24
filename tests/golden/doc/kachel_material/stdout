@@ -1,0 +1,83 @@
+kachel/material: Material 3 color schemes: the colors of a shell for light and for dark, made from one color. A scheme is an ordinary
+record: change a role with `{roles with primary = #cba6f7}`, keep it in a `state`, encode it with `std/json`.
+
+enum Style
+  How a scheme follows its color: `TonalSpot` is calm and the usual choice, `Vibrant` is as colorful as it can be, `Content`
+  stays close to the color itself, and `Monochrome` has only grays.
+
+type Roles = {
+  The colors of a scheme by their role, with the names of Material 3. A role `on_x` is what is readable on `x`.
+
+  - `primary`: the main color, for what matters most: an active button, a selected workspace.
+  - `on_primary`: text and icons on `primary`.
+  - `primary_container`: a quieter ground of the main color, for a raised or selected area.
+  - `on_primary_container`: text and icons on `primary_container`.
+  - `primary_fixed`: a ground of the main color that is the same in light and dark.
+  - `primary_fixed_dim`: the stronger one of that.
+  - `on_primary_fixed`: text and icons on `primary_fixed` and `primary_fixed_dim`.
+  - `on_primary_fixed_variant`: quieter text there.
+  - `inverse_primary`: the main color on `inverse_surface`.
+  - `secondary`: the second color, for what matters less: filters, tags.
+  - `on_secondary`: text and icons on `secondary`.
+  - `secondary_container`: a quieter ground of the second color, for a tonal button or a selected entry.
+  - `on_secondary_container`: text and icons on `secondary_container`.
+  - `secondary_fixed`: a ground of the second color that is the same in light and dark.
+  - `secondary_fixed_dim`: the stronger one of that.
+  - `on_secondary_fixed`: text and icons on `secondary_fixed` and `secondary_fixed_dim`.
+  - `on_secondary_fixed_variant`: quieter text there.
+  - `tertiary`: an accent that stands out from the other two.
+  - `on_tertiary`: text and icons on `tertiary`.
+  - `tertiary_container`: a quieter ground of the accent.
+  - `on_tertiary_container`: text and icons on `tertiary_container`.
+  - `tertiary_fixed`: a ground of the accent that is the same in light and dark.
+  - `tertiary_fixed_dim`: the stronger one of that.
+  - `on_tertiary_fixed`: text and icons on `tertiary_fixed` and `tertiary_fixed_dim`.
+  - `on_tertiary_fixed_variant`: quieter text there.
+  - `error`: what is wrong or urgent.
+  - `on_error`: text and icons on `error`.
+  - `error_container`: a quieter ground of `error`.
+  - `on_error_container`: text and icons on `error_container`.
+  - `surface`: the ground of a bar, a panel or a window.
+  - `on_surface`: text and icons on every `surface` and `surface_container`.
+  - `on_surface_variant`: quieter text and icons there.
+  - `surface_dim`: the darkest `surface`.
+  - `surface_bright`: the brightest `surface`.
+  - `surface_container_lowest`: the area that stands out least from `surface`.
+  - `surface_container_low`: the next step.
+  - `surface_container`: the usual ground of an area on `surface`: a card, a menu.
+  - `surface_container_high`: the next step: a dialog.
+  - `surface_container_highest`: the area that stands out most: a text field.
+  - `surface_variant`: an older name for the ground of `surface_container_highest`.
+  - `surface_tint`: the color that tints a raised surface, as `primary`.
+  - `inverse_surface`: a ground that is the opposite of `surface`: a short message.
+  - `inverse_on_surface`: text on `inverse_surface`.
+  - `outline`: a border that must be seen: a text field.
+  - `outline_variant`: a quiet line: a divider.
+  - `background`: the ground behind everything, as `surface`.
+  - `on_background`: text and icons on `background`, as `on_surface`.
+  - `shadow`: the color of shadows.
+  - `scrim`: the color that dims what is behind a dialog; give it an opacity.
+
+type Scheme = {light: Roles, dark: Roles}
+  A scheme: its colors for light and for dark.
+
+fn from_color(color: Color, style: Style): Scheme
+  The scheme of a color in a style. The same color gives the same scheme every time; its opacity does not count.
+
+  ```kachel run
+  import "kachel/material"
+
+  pub fn main()
+    let scheme = material.from_color(#6750a4, material.TonalSpot)
+    print(scheme.light.primary)
+    print(scheme.dark.primary)
+    let mine = {scheme.dark with primary = #cba6f7}
+    print(mine.primary)
+  end
+  ```
+  ```output
+  #65558f
+  #cfbdfe
+  #cba6f7
+  ```
+

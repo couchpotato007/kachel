@@ -4,6 +4,7 @@
 import "std/color"
 import "std/math"
 import "std/time"
+import "kachel/material"
 
 fn text(input, p: {s: float, t: Vec4})
   let s = "gloss"
@@ -54,6 +55,12 @@ fn mixed(input, p: {s: float, t: Vec4})
   p.t * p.s
 end
 
+-- A call of `material.from_color` (ADR 0092) is a call of a native too: it cannot run on the GPU.
+fn picked(input, p: {s: float, t: Vec4})
+  let scheme = material.from_color(#6750a4, material.TonalSpot)
+  p.t * p.s
+end
+
 fn plain(x: float): float
   x * 2.0
 end
@@ -67,6 +74,7 @@ component Refused()
   Box { paint = [Shader(cycle, {s = 0.5, t = #38bdf8ff})] }
   Box { paint = [Shader(clock, {s = 0.5, t = #38bdf8ff})] }
   Box { paint = [Shader(mixed, {s = 0.5, t = #38bdf8ff})] }
+  Box { paint = [Shader(picked, {s = 0.5, t = #38bdf8ff})] }
 end
 
 test "outside a shader the same functions stay allowed"

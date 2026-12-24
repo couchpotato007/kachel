@@ -31,3 +31,13 @@ code. The standard library also has no function to change a `Color`.
 - `std/color` has `mix`, `opacity`, `lighter`, `darker` and `parse`; `parse` reads `#rrggbb` and `#rrggbbaa` only.
 - `mix` is premultiplied OKLab, as the gradients are; a transparent side gives no tint; the ends are exact.
 - `lighter` and `darker` move the OKLab lightness, reduce the chroma off-screen; a negative amount changes nothing.
+
+## Built (#226)
+- The library is `material-colors` 0.5.0 (one more dependency, `libm`; MIT or Apache-2.0), chosen over
+  `material-color-utils` 0.1.3 (about twenty dependencies): both give the same colors, in the 2021 version of the color
+  specification, which is the default of Google's library.
+- Compared with `@material/material-color-utilities` 0.4.0 (npm) in 3528 values (9 colors, 4 styles, light and dark,
+  49 roles), 4 differ: `on_primary_container` and `on_tertiary_container` of black in `Content`, white here and a middle
+  gray there.
+- The table is made by `crates/kachel-rt/reference/material.mjs`; the unit test compares 3524 of the values.
+- The stripped release binary grows by 0.19 MB (33.88 MB to 34.07 MB).
