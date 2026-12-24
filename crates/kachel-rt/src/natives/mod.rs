@@ -7,7 +7,7 @@ mod builtins;
 mod color;
 pub mod json;
 mod map;
-mod material;
+pub mod material;
 mod math;
 pub mod re;
 mod str;

@@ -1,7 +1,8 @@
 -- kachel/material (M10, ADR 0092): Material 3 color schemes. The colors are native (`kachel-rt/src/natives/material.rs`).
 
---- Material 3 color schemes: the colors of a shell for light and for dark, made from one color. A scheme is an ordinary
---- record: change a role with `{roles with primary = #cba6f7}`, keep it in a `state`, encode it with `std/json`.
+--- Material 3 color schemes: the colors of a shell for light and for dark, made from one color or a picture. A scheme
+--- is an ordinary record: change a role with `{roles with primary = #cba6f7}`, keep it in a `state`, encode it with
+--- `std/json`.
 
 --- How a scheme follows its color: `TonalSpot` is calm and the usual choice, `Vibrant` is as colorful as it can be, `Content`
 --- stays close to the color itself, and `Monochrome` has only grays.
@@ -138,6 +139,36 @@ pub type Scheme = {light: Roles, dark: Roles}
 --- ```
 pub fn from_color(color: Color, style: Style): Scheme
   scheme_raw(color, style_tag(style))
+end
+
+--- A source of the scheme that fits a picture (PNG, JPEG, WebP or SVG), in a style: `Pending` while the picture is read
+--- beside the program, then the scheme, or the reason why the picture cannot be used. A path is as in `Image`: relative
+--- to the project, absolute, or with `~/`. The picture is read once; another style does not read it again. A picture
+--- without a usable color, such as a gray one, gives grays.
+pub fn from_picture(path: string, style: Style): Async[Result[Scheme, string]]
+  let (phase, error, color) = picture_raw(path)
+  if phase == 0 then
+    Pending
+  elseif phase == 1 then
+    Done(Ok(of_picture(color, style)))
+  else
+    Done(Err(error))
+  end
+end
+
+--- An action: makes the scheme that fits a picture and calls `callback` with it as a handler, so that a program changes
+--- the picture and the colors together. As `from_picture` otherwise. Not allowed in a binding or `derived` value
+--- (E0510).
+pub fn load_picture(path: string, style: Style, callback: fn(Result[Scheme, string]) -> ()): ()
+  let answer = fn(error: string, color: Color)
+    callback(if error == "" then Ok(of_picture(color, style)) else Err(error) end)
+  end
+  load_picture_raw(path, answer)
+end
+
+--- The scheme of the color of a picture; transparent stands for a picture without a usable one.
+fn of_picture(color: Color, style: Style): Scheme
+  if color == #00000000 then from_color(#808080, Monochrome) else from_color(color, style) end
 end
 
 --- The tag of a style, for the native side (intrinsic signatures name no enums).

@@ -9,5 +9,5 @@ chrono = { workspace = true }
 chrono-tz = { workspace = true }
 kachel-std = { path = "../kachel-std" }
 regex = { workspace = true }
-material-colors = { version = "=0.5.0", default-features = false, features = ["libm"] }
+material-colors = { version = "=0.5.0", default-features = false, features = ["libm", "quantize"] }
 serde_json = { version = "1", features = ["preserve_order"] }

@@ -560,7 +560,8 @@ end
   `size` as decimals.
 - A string literal in `Image(...)` without interpolation is a fixed path: it is read when the program is checked, and a
   missing, unreadable or broken file is E0336 at the literal, with the reason. Any other string is a computed path: it is
-  read the first time the picture is drawn, from the project root or as an absolute path. A picture that cannot be read
+  read the first time the picture is drawn, from the project root, as an absolute path, or with `~/` below the
+  home directory (M10, ADR 0093). A picture that cannot be read
   draws nothing, and the scene shows its `state` as `failed`.
 - In a stack, two pictures of one path glide their `slice` into each other, as the lengths of other paints do; another
   path cross-fades. Under Reduce Motion the slice jumps.
@@ -702,5 +703,55 @@ end
 ```
 
 A theme does not have to use a scheme: it may write its own record of roles by hand, with names of its own.
+
+### Schemes from a picture
+
+`material.from_picture(path, style)` is a source (M10, ADR 0092): `Pending` while the picture is read, then `Ok` with
+the scheme of its color, or `Err` with the reason, as for `Image`: a missing, broken or text file. A path is as for
+`Image`: relative to the project, absolute, or with `~/`. The color is chosen from a small copy of the picture, with no
+side over 128 pixels, beside the program; the loop waits for it, so a headless run is deterministic. A picture is read
+once: another style of the same path gives its colors without a second read. A picture without a usable color, such as a
+gray one, gives `Monochrome`, which has grays.
+
+`material.load_picture(path, style, callback)` is an action: it calls `callback` once, with the same `Result`. A
+program that waits for it changes the picture and the colors together, and keeps both when the picture is broken (not
+allowed in a binding or `derived` value, E0510):
+
+```kachel check
+import "kachel/material"
+import "kachel/shell"
+
+component Bar()
+  state path = "photo.jpg"
+  state scheme = material.from_color(#5e81ac, material.TonalSpot)
+  state problem = ""
+  let change = fn(to: string, colors: material.Scheme)
+    path = to
+    scheme = colors
+    problem = ""
+  end
+  let refuse = fn(why: string) problem = why end
+  Row { gap = 8px, paint = [Fill(scheme.dark.surface)], color = scheme.dark.on_surface,
+    Box {
+      width = 50px, height = 30px, paint = [Image(path)],
+      on_click = fn()
+        material.load_picture("other.jpg", material.TonalSpot, fn(r)
+          match r
+            Ok(s) => change("other.jpg", s)
+            Err(e) => refuse(e)
+          end
+        end)
+      end,
+    },
+    Text { text = problem },
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o)
+    shell.bar({output = o.name, anchor = Top, height = 30px}, Bar {})
+  end)
+end
+```
 
 Reference: `kachel doc kachel/material`.

@@ -1,4 +1,4 @@
-kachel/material  Material 3 color schemes: the colors of a shell for light and for dark, made from one color.
+kachel/material  Material 3 color schemes: the colors of a shell for light and for dark, made from one color or a picture.
 kachel/niri      The niri compositor: outputs, workspaces, windows and the focus actions.
 kachel/palette   The Tailwind v3 palette as `Color` constants (ADR 0076).
 kachel/shell     The surfaces of a shell: bars on the outputs, anchored to an edge, and backgrounds behind the windows.

@@ -6,7 +6,9 @@ use kachel_std::MaterialOp;
 use material_colors::color::Rgb;
 use material_colors::dynamic_color::{DynamicScheme, Platform, SpecVersion, Variant};
 use material_colors::hct::Hct;
+use material_colors::quantize::{Quantizer, QuantizerCelebi};
 use material_colors::scheme::Scheme;
+use material_colors::score::Score;
 
 use crate::heap::boxed_new;
 use crate::natives::put_words;
@@ -108,6 +110,23 @@ unsafe extern "C" fn scheme(_ctx: *mut RtCtx, _tys: *const &'static TypeInfo, ar
     OK
 }
 
+/// The number of colors a picture is reduced to before one is chosen, as Google's library does.
+const CLUSTERS: usize = 128;
+
+/// The color of a picture that its scheme is made from: a frequent and colorful one. None when no color of the picture
+/// is colorful enough, as in a gray one. `pixels` are RGBA; those that are not opaque do not count.
+pub fn color_of_picture(pixels: &[u8]) -> Option<[u8; 3]> {
+    let opaque: Vec<Rgb> = pixels.chunks_exact(4).filter(|p| p[3] == 255).map(|p| Rgb::new(p[0], p[1], p[2])).collect();
+    if opaque.is_empty() {
+        return None;
+    }
+    // Black has no chroma, so it is never chosen: it stands for no color.
+    let none = Rgb::new(0, 0, 0);
+    let clusters = QuantizerCelebi::quantize(&opaque, CLUSTERS).color_to_count;
+    let chosen = Score::score(&clusters, None, Some(none), None)[0];
+    (chosen != none).then_some([chosen.red, chosen.green, chosen.blue])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -126,7 +145,7 @@ mod tests {
             let (seed, style, dark) = (line[0], line[1], line[2] == "dark");
             let tag = ["TonalSpot", "Vibrant", "Content", "Monochrome"].iter().position(|name| *name == style);
             let style_of_tag = variant(tag.expect("a known style") as u64);
-            let source = u32::from_str_radix(&seed[1..], 16).expect("a color");
+            let source = hex(seed);
             let ours = roles(Rgb::from_u32(source), style_of_tag, dark);
             for (name, theirs) in names.iter().zip(&line[3..]) {
                 // For black the reference has a middle gray on the black container; the port has white, which reads better.
@@ -141,5 +160,69 @@ mod tests {
             }
         }
         assert_eq!(compared, 9 * 4 * 2 * ROLES - 4);
+    }
+
+    /// The colors that Google's library chose (`reference/pictures.mjs`) for the pictures of `picture`.
+    const CHOSEN: &str = include_str!("../../reference/pictures.tsv");
+
+    /// A made-up picture of 96 x 96 pixels, of integers alone, as in `reference/pictures.mjs`.
+    fn picture(kind: &str) -> Vec<u8> {
+        let mut seed: u64 = 7;
+        let mut n = |k: u64| {
+            seed = (seed * 1_103_515 + 12_345) % 2_147_483_647;
+            (seed >> 8) % k
+        };
+        let mut pixels = Vec::new();
+        for y in 0..96u64 {
+            for x in 0..96u64 {
+                let color = match kind {
+                    "sky" => [40 + (y >> 1) + n(12), 90 + (y >> 1) + n(12), 190 - (y >> 2) + n(12)],
+                    "meadow" if y < 40 => [120 + n(20), 170 + n(20), 220 + n(20)],
+                    "meadow" => [50 + n(40), 120 + n(50), 30 + n(30)],
+                    "patches" => [[200, 40, 50], [40, 60, 180], [240, 200, 60], [90, 90, 90]]
+                        [(((x >> 4) + (y >> 4)) & 3) as usize]
+                        .map(|c| c + n(10)),
+                    "accent" if x > 80 && y > 80 => [230 + n(20), 60 + n(20), 120 + n(20)],
+                    "accent" => [40 + n(8); 3],
+                    "noise" => [n(256), n(256), n(256)],
+                    "flat" => [103, 80, 164],
+                    other => panic!("no picture {other}"),
+                };
+                pixels.extend(color.map(|c| c as u8));
+                pixels.push(255);
+            }
+        }
+        pixels
+    }
+
+    /// Google's library starts from random clusters and gives a slightly different color each time; ours always starts
+    /// alike.
+    #[test]
+    fn the_color_of_a_picture_agrees_with_the_reference() {
+        let mut compared = 0;
+        for line in CHOSEN.lines() {
+            let (kind, theirs) = line.split_once('\t').expect("a picture and its color");
+            let [r, g, b] = color_of_picture(&picture(kind)).expect("a usable color");
+            let (ours, theirs) = (Hct::new(Rgb::new(r, g, b)), Hct::new(Rgb::from_u32(hex(theirs))));
+            let hue = (ours.get_hue() - theirs.get_hue()).abs();
+            let off =
+                [hue.min(360.0 - hue), ours.get_chroma() - theirs.get_chroma(), ours.get_tone() - theirs.get_tone()];
+            assert!(off.iter().all(|d| d.abs() < 5.0), "{kind}: #{r:02x}{g:02x}{b:02x}, off by {off:?}");
+            assert_eq!(color_of_picture(&picture(kind)), Some([r, g, b]), "the same picture, the same color");
+            compared += 1;
+        }
+        assert_eq!(compared, 6);
+    }
+
+    fn hex(color: &str) -> u32 {
+        u32::from_str_radix(&color[1..], 16).expect("a color")
+    }
+
+    #[test]
+    fn a_picture_without_a_usable_color_has_none() {
+        assert_eq!(color_of_picture(&[]), None);
+        assert_eq!(color_of_picture(&[200, 30, 30, 128]), None, "pixels that are not opaque do not count");
+        let gray: Vec<u8> = (0..=255).flat_map(|v| [v, v, v, 255]).collect();
+        assert_eq!(color_of_picture(&gray), None);
     }
 }

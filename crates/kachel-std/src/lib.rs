@@ -11,6 +11,7 @@ pub enum Native {
     Str(StrOp),
     Color(ColorOp),
     Material(MaterialOp),
+    Picture(PictureOp),
     Array(ArrayOp),
     Map(MapOp),
     Json(JsonOp),
@@ -104,6 +105,15 @@ pub enum ShellOp {
     Bar,
     /// `each_output_raw(callback)`: calls the callback for every output, and again when one appears.
     EachOutput,
+}
+
+/// The operations of `kachel/material` that read a picture (ADR 0092). They run as services, beside the program.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PictureOp {
+    /// `picture_raw(path): (int, string, Color)`: a source of the color of a picture.
+    Color,
+    /// `load_picture_raw(path, callback)`: an action; the callback runs as a handler with the color of the picture.
+    Load,
 }
 
 /// The operations of `kachel/material` (ADR 0092).
@@ -457,6 +467,22 @@ pub const INTRINSICS: &[Intrinsic] = &[
         native: Native::Material(MaterialOp::Scheme),
         public: false,
         doc: "The scheme of a color in the style of the tag (0 TonalSpot, 1 Vibrant, 2 Content, 3 Monochrome); used by `from_color`.",
+    },
+    Intrinsic {
+        package: "kachel/material",
+        name: "picture_raw",
+        signature: "fn(string) -> (int, string, Color)",
+        native: Native::Picture(PictureOp::Color),
+        public: false,
+        doc: "The source of `from_picture`: 0 while the picture is read, 1 with its color (transparent if it has none that is usable), or 2 with the error.",
+    },
+    Intrinsic {
+        package: "kachel/material",
+        name: "load_picture_raw",
+        signature: "fn(string, fn(string, Color) -> ()) -> ()",
+        native: Native::Picture(PictureOp::Load),
+        public: false,
+        doc: "The action of `load_picture`: calls the callback with the error (empty if there is none) and the color as `picture_raw` gives it. Not allowed in a binding or `derived` value (E0510).",
     },
     Intrinsic {
         package: "kachel/niri",

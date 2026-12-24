@@ -18,6 +18,9 @@ pub use worker::{Done, ReadPath, Task, Worker};
 mod need;
 pub use need::Need;
 
+mod places;
+pub use places::Places;
+
 use resvg::{tiny_skia, usvg};
 
 /// A decoded picture: its size in pixels and its pixels as premultiplied RGBA8, row by row from the top left.
@@ -251,13 +254,34 @@ fn hash_of<T: Hash + ?Sized>(value: &T) -> u64 {
 /// absolute path as it is). The reason it cannot be used is the message: "the file is missing", the read error, or what
 /// `decode` says.
 pub fn read(root: &Path, path: &str) -> Result<Source, String> {
-    decode(&read_bytes(root, path)?)
+    decode(&read_bytes(&root.join(path))?)
 }
 
-/// `read` for a picture that is shown as `need` says, with its mip levels: one that is much too large is kept as the
+/// The pixels (premultiplied RGBA) of a small copy of the picture in `file`, no side longer than `side`: enough to tell
+/// its colors. The error is as for `read`.
+pub fn read_small(file: &Path, side: u32) -> Result<Vec<u8>, String> {
+    match decode_unhashed(&read_bytes(file)?)? {
+        Source::Raster(picture) => {
+            let picture = Arc::try_unwrap(picture).unwrap_or_else(|shared| (*shared).clone());
+            let (mut w, mut h, mut pixels) = (picture.width, picture.height, picture.pixels);
+            while w.max(h) > side {
+                (w, h, pixels) = halved(w, h, &pixels);
+            }
+            Ok(pixels)
+        }
+        Source::Vector(vector) => {
+            let scale = side as f32 / vector.width.max(vector.height);
+            let at = |length: f32| ((length * scale).round() as u32).clamp(1, side);
+            let small = vector.raster(at(vector.width), at(vector.height));
+            small.map(|picture| picture.pixels).ok_or_else(|| "the SVG cannot be drawn".to_string())
+        }
+    }
+}
+
+/// `read` of `file` for a picture that is shown as `need` says, with its mip levels: one that is much too large is kept as the
 /// smallest of its mip levels that is enough, so it is drawn as the whole picture would be.
-pub(crate) fn read_for(root: &Path, path: &str, need: Need) -> Result<Source, String> {
-    let mut source = decode_unhashed(&read_bytes(root, path)?)?;
+pub(crate) fn read_for(file: &Path, need: Need) -> Result<Source, String> {
+    let mut source = decode_unhashed(&read_bytes(file)?)?;
     // The picture was just decoded, so nothing else holds it.
     if let Source::Raster(picture) = &mut source {
         if let Some(made) = Arc::get_mut(picture) {
@@ -275,8 +299,8 @@ pub(crate) fn read_for(root: &Path, path: &str, need: Need) -> Result<Source, St
     Ok(source)
 }
 
-fn read_bytes(root: &Path, path: &str) -> Result<Vec<u8>, String> {
-    let file = std::fs::File::open(root.join(path)).map_err(|e| match e.kind() {
+fn read_bytes(file: &Path) -> Result<Vec<u8>, String> {
+    let file = std::fs::File::open(file).map_err(|e| match e.kind() {
         io::ErrorKind::NotFound => "the file is missing".to_string(),
         _ => format!("the file cannot be read: {e}"),
     })?;
@@ -353,7 +377,7 @@ struct Asked {
 /// and the result is taken with `take_loaded`, which the program makes after the worker wakes its loop. In a shell the
 /// read waits until a frame has said how large the picture is shown (`need`, ADR 0091).
 pub struct Images {
-    root: PathBuf,
+    places: Places,
     /// The largest side of a texture the device has, once the render side knows it (`set_texture_limit`).
     texture_limit: Option<u32>,
     pictures: HashMap<String, State>,
@@ -381,7 +405,7 @@ impl Images {
     pub fn new(root: PathBuf, fixed: &BTreeMap<String, Source>) -> Images {
         let pictures = fixed.iter().map(|(path, source)| (path.clone(), State::Ready(source.clone()))).collect();
         Images {
-            root,
+            places: Places::of(root),
             texture_limit: None,
             pictures,
             fixed: fixed.clone(),
@@ -391,6 +415,11 @@ impl Images {
             by_need: false,
             needs: HashMap::new(),
         }
+    }
+
+    /// The places of a run, whose files may be fakes.
+    pub fn set_places(&mut self, places: Places) {
+        self.places = places;
     }
 
     /// From now on a computed picture is read when `need` says how large it is shown, not when it is first asked for.
@@ -449,7 +478,12 @@ impl Images {
         self.reads += 1;
         self.asked.insert(path.to_string(), Asked { number: self.reads, again: false });
         let need = self.needs.get(path).copied().unwrap_or(Need::WHOLE);
-        self.worker.request(ReadPath { root: self.root.clone(), path: path.to_string(), need, number: self.reads });
+        self.worker.request(ReadPath {
+            file: self.places.file(path),
+            path: path.to_string(),
+            need,
+            number: self.reads,
+        });
     }
 
     /// Reads the file of the computed `path` again, as its file changed (M7-12). A picture that is shown stays shown
@@ -497,9 +531,14 @@ impl Images {
         loaded
     }
 
-    /// The root of the project: the computed paths are relative to it, unless they are absolute.
+    /// The file of the computed picture at `path`.
+    pub fn file(&self, path: &str) -> PathBuf {
+        self.places.file(path)
+    }
+
+    /// The root of the project.
     pub fn root(&self) -> &Path {
-        &self.root
+        &self.places.root
     }
 
     /// The fixed paths, as written in the program.
@@ -1087,6 +1126,37 @@ mod tests {
     fn a_raster_of_an_svg_is_premultiplied_and_keeps_transparency() {
         let bytes = br#"<svg xmlns="http://www.w3.org/2000/svg" width="2" height="1"><rect width="1" height="1" fill="red"/></svg>"#;
         assert_eq!(vector(bytes).raster(2, 1).expect("a picture").pixels, [255, 0, 0, 255, 0, 0, 0, 0]);
+    }
+
+    /// `read_small` halves a picture until no side is longer than the side asked for: 300 x 100 gives 75 x 25 (kachel/material).
+    #[test]
+    fn read_small_halves_a_large_picture_until_its_longest_side_fits() {
+        let dir = Dir::new("read-small-large");
+        let file = dir.0.join("wide.png");
+        let pixels = [200u8, 100, 50].repeat(300 * 100);
+        std::fs::write(&file, plain(300, 100, png::ColorType::Rgb, png::BitDepth::Eight, &pixels)).expect("a file");
+        let small = read_small(&file, 128).expect("a picture");
+        assert_eq!(small.len(), 75 * 25 * 4, "300 x 100 is halved twice, to 75 x 25 pixels");
+    }
+
+    /// `read_small` keeps a picture that is small already.
+    #[test]
+    fn read_small_keeps_a_small_picture_as_it_is() {
+        let dir = Dir::new("read-small-small");
+        let file = dir.0.join("small.png");
+        let pixels = [9u8, 8, 7].repeat(16 * 16);
+        std::fs::write(&file, plain(16, 16, png::ColorType::Rgb, png::BitDepth::Eight, &pixels)).expect("a file");
+        assert_eq!(read_small(&file, 128).expect("a picture").len(), 16 * 16 * 4);
+    }
+
+    /// `read_small` draws an SVG so that its longest side is the side asked for: 200 x 100 becomes 64 x 32.
+    #[test]
+    fn read_small_draws_an_svg_with_its_longest_side_at_the_side() {
+        let dir = Dir::new("read-small-svg");
+        let file = dir.0.join("wide.svg");
+        let bytes = br#"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100"><rect width="200" height="100" fill="red"/></svg>"#;
+        std::fs::write(&file, bytes).expect("a file");
+        assert_eq!(read_small(&file, 64).expect("a picture").len(), 64 * 32 * 4);
     }
 
     /// An `<image>` of an SVG reads no file: a PNG on the disk, named by its absolute path, is not drawn.

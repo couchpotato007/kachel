@@ -250,9 +250,9 @@ pub struct Done {
     pub result: Result<Source, String>,
 }
 
-/// A computed `Image` path read by the worker: relative to the project root, or absolute.
+/// A computed `Image` path read by the worker: the file, and the path as the program wrote it.
 pub struct ReadPath {
-    pub root: PathBuf,
+    pub file: PathBuf,
     pub path: String,
     /// How large the picture is shown.
     pub need: Need,
@@ -264,7 +264,7 @@ impl Task for ReadPath {
     type Output = Done;
 
     fn run(&self) -> Done {
-        Done { path: self.path.clone(), number: self.number, result: read_for(&self.root, &self.path, self.need) }
+        Done { path: self.path.clone(), number: self.number, result: read_for(&self.file, self.need) }
     }
 
     fn failed(&self, _reason: String) -> Done {
@@ -353,7 +353,7 @@ mod tests {
     }
 
     fn read_of(root: &std::path::Path, path: &str) -> ReadPath {
-        ReadPath { root: root.to_path_buf(), path: path.to_string(), need: Need::WHOLE, number: 0 }
+        ReadPath { file: root.join(path), path: path.to_string(), need: Need::WHOLE, number: 0 }
     }
 
     /// The file asked for is read on the worker: its picture is posted, the loop is woken once, and no job is in flight

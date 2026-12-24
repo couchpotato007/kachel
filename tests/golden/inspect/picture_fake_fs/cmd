@@ -1,0 +1,1 @@
+run --headless --inspect-socket {socket} --fake fs=disk --fake time=clock.json main.kl

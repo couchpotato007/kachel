@@ -219,6 +219,133 @@ fn a_held_up_picture_does_not_hold_up_the_inspector_or_a_handler() {
     }
 }
 
+/// A source of `kachel/material` whose picture is a FIFO that nothing writes at first (ADR 0092). `go` closes the
+/// branch that holds the source.
+const HELD_SOURCE: &str = r#"import "kachel/material"
+import "kachel/shell"
+
+fn say(r: Result[material.Scheme, string]): string
+  match r
+    Ok(s) => "{s.light.primary} {s.dark.primary}"
+    Err(e) => "err: {e}"
+  end
+end
+
+fn see(path: string): string
+  match material.from_picture(path, material.TonalSpot)
+    Pending => "pending"
+    Done(r) => say(r)
+  end
+end
+
+component Held()
+  Text { id = "held", text = see("held.png") }
+end
+
+component Host()
+  state open = true
+  Column {
+    Text { id = "go", text = "close", on_click = fn() open = false end },
+    if open then Held {} end,
+  }
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 40px}, Host {})
+end
+"#;
+
+/// The 16 x 16 PNG of one color (#6750a4) that the FIFO of the sources gets: the golden case
+/// `inspect/material_picture`.
+const SOLID_PNG: &[u8] = include_bytes!("../../../tests/golden/inspect/material_picture/solid.png");
+
+/// The scheme of `SOLID_PNG` in TonalSpot, light and dark.
+const SCHEME_OF_PICTURE: &str = "#65558f #cfbdfe";
+
+/// M10, ADR 0092: a source of `kachel/material` is `Pending` while its picture is held up, and shows its scheme once
+/// the file is written; the inspector answers meanwhile.
+#[test]
+fn a_source_of_a_held_up_picture_is_pending_until_its_file_is_written() {
+    for backend in BACKENDS {
+        let dir = scratch(&format!("held-source-{backend}"));
+        let fifo = dir.join("held.png");
+        let made = std::process::Command::new("mkfifo").arg(&fifo).status().expect("mkfifo runs");
+        assert!(made.success(), "{backend}: the FIFO is made");
+        let shell = Shell::start(&dir, HELD_SOURCE, backend);
+
+        let tree = stdout(&shell.inspect(&["tree", "--json"]));
+        assert!(tree.contains("\"text\":\"pending\""), "{backend}: the source is pending: {tree}");
+
+        let mut file = fs::OpenOptions::new().write(true).open(&fifo).expect("the worker reads the FIFO");
+        file.write_all(SOLID_PNG).expect("the picture is written");
+        drop(file);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let tree = stdout(&shell.inspect(&["tree", "--json"]));
+            if tree.contains(SCHEME_OF_PICTURE) {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "{backend}: the source shows its scheme once the file is written: {tree}"
+            );
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert!(!shell.stderr().contains("E0"), "{backend}: no error is reported: {}", shell.stderr());
+    }
+}
+
+/// M10, ADR 0092: a wait does not end while a picture of a source is held up, and gives up with E0035 meanwhile. Once
+/// the file is written the wait answers.
+#[test]
+fn a_wait_does_not_end_while_a_picture_of_a_source_is_held_up() {
+    for backend in BACKENDS {
+        let dir = scratch(&format!("held-wait-{backend}"));
+        let fifo = dir.join("held.png");
+        let made = std::process::Command::new("mkfifo").arg(&fifo).status().expect("mkfifo runs");
+        assert!(made.success(), "{backend}: the FIFO is made");
+        let shell = Shell::start(&dir, HELD_SOURCE, backend);
+
+        let waited = shell.inspect(&["wait", "timeout=300"]);
+        assert!(!waited.status.success(), "{backend}: a held picture keeps the shell busy");
+        assert!(stderr_of(&waited).contains("E0035"), "{backend}: {}", stderr_of(&waited));
+
+        let mut file = fs::OpenOptions::new().write(true).open(&fifo).expect("the worker reads the FIFO");
+        file.write_all(SOLID_PNG).expect("the picture is written");
+        drop(file);
+        let waited = shell.inspect(&["wait", "timeout=5000"]);
+        assert!(
+            waited.status.success(),
+            "{backend}: the wait answers once the file is written: {}",
+            stderr_of(&waited)
+        );
+        let tree = stdout(&shell.inspect(&["tree", "--json"]));
+        assert!(tree.contains(SCHEME_OF_PICTURE), "{backend}: the scheme is there: {tree}");
+    }
+}
+
+/// M10, ADR 0092: a source whose component leaves while its picture is held up leaves nothing behind: nothing waits for
+/// the picture any more, and the shell goes on. The component owns the source (SPEC 9.1), not the branch it is in.
+#[test]
+fn a_source_whose_component_leaves_before_its_picture_answers_leaves_nothing_behind() {
+    for backend in BACKENDS {
+        let dir = scratch(&format!("held-closed-{backend}"));
+        let fifo = dir.join("held.png");
+        let made = std::process::Command::new("mkfifo").arg(&fifo).status().expect("mkfifo runs");
+        assert!(made.success(), "{backend}: the FIFO is made");
+        let shell = Shell::start(&dir, HELD_SOURCE, backend);
+        let tree = stdout(&shell.inspect(&["tree", "--json"]));
+        assert!(tree.contains("\"text\":\"pending\""), "{backend}: the source is pending: {tree}");
+
+        let clicked = shell.inspect(&["click", "surface=bar-HEADLESS-1", "node=0/0/0"]);
+        assert!(clicked.status.success(), "{backend}: {}", stderr_of(&clicked));
+        let tree = stdout(&shell.inspect(&["tree", "--json"]));
+        assert!(!tree.contains("\"id\":\"held\""), "{backend}: the component is gone: {tree}");
+        let waited = shell.inspect(&["wait", "timeout=5000"]);
+        assert!(waited.status.success(), "{backend}: nothing waits for the closed source: {}", stderr_of(&waited));
+    }
+}
+
 /// Four pictures of one FIFO and a shader, in a bar on the real clock (ADR 0091). `fade`, `grow` and `other` have a
 /// picture of their own and wait for it; `plain` has only a child with one, so it glides at once. `same` is the shader
 /// of `grow`.

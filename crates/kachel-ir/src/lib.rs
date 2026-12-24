@@ -13,6 +13,7 @@ mod mono;
 mod niri;
 mod niri_socket;
 pub mod nodes;
+mod picture;
 mod proc;
 pub mod services;
 mod shell;

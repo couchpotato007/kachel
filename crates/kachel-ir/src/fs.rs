@@ -82,6 +82,12 @@ impl Files {
         self.fake.as_ref()
     }
 
+    /// Where the paths of the pictures of the project at `root` are.
+    pub fn places(&self, root: &Path) -> kachel_image::Places {
+        let home = PathBuf::from(self.dir(UserDir::Home));
+        kachel_image::Places { root: root.to_path_buf(), home, disk: self.fake.as_ref().map(|fake| fake.dir.clone()) }
+    }
+
     /// The path of a directory of the user, without a slash at the end.
     pub fn dir(&self, dir: UserDir) -> String {
         let home = match &self.fake {

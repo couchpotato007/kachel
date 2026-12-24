@@ -843,9 +843,10 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         Begun::Answer(response(id, outcome))
     }
 
-    /// Whether the shell is idle (#122): no surface's motion runs, and no timer of the program is due within `FRAME_MS`.
+    /// Whether the shell is idle (#122): no surface's motion runs, no picture is read, and no timer of the program is
+    /// due within `FRAME_MS`.
     fn is_idle(&mut self) -> bool {
-        if self.is(Question::Moving) || self.tree.images_loading() {
+        if self.is(Question::Moving) || self.tree.images_loading() || self.tree.runtime().colors_loading() {
             return false;
         }
         // A shader that reads the time keeps a frame timer, which is no motion: it does not keep the shell busy

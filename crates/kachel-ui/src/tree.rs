@@ -199,6 +199,7 @@ impl<'s, 'a> Tree<'s, 'a> {
         // The pictures of computed paths are read on the worker, which keeps the loop busy and wakes it (#177).
         let (jobs, wake) = runtime.background();
         assets.images.borrow_mut().connect(jobs, wake);
+        assets.images.borrow_mut().set_places(runtime.picture_places());
         let packages = package_scopes(runtime.session_ref());
         Tree {
             runtime,
@@ -733,6 +734,11 @@ impl<'s, 'a> Tree<'s, 'a> {
     /// The fixed picture paths of the program, as written (M7-12).
     pub fn fixed_picture_paths(&self) -> Vec<String> {
         self.assets.images.borrow().fixed_paths().map(str::to_string).collect()
+    }
+
+    /// The file of the computed picture at `path` (as written).
+    pub fn picture_file(&self, path: &str) -> std::path::PathBuf {
+        self.assets.images.borrow().file(path)
     }
 
     /// The computed picture paths held, as written: the directories of their files are watched (M7-12).

@@ -50,10 +50,10 @@ of `examples/bar`: its `cmd` starts the shell, its `steps` file runs one request
 - `settle` does not wait for a shader that reads `in.time`: it ends with that shader on screen, drawn at the time of the clock
   (ADR 0079, #172).
   Both are refused with E0014 on a real clock (a shell started without `--fake time=FILE`).
-- `wait [timeout=MS]`: answers `{"waited": ms}` once the shell is idle, i.e. no surface's motion runs and no timer of the
-  program is due within a frame. On a real clock the answer comes when the shell is idle, while other requests keep being
-  answered. After `timeout` (5000 ms by default) without idle it is E0035 (`kachel explain E0035`): a repeating timer or an
-  endless animation keeps the shell busy.
+- `wait [timeout=MS]`: answers `{"waited": ms}` once the shell is idle, i.e. no surface's motion runs, no picture or its
+  colors are read, and no timer of the program is due within a frame. On a real clock the answer comes when the shell is
+  idle, while other requests keep being answered. After `timeout` (5000 ms by default) without idle it is E0035
+  (`kachel explain E0035`): a repeating timer or an endless animation keeps the shell busy.
 - `logs [since=N]`: the last 1000 entries of the run, each as `out: text` (what the program prints) or `err: text` (the
   warnings, errors and panic reports on stderr). `--json` gives `seq`, `time` (the run's clock in ms), `stream`, `text`,
   and `next`: pass `next` as `since` next time to get only the new entries.

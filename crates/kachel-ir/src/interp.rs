@@ -13,7 +13,7 @@ use crate::{
 use kachel_diag::Span;
 use kachel_rt::subst::{self, Subst};
 use kachel_rt::{self as rt, value_ops, NativeFn, OutOfBounds, Owned, RtCtx, Step, TypeInfo, OK, PANIC};
-use kachel_std::{FsOp, NiriOp, ProcOp, ShellOp, TimeOp};
+use kachel_std::{FsOp, NiriOp, PictureOp, ProcOp, ShellOp, TimeOp};
 use serde::Serialize;
 use std::borrow::Cow;
 use std::cell::RefCell;
@@ -1255,6 +1255,7 @@ impl<'a> Machine<'a> {
                 Native::Time(op) => self.time_op(*op, words, e.span)?,
                 Native::Proc(op) => self.proc_op(*op, words, e.span)?,
                 Native::Fs(op) => self.fs_op(*op, words, e.span)?,
+                Native::Picture(op) => self.picture_op(*op, words, e.span)?,
                 Native::Niri(op) => self.niri_native(*op, words, e.span)?,
                 Native::Shell(op) => self.shell_op(*op, words, e.span)?,
             };
@@ -1743,6 +1744,12 @@ impl<'a> Machine<'a> {
     fn fs_op(&mut self, op: FsOp, args: Vec<Owned>, span: Span) -> Result<Owned, Flow> {
         let caller = self.caller();
         services::fs_op(self, caller, op, args, span).map_err(panic_flow)
+    }
+
+    /// The pictures of `kachel/material` (ADR 0092), called by `eval_native` (`services::picture_op`).
+    fn picture_op(&mut self, op: PictureOp, args: Vec<Owned>, span: Span) -> Result<Owned, Flow> {
+        let caller = self.caller();
+        services::picture_op(self, caller, op, args, span).map_err(panic_flow)
     }
 
     /// The operations of `std/proc` (SPEC 9.3), called by `eval_native` (`services::proc_op`).
