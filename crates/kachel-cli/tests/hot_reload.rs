@@ -868,6 +868,7 @@ fn a_reload_of_one_file_of_the_example_bar_is_fast(backend: &str) {
     fs::write(dir.join("calendar.kl"), EXAMPLE_CALENDAR).expect("calendar.kl is written");
     fs::write(dir.join("pill.png"), EXAMPLE_PILL).expect("pill.png is written");
     write_example_packages(&dir);
+    write_wallpaper_package(&dir, EXAMPLE_WALLPAPER);
     fs::write(dir.join("photo.jpg"), BASELINE_JPEG).expect("photo.jpg is written");
     // The clock is in `Kachel Mono` (M7-13): its faces are the bar's `fonts/`.
     fs::create_dir_all(dir.join("fonts")).expect("the fonts directory is made");
@@ -902,6 +903,7 @@ fn a_reload_compiles_only_what_the_edit_changes(backend: &str) {
     fs::write(dir.join("calendar.kl"), EXAMPLE_CALENDAR).expect("calendar.kl is written");
     fs::write(dir.join("pill.png"), EXAMPLE_PILL).expect("pill.png is written");
     write_example_packages(&dir);
+    write_wallpaper_package(&dir, EXAMPLE_WALLPAPER);
     fs::write(dir.join("photo.jpg"), BASELINE_JPEG).expect("photo.jpg is written");
     let shell = Shell::start(&dir, EXAMPLE_MAIN, backend);
     assert_eq!(shell.status()["compiled"], Json::Null, "no reload has run yet");
@@ -1585,6 +1587,8 @@ on_both_backends!(
     a_package_state_is_reset_when_it_is_renamed,
     a_root_package_state_survives_an_edit_and_its_readers_show_it,
     fs_sources_follow_real_files,
+    the_picker_follows_its_directory,
+    the_picker_without_a_background_changes_the_colors,
 );
 
 /// The program of the `std/fs` sources on the real files of the home directory (ADR 0093): the text of `~/note` and the
@@ -1678,4 +1682,126 @@ fn fs_sources_follow_real_files(backend: &str) {
     std::thread::sleep(Duration::from_secs(1));
     let used = cpu_ticks(pid) - before;
     assert!(used <= 2, "{backend}: the idle shell used {used} clock ticks in 1 s");
+}
+
+/// The picker of the example bar and its wallpaper package (M10-14, ADR 0091): the scratch copy has them beside the
+/// other files of the bar (the root package takes every file of its directory, the package `wallpaper` its own
+/// directory).
+const EXAMPLE_PICKER: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/bar/picker.kl"));
+const EXAMPLE_WALLPAPER: &str =
+    include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/bar/wallpaper/wallpaper.kl"));
+
+/// The picker and the wallpaper package of the example bar in the scratch directory `dir`, with `wallpaper_kl` as the
+/// file of the package. The example `main.kl` needs them.
+fn write_wallpaper_package(dir: &Path, wallpaper_kl: &str) {
+    fs::write(dir.join("picker.kl"), EXAMPLE_PICKER).expect("picker.kl is written");
+    fs::create_dir_all(dir.join("wallpaper")).expect("the wallpaper directory is made");
+    fs::write(dir.join("wallpaper").join("wallpaper.kl"), wallpaper_kl).expect("wallpaper.kl is written");
+}
+
+/// The example bar in the scratch directory `dir`, with `wallpaper_kl` as the file of the wallpaper package.
+fn write_picker_bar(dir: &Path, wallpaper_kl: &str) {
+    fs::write(dir.join("bar.kl"), EXAMPLE_BAR).expect("bar.kl is written");
+    fs::write(dir.join("calendar.kl"), EXAMPLE_CALENDAR).expect("calendar.kl is written");
+    fs::write(dir.join("pill.png"), EXAMPLE_PILL).expect("pill.png is written");
+    write_example_packages(dir);
+    write_wallpaper_package(dir, wallpaper_kl);
+    // The photo demo of the bar and the clock's font (`Kachel Mono`) are files of the project too.
+    fs::write(dir.join("photo.jpg"), BASELINE_JPEG).expect("photo.jpg is written");
+    fs::create_dir_all(dir.join("fonts")).expect("the fonts directory is made");
+    let example_fonts = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/bar/fonts");
+    for file in ["KachelMono-Regular.ttf", "KachelMono-Bold.ttf", "LICENSE-DejaVu.txt"] {
+        fs::copy(example_fonts.join(file), dir.join("fonts").join(file)).expect("a font of the bar is copied");
+    }
+}
+
+/// The environment of a run whose `HOME` is `home`: the real home and its `XDG_*` directories are not touched.
+fn home_env(home: &Path, xdg: &Path) -> [(&'static str, String); 4] {
+    let text = |path: &Path| path.to_str().expect("a UTF-8 path").to_string();
+    [("HOME", text(home)), ("XDG_STATE_HOME", text(xdg)), ("XDG_CONFIG_HOME", text(xdg)), ("XDG_CACHE_HOME", text(xdg))]
+}
+
+/// Clicks the wallpaper button of the example bar on HEADLESS-1 (node 0/0/1/0/0): the picker opens.
+fn open_picker(shell: &Shell) {
+    let out = inspect_cli(&shell.socket, &["click", "surface=bar-HEADLESS-1", "node=0/0/1/0/0"]);
+    assert!(out.status.success(), "the picker opens: {}", stderr_of(&out));
+}
+
+/// The ids of the nodes of the tree, the nodes of every surface included.
+fn collect_ids(node: &Json, out: &mut Vec<String>) {
+    if let Some(id) = node["id"].as_str() {
+        out.push(id.to_string());
+    }
+    for child in node["children"].as_array().into_iter().flatten() {
+        collect_ids(child, out);
+    }
+}
+
+/// Whether a node with `id` is in the tree of some surface.
+fn has_node(shell: &Shell, id: &str) -> bool {
+    let tree = shell.call("tree", json!({}));
+    let mut ids = Vec::new();
+    for scene in tree["surfaces"].as_object().into_iter().flat_map(|s| s.values()) {
+        collect_ids(&scene["root"], &mut ids);
+    }
+    ids.iter().any(|shown| shown == id)
+}
+
+/// The names of the surfaces in the tree.
+fn surface_names(shell: &Shell) -> Vec<String> {
+    let tree = shell.call("tree", json!({}));
+    tree["surfaces"].as_object().into_iter().flat_map(|s| s.keys().cloned()).collect()
+}
+
+/// The wallpaper picker follows its directory (M10-14, ADR 0091): with no directory the panel says so, an empty one
+/// gets the other hint, a picture added to it is a thumbnail, and a removed picture is gone again. The run's `HOME` is
+/// the scratch directory.
+fn the_picker_follows_its_directory(backend: &str) {
+    let dir = scratch("picker", backend);
+    write_picker_bar(&dir, EXAMPLE_WALLPAPER);
+    let home = dir.join("home");
+    fs::create_dir_all(&home).expect("the home directory");
+    let env = home_env(&home, &dir.join("xdg"));
+    let env: Vec<(&str, &str)> = env.iter().map(|(name, value)| (*name, value.as_str())).collect();
+    let shell = Shell::start_env(&dir, EXAMPLE_MAIN, backend, &[], false, &env);
+
+    open_picker(&shell);
+    within_2_seconds("the picker says there is no directory", || has_text(&shell, "there is no such directory yet"));
+    let pictures = home.join("Pictures").join("Wallpapers");
+    fs::create_dir_all(&pictures).expect("the directory of the pictures");
+    within_2_seconds("the picker says the directory has no pictures", || {
+        has_text(&shell, "it has no JPEG, PNG or WebP yet")
+    });
+    fs::write(pictures.join("a.png"), OK_PICTURE).expect("the picture is written");
+    within_2_seconds("a picture of the directory is a thumbnail", || has_node(&shell, "thumbnail-a.png"));
+    fs::remove_file(pictures.join("a.png")).expect("the picture is removed");
+    within_2_seconds("the removed picture is gone", || !has_node(&shell, "thumbnail-a.png"));
+}
+
+/// Without a background (`wallpaper.enabled` is false, for users of another wallpaper program) no `background-*`
+/// surface is made, and a choice changes the colors only (M10-14, ADR 0091).
+fn the_picker_without_a_background_changes_the_colors(backend: &str) {
+    let dir = scratch("picker-off", backend);
+    let disabled = EXAMPLE_WALLPAPER.replace("pub let enabled: bool = true", "pub let enabled: bool = false");
+    assert_ne!(disabled, EXAMPLE_WALLPAPER, "the example wallpaper is enabled");
+    write_picker_bar(&dir, &disabled);
+    let home = dir.join("home");
+    let pictures = home.join("Pictures").join("Wallpapers");
+    fs::create_dir_all(&pictures).expect("the directory of the pictures");
+    fs::write(pictures.join("a.png"), OK_PICTURE).expect("the picture is written");
+    let env = home_env(&home, &dir.join("xdg"));
+    let env: Vec<(&str, &str)> = env.iter().map(|(name, value)| (*name, value.as_str())).collect();
+    let shell = Shell::start_env(&dir, EXAMPLE_MAIN, backend, &[], false, &env);
+
+    open_picker(&shell);
+    within_2_seconds("the thumbnail is shown", || has_node(&shell, "thumbnail-a.png"));
+    let backgrounds: Vec<String> =
+        surface_names(&shell).into_iter().filter(|name| name.starts_with("background-")).collect();
+    assert!(backgrounds.is_empty(), "{backend}: no background is made: {backgrounds:?}");
+
+    let out = inspect_cli(&shell.socket, &["click", "surface=panel-1", "node=0/0/1/0/0/0/0"]);
+    assert!(out.status.success(), "{backend}: the picture is chosen: {}", stderr_of(&out));
+    within_2_seconds("the colors are those of the picture", || shell.state("theme", "source") == json!("Material"));
+    let layers = shell.state("wallpaper", "layers");
+    assert_eq!(layers.as_array().map(Vec::len), Some(1), "{backend}: the choice is held: {layers}");
 }

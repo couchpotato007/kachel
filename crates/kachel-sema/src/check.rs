@@ -3231,6 +3231,11 @@ impl<'a> Checker<'a> {
                     PropTy::Handler => Ty::Fn(Vec::new(), Box::new(Ty::Unit)),
                     PropTy::KeyHandler => Ty::Fn(vec![elements::key_record_ty()], Box::new(Ty::Bool)),
                     PropTy::HoverHandler => Ty::Fn(vec![Ty::Bool], Box::new(Ty::Unit)),
+                    PropTy::LoadHandler => {
+                        let en = self.prelude_enum("Result").expect("the prelude declares `Result`");
+                        let result = Ty::Enum { id: en.global, name: en.name.clone(), args: vec![Ty::Unit, Ty::Str] };
+                        Ty::Fn(vec![result], Box::new(Ty::Unit))
+                    }
                     PropTy::Enum(name) => {
                         let en = self.prelude_enum(name).expect("the prelude declares the enum of a built-in prop");
                         Ty::Enum { id: en.global, name: en.name.clone(), args: Vec::new() }

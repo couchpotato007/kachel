@@ -9,8 +9,8 @@ use std::path::{Component, Path, PathBuf};
 use std::rc::Rc;
 
 use kachel_ir::{
-    owned_bool, owned_record, owned_str, FileEvent, FnId, Owned, Panic, Program, Runtime, SurfaceEvent, SurfaceRequest,
-    ROOT_OWNER,
+    load_argument, owned_bool, owned_record, owned_str, FileEvent, FnId, Owned, Panic, Program, Runtime, SurfaceEvent,
+    SurfaceRequest, ROOT_OWNER,
 };
 use kachel_render::{Frame, RenderError};
 use serde_json::{json, Value as Json};
@@ -116,6 +116,9 @@ fn key_record(press: &KeyPress) -> Owned {
         (Rc::from("text"), owned_str(&press.text)),
     ])
 }
+
+/// How often a frame looks for `on_load` handlers, as one may show another picture that is ready.
+const LOAD_ROUNDS: usize = 16;
 
 impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
     /// A shell of `program` on `runtime`, presented on `backend` from the thread of the program.
@@ -300,7 +303,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
     /// drawn before the next thing runs, so that the inspector sees the same pictures on every run. The colors of
     /// `kachel/material` are waited for as well (ADR 0092). A picture that the
     /// texture size changed is drawn too. A real clock does not wait.
-    fn await_pictures(&mut self) {
+    pub(crate) fn await_pictures(&mut self) {
         if !self.tree.runtime().is_fake() {
             return;
         }
@@ -510,9 +513,30 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
                 self.apply_texture_limit(limit);
             }
         }
+        self.tell_loaded();
         self.commit();
         self.render.frame();
         self.receive();
+    }
+
+    /// Calls the `on_load` handlers whose pictures are ready or failed (ADR 0091), before the frame that shows the pictures: what
+    /// a handler changes is in the same frame. A handler may show another picture that is there already, so it is looked again,
+    /// but not without end.
+    fn tell_loaded(&mut self) {
+        for _ in 0..LOAD_ROUNDS {
+            let due = self.tree.loads_due();
+            if due.is_empty() {
+                return;
+            }
+            for (birth, handler, outcome) in due {
+                if self.tree.lives(birth) {
+                    let outcome = load_argument(&handler, outcome);
+                    // A panic is reported by the transaction; the run goes on.
+                    drop(self.run_closure(&handler, vec![outcome]));
+                }
+            }
+            self.tree.settle();
+        }
     }
 
     /// Tells the render side what changed since the last commit: the time and the outputs, the bars, and the trees with

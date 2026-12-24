@@ -1,0 +1,99 @@
+import "kachel/shell"
+import "std/array"
+import "std/color"
+import "std/fs"
+import "theme"
+import "wallpaper"
+
+-- A choice of the picker: a word that is marked when it is the current one.
+component Choice({id, label, chosen, on_press})
+  Box {
+    id = id, padding_x = 8px, height = 24px, radius = 6px, justify = Center, align = Center,
+    paint = [Fill(if chosen then theme.colors.accent else theme.colors.button end)] ~ theme.glide,
+    hover = { paint = [Fill(color.lighter(if chosen then theme.colors.accent else theme.colors.button end, 0.08))] },
+    on_click = on_press,
+    Text { text = label, size = 12px, color = if chosen then theme.colors.on_accent else theme.colors.text end ~ theme.glide },
+  }
+end
+
+-- A picture of the directory. The one that is shown has a border.
+component Thumbnail({name})
+  let path = "{wallpaper.folder}/{name}"
+  Box {
+    id = "thumbnail-{name}", width = 128px, height = 72px, radius = 6px,
+    paint = [
+      Fill(theme.colors.button), Image(path, {fit = Cover}),
+      Border(if wallpaper.current == path then 3px else 0px end, theme.colors.accent),
+    ] ~ theme.glide,
+    opacity = 1.0 ~ Ease(150ms), hover = { opacity = 0.8 },
+    on_click = fn() wallpaper.choose(path) end,
+  }
+end
+
+-- A line of text for what the picker has to say.
+component Note({id, text})
+  Text { id = id, text = text, size = 12px, color = theme.colors.quiet ~ theme.glide, max_width = 400px }
+end
+
+-- The pictures of the directory, or why there are none. The list follows the directory.
+component Pictures()
+  derived found = fs.list(wallpaper.folder)
+  Column {
+    gap = 8px,
+    match found
+      Err(_) => Note { id = "picker-hint", text = "Put pictures into {wallpaper.folder}: there is no such directory yet." }
+      Ok(entries) =>
+        if array.any(entries, wallpaper.is_picture) then
+          Row {
+            gap = 8px, width = 400px, wrap = true, justify = Start, align = Start,
+            for e in array.filter(entries, wallpaper.is_picture) key e.name do
+              Thumbnail { name = e.name },
+            end,
+          }
+        else
+          Note { id = "picker-hint", text = "Put pictures into {wallpaper.folder}: it has no JPEG, PNG or WebP yet." }
+        end
+    end,
+  }
+end
+
+--- The panel in which the user picks a wallpaper or a theme (M10, ADR 0089). `close` runs from its `on_dismiss`.
+component Picker({close})
+  Panel {
+    position = TopRight, keyboard = OnDemand, on_dismiss = close,
+    padding_top = 8px, padding_right = 8px, padding_bottom = 40px, padding_left = 24px,
+    opacity = 1.0 ~ Ease(200ms), translate_y = 0px ~ Ease(200ms),
+    starting = { opacity = 0.0, translate_y = -8px },
+    exiting = { opacity = 0.0, translate_y = -8px },
+    Column {
+      gap = 10px, padding = 12px, radius = 8px,
+      paint = [
+        Shadow({x = 0px, y = 8px, blur = 10px, spread = -6px, color = #0000001a}),
+        Shadow({x = 0px, y = 20px, blur = 25px, spread = -5px, color = #0000001a}),
+        Gradient(Down, [theme.colors.card, theme.colors.card_end]),
+      ] ~ theme.glide,
+      Row {
+        gap = 6px,
+        Choice { id = "pick-material", label = "Wallpaper", chosen = theme.source == theme.Material, on_press = fn() theme.set_source(theme.Material) end },
+        Choice { id = "pick-mocha", label = "Mocha", chosen = is_flavor(theme.Mocha), on_press = fn() pick_flavor(theme.Mocha) end },
+        Choice { id = "pick-macchiato", label = "Macchiato", chosen = is_flavor(theme.Macchiato), on_press = fn() pick_flavor(theme.Macchiato) end },
+        Choice { id = "pick-frappe", label = "Frappé", chosen = is_flavor(theme.Frappe), on_press = fn() pick_flavor(theme.Frappe) end },
+        Choice { id = "pick-dark", label = if theme.dark then "Dark" else "Light" end, chosen = false, on_press = theme.toggle_dark },
+      },
+      Pictures {},
+      if wallpaper.problem != "" then
+        Note { id = "picker-problem", text = wallpaper.problem }
+      end,
+    },
+  }
+end
+
+-- Whether the colors are those of Catppuccin in this dark flavor.
+fn is_flavor(flavor: theme.Flavor): bool
+  theme.source == theme.Catppuccin and theme.flavor == flavor
+end
+
+fn pick_flavor(flavor: theme.Flavor)
+  theme.set_source(theme.Catppuccin)
+  theme.set_flavor(flavor)
+end

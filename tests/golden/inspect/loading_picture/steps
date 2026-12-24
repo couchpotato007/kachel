@@ -9,3 +9,12 @@ done: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
 # The click sets the path of `swap` to a file that is not a picture: `swap` is there already, so it starts no glide.
 inspect --socket {socket} click surface=bar-HEADLESS-1 x=1 y=1
 clicked: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+# The click on `flip` (node 0/0/1/0/1/5) changes its path to broken.jpg: its handler is called again, with the reason.
+flip_click: inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/1/0/9/5
+flip_tree: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+# The click on `flip` again changes its path back to small.jpg, a path it had before: the handler is called again.
+flip_back: inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/1/0/9/5
+flip_back_tree: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+# The click on `steady` (node 0/0/1/0/1/6) dims it: its picture does not change, so its handler is not called.
+steady_click: inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/1/0/9/6
+steady_tree: inspect --socket {socket} --json tree surface=bar-HEADLESS-1

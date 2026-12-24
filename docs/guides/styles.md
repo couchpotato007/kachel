@@ -527,6 +527,29 @@ end
 ```png file=frame.png from=tests/golden/render/images/frame.png
 ```
 
+`on_load` is a prop of every element: a function `fn(r) -> ()` that is called with a `Result[(), string]` once the pictures in
+the element's own `paint` can all be shown (`Ok(())`), or when one cannot (`Err`, with the reason of W0017). It is called
+again when the paths or the outcome change, not when a file is only read again, and never without a picture. What it changes is
+in the same frame as the picture. So a program can prepare a picture unseen, with `opacity = 0.0`, and show it when it is
+there (M10, ADR 0091; `examples/bar/wallpaper` changes the wallpaper this way):
+
+```kachel check
+component Photo({path})
+  state loaded: Option[Result[(), string]] = None
+  Column {
+    Box {
+      width = 160px, height = 90px, paint = [Image(path, {fit = Cover})],
+      opacity = if loaded == Some(Ok(())) then 1.0 else 0.0 end ~ Ease(500ms),
+      on_load = fn(r) loaded = Some(r) end,
+    },
+    match loaded
+      Some(Err(why)) => Text { text = why }
+      _ => Text { text = "" }
+    end,
+  }
+end
+```
+
 An SVG is drawn at the size it is shown, so it stays sharp at every size and scale. Its natural size is its `width` and
 `height`, or its view box:
 

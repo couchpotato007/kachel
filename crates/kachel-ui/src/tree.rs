@@ -113,9 +113,12 @@ enum Entry {
     Error { component: String, code: &'static str, message: String, at: String, fresh: Cell<bool> },
 }
 
+/// The pictures of an element with an `on_load`, and whether they can be shown.
+type Told = (Vec<String>, Result<(), String>);
+
 /// The birth of a node (ADR 0078): the place of its entry in the arena, and a number that no other entry has or had. An identity
 /// is used again when an element comes back; its birth is not.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct Birth {
     slot: Idx,
     number: u64,
@@ -179,6 +182,12 @@ pub struct Tree<'s, 'a> {
     warned: BTreeSet<String>,
     /// Whether a tree changed since the pictures were last released (#177): a settle walks the elements only then.
     changed: bool,
+    /// Whether an element with an `on_load` was made: without one no element is walked for it (ADR 0091).
+    has_on_load: bool,
+    /// Whether a tree or a picture changed since `loads_due` last looked.
+    look_for_loads: bool,
+    /// What each `on_load` was last told: the pictures of its element, and whether they can be shown.
+    told: HashMap<Birth, Told>,
     /// Test only: how many times the elements were walked to release the pictures.
     #[cfg(test)]
     release_walks: usize,
@@ -217,6 +226,9 @@ impl<'s, 'a> Tree<'s, 'a> {
             panics: Vec::new(),
             warned: BTreeSet::new(),
             changed: true,
+            has_on_load: false,
+            look_for_loads: false,
+            told: HashMap::new(),
             #[cfg(test)]
             release_walks: 0,
             dirty: BTreeSet::new(),
@@ -517,6 +529,7 @@ impl<'s, 'a> Tree<'s, 'a> {
         }
         // The props point at the element, which is allocated first (`Target::Prop`).
         let ids: Vec<NodeId> = props.iter().map(|(_, id)| *id).collect();
+        self.has_on_load |= props.iter().any(|(label, _)| &**label == "on_load");
         let idx = self.alloc(Entry::Element { kind: element.kind, props, children, fresh: Cell::new(true) });
         for id in ids {
             self.owners.insert(id, Owner { scope, target: Target::Prop(idx) });
@@ -686,6 +699,7 @@ impl<'s, 'a> Tree<'s, 'a> {
             }
             // A change is in the trees: the pictures are released once they have settled (A8).
             self.changed = true;
+            self.look_for_loads = true;
             for id in std::mem::take(&mut pending) {
                 if !self.session().is_live(id) {
                     continue;
@@ -786,6 +800,7 @@ impl<'s, 'a> Tree<'s, 'a> {
     /// surfaces have damage. No binding runs for it, so no handler or `derived` value is involved (#177).
     fn images_loaded(&mut self, loaded: &[kachel_image::Loaded]) {
         self.changed = true;
+        self.look_for_loads = true;
         // A picture that cannot be read is said so once for its path (W0017, M7-12).
         for picture in loaded {
             if let Some(reason) = &picture.failed {
@@ -809,6 +824,48 @@ impl<'s, 'a> Tree<'s, 'a> {
                 self.dirty.insert(surface);
             }
         }
+    }
+
+    /// The `on_load` handlers to call now, each with its element's outcome (ADR 0091): `Ok` when every picture of the element
+    /// can be shown, or the first reason why one cannot. An element whose pictures are not all known yet waits. A handler is
+    /// called again only when the paths or the outcome change, not when a file is read again.
+    pub(crate) fn loads_due(&mut self) -> Vec<(Birth, Owned, Result<(), String>)> {
+        if !std::mem::take(&mut self.look_for_loads) || !self.has_on_load {
+            return Vec::new();
+        }
+        let mut due = Vec::new();
+        let mut before_all = std::mem::take(&mut self.told);
+        let mut told = HashMap::new();
+        for surface in self.surface_roots() {
+            for idx in self.elements_of(self.scopes[surface].root) {
+                let Entry::Element { props, .. } = &self.entries[idx] else {
+                    continue;
+                };
+                let Some((_, id)) = props.iter().find(|(label, _)| &**label == "on_load") else {
+                    continue;
+                };
+                let Ok(handler) = self.session_ref().peek(*id) else {
+                    continue;
+                };
+                let birth = Birth { slot: idx, number: self.births[idx] };
+                let before = before_all.remove(&birth);
+                let paths = self.shown_by(idx);
+                let images = self.assets.images.borrow();
+                let known: Option<Vec<_>> = paths.iter().map(|path| images.outcome(path)).collect();
+                let Some(outcomes) = known.filter(|_| !paths.is_empty()) else {
+                    told.extend(before.map(|before| (birth, before)));
+                    continue;
+                };
+                let now = (paths, outcomes.into_iter().collect::<Result<(), String>>());
+                if before.as_ref() != Some(&now) {
+                    due.push((birth, handler, now.1.clone()));
+                }
+                told.insert(birth, now);
+            }
+        }
+        // An element that is gone is forgotten.
+        self.told = told;
+        due
     }
 
     /// Frees the pictures that no element of the trees shows any more (#177): the paths the elements show are kept.
@@ -1130,6 +1187,7 @@ impl<'s, 'a> Tree<'s, 'a> {
     /// owns the signals of the element. The surface has damage at once. Returns the surface: the index of its scope.
     pub fn add_surface(&mut self, element: &Owned) -> usize {
         self.changed = true;
+        self.look_for_loads = true;
         let ElementOrRegion::Element(element) = element_or_region(element) else {
             unreachable!("a surface's root is an element")
         };
@@ -1273,6 +1331,7 @@ impl<'s, 'a> Tree<'s, 'a> {
     /// Removes a surface: its tree is destroyed and the signals it owns are released (ADR 0030).
     pub fn remove_surface(&mut self, surface: usize) {
         self.changed = true;
+        self.look_for_loads = true;
         let root = self.scopes[surface].root;
         if root != usize::MAX {
             self.destroy(root);

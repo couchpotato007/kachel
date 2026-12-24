@@ -61,3 +61,14 @@ Bars and panels sit on the layer `Top`; the shell cannot draw behind the windows
 - A second background of an output gives W0020, and an unknown output W0007 names `shell.background`.
 - Bars now follow a changed size and scale of their output too, and so does a background. A bar on Wayland is no longer drawn
   on opaque black: what it does not paint, or paints translucent, shows what is behind it (a bar without a `paint` was black).
+
+## Built (#229)
+- The gap: a program could not know when a picture can be drawn, so picture and colors could not change together. Closed
+  generally with the prop `on_load = fn(r: Result[(), string]) -> ()` of every element: called before the frame that shows
+  the pictures of the element's own `paint`, again only when the paths or the outcome change. A handler may show another
+  picture that is there already; a frame looks at most 16 times.
+- The picker is Kachel code: `examples/bar/picker.kl` (panel) and `examples/bar/wallpaper` (package). A choice puts a layer
+  with opacity 0 on top and asks for its colors; when both are there, one handler shows the layer and gives the theme
+  its scheme. Older choices are dropped by their number. A picture that fails changes nothing and is named in the panel.
+- `wallpaper.enabled = false` opens no background; a choice then changes the colors only.
+- A placed child of a `Box` cannot fill it, so the background takes its size from `niri.outputs`.
