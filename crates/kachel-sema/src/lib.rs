@@ -5,9 +5,11 @@
 
 mod check;
 pub mod complete;
+mod cursor;
 pub mod elements;
 mod exhaust;
 mod fonts;
+pub mod help;
 mod images;
 mod load;
 mod nodes;

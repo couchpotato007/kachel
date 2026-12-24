@@ -597,6 +597,68 @@ fn completion_knows_a_package_and_a_name_that_was_just_typed() {
 }
 
 #[test]
+fn signature_help_marks_the_parameter_after_a_pipe() {
+    let dir = TempDir::new("signature");
+    let text = "--- Joins.\nfn join(a: string, b: string): string\n  a .. b\nend\n\nlet joined = \"a\" |> join(\n";
+    let path = dir.write("main.kl", text);
+    let mut client = Client::start(&dir.cache());
+    let capabilities = client.initialize(&[])["result"]["capabilities"].clone();
+    assert_eq!(capabilities["signatureHelpProvider"]["triggerCharacters"], json!(["(", ","]));
+    client.open(&path, text, 1);
+    let position = json!({"line": 5, "character": "let joined = \"a\" |> join(".len()});
+    let help = at_document(&mut client, "textDocument/signatureHelp", &path, position);
+    let signature = &help["signatures"][0];
+    assert_eq!(signature["label"], json!("fn join(a: string, b: string): string"), "{help}");
+    assert_eq!(signature["documentation"]["value"], json!("Joins."), "{help}");
+    assert_eq!(help["activeParameter"], json!(1), "the piped value is the first argument: {help}");
+    assert_eq!(signature["parameters"][1]["label"], json!([19, 28]), "`b: string`: {help}");
+    assert_eq!(client.shutdown().code(), Some(0));
+}
+
+#[test]
+fn inlay_hints_show_the_types_of_a_function_in_the_range() {
+    let dir = TempDir::new("inlay");
+    let text = "fn twice(n)\n  let two = 2\n  n * two\nend\n\nfn thrice(n)\n  n * 3\nend\n";
+    let path = dir.write("main.kl", text);
+    let mut client = Client::start(&dir.cache());
+    client.initialize(&[]);
+    client.open(&path, text, 1);
+    let range = json!({"start": {"line": 0, "character": 0}, "end": {"line": 4, "character": 0}});
+    let params = json!({"textDocument": {"uri": uri_of(&path)}, "range": range});
+    let hints = client.request("textDocument/inlayHint", params)["result"].clone();
+    let wanted = json!([
+        {"position": {"line": 0, "character": 10}, "label": ": int", "kind": 1},
+        {"position": {"line": 0, "character": 11}, "label": ": int", "kind": 1},
+    ]);
+    assert_eq!(hints, wanted);
+    assert_eq!(client.shutdown().code(), Some(0));
+}
+
+#[test]
+fn document_colors_are_exact_and_a_picked_color_is_a_literal() {
+    let dir = TempDir::new("colors");
+    let text = "let solid = #ff8000\nlet clear = #00000040\n";
+    let path = dir.write("main.kl", text);
+    let mut client = Client::start(&dir.cache());
+    client.initialize(&[]);
+    client.open(&path, text, 1);
+    let document = json!({"uri": uri_of(&path)});
+    let colors = client.request("textDocument/documentColor", json!({"textDocument": document}))["result"].clone();
+    assert_eq!(colors[0]["color"], json!({"red": 1.0, "green": 128.0 / 255.0, "blue": 0.0, "alpha": 1.0}), "{colors}");
+    assert_eq!(colors[0]["range"]["start"], json!({"line": 0, "character": 12}));
+    assert_eq!(colors[0]["range"]["end"], json!({"line": 0, "character": 19}));
+    assert_eq!(colors[1]["color"]["alpha"], json!(64.0 / 255.0), "{colors}");
+    assert_eq!(colors.as_array().map(Vec::len), Some(2));
+    // The editor gives the same color back as the same literal.
+    for (i, literal) in ["#ff8000", "#00000040"].iter().enumerate() {
+        let params = json!({"textDocument": document, "range": colors[i]["range"], "color": colors[i]["color"]});
+        let picked = client.request("textDocument/colorPresentation", params);
+        assert_eq!(picked["result"], json!([{"label": literal}]));
+    }
+    assert_eq!(client.shutdown().code(), Some(0));
+}
+
+#[test]
 fn hover_on_nothing_is_null() {
     let dir = TempDir::new("hover_none");
     let text = "let total = 1\n\n--- \n";

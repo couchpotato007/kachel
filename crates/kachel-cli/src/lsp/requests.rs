@@ -1,4 +1,4 @@
-//! The requests of `kachel lsp` (quick fixes, hover, completion, definition, references, outline and symbols). A request
+//! The requests of `kachel lsp` (quick fixes, hover, completion, signature help, inlay hints, colors, definition, references, outline and symbols). A request
 //! answers from the analysis that its project kept at the last check; a project that changed is checked first.
 
 use super::project::{self, Key};
@@ -9,6 +9,8 @@ use std::collections::BTreeSet;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
+/// `InlayHintKind.Type`.
+const TYPE_HINT: u8 = 1;
 /// `MessageType.Info` of `window/showMessage`.
 const INFO: u8 = 3;
 
@@ -125,6 +127,51 @@ impl Server {
             items.collect::<Vec<Value>>()
         })?;
         Ok(json!({"isIncomplete": false, "items": found.unwrap_or_default()}))
+    }
+
+    /// `textDocument/signatureHelp`: the signature of the call around the position with its current parameter, or null.
+    pub(super) fn signature_help(&mut self, params: &Value) -> Result<Value, Failure> {
+        let help = self.with_query(params, true, |q, at, offset| q.signature_help(at, offset))?.flatten();
+        let Some(help) = help else { return Ok(Value::Null) };
+        // A place in the label counts UTF-16 units.
+        let units = |byte: usize| help.label[..byte].encode_utf16().count();
+        let parameters: Vec<Value> =
+            help.parameters.iter().map(|p| json!({"label": [units(p.start), units(p.end)]})).collect();
+        let mut signature = json!({"label": help.label, "parameters": parameters});
+        if let Some(doc) = help.doc {
+            signature["documentation"] = json!({"kind": "markdown", "value": doc});
+        }
+        Ok(json!({"signatures": [signature], "activeSignature": 0, "activeParameter": help.active}))
+    }
+
+    /// `textDocument/inlayHint`: the inferred types of the named functions in the range that write none.
+    pub(super) fn inlay_hint(&mut self, params: &Value) -> Result<Value, Failure> {
+        let range = position::bounds(&params["range"]).ok_or((INVALID_PARAMS, "range is needed".to_string()))?;
+        let hints = self.with_query(params, false, |q, at, _| {
+            let hints = q.inlay_hints(at).into_iter().map(|(offset, text)| {
+                let place = position::range_bytes(q.source(at), offset..offset)["start"].clone();
+                json!({"position": place, "label": text, "kind": TYPE_HINT})
+            });
+            let place = |hint: &Value| {
+                let number = |key: &str| hint["position"][key].as_u64().unwrap_or(0);
+                (number("line"), number("character"))
+            };
+            hints.filter(|hint| range.0 <= place(hint) && place(hint) <= range.1).collect::<Vec<Value>>()
+        })?;
+        Ok(Value::Array(hints.unwrap_or_default()))
+    }
+
+    /// `textDocument/documentColor`: every color literal with its color, each part from 0 to 1.
+    pub(super) fn document_color(&mut self, params: &Value) -> Result<Value, Failure> {
+        let colors = self.with_query(params, false, |q, at, _| {
+            let colors = q.colors(at).into_iter().map(|(span, rgba)| {
+                let [red, green, blue, alpha] = rgba.map(|byte| f64::from(byte) / 255.0);
+                let color = json!({"red": red, "green": green, "blue": blue, "alpha": alpha});
+                json!({"range": position::range_bytes(q.source(at), span), "color": color})
+            });
+            colors.collect::<Vec<Value>>()
+        })?;
+        Ok(Value::Array(colors.unwrap_or_default()))
     }
 
     /// `textDocument/definition`: one `Location`, or null. A name that Kachel implements itself (an intrinsic, a
@@ -256,6 +303,20 @@ fn location_of(q: &Query, file: FileRef, span: Range<usize>, written: &mut BTree
     }
     let path = embedded::root().unwrap_or_default().join(q.path(file));
     Ok(json!({"uri": uri::uri_of_path(&path), "range": position::range_bytes(q.source(file), span)}))
+}
+
+/// `textDocument/colorPresentation`: the literal of a color that the user picked, without an alpha of 1.
+pub(super) fn color_presentation(params: &Value) -> Result<Value, Failure> {
+    let part = |key: &str| params["color"][key].as_f64().map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8);
+    let (Some(red), Some(green), Some(blue), Some(alpha)) = (part("red"), part("green"), part("blue"), part("alpha"))
+    else {
+        return Err((INVALID_PARAMS, "color with red, green, blue and alpha is needed".into()));
+    };
+    let mut label = format!("#{red:02x}{green:02x}{blue:02x}");
+    if alpha != 0xff {
+        label.push_str(&format!("{alpha:02x}"));
+    }
+    Ok(json!([{"label": label}]))
 }
 
 /// The markdown of a hover: the signature in a `kachel` block, the doc, and the package in italics.

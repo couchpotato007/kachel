@@ -581,3 +581,54 @@ end
     assert!(labels.contains(&serde_json::json!("sqrt")), "`math.` suggests `sqrt`: {value}");
     assert_eq!(value["omnifunc"], true, "`<C-x><C-o>` asks the server: {value}");
 }
+
+/// The script of the two color tests: a file with a color, an inlay hint and a signature. `out.colors` is the number of the
+/// marks of the document colors.
+const COLORS: &str = r#"
+require('kachel.lsp').setup({})
+vim.cmd.edit(dir .. '/scratch.kl')
+local buf = vim.api.nvim_get_current_buf()
+vim.api.nvim_buf_set_lines(buf, 0, -1, false, { 'let red = #ff0000', '', 'fn twice(n)', '  n * 2', 'end' })
+vim.wait(15000, function() return #vim.lsp.get_clients({ name = 'kachel', bufnr = buf }) > 0 end, 50)
+vim.lsp.inlay_hint.enable(true, { bufnr = buf })
+local function marks(pattern)
+  local count = 0
+  for name, ns in pairs(vim.api.nvim_get_namespaces()) do
+    if name:find(pattern) then
+      count = count + #vim.api.nvim_buf_get_extmarks(buf, ns, 0, -1, {})
+    end
+  end
+  return count
+end
+vim.wait(15000, function() return #vim.lsp.inlay_hint.get({ bufnr = buf }) == 2 end, 50)
+if not without_colors then
+  vim.wait(15000, function()
+    -- Neovim sets the marks when it draws the window.
+    vim.cmd('redraw!')
+    return marks('document_color') > 0
+  end, 50)
+end
+out.hints = #vim.lsp.inlay_hint.get({ bufnr = buf })
+out.colors = marks('document_color')
+out.has_colors = vim.fn.has('nvim-0.12') == 1
+out.errmsg = vim.v.errmsg
+"#;
+
+#[test]
+fn lsp_colors_and_hints_are_shown() {
+    let value = nvim_on_path("lsp-colors", &[], false, &format!("local without_colors = false\n{COLORS}"));
+    assert_eq!(value["hints"], 2, "the parameter and the result of `twice`: {value}");
+    // Neovim has document colors since 0.12.
+    assert!(value["has_colors"] == false || value["colors"] != 0, "the color is marked: {value}");
+    assert_eq!(value["errmsg"], "", "{value}");
+}
+
+#[test]
+fn lsp_works_in_a_neovim_without_document_colors() {
+    // The module is replaced by an empty one before the first client starts, so nothing asks for the colors.
+    let missing = "local without_colors = true\npackage.preload['vim.lsp.document_color'] = function() return {} end\n";
+    let value = nvim_on_path("lsp-no-colors", &[], false, &format!("{missing}{COLORS}"));
+    assert_eq!(value["hints"], 2, "the other features work: {value}");
+    assert_eq!(value["colors"], 0, "{value}");
+    assert_eq!(value["errmsg"], "", "{value}");
+}
