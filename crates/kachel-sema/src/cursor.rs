@@ -7,8 +7,8 @@ use std::collections::HashSet;
 /// The props that hold a modifier block.
 pub(crate) const MODIFIERS: [&str; 4] = ["hover", "pressed", "starting", "exiting"];
 /// The keywords that start an item.
-pub(crate) const ITEM_KEYWORDS: [&str; 9] =
-    ["fn", "component", "let", "enum", "type", "pub", "local", "import", "test"];
+pub(crate) const ITEM_KEYWORDS: [&str; 11] =
+    ["fn", "component", "let", "state", "derived", "enum", "type", "pub", "local", "import", "test"];
 /// The keywords that start an expression.
 pub(crate) const VALUE_KEYWORDS: [&str; 7] = ["if", "match", "fn", "true", "false", "not", "try"];
 
@@ -258,7 +258,7 @@ impl Cursor {
         }
         match prev {
             Some(Kind::Keyword("pub" | "local")) => {
-                return Context::Keywords(vec!["fn", "component", "let", "enum", "type"])
+                return Context::Keywords(vec!["fn", "component", "let", "state", "derived", "enum", "type"])
             }
             Some(Kind::Keyword("let" | "var" | "state" | "derived" | "for" | "as" | "component" | "enum" | "type")) => {
                 return Context::Nothing;

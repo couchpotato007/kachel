@@ -50,3 +50,8 @@ pub fn toggle() dark = not dark end
 - A reload takes the values of package state before `main` runs, by path, name and printed type (ADR 0034).
   What is not taken is dropped.
 - `state.get`, `state.set`, `--state PATH.NAME=JSON`, `record do=state.set` and the MCP tools use that path.
+
+## Built (#218)
+- `kachel query` and the editor name package state `state` or `derived` (kind) with its type; hover shows `state dark: bool`.
+- Completion offers `state` and `derived` at the top level and after `pub` and `local`; after `pkg.` only the pub ones.
+- Rename and references cover the declaration, the reads, the writes and the interpolations of both packages.

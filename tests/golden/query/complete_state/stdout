@@ -1,0 +1,5 @@
+state dark: bool  -- Whether the dark colors are used.
+derived name: string  -- The name of the scheme in use.
+fn turn: fn() -> ()  -- Turns the theme.
+fn hide: fn() -> ()  -- Counts one more hidden step.
+fn text(): string  -- The text of the theme.
