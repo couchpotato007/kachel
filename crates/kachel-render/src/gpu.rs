@@ -714,8 +714,13 @@ impl Gpu {
             compatible_surface: None,
         }))
         .map_err(no_adapter)?;
-        let (device, queue) =
-            pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).map_err(no_adapter)?;
+        // Small blocks of memory: the default takes blocks of 64 to 256 MB for games and never gives the last one back, so the
+        // buffer that uploaded a wallpaper stayed for good (#231).
+        let wanted = wgpu::DeviceDescriptor {
+            memory_hints: wgpu::MemoryHints::MemoryUsage,
+            ..wgpu::DeviceDescriptor::default()
+        };
+        let (device, queue) = pollster::block_on(adapter.request_device(&wanted)).map_err(no_adapter)?;
 
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("quad"),

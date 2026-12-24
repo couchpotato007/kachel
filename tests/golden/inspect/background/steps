@@ -1,6 +1,9 @@
 # At rest: a background on each output and a bar on each output (the second background of DP-1 and the one on `nowhere`
 # are not opened).
 start: inspect --socket {socket} --json tree
+# Each background has its own content: the tree of each surface holds only its own box.
+start_dp: inspect --socket {socket} --json tree surface=background-DP-1
+start_hdmi: inspect --socket {socket} --json tree surface=background-HDMI-A-1
 # The pointer over the box of the background: the box is hovered, and its hover paint is on at once.
 hover_in: inspect --socket {socket} pointer surface=background-DP-1 node=0/0/0 action=move
 hover_tree: inspect --socket {socket} --json tree surface=background-DP-1

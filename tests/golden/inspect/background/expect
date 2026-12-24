@@ -3,7 +3,14 @@ step:start . surfaces.background-DP-1.kind = "background"
 step:start . surfaces.background-HDMI-A-1.kind = "background"
 step:start . surfaces.bar-DP-1.kind = "bar"
 # Its size is the whole output: 320 x 180 for DP-1, and 400 x 225 logical pixels for HDMI-A-1 at scale 2. The bar is 30
-# px tall.
+# px tall. Two backgrounds show their own elements: the box of DP-1 is `hit-DP-1` (white) in its own tree, and the other
+# output's box is not there; the same for HDMI-A-1.
+step:start_dp #hit-DP-1 props.paint[0].Fill = "#ffffffff"
+step:start_dp #hit-HDMI-A-1 . = absent
+step:start_dp #back-HDMI-A-1 . = absent
+step:start_hdmi #hit-HDMI-A-1 props.paint[0].Fill = "#ffffffff"
+step:start_hdmi #hit-DP-1 . = absent
+step:start_hdmi #back-DP-1 . = absent
 step:start . surfaces.background-DP-1.size = {"w": 320, "h": 180}
 step:start . surfaces.background-HDMI-A-1.size = {"w": 400, "h": 225}
 step:start . surfaces.background-HDMI-A-1.scale = 2.0

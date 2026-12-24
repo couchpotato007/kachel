@@ -12,6 +12,14 @@ step:first #other animations[0].progress = 0.0
 step:first #bad computed.opacity = 0.0
 step:first #bad animations[0].progress = 0.0
 step:first #swap animations = absent
+# `kfx` is a shader function (`glow`) as its effect, over a picture that is ready. Its starting effect has amount 0,
+# and the argument `amount` glides from 0 to 1 on a 400 ms motion: 0 at 0 ms, half way at 200 ms, 1 at the end.
+step:first #kfx effect.function = "glow"
+step:first #kfx effect.params.amount = 0.0
+step:first #kfx props.paint[0].Image.state = "ready"
+step:half #kfx effect.params.amount = 0.5
+step:done #kfx effect.params.amount = 1.0
+step:done #kfx animations = absent
 # Half of the 400 ms glides, 200 ms later: `grow` is half its width, `fade` and `bad` at half their opacity and `other`
 # at 0.75 of the way from 0.5 to 1.
 step:half #fade animations[0].progress = 0.5

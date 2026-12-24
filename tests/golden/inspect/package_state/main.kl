@@ -23,6 +23,12 @@ component Show()
   Text { id = "show", text = "{double} {local_sum} {theme.name}" }
 end
 
+-- Prints when it is made, and reads no state: a change of `count` or `theme` does not make it again.
+component Made()
+  print("made")
+  Text { id = "made", text = "made" }
+end
+
 component Bar()
   Row { gap = 6px,
     Show {},
@@ -31,6 +37,7 @@ component Bar()
     Text { id = "still", text = noted("still", other) },
     if theme.dark then Text { id = "d", text = "dark" } end,
     for i in [1, 2] key i do Text { id = "i{i}", text = "{i + count}" } end,
+    Made {},
   }
 end
 

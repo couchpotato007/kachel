@@ -154,21 +154,10 @@ shell features (ADR 0089); package state (ADR 0090); background surfaces, JPEG a
 (ADR 0092); `std/fs` (ADR 0093). No templates for other programs; niri's KDL moved to M11, video is an open question (SPEC 14). The
 "Details" of ADR 0090 to 0093 are proposed by Claude, for review. Tickets #216-#231 (M10-01 to M10-16, milestone M10, native "blocked
 by" dependencies), integration branch `m10-theming`, strictly one after another. Next: #216 (package state).
-#216 done (package state, ADR 0090; the golden cases, the grammar and the documents of this ticket). Next: #217.
-#217 done. Next: #219.
-#219 done. Next: #220.
-#220 done. Next: #221.
-#221 done. Next: #222.
-#222 done. Next: #218.
-#218 done. Next: #223.
-#223 done. Next: #224.
-#224 done. Next: #225.
-#225 done. Next: #226.
-#226 done. Next: #227.
-#227 done. Next: #228.
-#228 done. Next: #229.
-#229 done. Next: #230.
-#230 done. Next: #231.
+#216 to #230 are done. #231: reviewed (ADR 0089 to 0093 and the stories of #215) and measured (ADR 0091 "Measured in #231"); the review
+added the accent row of the picker (story 48), three repairs of `fs.write` (ADR 0093) and tests. Open: the user's acceptance on niri, with the
+numbers of `scripts/background-cost.sh`, and the review of the proposed parts of ADR 0090 to 0093. Open question: a reload of the example
+takes about 150 ms, over the goal of ADR 0053.
 
 ## M1 and M2 done
 M2 "First bar" (spec issue #16, tickets #17–#32) is done and merged into `main` (PR #33, integration branch `m2-first-bar`;

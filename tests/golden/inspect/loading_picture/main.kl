@@ -7,6 +7,11 @@ import "kachel/shell"
 let good = "small.jpg"
 let broken = "broken.jpg"
 
+-- A Kachel effect (ADR 0083): the picture under it, its brightness set by `amount`.
+fn glow(input, p: {amount: float})
+  input.content(input.pos) * p.amount
+end
+
 component Bar({output})
   state swap_path = good
   Column { align = Start, gap = 4px,
@@ -21,6 +26,11 @@ component Bar({output})
         starting = { opacity = 0.5, paint = [Fill(#00ff00)] } },
       Box { id = "bad", width = 60px, height = 30px, paint = [Image(broken)], opacity = 1.0 ~ Linear(400ms),
         starting = { opacity = 0.0 } },
+      -- A shader function as the effect of a picture that is loading (#194): `starting` puts `amount` at 0, and the
+      -- argument `amount` glides to 1 on the element's first 400 ms, so the picture comes in with its own glide.
+      Box { id = "kfx", width = 60px, height = 30px, paint = [Image(good)],
+        effect = Shader(glow, {amount = 1.0 ~ Linear(400ms)}),
+        starting = { effect = Shader(glow, {amount = 0.0}) } },
     },
     Loads {},
   }
