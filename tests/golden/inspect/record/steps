@@ -28,3 +28,6 @@ nothing: inspect --socket {socket} --json record do=click surface=bar-HEADLESS-1
 slide_json: inspect --socket {socket} --json record do=click surface=bar-HEADLESS-1 node=0/0/0/6 png=false
 # Sliding back (#187): `appear` leaves. Its `exiting` run fades it out, so it is shown until the run is over, and `slider` glides back.
 slide_back: inspect --socket {socket} --json record do=click surface=bar-HEADLESS-1 node=0/0/0/6 png=false
+# A package state that changes at once: `record do=state.set path=theme` writes `dark` of `theme`, and the text shows
+# "light" at once (two frames).
+theme_set: inspect --socket {socket} --json record do=state.set path=theme name=dark value=false png=false

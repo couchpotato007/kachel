@@ -218,13 +218,13 @@ const TOOLS: &[Tool] = &[
     },
     Tool {
         method: "state.get",
-        description: "The `state` and `derived` values of the component at `path`.",
+        description: "The `state` and `derived` values of the component or package at `path` (`main`: the root).",
         properties: state_get_props,
         required: &["path"],
     },
     Tool {
         method: "state.set",
-        description: "Writes one state variable of the component at `path`, as `--state` does.",
+        description: "Writes one state variable of the component or package at `path`, as `--state` does.",
         properties: state_set_props,
         required: &["path", "name", "value"],
     },

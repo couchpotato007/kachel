@@ -11,3 +11,6 @@ out.json #panel children[2].props.text = "item 4"
 out.json #panel children[3].props.text = "item 5"
 # The "+" text binds on_click.
 out.json #panel children[4].props.on_click = true
+# The package `theme` is set on the command line: `dark` is false, so its derived `name` is "light"; the root package's
+# `level` is 3.
+out.json #theme props.text = "light 3"

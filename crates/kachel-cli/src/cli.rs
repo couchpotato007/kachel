@@ -114,7 +114,7 @@ pub struct RenderArgs {
     /// The props of the component, as JSON.
     #[arg(long, value_name = "JSON", default_value = "{}", allow_hyphen_values = true)]
     pub props: String,
-    /// The state of an instance, as PATH.NAME=JSON (repeatable).
+    /// The state of an instance or package (`theme.dark=false`, `main.count=3`), as PATH.NAME=JSON (repeatable).
     #[arg(long, value_name = "PATH.NAME=JSON", value_parser = state_argument)]
     pub state: Vec<String>,
     /// The size of the surface, as WxH.

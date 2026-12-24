@@ -11,8 +11,8 @@ use kachel_diag::{span_of, Span};
 use kachel_sema::elements;
 use kachel_sema::{Analysis, Builtin, CheckedIntrinsic, CheckedPackage, ElementRef, Model, Res, Ty};
 use kachel_syntax::ast::{
-    Arm as AArm, AssignOp, Block, ElementEntry, Expr as AExpr, ExprKind as AKind, FnItem, Ident, Item, LetItem,
-    LitValue, NodeId, Pattern, ReactiveKind, Stmt as AStmt, StrPart, UnOp, Visibility,
+    Arm as AArm, AssignOp, Block, ElementEntry, Expr as AExpr, ExprKind as AKind, FnItem, Item, LetItem, LitValue,
+    NodeId, Pattern, ReactiveKind, Stmt as AStmt, StrPart, UnOp, Visibility,
 };
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
@@ -193,6 +193,12 @@ fn label(name: &str) -> Rc<str> {
     name.into()
 }
 
+/// The name of the package state `name` in its signal (ADR 0090): `PACKAGE.NAME`, with `main` for the root package. The dot
+/// tells it from the state of a component.
+fn state_label(package: &str, name: &str) -> Rc<str> {
+    format!("{}.{name}", if package.is_empty() { "main" } else { package }).into()
+}
+
 /// The name a function of a package is reported under: the plain name for the root package, the import
 /// path and the name otherwise (`geo/shapes.area`, `std/math.sqrt`).
 fn qualified(package: &str, name: &str) -> String {
@@ -319,7 +325,7 @@ fn lower_package(
             };
             let mut function = match item {
                 Item::Fn(f) => lowerer.function_item(f),
-                Item::Let(l) => lowerer.initializer(l),
+                Item::Let(l) => lowerer.initializer(&pkg.name, l),
                 Item::Enum(_) | Item::Alias(_) => unreachable!("enums and aliases are skipped above"),
             };
             function.name = qualified(&pkg.name, &function.name);
@@ -560,7 +566,7 @@ impl<'a> Lowerer<'a> {
         }
     }
 
-    fn initializer(mut self, l: &LetItem) -> Function {
+    fn initializer(mut self, package: &str, l: &LetItem) -> Function {
         let name = match &l.pattern {
             Pattern::Bind { name, .. } => name.name.clone(),
             _ => "_".to_string(),
@@ -568,7 +574,11 @@ impl<'a> Lowerer<'a> {
         let body = match (l.reactive, &l.pattern) {
             (Some(kind), Pattern::Bind { name, id }) => {
                 let at = self.span(&l.span);
-                Expr { ty: Ty::Signal, span: at, kind: self.new_signal(kind, name, *id, &l.value, at) }
+                Expr {
+                    ty: Ty::Signal,
+                    span: at,
+                    kind: self.new_signal(kind, state_label(package, &name.name), *id, &l.value, at),
+                }
             }
             _ => self.expr_in(&l.value, true),
         };
@@ -586,17 +596,17 @@ impl<'a> Lowerer<'a> {
     }
 
     /// The signal of a `state` (a cell) or a `derived` value (a memo) with the value `value`.
-    fn new_signal(&mut self, kind: ReactiveKind, name: &Ident, id: NodeId, value: &AExpr, at: Span) -> ExprKind {
+    fn new_signal(&mut self, kind: ReactiveKind, name: Rc<str>, id: NodeId, value: &AExpr, at: Span) -> ExprKind {
         match kind {
             ReactiveKind::State => ExprKind::NewState {
                 value: Box::new(self.expr(value)),
-                name: label(&name.name),
+                name,
                 schema: self.model.states.get(&id).cloned(),
                 ty: self.model.state_types.get(&id).cloned(),
             },
             ReactiveKind::Derived => {
                 let thunk = self.closure(0, at, |lw| lw.expr(value));
-                ExprKind::NewDerived { thunk: Box::new(thunk), name: label(&name.name) }
+                ExprKind::NewDerived { thunk: Box::new(thunk), name }
             }
         }
     }
@@ -1003,7 +1013,7 @@ impl<'a> Lowerer<'a> {
                 AStmt::Assign { target, op, value, span, .. } => self.assign(target, *op, value, span, &mut stmts),
                 AStmt::Reactive { kind, name, id, value, span, .. } => {
                     let at = self.span(span);
-                    let made = self.new_signal(*kind, name, *id, value, at);
+                    let made = self.new_signal(*kind, label(&name.name), *id, value, at);
                     let slot = self.bind(*id);
                     self.signal_ids.insert(*id);
                     // The slot of a signal holds its handle, a word of `Ty::Signal` (ADR 0036, "Signals and UI").

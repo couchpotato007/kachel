@@ -1,1 +1,1 @@
-render main.kl --component Main --size 400x200 --state Main/Counter.count=5 --state Main/Panel.count=4 --out out.png
+render main.kl --component Main --size 400x200 --state Main/Counter.count=5 --state Main/Panel.count=4 --state theme.dark=false --state main.level=3 --out out.png

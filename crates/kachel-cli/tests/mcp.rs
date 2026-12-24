@@ -380,3 +380,42 @@ fn reload_runs_a_new_generation_and_the_shell_goes_on() {
         assert!(tree["surfaces"]["bar-HEADLESS-1"].is_object(), "{backend}: {tree}");
     }
 }
+
+/// `state_get` and `state_set` take the package path of package state (`theme`, or `main` for the root package): the
+/// `derived` value is read, a write to it is refused, and an unknown path is refused (ADR 0090, #217).
+#[test]
+fn state_tools_address_package_state() {
+    const THEME: &str = "pub state dark = true\npub derived name = if dark then \"dark\" else \"light\" end\n";
+    const MAIN: &str = "import \"kachel/shell\"\nimport \"theme\"\n\n\
+                        component Bar({output})\n  Text { id = \"go\", text = \"{theme.name}\" }\nend\n\n\
+                        pub fn main()\n  shell.bar({output = \"HEADLESS-1\", anchor = Top, height = 30px}, \
+                        Bar {output = \"HEADLESS-1\"})\nend\n";
+    for backend in BACKENDS {
+        let dir = scratch(&format!("pkg-state-{backend}"));
+        fs::create_dir_all(dir.join("theme")).expect("the package directory is made");
+        fs::write(dir.join("theme").join("theme.kl"), THEME).expect("the package is written");
+        fs::write(dir.join("main.kl"), MAIN).expect("the program is written");
+        let runtime = dir.join("runtime");
+        let mut server = Server::start(&dir, &["--headless", "main.kl", flag(backend).as_str()], &runtime);
+
+        let (error, got) = tool_text(&server.tool(1, "state_get", json!({"path": "theme"})));
+        assert!(!error, "{backend}: {got}");
+        assert_eq!(got["state"]["dark"], json!(true), "{backend}: the package state is read");
+        assert_eq!(got["derived"]["name"], json!("dark"), "{backend}: the derived value is read");
+
+        let (error, got) =
+            tool_text(&server.tool(2, "state_set", json!({"path": "theme", "name": "dark", "value": false})));
+        assert!(!error, "{backend}: the package state is written: {got}");
+        let (error, got) = tool_text(&server.tool(3, "state_get", json!({"path": "theme"})));
+        assert!(!error, "{backend}: {got}");
+        assert_eq!(got["derived"]["name"], json!("light"), "{backend}: the derived value follows the written state");
+
+        let (error, _) =
+            tool_text(&server.tool(4, "state_set", json!({"path": "theme", "name": "name", "value": "x"})));
+        assert!(error, "{backend}: a derived value cannot be written");
+        let (error, _) = tool_text(&server.tool(5, "state_get", json!({"path": "Nope"})));
+        assert!(error, "{backend}: an unknown path is refused");
+        server.close_stdin();
+        assert!(server.wait_exit().success(), "{backend}: the server ends with exit 0");
+    }
+}

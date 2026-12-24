@@ -10,7 +10,7 @@ Options:
       --backend <BACKEND>       The execution backend: the JIT by default, the interpreter, or both compared [possible values: interp, jit, both]
       --component <NAME>        The component to render
       --props <JSON>            The props of the component, as JSON [default: {}]
-      --state <PATH.NAME=JSON>  The state of an instance, as PATH.NAME=JSON (repeatable)
+      --state <PATH.NAME=JSON>  The state of an instance or package (`theme.dark=false`, `main.count=3`), as PATH.NAME=JSON (repeatable)
       --size <WxH>              The size of the surface, as WxH
       --out <FILE.png>          The PNG file to write
       --scale <N>               The scale of the surface (a positive number)
