@@ -214,6 +214,8 @@ pub(crate) struct Named {
     /// A top-level let that the value restriction kept monomorphic: its variables are not generalised.
     /// Every importing package shares one instance of them, so one use fixes the type for all.
     pub shared: bool,
+    /// Set for package state (ADR 0090): only the package that declares it writes it.
+    pub reactive: Option<ReactiveKind>,
 }
 
 /// The input of the checker for one package.
@@ -807,6 +809,8 @@ pub(crate) fn check_package(input: &PackageIn) -> PackageOut {
         param_spans: Vec::new(),
         scopes: Vec::new(),
         frame_base: 0,
+        lambda_depth: 0,
+        in_let: false,
         reactive: HashMap::new(),
         component_body: None,
         states: Vec::new(),
@@ -868,6 +872,7 @@ pub(crate) fn check_package(input: &PackageIn) -> PackageOut {
             c.check_test(f, test);
         }
     }
+    c.settle_package_state();
     let json = c.json_schemas();
     let components = c.component_schemas();
     let states = c.state_schemas();
@@ -1306,6 +1311,10 @@ struct Checker<'a> {
     scopes: Vec<Vec<Local>>,
     /// The index of the first scope of the current function or lambda. Locals in earlier scopes are captures.
     frame_base: usize,
+    /// How many lambdas are open around the expression being checked. At 0 it runs with the item itself.
+    lambda_depth: usize,
+    /// Whether the value of a top-level `let` is checked. It is computed once, so it must not read package state (E0348).
+    in_let: bool,
     /// The binding of each `state` and `derived` declaration (SPEC 10.2), by its node id.
     reactive: HashMap<NodeId, ReactiveKind>,
     /// The body block of the component being checked: only its direct statements may declare `state` or `derived`.
@@ -2187,7 +2196,8 @@ impl<'a> Checker<'a> {
             let rigid: Vec<u32> = self.item_scope[i].iter().map(|(_, v)| *v).collect();
             let generalise = match &items[i] {
                 Item::Fn(_) => true,
-                Item::Let(l) => self.is_value(&l.value),
+                // Package state has one type: its cell is written at the type it is read (ADR 0090).
+                Item::Let(l) => l.reactive.is_none() && self.is_value(&l.value),
                 Item::Enum(_) | Item::Alias(_) => false,
             };
             if generalise {
@@ -2241,8 +2251,13 @@ impl<'a> Checker<'a> {
 
     fn check_let(&mut self, index: usize, l: &LetItem) {
         self.scopes.clear();
+        self.in_let = l.reactive.is_none();
         let value = self.expr(&l.value);
+        self.in_let = false;
         let declared = self.item_tys[index].clone();
+        if let (Some(ReactiveKind::State), Pattern::Bind { name, id }) = (l.reactive, &l.pattern) {
+            self.states.push((*id, declared.clone(), name.span.clone()));
+        }
         let origin = l.ty.as_ref().map(|t| (t.span.clone(), "this annotation"));
         self.unify(&declared, &value, &Reason { span: l.value.span.clone(), origin, desc: value_desc(&l.value) });
     }
@@ -2337,17 +2352,17 @@ impl<'a> Checker<'a> {
                     Ty::Unit
                 }
                 Stmt::Reactive { kind, name, id, ty, value, span } => {
-                    let keyword = match kind {
-                        ReactiveKind::State => "state",
-                        ReactiveKind::Derived => "derived",
-                    };
+                    let keyword = kind.keyword();
                     if self.component_body != Some(b.id) {
                         let at = span.start..span.start + keyword.len();
                         self.error(
                             "E0325",
                             format!("`{keyword}` outside a component body"),
                             at.clone(),
-                            vec![(at, "only the body of a component declares state and derived values".into())],
+                            vec![(
+                                at,
+                                "only a package and the body of a component declare state and derived values".into(),
+                            )],
                         );
                     }
                     let vt = self.expr(value);
@@ -3440,6 +3455,7 @@ impl<'a> Checker<'a> {
             })
             .collect();
         let saved_base = std::mem::replace(&mut self.frame_base, self.scopes.len());
+        self.lambda_depth += 1;
         self.scopes.push(locals);
         let saved = self.ret.replace((rty.clone(), ret.map(|t| t.span.clone())));
         let bt = self.block(body);
@@ -3451,6 +3467,7 @@ impl<'a> Checker<'a> {
         self.unify(&rty, &bt, &body_reason);
         self.ret = saved;
         self.frame_base = saved_base;
+        self.lambda_depth -= 1;
         self.scopes.pop();
         Ty::Fn(ptys, Box::new(rty))
     }
@@ -3693,11 +3710,34 @@ impl<'a> Checker<'a> {
                     // A top-level item is never a var. Its `let` cannot become a `var` (a top-level
                     // `var` is E0106), so there is no fix.
                     self.res[id.0 as usize] = Some(Res::Item(self.base + index));
+                    if let Item::Let(LetItem { reactive: Some(ReactiveKind::State), .. }) = self.items[index] {
+                        // Package state is written by the functions and handlers of its package (ADR 0090). The body of
+                        // a component runs when it is built, as for a component's own state.
+                        if self.component_body.is_some() && self.lambda_depth == 0 {
+                            let written = self.mark(name.span.clone(), "written directly in the body".into());
+                            let declared = Mark {
+                                loc: Loc::Own(self.item_file[index]),
+                                span: name_span(self.items[index]),
+                                msg: format!("`{}` is declared with state here", name.name),
+                            };
+                            self.push_marks(
+                                "E0326",
+                                format!("cannot write `{}` in the body of a component", name.name),
+                                name.span.clone(),
+                                vec![written, declared],
+                                vec![],
+                                vec![],
+                            );
+                        }
+                        let ty = self.item_use(index);
+                        self.types[id.0 as usize] = Some(ty.clone());
+                        return ty;
+                    }
                     let mark = match self.items[index] {
                         Item::Let(l) => Mark {
                             loc: Loc::Own(self.item_file[index]),
-                            span: l.span.start..l.span.start + "let".len(),
-                            msg: format!("`{}` is declared with let here", name.name),
+                            span: l.span.start..l.span.start + l.keyword().len(),
+                            msg: format!("`{}` is declared with {} here", name.name, l.keyword()),
                         },
                         Item::Fn(f) => Mark {
                             loc: Loc::Own(self.item_file[index]),
@@ -3749,6 +3789,7 @@ impl<'a> Checker<'a> {
                 let ident = Ident { name: name.clone(), span: target.span.clone() };
                 self.assign_target(&ident, target.id)
             }
+            ExprKind::Member { base, name } if self.is_package(base) => self.assign_foreign(target, base, name),
             ExprKind::Member { base, name } => {
                 let base_ty = self.place(base);
                 let vector = matches!(self.shallow(&base_ty), Ty::Vec(_));
@@ -3774,6 +3815,63 @@ impl<'a> Checker<'a> {
         };
         self.types[target.id.0 as usize] = Some(ty.clone());
         ty
+    }
+
+    /// Whether an expression is the name of an imported package.
+    fn is_package(&self, e: &Expr) -> bool {
+        let ExprKind::Name(n) = &e.kind else { return false };
+        self.lookup_local(n).is_none() && self.imports[self.cur_file].iter().any(|i| i.name == *n)
+    }
+
+    /// `pkg.name = value`: an item of another package cannot be written. For package state that is E0347, because its own
+    /// package may write it (ADR 0090); anything else is not a var (E0203).
+    fn assign_foreign(&mut self, target: &Expr, base: &Expr, name: &Ident) -> Ty {
+        let before = self.diags.len();
+        let ty = self.member(target, base, name);
+        let ExprKind::Name(package) = &base.kind else { unreachable!("a package is a name") };
+        let import = self.imports[self.cur_file].iter().find(|i| i.name == *package).and_then(|i| i.target);
+        let Some((at, item)) = import.and_then(|t| Some((t, self.exports[t].as_ref()?.names.get(&name.name)?))) else {
+            return ty;
+        };
+        let declared = Mark {
+            loc: Loc::Other(at, item.file),
+            span: item.name_span.clone(),
+            msg: format!("`{}` is declared here", name.name),
+        };
+        let marks = if item.name_span.is_empty() { vec![] } else { vec![declared] };
+        let shown = format!("{package}.{}", name.name);
+        let state = item.reactive == Some(ReactiveKind::State);
+        // That the state is not `pub` is not the point: `pub` would not allow the write.
+        self.diags.truncate(before);
+        if state {
+            self.push_marks(
+                "E0347",
+                format!("cannot write `{shown}`: only its own package writes package state"),
+                target.span.clone(),
+                marks,
+                vec![format!("add a function to `{package}` that writes `{}`, and call it here", name.name)],
+                vec![],
+            );
+        } else {
+            let message = format!("cannot assign to `{shown}`, which is not a var");
+            self.push_marks("E0203", message, target.span.clone(), marks, vec![], vec![]);
+        }
+        ty
+    }
+
+    /// E0348 if package state is read where the value of a top-level `let` is computed: the `let` would keep the first
+    /// value for ever. A lambda in the value reads it later, at each call.
+    fn read_state(&mut self, name: &str, kind: Option<ReactiveKind>, span: &Range<usize>, declared: Mark) {
+        let Some(kind) = kind.filter(|_| self.in_let && self.lambda_depth == 0) else { return };
+        let read = self.mark(span.clone(), "read once, when the program starts".into());
+        self.push_marks(
+            "E0348",
+            format!("a top-level `let` reads the {} value `{name}`", kind.keyword()),
+            span.clone(),
+            vec![read, declared],
+            vec!["declare it with `derived` instead of `let`, so that it follows the value".into()],
+            vec![],
+        );
     }
 
     /// `target = value` or `target op= value`: the target is checked first, then the value.
@@ -3985,6 +4083,14 @@ impl<'a> Checker<'a> {
                     return self.fresh();
                 }
                 self.res[e.id.0 as usize] = Some(Res::Item(self.base + index));
+                if let Item::Let(l) = self.items[index] {
+                    let declared = Mark {
+                        loc: Loc::Own(self.item_file[index]),
+                        span: name_span(self.items[index]),
+                        msg: format!("`{name}` is declared here"),
+                    };
+                    self.read_state(name, l.reactive, &e.span, declared);
+                }
                 return self.item_use(index);
             }
             Some(Top::Intrinsic(k)) => {
@@ -4214,6 +4320,14 @@ impl<'a> Checker<'a> {
         let scheme = named.scheme.clone();
         let global = named.global;
         let shared = named.shared;
+        let reactive = named.reactive;
+        let declared = Mark {
+            loc: Loc::Other(target, named.file),
+            span: named.name_span.clone(),
+            msg: format!("`{}` is declared here", name.name),
+        };
+        let decode = named.decode;
+        self.read_state(&format!("{base_name}.{}", name.name), reactive, &e.span, declared);
         if let Some((_, form)) = self.vector_item(global).filter(|(_, form)| form.vector_only) {
             if !matches!(self.calling, Some((_, callee)) if callee == e.id) {
                 // A function without a number form is only called: its vector form is chosen by the arguments (E0344).
@@ -4233,7 +4347,7 @@ impl<'a> Checker<'a> {
             }
         }
         self.res[e.id.0 as usize] = Some(Res::Item(global));
-        if named.decode {
+        if decode {
             self.decode_use(e);
         }
         if !shared {
@@ -6674,6 +6788,40 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// The type of package state is fully known when its package is checked (ADR 0090): a number that nothing fixed is an
+    /// `int`, and a type that is still open is E0317, reported if the package has no other error.
+    fn settle_package_state(&mut self) {
+        for i in 0..self.items.len() {
+            let Item::Let(l) = self.items[i] else { continue };
+            let Some(kind) = l.reactive else { continue };
+            let mut open = Vec::new();
+            self.free_vars(&self.zonk(&self.item_tys[i]), &mut open);
+            for v in open {
+                if self.cons[v as usize].iter().any(|n| n.constraint == Constraint::Num) {
+                    self.subst[v as usize] = Some(Ty::Int);
+                }
+            }
+            let ty = self.zonk(&self.item_tys[i]);
+            if !has_var(&ty) {
+                continue;
+            }
+            self.cur_file = self.item_file[i];
+            let at = name_span(self.items[i]);
+            let shown = self.show(&ty);
+            let before = self.diags.len();
+            self.push(
+                "E0317",
+                format!("cannot infer the type of the {} value `{}`: {shown}", kind.keyword(), let_name(self.items[i])),
+                at.clone(),
+                vec![(at, "nothing in the package fixes its type".into())],
+                vec!["add an annotation".to_string()],
+                vec![],
+            );
+            let found = self.diags.split_off(before);
+            self.ambiguous.extend(found);
+        }
+    }
+
     // ----- initialisation order -----------------------------------------------------------------
 
     /// The order in which the top-level lets are initialised (item indices): each let comes after
@@ -8010,6 +8158,10 @@ impl<'a> Checker<'a> {
                     scheme,
                     decode: false,
                     shared,
+                    reactive: match item {
+                        Item::Let(l) => l.reactive,
+                        _ => None,
+                    },
                 },
             );
         }
@@ -8025,6 +8177,7 @@ impl<'a> Checker<'a> {
                 scheme: self.intrinsic_schemes[k].clone(),
                 decode: intrinsic.decode,
                 shared: false,
+                reactive: None,
             });
         }
         let mut components = HashMap::new();

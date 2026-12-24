@@ -1,0 +1,9 @@
+-- A shader function that reads package state is refused (E0346, ADR 0090): one that reads a state and one that reads a
+-- derived value. Each value of a function stops at its first refusal.
+state glow = 0.5
+derived g2 = glow * 2.0
+fn paint(input) vec4(glow, 0.0, 0.0, 1.0) end
+fn paint_derived(input) vec4(g2, 0.0, 0.0, 1.0) end
+component Bar()
+  Box { paint = [Shader(paint), Shader(paint_derived)], width = 10px, height = 10px }
+end

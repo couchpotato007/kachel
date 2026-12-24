@@ -199,13 +199,13 @@ pub(crate) struct JitCtx<'a> {
     /// Each non-tail call site adds one before the call and removes it after (ADR 0035, point 7). Starts at 0 per run.
     pub depth: i64,
     /// The state of the session the code runs in (ADR 0049), which the helpers reach (signals, clock, sources). Null when
-    /// the code runs without a session (`Compiled::run`).
+    /// the code runs without a session (`Compiled::run`), until `session_state` makes one.
     pub state: *mut SessionState,
     /// The program of the session (the services read its enums and its function names). None without a session.
     pub program: Option<&'a Program>,
-    /// The state that a call of a dynamic function uses when the run has no session (`Compiled::run`): made on the first
-    /// such call, and kept for the rest of the run (ADR 0050, Amendment, point 3).
-    pub detached: Option<DetachedSession>,
+    /// The session of a run that has none (`Compiled::run`): made when package state or a dynamic function first needs it,
+    /// and kept for the rest of the run (ADR 0050, Amendment, point 3).
+    pub detached: Option<Box<DetachedSession>>,
 }
 
 impl<'a> JitCtx<'a> {
@@ -704,13 +704,14 @@ pub(crate) extern "C" fn kachel_jit_map_item(
     }
 }
 
-/// The session's state, which the signal helpers reach through the context (`JitCtx::state`).
-///
-/// # Safety
-/// The caller uses the state only while the run it is in lasts (the session owns it and outlives every run).
-fn session_state<'s>(ctx: &JitCtx<'_>) -> &'s mut SessionState {
-    assert!(!ctx.state.is_null(), "a signal node runs in a session");
-    // SAFETY: `ctx.state` points to the session's state, which lives as long as the context (see the field).
+/// The session's state, which the signal helpers reach through the context (`JitCtx::state`). A run without a session
+/// (`Compiled::run`) makes an empty one at the first use, for package state (ADR 0090) and for dynamic functions.
+fn session_state<'s>(ctx: &mut JitCtx<'_>) -> &'s mut SessionState {
+    if ctx.state.is_null() {
+        ctx.state = ctx.detached.insert(Box::new(DetachedSession::new())).state();
+    }
+    // SAFETY: the state is the session's or that of `detached`, whose box keeps it in place. Both live as long as the
+    // context.
     unsafe { &mut *ctx.state }
 }
 
@@ -755,7 +756,9 @@ impl Host<Owned, Panic> for CtxHost<'_, '_> {
 
 impl ServiceHost for CtxHost<'_, '_> {
     fn state(&self) -> &SessionState {
-        session_state(self.ctx)
+        assert!(!self.ctx.state.is_null(), "a service is read in a session");
+        // SAFETY: as in `session_state`.
+        unsafe { &*self.ctx.state }
     }
 
     fn state_mut(&mut self) -> &mut SessionState {
@@ -1004,12 +1007,7 @@ pub(crate) extern "C" fn kachel_jit_interp_call(ctx: *mut u8, site: u32, args: *
         .collect();
     let depth = ctx.depth as usize;
     let result = {
-        let state: &mut SessionState = if ctx.state.is_null() {
-            ctx.detached.get_or_insert_with(DetachedSession::new).state()
-        } else {
-            // SAFETY: a session's state is the one of the evaluator that runs this code, which keeps it alive for the run.
-            unsafe { &mut *ctx.state }
-        };
+        let state = session_state(ctx);
         call_from_compiled(
             &site.program,
             &mut *ctx.out,

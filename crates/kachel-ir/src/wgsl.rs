@@ -390,7 +390,10 @@ impl Gen<'_> {
     fn refuse(&mut self, span: &Span, message: String) -> Option<String> {
         // The span of an expression of a package is a place in its file: the refusal is placed at the call instead.
         let span = if self.cur.external { self.cur.span.clone() } else { span.clone() };
-        self.refusals.push(Refusal { code: "E0346", file: self.cur.file.clone(), span, message, site: None });
+        // One refusal per place: the read of package state is a handle and a signal at the same span.
+        if !self.refusals.iter().any(|r| r.file == self.cur.file && r.span == span) {
+            self.refusals.push(Refusal { code: "E0346", file: self.cur.file.clone(), span, message, site: None });
+        }
         None
     }
 
@@ -1214,6 +1217,10 @@ impl Gen<'_> {
     /// A top-level `let` that a shader reads: its initializer is a function without parameters, called at the read. A `let`
     /// that has no initializer (a source) is refused.
     fn global(&mut self, e: &Expr, global: usize) -> Option<String> {
+        if matches!(e.ty, Ty::Signal) {
+            return self
+                .refuse(&e.span, "package state cannot run on the GPU: hand its value over as a parameter".into());
+        }
         let Some(&(_, init)) = self.mono.inits.iter().find(|(g, _)| *g == global) else {
             return self.refuse(&e.span, "a source cannot run on the GPU".into());
         };

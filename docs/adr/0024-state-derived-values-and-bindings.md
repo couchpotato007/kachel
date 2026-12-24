@@ -11,6 +11,7 @@ to date, the rules a program must follow, and the JSON that `kachel render` show
 ## Decision
 1. **Declarations.** `state x = e` and `derived x = e` are statements of a component body, directly in it (E0325
    otherwise). A top-level `state` is a parse error. A `state` is a cell; a `derived` value is a memo, read-only.
+   Amended by ADR 0090: a top-level `state` and `derived` are package state, not parse errors.
 2. **Writes.** A lambda in the body may write a `state` of its component (`count = count + 1`, for example an
    `on_click`). The body itself may not (E0326), and a `derived` value cannot be written (E0203). A lambda that writes a
    state while a binding or a derived value is computed fails at run time with E0510: the write would change the value

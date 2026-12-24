@@ -1,0 +1,39 @@
+-- Package state in a bar: two components read `theme` and `count`, the package state of this program. A click on the text
+-- `b` calls `bump()` (a function of this package) and `theme.toggle()` (one of `theme`). Each component follows at once:
+-- the text of `Show`, the branch `if theme.dark` and the items of the `for`. `noted` prints each time a binding that calls
+-- it runs: only the one that reads `count` runs again.
+import "kachel/shell"
+import "theme"
+
+state count = 0
+state other = 0
+derived double = count * 2
+
+fn bump()
+  count += 1
+end
+
+fn noted(name: string, value: int): string
+  print("{name} {value}")
+  show(value)
+end
+
+component Show()
+  derived local_sum = double + 1
+  Text { id = "show", text = "{double} {local_sum} {theme.name}" }
+end
+
+component Bar()
+  Row { gap = 6px,
+    Show {},
+    Text { id = "b", text = "go", on_click = fn() bump() theme.toggle() end },
+    Text { id = "counted", text = noted("counted", count) },
+    Text { id = "still", text = noted("still", other) },
+    if theme.dark then Text { id = "d", text = "dark" } end,
+    for i in [1, 2] key i do Text { id = "i{i}", text = "{i + count}" } end,
+  }
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 30px}, Bar {})
+end

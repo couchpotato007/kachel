@@ -1,0 +1,4 @@
+./main.kl:5:22: error[E0346]: package state cannot run on the GPU: hand its value over as a parameter
+  label at ./main.kl:8:18: this `Shader` runs `paint` on the GPU
+./main.kl:6:30: error[E0346]: package state cannot run on the GPU: hand its value over as a parameter
+  label at ./main.kl:8:33: this `Shader` runs `paint_derived` on the GPU

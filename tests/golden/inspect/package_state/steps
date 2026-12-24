@@ -1,0 +1,7 @@
+# The outline before the click, as JSON: the text of `Show` with the state, the `if` branch and the two items of the `for`.
+before: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+# A click on `b` calls `bump()` and `theme.toggle()`: the state of the program and the one of `theme` both change.
+click: inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/1
+after: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+# The bindings that ran: `counted` twice, `still` once.
+ran: inspect --socket {socket} --json logs

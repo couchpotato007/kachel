@@ -51,7 +51,7 @@ module.exports = grammar({
 
     // Items.
     _item: $ => choice(
-      $.import, $.function, $.component, $.constant, $.type_alias, $.enum, $.test,
+      $.import, $.function, $.component, $.constant, $.package_state, $.type_alias, $.enum, $.test,
     ),
 
     visibility: _ => choice('pub', 'local'),
@@ -81,6 +81,12 @@ module.exports = grammar({
 
     constant: $ => seq(
       optional($.visibility), 'let', field('name', $.identifier),
+      optional(seq(':', field('type', $._type))), optional($._value),
+    ),
+
+    // `state` and `derived` at the top level (ADR 0090).
+    package_state: $ => seq(
+      optional($.visibility), field('kind', choice('state', 'derived')), field('name', $.identifier),
       optional(seq(':', field('type', $._type))), optional($._value),
     ),
 
