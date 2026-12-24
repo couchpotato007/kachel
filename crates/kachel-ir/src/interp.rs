@@ -30,8 +30,8 @@ pub enum Region {
     Each { items: NodeId, key: Owned, body: Owned, key_span: Span, span: Span },
 }
 
-/// What a signal of a component body is: its name, whether it is a `derived` value (else a `state`), and the JSON shape
-/// of a `state`'s type (what `--state` decodes into).
+/// What a signal of a component body or of a package is: its name (`PACKAGE.NAME` for package state, ADR 0090), whether it
+/// is a `derived` value (else a `state`), and the JSON shape of a `state`'s type (what `--state` decodes into).
 #[derive(Debug, Clone)]
 pub struct Declared {
     pub name: Rc<str>,

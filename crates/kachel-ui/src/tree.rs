@@ -81,6 +81,13 @@ struct ScopeData {
     fresh: Cell<bool>,
 }
 
+/// The `state` and `derived` values of a package (ADR 0090): they are made before the tree and live as long as the program.
+struct PackageScope {
+    /// The path of the package, `main` for the root package: its place in the inspector and in `--state`.
+    path: String,
+    declared: Vec<Declaration>,
+}
+
 /// One item of a `for` region, or the branch of an `if` or `match` (its key is then the index): its children, and the
 /// signals made for it.
 struct Group {
@@ -161,6 +168,7 @@ pub struct Tree<'s, 'a> {
     born: u64,
     free: Vec<Idx>,
     scopes: Vec<ScopeData>,
+    packages: Vec<PackageScope>,
     owners: HashMap<NodeId, Owner>,
     /// The key of the `for` item being built, if any: the instances built for it are keyed by it.
     key_context: Option<String>,
@@ -191,6 +199,7 @@ impl<'s, 'a> Tree<'s, 'a> {
         // The pictures of computed paths are read on the worker, which keeps the loop busy and wakes it (#177).
         let (jobs, wake) = runtime.background();
         assets.images.borrow_mut().connect(jobs, wake);
+        let packages = package_scopes(runtime.session_ref());
         Tree {
             runtime,
             program,
@@ -200,6 +209,7 @@ impl<'s, 'a> Tree<'s, 'a> {
             born: 0,
             free: Vec::new(),
             scopes: Vec::new(),
+            packages,
             owners: HashMap::new(),
             key_context: None,
             root: usize::MAX,
@@ -1083,6 +1093,12 @@ impl<'s, 'a> Tree<'s, 'a> {
                 names.insert(*id, format!("prop {path}.{label}"));
             }
         }
+        for package in &self.packages {
+            for (name, id, derived, _, _) in &package.declared {
+                let kind = if *derived { "derived" } else { "state" };
+                names.insert(*id, format!("{kind} {}.{name}", package.path));
+            }
+        }
         for (id, owner, name) in self.session_ref().sources() {
             if owner < self.scopes.len() && self.scopes[owner].alive && !paths[owner].is_empty() {
                 names.insert(id, name);
@@ -1139,10 +1155,17 @@ impl<'s, 'a> Tree<'s, 'a> {
         surface
     }
 
-    /// Sets the states that the previous generation kept: the instances built from now on take the ones of their place
-    /// (ADR 0034).
+    /// Sets the states that the previous generation kept: the packages take theirs now (ADR 0090), and the instances built
+    /// from now on take the ones of their place (ADR 0034).
     pub fn adopt(&mut self, states: Vec<CarriedState>) {
         self.carried = states;
+        for package in 0..self.packages.len() {
+            let PackageScope { path, declared } = &self.packages[package];
+            let (path, declared) = (path.clone(), declared.clone());
+            self.take_carried(&path, "", declared);
+        }
+        // Every package is there from the start: what it did not take has no place in this program.
+        self.carried.retain(|c| !c.component.is_empty());
     }
 
     /// The states of the instances of the tree, by value, for the next generation (ADR 0034, ADR 0053 points 3 and 4): the
@@ -1150,11 +1173,12 @@ impl<'s, 'a> Tree<'s, 'a> {
     pub fn carry_out(&self) -> Vec<CarriedState> {
         let paths = self.paths();
         let mut out = Vec::new();
-        for (scope, data) in self.scopes.iter().enumerate() {
-            if !data.alive || paths[scope].is_empty() {
-                continue;
-            }
-            for (name, id, derived, _, ty) in &data.declared {
+        let instances = self.scopes.iter().zip(&paths).filter(|(data, path)| data.alive && !path.is_empty());
+        let places = instances
+            .map(|(data, path)| (path, data.component.as_str(), &data.declared))
+            .chain(self.packages.iter().map(|package| (&package.path, "", &package.declared)));
+        for (path, component, declared) in places {
+            for (name, id, derived, _, ty) in declared {
                 let (false, Some(printed)) = (*derived, ty) else {
                     continue;
                 };
@@ -1168,8 +1192,8 @@ impl<'s, 'a> Tree<'s, 'a> {
                 }
                 self.session_ref().hold_code(&value);
                 out.push(CarriedState {
-                    path: paths[scope].clone(),
-                    component: data.component.clone(),
+                    path: path.clone(),
+                    component: component.to_string(),
                     name: name.to_string(),
                     fingerprint: kachel_ir::fingerprint(printed, value.info().ty()),
                     value,
@@ -1195,32 +1219,34 @@ impl<'s, 'a> Tree<'s, 'a> {
             }
             let component = self.scopes[scope].component.clone();
             let declared = self.scopes[scope].declared.clone();
-            for (name, id, derived, _, ty) in declared {
-                let (false, Some(printed)) = (derived, ty) else {
-                    continue;
-                };
-                let Ok(current) = self.session_ref().peek(id) else {
-                    continue;
-                };
-                let info = current.info();
-                let fingerprint = kachel_ir::fingerprint(&printed, info.ty());
-                let at = self.carried.iter().position(|c| {
-                    c.path == paths[scope]
-                        && c.component == component
-                        && c.name.as_str() == &*name
-                        && c.fingerprint == fingerprint
-                });
-                let Some(at) = at else {
-                    continue;
-                };
-                let kept = self.carried.remove(at);
-                assert_eq!(kept.value.layout(), info.layout(), "kachel-ui: a carried state has another layout");
-                // The evaluator decides whether this program can run the closures the value reaches (ADR 0053, point 8).
-                // When it cannot, the value is dropped (and its pins with it), and the state keeps its initializer's value.
-                let adopted = Owned::new(kept.value.into_words(), info);
-                if self.session_ref().can_adopt(&adopted) {
-                    self.session().write(id, adopted);
-                }
+            self.take_carried(&paths[scope], &component, declared);
+        }
+    }
+
+    /// Gives the states `declared` of one place (an instance, or a package with an empty `component`) the values kept for it.
+    fn take_carried(&mut self, path: &str, component: &str, declared: Vec<Declaration>) {
+        for (name, id, derived, _, ty) in declared {
+            let (false, Some(printed)) = (derived, ty) else {
+                continue;
+            };
+            let Ok(current) = self.session_ref().peek(id) else {
+                continue;
+            };
+            let info = current.info();
+            let fingerprint = kachel_ir::fingerprint(&printed, info.ty());
+            let at = self.carried.iter().position(|c| {
+                c.path == path && c.component == component && c.name.as_str() == &*name && c.fingerprint == fingerprint
+            });
+            let Some(at) = at else {
+                continue;
+            };
+            let kept = self.carried.remove(at);
+            assert_eq!(kept.value.layout(), info.layout(), "kachel-ui: a carried state has another layout");
+            // The evaluator decides whether this program can run the closures the value reaches (ADR 0053, point 8).
+            // When it cannot, the value is dropped (and its pins with it), and the state keeps its initializer's value.
+            let adopted = Owned::new(kept.value.into_words(), info);
+            if self.session_ref().can_adopt(&adopted) {
+                self.session().write(id, adopted);
             }
         }
     }
@@ -1420,21 +1446,23 @@ impl<'s, 'a> Tree<'s, 'a> {
         self.session_ref().open_procs()
     }
 
-    /// The scope of the instance at `path` (E0007 if there is none).
-    fn scope_at(&self, path: &str) -> Result<usize, StateError> {
+    /// The declarations of the instance at `path`, or of the package with this path (ADR 0090). E0007 if there is neither.
+    fn declared_at(&self, path: &str) -> Result<&[Declaration], StateError> {
         let paths = self.paths();
         paths
             .iter()
             .position(|p| p == path && !p.is_empty())
+            .map(|scope| &self.scopes[scope].declared)
+            .or_else(|| self.packages.iter().find(|package| package.path == path).map(|package| &package.declared))
+            .map(Vec::as_slice)
             .ok_or_else(|| StateError { code: "E0007", message: format!("no component at `{path}`") })
     }
 
-    /// The `state` and the `derived` values of the instance at `path`, by name (`state.get`, ADR 0031).
+    /// The `state` and the `derived` values of the instance or the package at `path`, by name (`state.get`, ADR 0031).
     pub fn state_of(&self, path: &str) -> Result<(NamedValues, NamedValues), StateError> {
-        let scope = self.scope_at(path)?;
-        let data = &self.scopes[scope];
+        let declared = self.declared_at(path)?;
         let values = |derived: bool| -> NamedValues {
-            data.declared
+            declared
                 .iter()
                 .filter(|(_, _, d, _, _)| *d == derived)
                 .filter_map(|(name, id, _, _, _)| self.session_ref().peek(*id).ok().map(|v| (name.clone(), v)))
@@ -1443,11 +1471,10 @@ impl<'s, 'a> Tree<'s, 'a> {
         Ok((values(false), values(true)))
     }
 
-    /// Sets the `state` named `name` of the instance at `path` from the JSON text `json` (`--state`, SPEC 10.2), and
+    /// Sets the `state` named `name` of the instance or the package at `path` from the JSON text `json` (`--state`, SPEC 10.2), and
     /// settles the tree.
     pub fn set_state(&mut self, path: &str, name: &str, json: &str) -> Result<(), StateError> {
-        let scope = self.scope_at(path)?;
-        let declared = self.scopes[scope].declared.iter().find(|(n, _, _, _, _)| &**n == name).cloned();
+        let declared = self.declared_at(path)?.iter().find(|(n, _, _, _, _)| &**n == name).cloned();
         let (id, schema) = match declared {
             Some((_, id, false, Some(schema), _)) => (id, schema),
             Some((_, _, false, None, _)) => {
@@ -1464,6 +1491,21 @@ impl<'s, 'a> Tree<'s, 'a> {
         self.settle();
         Ok(())
     }
+}
+
+/// The package state of a program whose top-level values are set, by package, in the order it was made (ADR 0090).
+fn package_scopes(session: &Session<'_>) -> Vec<PackageScope> {
+    let mut packages: Vec<PackageScope> = Vec::new();
+    for (id, declared) in session.made_since(0) {
+        let Some(declared) = declared else { continue };
+        let Some((path, name)) = declared.name.rsplit_once('.') else { continue };
+        let declaration = (name.into(), id, declared.derived, declared.schema.clone(), declared.ty.clone());
+        match packages.iter_mut().find(|package| package.path == path) {
+            Some(package) => package.declared.push(declaration),
+            None => packages.push(PackageScope { path: path.to_string(), declared: vec![declaration] }),
+        }
+    }
+    packages
 }
 
 /// The index and value of a region's selection: the pair `(index, value)` the selector gives.

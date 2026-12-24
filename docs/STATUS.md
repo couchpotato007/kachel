@@ -155,6 +155,7 @@ shell features (ADR 0089); package state (ADR 0090); background surfaces, JPEG a
 "Details" of ADR 0090 to 0093 are proposed by Claude, for review. Tickets #216-#231 (M10-01 to M10-16, milestone M10, native "blocked
 by" dependencies), integration branch `m10-theming`, strictly one after another. Next: #216 (package state).
 #216 done (package state, ADR 0090; the golden cases, the grammar and the documents of this ticket). Next: #217.
+#217 done. Next: #219.
 
 ## M1 and M2 done
 M2 "First bar" (spec issue #16, tickets #17–#32) is done and merged into `main` (PR #33, integration branch `m2-first-bar`;

@@ -782,7 +782,7 @@ Every element prop is a binding: re-evaluated when what it reads changes; only w
 `for` follow their selector and items: a branch is rebuilt on selection change; a `for` keeps unchanged items' instances.
 
 `kachel render PATH --component NAME --state PATH.NAME=JSON` sets a `state` before the render; the path is the root
-component, then child instances (`Counter/Badge[0]`). A missing state or a value of the wrong type is `E0008` or `E0006`.
+component, then instances (`Counter/Badge[0]`) or a package (`theme`, `main`). Missing: `E0008`; wrong type: `E0006`.
 
 ## Calls, the stack limit and limits
 

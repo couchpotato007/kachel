@@ -43,3 +43,10 @@ pub fn toggle() dark = not dark end
 - A write from another package is E0347; a top-level `let` that reads package state is E0348.
 - A number that nothing fixes is an `int`.
 - `state a = b` copies the first value of `b`.
+
+## Built (#217)
+- The place of package state is its package path (`theme`, `ui/parts`), `main` for the root package.
+  An instance with the same path comes first.
+- A reload takes the values of package state before `main` runs, by path, name and printed type (ADR 0034).
+  What is not taken is dropped.
+- `state.get`, `state.set`, `--state PATH.NAME=JSON`, `record do=state.set` and the MCP tools use that path.

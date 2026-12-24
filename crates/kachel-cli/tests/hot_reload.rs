@@ -1147,6 +1147,99 @@ macro_rules! on_both_backends {
     };
 }
 
+/// A bar of the root package and of the package `theme` (its file is `theme/theme.kl`): the text shows `label` and then
+/// `expression`, which reads the package state.
+fn package_bar(label: &str, expression: &str) -> String {
+    format!(
+        "import \"kachel/shell\"\nimport \"theme\"\n\n\
+         component Bar()\n  Text {{ text = \"{label} {expression}\" }}\nend\n\n\
+         pub fn main()\n  shell.bar({{output = \"HEADLESS-1\", anchor = Top, height = 30px}}, Bar {{}})\nend\n"
+    )
+}
+
+/// Writes the package `theme` of a scratch directory: its file declares `declarations`.
+fn write_theme(dir: &Path, declarations: &str) {
+    fs::create_dir_all(dir.join("theme")).expect("the package directory is made");
+    fs::write(dir.join("theme").join("theme.kl"), declarations).expect("the package is written");
+}
+
+/// A bar whose root package has the state `count` (of the initializer `init`) and a text that shows `label`, `count`, and
+/// the `count` that `main` read when it ran.
+fn root_state_bar(label: &str, init: &str) -> String {
+    format!(
+        "import \"kachel/shell\"\n\nstate count = {init}\n\n\
+         component Bar({{seen}})\n  Text {{ text = \"{label} {{count}} {{seen}}\" }}\nend\n\n\
+         pub fn main()\n  let seen = count\n  \
+         shell.bar({{output = \"HEADLESS-1\", anchor = Top, height = 30px}}, Bar {{ seen }})\nend\n"
+    )
+}
+
+/// The package state of `theme` is kept across an edit elsewhere, and a `derived` value of the package is computed from
+/// the kept state (ADR 0090, ADR 0034 point 6).
+fn a_package_state_survives_an_edit_elsewhere(backend: &str) {
+    let dir = scratch("pkg_keeps", backend);
+    write_theme(&dir, "pub state dark = true\npub derived name = if dark then \"dark\" else \"light\" end\n");
+    let shell = Shell::start(&dir, &package_bar("one", "{theme.name}"), backend);
+    shell.call("state.set", json!({"path": "theme", "name": "dark", "value": false}));
+
+    shell.reload_after(&package_bar("two", "{theme.name}"));
+
+    assert_eq!(shell.texts(), vec!["two light".to_string()], "the derived value is computed from the kept state");
+    assert_eq!(shell.state("theme", "dark"), json!(false), "the package state is kept");
+    assert_eq!(
+        shell.call("state.get", json!({"path": "theme"}))["derived"]["name"],
+        json!("light"),
+        "the derived value of the package is read at its path"
+    );
+}
+
+/// The package state starts over when its type changes, and again when the type is changed back: a value of the old
+/// type is not taken for the new one (ADR 0034 point 6).
+fn a_package_state_is_reset_when_its_type_changes_and_back(backend: &str) {
+    let dir = scratch("pkg_type", backend);
+    write_theme(&dir, "pub state level = 1\n");
+    let shell = Shell::start(&dir, &package_bar("one", "{theme.level}"), backend);
+    shell.call("state.set", json!({"path": "theme", "name": "level", "value": 5}));
+
+    write_theme(&dir, "pub state level = \"one\"\n");
+    shell.reload_after(&package_bar("two", "{theme.level}"));
+    assert_eq!(shell.state("theme", "level"), json!("one"), "the new type starts from its initializer");
+
+    write_theme(&dir, "pub state level = 1\n");
+    shell.reload_after(&package_bar("three", "{theme.level}"));
+    assert_eq!(shell.state("theme", "level"), json!(1), "the type changed back: the value starts again, it is not 5");
+}
+
+/// A package state that is renamed starts from its initializer: the name is part of its place (ADR 0034 point 6).
+fn a_package_state_is_reset_when_it_is_renamed(backend: &str) {
+    let dir = scratch("pkg_rename", backend);
+    write_theme(&dir, "pub state level = 1\n");
+    let shell = Shell::start(&dir, &package_bar("one", "{theme.level}"), backend);
+    shell.call("state.set", json!({"path": "theme", "name": "level", "value": 5}));
+
+    write_theme(&dir, "pub state power = 9\n");
+    shell.reload_after(&package_bar("two", "{theme.power}"));
+
+    assert_eq!(shell.state("theme", "power"), json!(9), "the renamed state starts from its initializer");
+    assert_eq!(
+        shell.call("state.get", json!({"path": "theme"}))["state"]["level"],
+        Json::Null,
+        "no state `level` is left"
+    );
+}
+
+/// The state of the root package is kept too, and the component that reads it shows the kept value (ADR 0090).
+fn a_root_package_state_survives_an_edit_and_its_readers_show_it(backend: &str) {
+    let dir = scratch("pkg_root", backend);
+    let shell = Shell::start(&dir, &root_state_bar("one", "0"), backend);
+    shell.call("state.set", json!({"path": "main", "name": "count", "value": 4}));
+
+    shell.reload_after(&root_state_bar("two", "0"));
+
+    assert_eq!(shell.texts(), vec!["two 4 4".to_string()], "the reader and `main` see the kept value");
+    assert_eq!(shell.state("main", "count"), json!(4), "the state of the root package is read at `main`");
+}
+
 /// `reload` checks the project at once, without the debounce (#122): the new generation is installed, and its tree shows the
 /// edit. The answer is `reload.status` after the reload, with `ok` true.
 fn reload_runs_at_once_without_the_debounce(backend: &str) {
@@ -1413,4 +1506,8 @@ on_both_backends!(
     a_broken_computed_picture_fails_once_per_change_and_the_good_one_is_taken,
     a_computed_picture_is_kept_over_a_source_reload,
     no_reload_turns_the_pictures_off,
+    a_package_state_survives_an_edit_elsewhere,
+    a_package_state_is_reset_when_its_type_changes_and_back,
+    a_package_state_is_reset_when_it_is_renamed,
+    a_root_package_state_survives_an_edit_and_its_readers_show_it,
 );

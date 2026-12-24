@@ -16,3 +16,22 @@ step:ran . entries[0].text = "counted 0"
 step:ran . entries[1].text = "still 0"
 step:ran . entries[2].text = "counted 1"
 step:ran . entries[3] = absent
+# `theme` has `dark` (false after the click) and the derived `name` ("light"); `main` has `count` (1), `other` (0) and
+# `double` (2).
+step:theme_get . state.dark = false
+step:theme_get . derived.name = "light"
+step:main_get . state.count = 1
+step:main_get . state.other = 0
+step:main_get . derived.double = 2
+# After the set `dark` is true again: the text of `Show` and the branch follow at once (`double` 2, `local_sum` 3).
+step:set_tree #show props.text = "2 3 dark"
+step:set_tree #d props.text = "dark"
+# A `derived` value cannot be set and a name that does not exist is E0008; a value of the wrong type is E0006; an
+# unknown path is E0007.
+step:set_derived . error.data.code = "E0008"
+step:set_unknown . error.data.code = "E0008"
+step:set_type . error.data.code = "E0006"
+step:get_unknown . error.data.code = "E0007"
+step:bindings_show #counted bindings.text = ["state main.count"]
+# The text of `Show` binds the derived `main.double`, its own derived `local_sum` and the derived `theme.name`.
+step:bindings_show #show bindings.text = ["derived main.double", "derived Bar/Show.local_sum", "derived theme.name"]
