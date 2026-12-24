@@ -1,3 +1,4 @@
+import "catppuccin"
 import "kachel/shell"
 import "std/array"
 import "std/color"
@@ -13,6 +14,19 @@ component Choice({id, label, chosen, on_press})
     hover = { paint = [Fill(color.lighter(if chosen then theme.colors.accent else theme.colors.button end, 0.08))] },
     on_click = on_press,
     Text { text = label, size = 12px, color = if chosen then theme.colors.on_accent else theme.colors.text end ~ theme.glide },
+  }
+end
+
+-- An accent of Catppuccin in the flavor that is shown. The chosen one has a ring.
+component Swatch({accent})
+  Box {
+    id = "accent-{accent}", width = 24px, height = 24px, radius = 12px,
+    paint = [
+      Fill(catppuccin.accent(theme.shown_flavor, accent)),
+      Border(if theme.accent == accent then 3px else 0px end, theme.colors.text),
+    ] ~ theme.glide,
+    opacity = 1.0 ~ Ease(150ms), hover = { opacity = 0.8 },
+    on_click = fn() theme.set_accent(accent) end,
   }
 end
 
@@ -81,6 +95,14 @@ component Picker({close})
         Choice { id = "pick-dark", label = if theme.dark then "Dark" else "Light" end, chosen = false, on_press = theme.toggle_dark },
       },
       Pictures {},
+      if theme.source == theme.Catppuccin then
+        Row {
+          gap = 8px,
+          for a in catppuccin.accents key show(a) do
+            Swatch { accent = a },
+          end,
+        }
+      end,
       if wallpaper.problem != "" then
         Note { id = "picker-problem", text = wallpaper.problem }
       end,

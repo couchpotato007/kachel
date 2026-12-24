@@ -380,6 +380,67 @@ fn bars_show_on_each_output_take_clicks_and_close_with_their_output() {
     }
 }
 
+/// `shell.each_output` with a background (`BACKGROUND_SHELL`): an output added while the shell runs gets its background
+/// and its bar, and unplugging it closes both and leaves HEADLESS-1 alone (ADR 0091, story 13).
+#[test]
+fn a_background_follows_its_output_on_sway() {
+    for tool in ["sway", "grim", "timeout"] {
+        if !on_path(tool) {
+            eprintln!("skipped: `{tool}` is not on PATH; the Wayland test runs in the devshell (`nix develop`)");
+            return;
+        }
+    }
+    for backend in BACKENDS {
+        background_follows_output_on(backend);
+    }
+}
+
+fn background_follows_output_on(backend: &str) {
+    let base = std::env::temp_dir().join(format!("kachel-sway-{}-f{backend}", std::process::id()));
+    let out = Path::new(env!("CARGO_TARGET_TMPDIR")).join("wayland-sway");
+    fs::create_dir_all(&out).expect("the output directory is created");
+    let sway = Sway::start(&base.join("run"));
+    let shell = base.join("main.kl");
+    fs::write(&shell, BACKGROUND_SHELL).expect("the shell is written");
+    let (socket, kachel) = run_shell(&sway, &base, backend, &shell);
+    wait_for("the background of HEADLESS-1 to be open", || {
+        try_surfaces(&socket).is_some_and(|s| s.get("background-HEADLESS-1").is_some())
+    });
+
+    // An output added while the shell runs: it gets a background and a bar of its own.
+    sway.msg(&["create_output"]);
+    wait_for("the background of HEADLESS-2 to open", || {
+        try_surfaces(&socket).is_some_and(|s| s.get("background-HEADLESS-2").is_some())
+    });
+    wait_for("the bar of HEADLESS-2 to open", || {
+        try_surfaces(&socket).and_then(|s| bar_text(&s, "bar-HEADLESS-2")).is_some()
+    });
+    assert_eq!(surfaces(&socket)["background-HEADLESS-2"]["kind"], "background", "the new surface is a background");
+    // The blue of the background shows below the bar of HEADLESS-2, and the bar stays translucent over it.
+    let shot = base.join("second.ppm");
+    wait_for("the background to be on the screenshot of HEADLESS-2", || {
+        sway.grim("HEADLESS-2", "ppm", &shot);
+        let bytes = fs::read(&shot).expect("the screenshot is read");
+        let (width, height, data) = read_ppm(&bytes);
+        pixel(data, width, 2, height / 2) == [0x00, 0x00, 0xff]
+    });
+    sway.grim("HEADLESS-2", "png", &out.join(format!("background-HEADLESS-2-{backend}.png")));
+
+    // Unplugged, its background and its bar close; HEADLESS-1 keeps its background.
+    sway.msg(&["output", "HEADLESS-2", "unplug"]);
+    wait_for("the background of HEADLESS-2 to close", || {
+        try_surfaces(&socket).is_some_and(|s| s.get("background-HEADLESS-2").is_none())
+    });
+    wait_for("the bar of HEADLESS-2 to close", || {
+        try_surfaces(&socket).is_some_and(|s| s.get("bar-HEADLESS-2").is_none())
+    });
+    assert!(surfaces(&socket).get("background-HEADLESS-1").is_some(), "the background of HEADLESS-1 stays open");
+
+    drop(kachel);
+    drop(sway);
+    let _ = fs::remove_dir_all(&base);
+}
+
 /// The lavapipe ICD file of the devshell, for the `kachel` processes of the scenario (ADR 0037).
 fn lavapipe_icd() -> String {
     std::env::var("KACHEL_LAVAPIPE_ICD").expect("the devshell sets KACHEL_LAVAPIPE_ICD for the sway scenario")

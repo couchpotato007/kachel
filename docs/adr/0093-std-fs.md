@@ -30,7 +30,8 @@ ordinary needs of a shell. With an asynchronous read alone, a shell would show w
 - The write runs at once; its callback follows as a handler, so a read in the same handler already sees the new text.
 - A write goes to a file beside the target, which is then renamed over it. There is no `fsync`: after a power failure the file
   system decides which of the two texts is there.
-- A link is followed, so the link stays and its file is replaced; the permissions of the file stay.
+- A link is followed, so the link stays and its file is replaced, or made if it is not there yet; the permissions of the file
+  stay. A read-only file is refused (#231).
 - The size limit of 1 MiB holds for writes too.
 - `DIR` of `--fake fs=DIR` stands for `/`; home is `/home/user` there, and `XDG_*` is not read.
 - The line in the fake log is `{"WriteFile": {"path", "text"}}`.

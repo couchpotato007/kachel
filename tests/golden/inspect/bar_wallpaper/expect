@@ -22,6 +22,15 @@ step:open_theme . state.source = "Catppuccin"
 step:open_theme . state.flavor = "Mocha"
 step:open_theme . state.dark = true
 
+# The accent row shows with Catppuccin: a swatch per accent, `accent-NAME`. The accent is Mauve, which has a border of
+# 3 px; Red and Peach have none. A click on the Peach swatch chooses Peach, and the picker stays (its size is the same).
+step:accent_tree #accent-Mauve props.paint[1].Border[0] = 3.0
+step:accent_tree #accent-Peach props.paint[1].Border[0] = 0.0
+step:accent_tree #accent-Red props.paint[1].Border[0] = 0.0
+step:peach_tree #accent-Peach props.paint[1].Border[0] = 3.0
+step:peach_tree #accent-Mauve props.paint[1].Border[0] = 0.0
+step:peach_theme . state.accent = "Peach"
+
 # 2. The first choice (blue.webp) at 0 ms: its layer is on top with opacity 0, and the theme is Material with the
 #    scheme of the picture (the colors are already there). At 250 ms the fade runs, at 500 ms it is at 1 and nothing
 #    runs. Both outputs have the layer.
@@ -70,7 +79,7 @@ step:broken_wallpaper . state.problem = "broken.jpg cannot be used: not a PNG, J
 step:broken_wallpaper . state.shown = 4
 step:broken_wallpaper . state.layers = [{"number":4,"path":"~/Pictures/Wallpapers/blue.webp"}]
 step:broken_bg . surfaces.background-DP-1.root.children[0].children[0].id = "wallpaper-4"
-step:broken_tree . surfaces.panel-2.root.children[0].children[2].children[0].props.text = "broken.jpg cannot be used: not a PNG, JPEG, WebP or SVG image"
+step:broken_tree . surfaces.panel-3.root.children[0].children[2].children[0].props.text = "broken.jpg cannot be used: not a PNG, JPEG, WebP or SVG image"
 step:broken_tree #thumbnail-broken.jpg props.paint[1].Image.state = "failed"
 step:broken_tree #thumbnail-blue.webp props.paint[2].Border[0] = 3.0
 
@@ -88,6 +97,10 @@ step:frappe_theme . state.flavor = "Frappe"
 step:dark_theme . state.dark = false
 step:material_theme . state.source = "Material"
 step:material_wallpaper . derived.current = "~/Pictures/Wallpapers/red.png"
+
+# Material has no accent row: the swatches are gone.
+step:material_tree #accent-Peach . = absent
+step:material_tree #accent-Mauve . = absent
 
 # 8. The choice as a record: the 6 frames are a PNG strip (`choice.png`, looked at). After it the fade runs on, and
 #    the blue picture (number 8) is the only layer left.

@@ -666,6 +666,11 @@ stale tree is refused (ideas from the rune framework, `.scratch/recherche.md`). 
   `:Kachel explain`, `annotate` and `run`; the package `kachel-nvim` (flake).
 - Growth: the stripped release binary grows from 32,214,488 bytes (the end of M8) to 33,136,392 bytes at the end of M9 (+2.9 %).
 
+### 11.8 M10 (normative for M10)
+- `--fake fs=DIR` replaces the files that `std/fs` reads and writes, and the user's directories, by a directory (ADR 0093).
+- `kachel inspect` shows the package state and sets it with `state.set`; `record` and `wait` wait for the pictures of the frame.
+- Growth: the stripped release binary grows from 33,137,032 bytes to 34,326,712 bytes at the end of M10 (+3.6 %).
+
 ## 12. Shell domain after M2 (provisional)
 
 - Surfaces: layer-shell (bars, panels, OSD, notifications, desktop widgets, wallpaper), session-lock, popups with

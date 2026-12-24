@@ -55,6 +55,9 @@ pub state flavor = remembered.flavor
 pub state accent = remembered.accent
 pub state scheme = remembered.scheme
 
+--- The flavor of Catppuccin that is shown with this choice: in light it is Latte.
+pub derived shown_flavor = if dark then dark_flavor(flavor) else catppuccin.latte end
+
 --- The colors of the choice.
 pub derived colors = colors_of(source, dark, flavor, accent, scheme)
 

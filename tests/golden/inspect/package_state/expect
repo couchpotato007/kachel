@@ -11,11 +11,14 @@ step:after #d . = absent
 # The items follow `count`: 2 and 3.
 step:after #i1 props.text = "2"
 step:after #i2 props.text = "3"
-# Only the binding that reads `count` ran again.
+# Only the binding that reads `count` ran again. `Made` was made once, at the start, and no state it reads changed:
+# it is not made again.
+step:before #made props.text = "made"
 step:ran . entries[0].text = "counted 0"
 step:ran . entries[1].text = "still 0"
-step:ran . entries[2].text = "counted 1"
-step:ran . entries[3] = absent
+step:ran . entries[2].text = "made"
+step:ran . entries[3].text = "counted 1"
+step:ran . entries[4] = absent
 # `theme` has `dark` (false after the click) and the derived `name` ("light"); `main` has `count` (1), `other` (0) and
 # `double` (2).
 step:theme_get . state.dark = false

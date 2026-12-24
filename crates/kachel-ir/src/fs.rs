@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 use std::io::{ErrorKind, Read, Write};
-use std::os::unix::fs::MetadataExt;
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -305,9 +305,22 @@ fn list_dir(path: &Path) -> Result<Vec<Entry>, String> {
     Ok(out)
 }
 
+/// The file that `path` means: the end of its links, also when that file is not there yet. The kernel follows as many links.
+fn link_target(path: &Path) -> Result<PathBuf, String> {
+    let mut target = path.to_path_buf();
+    for _ in 0..40 {
+        let Ok(next) = std::fs::read_link(&target) else {
+            return Ok(target);
+        };
+        // A relative link starts at its own directory; `join` takes an absolute one as it is.
+        target = target.parent().unwrap_or(Path::new("/")).join(next);
+    }
+    Err("too many links".to_string())
+}
+
 fn write_file(path: &Path, text: &str) -> Result<(), String> {
-    // A link keeps pointing to its file: the file is replaced, not the link.
-    let target = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    // A link keeps pointing to its file: the file is replaced, or made, and not the link.
+    let target = link_target(path)?;
     if target.is_dir() {
         return Err("it is a directory".to_string());
     }
@@ -315,14 +328,25 @@ fn write_file(path: &Path, text: &str) -> Result<(), String> {
         return Err("it is a directory".to_string());
     };
     std::fs::create_dir_all(dir).map_err(|e| format!("its directory cannot be made: {}", reason(&e)))?;
+    let old = std::fs::metadata(&target).ok().map(|old| old.permissions());
+    // Replacing a file asks only its directory, so a file that is protected from writes is refused here.
+    if old.as_ref().is_some_and(|old| old.readonly()) {
+        return Err("it is read-only".to_string());
+    }
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let number = NEXT.fetch_add(1, Ordering::Relaxed);
     let beside = dir.join(format!(".{}.{}-{number}.tmp", name.to_string_lossy(), std::process::id()));
     let written = (|| {
-        let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(&beside)?;
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        // The text of a private file is private from its first byte.
+        if old.is_some() {
+            options.mode(0o600);
+        }
+        let mut file = options.open(&beside)?;
         file.write_all(text.as_bytes())?;
-        if let Ok(old) = std::fs::metadata(&target) {
-            file.set_permissions(old.permissions())?;
+        if let Some(old) = old {
+            file.set_permissions(old)?;
         }
         drop(file);
         std::fs::rename(&beside, &target)
@@ -381,6 +405,30 @@ mod tests {
         assert!(std::fs::symlink_metadata(&link).expect("the link").is_symlink());
         assert_eq!(std::fs::read_to_string(&file).expect("the file"), "new");
         assert_eq!(std::fs::metadata(&file).expect("the file").permissions().mode() & 0o777, 0o600);
+    }
+
+    #[test]
+    fn a_link_to_a_file_that_is_not_there_yet_makes_that_file() {
+        let dir = scratch("dangling");
+        std::os::unix::fs::symlink("dotfiles/theme.json", dir.join("theme.json")).expect("a relative link");
+        Files::default().write(&at(&dir, "theme.json"), "new", 0).expect("the file is made");
+        assert!(std::fs::symlink_metadata(dir.join("theme.json")).expect("the link").is_symlink());
+        assert_eq!(std::fs::read_to_string(dir.join("dotfiles/theme.json")).expect("the file"), "new");
+        std::os::unix::fs::symlink("loop", dir.join("loop")).expect("a link to itself");
+        let path = at(&dir, "loop");
+        assert_eq!(Files::default().write(&path, "new", 0), Err(format!("cannot write {path}: too many links")));
+    }
+
+    #[test]
+    fn a_read_only_file_is_not_replaced() {
+        let dir = scratch("readonly");
+        let file = dir.join("kept");
+        std::fs::write(&file, "old").expect("a file");
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o444)).expect("permissions");
+        let path = at(&dir, "kept");
+        assert_eq!(Files::default().write(&path, "new", 0), Err(format!("cannot write {path}: it is read-only")));
+        assert_eq!(std::fs::read_to_string(&file).expect("the file"), "old");
+        assert_eq!(names(&dir), ["kept"]);
     }
 
     #[test]

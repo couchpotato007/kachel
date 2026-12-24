@@ -72,3 +72,30 @@ Bars and panels sit on the layer `Top`; the shell cannot draw behind the windows
   its scheme. Older choices are dropped by their number. A picture that fails changes nothing and is named in the panel.
 - `wallpaper.enabled = false` opens no background; a choice then changes the colors only.
 - A placed child of a `Box` cannot fill it, so the background takes its size from `niri.outputs`.
+
+## Measured in #231
+Release binary, `examples/bar`, a headless sway with lavapipe, outputs of 3840 x 2160, 2 cores; two runs each, which differ by less
+than 1 MB. lavapipe keeps the GPU's memory in the process, so a real GPU shows less here and the rest as GPU memory.
+`scripts/background-cost.sh BINARY PICTURE_A PICTURE_B` measures the same on a real niri; those numbers are still to be measured by
+the user.
+
+| VmRSS / Pss in MB | without a picture | with a 4K JPEG | difference |
+|---|---|---|---|
+| one output | 132 / 114 | 260 / 226 | +128 / +112 |
+| two outputs | 165 / 131 | 325 / 259 | +160 / +128 |
+
+- With one output the picture is held twice: 32 MB decoded pixels on the program's side and 43 MB as a texture with its mip levels.
+  The other large part is a buffer of the output (32 MB). A second output adds its buffers and not a second copy of the picture.
+- Found here: wgpu took memory in blocks of 64 to 256 MB and kept the buffer that had uploaded the picture for good. The device now
+  asks for small blocks (`MemoryHints::MemoryUsage`): 32 MB less with a picture, unchanged without one.
+- Idle CPU: 0.0 to 0.5 % with a picture, 0.0 to 0.1 % without.
+- During ten changes in a row (pictures and light/dark fade together) lavapipe uses both cores (189 %), because it paints every pixel of a 4K
+  output on the CPU. This says nothing about a real GPU.
+- The stripped release binary grows from 33,137,032 bytes (`main`, the end of M9) to 34,326,712 bytes (+1.19 MB, +3.6 %).
+- Reload of `examples/bar` (JIT, headless, five edits each): 137 to 175 ms for an edit within a line of `bar.kl`, 146 to 152 ms for one of
+  `theme.kl`; with the example of `main` 52 to 77 ms. An edit that inserts a line at the top of a file takes 180 to 221 ms (`main`: 64 to 116 ms),
+  since every function of the file is compiled again.
+
+**Open question:** the example misses the goal of ADR 0053 (a reload under 100 ms). `kachel check` takes 100 ms for it instead of 42 ms;
+the example has 986 lines instead of 321, and a profile shows no single expensive place. Checking only the changed packages again would be
+the way; it is not part of M10.
