@@ -1,0 +1,30 @@
+mix at 0: #336699
+mix at 1: #ffffff
+mix black and white at 0.5: #636363
+mix below 0 keeps the first: #336699
+mix above 1 gives the second: #ffffff
+mix with a transparent blue at 0.5: #ff000080
+opacity 0: #33669900
+opacity 0.5: #33669980
+opacity 1: #336699
+opacity -1: #33669900
+opacity 2: #336699
+lighter 0: #336699
+lighter 0.1: #5084b9
+lighter 1: #ffffff
+lighter -0.3: #336699
+lighter with alpha 0x80: #5084b980
+darker 0: #336699
+darker 0.1: #14497a
+darker 1: #000000
+darker -0.2: #336699
+darker with alpha 0x80: #14497a80
+pipe lighter: #5084b9
+parse 6 digits: Ok(#cba6f7)
+parse 8 digits: Ok(#cba6f780)
+parse capitals: Ok(#cba6f7)
+parse a name: Err("not a color, expected #rrggbb or #rrggbbaa: mauve")
+parse without #: Err("not a color, expected #rrggbb or #rrggbbaa: cba6f7")
+parse 3 digits: Err("not a color, expected #rrggbb or #rrggbbaa: #fff")
+parse 7 digits: Err("not a color, expected #rrggbb or #rrggbbaa: #cba6f70")
+parse a bad digit: Err("not a color, expected #rrggbb or #rrggbbaa: #gba6f7")

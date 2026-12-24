@@ -1,5 +1,6 @@
 import "kachel/niri"
 import "std/array"
+import "std/color"
 import "std/math"
 import "std/time"
 
@@ -7,21 +8,23 @@ import "std/time"
 -- springs wider (`~ Bouncy`, ADR 0077): 32px against 20px, so a click shows the spring. The unfocused one has the same shadow
 -- in transparent black, so the paint glides layer by layer when the focus moves (ADR 0077). A red dot in its corner (`place`,
 -- ADR 0076) marks a workspace with an urgent window.
+-- The hover is the fill lightened by 0.12 (`color.lighter`, ADR 0092): the focused button gets lighter on hover too.
 component WorkspaceButton({ws})
+  derived fill = if ws.is_focused then #5e81acff else #333333ff end
   Box {
     id = "ws-{ws.idx}", padding = 4px, radius = 4px, color = #ffffffff, justify = Center, align = Center,
     min_width = if ws.is_focused then 32px else 20px end ~ Bouncy,
     paint = [
       Shadow({x = 0px, y = 1px, blur = 2px, spread = -1px, color = if ws.is_focused then #0000001a else #00000000 end}),
       Shadow({x = 0px, y = 1px, blur = 3px, spread = 0px, color = if ws.is_focused then #0000001a else #00000000 end}),
-      Fill(if ws.is_focused then #5e81acff else #333333ff end),
+      Fill(fill),
     ] ~ Ease(300ms),
     scale = 1.0 ~ Ease(300ms),
     hover = {
       paint = [
         Shadow({x = 0px, y = 1px, blur = 2px, spread = -1px, color = if ws.is_focused then #0000001a else #00000000 end}),
         Shadow({x = 0px, y = 1px, blur = 3px, spread = 0px, color = if ws.is_focused then #0000001a else #00000000 end}),
-        Fill(if ws.is_focused then #5e81acff else #4c566aff end),
+        Fill(color.lighter(fill, 0.12)),
       ],
     },
     pressed = { scale = 0.95 },

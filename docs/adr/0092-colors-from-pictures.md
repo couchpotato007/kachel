@@ -26,3 +26,8 @@ code. The standard library also has no function to change a `Color`.
 
 ## Consequences
 - Two shells may use the same roles, so components can be shared between them, but nothing forces them to.
+
+## Built (#219)
+- `std/color` has `mix`, `opacity`, `lighter`, `darker` and `parse`; `parse` reads `#rrggbb` and `#rrggbbaa` only.
+- `mix` is premultiplied OKLab, as the gradients are; a transparent side gives no tint; the ends are exact.
+- `lighter` and `darker` move the OKLab lightness, reduce the chroma off-screen; a negative amount changes nothing.

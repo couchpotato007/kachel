@@ -4486,6 +4486,7 @@ fn native_compiled(native: Native, session: bool) -> bool {
         Native::Float(_)
             | Native::Math(_)
             | Native::Str(_)
+            | Native::Color(_)
             | Native::Array(_)
             | Native::Map(_)
             | Native::Re(_)

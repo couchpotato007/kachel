@@ -19,6 +19,8 @@ step:hover_100_tree #ws-2 animations[0].property = "paint[2].color"
 step:hover_100_tree #ws-2 animations[0].progress = 0.333
 step:hover_300_tree #ws-2 animations = absent
 step:hover_300_tree #ws-2 hovered = true
+# The hover fill is the fill of the button, #333333, lightened by 0.12 (`color.lighter`, ADR 0092).
+step:hover_300_tree #ws-2 modifiers[0].props.paint[2].Fill = "#535353ff"
 
 # Pressed: the button shrinks to 0.95 of its size, about its centre (20 px become 19 px, so it moves 0.5 px right).
 step:press_down . pressed = "0/0/0/0/1/0"

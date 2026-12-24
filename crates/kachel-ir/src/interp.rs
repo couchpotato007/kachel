@@ -1244,6 +1244,7 @@ impl<'a> Machine<'a> {
                 Native::Float(_)
                 | Native::Math(_)
                 | Native::Str(_)
+                | Native::Color(_)
                 | Native::Array(_)
                 | Native::Map(_)
                 | Native::Re(_) => {
