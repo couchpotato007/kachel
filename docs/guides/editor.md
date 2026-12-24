@@ -69,7 +69,8 @@ does nothing when there is no such object around the cursor.
 ## Checking it
 
 `kachel doc guide editor` prints this page. The plugin is tested by `cargo test -p kachel-cli --test neovim` in a
-headless Neovim: file type, highlighting, indentation, folds, text objects and the missing parser.
+headless Neovim: file type, highlighting, indentation, folds, text objects, the missing parser, the language server and
+the commands.
 
 ## Language server
 
@@ -104,3 +105,15 @@ The server answers hover, definition, references and the symbols. Neovim's LSP d
 signature in a `kachel` block), `grr` (references), `gO` (the document symbols) and `<C-]>` (definition). `gd` is not a
 default. A definition in a standard package opens its file in the cache directory (`$XDG_CACHE_HOME/kachel/std/...`),
 read-only. A name Kachel implements itself, such as `str.len`, has no source, and the server says so in a message.
+
+## Commands
+
+- `:Kachel explain [CODE]` shows the text of `kachel explain` in a floating window: for the diagnostic at the cursor (else the first in
+  the line), or for a code such as `E0301`. `<Tab>` completes the codes of the buffer.
+- `:Kachel annotate` writes the inferred types into the named functions of the buffer, as `kachel annotate` does. It works on the unsaved
+  text and does not save; one undo takes the types back. A file with errors is left as it is.
+- `:Kachel run` starts the project of the buffer (`kachel run`) in a terminal in a split: the directory of `roots`, else the nearest one
+  upwards with a `main.kl`, else the file. The program reads the saved files and reloads when you save. A second `:Kachel run` stops the
+  first program.
+
+The commands use the binary of `cmd`, or `kachel` from `PATH`. `annotate` needs the language server.
