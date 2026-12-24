@@ -15,7 +15,6 @@ are grouped on purpose; the examples have 118 lines over 100 characters.
 - A file with a syntax error is left unchanged, with its diagnostics.
 - `--check` changes nothing and names the files that are not formatted.
 - Formatting twice gives the same text as formatting once, and never changes the tokens or comments of a program.
-
 - `--check` has exit code 3 when a file is not formatted, 1 for an error (a syntax error, a missing file), 0 otherwise. A directory
   is formatted with its subdirectories, without the hidden ones.
 

@@ -1,6 +1,6 @@
 # Status
 
-Last update: 2026-12-23
+Last update: 2026-12-24
 
 ## Where we are
 M1 to M6 are done and merged into `main` (M6 "Look and motion", #130, PR #148). The test overhaul (#150, tickets
@@ -146,7 +146,7 @@ type errors; labels that point into another file of the package no longer panic;
 can have a named type now (`component A({a}: P)` was E0301).
 #211 done (`:Kachel explain`, `:Kachel annotate`, `:Kachel run`; ADR 0086 "Built (#211)").
 #212 done (`kachel fmt`, formatting in `kachel lsp`, the examples are formatted and a test keeps them so; ADR 0088 "Rules").
-Next: #213.
+#213: reviewed and measured (ADR 0086 "Review of M9"). Open: the user's acceptance in their own Neovim with nvf, then the merge into `main`.
 
 ## M1 and M2 done
 M2 "First bar" (spec issue #16, tickets #17–#32) is done and merged into `main` (PR #33, integration branch `m2-first-bar`;

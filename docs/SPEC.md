@@ -643,7 +643,9 @@ stale tree is refused (ideas from the rune framework, `.scratch/recherche.md`). 
   formatted; 1 is an error.
 - A syntax error does not hide the type errors of its function, its package or the packages that import it (ADR 0087). Queries answer in
   such a package too. The name after a `.` and the type after a `:` are on the same line as the `.` or `:` (ADR 0013).
-- **Neovim plugin** `editors/nvim` (ADR 0086): file type, highlighting, indentation, folds and text objects; the package `kachel-nvim` (flake).
+- **Neovim plugin** `editors/nvim` (ADR 0086): file type, highlighting, indentation, folds and text objects, the client of `kachel lsp` and
+  `:Kachel explain`, `annotate` and `run`; the package `kachel-nvim` (flake).
+- Growth: the stripped release binary grows from 32,214,488 bytes (the end of M8) to 33,136,392 bytes at the end of M9 (+2.9 %).
 
 ## 12. Shell domain after M2 (provisional)
 

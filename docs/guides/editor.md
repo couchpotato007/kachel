@@ -1,8 +1,7 @@
 # Editor
 
-The Neovim plugin of Kachel: `.kl` files get their file type, highlighting, indentation, folds and text objects from
-the tree-sitter grammar of the language (ADR 0086). It needs Neovim 0.11 or later, sets no keymaps and does not need the
-`kachel` binary.
+The Neovim plugin of Kachel: highlighting, indentation, folds and text objects from the tree-sitter grammar, and diagnostics,
+completion, rename and formatting from `kachel lsp` (ADR 0086). It needs Neovim 0.11 or later and sets no keymaps.
 
 ## What works without the binary
 
@@ -19,15 +18,20 @@ Without the compiled parser the file type is still set, and Neovim shows one war
 ## With Nix and nvf
 
 The flake packages the plugin with the compiled grammar as `kachel-nvim`, so Neovim compiles nothing. Add the flake as
-an input and take the package in `vim.extraPlugins`:
+an input (for a checkout: `inputs.kachel.url = "git+file:///path/to/kachel";`) and take the package in
+`vim.extraPlugins`. In a NixOS or Home Manager configuration that has the `inputs` of your flake as an argument:
 
 ```nix
 { inputs, pkgs, ... }: {
-  vim.extraPlugins.kachel = {
+  programs.nvf.settings.vim.extraPlugins.kachel = {
     package = inputs.kachel.packages.${pkgs.system}.kachel-nvim;
+    # Optional, see "Language server": setup = "require('kachel').setup({ cmd = '/path/to/kachel' })";
   };
 }
 ```
+
+With `nvf.lib.neovimConfiguration` the entry is `vim.extraPlugins.kachel` in one of its `modules`. The argument `inputs` of such a
+module is nvf's own and has no `kachel`: write the module in your `flake.nix`, where the `inputs` of your flake are in scope.
 
 Build the package on its own with `nix build .#kachel-nvim` in the repository.
 
@@ -105,7 +109,7 @@ vim.api.nvim_create_autocmd("BufWritePre", {
 })
 ```
 
-With nvf the same goes into the configuration:
+With nvf the same goes next to the entry of the plugin (`programs.nvf.settings.vim.autocmds`, or `vim.autocmds` in a module of nvf):
 
 ```nix
 vim.autocmds = [{
@@ -119,7 +123,7 @@ vim.autocmds = [{
 }];
 ```
 
-`lib` is an argument of the module (`{ inputs, pkgs, lib, ... }:`). A file with a syntax error is saved as it is.
+`lib` is an argument of the module (`{ pkgs, lib, ... }:`). A file with a syntax error is saved as it is.
 
 Rename (`grn`, a default of Neovim) changes a name in the whole project, also in files that are not open; `:wa` writes them. What
 cannot be renamed safely is refused with a reason, such as a record field (`kachel explain E0038`).

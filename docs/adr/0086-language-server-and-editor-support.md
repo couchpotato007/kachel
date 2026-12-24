@@ -177,3 +177,16 @@ and wants a plugin and a tree-sitter grammar.
   written and no change is lost. It refuses a file with errors, as the CLI does.
 - **`run`** finds the project with the rule of the server. One program runs at a time, because two shells on one screen are in each
   other's way. It does not save, and says so when there are unsaved changes.
+
+## Review of M9 (#213)
+- What "Details" proposed was built as written there, except for the points that the "Built" sections name.
+- **Delay** (`scripts/lsp-delay.py KACHEL examples/bar 30`, 2026-12-24): release build median 143 ms (maximum 251 ms), 37 ms without the
+  100 ms delay; debug build median 204 ms (maximum 467 ms), 93 ms without it. Error nodes, completion and rename did not make it slower
+  than in #203 in a way that can be felt, so there is still no incremental analysis.
+- **`kachel check`** (release, median of 25 runs) takes 37.5 ms for `examples/bar`, 7.3 ms for `busy`, 43.2 ms for `paper`, 32.3 ms for `xp`,
+  the same as before the error nodes.
+- **The binary** grows by 921,904 bytes (+2.9 %), from 32,214,488 to 33,136,392 bytes, stripped.
+- **Damaged programs.** 1,240 damaged versions of the example shells (cut off, parts deleted, moved or inserted) with 12 requests each
+  gave no panic and no internal error.
+- **nvf.** The entry of the guide was built with nvf and Neovim 0.12.7, and the format on save was tried in it. The first version of the
+  guide used the `inputs` of an nvf module, which are nvf's own; it is corrected.
