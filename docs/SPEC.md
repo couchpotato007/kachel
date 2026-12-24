@@ -401,6 +401,7 @@ end
 
 ### 10.2 State, derived values and bindings
 - `state x = e` declares a reactive cell; `x = e`, `x += e` write it, but only in event handlers and in `main`.
+  From M10 on `state` and `derived` are also allowed at the top level of a package (10.10, ADR 0090).
 - `derived x = e` is a named value recomputed when its dependencies change.
 - A **binding** is a property expression of an element. It is re-evaluated when a state, derived value or source it
   read changes; then the node is updated and layout or redraw is requested.
@@ -491,6 +492,19 @@ ADR 0083 and 0084, with the details in both; spec issue #184.
   `Vec * float`, `float * Vec` and `Vec / float` are allowed; `float / Vec` is E0301 (ADR 0084). The functions,
   `math.noise` among them, are in `std/math`.
 - **Popups.** `effect` is allowed on a `Popup`; its surface grows by `margin`, and a press in the margin counts as outside.
+
+### 10.10 Theming (normative for M10)
+ADR 0089 to 0093, with the details in each. Kachel ships capabilities; themes, pickers and transitions are program code.
+
+- **Package state.** `state` and `derived` at the top level, read by everyone who sees the name, written only by the declaring package,
+  kept across a hot reload.
+- **Background.** `shell.background` opens a surface behind the windows of an output with any element as its root.
+- **Pictures.** `Image` also reads JPEG and WebP.
+- **Colors.** `kachel/material` gives the Material 3 roles, light and dark, from a picture or from one color, as an ordinary record, in the
+  styles `TonalSpot`, `Vibrant`, `Content` and `Monochrome`. `std/color` mixes colors, sets their opacity, makes them lighter or
+  darker and reads them from a text.
+- **Files.** `std/fs` reads small text files directly, watches a file, writes one without leaving half a file, lists a directory and knows
+  the user's directories. `--fake fs=DIR` replaces the real files.
 
 ## 11. Tooling and agent interfaces
 
@@ -658,8 +672,7 @@ stale tree is refused (ideas from the rune framework, `.scratch/recherche.md`). 
   clipboard, freedesktop icons and `.desktop` files.
 - Configuration: settings are records with `serde`, stored as TOML, hot reloaded; GUI changes go to a separate
   overrides file.
-- Theming: Material 3 palettes from the wallpaper as a reactive source; templates export the palette to GTK, Qt,
-  terminals and editors.
+- Theming: section 10.10. Themes are program code; there are no templates for other programs (ADR 0089).
 - Plugins: Kachel packages loaded at runtime, registering entries of kinds `widget`, `panel`, `launcher_provider`,
   `service`, `shortcut`, `desktop_widget`.
 - Look and motion: section 10.7 (ADR 0076, 0077); GPU rendering with wgpu (ADR 0037); custom shaders, images and fonts in M7
@@ -678,8 +691,8 @@ stale tree is refused (ideas from the rune framework, `.scratch/recherche.md`). 
 | M7 | Freedom | the render thread (ADR 0078), WGSL shaders as paints and as `effect`, images, fonts (ADR 0079); a Windows XP taskbar as the demo |
 | M8 | Shaders in Kachel | shaders written as Kachel functions (ADR 0083), vector types and `math.noise` (ADR 0084), `record` for agents (ADR 0085), the CLI on clap with completions; the shaders of the examples are Kachel code, and a paper shell with a tearing popup as the demo |
 | M9 | Editor | `kachel lsp` (ADR 0086), error nodes (ADR 0087), `kachel fmt` (ADR 0088), a tree-sitter grammar and a Neovim plugin; the user works on `examples/bar` with them in their own Neovim |
-| M10 | Theming | Material 3 palettes from the wallpaper as a reactive source, theme templates |
-| M11 | Monitor management | runtime changes, persistence to the niri config, profiles, arrangement editor |
+| M10 | Theming | package state (ADR 0090), background surfaces, JPEG and WebP (ADR 0091), `kachel/material` and `std/color` (ADR 0092), `std/fs` (ADR 0093); in `examples/bar` the user picks a wallpaper or Catppuccin and light or dark, the shell glides to the new colors and remembers the choice, all in Kachel code |
+| M11 | Monitor management | runtime changes, persistence to the niri config (generated KDL, also for border colors and beside a config managed by Nix), profiles, arrangement editor |
 | M12 | Daily shell | notifications, launcher (with a text field), OSD, audio and media, tray, clipboard, D-Bus generation |
 | M13 | Complete shell | lock screen, settings UI, control center (network, bluetooth, power), plugins |
 
@@ -688,10 +701,12 @@ The order was reviewed with the user after M2 (2026-12-19); M4 of the first plan
 Before M6 (2026-12-22) the styles were decided again (ADR 0076 to 0079): two new milestones, M6 and M7, came before "Editor and
 theming", which builds on the syntax; later milestones moved by two. After M7 (2026-12-23) "Shaders in Kachel" became M8, and the
 later milestones moved by one. Before M9 (2026-12-23) "Editor and theming" was split into M9 and M10; later milestones moved by one.
-`kachel serve` was dropped (ADR 0086).
+`kachel serve` was dropped (ADR 0086). In the M10 session (2026-12-24) the theme templates were dropped (ADR 0089).
 
 ## 14. Open questions
 - Glass effects that read what is behind a surface (after M7, ADR 0079).
+- Video as an element, wanted by the user for backgrounds (ADR 0091): needs a decoder (ffmpeg or GStreamer), best in hardware, and a
+  surface that draws all the time.
 - Parallelism for program code in the style of BEAM (isolated processes with messages), for later. Program code is
   single-threaded until then (ADR 0004); whether that causes problems in complex shells is checked by the validation
   shell below.
