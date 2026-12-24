@@ -1,7 +1,7 @@
-//! The pictures of an analysis (M7, ADR 0079, #175). `Image(PATH)` names a PNG file relative to the project root. The file
-//! is read and decoded once per analysis and path, whatever the number of calls that name it, and the decoded picture
-//! goes to the program: a run draws what was checked. A file that cannot be used is E0336 at the call, which the checker
-//! reports with the reason given here.
+//! The pictures of an analysis (M7, ADR 0079, #175). `Image(PATH)` names a PNG, JPEG, WebP or SVG file relative to the
+//! project root (ADR 0091). The file is read and decoded once per analysis and path, whatever the number of calls that
+//! name it, and the decoded picture goes to the program: a run draws what was checked. A file that cannot be used is
+//! E0336 at the call, which the checker reports with the reason given here.
 
 use std::collections::BTreeMap;
 use std::path::{Component, Path};

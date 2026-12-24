@@ -38,3 +38,12 @@ step:rest #swap props.paint[0].Image.file = "gone.png"
 step:rest #swap props.paint[0].Image.state = "failed"
 step:end #swap props.paint[0].Image.file = "made.png"
 step:end #swap props.paint[0].Image.state = "ready"
+# JPEG and WebP at computed paths (M10, ADR 0091): a JPEG is ready with its size; a cut JPEG and an animated WebP
+# fail with their reasons, and no size.
+step:rest #photo props.paint[0].Image.file = "photo.jpg"
+step:rest #photo props.paint[0].Image.state = "ready"
+step:rest #photo props.paint[0].Image.size = [48, 32]
+step:rest #cut props.paint[0].Image.state = "failed"
+step:rest #cut props.paint[0].Image.size = absent
+step:rest #animated props.paint[0].Image.state = "failed"
+step:rest #animated props.paint[0].Image.size = absent

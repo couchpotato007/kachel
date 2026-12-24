@@ -1,4 +1,5 @@
--- E0336: a fixed image that is missing, is not a PNG, is broken or leaves the project root is reported at its path.
+-- E0336: a fixed image that is missing, is not a PNG, JPEG or WebP, is broken or leaves the project root is reported at
+-- its path. A cut JPEG, a cut WebP and an animated WebP are broken or refused the same way (M10, ADR 0091).
 -- A valid picture and a computed path are not read by `check`: a computed path is loaded when it is first shown.
 component Valid()
   Box { paint = [Image("ok.png")] }
@@ -18,6 +19,18 @@ end
 
 component Outside()
   Box { paint = [Image("../ok.png")] }
+end
+
+component CutJpeg()
+  Box { paint = [Image("cut.jpg")] }
+end
+
+component CutWebp()
+  Box { paint = [Image("cut.webp")] }
+end
+
+component Animated()
+  Box { paint = [Image("animated.webp")] }
 end
 
 component Computed({name}: {name: string})

@@ -3,8 +3,12 @@ name = "kachel-image"
 version = "0.1.0"
 edition = "2021"
 
-# The picture of an `Image` paint (M7, ADR 0079): a PNG decoded to premultiplied RGBA8. The checker decodes a fixed path
+# The picture of an `Image` paint (M7, ADR 0079; JPEG and WebP: ADR 0091): a file decoded to premultiplied RGBA8. The checker decodes a fixed path
 # and the renderer decodes a computed one with the same function, so what is checked is what is drawn.
 [dependencies]
 png = "0.18"
+image-webp = "0.2.5"
+# Pinned: the versions after it were a few days old in 2026-12 and bring a lot of new unsafe code. Look at them later.
+zune-jpeg = "=0.5.15"
+zune-core = "0.5"
 resvg = { version = "0.51", default-features = false }

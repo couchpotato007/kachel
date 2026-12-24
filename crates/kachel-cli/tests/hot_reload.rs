@@ -854,6 +854,7 @@ fn a_reload_of_one_file_of_the_example_bar_is_fast(backend: &str) {
     fs::write(dir.join("bar.kl"), EXAMPLE_BAR).expect("bar.kl is written");
     fs::write(dir.join("calendar.kl"), EXAMPLE_CALENDAR).expect("calendar.kl is written");
     fs::write(dir.join("pill.png"), EXAMPLE_PILL).expect("pill.png is written");
+    fs::write(dir.join("photo.jpg"), BASELINE_JPEG).expect("photo.jpg is written");
     // The clock is in `Kachel Mono` (M7-13): its faces are the bar's `fonts/`.
     fs::create_dir_all(dir.join("fonts")).expect("the fonts directory is made");
     let example_fonts = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/bar/fonts");
@@ -886,6 +887,7 @@ fn a_reload_compiles_only_what_the_edit_changes(backend: &str) {
     fs::write(dir.join("bar.kl"), EXAMPLE_BAR).expect("bar.kl is written");
     fs::write(dir.join("calendar.kl"), EXAMPLE_CALENDAR).expect("calendar.kl is written");
     fs::write(dir.join("pill.png"), EXAMPLE_PILL).expect("pill.png is written");
+    fs::write(dir.join("photo.jpg"), BASELINE_JPEG).expect("photo.jpg is written");
     let shell = Shell::start(&dir, EXAMPLE_MAIN, backend);
     assert_eq!(shell.status()["compiled"], Json::Null, "no reload has run yet");
     // A comment after the code changes no instance.
@@ -1321,6 +1323,11 @@ fn reload_needs_a_reloading_shell(backend: &str) {
 const OK_PICTURE: &[u8] =
     include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/golden/check/image_file/ok.png"));
 
+/// A JPEG of 48 x 32 pixels (`crates/kachel-image/tests/files/baseline.jpg`): a picture under a PNG name is read by its
+/// content (M10, ADR 0091).
+const BASELINE_JPEG: &[u8] =
+    include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../kachel-image/tests/files/baseline.jpg"));
+
 /// A bar with a counter and a box that shows the fixed picture `fixed.png` (a file the checker reads).
 fn fixed_picture_bar() -> String {
     bar(
@@ -1466,6 +1473,19 @@ fn a_broken_computed_picture_fails_once_per_change_and_the_good_one_is_taken(bac
     assert_eq!(shell.status()["generation"], 1, "no reload ran");
 }
 
+/// M10: a computed picture whose PNG file is replaced by a JPEG under the same name shows the JPEG at its size, with no
+/// reload (ADR 0091).
+fn a_computed_png_replaced_by_a_jpeg_under_the_same_name_shows_the_jpeg(backend: &str) {
+    let dir = scratch("computed_jpeg", backend);
+    fs::write(dir.join("pic.png"), EXAMPLE_PILL).expect("the picture is written");
+    let shell = Shell::start(&dir, &computed_picture_bar("pic.png"), backend);
+    shell.wait_for(|| shell.picture() == Some(("ready".to_string(), (12.0, 12.0))), "the picture is ready");
+
+    fs::write(dir.join("pic.png"), BASELINE_JPEG).expect("the JPEG is written under the PNG name");
+    shell.wait_for(|| shell.picture() == Some(("ready".to_string(), (48.0, 32.0))), "the JPEG is shown");
+    assert_eq!(shell.status()["generation"], 1, "no reload ran");
+}
+
 /// B3: a computed picture that is still shown is kept over a new generation: the new generation shows it ready at once.
 fn a_computed_picture_is_kept_over_a_source_reload(backend: &str) {
     let dir = scratch("computed_kept", backend);
@@ -1542,6 +1562,7 @@ on_both_backends!(
     a_changed_computed_picture_in_a_hidden_directory_is_read_again,
     a_computed_picture_that_is_missing_is_read_when_the_file_appears,
     a_broken_computed_picture_fails_once_per_change_and_the_good_one_is_taken,
+    a_computed_png_replaced_by_a_jpeg_under_the_same_name_shows_the_jpeg,
     a_computed_picture_is_kept_over_a_source_reload,
     no_reload_turns_the_pictures_off,
     a_package_state_survives_an_edit_elsewhere,

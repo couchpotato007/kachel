@@ -1365,11 +1365,12 @@ E0336: a shader or image file cannot be read
 missing, unreadable, or not UTF-8: the reason follows the message, and the error is at the path. The call still has
 the type `Paint`, so the rest of the program is checked.
 
-`Image(PATH)` names a PNG or SVG file the same way (#175, #176). The reason is one of: the file is missing; the file cannot
-be read; not a PNG or SVG image (the content is neither a PNG nor an SVG, whatever the name says); broken PNG image, with the
-decoder's reason (a cut or corrupt file); broken SVG image, with the parser's reason (an SVG that is not well-formed). A
-path that is a string literal is read by `check`; a computed path is read when it is first shown, and then a failure
-shows an empty paint.
+`Image(PATH)` names a PNG, JPEG, WebP or SVG file the same way (#175, #176, ADR 0091). The reason is one of: the file
+is missing; the file cannot be read; not a PNG, JPEG, WebP or SVG image (the content is none of them, whatever the
+name says); broken PNG image, broken JPEG image or broken WebP image, with the decoder's reason (a cut or corrupt
+file, a JPEG cut short); an animated WebP image is not supported; broken SVG image, with the parser's reason (an SVG
+that is not well-formed). A path that is a string literal is read by `check`; a computed path is read when it is first
+shown, and then a failure shows an empty paint.
 
 Wrong: `gloss.wgsl` is not in the project.
 
@@ -3446,11 +3447,11 @@ Corrected: create the directory, or give a file in a directory that exists.
         explain: "\
 W0017: cannot show an image at a computed path
 
-An `Image` whose path is made while the program runs (a variable, an argument, a computed string) is read by a worker thread
-when the program first asks for it, so the program does not wait for the read. A file that is missing, cannot be read, or is
-neither a PNG nor an SVG gives this warning on stderr, with the path and the reason: once for the path, and once more when
-its file is written again. The element draws
-nothing in its box, and the scene shows the picture as `failed`. The run goes on.
+An `Image` whose path is made while the program runs (a variable, an argument, a computed string) is read by a worker
+thread when the program first asks for it, so the program does not wait for the read. A file that is missing, cannot
+be read, is broken, is an animated WebP, or is none of a PNG, JPEG, WebP or SVG gives this warning on stderr, with the
+path and the reason: once for the path, and once more when its file is written again. The element draws nothing in its
+box, and the scene shows the picture as `failed`. The run goes on.
 
 Wrong: `let name = \"gone.png\"` and `Image(name)`, when the project has no `gone.png`.
 

@@ -469,7 +469,7 @@ ADR 0078 and 0079, with the details in both; spec issue #151.
   `time` and `pointer`. Colors are premultiplied. A `float`, a `Length` and a `Color` of the record can glide with `~`.
 - **Effects.** `effect = Shader("dissolve.wgsl", {amount = 0.3}, {margin = 12px})` changes the picture of an element with its children. The
   file has `effect(in: Input, p: Params) -> vec4f` and reads the picture with `content(pos)`. Layout and hit testing do not change.
-- **Images.** `Image("start.png", {slice = 6px, fit = Contain})` is a paint, for PNG and SVG. `fit` is `Stretch` (default), `Contain` or
+- **Images.** `Image("start.png", {slice = 6px, fit = Contain})` is a paint, for PNG, JPEG, WebP and SVG (ADR 0091). `fit` is `Stretch` (default), `Contain` or
   `Cover`. A literal path is checked; a computed one is loaded in the background and is empty until then.
 - **Fonts.** `font = "Name"` is an inherited text value: a font of the project's `fonts/`, else of the system, else the bundled one.
   On a display system fonts fill in for missing characters. Headless only project and bundled fonts count.

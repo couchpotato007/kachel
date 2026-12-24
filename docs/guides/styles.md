@@ -495,10 +495,15 @@ end
 
 ### Images
 
-`Image(PATH)`, or `Image(PATH, {slice = LENGTH, fit = FIT})`, draws a PNG or an SVG file in the box, as one entry of the
+`Image(PATH)`, or `Image(PATH, {slice = LENGTH, fit = FIT})`, draws a PNG, JPEG, WebP or SVG file in the box, as one entry of the
 paint stack (M7, ADR 0079, #175, #176). PATH is relative to the project root, as for `Shader`. A picture never sets the
 size of its element: the box is the element's, and the picture is drawn in it. A file over 64 MiB is not read: it fails with
 `the file is larger than 64 MiB` (W0017 at a computed path, E0336 at a fixed one, #182).
+
+The format is found by the content of the file, not its name (M10, ADR 0091). A JPEG is baseline or progressive, grey
+or CMYK (a CMYK file is drawn as RGB); a WebP is lossy, lossless, or either with alpha. The EXIF orientation of a JPEG
+is applied, and color profiles are ignored: a picture is taken as sRGB. A side is at most 16384 pixels. An animated
+WebP and an AVIF file are refused, and a cut JPEG or WebP is broken, with its reason.
 
 ```kachel check
 component Pictures()
