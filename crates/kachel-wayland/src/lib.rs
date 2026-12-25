@@ -7,6 +7,7 @@
 
 mod app;
 mod repeat;
+mod transfer;
 
 use std::collections::BTreeMap;
 use std::ffi::c_void;
@@ -17,11 +18,12 @@ use app::{anchor_rect, positioner_params, App, Bar, GpuSurface, Role};
 use kachel_ir::Anchor;
 use kachel_render::{with_gpu, DrawList, FontSystem, Gpu, RenderError};
 use kachel_ui::{
-    BackendEvent, Display, Keyboard, PopupDesc, Position, SurfaceBackend, SurfaceDesc, SurfaceId, WindowDesc,
+    BackendEvent, Display, Keyboard, Paste, PopupDesc, Position, SurfaceBackend, SurfaceDesc, SurfaceId, WindowDesc,
 };
 use niri_ipc::Output;
 use repeat::Repeat;
 use smithay_client_toolkit::compositor::{CompositorState, FrameCallbackData, Region};
+use smithay_client_toolkit::data_device_manager::DataDeviceManagerState;
 use smithay_client_toolkit::output::OutputState;
 use smithay_client_toolkit::reexports::protocols::xdg::shell::client::xdg_wm_base::XdgWmBase;
 use smithay_client_toolkit::registry::RegistryState;
@@ -35,6 +37,7 @@ use smithay_client_toolkit::shell::xdg::popup::Popup;
 use smithay_client_toolkit::shell::xdg::window::{Window, WindowDecorations};
 use smithay_client_toolkit::shell::xdg::{XdgPositioner, XdgShell, XdgSurface};
 use smithay_client_toolkit::shell::WaylandSurface;
+use transfer::Transfers;
 use wayland_client::globals::registry_queue_init;
 use wayland_client::protocol::wl_surface;
 use wayland_client::{Connection, EventQueue, Proxy};
@@ -144,6 +147,16 @@ impl Client {
         if let Err(e) = self.queue.dispatch_pending(&mut self.app) {
             fatal(&format!("the Wayland display failed: {e}"));
         }
+        // The transfers go on as far as the pipes allow; a read that ended is a `Pasted` event (ADR 0101, #255, point
+        // 10).
+        for (number, text) in self.app.transfers.step(std::time::Instant::now()) {
+            self.app.events.push(BackendEvent::Pasted { number, text });
+        }
+        self.flush();
+    }
+
+    /// Sends the requests the handlers and the transfers made.
+    fn flush(&self) {
         if let Err(e) = self.conn.flush() {
             fatal(&format!("the Wayland display failed: {e}"));
         }
@@ -188,6 +201,7 @@ impl WaylandBackend {
         let missing = |what: &str| BackendError::Display(format!("the Wayland display has no {what}"));
         let compositor = CompositorState::bind(&globals, &qh).map_err(|_| missing("wl_compositor"))?;
         let layer_shell = LayerShell::bind(&globals, &qh).map_err(|_| missing("layer shell (zwlr_layer_shell_v1)"))?;
+        let transfers = Transfers::new(conn.as_fd());
         let mut app = App {
             registry_state: RegistryState::new(&globals),
             output_state: OutputState::new(&globals, &qh),
@@ -204,6 +218,13 @@ impl WaylandBackend {
             repeat: Repeat::default(),
             bars: Vec::new(),
             events: Vec::new(),
+            // No data device manager is no clipboard, not a failed start (ADR 0101, #255, point 12).
+            data_device_manager: DataDeviceManagerState::bind(&globals, &qh).ok(),
+            data_device: None,
+            transfers,
+            copy_source: None,
+            clipboard: None,
+            next_paste: 0,
         };
         // The first roundtrip gets the outputs and seats; the second gets the names and sizes that xdg-output sends after them.
         for _ in 0..2 {
@@ -225,8 +246,10 @@ impl Display for WaylandBackend {
         self.client.app.output_records(None)
     }
 
+    /// The epoll of the display and the pipes of the clipboard, so that the loop wakes for both (ADR 0101, #255, point
+    /// 12).
     fn connection(&self) -> OwnedFd {
-        self.client.conn.as_fd().try_clone_to_owned().expect("the descriptor of the display can be duplicated")
+        self.client.app.transfers.connection()
     }
 
     fn pump(&mut self) {
@@ -234,7 +257,12 @@ impl Display for WaylandBackend {
     }
 
     fn wake(&self) -> Option<std::time::Instant> {
-        self.client.app.repeat.wake()
+        // The earlier of the key repeat and the deadline of a transfer. A wake for a transfer does not repeat early:
+        // `due` waits for the repeat's own time.
+        match (self.client.app.repeat.wake(), self.client.app.transfers.wake()) {
+            (Some(repeat), Some(transfer)) => Some(repeat.min(transfer)),
+            (repeat, transfer) => repeat.or(transfer),
+        }
     }
 
     fn woke(&mut self) {
@@ -364,6 +392,18 @@ impl SurfaceBackend for WaylandBackend {
 
     fn take_events(&mut self) -> Vec<BackendEvent> {
         std::mem::take(&mut self.client.app.events)
+    }
+
+    fn copy(&mut self, text: String) {
+        let qh = self.client.queue.handle();
+        self.client.app.copy(text, &qh);
+        self.client.flush();
+    }
+
+    fn paste(&mut self) -> Paste {
+        let paste = self.client.app.paste();
+        self.client.flush();
+        paste
     }
 
     fn paces_frames(&self) -> bool {

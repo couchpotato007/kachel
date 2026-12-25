@@ -230,6 +230,10 @@ fn no_props() -> Json {
     json!({})
 }
 
+fn clipboard_props() -> Json {
+    json!({"text": prop("string", "The text the clipboard of the run is set to; it may be empty.")})
+}
+
 fn fake_log_props() -> Json {
     json!({"service": prop("string", "The service of the fake, such as `niri`.")})
 }
@@ -304,6 +308,20 @@ const TOOLS: &[Tool] = &[
         description: "Types `text` into the focused `TextField` of the surface, one key press per grapheme cluster, each answered by the program before the next. Answers the field's text and its cursor in clusters. Refused when no field has the focus (click the field or send Tab first), and for a control character: send Return or Tab with `key`.",
         properties: type_props,
         required: &["surface", "text"],
+    },
+    Tool {
+        method: "clipboard.get",
+        description: "The text of the clipboard of the run: `text` is null when it holds none. Refused with E0043 on a \
+                      display, where the clipboard belongs to the user.",
+        properties: no_props,
+        required: &[],
+    },
+    Tool {
+        method: "clipboard.set",
+        description: "Sets the clipboard of the run to `text`, so that a `Ctrl+V` in a `TextField` pastes it. \
+                      Refused with E0043 on a display, where the clipboard belongs to the user.",
+        properties: clipboard_props,
+        required: &["text"],
     },
     Tool {
         method: "window",

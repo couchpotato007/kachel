@@ -546,7 +546,12 @@ ADR 0099 to 0101, with the details in each; spec issue #246.
   each edit comes out through `on_change` with the whole new text; the cursor and the offset are the render side's. A focused
   field takes its keys before any `on_key` (letters, BackSpace, Delete, the arrows, Home, End, and Return with `on_submit`). A
   press focuses it and places the cursor; `autofocus` gives the focus to a new field. The inspector `type` types into it.
-  Selection, copy and paste come in #255; the IME is not in M12.
+  Selection, copy and paste (ADR 0101, #255): Shift with Left, Right, Home and End selects, Ctrl+A selects all, a drag
+  selects, and a double click selects a word. Typing, a paste, BackSpace and Delete replace or remove a selection.
+  Ctrl+A, Ctrl+C, Ctrl+X and Ctrl+V are taken before any `on_key`. Copy and paste go through the clipboard of the
+  backend: the user's on a display, the run's headless, where the inspector reads and sets it. `selection_color`
+  (default: `color` at 30 % of its alpha) paints a selection while the field has the focus. The scene's
+  `field.selection` is null or `{start, end}` in clusters. A pasted text becomes one line. The IME is not in M12.
 - **Focus (ADR 0101, #251).** Tab and Shift+Tab move the focus over the elements with `focusable` (default: `on_click`, and a `TextField`), in the
   order of the tree, and wrap. A key that no `on_key` takes moves it; Enter and Space click the focused element. A held key repeats
   at the compositor's rate. The modifier `focused` gives the look while the focus is shown. The inspector `key` takes `repeat`

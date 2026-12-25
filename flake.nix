@@ -94,6 +94,9 @@
             pkgs.libxkbcommon
             pkgs.pkg-config
             pkgs.wtype
+            # The clipboard of the sway tests (ADR 0101, #255, point 12): wl-copy sets a text, and wl-paste reads it
+            # back.
+            pkgs.wl-clipboard
             # A fast linker for the debug and test binaries (about 30 MB each).
             pkgs.mold
             # The shells that load the completions of `kachel completions` in the suite (tests/usage.rs). The bash of

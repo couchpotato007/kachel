@@ -787,6 +787,19 @@ fn an_autofocus_field_takes_the_first_key_and_keeps_its_cursor_across_a_reload(b
     assert!(kept.contains(r#""cursor":2"#) && kept.contains(r#""text":"abc""#), "{backend}: {kept}");
 }
 
+/// The clipboard of a headless run is kept across a reload: the program's new version pastes what the run copied before
+/// it (ADR 0101, #255, point 13).
+fn a_clipboard_is_kept_across_a_reload(backend: &str) {
+    let dir = scratch("clipboard_reload", backend);
+    let shell = Shell::start(&dir, &field_bar(200), backend);
+    let before = shell.call("clipboard.set", json!({"text": "kept"}));
+    assert_eq!(before, json!({"set": true}), "{backend}: the clipboard is set");
+
+    shell.reload_after(&field_bar(160));
+    let after = shell.call("clipboard.get", json!({}));
+    assert_eq!(after, json!({"text": "kept"}), "{backend}: the clipboard is still there after the reload");
+}
+
 /// Windows of a bar (`bar_body`) and of `shell.window` (`host_body`), in the column of a component each.
 fn windows_shell(bar_body: &str, host_body: &str) -> String {
     let body = format!(
@@ -1820,6 +1833,7 @@ on_both_backends!(
     a_scroll_keeps_its_offset_across_a_reload_and_is_limited_by_shorter_content,
     a_text_field_keeps_its_cursor_across_a_reload,
     an_autofocus_field_takes_the_first_key_and_keeps_its_cursor_across_a_reload,
+    a_clipboard_is_kept_across_a_reload,
     a_window_keeps_its_surface_its_size_and_its_state_across_a_reload,
     a_state_survives_an_edit_elsewhere,
     a_state_is_reset_when_its_type_changes,

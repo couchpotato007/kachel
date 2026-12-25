@@ -31,7 +31,8 @@ pub fn inspect_command(args: InspectArgs) -> ExitCode {
     let out = args.out;
     let mut method = None;
     let mut params = Map::new();
-    // The text of `type` is a string whatever it looks like: `text=5` types the five (ADR 0101, point 10).
+    // The text of `type` and `clipboard.set` is a string whatever it looks like: `text=5` types the five (ADR 0101,
+    // points 10 and 13).
     let mut raw_text = None;
     for word in &args.words {
         match word.split_once('=') {
@@ -52,7 +53,7 @@ pub fn inspect_command(args: InspectArgs) -> ExitCode {
         let message = "a METHOD is missing: `inspect METHOD [key=value ...]`";
         return crate::cli::usage("inspect", ErrorKind::MissingRequiredArgument, message);
     };
-    if method == "type" {
+    if method == "type" || method == "clipboard.set" {
         if let Some(text) = raw_text {
             params.insert("text".to_string(), Json::String(text));
         }
@@ -240,6 +241,11 @@ fn show(method: &str, result: &Json, out: Option<&Path>) -> Result<String, Failu
         "record" => film_text(result, out)?,
         "clock.advance" => format!("advanced {}\n", result["advanced"]),
         "type" => format!("text {}\ncursor {}\n", result["text"], result["cursor"]),
+        "clipboard.get" => match result["text"].as_str() {
+            Some(text) => format!("{text}\n"),
+            None => "no text\n".to_string(),
+        },
+        "clipboard.set" => "set\n".to_string(),
         "fake.log" => result.as_array().into_iter().flatten().map(|action| format!("{action}\n")).collect(),
         // One line per entry: `out` or `err`, then the text (#122). `--json` also gives `seq`, `time` and `next`.
         "logs" => result["entries"]

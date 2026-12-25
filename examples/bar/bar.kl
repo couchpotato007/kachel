@@ -83,6 +83,7 @@ component WindowDemo()
             id = "demo-name", autofocus = true, placeholder = "Your name", text = name, width = 200px, padding = 8px, radius = 6px,
             on_change = fn(t) name = t end,
             color = theme.colors.text, cursor_color = theme.colors.accent,
+            selection_color = color.opacity(theme.colors.accent, 0.35),
             paint = [Fill(theme.colors.button)] ~ theme.glide,
             focused = { paint = [Fill(color.lighter(theme.colors.button, 0.12))] },
           },

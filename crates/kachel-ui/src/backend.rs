@@ -90,6 +90,16 @@ pub enum PointerAction {
     Leave,
 }
 
+/// What a paste of the clipboard gives (ADR 0101, #255, point 10): the text now, or `Later` the number under which the
+/// backend reports it as `BackendEvent::Pasted`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Paste {
+    /// The text of the clipboard, or None when it holds none.
+    Now(Option<String>),
+    /// The text comes later, as `BackendEvent::Pasted` with this number.
+    Later(u64),
+}
+
 /// What a backend reports between two iterations of the loop, in order (ADR 0032). The shell applies it.
 #[derive(Debug)]
 pub enum BackendEvent {
@@ -131,6 +141,9 @@ pub enum BackendEvent {
     CloseRequested(SurfaceId),
     /// The compositor gave the window another size: `ready` has it. The window is laid out in it and drawn.
     Resized(SurfaceId),
+    /// The paste that the backend answered `Paste::Later` with `number` has its text (ADR 0101, #255, point 10): None
+    /// when the clipboard holds no text.
+    Pasted { number: u64, text: Option<String> },
 }
 
 /// Where the surfaces are presented (SPEC 10.4, ADR 0030): offscreen for `kachel run --headless`; the Wayland backend
@@ -202,6 +215,17 @@ pub trait SurfaceBackend {
     fn rasters_on_worker(&self) -> bool {
         false
     }
+    /// Puts `text` on the clipboard (ADR 0101, #255, point 10). A backend without a clipboard of its own does nothing.
+    fn copy(&mut self, _text: String) {}
+    /// Gives the clipboard's text, now or later (ADR 0101, #255, point 10). Without a clipboard: no text, now.
+    fn paste(&mut self) -> Paste {
+        Paste::Now(None)
+    }
+    /// The clipboard of the run, which the inspector reads and sets (ADR 0101, #255, point 13). None where the
+    /// clipboard belongs to the user, as on a display; `Headless` keeps one for its run.
+    fn clipboard(&mut self) -> Option<&mut Option<String>> {
+        None
+    }
 }
 
 /// A backend that is connected to a display (ADR 0032). It lives on the render thread (ADR 0078) and paces the frames.
@@ -250,11 +274,13 @@ impl SurfaceBackend for NoDisplay {
 }
 
 /// The headless backend: the surfaces are rendered and kept offscreen. It counts the frames it is given per surface.
+/// Its clipboard is a value of the run (ADR 0101, #255, point 13): empty at the start, and kept across a hot reload.
 #[derive(Default)]
 pub struct Headless {
     next: u64,
     pub(crate) sizes: HashMap<SurfaceId, (f32, f32)>,
     presented: HashMap<SurfaceId, u64>,
+    pub(crate) clipboard: Option<String>,
 }
 
 impl Headless {
@@ -305,5 +331,17 @@ impl SurfaceBackend for Headless {
     fn present(&mut self, id: SurfaceId, _list: &DrawList, _fonts: &mut FontSystem) -> Result<bool, RenderError> {
         *self.presented.entry(id).or_insert(0) += 1;
         Ok(true)
+    }
+
+    fn copy(&mut self, text: String) {
+        self.clipboard = Some(text);
+    }
+
+    fn paste(&mut self) -> Paste {
+        Paste::Now(self.clipboard.clone())
+    }
+
+    fn clipboard(&mut self) -> Option<&mut Option<String>> {
+        Some(&mut self.clipboard)
     }
 }

@@ -213,6 +213,19 @@ struct CarriedWindow {
     ident: Arc<str>,
 }
 
+/// The last press on a `TextField` of an open surface: a second press on the same field soon after it, and near it, is
+/// a double click (ADR 0101, #255, point 6).
+pub(crate) struct FieldPress {
+    /// The field that was pressed.
+    pub(crate) ident: Arc<str>,
+    /// When it was pressed, in ms of the render side's clock.
+    pub(crate) at: i64,
+    /// Where it was pressed, on the surface.
+    pub(crate) point: (f32, f32),
+    /// Whether this press was the second of a double click: a third press starts again.
+    pub(crate) second: bool,
+}
+
 /// An open surface of the shell: the bar it belongs to, its id in the backend, what it was opened with,
 /// its frames so far, and its last frame.
 pub(crate) struct Open {
@@ -243,6 +256,10 @@ pub(crate) struct Open {
     /// The press on the thumb of a `Scroll`, until the button is released: the bar is dragged, no node gets the press
     /// (#253).
     bar_drag: Option<input::BarDrag>,
+    /// The field that a press took, until the button is released: its cursor follows the pointer (#255).
+    field_drag: Option<Arc<str>>,
+    /// The last press on a field, for a double click (#255).
+    field_press: Option<FieldPress>,
     /// The key that an `on_key` may take, until the program has answered it (#251, #253): a Tab or a key that scrolls.
     /// While it is pending, the keys of the surface wait in `waiting`.
     pending: Option<PendingKey>,
@@ -251,6 +268,9 @@ pub(crate) struct Open {
     answered: Option<(String, f32)>,
     /// The keys that came while `pending` is set, in order; they are replayed when it is answered (#251, #253).
     waiting: VecDeque<KeyPress>,
+    /// The paste that the backend answers later (ADR 0101, #255, point 10): its number, and the field that asked for
+    /// it. While it is set, the keys of the surface wait in `waiting`.
+    pasting: Option<(u64, Arc<str>)>,
     /// The number of the repeated key that the program has not answered yet (#251): a further repeat is dropped until then.
     repeating: Option<u64>,
 }
@@ -304,9 +324,12 @@ impl Open {
             dismissing: None,
             drag: None,
             bar_drag: None,
+            field_drag: None,
+            field_press: None,
             pending: None,
             answered: None,
             waiting: VecDeque::new(),
+            pasting: None,
             repeating: None,
         }
     }
@@ -574,7 +597,7 @@ impl<B: SurfaceBackend> RenderSide<B> {
             }
         }
         // The keys that the program has answered (#251, #253): one that no `on_key` took does its default, and the keys
-        // that waited behind it go on, in order, on the tree that is shown now.
+        // that waited behind it go on, in order, on the tree that is shown now (`replay_waiting`).
         let answered: Vec<(SurfaceId, PendingKey)> = self
             .open
             .iter_mut()
@@ -598,10 +621,7 @@ impl<B: SurfaceBackend> RenderSide<B> {
                     self.open[index].answered = self.scroll_by_key(index, scroll).ok().and_then(|done| done.scrolled);
                 }
             }
-            let waiting = std::mem::take(&mut self.open[index].waiting);
-            for press in waiting {
-                let _ = self.key(index, press);
-            }
+            self.replay_waiting(index);
         }
     }
 
@@ -779,6 +799,7 @@ impl<B: SurfaceBackend> RenderSide<B> {
                     }
                 }
                 BackendEvent::Resized(surface) => self.resized(surface),
+                BackendEvent::Pasted { number, text } => self.pasted(number, text),
             }
         }
         true

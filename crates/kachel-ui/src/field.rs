@@ -3,6 +3,7 @@
 //! program has answered (`pending`).
 
 use std::collections::HashMap;
+use std::ops::Range;
 use std::sync::Arc;
 
 use kachel_render::paint::caret_stops_in;
@@ -23,6 +24,9 @@ pub(crate) struct Field {
     pub(crate) text: Arc<str>,
     /// A byte place on a cluster boundary of `text`.
     pub(crate) cursor: usize,
+    /// The other end of the selection, a byte place on a cluster boundary of `text`. Equal to `cursor` when nothing is
+    /// selected (ADR 0101, #255).
+    pub(crate) anchor: usize,
     /// The offset of the text in logical pixels (`field_offset`).
     pub(crate) offset: f32,
     /// An edit was sent and not answered yet: `text` is shown instead of the program's.
@@ -41,20 +45,35 @@ pub(crate) enum FieldEdit {
     Delete {
         word: bool,
     },
+    /// Moves the cursor back by a cluster, or by a word with `word`. With `select` the anchor stays (Shift); without
+    /// it the anchor goes with the cursor, and Left without `word` ends a selection at its start (ADR 0101, #255).
     Left {
         word: bool,
+        select: bool,
     },
     Right {
         word: bool,
+        select: bool,
     },
-    Home,
-    End,
+    Home {
+        select: bool,
+    },
+    End {
+        select: bool,
+    },
+    /// Selects the whole text: the anchor at its start, the cursor at its end (Ctrl+A).
+    SelectAll,
 }
 
 impl Field {
     /// The state of a field that shows `text`: the cursor at the start, the text not moved, nothing pending.
     pub(crate) fn of(text: &str) -> Field {
-        Field { text: Arc::from(text), cursor: 0, offset: 0.0, pending: false }
+        Field { text: Arc::from(text), cursor: 0, anchor: 0, offset: 0.0, pending: false }
+    }
+
+    /// The selected bytes: what lies between the anchor and the cursor; `None` when they are equal.
+    pub(crate) fn selection(&self) -> Option<Range<usize>> {
+        (self.anchor != self.cursor).then(|| self.anchor.min(self.cursor)..self.anchor.max(self.cursor))
     }
 
     /// Takes the text of the program. While an edit is pending the program's text is not taken: the program has not
@@ -67,6 +86,7 @@ impl Field {
         let behind = self.text.get(self.cursor..).unwrap_or("");
         let cursor = if text.ends_with(behind) { text.len() - behind.len() } else { self.cursor.min(text.len()) };
         self.cursor = floor(text, cursor);
+        self.anchor = self.cursor;
         self.text = Arc::from(text);
     }
 
@@ -76,52 +96,103 @@ impl Field {
         self.follow(text);
     }
 
-    /// Moves the cursor to the end of the text.
+    /// Puts the anchor and the cursor at these byte places. They come from the text that was drawn last, and an edit
+    /// may have changed it since: each goes to the boundary of `text` at or before it. Returns whether one moved.
+    pub(crate) fn select(&mut self, anchor: usize, cursor: usize) -> bool {
+        let to = (floor(&self.text, anchor), floor(&self.text, cursor));
+        let moved = to != (self.anchor, self.cursor);
+        (self.anchor, self.cursor) = to;
+        moved
+    }
+
+    /// Moves the cursor to the end of the text, and the anchor with it.
     pub(crate) fn move_to_end(&mut self) {
         self.cursor = self.text.len();
+        self.anchor = self.cursor;
+    }
+
+    /// Moves the cursor to `to`; without `select` the anchor goes with it.
+    fn move_cursor(&mut self, to: usize, select: bool) {
+        self.cursor = to;
+        if !select {
+            self.anchor = to;
+        }
+    }
+
+    /// Takes `new` as the text, with the cursor and the anchor at `cursor`. Returns whether the text changed; then it
+    /// is pending. The same text only moves the cursor.
+    fn replace(&mut self, new: String, cursor: usize) -> bool {
+        self.cursor = cursor;
+        self.anchor = cursor;
+        if *self.text == *new {
+            return false;
+        }
+        self.text = Arc::from(new);
+        self.pending = true;
+        true
     }
 
     /// Applies `edit` to the text and the cursor. Returns whether the text changed; then it is pending. An edit that
-    /// changes nothing changes nothing.
+    /// changes nothing changes nothing. An insert, a Backspace or a Delete replaces or removes a selection (#255).
     pub(crate) fn apply(&mut self, edit: &FieldEdit) -> bool {
         let text = Arc::clone(&self.text);
         let cursor = self.cursor;
-        if let FieldEdit::Insert(inserted) = edit {
-            if inserted.is_empty() {
-                return false;
-            }
-            let mut new = String::with_capacity(text.len() + inserted.len());
-            new.push_str(&text[..cursor]);
-            new.push_str(inserted);
-            new.push_str(&text[cursor..]);
-            self.cursor = ceil(&new, cursor + inserted.len());
-            self.text = Arc::from(new);
-            self.pending = true;
-            return true;
-        }
+        let selection = self.selection();
         let (from, to) = match edit {
-            FieldEdit::Insert(_) => unreachable!("an insert returned above"),
-            FieldEdit::Backspace { word } => {
-                let target = if *word { word_left(&text, cursor) } else { prev_boundary(&text, cursor) };
-                (target, cursor)
+            FieldEdit::Insert(inserted) => {
+                if inserted.is_empty() {
+                    return false;
+                }
+                let (from, to) = selection.map_or((cursor, cursor), |range| (range.start, range.end));
+                let mut new = String::with_capacity(text.len() + inserted.len());
+                new.push_str(&text[..from]);
+                new.push_str(inserted);
+                new.push_str(&text[to..]);
+                let at = ceil(&new, from + inserted.len());
+                return self.replace(new, at);
             }
-            FieldEdit::Delete { word } => {
-                let target = if *word { word_right(&text, cursor) } else { next_boundary(&text, cursor) };
-                (cursor, target)
-            }
-            FieldEdit::Left { word } => {
-                self.cursor = if *word { word_left(&text, cursor) } else { prev_boundary(&text, cursor) };
+            FieldEdit::Backspace { word } => match selection {
+                Some(range) => (range.start, range.end),
+                None => {
+                    let target = if *word { word_left(&text, cursor) } else { prev_boundary(&text, cursor) };
+                    (target, cursor)
+                }
+            },
+            FieldEdit::Delete { word } => match selection {
+                Some(range) => (range.start, range.end),
+                None => {
+                    let target = if *word { word_right(&text, cursor) } else { next_boundary(&text, cursor) };
+                    (cursor, target)
+                }
+            },
+            FieldEdit::Left { word, select } => {
+                let to = match selection {
+                    Some(range) if !word && !select => range.start,
+                    _ if *word => word_left(&text, cursor),
+                    _ => prev_boundary(&text, cursor),
+                };
+                self.move_cursor(to, *select);
                 return false;
             }
-            FieldEdit::Right { word } => {
-                self.cursor = if *word { word_right(&text, cursor) } else { next_boundary(&text, cursor) };
+            FieldEdit::Right { word, select } => {
+                let to = match selection {
+                    Some(range) if !word && !select => range.end,
+                    _ if *word => word_right(&text, cursor),
+                    _ => next_boundary(&text, cursor),
+                };
+                self.move_cursor(to, *select);
                 return false;
             }
-            FieldEdit::Home => {
-                self.cursor = 0;
+            FieldEdit::Home { select } => {
+                self.move_cursor(0, *select);
                 return false;
             }
-            FieldEdit::End => {
+            FieldEdit::End { select } => {
+                self.move_cursor(text.len(), *select);
+                return false;
+            }
+            FieldEdit::SelectAll => {
+                self.anchor = 0;
                 self.cursor = text.len();
                 return false;
             }
@@ -133,41 +204,72 @@ impl Field {
         new.push_str(&text[..from]);
         new.push_str(&text[to..]);
         // The text around the cut may join to one cluster.
-        self.cursor = ceil(&new, from);
-        self.text = Arc::from(new);
-        self.pending = true;
-        true
+        let at = ceil(&new, from);
+        self.replace(new, at)
     }
 }
 
-/// What a key does to a focused `TextField` (ADR 0101, point 6): an edit of its text, or its submit.
+/// What a key does to a focused `TextField` (ADR 0101, point 6): an edit of its text, or its submit, and the clipboard
+/// keys (ADR 0101, #255, points 9 and 10).
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum FieldKey {
     Edit(FieldEdit),
     Submit,
+    /// Ctrl+C: the selection goes to the clipboard.
+    Copy,
+    /// Ctrl+X: the selection goes to the clipboard and is removed.
+    Cut,
+    /// Ctrl+V: the clipboard goes in at the cursor, as one line.
+    Paste,
 }
 
 /// The key of a focused `TextField` that the field takes before any `on_key` (ADR 0101, point 6), if it takes this
 /// press: the named edits, the text that is typed, and Return with an `on_submit` (`submits`). Keys with Alt or Super
-/// are not taken, nor Return or Home or End with Ctrl; a Ctrl key that no edit names is not taken either.
+/// are not taken, nor Return or Home or End with Ctrl; a Ctrl key that no edit names is not taken either. Ctrl+A,
+/// Ctrl+C, Ctrl+X and Ctrl+V are taken without Shift too (ADR 0101, #255, point 9).
 pub(crate) fn field_key(press: &KeyPress, submits: bool) -> Option<FieldKey> {
     if press.alt || press.logo {
         return None;
     }
     let ctrl = press.ctrl;
+    let select = press.shift;
     let edit = |edit: FieldEdit| Some(FieldKey::Edit(edit));
     match press.name.as_str() {
+        "a" | "A" if ctrl && !select => return edit(FieldEdit::SelectAll),
+        "c" | "C" if ctrl && !select => return Some(FieldKey::Copy),
+        "x" | "X" if ctrl && !select => return Some(FieldKey::Cut),
+        "v" | "V" if ctrl && !select => return Some(FieldKey::Paste),
         "BackSpace" => return edit(FieldEdit::Backspace { word: ctrl }),
         "Delete" | "KP_Delete" => return edit(FieldEdit::Delete { word: ctrl }),
-        "Left" | "KP_Left" => return edit(FieldEdit::Left { word: ctrl }),
-        "Right" | "KP_Right" => return edit(FieldEdit::Right { word: ctrl }),
-        "Home" | "KP_Home" if !ctrl => return edit(FieldEdit::Home),
-        "End" | "KP_End" if !ctrl => return edit(FieldEdit::End),
+        "Left" | "KP_Left" => return edit(FieldEdit::Left { word: ctrl, select }),
+        "Right" | "KP_Right" => return edit(FieldEdit::Right { word: ctrl, select }),
+        "Home" | "KP_Home" if !ctrl => return edit(FieldEdit::Home { select }),
+        "End" | "KP_End" if !ctrl => return edit(FieldEdit::End { select }),
         "Return" | "KP_Enter" if submits && !ctrl => return Some(FieldKey::Submit),
         _ => {}
     }
     let typed = !press.text.is_empty() && !ctrl && !press.text.chars().any(char::is_control);
     typed.then(|| FieldKey::Edit(FieldEdit::Insert(press.text.clone())))
+}
+
+/// The text a paste makes of the clipboard's `text` (ADR 0101, #255, point 11): one line. A line break at the end goes;
+/// each other line break (`\r\n`, `\n` or `\r`) and each tab is a space, and the other control characters go.
+pub(crate) fn one_line(text: &str) -> String {
+    let text = text.trim_end_matches(['\r', '\n']);
+    let mut line = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\r' if chars.peek() == Some(&'\n') => {
+                chars.next();
+                line.push(' ');
+            }
+            '\r' | '\n' | '\t' => line.push(' '),
+            c if c.is_control() => {}
+            c => line.push(c),
+        }
+    }
+    line
 }
 
 /// The byte places that are boundaries of a grapheme cluster of `text`, the end of the text included, in order.
@@ -187,6 +289,12 @@ fn floor(text: &str, at: usize) -> usize {
 fn ceil(text: &str, at: usize) -> usize {
     let places = boundaries(text);
     places.get(places.partition_point(|&place| place < at)).copied().unwrap_or(text.len())
+}
+
+/// The number of clusters of `text` before the byte place `at`, a boundary of `text`. The scene counts in clusters
+/// (#255).
+pub(crate) fn clusters_before(text: &str, at: usize) -> usize {
+    text.get(..at).map_or(0, |before| before.graphemes(true).count())
 }
 
 /// The boundary before `at`, which is a boundary of `text`; 0 at the start.
@@ -225,10 +333,37 @@ pub(crate) fn cursor_at(node: &Node, x: f32, fonts: &mut FontSystem) -> usize {
     let Some(field) = node.field.as_ref().filter(|field| !field.text.is_empty()) else {
         return 0;
     };
+    nearest(&stops_of(node, &field.text, fonts), in_text(node, x))
+}
+
+/// The place in the shown text of `node` under the point `x` on the surface: the box's place, divided by the scale of
+/// the node, less the left padding, plus the offset of the text.
+fn in_text(node: &Node, x: f32) -> f32 {
     let c = computed(node);
     let scale = if node.bounds.w > 0.0 { node.painted.w / node.bounds.w } else { 1.0 };
-    let in_text = (x - node.painted.x) / scale - c.padding[3] + field.offset;
-    nearest(&stops_of(node, &field.text, fonts), in_text)
+    let offset = node.field.as_ref().map_or(0.0, |field| field.offset);
+    (x - node.painted.x) / scale - c.padding[3] + offset
+}
+
+/// The word that a double click at `x` on the surface selects (ADR 0101, #255, point 6): the segment of the word
+/// boundaries that holds the cluster under the point. The cluster is the one whose two caret stops lie around the
+/// point: before the start the first cluster, behind the end the last one. An empty text gives 0..0.
+pub(crate) fn segment_at(node: &Node, x: f32, fonts: &mut FontSystem) -> Range<usize> {
+    let Some(field) = node.field.as_ref().filter(|field| !field.text.is_empty()) else {
+        return 0..0;
+    };
+    let stops = stops_of(node, &field.text, fonts);
+    let at = in_text(node, x);
+    let Some(index) = stops.windows(2).position(|pair| at < pair[1].1).or(stops.len().checked_sub(2)) else {
+        return 0..0;
+    };
+    let byte = stops[index].0;
+    field
+        .text
+        .split_word_bound_indices()
+        .map(|(start, word)| start..start + word.len())
+        .find(|range| range.contains(&byte))
+        .unwrap_or(0..0)
 }
 
 /// The byte place of the stop nearest to `x`; the first of two equally near. 0 when there is no stop.
@@ -332,7 +467,7 @@ mod tests {
 
     /// A field that shows `text` with the cursor at `cursor`.
     fn at(text: &str, cursor: usize) -> Field {
-        Field { cursor, ..Field::of(text) }
+        Field { cursor, anchor: cursor, ..Field::of(text) }
     }
 
     /// The byte place after `prefix` in `MIXED`.
@@ -342,7 +477,7 @@ mod tests {
 
     #[test]
     fn a_new_field_shows_its_text_with_the_cursor_at_the_start() {
-        assert_eq!(Field::of("ab"), Field { text: Arc::from("ab"), cursor: 0, offset: 0.0, pending: false });
+        assert_eq!(Field::of("ab"), Field { text: Arc::from("ab"), cursor: 0, anchor: 0, offset: 0.0, pending: false });
     }
 
     /// Backspace removes one cluster before the cursor: the family emoji and the `e` with its mark are one step each.
@@ -394,24 +529,24 @@ mod tests {
     fn left_and_right_step_over_one_cluster() {
         let start = after("h\u{e4}\u{df} ");
         let mut field = at(MIXED, start);
-        assert!(!field.apply(&FieldEdit::Right { word: false }), "a move changes no text");
+        assert!(!field.apply(&FieldEdit::Right { word: false, select: false }), "a move changes no text");
         assert_eq!(field.cursor, after("h\u{e4}\u{df} \u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}"));
         assert!(!field.pending);
-        assert!(!field.apply(&FieldEdit::Left { word: false }));
+        assert!(!field.apply(&FieldEdit::Left { word: false, select: false }));
         assert_eq!(field.cursor, start);
-        assert!(!field.apply(&FieldEdit::Left { word: false }));
+        assert!(!field.apply(&FieldEdit::Left { word: false, select: false }));
         assert_eq!(field.cursor, after("h\u{e4}\u{df}"), "the space is one step");
-        assert!(!field.apply(&FieldEdit::Left { word: false }));
+        assert!(!field.apply(&FieldEdit::Left { word: false, select: false }));
         assert_eq!(field.cursor, after("h\u{e4}"), "the sharp s is one step");
-        assert!(!at(MIXED, 0).apply(&FieldEdit::Left { word: false }), "at the start Left stays");
+        assert!(!at(MIXED, 0).apply(&FieldEdit::Left { word: false, select: false }), "at the start Left stays");
     }
 
     #[test]
     fn home_and_end_move_to_the_ends() {
         let mut field = at(MIXED, after("e\u{301}"));
-        assert!(!field.apply(&FieldEdit::Home));
+        assert!(!field.apply(&FieldEdit::Home { select: false }));
         assert_eq!(field.cursor, 0);
-        assert!(!field.apply(&FieldEdit::End));
+        assert!(!field.apply(&FieldEdit::End { select: false }));
         assert_eq!(field.cursor, MIXED.len());
     }
 
@@ -442,17 +577,17 @@ mod tests {
     fn words_are_what_ctrl_moves_and_deletes_over() {
         let text = "foo  bar-baz, qux";
         let mut field = at(text, 0);
-        field.apply(&FieldEdit::Right { word: true });
+        field.apply(&FieldEdit::Right { word: true, select: false });
         assert_eq!(field.cursor, 3, "the end of foo");
-        field.apply(&FieldEdit::Right { word: true });
+        field.apply(&FieldEdit::Right { word: true, select: false });
         assert_eq!(field.cursor, 8, "the end of bar");
-        field.apply(&FieldEdit::Right { word: true });
+        field.apply(&FieldEdit::Right { word: true, select: false });
         assert_eq!(field.cursor, 12, "the end of baz");
-        field.apply(&FieldEdit::Left { word: true });
+        field.apply(&FieldEdit::Left { word: true, select: false });
         assert_eq!(field.cursor, 9, "the start of baz");
-        field.apply(&FieldEdit::Left { word: true });
+        field.apply(&FieldEdit::Left { word: true, select: false });
         assert_eq!(field.cursor, 5, "the start of bar");
-        field.apply(&FieldEdit::Left { word: true });
+        field.apply(&FieldEdit::Left { word: true, select: false });
         assert_eq!(field.cursor, 0);
         let mut field = at(text, 5);
         assert!(field.apply(&FieldEdit::Backspace { word: true }));
@@ -554,10 +689,15 @@ mod tests {
             (key("BackSpace", "\u{8}", "c"), false, edit(Backspace { word: true })),
             (key("Delete", "", ""), false, edit(Delete { word: false })),
             (key("KP_Delete", "", "c"), false, edit(Delete { word: true })),
-            (key("Left", "", "c"), false, edit(Left { word: true })),
-            (key("KP_Right", "", ""), false, edit(Right { word: false })),
-            (key("Home", "", ""), false, edit(Home)),
-            (key("KP_End", "", ""), false, edit(End)),
+            (key("Left", "", "c"), false, edit(Left { word: true, select: false })),
+            (key("KP_Right", "", ""), false, edit(Right { word: false, select: false })),
+            (key("Left", "", "s"), false, edit(Left { word: false, select: true })),
+            (key("KP_Left", "", "cs"), false, edit(Left { word: true, select: true })),
+            (key("Home", "", ""), false, edit(Home { select: false })),
+            (key("KP_End", "", "s"), false, edit(End { select: true })),
+            (key("a", "", "c"), false, edit(SelectAll)),
+            (key("A", "", "c"), false, edit(SelectAll)),
+            (key("a", "", "cs"), false, None),
             (key("a", "a", ""), false, edit(Insert("a".into()))),
             (key("a", "A", "s"), false, edit(Insert("A".into()))),
             (key("KP_1", "1", ""), false, edit(Insert("1".into()))),
@@ -569,6 +709,7 @@ mod tests {
             (key("Return", "\r", "c"), true, None),
             (key("Home", "", "c"), false, None),
             (key("End", "", "c"), false, None),
+            (key("a", "", "s"), false, None),
             (key("Tab", "\t", ""), false, None),
             (key("Escape", "\u{1b}", ""), false, None),
             (key("Up", "", ""), false, None),
@@ -579,10 +720,54 @@ mod tests {
             (key("Left", "", "a"), false, None),
             (key("BackSpace", "\u{8}", "l"), false, None),
             (key("a", "", ""), false, None),
+            (key("c", "\u{3}", "c"), false, Some(FieldKey::Copy)),
+            (key("C", "", "c"), false, Some(FieldKey::Copy)),
+            (key("x", "\u{18}", "c"), false, Some(FieldKey::Cut)),
+            (key("X", "", "c"), false, Some(FieldKey::Cut)),
+            (key("v", "\u{16}", "c"), false, Some(FieldKey::Paste)),
+            (key("V", "", "c"), false, Some(FieldKey::Paste)),
+            (key("c", "", "cs"), false, None),
+            (key("x", "", "ca"), false, None),
+            (key("v", "", "cl"), false, None),
+            (key("v", "", "a"), false, None),
+            (key("c", "c", "l"), false, None),
+            (key("V", "V", "s"), false, edit(Insert("V".into()))),
         ];
         for (press, submits, expected) in cases {
             assert_eq!(field_key(&press, submits), expected, "{press:?} with on_submit: {submits}");
         }
+    }
+
+    /// A pasted text is one line (ADR 0101, #255, point 11): each line break and tab is a space, a break at the end
+    /// goes, other control characters go; a text of breaks alone is empty.
+    #[test]
+    fn a_pasted_text_becomes_one_line() {
+        let cases = [
+            ("a\r\nb", "a b"),
+            ("a\nb", "a b"),
+            ("a\rb", "a b"),
+            ("a\n\nb", "a  b"),
+            ("a\tb", "a b"),
+            ("a\n", "a"),
+            ("a\r\n\n", "a"),
+            ("\n\r\n", ""),
+            ("", ""),
+            ("a\u{7}b", "ab"),
+            ("\u{1b}\u{7f}\u{0}", ""),
+            ("\u{e4}\u{1b}\u{f6} \u{df}", "\u{e4}\u{f6} \u{df}"),
+            ("Gru\u{308}\u{df}e", "Gru\u{308}\u{df}e"),
+        ];
+        for (text, line) in cases {
+            assert_eq!(one_line(text), line, "the text {text:?}");
+        }
+    }
+
+    /// A selected text is replaced by a pasted text at the cursor, and the cut or copied text is the selection.
+    #[test]
+    fn a_text_that_is_pasted_joins_the_text_at_the_cursor() {
+        let mut field = selected("abcd", 1, 3);
+        assert!(field.apply(&FieldEdit::Insert(one_line("x\ny"))));
+        assert_eq!((&*field.text, field.cursor, field.anchor), ("ax yd", 4, 4));
     }
 
     #[test]
@@ -590,6 +775,120 @@ mod tests {
         let mut field = at("abc", 0);
         field.move_to_end();
         assert_eq!(field.cursor, 3);
+    }
+
+    /// A field that shows `text` with the cursor at `cursor` and the anchor at `anchor`: a selection when they differ.
+    fn selected(text: &str, anchor: usize, cursor: usize) -> Field {
+        Field { cursor, anchor, ..Field::of(text) }
+    }
+
+    /// Shift with Left and Right moves the cursor by clusters and keeps the anchor, so the selection grows over the
+    /// family emoji and over the `e` with its mark as one step each; Right to left the selection grows the same way.
+    #[test]
+    fn shift_selects_over_clusters_from_either_side() {
+        let emoji = after("h\u{e4}\u{df} ");
+        let mut field = at(MIXED, emoji);
+        field.apply(&FieldEdit::Right { word: false, select: true });
+        assert_eq!(field.selection(), Some(emoji..after("\u{1F467}")), "the emoji is one step");
+        assert!(!field.pending, "a selection changes no text");
+        field.apply(&FieldEdit::Right { word: false, select: true });
+        assert_eq!(field.selection(), Some(emoji..after("\u{1F467} ")), "the space is one step");
+        field.apply(&FieldEdit::Right { word: false, select: true });
+        assert_eq!(field.selection(), Some(emoji..after("e\u{301}")), "the letter with its mark is one step");
+        let mut field = at(MIXED, MIXED.len());
+        field.apply(&FieldEdit::Left { word: false, select: true });
+        assert_eq!(field.selection(), Some(MIXED.len() - 1..MIXED.len()), "the x is selected");
+        field.apply(&FieldEdit::Left { word: false, select: true });
+        assert_eq!(field.selection(), Some(MIXED.find("e\u{301}").unwrap()..MIXED.len()), "the mark goes with e");
+    }
+
+    /// Shift with Ctrl selects by words, Shift with Home and End to the ends; the anchor stays where the selection
+    /// began.
+    #[test]
+    fn shift_selects_by_word_and_to_the_ends() {
+        let mut field = at("foo  bar", 0);
+        field.apply(&FieldEdit::Right { word: true, select: true });
+        assert_eq!(field.selection(), Some(0..3), "the word foo");
+        let mut field = at(MIXED, after("e\u{301}"));
+        field.apply(&FieldEdit::Home { select: true });
+        assert_eq!(field.selection(), Some(0..after("e\u{301}")), "Home selects back to the start");
+        let mut field = at(MIXED, after("e\u{301}"));
+        field.apply(&FieldEdit::End { select: true });
+        assert_eq!(field.selection(), Some(after("e\u{301}")..MIXED.len()), "End selects to the end");
+        assert_eq!(field.anchor, after("e\u{301}"), "the anchor stays where the selection began");
+    }
+
+    /// Typing replaces the selection with one edit, and the cursor goes behind the letter; nothing else is removed.
+    #[test]
+    fn typing_replaces_the_selection() {
+        let mut field = selected("abcdef", 1, 4);
+        assert!(field.apply(&FieldEdit::Insert("X".into())));
+        assert_eq!((&*field.text, field.cursor, field.anchor), ("aXef", 2, 2));
+        assert!(field.pending);
+        assert_eq!(field.selection(), None);
+        let mut field = selected(MIXED, after("h\u{e4}"), after("\u{1F467}"));
+        assert!(field.apply(&FieldEdit::Insert("y".into())));
+        assert_eq!(&*field.text, "h\u{e4}y e\u{301}x", "the emoji between the two places is replaced");
+    }
+
+    /// Typing the selection's own text gives the same text: nothing is pending, but the cursor goes behind the letter.
+    #[test]
+    fn typing_the_selected_text_changes_nothing_but_the_cursor() {
+        let mut field = selected("abc", 0, 2);
+        assert!(!field.apply(&FieldEdit::Insert("ab".into())), "the same text is no change");
+        assert_eq!((&*field.text, field.cursor, field.anchor, field.pending), ("abc", 2, 2, false));
+    }
+
+    /// Backspace and Delete remove the selection, and Ctrl with them too; nothing else goes.
+    #[test]
+    fn backspace_and_delete_remove_only_the_selection() {
+        for edit in [
+            FieldEdit::Backspace { word: false },
+            FieldEdit::Backspace { word: true },
+            FieldEdit::Delete { word: true },
+        ] {
+            let mut field = selected("abcdef", 1, 4);
+            assert!(field.apply(&edit), "{edit:?}");
+            assert_eq!((&*field.text, field.cursor, field.anchor), ("aef", 1, 1), "{edit:?}");
+        }
+    }
+
+    /// Left and Right without Ctrl end a selection at its start or its end and move no further; with Ctrl they move
+    /// from the cursor as they do without a selection.
+    #[test]
+    fn left_and_right_end_a_selection() {
+        let mut field = selected("abcdef", 1, 4);
+        assert!(!field.apply(&FieldEdit::Left { word: false, select: false }));
+        assert_eq!((field.cursor, field.anchor), (1, 1), "Left goes to the start, not one step further");
+        let mut field = selected("abcdef", 4, 1);
+        assert!(!field.apply(&FieldEdit::Right { word: false, select: false }));
+        assert_eq!((field.cursor, field.anchor), (4, 4), "Right goes to the end, not one step further");
+        let mut field = selected("abc def", 0, 3);
+        assert!(!field.apply(&FieldEdit::Right { word: true, select: false }));
+        assert_eq!((field.cursor, field.anchor), (7, 7), "Ctrl+Right moves from the cursor to the end of the word");
+    }
+
+    /// Ctrl+A selects the whole text, and in an empty text there is nothing to select.
+    #[test]
+    fn select_all_selects_the_whole_text() {
+        let mut field = at("abc", 1);
+        assert!(!field.apply(&FieldEdit::SelectAll));
+        assert_eq!((field.anchor, field.cursor, field.selection()), (0, 3, Some(0..3)));
+        assert!(!field.pending, "a selection changes no text");
+        let mut field = Field::of("");
+        assert!(!field.apply(&FieldEdit::SelectAll));
+        assert_eq!(field.selection(), None, "an empty text has no selection");
+    }
+
+    /// The program's text that is the same as the shown one keeps the selection; another text ends it, with the anchor
+    /// on the cursor.
+    #[test]
+    fn follow_keeps_a_selection_of_the_same_text_and_ends_it_for_another() {
+        let mut field = selected("abc", 0, 3);
+        field.follow("abc");
+        assert_eq!(field.selection(), Some(0..3), "the same text keeps the selection");
+        field.follow("abcd");
+        assert_eq!((field.anchor, field.cursor, field.selection()), (4, 4, None), "another text ends the selection");
     }
 
     /// A `TextField` node of `text` in the box `painted` (of `bounds` wide), with a left padding of 4 px and the text
@@ -606,7 +905,7 @@ mod tests {
         node.folded = Some(style::Folded { computed: c, inherited: Vec::new(), inherit: style::Inherit::default() });
         node.bounds = bounds;
         node.painted = painted;
-        node.field = Some(Field { text: Arc::from(text), cursor: 0, offset, pending: false });
+        node.field = Some(Field { text: Arc::from(text), cursor: 0, anchor: 0, offset, pending: false });
         node
     }
 
@@ -652,5 +951,32 @@ mod tests {
         let (_, x_end) = stops[stops.len() - 1];
         assert_eq!(cursor_at(&node, x_end + 4.0 - 0.5, &mut fonts), 3, "the end of the text is found at its place");
         assert_eq!(cursor_at(&node, 4.0 + stops[2].1 + 0.5, &mut fonts), 2, "the boundary after 'b' is at its place");
+    }
+
+    /// A double click selects the word under the pointer (ADR 0101, #255, point 6): the segment of the word boundaries
+    /// that holds the cluster the pointer is on, so a press on a space selects the space. Before the start the first
+    /// cluster, behind the end the last one; an empty text gives 0..0. The scale and the offset are 1 and 0 here.
+    #[test]
+    fn a_double_click_selects_the_segment_under_the_pointer() {
+        let mut fonts = kachel_render::font_system();
+        let text = "ab cd a\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}x";
+        let bounds = Bounds { x: 0.0, y: 0.0, w: 300.0, h: 30.0 };
+        let node = field_node(text, 0.0, bounds, bounds);
+        let stops = stops_of(&node, text, &mut fonts);
+        // The point in the middle of the cluster that starts at `byte`, on the surface (a scale of 1, no offset).
+        let middle = |byte: usize| {
+            let i = stops.iter().position(|&(at, _)| at == byte).expect("a cluster boundary");
+            4.0 + (stops[i].1 + stops[i + 1].1) / 2.0
+        };
+        let emoji = 7;
+        let x = text.find('x').expect("the x");
+        assert_eq!(segment_at(&node, middle(1), &mut fonts), 0..2, "the b selects the word ab");
+        assert_eq!(segment_at(&node, middle(2), &mut fonts), 2..3, "the space selects the space");
+        assert_eq!(segment_at(&node, middle(3), &mut fonts), 3..5, "the c selects the word cd");
+        assert_eq!(segment_at(&node, middle(emoji), &mut fonts), emoji..x, "the emoji is one segment");
+        assert_eq!(segment_at(&node, 4.0 - 50.0, &mut fonts), 0..2, "before the start the first cluster");
+        assert_eq!(segment_at(&node, 4.0 + 10_000.0, &mut fonts), x..x + 1, "behind the end the last cluster");
+        let empty = field_node("", 0.0, bounds, bounds);
+        assert_eq!(segment_at(&empty, 40.0, &mut fonts), 0..0, "an empty text gives 0..0");
     }
 }

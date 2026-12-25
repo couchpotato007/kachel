@@ -1,0 +1,9 @@
+step:type_words . text = "one-two"
+step:type_words . cursor = 7
+# The double click selects the word `two`, from byte 4 to 7, with the cursor at its end.
+step:double_tree #field field.selection.start = 4
+step:double_tree #field field.selection.end = 7
+step:double_tree #field field.cursor = 7
+# A press 401 ms later places the cursor at the end and selects nothing.
+step:late_tree #field field.selection = null
+step:late_tree #field field.cursor = 7

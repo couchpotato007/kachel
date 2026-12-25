@@ -9,6 +9,8 @@ kachel-ir = { path = "../kachel-ir" }
 kachel-render = { path = "../kachel-render" }
 kachel-ui = { path = "../kachel-ui" }
 niri-ipc = "26.4.0"
+# The pipes and the epoll of the clipboard transfers (ADR 0101, #255, point 12); 1.1.6 is in the lock already.
+rustix = { version = "1", features = ["event", "fs", "pipe"] }
 # Without the default features; the xkbcommon feature (keyboard input, ADR 0032 amendment, #116) needs libxkbcommon from the
 # devshell and the kachel package.
 smithay-client-toolkit = { version = "0.21.1", default-features = false, features = ["xkbcommon"] }

@@ -43,6 +43,9 @@ const ENVIRONMENT_ONLY: &[(&str, &str)] = &[
     ("W0013", "crates/kachel-jit/src/lower.rs"),
     // Only a shell on a display refuses to resize a window (ADR 0099): the headless backend resizes them all.
     ("E0042", "crates/kachel-ui/src/inspect.rs"),
+    // Only a shell on a display refuses the clipboard methods (ADR 0101, #255, point 13): a headless run keeps its own
+    // clipboard.
+    ("E0043", "crates/kachel-ui/src/inspect.rs"),
 ];
 
 #[test]

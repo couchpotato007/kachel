@@ -15,11 +15,10 @@ use serde_json::{json, Map, Value as Json};
 use style::{Computed, Place, State};
 use taffy::prelude::*;
 use taffy::Position as TaffyPosition;
-use unicode_segmentation::UnicodeSegmentation;
 
 pub use backend::{
-    BackendEvent, Display, Headless, NoDisplay, PointerAction, PopupDesc, SurfaceBackend, SurfaceDesc, SurfaceId,
-    WindowDesc,
+    BackendEvent, Display, Headless, NoDisplay, Paste, PointerAction, PopupDesc, SurfaceBackend, SurfaceDesc,
+    SurfaceId, WindowDesc,
 };
 pub use inspect::{base64, default_socket, socket_dir, unbase64, Inspector};
 pub use link::{Render, RenderSettings};
@@ -682,11 +681,19 @@ fn node_json(node: &Node, facts: &Facts) -> Json {
         "hovered": node.hovered,
         "pressed": node.pressed,
     });
-    // The state of a `TextField` (ADR 0101, #254): its text, placeholder, cursor (in clusters) and offset.
+    // The state of a `TextField` (ADR 0101, #254): its text, placeholder, cursor (in clusters) and offset, and its
+    // selection (#255): null, or the start and the end in clusters.
     if let (Kind::TextField { placeholder, .. }, Some(field)) = (&node.data.kind, &node.field) {
-        let cursor = field.text.get(..field.cursor).map_or(0, |before| before.graphemes(true).count());
-        out["field"] =
-            json!({"text": &*field.text, "placeholder": placeholder, "cursor": cursor, "offset": field.offset});
+        let cursor = field::clusters_before(&field.text, field.cursor);
+        let selection = field.selection().map_or(Json::Null, |range| {
+            let (start, end) =
+                (field::clusters_before(&field.text, range.start), field::clusters_before(&field.text, range.end));
+            json!({"start": start, "end": end})
+        });
+        out["field"] = json!({
+            "text": &*field.text, "placeholder": placeholder, "cursor": cursor, "offset": field.offset,
+            "selection": selection,
+        });
     }
     // A `starting` block is active while a run of kind `starting` runs on the node, an `exiting` block on a ghost
     // (#139).
@@ -881,13 +888,16 @@ fn computed_json(kind: &Kind, c: &Computed, inherited: &[&str], fonts: &Fonts) -
     if matches!(kind, Kind::Text { .. } | Kind::TextField { .. }) {
         out.insert("color".into(), json!(style::hex(c.color)));
     }
-    // The colours of a text field's placeholder and cursor, when the program sets them (#254).
+    // The colours of a text field's placeholder, cursor and selection, when the program sets them (#254, #255).
     if matches!(kind, Kind::TextField { .. }) {
         if let Some(color) = c.placeholder_color {
             out.insert("placeholder_color".into(), json!(style::hex(color)));
         }
         if let Some(color) = c.cursor_color {
             out.insert("cursor_color".into(), json!(style::hex(color)));
+        }
+        if let Some(color) = c.selection_color {
+            out.insert("selection_color".into(), json!(style::hex(color)));
         }
     }
     // The bar of a scroll (#253): its width and colour, when the program sets them.

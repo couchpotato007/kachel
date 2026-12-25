@@ -942,6 +942,8 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             "find" => self.find(params),
             "key" => self.key(params),
             "type" => self.type_text(params),
+            "clipboard.get" => self.clipboard_get(),
+            "clipboard.set" => self.clipboard_set(params),
             "pointer" => self.pointer(params),
             "scroll" => self.scroll(params),
             "window" => self.window(params),
@@ -1217,6 +1219,35 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             Some(field) => Ok(json!({"text": field.text, "cursor": field.cursor})),
             None => Err(invalid("the focus left the field at the end of the text")),
         }
+    }
+
+    /// `clipboard.get`: the clipboard of the run, `{"text": string or null}` (ADR 0101, #255, point 13). Refused with
+    /// E0043 on a display, where the clipboard belongs to the user.
+    fn clipboard_get(&mut self) -> Result<Json, RpcError> {
+        let text = self.clipboard(None)?;
+        Ok(json!({"text": text}))
+    }
+
+    /// `clipboard.set {text}`: sets the clipboard of the run to `text`, a string, the empty one too (ADR 0101, #255,
+    /// point 13). Refused with E0043 on a display, where the clipboard belongs to the user.
+    fn clipboard_set(&mut self, params: &Json) -> Result<Json, RpcError> {
+        let Some(Json::String(text)) = params.get("text") else {
+            return Err(invalid("`text` must be a string"));
+        };
+        self.clipboard(Some(text.clone()))?;
+        Ok(json!({"set": true}))
+    }
+
+    /// The clipboard of the run after `set` replaced it when given (`Question::Clipboard`). On a display, where the
+    /// backend keeps none, it is refused with E0043.
+    fn clipboard(&mut self, set: Option<String>) -> Result<Option<String>, RpcError> {
+        let Answer::Clipboard(clipboard) = self.ask(Question::Clipboard { set }) else {
+            unreachable!("the question asks for the clipboard");
+        };
+        clipboard.ok_or_else(|| {
+            let message = "the clipboard belongs to the user on a display: `clipboard` needs `--headless`";
+            diagnostic("E0043", message.into())
+        })
     }
 
     /// `pointer {surface, x, y | node, action}` with `action` `move`, `down`, `up` or `leave` (SPEC 11.4, ADR 0033 point 5):

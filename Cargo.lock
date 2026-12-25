@@ -1187,6 +1187,7 @@ dependencies = [
  "kachel-render",
  "kachel-ui",
  "niri-ipc",
+ "rustix",
  "smithay-client-toolkit",
  "wayland-backend",
  "wayland-client",

@@ -40,6 +40,7 @@ impl<B: SurfaceBackend> RenderSide<B> {
             Question::Focused { surface } => Answer::Focused(self.focused_on(&surface)),
             Question::Scrolled { surface } => Answer::Scrolled(self.scrolled_by_answer(&surface)),
             Question::Field { surface } => Answer::Field(self.field_on(&surface)),
+            Question::Clipboard { set } => Answer::Clipboard(self.clipboard_of(set)),
             Question::Lists => Answer::Lists(self.listed()),
             Question::Draw { list } => Answer::Drawn(kachel_render::render(&list, &mut self.fonts)),
         }
@@ -63,6 +64,16 @@ impl<B: SurfaceBackend> RenderSide<B> {
         };
         let cursor = field.text.get(..field.cursor).map_or(0, |before| before.graphemes(true).count());
         Ok(Some(FocusedField { ident: Arc::clone(ident), text: field.text.to_string(), cursor }))
+    }
+
+    /// The clipboard of the run, after `set` replaced it when given; None where the backend keeps none (ADR 0101, #255,
+    /// point 13).
+    fn clipboard_of(&mut self, set: Option<String>) -> Option<Option<String>> {
+        let clipboard = self.backend.clipboard()?;
+        if let Some(text) = set {
+            *clipboard = Some(text);
+        }
+        Some(clipboard.clone())
     }
 
     /// The `Scroll` that the last answered key of the surface named `surface` moved (#253); None when it is not open.
