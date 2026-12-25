@@ -1095,7 +1095,8 @@ fn write_files(files: &[SnapshotFile], dir: &str) -> Result<(), String> {
 /// The niri of a headless run without one (ADR 0030): one output, `HEADLESS-1`, 1920 by 1080 at scale 1, and no windows.
 fn headless_outputs() -> FakeNiri {
     const OUTPUTS: &str = r#"{"outputs": {"HEADLESS-1": {"name": "HEADLESS-1", "make": "Headless", "model": "1",
-        "modes": [], "current_mode": null, "is_custom_mode": false, "vrr_supported": false, "vrr_enabled": false,
+        "modes": [{"width": 1920, "height": 1080, "refresh_rate": 60000, "is_preferred": true}], "current_mode": 0,
+        "is_custom_mode": false, "vrr_supported": false, "vrr_enabled": false,
         "logical": {"x": 0, "y": 0, "width": 1920, "height": 1080, "scale": 1.0, "transform": "Normal"}}}}"#;
     FakeNiri {
         file: parse_fake_niri(OUTPUTS).expect("the built-in outputs are a fake niri file"),

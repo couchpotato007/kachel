@@ -1,0 +1,14 @@
+# Only DP-1 has a bar: it is on and has a logical size, while HDMI-A-1 is off, so the program prints the outputs it
+# opened. The bar of DP-1 is laid out at the logical size (720 x 1280 turned by transform 90 at scale 1.5 gives 720
+# wide, 30 high).
+out/bar-DP-1.json . size = {"w": 720, "h": 30}
+out/bar-DP-1.json . scale = 1.5
+
+# The bar of DP-1 holds one text per monitor, the off one included, each with every field of `Monitor`: the serial and
+# the physical size, the modes, the current mode (the second one, not preferred, at 60 Hz), the variable refresh rate
+# and the area.
+out/bar-DP-1.json #m-DP-1 props.text = "DP-1 Acme One serial ABC123 size 530x300 mm modes 2 first preferred true mode 1920x1080 at 60.0 Hz preferred false vrr true true area 0,0 720x1280 scale 1.5 90"
+# HDMI-A-1 is off: no serial, no physical size, no current mode, and no area.
+out/bar-DP-1.json #m-HDMI-A-1 props.text = "HDMI-A-1 Acme Two serial - size - modes 1 first preferred true mode - vrr false false area off"
+# The number of outputs (`niri.outputs` lists the on ones only): one.
+out/bar-DP-1.json #outputs-DP-1 props.text = "1"

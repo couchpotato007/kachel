@@ -31,12 +31,14 @@ impl Native {
     }
 }
 
-/// The operations of `kachel/niri` (M2 ticket #26, SPEC 9.4, ADR 0027). The four sources are read by `*_raw` functions
-/// that the package's lets call; the two actions are public.
+/// The operations of `kachel/niri` (M2 ticket #26, SPEC 9.4, ADR 0027). The sources are read by `*_raw` functions
+/// that the package's lets call; the actions are public.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum NiriOp {
     /// `outputs_raw(): a`: the enabled outputs, by name.
     Outputs,
+    /// `monitors_raw(): a`: the connected monitors, also those that are off, by name (ADR 0094).
+    Monitors,
     /// `workspaces_raw(): a`: the workspaces, by output and then by index.
     Workspaces,
     /// `windows_raw(): a`: the windows, by id.
@@ -54,7 +56,10 @@ pub enum NiriOp {
 impl NiriOp {
     /// Whether the operation is a source (the others are actions).
     pub fn is_source(self) -> bool {
-        matches!(self, NiriOp::Outputs | NiriOp::Workspaces | NiriOp::Windows | NiriOp::FocusedWindow)
+        matches!(
+            self,
+            NiriOp::Outputs | NiriOp::Monitors | NiriOp::Workspaces | NiriOp::Windows | NiriOp::FocusedWindow
+        )
     }
 }
 
@@ -491,6 +496,14 @@ pub const INTRINSICS: &[Intrinsic] = &[
         native: Native::Niri(NiriOp::Outputs),
         public: false,
         doc: "The source of `outputs`: the enabled outputs of the compositor, by name. Its value is the list of the `Output` records.",
+    },
+    Intrinsic {
+        package: "kachel/niri",
+        name: "monitors_raw",
+        signature: "fn() -> a",
+        native: Native::Niri(NiriOp::Monitors),
+        public: false,
+        doc: "The source of `monitors`: the connected monitors, also those that are off, by name.",
     },
     Intrinsic {
         package: "kachel/niri",

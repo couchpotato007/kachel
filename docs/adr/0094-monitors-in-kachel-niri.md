@@ -28,6 +28,19 @@ niri forgets it when the `output` part of its configuration changes. This answer
 - The fake niri applies the changes, places outputs as niri does, and can plug and unplug monitors at a scripted time. Each change is a
   line in the fake log.
 
+
+### Settled in #235
+- The types are `Monitor`, `Mode`, `Size`, `Area` and the enum `Transform` of `kachel/niri`. The refresh rate is in Hz (niri: mHz), the
+  physical size in millimeters. `current_mode` is the mode itself, not its index; `None` when the monitor is off or niri names no mode.
+- On Wayland the shell knows the outputs from the compositor (ADR 0032), so niri's answer replaces only the monitors there. It is then
+  asked only when the program reads `niri.monitors`; other shells send no request more than before.
+- One request for the outputs runs at a time. A change that comes meanwhile is asked for afterwards, so the last answer is never older
+  than the last change.
+- A script entry of the fake has one of the keys `event`, `plug` (an output in niri's JSON shape; the same name replaces it) and
+  `unplug` (a name; one that is not connected is W0003).
+- Still to be checked on niri by the user: which changes are not noticed, in particular a monitor plugged in that is configured as off,
+  and whether niri's answer is already new when it reports a loaded configuration.
+
 ## Alternatives
 - The protocol wlr-output-management: independent of niri, but a second connection for what the IPC already offers.
 - Disabled monitors in `niri.outputs`: every bar would have to filter them.

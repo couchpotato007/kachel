@@ -1,0 +1,26 @@
+# At rest only DP-1 is connected: its bar is there, 1920 wide, and the bar of DP-2 is not. Its monitor text says every
+# field of the monitor (the serial and the physical size are None, the current mode is the only one, and the area is the
+# logical one).
+step:start . surfaces.bar-DP-1.size = {"w": 1920, "h": 30}
+step:start . surfaces.bar-DP-2 = absent
+step:start #m-DP-1 props.text = "DP-1 Acme One serial - size - modes 1 first preferred true mode 1920x1080 at 60.0 Hz preferred true vrr false false area 0,0 1920x1080 scale 1.0 normal"
+step:start #outputs-DP-1 props.text = "1"
+
+# DP-2 is plugged in at 1000 ms: its bar comes (1920 wide, beside DP-1), and its monitor text (on the bar of DP-1) and
+# the count of outputs follow.
+step:plugged_tree . surfaces.bar-DP-2.size = {"w": 1920, "h": 30}
+step:plugged_tree #m-DP-2 props.text = "DP-2 Acme Three serial - size - modes 1 first preferred true mode 1920x1080 at 60.0 Hz preferred true vrr false false area 1920,0 1920x1080 scale 1.0 normal"
+step:plugged_tree #outputs-DP-1 props.text = "2"
+
+# DP-2 is unplugged at 2000 ms: its bar goes, and so do its text and its count.
+step:unplugged_tree . surfaces.bar-DP-2 = absent
+step:unplugged_tree #m-DP-2 . = absent
+step:unplugged_tree #outputs-DP-1 props.text = "1"
+
+# DP-1 is plugged in again at 3000 ms with a logical width of 1280: its bar is 1280 wide and its text says so.
+step:replugged_tree . surfaces.bar-DP-1.size = {"w": 1280, "h": 30}
+step:replugged_tree #m-DP-1 props.text = "DP-1 Acme One serial - size - modes 1 first preferred true mode 1920x1080 at 60.0 Hz preferred true vrr false false area 0,0 1280x720 scale 1.0 normal"
+
+# NOPE is not connected: its unplug at 4000 ms is refused with a warning (stderr), and nothing changes.
+step:refused_tree . surfaces.bar-DP-1.size = {"w": 1280, "h": 30}
+step:refused_tree #m-DP-1 props.text = "DP-1 Acme One serial - size - modes 1 first preferred true mode 1920x1080 at 60.0 Hz preferred true vrr false false area 0,0 1280x720 scale 1.0 normal"

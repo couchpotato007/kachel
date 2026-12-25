@@ -73,3 +73,42 @@ fn an_action_called_from_a_handler_is_recorded_by_the_fake() {
         );
     }
 }
+
+/// A script entry of the fake niri has exactly one of `event`, `plug` and `unplug` (ADR 0094). The other shapes are
+/// refused with E0513, which names the entry's error and is printed on stdout.
+#[test]
+fn a_script_entry_needs_exactly_one_of_event_plug_and_unplug() {
+    let entries = [
+        ("none", r#"{"after_ms": 10}"#),
+        ("two", r#"{"after_ms": 10, "event": {"WindowClosed": {"id": 1}}, "unplug": "DP-1"}"#),
+    ];
+    for backend in BACKENDS {
+        for (name, entry) in entries {
+            let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("niri_fake_entry_{name}_{backend}"));
+            fs::create_dir_all(&dir).expect("a directory");
+            fs::write(
+                dir.join("main.kl"),
+                "import \"kachel/niri\"\n\npub fn main()\n  print(show(len(niri.workspaces)))\nend\n",
+            )
+            .expect("the program is written");
+            fs::write(
+                dir.join("fake.json"),
+                format!(r#"{{"outputs": {{}}, "workspaces": [], "windows": [], "events": [{entry}]}}"#),
+            )
+            .expect("the fake is written");
+            let output = common::kachel()
+                .args(["run", &flag(backend), "--fake", "niri=fake.json", "main.kl"])
+                .current_dir(&dir)
+                .output()
+                .expect("kachel runs");
+            // The diagnostics of a run go to stdout (see `fake_niri_bad`).
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            assert!(!output.status.success(), "{backend}: a {name} entry is refused: {stdout}");
+            assert!(stdout.contains("error[E0513]"), "{backend}: {name}: the error is E0513: {stdout}");
+            assert!(
+                stdout.contains("an entry of `events` needs exactly one of `event`, `plug` and `unplug`"),
+                "{backend}: {name}: the message names the shape: {stdout}"
+            );
+        }
+    }
+}

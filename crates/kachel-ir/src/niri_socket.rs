@@ -35,6 +35,10 @@ pub(crate) struct SocketBackend {
     outage: bool,
     /// The delay of the next retry, in ms.
     backoff: i64,
+    /// Whether a request for the outputs is on its way, and whether they may have changed since it was sent. One request
+    /// runs at a time, so the last answer is never older than the last change (ADR 0094).
+    asking: bool,
+    ask_again: bool,
 }
 
 impl SocketBackend {
@@ -45,6 +49,8 @@ impl SocketBackend {
             connected: false,
             outage: false,
             backoff: BACKOFF_MIN,
+            asking: false,
+            ask_again: false,
         }
     }
 
@@ -116,11 +122,23 @@ impl Backend for SocketBackend {
         let Some(path) = self.path.clone() else {
             return;
         };
+        if self.asking {
+            self.ask_again = true;
+            return;
+        }
+        self.asking = true;
         sched.niri_inflight += 1;
         let answers = sched.reply.clone();
         thread::spawn(move || {
             let _ = answers.send(Answer::Outputs(outputs(&path)));
         });
+    }
+
+    fn outputs_answered(&mut self, sched: &mut Sched) {
+        self.asking = false;
+        if std::mem::take(&mut self.ask_again) {
+            self.outputs_changed(sched);
+        }
     }
 
     fn retry(&mut self, sched: &mut Sched) {
@@ -193,7 +211,9 @@ fn open(path: &Path, sched: &mut Sched) -> Result<(), String> {
         }
     }
 
-    sched.niri.set_outputs(outputs(path)?);
+    let outputs = outputs(path)?;
+    sched.niri.set_monitors(outputs.clone());
+    sched.niri.set_outputs(outputs);
     stream
         .set_nonblocking(true)
         .map_err(|e| format!("cannot watch the connection to $NIRI_SOCKET ({}): {e}", path.display()))?;
