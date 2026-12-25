@@ -2002,7 +2002,7 @@ fn the_picker_without_a_background_changes_the_colors(backend: &str) {
         surface_names(&shell).into_iter().filter(|name| name.starts_with("background-")).collect();
     assert!(backgrounds.is_empty(), "{backend}: no background is made: {backgrounds:?}");
 
-    let out = inspect_cli(&shell.socket, &["click", "surface=panel-1", "node=0/0/1/0/0/0/0"]);
+    let out = inspect_cli(&shell.socket, &["click", "surface=panel-1", "node=#thumbnail-a.png"]);
     assert!(out.status.success(), "{backend}: the picture is chosen: {}", stderr_of(&out));
     within_2_seconds("the colors are those of the picture", || shell.state("theme", "source") == json!("Material"));
     let layers = shell.state("wallpaper", "layers");

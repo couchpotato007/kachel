@@ -11,6 +11,9 @@ step:open_tree #thumbnail-red.png props.paint[1].Image.state = "ready"
 step:open_tree #thumbnail-notes.txt . = absent
 step:open_tree #picker-hint . = absent
 step:open_tree #picker-problem . = absent
+# The thumbnails scroll (ADR 0100, #252): two rows of 152 px in a box of 112 px, so one and a half rows show.
+step:open_tree #pictures scroll.visible = 112.0
+step:open_tree #pictures scroll.content = 152.0
 step:open_tree #thumbnail-blue.webp props.paint[2].Border[0] = 0.0
 step:open_tree #thumbnail-purple.jpg props.paint[2].Border[0] = 0.0
 step:open_tree #thumbnail-red.png props.paint[2].Border[0] = 0.0

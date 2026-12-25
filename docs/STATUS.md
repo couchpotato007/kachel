@@ -198,7 +198,10 @@ that belong to no output, and windows that keep surface, size and state across a
 the elements that are `focusable` (by default those with `on_click`); Enter and Space click the focused one; the block `focused` gives the
 look while the focus shows; a held key repeats at the compositor's rate (`kachel-wayland/src/repeat.rs`); the inspector `key` takes `repeat`
 and replies `clicked` (ADR 0101 "Settled in #251", proposed by Claude). Goldens `inspect/focus`, `inspect/focus_keys`, `check/blocks`;
-sway test `a_tab_moves_the_focus_in_a_window_and_a_held_key_repeats_on_sway`. Next: #252.
+sway test `a_tab_moves_the_focus_in_a_window_and_a_held_key_repeats_on_sway`. #252 done: `Scroll` (ADR 0100 "Settled in #252",
+proposed by Claude): a box that shows a part of its children along one axis, moved by the wheel and the touchpad; the offset is kept
+by the render side (a clip in the draw list; a hot reload keeps it). The inspector method `scroll` and the scene field `scroll`.
+Goldens `render/scroll`, `inspect/scroll`. The bar, the keys and the focus into view come in #253. Next: #253.
 
 ## M1 and M2 done
 M2 "First bar" (spec issue #16, tickets #17–#32) is done and merged into `main` (PR #33, integration branch `m2-first-bar`;

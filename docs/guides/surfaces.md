@@ -188,6 +188,34 @@ component Form()
 end
 ```
 
+## Scrolling
+
+`Scroll` shows a part of its children along one axis: vertical by default, or a row with `horizontal = true`. Its
+children lie along the axis as in a `Column` (or a `Row`), and they do not shrink along it. Bound its size with a
+`height` or `max_height` (or a `width`): without a bound it is as long as its content. What lies outside its box is cut
+off and takes no pointer input.
+
+```kachel check
+component Feed({items = ["a", "b", "c", "d", "e", "f"]})
+  Scroll { max_height = 120px, padding = 8px, gap = 4px, paint = [Fill(#1e293bff)],
+    for item in items key item do
+      Text { text = item },
+    end,
+  }
+end
+```
+
+- The wheel and the touchpad move it. One notch of the wheel is 48 px; a touchpad moves by its own pixels.
+- A wheel event goes to the innermost `Scroll` under the pointer that can still move in that direction. When it is at
+  its end, the next `Scroll` outside takes the event. A vertical wheel (`dy`) moves a vertical `Scroll`; a horizontal
+  `Scroll` takes `dy` only where no vertical one is under the pointer, and a horizontal wheel (`dx`) moves a horizontal
+  one.
+- The offset is kept by the render side, not by the program: the program cannot read it. It moves while a handler is
+  busy, and a hot reload keeps it. A `Scroll` that leaves keeps its offset until it is gone; one that comes back later
+  starts at 0.
+- A click needs its release inside the visible part of every `Scroll` above the node.
+- The inspector moves it with `scroll` (the inspector guide), and the scene node of a `Scroll` carries `scroll`.
+
 ## Popups
 
 `Popup { ... }` (#118, ADR 0072) shows its children as a surface of its own, next to its parent element. It takes no room

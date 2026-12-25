@@ -62,11 +62,14 @@ component Pictures()
       Err(_) => Note { id = "picker-hint", text = "Put pictures into {wallpaper.folder}: there is no such directory yet." }
       Ok(entries) =>
         if array.any(entries, wallpaper.is_picture) then
-          Row {
-            gap = 8px, width = 400px, wrap = true, justify = Start, align = Start,
-            for e in array.filter(entries, wallpaper.is_picture) key e.name do
-              Thumbnail { name = e.name },
-            end,
+          -- The thumbnails scroll in one and a half rows (ADR 0100): the wheel shows the pictures past the first rows.
+          Scroll { id = "pictures", max_height = 112px,
+            Row {
+              gap = 8px, width = 400px, wrap = true, justify = Start, align = Start,
+              for e in array.filter(entries, wallpaper.is_picture) key e.name do
+                Thumbnail { name = e.name },
+              end,
+            },
           }
         else
           Note { id = "picker-hint", text = "Put pictures into {wallpaper.folder}: it has no JPEG, PNG or WebP yet." }
