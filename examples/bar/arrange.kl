@@ -35,6 +35,11 @@ fn edit(output: string, name: string)
   editing = Some(output)
 end
 
+-- Escape and a click beside the editor: an unconfirmed change goes back first.
+fn dismiss()
+  if monitors.left > 0 then monitors.go_back() else editing = None end
+end
+
 -- The view that shows `places` in the middle, with room on each side for the largest one to be dragged to.
 fn view_of(places: [monitors.Place]): View
   let left = option.unwrap_or(array.min(array.map(places, fn(p) p.x end)), 0)
@@ -93,6 +98,16 @@ component Screen({place, view, selected, on_press, on_drag})
   }
 end
 
+-- Whether the new arrangement stays.
+component Question()
+  Row {
+    gap = 8px, align = Center,
+    Text { id = "question", text = "Keep this? It goes back in {monitors.left} s.", size = 12px, color = theme.colors.text ~ theme.glide },
+    Choice { id = "keep", label = "Keep", chosen = true, on_press = monitors.confirm },
+    Choice { id = "go-back", label = "Go back", chosen = false, on_press = monitors.go_back },
+  }
+end
+
 --- The panel in which the user arranges the monitors (M11): a box is dragged, or moved with the arrow keys.
 component Arrange()
   state held: Option[Held] = None
@@ -128,7 +143,7 @@ component Arrange()
     true
   end
   Panel {
-    position = Middle, keyboard = Exclusive, on_dismiss = fn() editing = None end, padding = 24px,
+    position = Middle, keyboard = Exclusive, on_dismiss = dismiss, padding = 24px,
     opacity = 1.0 ~ Ease(200ms), starting = { opacity = 0.0 }, exiting = { opacity = 0.0 },
     on_key = fn(k)
       match k.name
@@ -172,6 +187,8 @@ component Arrange()
           end,
         }
       end,
+      -- The row is always there, so that the panel keeps its size under the pointer.
+      Box { height = 24px, if monitors.left > 0 then Question {} end },
       if monitors.problem != "" then
         Text { id = "arrange-problem", text = monitors.problem, size = 12px, color = theme.colors.urgent ~ theme.glide, max_width = 640px }
       end,

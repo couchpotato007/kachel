@@ -18,6 +18,26 @@ Bars on the outputs of a shell, and the `--headless` mode that renders them offs
   machine's GPU unless a `VK_*` driver variable is set (ADR 0066).
 - A surface is rendered only when a binding in its tree changed or it opens: an idle shell renders nothing.
 
+## Reacting to a change: `shell.on_change`
+
+An element shows a changed value by itself. When something is to be *done* at a change (write a file, call an action, set a
+`state`), use `shell.on_change(read, f)` (ADR 0098): `read` is watched like a binding, and `f` runs as a handler with each new value.
+
+```kachel check
+import "kachel/niri"
+import "kachel/shell"
+import "std/array"
+
+pub fn main()
+  shell.on_change(fn() array.map(niri.monitors, fn(m) m.name end) end, fn(names) print(names) end)
+end
+```
+
+- `f` is not called for the value at the start, and not when `read` gives an equal value again. Several changes in one turn of the
+  loop are one call, with the last value.
+- It lasts until the program ends, so call it in `main`; a component that calls it adds another one for each instance.
+- An `f` that changes what `read` reads is called again, so it has to come to rest.
+
 ## Backgrounds
 
 `shell.background({output = o.name}, Root {})` opens a surface that covers its output, behind the windows and the bars

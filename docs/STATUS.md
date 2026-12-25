@@ -173,7 +173,8 @@ check on niri of which changes are not noticed (ADR 0094).
 #236 done: `niri.change_monitor` changes a monitor; the fake niri applies the change and places the monitors as niri does.
 #237 done: `on_drag` on every element, driven headless with `pointer` (ADR 0096). Open: the check on the display of the user.
 #238 done: a click on a monitor in `examples/bar` opens the editor, where boxes are dragged or moved with the arrow keys (`arrange.kl`,
-`monitors/`). Found on the way and fixed: the interpreter lost the types of a generic component. Next: #239.
+`monitors/`). Found on the way and fixed: the interpreter lost the types of a generic component.
+#239 done: an unconfirmed change goes back after 15 seconds; `shell.on_change` runs a handler when a value changes (ADR 0098). Next: #240.
 
 ## M1 and M2 done
 M2 "First bar" (spec issue #16, tickets #17–#32) is done and merged into `main` (PR #33, integration branch `m2-first-bar`;

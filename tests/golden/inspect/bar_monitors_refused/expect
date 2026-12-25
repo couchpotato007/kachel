@@ -15,12 +15,11 @@ step:b_during #landing bounds.y = 276
 step:b_during #screen-DP-1 bounds.y = 276
 step:b_during #screen-DP-2 bounds.x = 382.25
 
-# After the refusal the text says why. The view is now 1/19 (640 / 6840 and 360 / 6840 = 1/19; 3000 wide and 3000 high):
-# x = 320 - 1500 / 19 = 241.0526 and y = 180 - 1500 / 19 = 101.0526. DP-1 is at 0, 1920: 36 + 241.0526 = 277.0526 and 36
-# + 101.0526 + 1920 / 19 = 238.1053. DP-2 stays at 1920, 0: 36 + 241.0526 + 1920 / 19 = 378.1053 and 36 + 101.0526 =
-# 137.0526.
+# After the refusal the text says why, and all settings before the drag are set again (ADR 0094, "Settled in #239"): the change of
+# DP-1 was applied before the refusal of DP-2 and goes back, so the boxes are those of the start.
 step:b_tree #arrange-problem props.text = "niri: the change was refused: no"
-step:b_tree #screen-DP-1 bounds.x = 277.0526
-step:b_tree #screen-DP-1 bounds.y = 238.1053
-step:b_tree #screen-DP-2 bounds.x = 378.1053
-step:b_tree #screen-DP-2 bounds.y = 137.0526
+step:b_tree #screen-DP-1 bounds.x = 262.25
+step:b_tree #screen-DP-1 bounds.y = 156
+step:b_tree #screen-DP-2 bounds.x = 382.25
+step:b_tree #screen-DP-2 bounds.y = 156
+step:b_tree #question . = absent

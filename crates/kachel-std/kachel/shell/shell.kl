@@ -37,3 +37,11 @@ end
 pub fn each_output(f: fn(niri.Output) -> ()): ()
   each_output_raw(f)
 end
+
+--- An action: from now on, calls `f` with the new value whenever the value of `read()` changes (ADR 0098). `read` reads sources and
+--- states, as a binding does; `f` is a handler: it may write a `state` and call actions. It is not called for the value at the
+--- start, and an equal value is no change. It lasts until the program ends, so call it in `main`. Not allowed in a binding or
+--- `derived` value (E0510).
+pub fn on_change(read: fn() -> a, f: fn(a) -> ()): ()
+  on_change_raw(read, f)
+end

@@ -517,6 +517,7 @@ code in `examples/bar`.
 
 - **Monitors.** `niri.monitors` lists the connected monitors with their modes, also those that are off. An action changes one at runtime:
   on or off, mode, scale, transform, position, VRR. Custom modes are not offered.
+- **Reacting.** `shell.on_change(read, f)` calls `f` as a handler when the value of `read()` changed (ADR 0098).
 - **Dragging.** `on_drag` is a prop of every element.
 - **Keeping an arrangement.** A shell writes files of its own that niri's configuration includes; it never changes `config.kdl`.
 - `--fake niri=FILE` applies the changes and can plug and unplug monitors.
