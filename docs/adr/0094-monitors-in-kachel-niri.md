@@ -63,6 +63,7 @@ niri forgets it when the `output` part of its configuration changes. This answer
 niri ran nested in a headless sway, with one output. A change of the scale is in `niri.monitors` and on the screen within 0.3 s, an unconfirmed one goes back
 after 15 s, and a confirmed one is there after a restart of niri without the shell. Not checked, because this niri has one output without modes: two monitors,
 a mode, VRR, plugging in and out, and whether a monitor that is configured as off is noticed when it is plugged in.
+The user then tested these on their own niri with two monitors (2026-12-25) and confirmed that all of it works.
 
 ### Settled in #238
 - `"refuse": {"DP-2": "REASON"}` in the file of the fake makes it refuse the changes of a monitor, so that a shell can be tested on it.
