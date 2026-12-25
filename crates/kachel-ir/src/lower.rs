@@ -1302,6 +1302,7 @@ impl<'a> Lowerer<'a> {
                     ElementRef::Row => ElementKind::Row,
                     ElementRef::Column => ElementKind::Column,
                     ElementRef::Box => ElementKind::Box,
+                    ElementRef::Scroll => ElementKind::Scroll,
                     ElementRef::Popup => ElementKind::Popup,
                     ElementRef::Panel => ElementKind::Panel,
                     ElementRef::Window => ElementKind::Window,

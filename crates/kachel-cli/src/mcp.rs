@@ -139,7 +139,7 @@ fn screenshot_props() -> Json {
 /// The parameters of `record`: the action it does (`do`) with the parameters of that action, `frames`, `for` and `png`.
 fn record_props() -> Json {
     json!({
-        "do": {"type": "string", "enum": ["click", "key", "pointer", "state.set", "window"], "description": "The action to record. Without it the motion that already runs is recorded."},
+        "do": {"type": "string", "enum": ["click", "key", "pointer", "scroll", "state.set", "window"], "description": "The action to record. Without it the motion that already runs is recorded."},
         "frames": prop("integer", "The frames of the film strip, from 2 to 48. 12 when absent."),
         "for": {"type": ["string", "integer"], "description": "Records this long instead of until rest: `150ms`, `2s` (at most 60 s), or whole ms. Needed for a shader that reads the time, which never rests."},
         "png": prop("boolean", "false leaves out the film strip image, so the answer is the course only. True when absent."),
@@ -148,6 +148,8 @@ fn record_props() -> Json {
         "x": prop("number", "The x of a click or pointer action, in logical pixels of the surface, when `node` is absent."),
         "y": prop("number", "The y of a click or pointer action, in logical pixels of the surface, when `node` is absent."),
         "action": {"type": "string", "enum": ["move", "down", "up", "leave", "close", "resize"], "description": "The action of `do=pointer` (move, down, up, leave) or `do=window` (close, resize)."},
+        "dx": prop("number", "The horizontal way of a `do=scroll` in logical pixels, positive towards the end."),
+        "dy": prop("number", "The vertical way of a `do=scroll` in logical pixels, positive towards the end."),
         "width": prop("integer", "The new width of `do=window action=resize`."),
         "height": prop("integer", "The new height of `do=window action=resize`."),
         "key": prop("string", "The xkb keysym name of `do=key`, such as `Escape` or `a`."),
@@ -169,6 +171,15 @@ fn pointer_props() -> Json {
         "surface": surface_prop(),
         "action": {"type": "string", "enum": ["move", "down", "up", "leave"], "description": "The pointer action. `up` over the pressed node runs its handler, as `click` does."},
     }))
+}
+
+fn scroll_props() -> Json {
+    let mut properties = point_props(json!({"surface": surface_prop()}));
+    properties["dx"] =
+        prop("number", "The horizontal way in logical pixels, positive towards the end. Give `dx` or `dy`.");
+    properties["dy"] =
+        prop("number", "The vertical way in logical pixels, positive towards the end. Give `dx` or `dy`.");
+    properties
 }
 
 fn key_props() -> Json {
@@ -267,6 +278,12 @@ const TOOLS: &[Tool] = &[
         description: "Drives hover and press with `action` (move, down, up, leave). Answers the hovered paths, the pressed path and the clicked path.",
         properties: pointer_props,
         required: &["surface", "action"],
+    },
+    Tool {
+        method: "scroll",
+        description: "Scrolls with the wheel at the point, by `dx` and `dy` in logical pixels, positive towards the end. The innermost `Scroll` on the way up that can still move takes all of it. Answers the path and new offset of the `Scroll` that moved, or null, and the hovered paths. Needs `dx` or `dy`.",
+        properties: scroll_props,
+        required: &["surface"],
     },
     Tool {
         method: "key",

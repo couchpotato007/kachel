@@ -400,7 +400,8 @@ end
   element: `Clock { format = "%H:%M:%S" }`.
 - A component call creates a **scope** that owns its `state`, `derived` values, opened sources and child scopes.
   Destroying the scope releases all of them. `state` and `derived` are only allowed in component bodies.
-- The built-in elements are `Text`, `Row`, `Column`, `Box`, `Popup`, `Panel` and `Window`; their properties are in section 10.7.
+- The built-in elements are `Text`, `Row`, `Column`, `Box`, `Popup`, `Panel`, `Window` and `Scroll`; their properties
+  are in section 10.7, and `Scroll` (ADR 0100) in section 10.12.
 
 ### 10.2 State, derived values and bindings
 - `state x = e` declares a reactive cell; `x = e`, `x += e` write it, but only in event handlers and in `main`.
@@ -529,7 +530,12 @@ ADR 0099 to 0101, with the details in each; spec issue #246.
 - **Windows.** `Window` is an element, open while it is rendered; the compositor moves, resizes and closes it like any window. Closing calls
   `on_close`, which is required and decides. `shell.window` in `main` holds windows that belong to no bar. All of it runs in the process and
   on the program thread of the shell.
-- **Scrolling.** `Scroll` shows a part of its content along one axis, moved by wheel, touchpad and keyboard, with a bar that can be restyled.
+- **Scrolling (ADR 0100, #252).** `Scroll` shows a part of its children along one axis (`horizontal`, vertical by
+  default). The wheel and the touchpad move it; one notch of the wheel is 48 px. The innermost `Scroll` under the
+  pointer that can still move in that direction takes the event. The offset belongs to the render side: it moves while a
+  handler is busy, and a hot reload keeps it. The scene node of a `Scroll` carries `scroll: {axis, offset, visible,
+  content}`. The inspector method `scroll {surface, x, y | node, dx?, dy?}` replies `{"scrolled": {node, offset} or
+  null, "hovered"}`. The bar and the keyboard come with #253.
 - **Text.** `TextField` has one line; its text belongs to the program, which gets changes through `on_change`.
 - **Focus (ADR 0101, #251).** Tab and Shift+Tab move the focus over the elements with `focusable` (default: `on_click`), in the
   order of the tree, and wrap. A key that no `on_key` takes moves it; Enter and Space click the focused element. A held key repeats
@@ -666,7 +672,7 @@ and a golden test.
 
 ### 11.5 Later (provisional)
 An MCP server over the inspector
-socket with `key`, `scroll`, `eval`, `reload`, `logs`, `perf`; recording and replaying source event streams;
+socket with `eval`, `reload`, `logs`, `perf`; recording and replaying source event streams;
 `kachel snapshot` for image comparisons. With the MCP server (M5): `find` (nodes by text, key or a stable element id
 instead of index paths) and a revision in `tree` results that `click` and `pointer` may send, so that an action on a
 stale tree is refused (ideas from the rune framework, `.scratch/recherche.md`). Done in M5 (#121): `find`, the element `id`, the revision and E0034, see ADR 0031 (amendment of 2026-12-21) and `docs/guides/inspector.md`. Done in M5 (#123): `kachel mcp` with one tool per inspector method, attached or headless, see ADR 0074.

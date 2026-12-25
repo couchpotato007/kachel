@@ -22,6 +22,10 @@ of `examples/bar`: its `cmd` starts the shell, its `steps` file runs one request
   surface; `up` over the pressed node runs its handler as `click` does. The result lists the hovered paths and the
   pressed and clicked paths. A change of the hovered paths calls the `on_hover` handlers of those nodes (the surfaces
   guide). A step that starts, moves or ends a drag adds `dragged`: the `node` and the `phase` (`on_drag`, the surfaces guide).
+- `scroll surface=NAME x=X y=Y dx=N dy=N` or `node=P`: a wheel scroll at the point, by `dx` and `dy` in logical px,
+  positive towards the end; at least one of them is needed. The reply has `scrolled`, the path of the `Scroll` that
+  moved and its new `offset` (or null when none moved), and `hovered`, the hovered paths after the move (the surfaces
+  guide, Scrolling).
 - `key surface=NAME key=KEYSYM [text=T] [mods=ctrl,alt,shift,super] [repeat=true]`: delivers a key as the keyboard would, to the focused
   node and up through its ancestors (the `on_key` handlers of the surfaces guide). `key` is the xkb keysym name and is
   required. The reply lists `handled_by`, the path of the node that returned `true` (or null), and `focused`, the path of
@@ -89,9 +93,10 @@ On a fake clock, `wait` moves the clock itself, so the same three lines show the
 
 ## Seeing an animation (`record`, ADR 0085, #186, #187)
 
-- `record {do?, frames?, for?, png?, ...the parameters of the action}` does the action and answers the frames of what it shows. `do` is
-  `click`, `key`, `pointer`, `state.set` or `window`; the other parameters are those of that action, flat beside `do`:
-  `record do=click surface=bar-DP-1 node=0/1`. Without `do` the motion that already runs is recorded.
+- `record {do?, frames?, for?, png?, ...the parameters of the action}` does the action and answers the frames of what it
+  shows. `do` is `click`, `key`, `pointer`, `scroll`, `state.set` or `window`; the other parameters are those of that
+  action, flat beside `do`: `record do=click surface=bar-DP-1 node=0/1`. Without `do` the motion that already runs is
+  recorded.
 - `for=150ms` (or `for=2s`, or whole ms) records that long instead of until rest, more than 0 and at most 60 s, else `invalid`.
   It is for a shader that reads the time and never rests: the frames spread over it and the frame at the end is there, even
   when nothing moves. Motion that runs past the end goes on.
@@ -170,8 +175,8 @@ On a refused click (E0034), call `find` again and retry with the revision it rep
 
 `kachel mcp` serves the inspector to an MCP client over stdio. Each inspector method is a tool of the same name, with the
 same arguments; a `.` in a method's name is a `_` in its tool name: `state_get`, `clock_advance`, `reload_status`,
-`fake_log`. The tools are `tree`, `find`, `state_get`, `state_set`, `screenshot`, `click`, `pointer`, `key`,
-`clock_advance`, `wait`, `logs`, `reload`, `reload_status` and `fake_log`. A `screenshot` comes back as a PNG image.
+`fake_log`. The tools are `tree`, `find`, `state_get`, `state_set`, `screenshot`, `click`, `pointer`, `scroll`,
+`key`, `clock_advance`, `wait`, `logs`, `reload`, `reload_status` and `fake_log`. A `screenshot` comes back as a PNG image.
 
 Two modes:
 

@@ -678,10 +678,9 @@ Reference: `kachel doc std/str`, `std/math`, `std/array`, `std/map`, `std/option
 
 ## Components, elements and kachel render
 
-A `component` is a function from a closed props record to an `Element` (ADR 0022). `Name { ... }` builds one; `Text`,
-`Row`, `Column` and `Box` are built in, and so are the package's components. A named entry sets a prop (`name = value`,
-or `name` alone); other entries are children. `Element` has no `==` and no ordering. An imported `pub` component is
-`pkg.Name { ... }`.
+A `component` is a function from a closed props record to an `Element` (ADR 0022). `Name { ... }` builds one, a
+built-in one or one of the package; an imported `pub` one is `pkg.Name { ... }`. A named entry sets a prop
+(`name = value`, or `name` alone); other entries are children. `Element` has no `==` and no ordering.
 
 ```kachel check
 component Label({text = "default", color = #00ff00, size = 20px})
@@ -726,6 +725,7 @@ end
 | `Text` | `text: string` (required) | none |
 | `Row`, `Column` | `gap`, `justify`, `align`, `wrap` | any, in a line |
 | `Box` | as `Row` | any, in a column; `place`, `x` and `y` place one freely |
+| `Scroll` | as `Row`, `horizontal` | any, in a column or a row; it shows a part of them (`surfaces` guide) |
 | `Popup`, `Panel`, `Window` | the `surfaces` guide | any, a surface of its own |
 
 Every element takes these optional props: `on_click`, `on_hover`, `on_drag`, `on_key`, `on_load`, `id`, `focusable` (Tab

@@ -216,6 +216,65 @@ static CONTAINER_PROPS: [PropSpec; 53] = [
     PropSpec { name: "id", ty: PropTy::Str, fill: PropFill::Optional },
 ];
 
+/// The props of `Scroll` (ADR 0100), in declaration order: `horizontal`, then exactly the props of a container (`Row`,
+/// `Column`, `Box`). A unit test keeps the two tables equal, so they cannot drift apart.
+static SCROLL_PROPS: [PropSpec; 54] = [
+    PropSpec { name: "horizontal", ty: PropTy::Bool, fill: PropFill::Optional },
+    PropSpec { name: "on_key", ty: PropTy::KeyHandler, fill: PropFill::Optional },
+    PropSpec { name: "on_hover", ty: PropTy::HoverHandler, fill: PropFill::Optional },
+    PropSpec { name: "on_drag", ty: PropTy::DragHandler, fill: PropFill::Optional },
+    PropSpec { name: "on_load", ty: PropTy::LoadHandler, fill: PropFill::Optional },
+    PropSpec { name: "on_click", ty: PropTy::Handler, fill: PropFill::Optional },
+    PropSpec { name: "width", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "height", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "padding", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "padding_x", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "padding_y", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "padding_top", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "padding_right", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "padding_bottom", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "padding_left", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "margin", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "margin_x", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "margin_y", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "margin_top", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "margin_right", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "margin_bottom", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "margin_left", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "gap", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "min_width", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "min_height", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "max_width", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "max_height", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "justify", ty: PropTy::Enum("Align"), fill: PropFill::Optional },
+    PropSpec { name: "align", ty: PropTy::Enum("Align"), fill: PropFill::Optional },
+    PropSpec { name: "align_self", ty: PropTy::Enum("Align"), fill: PropFill::Optional },
+    PropSpec { name: "grow", ty: PropTy::Int, fill: PropFill::Optional },
+    PropSpec { name: "shrink", ty: PropTy::Int, fill: PropFill::Optional },
+    PropSpec { name: "wrap", ty: PropTy::Bool, fill: PropFill::Optional },
+    PropSpec { name: "radius", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "paint", ty: PropTy::Paints, fill: PropFill::EmptyArray },
+    PropSpec { name: "place", ty: PropTy::Enum("Position"), fill: PropFill::Optional },
+    PropSpec { name: "x", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "y", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "color", ty: PropTy::Color, fill: PropFill::Optional },
+    PropSpec { name: "size", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "weight", ty: PropTy::Int, fill: PropFill::Optional },
+    PropSpec { name: "font", ty: PropTy::Str, fill: PropFill::Optional },
+    PropSpec { name: "opacity", ty: PropTy::Float, fill: PropFill::Optional },
+    PropSpec { name: "translate_x", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "translate_y", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "scale", ty: PropTy::Float, fill: PropFill::Optional },
+    PropSpec { name: "effect", ty: PropTy::Enum("Effect"), fill: PropFill::Optional },
+    PropSpec { name: "hover", ty: PropTy::Modifier, fill: PropFill::Optional },
+    PropSpec { name: "pressed", ty: PropTy::Modifier, fill: PropFill::Optional },
+    PropSpec { name: "focused", ty: PropTy::Modifier, fill: PropFill::Optional },
+    PropSpec { name: "starting", ty: PropTy::Modifier, fill: PropFill::Optional },
+    PropSpec { name: "exiting", ty: PropTy::Modifier, fill: PropFill::Optional },
+    PropSpec { name: "focusable", ty: PropTy::Bool, fill: PropFill::Optional },
+    PropSpec { name: "id", ty: PropTy::Str, fill: PropFill::Optional },
+];
+
 /// The props of `Popup`, in declaration order (#118). The named properties of M6 (ADR 0076) it takes are the spacing
 /// props
 /// (`padding` and its sides and axes, `gap`), the size limits (`min_width` and the rest), `radius` and `paint`; a popup
@@ -364,6 +423,7 @@ pub fn element_props(element: ElementRef) -> &'static [PropSpec] {
     match element {
         ElementRef::Text => &TEXT_PROPS,
         ElementRef::Row | ElementRef::Column | ElementRef::Box => &CONTAINER_PROPS,
+        ElementRef::Scroll => &SCROLL_PROPS,
         ElementRef::Popup => &POPUP_PROPS,
         ElementRef::Panel => &PANEL_PROPS,
         ElementRef::Window => &WINDOW_PROPS,
@@ -441,6 +501,15 @@ pub fn closest_name<'a>(name: &str, candidates: impl IntoIterator<Item = &'a str
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `Scroll` takes the props of a container and `horizontal` first (ADR 0100): the two tables must not drift apart.
+    #[test]
+    fn scroll_takes_the_props_of_a_container_and_horizontal() {
+        let scroll = element_props(ElementRef::Scroll);
+        assert_eq!(scroll[0].name, "horizontal");
+        assert_eq!(scroll[0].ty, PropTy::Bool);
+        assert_eq!(&scroll[1..], element_props(ElementRef::Column));
+    }
 
     #[test]
     fn a_typo_finds_the_closest_prop_within_two_edits() {

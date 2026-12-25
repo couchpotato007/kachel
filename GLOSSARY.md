@@ -73,6 +73,8 @@
 - **Row variable**: the `| r` in a record type `{x: float | r}`, standing for "any further fields".
 - **Scheme**: the Material 3 roles made from a picture or from one color, in a light and a dark form. A theme may use it.
 - **Scope**: owns a component's state, derived values, opened sources and child scopes; releasing it releases them.
+- **Scroll**: an element that shows a part of its children along one axis, moved by the wheel and the touchpad. Its
+  offset is the place it shows; the render side keeps it, and the program cannot read it (ADR 0100).
 - **Service**: the connection to one system component (niri, PipeWire, NetworkManager, MPRIS, a CLI tool, ...). It
   offers sources and actions; some services also act as a server (notification daemon, tray host). Built in, or written
   in the language (for example as a wrapper around a CLI tool).

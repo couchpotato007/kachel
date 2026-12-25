@@ -61,7 +61,9 @@ fn paint_at(node: &Node, painter: &mut Painter, opacity: f32, rasters: &mut Rast
                     cut,
                 );
             }
-            Kind::Box | Kind::Row | Kind::Column => paint_box(node, painter, &c, opacity, rasters),
+            Kind::Box | Kind::Row | Kind::Column | Kind::Scroll { .. } => {
+                paint_box(node, painter, &c, opacity, rasters)
+            }
             Kind::Error { component, code, .. } => {
                 painter.rect(b.x, b.y, b.w, b.h, 0.0, scaled(ERROR_BACKGROUND, opacity));
                 centred_text(
@@ -76,8 +78,16 @@ fn paint_at(node: &Node, painter: &mut Painter, opacity: f32, rasters: &mut Rast
             // A popup, a panel or a window returned above: it is painted on its own surface.
             Kind::Component { .. } | Kind::Popup { .. } | Kind::Panel { .. } | Kind::Window { .. } => {}
         }
+        // A `Scroll` cuts its children to its box (ADR 0100, point 4): what lies outside it is not recorded.
+        let clip = matches!(node.data.kind, Kind::Scroll { .. });
+        if clip {
+            painter.begin_clip([b.x, b.y, b.w, b.h]);
+        }
         for child in &node.children {
             paint_at(child, painter, opacity, rasters);
+        }
+        if clip {
+            painter.end_clip();
         }
     });
 }
@@ -88,7 +98,7 @@ fn effect_of(node: &Node) -> Option<paint::EffectItem> {
     if let Some(shown) = &node.effect_shown {
         return Some(shown.clone());
     }
-    let state = State::of(&node);
+    let state = State::of(node);
     paint::effect_item(&style::effective_props(&node.data.look, state)).cloned()
 }
 
@@ -123,7 +133,7 @@ pub(crate) fn paint_of(node: &Node) -> Cow<'_, [PaintItem]> {
     }) {
         return Cow::Borrowed(paint::paint_slice(&node.data.look.props));
     }
-    let state = State::of(&node);
+    let state = State::of(node);
     Cow::Owned(paint::of_props(&style::effective_props(&node.data.look, state)))
 }
 

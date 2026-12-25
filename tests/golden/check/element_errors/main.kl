@@ -22,3 +22,10 @@ component NoClose()
   -- E0305: a window has its `on_close` required: the compositor asks it to close, and the program answers
   Window { width = 100px, height = 50px, Text { text = "x" } }
 end
+
+component BadScroll()
+  -- E0301: `horizontal` is a bool; a child of a Scroll may not be placed, as in a Row (E0330)
+  Scroll { horizontal = 1,
+    Text { text = "a", place = TopLeft },
+  }
+end

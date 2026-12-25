@@ -514,7 +514,7 @@ fn start(kind: &Kind, props: &[(&'static str, Plain)]) -> Option<Computed> {
 
 /// The folded style of a built-in element under `parent`, or `None` for a component and an error node, which have none.
 pub fn of(node: &Node, parent: Inherit) -> Option<Folded> {
-    let state = State { starting: false, exiting: false, ..State::of(&node) };
+    let state = State { starting: false, exiting: false, ..State::of(node) };
     of_state(node, parent, state)
 }
 

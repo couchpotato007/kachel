@@ -46,7 +46,7 @@ const RECORD_SAMPLES_MAX: usize = 512;
 /// The space a change keeps around the changed pixels, in logical px (ADR 0085).
 const RECORD_PAD: f32 = 8.0;
 /// The actions `record` does (its `do`).
-const RECORD_ACTIONS: [&str; 5] = ["click", "key", "pointer", "state.set", "window"];
+const RECORD_ACTIONS: [&str; 6] = ["click", "key", "pointer", "scroll", "state.set", "window"];
 /// The largest side of a window that `window` sets, in logical pixels.
 const WINDOW_SIDE_MAX: i64 = 16_384;
 
@@ -554,7 +554,7 @@ fn record_action(params: &Json) -> Result<Option<(String, Json)>, RpcError> {
     };
     match given.as_str() {
         Some(method) if RECORD_ACTIONS.contains(&method) => Ok(Some((method.to_string(), Json::Object(action)))),
-        _ => Err(invalid(format!("`do` must be click, key, pointer, state.set or window, not {given}"))),
+        _ => Err(invalid(format!("`do` must be click, key, pointer, scroll, state.set or window, not {given}"))),
     }
 }
 
@@ -614,7 +614,7 @@ fn place(node: &Node, facts: &Facts, surface: &str, path: &str, parent: Option<&
     let effect = match &node.effect_shown {
         Some(shown) => Some(paint::effect_json(&shown.file, &shown.args, shown.margin)),
         None => {
-            let state = crate::style::State::of(&node);
+            let state = crate::style::State::of(node);
             crate::paint::effect_item(&crate::style::effective_props(&node.data.look, state))
                 .map(|item| paint::effect_json(&item.file, &item.args, item.margin))
         }
@@ -920,6 +920,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             "find" => self.find(params),
             "key" => self.key(params),
             "pointer" => self.pointer(params),
+            "scroll" => self.scroll(params),
             "window" => self.window(params),
             "clock.advance" => self.clock_advance(params),
             "wait" => self.wait_fake(params),
@@ -1166,6 +1167,28 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             reply["dragged"] = json!({"node": node, "phase": phase.variant()});
         }
         Ok(with_dismissed(reply, done.dismissed))
+    }
+
+    /// `scroll {surface, x, y | node, dx?, dy?}` (ADR 0100, points 6 and 9): a wheel scroll at the point, by `dx` and `dy` in
+    /// logical pixels, positive towards the end. The `Scroll` that moves answers with its path and new offset, or null; the
+    /// answer has the hovered paths after it. At least one of `dx` and `dy` is needed.
+    fn scroll(&mut self, params: &Json) -> Result<Json, RpcError> {
+        self.check_revision(params)?;
+        let surface = str_param(params, "surface")?;
+        let point = pointer_position(params, PointerAction::Move)?;
+        if params.get("dx").is_none() && params.get("dy").is_none() {
+            return Err(invalid("`scroll` needs `dx` or `dy`"));
+        }
+        let way = |key: &str| match params.get(key) {
+            None => Ok(0.0),
+            Some(_) => match num_param(params, key)? {
+                n if n.is_finite() => Ok(n as f32),
+                _ => Err(invalid(format!("`{key}` must be a finite number"))),
+            },
+        };
+        let (done, _) = self.input(surface, Input::Scroll(point, (way("dx")?, way("dy")?)))?;
+        let scrolled = done.scrolled.map_or(Json::Null, |(node, offset)| json!({"node": node, "offset": offset}));
+        Ok(json!({"scrolled": scrolled, "hovered": done.hovered}))
     }
 
     /// `window {surface, action: close | resize, width?, height?}` (ADR 0099): does to a window what a compositor does. `close`

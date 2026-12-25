@@ -24,3 +24,27 @@ search results need scrolling.
 ## Alternatives
 - A property `overflow` on every container: shorter, but the bar, its look and the axis would be properties of all elements.
 - Building only the visible children: needs heights known in advance, and state in children that come and go. Not before it is measured.
+
+### Settled in #252 (proposed by Claude, for review)
+1. `Scroll` takes the props of a container and `horizontal: bool` (default false). Its children lie along its axis, as
+   in a `Column` or a `Row`, and do not shrink along it. A `Scroll` may be smaller than its content.
+2. The offset is one number, at least 0, in logical px. The render side keeps it by node identity, never the program. It
+   is limited to the content minus the visible size, again after every layout. A leaving `Scroll` keeps its offset until
+   it is gone; one that comes back later starts at 0.
+3. The offset moves only the painted place. `bounds` stays the layout, so a scroll needs no new layout.
+4. The visible area is the painted box of the `Scroll`. Its children are cut to it by a rectangle in the draw list;
+   rounded corners do not round the cut. Each command wholly outside the cut is dropped, so a shader out of sight costs
+   no frame.
+5. Hit testing, focus by click and drag take a point below a `Scroll` only inside its painted box. A popup is anchored
+   to the scrolled box of its anchor. A click needs its press and its release inside every `Scroll` above the node.
+6. A scroll event has a point and a way in logical px, positive towards the end. The `Scroll`s under the point are asked
+   from the innermost out; the first that can still move along its axis takes all of it. `dy` moves vertical ones; a
+   horizontal one takes `dy` only where no vertical one is under the point. The hover is found again after a move.
+7. A scroll is drawn as a frame of the render side without the program, as a hover is, so it stays smooth while a
+   handler is busy.
+8. The scene node of a `Scroll` has `scroll: {axis, offset, visible, content}`.
+9. The inspector method `scroll {surface, x, y | node, dx?, dy?}` replies `{"scrolled", "hovered"}`; `scrolled` names
+   the node that moved and its offset, or is null. `record` takes it as `do`.
+10. A hot reload keeps the offsets with the surface, by identity, and limits them by the first layout.
+
+The bar, the keyboard and the focus that brings a child into view follow in #253.

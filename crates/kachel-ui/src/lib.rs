@@ -5,7 +5,7 @@
 //! (`paint`), and `scene` describes it as JSON.
 
 use std::borrow::Cow;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -119,6 +119,9 @@ pub enum Kind {
     Column,
     /// `Box`: children in a column.
     Box,
+    /// `Scroll` (ADR 0100): its children lie in a column, or in a row when `horizontal`, and show only the part of them
+    /// that its box holds; the offset is kept by the render tree (`Node::scroll`).
+    Scroll { horizontal: bool },
     /// `Popup` (#118): anchored to its parent element, with its children as its content. `offset` is in logical pixels.
     Popup { placement: Placement, align: Align, offset: f32 },
     /// `Panel` (#120): a surface of its own, placed on its output. `margin` is the gap to the anchored edges and
@@ -214,6 +217,8 @@ pub struct Node {
     /// gets no
     /// pointer input (`hit` and `topmost` skip it and its subtree).
     pub(crate) exiting: bool,
+    /// The part of a `Scroll` that its layout and offset give (ADR 0100); `None` for the other kinds.
+    pub(crate) scroll: Option<Scrolled>,
     /// The paint stack the motion shows while a stack runs (M6-07): its layers with their alphas; `None` paints the
     /// node's own
     /// stack.
@@ -250,6 +255,7 @@ impl Node {
             ident,
             birth: tree::Birth::default(),
             exiting: false,
+            scroll: None,
             paint_shown: None,
             paint_run: None,
             effect_shown: None,
@@ -262,6 +268,16 @@ impl Node {
     pub(crate) fn born(self, birth: tree::Birth) -> Node {
         Node { birth, ..self }
     }
+}
+
+/// The extent of a `Scroll` along its axis, in logical pixels (ADR 0100): the size of its box (`visible`), the size of
+/// its content with the padding at its end (`content`, never less than `visible`), and the offset the content is moved
+/// by, from 0 to `content - visible`.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub(crate) struct Scrolled {
+    pub(crate) offset: f32,
+    pub(crate) visible: f32,
+    pub(crate) content: f32,
 }
 
 /// Which handler props a node has (ADR 0078, #117, #115, #125): each flag is true when the prop is there and is a
@@ -338,6 +354,7 @@ fn builtin_kind(kind: ElementKind, props: &[(Rc<str>, Owned)]) -> Kind {
         ElementKind::Row => Kind::Row,
         ElementKind::Column => Kind::Column,
         ElementKind::Box => Kind::Box,
+        ElementKind::Scroll => Kind::Scroll { horizontal: bool_prop(props, "horizontal") },
         ElementKind::Popup => Kind::Popup {
             placement: placement_prop(props),
             align: align_prop(props),
@@ -365,6 +382,11 @@ fn builtin_kind(kind: ElementKind, props: &[(Rc<str>, Owned)]) -> Kind {
 
 pub(crate) fn prop<'v>(props: &'v [(Rc<str>, Owned)], label: &str) -> Option<&'v Owned> {
     props.iter().find(|(l, _)| &**l == label).map(|(_, v)| v)
+}
+
+/// A `Bool` prop; false when the element does not have it (an optional prop that was left out).
+fn bool_prop(props: &[(Rc<str>, Owned)], label: &str) -> bool {
+    prop(props, label).is_some_and(|value| value.words()[0] != 0)
 }
 
 /// A `Length` prop in logical pixels, if the element has it.
@@ -509,6 +531,7 @@ pub(crate) fn kind_of(node: &Node) -> (String, bool) {
         Kind::Row => ("Row".to_string(), false),
         Kind::Column => ("Column".to_string(), false),
         Kind::Box => ("Box".to_string(), false),
+        Kind::Scroll { .. } => ("Scroll".to_string(), false),
         Kind::Popup { .. } => ("Popup".to_string(), false),
         Kind::Panel { .. } => ("Panel".to_string(), false),
         Kind::Window { .. } => ("Window".to_string(), false),
@@ -617,7 +640,7 @@ fn node_json(node: &Node, facts: &Facts) -> Json {
     if let Some(shown) = &node.effect_shown {
         out["effect"] = paint::effect_json(&shown.file, &shown.args, shown.margin);
     } else {
-        let state = style::State::of(&node);
+        let state = style::State::of(node);
         if let Some(item) = paint::effect_item(&style::effective_props(&node.data.look, state)) {
             out["effect"] = paint::effect_json(&item.file, &item.args, item.margin);
         }
@@ -631,6 +654,14 @@ fn node_json(node: &Node, facts: &Facts) -> Json {
         object.insert("path".into(), json!(scope.path));
         object.insert("state".into(), named_values(&scope.state));
         object.insert("derived".into(), named_values(&scope.derived));
+    }
+    if let Some(scroll) = &node.scroll {
+        let axis = if matches!(node.data.kind, Kind::Scroll { horizontal: true }) { "horizontal" } else { "vertical" };
+        let object = out.as_object_mut().expect("the node is an object");
+        object.insert(
+            "scroll".into(),
+            json!({"axis": axis, "offset": scroll.offset, "visible": scroll.visible, "content": scroll.content}),
+        );
     }
     if let Some(folded) = &node.folded {
         let object = out.as_object_mut().expect("the node is an object");
@@ -707,7 +738,13 @@ fn computed_json(kind: &Kind, c: &Computed, inherited: &[&str], fonts: &Fonts) -
     }
     let direction = match kind {
         Kind::Row => Some("row"),
-        Kind::Column | Kind::Box | Kind::Popup { .. } | Kind::Panel { .. } | Kind::Window { .. } => Some("column"),
+        Kind::Scroll { horizontal: true } => Some("row"),
+        Kind::Column
+        | Kind::Box
+        | Kind::Scroll { .. }
+        | Kind::Popup { .. }
+        | Kind::Panel { .. }
+        | Kind::Window { .. } => Some("column"),
         _ => None,
     };
     if direction.is_some() {
@@ -941,7 +978,15 @@ pub fn render<'a>(
         let (snapshot, snapshot_facts) = tree.snapshot();
         root = snapshot;
         facts = snapshot_facts;
-        layout(&mut root, (width as f32, height as f32, scale), &mut fs, &mut measure, &Laid::default(), None);
+        layout(
+            &mut root,
+            (width as f32, height as f32, scale),
+            &mut fs,
+            &mut measure,
+            &Laid::default(),
+            &Offsets::new(),
+            None,
+        );
     }
     panics.splice(0..0, std::mem::take(&mut tree.panics));
     let Some(mut painter) = Painter::new(&mut fs, width, height, scale, background) else {
@@ -978,7 +1023,15 @@ fn frame_at(
     let now = tree.runtime().frame_time_ms();
     // The layout of the motion is not kept (the frame is laid out again by the surface), so its scale is not part of
     // it.
-    layout(&mut root, (width as f32, height as f32, 1.0), fs, measure, &Laid::default(), Some((motion, last, now)));
+    layout(
+        &mut root,
+        (width as f32, height as f32, 1.0),
+        fs,
+        measure,
+        &Laid::default(),
+        &Offsets::new(),
+        Some((motion, last, now)),
+    );
     // The motion adds the ghosts of the nodes that leave: their facts are the last ones they had, and the facts of the
     // nodes
     // that are gone from the frame go.
