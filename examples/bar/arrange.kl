@@ -1,3 +1,4 @@
+import "included"
 import "kachel/niri"
 import "kachel/shell"
 import "monitors"
@@ -225,6 +226,21 @@ fn select(name: string)
   warned = ""
 end
 
+-- The line that niri's configuration lacks, and where it belongs.
+component IncludeHint({file})
+  Column {
+    gap = 6px,
+    Text { id = "hint-{file.name}", text = "{file.purpose}, add this line to {included.folder}/config.kdl, {file.place}:",
+      size = 12px, max_width = 640px, color = theme.colors.quiet ~ theme.glide },
+    Row {
+      gap = 6px, align = Center,
+      Text { text = included.line(file), size = 12px, color = theme.colors.text ~ theme.glide },
+      Choice { id = "copy-{file.name}", label = "Copy", chosen = false, on_press = fn() included.copy(file) end },
+      Choice { id = "dismiss-{file.name}", label = "Do not show again", chosen = false, on_press = fn() included.dismiss(file) end },
+    },
+  }
+end
+
 -- Whether the new arrangement stays.
 component Question()
   Row {
@@ -317,6 +333,10 @@ component Arrange()
       for m in array.filter(niri.monitors, fn(m) m.name == selected end) key m.name do Settings { monitor = m }, end,
       -- The row is always there, so that the panel keeps its size under the pointer.
       Box { height = 24px, if monitors.left > 0 then Question {} end },
+      if included.hinted(included.outputs) then IncludeHint { file = included.outputs } end,
+      if included.problem != "" then
+        Text { id = "write-problem", text = included.problem, size = 12px, color = theme.colors.urgent ~ theme.glide, max_width = 640px }
+      end,
       if monitors.problem != "" then
         Text { id = "arrange-problem", text = monitors.problem, size = 12px, color = theme.colors.urgent ~ theme.glide, max_width = 640px }
       end,

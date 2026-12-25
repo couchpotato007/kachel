@@ -1,0 +1,14 @@
+# `kachel` is a file, so the arrangement cannot be written: the editor says why and goes on.
+open: inspect --socket {socket} click surface=bar-DP-1 node=#monitor-DP-1
+open_settle: settle
+open_tree: inspect --socket {socket} --json tree surface=panel-1
+a_move: inspect --socket {socket} pointer surface=panel-1 x=470 y=200 action=move
+a_down: inspect --socket {socket} pointer surface=panel-1 action=down
+a_drag: inspect --socket {socket} pointer surface=panel-1 x=163 y=203 action=move
+a_up: inspect --socket {socket} pointer surface=panel-1 x=163 y=203 action=up
+a_keep: inspect --socket {socket} click surface=panel-1 node=#keep
+a_wait: advance 5000ms
+a_tree: inspect --socket {socket} --json tree surface=panel-2
+b_scale: inspect --socket {socket} click surface=panel-2 node=#scale-2.0
+b_settle: advance 1300ms
+b_tree: inspect --socket {socket} --json tree surface=panel-2

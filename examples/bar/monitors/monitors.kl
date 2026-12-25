@@ -1,3 +1,4 @@
+import "included"
 import "kachel/niri"
 import "kachel/shell"
 import "std/array"
@@ -24,6 +25,9 @@ state request = 0
 -- The last confirmed settings, while a change is not confirmed yet.
 state confirmed: Option[[Setup]] = None
 
+-- Whether a confirmed arrangement waits to be written, until niri reports it.
+state unwritten = false
+
 --- The seconds until an unconfirmed change goes back; 0 when nothing is to be confirmed.
 pub state left = 0
 
@@ -44,10 +48,14 @@ pub derived off = array.filter(niri.monitors, fn(m) option.is_none(m.output) end
 
 --- Has to run once, in `main`: a monitor that is plugged in or out drops the change that waits for a confirmation.
 pub fn start()
-  shell.on_change(connected, fn(_) forget() end)
+  shell.on_change(connected, fn(_)
+    forget()
+    unwritten = false
+  end)
   -- A reload of the shell keeps the states but not the timers.
   asked = None
   if left > 0 then count_down(request) end
+  write_confirmed()
 end
 
 fn connected(): [string]
@@ -134,7 +142,20 @@ end
 
 -- niri applies a change after its answer, and the new state is read up to a second later (ADR 0094).
 fn settle_later(number: int)
-  time.after(1200ms, fn() if number == request then asked = None end end)
+  time.after(1200ms, fn()
+    if number == request then
+      asked = None
+      write_confirmed()
+    end
+  end)
+end
+
+-- Writes the arrangement for the next start of niri (ADR 0095): only a confirmed one, and only once niri reports it.
+fn write_confirmed()
+  if unwritten and left == 0 and option.is_none(asked) then
+    unwritten = false
+    included.write(included.outputs, blocks(niri.monitors))
+  end
 end
 
 -- A part of the steps may be done already, so everything goes back.
@@ -152,10 +173,12 @@ fn count_down(number: int)
   end)
 end
 
---- Keeps the change.
+--- Keeps the change, also for the next start of niri.
 pub fn confirm()
   confirmed = None
   left = 0
+  unwritten = true
+  write_confirmed()
 end
 
 --- Sets the last confirmed settings again, of the monitors that are connected.
@@ -183,7 +206,7 @@ fn restore(number: int, setups: [Setup], next: int)
         restore(number, setups, next + 1)
       end
     end)
-    None => ()
+    None => settle_later(number)
   end
 end
 

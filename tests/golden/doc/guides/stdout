@@ -1,5 +1,6 @@
 styles     The look of an element: named properties for layout and text, and a stack of paints for its box.
 theming    One place for the colors of a shell: chosen by the user, computed from a wallpaper, gliding when they change, remembered.
+monitors   How the example shell `examples/bar` arranges the monitors of niri and keeps the arrangement (ADR 0094, ADR 0095).
 motion     Values that glide: `value ~ motion` at a property, on one frame clock that ticks only while something moves.
 surfaces   Bars on the outputs of a shell, and the `--headless` mode that renders them offscreen.
 services   Connections to the outside: `std/json`, `std/re`, `std/time`, `std/proc`, `std/fs` and `kachel/niri`.

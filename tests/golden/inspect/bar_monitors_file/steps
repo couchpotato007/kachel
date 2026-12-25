@@ -1,0 +1,27 @@
+# The confirmed arrangement goes to `kachel/outputs.kdl` beside `config.kdl` (ADR 0095). The drag is the one of `bar_monitors` (b).
+open: inspect --socket {socket} click surface=bar-DP-1 node=#monitor-DP-1
+open_settle: settle
+open_tree: inspect --socket {socket} --json tree surface=panel-1
+# a: a drag without an answer: it goes back after 15 s, and nothing is written.
+a_move: inspect --socket {socket} pointer surface=panel-1 x=470 y=200 action=move
+a_down: inspect --socket {socket} pointer surface=panel-1 action=down
+a_drag: inspect --socket {socket} pointer surface=panel-1 x=163 y=203 action=move
+a_up: inspect --socket {socket} pointer surface=panel-1 x=163 y=203 action=up
+a_20: advance 20000ms
+a_files: inspect --socket {socket} --json fake.log service=fs
+# b: the same drag and `Keep` at once: the file waits until niri reports the new places (1.2 s after the last request).
+b_move: inspect --socket {socket} pointer surface=panel-1 x=470 y=200 action=move
+b_down: inspect --socket {socket} pointer surface=panel-1 action=down
+b_drag: inspect --socket {socket} pointer surface=panel-1 x=163 y=203 action=move
+b_up: inspect --socket {socket} pointer surface=panel-1 x=163 y=203 action=up
+b_keep: inspect --socket {socket} click surface=panel-1 node=#keep
+b_early: inspect --socket {socket} --json fake.log service=fs
+b_wait: advance 5000ms
+b_files: inspect --socket {socket} --json fake.log service=fs
+# c: the hint: `Copy` puts the line on the clipboard; `Do not show again` hides it and remembers that.
+c_copy: inspect --socket {socket} click surface=panel-1 node=#copy-outputs.kdl
+c_sent: inspect --socket {socket} --json fake.log service=niri
+c_dismiss: inspect --socket {socket} click surface=panel-1 node=#dismiss-outputs.kdl
+c_settle: settle
+c_files: inspect --socket {socket} --json fake.log service=fs
+c_tree: inspect --socket {socket} --json tree surface=panel-2
