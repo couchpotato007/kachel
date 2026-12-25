@@ -150,7 +150,7 @@ fn assert_same_as_full_layout(shell: &Shell<'_, '_, Headless>) {
     let open = &shell.render.open[0];
     let last = open.view.root().expect("a frame");
     let (mut full, _) = shell.tree.surface_snapshot(shell.scope_of(open.bar));
-    mark(&mut full, "0", &open.view.pointer(), open.view.focus().map(|focus| &**focus), open.view.focus_shown());
+    mark(&mut full, "0", open.view.pointer(), open.view.focus().map(|focus| &**focus), open.view.focus_shown());
     let (width, height) = (open.desc.width, open.desc.height);
     let (pass, _) = layout(
         &mut full,

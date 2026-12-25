@@ -617,7 +617,7 @@ fn node_json(node: &Node, facts: &Facts) -> Json {
     if let Some(shown) = &node.effect_shown {
         out["effect"] = paint::effect_json(&shown.file, &shown.args, shown.margin);
     } else {
-        let state = style::State::of(&node);
+        let state = style::State::of(node);
         if let Some(item) = paint::effect_item(&style::effective_props(&node.data.look, state)) {
             out["effect"] = paint::effect_json(&item.file, &item.args, item.margin);
         }

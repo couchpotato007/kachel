@@ -614,7 +614,7 @@ fn place(node: &Node, facts: &Facts, surface: &str, path: &str, parent: Option<&
     let effect = match &node.effect_shown {
         Some(shown) => Some(paint::effect_json(&shown.file, &shown.args, shown.margin)),
         None => {
-            let state = crate::style::State::of(&node);
+            let state = crate::style::State::of(node);
             crate::paint::effect_item(&crate::style::effective_props(&node.data.look, state))
                 .map(|item| paint::effect_json(&item.file, &item.args, item.margin))
         }

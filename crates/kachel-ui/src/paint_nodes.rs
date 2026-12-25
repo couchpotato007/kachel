@@ -88,7 +88,7 @@ fn effect_of(node: &Node) -> Option<paint::EffectItem> {
     if let Some(shown) = &node.effect_shown {
         return Some(shown.clone());
     }
-    let state = State::of(&node);
+    let state = State::of(node);
     paint::effect_item(&style::effective_props(&node.data.look, state)).cloned()
 }
 
@@ -123,7 +123,7 @@ pub(crate) fn paint_of(node: &Node) -> Cow<'_, [PaintItem]> {
     }) {
         return Cow::Borrowed(paint::paint_slice(&node.data.look.props));
     }
-    let state = State::of(&node);
+    let state = State::of(node);
     Cow::Owned(paint::of_props(&style::effective_props(&node.data.look, state)))
 }
 

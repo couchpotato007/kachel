@@ -795,7 +795,7 @@ fn node_stack(
     match prev {
         None if block_has_paint(node, ModifierKind::Starting, kind) => {
             let starting =
-                block_stack(&node.data.look, State { starting: true, exiting: false, ..State::of(&node) }, kind);
+                block_stack(&node.data.look, State { starting: true, exiting: false, ..State::of(node) }, kind);
             let from = StackProp { target: starting, run: None, lifecycle: false, exit: false };
             lifecycle(&from, ModifierKind::Starting)
         }
@@ -811,7 +811,7 @@ fn loads_picture(stack: &[PaintItem]) -> bool {
 
 /// The stack of a node that waits for its picture (ADR 0091): the one of its `starting` block, else its own.
 fn waiting_stack(node: &Node, own: Vec<PaintItem>, kind: StackKind) -> StackProp {
-    let state = State { starting: true, exiting: false, ..State::of(&node) };
+    let state = State { starting: true, exiting: false, ..State::of(node) };
     let starting = block_has_paint(node, ModifierKind::Starting, kind);
     let target = if starting { block_stack(&node.data.look, state, kind) } else { own };
     StackProp { target, run: None, lifecycle: false, exit: false }
@@ -1904,7 +1904,7 @@ fn visit(
     let own_surface = node.data.kind.is_own_surface() && !is_root;
     // The values a node glides in from (#112): its style folded in the `starting` state, on its first frame only.
     let from_values: Option<Computed> = if first_sight && node_has_modifier(node, Some(ModifierKind::Starting)) {
-        let state = State { starting: true, exiting: false, ..State::of(&node) };
+        let state = State { starting: true, exiting: false, ..State::of(node) };
         style::of_state(node, parent_inherit, state).map(|folded| folded.computed)
     } else {
         None
@@ -1929,7 +1929,7 @@ fn visit(
     let effect_key = effect_ident(&ident);
     let effect_args = effect_arg_drivers(node);
     let effect = node.folded.is_some().then(|| {
-        let state = State::of(&node);
+        let state = State::of(node);
         let target = paint::effect_stack(&style::effective_props(&node.data.look, state));
         if waits {
             return waiting_stack(node, target, StackKind::Effect);
@@ -1948,7 +1948,7 @@ fn visit(
             node.paint_shown = Some(stack.target.iter().map(|item| (item.clone(), 1.0)).collect());
         }
         if block_has_paint(node, ModifierKind::Starting, StackKind::Effect) {
-            let state = State { starting: true, exiting: false, ..State::of(&node) };
+            let state = State { starting: true, exiting: false, ..State::of(node) };
             node.effect_shown = paint::effect_item(&style::effective_props(&node.data.look, state)).cloned();
         }
     }
@@ -2088,7 +2088,7 @@ fn effect_shown(run: &StackRun, now: i64, margin: f32) -> Option<EffectItem> {
 
 /// The margin of the effect a node's state holds (#174), 0 when it has none.
 fn node_effect_margin(node: &Node) -> f32 {
-    let state = State::of(&node);
+    let state = State::of(node);
     paint::effect_margin(&style::effective_props(&node.data.look, state))
 }
 
