@@ -38,3 +38,11 @@ e_move: inspect --socket {socket} pointer surface=bar-HEADLESS-1 x=200 y=30 acti
 e_tree: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
 e_up: inspect --socket {socket} pointer surface=bar-HEADLESS-1 x=200 y=30 action=up
 e_leave: inspect --socket {socket} pointer surface=bar-HEADLESS-1 action=leave
+# Band F: keys (ADR 0100, point 6, #253). The focus is on `sv_1` from the click of band C, inside `sv`, so the keys take
+# the Scrolls from there upwards. No `on_key` is in the way, so nothing waits. After band E `sv` is at 37.5 px: Down
+# goes a line of 48 px and stops at 90 px; End goes to the end, Home to the start.
+f_down: inspect --socket {socket} --json key surface=bar-HEADLESS-1 key=Down
+f_end: inspect --socket {socket} --json key surface=bar-HEADLESS-1 key=End
+f_home: inspect --socket {socket} --json key surface=bar-HEADLESS-1 key=Home
+# `sh` is outside the focus's Scrolls, and `sv` takes no horizontal key: Left moves nothing.
+f_left: inspect --socket {socket} --json key surface=bar-HEADLESS-1 key=Left

@@ -685,7 +685,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             }
             Action::Dismiss(node) => drop(self.run_prop(bar, &node, "on_dismiss", |_| Vec::new())?),
             Action::Close(node) => drop(self.run_prop(bar, &node, "on_close", |_| Vec::new())?),
-            Action::Key { press, nodes, dismiss, click, tab } => {
+            Action::Key { press, nodes, dismiss, click, waits } => {
                 for node in nodes {
                     let taken = self.run_prop(bar, &node, "on_key", |_| vec![key_record(&press)])?;
                     if taken.is_some_and(|taken| taken.words()[0] != 0) {
@@ -693,8 +693,9 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
                         return Ok(delivered);
                     }
                 }
-                // Nobody took the key: a Tab is untaken (the render side moves the focus), an Enter or a Space clicks.
-                if tab {
+                // Nobody took the key: a key that waits is untaken (the render side does its default: a Tab moves the
+                // focus, an arrow scrolls), an Enter or a Space clicks.
+                if waits {
                     self.untaken.push(number);
                 }
                 if let Some(node) = click {

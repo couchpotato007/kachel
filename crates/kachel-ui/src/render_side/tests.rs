@@ -3732,3 +3732,289 @@ end
         assert_eq!(scrolls_of(shell)[0].0, 0.0, "and started no drag of the bar");
     });
 }
+
+/// A bar with a vertical `Scroll` of four 30 px boxes in 40 px: the content is 120 px, so its offset goes from 0 to 80.
+/// The root Column gets `first` as its props (an `on_key`, or nothing): without a focus, a key starts at the root, so
+/// the keys of the tests below reach it there (#253).
+fn key_scroll_program(first: &str) -> String {
+    format!(
+        r#"import "kachel/shell"
+
+component Bar({{output}})
+  Column {{ width = 200px, height = 60px, {first}
+    Scroll {{ width = 200px, height = 40px,
+      Box {{ width = 200px, height = 30px, paint = [Fill(#38bdf8ff)] }},
+      Box {{ width = 200px, height = 30px, paint = [Fill(#38bdf8ff)] }},
+      Box {{ width = 200px, height = 30px, paint = [Fill(#38bdf8ff)] }},
+      Box {{ width = 200px, height = 30px, paint = [Fill(#38bdf8ff)] }},
+    }},
+  }}
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({{output = o.name, anchor = Top, height = 60px}}, Bar {{output = o.name}}) end)
+end
+"#
+    )
+}
+
+/// A bar with a `Scroll` of 40 px whose first child is a 30 px box, then an inner `Scroll` of 40 px with two 30 px
+/// boxes (its content is 60 px, its offset goes from 0 to 20), then two more 30 px boxes. The outer one goes from 0 to
+/// 90. The first box of the inner one has `first` as its props and an `on_click`, so Tab focuses it (#253).
+fn nested_scroll_program(first: &str) -> String {
+    format!(
+        r#"import "kachel/shell"
+
+component Bar({{output}})
+  Column {{ width = 200px, height = 60px,
+    Scroll {{ width = 200px, height = 40px,
+      Box {{ width = 200px, height = 30px, paint = [Fill(#38bdf8ff)] }},
+      Scroll {{ width = 200px, height = 40px,
+        Box {{ width = 200px, height = 30px, paint = [Fill(#38bdf8ff)], on_click = fn() end, {first} }},
+        Box {{ width = 200px, height = 30px, paint = [Fill(#38bdf8ff)] }},
+      }},
+      Box {{ width = 200px, height = 30px, paint = [Fill(#38bdf8ff)] }},
+      Box {{ width = 200px, height = 30px, paint = [Fill(#38bdf8ff)] }},
+    }},
+  }}
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({{output = o.name, anchor = Top, height = 60px}}, Bar {{output = o.name}}) end)
+end
+"#
+    )
+}
+
+/// The offsets of the `Scroll`s of the shown tree of the first bar, in tree order (#253).
+fn offsets_in_order<B: SurfaceBackend>(shell: &Shell<'_, '_, B>) -> Vec<f32> {
+    fn walk(node: &Node, out: &mut Vec<f32>) {
+        if let (Kind::Scroll { .. }, Some(scroll)) = (&node.data.kind, node.scroll) {
+            out.push(scroll.offset);
+        }
+        for child in &node.children {
+            walk(child, out);
+        }
+    }
+    let mut out = Vec::new();
+    walk(shell.render.open[0].view.root().expect("a frame"), &mut out);
+    out
+}
+
+/// A key press of the keyboard focus of the first surface, with the modifiers that are set (#253).
+fn press_with(shell: &mut Shell<'_, '_, Headless>, name: &str, modifiers: (bool, bool, bool)) {
+    let id = shell.render.open[0].id;
+    let (ctrl, shift, logo) = modifiers;
+    shell.render.key_event(id, KeyPress { name: name.to_string(), ctrl, shift, logo, ..KeyPress::default() });
+}
+
+/// Without an `on_key` nothing waits: each arrow key scrolls the `Scroll` at once, by 48 px, and stops at its ends. The
+/// render side sends the program nothing (#253, ADR 0100, points 6 and 10).
+#[test]
+fn the_arrow_keys_scroll_a_line_at_once_and_stop_at_the_ends() {
+    with_tab_program(&key_scroll_program(""), |shell| {
+        turn(shell);
+        shell.render.out.clear();
+        press_key(shell, "Down");
+        assert_eq!(offsets_in_order(shell), vec![48.0], "Down scrolls 48 px at once");
+        press_key(shell, "Down");
+        assert_eq!(offsets_in_order(shell), vec![80.0], "the second Down stops at the end, 80 px");
+        press_key(shell, "Up");
+        assert_eq!(offsets_in_order(shell), vec![32.0], "Up scrolls back by 48 px");
+        press_key(shell, "Up");
+        press_key(shell, "Up");
+        assert_eq!(offsets_in_order(shell), vec![0.0], "Up stops at the start");
+        assert!(sent_keys(shell).is_empty(), "no program is asked: nothing waits");
+    });
+}
+
+/// Page Down and Page Up move by 90 % of the visible part, Home and End go to the ends (#253, ADR 0100, point 6).
+#[test]
+fn the_page_and_end_keys_scroll_by_the_visible_part_or_to_the_ends() {
+    with_tab_program(&key_scroll_program(""), |shell| {
+        turn(shell);
+        press_key(shell, "Next");
+        assert_eq!(offsets_in_order(shell), vec![36.0], "Next scrolls 90 % of the 40 px visible part");
+        press_key(shell, "Next");
+        press_key(shell, "Next");
+        assert_eq!(offsets_in_order(shell), vec![80.0], "Next stops at the end");
+        press_key(shell, "Home");
+        assert_eq!(offsets_in_order(shell), vec![0.0], "Home goes to the start");
+        press_key(shell, "End");
+        assert_eq!(offsets_in_order(shell), vec![80.0], "End goes to the end");
+        press_key(shell, "Prior");
+        assert_eq!(offsets_in_order(shell), vec![44.0], "Prior scrolls back by 36 px");
+    });
+}
+
+/// The keypad names of the keys scroll like the keys (#253, ADR 0100, point 6).
+#[test]
+fn the_keypad_names_scroll_like_the_keys() {
+    with_tab_program(&key_scroll_program(""), |shell| {
+        turn(shell);
+        press_key(shell, "KP_Down");
+        assert_eq!(offsets_in_order(shell), vec![48.0], "KP_Down scrolls like Down");
+        press_key(shell, "KP_Home");
+        assert_eq!(offsets_in_order(shell), vec![0.0], "KP_Home goes to the start");
+        press_key(shell, "KP_Next");
+        assert_eq!(offsets_in_order(shell), vec![36.0], "KP_Next scrolls like Next");
+    });
+}
+
+/// A key with Ctrl, Alt, Super or Shift scrolls nothing (#253, ADR 0100, point 6).
+#[test]
+fn a_key_with_a_modifier_scrolls_nothing() {
+    with_tab_program(&key_scroll_program(""), |shell| {
+        turn(shell);
+        press_with(shell, "Down", (true, false, false));
+        press_with(shell, "Down", (false, true, false));
+        press_with(shell, "Down", (false, false, true));
+        assert_eq!(offsets_in_order(shell), vec![0.0], "Ctrl, Shift and Super with Down scroll nothing");
+        press_with(shell, "Next", (true, false, false));
+        assert_eq!(offsets_in_order(shell), vec![0.0], "Ctrl with Next scrolls nothing");
+    });
+}
+
+/// Without a focus, the first `Scroll` in tree order that can move that way takes the key: the outer one, as the inner
+/// one comes after it (#253, ADR 0100, point 6).
+#[test]
+fn without_a_focus_the_first_scroll_in_tree_order_takes_the_key() {
+    with_tab_program(&nested_scroll_program(""), |shell| {
+        turn(shell);
+        press_key(shell, "Down");
+        assert_eq!(offsets_in_order(shell), vec![48.0, 0.0], "the outer Scroll moves; the inner one stays");
+    });
+}
+
+/// From a focused node up, the innermost `Scroll` that can still move takes the key; at its end the outer one takes it
+/// (#253, ADR 0100, point 6).
+#[test]
+fn a_focused_node_scrolls_its_innermost_scroll_then_the_outer_one() {
+    with_tab_program(&nested_scroll_program(""), |shell| {
+        turn(shell);
+        press_key(shell, "Tab");
+        turn(shell);
+        assert!(shell.render.open[0].view.focus().is_some(), "Tab focused the first box of the inner Scroll");
+        press_key(shell, "Down");
+        assert_eq!(offsets_in_order(shell), vec![0.0, 20.0], "the inner Scroll of the focus moves to its end first");
+        press_key(shell, "Down");
+        assert_eq!(offsets_in_order(shell), vec![48.0, 20.0], "the inner one is at its end: the outer one moves");
+    });
+}
+
+/// An `on_key` that takes the arrow keeps the scroll still (#253, ADR 0100, point 7).
+#[test]
+fn an_on_key_that_takes_the_arrow_scrolls_nothing() {
+    let first = "on_key = fn(k) if k.name == \"Down\" then true else false end end,";
+    with_tab_program(&key_scroll_program(first), |shell| {
+        turn(shell);
+        press_key(shell, "Down");
+        turn(shell);
+        turn(shell);
+        assert_eq!(offsets_in_order(shell), vec![0.0], "the program took the Down: the Scroll stays");
+    });
+}
+
+/// An `on_key` that does not take the arrow: the key waits for the answer, and the scroll happens once it is answered,
+/// not before (#253, ADR 0100, point 7).
+#[test]
+fn an_on_key_that_does_not_take_the_arrow_lets_the_scroll_happen_after_its_answer() {
+    with_tab_program(&key_scroll_program("on_key = fn(k) false end,"), |shell| {
+        turn(shell);
+        press_key(shell, "Down");
+        assert_eq!(offsets_in_order(shell), vec![0.0], "the Down waits for the program's answer");
+        turn(shell);
+        turn(shell);
+        assert_eq!(offsets_in_order(shell), vec![48.0], "the program did not take it: the Scroll moved");
+    });
+}
+
+/// An `on_key` that panics keeps the scroll where it is (#253, ADR 0100, point 7).
+#[test]
+fn an_on_key_that_panics_keeps_the_scroll() {
+    with_tab_program(&key_scroll_program("on_key = fn(k) panic(\"boom\") end,"), |shell| {
+        turn(shell);
+        press_key(shell, "Down");
+        turn(shell);
+        turn(shell);
+        assert_eq!(offsets_in_order(shell), vec![0.0], "a handler that panics does not scroll");
+    });
+}
+
+/// Keys behind a pending key wait in order, as behind a Tab: three keys that an `on_key` does not take scroll in turn
+/// (#253, ADR 0100, point 7).
+#[test]
+fn keys_behind_a_pending_scroll_key_keep_their_order() {
+    with_tab_program(&key_scroll_program("on_key = fn(k) false end,"), |shell| {
+        turn(shell);
+        press_key(shell, "Down");
+        press_key(shell, "Down");
+        press_key(shell, "Up");
+        assert_eq!(offsets_in_order(shell), vec![0.0], "all three wait");
+        for _ in 0..6 {
+            turn(shell);
+        }
+        assert_eq!(offsets_in_order(shell), vec![32.0], "48, then 80 at the end, then 32 back");
+    });
+}
+
+/// A repeat of an arrow key scrolls too; behind an `on_key` that does not take it, a repeat is dropped until the
+/// program has answered the one before (#253, ADR 0100, point 6).
+#[test]
+fn a_repeat_scrolls_and_waits_behind_an_on_key_like_the_first_press() {
+    with_tab_program(&key_scroll_program(""), |shell| {
+        turn(shell);
+        press_repeat(shell, "Down");
+        assert_eq!(offsets_in_order(shell), vec![48.0], "a repeat scrolls at once without an on_key");
+    });
+    with_tab_program(&key_scroll_program("on_key = fn(k) false end,"), |shell| {
+        turn(shell);
+        press_repeat(shell, "Down");
+        press_repeat(shell, "Down");
+        turn(shell);
+        turn(shell);
+        assert_eq!(offsets_in_order(shell), vec![48.0], "the second repeat was dropped while the first waited");
+        press_repeat(shell, "Down");
+        turn(shell);
+        turn(shell);
+        assert_eq!(offsets_in_order(shell), vec![80.0], "answered: the next repeat goes on");
+    });
+}
+
+/// The taker is looked up again when the program answers: the inner `Scroll` of the focus is at its end by then, so the
+/// outer one takes the key that waited (#253, ADR 0100, point 7).
+#[test]
+fn the_taker_is_looked_up_again_when_the_answer_comes() {
+    with_tab_program(&nested_scroll_program("on_key = fn(k) false end,"), |shell| {
+        turn(shell);
+        press_key(shell, "Tab");
+        turn(shell);
+        turn(shell);
+        press_key(shell, "Down");
+        let id = shell.render.open[0].id;
+        shell.render.scroll_event(id, (100.0, 35.0), (0.0, 100.0));
+        assert_eq!(offsets_in_order(shell), vec![0.0, 20.0], "the wheel moved the inner Scroll to its end");
+        turn(shell);
+        turn(shell);
+        assert_eq!(
+            offsets_in_order(shell),
+            vec![48.0, 20.0],
+            "the inner one is at its end when answered: the outer one moves"
+        );
+    });
+}
+
+/// After a key scrolls, the hover is found again at the pointer's last place (#253, ADR 0100, point 10).
+#[test]
+fn the_hover_is_found_again_after_a_key_scrolls() {
+    with_tab_program(&key_scroll_program(""), |shell| {
+        turn(shell);
+        let id = shell.render.open[0].id;
+        shell.render.pointer_event(id, PointerAction::Move, 100.0, 10.0);
+        let before = shell.render.open[0].view.pointer().hovered.clone();
+        press_key(shell, "Down");
+        let after = shell.render.open[0].view.pointer().hovered.clone();
+        assert!(!before.is_empty(), "the pointer is over a box");
+        assert_ne!(before, after, "the box under the pointer changed with the scroll");
+    });
+}

@@ -65,3 +65,11 @@ step:e_tree #sv scroll.bar.y = 25.33
 step:e_up . clicked = null
 step:e_up . dragged = absent
 step:e_leave . hovered = []
+
+# Band F: the keys scroll the innermost `Scroll` of the focus that can move that way, at once, and the reply names it.
+step:f_down . scrolled.node = "0/0/0"
+step:f_down . scrolled.offset = 85.5
+step:f_end . scrolled.node = "0/0/0"
+step:f_end . scrolled.offset = 90
+step:f_home . scrolled.offset = 0
+step:f_left . scrolled = null

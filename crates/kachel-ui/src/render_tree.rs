@@ -686,12 +686,52 @@ impl RenderTree {
             };
             let start = self.offsets.get(&node.ident).copied().unwrap_or(0.0);
             let max = (scroll.content - scroll.visible).max(0.0);
-            let moves = (along > 0.0 && start < max) || (along < 0.0 && start > 0.0);
-            moves.then(|| (path.clone(), Arc::clone(&node.ident), (start + along).clamp(0.0, max)))
+            moves_along(start, max, along)
+                .then(|| (path.clone(), Arc::clone(&node.ident), (start + along).clamp(0.0, max)))
         })?;
         let (path, ident, offset) = target;
         self.set_offset(&ident, offset);
         Some((path, self.offsets.get(&ident).copied().unwrap_or(offset)))
+    }
+
+    /// The path of the `Scroll` that takes `key` (ADR 0100, point 6, #253): from the node at `focus` upwards, the
+    /// innermost one that can still move that way. Without a focus, or with a focus in no `Scroll`, the first one in
+    /// tree order that can. A leaving `Scroll` takes nothing.
+    pub(crate) fn scroll_key_taker(&self, focus: Option<&str>, key: ScrollKey) -> Option<String> {
+        let root = self.root.as_ref()?;
+        let takes = |path: &str| -> bool {
+            let Some(node) = node_at(root, path).filter(|node| !node.exiting) else {
+                return false;
+            };
+            let (Kind::Scroll { horizontal }, Some(scroll)) = (&node.data.kind, node.scroll) else {
+                return false;
+            };
+            let start = self.offsets.get(&node.ident).copied().unwrap_or(0.0);
+            let max = (scroll.content - scroll.visible).max(0.0);
+            key.takes_axis(*horizontal) && moves_along(start, max, key.along(scroll.visible))
+        };
+        let is_scroll =
+            |path: &str| node_at(root, path).is_some_and(|node| matches!(node.data.kind, Kind::Scroll { .. }));
+        let within: Vec<String> =
+            focus.map(chain).unwrap_or_default().into_iter().rev().filter(|p| is_scroll(p)).collect();
+        if focus.is_some() && !within.is_empty() {
+            return within.into_iter().find(|path| takes(path));
+        }
+        let mut all = Vec::new();
+        scroll_paths(root, "0", &mut all);
+        all.into_iter().find(|path| takes(path))
+    }
+
+    /// Moves the `Scroll` that takes `key` from the focus (`scroll_key_taker`) by the step of the key, as a wheel moves
+    /// a `Scroll` (`set_offset` limits it). Gives the path of the `Scroll` that moved and its new offset, or None when
+    /// none can.
+    pub(crate) fn scroll_by_key(&mut self, focus: Option<&str>, key: ScrollKey) -> Option<(String, f32)> {
+        let path = self.scroll_key_taker(focus, key)?;
+        let node = node_at(self.root.as_ref()?, &path)?;
+        let (ident, visible) = (Arc::clone(&node.ident), node.scroll?.visible);
+        let start = self.offsets.get(&ident).copied().unwrap_or(0.0);
+        self.set_offset(&ident, start + key.along(visible));
+        Some((path, self.offsets.get(&ident).copied().unwrap_or(start)))
     }
 
     /// Rebuilds the offsets from the shown tree (ADR 0100, point 2): the limited offset of each `Scroll` that is there,
@@ -745,6 +785,76 @@ fn set_scroll(node: &mut Node, ident: &str, offset: f32) -> Option<f32> {
         return Some(limited);
     }
     node.children.iter_mut().find_map(|child| set_scroll(child, ident, offset))
+}
+
+/// Whether an offset `start`, in 0..=`max`, moves by `along` (ADR 0100, point 6): only towards the part that is not
+/// shown yet.
+fn moves_along(start: f32, max: f32, along: f32) -> bool {
+    (along > 0.0 && start < max) || (along < 0.0 && start > 0.0)
+}
+
+/// The paths of the `Scroll`s of `node` in tree order, `path` being the path of `node`.
+fn scroll_paths(node: &Node, path: &str, out: &mut Vec<String>) {
+    if matches!(node.data.kind, Kind::Scroll { .. }) {
+        out.push(path.to_string());
+    }
+    for (i, child) in node.children.iter().enumerate() {
+        scroll_paths(child, &format!("{path}/{i}"), out);
+    }
+}
+
+/// A key that scrolls a `Scroll` (ADR 0100, point 6, #253), as `scroll_key` reads it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct ScrollKey {
+    /// The axis the key moves along: `Some(horizontal)` for an arrow, None for the keys that take the axis of the
+    /// `Scroll`.
+    horizontal: Option<bool>,
+    /// -1 towards the start, 1 towards the end.
+    dir: f32,
+    step: KeyStep,
+}
+
+/// How far a key scrolls: a line, a page, or to the ends.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum KeyStep {
+    Line,
+    Page,
+    Ends,
+}
+
+/// The key `name` as a scroll, if it is one (ADR 0100, point 6): the arrows, Page Up and Page Down, Home and End, and
+/// their keypad names (`KP_`).
+pub(crate) fn scroll_key(name: &str) -> Option<ScrollKey> {
+    let name = name.strip_prefix("KP_").unwrap_or(name);
+    let (horizontal, dir, step) = match name {
+        "Up" => (Some(false), -1.0, KeyStep::Line),
+        "Down" => (Some(false), 1.0, KeyStep::Line),
+        "Left" => (Some(true), -1.0, KeyStep::Line),
+        "Right" => (Some(true), 1.0, KeyStep::Line),
+        "Prior" => (None, -1.0, KeyStep::Page),
+        "Next" => (None, 1.0, KeyStep::Page),
+        "Home" => (None, -1.0, KeyStep::Ends),
+        "End" => (None, 1.0, KeyStep::Ends),
+        _ => return None,
+    };
+    Some(ScrollKey { horizontal, dir, step })
+}
+
+impl ScrollKey {
+    /// The way the key makes along a `Scroll` of `visible` px: a line is 48 px, a page is 90 % of the visible part, and
+    /// the ends are as far as the content goes (infinite; `set_offset` limits it).
+    fn along(self, visible: f32) -> f32 {
+        match self.step {
+            KeyStep::Line => self.dir * 48.0,
+            KeyStep::Page => self.dir * visible * 0.9,
+            KeyStep::Ends => self.dir * f32::INFINITY,
+        }
+    }
+
+    /// Whether a `Scroll` of the axis `horizontal` takes the key.
+    fn takes_axis(self, horizontal: bool) -> bool {
+        self.horizontal.is_none_or(|axis| axis == horizontal)
+    }
 }
 
 /// The offsets of the `Scroll`s of `node`, by identity (`keep_offsets`). A leaving one keeps its offset until it is gone:

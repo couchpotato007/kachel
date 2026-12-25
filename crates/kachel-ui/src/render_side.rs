@@ -18,7 +18,7 @@ use crate::layout::Offsets;
 use crate::message::{BarChange, BarId, Commit, KeyPress, ToProgram, ToRender};
 use crate::motion::Motion;
 use crate::positioner;
-use crate::render_tree::{Drawn, Exit, Reason, RenderTree, TextureUse};
+use crate::render_tree::{Drawn, Exit, Reason, RenderTree, ScrollKey, TextureUse};
 use crate::{popup_size, same_popup_size, Align, Bounds, Kind, Node, NodeData, Placement};
 
 mod input;
@@ -240,20 +240,33 @@ pub(crate) struct Open {
     /// The press on the thumb of a `Scroll`, until the button is released: the bar is dragged, no node gets the press
     /// (#253).
     bar_drag: Option<input::BarDrag>,
-    /// The Tab that an `on_key` may take, until the program has answered it (#251). While it is pending, the keys of the
-    /// surface wait in `waiting`.
-    tab: Option<PendingTab>,
-    /// The keys that came while `tab` is pending, in order; they are replayed when the Tab is answered (#251).
+    /// The key that an `on_key` may take, until the program has answered it (#251, #253): a Tab or a key that scrolls.
+    /// While it is pending, the keys of the surface wait in `waiting`.
+    pending: Option<PendingKey>,
+    /// The `Scroll` that the last answered key moved, with its new offset (#253): the inspector's `key` replies with
+    /// it.
+    answered: Option<(String, f32)>,
+    /// The keys that came while `pending` is set, in order; they are replayed when it is answered (#251, #253).
     waiting: VecDeque<KeyPress>,
     /// The number of the repeated key that the program has not answered yet (#251): a further repeat is dropped until then.
     repeating: Option<u64>,
 }
 
-/// A Tab that was sent to the program and waits for its answer (#251): the number of its event, and whether it moves back.
+/// A key that was sent to the program and waits for its answer (#251, #253): the number of its event, and what it does
+/// when no `on_key` takes it.
 #[derive(Clone, Copy)]
-pub(crate) struct PendingTab {
+pub(crate) struct PendingKey {
     number: u64,
-    back: bool,
+    default: DefaultKey,
+}
+
+/// What a key does when no `on_key` takes it (ADR 0101, point 3; ADR 0100, point 6).
+#[derive(Clone, Copy)]
+pub(crate) enum DefaultKey {
+    /// A Tab: it moves the focus, back when `back`.
+    Tab { back: bool },
+    /// A key that scrolls the `Scroll` that takes it when the answer comes.
+    Scroll(ScrollKey),
 }
 
 impl Open {
@@ -287,7 +300,8 @@ impl Open {
             dismissing: None,
             drag: None,
             bar_drag: None,
-            tab: None,
+            pending: None,
+            answered: None,
             waiting: VecDeque::new(),
             repeating: None,
         }
@@ -554,19 +568,27 @@ impl<B: SurfaceBackend> RenderSide<B> {
                 open.repeating = None;
             }
         }
-        // The Tabs that the program has answered (#251): one that no `on_key` took moves the focus, and the keys that waited
-        // behind it go on, in order, on the tree that is shown now.
-        let answered: Vec<(SurfaceId, PendingTab)> = self
+        // The keys that the program has answered (#251, #253): one that no `on_key` took does its default, and the keys
+        // that waited behind it go on, in order, on the tree that is shown now.
+        let answered: Vec<(SurfaceId, PendingKey)> = self
             .open
             .iter_mut()
-            .filter_map(|open| open.tab.take_if(|tab| tab.number <= commit.handled).map(|tab| (open.id, tab)))
+            .filter_map(|open| open.pending.take_if(|key| key.number <= commit.handled).map(|key| (open.id, key)))
             .collect();
-        for (id, tab) in answered {
+        for (id, key) in answered {
             let Some(index) = self.open.iter().position(|open| open.id == id) else {
                 continue;
             };
-            if commit.untaken.contains(&tab.number) {
-                self.step_focus(index, tab.back);
+            if commit.untaken.contains(&key.number) {
+                match key.default {
+                    DefaultKey::Tab { back } => {
+                        self.step_focus(index, back);
+                    }
+                    DefaultKey::Scroll(scroll) => {
+                        self.open[index].answered =
+                            self.scroll_by_key(index, scroll).ok().and_then(|done| done.scrolled);
+                    }
+                }
             }
             let waiting = std::mem::take(&mut self.open[index].waiting);
             for press in waiting {

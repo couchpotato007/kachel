@@ -46,8 +46,8 @@ pub(crate) struct Commit {
     pub(crate) bars: Vec<BarChange>,
     /// The changed trees, by bar.
     pub(crate) trees: Vec<(BarId, Handed)>,
-    /// The numbers of the handled `Action::Key` events with `tab` that no `on_key` took (#251): the render side moves the
-    /// focus for them.
+    /// The numbers of the handled `Action::Key` events with `waits` that no `on_key` took (#251, #253): the render side
+    /// does their default action, a move of the focus or a scroll, for them.
     pub(crate) untaken: Vec<u64>,
 }
 
@@ -123,11 +123,12 @@ pub(crate) enum Action {
     Hover { node: NodeRef, entered: bool },
     /// `on_drag` of the node (ADR 0096): the way since the press, and where in the node the press was.
     Drag { node: NodeRef, phase: DragPhase, way: (f32, f32), at: (f32, f32) },
-    /// `on_key` of the `nodes`, from the focus to the root, until one returns `true`. When none does, `click` (the focused node
-    /// of an Enter or a Space, #251) runs its `on_click`, and a `tab` (a Tab that moves the focus unless a handler takes it)
-    /// is listed in `Commit.untaken` as the program answers. When none does and the press dismisses the surface (an
-    /// `Escape`), `on_dismiss` of the node `dismiss`.
-    Key { press: KeyPress, nodes: Vec<NodeRef>, dismiss: Option<NodeRef>, click: Option<NodeRef>, tab: bool },
+    /// `on_key` of the `nodes`, from the focus to the root, until one returns `true`. When none does, `click` (the
+    /// focused node of an Enter or a Space, #251) runs its `on_click`. With `waits`, the key has a default action when
+    /// no handler takes it (a Tab moves the focus, an arrow scrolls, #251, #253): the number is listed in
+    /// `Commit.untaken` as the program answers. When none does and the press dismisses the surface (an `Escape`),
+    /// `on_dismiss` of the node `dismiss`.
+    Key { press: KeyPress, nodes: Vec<NodeRef>, dismiss: Option<NodeRef>, click: Option<NodeRef>, waits: bool },
     /// `on_dismiss` of the node, the root of a popup or a panel.
     Dismiss(NodeRef),
     /// `on_close` of the node, the root of a window that is asked to close (ADR 0099).
@@ -210,6 +211,9 @@ pub(crate) enum Question {
     Input { surface: String, input: Input },
     /// The path of the focused node of the surface, once the program has answered the Tabs: `Answer::Focused` (#251).
     Focused { surface: String },
+    /// The `Scroll` that the last key of the surface moved once the program has answered it, and its new offset:
+    /// `Answer::Scrolled` (#253).
+    Scrolled { surface: String },
     /// The draw list of each surface shown, as it was drawn last: `Answer::Lists` (`record`, ADR 0085).
     Lists,
     /// The picture of a draw list, drawn now: `Answer::Drawn` (`record`, ADR 0085).
@@ -248,6 +252,7 @@ pub(crate) enum Answer {
     Lists(Vec<Listed>),
     Drawn(Result<Frame, RenderError>),
     Focused(Option<String>),
+    Scrolled(Option<(String, f32)>),
 }
 
 /// A surface and its draw list as it was drawn last (ADR 0085): what `record` samples.
@@ -293,8 +298,9 @@ pub(crate) struct InputDone {
     pub(crate) dismissed: Vec<String>,
     /// The name of the surface that an `Escape` dismisses if no handler takes the key.
     pub(crate) escape: Option<String>,
-    /// Whether a Tab was sent and waits for the program's answer (#251): the focus is then asked after the events.
-    pub(crate) tab: bool,
+    /// Whether a key was sent and waits for the program's answer (#251, #253): the focus, and the scroll, are then
+    /// asked after the events.
+    pub(crate) waits: bool,
     /// Whether the window was asked to close, or has its new size: `Input::Close`, `Input::Resize`.
     pub(crate) done: bool,
     pub(crate) events: Vec<Event>,
