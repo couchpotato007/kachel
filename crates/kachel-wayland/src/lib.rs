@@ -6,6 +6,7 @@
 //! provides it, as Mesa's Wayland WSI does).
 
 mod app;
+mod repeat;
 
 use std::collections::BTreeMap;
 use std::ffi::c_void;
@@ -19,6 +20,7 @@ use kachel_ui::{
     BackendEvent, Display, Keyboard, PopupDesc, Position, SurfaceBackend, SurfaceDesc, SurfaceId, WindowDesc,
 };
 use niri_ipc::Output;
+use repeat::Repeat;
 use smithay_client_toolkit::compositor::{CompositorState, FrameCallbackData, Region};
 use smithay_client_toolkit::output::OutputState;
 use smithay_client_toolkit::reexports::protocols::xdg::shell::client::xdg_wm_base::XdgWmBase;
@@ -199,6 +201,7 @@ impl WaylandBackend {
             keyboard: None,
             focus: None,
             modifiers: Modifiers::default(),
+            repeat: Repeat::default(),
             bars: Vec::new(),
             events: Vec::new(),
         };
@@ -228,6 +231,14 @@ impl Display for WaylandBackend {
 
     fn pump(&mut self) {
         self.client.pump();
+    }
+
+    fn wake(&self) -> Option<std::time::Instant> {
+        self.client.app.repeat.wake()
+    }
+
+    fn woke(&mut self) {
+        self.client.app.due_repeat();
     }
 }
 

@@ -1292,7 +1292,8 @@ Corrected: the option `blur`.
         explain: "\
 E0333: a modifier is not a block
 
-A modifier, `hover` or `pressed`, takes a block of properties written directly as its value: `hover = { color = #ffffff }`.
+A modifier, `hover`, `focused` or `pressed`, takes a block of properties written directly as its value:
+`hover = { color = #ffffff }`.
 A name or any other expression is refused, and the label shows the value. The block gives the properties it names while the
 modifier holds; the element's own properties are the base.
 
@@ -1316,7 +1317,8 @@ Corrected: the block written in place.
 E0334: an entry cannot change in a modifier
 
 A modifier block holds look and layout properties. The handlers (`on_click`, `on_key`, `on_hover`, `on_drag`, `on_load`,
-`on_dismiss`, `on_close`), `id`, `text`, `title`, `app_id`, `place` and the modifiers themselves (`hover`, `pressed`) are not allowed in a block, and
+`on_dismiss`, `on_close`), `id`, `focusable`, `text`, `title`, `app_id`, `place` and the modifiers themselves (`hover`,
+`focused`, `pressed`) are not allowed in a block, and
 the label shows the name. A handler belongs on the element itself.
 
 Wrong: a handler in a block.

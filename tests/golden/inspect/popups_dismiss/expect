@@ -1,6 +1,8 @@
 # Band 0: the menu's popup opens below its box (y 39) and grabs, because it has an `on_dismiss`.
 step:b0_open_tree . surfaces.popup-1.position = {"x": 0, "y": 39}
 step:b0_open_tree . surfaces.popup-1.grab = true
+step:b0_repeat_escape . dismissed = absent
+step:b0_repeat_escape . handled_by = null
 # Escape: nothing handles it, so the grabbing menu is dismissed (the key reports which popup it dismissed).
 step:b0_escape . handled_by = null
 step:b0_escape . dismissed = "popup-1"

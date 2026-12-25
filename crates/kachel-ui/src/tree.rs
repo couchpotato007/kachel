@@ -18,7 +18,7 @@ use kachel_ir::{
 use crate::facts::{Fact, Facts};
 use crate::look::Look;
 use crate::paint::Assets;
-use crate::{builtin_kind, handlers_of, id_of, Handlers, Kind, Node, NodeData, Scope as NodeScope};
+use crate::{builtin_kind, element_handlers, handlers_of, id_of, Handlers, Kind, Node, NodeData, Scope as NodeScope};
 
 /// An index of the arena of entries.
 type Idx = usize;
@@ -1422,7 +1422,7 @@ impl<'s, 'a> Tree<'s, 'a> {
                         kind: builtin_kind(*kind, &values),
                         look: Look::of(&values, &self.assets),
                         id: id_of(&values),
-                        handlers: handlers_of(&values),
+                        handlers: element_handlers(&values),
                     })
                 });
                 out.push(Handed { ident: Arc::from(ident), birth, data, children: kids });

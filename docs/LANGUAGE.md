@@ -728,10 +728,10 @@ end
 | `Box` | as `Row` | any, in a column; `place`, `x` and `y` place one freely |
 | `Popup`, `Panel`, `Window` | the `surfaces` guide | any, a surface of its own |
 
-Every element takes the same optional props: `on_click`, `on_hover`, `on_drag`, `on_key`, `on_load`, `id`; spacing, sizes, flex;
-the inherited `color`, `size`, `weight` and `font`; `paint`, `radius`, `opacity`, transforms; and the blocks `hover`,
-`pressed`, `starting` and `exiting`. A button is a component on `Box`. No two elements of a surface share an `id`
-(W0015); a prop the element lacks is `E0306`. Looks: `kachel doc guide styles` (`Shader`, `Image`, `effect`, `font`).
+Every element takes these optional props: `on_click`, `on_hover`, `on_drag`, `on_key`, `on_load`, `id`, `focusable` (Tab
+reaches it; default: it has `on_click`); spacing, sizes, flex; the inherited `color`, `size`, `weight`, `font`; `paint`, `radius`,
+`opacity`, transforms; the blocks `hover`, `focused`, `pressed`, `starting`, `exiting`. A button is a component on `Box`. An `id`
+is unique in a surface (W0015); an unknown prop is `E0306`. Looks: `kachel doc guide styles` (`Shader`, `Image`, `effect`, `font`).
 A shader paint or effect can be a Kachel function, `Shader(gloss, {strength = 0.6})` (ADR 0083); `fn gloss(input, p)`
 returns a `Vec4`, and E0345 and E0346 refuse what the GPU lacks. The second way is a WGSL file, `Shader("gloss.wgsl")`.
 

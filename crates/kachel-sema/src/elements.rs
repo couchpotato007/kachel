@@ -69,7 +69,7 @@ pub struct PropSpec {
 /// `justify`, `align` or `wrap`, since it has no children. Every built-in element takes `id` last: an optional string
 /// that names
 /// the node for the inspector (#121); it changes neither layout nor paint.
-static TEXT_PROPS: [PropSpec; 48] = [
+static TEXT_PROPS: [PropSpec; 50] = [
     PropSpec { name: "text", ty: PropTy::Str, fill: PropFill::Required },
     PropSpec { name: "width", ty: PropTy::Length, fill: PropFill::Optional },
     PropSpec { name: "height", ty: PropTy::Length, fill: PropFill::Optional },
@@ -115,8 +115,10 @@ static TEXT_PROPS: [PropSpec; 48] = [
     PropSpec { name: "effect", ty: PropTy::Enum("Effect"), fill: PropFill::Optional },
     PropSpec { name: "hover", ty: PropTy::Modifier, fill: PropFill::Optional },
     PropSpec { name: "pressed", ty: PropTy::Modifier, fill: PropFill::Optional },
+    PropSpec { name: "focused", ty: PropTy::Modifier, fill: PropFill::Optional },
     PropSpec { name: "starting", ty: PropTy::Modifier, fill: PropFill::Optional },
     PropSpec { name: "exiting", ty: PropTy::Modifier, fill: PropFill::Optional },
+    PropSpec { name: "focusable", ty: PropTy::Bool, fill: PropFill::Optional },
     PropSpec { name: "id", ty: PropTy::Str, fill: PropFill::Optional },
 ];
 
@@ -147,16 +149,18 @@ pub const NOT_IN_BLOCK: &[&str] = &[
     "app_id",
     "place",
     "hover",
+    "focused",
     "pressed",
     "starting",
     "exiting",
+    "focusable",
 ];
 
 /// The props of `Row`, `Column` and `Box`, in declaration order. The named properties of M6 (ADR 0076) are `on_click`,
 /// the
 /// spacing props (`padding` and its sides and axes, `margin` and its family, `gap`), the size limits, the flex props,
 /// `radius`, `paint`, and the placement `place`, `x`, `y`.
-static CONTAINER_PROPS: [PropSpec; 51] = [
+static CONTAINER_PROPS: [PropSpec; 53] = [
     PropSpec { name: "on_key", ty: PropTy::KeyHandler, fill: PropFill::Optional },
     PropSpec { name: "on_hover", ty: PropTy::HoverHandler, fill: PropFill::Optional },
     PropSpec { name: "on_drag", ty: PropTy::DragHandler, fill: PropFill::Optional },
@@ -205,8 +209,10 @@ static CONTAINER_PROPS: [PropSpec; 51] = [
     PropSpec { name: "effect", ty: PropTy::Enum("Effect"), fill: PropFill::Optional },
     PropSpec { name: "hover", ty: PropTy::Modifier, fill: PropFill::Optional },
     PropSpec { name: "pressed", ty: PropTy::Modifier, fill: PropFill::Optional },
+    PropSpec { name: "focused", ty: PropTy::Modifier, fill: PropFill::Optional },
     PropSpec { name: "starting", ty: PropTy::Modifier, fill: PropFill::Optional },
     PropSpec { name: "exiting", ty: PropTy::Modifier, fill: PropFill::Optional },
+    PropSpec { name: "focusable", ty: PropTy::Bool, fill: PropFill::Optional },
     PropSpec { name: "id", ty: PropTy::Str, fill: PropFill::Optional },
 ];
 
@@ -215,7 +221,7 @@ static CONTAINER_PROPS: [PropSpec; 51] = [
 /// (`padding` and its sides and axes, `gap`), the size limits (`min_width` and the rest), `radius` and `paint`; a popup
 /// has no
 /// margin or flex props (its `align` is the placement align), and is no flex child. Its children are its content.
-static POPUP_PROPS: [PropSpec; 38] = [
+static POPUP_PROPS: [PropSpec; 40] = [
     PropSpec { name: "placement", ty: PropTy::Enum("Placement"), fill: PropFill::Variant("Below") },
     PropSpec { name: "align", ty: PropTy::Enum("Align"), fill: PropFill::Variant("Center") },
     PropSpec { name: "offset", ty: PropTy::Length, fill: PropFill::Pixels(0.0) },
@@ -251,8 +257,10 @@ static POPUP_PROPS: [PropSpec; 38] = [
     PropSpec { name: "scale", ty: PropTy::Float, fill: PropFill::Optional },
     PropSpec { name: "hover", ty: PropTy::Modifier, fill: PropFill::Optional },
     PropSpec { name: "pressed", ty: PropTy::Modifier, fill: PropFill::Optional },
+    PropSpec { name: "focused", ty: PropTy::Modifier, fill: PropFill::Optional },
     PropSpec { name: "starting", ty: PropTy::Modifier, fill: PropFill::Optional },
     PropSpec { name: "exiting", ty: PropTy::Modifier, fill: PropFill::Optional },
+    PropSpec { name: "focusable", ty: PropTy::Bool, fill: PropFill::Optional },
     PropSpec { name: "id", ty: PropTy::Str, fill: PropFill::Optional },
 ];
 
@@ -263,7 +271,7 @@ static POPUP_PROPS: [PropSpec; 38] = [
 /// distance to the output edge, not the spacing family. Its children are its content. A panel is open while it is
 /// rendered,
 /// on the output of the surface that holds it.
-static PANEL_PROPS: [PropSpec; 39] = [
+static PANEL_PROPS: [PropSpec; 41] = [
     PropSpec { name: "position", ty: PropTy::Enum("Position"), fill: PropFill::Variant("TopCenter") },
     PropSpec { name: "margin", ty: PropTy::Length, fill: PropFill::Pixels(0.0) },
     PropSpec { name: "keyboard", ty: PropTy::Enum("Keyboard"), fill: PropFill::Variant("OnDemand") },
@@ -300,15 +308,17 @@ static PANEL_PROPS: [PropSpec; 39] = [
     PropSpec { name: "scale", ty: PropTy::Float, fill: PropFill::Optional },
     PropSpec { name: "hover", ty: PropTy::Modifier, fill: PropFill::Optional },
     PropSpec { name: "pressed", ty: PropTy::Modifier, fill: PropFill::Optional },
+    PropSpec { name: "focused", ty: PropTy::Modifier, fill: PropFill::Optional },
     PropSpec { name: "starting", ty: PropTy::Modifier, fill: PropFill::Optional },
     PropSpec { name: "exiting", ty: PropTy::Modifier, fill: PropFill::Optional },
+    PropSpec { name: "focusable", ty: PropTy::Bool, fill: PropFill::Optional },
     PropSpec { name: "id", ty: PropTy::Str, fill: PropFill::Optional },
 ];
 
 /// The props of `Window`, in declaration order (ADR 0099): its title and app id, the required `on_close`, and the props of a
 /// `Panel` that do not place it. `width` and `height` are its first size, `min_width` and `min_height` its smallest one: the
 /// compositor decides the size after that. A window is open while it is rendered.
-static WINDOW_PROPS: [PropSpec; 35] = [
+static WINDOW_PROPS: [PropSpec; 37] = [
     PropSpec { name: "title", ty: PropTy::Str, fill: PropFill::Optional },
     PropSpec { name: "app_id", ty: PropTy::Str, fill: PropFill::Optional },
     PropSpec { name: "on_close", ty: PropTy::Handler, fill: PropFill::Required },
@@ -341,8 +351,10 @@ static WINDOW_PROPS: [PropSpec; 35] = [
     PropSpec { name: "scale", ty: PropTy::Float, fill: PropFill::Optional },
     PropSpec { name: "hover", ty: PropTy::Modifier, fill: PropFill::Optional },
     PropSpec { name: "pressed", ty: PropTy::Modifier, fill: PropFill::Optional },
+    PropSpec { name: "focused", ty: PropTy::Modifier, fill: PropFill::Optional },
     PropSpec { name: "starting", ty: PropTy::Modifier, fill: PropFill::Optional },
     PropSpec { name: "exiting", ty: PropTy::Modifier, fill: PropFill::Optional },
+    PropSpec { name: "focusable", ty: PropTy::Bool, fill: PropFill::Optional },
     PropSpec { name: "id", ty: PropTy::Str, fill: PropFill::Optional },
 ];
 

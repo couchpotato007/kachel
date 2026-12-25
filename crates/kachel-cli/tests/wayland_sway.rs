@@ -96,12 +96,17 @@ struct Sway {
 
 impl Sway {
     fn start(dir: &Path) -> Sway {
+        Sway::start_with(dir, "")
+    }
+
+    /// Starts sway with `SWAY_CONFIG` and the lines `extra` after it.
+    fn start_with(dir: &Path, extra: &str) -> Sway {
         let _ = fs::remove_dir_all(dir);
         fs::create_dir_all(dir).expect("the runtime directory is created");
         // sway refuses a runtime directory that other users can reach.
         fs::set_permissions(dir, fs::Permissions::from_mode(0o700)).expect("the runtime directory is private");
         let config = dir.join("sway.conf");
-        fs::write(&config, SWAY_CONFIG).expect("the sway configuration is written");
+        fs::write(&config, format!("{SWAY_CONFIG}{extra}")).expect("the sway configuration is written");
         let log = fs::File::create(dir.join("sway.log")).expect("the sway log is created");
         let child = Command::new("sway")
             .arg("-c")
@@ -2277,4 +2282,99 @@ fn shell_window_on(backend: &str) {
     drop(kachel);
     drop(sway);
     let _ = fs::remove_dir_all(&base);
+}
+
+/// A window with two stops, `one` and `two`: a Tab moves the focus from one to the other, and an `a` goes to the focused one. `one`
+/// records every `a` it gets in `held`, so a held key shows its repeats (#251).
+const TAB_SHELL: &str = r##"import "kachel/shell"
+
+component Bar({output})
+  state open = false
+  state seen = "none"
+  state held = ""
+  Row { height = 30px, paint = [Fill(#000000)],
+    Text { text = "open", on_click = fn() open = true end, padding = 4px, color = #ffffff, paint = [Fill(#333333)] },
+    if open then
+      Window { title = "Focus", app_id = "kachel.test", width = 200px, height = 100px, on_close = fn() open = false end,
+        Column {
+          Text { id = "one", text = "one", padding = 4px, on_click = fn() seen = "click" end,
+            on_key = fn(k)
+              if k.name == "a" then
+                seen = "one"
+                held = held .. "x"
+                true
+              else
+                false
+              end
+            end },
+          Text { id = "two", text = "two", padding = 4px, on_click = fn() seen = "click" end,
+            on_key = fn(k)
+              if k.name == "a" then
+                seen = "two"
+                true
+              else
+                false
+              end
+            end },
+        },
+      }
+    end,
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 30px}, Bar {output = o.name}) end)
+end
+"##;
+
+#[test]
+fn a_tab_moves_the_focus_in_a_window_and_a_held_key_repeats_on_sway() {
+    for tool in ["sway", "grim", "timeout", "wtype"] {
+        if !on_path(tool) {
+            eprintln!("skipped: `{tool}` is not on PATH; the Wayland test runs in the devshell (`nix develop`)");
+            return;
+        }
+    }
+    for backend in BACKENDS {
+        tab_on(backend);
+    }
+}
+
+fn tab_on(backend: &str) {
+    let base = std::env::temp_dir().join(format!("kachel-sway-{}-t{backend}", std::process::id()));
+    // The keyboard of the test repeats at a rate that is quick enough to count (#251).
+    let sway = Sway::start_with(&base.join("run"), "input * repeat_rate 25\ninput * repeat_delay 300\n");
+    let shell = base.join("main.kl");
+    fs::write(&shell, TAB_SHELL).expect("the shell is written");
+    let _kachel = spawn_debug_kachel(&sway, &base, backend, &shell);
+    let socket = base.join("inspect.sock");
+    wait_for("the bar of HEADLESS-1 to be drawn", || {
+        try_surfaces(&socket).is_some_and(|s| s.get("bar-HEADLESS-1").is_some_and(|bar| bar.get("root").is_some()))
+    });
+    let mut pointer = VirtualPointer::connect(&sway.dir, &sway.display);
+    click_at(&mut pointer, bar_button_centre(&socket, 0));
+    wait_for("the window to map", || sway_window(&sway).is_some());
+    sway.msg(&["[app_id=kachel.test] focus"]);
+
+    // The first Tab focuses `one`, which takes the `a`.
+    type_keys(&sway, &["-k", "Tab"]);
+    type_keys(&sway, &["a"]);
+    wait_for("the Tab to focus `one`, which takes the a", || bar_state(&socket, "seen").as_deref() == Some("one"));
+
+    // A held `a` repeats: `one` gets it again and again, and nothing more after the release.
+    let before = bar_state(&socket, "held").unwrap_or_default();
+    type_keys(&sway, &["-P", "a", "-s", "1200", "-p", "a"]);
+    wait_for("the held a to reach `one` at least three times", || {
+        bar_state(&socket, "held").is_some_and(|held| held.len() >= before.len() + 4)
+    });
+    let released = bar_state(&socket, "held").unwrap_or_default();
+    sleep(Duration::from_millis(300));
+    assert_eq!(bar_state(&socket, "held").unwrap_or_default(), released, "no key comes after the release");
+
+    // The second Tab focuses `two`.
+    type_keys(&sway, &["-k", "Tab"]);
+    type_keys(&sway, &["a"]);
+    wait_for("the second Tab to focus `two`, which takes the a", || {
+        bar_state(&socket, "seen").as_deref() == Some("two")
+    });
 }

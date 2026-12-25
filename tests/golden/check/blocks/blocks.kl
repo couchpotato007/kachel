@@ -52,3 +52,23 @@ component WindowHover()
   -- E0334: `on_close` is a handler, and handlers are not allowed in `hover`
   Window { on_close = fn() end, hover = { on_close = fn() end } }
 end
+
+component FocusedBlock()
+  -- accepted: `focused` is a modifier block like `hover`, and `focusable` is a prop of the element
+  Box { focusable = true, focused = { paint = [Fill(#316ac5)] }, Text { text = "x", focusable = false } }
+end
+
+component FocusableInBlock()
+  -- E0334: `focusable` is a prop of the element, and not allowed in `focused`
+  Box { focused = { focusable = true } }
+end
+
+component FocusableNotBool()
+  -- a type error: `focusable` takes a bool
+  Box { focusable = 1 }
+end
+
+component FocusedUnknown()
+  -- an unknown property in `focused` is an error, as in `hover`
+  Box { focused = { no_such_prop = 1 } }
+end

@@ -88,7 +88,7 @@ fn effect_of(node: &Node) -> Option<paint::EffectItem> {
     if let Some(shown) = &node.effect_shown {
         return Some(shown.clone());
     }
-    let state = State { hovered: node.hovered, pressed: node.pressed, ..State::default() };
+    let state = State::of(&node);
     paint::effect_item(&style::effective_props(&node.data.look, state)).cloned()
 }
 
@@ -118,16 +118,12 @@ fn with_effect(node: &Node, painter: &mut Painter, opacity: f32, body: impl FnOn
 /// The paint stack of `node` in its state (M6, ADR 0076): with a `hover` or `pressed` block, the paint of the props its
 /// active blocks lay over its own, else the stack it was built with.
 pub(crate) fn paint_of(node: &Node) -> Cow<'_, [PaintItem]> {
-    if !node
-        .data
-        .look
-        .blocks
-        .iter()
-        .any(|(kind, _)| matches!(kind, style::ModifierKind::Hover | style::ModifierKind::Pressed))
-    {
+    if !node.data.look.blocks.iter().any(|(kind, _)| {
+        matches!(kind, style::ModifierKind::Hover | style::ModifierKind::Focused | style::ModifierKind::Pressed)
+    }) {
         return Cow::Borrowed(paint::paint_slice(&node.data.look.props));
     }
-    let state = State { hovered: node.hovered, pressed: node.pressed, ..State::default() };
+    let state = State::of(&node);
     Cow::Owned(paint::of_props(&style::effective_props(&node.data.look, state)))
 }
 

@@ -103,8 +103,18 @@ pub enum BackendEvent {
     Frame(SurfaceId),
     /// A key was pressed while `surface` had the keyboard focus (#116, ADR 0071): `name` is the xkb keysym name (`Escape`,
     /// `Down`, `a`), `text` what the key produces (empty if none), and the modifiers. The shell delivers it as a `key`
-    /// request does. Releases and repeats are not reported.
-    Key { surface: SurfaceId, name: String, text: String, ctrl: bool, alt: bool, shift: bool, super_: bool },
+    /// request does. Releases are not reported. `repeat` is a key that the keyboard repeats while it is held (#251): it
+    /// reaches `on_key` and moves the focus with Tab, but does not click or dismiss.
+    Key {
+        surface: SurfaceId,
+        name: String,
+        text: String,
+        ctrl: bool,
+        alt: bool,
+        shift: bool,
+        super_: bool,
+        repeat: bool,
+    },
     /// The compositor placed the popup `surface` at (x, y), in its parent's coordinates (#119, ADR 0072 point 6). The shell
     /// reports that position from now on; the popup is not opened again.
     PopupPlaced { surface: SurfaceId, x: f32, y: f32 },
@@ -199,6 +209,13 @@ pub trait Display: SurfaceBackend {
     fn connection(&self) -> OwnedFd;
     /// Reads and handles what the display has sent, without waiting, and sends what is queued for it.
     fn pump(&mut self);
+    /// When the backend needs `woke` next without the display sending anything: the next key repeat (#251). None: the loop
+    /// waits for the display and the program only.
+    fn wake(&self) -> Option<std::time::Instant> {
+        None
+    }
+    /// Reports the key repeat that is due, at most one. The loop calls it once in each turn.
+    fn woke(&mut self) {}
 }
 
 /// The backend of a run without a display (`kachel run` with no `$WAYLAND_DISPLAY`, ADR 0032): no bar can be shown. Each

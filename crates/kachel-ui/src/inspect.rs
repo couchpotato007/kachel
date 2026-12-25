@@ -614,7 +614,7 @@ fn place(node: &Node, facts: &Facts, surface: &str, path: &str, parent: Option<&
     let effect = match &node.effect_shown {
         Some(shown) => Some(paint::effect_json(&shown.file, &shown.args, shown.margin)),
         None => {
-            let state = crate::style::State { hovered: node.hovered, pressed: node.pressed, ..Default::default() };
+            let state = crate::style::State::of(&node);
             crate::paint::effect_item(&crate::style::effective_props(&node.data.look, state))
                 .map(|item| paint::effect_json(&item.file, &item.args, item.margin))
         }
@@ -1082,8 +1082,12 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
 
     /// `key {surface, key, text?, mods?}` (#115): delivers a key press to the surface, as the keyboard would. `key` is the xkb
     /// keysym name (`Escape`, `Down`, `a`); `text` is what the key produces (default empty); `mods` is a comma list of `ctrl`,
-    /// `alt`, `shift` and `super` (E0033 for another name). The result is the path of the node that handled the key (null when
-    /// none did), the path of the focused node (null for the surface root), and the popup or panel that an `Escape` dismissed.
+    /// `alt`, `shift` and `super` (E0033 for another name). `repeat` (bool, default false) marks a key the keyboard repeats while
+    /// it is held (#251): it moves the focus with Tab and reaches `on_key`, but does not click or dismiss. The result is the path
+    /// of the node that handled the key (null when none did), the path of the focused node (null for the surface root), and the
+    /// popup or panel that an `Escape` dismissed.
+    /// A Tab that a handler may take is answered by the program first, so `focused` is the focus after it. `clicked` is the
+    /// path of the node whose `on_click` an Enter or a Space ran, when one did (#251).
     fn key(&mut self, params: &Json) -> Result<Json, RpcError> {
         self.check_revision(params)?;
         let surface = str_param(params, "surface")?;
@@ -1095,7 +1099,11 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             Some(text) => text.as_str().ok_or_else(|| invalid("`text` must be a string"))?,
             None => "",
         };
-        let mut press = KeyPress { name: name.to_string(), text: text.to_string(), ..KeyPress::default() };
+        let repeat = match params.get("repeat") {
+            Some(repeat) => repeat.as_bool().ok_or_else(|| invalid("`repeat` must be a boolean"))?,
+            None => false,
+        };
+        let mut press = KeyPress { name: name.to_string(), text: text.to_string(), repeat, ..KeyPress::default() };
         if let Some(mods) = params.get("mods") {
             let mods = mods.as_str().ok_or_else(|| invalid("`mods` must be a string"))?;
             for modifier in mods.split(',').map(str::trim).filter(|m| !m.is_empty()) {
@@ -1114,7 +1122,20 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             }
         }
         let (done, delivered) = self.input(surface, Input::Key(press))?;
-        let mut reply = json!({"handled_by": delivered.taken_by, "focused": done.focused});
+        // A Tab that waits for the program (#251): the program answers it now, and the focus is the one after its answer.
+        let focused = if done.tab {
+            self.settle_and_commit();
+            let Answer::Focused(focused) = self.ask(Question::Focused { surface: surface.to_string() }) else {
+                unreachable!("the question asks for the focus");
+            };
+            focused
+        } else {
+            done.focused
+        };
+        let mut reply = json!({"handled_by": delivered.taken_by, "focused": focused});
+        if let Some(path) = delivered.clicked {
+            reply["clicked"] = json!(path);
+        }
         if let Some(name) = done.escape.filter(|_| delivered.escaped) {
             reply["dismissed"] = json!(name);
         }

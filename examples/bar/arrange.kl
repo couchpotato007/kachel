@@ -97,6 +97,7 @@ component Screen({place, view, selected, on_press, on_drag})
     width = px(float(place.width) * view.factor), height = px(float(place.height) * view.factor),
     paint = [Fill(theme.colors.button), Border(if selected then 2px else 1px end, if selected then theme.colors.accent else theme.colors.quiet end)] ~ theme.glide,
     on_click = on_press, on_drag = on_drag,
+    focused = { paint = [Fill(theme.colors.button), Border(2px, theme.colors.text)] ~ theme.glide },
     Text { text = place.name, size = 12px, color = theme.colors.text ~ theme.glide },
     Text { text = "{place.width}×{place.height}", size = 10px, color = theme.colors.quiet ~ theme.glide },
   }
@@ -336,7 +337,8 @@ component Arrange()
           for m in monitors.off key m.name do
             Text { id = "off-{m.name}", text = m.name, size = 12px, padding = 4px, radius = 4px, color = theme.colors.text ~ theme.glide,
               opacity = if m.name == selected then 1.0 else 0.6 end ~ theme.glide, on_click = fn() select(m.name) end,
-              paint = [Border(1px, if m.name == selected then theme.colors.accent else theme.colors.quiet end)] ~ theme.glide },
+              paint = [Border(1px, if m.name == selected then theme.colors.accent else theme.colors.quiet end)] ~ theme.glide,
+              focused = { paint = [Border(2px, theme.colors.text)] ~ theme.glide } },
           end,
         }
       end,

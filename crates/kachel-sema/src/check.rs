@@ -2724,7 +2724,7 @@ impl<'a> Checker<'a> {
                 match found {
                     Some(k) if !set[k] && target.is_some() => {
                         set[k] = true;
-                        if matches!(prop_name.as_str(), "hover" | "pressed" | "starting" | "exiting")
+                        if matches!(prop_name.as_str(), "hover" | "focused" | "pressed" | "starting" | "exiting")
                             && !matches!(target, Some(ElementRef::Component(_)))
                         {
                             // A modifier block is checked entry by entry, not as one value of the prop's type (ADR

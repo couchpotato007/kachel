@@ -156,16 +156,37 @@ component Panel()
 end
 ```
 
-- Focus: a click sets the focused node to its nearest ancestor-or-self with `on_key`, or to the surface root when none has
-  one. A key starts at the focused node and bubbles up through its ancestors, and each `on_key` on the way is called until
-  one returns `true`. With nothing focused a key starts at the surface's root element.
+- Focus: a click sets the focused node to its nearest ancestor-or-self that has `on_key` or that Tab reaches, or to the
+  surface root when there is none. A key starts at the focused node and bubbles up through its ancestors, and each
+  `on_key` on the way is called until one returns `true`. With nothing focused a key starts at the surface's root element.
 - A panic in a handler stops the bubble and undoes its state writes, as a click does. A leaving node gets no key.
-- There is no text field, no Tab traversal and no IME. `kachel inspect key` sends a key headless (see the inspector guide).
+- There is no text field and no IME. Tab moves the focus (see Focus below). `kachel inspect key` sends a key headless (see the
+  inspector guide).
 - Keys on Wayland need keyboard focus, which the compositor gives (#116, ADR 0032 amendment). A bar never has it, so its
   `on_key` gets no keys there. A panel has it by its `keyboard` mode: `Exclusive` at once while open, `OnDemand` after a
   click into it, `Never` not at all. A popup has no keyboard focus of its own: a key of its parent goes to the popup that
   grabs (see Popups), so a menu that takes keys sits in a panel with `keyboard` `OnDemand` or `Exclusive`, not in a bar. The
-  focused surface gets the keys as the keyboard sends them: the layout of the user's keymap, no key repeat (M5).
+  focused surface gets the keys as the keyboard sends them: the layout of the user's keymap. A held key repeats at the
+  compositor's rate (#251); a repeat reaches `on_key` and moves Tab, but neither clicks nor dismisses.
+
+## Focus
+
+Tab and Shift+Tab move the focus from one element to the next or the previous one of the surface, in the order of the tree,
+and wrap around. They stop at every element with `on_click`; `focusable = false` takes one out, and `focusable = true` puts
+one without `on_click` in. A key goes to the `on_key` handlers first. When none takes it, Tab moves the focus, and Enter or
+Space clicks the focused element when it has `on_click`. The block `focused = { ... }` gives the look while the focus is shown: it is shown
+after Tab, Enter or Space, and a press with the pointer hides it.
+
+```kachel check
+component Form()
+  state picked = ""
+  Column {
+    Text { text = "first", on_click = fn() picked = "first" end },
+    Text { text = "second", focusable = true, focused = { color = #ffffff } },
+    Text { text = "not a stop", on_click = fn() picked = "x" end, focusable = false },
+  }
+end
+```
 
 ## Popups
 

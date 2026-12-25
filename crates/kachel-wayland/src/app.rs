@@ -2,6 +2,7 @@
 //! the pointer (ADR 0032). The handlers only record what happened; the shell applies it between two iterations of the loop
 //! (`BackendEvent`, `SurfaceBackend::take_events`).
 
+use crate::repeat::Repeat;
 use kachel_ui::{Align, BackendEvent, Placement, PointerAction, PopupDesc, SurfaceId};
 use niri_ipc::{LogicalOutput, Output};
 use smithay_client_toolkit::compositor::{CompositorHandler, CompositorState};
@@ -10,7 +11,7 @@ use smithay_client_toolkit::reexports::protocols::xdg::shell::client::xdg_positi
     Anchor, ConstraintAdjustment, Gravity,
 };
 use smithay_client_toolkit::registry::{ProvidesRegistryState, RegistryState};
-use smithay_client_toolkit::seat::keyboard::{KeyEvent, KeyboardHandler, Keysym, Modifiers, RawModifiers};
+use smithay_client_toolkit::seat::keyboard::{KeyEvent, KeyboardHandler, Keysym, Modifiers, RawModifiers, RepeatInfo};
 use smithay_client_toolkit::seat::pointer::{PointerEvent, PointerEventKind, PointerHandler};
 use smithay_client_toolkit::seat::{Capability, SeatHandler, SeatState};
 use smithay_client_toolkit::shell::wlr_layer::{LayerShell, LayerShellHandler, LayerSurface, LayerSurfaceConfigure};
@@ -20,6 +21,7 @@ use smithay_client_toolkit::shell::xdg::XdgShell;
 use smithay_client_toolkit::shell::WaylandSurface;
 use smithay_client_toolkit::{delegate_registry, registry_handlers};
 use std::collections::BTreeMap;
+use std::time::Instant;
 use wayland_client::protocol::{wl_keyboard, wl_output, wl_pointer, wl_seat, wl_surface};
 use wayland_client::{Connection, QueueHandle};
 use xkbcommon::xkb;
@@ -100,6 +102,8 @@ pub(crate) struct App {
     pub(crate) focus: Option<SurfaceId>,
     /// The modifiers of the keyboard, as the compositor last reported them.
     pub(crate) modifiers: Modifiers,
+    /// The key that the keyboard repeats while it is held (#251).
+    pub(crate) repeat: Repeat,
     pub(crate) bars: Vec<Bar>,
     /// What the handlers saw since the last `take_events`, in order.
     pub(crate) events: Vec<BackendEvent>,
@@ -358,6 +362,7 @@ impl SeatHandler for App {
                 keyboard.release();
             }
             self.focus = None;
+            self.repeat.stop();
         }
     }
 
@@ -404,6 +409,31 @@ impl App {
     fn bar_id(&self, surface: &wl_surface::WlSurface) -> Option<SurfaceId> {
         self.bars.iter().find(|bar| bar.wl_surface() == surface).map(|bar| bar.id)
     }
+
+    /// The key event of a press or a repeat on `surface`, with the modifiers the compositor last reported (#251).
+    pub(crate) fn key_event(&self, surface: SurfaceId, name: String, text: String, repeat: bool) -> BackendEvent {
+        BackendEvent::Key {
+            surface,
+            name,
+            text,
+            ctrl: self.modifiers.ctrl,
+            alt: self.modifiers.alt,
+            shift: self.modifiers.shift,
+            super_: self.modifiers.logo,
+            repeat,
+        }
+    }
+
+    /// The repeat of the held key that is due now, as a key event of the focused surface (#251).
+    pub(crate) fn due_repeat(&mut self) {
+        let Some(surface) = self.focus else {
+            return;
+        };
+        if let Some((name, text)) = self.repeat.due(Instant::now()) {
+            let key = self.key_event(surface, name, text, true);
+            self.events.push(key);
+        }
+    }
 }
 
 impl KeyboardHandler for App {
@@ -420,6 +450,7 @@ impl KeyboardHandler for App {
         // The keyboard focus goes to the surface the compositor entered, a bar or a panel of the shell; another surface takes
         // none (#125).
         self.focus = self.bar_id(surface);
+        self.repeat.stop();
         self.events.push(BackendEvent::Focus(self.focus));
     }
 
@@ -432,6 +463,7 @@ impl KeyboardHandler for App {
         _: u32,
     ) {
         self.focus = None;
+        self.repeat.stop();
         self.events.push(BackendEvent::Focus(None));
     }
 
@@ -445,25 +477,55 @@ impl KeyboardHandler for App {
     ) {
         // The serial of the key is the one a popup grabs with (#119).
         self.input_serial = Some(serial);
-        // The key goes to the focused surface; a key without a focused bar is dropped. Releases and repeats are ignored
-        // (no repeat in M5, ADR 0032 amendment).
+        // The key goes to the focused surface; a key without a focused bar is dropped. It repeats while it is held (#251).
         let Some(surface) = self.focus else {
             return;
         };
-        self.events.push(BackendEvent::Key {
-            surface,
-            name: xkb::keysym_get_name(event.keysym),
-            text: event.utf8.unwrap_or_default(),
-            ctrl: self.modifiers.ctrl,
-            alt: self.modifiers.alt,
-            shift: self.modifiers.shift,
-            super_: self.modifiers.logo,
-        });
+        let name = xkb::keysym_get_name(event.keysym);
+        let text = event.utf8.unwrap_or_default();
+        self.repeat.press(event.raw_code, event.keysym.is_modifier_key(), &name, &text, Instant::now());
+        let key = self.key_event(surface, name, text, false);
+        self.events.push(key);
     }
 
-    fn repeat_key(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_keyboard::WlKeyboard, _: u32, _: KeyEvent) {}
+    fn repeat_key(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &wl_keyboard::WlKeyboard,
+        _: u32,
+        event: KeyEvent,
+    ) {
+        // A repeat that the compositor's own timer sent: it is an event like the repeats of the loop (#251).
+        let Some(surface) = self.focus else {
+            return;
+        };
+        let key = self.key_event(surface, xkb::keysym_get_name(event.keysym), event.utf8.unwrap_or_default(), true);
+        self.events.push(key);
+    }
 
-    fn release_key(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_keyboard::WlKeyboard, _: u32, _: KeyEvent) {
+    fn release_key(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &wl_keyboard::WlKeyboard,
+        _: u32,
+        event: KeyEvent,
+    ) {
+        self.repeat.release(event.raw_code);
+    }
+
+    fn update_repeat_info(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &wl_keyboard::WlKeyboard,
+        info: RepeatInfo,
+    ) {
+        self.repeat.info(match info {
+            RepeatInfo::Repeat { rate, delay } => Some((rate.get(), delay)),
+            RepeatInfo::Disable => None,
+        });
     }
 
     fn update_modifiers(

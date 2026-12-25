@@ -372,9 +372,15 @@ fn run<B: Display>(mut side: RenderSide<B>, commands: channel::Channel<Command>,
                 Command::Stop => return,
             }
         }
+        // Once in each turn, not in `draw`: with a frame slower than the repeat, `draw` would not end while a key is held. The
+        // display is read first, so that a key released meanwhile does not repeat.
+        side.pump();
+        side.woke();
         draw(&mut side);
         out.send(side.generation(), side.take());
-        events.dispatch(None, &mut waiting).expect("the event loop dispatches");
+        // A held key repeats without the display sending anything: the loop wakes for the next repeat (#251).
+        let timeout = side.backend().wake().map(|at| at.saturating_duration_since(std::time::Instant::now()));
+        events.dispatch(timeout, &mut waiting).expect("the event loop dispatches");
     }
 }
 
