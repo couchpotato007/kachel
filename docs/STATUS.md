@@ -219,7 +219,8 @@ Rust tests `the_picker_follows_its_directory`, `the_picker_without_a_background_
 `the_remembered_choice_survives_a_restart`. #257: reviewed (the spec #246, ADR 0099 to 0101) and measured (ADR 0099
 "Measured in #257"): with the windows closed the runtime needs what it needed at the end of M11; a usual reload of `examples/bar` takes 74 to 78 ms.
 Fixed: a paste ends after 10,000 characters, a bar of a `Scroll` that is dragged while its box is empty, outdated explain
-texts and guides. Next: the acceptance of M12 by the user on niri.
+texts and guides. M12 was
+accepted by the user on niri on 2026-12-25. Next: M13 "Daily shell" (SPEC 13), not specified yet.
 
 ## M1 and M2 done
 M2 "First bar" (spec issue #16, tickets #17–#32) is done and merged into `main` (PR #33, integration branch `m2-first-bar`;
