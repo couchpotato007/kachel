@@ -221,6 +221,8 @@ pub(crate) enum Input {
     /// A click on the topmost node with a handler at the point, or on the node at the path. Never `Point::Last`.
     Click(Point),
     Pointer(PointerAction, Point),
+    /// A scroll of the wheel at the point, by the way (dx, dy) in logical pixels (ADR 0100, point 6).
+    Scroll(Point, (f32, f32)),
     Key(KeyPress),
     /// The compositor asks the window to close (ADR 0099).
     Close,
@@ -282,6 +284,8 @@ pub(crate) struct InputDone {
     pub(crate) hovered: Vec<String>,
     pub(crate) pressed: Option<String>,
     pub(crate) clicked: Option<String>,
+    /// The path of the `Scroll` that moved and its new offset, if a scroll moved one (ADR 0100, point 9).
+    pub(crate) scrolled: Option<(String, f32)>,
     /// The path of the node whose drag went on, and how it did last (ADR 0096).
     pub(crate) dragged: Option<(String, DragPhase)>,
     pub(crate) focused: Option<String>,

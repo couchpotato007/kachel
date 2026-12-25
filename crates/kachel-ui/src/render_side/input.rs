@@ -8,8 +8,8 @@ use super::{Open, PendingTab, RenderSide, SurfaceKind};
 use crate::backend::{PointerAction, SurfaceBackend, SurfaceId};
 use crate::message::{Action, BarId, DragPhase, Event, Input, InputDone, KeyPress, NodeRef, Point, ToProgram};
 use crate::render_tree::{
-    chain, contains, focus_at, focus_from, has, hit, next_stop, node_at, path_of_ident, pointed_at, pressed_at,
-    restyles, root_element, Pointer,
+    chain, contains, cut_off_on_way, focus_at, focus_from, has, hit, next_stop, node_at, path_of_ident, pointed_at,
+    pressed_at, restyles, root_element, Pointer,
 };
 use crate::tree::Birth;
 use crate::{node_id, Node};
@@ -156,6 +156,14 @@ impl<B: SurfaceBackend> RenderSide<B> {
         }
     }
 
+    /// A scroll of the wheel on the open surface `id`, at (x, y) by (dx, dy) (ADR 0100, point 6). A surface that is not open
+    /// does nothing.
+    pub(super) fn scroll_event(&mut self, id: SurfaceId, at: (f32, f32), way: (f32, f32)) {
+        if let Some(index) = self.open.iter().position(|open| open.id == id) {
+            let _ = self.scroll(index, at, way);
+        }
+    }
+
     /// The input of the inspector on the surface named `surface`, with the events it caused.
     pub(super) fn input(&mut self, surface: &str, input: Input) -> Result<InputDone, String> {
         let index = self.open_index(surface)?;
@@ -172,6 +180,17 @@ impl<B: SurfaceBackend> RenderSide<B> {
                     }
                 };
                 self.pointer(index, action, at)
+            }
+            Input::Scroll(point, way) => {
+                let at = match point {
+                    Point::At(x, y) => (x, y),
+                    Point::Node(path) => {
+                        let b = path_in(self.open[index].view.root().ok_or(NO_FRAME)?, &path)?.1.painted;
+                        (b.x + b.w / 2.0, b.y + b.h / 2.0)
+                    }
+                    Point::Last => self.open[index].view.pointer().at.ok_or(NO_FRAME)?,
+                };
+                self.scroll(index, at, way)
             }
             Input::Key(press) => self.key(index, press),
             Input::Close | Input::Resize(_) if !self.open[index].kind.is_window() => {
@@ -193,6 +212,25 @@ impl<B: SurfaceBackend> RenderSide<B> {
                 ToProgram::Event(event) => done.events.push(event),
                 other => self.out.push(other),
             }
+        }
+        Ok(done)
+    }
+
+    /// A scroll at the point `at` by `way` on the open surface at `index` (ADR 0100, points 6 and 9). The `Scroll`s there
+    /// move (`RenderTree::scroll`), and the hover is found again at the pointer's last place, unless a drag holds the
+    /// pointer. No program is asked, and no popup is dismissed.
+    fn scroll(&mut self, index: usize, at: (f32, f32), way: (f32, f32)) -> Result<InputDone, String> {
+        if self.open[index].view.root().is_none() {
+            return Err(NO_FRAME.into());
+        }
+        let scrolled = self.open[index].view.scroll(at, way);
+        let pointer = self.open[index].view.pointer().clone();
+        let mut done =
+            InputDone { scrolled, hovered: pointer.hovered, pressed: pointer.pressed, ..InputDone::default() };
+        if done.scrolled.is_some() && pointer.at.is_some() && self.open[index].drag.is_none() {
+            let moved = self.pointer(index, PointerAction::Move, pointer.at)?;
+            done.hovered = moved.hovered;
+            done.pressed = moved.pressed;
         }
         Ok(done)
     }
@@ -239,7 +277,7 @@ impl<B: SurfaceBackend> RenderSide<B> {
                 let pressed = pointer.pressed.take();
                 let node = pressed.as_deref().and_then(|path| node_at(root, path));
                 if let (Some(path), Some(node), Some((x, y))) = (pressed, node, at) {
-                    if !dragged && contains(node.painted, x, y) {
+                    if !dragged && contains(node.painted, x, y) && !cut_off_on_way(root, &path, x, y) {
                         focus = Some(focus_at(root, x, y));
                         clicked = node.data.handlers.click.then(|| named(node, &path));
                     }

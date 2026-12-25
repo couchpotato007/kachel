@@ -3009,3 +3009,192 @@ fn a_popup_in_a_scrolled_child_is_anchored_to_the_moved_place() {
     assert_eq!(popups.len(), 1);
     assert_eq!(popups[0].anchor, painted, "the popup is anchored to the moved box");
 }
+
+/// A bar whose `Column` holds a `Scroll` of four 30 px boxes in 40 px, so `a` and `b` are at the top and `c` and `d` below it.
+/// The boxes write their names into `hovered` when the pointer enters them; `a` and `b` write their drag phases into `log`.
+/// The bar shows the name and the log (ADR 0100, points 6 and 7).
+const SCROLL_PROGRAM: &str = r#"import "kachel/shell"
+
+component Bar({output})
+  state hovered = "none"
+  state log = ""
+  Column { width = 200px, height = 60px,
+    Scroll { width = 200px, height = 40px,
+      Box { width = 200px, height = 30px, paint = [Fill(#38bdf8ff)],
+        on_hover = fn(inside) if inside then hovered = "a" end end,
+        on_drag = fn(d) log = log .. " a:{d.phase}" end,
+      },
+      Box { width = 200px, height = 30px, paint = [Fill(#38bdf8ff)],
+        on_hover = fn(inside) if inside then hovered = "b" end end,
+        on_drag = fn(d) log = log .. " b:{d.phase}" end,
+      },
+      Box { width = 200px, height = 30px, paint = [Fill(#38bdf8ff)],
+        on_hover = fn(inside) if inside then hovered = "c" end end,
+      },
+      Box { width = 200px, height = 30px, paint = [Fill(#38bdf8ff)],
+        on_hover = fn(inside) if inside then hovered = "d" end end,
+      },
+    },
+    Text { text = hovered .. log },
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 60px}, Bar {output = o.name}) end)
+end
+"#;
+
+/// The first text of the bar: the hovered name and the log of `SCROLL_PROGRAM`.
+fn scroll_text<B: SurfaceBackend>(shell: &Shell<'_, '_, B>) -> String {
+    let root = shell.render.open[0].view.root().expect("a frame");
+    texts(root).into_iter().next().unwrap_or_default()
+}
+
+/// The offset of the `Scroll` of the shown tree of the bar.
+fn scroll_offset(shell: &Shell<'_, '_, Movable>) -> f32 {
+    fn find(node: &Node) -> Option<&Node> {
+        if matches!(node.data.kind, Kind::Scroll { .. }) {
+            return Some(node);
+        }
+        node.children.iter().find_map(find)
+    }
+    let root = shell.render.open[0].view.root().expect("a frame");
+    find(root).and_then(|node| node.scroll).expect("a scroll with an extent").offset
+}
+
+/// A wheel scroll draws a new frame without the program: the program does not answer, and the surface is drawn with the
+/// offset (ADR 0100, point 7).
+#[test]
+fn a_scroll_draws_a_frame_without_the_program() {
+    with_movable("scroll-frame", SCROLL_PROGRAM, |shell, queued| {
+        let bar = shell.render.open[0].id;
+        let frames = shell.render.open[0].frames;
+        queued.borrow_mut().push(BackendEvent::Scroll { surface: bar, x: 10.0, y: 5.0, dx: 0.0, dy: 20.0 });
+        shell.handle_input();
+        shell.frame();
+        assert_eq!(scroll_offset(shell), 20.0, "the scroll moved by the wheel");
+        assert_eq!(shell.render.open[0].frames, frames + 1, "the scroll is drawn as a frame of its own");
+    });
+}
+
+/// After a scroll the hover is found again at the pointer's place: the box that comes under the pointer gets its
+/// `on_hover`, and the one that left gets none (ADR 0100, point 6).
+#[test]
+fn a_scroll_moves_the_hover_to_the_box_that_comes_under_the_pointer() {
+    with_movable("scroll-hover", SCROLL_PROGRAM, |shell, queued| {
+        let bar = shell.render.open[0].id;
+        queued.borrow_mut().push(BackendEvent::Pointer { surface: bar, action: PointerAction::Move, x: 10.0, y: 35.0 });
+        shell.handle_input();
+        shell.frame();
+        assert_eq!(scroll_text(shell), "b", "the pointer is over `b`");
+        queued.borrow_mut().push(BackendEvent::Scroll { surface: bar, x: 10.0, y: 35.0, dx: 0.0, dy: 30.0 });
+        shell.handle_input();
+        shell.frame();
+        assert_eq!(scroll_offset(shell), 30.0);
+        assert_eq!(
+            scroll_text(shell),
+            "c",
+            "the box under the pointer after the scroll is `c`, and its `on_hover` ran"
+        );
+    });
+}
+
+/// A drag goes on while its area scrolls: the drag of `a` takes a move after the scroll, too (ADR 0096, ADR 0100).
+#[test]
+fn a_drag_keeps_going_while_its_area_scrolls() {
+    with_movable("scroll-drag", SCROLL_PROGRAM, |shell, queued| {
+        let bar = shell.render.open[0].id;
+        queued.borrow_mut().push(BackendEvent::Pointer { surface: bar, action: PointerAction::Down, x: 10.0, y: 5.0 });
+        queued.borrow_mut().push(BackendEvent::Pointer { surface: bar, action: PointerAction::Move, x: 10.0, y: 15.0 });
+        shell.handle_input();
+        assert!(scroll_text(shell).ends_with("a:DragStart"), "the drag has started: {}", scroll_text(shell));
+        shell.render.scroll_event(bar, (10.0, 15.0), (0.0, 10.0));
+        queued.borrow_mut().push(BackendEvent::Pointer { surface: bar, action: PointerAction::Move, x: 10.0, y: 20.0 });
+        shell.handle_input();
+        assert_eq!(scroll_offset(shell), 10.0, "the scroll moved while the drag went on");
+        assert!(scroll_text(shell).ends_with("a:DragMove"), "the drag moves after the scroll: {}", scroll_text(shell));
+    });
+}
+
+/// A bar whose `Scroll` holds two 30 px boxes in 40 px, and a popup below the second one (ADR 0100, point 5).
+const SCROLL_POPUP_PROGRAM: &str = r#"import "kachel/shell"
+
+component Bar({output})
+  Column { width = 200px, height = 60px,
+    Scroll { width = 200px, height = 40px,
+      Box { width = 200px, height = 30px, paint = [Fill(#38bdf8ff)] },
+      Box { width = 200px, height = 30px, paint = [Fill(#38bdf8ff)],
+        Popup { placement = Below, offset = 0px, width = 80px, height = 20px,
+          Box { width = 80px, height = 20px, paint = [Fill(#f59e0bff)] },
+        },
+      },
+    },
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 60px}, Bar {output = o.name}) end)
+end
+"#;
+
+/// A scroll moves a popup whose anchor it moves: the popup sits below its box, and the box moves up with the offset, so
+/// the popup moves up by the same way (ADR 0100, point 5).
+#[test]
+fn a_scroll_moves_the_popup_of_a_scrolled_box() {
+    with_movable("scroll-popup", SCROLL_POPUP_PROGRAM, |shell, queued| {
+        assert_eq!(shell.render.open.len(), 2, "the bar and its popup are open");
+        let before = shell.render.open[1].origin;
+        let bar = shell.render.open[0].id;
+        // The content is 60 px and the view 40 px: the offset is limited to 20 px.
+        queued.borrow_mut().push(BackendEvent::Scroll { surface: bar, x: 10.0, y: 35.0, dx: 0.0, dy: 20.0 });
+        shell.handle_input();
+        shell.frame();
+        assert_eq!(scroll_offset(shell), 20.0);
+        assert_eq!(shell.render.open[1].origin.1, before.1 - 20.0, "the popup moved up with its box");
+    });
+}
+
+/// A bar whose `Scroll` of 40 px holds a box of 60 px that counts its clicks in the text of the bar (ADR 0100, point 5).
+const CLICK_CUT_PROGRAM: &str = r#"import "kachel/shell"
+
+component Bar({output})
+  state clicks = 0
+  Column { width = 200px, height = 60px,
+    Scroll { width = 200px, height = 40px,
+      Box { width = 200px, height = 60px, paint = [Fill(#38bdf8ff)],
+        on_click = fn() clicks = clicks + 1 end,
+      },
+    },
+    Text { text = "{clicks}" },
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 60px}, Bar {output = o.name}) end)
+end
+"#;
+
+/// A click counts only where its node can be seen: a press in the box, and a release at a point of the box that the scroll
+/// cuts off, is no click; the same press and a release in the visible part is one (ADR 0100, point 5).
+#[test]
+fn a_release_in_the_part_a_scroll_cuts_off_is_no_click() {
+    with_movable("scroll-click", CLICK_CUT_PROGRAM, |shell, queued| {
+        let bar = shell.render.open[0].id;
+        let events = |y: f32| {
+            [PointerAction::Down, PointerAction::Up].map(|action| BackendEvent::Pointer {
+                surface: bar,
+                action,
+                x: 10.0,
+                y: if action == PointerAction::Down { 10.0 } else { y },
+            })
+        };
+        queued.borrow_mut().extend(events(50.0));
+        shell.handle_input();
+        shell.frame();
+        assert_eq!(scroll_text(shell), "0", "the release below the scroll's box is no click");
+        queued.borrow_mut().extend(events(20.0));
+        shell.handle_input();
+        shell.frame();
+        assert_eq!(scroll_text(shell), "1", "the release in the visible part is a click");
+    });
+}

@@ -276,6 +276,14 @@ impl VirtualPointer {
         self.pointer.frame();
         self.flush();
     }
+
+    /// A vertical scroll of `dy` logical pixels, positive towards the end, from a finger, which moves the pixels given.
+    fn scroll_y(&mut self, dy: f64) {
+        self.pointer.axis_source(wl_pointer::AxisSource::Finger);
+        self.pointer.axis(0, wl_pointer::Axis::VerticalScroll, dy);
+        self.pointer.frame();
+        self.flush();
+    }
 }
 
 /// Whether `name` is an executable on PATH.
@@ -1545,6 +1553,67 @@ const POINTER_WGSL: &str = "fn paint(in: Input) -> vec4f {
     return vec4f(0.0, 0.0, 1.0, 1.0);
 }
 ";
+
+/// A bar of 40 px with a `Scroll` of 40 px that holds four boxes of 30 px: its content is 120 px, so its offset is limited to 80 px.
+const SCROLL_SHELL: &str = r#"import "kachel/shell"
+
+component Bar({output})
+  Scroll { width = 200px, height = 40px, paint = [Fill(#1e293bff)],
+    Box { width = 200px, height = 30px, paint = [Fill(#38bdf8ff)] },
+    Box { width = 200px, height = 30px, paint = [Fill(#22c55eff)] },
+    Box { width = 200px, height = 30px, paint = [Fill(#f59e0bff)] },
+    Box { width = 200px, height = 30px, paint = [Fill(#ef4444ff)] },
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 40px}, Bar {output = o.name}) end)
+end
+"#;
+
+/// The offset of the first `Scroll` of the scene `node`, depth first (ADR 0100).
+fn scroll_offset(node: &Json) -> Option<f64> {
+    if let Some(offset) = node["scroll"]["offset"].as_f64() {
+        return Some(offset);
+    }
+    node["children"].as_array()?.iter().find_map(scroll_offset)
+}
+
+#[test]
+fn a_wheel_scrolls_the_scroll_under_the_pointer_on_sway() {
+    for tool in ["sway", "timeout"] {
+        if !on_path(tool) {
+            eprintln!("skipped: `{tool}` is not on PATH; the Wayland test runs in the devshell (`nix develop`)");
+            return;
+        }
+    }
+    for backend in BACKENDS {
+        wheel_scrolls_on(backend);
+    }
+}
+
+/// A wheel of the virtual pointer over the bar moves its `Scroll` by the pixels given, to its end of 80 px (ADR 0100).
+fn wheel_scrolls_on(backend: &str) {
+    let base = std::env::temp_dir().join(format!("kachel-swscroll-{}-{backend}", std::process::id()));
+    let sway = Sway::start(&base.join("run"));
+    let shell = base.join("main.kl");
+    fs::write(&shell, SCROLL_SHELL).expect("the shell is written");
+    let (socket, kachel) = run_shell(&sway, &base, backend, &shell);
+    let offset = || scroll_offset(&surfaces(&socket)["bar-HEADLESS-1"]["root"]);
+
+    let mut pointer = VirtualPointer::connect(&sway.dir, &sway.display);
+    pointer.move_to(20, 20, OUTPUT_SIZE);
+    sleep(Duration::from_millis(300));
+    pointer.scroll_y(30.0);
+    wait_for("the wheel to move the scroll by 30 px", || offset() == Some(30.0));
+    pointer.scroll_y(80.0);
+    wait_for("the scroll to stop at its end of 80 px", || offset() == Some(80.0));
+    eprintln!("{backend}: the wheel moved the scroll to 80 px");
+
+    drop(kachel);
+    drop(sway);
+    let _ = fs::remove_dir_all(&base);
+}
 
 #[test]
 fn a_pointer_move_draws_a_shader_that_reads_the_pointer_on_sway() {

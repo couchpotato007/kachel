@@ -98,6 +98,9 @@ pub enum BackendEvent {
     /// The pointer did `action` at (x, y), in logical pixels of the surface (SPEC 11.4). `x` and `y` are not used by
     /// `Leave`. The shell feeds it into the same session entry points as a `pointer` request.
     Pointer { surface: SurfaceId, action: PointerAction, x: f32, y: f32 },
+    /// The wheel or the touchpad scrolled at (x, y) on `surface`, by (dx, dy) in logical pixels, positive towards the end
+    /// (ADR 0100, point 6). The shell feeds it into the same session entry point as the `scroll` request.
+    Scroll { surface: SurfaceId, x: f32, y: f32, dx: f32, dy: f32 },
     /// A frame callback of the surface arrived: the compositor is ready for its next frame (ADR 0032). Only a backend that
     /// `paces_frames` reports these.
     Frame(SurfaceId),

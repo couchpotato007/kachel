@@ -14,6 +14,7 @@ use kachel_render::{font_system, DrawList, FontSystem, Frame, Measure, RenderErr
 
 use crate::backend::{BackendEvent, Display, PanelDesc, PopupDesc, SurfaceBackend, SurfaceDesc, SurfaceId, WindowDesc};
 use crate::frame_log::{thread_cpu_us, FrameLog};
+use crate::layout::Offsets;
 use crate::message::{BarChange, BarId, Commit, KeyPress, ToProgram, ToRender};
 use crate::motion::Motion;
 use crate::positioner;
@@ -198,6 +199,8 @@ struct CarriedSurface {
     time_origin: Option<i64>,
     /// What finds the node of a window again (ADR 0099); None for the others.
     window: Option<CarriedWindow>,
+    /// The offsets of the `Scroll`s of the surface, by identity (ADR 0100, point 10): a hot reload keeps them.
+    offsets: Offsets,
 }
 
 /// The place of a window of the last generation: its name, the name of the bar or host it is below, and the ident of its node.
@@ -428,7 +431,8 @@ impl<B: SurfaceBackend> RenderSide<B> {
                 _ => None,
             };
             let time_origin = open.view.time_origin();
-            CarriedSurface { id: open.id, desc: open.desc, frames: open.frames, time_origin, window }
+            let offsets = open.view.offsets();
+            CarriedSurface { id: open.id, desc: open.desc, frames: open.frames, time_origin, window, offsets }
         }));
         self.out.retain(ToProgram::outlives_generation);
         self.measure = Measure::default();
@@ -614,7 +618,7 @@ impl<B: SurfaceBackend> RenderSide<B> {
         let name = kept.window?.name;
         let kind = SurfaceKind::Window { parent, ident: request.ident.clone() };
         let origin = self.window_origin(&kept.desc.output, (kept.desc.width, kept.desc.height));
-        let view = self.new_view().with_time_origin(kept.time_origin);
+        let view = self.new_view().with_time_origin(kept.time_origin).with_offsets(kept.offsets);
         let mut open = Open::new(bar, kept.id, kept.desc, kind, name, origin, kept.frames, view);
         open.must_present = true;
         self.open.push(open);
@@ -659,13 +663,13 @@ impl<B: SurfaceBackend> RenderSide<B> {
             .carried
             .iter()
             .position(|c| c.desc.is_bar() && c.desc.output == desc.output && c.desc.anchor == desc.anchor);
-        let (id, frames, time_origin) = match reused {
+        let (id, frames, time_origin, offsets) = match reused {
             Some(at) => {
                 let kept = self.carried.remove(at);
-                (kept.id, kept.frames, kept.time_origin)
+                (kept.id, kept.frames, kept.time_origin, kept.offsets)
             }
             None => match self.backend.open(&desc) {
-                Ok(id) => (id, 0, None),
+                Ok(id) => (id, 0, None, Offsets::new()),
                 Err(message) => {
                     kachel_ir::logged_eprintln!("error[E0016]: {message}");
                     self.out.push(ToProgram::Refused(bar));
@@ -673,7 +677,7 @@ impl<B: SurfaceBackend> RenderSide<B> {
                 }
             },
         };
-        let view = self.new_view().with_time_origin(time_origin);
+        let view = self.new_view().with_time_origin(time_origin).with_offsets(offsets);
         // The backgrounds come first: they are below the bars.
         let behind = self.open.iter().take_while(|open| open.is_background()).count();
         let at = if desc.anchor == Anchor::All { behind } else { self.open.len() };
@@ -726,6 +730,7 @@ impl<B: SurfaceBackend> RenderSide<B> {
                 BackendEvent::Focus(surface) => self.next_focus = Some(surface),
                 BackendEvent::Outputs(outputs) => self.out.push(ToProgram::Outputs(outputs)),
                 BackendEvent::Pointer { surface, action, x, y } => self.pointer_event(surface, action, x, y),
+                BackendEvent::Scroll { surface, x, y, dx, dy } => self.scroll_event(surface, (x, y), (dx, dy)),
                 BackendEvent::Frame(surface) => self.frame_callback(surface),
                 BackendEvent::Key { surface, name, text, ctrl, alt, shift, super_, repeat } => {
                     let target = self.key_target(surface);

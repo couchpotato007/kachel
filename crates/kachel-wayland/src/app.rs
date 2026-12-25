@@ -12,7 +12,7 @@ use smithay_client_toolkit::reexports::protocols::xdg::shell::client::xdg_positi
 };
 use smithay_client_toolkit::registry::{ProvidesRegistryState, RegistryState};
 use smithay_client_toolkit::seat::keyboard::{KeyEvent, KeyboardHandler, Keysym, Modifiers, RawModifiers, RepeatInfo};
-use smithay_client_toolkit::seat::pointer::{PointerEvent, PointerEventKind, PointerHandler};
+use smithay_client_toolkit::seat::pointer::{AxisScroll, PointerEvent, PointerEventKind, PointerHandler};
 use smithay_client_toolkit::seat::{Capability, SeatHandler, SeatState};
 use smithay_client_toolkit::shell::wlr_layer::{LayerShell, LayerShellHandler, LayerSurface, LayerSurfaceConfigure};
 use smithay_client_toolkit::shell::xdg::popup::{Popup, PopupConfigure, PopupHandler};
@@ -28,6 +28,25 @@ use xkbcommon::xkb;
 
 /// `BTN_LEFT` of linux/input-event-codes.h: the button that clicks (ADR 0032).
 const BTN_LEFT: u32 = 0x110;
+
+/// The logical pixels that one notch of the wheel scrolls by (ADR 0100, point 6).
+const WHEEL_STEP: f32 = 48.0;
+
+/// The way of a scroll event in logical pixels, positive towards the end, as `(dx, dy)` (ADR 0100, point 6). Per axis, a
+/// wheel (a wheel or tilt source, or a `value120` or `discrete` step) moves `WHEEL_STEP` per notch; anything else moves
+/// by its pixels. An axis that did not move is 0.
+fn scroll_way(horizontal: &AxisScroll, vertical: &AxisScroll, source: Option<wl_pointer::AxisSource>) -> (f32, f32) {
+    let wheel = matches!(source, Some(wl_pointer::AxisSource::Wheel | wl_pointer::AxisSource::WheelTilt));
+    let along = |axis: &AxisScroll| {
+        if wheel || axis.value120 != 0 || axis.discrete != 0 {
+            let notches = if axis.value120 != 0 { axis.value120 as f32 / 120.0 } else { axis.discrete as f32 };
+            notches * WHEEL_STEP
+        } else {
+            axis.absolute as f32
+        }
+    };
+    (along(horizontal), along(vertical))
+}
 
 /// The GPU surface of a bar in the GPU renderer (ADR 0063): the surface, and the size and format it is configured for.
 pub(crate) struct GpuSurface {
@@ -379,6 +398,22 @@ impl PointerHandler for App {
     ) {
         // In order: the shell applies them in this order (ADR 0032). Other buttons and axis events are ignored.
         for event in events {
+            if let PointerEventKind::Axis { horizontal, vertical, source, .. } = &event.kind {
+                // A scroll that moves nothing (a stop) is no event. The point is the pointer's, as a press's is.
+                let (dx, dy) = scroll_way(horizontal, vertical, *source);
+                if let Some(bar) = self.bars.iter().find(|bar| bar.wl_surface() == &event.surface) {
+                    if (dx, dy) != (0.0, 0.0) {
+                        self.events.push(BackendEvent::Scroll {
+                            surface: bar.id,
+                            x: event.position.0 as f32 - bar.margin,
+                            y: event.position.1 as f32 - bar.margin,
+                            dx,
+                            dy,
+                        });
+                    }
+                }
+                continue;
+            }
             if let PointerEventKind::Press { button, serial, .. } = &event.kind {
                 if *button == BTN_LEFT {
                     self.input_serial = Some(*serial);
@@ -667,11 +702,40 @@ smithay_client_toolkit::delegate_dispatch2!(App);
 
 #[cfg(test)]
 mod tests {
-    use super::{anchor_rect, positioner_params};
+    use super::{anchor_rect, positioner_params, scroll_way, WHEEL_STEP};
     use kachel_ui::{Align, Bounds, Placement, PopupDesc, SurfaceId};
     use smithay_client_toolkit::reexports::protocols::xdg::shell::client::xdg_positioner::{
         Anchor, ConstraintAdjustment as C, Gravity,
     };
+    use smithay_client_toolkit::seat::pointer::AxisScroll;
+    use wayland_client::protocol::wl_pointer::AxisSource;
+
+    /// A wheel notch is `WHEEL_STEP` px: a `value120` of 120 is one, and so is a `discrete` step of 1.
+    #[test]
+    fn a_wheel_notch_moves_a_step_and_a_finger_moves_its_pixels() {
+        let notch = AxisScroll { value120: 120, ..Default::default() };
+        assert_eq!(scroll_way(&AxisScroll::default(), &notch, Some(AxisSource::Wheel)), (0.0, WHEEL_STEP));
+        let two = AxisScroll { value120: -240, ..Default::default() };
+        assert_eq!(
+            scroll_way(&AxisScroll::default(), &two, None),
+            (0.0, -2.0 * WHEEL_STEP),
+            "a value120 is a wheel even with no source"
+        );
+        let step = AxisScroll { discrete: 1, ..Default::default() };
+        assert_eq!(scroll_way(&step, &AxisScroll::default(), Some(AxisSource::WheelTilt)), (WHEEL_STEP, 0.0));
+        let finger = AxisScroll { absolute: 7.5, ..Default::default() };
+        assert_eq!(scroll_way(&AxisScroll::default(), &finger, Some(AxisSource::Finger)), (0.0, 7.5));
+    }
+
+    /// A stop, or a scroll that moves nothing, is (0, 0) on both axes; each axis is its own.
+    #[test]
+    fn a_stop_moves_nothing_and_the_axes_are_separate() {
+        let stop = AxisScroll { stop: true, ..Default::default() };
+        assert_eq!(scroll_way(&stop, &stop, Some(AxisSource::Finger)), (0.0, 0.0));
+        let both = AxisScroll { absolute: -3.0, ..Default::default() };
+        let wheel = AxisScroll { value120: 120, ..Default::default() };
+        assert_eq!(scroll_way(&both, &wheel, Some(AxisSource::Continuous)), (-3.0, WHEEL_STEP));
+    }
 
     fn popup(placement: Placement, align: Align) -> PopupDesc {
         PopupDesc {

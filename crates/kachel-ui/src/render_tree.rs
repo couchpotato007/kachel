@@ -182,6 +182,18 @@ impl RenderTree {
         self
     }
 
+    /// The offsets of the `Scroll`s of the tree, by identity (ADR 0100, point 10): a hot reload carries them to the new tree.
+    pub(crate) fn offsets(&self) -> Offsets {
+        self.offsets.clone()
+    }
+
+    /// Gives the tree the offsets of the `Scroll`s of the tree it replaces (ADR 0100, point 10): the first layout limits them,
+    /// and what is not there is dropped (`keep_offsets`).
+    pub(crate) fn with_offsets(mut self, offsets: Offsets) -> RenderTree {
+        self.offsets = offsets;
+        self
+    }
+
     pub(crate) fn reopened(self) -> RenderTree {
         RenderTree {
             motion: self.motion,
@@ -629,12 +641,57 @@ impl RenderTree {
         }
     }
 
-    /// Sets the offset of the `Scroll` with the identity `ident` (ADR 0100, point 2): the next frame lays it out with
-    /// it, limited to its extent. The input sets it (part c); the tests now.
-    #[cfg_attr(not(test), expect(dead_code))]
+    /// Sets the offset of the `Scroll` with the identity `ident` (ADR 0100, point 2), limited to its extent. The shown
+    /// tree moves at once (`set_painted`, no layout), so the hits, the popups' anchors and the hover are right before
+    /// the next frame; the next frame paints it.
     pub(crate) fn set_offset(&mut self, ident: &Arc<str>, offset: f32) {
-        self.offsets.insert(Arc::clone(ident), offset);
+        let mut applied = offset;
+        if let Some(root) = self.root.as_mut() {
+            if let Some(limited) = set_scroll(root, ident, offset) {
+                applied = limited;
+                set_painted(root, (1.0, 0.0, 0.0));
+            }
+        }
+        self.offsets.insert(Arc::clone(ident), applied);
         self.mark_stale();
+    }
+
+    /// Scrolls at the point (x, y) by the way `way` in logical pixels, positive towards the end (ADR 0100, point 6). The
+    /// `Scroll`s on the way from the topmost node there up to the root are asked, innermost first: the first that can
+    /// still move on its own axis in that direction takes all of it, limited to its range, and nothing goes on to the
+    /// next one. `dy` moves the vertical ones; a horizontal one takes `dy` only when `dx` is 0 and no vertical one is
+    /// under the point. A leaving `Scroll` takes nothing. Gives the path of the node that moved and its new offset.
+    pub(crate) fn scroll(&mut self, at: (f32, f32), way: (f32, f32)) -> Option<(String, f32)> {
+        let root = self.root.as_ref()?;
+        let mut found = None;
+        topmost(root, "0", at.0, at.1, &mut found);
+        let under: Vec<String> = chain(&found?);
+        let nodes: Vec<(String, &Node)> =
+            under.iter().filter_map(|path| node_at(root, path).map(|node| (path.clone(), node))).collect();
+        let vertical_under = nodes
+            .iter()
+            .any(|(_, node)| matches!(node.data.kind, Kind::Scroll { horizontal: false }) && node.scroll.is_some());
+        let target = nodes.iter().rev().find_map(|(path, node)| {
+            let (Kind::Scroll { horizontal }, Some(scroll)) = (&node.data.kind, node.scroll) else {
+                return None;
+            };
+            if node.exiting {
+                return None;
+            }
+            let along = match (horizontal, way.0 != 0.0, vertical_under) {
+                (true, true, _) => way.0,
+                (true, false, false) => way.1,
+                (true, false, true) => 0.0,
+                (false, _, _) => way.1,
+            };
+            let start = self.offsets.get(&node.ident).copied().unwrap_or(0.0);
+            let max = (scroll.content - scroll.visible).max(0.0);
+            let moves = (along > 0.0 && start < max) || (along < 0.0 && start > 0.0);
+            moves.then(|| (path.clone(), Arc::clone(&node.ident), (start + along).clamp(0.0, max)))
+        })?;
+        let (path, ident, offset) = target;
+        self.set_offset(&ident, offset);
+        Some((path, self.offsets.get(&ident).copied().unwrap_or(offset)))
     }
 
     /// Rebuilds the offsets from the shown tree (ADR 0100, point 2): the limited offset of each `Scroll` that is there,
@@ -676,6 +733,18 @@ impl RenderTree {
         self.layer = drawn.layer;
         self.texture = drawn.texture;
     }
+}
+
+/// Sets the offset of the `Scroll` with the identity `ident` in the shown tree, limited to its extent, and gives the
+/// limited offset. None when the tree has no such `Scroll`.
+fn set_scroll(node: &mut Node, ident: &str, offset: f32) -> Option<f32> {
+    if &*node.ident == ident {
+        let scroll = node.scroll.as_mut()?;
+        let limited = offset.clamp(0.0, (scroll.content - scroll.visible).max(0.0));
+        scroll.offset = limited;
+        return Some(limited);
+    }
+    node.children.iter_mut().find_map(|child| set_scroll(child, ident, offset))
 }
 
 /// The offsets of the `Scroll`s of `node`, by identity (`keep_offsets`). A leaving one keeps its offset until it is gone:
@@ -846,6 +915,16 @@ pub(crate) fn hit(node: &Node, path: &str, x: f32, y: f32, found: &mut Option<St
 /// pointer, so its children are not searched.
 fn cut_off(node: &Node, x: f32, y: f32) -> bool {
     matches!(node.data.kind, Kind::Scroll { .. }) && !contains(node.painted, x, y)
+}
+
+/// Whether the point (x, y) lies outside a `Scroll` above the node at `path` (ADR 0100, point 5): a press there does not
+/// reach the node, so its release there is no click.
+pub(crate) fn cut_off_on_way(root: &Node, path: &str, x: f32, y: f32) -> bool {
+    let chain = chain(path);
+    chain[..chain.len().saturating_sub(1)]
+        .iter()
+        .filter_map(|ancestor| node_at(root, ancestor))
+        .any(|ancestor| cut_off(ancestor, x, y))
 }
 
 pub(crate) fn contains(b: Bounds, x: f32, y: f32) -> bool {
@@ -1477,5 +1556,77 @@ mod focus_order_tests {
             let root = laid_out(&mut tree, leaving.clone());
             assert_eq!(root.scroll.expect("an extent").offset, 20.0);
         }
+    }
+
+    /// A `Scroll` of `w` x `h` px with the identity `ident` and the children `children`, horizontal or vertical.
+    fn named_scroll(ident: &str, horizontal: bool, w: f32, h: f32, children: Vec<Node>) -> Node {
+        let c = style::Computed { width: Some(w), height: Some(h), ..style::NONE };
+        let mut node = boxed(Kind::Scroll { horizontal }, Handlers::default(), c, ident);
+        node.children = children;
+        node
+    }
+
+    /// The wheel moves the innermost vertical `Scroll` under the point to its end; the event that ends it does not move
+    /// the outer one, and the next event moves the outer one (ADR 0100, point 6).
+    #[test]
+    fn a_wheel_moves_the_inner_scroll_to_its_end_and_then_the_outer_one() {
+        let mut tree = RenderTree::new(false);
+        let inner =
+            named_scroll("t", false, 100.0, 50.0, (0..3).map(|i| clicked(&format!("t/{i}"), 100.0, 30.0)).collect());
+        let outer = named_scroll("s", false, 100.0, 50.0, vec![inner, clicked("s/1", 100.0, 30.0)]);
+        laid_out(&mut tree, outer);
+        let at = (5.0, 10.0);
+        assert_eq!(tree.scroll(at, (0.0, 30.0)), Some(("0/0".to_string(), 30.0)), "the inner one moves first");
+        assert_eq!(tree.scroll(at, (0.0, 30.0)), Some(("0/0".to_string(), 40.0)), "the inner one stops at its end");
+        assert_eq!(
+            tree.offsets.get("s").copied(),
+            Some(0.0),
+            "the event that ends the inner one does not move the outer"
+        );
+        assert_eq!(
+            tree.scroll(at, (0.0, 30.0)),
+            Some(("0".to_string(), 30.0)),
+            "the outer one moves when the inner cannot"
+        );
+        assert_eq!(tree.scroll(at, (0.0, 30.0)), None, "nothing moves at the end of both");
+    }
+
+    /// A horizontal `Scroll` in a vertical one takes `dx`; the vertical one does not move.
+    #[test]
+    fn a_horizontal_scroll_takes_dx_and_leaves_the_vertical_one() {
+        let mut tree = RenderTree::new(false);
+        let row =
+            named_scroll("h", true, 100.0, 30.0, (0..4).map(|i| clicked(&format!("h/{i}"), 30.0, 30.0)).collect());
+        let outer = named_scroll("s", false, 100.0, 50.0, vec![row, clicked("s/1", 100.0, 30.0)]);
+        laid_out(&mut tree, outer);
+        assert_eq!(tree.scroll((5.0, 5.0), (15.0, 0.0)), Some(("0/0".to_string(), 15.0)));
+        assert_eq!(tree.offsets.get("s").copied(), Some(0.0));
+    }
+
+    /// A wheel over a horizontal `Scroll` with no vertical one under the point moves it by `dy`.
+    #[test]
+    fn a_wheel_over_a_horizontal_scroll_moves_it() {
+        let mut tree = RenderTree::new(false);
+        let row =
+            named_scroll("h", true, 100.0, 30.0, (0..4).map(|i| clicked(&format!("h/{i}"), 30.0, 30.0)).collect());
+        laid_out(&mut tree, row);
+        assert_eq!(tree.scroll((5.0, 5.0), (0.0, 15.0)), Some(("0".to_string(), 15.0)));
+    }
+
+    /// Two events in one turn add up: the second starts from the offset the first one set.
+    #[test]
+    fn two_events_in_one_turn_add_up() {
+        let mut tree = RenderTree::new(false);
+        laid_out(&mut tree, scroll((0..3).map(|i| clicked(&format!("s/{i}"), 100.0, 30.0)).collect()));
+        tree.scroll((5.0, 5.0), (0.0, 15.0));
+        assert_eq!(tree.scroll((5.0, 5.0), (0.0, 15.0)), Some(("0".to_string(), 30.0)));
+    }
+
+    /// Nothing under the point is a `Scroll`: nothing moves.
+    #[test]
+    fn no_scroll_under_the_point_moves_nothing() {
+        let mut tree = RenderTree::new(false);
+        laid_out(&mut tree, clicked("b", 100.0, 30.0));
+        assert_eq!(tree.scroll((5.0, 5.0), (0.0, 15.0)), None);
     }
 }

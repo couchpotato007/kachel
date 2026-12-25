@@ -663,6 +663,56 @@ fn a_bar_is_reused_across_a_reload(backend: &str) {
     assert!(shell.frames() > before, "the bar was reopened: its frame count went on from {before}");
 }
 
+/// A bar whose root is a `Scroll` of 40 px with `boxes` boxes of 30 px in `colour`: the content is 30 px times `boxes` long.
+fn scroll_bar(boxes: usize, colour: &str) -> String {
+    let items: String = (0..boxes)
+        .map(|_| format!("      Box {{ width = 100px, height = 30px, paint = [Fill({colour})] }},\n"))
+        .collect();
+    format!(
+        r#"import "kachel/shell"
+
+component Bar()
+  Scroll {{ width = 100px, height = 40px,
+{items}  }}
+end
+
+pub fn main()
+  shell.bar({{output = "HEADLESS-1", anchor = Top, height = 40px}}, Bar {{}})
+end
+"#
+    )
+}
+
+/// The `scroll` of the first node of `node` that has one, in the order of the children (ADR 0100): its extent and offset.
+fn find_scroll(node: &Json) -> Json {
+    if let Some(scroll) = node.get("scroll") {
+        return scroll.clone();
+    }
+    let children = node["children"].as_array().map_or(&[][..], Vec::as_slice);
+    children.iter().map(find_scroll).find(|scroll| !scroll.is_null()).unwrap_or(Json::Null)
+}
+
+/// A scroll keeps its offset across a reload (ADR 0100, point 10): the offset of the `Scroll` of the bar stays with the same
+/// content, and is limited again when the new content is shorter.
+fn a_scroll_keeps_its_offset_across_a_reload_and_is_limited_by_shorter_content(backend: &str) {
+    let dir = scratch("scroll_reload", backend);
+    let shell = Shell::start(&dir, &scroll_bar(6, "#38bdf8ff"), backend);
+    // Six boxes are 180 px long and the view 40 px: the offset is limited to 140 px, and 60 px are asked.
+    let moved = shell.call("scroll", json!({"surface": "bar-HEADLESS-1", "x": 10, "y": 10, "dy": 60}));
+    assert_eq!(moved["scrolled"]["offset"], json!(60.0), "{backend}: the wheel moved the scroll: {moved}");
+
+    shell.reload_after(&scroll_bar(6, "#22c55eff"));
+    let offset = |shell: &Shell| {
+        let tree = shell.call("tree", json!({}));
+        find_scroll(&tree["surfaces"]["bar-HEADLESS-1"]["root"])["offset"].clone()
+    };
+    assert_eq!(offset(&shell), json!(60.0), "{backend}: the same content keeps the offset");
+
+    // Three boxes are 90 px long: the offset is limited to 50 px by the new layout.
+    shell.reload_after(&scroll_bar(3, "#22c55eff"));
+    assert_eq!(offset(&shell), json!(50.0), "{backend}: shorter content limits the offset");
+}
+
 /// Windows of a bar (`bar_body`) and of `shell.window` (`host_body`), in the column of a component each.
 fn windows_shell(bar_body: &str, host_body: &str) -> String {
     let body = format!(
@@ -1693,6 +1743,7 @@ on_both_backends!(
     a_reload_to_no_surface_keeps_the_socket,
     no_reload_keeps_the_running_version,
     a_bar_is_reused_across_a_reload,
+    a_scroll_keeps_its_offset_across_a_reload_and_is_limited_by_shorter_content,
     a_window_keeps_its_surface_its_size_and_its_state_across_a_reload,
     a_state_survives_an_edit_elsewhere,
     a_state_is_reset_when_its_type_changes,
