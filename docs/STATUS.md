@@ -190,7 +190,8 @@ programs were discussed and put off without a milestone (SPEC 14). "Daily shell"
 of the three ADRs are proposed by Claude, for review. Tickets #247-#257 (M12-01 to
 M12-11, milestone M12, native "blocked by" dependencies), integration branch `m12-windows`, strictly one after another.
 #247 done: the element `Window` headless (ADR 0099 "Settled in #247"): scene kind `window`, inspector method `window` (`close`, `resize`, E0042),
-goldens `inspect/windows`, `windows_motion`, `windows_panic`. The Wayland backend refuses windows (W0014) until #248. Next: #248.
+goldens `inspect/windows`, `windows_motion`, `windows_panic`. #248 done: windows on Wayland as `xdg_toplevel` (sway test `a_window_is_sized_closed_and_focused_by_sway`), and a window demo in
+`examples/bar` (the small square after the drag knob). Open for the user: the first size on niri (ADR 0099 "Settled in #248"). Next: #249.
 
 ## M1 and M2 done
 M2 "First bar" (spec issue #16, tickets #17–#32) is done and merged into `main` (PR #33, integration branch `m2-first-bar`;

@@ -9,13 +9,14 @@ use smithay_client_toolkit::output::{OutputHandler, OutputInfo, OutputState};
 use smithay_client_toolkit::reexports::protocols::xdg::shell::client::xdg_positioner::{
     Anchor, ConstraintAdjustment, Gravity,
 };
-use smithay_client_toolkit::reexports::protocols::xdg::shell::client::xdg_wm_base::XdgWmBase;
 use smithay_client_toolkit::registry::{ProvidesRegistryState, RegistryState};
 use smithay_client_toolkit::seat::keyboard::{KeyEvent, KeyboardHandler, Keysym, Modifiers, RawModifiers};
 use smithay_client_toolkit::seat::pointer::{PointerEvent, PointerEventKind, PointerHandler};
 use smithay_client_toolkit::seat::{Capability, SeatHandler, SeatState};
 use smithay_client_toolkit::shell::wlr_layer::{LayerShell, LayerShellHandler, LayerSurface, LayerSurfaceConfigure};
 use smithay_client_toolkit::shell::xdg::popup::{Popup, PopupConfigure, PopupHandler};
+use smithay_client_toolkit::shell::xdg::window::{Window, WindowConfigure, WindowHandler};
+use smithay_client_toolkit::shell::xdg::XdgShell;
 use smithay_client_toolkit::shell::WaylandSurface;
 use smithay_client_toolkit::{delegate_registry, registry_handlers};
 use std::collections::BTreeMap;
@@ -33,8 +34,8 @@ pub(crate) struct GpuSurface {
     pub(crate) format: wgpu::TextureFormat,
 }
 
-/// What a surface of the backend is (ADR 0032, ADR 0073, #119): a layer surface (a bar or a panel) on an output, or an
-/// `xdg_popup` of another surface.
+/// What a surface of the backend is (ADR 0032, ADR 0073, #119, ADR 0099): a layer surface (a bar or a panel) on an output, an
+/// `xdg_popup` of another surface, or an `xdg_toplevel`.
 pub(crate) enum Role {
     Layer(LayerSurface),
     /// The popup, and whether it holds a grab: its parent is grabbed too, and the seat's serial was there when it opened.
@@ -42,9 +43,16 @@ pub(crate) enum Role {
         popup: Popup,
         grabbed: bool,
     },
+    /// The window, the size it takes where the compositor leaves it open (the first one, then the last it had while it was
+    /// neither tiled nor maximized), and the scale the compositor wants it at, once it told one.
+    Window {
+        window: Window,
+        own_size: (f32, f32),
+        scale: Option<i32>,
+    },
 }
 
-/// A surface of the backend with the state of its frames. The name is historical: it holds a bar, a panel or a popup.
+/// A surface of the backend with the state of its frames. The name is historical: it holds a bar, a panel, a popup or a window.
 pub(crate) struct Bar {
     /// The GPU surface, if the bar is drawn by the GPU. It is the first field: it is dropped before the role's surface.
     pub(crate) gpu: Option<GpuSurface>,
@@ -79,8 +87,8 @@ pub(crate) struct App {
     pub(crate) seat_state: SeatState,
     pub(crate) compositor: CompositorState,
     pub(crate) layer_shell: LayerShell,
-    /// The `xdg_wm_base` of the compositor, if it has one: popups need it (#119).
-    pub(crate) xdg_wm_base: Option<XdgWmBase>,
+    /// The `xdg_wm_base` of the compositor, if it has one, with its decorations: popups (#119) and windows need it.
+    pub(crate) xdg_shell: Option<XdgShell>,
     /// The seat, for the grab of a popup (#119).
     pub(crate) seat: Option<wl_seat::WlSeat>,
     /// The serial of the last left-button press or key press: a popup takes its grab with it (#119).
@@ -103,12 +111,18 @@ impl Bar {
         match &self.role {
             Role::Layer(layer) => layer.wl_surface(),
             Role::Popup { popup, .. } => popup.wl_surface(),
+            Role::Window { window, .. } => window.wl_surface(),
         }
     }
 
     /// Whether the surface is the layer surface `layer`.
     fn is_layer(&self, layer: &LayerSurface) -> bool {
         matches!(&self.role, Role::Layer(own) if own.wl_surface() == layer.wl_surface())
+    }
+
+    /// Whether the surface is the window `window`.
+    fn is_window(&self, window: &Window) -> bool {
+        matches!(&self.role, Role::Window { window: own, .. } if own == window)
     }
 
     /// Whether the surface is the popup `popup`.
@@ -196,8 +210,21 @@ fn transform(t: wl_output::Transform) -> niri_ipc::Transform {
 }
 
 impl CompositorHandler for App {
-    fn scale_factor_changed(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_surface::WlSurface, _: i32) {
-        // The scale of a surface follows its output, which `OutputHandler` reports (ADR 0032).
+    fn scale_factor_changed(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        surface: &wl_surface::WlSurface,
+        factor: i32,
+    ) {
+        // The scale of a layer surface follows its output, which `OutputHandler` reports (ADR 0032). A window can be on any
+        // output, so it is drawn at the scale the compositor asks for here (ADR 0099).
+        if let Some(bar) = self.bars.iter_mut().find(|bar| bar.wl_surface() == surface) {
+            if let Role::Window { scale, .. } = &mut bar.role {
+                *scale = Some(factor.max(1));
+                self.events.push(BackendEvent::Resized(bar.id));
+            }
+        }
     }
 
     fn transform_changed(
@@ -450,6 +477,43 @@ impl KeyboardHandler for App {
         _: u32,
     ) {
         self.modifiers = modifiers;
+    }
+}
+
+impl WindowHandler for App {
+    fn request_close(&mut self, _: &Connection, _: &QueueHandle<Self>, window: &Window) {
+        if let Some(bar) = self.bars.iter().find(|bar| bar.is_window(window)) {
+            self.events.push(BackendEvent::CloseRequested(bar.id));
+        }
+    }
+
+    fn configure(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        window: &Window,
+        configure: WindowConfigure,
+        _: u32,
+    ) {
+        let Some(bar) = self.bars.iter_mut().find(|bar| bar.is_window(window)) else {
+            return;
+        };
+        let Role::Window { own_size, .. } = &mut bar.role else {
+            return;
+        };
+        let (width, height) = configure.new_size;
+        let size = (
+            width.map_or(own_size.0, |width| width.get() as f32),
+            height.map_or(own_size.1, |height| height.get() as f32),
+        );
+        if !(configure.is_tiled() || configure.is_maximized() || configure.is_fullscreen()) {
+            *own_size = size;
+        }
+        // A configure that only changes the state, such as the focus, needs no frame.
+        let changed = std::mem::replace(&mut bar.size, size) != size;
+        if !std::mem::replace(&mut bar.configured, true) || changed {
+            self.events.push(BackendEvent::Resized(bar.id));
+        }
     }
 }
 

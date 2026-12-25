@@ -68,3 +68,12 @@ drag_up: inspect --socket {socket} pointer surface=bar-DP-1 action=up
 drag_back: advance 1000ms
 drag_back_tree: inspect --socket {socket} --json tree surface=bar-DP-1
 drag_leave: inspect --socket {socket} pointer surface=bar-DP-1 action=leave
+# The window demo (M12, ADR 0099): a click on the square opens an ordinary window with the time in its middle, also after a resize; the
+# compositor's close command closes it.
+win_click: inspect --socket {socket} click surface=bar-DP-1 node=#window-demo
+win_settle: settle
+win_resize: inspect --socket {socket} window surface=window-1 action=resize width=500 height=300
+win_tree: inspect --socket {socket} --json tree surface=window-1
+win_close: inspect --socket {socket} --json window surface=window-1 action=close
+win_gone: settle
+win_gone_tree: inspect --socket {socket} --json tree

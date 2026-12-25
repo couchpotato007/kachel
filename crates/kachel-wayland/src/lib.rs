@@ -1,4 +1,5 @@
-//! The Wayland surface backend (SPEC 10.5, 10.6, ADR 0032): each bar is a layer-shell surface on its output. The GPU draws
+//! The Wayland surface backend (SPEC 10.5, 10.6, ADR 0032): each bar is a layer-shell surface on its output, each window an
+//! `xdg_toplevel` (ADR 0099). The GPU draws
 //! each bar onto a `wgpu` surface on the same display (ADR 0063). Frames are paced by the frame callback; the backend
 //! lives on the render thread (ADR 0078), whose loop waits for the connection, so an idle shell does not wake up. The
 //! client is wayland-client with sctk; the GPU path shares the connection's `wl_display`, so libwayland is needed (the devshell
@@ -14,10 +15,11 @@ use std::os::fd::{AsFd, OwnedFd};
 use app::{anchor_rect, positioner_params, App, Bar, GpuSurface, Role};
 use kachel_ir::Anchor;
 use kachel_render::{with_gpu, DrawList, FontSystem, Gpu, RenderError};
-use kachel_ui::{BackendEvent, Display, Keyboard, PopupDesc, Position, SurfaceBackend, SurfaceDesc, SurfaceId};
+use kachel_ui::{
+    BackendEvent, Display, Keyboard, PopupDesc, Position, SurfaceBackend, SurfaceDesc, SurfaceId, WindowDesc,
+};
 use niri_ipc::Output;
 use smithay_client_toolkit::compositor::{CompositorState, FrameCallbackData, Region};
-use smithay_client_toolkit::globals::GlobalData;
 use smithay_client_toolkit::output::OutputState;
 use smithay_client_toolkit::reexports::protocols::xdg::shell::client::xdg_wm_base::XdgWmBase;
 use smithay_client_toolkit::registry::RegistryState;
@@ -28,7 +30,8 @@ use smithay_client_toolkit::shell::wlr_layer::{
     Anchor as EdgeAnchor, KeyboardInteractivity, Layer, LayerShell, LayerSurface,
 };
 use smithay_client_toolkit::shell::xdg::popup::Popup;
-use smithay_client_toolkit::shell::xdg::XdgPositioner;
+use smithay_client_toolkit::shell::xdg::window::{Window, WindowDecorations};
+use smithay_client_toolkit::shell::xdg::{XdgPositioner, XdgShell, XdgSurface};
 use smithay_client_toolkit::shell::WaylandSurface;
 use wayland_client::globals::registry_queue_init;
 use wayland_client::protocol::wl_surface;
@@ -189,7 +192,7 @@ impl WaylandBackend {
             seat_state: SeatState::new(&globals, &qh),
             compositor,
             layer_shell,
-            xdg_wm_base: globals.bind::<XdgWmBase, _, _>(&qh, 1..=6, GlobalData).ok(),
+            xdg_shell: XdgShell::bind(&globals, &qh).ok(),
             seat: None,
             input_serial: None,
             pointer: None,
@@ -242,8 +245,8 @@ impl SurfaceBackend for WaylandBackend {
         if let Some(popup) = &desc.popup {
             return self.open_popup(desc, popup);
         }
-        if desc.window.is_some() {
-            return Err("windows are not shown on Wayland yet (#248)".into());
+        if let Some(window) = &desc.window {
+            return self.open_window(desc, window);
         }
         let client = &mut self.client;
         let Some(output) = client.app.output_named(&desc.output) else {
@@ -287,6 +290,12 @@ impl SurfaceBackend for WaylandBackend {
         let Some(bar) = client.app.bars.iter_mut().find(|bar| bar.id == id) else {
             return false;
         };
+        // A window keeps the size the compositor gave it (ADR 0099). All of this is sent with the next frame.
+        if let (Role::Window { window, .. }, Some(shown)) = (&bar.role, &desc.window) {
+            describe(window, shown);
+            bar.wl_surface().set_buffer_scale(buffer_scale(desc.scale));
+            return true;
+        }
         // A bar or a background follows its output: the compositor gives its size with a configure. The scale is sent
         // with the next frame, whose buffer has it: the last buffer need not be a multiple of it.
         if desc.panel.is_none() {
@@ -329,6 +338,13 @@ impl SurfaceBackend for WaylandBackend {
     fn ready(&self, id: SurfaceId) -> Option<(f32, f32)> {
         let bar = self.client.app.bars.iter().find(|bar| bar.id == id)?;
         (bar.configured && !bar.frame_pending && !bar.closed).then_some(bar.size)
+    }
+
+    fn window_scale(&self, id: SurfaceId) -> Option<f32> {
+        match self.client.app.bars.iter().find(|bar| bar.id == id)?.role {
+            Role::Window { scale, .. } => scale.map(|scale| scale as f32),
+            _ => None,
+        }
     }
 
     fn present(&mut self, id: SurfaceId, list: &DrawList, fonts: &mut FontSystem) -> Result<bool, RenderError> {
@@ -408,14 +424,48 @@ impl WaylandBackend {
 }
 
 impl WaylandBackend {
-    /// Opens a popup as an `xdg_popup` (#119): its parent is the layer surface it is anchored to, or the popup it is a popup
-    /// of. The positioner comes from the desc (`positioner_params`). The popup takes its grab, with the serial of the last
+    /// Opens a window as an `xdg_toplevel` (ADR 0099), and asks for the decorations of the compositor where it offers them. Its
+    /// first configure gives its size, or leaves it to the size of `desc`. Without an `xdg_wm_base` the window is refused.
+    fn open_window(&mut self, desc: &SurfaceDesc, shown: &WindowDesc) -> Result<SurfaceId, String> {
+        let Client { conn, queue, app, next } = &mut self.client;
+        let qh = queue.handle();
+        let Some(shell) = app.xdg_shell.as_ref() else {
+            return Err("the compositor has no xdg_wm_base: windows cannot be shown".to_string());
+        };
+        // The surface starts at the scale of its bar's output: the client is told when the compositor wants another one.
+        let scale = buffer_scale(desc.scale);
+        let surface = app.compositor.create_surface_with_data(&qh, None, scale, ());
+        surface.set_buffer_scale(scale);
+        let window = shell.create_window(surface, WindowDecorations::RequestServer, &qh);
+        describe(&window, shown);
+        window.commit();
+        *next += 1;
+        let id = SurfaceId(*next);
+        let size = (desc.width, desc.height);
+        app.bars.push(Bar {
+            gpu: None,
+            id,
+            role: Role::Window { window, own_size: size, scale: None },
+            size,
+            margin: 0.0,
+            windowed: false,
+            asked: (0, 0),
+            configured: false,
+            frame_pending: false,
+            closed: false,
+        });
+        let _ = conn.flush();
+        Ok(id)
+    }
+
+    /// Opens a popup as an `xdg_popup` (#119): its parent is the layer surface it is anchored to, or the window or the popup it
+    /// is a popup of. The positioner comes from the desc (`positioner_params`). The popup takes its grab, with the serial of the last
     /// press or key, when it asks for one and every popup above it is grabbed (ADR 0072 point 8). The grab is requested
     /// before the first commit. Without an `xdg_wm_base` the popup is refused.
     fn open_popup(&mut self, desc: &SurfaceDesc, popup: &PopupDesc) -> Result<SurfaceId, String> {
         let Client { conn, queue, app, next } = &mut self.client;
         let qh = queue.handle();
-        let Some(xdg) = app.xdg_wm_base.as_ref() else {
+        let Some(xdg) = app.xdg_shell.as_ref().map(XdgShell::xdg_wm_base) else {
             return Err("the compositor has no xdg_wm_base: popups cannot be shown".to_string());
         };
         let (wm5, wm6) = (
@@ -426,7 +476,7 @@ impl WaylandBackend {
             return Err("the parent of the popup is not open".to_string());
         };
         let parent_grabbed = match &parent.role {
-            Role::Layer(_) => true,
+            Role::Layer(_) | Role::Window { .. } => true,
             Role::Popup { grabbed, .. } => *grabbed,
         };
         let surface = app.compositor.create_surface(&qh);
@@ -439,6 +489,10 @@ impl WaylandBackend {
                     .map_err(|e| format!("the popup cannot be made: {e}"))?;
                 layer.get_popup(made.xdg_popup());
                 made
+            }
+            Role::Window { window, .. } => {
+                Popup::from_surface(Some(window.xdg_surface()), &positioner, &qh, surface, &wm5)
+                    .map_err(|e| format!("the popup cannot be made: {e}"))?
             }
             Role::Popup { popup: outer, .. } => {
                 Popup::from_surface(Some(outer.xdg_surface()), &positioner, &qh, surface, &wm5)
@@ -479,7 +533,7 @@ impl WaylandBackend {
     /// the reposition comes.
     fn reposition(&mut self, id: SurfaceId, desc: &SurfaceDesc, popup: &PopupDesc) -> bool {
         let Client { conn, app, next, .. } = &mut self.client;
-        let Some(xdg) = app.xdg_wm_base.as_ref() else {
+        let Some(xdg) = app.xdg_shell.as_ref().map(XdgShell::xdg_wm_base) else {
             return false;
         };
         if xdg.version() < 3 {
@@ -511,6 +565,14 @@ impl WaylandBackend {
         let _ = conn.flush();
         true
     }
+}
+
+/// Tells the compositor the title, the app id and the smallest size of `window` (ADR 0099); the last takes a commit.
+fn describe(window: &Window, shown: &WindowDesc) {
+    window.set_title(shown.title.clone());
+    window.set_app_id(shown.app_id.clone());
+    let (width, height) = shown.min;
+    window.set_min_size(Some((width.ceil() as u32, height.ceil() as u32)));
 }
 
 /// Sets the window geometry and the input region of a popup's surface for its margin `m` (ADR 0083, point 3): the

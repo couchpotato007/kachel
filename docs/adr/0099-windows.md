@@ -42,6 +42,16 @@ per part, with several programs in a project, shared state between them and supe
 - **The inspector** has one method `window` with `action` `close` or `resize`, also for `record`. `resize` is refused on a display
   (E0042).
 
+### Settled in #248 (proposed by Claude, for review)
+- **The size on a display:** where the compositor leaves it open, a window takes its own size: the first one, then the last one it had
+  while it was neither tiled nor maximized. A size below the smallest one is followed too: sway's `resize` command gives such a size.
+- **niri** gives a tiled window its column width and height, so `width` and `height` count only for a floating window, or with
+  `default-column-width {}`. The guide shows the window rule. Not yet confirmed on niri by the user.
+- **The decorations** are asked of the compositor. One that draws none leaves the window without; Kachel draws no title bar.
+- **The scale** is the one the compositor wants for the window's own surface, not that of the output its bar is on, so a window that is
+  moved to another output is drawn again at that output's scale.
+- **A compositor without `xdg_wm_base`** shows no window: W0014, as for a popup.
+
 ## Alternatives
 - **A thread per window:** helps against a handler that hangs, but reference counts are not atomic (ADR 0004), and a crash still ends all.
 - **A process per window or part:** contains crashes too. It needs a second program, state shared as data, supervision, and a GPU connection

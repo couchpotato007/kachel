@@ -330,7 +330,8 @@ end
   returns stops the bar too.
 - Each window is named `window-N`, counted from 1 per run. Its scene has `kind` `window`, `parent`, `output`, `title`, `app_id`
   and `min_size`, and no position, which a compositor tells nobody. The inspector's `window` asks it to close and resizes it.
-- The Wayland backend refuses windows with W0014 until #248; they are shown headless.
+- On Wayland it is an `xdg_toplevel`. niri and sway tile it like any window: to have it float at its first size, match its app id in a
+  window rule (niri: `window-rule { match app-id="^my-shell.notes$"; open-floating true }`).
 
 The sample shell `examples/bar` (a bar per output with workspaces and a clock) is the reference for a shell project;
 `kachel check examples/bar` is clean.
