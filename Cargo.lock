@@ -1109,6 +1109,7 @@ dependencies = [
  "libloading",
  "png",
  "pollster",
+ "unicode-segmentation",
  "wgpu",
 ]
 
@@ -1174,6 +1175,7 @@ dependencies = [
  "png",
  "serde_json",
  "taffy",
+ "unicode-segmentation",
 ]
 
 [[package]]
@@ -1185,6 +1187,7 @@ dependencies = [
  "kachel-render",
  "kachel-ui",
  "niri-ipc",
+ "rustix",
  "smithay-client-toolkit",
  "wayland-backend",
  "wayland-client",

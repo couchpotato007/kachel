@@ -26,6 +26,15 @@ pub struct SurfaceDesc {
     pub popup: Option<PopupDesc>,
     /// The panel this surface shows, or None (#120).
     pub panel: Option<PanelDesc>,
+    /// The window this surface shows, or None (ADR 0099).
+    pub window: Option<WindowDesc>,
+}
+
+impl SurfaceDesc {
+    /// Whether the surface is a bar or a background: no popup, panel or window, and not the element of `shell.window`.
+    pub fn is_bar(&self) -> bool {
+        self.anchor != Anchor::Nowhere && self.popup.is_none() && self.panel.is_none() && self.window.is_none()
+    }
 }
 
 /// Where a popup surface sits (#118): its parent surface, and the top left corner of the popup in the parent's coordinates.
@@ -59,6 +68,15 @@ pub struct PanelDesc {
     pub height: Option<f32>,
 }
 
+/// What a window tells the compositor (ADR 0099). The `width` and `height` of its `SurfaceDesc` are its first size when it is
+/// opened, and the size it has after that. `min` is its smallest size, 0 where it has none.
+#[derive(Debug, Clone, PartialEq)]
+pub struct WindowDesc {
+    pub title: String,
+    pub app_id: String,
+    pub min: (f32, f32),
+}
+
 /// A pointer action on a surface (SPEC 11.4): the `action` of a `pointer` request and of `BackendEvent::Pointer`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PointerAction {
@@ -72,6 +90,16 @@ pub enum PointerAction {
     Leave,
 }
 
+/// What a paste of the clipboard gives (ADR 0101, #255, point 10): the text now, or `Later` the number under which the
+/// backend reports it as `BackendEvent::Pasted`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Paste {
+    /// The text of the clipboard, or None when it holds none.
+    Now(Option<String>),
+    /// The text comes later, as `BackendEvent::Pasted` with this number.
+    Later(u64),
+}
+
 /// What a backend reports between two iterations of the loop, in order (ADR 0032). The shell applies it.
 #[derive(Debug)]
 pub enum BackendEvent {
@@ -80,13 +108,26 @@ pub enum BackendEvent {
     /// The pointer did `action` at (x, y), in logical pixels of the surface (SPEC 11.4). `x` and `y` are not used by
     /// `Leave`. The shell feeds it into the same session entry points as a `pointer` request.
     Pointer { surface: SurfaceId, action: PointerAction, x: f32, y: f32 },
+    /// The wheel or the touchpad scrolled at (x, y) on `surface`, by (dx, dy) in logical pixels, positive towards the end
+    /// (ADR 0100, point 6). The shell feeds it into the same session entry point as the `scroll` request.
+    Scroll { surface: SurfaceId, x: f32, y: f32, dx: f32, dy: f32 },
     /// A frame callback of the surface arrived: the compositor is ready for its next frame (ADR 0032). Only a backend that
     /// `paces_frames` reports these.
     Frame(SurfaceId),
     /// A key was pressed while `surface` had the keyboard focus (#116, ADR 0071): `name` is the xkb keysym name (`Escape`,
     /// `Down`, `a`), `text` what the key produces (empty if none), and the modifiers. The shell delivers it as a `key`
-    /// request does. Releases and repeats are not reported.
-    Key { surface: SurfaceId, name: String, text: String, ctrl: bool, alt: bool, shift: bool, super_: bool },
+    /// request does. Releases are not reported. `repeat` is a key that the keyboard repeats while it is held (#251): it
+    /// reaches `on_key` and moves the focus with Tab, but does not click or dismiss.
+    Key {
+        surface: SurfaceId,
+        name: String,
+        text: String,
+        ctrl: bool,
+        alt: bool,
+        shift: bool,
+        super_: bool,
+        repeat: bool,
+    },
     /// The compositor placed the popup `surface` at (x, y), in its parent's coordinates (#119, ADR 0072 point 6). The shell
     /// reports that position from now on; the popup is not opened again.
     PopupPlaced { surface: SurfaceId, x: f32, y: f32 },
@@ -96,6 +137,13 @@ pub enum BackendEvent {
     /// The keyboard focus is now on `surface` (one of the shell's surfaces), or on None when it is on no surface of the shell
     /// (#125, ADR 0073). The shell applies only the last one of a batch, after the other events of the batch.
     Focus(Option<SurfaceId>),
+    /// The compositor asks the window to close (ADR 0099). The shell runs its `on_close`, and nothing else.
+    CloseRequested(SurfaceId),
+    /// The compositor gave the window another size: `ready` has it. The window is laid out in it and drawn.
+    Resized(SurfaceId),
+    /// The paste that the backend answered `Paste::Later` with `number` has its text (ADR 0101, #255, point 10): None
+    /// when the clipboard holds no text.
+    Pasted { number: u64, text: Option<String> },
 }
 
 /// Where the surfaces are presented (SPEC 10.4, ADR 0030): offscreen for `kachel run --headless`; the Wayland backend
@@ -103,6 +151,10 @@ pub enum BackendEvent {
 pub trait SurfaceBackend {
     /// Opens a surface and returns its id. An error is shown and the surface is not opened.
     fn open(&mut self, desc: &SurfaceDesc) -> Result<SurfaceId, String>;
+    /// Whether the backend shows surfaces at all: the element of `shell.window` is asked for before its first window (ADR 0099).
+    fn shows(&self) -> Result<(), String> {
+        Ok(())
+    }
     /// What a bar is drawn on, where it paints nothing or something translucent: opaque black, as `kachel render` does
     /// it, or nothing, when a compositor puts the surface over what is behind it (ADR 0091).
     fn bar_ground(&self) -> [u8; 4] {
@@ -130,6 +182,16 @@ pub trait SurfaceBackend {
     fn resize(&mut self, _id: SurfaceId, _desc: &SurfaceDesc) -> bool {
         false
     }
+    /// The scale the open window `id` is drawn at, once the compositor told one: a window can be on another output than its bar
+    /// (ADR 0099). None: the scale it was opened with.
+    fn window_scale(&self, _id: SurfaceId) -> Option<f32> {
+        None
+    }
+    /// Gives the open window `id` another size, as a compositor does (ADR 0099): the inspector asks for it. False when the
+    /// backend has a compositor, which alone decides the size.
+    fn resize_window(&mut self, _id: SurfaceId, _size: (f32, f32)) -> bool {
+        false
+    }
     /// The logical size of the next frame of the surface, if the backend can take one now. A surface that is not ready
     /// keeps its damage until it is (a Wayland surface is ready once it is configured and its last frame was shown).
     fn ready(&self, id: SurfaceId) -> Option<(f32, f32)>;
@@ -153,6 +215,17 @@ pub trait SurfaceBackend {
     fn rasters_on_worker(&self) -> bool {
         false
     }
+    /// Puts `text` on the clipboard (ADR 0101, #255, point 10). A backend without a clipboard of its own does nothing.
+    fn copy(&mut self, _text: String) {}
+    /// Gives the clipboard's text, now or later (ADR 0101, #255, point 10). Without a clipboard: no text, now.
+    fn paste(&mut self) -> Paste {
+        Paste::Now(None)
+    }
+    /// The clipboard of the run, which the inspector reads and sets (ADR 0101, #255, point 13). None where the
+    /// clipboard belongs to the user, as on a display; `Headless` keeps one for its run.
+    fn clipboard(&mut self) -> Option<&mut Option<String>> {
+        None
+    }
 }
 
 /// A backend that is connected to a display (ADR 0032). It lives on the render thread (ADR 0078) and paces the frames.
@@ -163,6 +236,13 @@ pub trait Display: SurfaceBackend {
     fn connection(&self) -> OwnedFd;
     /// Reads and handles what the display has sent, without waiting, and sends what is queued for it.
     fn pump(&mut self);
+    /// When the backend needs `woke` next without the display sending anything: the next key repeat (#251). None: the loop
+    /// waits for the display and the program only.
+    fn wake(&self) -> Option<std::time::Instant> {
+        None
+    }
+    /// Reports the key repeat that is due, at most one. The loop calls it once in each turn.
+    fn woke(&mut self) {}
 }
 
 /// The backend of a run without a display (`kachel run` with no `$WAYLAND_DISPLAY`, ADR 0032): no bar can be shown. Each
@@ -173,6 +253,12 @@ impl SurfaceBackend for NoDisplay {
     fn open(&mut self, _desc: &SurfaceDesc) -> Result<SurfaceId, String> {
         Err("there is no Wayland display (WAYLAND_DISPLAY is not set): the bar is not opened; \
              `kachel run` shows bars on $WAYLAND_DISPLAY, `--headless` renders them offscreen"
+            .into())
+    }
+
+    fn shows(&self) -> Result<(), String> {
+        Err("there is no Wayland display (WAYLAND_DISPLAY is not set): the windows of `shell.window` are not opened; \
+             `kachel run` shows them on $WAYLAND_DISPLAY, `--headless` renders them offscreen"
             .into())
     }
 
@@ -188,11 +274,13 @@ impl SurfaceBackend for NoDisplay {
 }
 
 /// The headless backend: the surfaces are rendered and kept offscreen. It counts the frames it is given per surface.
+/// Its clipboard is a value of the run (ADR 0101, #255, point 13): empty at the start, and kept across a hot reload.
 #[derive(Default)]
 pub struct Headless {
     next: u64,
     pub(crate) sizes: HashMap<SurfaceId, (f32, f32)>,
     presented: HashMap<SurfaceId, u64>,
+    pub(crate) clipboard: Option<String>,
 }
 
 impl Headless {
@@ -219,12 +307,16 @@ impl SurfaceBackend for Headless {
     }
 
     fn resize(&mut self, id: SurfaceId, desc: &SurfaceDesc) -> bool {
-        // Popups and panels are opened again, as before; a bar or a background follows its output.
-        let follows = desc.popup.is_none() && desc.panel.is_none();
-        if follows {
+        // Popups and panels are opened again, as before; a bar or a background follows its output, and a window stays open.
+        if desc.is_bar() {
             self.sizes.insert(id, (desc.width, desc.height));
         }
-        follows
+        desc.is_bar() || desc.window.is_some()
+    }
+
+    fn resize_window(&mut self, id: SurfaceId, size: (f32, f32)) -> bool {
+        self.sizes.insert(id, size);
+        true
     }
 
     fn close(&mut self, id: SurfaceId) {
@@ -239,5 +331,17 @@ impl SurfaceBackend for Headless {
     fn present(&mut self, id: SurfaceId, _list: &DrawList, _fonts: &mut FontSystem) -> Result<bool, RenderError> {
         *self.presented.entry(id).or_insert(0) += 1;
         Ok(true)
+    }
+
+    fn copy(&mut self, text: String) {
+        self.clipboard = Some(text);
+    }
+
+    fn paste(&mut self) -> Paste {
+        Paste::Now(self.clipboard.clone())
+    }
+
+    fn clipboard(&mut self) -> Option<&mut Option<String>> {
+        Some(&mut self.clipboard)
     }
 }

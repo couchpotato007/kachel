@@ -38,6 +38,7 @@ pub fn layout(
     fs: &mut FontSystem,
     measure: &mut Measure,
     laid: &Laid,
+    offsets: &Offsets,
     motion: Option<(&mut motion::Motion, Option<&Node>, i64)>,
 ) -> (LayoutPass, Option<Laid>) {
     resolve(root, style::Inherit::default());
@@ -45,7 +46,7 @@ pub fn layout(
     if let Some((motion, last, now)) = motion {
         motion.step(root, last, now);
     }
-    lay_out(root, size, fs, measure, laid)
+    lay_out(root, size, fs, measure, laid, offsets)
 }
 
 /// `layout` of a tree whose styles are folded and whose motion has run: the values its nodes show are the ones laid out. The
@@ -56,8 +57,10 @@ pub(crate) fn lay_out(
     fs: &mut FontSystem,
     measure: &mut Measure,
     laid: &Laid,
+    offsets: &Offsets,
 ) -> (LayoutPass, Option<Laid>) {
     if laid.reuse(root, size) {
+        apply_offsets(root, offsets);
         set_painted(root, (1.0, 0.0, 0.0));
         return (LayoutPass::Reused, None);
     }
@@ -80,6 +83,7 @@ pub(crate) fn lay_out(
     )
     .expect("taffy layout");
     place(root, &tree, top, (0.0, 0.0), true);
+    apply_offsets(root, offsets);
     set_painted(root, (1.0, 0.0, 0.0));
     (LayoutPass::Full, Some(Laid::of(root, size)))
 }
@@ -104,8 +108,33 @@ pub(crate) fn set_painted(node: &mut Node, parent: (f32, f32, f32)) {
     node.painted =
         Bounds { x: scale_here * b.x + x, y: scale_here * b.y + y, w: scale_here * b.w, h: scale_here * b.h };
     node.paint_scale = scale_here;
+    // A `Scroll` moves its children back by its offset, on its axis (ADR 0100, point 3); the node itself stays.
+    let (x, y) = match (node.scroll, &node.data.kind) {
+        (Some(scroll), Kind::Scroll { horizontal: true }) => (x - scroll.offset * scale_here, y),
+        (Some(scroll), _) => (x, y - scroll.offset * scale_here),
+        (None, _) => (x, y),
+    };
     for child in &mut node.children {
         set_painted(child, (scale_here, x, y));
+    }
+}
+
+/// The offset of each `Scroll` that the render tree keeps, by the identity of the node (ADR 0100, point 2). A node that
+/// has none starts at 0.
+pub(crate) type Offsets = HashMap<Arc<str>, f32>;
+
+/// Limits the offset of each `Scroll` of `node` to its extent and sets it, top-down. An empty map leaves the offsets
+/// of the layout (0) as they are, so a tree with no offset is not walked.
+fn apply_offsets(node: &mut Node, offsets: &Offsets) {
+    if offsets.is_empty() {
+        return;
+    }
+    if let Some(scroll) = &mut node.scroll {
+        let offset = offsets.get(&node.ident).copied().unwrap_or(0.0);
+        scroll.offset = offset.clamp(0.0, (scroll.content - scroll.visible).max(0.0));
+    }
+    for child in &mut node.children {
+        apply_offsets(child, offsets);
     }
 }
 
@@ -116,7 +145,14 @@ pub(crate) struct Laid {
     /// The size and scale of the layout, `None` before the first one.
     size: Option<(f32, f32, f32)>,
     nodes: Vec<LaidNode>,
+    /// Whether a node of the layout is a `Scroll` (ADR 0100): the render tree keeps offsets only then.
+    scrolls: bool,
+    /// Whether a node of the layout is a `TextField` (ADR 0101): the render tree keeps their state only then.
+    fields: bool,
 }
+
+/// The width of a `TextField` in logical pixels, when nothing else gives one (ADR 0101, #254).
+pub(crate) const TEXT_FIELD_WIDTH: f32 = 200.0;
 
 /// One node of a `Laid`: what it laid out as, the number of its children and the box it got.
 #[derive(Debug, Clone)]
@@ -126,6 +162,8 @@ struct LaidNode {
     children: usize,
     bounds: Bounds,
     line_w: f32,
+    /// The visible and content sizes of a `Scroll` (ADR 0100); `None` for the other kinds.
+    scroll: Option<(f32, f32)>,
 }
 
 /// The kind of a node as layout compares it: the text of a `Text`, the component and code of an error node, and nothing
@@ -136,10 +174,19 @@ enum LaidKind {
     Row,
     Column,
     Box,
+    Scroll {
+        horizontal: bool,
+    },
+    /// The size of a text field does not depend on its text, so no text is kept (ADR 0101, #254).
+    TextField,
     Popup,
     Panel,
+    Window,
     Component,
-    Error { component: String, code: &'static str },
+    Error {
+        component: String,
+        code: &'static str,
+    },
 }
 
 impl LaidKind {
@@ -150,8 +197,11 @@ impl LaidKind {
             Kind::Row => LaidKind::Row,
             Kind::Column => LaidKind::Column,
             Kind::Box => LaidKind::Box,
+            Kind::Scroll { horizontal } => LaidKind::Scroll { horizontal: *horizontal },
+            Kind::TextField { .. } => LaidKind::TextField,
             Kind::Popup { .. } => LaidKind::Popup,
             Kind::Panel { .. } => LaidKind::Panel,
+            Kind::Window { .. } => LaidKind::Window,
             Kind::Component { .. } => LaidKind::Component,
             Kind::Error { component, code, .. } => LaidKind::Error { component: component.clone(), code },
         }
@@ -164,11 +214,14 @@ impl LaidKind {
             (LaidKind::Error { component: old, code: old_code }, Kind::Error { component, code, .. }) => {
                 old == component && old_code == code
             }
+            (LaidKind::Scroll { horizontal: old }, Kind::Scroll { horizontal }) => old == horizontal,
+            (LaidKind::TextField, Kind::TextField { .. }) => true,
             (LaidKind::Row, Kind::Row)
             | (LaidKind::Column, Kind::Column)
             | (LaidKind::Box, Kind::Box)
             | (LaidKind::Popup, Kind::Popup { .. })
             | (LaidKind::Panel, Kind::Panel { .. })
+            | (LaidKind::Window, Kind::Window { .. })
             | (LaidKind::Component, Kind::Component { .. }) => true,
             _ => false,
         }
@@ -179,8 +232,20 @@ impl Laid {
     /// The layout of `root` after a full layout at `size`: every node with its kind, computed values and box.
     pub(crate) fn of(root: &Node, size: (f32, f32, f32)) -> Laid {
         let mut nodes = Vec::new();
-        push_nodes(root, &mut nodes);
-        Laid { size: Some(size), nodes }
+        let mut scrolls = false;
+        let mut fields = false;
+        push_nodes(root, &mut nodes, &mut scrolls, &mut fields);
+        Laid { size: Some(size), nodes, scrolls, fields }
+    }
+
+    /// Whether the layout has a `Scroll` (`scrolls`).
+    pub(crate) fn has_scroll(&self) -> bool {
+        self.scrolls
+    }
+
+    /// Whether the layout has a `TextField` (`fields`).
+    pub(crate) fn has_field(&self) -> bool {
+        self.fields
     }
 
     /// Whether `root` lays out as this layout does, node by node in pre-order: the same kind, the same computed values
@@ -208,16 +273,19 @@ impl Laid {
 }
 
 /// Appends the layout of `node` and of its children, in pre-order.
-fn push_nodes(node: &Node, out: &mut Vec<LaidNode>) {
+fn push_nodes(node: &Node, out: &mut Vec<LaidNode>, scrolls: &mut bool, fields: &mut bool) {
+    *scrolls |= node.scroll.is_some();
+    *fields |= matches!(node.data.kind, Kind::TextField { .. });
     out.push(LaidNode {
         kind: LaidKind::of(node),
         computed: node.folded.as_ref().map(|folded| folded.computed),
         children: node.children.len(),
         bounds: node.bounds,
         line_w: node.line_w,
+        scroll: node.scroll.map(|scroll| (scroll.visible, scroll.content)),
     });
     for child in &node.children {
-        push_nodes(child, out);
+        push_nodes(child, out, scrolls, fields);
     }
 }
 
@@ -243,6 +311,7 @@ fn copy_bounds(node: &mut Node, laid: &[LaidNode], next: &mut usize) {
     node.bounds = laid[*next].bounds;
     node.line_w = laid[*next].line_w;
     node.cut = cut_of(node);
+    node.scroll = laid[*next].scroll.map(|(visible, content)| Scrolled { offset: 0.0, visible, content });
     *next += 1;
     for child in &mut node.children {
         copy_bounds(child, laid, next);
@@ -362,6 +431,35 @@ fn add(
             let line = measure.text_size_pieces(fs, &faces, text, c.text_size, c.font_weight);
             tree.new_leaf_with_context(leaf_style(&c, root, surface, padded(line, &c)), line.0).expect("taffy leaf")
         }
+        Kind::TextField { .. } => {
+            let c = computed(node);
+            node.data.look.fonts.warn_unknown(c.font);
+            // One line of the font high, with the vertical padding; the width is `TEXT_FIELD_WIDTH` and the padding
+            // does not add to it. The text does not change the size, so it is not measured.
+            let (_, line) = measure.text_size(fs, "", c.text_size, c.font_weight);
+            let height = padded((0.0, line), &c).1;
+            let mut style = leaf_style(&c, root, surface, (TEXT_FIELD_WIDTH, height));
+            // A column that is too low does not cut the line (#256): without a `height` of its own the field keeps it.
+            if !root && c.height.is_none() && c.min_height.is_none() {
+                style.min_size.height = length(height);
+            }
+            if root || c.width.is_some() || c.align_self != Some(Align::Stretch) {
+                return tree.new_leaf(style).expect("taffy leaf");
+            }
+            // `Stretch` gives a width (#256), and taffy only stretches an automatic one: then the 200 px are the size of its
+            // content, a child that only taffy knows.
+            style.size.width = auto();
+            if c.min_width.is_none() {
+                style.min_size.width = length(0.0);
+            }
+            let content = Style {
+                size: Size { width: length(TEXT_FIELD_WIDTH), height: auto() },
+                min_size: Size { width: length(0.0), height: auto() },
+                ..Default::default()
+            };
+            let content = tree.new_leaf(content).expect("taffy leaf");
+            tree.new_with_children(style, &[content]).expect("taffy container")
+        }
         Kind::Error { component, code, .. } => {
             let content = measure.text_size(fs, &error_text(component, code), ERROR_TEXT_SIZE, 400);
             tree.new_leaf(leaf_style(&style::NONE, root, surface, content)).expect("taffy leaf")
@@ -374,13 +472,38 @@ fn add(
             let style = container(&computed(node), FlexDirection::Column, root, surface);
             add_children(node, style, tree, fs, measure, surface)
         }
-        // A popup or a panel takes no room in its parent (#118, #120): inside a surface it is out of the flow, with no taffy
-        // children. Its content is laid out on its own surface, where it is the root.
-        Kind::Popup { .. } | Kind::Panel { .. } if !root => {
+        // A popup, a panel or a window takes no room in its parent (#118, #120): inside a surface it is out of the flow, with
+        // no taffy children. Its content is laid out on its own surface, where it is the root.
+        kind if kind.is_own_surface() && !root => {
             tree.new_leaf(Style { display: taffy::Display::None, ..Default::default() }).expect("taffy leaf")
         }
-        Kind::Box | Kind::Popup { .. } | Kind::Panel { .. } => {
-            let style = container(&computed(node), FlexDirection::Column, root, surface);
+        Kind::Scroll { horizontal } => {
+            let direction = if *horizontal { FlexDirection::Row } else { FlexDirection::Column };
+            let mut style = container(&computed(node), direction, root, surface);
+            // The axis of a scroll clips, so taffy gives it an automatic minimum of 0: the box is the size it is given.
+            if *horizontal {
+                style.overflow.x = taffy::Overflow::Hidden;
+            } else {
+                style.overflow.y = taffy::Overflow::Hidden;
+            }
+            let children: Vec<NodeId> =
+                node.children.iter().map(|c| add(c, tree, fs, measure, surface, false)).collect();
+            // A child of a scroll does not shrink along its axis: the content is longer than the box (ADR 0100, point
+            // 1).
+            for &id in &children {
+                let mut child_style = tree.style(id).expect("taffy style").clone();
+                child_style.flex_shrink = 0.0;
+                tree.set_style(id, child_style).expect("taffy style");
+            }
+            tree.new_with_children(style, &children).expect("taffy container")
+        }
+        Kind::Box | Kind::Popup { .. } | Kind::Panel { .. } | Kind::Window { .. } => {
+            let mut c = computed(node);
+            // The sizes of a window are wishes to the compositor (ADR 0099): its content gets the size the window has.
+            if matches!(node.data.kind, Kind::Window { .. }) {
+                (c.width, c.height, c.min_width, c.min_height) = (None, None, None, None);
+            }
+            let style = container(&c, FlexDirection::Column, root, surface);
             let children: Vec<NodeId> =
                 node.children.iter().map(|c| add(c, tree, fs, measure, surface, false)).collect();
             // A placed child of a box is out of the flow (M6-02): taffy takes it out, and `place` sets its bounds.
@@ -435,7 +558,7 @@ pub(crate) fn same_popup_size(node: &Node, old: Option<&Node>, laid: &Laid) -> b
     old.is_none_or(|old| explicit(node) == explicit(old)) && laid.matches(node)
 }
 
-/// The size a popup takes at its largest (#118): its node laid out at max-content, with its `width` and `height` props
+/// The size a popup takes at its largest (#118), which is also the first size of a window (ADR 0099): its node laid out at max-content, with its `width` and `height` props
 /// when they are set. Its children are laid out as the children of a column, and its nested popups are out of the flow.
 pub(crate) fn popup_size(node: &Node, fs: &mut FontSystem, measure: &mut Measure) -> (f32, f32) {
     let mut tree: TaffyTree<f32> = TaffyTree::new();
@@ -448,6 +571,11 @@ pub(crate) fn popup_size(node: &Node, fs: &mut FontSystem, measure: &mut Measure
     let size = tree.layout(top).expect("taffy layout").size;
     let width = node.data.look.length("width").unwrap_or(size.width);
     let height = node.data.look.length("height").unwrap_or(size.height);
+    // A window opens no smaller than its smallest size (ADR 0099).
+    let (width, height) = match node.data.kind {
+        Kind::Window { min, .. } => (width.max(min.0), height.max(min.1)),
+        _ => (width, height),
+    };
     // A surface is at least 1 x 1: a Wayland layer surface of 0 x 0 is a protocol error, so an empty panel is drawn
     // as one pixel on every backend (#182).
     (width.ceil().max(1.0), height.ceil().max(1.0))
@@ -532,6 +660,39 @@ pub(crate) fn cut_of(node: &Node) -> Option<f32> {
     (node.line_w > content + 1.0).then_some(content)
 }
 
+/// The extent of a `Scroll` with the taffy node `id` along its axis (ADR 0100, point 1): the shift that brings the
+/// children to its start padding, when `justify` put them before it, and the length of its content with the padding at
+/// its end, never less than `visible`. Only the children in the flow count: a popup, a panel or a window takes no room.
+fn scroll_extent(
+    node: &Node,
+    tree: &TaffyTree<f32>,
+    id: NodeId,
+    horizontal: bool,
+    c: &Computed,
+    visible: f32,
+) -> (f32, f32) {
+    let (start, end) = if horizontal { (c.padding[3], c.padding[1]) } else { (c.padding[0], c.padding[2]) };
+    let mut first = f32::INFINITY;
+    let mut last = f32::NEG_INFINITY;
+    let child_ids = tree.children(id).expect("taffy children");
+    for (child, child_id) in node.children.iter().zip(child_ids) {
+        if child.data.kind.is_own_surface() {
+            continue;
+        }
+        let layout = tree.layout(child_id).expect("taffy layout");
+        let (at, size) =
+            if horizontal { (layout.location.x, layout.size.width) } else { (layout.location.y, layout.size.height) };
+        let margin = tree.style(child_id).expect("taffy style").margin;
+        let after = if horizontal { margin.right } else { margin.bottom };
+        let after = after.resolve_to_option(0.0, |_, _| 0.0).unwrap_or(0.0);
+        first = first.min(at);
+        last = last.max(at + size + after);
+    }
+    let shift = if first < start { start - first } else { 0.0 };
+    let content = if last.is_finite() { last + shift + end } else { start + end };
+    (shift, content.max(visible))
+}
+
 /// Sets the bounds of `node`, whose taffy node is `id`, given the absolute origin of its parent's box.
 ///
 /// `top` is true for the root of a surface: a popup there is the root of its own surface, and it is placed like a box. A
@@ -545,7 +706,7 @@ fn place(node: &mut Node, tree: &TaffyTree<f32>, id: NodeId, parent: (f32, f32),
             place(&mut node.children[0], tree, id, parent, top);
             node.bounds = node.children[0].bounds;
         }
-        Kind::Popup { .. } | Kind::Panel { .. } if !top => node.bounds = Bounds::default(),
+        _ if node.data.kind.is_own_surface() && !top => node.bounds = Bounds::default(),
         _ => {
             node.bounds = Bounds { x, y, w: layout.size.width, h: layout.size.height };
             node.line_w = tree.get_node_context(id).copied().unwrap_or(0.0);
@@ -559,6 +720,20 @@ fn place(node: &mut Node, tree: &TaffyTree<f32>, id: NodeId, parent: (f32, f32),
                 h: layout.size.height - c.padding[0] - c.padding[2],
             };
             let is_box = matches!(node.data.kind, Kind::Box);
+            // A scroll keeps its extent and moves its children by the shift that brings them to its start padding.
+            let (dx, dy) = match node.data.kind {
+                Kind::Scroll { horizontal } => {
+                    let visible = if horizontal { layout.size.width } else { layout.size.height };
+                    let (shift, content) = scroll_extent(node, tree, id, horizontal, &c, visible);
+                    node.scroll = Some(Scrolled { offset: 0.0, visible, content });
+                    if horizontal {
+                        (shift, 0.0)
+                    } else {
+                        (0.0, shift)
+                    }
+                }
+                _ => (0.0, 0.0),
+            };
             let child_ids = tree.children(id).expect("taffy children");
             for (child, child_id) in node.children.iter_mut().zip(child_ids) {
                 match placement(child) {
@@ -569,7 +744,7 @@ fn place(node: &mut Node, tree: &TaffyTree<f32>, id: NodeId, parent: (f32, f32),
                         // `place` adds taffy's location to the origin it is given, so the origin is passed less it.
                         place(child, tree, child_id, (ox - loc.x, oy - loc.y), false);
                     }
-                    _ => place(child, tree, child_id, (x, y), false),
+                    _ => place(child, tree, child_id, (x + dx, y + dy), false),
                 }
             }
         }
@@ -590,6 +765,96 @@ mod tests {
         node
     }
 
+    /// A `TextField` is one line high with its vertical padding and 200 px wide, whatever its text (ADR 0101, #254): a
+    /// longer text or a placeholder does not change its box, and its text is never cut.
+    #[test]
+    fn a_text_field_is_a_line_high_and_200_px_wide_whatever_its_text() {
+        fn laid_out(text: &str, placeholder: &str) -> Node {
+            let mut row = boxed(Bounds::default(), style::NONE);
+            Arc::make_mut(&mut row.data).kind = Kind::Row;
+            let padding = [3.0, 4.0, 3.0, 4.0];
+            let mut field = boxed(Bounds::default(), Computed { text_size: 16.0, padding, ..style::NONE });
+            Arc::make_mut(&mut field.data).kind =
+                Kind::TextField { text: text.to_string(), placeholder: placeholder.to_string(), autofocus: false };
+            field.field = Some(Field::default());
+            row.children = vec![field];
+            lay_out(
+                &mut row,
+                (400.0, 100.0, 1.0),
+                &mut font_system(),
+                &mut Measure::default(),
+                &Laid::default(),
+                &Offsets::new(),
+            );
+            row
+        }
+        let short = laid_out("", "Search");
+        let long = laid_out("a text much longer than the 200 px that the field has, so that it could not fit", "");
+        let (short, long) = (&short.children[0], &long.children[0]);
+        assert_eq!(short.bounds.w, 200.0, "the field is 200 px wide");
+        assert_eq!(short.bounds.h, 16.0 * 1.25 + 6.0, "one line of the font with the vertical padding");
+        assert_eq!(
+            (long.bounds.w, long.bounds.h),
+            (short.bounds.w, short.bounds.h),
+            "the text does not change the box"
+        );
+        assert_eq!(long.cut, None, "a text field is not cut with an ellipsis");
+    }
+
+    /// `align_self = Stretch` gives a field the width of its column (#256); in a row, where it is about the height, the
+    /// field keeps its 200 px, and an own width wins.
+    #[test]
+    fn a_stretched_text_field_is_as_wide_as_its_column() {
+        fn width(parent: Kind, own: Option<f32>, room: f32) -> f32 {
+            let mut top = boxed(Bounds::default(), style::NONE);
+            Arc::make_mut(&mut top.data).kind = parent;
+            let look = Computed { text_size: 16.0, width: own, align_self: Some(Align::Stretch), ..style::NONE };
+            let mut field = boxed(Bounds::default(), look);
+            Arc::make_mut(&mut field.data).kind =
+                Kind::TextField { text: String::new(), placeholder: String::new(), autofocus: false };
+            field.field = Some(Field::default());
+            top.children = vec![field];
+            lay_out(
+                &mut top,
+                (room, 100.0, 1.0),
+                &mut font_system(),
+                &mut Measure::default(),
+                &Laid::default(),
+                &Offsets::new(),
+            );
+            assert_eq!(top.children[0].bounds.h, 16.0 * 1.25, "one line high");
+            top.children[0].bounds.w
+        }
+        assert_eq!(width(Kind::Column, None, 400.0), 400.0);
+        assert_eq!(width(Kind::Column, None, 120.0), 120.0, "also narrower than 200 px");
+        assert_eq!(width(Kind::Column, Some(80.0), 400.0), 80.0);
+        assert_eq!(width(Kind::Row, None, 400.0), 200.0);
+    }
+
+    /// A field keeps its line in a column that is too low for its children, stretched or not (#256).
+    #[test]
+    fn a_text_field_does_not_shrink_below_its_line() {
+        for align_self in [None, Some(Align::Stretch)] {
+            let mut top = boxed(Bounds::default(), style::NONE);
+            Arc::make_mut(&mut top.data).kind = Kind::Column;
+            let look = Computed { text_size: 16.0, shrink: 1.0, align_self, ..style::NONE };
+            let mut field = boxed(Bounds::default(), look);
+            Arc::make_mut(&mut field.data).kind =
+                Kind::TextField { text: String::new(), placeholder: String::new(), autofocus: false };
+            field.field = Some(Field::default());
+            top.children = vec![field.clone(), field];
+            lay_out(
+                &mut top,
+                (400.0, 10.0, 1.0),
+                &mut font_system(),
+                &mut Measure::default(),
+                &Laid::default(),
+                &Offsets::new(),
+            );
+            assert_eq!(top.children[0].bounds.h, 16.0 * 1.25, "{align_self:?}");
+        }
+    }
+
     /// A text whose line is more than 1 px wider than its box is cut (M7-15, ADR 0081): `cut` is the content width of the
     /// box. A line within 1 px of its box, or one that fits, is not cut.
     #[test]
@@ -602,7 +867,14 @@ mod tests {
             Arc::make_mut(&mut text.data).kind = Kind::Text { text: label.to_string() };
             row.children = vec![text];
             // `lay_out` keeps the computed values the test sets; `layout` would fold the (empty) props over them.
-            lay_out(&mut row, (400.0, 100.0, 1.0), &mut font_system(), &mut Measure::default(), &Laid::default());
+            lay_out(
+                &mut row,
+                (400.0, 100.0, 1.0),
+                &mut font_system(),
+                &mut Measure::default(),
+                &Laid::default(),
+                &Offsets::new(),
+            );
             row
         }
         let title = "a window title that does not fit its button";
@@ -625,7 +897,14 @@ mod tests {
         let mut text = boxed(Bounds::default(), padded);
         Arc::make_mut(&mut text.data).kind = Kind::Text { text: "short".to_string() };
         row.children = vec![text];
-        lay_out(&mut row, (400.0, 100.0, 1.0), &mut font_system(), &mut Measure::default(), &Laid::default());
+        lay_out(
+            &mut row,
+            (400.0, 100.0, 1.0),
+            &mut font_system(),
+            &mut Measure::default(),
+            &Laid::default(),
+            &Offsets::new(),
+        );
         assert_eq!(row.children[0].cut, None, "a padded text that fits its content box is not cut");
     }
 
@@ -644,7 +923,15 @@ mod tests {
             let mut row = boxed(Bounds::default(), style::NONE);
             Arc::make_mut(&mut row.data).kind = Kind::Row;
             row.children = children;
-            layout(&mut row, (200.0, 100.0, 1.0), &mut font_system(), &mut Measure::default(), &Laid::default(), None);
+            layout(
+                &mut row,
+                (200.0, 100.0, 1.0),
+                &mut font_system(),
+                &mut Measure::default(),
+                &Laid::default(),
+                &Offsets::new(),
+                None,
+            );
             row
         }
         let mut popup = boxed(Bounds::default(), style::NONE);
@@ -746,5 +1033,204 @@ mod tests {
         );
         assert!(!laid.reuse(&mut row(vec![text("label", 2.0, [0; 4])]), (300.0, 100.0, 1.0)), "another size");
         assert!(laid.reuse(&mut row(vec![text("label", 2.0, [9; 4])]), size), "another colour is paint only");
+    }
+
+    /// A box with the computed values `c` and no children.
+    fn sized(c: Computed) -> Node {
+        boxed(Bounds::default(), c)
+    }
+    /// A `Scroll` with the computed values `c` and the children `children`, identified as `scroll`.
+    fn scroll(horizontal: bool, c: Computed, children: Vec<Node>) -> Node {
+        let mut node = boxed(Bounds::default(), c);
+        Arc::make_mut(&mut node.data).kind = Kind::Scroll { horizontal };
+        node.ident = Arc::from("scroll");
+        node.children = children;
+        node
+    }
+    /// A `Column` of the children `children`, with no values of its own.
+    fn column(children: Vec<Node>) -> Node {
+        let mut node = boxed(Bounds::default(), style::NONE);
+        Arc::make_mut(&mut node.data).kind = Kind::Column;
+        node.children = children;
+        node
+    }
+    /// Lays `root` out at 200 x 100 with the computed values the nodes have (`lay_out` keeps them, `layout` would fold
+    /// the empty props over them), with the offsets `offsets`.
+    fn lay(root: &mut Node, offsets: &Offsets) -> (LayoutPass, Option<Laid>) {
+        lay_out(root, (200.0, 100.0, 1.0), &mut font_system(), &mut Measure::default(), &Laid::default(), offsets)
+    }
+    /// The `Scroll` node of `root`, its first child.
+    fn scroll_of(root: &Node) -> &Node {
+        &root.children[0]
+    }
+
+    /// A vertical scroll of 50 px is as long as its content with the padding, the gap and the margins (ADR 0100): three
+    /// boxes of 30 px, a gap of 4, a margin of 3 under the first and a padding of 5 above and 7 below give 113 px.
+    #[test]
+    fn a_vertical_scroll_is_as_long_as_its_content_with_padding_gap_and_margins() {
+        let c = Computed { height: Some(50.0), padding: [5.0, 6.0, 7.0, 8.0], gap: 4.0, ..style::NONE };
+        let block = |margin: [f32; 4]| sized(Computed { width: Some(20.0), height: Some(30.0), margin, ..style::NONE });
+        let mut root =
+            column(vec![scroll(false, c, vec![block([0.0, 0.0, 3.0, 0.0]), block([0.0; 4]), block([0.0; 4])])]);
+        lay(&mut root, &Offsets::new());
+        let s = scroll_of(&root).scroll.expect("a scroll has an extent");
+        assert_eq!((s.visible, s.content, s.offset), (50.0, 113.0, 0.0));
+        let ys: Vec<f32> = scroll_of(&root).children.iter().map(|child| child.bounds.y).collect();
+        assert_eq!(ys, vec![5.0, 42.0, 76.0], "the children follow the padding, the margin and the gap");
+    }
+
+    /// A horizontal scroll is as long as its content along the row: boxes of 20 px with a gap of 4 and a padding of 8
+    /// on the left and 6 on the right give 82 px, and the boxes keep their width (they do not shrink, ADR 0100).
+    #[test]
+    fn a_horizontal_scroll_is_as_long_as_its_row_and_its_children_do_not_shrink() {
+        let c = Computed { width: Some(50.0), padding: [0.0, 6.0, 0.0, 8.0], gap: 4.0, ..style::NONE };
+        let block = || sized(Computed { width: Some(20.0), height: Some(10.0), ..style::NONE });
+        let mut root = column(vec![scroll(true, c, vec![block(), block(), block()])]);
+        lay(&mut root, &Offsets::new());
+        let s = scroll_of(&root).scroll.expect("a scroll has an extent");
+        assert_eq!((s.visible, s.content), (50.0, 82.0));
+        let xs: Vec<(f32, f32)> = scroll_of(&root).children.iter().map(|c| (c.bounds.x, c.bounds.w)).collect();
+        assert_eq!(xs, vec![(8.0, 20.0), (32.0, 20.0), (56.0, 20.0)]);
+    }
+
+    /// A scroll whose content fits is as long as the content, and not longer: its content is its visible size.
+    #[test]
+    fn a_scroll_whose_content_fits_has_a_content_of_its_visible_size() {
+        let c = Computed { height: Some(100.0), padding: [5.0; 4], ..style::NONE };
+        let block = || sized(Computed { width: Some(20.0), height: Some(30.0), ..style::NONE });
+        let mut root = column(vec![scroll(false, c, vec![block(), block()])]);
+        lay(&mut root, &Offsets::new());
+        let s = scroll_of(&root).scroll.expect("a scroll has an extent");
+        assert_eq!((s.visible, s.content), (100.0, 100.0));
+    }
+
+    /// A scroll in a column of a fixed height is smaller than its content when the column is too small for it.
+    #[test]
+    fn a_scroll_in_a_column_of_fixed_height_gets_smaller_than_its_content() {
+        let c = Computed { height: Some(100.0), ..style::NONE };
+        let block = || sized(Computed { width: Some(20.0), height: Some(60.0), ..style::NONE });
+        let mut root = column(vec![scroll(false, c, vec![block(), block()])]);
+        root.children.push(sized(Computed { height: Some(40.0), shrink: 0.0, ..style::NONE }));
+        let column_c = Computed { height: Some(80.0), ..style::NONE };
+        root.folded =
+            Some(style::Folded { computed: column_c, inherited: Vec::new(), inherit: style::Inherit::default() });
+        lay(&mut root, &Offsets::new());
+        let scroll_node = scroll_of(&root);
+        assert_eq!(scroll_node.bounds.h, 80.0 - 40.0, "the scroll takes the room the column has left");
+        let s = scroll_node.scroll.expect("a scroll has an extent");
+        assert_eq!((s.visible, s.content), (40.0, 120.0));
+    }
+
+    /// With `justify` Center and too much content, the first child starts at the start padding: everything can be
+    /// reached (ADR 0100). The content is 100 px: 5 + 90 + 5.
+    #[test]
+    fn a_centred_scroll_with_too_much_content_starts_at_its_padding() {
+        let c = Computed { height: Some(50.0), padding: [5.0; 4], justify: style::Justify::Center, ..style::NONE };
+        let block = || sized(Computed { width: Some(20.0), height: Some(30.0), ..style::NONE });
+        let mut root = column(vec![scroll(false, c, vec![block(), block(), block()])]);
+        lay(&mut root, &Offsets::new());
+        let scroll_node = scroll_of(&root);
+        let ys: Vec<f32> = scroll_node.children.iter().map(|child| child.bounds.y).collect();
+        assert_eq!(ys, vec![5.0, 35.0, 65.0]);
+        let s = scroll_node.scroll.expect("a scroll has an extent");
+        assert_eq!((s.visible, s.content), (50.0, 100.0));
+    }
+
+    /// The offset moves the children up, and is limited to the content minus the visible size (ADR 0100, points 2 and
+    /// 3).
+    #[test]
+    fn the_offset_moves_the_children_and_is_limited_to_the_extent() {
+        let c = Computed { height: Some(50.0), padding: [5.0, 6.0, 7.0, 8.0], gap: 4.0, ..style::NONE };
+        let block = || sized(Computed { width: Some(20.0), height: Some(30.0), ..style::NONE });
+        let build = |offset: f32| {
+            let mut root = column(vec![scroll(false, c, vec![block(), block(), block()])]);
+            let offsets = Offsets::from([(Arc::from("scroll"), offset)]);
+            lay(&mut root, &offsets);
+            root
+        };
+        let moved = build(20.0);
+        assert_eq!(scroll_of(&moved).scroll.expect("an extent").offset, 20.0);
+        assert_eq!(scroll_of(&moved).children[0].painted.y, 5.0 - 20.0, "the child is moved up by the offset");
+        // The content is 3 * 30 + 2 * 4 + 5 + 7 = 110 px: the offset stops at 60 px.
+        assert_eq!(scroll_of(&build(500.0)).scroll.expect("an extent").offset, 60.0);
+        assert_eq!(scroll_of(&build(-3.0)).scroll.expect("an extent").offset, 0.0);
+    }
+
+    /// A child of a scroll is painted where it is moved to: the offset is taken off its painted box on the axis, and
+    /// the scale of the scroll scales the offset too (ADR 0100, point 3).
+    #[test]
+    fn the_painted_children_of_a_scrolled_and_scaled_scroll_move_by_the_scaled_offset() {
+        let c = Computed { width: Some(100.0), height: Some(50.0), scale: 0.5, ..style::NONE };
+        let block = || sized(Computed { width: Some(20.0), height: Some(30.0), ..style::NONE });
+        let mut root = scroll(false, c, vec![block(), block()]);
+        root.ident = Arc::from("scroll");
+        let offsets = Offsets::from([(Arc::from("scroll"), 20.0)]);
+        lay_out(
+            &mut root,
+            (200.0, 100.0, 1.0),
+            &mut font_system(),
+            &mut Measure::default(),
+            &Laid::default(),
+            &offsets,
+        );
+        assert_eq!(
+            root.painted,
+            Bounds { x: 25.0, y: 12.5, w: 50.0, h: 25.0 },
+            "the scroll is scaled about its centre"
+        );
+        // The content is 60 px and the box 50 px: the offset of 20 px is limited to 10 px, which is 5 px on the screen.
+        assert_eq!(root.scroll.expect("an extent").offset, 10.0);
+        assert_eq!(root.children[0].painted, Bounds { x: 25.0, y: 7.5, w: 10.0, h: 15.0 }, "moved up by 5 px");
+        assert_eq!(root.children[1].painted, Bounds { x: 25.0, y: 22.5, w: 10.0, h: 15.0 });
+    }
+
+    /// A scroll in a scaled and scrolled scroll: each one moves its own children by its own offset, scaled by the scale
+    /// of the scroll that holds them (ADR 0100, point 3). The outer scroll is at 0.5 with an offset of 5 px (2.5 px on
+    /// the screen); the inner one, at 30 px in the outer one, has an offset of 10 px.
+    #[test]
+    fn a_nested_scroll_moves_its_children_by_its_own_offset_under_the_scale_of_its_parent() {
+        let outer = Computed { width: Some(100.0), height: Some(50.0), scale: 0.5, ..style::NONE };
+        let inner = Computed { width: Some(100.0), height: Some(40.0), ..style::NONE };
+        let block = || sized(Computed { width: Some(20.0), height: Some(30.0), ..style::NONE });
+        let mut inner_node = scroll(false, inner, vec![block(), block()]);
+        inner_node.ident = Arc::from("inner");
+        let mut root = scroll(false, outer, vec![block(), inner_node]);
+        let offsets = Offsets::from([(Arc::from("scroll"), 5.0), (Arc::from("inner"), 10.0)]);
+        lay_out(
+            &mut root,
+            (200.0, 100.0, 1.0),
+            &mut font_system(),
+            &mut Measure::default(),
+            &Laid::default(),
+            &offsets,
+        );
+        assert_eq!(root.painted, Bounds { x: 25.0, y: 12.5, w: 50.0, h: 25.0 });
+        assert_eq!(root.children[0].painted, Bounds { x: 25.0, y: 10.0, w: 10.0, h: 15.0 });
+        let inner_node = &root.children[1];
+        assert_eq!(inner_node.bounds.y, 30.0, "the inner scroll is below the first box");
+        assert_eq!(inner_node.painted, Bounds { x: 25.0, y: 25.0, w: 50.0, h: 20.0 });
+        // The inner children move by the inner offset, 10 px at 0.5 scale: 5 px up from the place the outer scroll
+        // gives.
+        assert_eq!(inner_node.children[0].painted, Bounds { x: 25.0, y: 20.0, w: 10.0, h: 15.0 });
+        assert_eq!(inner_node.children[1].painted, Bounds { x: 25.0, y: 35.0, w: 10.0, h: 15.0 });
+    }
+
+    /// A reused layout keeps the extents of the scroll and takes the offset again (ADR 0064): a layout of the same
+    /// nodes at the same size copies the visible and content sizes.
+    #[test]
+    fn a_reused_layout_keeps_the_extents_of_a_scroll() {
+        let c = Computed { height: Some(50.0), padding: [5.0; 4], ..style::NONE };
+        let block = || sized(Computed { width: Some(20.0), height: Some(30.0), ..style::NONE });
+        let build = || column(vec![scroll(false, c, vec![block(), block(), block()])]);
+        let mut first = build();
+        let (_, laid) = lay(&mut first, &Offsets::new());
+        let laid = laid.expect("a full layout gives a layout");
+        let mut again = build();
+        let offsets = Offsets::from([(Arc::from("scroll"), 15.0)]);
+        let (pass, _) =
+            lay_out(&mut again, (200.0, 100.0, 1.0), &mut font_system(), &mut Measure::default(), &laid, &offsets);
+        assert_eq!(pass, LayoutPass::Reused);
+        let s = scroll_of(&again).scroll.expect("an extent");
+        assert_eq!((s.visible, s.content, s.offset), (50.0, 100.0, 15.0));
     }
 }

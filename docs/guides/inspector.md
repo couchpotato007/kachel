@@ -22,12 +22,40 @@ of `examples/bar`: its `cmd` starts the shell, its `steps` file runs one request
   surface; `up` over the pressed node runs its handler as `click` does. The result lists the hovered paths and the
   pressed and clicked paths. A change of the hovered paths calls the `on_hover` handlers of those nodes (the surfaces
   guide). A step that starts, moves or ends a drag adds `dragged`: the `node` and the `phase` (`on_drag`, the surfaces guide).
-- `key surface=NAME key=KEYSYM [text=T] [mods=ctrl,alt,shift,super]`: delivers a key as the keyboard would, to the focused
+- `scroll surface=NAME x=X y=Y dx=N dy=N` or `node=P`: a wheel scroll at the point, by `dx` and `dy` in logical px,
+  positive towards the end; at least one of them is needed. The reply has `scrolled`, the path of the `Scroll` that
+  moved and its new `offset` (or null when none moved), and `hovered`, the hovered paths after the move (the surfaces
+  guide, Scrolling).
+- `key surface=NAME key=KEYSYM [text=T] [mods=ctrl,alt,shift,super] [repeat=true]`: delivers a key as the keyboard would, to the focused
   node and up through its ancestors (the `on_key` handlers of the surfaces guide). `key` is the xkb keysym name and is
   required. The reply lists `handled_by`, the path of the node that returned `true` (or null), and `focused`, the path of
   the focused node (or null for the surface root). An unknown modifier is `E0033`. In a `steps` file a line `key ARGS` is
-  this method.
-- The scene marks the focused node with `"focused": true`; no other node carries the key.
+  this method. `repeat=true` is a key the keyboard repeats while it is held: it moves the focus and reaches `on_key`, but
+  does not click (Enter, Space) or dismiss (Escape). Tab moves the focus; Enter and Space click the focused element when it
+  has `on_click`, and the reply then has `clicked`, the path of that node (#251). The reply has `scrolled` as `scroll` has
+  it (null when nothing moved): a key that scrolls a `Scroll`, or a Tab that scrolls a focus into view, names it (#253).
+- `type surface=NAME text=T`: types `T` into the focused `TextField` of the surface, one key press per grapheme cluster, each
+  answered by the program before the next (the surfaces guide, Text fields). The reply has `text`, the text of the field now,
+  and `cursor`, in clusters. It is refused with an error when no field of the surface has the focus (click the field or send
+  Tab with `key` first), and for a control character: send Return or Tab with `key`. `text=5` is the string `5`. (#254)
+- Selection (#255): `key surface=NAME key=Right mods=shift` moves the cursor of the focused field one cluster and keeps
+  its anchor, so the selection grows; `mods=shift` with Left, Home or End works the same way. `key key=a mods=ctrl`
+  selects the whole text, and `key key=c mods=ctrl` copies the selection. In `tree`, the field's `selection` is null, or
+  `{start, end}` in clusters.
+- A mouse selection: `pointer surface=NAME x=X y=Y action=down`, then `pointer ... action=move` at the other end with
+  the button still held, then `action=up`. Two `down` presses on the same field within 400 ms and at most 5 px apart
+  select the word under the pointer; on a real clock the time is the wall clock, on a fake clock it is the clock's.
+  `click` never selects a word.
+- The clipboard of a headless run (#255): `clipboard.get` answers `{"text": string or null}` (the shell prints the text,
+  or `no text`), and `clipboard.set text=T` sets it to `T`, the empty text too (it answers `set`). The clipboard is
+  empty when the run starts and is kept across a reload. On a display both are refused with E0043, because the clipboard
+  there belongs to the user (`kachel explain E0043`).
+- The scene marks the focused node with `"focused": true`; no other node carries the key. A node with a `focused` block lists it in its
+  `modifiers`, with `active` while the focus is shown (after Tab, Enter or Space, not after a press).
+- The scene node of a `Scroll` has `scroll`: `axis` (`vertical` or `horizontal`), `offset`, `visible` and `content` in logical
+  px, and `bar`, the thumb as `{x, y, width, height}` in the coordinates of `painted`, or null when there is no bar (#253).
+- The scene node of a `TextField` has `field`: `text`, `placeholder` (or null), `cursor` (in clusters) and `offset`, the
+  place of the text in its box (#254). The focus is `focused` as for any node.
 - A node whose `starting` glide waits for its loading picture (ADR 0091, #224) has `"waits_for_picture": true`; it
   shows its `starting` values until the picture is ready or failed. `wait` does not answer meanwhile.
 - Popups are surfaces (the surfaces guide): `popup-N` with `kind`, `parent`, `position` and `grab` in the tree. A press
@@ -38,6 +66,13 @@ of `examples/bar`: its `cmd` starts the shell, its `steps` file runs one request
   of keyboard focus: that comes from the compositor on Wayland only.
 - Panels are surfaces too (ADR 0073): `panel-N` with `kind` `panel`, `parent`, `output`, `position`, `keyboard` and
   `exclusive_zone` in the tree. A `click` on a panel's button or a `key` reaches it like any surface.
+- Windows are surfaces too (ADR 0099): `window-N` with `kind` `window`, `parent`, `output`, `title`, `app_id` and `min_size` in the
+  tree. `window surface=NAME action=close` asks it to close, as the compositor does: its `on_close` runs, and the answer is
+  `{"asked": true}`, or `false` for a window that is leaving already. Look at `tree` to see whether it closed.
+  `window surface=NAME action=resize width=W height=H` gives it a size in whole logical pixels, also one below its smallest
+  size, and the content is laid out in it. On a display the compositor decides the size, so `resize` is E0042 there.
+- The element of `shell.window` is `host-N` with `kind` `host`: its tree says which windows it renders. It is not shown itself, so it
+  has no `size` and no screenshot, and its windows have a null `output`.
 - A popup with a margin (an effect with a `margin`, ADR 0083): its surface entry has `margin`, the margin on each side (absent
   without one). The `x` and `y` of `click` and `pointer`, and the `bounds` of the tree, count from the content's corner: a
   point in the margin is negative or past the content's size, and a press there dismisses the popup.
@@ -79,9 +114,10 @@ On a fake clock, `wait` moves the clock itself, so the same three lines show the
 
 ## Seeing an animation (`record`, ADR 0085, #186, #187)
 
-- `record {do?, frames?, for?, png?, ...the parameters of the action}` does the action and answers the frames of what it shows. `do` is
-  `click`, `key`, `pointer` or `state.set`; the other parameters are those of that action, flat beside `do`:
-  `record do=click surface=bar-DP-1 node=0/1`. Without `do` the motion that already runs is recorded.
+- `record {do?, frames?, for?, png?, ...the parameters of the action}` does the action and answers the frames of what it
+  shows. `do` is `click`, `key`, `pointer`, `scroll`, `state.set`, `type` or `window`; the other parameters are those of that
+  action, flat beside `do`: `record do=click surface=bar-DP-1 node=0/1`. Without `do` the motion that already runs is
+  recorded.
 - `for=150ms` (or `for=2s`, or whole ms) records that long instead of until rest, more than 0 and at most 60 s, else `invalid`.
   It is for a shader that reads the time and never rests: the frames spread over it and the frame at the end is there, even
   when nothing moves. Motion that runs past the end goes on.
@@ -105,7 +141,7 @@ On a fake clock, `wait` moves the clock itself, so the same three lines show the
   `#slider Box bar-DP-1 0/0/1: x 4 -> 104, opacity 0.016 -> 1 (0-208 ms)`.
 - If nothing changed, the answer is `{"changed": false, "duration": ms, "frames": [...], "course": []}`, the CLI says `nothing changed`, and no file is
   written.
-- Popups and panels that open or close during the recording are surfaces like any other: they are in the strip while they
+- Popups, panels and windows that open or close during the recording are surfaces like any other: they are in the strip while they
   are shown, and a closing one stays until it is gone.
 - Only on a fake clock (`--fake time=FILE`): on a real clock it is E0036 (`kachel explain E0036`), before the action is done.
 - A motion that does not rest ends with E0032 after 60 s of fake time, as `settle` does: no picture is written.
@@ -160,8 +196,9 @@ On a refused click (E0034), call `find` again and retry with the revision it rep
 
 `kachel mcp` serves the inspector to an MCP client over stdio. Each inspector method is a tool of the same name, with the
 same arguments; a `.` in a method's name is a `_` in its tool name: `state_get`, `clock_advance`, `reload_status`,
-`fake_log`. The tools are `tree`, `find`, `state_get`, `state_set`, `screenshot`, `click`, `pointer`, `key`,
-`clock_advance`, `wait`, `logs`, `reload`, `reload_status` and `fake_log`. A `screenshot` comes back as a PNG image.
+`fake_log`. The tools are `tree`, `find`, `state_get`, `state_set`, `screenshot`, `click`, `pointer`, `window`,
+`scroll`, `key`, `type`, `clipboard_get`, `clipboard_set`, `clock_advance`, `wait`, `logs`, `reload`, `reload_status`
+and `fake_log`. A `screenshot` comes back as a PNG image.
 
 Two modes:
 

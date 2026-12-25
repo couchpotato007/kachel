@@ -1,0 +1,1 @@
+The default run is already on the interpreter: the JIT refuses a native of std/fs (W0011), so a second pass would be the same run.

@@ -1,0 +1,48 @@
+import "kachel/shell"
+import "kachel/palette" as p
+
+-- Focus by Tab (ADR 0101): the order of the stops, wrap at both ends, Shift+Tab, `focusable`, the `focused` look that glides,
+-- the focus that is not shown after a click, a sibling inserted before the focused node, and a focused node that is removed.
+-- Each handler records what it saw in the state of the bar.
+component Bar({output})
+  state extra = false
+  state hidden = false
+  state last = ""
+  Column { padding = 4px, gap = 4px,
+    Box { id = "outer", padding = 4px, on_click = fn() last = "outer" end,
+      Text { id = "inner", text = "inner", padding = 4px, on_click = fn() last = "inner" end },
+      Text { id = "plain", text = "plain", padding = 4px },
+    },
+    Text { id = "skipped", text = "skipped", padding = 4px, focusable = false, on_click = fn() last = "skipped" end },
+    if extra then
+      Text { id = "new", text = "new", padding = 4px, on_click = fn() last = "new" end }
+    end,
+    if not hidden then
+      Text { id = "glide", text = "glide", padding = 4px, on_click = fn() last = "glide" end,
+        on_key = fn(k)
+          if k.name == "h" then
+            hidden = true
+            true
+          else
+            false
+          end
+        end,
+        focused = { paint = [Fill(p.slate_500)] ~ Ease(500ms) } }
+    end,
+    Text { id = "reach", text = "reach", padding = 4px, focusable = true,
+      on_key = fn(k)
+        if k.name == "f" then
+          extra = not extra
+          true
+        else
+          false
+        end
+      end },
+    Text { id = "last", text = "last", padding = 4px, on_click = fn() last = "last" end },
+    Text { id = "show", text = "show", padding = 4px, on_click = fn() hidden = false end },
+  }
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 60px}, Bar {output = "HEADLESS-1"})
+end

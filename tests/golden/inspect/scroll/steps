@@ -1,0 +1,58 @@
+# Band A: the vertical scroll. The pointer is over `sv_1`; a wheel of 60 px moves the scroll to 60 px, and the box under the
+# pointer after the move is `sv_2`, which the hover follows (the hover is computed again after a scroll).
+a_move: inspect --socket {socket} pointer surface=bar-HEADLESS-1 x=20 y=40 action=move
+a_wheel: inspect --socket {socket} scroll surface=bar-HEADLESS-1 x=20 y=40 dy=60
+a_tree: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+a_leave: inspect --socket {socket} pointer surface=bar-HEADLESS-1 action=leave
+# Band B: a click in the scroll. The press is on `sv_1` at its visible part; the release at y 5 lies in the box but above
+# the scroll's top edge, which the scroll cuts off, so there is no click. The second press and release in the visible part
+# is a click.
+c_move: inspect --socket {socket} pointer surface=bar-HEADLESS-1 x=20 y=20 action=move
+c_press: inspect --socket {socket} pointer surface=bar-HEADLESS-1 action=down
+c_cut: inspect --socket {socket} pointer surface=bar-HEADLESS-1 x=20 y=5 action=up
+c_press2: inspect --socket {socket} pointer surface=bar-HEADLESS-1 x=20 y=20 action=down
+c_up: inspect --socket {socket} pointer surface=bar-HEADLESS-1 x=20 y=30 action=up
+c_tree: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+c_leave: inspect --socket {socket} pointer surface=bar-HEADLESS-1 action=leave
+# Band C: a drag in a scrolled area. The scroll goes to its end (90 px), so `sv_3` is visible at 40 px; the drag starts on it,
+# a wheel of -30 px at the pointer scrolls back to 60 px while the drag goes on, and the drag moves and ends.
+d_move: inspect --socket {socket} pointer surface=bar-HEADLESS-1 x=20 y=40 action=move
+d_wheel: inspect --socket {socket} scroll surface=bar-HEADLESS-1 x=20 y=40 dy=30
+d_tree: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+d_down: inspect --socket {socket} pointer surface=bar-HEADLESS-1 x=20 y=55 action=down
+d_start: inspect --socket {socket} pointer surface=bar-HEADLESS-1 x=20 y=65 action=move
+d_scroll: inspect --socket {socket} scroll surface=bar-HEADLESS-1 x=20 y=65 dy=-30
+d_move2: inspect --socket {socket} pointer surface=bar-HEADLESS-1 x=20 y=50 action=move
+d_up: inspect --socket {socket} pointer surface=bar-HEADLESS-1 x=20 y=50 action=up
+d_leave: inspect --socket {socket} pointer surface=bar-HEADLESS-1 action=leave
+# Band D: the horizontal scroll takes a horizontal wheel of 40 px, its end.
+h_move: inspect --socket {socket} pointer surface=bar-HEADLESS-1 x=120 y=100 action=move
+h_wheel: inspect --socket {socket} scroll surface=bar-HEADLESS-1 x=120 y=100 dx=40
+h_tree: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+# The scroll is at its end: a second wheel moves nothing, and the answer still says what is hovered.
+h_end: inspect --socket {socket} scroll surface=bar-HEADLESS-1 x=120 y=100 dx=40
+# Band E: a drag of the bar of `sv` (ADR 0100, point 5). The thumb is at 33.33 px (offset 60); the press is on it, over
+# `sv_1`, and the pointer moves 8 px up, which moves the offset by 8 * 90 / 32 = 22.5 px. The release clicks nothing.
+e_down: inspect --socket {socket} pointer surface=bar-HEADLESS-1 x=200 y=38 action=down
+e_move: inspect --socket {socket} pointer surface=bar-HEADLESS-1 x=200 y=30 action=move
+e_tree: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+e_up: inspect --socket {socket} pointer surface=bar-HEADLESS-1 x=200 y=30 action=up
+e_leave: inspect --socket {socket} pointer surface=bar-HEADLESS-1 action=leave
+# Band F: keys (ADR 0100, point 6, #253). The focus is on `sv_1` from the click of band C, inside `sv`, so the keys take
+# the Scrolls from there upwards. No `on_key` is in the way, so nothing waits. After band E `sv` is at 37.5 px: Down
+# goes a line of 48 px and stops at 90 px; End goes to the end, Home to the start.
+f_down: inspect --socket {socket} --json key surface=bar-HEADLESS-1 key=Down
+f_end: inspect --socket {socket} --json key surface=bar-HEADLESS-1 key=End
+f_home: inspect --socket {socket} --json key surface=bar-HEADLESS-1 key=Home
+# `sh` is outside the focus's Scrolls, and `sv` takes no horizontal key: Left moves nothing.
+f_left: inspect --socket {socket} --json key surface=bar-HEADLESS-1 key=Left
+# Band G: a Tab moves the focus into view (ADR 0100, point 8, #253). The wheel of 45 px puts `sg_2` half out at the top
+# and `sg_4` half out at the bottom. A click on `sg_2` focuses it and scrolls nothing (its offset stays 45 px).
+g_wheel: inspect --socket {socket} scroll surface=bar-HEADLESS-1 x=20 y=190 dy=45
+g_click: inspect --socket {socket} --json click surface=bar-HEADLESS-1 node=#sg_2
+g_tree: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+# Tab goes to `sg_3`, which is whole in view: nothing moves, and the reply names no Scroll.
+g_tab: inspect --socket {socket} --json key surface=bar-HEADLESS-1 key=Tab
+# Tab goes to `sg_4`, which is cut off at the bottom: the Scroll moves 15 px to its end region, 60 px.
+g_tab2: inspect --socket {socket} --json key surface=bar-HEADLESS-1 key=Tab
+g_tree2: inspect --socket {socket} --json tree surface=bar-HEADLESS-1

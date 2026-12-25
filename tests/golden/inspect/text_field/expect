@@ -1,0 +1,117 @@
+# Tab focuses the first field, the first stop: nothing takes the Tab, so the reply names no handler and the focus.
+step:tab_first . handled_by = null
+step:tab_first . focused = "0/0/0/0/0"
+step:first_tree #first field.text = ""
+step:first_tree #first field.cursor = 0
+# Each letter is taken by the field and answered: the text grows at the cursor, and `on_change` ran three times.
+step:type_a . handled_by = "0/0/0/0/0"
+step:type_b . handled_by = "0/0/0/0/0"
+step:type_c . handled_by = "0/0/0/0/0"
+step:abc_tree #first field.text = "abc"
+step:abc_tree #first field.cursor = 3
+step:abc_tree #changes props.text = "changes: 3"
+# The Box above got none of the letters: its text is still empty.
+step:abc_tree #keys props.text = "keys: "
+# Left, BackSpace and Delete work on clusters around the cursor.
+step:left . handled_by = "0/0/0/0/0"
+step:backspace . handled_by = "0/0/0/0/0"
+step:delete . handled_by = "0/0/0/0/0"
+step:delete_tree #first field.text = "a"
+step:delete_tree #first field.cursor = 1
+# Ctrl+Left goes to the start of the word before the cursor; a letter goes in at the cursor.
+step:ctrl_left . handled_by = "0/0/0/0/0"
+step:letter_middle . handled_by = "0/0/0/0/0"
+step:middle_tree #first field.text = "xa"
+step:middle_tree #first field.cursor = 1
+# End goes to the end of the text.
+step:end . handled_by = "0/0/0/0/0"
+step:end_tree #first field.text = "xa"
+step:end_tree #first field.cursor = 2
+step:end_tree #changes props.text = "changes: 6"
+# Escape, Up and Ctrl+k are not taken by the field, so the Box above gets them, and it is the only one that does.
+step:escape . handled_by = null
+step:up . handled_by = null
+step:ctrl_k . handled_by = null
+# Return in `first`, which has no `on_submit`, is not taken by the field: the Box gets it, and Tab is not in its text.
+step:return_first . handled_by = null
+step:keys_tree #keys props.text = "keys: Escape Up k Return "
+# Tab skips `fixed` (focusable = false) and moves to `second`, which has an `on_submit`.
+step:tab_second . focused = "0/0/0/0/2"
+step:type_q . handled_by = "0/0/0/0/2"
+# Return in `second` hands its text to `on_submit`: the field takes it, and the Box does not get it.
+step:return_second . handled_by = "0/0/0/0/2"
+step:second_tree #submitted props.text = "submitted: q"
+step:second_tree #second field.text = "q"
+step:second_tree #keys props.text = "keys: Escape Up k Return "
+# Shift+Tab goes back to `first`, where the cursor is at the end. Left moves it to 1.
+step:back_first . focused = "0/0/0/0/0"
+step:left_before_set . handled_by = "0/0/0/0/0"
+step:before_set #first field.cursor = 1
+# The program sets the text of `first` (`zz` in front): the cursor stays before the text that stood behind it, and
+# `on_change` is not called for it.
+step:click_set . clicked = "0/0/0/0/6"
+step:after_set #first field.text = "zzxa"
+step:after_set #first field.cursor = 3
+step:after_set #changes props.text = "changes: 6"
+# A click on `first` at the centre of its box puts the cursor behind the short text, and the field takes the next key.
+step:click_first . clicked = null
+step:type_y . handled_by = "0/0/0/0/0"
+step:first_clicked_tree #first field.text = "zzxay"
+step:first_clicked_tree #first field.cursor = 5
+step:first_clicked_tree #changes props.text = "changes: 7"
+# A click on `fixed` focuses it although it is no stop of Tab: the next key goes to it, and to no other field.
+step:click_fixed . clicked = null
+step:type_x . handled_by = "0/0/0/0/1"
+# A click on `opener` shows `late`, a field with `autofocus`: it takes the focus at once, so the next key goes to it.
+step:click_opener . clicked = "0/0/0/0/7"
+step:type_q_late . handled_by = "0/0/0/0/8"
+step:late_tree #late field.text = "q"
+# `type` answers the field's text and its cursor in clusters: `q` and `Grüße` make six, and the cursor is at the end.
+step:type_grusse . text = "qGrüße"
+step:type_grusse . cursor = 6
+# The digit `5` is one more cluster, typed at the end.
+step:type_five . text = "qGrüße5"
+step:type_five . cursor = 7
+step:late_typed_tree #late field.text = "qGrüße5"
+step:late_typed_tree #late field.cursor = 7
+# Shift+Left twice selects `e5`, the last two clusters: the selection runs from cluster 5 to 7, and the cursor is at 5.
+step:shift_left_1 . handled_by = "0/0/0/0/8"
+step:shift_left_2 . handled_by = "0/0/0/0/8"
+step:selected_tree #late field.selection.start = 5
+step:selected_tree #late field.selection.end = 7
+step:selected_tree #late field.cursor = 5
+# The letter replaces the selection with one change: `qGrüßz`, the cursor behind the letter, nothing selected.
+step:type_z . handled_by = "0/0/0/0/8"
+step:replaced_tree #late field.text = "qGrüßz"
+step:replaced_tree #late field.cursor = 6
+step:replaced_tree #late field.selection = null
+# Ctrl+A selects all six clusters; BackSpace removes them, and the field is empty.
+step:select_all . handled_by = "0/0/0/0/8"
+step:select_all_tree #late field.selection.start = 0
+step:select_all_tree #late field.selection.end = 6
+step:backspace_all . handled_by = "0/0/0/0/8"
+step:empty_tree #late field.text = ""
+step:empty_tree #late field.cursor = 0
+step:empty_tree #late field.selection = null
+# The clipboard is set; Ctrl+V pastes `one-two` into the empty field, one change, the cursor behind the text.
+step:clipboard_set . set = true
+step:paste_tree #late field.text = "one-two"
+step:paste_tree #late field.cursor = 7
+# Ctrl+X removes the selected text, and the clipboard has it.
+step:cut_tree #late field.text = ""
+step:cut_tree #late field.selection = null
+step:clipboard_get . text = "one-two"
+# Without a focused field `type` is refused with the way to get one, and the text is not changed.
+step:refused_type . error.message = "no TextField has the focus: click the field or send Tab first"
+step:click_late_words . clicked = null
+step:type_late . text = "one-two"
+step:type_late . cursor = 7
+# A drag from the end of the text to the far left selects all of it: the anchor stays at the end, the cursor at the
+# start.
+step:drag_down . clicked = null
+step:drag_tree #late field.selection.start = 0
+step:drag_tree #late field.selection.end = 7
+step:drag_tree #late field.cursor = 0
+# After the release the move to the right changes nothing.
+step:after_up_tree #late field.cursor = 0
+step:after_up_tree #late field.selection.end = 7

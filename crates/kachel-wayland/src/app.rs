@@ -2,29 +2,66 @@
 //! the pointer (ADR 0032). The handlers only record what happened; the shell applies it between two iterations of the loop
 //! (`BackendEvent`, `SurfaceBackend::take_events`).
 
-use kachel_ui::{Align, BackendEvent, Placement, PointerAction, PopupDesc, SurfaceId};
+use crate::repeat::Repeat;
+use crate::transfer::Transfers;
+use kachel_ui::{Align, BackendEvent, Paste, Placement, PointerAction, PopupDesc, SurfaceId};
 use niri_ipc::{LogicalOutput, Output};
 use smithay_client_toolkit::compositor::{CompositorHandler, CompositorState};
+use smithay_client_toolkit::data_device_manager::data_device::{DataDevice, DataDeviceHandler};
+use smithay_client_toolkit::data_device_manager::data_offer::{DataOfferHandler, DragOffer};
+use smithay_client_toolkit::data_device_manager::data_source::{CopyPasteSource, DataSourceHandler};
+use smithay_client_toolkit::data_device_manager::{DataDeviceManagerState, WritePipe};
 use smithay_client_toolkit::output::{OutputHandler, OutputInfo, OutputState};
 use smithay_client_toolkit::reexports::protocols::xdg::shell::client::xdg_positioner::{
     Anchor, ConstraintAdjustment, Gravity,
 };
-use smithay_client_toolkit::reexports::protocols::xdg::shell::client::xdg_wm_base::XdgWmBase;
 use smithay_client_toolkit::registry::{ProvidesRegistryState, RegistryState};
-use smithay_client_toolkit::seat::keyboard::{KeyEvent, KeyboardHandler, Keysym, Modifiers, RawModifiers};
-use smithay_client_toolkit::seat::pointer::{PointerEvent, PointerEventKind, PointerHandler};
+use smithay_client_toolkit::seat::keyboard::{KeyEvent, KeyboardHandler, Keysym, Modifiers, RawModifiers, RepeatInfo};
+use smithay_client_toolkit::seat::pointer::{AxisScroll, PointerEvent, PointerEventKind, PointerHandler};
 use smithay_client_toolkit::seat::{Capability, SeatHandler, SeatState};
 use smithay_client_toolkit::shell::wlr_layer::{LayerShell, LayerShellHandler, LayerSurface, LayerSurfaceConfigure};
 use smithay_client_toolkit::shell::xdg::popup::{Popup, PopupConfigure, PopupHandler};
+use smithay_client_toolkit::shell::xdg::window::{Window, WindowConfigure, WindowHandler};
+use smithay_client_toolkit::shell::xdg::XdgShell;
 use smithay_client_toolkit::shell::WaylandSurface;
 use smithay_client_toolkit::{delegate_registry, registry_handlers};
 use std::collections::BTreeMap;
-use wayland_client::protocol::{wl_keyboard, wl_output, wl_pointer, wl_seat, wl_surface};
+use std::sync::Arc;
+use std::time::Instant;
+use wayland_client::protocol::{
+    wl_data_device, wl_data_device_manager::DndAction, wl_data_source, wl_keyboard, wl_output, wl_pointer, wl_seat,
+    wl_surface,
+};
 use wayland_client::{Connection, QueueHandle};
 use xkbcommon::xkb;
 
 /// `BTN_LEFT` of linux/input-event-codes.h: the button that clicks (ADR 0032).
 const BTN_LEFT: u32 = 0x110;
+
+/// The types of a copy of ours, in the order the compositor is offered them (ADR 0101, #255, point 12).
+const COPY_TYPES: [&str; 5] = ["text/plain;charset=utf-8", "text/plain", "UTF8_STRING", "STRING", "TEXT"];
+
+/// The types a paste takes, the first one that the selection offers (ADR 0101, #255, point 12).
+const PASTE_TYPES: [&str; 3] = ["text/plain;charset=utf-8", "UTF8_STRING", "text/plain"];
+
+/// The logical pixels that one notch of the wheel scrolls by (ADR 0100, point 6).
+const WHEEL_STEP: f32 = 48.0;
+
+/// The way of a scroll event in logical pixels, positive towards the end, as `(dx, dy)` (ADR 0100, point 6). Per axis, a
+/// wheel (a wheel or tilt source, or a `value120` or `discrete` step) moves `WHEEL_STEP` per notch; anything else moves
+/// by its pixels. An axis that did not move is 0.
+fn scroll_way(horizontal: &AxisScroll, vertical: &AxisScroll, source: Option<wl_pointer::AxisSource>) -> (f32, f32) {
+    let wheel = matches!(source, Some(wl_pointer::AxisSource::Wheel | wl_pointer::AxisSource::WheelTilt));
+    let along = |axis: &AxisScroll| {
+        if wheel || axis.value120 != 0 || axis.discrete != 0 {
+            let notches = if axis.value120 != 0 { axis.value120 as f32 / 120.0 } else { axis.discrete as f32 };
+            notches * WHEEL_STEP
+        } else {
+            axis.absolute as f32
+        }
+    };
+    (along(horizontal), along(vertical))
+}
 
 /// The GPU surface of a bar in the GPU renderer (ADR 0063): the surface, and the size and format it is configured for.
 pub(crate) struct GpuSurface {
@@ -33,8 +70,8 @@ pub(crate) struct GpuSurface {
     pub(crate) format: wgpu::TextureFormat,
 }
 
-/// What a surface of the backend is (ADR 0032, ADR 0073, #119): a layer surface (a bar or a panel) on an output, or an
-/// `xdg_popup` of another surface.
+/// What a surface of the backend is (ADR 0032, ADR 0073, #119, ADR 0099): a layer surface (a bar or a panel) on an output, an
+/// `xdg_popup` of another surface, or an `xdg_toplevel`.
 pub(crate) enum Role {
     Layer(LayerSurface),
     /// The popup, and whether it holds a grab: its parent is grabbed too, and the seat's serial was there when it opened.
@@ -42,9 +79,16 @@ pub(crate) enum Role {
         popup: Popup,
         grabbed: bool,
     },
+    /// The window, the size it takes where the compositor leaves it open (the first one, then the last it had while it was
+    /// neither tiled nor maximized), and the scale the compositor wants it at, once it told one.
+    Window {
+        window: Window,
+        own_size: (f32, f32),
+        scale: Option<i32>,
+    },
 }
 
-/// A surface of the backend with the state of its frames. The name is historical: it holds a bar, a panel or a popup.
+/// A surface of the backend with the state of its frames. The name is historical: it holds a bar, a panel, a popup or a window.
 pub(crate) struct Bar {
     /// The GPU surface, if the bar is drawn by the GPU. It is the first field: it is dropped before the role's surface.
     pub(crate) gpu: Option<GpuSurface>,
@@ -79,8 +123,8 @@ pub(crate) struct App {
     pub(crate) seat_state: SeatState,
     pub(crate) compositor: CompositorState,
     pub(crate) layer_shell: LayerShell,
-    /// The `xdg_wm_base` of the compositor, if it has one: popups need it (#119).
-    pub(crate) xdg_wm_base: Option<XdgWmBase>,
+    /// The `xdg_wm_base` of the compositor, if it has one, with its decorations: popups (#119) and windows need it.
+    pub(crate) xdg_shell: Option<XdgShell>,
     /// The seat, for the grab of a popup (#119).
     pub(crate) seat: Option<wl_seat::WlSeat>,
     /// The serial of the last left-button press or key press: a popup takes its grab with it (#119).
@@ -92,9 +136,23 @@ pub(crate) struct App {
     pub(crate) focus: Option<SurfaceId>,
     /// The modifiers of the keyboard, as the compositor last reported them.
     pub(crate) modifiers: Modifiers,
+    /// The key that the keyboard repeats while it is held (#251).
+    pub(crate) repeat: Repeat,
     pub(crate) bars: Vec<Bar>,
     /// What the handlers saw since the last `take_events`, in order.
     pub(crate) events: Vec<BackendEvent>,
+    /// The data device manager, if the compositor has one; without it there is no clipboard (ADR 0101, #255, point 12).
+    pub(crate) data_device_manager: Option<DataDeviceManagerState>,
+    /// The data device of the seat, made with its keyboard.
+    pub(crate) data_device: Option<DataDevice>,
+    /// The pipes of the clipboard: the reads of a paste and the writes of a copy (ADR 0101, #255, point 12).
+    pub(crate) transfers: Transfers,
+    /// Our own copy: its source, which the compositor asks for the text, and the text. A paste of ours takes the text
+    /// from memory; the compositor's selection is not read then.
+    pub(crate) copy_source: Option<CopyPasteSource>,
+    pub(crate) clipboard: Option<Arc<str>>,
+    /// The number of the next paste that comes later (ADR 0101, #255, point 10).
+    pub(crate) next_paste: u64,
 }
 
 impl Bar {
@@ -103,12 +161,18 @@ impl Bar {
         match &self.role {
             Role::Layer(layer) => layer.wl_surface(),
             Role::Popup { popup, .. } => popup.wl_surface(),
+            Role::Window { window, .. } => window.wl_surface(),
         }
     }
 
     /// Whether the surface is the layer surface `layer`.
     fn is_layer(&self, layer: &LayerSurface) -> bool {
         matches!(&self.role, Role::Layer(own) if own.wl_surface() == layer.wl_surface())
+    }
+
+    /// Whether the surface is the window `window`.
+    fn is_window(&self, window: &Window) -> bool {
+        matches!(&self.role, Role::Window { window: own, .. } if own == window)
     }
 
     /// Whether the surface is the popup `popup`.
@@ -196,8 +260,21 @@ fn transform(t: wl_output::Transform) -> niri_ipc::Transform {
 }
 
 impl CompositorHandler for App {
-    fn scale_factor_changed(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_surface::WlSurface, _: i32) {
-        // The scale of a surface follows its output, which `OutputHandler` reports (ADR 0032).
+    fn scale_factor_changed(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        surface: &wl_surface::WlSurface,
+        factor: i32,
+    ) {
+        // The scale of a layer surface follows its output, which `OutputHandler` reports (ADR 0032). A window can be on any
+        // output, so it is drawn at the scale the compositor asks for here (ADR 0099).
+        if let Some(bar) = self.bars.iter_mut().find(|bar| bar.wl_surface() == surface) {
+            if let Role::Window { scale, .. } = &mut bar.role {
+                *scale = Some(factor.max(1));
+                self.events.push(BackendEvent::Resized(bar.id));
+            }
+        }
     }
 
     fn transform_changed(
@@ -312,6 +389,11 @@ impl SeatHandler for App {
         if capability == Capability::Keyboard && self.keyboard.is_none() {
             // The keymap is the one the compositor sends: the user's layout (ADR 0071).
             self.keyboard = self.seat_state.get_keyboard(qh, &seat, None).ok();
+            // The data device is made with the keyboard: the seat's selection comes through it (ADR 0101, #255, point
+            // 12).
+            if self.data_device.is_none() {
+                self.data_device = self.data_device_manager.as_ref().map(|manager| manager.get_data_device(qh, &seat));
+            }
         }
     }
 
@@ -331,6 +413,7 @@ impl SeatHandler for App {
                 keyboard.release();
             }
             self.focus = None;
+            self.repeat.stop();
         }
     }
 
@@ -347,6 +430,22 @@ impl PointerHandler for App {
     ) {
         // In order: the shell applies them in this order (ADR 0032). Other buttons and axis events are ignored.
         for event in events {
+            if let PointerEventKind::Axis { horizontal, vertical, source, .. } = &event.kind {
+                // A scroll that moves nothing (a stop) is no event. The point is the pointer's, as a press's is.
+                let (dx, dy) = scroll_way(horizontal, vertical, *source);
+                if let Some(bar) = self.bars.iter().find(|bar| bar.wl_surface() == &event.surface) {
+                    if (dx, dy) != (0.0, 0.0) {
+                        self.events.push(BackendEvent::Scroll {
+                            surface: bar.id,
+                            x: event.position.0 as f32 - bar.margin,
+                            y: event.position.1 as f32 - bar.margin,
+                            dx,
+                            dy,
+                        });
+                    }
+                }
+                continue;
+            }
             if let PointerEventKind::Press { button, serial, .. } = &event.kind {
                 if *button == BTN_LEFT {
                     self.input_serial = Some(*serial);
@@ -373,9 +472,74 @@ impl PointerHandler for App {
 }
 
 impl App {
+    /// Copies `text` as the selection of the seat, with the serial of the last press or key. Without a serial or a data
+    /// device nothing is copied (ADR 0101, #255, point 10).
+    pub(crate) fn copy(&mut self, text: String, qh: &QueueHandle<Self>) {
+        let (Some(serial), Some(manager), Some(device)) =
+            (self.input_serial, self.data_device_manager.as_ref(), self.data_device.as_ref())
+        else {
+            return;
+        };
+        let source = manager.create_copy_paste_source(qh, COPY_TYPES);
+        source.set_selection(device, serial);
+        self.copy_source = Some(source);
+        self.clipboard = Some(Arc::from(text));
+    }
+
+    /// The text of the clipboard for a paste (ADR 0101, #255, point 10). Our own copy answers from memory (point 12).
+    /// Else the selection's first offered type of `PASTE_TYPES` is read through a pipe, which the transfers read.
+    pub(crate) fn paste(&mut self) -> Paste {
+        if let Some(text) = &self.clipboard {
+            return Paste::Now(Some(text.to_string()));
+        }
+        let Some(offer) = self.data_device.as_ref().and_then(|device| device.data().selection_offer()) else {
+            return Paste::Now(None);
+        };
+        let mime = offer.with_mime_types(|types| {
+            PASTE_TYPES.into_iter().find(|wanted| types.iter().any(|offered| offered.as_str() == *wanted))
+        });
+        let Some(mime) = mime else {
+            return Paste::Now(None);
+        };
+        match offer.receive(mime.to_string()) {
+            Ok(pipe) => {
+                let number = self.next_paste;
+                self.next_paste += 1;
+                self.transfers.read(number, pipe.into(), Instant::now());
+                Paste::Later(number)
+            }
+            Err(_) => Paste::Now(None),
+        }
+    }
+
     /// The shell id of the bar whose layer surface is `surface`, if it is one.
     fn bar_id(&self, surface: &wl_surface::WlSurface) -> Option<SurfaceId> {
         self.bars.iter().find(|bar| bar.wl_surface() == surface).map(|bar| bar.id)
+    }
+
+    /// The key event of a press or a repeat on `surface`, with the modifiers the compositor last reported (#251).
+    pub(crate) fn key_event(&self, surface: SurfaceId, name: String, text: String, repeat: bool) -> BackendEvent {
+        BackendEvent::Key {
+            surface,
+            name,
+            text,
+            ctrl: self.modifiers.ctrl,
+            alt: self.modifiers.alt,
+            shift: self.modifiers.shift,
+            super_: self.modifiers.logo,
+            repeat,
+        }
+    }
+
+    /// The repeat of the held key that is due now, as a key event of the focused surface (#251).
+    pub(crate) fn due_repeat(&mut self) {
+        let Some(surface) = self.focus else {
+            return;
+        };
+        if let Some((name, text)) = self.repeat.due(Instant::now()) {
+            let key = self.key_event(surface, name, text, true);
+            self.events.push(key);
+        }
     }
 }
 
@@ -393,6 +557,7 @@ impl KeyboardHandler for App {
         // The keyboard focus goes to the surface the compositor entered, a bar or a panel of the shell; another surface takes
         // none (#125).
         self.focus = self.bar_id(surface);
+        self.repeat.stop();
         self.events.push(BackendEvent::Focus(self.focus));
     }
 
@@ -405,6 +570,7 @@ impl KeyboardHandler for App {
         _: u32,
     ) {
         self.focus = None;
+        self.repeat.stop();
         self.events.push(BackendEvent::Focus(None));
     }
 
@@ -418,25 +584,55 @@ impl KeyboardHandler for App {
     ) {
         // The serial of the key is the one a popup grabs with (#119).
         self.input_serial = Some(serial);
-        // The key goes to the focused surface; a key without a focused bar is dropped. Releases and repeats are ignored
-        // (no repeat in M5, ADR 0032 amendment).
+        // The key goes to the focused surface; a key without a focused bar is dropped. It repeats while it is held (#251).
         let Some(surface) = self.focus else {
             return;
         };
-        self.events.push(BackendEvent::Key {
-            surface,
-            name: xkb::keysym_get_name(event.keysym),
-            text: event.utf8.unwrap_or_default(),
-            ctrl: self.modifiers.ctrl,
-            alt: self.modifiers.alt,
-            shift: self.modifiers.shift,
-            super_: self.modifiers.logo,
-        });
+        let name = xkb::keysym_get_name(event.keysym);
+        let text = event.utf8.unwrap_or_default();
+        self.repeat.press(event.raw_code, event.keysym.is_modifier_key(), &name, &text, Instant::now());
+        let key = self.key_event(surface, name, text, false);
+        self.events.push(key);
     }
 
-    fn repeat_key(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_keyboard::WlKeyboard, _: u32, _: KeyEvent) {}
+    fn repeat_key(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &wl_keyboard::WlKeyboard,
+        _: u32,
+        event: KeyEvent,
+    ) {
+        // A repeat that the compositor's own timer sent: it is an event like the repeats of the loop (#251).
+        let Some(surface) = self.focus else {
+            return;
+        };
+        let key = self.key_event(surface, xkb::keysym_get_name(event.keysym), event.utf8.unwrap_or_default(), true);
+        self.events.push(key);
+    }
 
-    fn release_key(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_keyboard::WlKeyboard, _: u32, _: KeyEvent) {
+    fn release_key(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &wl_keyboard::WlKeyboard,
+        _: u32,
+        event: KeyEvent,
+    ) {
+        self.repeat.release(event.raw_code);
+    }
+
+    fn update_repeat_info(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &wl_keyboard::WlKeyboard,
+        info: RepeatInfo,
+    ) {
+        self.repeat.info(match info {
+            RepeatInfo::Repeat { rate, delay } => Some((rate.get(), delay)),
+            RepeatInfo::Disable => None,
+        });
     }
 
     fn update_modifiers(
@@ -450,6 +646,113 @@ impl KeyboardHandler for App {
         _: u32,
     ) {
         self.modifiers = modifiers;
+    }
+}
+
+impl DataDeviceHandler for App {
+    // Drag and drop is not used: the handlers see the events and do nothing with them (ADR 0101, #255, point 12).
+    fn enter(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &wl_data_device::WlDataDevice,
+        _: f64,
+        _: f64,
+        _: &wl_surface::WlSurface,
+    ) {
+    }
+
+    fn leave(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_data_device::WlDataDevice) {}
+
+    fn motion(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_data_device::WlDataDevice, _: f64, _: f64) {}
+
+    fn selection(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_data_device::WlDataDevice) {}
+
+    fn drop_performed(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_data_device::WlDataDevice) {}
+}
+
+impl DataOfferHandler for App {
+    fn source_actions(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &mut DragOffer, _: DndAction) {}
+
+    fn selected_action(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &mut DragOffer, _: DndAction) {}
+}
+
+impl DataSourceHandler for App {
+    fn accept_mime(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &wl_data_source::WlDataSource,
+        _: Option<String>,
+    ) {
+    }
+
+    /// The compositor asks for our text: it is written into the pipe by the transfers, which go on after this (ADR
+    /// 0101, #255, point 12). A source that is not ours gets no text, and its pipe is closed.
+    fn send_request(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        source: &wl_data_source::WlDataSource,
+        _: String,
+        fd: WritePipe,
+    ) {
+        if let (Some(ours), Some(text)) = (&self.copy_source, &self.clipboard) {
+            if ours.inner() == source {
+                self.transfers.write(text.clone(), fd.into(), Instant::now());
+            }
+        }
+    }
+
+    /// Another client took the selection: our text is gone. A write that runs keeps its own copy of the text.
+    fn cancelled(&mut self, _: &Connection, _: &QueueHandle<Self>, source: &wl_data_source::WlDataSource) {
+        if self.copy_source.as_ref().is_some_and(|ours| ours.inner() == source) {
+            self.copy_source = None;
+            self.clipboard = None;
+        }
+    }
+
+    fn dnd_dropped(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_data_source::WlDataSource) {}
+
+    fn dnd_finished(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_data_source::WlDataSource) {}
+
+    fn action(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_data_source::WlDataSource, _: DndAction) {}
+}
+
+impl WindowHandler for App {
+    fn request_close(&mut self, _: &Connection, _: &QueueHandle<Self>, window: &Window) {
+        if let Some(bar) = self.bars.iter().find(|bar| bar.is_window(window)) {
+            self.events.push(BackendEvent::CloseRequested(bar.id));
+        }
+    }
+
+    fn configure(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        window: &Window,
+        configure: WindowConfigure,
+        _: u32,
+    ) {
+        let Some(bar) = self.bars.iter_mut().find(|bar| bar.is_window(window)) else {
+            return;
+        };
+        let Role::Window { own_size, .. } = &mut bar.role else {
+            return;
+        };
+        let (width, height) = configure.new_size;
+        let size = (
+            width.map_or(own_size.0, |width| width.get() as f32),
+            height.map_or(own_size.1, |height| height.get() as f32),
+        );
+        if !(configure.is_tiled() || configure.is_maximized() || configure.is_fullscreen()) {
+            *own_size = size;
+        }
+        // A configure that only changes the state, such as the focus, needs no frame.
+        let changed = std::mem::replace(&mut bar.size, size) != size;
+        if !std::mem::replace(&mut bar.configured, true) || changed {
+            self.events.push(BackendEvent::Resized(bar.id));
+        }
     }
 }
 
@@ -541,11 +844,40 @@ smithay_client_toolkit::delegate_dispatch2!(App);
 
 #[cfg(test)]
 mod tests {
-    use super::{anchor_rect, positioner_params};
+    use super::{anchor_rect, positioner_params, scroll_way, WHEEL_STEP};
     use kachel_ui::{Align, Bounds, Placement, PopupDesc, SurfaceId};
     use smithay_client_toolkit::reexports::protocols::xdg::shell::client::xdg_positioner::{
         Anchor, ConstraintAdjustment as C, Gravity,
     };
+    use smithay_client_toolkit::seat::pointer::AxisScroll;
+    use wayland_client::protocol::wl_pointer::AxisSource;
+
+    /// A wheel notch is `WHEEL_STEP` px: a `value120` of 120 is one, and so is a `discrete` step of 1.
+    #[test]
+    fn a_wheel_notch_moves_a_step_and_a_finger_moves_its_pixels() {
+        let notch = AxisScroll { value120: 120, ..Default::default() };
+        assert_eq!(scroll_way(&AxisScroll::default(), &notch, Some(AxisSource::Wheel)), (0.0, WHEEL_STEP));
+        let two = AxisScroll { value120: -240, ..Default::default() };
+        assert_eq!(
+            scroll_way(&AxisScroll::default(), &two, None),
+            (0.0, -2.0 * WHEEL_STEP),
+            "a value120 is a wheel even with no source"
+        );
+        let step = AxisScroll { discrete: 1, ..Default::default() };
+        assert_eq!(scroll_way(&step, &AxisScroll::default(), Some(AxisSource::WheelTilt)), (WHEEL_STEP, 0.0));
+        let finger = AxisScroll { absolute: 7.5, ..Default::default() };
+        assert_eq!(scroll_way(&AxisScroll::default(), &finger, Some(AxisSource::Finger)), (0.0, 7.5));
+    }
+
+    /// A stop, or a scroll that moves nothing, is (0, 0) on both axes; each axis is its own.
+    #[test]
+    fn a_stop_moves_nothing_and_the_axes_are_separate() {
+        let stop = AxisScroll { stop: true, ..Default::default() };
+        assert_eq!(scroll_way(&stop, &stop, Some(AxisSource::Finger)), (0.0, 0.0));
+        let both = AxisScroll { absolute: -3.0, ..Default::default() };
+        let wheel = AxisScroll { value120: 120, ..Default::default() };
+        assert_eq!(scroll_way(&both, &wheel, Some(AxisSource::Continuous)), (-3.0, WHEEL_STEP));
+    }
 
     fn popup(placement: Placement, align: Align) -> PopupDesc {
         PopupDesc {

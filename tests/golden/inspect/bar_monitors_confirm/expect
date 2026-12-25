@@ -2,15 +2,15 @@
 step:b_arranged #question props.text = "Keep this? It goes back in 15 s."
 step:b_question #question props.text = "Keep this? It goes back in 1 s."
 # After the 15th second nothing is left to confirm, and the settings before the drag are set again: the editor of
-# `bar_monitors` (a) before any change: eDP-1 at 202.25, 156 (80 x 45), DP-1 at 282.25, 156 (160 x 90), DP-2 at 442.25,
-# 156 (68 x 120), the question row empty.
+# `bar_monitors` (a) before any change: eDP-1 at 178.25, 132 (80 x 45), DP-1 at 258.25, 132 (160 x 90), DP-2 at 418.25,
+# 132 (68 x 120), the question row empty.
 step:b_tree #question . = absent
-step:b_tree #screen-eDP-1 bounds.x = 202.25
-step:b_tree #screen-eDP-1 bounds.y = 156
-step:b_tree #screen-DP-1 bounds.x = 282.25
-step:b_tree #screen-DP-1 bounds.y = 156
-step:b_tree #screen-DP-2 bounds.x = 442.25
-step:b_tree #screen-DP-2 bounds.y = 156
+step:b_tree #screen-eDP-1 bounds.x = 178.25
+step:b_tree #screen-eDP-1 bounds.y = 132
+step:b_tree #screen-DP-1 bounds.x = 258.25
+step:b_tree #screen-DP-1 bounds.y = 132
+step:b_tree #screen-DP-2 bounds.x = 418.25
+step:b_tree #screen-DP-2 bounds.y = 132
 
 # The requests: three positions for the drag (DP-2 at 0, eDP-1 after its 1080, DP-1 after 1080 + 1280 = 2360), then every setting
 # of `niri.json` for each monitor that was on, and last the one that was off. Nothing else is sent.
@@ -39,35 +39,45 @@ step:b_log . [19] = absent
 step:d_second #question props.text = "Keep this? It goes back in 15 s."
 step:d_question #question props.text = "Keep this? It goes back in 5 s."
 step:d_tree #question . = absent
-step:d_tree #screen-eDP-1 bounds.x = 202.25
-step:d_tree #screen-DP-1 bounds.x = 282.25
-step:d_tree #screen-DP-2 bounds.x = 442.25
-step:d_tree #screen-DP-2 bounds.y = 156
+step:d_tree #screen-eDP-1 bounds.x = 178.25
+step:d_tree #screen-DP-1 bounds.x = 258.25
+step:d_tree #screen-DP-2 bounds.x = 418.25
+step:d_tree #screen-DP-2 bounds.y = 132
 
 # e: the question says 15 s after the release; `Go back` sets the settings before the drag again (the boxes of b).
 step:e_arranged #question props.text = "Keep this? It goes back in 15 s."
 step:e_tree #question . = absent
-step:e_tree #screen-eDP-1 bounds.x = 202.25
-step:e_tree #screen-DP-1 bounds.x = 282.25
-step:e_tree #screen-DP-2 bounds.x = 442.25
+step:e_tree #screen-eDP-1 bounds.x = 178.25
+step:e_tree #screen-DP-1 bounds.x = 258.25
+step:e_tree #screen-DP-2 bounds.x = 418.25
 
 # c: Escape sets the settings before the drag again at once, and the editor stays; the second Escape closes it.
 step:c_arranged #question props.text = "Keep this? It goes back in 15 s."
 step:c_tree #question . = absent
-step:c_tree #screens bounds.x = 36
-step:c_tree #screen-eDP-1 bounds.x = 202.25
-step:c_tree #screen-DP-1 bounds.x = 282.25
-step:c_tree #screen-DP-2 bounds.x = 442.25
-step:c_closed . surfaces.panel-1 = absent
+step:c_tree #screens bounds.x = 12
+step:c_tree #screen-eDP-1 bounds.x = 178.25
+step:c_tree #screen-DP-1 bounds.x = 258.25
+step:c_tree #screen-DP-2 bounds.x = 418.25
+step:c_closed . surfaces.window-1 = absent
 
 # a: `Keep` removes the question at once; after 20 s the arrangement of the drag is still there (the boxes of
-# `bar_monitors` (b): DP-2 at 202.25, eDP-1 at 269.75, DP-1 at 349.75, all at y 156).
+# `bar_monitors` (b): DP-2 at 178.25, eDP-1 at 245.75, DP-1 at 325.75, all at y 132).
 step:a_arranged #question props.text = "Keep this? It goes back in 15 s."
 step:a_kept #question . = absent
 step:a_tree #question . = absent
-step:a_tree #screen-DP-2 bounds.x = 202.25
-step:a_tree #screen-DP-2 bounds.y = 156
-step:a_tree #screen-eDP-1 bounds.x = 269.75
-step:a_tree #screen-eDP-1 bounds.y = 156
-step:a_tree #screen-DP-1 bounds.x = 349.75
-step:a_tree #screen-DP-1 bounds.y = 156
+step:a_tree #screen-DP-2 bounds.x = 178.25
+step:a_tree #screen-DP-2 bounds.y = 132
+step:a_tree #screen-eDP-1 bounds.x = 245.75
+step:a_tree #screen-eDP-1 bounds.y = 132
+step:a_tree #screen-DP-1 bounds.x = 325.75
+step:a_tree #screen-DP-1 bounds.y = 132
+
+# f: the question is there when the window is closed, and the close sets DP-2 back to 90 degrees, at the place of a.
+step:f_asked #question props.text = "Keep this? It goes back in 13 s."
+step:f_asked #turn-0 props.paint = [{"Fill": "#cba6f7ff"}]
+step:f_closed . surfaces.window-2 = absent
+step:f_tree #question . = absent
+step:f_tree #turn-90 props.paint = [{"Fill": "#cba6f7ff"}]
+step:f_tree #screen-DP-2 bounds.x = 178.25
+step:f_tree #screen-eDP-1 bounds.x = 245.75
+step:f_tree #screen-DP-1 bounds.x = 325.75

@@ -1,0 +1,106 @@
+# The wallpaper picker is one window (#256), 704 x 520 logical px at first, opened by the wallpaper button of DP-1.
+# Its own disk has 12 small pictures: names in mixed case, one with an umlaut, and notes.txt. The button of the other bar
+# (HDMI-A-1, 640 x 360 logical px at scale 2) closes the window and opens it again with an empty query; never two.
+# The keys and the pointer of the steps are the keyboard and the mouse; a key names its keysym (`Next` is Page Down).
+open_click: inspect --socket {socket} click surface=bar-DP-1 node=#wallpaper
+open_settle: settle
+open_tree: inspect --socket {socket} --json tree surface=window-1
+open_wallpaper: inspect --socket {socket} --json state.get path=wallpaper
+# Typing ALP: a query matches in lower case, so exactly Alps.png and alpine-lake.png are shown.
+type_alp: inspect --socket {socket} type surface=window-1 text=ALP
+alp_tree: inspect --socket {socket} --json tree surface=window-1
+close_click: inspect --socket {socket} click surface=bar-HDMI-A-1 node=#wallpaper
+close_settle: settle
+close_tree: inspect --socket {socket} --json tree
+reopen_click: inspect --socket {socket} click surface=bar-HDMI-A-1 node=#wallpaper
+reopen_settle: settle
+reopen_tree: inspect --socket {socket} --json tree surface=window-2
+reopen_all: inspect --socket {socket} --json tree
+# The umlaut: a query in capitals finds Über den Wolken.png (lower case of both sides).
+umlaut_type: inspect --socket {socket} type surface=window-2 text=ÜBER
+umlaut_tree: inspect --socket {socket} --json tree surface=window-2
+umlaut_bs1: inspect --socket {socket} key surface=window-2 key=BackSpace
+umlaut_bs2: inspect --socket {socket} key surface=window-2 key=BackSpace
+umlaut_bs3: inspect --socket {socket} key surface=window-2 key=BackSpace
+umlaut_bs4: inspect --socket {socket} key surface=window-2 key=BackSpace
+# A query with no result: the note, and no pictures.
+none_type: inspect --socket {socket} type surface=window-2 text=zzz
+none_tree: inspect --socket {socket} --json tree surface=window-2
+none_bs1: inspect --socket {socket} key surface=window-2 key=BackSpace
+none_bs2: inspect --socket {socket} key surface=window-2 key=BackSpace
+none_bs3: inspect --socket {socket} key surface=window-2 key=BackSpace
+back_tree: inspect --socket {socket} --json tree surface=window-2
+# The first size: the field as wide as the content, the pictures fill the room that is left.
+first_tree: inspect --socket {socket} --json tree surface=window-2
+# 320 x 300: the pictures scroll. The wheel, then Page Down in the field, then Tab to the first picture, which is out of view.
+small_resize: inspect --socket {socket} window surface=window-2 action=resize width=320 height=300
+small_settle: settle
+small_tree: inspect --socket {socket} --json tree surface=window-2
+# A long query in the low, narrow window: the note is cut with an ellipsis inside the window.
+narrow_type: inspect --socket {socket} type surface=window-2 text=zzzzzzzzzzzzzzzzzzzzzzzz
+narrow_tree: inspect --socket {socket} --json tree surface=window-2
+narrow_bs1: inspect --socket {socket} key surface=window-2 key=BackSpace
+narrow_bs2: inspect --socket {socket} key surface=window-2 key=BackSpace
+narrow_bs3: inspect --socket {socket} key surface=window-2 key=BackSpace
+narrow_bs4: inspect --socket {socket} key surface=window-2 key=BackSpace
+narrow_bs5: inspect --socket {socket} key surface=window-2 key=BackSpace
+narrow_bs6: inspect --socket {socket} key surface=window-2 key=BackSpace
+narrow_bs7: inspect --socket {socket} key surface=window-2 key=BackSpace
+narrow_bs8: inspect --socket {socket} key surface=window-2 key=BackSpace
+narrow_bs9: inspect --socket {socket} key surface=window-2 key=BackSpace
+narrow_bs10: inspect --socket {socket} key surface=window-2 key=BackSpace
+narrow_bs11: inspect --socket {socket} key surface=window-2 key=BackSpace
+narrow_bs12: inspect --socket {socket} key surface=window-2 key=BackSpace
+narrow_bs13: inspect --socket {socket} key surface=window-2 key=BackSpace
+narrow_bs14: inspect --socket {socket} key surface=window-2 key=BackSpace
+narrow_bs15: inspect --socket {socket} key surface=window-2 key=BackSpace
+narrow_bs16: inspect --socket {socket} key surface=window-2 key=BackSpace
+narrow_bs17: inspect --socket {socket} key surface=window-2 key=BackSpace
+narrow_bs18: inspect --socket {socket} key surface=window-2 key=BackSpace
+narrow_bs19: inspect --socket {socket} key surface=window-2 key=BackSpace
+narrow_bs20: inspect --socket {socket} key surface=window-2 key=BackSpace
+narrow_bs21: inspect --socket {socket} key surface=window-2 key=BackSpace
+narrow_bs22: inspect --socket {socket} key surface=window-2 key=BackSpace
+narrow_bs23: inspect --socket {socket} key surface=window-2 key=BackSpace
+narrow_bs24: inspect --socket {socket} key surface=window-2 key=BackSpace
+wheel: inspect --socket {socket} scroll surface=window-2 node=#pictures dy=100
+wheel_tree: inspect --socket {socket} --json tree surface=window-2
+pgdn: inspect --socket {socket} key surface=window-2 key=Next
+pgdn_tree: inspect --socket {socket} --json tree surface=window-2
+tab1: inspect --socket {socket} key surface=window-2 key=Tab
+tab1_tree: inspect --socket {socket} --json tree surface=window-2
+tab2: inspect --socket {socket} key surface=window-2 key=Tab
+tab3: inspect --socket {socket} key surface=window-2 key=Tab
+tab4: inspect --socket {socket} key surface=window-2 key=Tab
+tab5: inspect --socket {socket} key surface=window-2 key=Tab
+tab6: inspect --socket {socket} key surface=window-2 key=Tab
+tab6_tree: inspect --socket {socket} --json tree surface=window-2
+# Enter on the focused picture chooses it; the window stays open.
+enter_pick: inspect --socket {socket} key surface=window-2 key=Return
+enter_wallpaper: inspect --socket {socket} --json state.get path=wallpaper
+enter_tree: inspect --socket {socket} --json tree surface=window-2
+# Clicking the field and typing moss, then Return chooses the first match, Moss.webp.
+field_click: inspect --socket {socket} click surface=window-2 node=#picker-search
+moss_type: inspect --socket {socket} type surface=window-2 text=moss
+moss_return: inspect --socket {socket} key surface=window-2 key=Return
+moss_wallpaper: inspect --socket {socket} --json state.get path=wallpaper
+moss_tree: inspect --socket {socket} --json tree surface=window-2
+moss_bs1: inspect --socket {socket} key surface=window-2 key=BackSpace
+moss_bs2: inspect --socket {socket} key surface=window-2 key=BackSpace
+moss_bs3: inspect --socket {socket} key surface=window-2 key=BackSpace
+moss_bs4: inspect --socket {socket} key surface=window-2 key=BackSpace
+# 1000 x 800: the field and the pictures take the bigger window.
+big_resize: inspect --socket {socket} window surface=window-2 action=resize width=1000 height=800
+big_settle: settle
+big_tree: inspect --socket {socket} --json tree surface=window-2
+# Escape closes the window; the window glides with the theme: opened again, Dark goes off and half way through the
+# glide the window's gradient is between both colours.
+esc: inspect --socket {socket} key surface=window-2 key=Escape
+esc_tree: inspect --socket {socket} --json tree
+glide_open: inspect --socket {socket} click surface=bar-DP-1 node=#wallpaper
+glide_before_tree: inspect --socket {socket} --json tree surface=window-3
+glide_click: inspect --socket {socket} click surface=window-3 node=#pick-dark
+glide_150: advance 150ms
+glide_150_tree: inspect --socket {socket} --json tree surface=window-3
+glide_300: advance 150ms
+glide_300_tree: inspect --socket {socket} --json tree surface=window-3

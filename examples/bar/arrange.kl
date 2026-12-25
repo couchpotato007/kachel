@@ -6,7 +6,8 @@ import "std/array"
 import "std/option"
 import "theme"
 
--- The room of the boxes, and how near a box comes to a common line before it goes there, both in pixels of the editor.
+-- The room of the boxes, and how near a box comes to a common line before it goes there, both in pixels of the editor. Round the
+-- arrangement the room leaves place for one more monitor on each side, so a smaller window cuts only that off.
 let room = {width = 640.0, height = 360.0}
 let reach = 8.0
 
@@ -19,28 +20,28 @@ type Held = {name: string, view: View, dx: float, dy: float}
 -- What `on_drag` gives its handler (ADR 0096).
 type Dragged = {phase: Drag, dx: Length, dy: Length, x: Length, y: Length}
 
--- The output whose bar shows the editor, and the monitor that the keys move.
-state editing: Option[string] = None
+-- Whether the editor is open, and the monitor that the keys move.
+state editing = false
 state selected = ""
 -- The built-in monitor that is about to be turned off: the user is asked first.
 state warned = ""
 
--- The editor goes to the first monitor when its own is turned off, so it is always seen.
-derived editor_output = match editing
-  Some(name) if array.any(niri.outputs, fn(o) o.name == name end) => Some(name)
-  Some(_) => option.map(array.get(niri.outputs, 0), fn(o) o.name end)
-  None => None
-end
-
--- Opens the editor in the bar of `output`, with the monitor `name` selected.
-fn edit(output: string, name: string)
+-- Opens the editor with the monitor `name` selected. There is one editor: when it is open, it only selects.
+fn edit(name: string)
   select(name)
-  editing = Some(output)
+  editing = true
 end
 
--- Escape and a click beside the editor: an unconfirmed change goes back first.
-fn dismiss()
-  if monitors.left > 0 then monitors.go_back() else editing = None end
+-- The window is closed: an unconfirmed change goes back.
+fn close()
+  monitors.go_back()
+  editing = false
+end
+
+-- Escape: an unconfirmed change goes back first, and the editor stays open to show it.
+fn escape(): bool
+  if monitors.left > 0 then monitors.go_back() else editing = false end
+  true
 end
 
 -- The view that shows `places` in the middle, with room on each side for the largest one to be dragged to.
@@ -96,6 +97,7 @@ component Screen({place, view, selected, on_press, on_drag})
     width = px(float(place.width) * view.factor), height = px(float(place.height) * view.factor),
     paint = [Fill(theme.colors.button), Border(if selected then 2px else 1px end, if selected then theme.colors.accent else theme.colors.quiet end)] ~ theme.glide,
     on_click = on_press, on_drag = on_drag,
+    focused = { paint = [Fill(theme.colors.button), Border(2px, theme.colors.text)] ~ theme.glide },
     Text { text = place.name, size = 12px, color = theme.colors.text ~ theme.glide },
     Text { text = "{place.width}×{place.height}", size = 10px, color = theme.colors.quiet ~ theme.glide },
   }
@@ -130,7 +132,7 @@ component Active({monitor, area, mode})
       gap = 8px, align = Start,
       Label { text = "Resolution" },
       Row {
-        gap = 6px, wrap = true, max_width = 552px,
+        gap = 6px, wrap = true, grow = 1,
         for m in monitors.resolutions(monitor.modes) key "{m.width}x{m.height}" do
           Choice {
             id = "mode-{m.width}x{m.height}", label = "{m.width} × {m.height}{if m.preferred then " (preferred)" else "" end}",
@@ -143,7 +145,7 @@ component Active({monitor, area, mode})
       gap = 8px, align = Start,
       Label { text = "Refresh rate" },
       Row {
-        gap = 6px, wrap = true, max_width = 552px,
+        gap = 6px, wrap = true, grow = 1,
         for m in monitors.rates(monitor.modes, mode) key "{m.refresh}" do
           Choice {
             id = "rate-{m.refresh}", label = "{m.refresh} Hz{if m.preferred then " (preferred)" else "" end}",
@@ -156,7 +158,7 @@ component Active({monitor, area, mode})
       gap = 8px, align = Start,
       Label { text = "Scale" },
       Row {
-        gap = 6px, wrap = true, max_width = 552px,
+        gap = 6px, wrap = true, grow = 1,
         for scale in monitors.scales key "{scale}" do
           Choice { id = "scale-{scale}", label = "{scale}", chosen = scale == area.scale, on_press = fn() monitors.set_scale(monitor, scale) end },
         end,
@@ -166,7 +168,7 @@ component Active({monitor, area, mode})
       gap = 8px, align = Start,
       Label { text = "Rotation" },
       Row {
-        gap = 6px, wrap = true, max_width = 552px,
+        gap = 6px, wrap = true, grow = 1,
         for turn in [0, 1, 2, 3] key turn do
           Choice {
             id = "turn-{turn * 90}", label = "{turn * 90}°", chosen = turn == turns,
@@ -181,7 +183,7 @@ component Active({monitor, area, mode})
         gap = 8px, align = Start,
         Label { text = "VRR" },
         Row {
-          gap = 6px, wrap = true, max_width = 552px,
+          gap = 6px, wrap = true, grow = 1,
           Choice { id = "vrr", label = if monitor.vrr_enabled then "On" else "Off" end, chosen = monitor.vrr_enabled,
             on_press = fn() monitors.set_vrr(monitor, not monitor.vrr_enabled) end },
         },
@@ -192,7 +194,7 @@ component Active({monitor, area, mode})
         gap = 8px, align = Start,
         Label { text = "" },
         Row {
-          gap = 6px, wrap = true, max_width = 552px,
+          gap = 6px, wrap = true, grow = 1,
           Choice { id = "turn-off", label = "Turn off", chosen = false, on_press = fn() turn_off(monitor.name) end },
         },
       }
@@ -202,9 +204,9 @@ component Active({monitor, area, mode})
         gap = 8px, align = Start,
         Label { text = "" },
         Row {
-          gap = 6px, wrap = true, max_width = 552px,
+          gap = 6px, wrap = true, grow = 1,
           Text { id = "warning", text = "This is the built-in display. Without the shell it stays off when the others are unplugged.",
-            size = 12px, padding_y = 4px, max_width = 552px, color = theme.colors.urgent ~ theme.glide },
+            size = 12px, padding_y = 4px, color = theme.colors.urgent ~ theme.glide },
           Choice { id = "turn-off-anyway", label = "Turn off anyway", chosen = false, on_press = fn()
             warned = ""
             monitors.turn_off(monitor.name)
@@ -251,7 +253,15 @@ component Question()
   }
 end
 
---- The panel in which the user arranges the monitors (M11): a box is dragged, or moved with the arrow keys.
+--- The editor in a window of its own (M12, ADR 0099). It belongs to no bar, so it stays when a monitor goes.
+component Editor()
+  Column {
+    if editing then Arrange {} end,
+  }
+end
+
+-- The window in which the user arranges the monitors (M11): a box is dragged, or moved with the arrow keys. The boxes get what
+-- the settings leave of the window.
 component Arrange()
   state held: Option[Held] = None
   derived plan = planned(monitors.shown, held)
@@ -284,40 +294,41 @@ component Arrange()
     end
     true
   end
-  Panel {
-    position = Middle, keyboard = Exclusive, on_dismiss = dismiss, padding = 24px,
-    opacity = 1.0 ~ Ease(200ms), starting = { opacity = 0.0 }, exiting = { opacity = 0.0 },
+  Window {
+    title = "Monitors", app_id = "kachel.monitors", width = 664px, min_width = 480px, min_height = 440px,
+    paint = [Gradient(Down, [theme.colors.card, theme.colors.card_end])] ~ theme.glide,
+    on_close = close,
     on_key = fn(k)
       match k.name
         "Left" => step(-1, 0)
         "Right" => step(1, 0)
         "Up" => step(0, -1)
         "Down" => step(0, 1)
+        "Escape" => escape()
         _ => false
       end
     end,
     Column {
-      gap = 10px, padding = 12px, radius = 8px,
-      paint = [
-        Shadow({x = 0px, y = 8px, blur = 10px, spread = -6px, color = #0000001a}),
-        Gradient(Down, [theme.colors.card, theme.colors.card_end]),
-      ] ~ theme.glide,
+      gap = 10px, padding = 12px, grow = 1, shrink = 1, min_height = 0px, align_self = Stretch,
       Box {
-        id = "screens", width = px(room.width), height = px(room.height), radius = 6px, paint = [Fill(theme.colors.ground)] ~ theme.glide,
-        -- Where the dragged box goes when it is let go.
-        for p in array.filter(plan, fn(p) held_name(held) == Some(p.name) end) key p.name do
-          Box {
-            id = "landing", place = TopLeft, x = px(view.x + float(p.x) * view.factor), y = px(view.y + float(p.y) * view.factor),
-            width = px(float(p.width) * view.factor), height = px(float(p.height) * view.factor), radius = 4px,
-            paint = [Border(2px, theme.colors.accent)], opacity = 0.6,
-          },
-        end,
-        for p in monitors.shown key p.name do
-          Screen {
-            place = shown_place(p, plan, held), view, selected = p.name == selected,
-            on_press = fn() select(p.name) end, on_drag = fn(d) drag(p.name, d) end,
-          },
-        end,
+        id = "screens", grow = 1, shrink = 1, align_self = Stretch, height = px(room.height), min_height = 180px, radius = 6px, paint = [Fill(theme.colors.ground)] ~ theme.glide,
+        Box {
+          id = "room", place = Middle, width = px(room.width), height = px(room.height),
+          -- Where the dragged box goes when it is let go.
+          for p in array.filter(plan, fn(p) held_name(held) == Some(p.name) end) key p.name do
+            Box {
+              id = "landing", place = TopLeft, x = px(view.x + float(p.x) * view.factor), y = px(view.y + float(p.y) * view.factor),
+              width = px(float(p.width) * view.factor), height = px(float(p.height) * view.factor), radius = 4px,
+              paint = [Border(2px, theme.colors.accent)], opacity = 0.6,
+            },
+          end,
+          for p in monitors.shown key p.name do
+            Screen {
+              place = shown_place(p, plan, held), view, selected = p.name == selected,
+              on_press = fn() select(p.name) end, on_drag = fn(d) drag(p.name, d) end,
+            },
+          end,
+        },
       },
       if len(monitors.off) > 0 then
         Row {
@@ -326,13 +337,14 @@ component Arrange()
           for m in monitors.off key m.name do
             Text { id = "off-{m.name}", text = m.name, size = 12px, padding = 4px, radius = 4px, color = theme.colors.text ~ theme.glide,
               opacity = if m.name == selected then 1.0 else 0.6 end ~ theme.glide, on_click = fn() select(m.name) end,
-              paint = [Border(1px, if m.name == selected then theme.colors.accent else theme.colors.quiet end)] ~ theme.glide },
+              paint = [Border(1px, if m.name == selected then theme.colors.accent else theme.colors.quiet end)] ~ theme.glide,
+              focused = { paint = [Border(2px, theme.colors.text)] ~ theme.glide } },
           end,
         }
       end,
       for m in array.filter(niri.monitors, fn(m) m.name == selected end) key m.name do Settings { monitor = m }, end,
-      -- The row is always there, so that the panel keeps its size under the pointer.
-      Box { height = 24px, if monitors.left > 0 then Question {} end },
+      -- The row is always there, so that the boxes do not move under the pointer.
+      Box { height = 24px, shrink = 0, if monitors.left > 0 then Question {} end },
       if included.hinted(included.outputs) then IncludeHint { file = included.outputs } end,
       if included.problem != "" then
         Text { id = "write-problem", text = included.problem, size = 12px, color = theme.colors.urgent ~ theme.glide, max_width = 640px }

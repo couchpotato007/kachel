@@ -41,8 +41,11 @@ const ENVIRONMENT_ONLY: &[(&str, &str)] = &[
     ("W0012", "crates/kachel-jit/src/lower.rs"),
     // The perf map cannot be written when `/tmp` is not writable or the disk is full.
     ("W0013", "crates/kachel-jit/src/lower.rs"),
-    // The backend refuses a popup: only a Wayland compositor without xdg_wm_base does (#119), and the headless one opens them all.
-    ("W0014", "crates/kachel-ui/src/render_side.rs"),
+    // Only a shell on a display refuses to resize a window (ADR 0099): the headless backend resizes them all.
+    ("E0042", "crates/kachel-ui/src/inspect.rs"),
+    // Only a shell on a display refuses the clipboard methods (ADR 0101, #255, point 13): a headless run keeps its own
+    // clipboard.
+    ("E0043", "crates/kachel-ui/src/inspect.rs"),
 ];
 
 #[test]
@@ -52,7 +55,8 @@ fn environment_only_codes_are_explained_and_emitted_where_named() {
         assert!(!info.explain.trim().is_empty(), "{code} has an explain text");
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").join(file);
         let source = fs::read_to_string(&path).unwrap_or_else(|e| panic!("cannot read {file}: {e}"));
-        assert!(source.contains(&format!("[{code}]")), "{file} emits {code}");
+        let emitted = source.contains(&format!("[{code}]")) || source.contains(&format!("diagnostic(\"{code}\""));
+        assert!(emitted, "{file} emits {code}");
     }
 }
 

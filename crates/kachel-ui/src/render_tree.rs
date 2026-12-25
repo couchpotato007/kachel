@@ -12,10 +12,11 @@ use std::sync::Arc;
 use kachel_render::paint::Layer;
 use kachel_render::{DrawList, FontSystem, Measure, Painter};
 
-use crate::layout::{lay_out, resolve, set_painted, Laid, LayoutPass};
+use crate::field::{self, FieldEdit, Fields};
+use crate::layout::{computed, lay_out, resolve, set_painted, Laid, LayoutPass, Offsets};
 use crate::motion::{Animation, Field, LeavingRuns, Motion, PaintRun, Value};
 use crate::paint::PaintItem;
-use crate::paint_nodes::paint_with;
+use crate::paint_nodes::{grab_of, paint_with};
 use crate::raster::Rasters;
 use crate::style::{self, Folded, ModifierKind};
 use crate::tree::Handed;
@@ -38,7 +39,15 @@ pub(crate) struct RenderTree {
     motion: Motion,
     pointer: Pointer,
     focus: Option<Arc<str>>,
+    /// The focus is shown: the keyboard moved it, and a pointer press has not taken it back (#251, ADR 0101).
+    focus_shown: bool,
     laid: Laid,
+    /// The offsets of the `Scroll`s of the shown tree, by identity (ADR 0100, point 2): kept across frames and hot
+    /// reloads, and limited again by every layout. A `Scroll` that is gone is dropped at `show`.
+    offsets: Offsets,
+    /// The state of the `TextField`s of the shown tree, by identity (ADR 0101, point 4): kept across frames and hot
+    /// reloads, and rebuilt from the shown tree at `show`. A field that is gone is dropped there.
+    fields: Fields,
     pass: LayoutPass,
     /// The pointer or the focus changed what the nodes show, and no frame has drawn it yet (#143).
     stale: bool,
@@ -148,7 +157,10 @@ impl RenderTree {
             motion: Motion::new(reduced),
             pointer: Pointer::default(),
             focus: None,
+            focus_shown: false,
             laid: Laid::default(),
+            offsets: Offsets::new(),
+            fields: Fields::new(),
             pass: LayoutPass::Full,
             stale: false,
             layer: None,
@@ -172,6 +184,18 @@ impl RenderTree {
     /// The tree with the time origin `origin`: a surface reopened on the same backend surface keeps its time.
     pub(crate) fn with_time_origin(mut self, origin: Option<i64>) -> RenderTree {
         self.origin = origin;
+        self
+    }
+
+    /// The offsets of the `Scroll`s of the tree, by identity (ADR 0100, point 10): a hot reload carries them to the new tree.
+    pub(crate) fn offsets(&self) -> Offsets {
+        self.offsets.clone()
+    }
+
+    /// Gives the tree the offsets of the `Scroll`s of the tree it replaces (ADR 0100, point 10): the first layout limits them,
+    /// and what is not there is dropped (`keep_offsets`).
+    pub(crate) fn with_offsets(mut self, offsets: Offsets) -> RenderTree {
+        self.offsets = offsets;
         self
     }
 
@@ -268,6 +292,16 @@ impl RenderTree {
         self.focus = focus;
     }
 
+    /// Whether the focus is shown (#251): the `focused` look only holds then.
+    pub(crate) fn focus_shown(&self) -> bool {
+        self.focus_shown
+    }
+
+    /// Sets whether the focus is shown (#251).
+    pub(crate) fn set_focus_shown(&mut self, shown: bool) {
+        self.focus_shown = shown;
+    }
+
     /// Marks the surface stale: the pointer or the focus changed what its nodes show (#143). Its next frame restyles
     /// the nodes it has, without the program.
     pub(crate) fn mark_stale(&mut self) {
@@ -278,7 +312,7 @@ impl RenderTree {
     /// paints nothing: the ancestors of a hovered node show it in the tree (#143). Nothing is laid out or painted.
     pub(crate) fn remark(&mut self) {
         if let Some(root) = self.root.as_mut() {
-            mark(root, "0", &self.pointer, self.focus.as_deref());
+            mark(root, "0", &self.pointer, self.focus.as_deref(), self.focus_shown);
         }
     }
 
@@ -306,7 +340,31 @@ impl RenderTree {
             Some(last) => follow(&self.pointer, last, node),
             None => self.pointer.clone(),
         };
-        mark(node, "0", &pointer, self.focus.as_deref());
+        let taken = self.autofocus(node);
+        mark(node, "0", &pointer, taken.as_ref().or(self.focus.as_ref()).map(|ident| &**ident), self.focus_shown);
+    }
+
+    /// The `TextField` of `node`, the tree of the next frame, that takes the focus because it is new and has `autofocus`
+    /// (ADR 0101, point 8): the first in tree order that is not leaving. New is a field without a state, or one that was
+    /// leaving in the tree drawn last. The answer holds until `show`, which sets the focus: a frame that is not shown
+    /// leaves the focus alone, and the next one finds the same field.
+    fn autofocus(&self, node: &Node) -> Option<Arc<str>> {
+        fn first(tree: &RenderTree, node: &Node) -> Option<Arc<str>> {
+            if node.exiting {
+                return None;
+            }
+            if matches!(node.data.kind, Kind::TextField { autofocus: true, .. }) && tree.is_new_field(&node.ident) {
+                return Some(Arc::clone(&node.ident));
+            }
+            node.children.iter().filter(|child| !child.data.kind.is_own_surface()).find_map(|child| first(tree, child))
+        }
+        first(self, node)
+    }
+
+    /// Whether the `TextField` `ident` of the next frame is new on the surface (`autofocus`).
+    fn is_new_field(&self, ident: &str) -> bool {
+        !self.fields.contains_key(ident)
+            || self.root.as_ref().is_some_and(|root| path_of_ident(root, "0", ident).is_none())
     }
 
     /// Takes a tree the program committed: the shape of `handed`, with the data it hands over and the data of the old
@@ -400,7 +458,8 @@ impl RenderTree {
         background: [u8; 4],
     ) -> Result<Drawn, Node> {
         let (width, height, scale) = size;
-        let (pass, laid) = lay_out(&mut node, size, fonts, measure, &self.laid);
+        let (pass, laid) = lay_out(&mut node, size, fonts, measure, &self.laid, &self.offsets);
+        self.place_fields(&mut node, laid.as_ref(), fonts);
         if !is_texture_motion(&node) {
             // The surface is the content with `margin` on each side (ADR 0083, point 3); the content is painted at the
             // margin.
@@ -493,12 +552,18 @@ impl RenderTree {
         let Some(mut node) = self.advance_nodes(now) else {
             return;
         };
-        let (pass, laid) = lay_out(&mut node, size, fonts, measure, &self.laid);
+        let (pass, laid) = lay_out(&mut node, size, fonts, measure, &self.laid, &self.offsets);
+        self.place_fields(&mut node, laid.as_ref(), fonts);
+        if let Some(taken) = self.autofocus(&node) {
+            self.focus = Some(taken);
+        }
         self.root = Some(node);
         self.pass = pass;
         if let Some(laid) = laid {
             self.laid = laid;
         }
+        self.keep_offsets();
+        self.keep_fields();
     }
 
     /// Records that the surface was not drawn and its nodes did not change (#143): its last layout still holds.
@@ -611,13 +676,281 @@ impl RenderTree {
         }
     }
 
+    /// Sets the offset of the `Scroll` with the identity `ident` (ADR 0100, point 2), limited to its extent. The shown
+    /// tree moves at once (`set_painted`, no layout), so the hits, the popups' anchors and the hover are right before
+    /// the next frame; the next frame paints it.
+    pub(crate) fn set_offset(&mut self, ident: &Arc<str>, offset: f32) {
+        let mut applied = offset;
+        if let Some(root) = self.root.as_mut() {
+            if let Some(limited) = set_scroll(root, ident, offset) {
+                applied = limited;
+                set_painted(root, (1.0, 0.0, 0.0));
+            }
+        }
+        self.offsets.insert(Arc::clone(ident), applied);
+        self.mark_stale();
+    }
+
+    /// The state of the `TextField`s of the shown tree, by identity (ADR 0101, point 4): a hot reload carries them.
+    pub(crate) fn fields(&self) -> Fields {
+        self.fields.clone()
+    }
+
+    /// Gives the tree the state of the `TextField`s of the tree it replaces. No answer is pending in them any more: the
+    /// new program does not answer an edit of the old one (ADR 0101, point 4).
+    pub(crate) fn with_fields(mut self, fields: Fields) -> RenderTree {
+        self.fields =
+            fields.into_iter().map(|(ident, field)| (ident, field::Field { pending: false, ..field })).collect();
+        self
+    }
+
+    /// The state of the `TextField` with the identity `ident`, as the render side keeps it.
+    pub(crate) fn field(&self, ident: &str) -> Option<&field::Field> {
+        self.fields.get(ident)
+    }
+
+    /// Applies `edit` to the `TextField` `ident` (ADR 0101, point 5): the text it shows changes at once, and the
+    /// surface is drawn again from its nodes. Gives whether the text changed and the text. None when there is no such
+    /// field.
+    pub(crate) fn edit_field(&mut self, ident: &str, edit: &FieldEdit) -> Option<(bool, Arc<str>)> {
+        let field = self.fields.get_mut(ident)?;
+        let before = (field.cursor, field.anchor);
+        let changed = field.apply(edit);
+        let text = Arc::clone(&field.text);
+        if changed || (field.cursor, field.anchor) != before {
+            self.mark_stale();
+        }
+        Some((changed, text))
+    }
+
+    /// Moves the cursor of the `TextField` `ident` to the end of its text.
+    pub(crate) fn field_to_end(&mut self, ident: &str) {
+        if self.fields.get_mut(ident).map(field::Field::move_to_end).is_some() {
+            self.mark_stale();
+        }
+    }
+
+    /// Places the cursor of the `TextField` `ident` at `cursor` (a press places it, ADR 0101, #254), with the anchor
+    /// there too: no selection.
+    pub(crate) fn set_field_cursor(&mut self, ident: &str, cursor: usize) {
+        self.set_field_selection(ident, cursor, cursor);
+    }
+
+    /// Moves the cursor of the `TextField` `ident` to `cursor` and keeps the anchor: the drag of a selection (#255).
+    pub(crate) fn drag_field_cursor(&mut self, ident: &str, cursor: usize) {
+        if let Some(anchor) = self.fields.get(ident).map(|field| field.anchor) {
+            self.set_field_selection(ident, anchor, cursor);
+        }
+    }
+
+    /// Selects the text of the `TextField` `ident` from `anchor` to `cursor`: a double click selects a word (#255). The
+    /// surface is drawn again when it changed.
+    pub(crate) fn set_field_selection(&mut self, ident: &str, anchor: usize, cursor: usize) {
+        if let Some(field) = self.fields.get_mut(ident) {
+            if field.select(anchor, cursor) {
+                self.mark_stale();
+            }
+        }
+    }
+
+    /// The program answered the last edit of the `TextField` `ident`: its text is the one of the newest tree (ADR 0101,
+    /// point 5). The newest tree is the one committed and not drawn yet, else the one not shown, else the one drawn.
+    pub(crate) fn answer_field(&mut self, ident: &str) {
+        let newest = self.received.as_ref().or(self.unshown.as_ref()).or(self.root.as_ref());
+        let Some(text) = newest.and_then(|node| text_of(node, ident)) else {
+            return;
+        };
+        if self.fields.get_mut(ident).map(|field| field.answer(&text)).is_some() {
+            self.mark_stale();
+        }
+    }
+
+    /// Places the state of the `TextField`s of `node`, which `lay_out` has laid out (`field::place`). Nothing is walked
+    /// when the tree has no field and the render side keeps none.
+    fn place_fields(&self, node: &mut Node, laid: Option<&Laid>, fonts: &mut FontSystem) {
+        if self.fields.is_empty() && !laid.unwrap_or(&self.laid).has_field() {
+            return;
+        }
+        let taken = self.autofocus(node);
+        field::place(node, &self.fields, taken.as_deref(), fonts);
+    }
+
+    /// Rebuilds the state of the `TextField`s from the shown tree (ADR 0101, point 4): each field that is there, the
+    /// leaving ones too. A tree with no field and no state is not walked.
+    fn keep_fields(&mut self) {
+        if self.fields.is_empty() && !self.laid.has_field() {
+            return;
+        }
+        let mut fields = Fields::new();
+        if let Some(root) = &self.root {
+            field_states(root, &mut fields);
+        }
+        self.fields = fields;
+    }
+
+    /// Scrolls at the point (x, y) by the way `way` in logical pixels, positive towards the end (ADR 0100, point 6). The
+    /// `Scroll`s on the way from the topmost node there up to the root are asked, innermost first: the first that can
+    /// still move on its own axis in that direction takes all of it, limited to its range, and nothing goes on to the
+    /// next one. `dy` moves the vertical ones; a horizontal one takes `dy` only when `dx` is 0 and no vertical one is
+    /// under the point. A leaving `Scroll` takes nothing. Gives the path of the node that moved and its new offset.
+    pub(crate) fn scroll(&mut self, at: (f32, f32), way: (f32, f32)) -> Option<(String, f32)> {
+        let root = self.root.as_ref()?;
+        let mut found = None;
+        topmost(root, "0", at.0, at.1, &mut found);
+        let under: Vec<String> = chain(&found?);
+        let nodes: Vec<(String, &Node)> =
+            under.iter().filter_map(|path| node_at(root, path).map(|node| (path.clone(), node))).collect();
+        let vertical_under = nodes
+            .iter()
+            .any(|(_, node)| matches!(node.data.kind, Kind::Scroll { horizontal: false }) && node.scroll.is_some());
+        let target = nodes.iter().rev().find_map(|(path, node)| {
+            let (Kind::Scroll { horizontal }, Some(scroll)) = (&node.data.kind, node.scroll) else {
+                return None;
+            };
+            if node.exiting {
+                return None;
+            }
+            let along = match (horizontal, way.0 != 0.0, vertical_under) {
+                (true, true, _) => way.0,
+                (true, false, false) => way.1,
+                (true, false, true) => 0.0,
+                (false, _, _) => way.1,
+            };
+            let start = self.offsets.get(&node.ident).copied().unwrap_or(0.0);
+            let max = (scroll.content - scroll.visible).max(0.0);
+            moves_along(start, max, along)
+                .then(|| (path.clone(), Arc::clone(&node.ident), (start + along).clamp(0.0, max)))
+        })?;
+        let (path, ident, offset) = target;
+        self.set_offset(&ident, offset);
+        Some((path, self.offsets.get(&ident).copied().unwrap_or(offset)))
+    }
+
+    /// The path of the `Scroll` that takes `key` (ADR 0100, point 6, #253): from the node at `focus` upwards, the
+    /// innermost one that can still move that way. Without a focus, or with a focus in no `Scroll`, the first one in
+    /// tree order that can. A leaving `Scroll` takes nothing.
+    pub(crate) fn scroll_key_taker(&self, focus: Option<&str>, key: ScrollKey) -> Option<String> {
+        let root = self.root.as_ref()?;
+        let takes = |path: &str| -> bool {
+            let Some(node) = node_at(root, path).filter(|node| !node.exiting) else {
+                return false;
+            };
+            let (Kind::Scroll { horizontal }, Some(scroll)) = (&node.data.kind, node.scroll) else {
+                return false;
+            };
+            let start = self.offsets.get(&node.ident).copied().unwrap_or(0.0);
+            let max = (scroll.content - scroll.visible).max(0.0);
+            key.takes_axis(*horizontal) && moves_along(start, max, key.along(scroll.visible))
+        };
+        let is_scroll =
+            |path: &str| node_at(root, path).is_some_and(|node| matches!(node.data.kind, Kind::Scroll { .. }));
+        let within: Vec<String> =
+            focus.map(chain).unwrap_or_default().into_iter().rev().filter(|p| is_scroll(p)).collect();
+        if focus.is_some() && !within.is_empty() {
+            return within.into_iter().find(|path| takes(path));
+        }
+        let mut all = Vec::new();
+        scroll_paths(root, "0", &mut all);
+        all.into_iter().find(|path| takes(path))
+    }
+
+    /// Moves the `Scroll` that takes `key` from the focus (`scroll_key_taker`) by the step of the key, as a wheel moves
+    /// a `Scroll` (`set_offset` limits it). Gives the path of the `Scroll` that moved and its new offset, or None when
+    /// none can.
+    pub(crate) fn scroll_by_key(&mut self, focus: Option<&str>, key: ScrollKey) -> Option<(String, f32)> {
+        let path = self.scroll_key_taker(focus, key)?;
+        let node = node_at(self.root.as_ref()?, &path)?;
+        let (ident, visible) = (Arc::clone(&node.ident), node.scroll?.visible);
+        let start = self.offsets.get(&ident).copied().unwrap_or(0.0);
+        self.set_offset(&ident, start + key.along(visible));
+        Some((path, self.offsets.get(&ident).copied().unwrap_or(start)))
+    }
+
+    /// Scrolls the `Scroll`s above the node at `path` so that its box is shown (ADR 0100, point 8, #253): innermost
+    /// first, each by the least way on its axis. A box longer than the visible part is shown from its start. The
+    /// places are those the node has after the inner `Scroll`s moved, and the limits are those of `set_offset`. Gives
+    /// the `Scroll`s that moved, innermost first, with their new offsets.
+    pub(crate) fn scroll_into_view(&mut self, path: &str) -> Vec<(String, f32)> {
+        let mut moved = Vec::new();
+        let Some(root) = self.root.as_ref() else {
+            return moved;
+        };
+        let above: Vec<String> = chain(path).into_iter().filter(|p| p != path).rev().collect();
+        let scrolls: Vec<(String, Arc<str>, bool)> = above
+            .iter()
+            .filter_map(|p| {
+                let node = node_at(root, p).filter(|node| !node.exiting)?;
+                match (&node.data.kind, node.scroll) {
+                    (Kind::Scroll { horizontal }, Some(_)) => Some((p.clone(), Arc::clone(&node.ident), *horizontal)),
+                    _ => None,
+                }
+            })
+            .collect();
+        for (scroll_path, ident, horizontal) in scrolls {
+            let Some(root) = self.root.as_ref() else {
+                break;
+            };
+            let (Some(scroll), Some(target)) =
+                (node_at(root, &scroll_path).and_then(|n| n.scroll), node_at(root, path))
+            else {
+                break;
+            };
+            let window = shown_start(root, &scroll_path, horizontal);
+            let start = shown_start(root, path, horizontal);
+            let len = along(target.bounds, horizontal);
+            let end = window + scroll.visible;
+            let delta = if len > scroll.visible || start < window {
+                start - window
+            } else if start + len > end {
+                start + len - end
+            } else {
+                0.0
+            };
+            if delta == 0.0 {
+                continue;
+            }
+            let before = scroll.offset;
+            self.set_offset(&ident, before + delta);
+            let after = self.offsets.get(&ident).copied().unwrap_or(before);
+            if after != before {
+                moved.push((scroll_path, after));
+            }
+        }
+        moved
+    }
+
+    /// Rebuilds the offsets from the shown tree (ADR 0100, point 2): the limited offset of each `Scroll` that is there,
+    /// the leaving ones too. A tree with no `Scroll` and no offsets is not walked.
+    fn keep_offsets(&mut self) {
+        if self.offsets.is_empty() && !self.laid.has_scroll() {
+            return;
+        }
+        let mut offsets = Offsets::new();
+        if let Some(root) = &self.root {
+            scroll_offsets(root, &mut offsets);
+        }
+        self.offsets = offsets;
+    }
+
     /// Records a frame that was shown, and moves the paths of the pointer to its tree (#125).
     pub(crate) fn show(&mut self, drawn: Drawn) {
         if let Some(last) = &self.root {
             self.pointer = follow(&self.pointer, last, &drawn.node);
         }
+        // Asked before the tree and the states are replaced: they tell which field is new.
+        if let Some(taken) = self.autofocus(&drawn.node) {
+            self.focus = Some(taken);
+        }
         self.root = Some(drawn.node);
         self.unshown = None;
+        // A focused node that is gone from the shown tree, or leaves it, loses the focus for good (#251): a node that comes
+        // back with the same identity does not get it.
+        if let (Some(focus), Some(root)) = (&self.focus, &self.root) {
+            if path_of_ident(root, "0", focus).is_none() {
+                self.focus = None;
+                self.focus_shown = false;
+            }
+        }
         self.ticking = !self.reduced && (drawn.list.draws_time() || self.rasters.borrow().stretched());
         self.reads_pointer = drawn.list.draws_pointer();
         self.list = Some(drawn.list);
@@ -625,8 +958,153 @@ impl RenderTree {
             self.laid = laid;
         }
         self.pass = drawn.pass;
+        self.keep_offsets();
+        self.keep_fields();
         self.layer = drawn.layer;
         self.texture = drawn.texture;
+    }
+}
+
+/// Sets the offset of the `Scroll` with the identity `ident` in the shown tree, limited to its extent, and gives the
+/// limited offset. None when the tree has no such `Scroll`.
+fn set_scroll(node: &mut Node, ident: &str, offset: f32) -> Option<f32> {
+    if &*node.ident == ident {
+        let scroll = node.scroll.as_mut()?;
+        let limited = offset.clamp(0.0, (scroll.content - scroll.visible).max(0.0));
+        scroll.offset = limited;
+        return Some(limited);
+    }
+    node.children.iter_mut().find_map(|child| set_scroll(child, ident, offset))
+}
+
+/// Whether an offset `start`, in 0..=`max`, moves by `along` (ADR 0100, point 6): only towards the part that is not
+/// shown yet.
+fn moves_along(start: f32, max: f32, along: f32) -> bool {
+    (along > 0.0 && start < max) || (along < 0.0 && start > 0.0)
+}
+
+/// The length of `bounds` along the axis of a `Scroll`.
+fn along(bounds: Bounds, horizontal: bool) -> f32 {
+    if horizontal {
+        bounds.w
+    } else {
+        bounds.h
+    }
+}
+
+/// The start of the box at `path` on an axis, as it is shown: its layout start less the offsets of the `Scroll`s above
+/// it on that axis, before the transforms (ADR 0100, point 3). A `Scroll` shows its own start unmoved by its own
+/// offset.
+fn shown_start(root: &Node, path: &str, horizontal: bool) -> f32 {
+    let Some(node) = node_at(root, path) else {
+        return 0.0;
+    };
+    let shift: f32 = chain(path)
+        .into_iter()
+        .filter(|p| p != path)
+        .filter_map(|p| node_at(root, &p))
+        .filter_map(|n| match (&n.data.kind, n.scroll) {
+            (Kind::Scroll { horizontal: h }, Some(scroll)) if *h == horizontal => Some(scroll.offset),
+            _ => None,
+        })
+        .sum();
+    let start = if horizontal { node.bounds.x } else { node.bounds.y };
+    start - shift
+}
+
+/// The paths of the `Scroll`s of `node` in tree order, `path` being the path of `node`.
+fn scroll_paths(node: &Node, path: &str, out: &mut Vec<String>) {
+    if matches!(node.data.kind, Kind::Scroll { .. }) {
+        out.push(path.to_string());
+    }
+    for (i, child) in node.children.iter().enumerate() {
+        scroll_paths(child, &format!("{path}/{i}"), out);
+    }
+}
+
+/// A key that scrolls a `Scroll` (ADR 0100, point 6, #253), as `scroll_key` reads it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct ScrollKey {
+    /// The axis the key moves along: `Some(horizontal)` for an arrow, None for the keys that take the axis of the
+    /// `Scroll`.
+    horizontal: Option<bool>,
+    /// -1 towards the start, 1 towards the end.
+    dir: f32,
+    step: KeyStep,
+}
+
+/// How far a key scrolls: a line, a page, or to the ends.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum KeyStep {
+    Line,
+    Page,
+    Ends,
+}
+
+/// The key `name` as a scroll, if it is one (ADR 0100, point 6): the arrows, Page Up and Page Down, Home and End, and
+/// their keypad names (`KP_`).
+pub(crate) fn scroll_key(name: &str) -> Option<ScrollKey> {
+    let name = name.strip_prefix("KP_").unwrap_or(name);
+    let (horizontal, dir, step) = match name {
+        "Up" => (Some(false), -1.0, KeyStep::Line),
+        "Down" => (Some(false), 1.0, KeyStep::Line),
+        "Left" => (Some(true), -1.0, KeyStep::Line),
+        "Right" => (Some(true), 1.0, KeyStep::Line),
+        "Prior" => (None, -1.0, KeyStep::Page),
+        "Next" => (None, 1.0, KeyStep::Page),
+        "Home" => (None, -1.0, KeyStep::Ends),
+        "End" => (None, 1.0, KeyStep::Ends),
+        _ => return None,
+    };
+    Some(ScrollKey { horizontal, dir, step })
+}
+
+impl ScrollKey {
+    /// The way the key makes along a `Scroll` of `visible` px: a line is 48 px, a page is 90 % of the visible part, and
+    /// the ends are as far as the content goes (infinite; `set_offset` limits it).
+    fn along(self, visible: f32) -> f32 {
+        match self.step {
+            KeyStep::Line => self.dir * 48.0,
+            KeyStep::Page => self.dir * visible * 0.9,
+            KeyStep::Ends => self.dir * f32::INFINITY,
+        }
+    }
+
+    /// Whether a `Scroll` of the axis `horizontal` takes the key.
+    fn takes_axis(self, horizontal: bool) -> bool {
+        self.horizontal.is_none_or(|axis| axis == horizontal)
+    }
+}
+
+/// The state of the `TextField`s of `node`, by identity (`keep_fields`): the state each field has when it is shown.
+fn field_states(node: &Node, out: &mut Fields) {
+    if let Some(state) = &node.field {
+        out.insert(Arc::clone(&node.ident), state.clone());
+    }
+    for child in &node.children {
+        field_states(child, out);
+    }
+}
+
+/// The text the `TextField` with the identity `ident` in `node` shows as the program has it, if there is such a field.
+fn text_of(node: &Node, ident: &str) -> Option<String> {
+    if &*node.ident == ident {
+        return match &node.data.kind {
+            Kind::TextField { text, .. } => Some(text.clone()),
+            _ => None,
+        };
+    }
+    node.children.iter().find_map(|child| text_of(child, ident))
+}
+
+/// The offsets of the `Scroll`s of `node`, by identity (`keep_offsets`). A leaving one keeps its offset until it is gone:
+/// its ghost is laid out on every frame, and its content must not jump back to the start while it fades.
+fn scroll_offsets(node: &Node, out: &mut Offsets) {
+    if let Some(scroll) = node.scroll {
+        out.insert(Arc::clone(&node.ident), scroll.offset);
+    }
+    for child in &node.children {
+        scroll_offsets(child, out);
     }
 }
 
@@ -775,9 +1253,41 @@ pub(crate) fn hit(node: &Node, path: &str, x: f32, y: f32, found: &mut Option<St
     if node.data.handlers.click && contains(node.painted, x, y) {
         *found = Some(path.to_string());
     }
+    // A field covers what is under it: no `on_click` of a node below it takes the point (ADR 0101, #254).
+    if matches!(node.data.kind, Kind::TextField { .. }) && contains(node.painted, x, y) {
+        *found = None;
+    }
+    if cut_off(node, x, y) {
+        return;
+    }
     for (i, child) in node.children.iter().enumerate() {
         hit(child, &format!("{path}/{i}"), x, y, found);
     }
+}
+
+/// Whether the point (x, y) lies outside the box of a `Scroll` (ADR 0100, point 5): what the scroll cuts off takes no
+/// pointer, so its children are not searched.
+fn cut_off(node: &Node, x: f32, y: f32) -> bool {
+    matches!(node.data.kind, Kind::Scroll { .. }) && !contains(node.painted, x, y)
+}
+
+/// Whether the point (x, y) lies outside a `Scroll` above the node at `path` (ADR 0100, point 5): a press there does not
+/// reach the node, so its release there is no click.
+pub(crate) fn cut_off_on_way(root: &Node, path: &str, x: f32, y: f32) -> bool {
+    let chain = chain(path);
+    chain[..chain.len().saturating_sub(1)]
+        .iter()
+        .filter_map(|ancestor| node_at(root, ancestor))
+        .any(|ancestor| cut_off(ancestor, x, y))
+}
+
+/// The innermost `Scroll` whose thumb lies at (x, y) (ADR 0100, point 5, #253), as its index path. It is looked for
+/// among the nodes under the point, from the topmost one up: a thumb that a box placed over it covers takes no press,
+/// and what an outer `Scroll` cuts off, a popup below the root and a leaving node are not under the point at all.
+pub(crate) fn thumb_at(root: &Node, x: f32, y: f32) -> Option<String> {
+    pointed_at(root, x, y).into_iter().rev().find(|path| {
+        node_at(root, path).is_some_and(|node| grab_of(node, &computed(node)).is_some_and(|grab| contains(grab, x, y)))
+    })
 }
 
 pub(crate) fn contains(b: Bounds, x: f32, y: f32) -> bool {
@@ -797,6 +1307,9 @@ pub(crate) fn topmost(node: &Node, path: &str, x: f32, y: f32, found: &mut Optio
     }
     if contains(node.painted, x, y) {
         *found = Some(path.to_string());
+    }
+    if cut_off(node, x, y) {
+        return;
     }
     for (i, child) in node.children.iter().enumerate() {
         topmost(child, &format!("{path}/{i}"), x, y, found);
@@ -829,10 +1342,28 @@ pub(crate) fn pointed_at(root: &Node, x: f32, y: f32) -> Vec<String> {
 pub(crate) fn pressed_at(root: &Node, x: f32, y: f32) -> Option<String> {
     let mut found = None;
     topmost(root, "0", x, y, &mut found);
-    chain(&found?).into_iter().rev().find(|path| {
-        node_at(root, path)
-            .is_some_and(|node| style::node_has_modifier(node, Some(ModifierKind::Pressed)) || node.data.handlers.click)
-    })
+    // A field takes the press: it is pressed when it has a pressed block, and no node above it is (ADR 0101, #254).
+    for path in chain(&found?).into_iter().rev() {
+        let node = node_at(root, &path)?;
+        let pressed = style::node_has_modifier(node, Some(ModifierKind::Pressed));
+        if matches!(node.data.kind, Kind::TextField { .. }) {
+            return pressed.then_some(path);
+        }
+        if pressed || node.data.handlers.click {
+            return Some(path);
+        }
+    }
+    None
+}
+
+/// The `TextField` the point (x, y) is on, the topmost node there: its identity and the cursor a press there places
+/// (ADR 0101, #254). None when the topmost node is no field or is leaving.
+pub(crate) fn field_at(root: &Node, x: f32, y: f32, fonts: &mut FontSystem) -> Option<(Arc<str>, usize)> {
+    let mut found = None;
+    topmost(root, "0", x, y, &mut found);
+    let node = node_at(root, &found?)?;
+    matches!(node.data.kind, Kind::TextField { .. })
+        .then(|| (Arc::clone(&node.ident), field::cursor_at(node, x, fonts)))
 }
 
 pub(crate) fn has(paths: &[String], path: &str) -> bool {
@@ -882,21 +1413,71 @@ pub(crate) fn path_of(node: &Node, ident: &str, path: &str) -> Option<String> {
 }
 
 /// Sets the hovered, pressed and focused flags of a snapshot from the pointer and the focus of its surface, before
-/// layout reads them.
-pub(crate) fn mark(node: &mut Node, path: &str, pointer: &Pointer, focus: Option<&str>) {
+/// layout reads them. `shown` is whether the focus is shown: the focused node then has `focus_shown` (#251).
+pub(crate) fn mark(node: &mut Node, path: &str, pointer: &Pointer, focus: Option<&str>, shown: bool) {
     node.hovered = has(&pointer.hovered, path);
     node.pressed = pointer.pressed.as_deref() == Some(path);
     node.focused = focus == Some(&*node.ident);
+    // A focused field shows its cursor whether or not the focus is shown by the keyboard (ADR 0101, point 8).
+    node.focus_shown = node.focused && (shown || matches!(node.data.kind, Kind::TextField { .. }));
     for (i, child) in node.children.iter_mut().enumerate() {
-        mark(child, &format!("{path}/{i}"), pointer, focus);
+        mark(child, &format!("{path}/{i}"), pointer, focus, shown);
     }
 }
 
-/// The focus a click at `path` sets (#115): the identity of the nearest ancestor-or-self of that node with `on_key`, or
-/// None (the surface root).
+/// The index path of a node as its numbers, so that `0/10` comes after `0/9` (#251).
+fn indices(path: &str) -> Vec<usize> {
+    path.split('/').skip(1).filter_map(|part| part.parse().ok()).collect()
+}
+
+/// The stops of the keyboard focus of the shown tree, in pre-order (#251, ADR 0101): the nodes with `stop`, as index
+/// paths. A leaving node and its subtree are skipped, and so are the popups, panels and windows below the root, as `hit`
+/// does.
+pub(crate) fn stops(root: &Node) -> Vec<String> {
+    fn walk(node: &Node, path: &str, out: &mut Vec<String>) {
+        if node.exiting || is_popup_below_root(node, path) {
+            return;
+        }
+        if node.data.handlers.stop {
+            out.push(path.to_string());
+        }
+        for (i, child) in node.children.iter().enumerate() {
+            walk(child, &format!("{path}/{i}"), out);
+        }
+    }
+    let mut out = Vec::new();
+    walk(root, "0", &mut out);
+    out
+}
+
+/// The stop that Tab (or Shift+Tab, `back`) moves the focus to (#251): the first stop after the focused path in pre-order,
+/// or the last one before it when `back`. A focused node that is no stop counts too. The order starts over at the end, and
+/// without a focus the first stop (or the last, for `back`) is the one. None when there is no stop.
+pub(crate) fn next_stop(root: &Node, focus: Option<&str>, back: bool) -> Option<String> {
+    let all = stops(root);
+    let Some(focus) = focus else {
+        return if back { all.last().cloned() } else { all.first().cloned() };
+    };
+    let at = indices(focus);
+    if back {
+        all.iter().rev().find(|path| indices(path) < at).or(all.last()).cloned()
+    } else {
+        all.iter().find(|path| indices(path) > at).or(all.first()).cloned()
+    }
+}
+
+/// The focus a click at `path` sets (#115, #251): the identity of the nearest ancestor-or-self of that node with `on_key` or
+/// that is a stop, or None (the surface root).
 pub(crate) fn focus_from(root: &Node, path: &str) -> Option<Arc<str>> {
     chain(path).into_iter().rev().find_map(|p| {
-        node_at(root, &p).filter(|node| !node.exiting && node.data.handlers.key).map(|node| node.ident.clone())
+        node_at(root, &p)
+            .filter(|node| {
+                !node.exiting
+                    && (node.data.handlers.key
+                        || node.data.handlers.stop
+                        || matches!(node.data.kind, Kind::TextField { .. }))
+            })
+            .map(|node| node.ident.clone())
     })
 }
 
@@ -1130,6 +1711,169 @@ fn content_list(
 }
 
 #[cfg(test)]
+mod text_field_state_tests {
+    use super::*;
+    use crate::field::Field as TextState;
+    use crate::look::Look;
+    use crate::tree::Birth;
+    use crate::{Handlers, NodeData};
+
+    /// The text of the `TextField`s of these tests, a size of 16 px.
+    const SIZE: f32 = 16.0;
+
+    /// A `TextField` with the identity `ident` that shows `text` and is 200 px wide (the layout gives it).
+    fn text_field(ident: &str, text: &str) -> Node {
+        let kind = Kind::TextField { text: text.to_string(), placeholder: String::new(), autofocus: false };
+        let data = Arc::new(NodeData { kind, look: Look::default(), id: None, handlers: Handlers::default() });
+        let mut node = Node::new(Arc::from(ident), data, Vec::new());
+        let c = style::Computed { text_size: SIZE, font_weight: 400, ..style::NONE };
+        node.folded = Some(Folded { computed: c, inherited: Vec::new(), inherit: style::Inherit::default() });
+        node
+    }
+
+    /// A box with the identity `ident`, to replace a tree that has no field.
+    fn plain(ident: &str) -> Node {
+        let data =
+            Arc::new(NodeData { kind: Kind::Box, look: Look::default(), id: None, handlers: Handlers::default() });
+        Node::new(Arc::from(ident), data, Vec::new())
+    }
+
+    /// Lays `root` out as the tree of a surface of 200 x 100 px and keeps it as the tree drawn last (`advance_unseen`).
+    fn laid_out(tree: &mut RenderTree, root: Node) {
+        tree.root = Some(root);
+        tree.advance_unseen((200.0, 100.0, 1.0), 0, &mut kachel_render::font_system(), &mut Measure::default());
+    }
+
+    /// The text of the field `ident` in the tree drawn last, as the program's node has it.
+    fn program_text(tree: &RenderTree, ident: &str) -> String {
+        match &tree.root.as_ref().expect("a tree").data.kind {
+            Kind::TextField { text, .. } => {
+                assert_eq!(&*tree.root.as_ref().expect("a tree").ident, ident);
+                text.clone()
+            }
+            other => panic!("not a text field: {other:?}"),
+        }
+    }
+
+    /// A cursor and an offset survive a new tree of the program; a field that is gone drops its state, and it starts
+    /// again at the start when it comes back (ADR 0101, point 4).
+    #[test]
+    fn the_state_of_a_field_is_kept_by_identity_and_dropped_with_its_node() {
+        let mut tree = RenderTree::new(false);
+        laid_out(&mut tree, text_field("f", "abc"));
+        tree.field_to_end("f");
+        assert_eq!(
+            tree.edit_field("f", &FieldEdit::Left { word: false, select: false }),
+            Some((false, Arc::from("abc")))
+        );
+        assert_eq!(tree.field("f").map(|f| f.cursor), Some(2), "the cursor moved, and nothing changed in the text");
+        laid_out(&mut tree, text_field("f", "abc"));
+        assert_eq!(tree.field("f").map(|f| f.cursor), Some(2), "a new tree of the program keeps the cursor");
+        laid_out(&mut tree, plain("f"));
+        assert!(tree.field("f").is_none(), "the field is gone with its node");
+        laid_out(&mut tree, text_field("f", "abc"));
+        assert_eq!(tree.field("f").map(|f| f.cursor), Some(0), "a field that comes back starts at the start");
+    }
+
+    /// The state comes through `fields` and `with_fields` to a tree of another surface, with no answer pending in it.
+    #[test]
+    fn the_state_is_carried_to_a_new_tree_with_nothing_pending() {
+        let mut tree = RenderTree::new(false);
+        laid_out(&mut tree, text_field("f", "ab"));
+        tree.field_to_end("f");
+        assert_eq!(tree.edit_field("f", &FieldEdit::Insert("c".into())).map(|(changed, _)| changed), Some(true));
+        assert_eq!(tree.field("f").map(|f| f.pending), Some(true), "the edit waits for the program");
+        let carried = RenderTree::new(false).with_fields(tree.fields());
+        let kept: &TextState = carried.field("f").expect("the field is carried");
+        assert_eq!((&*kept.text, kept.cursor, kept.pending), ("abc", 3, false));
+    }
+
+    /// An edit changes the shown text at once: the next frame of the tree the program has not changed draws the edited
+    /// text, while the program's node still has its own (ADR 0101, point 5).
+    #[test]
+    fn an_edit_is_what_the_next_frame_without_the_program_shows() {
+        let mut tree = RenderTree::new(false);
+        laid_out(&mut tree, text_field("f", "ab"));
+        let before = tree.own_frame(
+            Reason::Restyle,
+            (200.0, 100.0, 1.0),
+            0,
+            &mut kachel_render::font_system(),
+            &mut Measure::default(),
+            [0; 4],
+        );
+        assert!(before.is_some());
+        tree.show(before.expect("a frame"));
+        tree.field_to_end("f");
+        assert_eq!(tree.edit_field("f", &FieldEdit::Insert("x".into())), Some((true, Arc::from("abx"))));
+        assert!(tree.is_stale(), "the edit draws the surface again");
+        let drawn = tree
+            .own_frame(
+                Reason::Restyle,
+                (200.0, 100.0, 1.0),
+                0,
+                &mut kachel_render::font_system(),
+                &mut Measure::default(),
+                [0; 4],
+            )
+            .expect("a frame");
+        let shown = match drawn.node.field.as_ref() {
+            Some(field) => field.text.clone(),
+            None => panic!("the field is placed"),
+        };
+        assert_eq!(&*shown, "abx");
+        assert_eq!(program_text(&tree, "f"), "ab", "the program's tree still has its own text");
+    }
+
+    /// A long text with the cursor at its end is shifted, so that the caret is inside the box; with the cursor at the
+    /// start the text is back at 0 (ADR 0101, point 3).
+    #[test]
+    fn a_long_text_is_shifted_to_keep_the_caret_in_the_box() {
+        let long = "m".repeat(60);
+        let mut tree = RenderTree::new(false);
+        laid_out(&mut tree, text_field("f", &long));
+        assert_eq!(tree.field("f").map(|f| f.offset), Some(0.0), "the cursor is at the start");
+        tree.field_to_end("f");
+        laid_out(&mut tree, text_field("f", &long));
+        let width = kachel_render::text_size(&mut kachel_render::font_system(), &long, SIZE, 400).0;
+        let offset = tree.field("f").expect("the field").offset;
+        assert!(
+            (offset - (width + 1.0 - 200.0)).abs() < 0.01,
+            "the caret at the end: {offset} for a text {width} wide"
+        );
+        assert!(width - offset < 200.0, "the caret is inside the box");
+        tree.edit_field("f", &FieldEdit::Home { select: false });
+        laid_out(&mut tree, text_field("f", &long));
+        assert_eq!(tree.field("f").map(|f| f.offset), Some(0.0), "with the cursor at the start the text is back");
+    }
+
+    /// The answer of the program takes its text, from the tree it committed and that no frame drew yet (ADR 0101,
+    /// point 5): nothing is pending any more, and the cursor stays where the edit put it.
+    #[test]
+    fn an_answer_takes_the_text_of_the_newest_tree() {
+        let mut tree = RenderTree::new(false);
+        laid_out(&mut tree, text_field("f", "ab"));
+        tree.field_to_end("f");
+        tree.edit_field("f", &FieldEdit::Insert("c".into()));
+        let handed = Handed {
+            ident: Arc::from("f"),
+            birth: Birth::default(),
+            data: Some(Arc::new(NodeData {
+                kind: Kind::TextField { text: "abc".into(), placeholder: String::new(), autofocus: false },
+                look: Look::default(),
+                id: None,
+                handlers: Handlers::default(),
+            })),
+            children: Vec::new(),
+        };
+        tree.receive(handed);
+        tree.answer_field("f");
+        let kept = tree.field("f").expect("the field");
+        assert_eq!((&*kept.text, kept.cursor, kept.pending), ("abc", 3, false));
+    }
+}
+
+#[cfg(test)]
 mod time_origin_tests {
     use super::*;
 
@@ -1149,5 +1893,290 @@ mod time_origin_tests {
         assert!(RenderTree::new(false).with_worker(true).rasters_on_worker());
         assert!(RenderTree::new(false).with_worker(true).reopened().rasters_on_worker());
         assert!(!RenderTree::new(false).with_worker(false).rasters_on_worker());
+    }
+}
+
+/// The stops of the keyboard focus and the order Tab goes through them (#251, ADR 0101 point 2).
+#[cfg(test)]
+mod focus_order_tests {
+    use super::*;
+    use crate::look::Look;
+    use crate::{Align, Handlers, NodeData, Placement};
+
+    fn node(stop: bool, children: Vec<Node>) -> Node {
+        let handlers = Handlers { stop, ..Handlers::default() };
+        Node::new(
+            Arc::from("n"),
+            Arc::new(NodeData { kind: Kind::Box, look: Look::default(), id: None, handlers }),
+            children,
+        )
+    }
+
+    /// `0` (no stop) with children: a stop, a plain box with a stop inside, and a stop.
+    fn tree() -> Node {
+        node(false, vec![node(true, vec![]), node(false, vec![node(true, vec![])]), node(true, vec![])])
+    }
+
+    #[test]
+    fn stops_are_in_pre_order() {
+        assert_eq!(stops(&tree()), vec!["0/0", "0/1/0", "0/2"]);
+    }
+
+    #[test]
+    fn tab_goes_to_the_next_stop_and_starts_over_at_the_end() {
+        let root = tree();
+        assert_eq!(next_stop(&root, Some("0/0"), false).as_deref(), Some("0/1/0"));
+        assert_eq!(next_stop(&root, Some("0/1/0"), false).as_deref(), Some("0/2"));
+        assert_eq!(next_stop(&root, Some("0/2"), false).as_deref(), Some("0/0"), "wraps at the end");
+    }
+
+    #[test]
+    fn shift_tab_goes_back_and_starts_over_at_the_start() {
+        let root = tree();
+        assert_eq!(next_stop(&root, Some("0/2"), true).as_deref(), Some("0/1/0"));
+        assert_eq!(next_stop(&root, Some("0/0"), true).as_deref(), Some("0/2"), "wraps at the start");
+    }
+
+    #[test]
+    fn a_focus_on_no_stop_moves_to_the_next_or_previous_one() {
+        let root = tree();
+        assert_eq!(next_stop(&root, Some("0/1"), false).as_deref(), Some("0/1/0"));
+        assert_eq!(next_stop(&root, Some("0/1"), true).as_deref(), Some("0/0"));
+    }
+
+    #[test]
+    fn without_a_focus_tab_takes_the_first_and_shift_tab_the_last() {
+        let root = tree();
+        assert_eq!(next_stop(&root, None, false).as_deref(), Some("0/0"));
+        assert_eq!(next_stop(&root, None, true).as_deref(), Some("0/2"));
+    }
+
+    #[test]
+    fn no_stop_gives_no_next_one() {
+        let root = node(false, vec![node(false, vec![])]);
+        assert_eq!(next_stop(&root, None, false), None);
+        assert_eq!(next_stop(&root, Some("0/0"), false), None);
+    }
+
+    #[test]
+    fn indices_are_compared_as_numbers() {
+        let root = node(false, (0..11).map(|_| node(true, vec![])).collect());
+        assert_eq!(next_stop(&root, Some("0/9"), false).as_deref(), Some("0/10"));
+        assert_eq!(next_stop(&root, Some("0/10"), true).as_deref(), Some("0/9"));
+    }
+
+    #[test]
+    fn a_leaving_node_and_its_subtree_are_no_stops() {
+        let mut leaving = node(true, vec![node(true, vec![])]);
+        leaving.exiting = true;
+        let root = node(false, vec![node(true, vec![]), leaving, node(true, vec![])]);
+        assert_eq!(stops(&root), vec!["0/0", "0/2"]);
+    }
+
+    #[test]
+    fn a_popup_below_the_root_is_no_stop() {
+        let popup = Node::new(
+            Arc::from("p"),
+            Arc::new(NodeData {
+                kind: Kind::Popup { placement: Placement::Below, align: Align::Start, offset: 0.0 },
+                look: Look::default(),
+                id: None,
+                handlers: Handlers { stop: true, ..Handlers::default() },
+            }),
+            vec![],
+        );
+        let root = node(false, vec![node(true, vec![]), popup]);
+        assert_eq!(stops(&root), vec!["0/0"]);
+    }
+
+    /// A node with the computed values `c`, which `advance_unseen` lays out as they are (it does not fold the look).
+    fn boxed(kind: Kind, handlers: Handlers, c: style::Computed, ident: &str) -> Node {
+        let data = Arc::new(NodeData { kind, look: Look::default(), id: None, handlers });
+        let mut node = Node::new(Arc::from(ident), data, Vec::new());
+        node.folded = Some(Folded { computed: c, inherited: Vec::new(), inherit: style::Inherit::default() });
+        node
+    }
+
+    /// A box that takes a click (`on_click`) and is `w` x `h` px.
+    fn clicked(ident: &str, w: f32, h: f32) -> Node {
+        let handlers = Handlers { click: true, ..Handlers::default() };
+        boxed(Kind::Box, handlers, style::Computed { width: Some(w), height: Some(h), ..style::NONE }, ident)
+    }
+
+    /// A `Scroll` of 100 x 50 px with the children `children`, the nodes with the identities `s/0`, `s/1`, ...
+    fn scroll(children: Vec<Node>) -> Node {
+        let c = style::Computed { width: Some(100.0), height: Some(50.0), ..style::NONE };
+        let mut node = boxed(Kind::Scroll { horizontal: false }, Handlers::default(), c, "s");
+        node.children = children;
+        node
+    }
+
+    /// Lays `root` out as the render tree of a surface of 200 x 100 px, from the offsets it keeps (`advance_unseen`).
+    fn laid_out(tree: &mut RenderTree, root: Node) -> Node {
+        tree.root = Some(root);
+        tree.advance_unseen((200.0, 100.0, 1.0), 0, &mut kachel_render::font_system(), &mut Measure::default());
+        tree.root.clone().expect("a laid-out tree")
+    }
+
+    /// `set_offset` moves what `topmost` and `hit` find: a box that the offset moves away from the point is not there
+    /// any more, and the box that comes to the point is (ADR 0100, point 5).
+    #[test]
+    fn an_offset_moves_what_the_pointer_finds() {
+        let mut tree = RenderTree::new(false);
+        let children = (0..3).map(|i| clicked(&format!("s/{i}"), 100.0, 30.0)).collect();
+        let root = laid_out(&mut tree, scroll(children));
+        let mut found = None;
+        topmost(&root, "0", 5.0, 40.0, &mut found);
+        assert_eq!(found.as_deref(), Some("0/1"), "the second box is under the point at first");
+        tree.set_offset(&Arc::from("s"), 20.0);
+        let root = laid_out(&mut tree, root);
+        let mut found = None;
+        topmost(&root, "0", 5.0, 40.0, &mut found);
+        assert_eq!(found.as_deref(), Some("0/2"), "the offset of 20 px moves the third box under the point");
+        let mut clicked_at = None;
+        hit(&root, "0", 5.0, 40.0, &mut clicked_at);
+        assert_eq!(clicked_at.as_deref(), Some("0/2"), "a click finds the moved box too");
+    }
+
+    /// A child that the scroll cuts off takes no pointer, even where it lies over a sibling of the scroll (ADR 0100,
+    /// point 5): the point below the scroll's box finds the sibling, not the child.
+    #[test]
+    fn a_child_cut_off_by_its_scroll_takes_no_pointer() {
+        let mut tree = RenderTree::new(false);
+        let mut column = boxed(Kind::Column, Handlers::default(), style::NONE, "c");
+        column.children =
+            vec![scroll(vec![clicked("s/0", 100.0, 30.0), clicked("s/1", 100.0, 30.0)]), clicked("sib", 100.0, 30.0)];
+        let root = laid_out(&mut tree, column);
+        // The sibling is at y 50 to 80; the second child of the scroll is at 30 to 60, cut off at 50.
+        let mut found = None;
+        topmost(&root, "0", 5.0, 55.0, &mut found);
+        assert_eq!(found.as_deref(), Some("0/1"), "the sibling is found, not the child cut off by the scroll");
+        let mut clicked_at = None;
+        hit(&root, "0", 5.0, 55.0, &mut clicked_at);
+        assert_eq!(clicked_at.as_deref(), Some("0/1"));
+        let mut inside = None;
+        topmost(&root, "0", 5.0, 40.0, &mut inside);
+        assert_eq!(inside.as_deref(), Some("0/0/1"), "a point inside the scroll still finds its child");
+    }
+
+    /// The offset survives a new tree of the program, and is limited again for good when the content gets shorter
+    /// (ADR 0100, point 2): the offset kept is the limited one.
+    #[test]
+    fn the_offset_survives_a_new_tree_and_is_limited_when_the_content_gets_shorter() {
+        let mut tree = RenderTree::new(false);
+        let children = (0..3).map(|i| clicked(&format!("s/{i}"), 100.0, 30.0)).collect();
+        laid_out(&mut tree, scroll(children));
+        tree.set_offset(&Arc::from("s"), 30.0);
+        let again = (0..3).map(|i| clicked(&format!("s/{i}"), 100.0, 30.0)).collect();
+        let root = laid_out(&mut tree, scroll(again));
+        assert_eq!(root.scroll.expect("an extent").offset, 30.0, "the new tree keeps the offset");
+        // Two boxes: the content is 60 px, the offset is limited to 10 px, and the tree keeps that.
+        let shorter = (0..2).map(|i| clicked(&format!("s/{i}"), 100.0, 30.0)).collect();
+        let root = laid_out(&mut tree, scroll(shorter));
+        assert_eq!(root.scroll.expect("an extent").offset, 10.0);
+        assert_eq!(tree.offsets.get("s").copied(), Some(10.0), "the offset kept is the limited one");
+    }
+
+    /// A scroll that is gone drops its offset: when it comes back, it starts at 0.
+    #[test]
+    fn a_scroll_that_comes_back_starts_at_zero() {
+        let mut tree = RenderTree::new(false);
+        let children = (0..3).map(|i| clicked(&format!("s/{i}"), 100.0, 30.0)).collect();
+        laid_out(&mut tree, scroll(children));
+        tree.set_offset(&Arc::from("s"), 20.0);
+        let gone = clicked("box", 100.0, 30.0);
+        laid_out(&mut tree, gone);
+        assert!(tree.offsets.is_empty(), "a tree without a scroll keeps no offset");
+        let children = (0..3).map(|i| clicked(&format!("s/{i}"), 100.0, 30.0)).collect();
+        let root = laid_out(&mut tree, scroll(children));
+        assert_eq!(root.scroll.expect("an extent").offset, 0.0, "the scroll that comes back starts at 0");
+    }
+
+    /// A scroll that is leaving keeps its offset: its ghost does not jump back to the start while it fades out.
+    #[test]
+    fn a_leaving_scroll_keeps_its_offset() {
+        let mut tree = RenderTree::new(false);
+        let children = (0..3).map(|i| clicked(&format!("s/{i}"), 100.0, 30.0)).collect();
+        laid_out(&mut tree, scroll(children));
+        tree.set_offset(&Arc::from("s"), 20.0);
+        let children = (0..3).map(|i| clicked(&format!("s/{i}"), 100.0, 30.0)).collect();
+        let mut leaving = scroll(children);
+        leaving.exiting = true;
+        for _ in 0..2 {
+            let root = laid_out(&mut tree, leaving.clone());
+            assert_eq!(root.scroll.expect("an extent").offset, 20.0);
+        }
+    }
+
+    /// A `Scroll` of `w` x `h` px with the identity `ident` and the children `children`, horizontal or vertical.
+    fn named_scroll(ident: &str, horizontal: bool, w: f32, h: f32, children: Vec<Node>) -> Node {
+        let c = style::Computed { width: Some(w), height: Some(h), ..style::NONE };
+        let mut node = boxed(Kind::Scroll { horizontal }, Handlers::default(), c, ident);
+        node.children = children;
+        node
+    }
+
+    /// The wheel moves the innermost vertical `Scroll` under the point to its end; the event that ends it does not move
+    /// the outer one, and the next event moves the outer one (ADR 0100, point 6).
+    #[test]
+    fn a_wheel_moves_the_inner_scroll_to_its_end_and_then_the_outer_one() {
+        let mut tree = RenderTree::new(false);
+        let inner =
+            named_scroll("t", false, 100.0, 50.0, (0..3).map(|i| clicked(&format!("t/{i}"), 100.0, 30.0)).collect());
+        let outer = named_scroll("s", false, 100.0, 50.0, vec![inner, clicked("s/1", 100.0, 30.0)]);
+        laid_out(&mut tree, outer);
+        let at = (5.0, 10.0);
+        assert_eq!(tree.scroll(at, (0.0, 30.0)), Some(("0/0".to_string(), 30.0)), "the inner one moves first");
+        assert_eq!(tree.scroll(at, (0.0, 30.0)), Some(("0/0".to_string(), 40.0)), "the inner one stops at its end");
+        assert_eq!(
+            tree.offsets.get("s").copied(),
+            Some(0.0),
+            "the event that ends the inner one does not move the outer"
+        );
+        assert_eq!(
+            tree.scroll(at, (0.0, 30.0)),
+            Some(("0".to_string(), 30.0)),
+            "the outer one moves when the inner cannot"
+        );
+        assert_eq!(tree.scroll(at, (0.0, 30.0)), None, "nothing moves at the end of both");
+    }
+
+    /// A horizontal `Scroll` in a vertical one takes `dx`; the vertical one does not move.
+    #[test]
+    fn a_horizontal_scroll_takes_dx_and_leaves_the_vertical_one() {
+        let mut tree = RenderTree::new(false);
+        let row =
+            named_scroll("h", true, 100.0, 30.0, (0..4).map(|i| clicked(&format!("h/{i}"), 30.0, 30.0)).collect());
+        let outer = named_scroll("s", false, 100.0, 50.0, vec![row, clicked("s/1", 100.0, 30.0)]);
+        laid_out(&mut tree, outer);
+        assert_eq!(tree.scroll((5.0, 5.0), (15.0, 0.0)), Some(("0/0".to_string(), 15.0)));
+        assert_eq!(tree.offsets.get("s").copied(), Some(0.0));
+    }
+
+    /// A wheel over a horizontal `Scroll` with no vertical one under the point moves it by `dy`.
+    #[test]
+    fn a_wheel_over_a_horizontal_scroll_moves_it() {
+        let mut tree = RenderTree::new(false);
+        let row =
+            named_scroll("h", true, 100.0, 30.0, (0..4).map(|i| clicked(&format!("h/{i}"), 30.0, 30.0)).collect());
+        laid_out(&mut tree, row);
+        assert_eq!(tree.scroll((5.0, 5.0), (0.0, 15.0)), Some(("0".to_string(), 15.0)));
+    }
+
+    /// Two events in one turn add up: the second starts from the offset the first one set.
+    #[test]
+    fn two_events_in_one_turn_add_up() {
+        let mut tree = RenderTree::new(false);
+        laid_out(&mut tree, scroll((0..3).map(|i| clicked(&format!("s/{i}"), 100.0, 30.0)).collect()));
+        tree.scroll((5.0, 5.0), (0.0, 15.0));
+        assert_eq!(tree.scroll((5.0, 5.0), (0.0, 15.0)), Some(("0".to_string(), 30.0)));
+    }
+
+    /// Nothing under the point is a `Scroll`: nothing moves.
+    #[test]
+    fn no_scroll_under_the_point_moves_nothing() {
+        let mut tree = RenderTree::new(false);
+        laid_out(&mut tree, clicked("b", 100.0, 30.0));
+        assert_eq!(tree.scroll((5.0, 5.0), (0.0, 15.0)), None);
     }
 }

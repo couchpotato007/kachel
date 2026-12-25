@@ -23,8 +23,10 @@
 //!
 //! A case whose name does not end in `_format` must not keep a whole scene (ADR 0080, `scene_problems`).
 //!
-//! `GOLDEN_FILTER=TEXT` runs only the cases whose path below `tests/golden/` contains TEXT.
+//! `GOLDEN_FILTER=TEXT` runs only the cases whose path below `tests/golden/` contains TEXT. `GOLDEN_TIMES=1` with
+//! `--nocapture` prints how long each case took.
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -158,6 +160,22 @@ fn lavapipe_icd() -> String {
         .expect("KACHEL_LAVAPIPE_ICD is not set: run the suite with `nix develop -c cargo test`")
 }
 
+/// Whether a command runs the aarch64 cross check (ADR 0059, point 3). It is the same work for the same program, so a program
+/// that cases share (a path that leaves the case directory, such as `examples/bar`) is checked once per subcommand and
+/// process; every other command is checked.
+fn cross_checks(dir: &Path, args: &[String]) -> bool {
+    static CHECKED: std::sync::Mutex<BTreeSet<(String, PathBuf)>> = std::sync::Mutex::new(BTreeSet::new());
+    let Some(program) = args.iter().skip(1).find(|arg| arg.starts_with("../")) else {
+        return true;
+    };
+    // The interpreter pass generates no code: it must not take the check from the run on the JIT.
+    if args.iter().any(|arg| arg.contains("interp")) {
+        return true;
+    }
+    let program = fs::canonicalize(dir.join(program)).unwrap_or_else(|_| dir.join(program));
+    CHECKED.lock().expect("the set of checked programs").insert((args[0].clone(), program))
+}
+
 /// A `kachel` command for a case: its arguments, run in the case directory with the variables of its `env` file.
 fn case_command(dir: &Path, args: &[String]) -> Command {
     // A case never reaches the niri of the developer's session: without a socket the niri service has no backend (W0002).
@@ -168,18 +186,20 @@ fn case_command(dir: &Path, args: &[String]) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_kachel"));
     // The display of the developer's session is not used either: a run without `--headless` shows its bars there (ADR 0032).
     // Every case runs with the leak check (ADR 0054, point 6): a run that ends with a heap object alive exits with 70.
-    // Every case also runs the aarch64 cross check (ADR 0059, point 3): a failing lowering is an unexpected stderr line.
+    // Every program also runs the aarch64 cross check (`cross_checks`): a failing lowering is an unexpected stderr line.
     // Every process draws on the GPU, the lavapipe of the devshell (ADR 0037): a developer's shell does not decide.
     // The system fonts are those of the case's `env` file (M7-14): the fonts of the developer's machine are not read.
     command
         .args(args)
         .env("KACHEL_LEAK_CHECK", "1")
-        .env("KACHEL_JIT_CROSS_CHECK", "1")
         .env_remove("NIRI_SOCKET")
         .env_remove("WAYLAND_DISPLAY")
         .env_remove("KACHEL_FONT_DIRS")
         .env("VK_ICD_FILENAMES", lavapipe_icd())
         .current_dir(dir);
+    if cross_checks(dir, args) {
+        command.env("KACHEL_JIT_CROSS_CHECK", "1");
+    }
     // No case reads or writes the state or the configuration of the person who runs the tests. A case that needs its own sets
     // the variables in its `env` file, or uses the fake disk (`--fake fs=DIR`).
     common::own_directories(&mut command);
@@ -678,6 +698,7 @@ fn golden_cases() {
         cases.iter().map(|case| case.strip_prefix(GOLDEN_ROOT).unwrap_or(case).display().to_string()).collect();
     // The cases are independent (each writes only in its own directory and has its own socket): they run on one thread per
     // core, and the failures are reported in the order of the cases.
+    let times = std::env::var_os("GOLDEN_TIMES").is_some();
     let next = std::sync::atomic::AtomicUsize::new(0);
     let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
     let mut results: Vec<(usize, Vec<String>)> = std::thread::scope(|scope| {
@@ -688,7 +709,11 @@ fn golden_cases() {
                     loop {
                         let at = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                         let Some(case) = cases.get(at) else { break };
+                        let start = std::time::Instant::now();
                         done.push((at, check_case(case, &names[at], update)));
+                        if times {
+                            eprintln!("{:6.1} s  {}", start.elapsed().as_secs_f32(), names[at]);
+                        }
                     }
                     done
                 })
@@ -721,9 +746,11 @@ fn check_case(case: &Path, name: &str, update: bool) -> Vec<String> {
         let mut problems = artifact_differences(case, &artifacts);
         problems.extend(differences(case, &actual, false, targeted));
         problems.extend(expect_problems(case, &actual, &expectations));
-        // A case with PNG artifacts runs a second time: both runs must write the same bytes (ADR 0060).
+        // Two runs of a case with PNG artifacts must write the same bytes (ADR 0060). The interpreter pass below is the
+        // second run where there is one: it is compared with the same expected bytes.
         let names: Vec<String> = artifacts.iter().map(|(file, _)| file.clone()).collect();
-        if names.iter().any(|file| file.ends_with(".png")) && actual.exit.trim() == "0" {
+        let has_png = names.iter().any(|file| file.ends_with(".png"));
+        if has_png && !has_interp_pass(case) && actual.exit.trim() == "0" {
             let first = artifact_bytes(case, &names);
             run_case(case, None);
             if artifact_bytes(case, &names) != first {

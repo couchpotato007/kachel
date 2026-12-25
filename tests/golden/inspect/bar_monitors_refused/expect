@@ -1,25 +1,26 @@
 # Two monitors, both 1920 wide: the view is 1/16 (640 / (3000 + 2 * 1920) = 0.0936 and 360 / (1920 + 2 * 1920) =
-# 0.0625), at x = 320 - 1500 / 16 = 226.25 and y = 180 - 960 / 16 = 120; the screens box is at 36, 36. DP-1 (1920 x 1080
-# at 0, 0) is at 262.25, 156 and DP-2 (1080 x 1920 turned, at 1920, 0) at 382.25, 156 (its width 67.5 is laid out as
+# 0.0625), at x = 320 - 1500 / 16 = 226.25 and y = 180 - 960 / 16 = 120; the screens box is at 12, 12. DP-1 (1920 x 1080
+# at 0, 0) is at 238.25, 132 and DP-2 (1080 x 1920 turned, at 1920, 0) at 358.25, 132 (its width 67.5 is laid out as
 # 68).
-step:open_tree #screen-DP-1 bounds.x = 262.25
-step:open_tree #screen-DP-1 bounds.y = 156
-step:open_tree #screen-DP-2 bounds.x = 382.25
-step:open_tree #screen-DP-2 bounds.y = 156
+step:open_tree #screen-DP-1 bounds.x = 238.25
+step:open_tree #screen-DP-1 bounds.y = 132
+step:open_tree #screen-DP-2 bounds.x = 358.25
+step:open_tree #screen-DP-2 bounds.y = 132
 step:open_tree #arrange-problem . = absent
 
-# During the drag the landing is at 1920, 1920 in the view of the start: 226.25 + 120 = 346.25 (+ 36 = 382.25) and 120 +
-# 120 = 240 (+ 36 = 276). DP-2 is still drawn where it is.
-step:b_during #landing bounds.x = 382.25
-step:b_during #landing bounds.y = 276
-step:b_during #screen-DP-1 bounds.y = 276
-step:b_during #screen-DP-2 bounds.x = 382.25
+# During the drag the landing is at 1920, 1920 in the view of the start: 226.25 + 120 = 346.25 (+ 12 = 358.25) and 120 +
+# 120 = 240 (+ 12 = 252). DP-2 is still drawn where it is.
+step:b_during #landing bounds.x = 358.25
+step:b_during #landing bounds.y = 252
+step:b_during #screen-DP-1 bounds.y = 252
+step:b_during #screen-DP-2 bounds.x = 358.25
 
 # After the refusal the text says why, and all settings before the drag are set again (ADR 0094, "Settled in #239"): the change of
 # DP-1 was applied before the refusal of DP-2 and goes back, so the boxes are those of the start.
 step:b_tree #arrange-problem props.text = "niri: the change was refused: no"
-step:b_tree #screen-DP-1 bounds.x = 262.25
-step:b_tree #screen-DP-1 bounds.y = 156
-step:b_tree #screen-DP-2 bounds.x = 382.25
-step:b_tree #screen-DP-2 bounds.y = 156
+step:b_tree #screen-DP-1 bounds.x = 238.25
+# The line and its gap are 24 high, so the middle of the room is 12 higher.
+step:b_tree #screen-DP-1 bounds.y = 120
+step:b_tree #screen-DP-2 bounds.x = 358.25
+step:b_tree #screen-DP-2 bounds.y = 120
 step:b_tree #question . = absent

@@ -9,7 +9,7 @@ use kachel_sema::{analyze, Arg};
 use serde_json::json;
 
 use super::*;
-use crate::layout::{layout, Laid};
+use crate::layout::{layout, Laid, Offsets};
 use crate::render_tree::TextureUse;
 use crate::render_tree::{mark, Pointer};
 use crate::{paint, Bounds, Kind, LayoutPass};
@@ -150,7 +150,7 @@ fn assert_same_as_full_layout(shell: &Shell<'_, '_, Headless>) {
     let open = &shell.render.open[0];
     let last = open.view.root().expect("a frame");
     let (mut full, _) = shell.tree.surface_snapshot(shell.scope_of(open.bar));
-    mark(&mut full, "0", &open.view.pointer(), open.view.focus().map(|focus| &**focus));
+    mark(&mut full, "0", open.view.pointer(), open.view.focus().map(|focus| &**focus), open.view.focus_shown());
     let (width, height) = (open.desc.width, open.desc.height);
     let (pass, _) = layout(
         &mut full,
@@ -158,6 +158,7 @@ fn assert_same_as_full_layout(shell: &Shell<'_, '_, Headless>) {
         &mut font_system(),
         &mut Measure::default(),
         &Laid::default(),
+        &Offsets::new(),
         None,
     );
     assert_eq!(pass, LayoutPass::Full);
@@ -492,6 +493,7 @@ fn a_key_event_runs_the_on_key_of_its_surface() {
             alt: false,
             shift: false,
             super_: false,
+            repeat: false,
         });
         shell.handle_input();
         let root = shell.render.open[0].view.root().expect("a frame");
@@ -545,6 +547,7 @@ fn a_backend_key_goes_to_the_grabbing_popup_of_its_surface() {
             alt: false,
             shift: false,
             super_: false,
+            repeat: false,
         });
         shell.handle_input();
         let root = shell.render.open[0].view.root().expect("a frame");
@@ -1189,8 +1192,8 @@ fn timed_frame(
     let (width, height, scale) = (open.desc.width, open.desc.height, open.desc.scale);
     let start = Instant::now();
     let (mut node, _) = shell.tree.surface_snapshot(shell.scope_of(open.bar));
-    mark(&mut node, "0", pointer, None);
-    let (pass, _) = layout(&mut node, (width, height, scale), fs, measure, laid, None);
+    mark(&mut node, "0", pointer, None, false);
+    let (pass, _) = layout(&mut node, (width, height, scale), fs, measure, laid, &Offsets::new(), None);
     let mut painter = Painter::new(fs, width as u32, height as u32, scale, BACKGROUND).expect("a non-empty surface");
     paint(&node, &mut painter);
     let _ = painter.finish();
@@ -2649,4 +2652,3148 @@ fn a_second_down_without_up_cancels_the_started_drag() {
         );
     });
     let _ = fs::remove_dir_all(&dir);
+}
+
+/// A bar and a window that is open from the start. The window's `on_close` counts the requests in the state, and the window
+/// shows the count, so a test sees every run (ADR 0099). The count changes and the window is still rendered, so it stays open.
+const WINDOW_PROGRAM: &str = r#"import "kachel/shell"
+
+component Bar({output})
+  state closes = 0
+  Column {
+    Text { text = "bar" },
+    Window { width = 200px, height = 100px, on_close = fn() closes = closes + 1 end,
+      Text { text = "{closes}" },
+    },
+  }
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 30px}, Bar {output = "HEADLESS-1"})
+end
+"#;
+
+/// A backend that gives a window the size `size` once `ready` is asked for it, as a compositor does (ADR 0099). The other
+/// surfaces are `Headless`'s, and the events the test queues are given.
+struct Sized {
+    inner: Headless,
+    queued: Rc<std::cell::RefCell<Vec<BackendEvent>>>,
+    windows: Vec<SurfaceId>,
+    size: Rc<Cell<(f32, f32)>>,
+}
+
+impl SurfaceBackend for Sized {
+    fn open(&mut self, desc: &SurfaceDesc) -> Result<SurfaceId, String> {
+        let id = self.inner.open(desc)?;
+        if desc.window.is_some() {
+            self.windows.push(id);
+        }
+        Ok(id)
+    }
+
+    fn close(&mut self, id: SurfaceId) {
+        self.inner.close(id);
+    }
+
+    fn ready(&self, id: SurfaceId) -> Option<(f32, f32)> {
+        if self.windows.contains(&id) {
+            Some(self.size.get())
+        } else {
+            self.inner.ready(id)
+        }
+    }
+
+    fn present(&mut self, id: SurfaceId, list: &DrawList, fonts: &mut FontSystem) -> Result<bool, RenderError> {
+        self.inner.present(id, list, fonts)
+    }
+
+    fn take_events(&mut self) -> Vec<BackendEvent> {
+        std::mem::take(&mut self.queued.borrow_mut())
+    }
+}
+
+/// A `CloseRequested` runs the window's `on_close` once, and only as often as the compositor asks: the window stays open,
+/// since the program still renders it (ADR 0099).
+#[test]
+fn a_close_request_of_a_window_runs_its_on_close_once() {
+    let dir = std::env::temp_dir().join(format!("kachel-close-req-{}", std::process::id()));
+    fs::create_dir_all(&dir).expect("a directory");
+    let file = dir.join("main.kl");
+    fs::write(&file, WINDOW_PROGRAM).expect("the program is written");
+    let queued = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let opened = Rc::new(Cell::new(0));
+    let backend = Scripted { inner: Headless::default(), queued: Rc::clone(&queued), opened: Rc::clone(&opened) };
+    with_program_on(std::slice::from_ref(&file), FAKE, backend, |shell| {
+        assert_eq!(shell.render.open.len(), 2, "the bar and its window are open");
+        let window = shell.render.open[1].id;
+        queued.borrow_mut().push(BackendEvent::CloseRequested(window));
+        shell.handle_input();
+        let root = shell.render.open[1].view.root().expect("a frame");
+        assert_eq!(texts(root), vec!["1".to_string()], "on_close ran once");
+        assert_eq!(shell.render.open.len(), 2, "the window is still rendered, so it stays open");
+        shell.handle_input();
+        let root = shell.render.open[1].view.root().expect("a frame");
+        assert_eq!(texts(root), vec!["1".to_string()], "without a new request on_close does not run again");
+    });
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// The `window` resize of the inspector (E0042 on a display) is refused by a backend that does not resize windows: the
+/// answer is not done, and the window keeps its size. The backend is `Scripted`, which keeps the trait's default.
+#[test]
+fn a_resize_that_the_backend_refuses_changes_no_window() {
+    let dir = std::env::temp_dir().join(format!("kachel-resize-refused-{}", std::process::id()));
+    fs::create_dir_all(&dir).expect("a directory");
+    let file = dir.join("main.kl");
+    fs::write(&file, WINDOW_PROGRAM).expect("the program is written");
+    let queued = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let opened = Rc::new(Cell::new(0));
+    let backend = Scripted { inner: Headless::default(), queued: Rc::clone(&queued), opened: Rc::clone(&opened) };
+    with_program_on(std::slice::from_ref(&file), FAKE, backend, |shell| {
+        let done =
+            shell.render.input("window-1", crate::message::Input::Resize((50.0, 40.0))).expect("the window is open");
+        assert!(!done.done, "the backend gives no size: the answer is not done, and the inspector says E0042");
+        let root = shell.render.open[1].view.root().expect("a frame");
+        assert_eq!((root.bounds.w, root.bounds.h), (200.0, 100.0), "the window keeps its size");
+    });
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// A `Resized` lays the window out in the size `ready` gives it, and draws it (ADR 0099).
+#[test]
+fn a_window_the_compositor_resized_is_laid_out_in_its_new_size() {
+    let dir = std::env::temp_dir().join(format!("kachel-resized-{}", std::process::id()));
+    fs::create_dir_all(&dir).expect("a directory");
+    let file = dir.join("main.kl");
+    fs::write(&file, WINDOW_PROGRAM).expect("the program is written");
+    let queued = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let size = Rc::new(Cell::new((200.0_f32, 100.0_f32)));
+    let backend =
+        Sized { inner: Headless::default(), queued: Rc::clone(&queued), windows: Vec::new(), size: Rc::clone(&size) };
+    with_program_on(std::slice::from_ref(&file), FAKE, backend, |shell| {
+        let window = shell.render.open[1].id;
+        size.set((400.0, 300.0));
+        queued.borrow_mut().push(BackendEvent::Resized(window));
+        shell.handle_input();
+        let root = shell.render.open[1].view.root().expect("a frame");
+        assert_eq!((root.bounds.w, root.bounds.h), (400.0, 300.0), "the window is laid out in the size ready gives");
+    });
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// Two stops, `one` and `two`, that take an `a` in their `on_key` and record it in `seen`, which a Text shows. `one` takes Tab
+/// too when `takes_tab` (#251).
+fn tab_program(takes_tab: bool) -> String {
+    let one_tab = if takes_tab {
+        r#"if k.name == "Tab" then
+            seen = "one-tab"
+            true
+          else
+            false
+          end"#
+    } else {
+        "false"
+    };
+    format!(
+        r#"import "kachel/shell"
+
+component Bar({{output}})
+  state seen = "none"
+  Column {{
+    Text {{ text = "one", on_click = fn() end,
+      on_key = fn(k)
+        if k.name == "a" then
+          seen = "one-a"
+          true
+        else
+          {one_tab}
+        end
+      end }},
+    Text {{ text = "two", on_click = fn() end,
+      on_key = fn(k)
+        if k.name == "a" then
+          seen = "two-a"
+          true
+        else
+          false
+        end
+      end }},
+    Text {{ text = seen }},
+  }}
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({{output = o.name, anchor = Top, height = 60px}}, Bar {{output = o.name}}) end)
+end
+"#
+    )
+}
+
+/// Runs `program` on a headless shell, then calls `check`.
+fn with_tab_program(program: &str, check: impl FnOnce(&mut Shell<'_, '_, Headless>)) {
+    static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!("kachel-tab-queue-{}-{n}", std::process::id()));
+    fs::create_dir_all(&dir).expect("a directory");
+    let file = dir.join("main.kl");
+    fs::write(&file, program).expect("the program is written");
+    with_program_on(std::slice::from_ref(&file), FAKE, Headless::default(), check);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// One turn of the loop, as `run` takes it: the trees are settled and committed, then the frame and the messages.
+fn turn<B: SurfaceBackend>(shell: &mut Shell<'_, '_, B>) {
+    shell.settle_and_commit();
+    shell.frame();
+}
+
+/// A key press of the keyboard focus of the first surface of the shell, through the render side (`key_event`).
+fn press_key(shell: &mut Shell<'_, '_, Headless>, name: &str) {
+    let id = shell.render.open[0].id;
+    shell.render.key_event(id, KeyPress { name: name.to_string(), ..KeyPress::default() });
+}
+
+/// The text of the focused node of the first surface, if it is a Text.
+fn focused_text(shell: &Shell<'_, '_, Headless>) -> Option<String> {
+    fn find<'n>(node: &'n Node, ident: &str) -> Option<&'n Node> {
+        if &*node.ident == ident {
+            return Some(node);
+        }
+        node.children.iter().find_map(|child| find(child, ident))
+    }
+    let view = &shell.render.open[0].view;
+    let node = find(view.root()?, view.focus()?)?;
+    match &node.data.kind {
+        Kind::Text { text } => Some(text.clone()),
+        _ => None,
+    }
+}
+
+/// A Tab that no `on_key` takes is answered by the program in its next commit, and the key behind it waits until then: the
+/// `a` goes to the node that the Tab focused, not to the one that had the focus when it was pressed (#251).
+#[test]
+fn a_key_behind_a_pending_tab_waits_and_goes_to_the_new_focus() {
+    with_tab_program(&tab_program(false), |shell| {
+        press_key(shell, "Tab");
+        turn(shell);
+        assert_eq!(focused_text(shell).as_deref(), Some("one"), "the first Tab moves at once, nothing takes it");
+        press_key(shell, "Tab");
+        press_key(shell, "a");
+        assert_eq!(
+            focused_text(shell).as_deref(),
+            Some("one"),
+            "the Tab waits for the program: the focus has not moved"
+        );
+        for _ in 0..4 {
+            turn(shell);
+        }
+        assert_eq!(focused_text(shell).as_deref(), Some("two"), "the program did not take the Tab: the focus moved on");
+        let texts = texts(shell.render.open[0].view.root().expect("a frame"));
+        assert!(texts.iter().any(|t| t == "two-a"), "the `a` went to `two`, the new focus: {texts:?}");
+    });
+}
+
+/// A Tab that an `on_key` takes keeps the focus, and the key behind it goes to that node (#251).
+#[test]
+fn a_key_behind_a_tab_that_an_on_key_takes_goes_to_the_old_focus() {
+    with_tab_program(&tab_program(true), |shell| {
+        press_key(shell, "Tab");
+        turn(shell);
+        press_key(shell, "Tab");
+        press_key(shell, "a");
+        for _ in 0..4 {
+            turn(shell);
+        }
+        assert_eq!(focused_text(shell).as_deref(), Some("one"), "`one` took the Tab: the focus stays");
+        let texts = texts(shell.render.open[0].view.root().expect("a frame"));
+        assert!(texts.iter().any(|t| t == "one-a"), "the `a` went to `one`: {texts:?}");
+    });
+}
+
+/// Keys behind a pending Tab keep their order: a second Tab that is pressed while the first waits is answered in turn, and the
+/// letter after it goes to the node that the second Tab focused (#251).
+#[test]
+fn keys_behind_a_pending_tab_keep_their_order() {
+    with_tab_program(&tab_program(false), |shell| {
+        press_key(shell, "Tab");
+        turn(shell);
+        press_key(shell, "Tab");
+        press_key(shell, "Tab");
+        press_key(shell, "a");
+        for _ in 0..6 {
+            turn(shell);
+        }
+        assert_eq!(focused_text(shell).as_deref(), Some("one"), "two untaken Tabs wrap from `one` over `two` to `one`");
+        let texts = texts(shell.render.open[0].view.root().expect("a frame"));
+        assert!(texts.iter().any(|t| t == "one-a"), "the `a` went to the node after both Tabs: {texts:?}");
+    });
+}
+
+/// A key press of the keyboard focus of the first surface, as a repeat of the keyboard (#251).
+fn press_repeat(shell: &mut Shell<'_, '_, Headless>, name: &str) {
+    let id = shell.render.open[0].id;
+    shell.render.key_event(id, KeyPress { name: name.to_string(), repeat: true, ..KeyPress::default() });
+}
+
+/// The keys the render side sent to the program since the last clear: the name and whether each is a repeat (#251).
+fn sent_keys(shell: &Shell<'_, '_, Headless>) -> Vec<(String, bool)> {
+    shell
+        .render
+        .out
+        .iter()
+        .filter_map(|message| match message {
+            ToProgram::Event(crate::message::Event { action: crate::message::Action::Key { press, .. }, .. }) => {
+                Some((press.name.clone(), press.repeat))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// A repeat is dropped while the program has not answered an earlier repeat; a press is never dropped, and a repeat goes on
+/// once the program has answered (#251).
+#[test]
+fn a_repeat_is_dropped_until_the_program_answers_one() {
+    with_tab_program(&tab_program(false), |shell| {
+        press_key(shell, "Tab");
+        turn(shell);
+        turn(shell);
+        shell.render.out.clear();
+        press_repeat(shell, "a");
+        press_repeat(shell, "a");
+        press_key(shell, "a");
+        assert_eq!(sent_keys(shell), vec![("a".to_string(), true), ("a".to_string(), false)]);
+        turn(shell);
+        shell.render.out.clear();
+        press_repeat(shell, "a");
+        assert_eq!(sent_keys(shell), vec![("a".to_string(), true)], "answered: the next repeat goes on");
+    });
+}
+
+/// A popup in a scrolled child is anchored to the moved place (ADR 0100, point 5): its anchor is the painted box of its
+/// parent, which the offset of the scroll moved up.
+#[test]
+fn a_popup_in_a_scrolled_child_is_anchored_to_the_moved_place() {
+    use crate::style::{Computed, Folded, Inherit};
+    use crate::{Handlers, Node, NodeData};
+    fn boxed(kind: Kind, c: Computed, ident: &str) -> Node {
+        let data =
+            Arc::new(NodeData { kind, look: crate::look::Look::default(), id: None, handlers: Handlers::default() });
+        let mut node = Node::new(Arc::from(ident), data, Vec::new());
+        node.folded = Some(Folded { computed: c, inherited: Vec::new(), inherit: Inherit::default() });
+        node
+    }
+    let size = Computed { width: Some(100.0), height: Some(50.0), ..crate::style::NONE };
+    let block =
+        |ident: &str| boxed(Kind::Box, Computed { width: Some(20.0), height: Some(30.0), ..crate::style::NONE }, ident);
+    let mut anchored = block("s/0");
+    anchored.children.push(boxed(
+        Kind::Popup { placement: crate::Placement::Below, align: crate::Align::Center, offset: 0.0 },
+        crate::style::NONE,
+        "s/0/p",
+    ));
+    let mut root = boxed(Kind::Scroll { horizontal: false }, size, "s");
+    root.children = vec![anchored, block("s/1"), block("s/2")];
+    let offsets = Offsets::from([(Arc::from("s"), 10.0)]);
+    crate::layout::lay_out(
+        &mut root,
+        (200.0, 100.0, 1.0),
+        &mut font_system(),
+        &mut Measure::default(),
+        &Laid::default(),
+        &offsets,
+    );
+    let painted = root.children[0].painted;
+    assert_eq!(painted.y, -10.0, "the first box is moved up by the offset of 10 px");
+    let popups = popups_of(&root, &crate::motion::Motion::new(false), 100.0, 50.0, false, false);
+    assert_eq!(popups.len(), 1);
+    assert_eq!(popups[0].anchor, painted, "the popup is anchored to the moved box");
+}
+
+/// A bar whose `Column` holds a `Scroll` of four 30 px boxes in 40 px, so `a` and `b` are at the top and `c` and `d` below it.
+/// The boxes write their names into `hovered` when the pointer enters them; `a` and `b` write their drag phases into `log`.
+/// The bar shows the name and the log (ADR 0100, points 6 and 7).
+const SCROLL_PROGRAM: &str = r#"import "kachel/shell"
+
+component Bar({output})
+  state hovered = "none"
+  state log = ""
+  Column { width = 200px, height = 60px,
+    Scroll { width = 200px, height = 40px,
+      Box { width = 200px, height = 30px, paint = [Fill(#38bdf8ff)],
+        on_hover = fn(inside) if inside then hovered = "a" end end,
+        on_drag = fn(d) log = log .. " a:{d.phase}" end,
+      },
+      Box { width = 200px, height = 30px, paint = [Fill(#38bdf8ff)],
+        on_hover = fn(inside) if inside then hovered = "b" end end,
+        on_drag = fn(d) log = log .. " b:{d.phase}" end,
+      },
+      Box { width = 200px, height = 30px, paint = [Fill(#38bdf8ff)],
+        on_hover = fn(inside) if inside then hovered = "c" end end,
+      },
+      Box { width = 200px, height = 30px, paint = [Fill(#38bdf8ff)],
+        on_hover = fn(inside) if inside then hovered = "d" end end,
+      },
+    },
+    Text { text = hovered .. log },
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 60px}, Bar {output = o.name}) end)
+end
+"#;
+
+/// The first text of the bar: the hovered name and the log of `SCROLL_PROGRAM`.
+fn scroll_text<B: SurfaceBackend>(shell: &Shell<'_, '_, B>) -> String {
+    let root = shell.render.open[0].view.root().expect("a frame");
+    texts(root).into_iter().next().unwrap_or_default()
+}
+
+/// The offset of the `Scroll` of the shown tree of the bar.
+fn scroll_offset(shell: &Shell<'_, '_, Movable>) -> f32 {
+    fn find(node: &Node) -> Option<&Node> {
+        if matches!(node.data.kind, Kind::Scroll { .. }) {
+            return Some(node);
+        }
+        node.children.iter().find_map(find)
+    }
+    let root = shell.render.open[0].view.root().expect("a frame");
+    find(root).and_then(|node| node.scroll).expect("a scroll with an extent").offset
+}
+
+/// A wheel scroll draws a new frame without the program: the program does not answer, and the surface is drawn with the
+/// offset (ADR 0100, point 7).
+#[test]
+fn a_scroll_draws_a_frame_without_the_program() {
+    with_movable("scroll-frame", SCROLL_PROGRAM, |shell, queued| {
+        let bar = shell.render.open[0].id;
+        let frames = shell.render.open[0].frames;
+        queued.borrow_mut().push(BackendEvent::Scroll { surface: bar, x: 10.0, y: 5.0, dx: 0.0, dy: 20.0 });
+        shell.handle_input();
+        shell.frame();
+        assert_eq!(scroll_offset(shell), 20.0, "the scroll moved by the wheel");
+        assert_eq!(shell.render.open[0].frames, frames + 1, "the scroll is drawn as a frame of its own");
+    });
+}
+
+/// After a scroll the hover is found again at the pointer's place: the box that comes under the pointer gets its
+/// `on_hover`, and the one that left gets none (ADR 0100, point 6).
+#[test]
+fn a_scroll_moves_the_hover_to_the_box_that_comes_under_the_pointer() {
+    with_movable("scroll-hover", SCROLL_PROGRAM, |shell, queued| {
+        let bar = shell.render.open[0].id;
+        queued.borrow_mut().push(BackendEvent::Pointer { surface: bar, action: PointerAction::Move, x: 10.0, y: 35.0 });
+        shell.handle_input();
+        shell.frame();
+        assert_eq!(scroll_text(shell), "b", "the pointer is over `b`");
+        queued.borrow_mut().push(BackendEvent::Scroll { surface: bar, x: 10.0, y: 35.0, dx: 0.0, dy: 30.0 });
+        shell.handle_input();
+        shell.frame();
+        assert_eq!(scroll_offset(shell), 30.0);
+        assert_eq!(
+            scroll_text(shell),
+            "c",
+            "the box under the pointer after the scroll is `c`, and its `on_hover` ran"
+        );
+    });
+}
+
+/// A drag goes on while its area scrolls: the drag of `a` takes a move after the scroll, too (ADR 0096, ADR 0100).
+#[test]
+fn a_drag_keeps_going_while_its_area_scrolls() {
+    with_movable("scroll-drag", SCROLL_PROGRAM, |shell, queued| {
+        let bar = shell.render.open[0].id;
+        queued.borrow_mut().push(BackendEvent::Pointer { surface: bar, action: PointerAction::Down, x: 10.0, y: 5.0 });
+        queued.borrow_mut().push(BackendEvent::Pointer { surface: bar, action: PointerAction::Move, x: 10.0, y: 15.0 });
+        shell.handle_input();
+        assert!(scroll_text(shell).ends_with("a:DragStart"), "the drag has started: {}", scroll_text(shell));
+        shell.render.scroll_event(bar, (10.0, 15.0), (0.0, 10.0));
+        queued.borrow_mut().push(BackendEvent::Pointer { surface: bar, action: PointerAction::Move, x: 10.0, y: 20.0 });
+        shell.handle_input();
+        assert_eq!(scroll_offset(shell), 10.0, "the scroll moved while the drag went on");
+        assert!(scroll_text(shell).ends_with("a:DragMove"), "the drag moves after the scroll: {}", scroll_text(shell));
+    });
+}
+
+/// A bar whose `Scroll` holds two 30 px boxes in 40 px, and a popup below the second one (ADR 0100, point 5).
+const SCROLL_POPUP_PROGRAM: &str = r#"import "kachel/shell"
+
+component Bar({output})
+  Column { width = 200px, height = 60px,
+    Scroll { width = 200px, height = 40px,
+      Box { width = 200px, height = 30px, paint = [Fill(#38bdf8ff)] },
+      Box { width = 200px, height = 30px, paint = [Fill(#38bdf8ff)],
+        Popup { placement = Below, offset = 0px, width = 80px, height = 20px,
+          Box { width = 80px, height = 20px, paint = [Fill(#f59e0bff)] },
+        },
+      },
+    },
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 60px}, Bar {output = o.name}) end)
+end
+"#;
+
+/// A scroll moves a popup whose anchor it moves: the popup sits below its box, and the box moves up with the offset, so
+/// the popup moves up by the same way (ADR 0100, point 5).
+#[test]
+fn a_scroll_moves_the_popup_of_a_scrolled_box() {
+    with_movable("scroll-popup", SCROLL_POPUP_PROGRAM, |shell, queued| {
+        assert_eq!(shell.render.open.len(), 2, "the bar and its popup are open");
+        let before = shell.render.open[1].origin;
+        let bar = shell.render.open[0].id;
+        // The content is 60 px and the view 40 px: the offset is limited to 20 px.
+        queued.borrow_mut().push(BackendEvent::Scroll { surface: bar, x: 10.0, y: 35.0, dx: 0.0, dy: 20.0 });
+        shell.handle_input();
+        shell.frame();
+        assert_eq!(scroll_offset(shell), 20.0);
+        assert_eq!(shell.render.open[1].origin.1, before.1 - 20.0, "the popup moved up with its box");
+    });
+}
+
+/// A bar whose `Scroll` of 40 px holds a box of 60 px that counts its clicks in the text of the bar (ADR 0100, point 5).
+const CLICK_CUT_PROGRAM: &str = r#"import "kachel/shell"
+
+component Bar({output})
+  state clicks = 0
+  Column { width = 200px, height = 60px,
+    Scroll { width = 200px, height = 40px,
+      Box { width = 200px, height = 60px, paint = [Fill(#38bdf8ff)],
+        on_click = fn() clicks = clicks + 1 end,
+      },
+    },
+    Text { text = "{clicks}" },
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 60px}, Bar {output = o.name}) end)
+end
+"#;
+
+/// A click counts only where its node can be seen: a press in the box, and a release at a point of the box that the scroll
+/// cuts off, is no click; the same press and a release in the visible part is one (ADR 0100, point 5).
+#[test]
+fn a_release_in_the_part_a_scroll_cuts_off_is_no_click() {
+    with_movable("scroll-click", CLICK_CUT_PROGRAM, |shell, queued| {
+        let bar = shell.render.open[0].id;
+        let events = |y: f32| {
+            [PointerAction::Down, PointerAction::Up].map(|action| BackendEvent::Pointer {
+                surface: bar,
+                action,
+                x: 10.0,
+                y: if action == PointerAction::Down { 10.0 } else { y },
+            })
+        };
+        queued.borrow_mut().extend(events(50.0));
+        shell.handle_input();
+        shell.frame();
+        assert_eq!(scroll_text(shell), "0", "the release below the scroll's box is no click");
+        queued.borrow_mut().extend(events(20.0));
+        shell.handle_input();
+        shell.frame();
+        assert_eq!(scroll_text(shell), "1", "the release in the visible part is a click");
+    });
+}
+
+/// A bar whose `Scroll` of 40 px holds a box of 60 px that counts its clicks and drags in the text of the bar (ADR
+/// 0100, point 5, ADR 0096). The thumb of the `Scroll` is the bar's own (#253).
+const THUMB_PROGRAM: &str = r#"import "kachel/shell"
+
+component Bar({output})
+  state log = ""
+  Column { width = 200px, height = 60px,
+    Scroll { width = 200px, height = 40px,
+      Box { width = 200px, height = 60px, paint = [Fill(#38bdf8ff)],
+        on_click = fn() log = log .. " click" end,
+        on_drag = fn(d) log = log .. " drag" end,
+      },
+    },
+    Text { text = log },
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 60px}, Bar {output = o.name}) end)
+end
+"#;
+
+/// The offset and the thumb (in the coordinates of the surface) of each `Scroll` of the shown tree of the bar,
+/// outermost first, as the bar paints them (#253).
+fn scrolls_of(shell: &Shell<'_, '_, Movable>) -> Vec<(f32, Option<Bounds>)> {
+    fn walk(node: &Node, out: &mut Vec<(f32, Option<Bounds>)>) {
+        if let (Kind::Scroll { .. }, Some(scroll)) = (&node.data.kind, node.scroll) {
+            out.push((scroll.offset, crate::paint_nodes::bar_of(node, &crate::layout::computed(node))));
+        }
+        for child in &node.children {
+            walk(child, out);
+        }
+    }
+    let mut out = Vec::new();
+    walk(shell.render.open[0].view.root().expect("a frame"), &mut out);
+    out
+}
+
+/// The identity of the first child of the first `Scroll` of the shown tree of the bar (#253).
+fn scroll_child_ident(shell: &Shell<'_, '_, Movable>) -> Arc<str> {
+    fn find(node: &Node) -> Option<Arc<str>> {
+        if matches!(node.data.kind, Kind::Scroll { .. }) {
+            return node.children.first().map(|child| Arc::clone(&child.ident));
+        }
+        node.children.iter().find_map(find)
+    }
+    find(shell.render.open[0].view.root().expect("a frame")).expect("a scroll with a child")
+}
+
+/// Queues `events` for the backend, handles them and draws the frame (#253).
+fn deliver(
+    shell: &mut Shell<'_, '_, Movable>,
+    queued: &Rc<std::cell::RefCell<Vec<BackendEvent>>>,
+    events: Vec<BackendEvent>,
+) {
+    queued.borrow_mut().extend(events);
+    shell.handle_input();
+    shell.frame();
+}
+
+/// A click of the inspector at (x, y) on the bar, which the program answers; the bar is drawn again (#253). A drag of
+/// the bar holds the pointer, not the program, so the program is asked this way while a thumb is dragged.
+fn click_at(shell: &mut Shell<'_, '_, Movable>, x: f32, y: f32) {
+    let name = shell.render.open[0].name.clone();
+    let done =
+        shell.render.input(&name, crate::message::Input::Click(crate::message::Point::At(x, y))).expect("the click");
+    // The inspector hands the events of its reply to its caller; here they go to the program, as the shell sends them.
+    for event in done.events {
+        shell.render.out.push(crate::message::ToProgram::Event(event));
+    }
+    shell.handle_input();
+    shell.settle_and_commit();
+    shell.frame();
+}
+
+/// A pointer event of the bar `bar` at (x, y).
+fn pointer_at(bar: SurfaceId, action: PointerAction, x: f32, y: f32) -> BackendEvent {
+    BackendEvent::Pointer { surface: bar, action, x, y }
+}
+
+/// A press on the thumb of a `Scroll` drags the bar: the thumb follows the pointer to both ends and beyond the surface,
+/// and the offset follows the thumb (ADR 0100, point 5, #253). The thumb is 24 px of the 36 px track, so 12 px of thumb
+/// way are 20 px of offset.
+#[test]
+fn a_press_on_the_thumb_moves_the_offset_to_both_ends_and_beyond_the_surface() {
+    with_movable("scroll-thumb-ends", THUMB_PROGRAM, |shell, queued| {
+        let bar = shell.render.open[0].id;
+        assert_eq!(scrolls_of(shell)[0].1.map(|thumb| thumb.y), Some(2.0), "the thumb starts at the top of its track");
+        deliver(shell, queued, vec![pointer_at(bar, PointerAction::Down, 192.0, 10.0)]);
+        deliver(shell, queued, vec![pointer_at(bar, PointerAction::Move, 192.0, 16.0)]);
+        assert_eq!(scrolls_of(shell)[0].0, 10.0, "6 px of way are 10 px of offset");
+        assert_eq!(scrolls_of(shell)[0].1.map(|thumb| thumb.y), Some(8.0), "the thumb moved 6 px down its track");
+        deliver(shell, queued, vec![pointer_at(bar, PointerAction::Move, 192.0, 200.0)]);
+        assert_eq!(scrolls_of(shell)[0].0, 20.0, "outside the surface, below it, the offset is at its end");
+        assert_eq!(scrolls_of(shell)[0].1.map(|thumb| thumb.y), Some(14.0), "the thumb is at the end of its track");
+        deliver(shell, queued, vec![pointer_at(bar, PointerAction::Move, 192.0, -50.0)]);
+        assert_eq!(scrolls_of(shell)[0].0, 0.0, "above the surface, the offset is at its start");
+        assert_eq!(scrolls_of(shell)[0].1.map(|thumb| thumb.y), Some(2.0), "the thumb is at the start of its track");
+        deliver(shell, queued, vec![pointer_at(bar, PointerAction::Up, 192.0, -50.0)]);
+        assert_eq!(scrolls_of(shell)[0].0, 0.0, "the release ends the drag");
+    });
+}
+
+/// The way of the pointer along a bar is divided by the scale its box is painted with; a box that is laid out or painted
+/// empty has the scale 1, so the offset stays a number (#257).
+#[test]
+fn an_empty_box_has_the_scale_one_for_a_drag_of_its_bar() {
+    for (laid, painted, scale) in [(40.0, 20.0, 0.5), (40.0, 0.0, 1.0), (0.0, 0.0, 1.0), (0.0, 40.0, 1.0)] {
+        assert_eq!(super::input::painted_scale(laid, painted), scale, "{laid} laid out, {painted} painted");
+    }
+}
+
+/// A press on the thumb clicks nothing, calls no `on_drag` and keeps the focus (ADR 0100, point 5, #253): the drag of
+/// the bar takes the whole press, so the box under the thumb gets neither a click nor a drag.
+#[test]
+fn a_press_on_the_thumb_clicks_nothing_calls_no_on_drag_and_keeps_the_focus() {
+    with_movable("scroll-thumb-quiet", THUMB_PROGRAM, |shell, queued| {
+        let bar = shell.render.open[0].id;
+        let focused = scroll_child_ident(shell);
+        shell.render.open[0].view.set_focus(Some(Arc::clone(&focused)));
+        deliver(
+            shell,
+            queued,
+            vec![
+                pointer_at(bar, PointerAction::Down, 192.0, 10.0),
+                pointer_at(bar, PointerAction::Move, 192.0, 20.0),
+                pointer_at(bar, PointerAction::Up, 192.0, 20.0),
+            ],
+        );
+        assert!(scrolls_of(shell)[0].0 > 0.0, "the drag moved the content");
+        assert_eq!(scroll_text(shell), "", "no click and no drag reached the program");
+        assert_eq!(shell.render.open[0].view.focus(), Some(&focused), "the focus stays where it was");
+    });
+}
+
+/// A press beside the thumb is a press on the content: it clicks the box, and the bar does not move (ADR 0100, point
+/// 5).
+#[test]
+fn a_press_beside_the_thumb_clicks_the_content() {
+    with_movable("scroll-thumb-beside", THUMB_PROGRAM, |shell, queued| {
+        let bar = shell.render.open[0].id;
+        deliver(
+            shell,
+            queued,
+            vec![pointer_at(bar, PointerAction::Down, 100.0, 10.0), pointer_at(bar, PointerAction::Up, 100.0, 10.0)],
+        );
+        assert_eq!(scroll_text(shell), " click", "the press beside the thumb is the content's");
+        assert_eq!(scrolls_of(shell)[0].0, 0.0, "and the bar does not move");
+    });
+}
+
+/// A bar whose outer `Scroll` holds a box of 60 px and an inner `Scroll` of 40 px with a box of 60 px (ADR 0100, point
+/// 5).
+const NESTED_PROGRAM: &str = r#"import "kachel/shell"
+
+component Bar({output})
+  Column { width = 200px, height = 60px,
+    Scroll { width = 200px, height = 40px,
+      Box { width = 200px, height = 60px, paint = [Fill(#38bdf8ff)] },
+      Scroll { width = 200px, height = 40px,
+        Box { width = 200px, height = 60px, paint = [Fill(#22c55eff)] },
+      },
+    },
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 60px}, Bar {output = o.name}) end)
+end
+"#;
+
+/// Where two thumbs lie one over the other, the innermost `Scroll` takes the press: its offset moves, the outer one
+/// keeps its offset (ADR 0100, point 5, #253).
+#[test]
+fn the_innermost_thumb_under_the_press_takes_it() {
+    with_movable("scroll-thumb-nested", NESTED_PROGRAM, |shell, queued| {
+        let bar = shell.render.open[0].id;
+        queued.borrow_mut().push(BackendEvent::Scroll { surface: bar, x: 100.0, y: 5.0, dx: 0.0, dy: 40.0 });
+        shell.handle_input();
+        shell.frame();
+        let scrolls = scrolls_of(shell);
+        assert_eq!(scrolls.iter().map(|scroll| scroll.0).collect::<Vec<_>>(), vec![40.0, 0.0]);
+        let outer = scrolls[0].1.expect("the outer bar");
+        assert!(outer.y <= 28.0 && 28.0 < outer.y + outer.h, "the outer thumb lies under the press");
+        deliver(shell, queued, vec![pointer_at(bar, PointerAction::Down, 192.0, 28.0)]);
+        deliver(shell, queued, vec![pointer_at(bar, PointerAction::Move, 192.0, 34.0)]);
+        let scrolls = scrolls_of(shell);
+        assert_eq!(scrolls[1].0, 10.0, "the inner scroll moved by 6 px of way");
+        assert_eq!(scrolls[0].0, 40.0, "the outer scroll kept its offset");
+        deliver(shell, queued, vec![pointer_at(bar, PointerAction::Up, 192.0, 34.0)]);
+    });
+}
+
+/// A bar whose `Scroll` goes away when the pointer enters the box above it, while its thumb is dragged (ADR 0100, point
+/// 5).
+const VANISH_PROGRAM: &str = r#"import "kachel/shell"
+
+component Bar({output})
+  state shown = true
+  Column { width = 200px, height = 60px,
+    Box { width = 200px, height = 20px, paint = [Fill(#1e293bff)],
+      on_click = fn() shown = false end,
+    },
+    if shown then
+      Scroll { width = 200px, height = 40px,
+        Box { width = 200px, height = 60px, paint = [Fill(#38bdf8ff)] },
+      }
+    end
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 60px}, Bar {output = o.name}) end)
+end
+"#;
+
+/// An area that goes away while its thumb is dragged ends the drag: nothing is moved or clicked, and the release is no
+/// error (ADR 0100, point 5, #253).
+#[test]
+fn an_area_that_goes_away_while_its_thumb_is_dragged_ends_the_drag() {
+    with_movable("scroll-thumb-gone", VANISH_PROGRAM, |shell, queued| {
+        let bar = shell.render.open[0].id;
+        assert_eq!(scrolls_of(shell).len(), 1, "the scroll is shown");
+        deliver(
+            shell,
+            queued,
+            vec![pointer_at(bar, PointerAction::Down, 192.0, 30.0), pointer_at(bar, PointerAction::Move, 192.0, 36.0)],
+        );
+        assert_eq!(scrolls_of(shell)[0].0, 10.0, "the drag moved the offset");
+        click_at(shell, 192.0, 10.0);
+        assert!(scrolls_of(shell).is_empty(), "the click of the box above takes the scroll away");
+        deliver(
+            shell,
+            queued,
+            vec![pointer_at(bar, PointerAction::Move, 192.0, 40.0), pointer_at(bar, PointerAction::Up, 192.0, 40.0)],
+        );
+        assert!(scrolls_of(shell).is_empty(), "the drag does not bring it back");
+    });
+}
+
+/// A bar whose horizontal `Scroll` of 200 px holds a box of 300 px (ADR 0100, point 5).
+const HORIZONTAL_PROGRAM: &str = r#"import "kachel/shell"
+
+component Bar({output})
+  Column { width = 200px, height = 60px,
+    Scroll { width = 200px, height = 40px, horizontal = true,
+      Box { width = 300px, height = 40px, paint = [Fill(#38bdf8ff)] },
+    },
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 60px}, Bar {output = o.name}) end)
+end
+"#;
+
+/// A horizontal bar lies along the bottom edge: a press on its thumb drags it along the width, and the offset follows
+/// (ADR 0100, point 5, #253). The thumb is 130.67 px of the 196 px track, so its travel is 65.33 px for 100 px of
+/// offset.
+#[test]
+fn a_horizontal_thumb_is_dragged_along_the_width() {
+    with_movable("scroll-thumb-horizontal", HORIZONTAL_PROGRAM, |shell, queued| {
+        let bar = shell.render.open[0].id;
+        deliver(shell, queued, vec![pointer_at(bar, PointerAction::Down, 60.0, 36.0)]);
+        deliver(shell, queued, vec![pointer_at(bar, PointerAction::Move, 92.6667, 36.0)]);
+        let half = scrolls_of(shell)[0].0;
+        assert!((half - 50.0).abs() < 0.01, "half the travel is half the offset: {half}");
+        deliver(shell, queued, vec![pointer_at(bar, PointerAction::Move, 300.0, 36.0)]);
+        assert_eq!(scrolls_of(shell)[0].0, 100.0, "the end of the content");
+        let thumb = scrolls_of(shell)[0].1.expect("the bar");
+        assert!((thumb.x - 67.3333).abs() < 0.01, "the thumb is at the end of its track: {}", thumb.x);
+        deliver(shell, queued, vec![pointer_at(bar, PointerAction::Move, -100.0, 36.0)]);
+        assert_eq!(scrolls_of(shell)[0].0, 0.0, "the start of the content");
+        deliver(shell, queued, vec![pointer_at(bar, PointerAction::Up, -100.0, 36.0)]);
+    });
+}
+
+/// A `Scroll` with `scale = 0.5`: its way on the screen is divided by the scale, so 3 px on the screen are 6 px of the
+/// program, and 6 px of way are 10 px of offset (ADR 0100, point 5, #253).
+#[test]
+fn the_way_of_a_scaled_thumb_is_divided_by_the_scale() {
+    const SCALED: &str = r#"import "kachel/shell"
+
+component Bar({output})
+  Column { width = 200px, height = 60px,
+    Scroll { width = 200px, height = 40px, scale = 0.5,
+      Box { width = 200px, height = 60px, paint = [Fill(#38bdf8ff)] },
+    },
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 60px}, Bar {output = o.name}) end)
+end
+"#;
+    with_movable("scroll-thumb-scaled", SCALED, |shell, queued| {
+        let bar = shell.render.open[0].id;
+        let thumb = scrolls_of(shell)[0].1.expect("the bar");
+        let (x, y) = (thumb.x + thumb.w / 2.0, thumb.y + thumb.h / 2.0);
+        deliver(shell, queued, vec![pointer_at(bar, PointerAction::Down, x, y)]);
+        deliver(shell, queued, vec![pointer_at(bar, PointerAction::Move, x, y + 3.0)]);
+        assert_eq!(scrolls_of(shell)[0].0, 10.0, "3 px on the screen are 6 px of the program: 10 px of offset");
+        deliver(shell, queued, vec![pointer_at(bar, PointerAction::Up, x, y + 3.0)]);
+    });
+}
+
+/// The bar of `NESTED_PROGRAM` one 60 px taller, so that the inner `Scroll` lies inside the surface, below the outer
+/// box.
+const NESTED_TALL_PROGRAM: &str = r#"import "kachel/shell"
+
+component Bar({output})
+  Column { width = 200px, height = 120px,
+    Scroll { width = 200px, height = 40px,
+      Box { width = 200px, height = 60px, paint = [Fill(#38bdf8ff)] },
+      Scroll { width = 200px, height = 40px,
+        Box { width = 200px, height = 60px, paint = [Fill(#22c55eff)] },
+      },
+    },
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 120px}, Bar {output = o.name}) end)
+end
+"#;
+
+/// A thumb that an outer `Scroll` cuts off takes no press (ADR 0100, point 5, #253): the inner `Scroll` lies below the
+/// box of the outer one, so its thumb, inside the surface, is out of reach of the press and nothing moves.
+#[test]
+fn a_thumb_an_outer_scroll_cuts_off_takes_no_press() {
+    with_movable("scroll-thumb-cut", NESTED_TALL_PROGRAM, |shell, queued| {
+        let bar = shell.render.open[0].id;
+        let inner = scrolls_of(shell)[1].1.expect("the inner bar");
+        assert!(inner.y > 40.0, "the inner thumb lies below the outer box: {}", inner.y);
+        let (x, y) = (inner.x + inner.w / 2.0, inner.y + inner.h / 2.0);
+        deliver(
+            shell,
+            queued,
+            vec![
+                pointer_at(bar, PointerAction::Down, x, y),
+                pointer_at(bar, PointerAction::Move, x, y + 10.0),
+                pointer_at(bar, PointerAction::Up, x, y + 10.0),
+            ],
+        );
+        assert_eq!(
+            scrolls_of(shell).iter().map(|scroll| scroll.0).collect::<Vec<_>>(),
+            vec![0.0, 0.0],
+            "nothing moved"
+        );
+    });
+}
+
+/// A bar whose `Scroll` has a box of 60 px and a clickable box placed over the thumb (ADR 0100, point 5, #253): the box
+/// is the topmost node there, so it gets the press and the click.
+const BOX_OVER_PROGRAM: &str = r#"import "kachel/shell"
+
+component Bar({output})
+  state log = ""
+  Column { width = 200px, height = 60px,
+    Box { width = 200px, height = 40px,
+      Scroll { width = 200px, height = 40px,
+        Box { width = 200px, height = 60px, paint = [Fill(#38bdf8ff)] },
+      },
+      Box { place = TopLeft, x = 0px, y = 0px, width = 200px, height = 40px,
+        on_click = fn() log = log .. " click" end,
+      },
+    },
+    Text { text = log },
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 60px}, Bar {output = o.name}) end)
+end
+"#;
+
+/// A press on the thumb that a box placed over it covers is the box's press: it clicks the box, and the bar does not
+/// move (ADR 0100, point 5, #253).
+#[test]
+fn a_box_over_the_thumb_takes_the_press() {
+    with_movable("scroll-thumb-covered", BOX_OVER_PROGRAM, |shell, queued| {
+        let bar = shell.render.open[0].id;
+        deliver(
+            shell,
+            queued,
+            vec![pointer_at(bar, PointerAction::Down, 192.0, 10.0), pointer_at(bar, PointerAction::Up, 192.0, 10.0)],
+        );
+        assert_eq!(scroll_text(shell), " click", "the box over the thumb is clicked");
+        assert_eq!(scrolls_of(shell)[0].0, 0.0, "and the bar does not move");
+    });
+}
+
+/// A leave ends the bar drag, as it ends the drag of a node: the display sends no more moves once the pointer is lost,
+/// so the offset stays where it was and a later move does not move it (ADR 0096, ADR 0100, #253).
+#[test]
+fn a_leave_ends_the_bar_drag_and_the_offset_stays() {
+    with_movable("scroll-thumb-leave", THUMB_PROGRAM, |shell, queued| {
+        let bar = shell.render.open[0].id;
+        deliver(
+            shell,
+            queued,
+            vec![pointer_at(bar, PointerAction::Down, 192.0, 10.0), pointer_at(bar, PointerAction::Move, 192.0, 16.0)],
+        );
+        assert_eq!(scrolls_of(shell)[0].0, 10.0, "the drag moved the offset");
+        deliver(shell, queued, vec![pointer_at(bar, PointerAction::Leave, 192.0, 16.0)]);
+        deliver(shell, queued, vec![pointer_at(bar, PointerAction::Move, 192.0, 30.0)]);
+        assert_eq!(scrolls_of(shell)[0].0, 10.0, "after the leave the pointer moves nothing");
+    });
+}
+
+/// Rows of which each writes its name into `hovered` when the pointer enters it, in a `Scroll` of 40 px (ADR 0100,
+/// point 6).
+const HOVER_ROWS_PROGRAM: &str = r#"import "kachel/shell"
+
+component Bar({output})
+  state hovered = "none"
+  Column { width = 200px, height = 60px,
+    Scroll { width = 200px, height = 40px,
+      Box { width = 200px, height = 30px, paint = [Fill(#38bdf8ff)],
+        on_hover = fn(inside) if inside then hovered = "a" end end,
+      },
+      Box { width = 200px, height = 30px, paint = [Fill(#38bdf8ff)],
+        on_hover = fn(inside) if inside then hovered = "b" end end,
+      },
+      Box { width = 200px, height = 30px, paint = [Fill(#38bdf8ff)],
+        on_hover = fn(inside) if inside then hovered = "c" end end,
+      },
+      Box { width = 200px, height = 30px, paint = [Fill(#38bdf8ff)],
+        on_hover = fn(inside) if inside then hovered = "d" end end,
+      },
+    },
+    Text { text = hovered },
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 60px}, Bar {output = o.name}) end)
+end
+"#;
+
+/// The hover rests while the bar is dragged: the rows that the drag moves under the pointer get no `on_hover` until the
+/// release, and the release finds the row under the pointer (ADR 0100, point 6, #253).
+#[test]
+fn the_hover_rests_while_the_bar_is_dragged() {
+    with_movable("scroll-thumb-hover", HOVER_ROWS_PROGRAM, |shell, queued| {
+        let bar = shell.render.open[0].id;
+        deliver(shell, queued, vec![pointer_at(bar, PointerAction::Move, 100.0, 10.0)]);
+        assert_eq!(scroll_text(shell), "a", "the pointer is over `a`");
+        deliver(shell, queued, vec![pointer_at(bar, PointerAction::Down, 192.0, 10.0)]);
+        deliver(shell, queued, vec![pointer_at(bar, PointerAction::Move, 192.0, 16.0)]);
+        assert_eq!(scrolls_of(shell)[0].0, 40.0, "the drag moved the rows: `b` is under the pointer now");
+        assert_eq!(scroll_text(shell), "a", "during the drag no other row gets its hover");
+        deliver(shell, queued, vec![pointer_at(bar, PointerAction::Up, 192.0, 16.0)]);
+        assert_eq!(scroll_text(shell), "b", "the release finds the row under the pointer");
+    });
+}
+
+/// A `Scroll` that starts to leave, with an `exiting` look so that it is still drawn, ends the bar drag: a move
+/// afterwards moves nothing (ADR 0100, point 5, #253).
+#[test]
+fn a_scroll_that_starts_to_leave_ends_the_drag() {
+    const LEAVING: &str = r#"import "kachel/shell"
+
+component Bar({output})
+  state shown = true
+  Column { width = 200px, height = 60px,
+    if shown then
+      Scroll { width = 200px, height = 40px, exiting = { translate_y = 32px },
+        Box { width = 200px, height = 60px, paint = [Fill(#38bdf8ff)] },
+      }
+    end,
+    Box { width = 200px, height = 20px, paint = [Fill(#1e293bff)],
+      on_click = fn() shown = false end,
+    },
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 60px}, Bar {output = o.name}) end)
+end
+"#;
+    with_movable("scroll-thumb-leaving", LEAVING, |shell, queued| {
+        let bar = shell.render.open[0].id;
+        deliver(
+            shell,
+            queued,
+            vec![pointer_at(bar, PointerAction::Down, 192.0, 10.0), pointer_at(bar, PointerAction::Move, 192.0, 16.0)],
+        );
+        assert_eq!(scrolls_of(shell)[0].0, 10.0, "the drag moved the offset");
+        click_at(shell, 100.0, 50.0);
+        assert!(
+            shell.render.open[0].view.root().is_some_and(|root| {
+                fn leaving(node: &Node) -> bool {
+                    node.exiting || node.children.iter().any(leaving)
+                }
+                leaving(root)
+            }),
+            "the scroll is leaving and still drawn"
+        );
+        deliver(shell, queued, vec![pointer_at(bar, PointerAction::Move, 192.0, 30.0)]);
+        assert_eq!(scrolls_of(shell)[0].0, 10.0, "the leaving scroll takes no more of the drag");
+    });
+}
+
+/// A press on the thumb that dismisses a grabbing popup only dismisses it: no bar drag starts (ADR 0073, ADR 0100,
+/// #253).
+#[test]
+fn a_press_on_the_thumb_that_dismisses_a_popup_starts_no_drag() {
+    const DISMISS: &str = r#"import "kachel/shell"
+
+component Bar({output})
+  state shown = true
+  Column { width = 200px, height = 60px,
+    Scroll { width = 200px, height = 40px,
+      Box { width = 200px, height = 60px, paint = [Fill(#38bdf8ff)] },
+    },
+    Box { width = 200px, height = 20px,
+      if shown then
+        Popup { placement = Below, offset = 0px, on_dismiss = fn() shown = false end,
+          Box { width = 80px, height = 20px, paint = [Fill(#f59e0bff)] },
+        }
+      end
+    },
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 60px}, Bar {output = o.name}) end)
+end
+"#;
+    with_movable("scroll-thumb-dismiss", DISMISS, |shell, queued| {
+        let bar = shell.render.open[0].id;
+        assert_eq!(shell.render.open.len(), 2, "the bar and its popup are open");
+        deliver(
+            shell,
+            queued,
+            vec![pointer_at(bar, PointerAction::Down, 192.0, 10.0), pointer_at(bar, PointerAction::Move, 192.0, 16.0)],
+        );
+        assert_eq!(shell.render.open.len(), 1, "the press dismissed the popup");
+        assert_eq!(scrolls_of(shell)[0].0, 0.0, "and started no drag of the bar");
+    });
+}
+
+/// A bar with a vertical `Scroll` of four 30 px boxes in 40 px: the content is 120 px, so its offset goes from 0 to 80.
+/// The root Column gets `first` as its props (an `on_key`, or nothing): without a focus, a key starts at the root, so
+/// the keys of the tests below reach it there (#253).
+fn key_scroll_program(first: &str) -> String {
+    format!(
+        r#"import "kachel/shell"
+
+component Bar({{output}})
+  Column {{ width = 200px, height = 60px, {first}
+    Scroll {{ width = 200px, height = 40px,
+      Box {{ width = 200px, height = 30px, paint = [Fill(#38bdf8ff)] }},
+      Box {{ width = 200px, height = 30px, paint = [Fill(#38bdf8ff)] }},
+      Box {{ width = 200px, height = 30px, paint = [Fill(#38bdf8ff)] }},
+      Box {{ width = 200px, height = 30px, paint = [Fill(#38bdf8ff)] }},
+    }},
+  }}
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({{output = o.name, anchor = Top, height = 60px}}, Bar {{output = o.name}}) end)
+end
+"#
+    )
+}
+
+/// A bar with a `Scroll` of 40 px whose first child is a 30 px box, then an inner `Scroll` of 40 px with two 30 px
+/// boxes (its content is 60 px, its offset goes from 0 to 20), then two more 30 px boxes. The outer one goes from 0 to
+/// 90. The first box of the inner one has `first` as its props and an `on_click`, so Tab focuses it (#253).
+fn nested_scroll_program(first: &str) -> String {
+    format!(
+        r#"import "kachel/shell"
+
+component Bar({{output}})
+  Column {{ width = 200px, height = 60px,
+    Scroll {{ width = 200px, height = 40px,
+      Box {{ width = 200px, height = 30px, paint = [Fill(#38bdf8ff)] }},
+      Scroll {{ width = 200px, height = 40px,
+        Box {{ width = 200px, height = 30px, paint = [Fill(#38bdf8ff)], on_click = fn() end, {first} }},
+        Box {{ width = 200px, height = 30px, paint = [Fill(#38bdf8ff)] }},
+      }},
+      Box {{ width = 200px, height = 30px, paint = [Fill(#38bdf8ff)] }},
+      Box {{ width = 200px, height = 30px, paint = [Fill(#38bdf8ff)] }},
+    }},
+  }}
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({{output = o.name, anchor = Top, height = 60px}}, Bar {{output = o.name}}) end)
+end
+"#
+    )
+}
+
+/// The offsets of the `Scroll`s of the shown tree of the first bar, in tree order (#253).
+fn offsets_in_order<B: SurfaceBackend>(shell: &Shell<'_, '_, B>) -> Vec<f32> {
+    fn walk(node: &Node, out: &mut Vec<f32>) {
+        if let (Kind::Scroll { .. }, Some(scroll)) = (&node.data.kind, node.scroll) {
+            out.push(scroll.offset);
+        }
+        for child in &node.children {
+            walk(child, out);
+        }
+    }
+    let mut out = Vec::new();
+    walk(shell.render.open[0].view.root().expect("a frame"), &mut out);
+    out
+}
+
+/// A key press of the keyboard focus of the first surface, with the modifiers that are set (#253).
+fn press_with(shell: &mut Shell<'_, '_, Headless>, name: &str, modifiers: (bool, bool, bool)) {
+    let id = shell.render.open[0].id;
+    let (ctrl, shift, logo) = modifiers;
+    shell.render.key_event(id, KeyPress { name: name.to_string(), ctrl, shift, logo, ..KeyPress::default() });
+}
+
+/// Without an `on_key` nothing waits: each arrow key scrolls the `Scroll` at once, by 48 px, and stops at its ends. The
+/// render side sends the program nothing (#253, ADR 0100, points 6 and 10).
+#[test]
+fn the_arrow_keys_scroll_a_line_at_once_and_stop_at_the_ends() {
+    with_tab_program(&key_scroll_program(""), |shell| {
+        turn(shell);
+        shell.render.out.clear();
+        press_key(shell, "Down");
+        assert_eq!(offsets_in_order(shell), vec![48.0], "Down scrolls 48 px at once");
+        press_key(shell, "Down");
+        assert_eq!(offsets_in_order(shell), vec![80.0], "the second Down stops at the end, 80 px");
+        press_key(shell, "Up");
+        assert_eq!(offsets_in_order(shell), vec![32.0], "Up scrolls back by 48 px");
+        press_key(shell, "Up");
+        press_key(shell, "Up");
+        assert_eq!(offsets_in_order(shell), vec![0.0], "Up stops at the start");
+        assert!(sent_keys(shell).is_empty(), "no program is asked: nothing waits");
+    });
+}
+
+/// Page Down and Page Up move by 90 % of the visible part, Home and End go to the ends (#253, ADR 0100, point 6).
+#[test]
+fn the_page_and_end_keys_scroll_by_the_visible_part_or_to_the_ends() {
+    with_tab_program(&key_scroll_program(""), |shell| {
+        turn(shell);
+        press_key(shell, "Next");
+        assert_eq!(offsets_in_order(shell), vec![36.0], "Next scrolls 90 % of the 40 px visible part");
+        press_key(shell, "Next");
+        press_key(shell, "Next");
+        assert_eq!(offsets_in_order(shell), vec![80.0], "Next stops at the end");
+        press_key(shell, "Home");
+        assert_eq!(offsets_in_order(shell), vec![0.0], "Home goes to the start");
+        press_key(shell, "End");
+        assert_eq!(offsets_in_order(shell), vec![80.0], "End goes to the end");
+        press_key(shell, "Prior");
+        assert_eq!(offsets_in_order(shell), vec![44.0], "Prior scrolls back by 36 px");
+    });
+}
+
+/// The keypad names of the keys scroll like the keys (#253, ADR 0100, point 6).
+#[test]
+fn the_keypad_names_scroll_like_the_keys() {
+    with_tab_program(&key_scroll_program(""), |shell| {
+        turn(shell);
+        press_key(shell, "KP_Down");
+        assert_eq!(offsets_in_order(shell), vec![48.0], "KP_Down scrolls like Down");
+        press_key(shell, "KP_Home");
+        assert_eq!(offsets_in_order(shell), vec![0.0], "KP_Home goes to the start");
+        press_key(shell, "KP_Next");
+        assert_eq!(offsets_in_order(shell), vec![36.0], "KP_Next scrolls like Next");
+    });
+}
+
+/// A key with Ctrl, Alt, Super or Shift scrolls nothing (#253, ADR 0100, point 6).
+#[test]
+fn a_key_with_a_modifier_scrolls_nothing() {
+    with_tab_program(&key_scroll_program(""), |shell| {
+        turn(shell);
+        press_with(shell, "Down", (true, false, false));
+        press_with(shell, "Down", (false, true, false));
+        press_with(shell, "Down", (false, false, true));
+        assert_eq!(offsets_in_order(shell), vec![0.0], "Ctrl, Shift and Super with Down scroll nothing");
+        press_with(shell, "Next", (true, false, false));
+        assert_eq!(offsets_in_order(shell), vec![0.0], "Ctrl with Next scrolls nothing");
+    });
+}
+
+/// Without a focus, the first `Scroll` in tree order that can move that way takes the key: the outer one, as the inner
+/// one comes after it (#253, ADR 0100, point 6).
+#[test]
+fn without_a_focus_the_first_scroll_in_tree_order_takes_the_key() {
+    with_tab_program(&nested_scroll_program(""), |shell| {
+        turn(shell);
+        press_key(shell, "Down");
+        assert_eq!(offsets_in_order(shell), vec![48.0, 0.0], "the outer Scroll moves; the inner one stays");
+    });
+}
+
+/// From a focused node up, the innermost `Scroll` that can still move takes the key; at its end the outer one takes it
+/// (#253, ADR 0100, point 6).
+#[test]
+fn a_focused_node_scrolls_its_innermost_scroll_then_the_outer_one() {
+    with_tab_program(&nested_scroll_program(""), |shell| {
+        turn(shell);
+        press_key(shell, "Tab");
+        turn(shell);
+        assert!(shell.render.open[0].view.focus().is_some(), "Tab focused the first box of the inner Scroll");
+        // The Tab brought the box into view in the outer Scroll (ADR 0100, point 8): the box is 30 px down and
+        // ends at 60 px.
+        assert_eq!(offsets_in_order(shell), vec![20.0, 0.0], "the Tab scrolled the outer Scroll by 20 px");
+        press_key(shell, "Down");
+        assert_eq!(offsets_in_order(shell), vec![20.0, 20.0], "the inner Scroll of the focus moves to its end first");
+        press_key(shell, "Down");
+        // The outer Scroll's limit is its content less its visible part: 130 - 40 = 90 px, so 68 px is not a limit.
+        assert_eq!(
+            offsets_in_order(shell),
+            vec![68.0, 20.0],
+            "the inner one is at its end: the outer one moves by 48 px"
+        );
+    });
+}
+
+/// An `on_key` that takes the arrow keeps the scroll still (#253, ADR 0100, point 7).
+#[test]
+fn an_on_key_that_takes_the_arrow_scrolls_nothing() {
+    let first = "on_key = fn(k) if k.name == \"Down\" then true else false end end,";
+    with_tab_program(&key_scroll_program(first), |shell| {
+        turn(shell);
+        press_key(shell, "Down");
+        turn(shell);
+        turn(shell);
+        assert_eq!(offsets_in_order(shell), vec![0.0], "the program took the Down: the Scroll stays");
+    });
+}
+
+/// An `on_key` that does not take the arrow: the key waits for the answer, and the scroll happens once it is answered,
+/// not before (#253, ADR 0100, point 7).
+#[test]
+fn an_on_key_that_does_not_take_the_arrow_lets_the_scroll_happen_after_its_answer() {
+    with_tab_program(&key_scroll_program("on_key = fn(k) false end,"), |shell| {
+        turn(shell);
+        press_key(shell, "Down");
+        assert_eq!(offsets_in_order(shell), vec![0.0], "the Down waits for the program's answer");
+        turn(shell);
+        turn(shell);
+        assert_eq!(offsets_in_order(shell), vec![48.0], "the program did not take it: the Scroll moved");
+    });
+}
+
+/// An `on_key` that panics keeps the scroll where it is (#253, ADR 0100, point 7).
+#[test]
+fn an_on_key_that_panics_keeps_the_scroll() {
+    with_tab_program(&key_scroll_program("on_key = fn(k) panic(\"boom\") end,"), |shell| {
+        turn(shell);
+        press_key(shell, "Down");
+        turn(shell);
+        turn(shell);
+        assert_eq!(offsets_in_order(shell), vec![0.0], "a handler that panics does not scroll");
+    });
+}
+
+/// Keys behind a pending key wait in order, as behind a Tab: three keys that an `on_key` does not take scroll in turn
+/// (#253, ADR 0100, point 7).
+#[test]
+fn keys_behind_a_pending_scroll_key_keep_their_order() {
+    with_tab_program(&key_scroll_program("on_key = fn(k) false end,"), |shell| {
+        turn(shell);
+        press_key(shell, "Down");
+        press_key(shell, "Down");
+        press_key(shell, "Up");
+        assert_eq!(offsets_in_order(shell), vec![0.0], "all three wait");
+        for _ in 0..6 {
+            turn(shell);
+        }
+        assert_eq!(offsets_in_order(shell), vec![32.0], "48, then 80 at the end, then 32 back");
+    });
+}
+
+/// A repeat of an arrow key scrolls too; behind an `on_key` that does not take it, a repeat is dropped until the
+/// program has answered the one before (#253, ADR 0100, point 6).
+#[test]
+fn a_repeat_scrolls_and_waits_behind_an_on_key_like_the_first_press() {
+    with_tab_program(&key_scroll_program(""), |shell| {
+        turn(shell);
+        press_repeat(shell, "Down");
+        assert_eq!(offsets_in_order(shell), vec![48.0], "a repeat scrolls at once without an on_key");
+    });
+    with_tab_program(&key_scroll_program("on_key = fn(k) false end,"), |shell| {
+        turn(shell);
+        press_repeat(shell, "Down");
+        press_repeat(shell, "Down");
+        turn(shell);
+        turn(shell);
+        assert_eq!(offsets_in_order(shell), vec![48.0], "the second repeat was dropped while the first waited");
+        press_repeat(shell, "Down");
+        turn(shell);
+        turn(shell);
+        assert_eq!(offsets_in_order(shell), vec![80.0], "answered: the next repeat goes on");
+    });
+}
+
+/// The taker is looked up again when the program answers: the inner `Scroll` of the focus is at its end by then, so the
+/// outer one takes the key that waited (#253, ADR 0100, point 7).
+#[test]
+fn the_taker_is_looked_up_again_when_the_answer_comes() {
+    with_tab_program(&nested_scroll_program("on_key = fn(k) false end,"), |shell| {
+        turn(shell);
+        press_key(shell, "Tab");
+        turn(shell);
+        turn(shell);
+        press_key(shell, "Down");
+        // The outer Scroll is at 20 px after the Tab: the point (100, 35) is still over the inner one, whose box is
+        // at 10 to 40 px.
+        let id = shell.render.open[0].id;
+        shell.render.scroll_event(id, (100.0, 35.0), (0.0, 100.0));
+        assert_eq!(offsets_in_order(shell), vec![20.0, 20.0], "the wheel moved the inner Scroll to its end");
+        turn(shell);
+        turn(shell);
+        assert_eq!(
+            offsets_in_order(shell),
+            vec![68.0, 20.0],
+            "the inner one is at its end when answered: the outer one moves by 48 px, from 20 px to 68 px"
+        );
+    });
+}
+
+/// After a key scrolls, the hover is found again at the pointer's last place (#253, ADR 0100, point 10).
+#[test]
+fn the_hover_is_found_again_after_a_key_scrolls() {
+    with_tab_program(&key_scroll_program(""), |shell| {
+        turn(shell);
+        let id = shell.render.open[0].id;
+        shell.render.pointer_event(id, PointerAction::Move, 100.0, 10.0);
+        let before = shell.render.open[0].view.pointer().hovered.clone();
+        press_key(shell, "Down");
+        let after = shell.render.open[0].view.pointer().hovered.clone();
+        assert!(!before.is_empty(), "the pointer is over a box");
+        assert_ne!(before, after, "the box under the pointer changed with the scroll");
+    });
+}
+
+/// A box of `width` by `height` px with a focus stop (an `on_click`), in a `Scroll`'s children (#253, ADR 0100,
+/// point 8).
+fn stop_box(width: u32, height: u32) -> String {
+    format!("Box {{ width = {width}px, height = {height}px, paint = [Fill(#38bdf8ff)], on_click = fn() end }},\n")
+}
+
+/// A box of `width` by `height` px that is no focus stop.
+fn plain_box(width: u32, height: u32) -> String {
+    format!("Box {{ width = {width}px, height = {height}px, paint = [Fill(#38bdf8ff)] }},\n")
+}
+
+/// A vertical `Scroll` of 200 x 40 px with `children`, in a bar (#253).
+fn scroll_of(children: &str) -> String {
+    format!("Scroll {{ width = 200px, height = 40px,\n{children}}},\n")
+}
+
+/// A horizontal `Scroll` of 200 x 40 px with `children`, in a bar (#253).
+fn hscroll_of(children: &str) -> String {
+    format!("Scroll {{ width = 200px, height = 40px, horizontal = true,\n{children}}},\n")
+}
+
+/// A bar whose column holds `content`, and nothing else (#253).
+fn focus_program(content: &str) -> String {
+    format!(
+        r#"import "kachel/shell"
+
+component Bar({{output}})
+  Column {{ width = 200px, height = 60px,
+{content}  }}
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({{output = o.name, anchor = Top, height = 60px}}, Bar {{output = o.name}}) end)
+end
+"#
+    )
+}
+
+/// Four stops of 200 x 30 px in a `Scroll`: the content is 120 px, the offset goes to 80 px.
+fn four_stops() -> String {
+    focus_program(&scroll_of(&stop_box(200, 30).repeat(4)))
+}
+
+/// Tab moves the focus into view, forwards and back, and wraps at both ends: each box is shown from the least way
+/// (#253, ADR 0100, point 8).
+#[test]
+fn a_tab_moves_the_focus_into_view_forwards_and_backwards_and_wraps() {
+    with_tab_program(&four_stops(), |shell| {
+        turn(shell);
+        press_key(shell, "Tab");
+        assert_eq!(offsets_in_order(shell), vec![0.0], "the first box is in view");
+        press_key(shell, "Tab");
+        assert_eq!(offsets_in_order(shell), vec![20.0], "the second box ends at 60 px: the way is 20 px");
+        press_key(shell, "Tab");
+        assert_eq!(offsets_in_order(shell), vec![50.0], "the third box ends at 90 px: the way is 30 px more");
+        press_key(shell, "Tab");
+        assert_eq!(offsets_in_order(shell), vec![80.0], "the last box is shown at the end of the content");
+        press_key(shell, "Tab");
+        assert_eq!(offsets_in_order(shell), vec![0.0], "Tab from the last stop wraps to the first, which is shown");
+        press_with(shell, "Tab", (false, true, false));
+        assert_eq!(offsets_in_order(shell), vec![80.0], "Shift+Tab from the first stop wraps to the last one");
+    });
+}
+
+/// A Tab into a nested area scrolls both `Scroll`s, the innermost first, and the outer one counts with the place the
+/// node has after the inner one moved (#253, ADR 0100, point 8).
+#[test]
+fn a_tab_scrolls_every_scroll_above_the_focus_innermost_first() {
+    let inner = scroll_of(&format!("{}{}{}", plain_box(200, 30), plain_box(200, 30), stop_box(200, 30)));
+    let outer = scroll_of(&format!("{}{}{}", plain_box(200, 30), inner, plain_box(200, 30)));
+    with_tab_program(&focus_program(&outer), |shell| {
+        turn(shell);
+        press_key(shell, "Tab");
+        assert_eq!(
+            offsets_in_order(shell),
+            vec![30.0, 50.0],
+            "the inner Scroll moves its last box to its end (50 px), then the outer one shows the box (30 px)"
+        );
+    });
+}
+
+/// A Tab into a horizontal `Scroll` moves it along its width (#253, ADR 0100, point 8).
+#[test]
+fn a_tab_moves_a_horizontal_scroll_along_its_width() {
+    let boxes = (0..4).map(|_| stop_box(60, 30)).collect::<String>();
+    with_tab_program(&focus_program(&hscroll_of(&boxes)), |shell| {
+        turn(shell);
+        for _ in 0..3 {
+            press_key(shell, "Tab");
+        }
+        assert_eq!(offsets_in_order(shell), vec![0.0], "the first three boxes are in view");
+        press_key(shell, "Tab");
+        assert_eq!(offsets_in_order(shell), vec![40.0], "the fourth box ends at 240 px: the way is 40 px");
+        press_key(shell, "Tab");
+        assert_eq!(offsets_in_order(shell), vec![0.0], "the wrap shows the first box again");
+    });
+}
+
+/// A box longer than the visible part is shown from its start (#253, ADR 0100, point 8).
+#[test]
+fn a_box_longer_than_the_visible_part_is_shown_from_its_start() {
+    let children = format!("{}{}{}", plain_box(200, 30), stop_box(200, 60), plain_box(200, 30));
+    with_tab_program(&focus_program(&scroll_of(&children)), |shell| {
+        turn(shell);
+        press_key(shell, "Tab");
+        assert_eq!(offsets_in_order(shell), vec![30.0], "the box of 60 px starts at the top of the 40 px part");
+    });
+}
+
+/// A box that is already whole in view moves nothing, and the reply names no scroll (#253, ADR 0100, point 8).
+#[test]
+fn a_box_already_in_view_moves_nothing() {
+    let children = format!("{}{}{}", plain_box(200, 30), stop_box(200, 30), stop_box(200, 30));
+    with_tab_program(&focus_program(&scroll_of(&children)), |shell| {
+        turn(shell);
+        let id = shell.render.open[0].id;
+        shell.render.scroll_event(id, (100.0, 20.0), (0.0, 20.0));
+        assert_eq!(offsets_in_order(shell), vec![20.0]);
+        press_key(shell, "Tab");
+        assert_eq!(offsets_in_order(shell), vec![20.0], "the second box is whole at 10 to 40 px: nothing moves");
+        // The inspector's `key` reports the Scroll that the Tab moved: the third box ends at 90 px, so the offset
+        // is 50 px.
+        let name = shell.render.open[0].name.clone();
+        let done = shell
+            .render
+            .input(&name, crate::message::Input::Key(KeyPress { name: "Tab".into(), ..KeyPress::default() }));
+        assert_eq!(
+            done.expect("the key").scrolled.map(|(_, offset)| offset),
+            Some(50.0),
+            "the reply names the moved Scroll"
+        );
+    });
+}
+
+/// A click that sets the focus scrolls nothing (#253, ADR 0100, point 8).
+#[test]
+fn a_click_that_sets_the_focus_scrolls_nothing() {
+    with_tab_program(&four_stops(), |shell| {
+        turn(shell);
+        let id = shell.render.open[0].id;
+        shell.render.scroll_event(id, (100.0, 20.0), (0.0, 20.0));
+        let name = shell.render.open[0].name.clone();
+        let click = crate::message::Input::Click(crate::message::Point::At(100.0, 5.0));
+        shell.render.input(&name, click).expect("the click");
+        assert!(shell.render.open[0].view.focus().is_some(), "the click focused the box under the pointer");
+        assert_eq!(offsets_in_order(shell), vec![20.0], "the box is cut off, and the click does not scroll it");
+    });
+}
+
+/// A Tab that waits for an `on_key` scrolls once the program has answered it and did not take it (#253, ADR 0100,
+/// point 8).
+#[test]
+fn a_tab_that_waits_for_an_on_key_scrolls_after_the_answer() {
+    // The first box has an `on_key` that takes no key: a Tab from it waits, and the second box is the next
+    // stop.
+    let first = stop_box(200, 30).replace("on_click", "on_key = fn(k) false end, on_click");
+    let children = format!("{first}{}{}", stop_box(200, 30), plain_box(200, 30));
+    with_tab_program(&focus_program(&scroll_of(&children)), |shell| {
+        turn(shell);
+        press_key(shell, "Tab");
+        press_key(shell, "Tab");
+        assert_eq!(offsets_in_order(shell), vec![0.0], "the Tab from the first box waits for the program");
+        for _ in 0..4 {
+            turn(shell);
+        }
+        assert_eq!(offsets_in_order(shell), vec![20.0], "the program did not take the Tab: the box is shown");
+    });
+}
+
+/// After a Tab scrolls, the hover is found again at the pointer's last place (#253, ADR 0100, point 10).
+#[test]
+fn the_hover_is_found_again_after_a_tab_scrolls() {
+    with_tab_program(&four_stops(), |shell| {
+        turn(shell);
+        let id = shell.render.open[0].id;
+        shell.render.pointer_event(id, PointerAction::Move, 100.0, 10.0);
+        press_key(shell, "Tab");
+        let before = shell.render.open[0].view.pointer().hovered.clone();
+        press_key(shell, "Tab");
+        let after = shell.render.open[0].view.pointer().hovered.clone();
+        assert!(!before.is_empty(), "the pointer is over a box");
+        assert_ne!(before, after, "the box under the pointer changed with the scroll");
+    });
+}
+
+/// With an `on_key` in the way and no `Scroll` that can take an arrow, nothing waits (#253, ADR 0100, point 7).
+#[test]
+fn an_on_key_without_a_scroll_that_can_move_makes_nothing_wait() {
+    with_tab_program(&tab_program(false), |shell| {
+        turn(shell);
+        press_key(shell, "Down");
+        assert!(shell.render.open[0].pending.is_none(), "no Scroll takes the arrow: nothing waits for the program");
+    });
+}
+
+/// Alt with an arrow scrolls nothing (#253, ADR 0100, point 6).
+#[test]
+fn alt_with_an_arrow_scrolls_nothing() {
+    with_tab_program(&four_stops(), |shell| {
+        turn(shell);
+        let id = shell.render.open[0].id;
+        shell.render.key_event(id, KeyPress { name: "Down".into(), alt: true, ..KeyPress::default() });
+        assert_eq!(offsets_in_order(shell), vec![0.0], "Alt is not a scroll key");
+    });
+}
+
+/// Left and Right scroll a horizontal `Scroll` without a focus (#253, ADR 0100, point 6).
+#[test]
+fn left_and_right_scroll_a_horizontal_scroll_without_a_focus() {
+    let boxes = (0..4).map(|_| plain_box(60, 30)).collect::<String>();
+    with_tab_program(&focus_program(&hscroll_of(&boxes)), |shell| {
+        turn(shell);
+        press_key(shell, "Right");
+        assert_eq!(offsets_in_order(shell), vec![40.0], "Right goes to the end of the 40 px");
+        press_key(shell, "Left");
+        assert_eq!(offsets_in_order(shell), vec![0.0], "Left goes back by a line of 48 px, to the start");
+    });
+}
+
+/// The hover rests while a key scrolls during a drag of a node (#253, ADR 0100, point 10).
+#[test]
+fn the_hover_rests_when_a_key_scrolls_during_a_drag() {
+    let dragged = "Box { width = 200px, height = 30px, paint = [Fill(#38bdf8ff)], on_drag = fn(d) end },\n";
+    let children = format!("{dragged}{}{}{}", plain_box(200, 30), plain_box(200, 30), plain_box(200, 30));
+    with_tab_program(&focus_program(&scroll_of(&children)), |shell| {
+        turn(shell);
+        let id = shell.render.open[0].id;
+        shell.render.pointer_event(id, PointerAction::Move, 100.0, 10.0);
+        shell.render.pointer_event(id, PointerAction::Down, 100.0, 10.0);
+        shell.render.pointer_event(id, PointerAction::Move, 100.0, 20.0);
+        let before = shell.render.open[0].view.pointer().hovered.clone();
+        press_key(shell, "Down");
+        assert_eq!(offsets_in_order(shell), vec![48.0], "the key scrolls during the drag");
+        let after = shell.render.open[0].view.pointer().hovered.clone();
+        assert_eq!(before, after, "the hover rests while the node is dragged");
+    });
+}
+
+/// A bar with a box of 30 px that is a stop with an `on_key`, which is the focus after a click on it, and a `Scroll`
+/// of four boxes around it. The first box's `on_key` sets `gone` on `Down` and takes nothing, so the `Scroll` leaves
+/// the tree when the program answers. The `Column` takes `a` and sets `seen` (#253, ADR 0100, point 7).
+fn gone_taker_program() -> String {
+    r#"import "kachel/shell"
+
+component Bar({output})
+  state gone = false
+  state seen = "none"
+  Column { width = 200px, height = 60px,
+    on_key = fn(k)
+      if k.name == "a" then
+        seen = "a-ran"
+        true
+      else
+        false
+      end
+    end,
+    if not gone then
+      Scroll { width = 200px, height = 40px,
+        Box { id = "first", width = 200px, height = 30px, paint = [Fill(#38bdf8ff)], on_click = fn() end,
+          on_key = fn(k)
+            if k.name == "Down" then
+              gone = true
+            end
+            false
+          end },
+        Box { width = 200px, height = 30px, paint = [Fill(#38bdf8ff)] },
+        Box { width = 200px, height = 30px, paint = [Fill(#38bdf8ff)] },
+        Box { width = 200px, height = 30px, paint = [Fill(#38bdf8ff)] },
+      },
+    end,
+    Text { text = seen },
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 60px}, Bar {output = o.name}) end)
+end
+"#
+    .to_string()
+}
+
+/// The taker is gone when the program answers a key: the `Scroll` left the tree, so nothing moves and nothing
+/// panics. The `a` that waited behind the `Down` still runs, on the tree that is shown then (#253, ADR 0100,
+/// points 6 and 7).
+#[test]
+fn the_taker_gone_when_the_answer_comes_moves_nothing_and_the_waiting_key_runs() {
+    with_tab_program(&gone_taker_program(), |shell| {
+        turn(shell);
+        let name = shell.render.open[0].name.clone();
+        let click = crate::message::Input::Click(crate::message::Point::Node("#first".to_string()));
+        shell.render.input(&name, click).expect("the click focuses the first box");
+        press_key(shell, "Down");
+        press_key(shell, "a");
+        assert_eq!(offsets_in_order(shell), vec![0.0], "the Down waits for the program: nothing has moved yet");
+        for _ in 0..4 {
+            turn(shell);
+        }
+        assert!(offsets_in_order(shell).is_empty(), "the Scroll is gone when the program answers");
+        let texts = texts(shell.render.open[0].view.root().expect("a frame"));
+        assert!(texts.iter().any(|t| t == "a-ran"), "the `a` that waited behind the Down ran: {texts:?}");
+    });
+}
+
+/// A `Scroll` that is leaving takes no key: its ghost keeps its offset, and nothing is asked of the program (#253,
+/// ADR 0100, point 6). The ghost is shown in the tree with `exiting` set while it fades.
+#[test]
+fn a_leaving_scroll_takes_no_key() {
+    let program = r#"import "kachel/shell"
+
+component Bar({output})
+  state open = true
+  Column { width = 200px, height = 60px,
+    Text { text = "toggle", on_click = fn() open = not open end },
+    if open then
+      Scroll { id = "leaving", width = 200px, height = 40px, opacity = 1.0 ~ Ease(200ms), exiting = { opacity = 0.0 },
+        Box { width = 200px, height = 30px, paint = [Fill(#38bdf8ff)] },
+        Box { width = 200px, height = 30px, paint = [Fill(#38bdf8ff)] },
+        Box { width = 200px, height = 30px, paint = [Fill(#38bdf8ff)] },
+        Box { width = 200px, height = 30px, paint = [Fill(#38bdf8ff)] },
+      },
+    end,
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 60px}, Bar {output = o.name}) end)
+end
+"#;
+    with_tab_program(program, |shell| {
+        turn(shell);
+        let id = shell.render.open[0].id;
+        let at = {
+            let root = shell.render.open[0].view.root().expect("a frame");
+            let scroll = node_with_ident(root, "leaving").expect("the Scroll");
+            (scroll.painted.x + 10.0, scroll.painted.y + 10.0)
+        };
+        shell.render.scroll_event(id, at, (0.0, 20.0));
+        assert_eq!(offsets_in_order(shell), vec![20.0], "the wheel moves the Scroll to 20 px");
+        click_toggle(shell);
+        let root = shell.render.open[0].view.root().expect("a frame");
+        let ghost = node_with_ident(root, "leaving").expect("the Scroll is still there while it fades");
+        assert!(ghost.exiting, "the Scroll is leaving: it is a ghost");
+        assert_eq!(offsets_in_order(shell), vec![20.0], "the ghost keeps its offset");
+        press_key(shell, "Down");
+        assert_eq!(offsets_in_order(shell), vec![20.0], "the leaving Scroll takes no key: its offset is unchanged");
+        assert!(sent_keys(shell).is_empty(), "no program is asked: the key is not taken by any node");
+    });
+}
+
+/// The node with the `id` `id` in `node`, leaving ones included.
+fn node_with_ident<'n>(node: &'n Node, id: &str) -> Option<&'n Node> {
+    if crate::node_id(node).as_deref() == Some(id) {
+        return Some(node);
+    }
+    node.children.iter().find_map(|child| node_with_ident(child, id))
+}
+
+/// A `TextField` of the test programs (ADR 0101, #254): `on_change` appends the text it gets to `log` and runs
+/// `change`, `on_submit` appends the submitted text to `log` and empties `seen`. `seen` and `log` are the two Texts of
+/// the bar, in that order.
+fn field_program(change: &str) -> String {
+    r#"import "kachel/shell"
+import "std/str"
+
+component Bar({output})
+  state seen = ""
+  state log = ""
+  Column {
+    TextField { id = "field", text = seen,
+      on_change = fn(t)
+        log = "{log}{t}|"
+        @CHANGE@
+      end,
+      on_submit = fn(t)
+        log = "{log}submit:{t}|"
+        seen = ""
+      end },
+    Text { text = seen },
+    Text { text = log },
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 60px}, Bar {output = o.name}) end)
+end
+"#
+    .replace("@CHANGE@", change)
+}
+
+/// The upper-casing program: each edit is answered with its upper case.
+fn upper_program() -> String {
+    field_program("seen = str.upper(t)")
+}
+
+/// The text of the focused `TextField` of the first surface as the render side shows it.
+fn field_text(shell: &Shell<'_, '_, Headless>) -> String {
+    let view = &shell.render.open[0].view;
+    let ident = view.focus().expect("a field has the focus");
+    view.field(ident).expect("the focused field has a state").text.to_string()
+}
+
+/// The two Texts of the bar: what the program shows as `seen`, and the `log` of what its handlers got.
+fn seen_and_log(shell: &Shell<'_, '_, Headless>) -> (String, String) {
+    let texts = texts(shell.render.open[0].view.root().expect("a frame"));
+    (texts[0].clone(), texts[1].clone())
+}
+
+/// The focus goes to the field: a Tab that no `on_key` takes moves it to the first stop, the field.
+fn focus_field(shell: &mut Shell<'_, '_, Headless>) {
+    turn(shell);
+    press_key(shell, "Tab");
+    turn(shell);
+    assert!(shell.render.open[0].view.focus().is_some(), "the Tab focused the field");
+}
+
+/// A letter typed into the focused field: the key carries its text, as the keyboard gives it.
+fn type_letter(shell: &mut Shell<'_, '_, Headless>, letter: &str) {
+    let id = shell.render.open[0].id;
+    shell.render.key_event(id, KeyPress { name: letter.to_string(), text: letter.to_string(), ..KeyPress::default() });
+}
+
+/// Letters pressed without a turn between them: each edit waits for the answer of the one before, and the text shown
+/// before an answer is the edited one (ADR 0101, point 5).
+#[test]
+fn letters_pressed_in_a_row_each_go_to_the_text_the_program_made_of_the_one_before() {
+    with_tab_program(&upper_program(), |shell| {
+        focus_field(shell);
+        type_letter(shell, "a");
+        type_letter(shell, "b");
+        type_letter(shell, "c");
+        assert_eq!(field_text(shell), "a", "the edited text is shown before the answer; the letters behind wait");
+        for _ in 0..6 {
+            turn(shell);
+        }
+        assert_eq!(field_text(shell), "ABC", "the program's text is shown after the answers");
+        assert_eq!(seen_and_log(shell), ("ABC".into(), "a|Ab|ABc|".into()), "each text went to on_change, in order");
+    });
+}
+
+/// A program that limits the text to two letters: the third letter is refused, and the field shows the program's text.
+#[test]
+fn a_limited_text_is_shown_as_the_program_has_it() {
+    with_tab_program(&field_program("if str.len(t) <= 2 then seen = t end"), |shell| {
+        focus_field(shell);
+        type_letter(shell, "a");
+        type_letter(shell, "b");
+        type_letter(shell, "c");
+        for _ in 0..6 {
+            turn(shell);
+        }
+        assert_eq!(field_text(shell), "ab", "the refused letter is gone from the field");
+        assert_eq!(seen_and_log(shell), ("ab".into(), "a|ab|abc|".into()));
+    });
+}
+
+/// A program that ignores the change: its text stays empty, and the field shows that text after the answer.
+#[test]
+fn a_change_the_program_ignores_leaves_the_field_with_the_program_text() {
+    with_tab_program(&field_program(""), |shell| {
+        focus_field(shell);
+        type_letter(shell, "a");
+        type_letter(shell, "b");
+        for _ in 0..6 {
+            turn(shell);
+        }
+        assert_eq!(field_text(shell), "");
+        assert_eq!(
+            seen_and_log(shell),
+            (String::new(), "a|b|".into()),
+            "the second letter goes to the program's empty text"
+        );
+    });
+}
+
+/// BackSpace behind a pending letter removes the letter the program has made of it (ADR 0101, point 5).
+#[test]
+fn backspace_behind_a_pending_letter_removes_it_from_the_answered_text() {
+    with_tab_program(&upper_program(), |shell| {
+        focus_field(shell);
+        type_letter(shell, "a");
+        press_key(shell, "BackSpace");
+        for _ in 0..6 {
+            turn(shell);
+        }
+        assert_eq!(field_text(shell), "");
+        assert_eq!(seen_and_log(shell), (String::new(), "a||".into()));
+    });
+}
+
+/// Return behind a letter submits the text with the letter in it; a handler that empties the text lets the next letter
+/// start a new one (ADR 0101, point 5).
+#[test]
+fn return_behind_a_letter_submits_it_and_the_next_letter_starts_again() {
+    with_tab_program(&upper_program(), |shell| {
+        focus_field(shell);
+        type_letter(shell, "a");
+        press_key(shell, "Return");
+        type_letter(shell, "b");
+        for _ in 0..8 {
+            turn(shell);
+        }
+        assert_eq!(field_text(shell), "B");
+        assert_eq!(seen_and_log(shell), ("B".into(), "a|submit:A|b|".into()));
+    });
+}
+
+/// A repeat of a key is dropped while an edit is pending; a press of the same key is not (ADR 0101, point 5).
+#[test]
+fn a_repeat_is_dropped_while_an_edit_is_pending_and_a_press_is_not() {
+    with_tab_program(&upper_program(), |shell| {
+        focus_field(shell);
+        type_letter(shell, "a");
+        press_repeat(shell, "BackSpace");
+        for _ in 0..6 {
+            turn(shell);
+        }
+        assert_eq!(seen_and_log(shell), ("A".into(), "a|".into()), "the repeat did nothing");
+        press_key(shell, "BackSpace");
+        for _ in 0..6 {
+            turn(shell);
+        }
+        assert_eq!(seen_and_log(shell), (String::new(), "a||".into()), "the press removed the letter");
+    });
+}
+
+/// A panic in `on_change` counts as the answer: the field shows the program's text, and the key after it works.
+#[test]
+fn a_panic_in_on_change_is_an_answer_and_the_next_key_works() {
+    with_tab_program(&field_program("if t == \"a\" then panic(\"boom\") end"), |shell| {
+        focus_field(shell);
+        type_letter(shell, "a");
+        for _ in 0..4 {
+            turn(shell);
+        }
+        assert_eq!(field_text(shell), "", "the panic left the program's text");
+        type_letter(shell, "b");
+        for _ in 0..4 {
+            turn(shell);
+        }
+        assert_eq!(field_text(shell), "");
+        assert_eq!(seen_and_log(shell).1, "b|", "the key after the panic reached on_change");
+    });
+}
+
+/// A space is typed into the field, it is not a click (ADR 0101, point 6). The inspector's `key` gives no text with a
+/// space, so the keyboard press is sent here.
+#[test]
+fn a_space_is_typed_into_the_field_and_is_not_a_click() {
+    with_tab_program(&upper_program(), |shell| {
+        focus_field(shell);
+        type_letter(shell, "a");
+        let id = shell.render.open[0].id;
+        shell.render.key_event(id, KeyPress { name: "space".into(), text: " ".into(), ..KeyPress::default() });
+        for _ in 0..6 {
+            turn(shell);
+        }
+        assert_eq!(field_text(shell), "A ");
+        assert_eq!(seen_and_log(shell), ("A ".into(), "a|A |".into()));
+    });
+}
+
+/// Ctrl+A selects the whole text of the focused field, and a letter typed then replaces that selection with one
+/// `on_change` of the whole new text (ADR 0101, #255, points 2 and 3).
+#[test]
+fn a_letter_typed_over_a_selection_replaces_it_in_one_change() {
+    with_tab_program(&upper_program(), |shell| {
+        focus_field(shell);
+        type_letter(shell, "a");
+        type_letter(shell, "b");
+        for _ in 0..6 {
+            turn(shell);
+        }
+        assert_eq!(field_text(shell), "AB");
+        let id = shell.render.open[0].id;
+        shell.render.key_event(id, KeyPress { name: "a".into(), text: "a".into(), ctrl: true, ..KeyPress::default() });
+        turn(shell);
+        assert_eq!(focused_selection(shell), Some(0..2), "Ctrl+A selects the whole text");
+        type_letter(shell, "c");
+        for _ in 0..6 {
+            turn(shell);
+        }
+        assert_eq!(field_text(shell), "C", "the letter replaces the selection");
+        assert_eq!(focused_selection(shell), None, "nothing is selected after the letter");
+        assert_eq!(seen_and_log(shell), ("C".into(), "a|Ab|c|".into()), "one change, of the whole new text");
+    });
+}
+
+/// The selection of the focused field of the first surface, as the render side keeps it (#255).
+fn focused_selection(shell: &Shell<'_, '_, Headless>) -> Option<std::ops::Range<usize>> {
+    let view = &shell.render.open[0].view;
+    let ident = view.focus().expect("a field has the focus");
+    view.field(ident).expect("the focused field has a state").selection()
+}
+
+/// The node with the identity `ident` in `node`, leaving ones included (the identity the focus holds).
+fn node_by_ident<'n>(node: &'n Node, ident: &str) -> Option<&'n Node> {
+    if &*node.ident == ident {
+        return Some(node);
+    }
+    node.children.iter().find_map(|child| node_by_ident(child, ident))
+}
+
+/// The program id of the focused node of the first surface, if the focus is on a node with an id (#254).
+fn focused_id<B: SurfaceBackend>(shell: &Shell<'_, '_, B>) -> Option<String> {
+    let view = &shell.render.open[0].view;
+    let focus = view.focus()?;
+    node_by_ident(view.root()?, focus).and_then(crate::node_id)
+}
+
+/// The painted box of the node with the program id `id` in the first surface.
+fn painted_of(shell: &Shell<'_, '_, Headless>, id: &str) -> Bounds {
+    node_with_ident(shell.render.open[0].view.root().expect("a frame"), id).expect("the node is shown").painted
+}
+
+/// A pointer action of the pointer on the first surface at (x, y), through the render side (`pointer_event`).
+fn pointer_on_first(shell: &mut Shell<'_, '_, Headless>, action: PointerAction, x: f32, y: f32) {
+    let id = shell.render.open[0].id;
+    shell.render.pointer_event(id, action, x, y);
+}
+
+/// The cursor of the focused field of the first surface.
+fn focused_cursor(shell: &Shell<'_, '_, Headless>) -> usize {
+    let view = &shell.render.open[0].view;
+    let ident = view.focus().expect("a field has the focus");
+    view.field(ident).expect("the focused field has a state").cursor
+}
+
+/// A press places the cursor at the place of the press and focuses the field before the release; the release where the
+/// press was keeps it; a letter typed after goes in at the cursor (ADR 0101, #254).
+#[test]
+fn a_press_focuses_the_field_and_places_the_cursor_before_the_release() {
+    with_tab_program(&upper_program(), |shell| {
+        turn(shell);
+        let field = painted_of(shell, "field");
+        let (x, y) = (field.x + 1.0, field.y + field.h / 2.0);
+        pointer_on_first(shell, PointerAction::Down, x, y);
+        assert_eq!(focused_id(shell).as_deref(), Some("field"), "the press focuses the field");
+        assert_eq!(focused_cursor(shell), 0, "the press at the start puts the cursor there, before the release");
+        pointer_on_first(shell, PointerAction::Up, x, y);
+        assert_eq!(focused_id(shell).as_deref(), Some("field"), "the release where the press was keeps the focus");
+        type_letter(shell, "a");
+        type_letter(shell, "b");
+        for _ in 0..6 {
+            turn(shell);
+        }
+        assert_eq!(field_text(shell), "AB", "the letters go in at the cursor, which the press placed");
+        assert_eq!(seen_and_log(shell), ("AB".into(), "a|Ab|".into()), "each text went to on_change, in order");
+    });
+}
+
+/// A release beside the field, after a press in it, keeps the focus: the field gets it at the press (ADR 0101, #254).
+#[test]
+fn a_release_beside_the_field_keeps_its_focus() {
+    with_tab_program(&upper_program(), |shell| {
+        turn(shell);
+        let field = painted_of(shell, "field");
+        pointer_on_first(shell, PointerAction::Down, field.x + 1.0, field.y + 1.0);
+        pointer_on_first(shell, PointerAction::Up, field.x + field.w + 40.0, field.y + field.h + 10.0);
+        turn(shell);
+        assert_eq!(focused_id(shell).as_deref(), Some("field"), "a release outside the field keeps the focus");
+    });
+}
+
+/// The program of the mouse tests (ADR 0101, #255): a field in a Box 120 px wide, with a text wider than the box. The
+/// Box takes Escape and hides the field, which ends a drag on the field.
+const SELECT_PROGRAM: &str = r#"import "kachel/shell"
+
+component Bar({output})
+  state seen = "one two three four five six seven"
+  state show = true
+  state log = ""
+  Column {
+    Box { id = "frame", width = 120px, height = 40px,
+      on_key = fn(k)
+        if k.name == "Escape" then
+          show = false
+          true
+        else
+          false
+        end
+      end,
+      if show then
+        TextField { id = "field", text = seen,
+          on_change = fn(t)
+            log = "{log}{t}|"
+            seen = t
+          end }
+      end },
+    Text { text = log },
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 60px}, Bar {output = o.name}) end)
+end
+"#;
+
+/// The text of `SELECT_PROGRAM`, which is 33 bytes long.
+const SEVEN_WORDS: usize = 33;
+
+/// The anchor, the cursor and the selection of the focused field of the first surface.
+fn field_state(shell: &Shell<'_, '_, Headless>) -> (usize, usize, Option<std::ops::Range<usize>>) {
+    let view = &shell.render.open[0].view;
+    let ident = view.focus().expect("a field has the focus");
+    let field = view.field(ident).expect("the focused field has a state");
+    (field.anchor, field.cursor, field.selection())
+}
+
+/// The height of the middle of the field, and its left and right ends, a little inside the box.
+fn field_ends(shell: &Shell<'_, '_, Headless>) -> (f32, f32, f32) {
+    let field = painted_of(shell, "field");
+    (field.y + field.h / 2.0, field.x + 2.0, field.x + field.w - 4.0)
+}
+
+/// A press on the field and a drag to its right select the text from the press to the pointer; a drag from the right to
+/// the left selects backwards (ADR 0101, #255, point 5). The anchor stays where the press was.
+#[test]
+fn a_drag_to_the_right_and_one_to_the_left_select_between_press_and_pointer() {
+    with_tab_program(SELECT_PROGRAM, |shell| {
+        turn(shell);
+        let (y, left, right) = field_ends(shell);
+        pointer_on_first(shell, PointerAction::Down, left, y);
+        pointer_on_first(shell, PointerAction::Move, right, y);
+        let (anchor, cursor, selection) = field_state(shell);
+        assert_eq!(anchor, 0, "the anchor stays where the press was");
+        assert!(cursor > 0, "the cursor moved to the right, to the pointer");
+        assert_eq!(selection, Some(0..cursor), "the text from the press to the pointer is selected");
+        pointer_on_first(shell, PointerAction::Up, right, y);
+        pointer_on_first(shell, PointerAction::Down, right, y);
+        assert_eq!(field_state(shell), (cursor, cursor, None), "a press on the right places the cursor there");
+        pointer_on_first(shell, PointerAction::Move, left, y);
+        assert_eq!(field_state(shell), (cursor, 0, Some(0..cursor)), "a drag to the left selects backwards");
+    });
+}
+
+/// A drag beyond both ends of the field stops at the start and at the end of the text (ADR 0101, #255, point 5).
+#[test]
+fn a_drag_beyond_both_ends_stops_at_the_start_and_the_end_of_the_text() {
+    with_tab_program(SELECT_PROGRAM, |shell| {
+        turn(shell);
+        let field = painted_of(shell, "field");
+        let (x, y) = (field.x + field.w / 2.0, field.y + field.h / 2.0);
+        pointer_on_first(shell, PointerAction::Down, x, y);
+        let (anchor, middle, _) = field_state(shell);
+        pointer_on_first(shell, PointerAction::Move, field.x - 300.0, y);
+        assert_eq!(field_state(shell), (anchor, 0, Some(0..anchor)), "left of the box is the start of the text");
+        pointer_on_first(shell, PointerAction::Move, field.x + field.w + 300.0, y);
+        assert_eq!(
+            field_state(shell),
+            (anchor, SEVEN_WORDS, Some(anchor..SEVEN_WORDS)),
+            "right of the box is the end of the text, and the press at {middle} stays the anchor"
+        );
+    });
+}
+
+/// A drag that reaches past the box shifts the text, so that the cursor stays visible (ADR 0101, #255, point 5).
+#[test]
+fn a_long_text_shifts_while_dragged_so_that_the_cursor_stays_visible() {
+    with_tab_program(SELECT_PROGRAM, |shell| {
+        turn(shell);
+        let (y, left, _) = field_ends(shell);
+        let field = painted_of(shell, "field");
+        pointer_on_first(shell, PointerAction::Down, left, y);
+        pointer_on_first(shell, PointerAction::Move, field.x + field.w + 300.0, y);
+        turn(shell);
+        assert_eq!(field_state(shell).1, SEVEN_WORDS, "the drag reaches the end of the text");
+        let view = &shell.render.open[0].view;
+        let ident = view.focus().expect("a field has the focus");
+        assert!(view.field(ident).expect("a state").offset != 0.0, "the text shifted to show the cursor at its end");
+    });
+}
+
+/// A release ends the drag: a move after it changes nothing (ADR 0101, #255, point 5).
+#[test]
+fn up_ends_the_drag_and_a_later_move_changes_nothing() {
+    with_tab_program(SELECT_PROGRAM, |shell| {
+        turn(shell);
+        let (y, left, right) = field_ends(shell);
+        pointer_on_first(shell, PointerAction::Down, left, y);
+        pointer_on_first(shell, PointerAction::Move, right, y);
+        let (_, cursor, _) = field_state(shell);
+        pointer_on_first(shell, PointerAction::Up, right, y);
+        pointer_on_first(shell, PointerAction::Move, left, y);
+        assert_eq!(field_state(shell), (0, cursor, Some(0..cursor)), "the move after the release changes nothing");
+    });
+}
+
+/// A leave ends the drag, as the release does: the pointer is lost, and a move that comes back changes nothing.
+#[test]
+fn leave_ends_the_drag_and_a_later_move_changes_nothing() {
+    with_tab_program(SELECT_PROGRAM, |shell| {
+        turn(shell);
+        let (y, left, right) = field_ends(shell);
+        pointer_on_first(shell, PointerAction::Down, left, y);
+        pointer_on_first(shell, PointerAction::Move, right, y);
+        let (_, cursor, _) = field_state(shell);
+        pointer_on_first(shell, PointerAction::Leave, 0.0, 0.0);
+        pointer_on_first(shell, PointerAction::Move, left, y);
+        assert_eq!(field_state(shell), (0, cursor, Some(0..cursor)), "the move after the leave changes nothing");
+        assert!(shell.render.open[0].field_drag.is_none(), "the leave ended the drag");
+    });
+}
+
+/// A field that leaves the tree during a drag ends the drag (ADR 0101, #255, point 5): the Box hides it on Escape.
+#[test]
+fn a_field_removed_during_the_drag_ends_it() {
+    with_tab_program(SELECT_PROGRAM, |shell| {
+        turn(shell);
+        let (y, left, right) = field_ends(shell);
+        pointer_on_first(shell, PointerAction::Down, left, y);
+        pointer_on_first(shell, PointerAction::Move, right, y);
+        assert!(shell.render.open[0].field_drag.is_some(), "the press on the field started a drag of it");
+        press_key(shell, "Escape");
+        for _ in 0..6 {
+            turn(shell);
+        }
+        let root = shell.render.open[0].view.root().expect("a frame");
+        assert!(node_with_ident(root, "field").is_none(), "the field is hidden");
+        pointer_on_first(shell, PointerAction::Move, left, y);
+        assert!(shell.render.open[0].field_drag.is_none(), "the next move finds the field gone and ends the drag");
+        turn(shell);
+    });
+}
+
+/// The drag over a field is the field's: an ancestor with an `on_drag` gets no drag, and its hover rests while the
+/// pointer is outside of it, until the release (ADR 0101, #255, point 5).
+#[test]
+fn an_ancestor_with_on_drag_and_on_hover_gets_nothing_from_the_drag() {
+    let program = r#"import "kachel/shell"
+
+component Bar({output})
+  state log = ""
+  Column {
+    Box { id = "outer", on_drag = fn(d) log = "{log}drag|" end,
+      on_hover = fn(inside) log = "{log}{inside}|" end,
+      TextField { id = "field", text = "one two three", on_change = fn(t) end } },
+    Text { text = log },
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 60px}, Bar {output = o.name}) end)
+end
+"#;
+    let log = |shell: &mut Shell<'_, '_, Headless>| {
+        for _ in 0..6 {
+            turn(shell);
+        }
+        texts(shell.render.open[0].view.root().expect("a frame")).join("")
+    };
+    with_tab_program(program, |shell| {
+        turn(shell);
+        let field = painted_of(shell, "field");
+        let (x, y) = (field.x + 2.0, field.y + field.h / 2.0);
+        pointer_on_first(shell, PointerAction::Down, x, y);
+        assert_eq!(log(shell), "true|", "the press finds the hover at its place");
+        pointer_on_first(shell, PointerAction::Move, field.x + field.w - 4.0, y);
+        pointer_on_first(shell, PointerAction::Move, field.x + field.w + 40.0, y + 400.0);
+        assert_eq!(log(shell), "true|", "no drag, and the hover rests outside of the Box");
+        pointer_on_first(shell, PointerAction::Up, field.x + field.w + 40.0, y + 400.0);
+        assert_eq!(log(shell), "true|false|", "the release takes the hover up again");
+    });
+}
+
+/// The text gets shorter and the pointer moves before the next frame: the place comes from the text drawn last, and it
+/// is limited to the text the field has now, so the next letter goes to its end (#255).
+#[test]
+fn a_drag_right_after_an_edit_stays_inside_the_new_text() {
+    with_tab_program(SELECT_PROGRAM, |shell| {
+        turn(shell);
+        let (y, left, right) = field_ends(shell);
+        pointer_on_first(shell, PointerAction::Down, left, y);
+        let id = shell.render.open[0].id;
+        shell.render.key_event(id, KeyPress { name: "a".into(), text: "a".into(), ctrl: true, ..KeyPress::default() });
+        shell.render.key_event(id, KeyPress { name: "BackSpace".into(), ..KeyPress::default() });
+        pointer_on_first(shell, PointerAction::Move, right, y);
+        assert_eq!(field_state(shell), (0, 0, None), "the empty text has only the place 0");
+        for _ in 0..6 {
+            turn(shell);
+        }
+        type_letter(shell, "x");
+        for _ in 0..6 {
+            turn(shell);
+        }
+        assert_eq!(field_text(shell), "x");
+    });
+}
+
+/// Two presses on one word within 400 ms select the word: the second press selects the segment under the pointer (ADR
+/// 0101, #255, point 6). The first press places the cursor at the start; the second selects `one`.
+#[test]
+fn two_presses_within_400_ms_on_one_word_select_the_word() {
+    with_tab_program(SELECT_PROGRAM, |shell| {
+        turn(shell);
+        let (y, left, _) = field_ends(shell);
+        shell.render.apply(ToRender::Tick(1000));
+        pointer_on_first(shell, PointerAction::Down, left, y);
+        pointer_on_first(shell, PointerAction::Up, left, y);
+        shell.render.apply(ToRender::Tick(1399));
+        pointer_on_first(shell, PointerAction::Down, left, y);
+        assert_eq!(field_state(shell), (0, 3, Some(0..3)), "the second press selects the word `one`");
+    });
+}
+
+/// A second press 401 ms after the first is a first press: it places the cursor and selects nothing (ADR 0101, #255,
+/// point 6).
+#[test]
+fn a_second_press_401_ms_after_the_first_selects_nothing() {
+    with_tab_program(SELECT_PROGRAM, |shell| {
+        turn(shell);
+        let (y, left, _) = field_ends(shell);
+        shell.render.apply(ToRender::Tick(1000));
+        pointer_on_first(shell, PointerAction::Down, left, y);
+        pointer_on_first(shell, PointerAction::Up, left, y);
+        shell.render.apply(ToRender::Tick(1401));
+        pointer_on_first(shell, PointerAction::Down, left, y);
+        assert_eq!(field_state(shell), (0, 0, None), "401 ms is too late for a double click");
+    });
+}
+
+/// A second press 6 px away from the first is a first press (ADR 0101, #255, point 6): it selects nothing.
+#[test]
+fn a_second_press_6_px_away_from_the_first_selects_nothing() {
+    with_tab_program(SELECT_PROGRAM, |shell| {
+        turn(shell);
+        let (y, left, _) = field_ends(shell);
+        shell.render.apply(ToRender::Tick(1000));
+        pointer_on_first(shell, PointerAction::Down, left, y);
+        pointer_on_first(shell, PointerAction::Up, left, y);
+        shell.render.apply(ToRender::Tick(1100));
+        pointer_on_first(shell, PointerAction::Down, left + 6.0, y);
+        assert_eq!(field_state(shell).2, None, "6 px is too far for a double click");
+    });
+}
+
+/// A third press starts again as a first one: after a double click it only places the cursor (ADR 0101, #255, point 6).
+#[test]
+fn a_third_press_only_places_the_cursor() {
+    with_tab_program(SELECT_PROGRAM, |shell| {
+        turn(shell);
+        let (y, left, _) = field_ends(shell);
+        shell.render.apply(ToRender::Tick(1000));
+        pointer_on_first(shell, PointerAction::Down, left, y);
+        pointer_on_first(shell, PointerAction::Up, left, y);
+        shell.render.apply(ToRender::Tick(1100));
+        pointer_on_first(shell, PointerAction::Down, left, y);
+        pointer_on_first(shell, PointerAction::Up, left, y);
+        assert_eq!(field_state(shell), (0, 3, Some(0..3)), "the second press selected the word");
+        shell.render.apply(ToRender::Tick(1200));
+        pointer_on_first(shell, PointerAction::Down, left, y);
+        assert_eq!(field_state(shell), (0, 0, None), "the third press places the cursor and selects nothing");
+    });
+}
+
+/// A letter typed over a selection made by a drag replaces it in one edit: one `on_change` (ADR 0101, #255, point 3).
+#[test]
+fn a_letter_typed_after_a_drag_replaces_the_selection_with_one_change() {
+    with_tab_program(SELECT_PROGRAM, |shell| {
+        turn(shell);
+        let (y, left, right) = field_ends(shell);
+        pointer_on_first(shell, PointerAction::Down, left, y);
+        pointer_on_first(shell, PointerAction::Move, right, y);
+        pointer_on_first(shell, PointerAction::Up, right, y);
+        let (_, cursor, _) = field_state(shell);
+        type_letter(shell, "Z");
+        turn(shell);
+        turn(shell);
+        let seen = field_text(shell);
+        let text = "one two three four five six seven";
+        assert_eq!(seen, format!("Z{}", &text[cursor..]), "the letter replaced the selected {cursor} bytes");
+        let root = shell.render.open[0].view.root().expect("a frame");
+        assert_eq!(texts(root)[0], format!("{seen}|"), "one on_change for the letter");
+        assert_eq!(field_state(shell).2, None, "nothing stays selected");
+    });
+}
+
+/// A press on a field inside a Box with an `on_click` and an `on_drag` runs neither, also when the pointer moves on
+/// before the release (ADR 0101, #254): the field takes the press.
+#[test]
+fn a_press_on_a_field_inside_a_box_with_click_and_drag_runs_neither() {
+    let program = r#"import "kachel/shell"
+
+component Bar({output})
+  state seen = ""
+  state log = ""
+  Column {
+    Box { id = "box", on_click = fn() log = "{log}click|" end,
+      on_drag = fn(d) log = "{log}drag:{d.phase}|" end,
+      TextField { id = "field", text = seen, on_change = fn(t) seen = t end } },
+    Text { text = log },
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 60px}, Bar {output = o.name}) end)
+end
+"#;
+    with_tab_program(program, |shell| {
+        turn(shell);
+        let field = painted_of(shell, "field");
+        let (x, y) = (field.x + field.w / 2.0, field.y + field.h / 2.0);
+        pointer_on_first(shell, PointerAction::Down, x, y);
+        pointer_on_first(shell, PointerAction::Move, x + 50.0, y);
+        pointer_on_first(shell, PointerAction::Up, x + 50.0, y);
+        turn(shell);
+        assert_eq!(texts(shell.render.open[0].view.root().expect("a frame"))[0], "", "no click and no drag ran");
+        assert_eq!(focused_id(shell).as_deref(), Some("field"), "the press focused the field");
+    });
+}
+
+/// `autofocus` takes the focus in the first frame of the field, with the cursor at the end of its text (ADR 0101, point 8).
+#[test]
+fn autofocus_takes_the_focus_in_the_first_frame() {
+    let program = r#"import "kachel/shell"
+
+component Bar({output})
+  Column {
+    TextField { id = "field", text = "abc", autofocus = true, on_change = fn(t) end },
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 60px}, Bar {output = o.name}) end)
+end
+"#;
+    with_tab_program(program, |shell| {
+        turn(shell);
+        assert_eq!(focused_id(shell).as_deref(), Some("field"), "the new field has the focus at once");
+        assert_eq!(focused_cursor(shell), 3, "the cursor is at the end of the text");
+    });
+}
+
+/// Of two new fields with `autofocus`, the first in tree order takes the focus (ADR 0101, point 8).
+#[test]
+fn of_two_autofocus_fields_the_first_takes_it() {
+    let program = r#"import "kachel/shell"
+
+component Bar({output})
+  Column {
+    TextField { id = "one", text = "", autofocus = true, on_change = fn(t) end },
+    TextField { id = "two", text = "", autofocus = true, on_change = fn(t) end },
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 60px}, Bar {output = o.name}) end)
+end
+"#;
+    with_tab_program(program, |shell| {
+        turn(shell);
+        assert_eq!(focused_id(shell).as_deref(), Some("one"), "the first of the two takes the focus");
+    });
+}
+
+/// A field with `autofocus` that appears by an `if` after a click takes the focus from the one that had it (ADR 0101,
+/// #255, point 8). The click on the Text clears the focus, as a click on a node that is no stop does.
+#[test]
+fn an_autofocus_field_that_appears_later_takes_the_focus() {
+    let program = r#"import "kachel/shell"
+
+component Bar({output})
+  state show = false
+  Column {
+    TextField { id = "one", text = "", autofocus = true, on_change = fn(t) end },
+    Text { id = "toggle", text = "show", on_click = fn() show = true end },
+    if show then
+      TextField { id = "two", text = "", autofocus = true, on_change = fn(t) end },
+    end,
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 60px}, Bar {output = o.name}) end)
+end
+"#;
+    with_tab_program(program, |shell| {
+        turn(shell);
+        assert_eq!(focused_id(shell).as_deref(), Some("one"));
+        let toggle = painted_of(shell, "toggle");
+        pointer_on_first(shell, PointerAction::Down, toggle.x + 1.0, toggle.y + 1.0);
+        pointer_on_first(shell, PointerAction::Up, toggle.x + 1.0, toggle.y + 1.0);
+        turn(shell);
+        turn(shell);
+        assert_eq!(focused_id(shell).as_deref(), Some("two"), "the new field takes the focus");
+    });
+}
+
+/// A field whose `autofocus` turns true while the node stays does not take the focus again (ADR 0101, point 8).
+#[test]
+fn an_autofocus_that_turns_true_later_does_not_take_the_focus() {
+    let program = r#"import "kachel/shell"
+
+component Bar({output})
+  state show = false
+  Column {
+    TextField { id = "one", text = "", on_change = fn(t) end },
+    Text { id = "toggle", text = "show", on_click = fn() show = true end },
+    TextField { id = "two", text = "", autofocus = show, on_change = fn(t) end },
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 60px}, Bar {output = o.name}) end)
+end
+"#;
+    with_tab_program(program, |shell| {
+        focus_field(shell);
+        assert_eq!(focused_id(shell).as_deref(), Some("one"));
+        let toggle = painted_of(shell, "toggle");
+        pointer_on_first(shell, PointerAction::Down, toggle.x + 1.0, toggle.y + 1.0);
+        pointer_on_first(shell, PointerAction::Up, toggle.x + 1.0, toggle.y + 1.0);
+        turn(shell);
+        turn(shell);
+        assert_ne!(focused_id(shell).as_deref(), Some("two"), "a node that stays does not take the focus again");
+    });
+}
+
+/// A field with `autofocus` that leaves and comes back while it leaves takes the focus again, with its cursor at the end
+/// (ADR 0101, point 8). The leaving field stays in the tree as `exiting`, and the focus is not on it while it leaves.
+#[test]
+fn an_autofocus_field_that_comes_back_while_it_leaves_takes_the_focus_again() {
+    let program = r#"import "kachel/shell"
+
+component Bar({output})
+  state show = false
+  Column {
+    Text { id = "open", text = "open", on_click = fn() show = true end },
+    Text { id = "toggle", text = "close", on_click = fn() show = false end },
+    if show then
+      TextField { id = "field", text = "abc", autofocus = true, on_change = fn(t) end,
+        opacity = 1.0 ~ Ease(200ms), exiting = { opacity = 0.0 } },
+    end,
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 60px}, Bar {output = o.name}) end)
+end
+"#;
+    with_tab_program(program, |shell| {
+        turn(shell);
+        let open = painted_of(shell, "open");
+        pointer_on_first(shell, PointerAction::Down, open.x + 1.0, open.y + 1.0);
+        pointer_on_first(shell, PointerAction::Up, open.x + 1.0, open.y + 1.0);
+        turn(shell);
+        turn(shell);
+        assert_eq!(focused_id(shell).as_deref(), Some("field"), "the field appears and has the focus");
+        press_key(shell, "Left");
+        turn(shell);
+        assert_eq!(focused_cursor(shell), 2, "Left moves the cursor to 2");
+        let toggle = painted_of(shell, "toggle");
+        pointer_on_first(shell, PointerAction::Down, toggle.x + 1.0, toggle.y + 1.0);
+        pointer_on_first(shell, PointerAction::Up, toggle.x + 1.0, toggle.y + 1.0);
+        turn(shell);
+        turn(shell);
+        assert_eq!(
+            focused_id(shell).as_deref(),
+            Some("toggle"),
+            "the click on the Text, a stop, takes the focus from the field"
+        );
+        let root = shell.render.open[0].view.root().expect("a frame");
+        assert!(
+            node_with_ident(root, "field").is_some_and(|node| node.exiting),
+            "the field is still in the tree, leaving"
+        );
+        let open = painted_of(shell, "open");
+        pointer_on_first(shell, PointerAction::Down, open.x + 1.0, open.y + 1.0);
+        pointer_on_first(shell, PointerAction::Up, open.x + 1.0, open.y + 1.0);
+        turn(shell);
+        turn(shell);
+        assert_eq!(
+            focused_id(shell).as_deref(),
+            Some("field"),
+            "the field that comes back while it leaves has the focus"
+        );
+        assert_eq!(focused_cursor(shell), 3, "its cursor is at the end of the text");
+    });
+}
+
+/// A headless backend that does not take a frame while `refusing` is set: `present` answers Ok(false), as a backend
+/// that is not ready does (ADR 0101, point 8).
+struct RefusingFrames {
+    inner: Headless,
+    refusing: Rc<Cell<bool>>,
+}
+
+impl SurfaceBackend for RefusingFrames {
+    fn open(&mut self, desc: &SurfaceDesc) -> Result<SurfaceId, String> {
+        self.inner.open(desc)
+    }
+
+    fn close(&mut self, id: SurfaceId) {
+        self.inner.close(id);
+    }
+
+    fn ready(&self, id: SurfaceId) -> Option<(f32, f32)> {
+        self.inner.ready(id)
+    }
+
+    fn present(&mut self, id: SurfaceId, list: &DrawList, fonts: &mut FontSystem) -> Result<bool, RenderError> {
+        if self.refusing.get() {
+            return Ok(false);
+        }
+        self.inner.present(id, list, fonts)
+    }
+}
+
+/// A frame that the backend does not take leaves the focus alone: a new field with `autofocus` takes it in the next frame
+/// that is shown, not before (ADR 0101, point 8).
+#[test]
+fn a_frame_that_is_not_shown_leaves_the_focus_to_the_next_shown_one() {
+    let program = r#"import "kachel/shell"
+
+component Bar({output})
+  Column {
+    TextField { id = "field", text = "abc", autofocus = true, on_change = fn(t) end },
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 60px}, Bar {output = o.name}) end)
+end
+"#;
+    let dir = std::env::temp_dir().join(format!("kachel-not-shown-{}", std::process::id()));
+    fs::create_dir_all(&dir).expect("a directory");
+    let file = dir.join("main.kl");
+    fs::write(&file, program).expect("the program is written");
+    let refusing = Rc::new(Cell::new(true));
+    let backend = RefusingFrames { inner: Headless::default(), refusing: Rc::clone(&refusing) };
+    with_program_on(std::slice::from_ref(&file), FAKE, backend, |shell| {
+        turn(shell);
+        turn(shell);
+        assert_eq!(focused_id(shell), None, "the frames that were not shown leave the focus alone");
+        refusing.set(false);
+        turn(shell);
+        assert_eq!(focused_id(shell).as_deref(), Some("field"), "the next frame that is shown gives it to the field");
+    });
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// A program with a `TextField` that has `autofocus` and whose `on_change` keeps the text it is given (`type`, ADR 0101,
+/// point 10).
+const TYPE_PROGRAM: &str = r#"import "kachel/shell"
+
+component Bar({output})
+  state shown = ""
+  Column {
+    TextField { id = "field", text = shown, autofocus = true, on_change = fn(t) shown = t end },
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 60px}, Bar {output = o.name}) end)
+end
+"#;
+
+/// `type` sends one key press per grapheme cluster to the focused field, and replies with the text and the cursor in
+/// clusters the program answered (ADR 0101, point 10).
+#[test]
+fn type_sends_each_cluster_and_replies_with_the_text_and_the_cursor() {
+    with_tab_program(TYPE_PROGRAM, |shell| {
+        turn(shell);
+        let surface = shell.render.open[0].name.clone();
+        let reply = shell.type_text(&json!({"surface": surface, "text": "Gr\u{fc}\u{df}e"})).ok().expect("typed");
+        assert_eq!(reply, json!({"text": "Gr\u{fc}\u{df}e", "cursor": 5}), "the text and the cursor in clusters");
+        assert_eq!(focused_text(shell), None, "the focus stays on the field");
+    });
+}
+
+/// `type` is refused before any key when no field has the focus, or the surface is not open (ADR 0101, point 10).
+#[test]
+fn type_is_refused_when_no_field_has_the_focus() {
+    let program = TYPE_PROGRAM.replace("autofocus = true, ", "");
+    with_tab_program(&program, |shell| {
+        turn(shell);
+        let surface = shell.render.open[0].name.clone();
+        let message = |shell: &mut Shell<'_, '_, Headless>, params: serde_json::Value| {
+            shell.type_text(&params).expect_err("refused").message
+        };
+        let focus_msg = message(shell, json!({"surface": surface.clone(), "text": "x"}));
+        assert_eq!(focus_msg, "no TextField has the focus: click the field or send Tab first");
+        assert_eq!(focused_id(shell), None, "no field has the focus, and no key was sent");
+        let missing = message(shell, json!({"surface": "nope", "text": "x"}));
+        assert!(missing.contains("no open surface `nope`"), "{missing}");
+    });
+}
+
+/// A field that loses the focus while `type` runs (an `on_change` closes it) stops the typing: the reply is `invalid`
+/// and says how many clusters were typed (ADR 0101, point 10).
+#[test]
+fn type_stops_when_the_focus_leaves_the_field_in_the_middle() {
+    let program = r#"import "kachel/shell"
+
+component Bar({output})
+  state show = true
+  state shown = ""
+  Column {
+    if show then
+      TextField { id = "field", text = shown, autofocus = true,
+        on_change = fn(t)
+          shown = t
+          if t == "ab" then show = false end
+        end },
+    end,
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 60px}, Bar {output = o.name}) end)
+end
+"#;
+    with_tab_program(program, |shell| {
+        turn(shell);
+        let surface = shell.render.open[0].name.clone();
+        let refused = shell.type_text(&json!({"surface": surface, "text": "abc"})).expect_err("refused");
+        assert!(refused.message.contains("after 2 clusters"), "{}", refused.message);
+    });
+}
+
+/// Another field that takes the focus in the middle (its `autofocus`) gets nothing of the text: `type` stops, as it does
+/// when the focus is on no field. After the last cluster the same is an error too, since there is no text to reply with
+/// (ADR 0101, point 10).
+#[test]
+fn type_does_not_go_on_in_another_field() {
+    let program = r#"import "kachel/shell"
+
+component Bar({output})
+  state more = false
+  state first = ""
+  state second = ""
+  Column {
+    TextField { id = "first", text = first, autofocus = true,
+      on_change = fn(t)
+        first = t
+        if t == "ab" then more = true end
+      end },
+    if more then
+      TextField { id = "second", text = second, autofocus = true, on_change = fn(t) second = t end },
+    end,
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 60px}, Bar {output = o.name}) end)
+end
+"#;
+    for (text, says) in [("abc", "after 2 clusters"), ("ab", "at the end of the text")] {
+        with_tab_program(program, |shell| {
+            turn(shell);
+            let surface = shell.render.open[0].name.clone();
+            let refused = shell.type_text(&json!({"surface": surface, "text": text})).expect_err("refused");
+            assert!(refused.message.contains(says), "{text}: {}", refused.message);
+            let view = &shell.render.open[0].view;
+            let second = view.focus().and_then(|ident| view.field(ident)).expect("the second field has the focus");
+            assert_eq!(&*second.text, "", "{text}: nothing is typed into the second field");
+        });
+    }
+}
+
+/// The text `type` answers with is the one the program made of the edits: an `on_change` that adds a `-` makes each
+/// edit go on from it (ADR 0101, point 5).
+#[test]
+fn type_goes_on_from_the_text_the_program_answers() {
+    let program = TYPE_PROGRAM.replace("shown = t end", "shown = \"{t}-\" end");
+    with_tab_program(&program, |shell| {
+        turn(shell);
+        let surface = shell.render.open[0].name.clone();
+        let reply = shell.type_text(&json!({"surface": surface, "text": "ab"})).ok().expect("typed");
+        assert_eq!(reply["text"], json!("a-b-"), "each answer is the text that the next edit starts from");
+    });
+}
+
+/// A `TextField` that starts with "one two three", `autofocus`, under a Box whose `on_key` logs the keys it gets: the
+/// clipboard keys of the field never reach that `on_key` (ADR 0101, #255, points 9 and 10). `seen` and `log` are the
+/// two Texts of the bar, in that order.
+const CLIP_PROGRAM: &str = r#"import "kachel/shell"
+
+component Bar({output})
+  state seen = "one two three"
+  state log = ""
+  Column {
+    Box {
+      on_key = fn(k)
+        log = "{log}key:{k.name}|"
+        false
+      end,
+      TextField { id = "field", text = seen, autofocus = true,
+        on_change = fn(t)
+          log = "{log}{t}|"
+          seen = t
+        end },
+    },
+    Text { text = seen },
+    Text { text = log },
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 60px}, Bar {output = o.name}) end)
+end
+"#;
+
+/// Two `TextField`s, the first `autofocus`, each with its own text: `seen` for the first, `other` for the second.
+const CLIP_TWO_PROGRAM: &str = r#"import "kachel/shell"
+
+component Bar({output})
+  state seen = "one two three"
+  state other = ""
+  Column {
+    TextField { id = "field", text = seen, autofocus = true, on_change = fn(t) seen = t end },
+    TextField { id = "other", text = other, on_change = fn(t) other = t end },
+    Text { text = seen },
+    Text { text = other },
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 60px}, Bar {output = o.name}) end)
+end
+"#;
+
+/// A backend that keeps its clipboard as `Headless` does. With `later` a paste is answered later: `Paste::Later` with
+/// the next number, which `asked` counts. The events the test queues are given as `Scripted`'s are.
+#[derive(Default)]
+struct Clip {
+    inner: Headless,
+    queued: Rc<std::cell::RefCell<Vec<BackendEvent>>>,
+    later: bool,
+    asked: Rc<Cell<u64>>,
+}
+
+impl SurfaceBackend for Clip {
+    fn open(&mut self, desc: &SurfaceDesc) -> Result<SurfaceId, String> {
+        self.inner.open(desc)
+    }
+
+    fn close(&mut self, id: SurfaceId) {
+        self.inner.close(id);
+    }
+
+    fn ready(&self, id: SurfaceId) -> Option<(f32, f32)> {
+        self.inner.ready(id)
+    }
+
+    fn present(&mut self, id: SurfaceId, list: &DrawList, fonts: &mut FontSystem) -> Result<bool, RenderError> {
+        self.inner.present(id, list, fonts)
+    }
+
+    fn take_events(&mut self) -> Vec<BackendEvent> {
+        std::mem::take(&mut self.queued.borrow_mut())
+    }
+
+    fn copy(&mut self, text: String) {
+        self.inner.copy(text);
+    }
+
+    fn paste(&mut self) -> crate::backend::Paste {
+        if !self.later {
+            return self.inner.paste();
+        }
+        let number = self.asked.get() + 1;
+        self.asked.set(number);
+        crate::backend::Paste::Later(number)
+    }
+
+    fn clipboard(&mut self) -> Option<&mut Option<String>> {
+        self.inner.clipboard()
+    }
+}
+
+/// Runs `program` on the backend `backend`, until the fake clock's 1000 ms, then calls `check` with the shell.
+fn with_clip(program: &str, backend: Clip, check: impl FnOnce(&mut Shell<'_, '_, Clip>)) {
+    static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!("kachel-clip-{}-{n}", std::process::id()));
+    fs::create_dir_all(&dir).expect("a directory");
+    let file = dir.join("main.kl");
+    fs::write(&file, program).expect("the program is written");
+    with_program_on(std::slice::from_ref(&file), FAKE, backend, check);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// A headless backend whose clipboard holds `text`.
+fn with_clipboard(text: &str) -> Headless {
+    let mut headless = Headless::default();
+    headless.copy(text.to_string());
+    headless
+}
+
+/// A key press of the keyboard focus of the first surface of a `Clip` shell, with its text and Ctrl or Shift.
+fn clip_key(shell: &mut Shell<'_, '_, Clip>, name: &str, text: &str, ctrl: bool, shift: bool) {
+    let id = shell.render.open[0].id;
+    let press = KeyPress { name: name.into(), text: text.into(), ctrl, shift, ..KeyPress::default() };
+    shell.render.key_event(id, press);
+}
+
+/// A key press that the keyboard repeats (`repeat`), with Ctrl.
+fn clip_repeat(shell: &mut Shell<'_, '_, Clip>, name: &str) {
+    let id = shell.render.open[0].id;
+    let press = KeyPress { name: name.into(), ctrl: true, repeat: true, ..KeyPress::default() };
+    shell.render.key_event(id, press);
+}
+
+/// The clipboard of a `Clip` shell, as the backend keeps it.
+fn clip_of(shell: &mut Shell<'_, '_, Clip>) -> Option<String> {
+    shell.render.backend.clipboard().and_then(|clipboard| clipboard.clone())
+}
+
+/// The Texts of the first surface of a `Clip` shell: the `seen` and the `log`, or the `seen` and the `other`.
+fn clip_texts(shell: &Shell<'_, '_, Clip>) -> (String, String) {
+    let texts = texts(shell.render.open[0].view.root().expect("a frame"));
+    (texts[0].clone(), texts[1].clone())
+}
+
+/// Ctrl+C copies the selection, and no key of it reaches the program: the `on_key` above the field logs nothing (ADR
+/// 0101, #255, points 9 and 10).
+#[test]
+fn copy_puts_the_selection_on_the_clipboard_and_no_key_reaches_the_program() {
+    with_clip(CLIP_PROGRAM, Clip::default(), |shell| {
+        turn(shell);
+        clip_key(shell, "Home", "", false, false);
+        for _ in 0..4 {
+            clip_key(shell, "Right", "", false, true);
+        }
+        clip_key(shell, "c", "", true, false);
+        assert_eq!(clip_of(shell), Some("one ".to_string()), "the selection is on the clipboard");
+        assert_eq!(clip_texts(shell), ("one two three".to_string(), String::new()), "the text is kept");
+        turn(shell);
+        assert_eq!(clip_texts(shell).1, String::new(), "no key went to the Box's on_key, and no edit was made");
+    });
+}
+
+/// Ctrl+C and Ctrl+X without a selection leave the clipboard as it is; Ctrl+X without one removes nothing (ADR 0101,
+/// #255, point 9).
+#[test]
+fn copy_and_cut_without_a_selection_leave_the_clipboard() {
+    let backend = Clip { inner: with_clipboard("kept"), ..Clip::default() };
+    with_clip(CLIP_PROGRAM, backend, |shell| {
+        turn(shell);
+        clip_key(shell, "c", "", true, false);
+        clip_key(shell, "x", "", true, false);
+        turn(shell);
+        assert_eq!(clip_of(shell), Some("kept".to_string()), "nothing was copied");
+        assert_eq!(clip_texts(shell).0, "one two three", "nothing was cut");
+    });
+}
+
+/// Ctrl+X copies the selection and removes it in one change: one `on_change` with the rest of the text (ADR 0101, #255,
+/// point 3).
+#[test]
+fn cut_copies_the_selection_and_removes_it_in_one_change() {
+    with_clip(CLIP_PROGRAM, Clip::default(), |shell| {
+        turn(shell);
+        clip_key(shell, "Home", "", false, false);
+        for _ in 0..4 {
+            clip_key(shell, "Right", "", false, true);
+        }
+        clip_key(shell, "x", "", true, false);
+        turn(shell);
+        turn(shell);
+        assert_eq!(clip_of(shell), Some("one ".to_string()), "the cut text is on the clipboard");
+        assert_eq!(clip_texts(shell), ("two three".to_string(), "two three|".to_string()), "one change");
+    });
+}
+
+/// Ctrl+V replaces the selection with the clipboard in one change (ADR 0101, #255, points 3 and 10).
+#[test]
+fn paste_over_a_selection_replaces_it_in_one_change() {
+    let backend = Clip { inner: with_clipboard("X"), ..Clip::default() };
+    with_clip(CLIP_PROGRAM, backend, |shell| {
+        turn(shell);
+        clip_key(shell, "Home", "", false, false);
+        for _ in 0..3 {
+            clip_key(shell, "Right", "", false, true);
+        }
+        clip_key(shell, "v", "", true, false);
+        turn(shell);
+        turn(shell);
+        assert_eq!(clip_texts(shell), ("X two three".to_string(), "X two three|".to_string()), "one change");
+    });
+}
+
+/// A paste of several lines is one line: each break and tab is a space, and the break at the end goes (ADR 0101, #255,
+/// point 11).
+#[test]
+fn a_paste_of_several_lines_is_one_line_at_the_cursor() {
+    let backend = Clip { inner: with_clipboard("a\r\nb\tc\n"), ..Clip::default() };
+    with_clip(CLIP_PROGRAM, backend, |shell| {
+        turn(shell);
+        clip_key(shell, "End", "", false, false);
+        clip_key(shell, "v", "", true, false);
+        turn(shell);
+        turn(shell);
+        assert_eq!(clip_texts(shell).0, "one two threea b c", "the lines are one line, at the end of the text");
+    });
+}
+
+/// A repeated Ctrl+C copies nothing; a repeated Ctrl+V pastes again, once the first paste is answered (ADR 0101, #255,
+/// point 9).
+#[test]
+fn a_repeated_copy_leaves_the_clipboard_and_a_repeated_paste_pastes_again() {
+    let backend = Clip { inner: with_clipboard("kept"), ..Clip::default() };
+    with_clip(CLIP_PROGRAM, backend, |shell| {
+        turn(shell);
+        clip_key(shell, "Home", "", false, false);
+        for _ in 0..4 {
+            clip_key(shell, "Right", "", false, true);
+        }
+        clip_repeat(shell, "c");
+        assert_eq!(clip_of(shell), Some("kept".to_string()), "a repeated copy does nothing");
+        clip_key(shell, "v", "", true, false);
+        turn(shell);
+        turn(shell);
+        assert_eq!(clip_texts(shell).0, "kepttwo three", "the paste replaced the selection");
+        clip_repeat(shell, "v");
+        turn(shell);
+        turn(shell);
+        assert_eq!(clip_texts(shell).0, "keptkepttwo three", "the repeat pasted again");
+    });
+}
+
+/// A paste that waits (`Later`) puts the keys typed behind it after the pasted text, in order, once it is answered (ADR
+/// 0101, #255, point 10).
+#[test]
+fn letters_typed_behind_a_waiting_paste_come_after_the_pasted_text() {
+    let backend = Clip { later: true, ..Clip::default() };
+    let asked = Rc::clone(&backend.asked);
+    let queued = Rc::clone(&backend.queued);
+    with_clip(CLIP_PROGRAM, backend, |shell| {
+        turn(shell);
+        clip_key(shell, "v", "", true, false);
+        clip_key(shell, "x", "x", false, false);
+        clip_key(shell, "y", "y", false, false);
+        assert_eq!(asked.get(), 1, "the paste asked the backend once");
+        assert_eq!(clip_texts(shell).0, "one two three", "nothing is inserted before the answer");
+        queued.borrow_mut().push(BackendEvent::Pasted { number: 1, text: Some("P".into()) });
+        shell.handle_input();
+        turn(shell);
+        turn(shell);
+        turn(shell);
+        assert_eq!(clip_texts(shell).0, "one two threePxy", "the pasted text, then the letters, in order");
+        let log = "one two threeP|one two threePx|one two threePxy|";
+        assert_eq!(clip_texts(shell).1, log, "one change for the pasted text, then one for each letter");
+    });
+}
+
+/// A paste holds the keys of its own surface only: a field of another surface takes its keys meanwhile (ADR 0101, #255,
+/// point 10).
+#[test]
+fn another_surface_takes_its_keys_while_a_paste_waits() {
+    let program = r#"import "kachel/shell"
+
+component Bar({start})
+  state seen = start
+  Column {
+    TextField { text = seen, autofocus = true, on_change = fn(t) seen = t end },
+    Text { text = seen },
+  }
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 60px}, Bar {start = "a"})
+  shell.bar({output = "HEADLESS-1", anchor = Bottom, height = 60px}, Bar {start = "b"})
+end
+"#;
+    let backend = Clip { later: true, ..Clip::default() };
+    let queued = Rc::clone(&backend.queued);
+    with_clip(program, backend, |shell| {
+        turn(shell);
+        let seen = |shell: &Shell<'_, '_, Clip>, index: usize| {
+            texts(shell.render.open[index].view.root().expect("a frame"))[0].clone()
+        };
+        let letter = |shell: &mut Shell<'_, '_, Clip>, index: usize| {
+            let id = shell.render.open[index].id;
+            shell.render.key_event(id, KeyPress { name: "x".into(), text: "x".into(), ..KeyPress::default() });
+        };
+        clip_key(shell, "v", "", true, false);
+        letter(shell, 0);
+        letter(shell, 1);
+        turn(shell);
+        turn(shell);
+        assert_eq!((seen(shell, 0), seen(shell, 1)), ("a".into(), "bx".into()), "only the first surface waits");
+        queued.borrow_mut().push(BackendEvent::Pasted { number: 1, text: Some("P".into()) });
+        shell.handle_input();
+        for _ in 0..3 {
+            turn(shell);
+        }
+        assert_eq!((seen(shell, 0), seen(shell, 1)), ("aPx".into(), "bx".into()), "the paste went to its field");
+    });
+}
+
+/// A paste answered with no text (`Pasted` with None) inserts nothing, and the keys waiting behind it go on (ADR 0101,
+/// #255, point 10).
+#[test]
+fn a_paste_answered_with_no_text_lets_the_waiting_keys_go_on() {
+    let backend = Clip { later: true, ..Clip::default() };
+    let queued = Rc::clone(&backend.queued);
+    with_clip(CLIP_PROGRAM, backend, |shell| {
+        turn(shell);
+        clip_key(shell, "v", "", true, false);
+        clip_key(shell, "x", "x", false, false);
+        queued.borrow_mut().push(BackendEvent::Pasted { number: 1, text: None });
+        shell.handle_input();
+        turn(shell);
+        turn(shell);
+        assert_eq!(clip_texts(shell).0, "one two threex", "only the letter went in, at the end the cursor is at");
+    });
+}
+
+/// A `Pasted` with a number that no surface waits for is ignored: the keys behind the paste still wait for its answer
+/// (ADR 0101, #255, point 10).
+#[test]
+fn a_pasted_with_a_wrong_number_is_ignored() {
+    let backend = Clip { later: true, ..Clip::default() };
+    let queued = Rc::clone(&backend.queued);
+    with_clip(CLIP_PROGRAM, backend, |shell| {
+        turn(shell);
+        clip_key(shell, "v", "", true, false);
+        clip_key(shell, "x", "x", false, false);
+        queued.borrow_mut().push(BackendEvent::Pasted { number: 99, text: Some("P".into()) });
+        shell.handle_input();
+        turn(shell);
+        assert_eq!(clip_texts(shell).0, "one two three", "the wrong number inserted nothing and the letter waits");
+        queued.borrow_mut().push(BackendEvent::Pasted { number: 1, text: None });
+        shell.handle_input();
+        turn(shell);
+        turn(shell);
+        assert_eq!(clip_texts(shell).0, "one two threex", "the right number lets the letter go on");
+    });
+}
+
+/// A paste whose focus moved by a press meanwhile is dropped, and the keys behind it go on in the field that has the
+/// focus now (ADR 0101, #255, point 10).
+#[test]
+fn a_paste_is_dropped_when_a_press_moved_the_focus_and_the_keys_go_to_the_new_field() {
+    let backend = Clip { later: true, ..Clip::default() };
+    let asked = Rc::clone(&backend.asked);
+    let queued = Rc::clone(&backend.queued);
+    with_clip(CLIP_TWO_PROGRAM, backend, |shell| {
+        turn(shell);
+        clip_key(shell, "v", "", true, false);
+        assert_eq!(asked.get(), 1, "the paste asked the backend once");
+        let id = shell.render.open[0].id;
+        let other =
+            node_with_ident(shell.render.open[0].view.root().expect("a frame"), "other").expect("shown").painted;
+        let (x, y) = (other.x + other.w / 2.0, other.y + other.h / 2.0);
+        shell.render.pointer_event(id, PointerAction::Down, x, y);
+        shell.render.pointer_event(id, PointerAction::Up, x, y);
+        clip_key(shell, "x", "x", false, false);
+        queued.borrow_mut().push(BackendEvent::Pasted { number: 1, text: Some("P".into()) });
+        shell.handle_input();
+        turn(shell);
+        turn(shell);
+        let root = shell.render.open[0].view.root().expect("a frame");
+        let texts = texts(root);
+        assert_eq!(texts[0], "one two three", "the paste did not go into the field that lost the focus");
+        assert_eq!(texts[1], "x", "the letter went into the field that has the focus");
+    });
 }

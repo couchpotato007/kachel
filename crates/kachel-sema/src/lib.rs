@@ -89,12 +89,18 @@ pub enum ElementRef {
     Column,
     /// `Box` (SPEC 10.1, built-in).
     Box,
+    /// `Scroll` (ADR 0100, built-in): shows a part of its children along one axis, vertical unless `horizontal`.
+    Scroll,
+    /// `TextField` (ADR 0101, built-in): one line of text the program owns; it takes no children.
+    TextField,
     /// `Popup` (#118, built-in): anchored to its parent element, its children are its content.
     Popup,
     /// `Panel` (#120, built-in): a surface of its own on the output of the surface that holds it, with its children as
     /// its
     /// content.
     Panel,
+    /// `Window` (ADR 0099, built-in): an ordinary window of the compositor, with its children as its content.
+    Window,
     /// A component of the package, by global item id.
     Component(usize),
 }

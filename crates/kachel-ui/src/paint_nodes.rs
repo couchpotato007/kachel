@@ -61,7 +61,13 @@ fn paint_at(node: &Node, painter: &mut Painter, opacity: f32, rasters: &mut Rast
                     cut,
                 );
             }
-            Kind::Box | Kind::Row | Kind::Column => paint_box(node, painter, &c, opacity, rasters),
+            Kind::Box | Kind::Row | Kind::Column | Kind::Scroll { .. } => {
+                paint_box(node, painter, &c, opacity, rasters)
+            }
+            Kind::TextField { placeholder, .. } => {
+                paint_box(node, painter, &c, opacity, rasters);
+                paint_field(node, painter, &c, opacity, placeholder);
+            }
             Kind::Error { component, code, .. } => {
                 painter.rect(b.x, b.y, b.w, b.h, 0.0, scaled(ERROR_BACKGROUND, opacity));
                 centred_text(
@@ -73,13 +79,126 @@ fn paint_at(node: &Node, painter: &mut Painter, opacity: f32, rasters: &mut Rast
                     scaled(WHITE, opacity),
                 );
             }
-            // A popup returned above: it is painted on its own surface.
-            Kind::Component { .. } | Kind::Popup { .. } | Kind::Panel { .. } => {}
+            // A popup, a panel or a window returned above: it is painted on its own surface.
+            Kind::Component { .. } | Kind::Popup { .. } | Kind::Panel { .. } | Kind::Window { .. } => {}
+        }
+        // A `Scroll` cuts its children to its box (ADR 0100, point 4): what lies outside it is not recorded.
+        let clip = matches!(node.data.kind, Kind::Scroll { .. });
+        if clip {
+            painter.begin_clip([b.x, b.y, b.w, b.h]);
         }
         for child in &node.children {
             paint_at(child, painter, opacity, rasters);
         }
+        if clip {
+            painter.end_clip();
+        }
+        // The bar of a `Scroll` is painted over its children, outside their clip (ADR 0100, #253).
+        if let Kind::Scroll { .. } = node.data.kind {
+            paint_bar(node, painter, &c, opacity);
+        }
     });
+}
+
+/// The width of the bar of a `Scroll` when its style sets none, in logical pixels (#253).
+const BAR_WIDTH: f32 = 4.0;
+/// The share of the text colour's alpha that the bar of a `Scroll` has when its style sets no colour (#253).
+const BAR_ALPHA: f32 = 0.4;
+
+/// The share of the text colour's alpha that the selection of a `TextField` has when its style sets no colour (#255).
+const SELECTION_ALPHA: f32 = 0.3;
+
+/// The text of a `TextField` (ADR 0101, #254), painted after its box: the text its state shows (`Field::text`), inside
+/// its content box and clipped to it, moved left by its offset, or the placeholder at the start while the text is
+/// empty. Behind the text, while the field has the focus, its selection (#255); after it the cursor. The cursor's last
+/// place is the content box's end less its width, so that the clip does not cut it.
+fn paint_field(node: &Node, painter: &mut Painter, c: &Computed, opacity: f32, placeholder: &str) {
+    let b = node.painted;
+    let s = node.paint_scale;
+    let field = node.field.clone().unwrap_or_default();
+    let text: &str = &field.text;
+    let (x, y) = (b.x + c.padding[3] * s, b.y + c.padding[0] * s);
+    let w = (b.w - (c.padding[1] + c.padding[3]) * s).max(0.0);
+    let h = (b.h - (c.padding[0] + c.padding[2]) * s).max(0.0);
+    let face = node.data.look.fonts.face(c.font, c.font_weight);
+    let system = node.data.look.fonts.system();
+    let size = c.text_size * s;
+    painter.begin_clip([x, y, w, h]);
+    // The caret stops are shaped once, for the selection and the cursor (#255); they are needed only with the focus.
+    let stops = node.focused.then(|| painter.caret_stops(face, system, text, size, c.font_weight));
+    let place = |byte: usize| {
+        let stops = stops.as_deref().unwrap_or(&[]);
+        stops.iter().find(|(at, _)| *at == byte).or(stops.last()).map_or(0.0, |&(_, at)| at)
+    };
+    if let (true, Some(range)) = (node.focused, field.selection()) {
+        let from = x + place(range.start) - field.offset * s;
+        let to = x + place(range.end) - field.offset * s;
+        let color = c.selection_color.unwrap_or_else(|| {
+            let [r, g, bl, a] = c.color;
+            [r, g, bl, (f32::from(a) * SELECTION_ALPHA).round() as u8]
+        });
+        painter.rect(from, y, to - from, kachel_render::line_height(size), 0.0, scaled(color, opacity));
+    }
+    if text.is_empty() {
+        // The placeholder defaults to the text colour at half its alpha.
+        let [r, g, bl, a] = c.color;
+        let default = [r, g, bl, (f32::from(a) * 0.5).round() as u8];
+        let color = c.placeholder_color.unwrap_or(default);
+        painter.text_in(face, system, placeholder, x, y, size, c.font_weight, scaled(color, opacity), None);
+    } else {
+        let shift = field.offset * s;
+        painter.text_in(face, system, text, x - shift, y, size, c.font_weight, scaled(c.color, opacity), None);
+    }
+    if node.focused {
+        let at = place(field.cursor);
+        let cursor_x = (x + at - field.offset * s).min(x + w - s);
+        let color = c.cursor_color.unwrap_or(c.color);
+        painter.rect(cursor_x, y, s, kachel_render::line_height(size), 0.0, scaled(color, opacity));
+    }
+    painter.end_clip();
+}
+
+/// The bar of a `Scroll` (ADR 0100, #253): its thumb, drawn with its colour and the opacity of the node, at the place
+/// `bar_rect` gives. Nothing when there is no bar (`bar_width` 0 or nothing to scroll).
+fn paint_bar(node: &Node, painter: &mut Painter, c: &Computed, opacity: f32) {
+    let Some(bar) = bar_of(node, c) else { return };
+    let [r, g, b, a] = c.color;
+    let default = [r, g, b, (f32::from(a) * BAR_ALPHA).round() as u8];
+    let color = c.bar_color.unwrap_or(default);
+    painter.rect(bar.x, bar.y, bar.w, bar.h, bar.w.min(bar.h) / 2.0, scaled(color, opacity));
+}
+
+/// The bar of a `Scroll` in the coordinates of the surface (`painted`), or `None` when there is none (ADR 0100, #253).
+/// Painting and the scene both take the bar from here.
+pub(crate) fn bar_of(node: &Node, c: &Computed) -> Option<Bounds> {
+    let (Kind::Scroll { horizontal }, Some(scroll)) = (&node.data.kind, node.scroll) else { return None };
+    let width = c.bar_width.unwrap_or(BAR_WIDTH);
+    bar_rect(node.bounds, scroll, *horizontal, width).map(|bar| on_painted(node, bar))
+}
+
+/// The area that a press on the thumb of a `Scroll` grabs (ADR 0100, point 5, #253), in the coordinates of the surface:
+/// the thumb, widened across its axis to 12 px at least, towards the inside of the box (its right or bottom edge stays
+/// where the thumb is). None when there is no bar.
+pub(crate) fn grab_of(node: &Node, c: &Computed) -> Option<Bounds> {
+    const MIN_GRAB: f32 = 12.0;
+    let bar = bar_of(node, c)?;
+    let Kind::Scroll { horizontal } = &node.data.kind else { return None };
+    Some(if *horizontal {
+        let h = bar.h.max(MIN_GRAB);
+        Bounds { y: bar.y + bar.h - h, h, ..bar }
+    } else {
+        let w = bar.w.max(MIN_GRAB);
+        Bounds { x: bar.x + bar.w - w, w, ..bar }
+    })
+}
+
+/// A box of the node in logical pixels before its transforms (`bounds`) moved to where the node paints it (`painted`):
+/// the transforms of the node are a scale and a move, so the box keeps its place in the scale of the painted box.
+pub(crate) fn on_painted(node: &Node, r: Bounds) -> Bounds {
+    let (b, p) = (node.bounds, node.painted);
+    let kx = if b.w > 0.0 { p.w / b.w } else { 1.0 };
+    let ky = if b.h > 0.0 { p.h / b.h } else { 1.0 };
+    Bounds { x: p.x + (r.x - b.x) * kx, y: p.y + (r.y - b.y) * ky, w: r.w * kx, h: r.h * ky }
 }
 
 /// The effect of `node` as it is shown now (#174): the one the motion shows while its stack runs, else the effect of
@@ -88,7 +207,7 @@ fn effect_of(node: &Node) -> Option<paint::EffectItem> {
     if let Some(shown) = &node.effect_shown {
         return Some(shown.clone());
     }
-    let state = State { hovered: node.hovered, pressed: node.pressed, ..State::default() };
+    let state = State::of(node);
     paint::effect_item(&style::effective_props(&node.data.look, state)).cloned()
 }
 
@@ -118,16 +237,12 @@ fn with_effect(node: &Node, painter: &mut Painter, opacity: f32, body: impl FnOn
 /// The paint stack of `node` in its state (M6, ADR 0076): with a `hover` or `pressed` block, the paint of the props its
 /// active blocks lay over its own, else the stack it was built with.
 pub(crate) fn paint_of(node: &Node) -> Cow<'_, [PaintItem]> {
-    if !node
-        .data
-        .look
-        .blocks
-        .iter()
-        .any(|(kind, _)| matches!(kind, style::ModifierKind::Hover | style::ModifierKind::Pressed))
-    {
+    if !node.data.look.blocks.iter().any(|(kind, _)| {
+        matches!(kind, style::ModifierKind::Hover | style::ModifierKind::Focused | style::ModifierKind::Pressed)
+    }) {
         return Cow::Borrowed(paint::paint_slice(&node.data.look.props));
     }
-    let state = State { hovered: node.hovered, pressed: node.pressed, ..State::default() };
+    let state = State::of(node);
     Cow::Owned(paint::of_props(&style::effective_props(&node.data.look, state)))
 }
 
@@ -237,7 +352,7 @@ mod tests {
     use crate::layout::resolve;
     use crate::look::{Look, Plain, Props};
     use crate::paint::EffectItem;
-    use crate::{Bounds, Handlers, NodeData};
+    use crate::{Bounds, Handlers, NodeData, Scrolled};
     use kachel_image::{Fit, State};
     use kachel_render::paint::{Command, DrawList};
     use kachel_shader::{compile, Use};
@@ -445,6 +560,112 @@ mod tests {
         assert_eq!((*slice, *slice * *unit), (4.0, 2.0));
     }
 
+    /// A focused `TextField` draws its caret: a 1 px line of the line's height, at the place of its cursor in the text and
+    /// in its colour (ADR 0101, #254). Without the focus there is none.
+    #[test]
+    fn a_focused_text_field_draws_its_caret_at_the_cursor() {
+        let field = |focused: bool| {
+            let data = Arc::new(NodeData {
+                kind: Kind::TextField { text: "ab".into(), placeholder: String::new(), autofocus: false },
+                look: Look::default(),
+                id: None,
+                handlers: Handlers::default(),
+            });
+            let mut node = Node::new(Arc::from("0"), data, Vec::new());
+            node.bounds = Bounds { x: 10.0, y: 20.0, w: 200.0, h: 30.0 };
+            node.painted = node.bounds;
+            let computed = Computed { text_size: 16.0, padding: [5.0; 4], color: RED, ..style::NONE };
+            node.folded = Some(style::Folded { computed, inherited: Vec::new(), inherit: style::Inherit::default() });
+            node.field = Some(Field { text: "ab".into(), cursor: 2, anchor: 2, offset: 0.0, pending: false });
+            node.focused = focused;
+            node
+        };
+        let carets = |commands: &[Command]| -> Vec<[f32; 4]> {
+            commands
+                .iter()
+                .filter_map(|c| match c {
+                    Command::Rect { rect, color, .. } if rect[2] == 1.0 && *color == RED => Some(*rect),
+                    _ => None,
+                })
+                .collect()
+        };
+        assert!(carets(&painted(&field(false)).commands).is_empty(), "no focus, no caret");
+        let width = kachel_render::text_size(&mut kachel_render::font_system(), "ab", 16.0, 400).0;
+        assert_eq!(carets(&painted(&field(true)).commands), vec![[15.0 + width, 25.0, 1.0, 20.0]]);
+    }
+
+    /// A `TextField` paints the text its state shows, not the program's text: the caret is at the place of the cursor
+    /// in the shown text (ADR 0101, points 4 and 5, #254).
+    #[test]
+    fn a_text_field_paints_the_text_its_state_shows() {
+        let data = Arc::new(NodeData {
+            kind: Kind::TextField { text: "ab".into(), placeholder: String::new(), autofocus: false },
+            look: Look::default(),
+            id: None,
+            handlers: Handlers::default(),
+        });
+        let mut node = Node::new(Arc::from("0"), data, Vec::new());
+        node.bounds = Bounds { x: 10.0, y: 20.0, w: 200.0, h: 30.0 };
+        node.painted = node.bounds;
+        let computed = Computed { text_size: 16.0, padding: [5.0; 4], color: RED, ..style::NONE };
+        node.folded = Some(style::Folded { computed, inherited: Vec::new(), inherit: style::Inherit::default() });
+        node.field = Some(Field { text: "abc".into(), cursor: 3, anchor: 3, offset: 0.0, pending: true });
+        node.focused = true;
+        let carets: Vec<[f32; 4]> = painted(&node)
+            .commands
+            .iter()
+            .filter_map(|c| match c {
+                Command::Rect { rect, color, .. } if rect[2] == 1.0 && *color == RED => Some(*rect),
+                _ => None,
+            })
+            .collect();
+        let width = kachel_render::text_size(&mut kachel_render::font_system(), "abc", 16.0, 400).0;
+        assert_eq!(carets, vec![[15.0 + width, 25.0, 1.0, 20.0]], "the caret is at the end of the shown text");
+    }
+
+    /// A selection of a focused `TextField` is a rectangle behind the text, from the place of its start to the place of
+    /// its end, in the text colour at 30 % of its alpha; `selection_color` replaces that colour, and without the focus
+    /// there is none (ADR 0101, #255, point 7).
+    #[test]
+    fn a_selection_paints_a_rectangle_behind_the_text() {
+        let field = |focused: bool, selection_color: Option<[u8; 4]>| {
+            let data = Arc::new(NodeData {
+                kind: Kind::TextField { text: "abc".into(), placeholder: String::new(), autofocus: false },
+                look: Look::default(),
+                id: None,
+                handlers: Handlers::default(),
+            });
+            let mut node = Node::new(Arc::from("0"), data, Vec::new());
+            node.bounds = Bounds { x: 10.0, y: 20.0, w: 200.0, h: 30.0 };
+            node.painted = node.bounds;
+            let computed = Computed { text_size: 16.0, padding: [5.0; 4], color: RED, selection_color, ..style::NONE };
+            node.folded = Some(style::Folded { computed, inherited: Vec::new(), inherit: style::Inherit::default() });
+            node.field = Some(Field { text: "abc".into(), cursor: 2, anchor: 0, offset: 0.0, pending: false });
+            node.focused = focused;
+            node
+        };
+        let selections = |node: &Node| -> Vec<(usize, [f32; 4], [u8; 4])> {
+            let commands = painted(node).commands;
+            let text = commands.iter().position(|c| matches!(c, Command::Text { .. })).expect("the text is painted");
+            commands
+                .iter()
+                .enumerate()
+                .filter_map(|(i, c)| match c {
+                    Command::Rect { rect, color, .. } if rect[2] != 1.0 && i < text => Some((i, *rect, *color)),
+                    _ => None,
+                })
+                .collect()
+        };
+        let width = kachel_render::text_size(&mut kachel_render::font_system(), "ab", 16.0, 400).0;
+        let shown = selections(&field(true, None));
+        assert_eq!(shown.len(), 1, "one selection, before the text: {shown:?}");
+        let (_, rect, color) = shown[0];
+        assert_eq!(color, [255, 0, 0, 77], "the text colour at 30 % of its alpha");
+        assert!((rect[0] - 15.0).abs() < 0.01 && (rect[2] - width).abs() < 0.01, "from the start to the end: {rect:?}");
+        assert_eq!(selections(&field(true, Some([0, 255, 0, 128])))[0].2, [0, 255, 0, 128], "selection_color");
+        assert!(selections(&field(false, None)).is_empty(), "no focus, no selection");
+    }
+
     /// An image takes the opacity of its ancestors, as the other paints do.
     #[test]
     fn an_image_takes_the_opacity_of_its_ancestors() {
@@ -455,5 +676,69 @@ mod tests {
             panic!("one image is recorded: {commands:?}");
         };
         assert_eq!(*opacity, 0.5);
+    }
+
+    /// A `Scroll` at `[x, y, w, h]` that scrolls by `scroll` (visible and content), with the children `children`.
+    fn scrolled(ident: &str, [x, y, w, h]: [f32; 4], scroll: Scrolled, children: Vec<Node>) -> Node {
+        let data = Arc::new(NodeData {
+            kind: Kind::Scroll { horizontal: false },
+            look: Look::default(),
+            id: None,
+            handlers: Handlers::default(),
+        });
+        let mut node = Node::new(Arc::from(ident), data, children);
+        resolve(&mut node, style::Inherit::default());
+        node.painted = Bounds { x, y, w, h };
+        node.bounds = node.painted;
+        node.scroll = Some(scroll);
+        node
+    }
+
+    /// The bar of a `Scroll` is painted after its children, in the default colour (the text colour at 40 % alpha), and
+    /// inside the clip of its box (ADR 0100, #253): the child's box comes first, then the bar.
+    #[test]
+    fn a_scroll_paints_its_bar_after_its_children() {
+        let child = boxed("0/0", [10.0, 20.0, 100.0, 50.0], fill(GREEN), vec![]);
+        let scroll = Scrolled { offset: 0.0, visible: 200.0, content: 400.0 };
+        let root = scrolled("0", [10.0, 20.0, 100.0, 200.0], scroll, vec![child]);
+        let bar = [104.0, 22.0, 4.0, 98.0];
+        let faint_white = [255, 255, 255, 102];
+        assert_eq!(
+            painted(&root).commands,
+            vec![
+                Command::Clip { rect: Some([10.0, 20.0, 100.0, 200.0]) },
+                Command::Rect { rect: [10.0, 20.0, 100.0, 50.0], radius: 0.0, color: GREEN },
+                Command::Clip { rect: None },
+                Command::Rect { rect: bar, radius: 2.0, color: faint_white },
+            ]
+        );
+    }
+
+    /// A bar of width 0 is not painted, and nothing is painted for a `Scroll` with nothing to scroll.
+    #[test]
+    fn a_bar_of_width_0_or_nothing_to_scroll_is_not_painted() {
+        let mut root =
+            scrolled("0", [10.0, 20.0, 100.0, 200.0], Scrolled { offset: 0.0, visible: 200.0, content: 400.0 }, vec![]);
+        root.folded.as_mut().expect("a folded style").computed.bar_width = Some(0.0);
+        assert!(!has_rect(&painted(&root)), "a bar of width 0 is not painted");
+        let still =
+            scrolled("0", [10.0, 20.0, 100.0, 200.0], Scrolled { offset: 0.0, visible: 200.0, content: 200.0 }, vec![]);
+        assert!(!has_rect(&painted(&still)), "a Scroll with nothing to scroll has no bar");
+    }
+
+    /// A bar that lies wholly outside the clip of an outer `Scroll` is not recorded (ADR 0100, point 4): the inner
+    /// `Scroll` sits beside the outer box, and its bar with it.
+    #[test]
+    fn a_bar_wholly_outside_an_outer_scroll_is_not_recorded() {
+        let inner_scroll = Scrolled { offset: 0.0, visible: 200.0, content: 400.0 };
+        let inner = scrolled("0/0", [100.0, 0.0, 100.0, 200.0], inner_scroll, vec![]);
+        let outer_scroll = Scrolled { offset: 0.0, visible: 50.0, content: 50.0 };
+        let outer = scrolled("0", [0.0, 0.0, 50.0, 50.0], outer_scroll, vec![inner]);
+        assert!(!has_rect(&painted(&outer)), "the bar outside the outer clip is not recorded");
+    }
+
+    /// Whether the list records a filled rectangle (a box or a bar).
+    fn has_rect(list: &DrawList) -> bool {
+        list.commands.iter().any(|command| matches!(command, Command::Rect { .. }))
     }
 }

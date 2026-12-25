@@ -46,6 +46,9 @@ pub(crate) struct Commit {
     pub(crate) bars: Vec<BarChange>,
     /// The changed trees, by bar.
     pub(crate) trees: Vec<(BarId, Handed)>,
+    /// The numbers of the handled `Action::Key` events with `waits` that no `on_key` took (#251, #253): the render side
+    /// does their default action, a move of the focus or a scroll, for them.
+    pub(crate) untaken: Vec<u64>,
 }
 
 pub(crate) enum BarChange {
@@ -120,11 +123,21 @@ pub(crate) enum Action {
     Hover { node: NodeRef, entered: bool },
     /// `on_drag` of the node (ADR 0096): the way since the press, and where in the node the press was.
     Drag { node: NodeRef, phase: DragPhase, way: (f32, f32), at: (f32, f32) },
-    /// `on_key` of the `nodes`, from the focus to the root, until one returns `true`. When none does and the press dismisses
-    /// the surface (an `Escape`), `on_dismiss` of the node `dismiss`.
-    Key { press: KeyPress, nodes: Vec<NodeRef>, dismiss: Option<NodeRef> },
+    /// `on_key` of the `nodes`, from the focus to the root, until one returns `true`. When none does, `click` (the
+    /// focused node of an Enter or a Space, #251) runs its `on_click`. With `waits`, the key has a default action when
+    /// no handler takes it (a Tab moves the focus, an arrow scrolls, #251, #253): the number is listed in
+    /// `Commit.untaken` as the program answers. When none does and the press dismisses the surface (an `Escape`),
+    /// `on_dismiss` of the node `dismiss`.
+    Key { press: KeyPress, nodes: Vec<NodeRef>, dismiss: Option<NodeRef>, click: Option<NodeRef>, waits: bool },
     /// `on_dismiss` of the node, the root of a popup or a panel.
     Dismiss(NodeRef),
+    /// `on_close` of the node, the root of a window that is asked to close (ADR 0099).
+    Close(NodeRef),
+    /// `on_change` of a `TextField`, with the whole new text (ADR 0101, point 5). It is answered like a key: the commit
+    /// that follows names it as handled, and the field then shows the program's text.
+    Edit { node: NodeRef, text: String },
+    /// `on_submit` of a `TextField`, with its text, when Return is pressed in it (ADR 0101, point 6).
+    Submit { node: NodeRef, text: String },
 }
 
 /// What a drag does (ADR 0096), as the prelude enum `Drag` names it.
@@ -177,7 +190,7 @@ pub(crate) struct NodeRef {
 }
 
 /// A key press as the `on_key` handlers get it (#115): the xkb key name, the text it produces and the modifiers. `logo`
-/// is the `super` modifier.
+/// is the `super` modifier. `repeat` is a key the keyboard repeats while it is held (#251): it neither clicks nor dismisses.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct KeyPress {
     pub(crate) name: String,
@@ -186,6 +199,7 @@ pub(crate) struct KeyPress {
     pub(crate) alt: bool,
     pub(crate) shift: bool,
     pub(crate) logo: bool,
+    pub(crate) repeat: bool,
 }
 
 /// What the inspector asks the render side.
@@ -200,6 +214,15 @@ pub(crate) enum Question {
     Picture { surface: String, node: Option<String> },
     /// Input on a surface, as a pointer or a keyboard makes it: `Answer::Input`.
     Input { surface: String, input: Input },
+    /// The path of the focused node of the surface, once the program has answered the Tabs: `Answer::Focused` (#251).
+    Focused { surface: String },
+    /// The `Scroll` that the last key of the surface moved once the program has answered it, and its new offset:
+    /// `Answer::Scrolled` (#253).
+    Scrolled { surface: String },
+    /// The focused `TextField` of the surface, once the program has answered: `Answer::Field` (`type`, ADR 0101, point 10).
+    Field { surface: String },
+    /// The clipboard of the run: read, or set to `set` first; `Answer::Clipboard` (ADR 0101, #255, point 13).
+    Clipboard { set: Option<String> },
     /// The draw list of each surface shown, as it was drawn last: `Answer::Lists` (`record`, ADR 0085).
     Lists,
     /// The picture of a draw list, drawn now: `Answer::Drawn` (`record`, ADR 0085).
@@ -211,7 +234,13 @@ pub(crate) enum Input {
     /// A click on the topmost node with a handler at the point, or on the node at the path. Never `Point::Last`.
     Click(Point),
     Pointer(PointerAction, Point),
+    /// A scroll of the wheel at the point, by the way (dx, dy) in logical pixels (ADR 0100, point 6).
+    Scroll(Point, (f32, f32)),
     Key(KeyPress),
+    /// The compositor asks the window to close (ADR 0099).
+    Close,
+    /// The compositor gives the window this size, in logical pixels.
+    Resize((f32, f32)),
 }
 
 /// Where the pointer is.
@@ -228,9 +257,23 @@ pub(crate) enum Answer {
     Structure(u64),
     Surfaces(Result<Vec<Shown>, RenderError>),
     Picture(Result<Frame, AskError>),
-    Input(Result<InputDone, AskError>),
+    Input(Result<Box<InputDone>, AskError>),
     Lists(Vec<Listed>),
     Drawn(Result<Frame, RenderError>),
+    Focused(Option<String>),
+    Scrolled(Option<(String, f32)>),
+    /// The focused `TextField`, or None when the focus is on no field; an error text when the surface is not open.
+    Field(Result<Option<FocusedField>, String>),
+    /// The clipboard of the run as it is now (ADR 0101, #255, point 13); None where the backend has none, as on a
+    /// display.
+    Clipboard(Option<Option<String>>),
+}
+
+/// The focused `TextField` of a surface: its identity, its text and its cursor in clusters (`type`, ADR 0101, point 10).
+pub(crate) struct FocusedField {
+    pub(crate) ident: Arc<str>,
+    pub(crate) text: String,
+    pub(crate) cursor: usize,
 }
 
 /// A surface and its draw list as it was drawn last (ADR 0085): what `record` samples.
@@ -267,6 +310,8 @@ pub(crate) struct InputDone {
     pub(crate) hovered: Vec<String>,
     pub(crate) pressed: Option<String>,
     pub(crate) clicked: Option<String>,
+    /// The path of the `Scroll` that moved and its new offset, if a scroll moved one (ADR 0100, point 9).
+    pub(crate) scrolled: Option<(String, f32)>,
     /// The path of the node whose drag went on, and how it did last (ADR 0096).
     pub(crate) dragged: Option<(String, DragPhase)>,
     pub(crate) focused: Option<String>,
@@ -274,6 +319,13 @@ pub(crate) struct InputDone {
     pub(crate) dismissed: Vec<String>,
     /// The name of the surface that an `Escape` dismisses if no handler takes the key.
     pub(crate) escape: Option<String>,
+    /// The path of the `TextField` that took the key itself (ADR 0101, point 6): no `on_key` ran for it.
+    pub(crate) taken: Option<String>,
+    /// Whether a key was sent and waits for the program's answer (#251, #253): the focus, and the scroll, are then
+    /// asked after the events.
+    pub(crate) waits: bool,
+    /// Whether the window was asked to close, or has its new size: `Input::Close`, `Input::Resize`.
+    pub(crate) done: bool,
     pub(crate) events: Vec<Event>,
 }
 

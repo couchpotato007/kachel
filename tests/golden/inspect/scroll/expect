@@ -1,0 +1,87 @@
+# Band A: the wheel moves `sv` to 60 px (its extent is 150 px in 60 px, so 90 px at most); `sv_2` is under the pointer after it.
+step:a_move . hovered = ["0", "0/0", "0/0/0", "0/0/0/0"]
+step:a_wheel . scrolled.node = "0/0/0"
+step:a_wheel . scrolled.offset = 60
+step:a_wheel . hovered = ["0", "0/0", "0/0/0", "0/0/0/1"]
+step:a_tree #sv scroll.offset = 60
+step:a_tree #sv scroll.content = 150
+step:a_tree #sv scroll.visible = 60
+# The bar of `sv` after the move (ADR 0100, #253): the thumb is 56 * 60 / 150 = 22.4px, raised to its 24px minimum, and its place
+# is (56 - 24) * 60 / 90 = 21.33px below the track's top, which is 2px in from the box's top at 10px.
+step:a_tree #sv scroll.bar.height = 24
+step:a_tree #sv scroll.bar.y = 33.33
+step:a_tree #sv_2 bounds.y = 100
+step:a_tree #sv_2 painted.y = 40
+step:a_tree #sv_1 painted.y = -50
+step:a_leave . hovered = []
+
+# Band B: the release at y 5 is in `sv_1`'s box, which the scroll cuts off: no click. The release in the visible part is one.
+step:c_move . hovered = ["0", "0/0", "0/0/0", "0/0/0/0"]
+step:c_press . pressed = "0/0/0/0"
+step:c_cut . clicked = null
+step:c_cut . pressed = null
+step:c_press2 . pressed = "0/0/0/0"
+step:c_up . clicked = "0/0/0/0"
+step:c_tree #log props.text = "last sv_1"
+step:c_leave . hovered = []
+
+# Band C: `sv_3` is at 40 px after the wheel to the end (90 px); the drag starts on it, the wheel back to 60 px does not stop it,
+# and the drag moves and ends on `sv_3`.
+step:d_move . hovered = ["0", "0/0", "0/0/0", "0/0/0/1"]
+step:d_wheel . scrolled.node = "0/0/0"
+step:d_wheel . scrolled.offset = 90
+step:d_wheel . hovered = ["0", "0/0", "0/0/0", "0/0/0/2"]
+step:d_tree #sv scroll.offset = 90
+step:d_tree #sv_3 painted.y = 40
+step:d_start . dragged.node = "0/0/0/2"
+step:d_start . dragged.phase = "DragStart"
+step:d_scroll . scrolled.node = "0/0/0"
+step:d_scroll . scrolled.offset = 60
+step:d_move2 . dragged.node = "0/0/0/2"
+step:d_move2 . dragged.phase = "DragMove"
+step:d_up . dragged.phase = "DragEnd"
+step:d_leave . hovered = []
+
+# Band D: the horizontal scroll takes the horizontal wheel, to its end of 40 px. Before the wheel it is at 0 px, so `sh_2`
+# (70 to 130 px) is under the pointer at x 120.
+step:h_move . hovered = ["0", "0/0", "0/0/1", "0/0/1/1"]
+step:h_wheel . scrolled.node = "0/0/1"
+step:h_wheel . scrolled.offset = 40
+step:h_tree #sh scroll.offset = 40
+step:h_tree #sh_1 painted.x = -30
+step:h_tree #sh_2 painted.x = 30
+step:h_tree #sh_2 bounds.x = 70
+# At its end it takes nothing: `scrolled` is null, and the hover stays on `sh_3` (100 to 160 px after the wheel).
+step:h_wheel . hovered = ["0", "0/0", "0/0/1", "0/0/1/2"]
+step:h_end . scrolled = null
+step:h_end . hovered = ["0", "0/0", "0/0/1", "0/0/1/2"]
+
+# Band E: the press on the thumb presses no node; the move follows the thumb to offset 37.5 px (the thumb at 25.33 px),
+# and the release clicks nothing and ends no drag of a node.
+step:e_down . pressed = null
+step:e_move . hovered = ["0", "0/0", "0/0/0", "0/0/0/0"]
+step:e_tree #sv scroll.offset = 37.5
+step:e_tree #sv scroll.bar.y = 25.33
+step:e_up . clicked = null
+step:e_up . dragged = absent
+step:e_leave . hovered = []
+
+# Band F: the keys scroll the innermost `Scroll` of the focus that can move that way, at once, and the reply names it.
+step:f_down . scrolled.node = "0/0/0"
+step:f_down . scrolled.offset = 85.5
+step:f_end . scrolled.node = "0/0/0"
+step:f_end . scrolled.offset = 90
+step:f_home . scrolled.offset = 0
+step:f_left . scrolled = null
+
+# Band G: the wheel moves `sg` to 45 px; the click on `sg_2` leaves the offset, the Tab to the whole `sg_3` moves
+# nothing, and the Tab to `sg_4` (45 to 75 px, cut off by 15 px) moves `sg` to 60 px, which the reply names.
+step:g_wheel . scrolled.node = "0/0/3"
+step:g_wheel . scrolled.offset = 45
+step:g_click . clicked = "0/0/3/1"
+step:g_tree #sg scroll.offset = 45
+step:g_tab . scrolled = null
+step:g_tab2 . scrolled.node = "0/0/3"
+step:g_tab2 . scrolled.offset = 60
+step:g_tree2 #sg scroll.offset = 60
+step:g_tree2 #sg_4 painted.y = 210

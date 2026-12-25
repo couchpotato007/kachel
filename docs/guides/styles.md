@@ -392,7 +392,7 @@ end
   negative in the margin. Nothing is drawn beyond the margin, and `content` is transparent where the picture does not reach.
 - The result is not clipped to the rounded corners: the function decides what is drawn outside the box.
 - The opacity of the element and of its ancestors multiplies the result; the picture inside is at full opacity.
-- A child that is on its own surface (a popup or a panel) is not part of the picture.
+- A child that is on its own surface (a popup, a panel or a window) is not part of the picture.
 - Layout does not change. A `margin` is a length, and a computed one below 0 counts as 0px; a literal one below 0 is E0329.
   Hit testing does not change; `hover`, `starting`, `exiting` and nesting work as for an effect of a file, below.
 - Its floats, lengths and colours glide with `~`, as those of a shader paint do. The content of an effect is drawn again only
@@ -625,7 +625,7 @@ end
 ## Hover and pressed: a button
 
 There is no button element: every element takes `on_click`, and `hover` and `pressed` are blocks of properties that replace
-the base values while the pointer is over the element or presses it. `pressed` wins over `hover`.
+the base values while the pointer is over the element or presses it. `pressed` wins over `hover`; see also `focused` below.
 
 ```kachel check
 import "kachel/palette" as p
@@ -652,6 +652,22 @@ end
 - Program code cannot read this state; `on_hover` is for program logic (`kachel doc guide surfaces`). The inspector drives it
   (`pointer`), and the scene JSON lists a node's `modifiers`, each with `active`.
 - `starting` and `exiting` are blocks too: see the `motion` guide.
+
+## Focus: a `focused` look
+
+The block `focused = { ... }` gives the look of an element that has the keyboard focus. It is shown after Tab, Enter or Space,
+and not after a press with the pointer (the surfaces guide, Focus). Where blocks overlap, the later one wins: `pressed` over
+`focused`, and `focused` over `hover`.
+
+```kachel check
+component Choice({label})
+  Box {
+    focusable = true, padding_x = 8px, radius = 6px, paint = [Fill(#333333)],
+    focused = { paint = [Fill(#333333), Border(2px, #ffffff)] },
+    Text { text = label },
+  }
+end
+```
 
 ## Colors and themes
 

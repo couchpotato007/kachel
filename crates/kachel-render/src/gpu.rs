@@ -89,6 +89,9 @@ pub(crate) enum Step {
     Effect(EffectDraw),
     /// An `Image` paint: one draw per piece, in order (M7-10, ADR 0079).
     Image(ImageDraw),
+    /// The scissor of the steps after it, `[x, y, w, h]` in device pixels of the texture; `None` is the whole texture
+    /// (a clip, #252).
+    Clip(Option<[u32; 4]>),
 }
 
 /// One `Image` paint in device pixels: its picture, its pieces (each the rectangle it covers on the surface and the
@@ -138,8 +141,25 @@ pub(crate) fn plan(list: &DrawList) -> Vec<Step> {
     let s = list.scale;
     let [ox, oy] = list.origin.map(|v| v as f32);
     let mut steps: Vec<Step> = Vec::new();
+    // Set by a clip that shows nothing: the commands up to the next clip are left out (#252).
+    let mut hidden = false;
     for command in &list.commands {
+        if let Command::Clip { rect } = command {
+            hidden = false;
+            match rect {
+                None => steps.push(Step::Clip(None)),
+                Some(rect) => match scissor(list, *rect) {
+                    Some(device) => steps.push(Step::Clip(Some(device))),
+                    None => hidden = true,
+                },
+            }
+            continue;
+        }
+        if hidden {
+            continue;
+        }
         match command {
+            Command::Clip { .. } => unreachable!("a clip is handled above"),
             Command::Rect { rect: [x, y, w, h], radius, color } => {
                 let r = radius.clamp(0.0, (w.min(*h) / 2.0).max(0.0));
                 let quad = Quad {
@@ -309,6 +329,21 @@ pub(crate) fn plan(list: &DrawList) -> Vec<Step> {
         }
     }
     steps
+}
+
+/// The scissor of a clip `[x, y, w, h]` (logical pixels on the surface) in device pixels of the list's texture: each
+/// edge is scaled, moved by the origin and rounded, then cut to the texture. `None` when nothing of it lies in the
+/// texture.
+fn scissor(list: &DrawList, [x, y, w, h]: [f32; 4]) -> Option<[u32; 4]> {
+    let s = list.scale;
+    let [ox, oy] = list.origin.map(|v| v as f32);
+    let (width, height) = (list.width as f32, list.height as f32);
+    let edge = |v: f32, max: f32| v.round().clamp(0.0, max) as u32;
+    let left = edge(x * s - ox, width);
+    let right = edge((x + w) * s - ox, width);
+    let top = edge(y * s - oy, height);
+    let bottom = edge((y + h) * s - oy, height);
+    (right > left && bottom > top).then_some([left, top, right - left, bottom - top])
 }
 
 fn unit(c: [u8; 4]) -> [f32; 4] {
@@ -1400,6 +1435,7 @@ impl Gpu {
             .filter_map(|step| match step {
                 Step::Quads(quads) => Some(quads.as_slice()),
                 Step::Text(_) | Step::Layer { .. } | Step::Shader(_) | Step::Effect(_) | Step::Image(_) => None,
+                Step::Clip(_) => None,
             })
             .flatten()
             .copied()
@@ -1483,6 +1519,8 @@ impl Gpu {
                             image_index += 1;
                         }
                     }
+                    Step::Clip(Some([x, y, cw, ch])) => pass.set_scissor_rect(*x, *y, *cw, *ch),
+                    Step::Clip(None) => pass.set_scissor_rect(0, 0, w, h),
                 }
             }
         }
@@ -1747,6 +1785,7 @@ mod tests {
                 Step::Shader(_) => "shader",
                 Step::Effect(_) => "effect",
                 Step::Image(_) => "image",
+                Step::Clip(_) => "clip",
             })
             .collect();
         assert_eq!(kinds, ["quad", "text", "quad"]);
@@ -2058,6 +2097,7 @@ mod shader_draw_tests {
                 Step::Shader(_) => "shader",
                 Step::Effect(_) => "effect",
                 Step::Image(_) => "image",
+                Step::Clip(_) => "clip",
                 Step::Text(_) => "text",
                 Step::Layer { .. } => "layer",
             })
@@ -2286,6 +2326,7 @@ mod layer_tests {
                 Step::Shader(_) => "shader",
                 Step::Effect(_) => "effect",
                 Step::Image(_) => "image",
+                Step::Clip(_) => "clip",
             })
             .collect();
         assert_eq!(kinds, ["quads", "layer", "quads"]);
@@ -2848,5 +2889,132 @@ mod image_tests {
         let other = solid(2, 2, BLUE);
         assert_eq!(image([0.0; 4], 0.0, &a, Fit::Stretch, 0.0), image([0.0; 4], 0.0, &same_hash, Fit::Stretch, 0.0));
         assert_ne!(image([0.0; 4], 0.0, &a, Fit::Stretch, 0.0), image([0.0; 4], 0.0, &other, Fit::Stretch, 0.0));
+    }
+}
+
+#[cfg(test)]
+mod clip_tests {
+    use super::*;
+    use crate::paint::Painter;
+
+    fn list(width: u32, height: u32, scale: f32, origin: [i32; 2], commands: Vec<Command>) -> DrawList {
+        DrawList { width, height, scale, background: [0; 4], origin, commands }
+    }
+
+    fn rect(x: f32) -> Command {
+        Command::Rect { rect: [x, 0.0, 2.0, 2.0], radius: 0.0, color: [255, 0, 0, 255] }
+    }
+
+    /// A clip is a scissor in device pixels of the texture: the edges are scaled and moved by the origin, and rounded.
+    #[test]
+    fn a_clip_is_a_scissor_in_device_pixels_moved_by_the_origin() {
+        let steps = plan(&list(40, 40, 1.5, [3, 4], vec![Command::Clip { rect: Some([4.0, 4.0, 10.0, 6.0]) }]));
+        // Left 4 * 1.5 - 3 = 3, right 14 * 1.5 - 3 = 18, top 4 * 1.5 - 4 = 2, bottom 10 * 1.5 - 4 = 11.
+        assert_eq!(steps, vec![Step::Clip(Some([3, 2, 15, 9]))]);
+    }
+
+    #[test]
+    fn a_clip_is_cut_to_the_texture_and_none_is_the_whole_texture() {
+        let steps = plan(&list(
+            20,
+            20,
+            1.0,
+            [0, 0],
+            vec![Command::Clip { rect: Some([-5.0, -5.0, 100.0, 100.0]) }, Command::Clip { rect: None }],
+        ));
+        assert_eq!(steps, vec![Step::Clip(Some([0, 0, 20, 20])), Step::Clip(None)]);
+    }
+
+    /// An empty clip makes no step: the commands under it are left out, up to the next clip, and what follows is drawn.
+    #[test]
+    fn an_empty_clip_leaves_out_what_is_under_it_and_what_follows_the_next_clip_is_there() {
+        let steps = plan(&list(
+            20,
+            20,
+            1.0,
+            [0, 0],
+            vec![
+                Command::Clip { rect: Some([50.0, 50.0, 5.0, 5.0]) },
+                rect(1.0),
+                Command::Clip { rect: None },
+                rect(3.0),
+            ],
+        ));
+        let [Step::Clip(None), Step::Quads(quads)] = steps.as_slice() else {
+            panic!("the clip and the rectangle after it, got {steps:?}");
+        };
+        assert_eq!(quads.len(), 1);
+        assert_eq!(quads[0].rect[0], 3.0);
+    }
+
+    /// The quads before and after a clip are two steps, so the clip applies to the second one only.
+    #[test]
+    fn quads_before_and_after_a_clip_are_two_steps() {
+        let steps = plan(&list(
+            20,
+            20,
+            1.0,
+            [0, 0],
+            vec![rect(1.0), Command::Clip { rect: Some([0.0, 0.0, 10.0, 10.0]) }, rect(3.0)],
+        ));
+        assert!(matches!(steps.as_slice(), [Step::Quads(a), Step::Clip(Some([0, 0, 10, 10])), Step::Quads(b)]
+            if a.len() == 1 && b.len() == 1));
+    }
+
+    /// The pixels outside a clip keep the background, for a rectangle, a text and an effect under it (#252).
+    #[test]
+    fn a_clip_leaves_the_pixels_outside_it_at_the_background() {
+        crate::use_lavapipe();
+        let background = [15, 23, 42, 255];
+        let mut fs = crate::font_system();
+        let mut gpu = Gpu::new().expect("lavapipe renders");
+        let clip = [10.0, 10.0, 20.0, 20.0];
+        let red = [255, 0, 0, 255];
+        let mut frame_of = |draw: &dyn Fn(&mut Painter)| {
+            let mut painter = Painter::new(&mut fs, 40, 40, 1.0, background).expect("a surface");
+            draw(&mut painter);
+            let list = painter.finish();
+            gpu.render(&list, &mut fs).expect("a frame renders")
+        };
+        let identity = std::sync::Arc::new(
+            kachel_shader::compile(
+                "fn effect(in: Input) -> vec4f {\n    return content(in.pos);\n}\n",
+                kachel_shader::Use::Effect,
+            )
+            .expect("a valid effect"),
+        );
+        let rect_frame = frame_of(&|p| {
+            p.begin_clip(clip);
+            p.rect(0.0, 0.0, 40.0, 40.0, 0.0, red);
+            p.end_clip();
+        });
+        let text_frame = frame_of(&|p| {
+            p.begin_clip(clip);
+            p.text("Kachel", 0.0, 0.0, 24.0, 400, [255, 255, 255, 255]);
+            p.end_clip();
+        });
+        let effect_frame = frame_of(&|p| {
+            p.begin_clip(clip);
+            p.begin_effect([0.0, 0.0, 40.0, 40.0], 0.0);
+            p.rect(0.0, 0.0, 40.0, 40.0, 0.0, red);
+            p.end_effect(identity.clone(), &[], 1.0, 0.0, [0.0, 0.0]);
+            p.end_clip();
+        });
+        for (what, frame) in [("a rectangle", rect_frame), ("a text", text_frame), ("an effect", effect_frame)] {
+            let mut drawn_inside = false;
+            for y in 0..frame.height {
+                for x in 0..frame.width {
+                    let at = ((y * frame.width + x) * 4) as usize;
+                    let pixel: [u8; 4] = frame.pixels[at..at + 4].try_into().expect("four bytes");
+                    let inside = (10..30).contains(&x) && (10..30).contains(&y);
+                    if inside {
+                        drawn_inside |= pixel != background;
+                    } else {
+                        assert_eq!(pixel, background, "{what} is drawn outside its clip at ({x}, {y})");
+                    }
+                }
+            }
+            assert!(drawn_inside, "{what} is drawn inside its clip");
+        }
     }
 }

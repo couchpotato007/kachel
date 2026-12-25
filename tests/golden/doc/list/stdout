@@ -1,7 +1,7 @@
 kachel/material  Material 3 color schemes: the colors of a shell for light and for dark, made from one color or a picture.
 kachel/niri      The niri compositor: outputs, monitors, workspaces, windows, and actions that focus, start programs and change monitors.
 kachel/palette   The Tailwind v3 palette as `Color` constants (ADR 0076).
-kachel/shell     The surfaces of a shell: bars on the outputs, anchored to an edge, and backgrounds behind the windows.
+kachel/shell     The surfaces of a shell: bars on the outputs, anchored to an edge, backgrounds behind the windows, and windows of its own.
 std/array        Functions on arrays: lookups, transforms, folds, sorting and sums.
 std/color        Colors made from other colors: `mix`, `opacity`, `lighter`, `darker`, and `parse` for a color written as text.
 std/fs           Small text files: read one directly, write one without leaving half a file, and the usual directories of the user.

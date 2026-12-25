@@ -145,10 +145,17 @@ pub enum ElementKind {
     Row,
     Column,
     Box,
+    /// `Scroll` (ADR 0100): its prop `horizontal` is read by the UI; its children lie along its axis.
+    Scroll,
+    /// `TextField` (ADR 0101): its props `text`, `placeholder` and the colours are read by the UI; it takes no
+    /// children.
+    TextField,
     /// `Popup` (#118): its props `placement`, `align` and `offset` are read by the UI.
     Popup,
     /// `Panel` (#120): its props `position`, `margin`, `keyboard` and `exclusive_zone` are read by the UI.
     Panel,
+    /// `Window` (ADR 0099): its props `title`, `app_id`, `min_width` and `min_height` are read by the UI.
+    Window,
     Component(FnId),
     /// A component element of a monomorphized program (70-D): the instance (`MonoProgram::instances`) that the use
     /// site's props select, with the component's function. The interpreter's IR never has one, but the elements it

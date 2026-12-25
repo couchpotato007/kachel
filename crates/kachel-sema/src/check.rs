@@ -2622,8 +2622,11 @@ impl<'a> Checker<'a> {
                     "Row" => Some(ElementRef::Row),
                     "Column" => Some(ElementRef::Column),
                     "Box" => Some(ElementRef::Box),
+                    "Scroll" => Some(ElementRef::Scroll),
+                    "TextField" => Some(ElementRef::TextField),
                     "Popup" => Some(ElementRef::Popup),
                     "Panel" => Some(ElementRef::Panel),
+                    "Window" => Some(ElementRef::Window),
                     _ => None,
                 },
             },
@@ -2670,10 +2673,8 @@ impl<'a> Checker<'a> {
             }
             Some(builtin) => {
                 let rule = match builtin {
-                    ElementRef::Row | ElementRef::Column | ElementRef::Box | ElementRef::Popup | ElementRef::Panel => {
-                        ChildRule::Allowed
-                    }
-                    _ => ChildRule::Refused,
+                    ElementRef::Text | ElementRef::TextField | ElementRef::Component(_) => ChildRule::Refused,
+                    _ => ChildRule::Allowed,
                 };
                 (self.builtin_props(builtin), rule)
             }
@@ -2725,7 +2726,7 @@ impl<'a> Checker<'a> {
                 match found {
                     Some(k) if !set[k] && target.is_some() => {
                         set[k] = true;
-                        if matches!(prop_name.as_str(), "hover" | "pressed" | "starting" | "exiting")
+                        if matches!(prop_name.as_str(), "hover" | "focused" | "pressed" | "starting" | "exiting")
                             && !matches!(target, Some(ElementRef::Component(_)))
                         {
                             // A modifier block is checked entry by entry, not as one value of the prop's type (ADR
@@ -2786,11 +2787,20 @@ impl<'a> Checker<'a> {
         if target.is_some() && !broken {
             for (k, (prop, _, fill)) in expected.iter().enumerate() {
                 if !set[k] && *fill == PropFill::Required {
-                    self.error(
+                    let notes = if target == Some(ElementRef::Window) {
+                        vec!["the window closes when it is no longer rendered: `on_close` changes the state that shows it, \
+                              or keeps the window open"
+                            .into()]
+                    } else {
+                        vec![]
+                    };
+                    self.push(
                         "E0305",
                         format!("missing required prop `{prop}` of `{elem_name}`"),
                         name.span.clone(),
                         vec![(name.span.clone(), format!("`{prop}` has no default and is not set"))],
+                        notes,
+                        vec![],
                     );
                 }
             }
@@ -3231,6 +3241,7 @@ impl<'a> Checker<'a> {
                     PropTy::Handler => Ty::Fn(Vec::new(), Box::new(Ty::Unit)),
                     PropTy::KeyHandler => Ty::Fn(vec![elements::key_record_ty()], Box::new(Ty::Bool)),
                     PropTy::HoverHandler => Ty::Fn(vec![Ty::Bool], Box::new(Ty::Unit)),
+                    PropTy::TextHandler => Ty::Fn(vec![Ty::Str], Box::new(Ty::Unit)),
                     PropTy::DragHandler => {
                         let en = self.prelude_enum("Drag").expect("the prelude declares `Drag`");
                         let phase = Ty::Enum { id: en.global, name: en.name.clone(), args: Vec::new() };
@@ -3286,16 +3297,18 @@ impl<'a> Checker<'a> {
     }
 
     /// E0330 (M6-02, ADR 0076): `place`, `x` and `y` work on a child of a `Box` only. A built-in element written as a
-    /// child of
-    /// a `Row` or `Column` that sets one of them is an error on the prop.
+    /// child of a `Row`, `Column` or `Scroll` that sets one of them is an error on the prop.
     fn placed_in_line(&mut self, child: &Expr, parent: &str) {
-        if !matches!(parent, "Row" | "Column") {
+        if !matches!(parent, "Row" | "Column" | "Scroll") {
             return;
         }
         let ExprKind::Element { qual: None, name, entries } = &child.kind else {
             return;
         };
-        let builtin = matches!(name.name.as_str(), "Text" | "Row" | "Column" | "Box" | "Popup" | "Panel");
+        let builtin = matches!(
+            name.name.as_str(),
+            "Text" | "TextField" | "Row" | "Column" | "Box" | "Scroll" | "Popup" | "Panel" | "Window"
+        );
         if !builtin || self.top_in(self.cur_file, &name.name).is_some() {
             return;
         }
@@ -3313,7 +3326,7 @@ impl<'a> Checker<'a> {
                 format!("`{label}` only works on a child of a `Box`"),
                 span.clone(),
                 vec![(span, format!("the parent is a `{parent}`"))],
-                vec!["a `Row` or `Column` lays its children out in a line; put the child in a `Box` to place it".into()],
+                vec![format!("a `{parent}` lays its children out in a line; put the child in a `Box` to place it")],
                 vec![],
             );
         }

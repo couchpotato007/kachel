@@ -1,0 +1,39 @@
+import "kachel/shell"
+
+-- Scroll on a bar of 400 x 300 px (ADR 0100). A vertical `Scroll` (`sv`) of 60 px holds three boxes of 90, 30 and 30 px:
+-- its content is 150 px, so its offset is limited to 90 px. The first box counts a click into `last`, the third one has an
+-- `on_drag`. A horizontal `Scroll` (`sh`) of 200 px holds four boxes of 60 px: its content is 240 px, so its offset is
+-- limited to 40 px. The text shows `last`. A vertical `Scroll` (`sg`) of 60 px holds four stops of 30 px:
+-- its content is 120 px.
+component Bar()
+  state last = "none"
+  Box { width = 400px, height = 300px,
+    Scroll { id = "sv", place = TopLeft, x = 10px, y = 10px, width = 200px, height = 60px, paint = [Fill(#1e293bff)],
+      Box { id = "sv_1", width = 200px, height = 90px, paint = [Fill(#38bdf8ff)],
+        on_click = fn() last = "sv_1" end,
+      },
+      Box { id = "sv_2", width = 200px, height = 30px, paint = [Fill(#22c55eff)] },
+      Box { id = "sv_3", width = 200px, height = 30px, paint = [Fill(#f59e0bff)],
+        on_drag = fn(d) end,
+      },
+    },
+    Scroll { id = "sh", place = TopLeft, x = 10px, y = 90px, width = 200px, height = 40px, horizontal = true,
+      paint = [Fill(#1e293bff)],
+      Box { id = "sh_1", width = 60px, height = 30px, paint = [Fill(#38bdf8ff)] },
+      Box { id = "sh_2", width = 60px, height = 30px, paint = [Fill(#22c55eff)] },
+      Box { id = "sh_3", width = 60px, height = 30px, paint = [Fill(#f59e0bff)] },
+      Box { id = "sh_4", width = 60px, height = 30px, paint = [Fill(#ef4444ff)] },
+    },
+    Text { id = "log", place = TopLeft, x = 10px, y = 150px, text = "last {last}" },
+    Scroll { id = "sg", place = TopLeft, x = 10px, y = 180px, width = 200px, height = 60px, paint = [Fill(#1e293bff)],
+      Box { id = "sg_1", width = 200px, height = 30px, paint = [Fill(#38bdf8ff)], on_click = fn() end },
+      Box { id = "sg_2", width = 200px, height = 30px, paint = [Fill(#22c55eff)], on_click = fn() end },
+      Box { id = "sg_3", width = 200px, height = 30px, paint = [Fill(#f59e0bff)], on_click = fn() end },
+      Box { id = "sg_4", width = 200px, height = 30px, paint = [Fill(#ef4444ff)], on_click = fn() end },
+    },
+  }
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 300px}, Bar {})
+end

@@ -1,0 +1,26 @@
+import "kachel/shell"
+import "kachel/palette" as p
+
+-- A panic in the `on_click` of a window (ADR 0099): its state writes are undone and the panic is reported, as in a bar. The window
+-- and the bar stay, and a later click on the window works.
+component Bar({output})
+  state open = false
+  state boom = 0
+  state ok = ""
+  Row { height = 30px, gap = 4px, padding = 2px,
+    Text { id = "open", text = "open", on_click = fn() open = true end },
+    if open then
+      Window { width = 120px, height = 60px, on_close = fn() open = false end,
+        Text { id = "boom", text = "boom", on_click = fn()
+          boom = boom + 1
+          panic("boom in a window")
+        end },
+        Text { id = "ok", text = "ok", on_click = fn() ok = ok .. "x" end },
+      },
+    end,
+  }
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 30px}, Bar {output = "HEADLESS-1"})
+end

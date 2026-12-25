@@ -5,7 +5,7 @@
 //! (`paint`), and `scene` describes it as JSON.
 
 use std::borrow::Cow;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -17,7 +17,8 @@ use taffy::prelude::*;
 use taffy::Position as TaffyPosition;
 
 pub use backend::{
-    BackendEvent, Display, Headless, NoDisplay, PointerAction, PopupDesc, SurfaceBackend, SurfaceDesc, SurfaceId,
+    BackendEvent, Display, Headless, NoDisplay, Paste, PointerAction, PopupDesc, SurfaceBackend, SurfaceDesc,
+    SurfaceId, WindowDesc,
 };
 pub use inspect::{base64, default_socket, socket_dir, unbase64, Inspector};
 pub use link::{Render, RenderSettings};
@@ -27,6 +28,7 @@ pub use tree::{StateError, Tree};
 
 mod backend;
 mod facts;
+mod field;
 mod fonts;
 mod frame_log;
 mod inspect;
@@ -39,6 +41,7 @@ pub use motion::reduced_from_env;
 mod paint;
 mod paint_nodes;
 pub use facts::{Fact, Facts};
+use field::Field;
 use fonts::Fonts;
 use layout::*;
 use look::Look;
@@ -118,11 +121,20 @@ pub enum Kind {
     Column,
     /// `Box`: children in a column.
     Box,
+    /// `Scroll` (ADR 0100): its children lie in a column, or in a row when `horizontal`, and show only the part of them
+    /// that its box holds; the offset is kept by the render tree (`Node::scroll`).
+    Scroll { horizontal: bool },
+    /// `TextField` (ADR 0101, #254): one line of the program's `text`; `placeholder` shows while the text is empty.
+    /// With `autofocus` a new field takes the keyboard focus.
+    TextField { text: String, placeholder: String, autofocus: bool },
     /// `Popup` (#118): anchored to its parent element, with its children as its content. `offset` is in logical pixels.
     Popup { placement: Placement, align: Align, offset: f32 },
     /// `Panel` (#120): a surface of its own, placed on its output. `margin` is the gap to the anchored edges and
     /// `exclusive_zone` the space it reserves, in logical pixels.
     Panel { position: Position, margin: f32, keyboard: Keyboard, exclusive_zone: f32 },
+    /// `Window` (ADR 0099): an ordinary window of the compositor, which decides its size. `min` is the smallest size, in
+    /// logical pixels (0 where none is set).
+    Window { title: String, app_id: String, min: (f32, f32) },
     /// A component instance, by its name. Its only child is the element the component returned; its scope (path, state
     /// and
     /// derived values) is in the facts of the node (#142).
@@ -132,11 +144,10 @@ pub enum Kind {
 }
 
 impl Kind {
-    /// Whether the node is drawn on a surface of its own, out of its parent's flow (#118, #120): a popup or a panel.
-    /// Such a
-    /// node takes no room in its parent, gets no input there and is painted on its own surface.
+    /// Whether the node is drawn on a surface of its own, out of its parent's flow (#118, #120): a popup, a panel or a
+    /// window. Such a node takes no room in its parent, gets no input there and is painted on its own surface.
     pub(crate) fn is_own_surface(&self) -> bool {
-        matches!(self, Kind::Popup { .. } | Kind::Panel { .. })
+        matches!(self, Kind::Popup { .. } | Kind::Panel { .. } | Kind::Window { .. })
     }
 }
 
@@ -189,6 +200,8 @@ pub struct Node {
     /// The node is the focused node of its surface (#115): the last click that reached a node with `on_key` set it.
     /// Set by `mark`, before `layout`.
     pub(crate) focused: bool,
+    /// The focus of the node is shown (#251): for the `focused` block, false until the keyboard moved it.
+    pub(crate) focus_shown: bool,
     /// The folded style, with the values inherited from the parent (set by `layout`; `None` for a component and an
     /// error).
     pub(crate) folded: Option<style::Folded>,
@@ -209,6 +222,10 @@ pub struct Node {
     /// gets no
     /// pointer input (`hit` and `topmost` skip it and its subtree).
     pub(crate) exiting: bool,
+    /// The part of a `Scroll` that its layout and offset give (ADR 0100); `None` for the other kinds.
+    pub(crate) scroll: Option<Scrolled>,
+    /// The state of a `TextField` (ADR 0101, #254): its cursor and the offset of its text; `None` for the other kinds.
+    pub(crate) field: Option<Field>,
     /// The paint stack the motion shows while a stack runs (M6-07): its layers with their alphas; `None` paints the
     /// node's own
     /// stack.
@@ -228,6 +245,10 @@ impl Node {
     /// A node with its identity, its data and its children, and the state `layout` and the motion set later: a fresh
     /// node, as `Tree::nodes` makes it.
     pub(crate) fn new(ident: Arc<str>, data: Arc<NodeData>, children: Vec<Node>) -> Node {
+        let field = match &data.kind {
+            Kind::TextField { text, .. } => Some(Field::of(text)),
+            _ => None,
+        };
         Node {
             data,
             children,
@@ -239,11 +260,14 @@ impl Node {
             hovered: false,
             pressed: false,
             focused: false,
+            focus_shown: false,
             folded: None,
             animations: Vec::new(),
             ident,
             birth: tree::Birth::default(),
             exiting: false,
+            scroll: None,
+            field,
             paint_shown: None,
             paint_run: None,
             effect_shown: None,
@@ -256,6 +280,61 @@ impl Node {
     pub(crate) fn born(self, birth: tree::Birth) -> Node {
         Node { birth, ..self }
     }
+}
+
+/// The extent of a `Scroll` along its axis, in logical pixels (ADR 0100): the size of its box (`visible`), the size of
+/// its content with the padding at its end (`content`, never less than `visible`), and the offset the content is moved
+/// by, from 0 to `content - visible`.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub(crate) struct Scrolled {
+    pub(crate) offset: f32,
+    pub(crate) visible: f32,
+    pub(crate) content: f32,
+}
+
+/// The track and the thumb of the bar of a `Scroll` along its axis, in logical pixels (ADR 0100, #253): the track is
+/// the box less 2 px at each end, the thumb is `visible / content` of it, at least 24 px and at most the track. None
+/// when the content does not go beyond the box by more than 0.5 px, or when the box has no track.
+fn bar_span(scroll: Scrolled) -> Option<(f32, f32)> {
+    const INSET: f32 = 2.0;
+    const MIN_THUMB: f32 = 24.0;
+    let Scrolled { visible, content, .. } = scroll;
+    if content - visible <= 0.5 {
+        return None;
+    }
+    let track = (visible - 2.0 * INSET).max(0.0);
+    if track <= 0.0 {
+        return None;
+    }
+    Some((track, (track * visible / content).max(MIN_THUMB).min(track)))
+}
+
+/// The bar of a `Scroll` in logical pixels, before the transforms of the node (ADR 0100, #253): a thumb of `width` at
+/// the end edge of the box (the bottom edge when `horizontal`), 2 px in from the edges, at the place the offset gives
+/// (`bar_span`). None when there is no bar, or when `width` is 0.
+pub(crate) fn bar_rect(bounds: Bounds, scroll: Scrolled, horizontal: bool, width: f32) -> Option<Bounds> {
+    const INSET: f32 = 2.0;
+    let (track, thumb) = bar_span(scroll).filter(|_| width > 0.0)?;
+    let Scrolled { offset, visible, content } = scroll;
+    let extra = content - visible;
+    let place = (track - thumb) * offset.clamp(0.0, extra) / extra;
+    Some(if horizontal {
+        Bounds { x: bounds.x + INSET + place, y: bounds.y + bounds.h - INSET - width, w: thumb, h: width }
+    } else {
+        Bounds { x: bounds.x + bounds.w - INSET - width, y: bounds.y + INSET + place, w: width, h: thumb }
+    })
+}
+
+/// The offset that a way of `way` logical pixels along the bar makes from the offset `at` (ADR 0100, point 5, #253):
+/// the thumb travels `track - thumb` for the content's extent beyond the box, so the offset moves `way` times that
+/// extent over the travel. The offset is not limited here. `at` when the bar has no travel.
+pub(crate) fn bar_offset(scroll: Scrolled, at: f32, way: f32) -> f32 {
+    let Some((track, thumb)) = bar_span(scroll) else { return at };
+    let travel = track - thumb;
+    if travel <= 0.0 {
+        return at;
+    }
+    at + way * (scroll.content - scroll.visible) / travel
 }
 
 /// Which handler props a node has (ADR 0078, #117, #115, #125): each flag is true when the prop is there and is a
@@ -272,6 +351,14 @@ pub(crate) struct Handlers {
     pub(crate) key: bool,
     /// `on_dismiss`.
     pub(crate) dismiss: bool,
+    /// `on_close`.
+    pub(crate) close: bool,
+    /// `on_submit` of a `TextField` (ADR 0101, #254): Return in the field hands its text to it.
+    pub(crate) submit: bool,
+    /// A stop of the keyboard focus (#251, ADR 0101): a built-in element with `focusable`, or without it and with
+    /// `on_click`.
+    /// Only `element_handlers` sets it; a component never is a stop.
+    pub(crate) stop: bool,
 }
 
 /// The handlers of an element or a component with the props `props`.
@@ -283,7 +370,22 @@ pub(crate) fn handlers_of(props: &[(Rc<str>, Owned)]) -> Handlers {
         drag: is_function("on_drag"),
         key: is_function("on_key"),
         dismiss: is_function("on_dismiss"),
+        close: is_function("on_close"),
+        submit: is_function("on_submit"),
+        stop: false,
     }
+}
+
+/// The handlers of a built-in element of `kind` with the props `props` (#251): `stop` is `focusable` when the element
+/// sets it, else whether it has an `on_click`, or it is a `TextField`, which is a stop of Tab unless it says otherwise
+/// (ADR 0101, point 8).
+pub(crate) fn element_handlers(kind: ElementKind, props: &[(Rc<str>, Owned)]) -> Handlers {
+    let mut handlers = handlers_of(props);
+    handlers.stop = match prop(props, "focusable") {
+        Some(value) => value.words()[0] != 0,
+        None => handlers.click || kind == ElementKind::TextField,
+    };
+    handlers
 }
 
 /// The text and size of an error node (ADR 0023): the component and the code, in white on a red background.
@@ -299,15 +401,26 @@ const WHITE: [u8; 4] = [0xff, 0xff, 0xff, 0xff];
 const TEXT_LABELS: &[&str] = &["text"];
 #[cfg(test)]
 const PANEL_LABELS: &[&str] = &["position", "margin", "keyboard", "exclusive_zone"];
+#[cfg(test)]
+const WINDOW_LABELS: &[&str] = &["title", "app_id", "min_width", "min_height"];
+
+/// The app id of a window that sets none.
+const DEFAULT_APP_ID: &str = "kachel";
 
 /// The kind of a built-in element with its props (SPEC 10.1). Sema gives every prop a value: the defaults are in the
 /// lowered element. A component is not built-in.
 fn builtin_kind(kind: ElementKind, props: &[(Rc<str>, Owned)]) -> Kind {
     match kind {
         ElementKind::Text => Kind::Text { text: text_prop(props, "text") },
+        ElementKind::TextField => Kind::TextField {
+            text: text_prop(props, "text"),
+            placeholder: text_prop(props, "placeholder"),
+            autofocus: bool_prop(props, "autofocus"),
+        },
         ElementKind::Row => Kind::Row,
         ElementKind::Column => Kind::Column,
         ElementKind::Box => Kind::Box,
+        ElementKind::Scroll => Kind::Scroll { horizontal: bool_prop(props, "horizontal") },
         ElementKind::Popup => Kind::Popup {
             placement: placement_prop(props),
             align: align_prop(props),
@@ -319,6 +432,14 @@ fn builtin_kind(kind: ElementKind, props: &[(Rc<str>, Owned)]) -> Kind {
             keyboard: keyboard_prop(props),
             exclusive_zone: opt_length(props, "exclusive_zone").unwrap_or(0.0),
         },
+        ElementKind::Window => Kind::Window {
+            title: text_prop(props, "title"),
+            app_id: prop(props, "app_id").and_then(text_of).unwrap_or(DEFAULT_APP_ID).to_string(),
+            min: (
+                opt_length(props, "min_width").unwrap_or(0.0).max(0.0),
+                opt_length(props, "min_height").unwrap_or(0.0).max(0.0),
+            ),
+        },
         ElementKind::Component(_) | ElementKind::ComponentInstance { .. } => {
             unreachable!("a component is built by its instance")
         }
@@ -327,6 +448,11 @@ fn builtin_kind(kind: ElementKind, props: &[(Rc<str>, Owned)]) -> Kind {
 
 pub(crate) fn prop<'v>(props: &'v [(Rc<str>, Owned)], label: &str) -> Option<&'v Owned> {
     props.iter().find(|(l, _)| &**l == label).map(|(_, v)| v)
+}
+
+/// A `Bool` prop; false when the element does not have it (an optional prop that was left out).
+fn bool_prop(props: &[(Rc<str>, Owned)], label: &str) -> bool {
+    prop(props, label).is_some_and(|value| value.words()[0] != 0)
 }
 
 /// A `Length` prop in logical pixels, if the element has it.
@@ -471,8 +597,11 @@ pub(crate) fn kind_of(node: &Node) -> (String, bool) {
         Kind::Row => ("Row".to_string(), false),
         Kind::Column => ("Column".to_string(), false),
         Kind::Box => ("Box".to_string(), false),
+        Kind::Scroll { .. } => ("Scroll".to_string(), false),
+        Kind::TextField { .. } => ("TextField".to_string(), false),
         Kind::Popup { .. } => ("Popup".to_string(), false),
         Kind::Panel { .. } => ("Panel".to_string(), false),
+        Kind::Window { .. } => ("Window".to_string(), false),
         Kind::Component { component } => (component.clone(), true),
         Kind::Error { .. } => ("Error".to_string(), false),
     }
@@ -520,12 +649,13 @@ fn node_json(node: &Node, facts: &Facts) -> Json {
             // `id` (#121) is shown as the node's own `id`, not as a prop. An empty `paint` (M6, ADR 0076) is the
             // default, which
             // is left out, so the scenes of the programs that do not paint stay the same. The
-            // `hover`, `pressed`, `starting` and `exiting` blocks (M6, ADR 0076; #139) are shown under `modifiers`.
+            // `hover`, `focused`, `pressed`, `starting` and `exiting` blocks (M6, ADR 0076; #139; #251) are shown under
+            // `modifiers`.
             let has_id = node_id(node).is_some();
             for (label, value) in fact.props.iter().filter(|(label, value)| {
                 let default_paint =
                     &**label == "paint" && matches!(value.info().ty(), Ty::Array(_)) && value.array_len() == 0;
-                let block = matches!(&**label, "hover" | "pressed" | "starting" | "exiting");
+                let block = matches!(&**label, "hover" | "focused" | "pressed" | "starting" | "exiting");
                 &**label != "style"
                     && &**label != "effect"
                     && !label.starts_with('$')
@@ -551,17 +681,36 @@ fn node_json(node: &Node, facts: &Facts) -> Json {
         "hovered": node.hovered,
         "pressed": node.pressed,
     });
+    // The state of a `TextField` (ADR 0101, #254): its text, placeholder, cursor (in clusters) and offset, and its
+    // selection (#255): null, or the start and the end in clusters.
+    if let (Kind::TextField { placeholder, .. }, Some(field)) = (&node.data.kind, &node.field) {
+        let cursor = field::clusters_before(&field.text, field.cursor);
+        let selection = field.selection().map_or(Json::Null, |range| {
+            let (start, end) =
+                (field::clusters_before(&field.text, range.start), field::clusters_before(&field.text, range.end));
+            json!({"start": start, "end": end})
+        });
+        out["field"] = json!({
+            "text": &*field.text, "placeholder": placeholder, "cursor": cursor, "offset": field.offset,
+            "selection": selection,
+        });
+    }
     // A `starting` block is active while a run of kind `starting` runs on the node, an `exiting` block on a ghost
     // (#139).
     let starting = node.waiting || node.animations.iter().any(|a| a.kind == "starting");
-    let modifiers: Vec<Json> =
-        [("hover", node.hovered), ("pressed", node.pressed), ("starting", starting), ("exiting", node.exiting)]
-            .into_iter()
-            .filter_map(|(kind, active)| {
-                let (_, block) = fact.props.iter().find(|(label, _)| &**label == kind)?;
-                Some(json!({"kind": kind, "active": active, "props": scene_value(block, &fact.images)}))
-            })
-            .collect();
+    let modifiers: Vec<Json> = [
+        ("hover", node.hovered),
+        ("focused", node.focus_shown),
+        ("pressed", node.pressed),
+        ("starting", starting),
+        ("exiting", node.exiting),
+    ]
+    .into_iter()
+    .filter_map(|(kind, active)| {
+        let (_, block) = fact.props.iter().find(|(label, _)| &**label == kind)?;
+        Some(json!({"kind": kind, "active": active, "props": scene_value(block, &fact.images)}))
+    })
+    .collect();
     if !modifiers.is_empty() {
         out["modifiers"] = Json::Array(modifiers);
     }
@@ -572,7 +721,7 @@ fn node_json(node: &Node, facts: &Facts) -> Json {
     if let Some(shown) = &node.effect_shown {
         out["effect"] = paint::effect_json(&shown.file, &shown.args, shown.margin);
     } else {
-        let state = style::State { hovered: node.hovered, pressed: node.pressed, ..style::State::default() };
+        let state = style::State::of(node);
         if let Some(item) = paint::effect_item(&style::effective_props(&node.data.look, state)) {
             out["effect"] = paint::effect_json(&item.file, &item.args, item.margin);
         }
@@ -586,6 +735,18 @@ fn node_json(node: &Node, facts: &Facts) -> Json {
         object.insert("path".into(), json!(scope.path));
         object.insert("state".into(), named_values(&scope.state));
         object.insert("derived".into(), named_values(&scope.derived));
+    }
+    if let Some(scroll) = &node.scroll {
+        let axis = if matches!(node.data.kind, Kind::Scroll { horizontal: true }) { "horizontal" } else { "vertical" };
+        let object = out.as_object_mut().expect("the node is an object");
+        // The bar: its thumb in the coordinates of `painted`, or null when there is none (ADR 0100, #253).
+        let bar = paint_nodes::bar_of(node, &computed(node))
+            .map_or(Json::Null, |bar| json!({"x": bar.x, "y": bar.y, "width": bar.w, "height": bar.h}));
+        let (offset, visible, content) = (scroll.offset, scroll.visible, scroll.content);
+        object.insert(
+            "scroll".into(),
+            json!({"axis": axis, "offset": offset, "visible": visible, "content": content, "bar": bar}),
+        );
     }
     if let Some(folded) = &node.folded {
         let object = out.as_object_mut().expect("the node is an object");
@@ -651,7 +812,8 @@ fn place_name(place: Place) -> &'static str {
 
 /// The computed values as the scene shows them (ADR 0033): padding and margin as `[top, right, bottom, left]`, the flex
 /// factors, the sizes that are set, the `direction`, `gap`, `justify` and `items` of a flex container (`Row`, `Column`,
-/// `Box`) and the `color` of a text.
+/// `Box`), the `color` of a text, and the `bar_width` and `bar_color` of a `Scroll` when they are set (#253). Unset,
+/// the bar's defaults are applied where it is painted, so they are not in the scene.
 fn computed_json(kind: &Kind, c: &Computed, inherited: &[&str], fonts: &Fonts) -> Json {
     let mut out = Map::new();
     out.insert("padding".into(), json!(c.padding));
@@ -662,7 +824,13 @@ fn computed_json(kind: &Kind, c: &Computed, inherited: &[&str], fonts: &Fonts) -
     }
     let direction = match kind {
         Kind::Row => Some("row"),
-        Kind::Column | Kind::Box | Kind::Popup { .. } | Kind::Panel { .. } => Some("column"),
+        Kind::Scroll { horizontal: true } => Some("row"),
+        Kind::Column
+        | Kind::Box
+        | Kind::Scroll { .. }
+        | Kind::Popup { .. }
+        | Kind::Panel { .. }
+        | Kind::Window { .. } => Some("column"),
         _ => None,
     };
     if direction.is_some() {
@@ -717,8 +885,29 @@ fn computed_json(kind: &Kind, c: &Computed, inherited: &[&str], fonts: &Fonts) -
             out.insert(label.into(), json!(size));
         }
     }
-    if matches!(kind, Kind::Text { .. }) {
+    if matches!(kind, Kind::Text { .. } | Kind::TextField { .. }) {
         out.insert("color".into(), json!(style::hex(c.color)));
+    }
+    // The colours of a text field's placeholder, cursor and selection, when the program sets them (#254, #255).
+    if matches!(kind, Kind::TextField { .. }) {
+        if let Some(color) = c.placeholder_color {
+            out.insert("placeholder_color".into(), json!(style::hex(color)));
+        }
+        if let Some(color) = c.cursor_color {
+            out.insert("cursor_color".into(), json!(style::hex(color)));
+        }
+        if let Some(color) = c.selection_color {
+            out.insert("selection_color".into(), json!(style::hex(color)));
+        }
+    }
+    // The bar of a scroll (#253): its width and colour, when the program sets them.
+    if matches!(kind, Kind::Scroll { .. }) {
+        if let Some(width) = c.bar_width {
+            out.insert("bar_width".into(), json!(width));
+        }
+        if let Some(color) = c.bar_color {
+            out.insert("bar_color".into(), json!(style::hex(color)));
+        }
     }
     Json::Object(out)
 }
@@ -896,7 +1085,15 @@ pub fn render<'a>(
         let (snapshot, snapshot_facts) = tree.snapshot();
         root = snapshot;
         facts = snapshot_facts;
-        layout(&mut root, (width as f32, height as f32, scale), &mut fs, &mut measure, &Laid::default(), None);
+        layout(
+            &mut root,
+            (width as f32, height as f32, scale),
+            &mut fs,
+            &mut measure,
+            &Laid::default(),
+            &Offsets::new(),
+            None,
+        );
     }
     panics.splice(0..0, std::mem::take(&mut tree.panics));
     let Some(mut painter) = Painter::new(&mut fs, width, height, scale, background) else {
@@ -933,7 +1130,15 @@ fn frame_at(
     let now = tree.runtime().frame_time_ms();
     // The layout of the motion is not kept (the frame is laid out again by the surface), so its scale is not part of
     // it.
-    layout(&mut root, (width as f32, height as f32, 1.0), fs, measure, &Laid::default(), Some((motion, last, now)));
+    layout(
+        &mut root,
+        (width as f32, height as f32, 1.0),
+        fs,
+        measure,
+        &Laid::default(),
+        &Offsets::new(),
+        Some((motion, last, now)),
+    );
     // The motion adds the ghosts of the nodes that leave: their facts are the last ones they had, and the facts of the
     // nodes
     // that are gone from the frame go.
@@ -978,12 +1183,87 @@ mod tests {
 
     #[test]
     fn builtin_labels_are_element_props() {
-        let cases: [(ElementRef, &[&str]); 2] = [(ElementRef::Text, TEXT_LABELS), (ElementRef::Panel, PANEL_LABELS)];
+        let cases: [(ElementRef, &[&str]); 3] =
+            [(ElementRef::Text, TEXT_LABELS), (ElementRef::Panel, PANEL_LABELS), (ElementRef::Window, WINDOW_LABELS)];
         for (element, labels) in cases {
             let names: Vec<&str> = element_props(element).iter().map(|spec| spec.name).collect();
             for label in labels {
                 assert!(names.contains(label), "{element:?} reads `{label}`, which its props table lacks");
             }
         }
+    }
+}
+
+/// The bar of a `Scroll` (ADR 0100, #253): its place and length from the extent of the box.
+#[cfg(test)]
+mod scroll_bar_tests {
+    use super::*;
+
+    const BOX: Bounds = Bounds { x: 10.0, y: 20.0, w: 100.0, h: 200.0 };
+
+    fn scroll(offset: f32, visible: f32, content: f32) -> Scrolled {
+        Scrolled { offset, visible, content }
+    }
+
+    /// The bar at the start, the middle and the end of a vertical box: the track is the box less 2 px at each end, the
+    /// thumb is `visible / content` of it, and its place moves with the offset.
+    #[test]
+    fn a_vertical_bar_sits_at_the_start_the_middle_and_the_end() {
+        let start = bar_rect(BOX, scroll(0.0, 200.0, 400.0), false, 4.0);
+        assert_eq!(start, Some(Bounds { x: 104.0, y: 22.0, w: 4.0, h: 98.0 }));
+        let middle = bar_rect(BOX, scroll(100.0, 200.0, 400.0), false, 4.0);
+        assert_eq!(middle, Some(Bounds { x: 104.0, y: 71.0, w: 4.0, h: 98.0 }));
+        let end = bar_rect(BOX, scroll(200.0, 200.0, 400.0), false, 4.0);
+        assert_eq!(end, Some(Bounds { x: 104.0, y: 120.0, w: 4.0, h: 98.0 }));
+    }
+
+    /// The thumb is at least 24 px long, and its end stops at the end of the track when the offset is the largest.
+    #[test]
+    fn the_thumb_is_at_least_24_px_long() {
+        let end = bar_rect(BOX, scroll(1800.0, 200.0, 2000.0), false, 4.0);
+        assert_eq!(end, Some(Bounds { x: 104.0, y: 194.0, w: 4.0, h: 24.0 }));
+    }
+
+    /// A horizontal bar lies along the bottom edge, with the track along the width.
+    #[test]
+    fn a_horizontal_bar_lies_along_the_bottom_edge() {
+        let start = bar_rect(BOX, scroll(0.0, 100.0, 200.0), true, 4.0);
+        assert_eq!(start, Some(Bounds { x: 12.0, y: 214.0, w: 48.0, h: 4.0 }));
+    }
+
+    /// The bar's width is `bar_width`: a wider bar sits further in from the edge.
+    #[test]
+    fn the_width_of_the_bar_is_bar_width() {
+        let wide = bar_rect(BOX, scroll(0.0, 200.0, 400.0), false, 8.0);
+        assert_eq!(wide, Some(Bounds { x: 100.0, y: 22.0, w: 8.0, h: 98.0 }));
+    }
+
+    /// Nothing to scroll (content not more than the box by 0.5 px), a bar of width 0 and a box too small for a track
+    /// give no bar.
+    #[test]
+    fn there_is_no_bar_without_something_to_scroll_or_with_bar_width_0() {
+        assert_eq!(bar_rect(BOX, scroll(0.0, 200.0, 200.0), false, 4.0), None);
+        assert_eq!(bar_rect(BOX, scroll(0.0, 200.0, 200.5), false, 4.0), None);
+        assert_eq!(bar_rect(BOX, scroll(0.0, 200.0, 400.0), false, 0.0), None);
+        assert_eq!(bar_rect(BOX, scroll(0.0, 3.0, 400.0), false, 4.0), None);
+    }
+}
+
+#[cfg(test)]
+mod field_state_tests {
+    use super::*;
+
+    /// A new `TextField` has the state `cursor` 0 and offset 0; the other kinds have no state (ADR 0101, #254).
+    #[test]
+    fn a_text_field_starts_with_its_state_and_other_kinds_have_none() {
+        let data = |kind| NodeData { kind, look: Look::default(), id: None, handlers: Handlers::default() };
+        let field = Node::new(
+            Arc::from("0"),
+            Arc::new(data(Kind::TextField { text: String::new(), placeholder: String::new(), autofocus: false })),
+            Vec::new(),
+        );
+        assert_eq!(field.field, Some(Field::of("")));
+        let text = Node::new(Arc::from("0"), Arc::new(data(Kind::Text { text: String::new() })), Vec::new());
+        assert_eq!(text.field, None);
     }
 }

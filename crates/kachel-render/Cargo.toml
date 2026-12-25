@@ -17,6 +17,8 @@ kachel-shader = { path = "../kachel-shader" }
 kachel-image = { path = "../kachel-image" }
 # The faces of the project's `fonts/` directory that `font` names (M7-13, ADR 0079): a text draws the face it is given.
 kachel-font = { path = "../kachel-font" }
+# The grapheme clusters of a `TextField`'s text: its caret moves by them (ADR 0101, #254), the version of kachel-font.
+unicode-segmentation = "1.14"
 # The Vulkan loader is opened before wgpu, to report a missing library as E0030 (ADR 0065).
 libloading = "0.8"
 

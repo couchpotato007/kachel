@@ -1,4 +1,4 @@
-kachel/shell: The surfaces of a shell: bars on the outputs, anchored to an edge, and backgrounds behind the windows.
+kachel/shell: The surfaces of a shell: bars on the outputs, anchored to an edge, backgrounds behind the windows, and windows of its own.
 `Anchor` is a prelude enum: `Top` or `Bottom`.
 
 type Options = {output: string, anchor: Anchor, height: Length}
@@ -14,6 +14,11 @@ fn background(opts: {output: string}, root: Element): ()
   bars, reserves no space and takes no keyboard. An output that is not known gives a warning (W0007), a second background
   of an output too (W0020), and neither is opened. Its root is built in a scope of its own. Not allowed in a binding or
   `derived` value (E0510).
+
+fn window(root: Element): ()
+  An action: shows the `Window`s that `root` renders. `root` has no surface of its own and belongs to no output, so its windows
+  stay when an output disappears; a package `state` that it reads opens and closes them. What it renders outside a `Window` is not
+  shown. Call it in `main`: in `each_output` it would close with the output. Not allowed in a binding or `derived` value (E0510).
 
 fn each_output(f: fn(niri.Output) -> ()): ()
   An action: calls `f` for every output, and again whenever an output appears. A surface opened during a call for an

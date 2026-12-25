@@ -2,6 +2,7 @@
 
 Date: 2026-12-21 · Status: proposed (decided by Claude, for review). Implements #115 (M5-08) of the motion and panels work
 (#106). Builds on the element props of SPEC 10.1, the node identities of ADR 0069 and the inspector of ADR 0031.
+Extended by ADR 0101 (Tab, `focused`, key repeat).
 
 ## Context
 A shell cannot react to a key: nothing can be closed with Escape, and a panel cannot move a selection with the arrows.

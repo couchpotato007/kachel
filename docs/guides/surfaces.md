@@ -156,16 +156,148 @@ component Panel()
 end
 ```
 
-- Focus: a click sets the focused node to its nearest ancestor-or-self with `on_key`, or to the surface root when none has
-  one. A key starts at the focused node and bubbles up through its ancestors, and each `on_key` on the way is called until
-  one returns `true`. With nothing focused a key starts at the surface's root element.
+- Focus: a click sets the focused node to its nearest ancestor-or-self that has `on_key` or that Tab reaches, or to the
+  surface root when there is none. A key starts at the focused node and bubbles up through its ancestors, and each
+  `on_key` on the way is called until one returns `true`. With nothing focused a key starts at the surface's root element.
 - A panic in a handler stops the bubble and undoes its state writes, as a click does. A leaving node gets no key.
-- There is no text field, no Tab traversal and no IME. `kachel inspect key` sends a key headless (see the inspector guide).
+- There is no IME. A focused `TextField` takes the keys it edits before any `on_key` (see Text fields). Tab moves the focus
+  (see Focus below), and the arrows, Page Up and Down, Home and End scroll a `Scroll` (see Scrolling). `kachel inspect key`
+  sends a key headless (see the inspector guide).
 - Keys on Wayland need keyboard focus, which the compositor gives (#116, ADR 0032 amendment). A bar never has it, so its
   `on_key` gets no keys there. A panel has it by its `keyboard` mode: `Exclusive` at once while open, `OnDemand` after a
   click into it, `Never` not at all. A popup has no keyboard focus of its own: a key of its parent goes to the popup that
   grabs (see Popups), so a menu that takes keys sits in a panel with `keyboard` `OnDemand` or `Exclusive`, not in a bar. The
-  focused surface gets the keys as the keyboard sends them: the layout of the user's keymap, no key repeat (M5).
+  focused surface gets the keys as the keyboard sends them: the layout of the user's keymap. A held key repeats at the
+  compositor's rate (#251); a repeat reaches `on_key` and moves Tab, but neither clicks nor dismisses.
+
+## Focus
+
+Tab and Shift+Tab move the focus from one element to the next or the previous one of the surface, in the order of the tree,
+and wrap around. They stop at every element with `on_click` and at every `TextField`; `focusable = false` takes one out, and
+`focusable = true` puts one without `on_click` in. A key goes to the `on_key` handlers first. When none takes it, Tab moves the focus, and Enter or
+Space clicks the focused element when it has `on_click`. The block `focused = { ... }` gives the look while the focus is shown: it is shown
+after Tab, Enter or Space, and a press with the pointer hides it.
+
+```kachel check
+component Form()
+  state picked = ""
+  Column {
+    Text { text = "first", on_click = fn() picked = "first" end },
+    Text { text = "second", focusable = true, focused = { color = #ffffff } },
+    Text { text = "not a stop", on_click = fn() picked = "x" end, focusable = false },
+  }
+end
+```
+
+## Text fields
+
+A `TextField` is one line of text that the user edits. The text belongs to the program: `text` is what it shows, and each
+edit comes out through `on_change` as the whole new text, so the program keeps it, limits it or sets it again. The cursor
+and the offset of the text are kept by the render side (ADR 0101, #254).
+
+```kachel check
+component Search()
+  state query = ""
+  state submitted = ""
+  Column {
+    padding = 8px, gap = 8px,
+    TextField {
+      id = "search", text = query, placeholder = "Search", width = 200px, autofocus = true,
+      on_change = fn(t) query = t end,
+      on_submit = fn(t) submitted = t end,
+    },
+    Text { text = "submitted: {submitted}" },
+  }
+end
+```
+
+- The keys a focused field takes come before any `on_key`, its own too: text (without Ctrl, Alt or Super), BackSpace and
+  Delete, Left and Right, Home and End; with Ctrl, BackSpace, Delete, Left and Right work by word. Return goes to `on_submit`
+  when there is one. The others bubble as for any element: Escape, Up, Down, Page Up and Down, Tab, a Return without
+  `on_submit`, keys with Alt or Super, and unknown Ctrl keys. So the Escape of a window still closes it.
+- Each edit is shown at once and answered by `on_change`; the keys that follow wait for the answer, so no edit is lost. When the
+  program sets another text, the field shows it. The cursor stays before the text that stood behind it when the new text still
+  ends with that; else it keeps its place, or goes to the end of a shorter text.
+- A press on a field focuses it and puts the cursor at the nearest place in the text. It never clicks the element above it. Tab
+  moves the focus into a field with the cursor at the end, and a field is a stop of Tab unless `focusable = false`.
+- `autofocus = true` gives the focus to a field that appears new in the shown tree, with the cursor at the end. A hot reload
+  that keeps the field does not count as new. Of several new fields, the first in tree order gets it.
+- `placeholder` shows while the text is empty, in `placeholder_color` (default: `color` at half its alpha). `cursor_color` is the
+  colour of the cursor (default: `color`). The cursor is a 1 px line; it does not blink, and it shows only while the field has
+  the focus. `focused = { ... }` gives the look while the focus shows, as for other elements.
+- A field is one line of its font plus its padding, also in a column that is too low for it (a `height` or `min_height`
+  of its own changes that). It is 200 px wide when nothing else gives a width (`width`, or `align_self = Stretch` in a
+  column). A longer text is cut at the padding, with no ellipsis; the field moves the text so that the cursor stays in
+  view.
+- Dead keys are composed by xkb; the compose table depends on the locale of the process.
+- A field in a bar gets no keys on Wayland, as an `on_key` in a bar does not (see Keyboard above).
+- Selection: Shift with Left, Right, Home or End selects, Ctrl+A selects the whole text, a drag with the mouse selects,
+  and a double click selects a word (a press on a space selects the space). Left and Right without Shift go to the start
+  or the end of a selection. Typing, a paste, BackSpace and Delete replace or remove the selection. The selection is
+  drawn in `selection_color` (default: `color` at 30 % of its alpha), and only while the field has the focus.
+- Clipboard: Ctrl+C copies the selection, Ctrl+X cuts it, Ctrl+V pastes at the cursor. The field takes these keys before
+  any `on_key`, also with nothing selected. On a display the clipboard is the user's, through Wayland. A pasted text
+  becomes one line: line breaks and tabs become spaces, and it ends after 10,000 characters. A paste takes a moment, and the keys of its window wait for it.
+  A paste is one change for `on_change`.
+- The inspector types a text into the focused field (the inspector guide). It reads and sets the clipboard of a headless
+  run.
+
+## Scrolling
+
+`Scroll` shows a part of its children along one axis: vertical by default, or a row with `horizontal = true`. Its
+children lie along the axis as in a `Column` (or a `Row`), and they do not shrink along it. Bound its size with a
+`height` or `max_height` (or a `width`): without a bound it is as long as its content. What lies outside its box is cut
+off and takes no pointer input.
+
+```kachel check
+component Feed({items = ["a", "b", "c", "d", "e", "f"]})
+  Scroll { max_height = 120px, padding = 8px, gap = 4px, paint = [Fill(#1e293bff)],
+    for item in items key item do
+      Text { text = item },
+    end,
+  }
+end
+```
+
+- The wheel and the touchpad move it. One notch of the wheel is 48 px; a touchpad moves by its own pixels.
+- A wheel event goes to the innermost `Scroll` under the pointer that can still move in that direction. When it is at
+  its end, the next `Scroll` outside takes the event. A vertical wheel (`dy`) moves a vertical `Scroll`; a horizontal
+  `Scroll` takes `dy` only where no vertical one is under the pointer, and a horizontal wheel (`dx`) moves a horizontal
+  one.
+- The offset is kept by the render side, not by the program: the program cannot read it. It moves while a handler is
+  busy, and a hot reload keeps it. A `Scroll` that leaves keeps its offset until it is gone; one that comes back later
+  starts at 0.
+- A click needs its release inside the visible part of every `Scroll` above the node.
+- The inspector moves it with `scroll` (the inspector guide), and the scene node of a `Scroll` carries `scroll`.
+
+The bar is the thumb of the content, drawn at the end edge of the box (the bottom edge of a horizontal one), 2 px in from
+its edges. It shows only when the content is longer than the box. `bar_width` is its width (default 4px), and
+`bar_color` its colour (default: the inherited `color` at 40 % of its alpha). `bar_width = 0px` hides it. Both glide
+with `~` and may stand in blocks, such as `hover`. The thumb is at least 24 px long.
+
+```kachel check
+component Thumbs()
+  Scroll { max_height = 120px, bar_width = 6px, bar_color = #38bdf8ff, paint = [Fill(#1e293bff)],
+    hover = { bar_width = 10px },
+    for item in ["a", "b", "c", "d", "e", "f"] key item do
+      Text { text = item },
+    end,
+  }
+end
+```
+
+- A press on the thumb drags the bar: the offset follows the pointer, also outside the surface, until the release. That
+  press clicks nothing, calls no `on_drag` and keeps the focus. A press beside the thumb goes to the content as before.
+  A thumb that a sibling covers, or that an outer `Scroll` cuts off, takes no press.
+- The keys scroll when no `on_key` takes them and no Ctrl, Alt, Super or Shift is down. The arrows move 48 px along
+  their axis (Up and Down a vertical `Scroll`, Left and Right a horizontal one), Page Up and Page Down 90 % of the
+  visible part, and Home and End go to the ends. A repeat scrolls too. The `Scroll` that takes a key is the innermost one
+  above the focus that can still move that way; without a focus, or with a focus in no `Scroll`, the first one in tree
+  order that can. A leaving `Scroll` takes no key.
+- A key that an `on_key` is in the way of waits for its answer, as Tab does: it scrolls when the handler does not take
+  it. A handler that takes the key, or panics, leaves the place as it is.
+- A focus that Tab moves is scrolled into view: each `Scroll` above it moves by the least way that shows the whole
+  element, innermost first. An element longer than the visible part is shown from its start. A click does not scroll.
 
 ## Popups
 
@@ -292,6 +424,87 @@ end
 The text opens the panel at the top right. Escape closes it, and so does a press on the text or on any other surface of
 the shell, or the keyboard focus leaving the panel (`on_dismiss`, #125). The sample shell's calendar
 (`examples/bar/calendar.kl`) is the same kind of panel: a grid of the month, closed the same way.
+
+## Windows
+
+`Window { ... }` (ADR 0099) shows its children in an ordinary window, which the compositor places, moves and resizes like that
+of any other program. It is open while it is rendered, as a panel is, and several can be open. A window below a bar closes with
+its bar. Use a panel for what belongs to the bar, and a window for what the user works in for a while.
+
+```kachel check
+component Notes()
+  state open = false
+  Row {
+    Text { text = "notes", on_click = fn() open = true end },
+    if open then
+      Window { title = "Notes", app_id = "my-shell.notes", width = 480px, height = 320px, min_width = 240px,
+        padding = 12px, paint = [Fill(#1e293b)],
+        on_close = fn() open = false end,
+        Text { text = "close me like any window" },
+      },
+    end,
+  }
+end
+```
+
+A window that is not part of a bar goes into `main` with `shell.window`. Its element has no surface of its own and belongs to no
+output: a package `state` opens and closes the windows that it renders, and any bar can change that state.
+
+```kachel check
+import "kachel/shell"
+
+state open = false
+
+component Bar({output})
+  Row { Text { text = "settings", on_click = fn() open = true end } }
+end
+
+component Windows()
+  Column {
+    if open then
+      Window { title = "Settings", width = 480px, height = 320px, on_close = fn() open = false end,
+        Text { text = "one window, whichever bar opened it" },
+      },
+    end,
+  }
+end
+
+pub fn main()
+  shell.window(Windows {})
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 30px}, Bar { output = o.name }) end)
+end
+```
+
+| | `Window` in a bar | `Window` in `shell.window` |
+|---|---|---|
+| The state that opens it | the component's own | a package `state` |
+| A click on each of two bars | opens two windows | opens one |
+| The output goes away | the window closes with the bar | the window stays, also without any output |
+
+What `shell.window` renders outside a `Window` is not shown, and neither is a popup there or a panel in one of its windows (W0014).
+The element keeps the run going as a bar does, also while no window is open. Call it in `main`: in `each_output` its windows would
+close with the output.
+
+- A hot reload keeps an open window: its surface, its size, its name and its state. The new program's window with the same `app_id`
+  takes it over, the one at the same place in the tree first. A window that the new program does not render closes.
+- `on_close` (`fn()`) is required (E0305): it runs when the compositor asks the window to close (its key, a close button), and
+  nothing else happens. The window goes when the program no longer renders it, so a handler that changes no state keeps it open.
+- `title` is what the compositor shows (empty by default), `app_id` what its window rules match (`kachel` by default). A change of
+  one of them, or of the smallest size, reaches the open window.
+- `width` and `height` are its **first** size, read when it opens; without one the window is as large as its content. After that
+  the compositor decides, and the children are laid out in the size it gives: use `grow` and `align_self = Stretch` on them.
+  `min_width` and `min_height` are the smallest size asked of the compositor, which may still give a smaller one.
+- The other props are those of a `Panel` without `position`, `margin`, `keyboard`, `exclusive_zone`, `on_dismiss`, `max_width`
+  and `max_height`. The children stack as in a `Box`. A window without a `paint` is see-through.
+- A window is never dismissed: a press outside does nothing to it, and neither does Escape, unless an `on_key` handles it.
+- A `Popup` in a window works as in a bar. Kachel draws no title bar, and there are no modal windows.
+- A window is part of the shell's program: a panic in a handler is undone and reported as everywhere, but a handler that never
+  returns stops the bar too.
+- Each window is named `window-N`, counted from 1 per run. Its scene has `kind` `window`, `parent`, `output`, `title`, `app_id`
+  and `min_size`; the parent of a window of `shell.window` is its element, `host-N` with `kind` `host`, and its `output` is null. It
+  has no position, which a compositor tells nobody. The inspector's `window` asks it to close and resizes it.
+- On Wayland it is an `xdg_toplevel`. niri and sway tile it like any window: to have it float at its first size, match its app id in a
+  window rule (niri: `window-rule { match app-id="^my-shell.notes$"; open-floating true }`).
 
 The sample shell `examples/bar` (a bar per output with workspaces and a clock) is the reference for a shell project;
 `kachel check examples/bar` is clean.

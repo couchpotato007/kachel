@@ -57,6 +57,43 @@ component DragDemo()
   }
 end
 
+-- The window demo (M12, ADR 0099): a click on the small square opens an ordinary window, which the compositor sizes and moves. It
+-- closes by the compositor's own close command, by Escape, or by a second click on the square. Its text field takes the typed
+-- keys and shows a greeting; Escape bubbles from the field and still closes the window.
+component WindowDemo()
+  state open = false
+  state name = ""
+  Box {
+    id = "window-demo", width = 16px, height = 16px, radius = 4px, paint = [Fill(theme.colors.button)] ~ theme.glide,
+    hover = { paint = [Fill(color.lighter(theme.colors.button, 0.12))] },
+    on_click = fn() open = not open end,
+    if open then
+      Window {
+        id = "demo-window", title = "Kachel window", app_id = "kachel.demo", width = 360px, height = 200px, min_width = 200px, min_height = 100px,
+        paint = [Fill(theme.colors.card)] ~ theme.glide,
+        on_close = fn() open = false end,
+        on_key = fn(k)
+          if k.name == "Escape" then open = false end
+          k.name == "Escape"
+        end,
+        Column {
+          grow = 1, align_self = Stretch, justify = Center, align = Center, gap = 12px,
+          Text { id = "demo-time", text = time.format(time.now(1s), "%H:%M:%S"), size = 32px, color = theme.colors.text ~ theme.glide },
+          TextField {
+            id = "demo-name", autofocus = true, placeholder = "Your name", text = name, width = 200px, padding = 8px, radius = 6px,
+            on_change = fn(t) name = t end,
+            color = theme.colors.text, cursor_color = theme.colors.accent,
+            selection_color = color.opacity(theme.colors.accent, 0.35),
+            paint = [Fill(theme.colors.button)] ~ theme.glide,
+            focused = { paint = [Fill(color.lighter(theme.colors.button, 0.12))] },
+          },
+          Text { id = "demo-greeting", text = if name == "" then "" else "Hello, {name}!" end, color = theme.colors.text },
+        },
+      },
+    end,
+  }
+end
+
 -- The workspaces of one output as buttons.
 component Workspaces({output})
   Row {
@@ -80,10 +117,10 @@ component Workspaces({output})
     for m in niri.monitors key m.name do
       Text { id = "monitor-{m.name}", text = m.name, size = 12px, color = theme.colors.text ~ theme.glide,
         opacity = if option.is_some(m.output) then 1.0 else 0.4 end ~ Ease(300ms),
-        on_click = fn() edit(output, m.name) end },
+        on_click = fn() edit(m.name) end },
     end,
-    if editor_output == Some(output) then Arrange {} end,
     DragDemo {},
+    WindowDemo {},
   }
 end
 
@@ -183,7 +220,6 @@ end
 -- The bar of one output: workspaces on the left, the clock on the right. Its gradient has a faint gloss over it, the
 -- Kachel function `highlight` (ADR 0079, ADR 0083), which brightens under the pointer (M7-07).
 component Bar({output})
-  state picking = false
   Row {
     padding = 4px, justify = Between, align = Center,
     paint = [Gradient(ToRight, [theme.colors.ground, theme.colors.ground_end]),
@@ -192,7 +228,6 @@ component Bar({output})
     Row {
       gap = 6px, align = Center,
       ThemeButton { id = "wallpaper", label = "Wallpaper", on_press = fn() picking = not picking end },
-      if picking then Picker { close = fn() picking = false end } end,
       ThemeButton { id = "theme-source", label = if theme.source == theme.Catppuccin then "Catppuccin" else "Material" end, on_press = theme.next_source },
       ThemeButton { id = "theme-dark", label = if theme.dark then "Dark" else "Light" end, on_press = theme.toggle_dark },
       Clock {},

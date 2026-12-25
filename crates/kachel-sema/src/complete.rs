@@ -37,7 +37,7 @@ impl Completion {
 }
 
 /// The built-in elements (SPEC 10.1).
-const ELEMENTS: [&str; 6] = ["Text", "Row", "Column", "Box", "Popup", "Panel"];
+const ELEMENTS: [&str; 9] = ["Text", "TextField", "Row", "Column", "Box", "Scroll", "Popup", "Panel", "Window"];
 /// The built-in types.
 const TYPES: [&str; 15] = [
     "int", "float", "bool", "string", "Length", "Duration", "Color", "Vec2", "Vec3", "Vec4", "Regex", "Time",
@@ -252,7 +252,7 @@ impl Query<'_> {
         let mut props: Vec<Completion> = self.props(element).into_iter().map(|(prop, _)| prop).collect();
         props.retain(|p| !set.contains(p.name.as_str()) && !(modifier && NOT_IN_BLOCK.contains(&p.name.as_str())));
         props.sort_by_key(|p| !p.required);
-        (props, !modifier && !matches!(element, ElementRef::Component(_) | ElementRef::Text))
+        (props, !modifier && !matches!(element, ElementRef::Component(_) | ElementRef::Text | ElementRef::TextField))
     }
 
     /// The props of an element in the order of their declaration, each with its type.

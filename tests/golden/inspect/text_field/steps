@@ -1,0 +1,90 @@
+# Tab focuses the first field: the `fixed` one is no stop of Tab (focusable = false), but the first field is. Nothing takes Tab.
+tab_first: inspect --socket {socket} --json key surface=bar-HEADLESS-1 key=Tab
+first_tree: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+# Letters are typed into the field, each one answered by `on_change`; the Box above gets none of them.
+type_a: inspect --socket {socket} --json key surface=bar-HEADLESS-1 key=a text=a
+type_b: inspect --socket {socket} --json key surface=bar-HEADLESS-1 key=b text=b
+type_c: inspect --socket {socket} --json key surface=bar-HEADLESS-1 key=c text=c
+abc_tree: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+# Left moves the cursor one cluster, BackSpace removes the cluster before it, Delete the one after it.
+left: inspect --socket {socket} --json key surface=bar-HEADLESS-1 key=Left
+backspace: inspect --socket {socket} --json key surface=bar-HEADLESS-1 key=BackSpace
+delete: inspect --socket {socket} --json key surface=bar-HEADLESS-1 key=Delete
+delete_tree: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+# Ctrl+Left moves to the start of the word before the cursor; a letter goes in at the cursor.
+ctrl_left: inspect --socket {socket} --json key surface=bar-HEADLESS-1 key=Left mods=ctrl
+letter_middle: inspect --socket {socket} --json key surface=bar-HEADLESS-1 key=x text=x
+middle_tree: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+# End moves the cursor to the end.
+end: inspect --socket {socket} --json key surface=bar-HEADLESS-1 key=End
+end_tree: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+# Escape, Up and Ctrl+k are not taken by the field: the Box gets them.
+escape: inspect --socket {socket} --json key surface=bar-HEADLESS-1 key=Escape
+up: inspect --socket {socket} --json key surface=bar-HEADLESS-1 key=Up
+ctrl_k: inspect --socket {socket} --json key surface=bar-HEADLESS-1 key=k mods=ctrl
+# Return in `first`, which has no on_submit, is not taken by the field: the Box gets it.
+return_first: inspect --socket {socket} --json key surface=bar-HEADLESS-1 key=Return
+keys_tree: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+# Tab skips `fixed` and moves to `second`, which has an on_submit: its Return hands the text to the program.
+tab_second: inspect --socket {socket} --json key surface=bar-HEADLESS-1 key=Tab
+type_q: inspect --socket {socket} --json key surface=bar-HEADLESS-1 key=q text=q
+return_second: inspect --socket {socket} --json key surface=bar-HEADLESS-1 key=Return
+second_tree: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+# Shift+Tab goes back to `first`; Left there moves the cursor to 2, and a click on `set` sets the text of `first` by the
+# program: the cursor stays before the text that stood behind it, and `on_change` is not called.
+back_first: inspect --socket {socket} --json key surface=bar-HEADLESS-1 key=Tab mods=shift
+left_before_set: inspect --socket {socket} --json key surface=bar-HEADLESS-1 key=Left
+before_set: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+click_set: inspect --socket {socket} --json click surface=bar-HEADLESS-1 node=#setter
+after_set: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+# A click on `first` at the centre of its box puts the cursor behind the short text, and the field takes the next key.
+click_first: inspect --socket {socket} --json click surface=bar-HEADLESS-1 node=#first
+type_y: inspect --socket {socket} --json key surface=bar-HEADLESS-1 key=y text=y
+first_clicked_tree: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+# A click on `fixed` focuses it although it is no stop of Tab: the next key goes to it, and to no other field.
+click_fixed: inspect --socket {socket} --json click surface=bar-HEADLESS-1 node=#fixed
+type_x: inspect --socket {socket} --json key surface=bar-HEADLESS-1 key=x text=x
+# A click on `opener` shows `late`, a field with `autofocus`: it takes the focus at once, so the next key goes to it.
+click_opener: inspect --socket {socket} --json click surface=bar-HEADLESS-1 node=#opener
+type_q_late: inspect --socket {socket} --json key surface=bar-HEADLESS-1 key=q text=q
+late_tree: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+# `type` types `Grüße` into `late`, which has the focus since its click: five clusters, each one a key press that `on_change` answers.
+type_grusse: inspect --socket {socket} --json type surface=bar-HEADLESS-1 text=Grüße
+# `text=5` is the string `5`, not a number: the CLI sends it as text, and the field takes it as one more cluster.
+type_five: inspect --socket {socket} --json type surface=bar-HEADLESS-1 text=5
+late_typed_tree: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+# Shift+Left twice selects the last two clusters of `qGrüße5`: the anchor stays at the end, and the cursor moves back.
+shift_left_1: inspect --socket {socket} --json key surface=bar-HEADLESS-1 key=Left mods=shift
+shift_left_2: inspect --socket {socket} --json key surface=bar-HEADLESS-1 key=Left mods=shift
+selected_tree: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+# A letter typed over the selection replaces it in one change, and nothing stays selected.
+type_z: inspect --socket {socket} --json key surface=bar-HEADLESS-1 key=z text=z
+replaced_tree: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+# Ctrl+A selects the whole text, and BackSpace removes the selection: the field is empty, with the cursor at its start.
+select_all: inspect --socket {socket} --json key surface=bar-HEADLESS-1 key=a mods=ctrl
+select_all_tree: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+backspace_all: inspect --socket {socket} --json key surface=bar-HEADLESS-1 key=BackSpace
+empty_tree: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+# The clipboard is set to `one-two`; Ctrl+V pastes it at the cursor of `late`, which is empty, as one change.
+clipboard_set: inspect --socket {socket} --json clipboard.set text=one-two
+paste: inspect --socket {socket} --json key surface=bar-HEADLESS-1 key=v mods=ctrl
+paste_tree: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+# Ctrl+A selects the text, Ctrl+X copies it to the clipboard and removes it; `clipboard.get` reads the clipboard.
+cut_all: inspect --socket {socket} --json key surface=bar-HEADLESS-1 key=a mods=ctrl
+cut: inspect --socket {socket} --json key surface=bar-HEADLESS-1 key=x mods=ctrl
+cut_tree: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+clipboard_get: inspect --socket {socket} --json clipboard.get
+# A click on `setter` takes the focus: it is a stop, but no field. `type` is refused before any key is sent.
+click_setter: inspect --socket {socket} --json click surface=bar-HEADLESS-1 node=#setter
+refused_type: ! inspect --socket {socket} --json type surface=bar-HEADLESS-1 text=x
+# A click on `late` focuses it, and `type` writes `one-two` into it: the cursor is at the end, after seven clusters.
+click_late_words: inspect --socket {socket} --json click surface=bar-HEADLESS-1 node=#late
+type_late: inspect --socket {socket} --json type surface=bar-HEADLESS-1 text=one-two
+# A press at the centre of `late` lies behind the text: the cursor goes to the end. A drag to the far left selects all.
+drag_down: inspect --socket {socket} --json pointer surface=bar-HEADLESS-1 action=down node=#late
+drag_left: inspect --socket {socket} --json pointer surface=bar-HEADLESS-1 action=move x=-500 y=10
+drag_tree: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+drag_up: inspect --socket {socket} --json pointer surface=bar-HEADLESS-1 action=up
+# The release ends the drag: a move to the right after it changes neither the cursor nor the selection.
+after_up: inspect --socket {socket} --json pointer surface=bar-HEADLESS-1 action=move x=5000 y=10
+after_up_tree: inspect --socket {socket} --json tree surface=bar-HEADLESS-1

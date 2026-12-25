@@ -94,6 +94,11 @@ const LABELS: &[&str] = &[
     "max_width",
     "max_height",
     "radius",
+    "bar_width",
+    "bar_color",
+    "placeholder_color",
+    "cursor_color",
+    "selection_color",
     "size",
     "weight",
     "font",
@@ -108,9 +113,10 @@ const LABELS: &[&str] = &[
     "effect",
 ];
 
-/// The block props of an element: a `hover`, `pressed`, `starting` or `exiting` block (ADR 0076).
-const BLOCKS: [(&str, ModifierKind); 4] = [
+/// The block props of an element: a `hover`, `focused`, `pressed`, `starting` or `exiting` block (ADR 0076, #251).
+const BLOCKS: [(&str, ModifierKind); 5] = [
     ("hover", ModifierKind::Hover),
+    ("focused", ModifierKind::Focused),
     ("pressed", ModifierKind::Pressed),
     ("starting", ModifierKind::Starting),
     ("exiting", ModifierKind::Exiting),
@@ -193,6 +199,8 @@ fn drivers(props: &[(Rc<str>, Owned)]) -> Vec<(Site, Driver)> {
 fn motion_site(rest: &str) -> Option<Site> {
     let (modifier, name) = if let Some(name) = rest.strip_prefix("hover:") {
         (Some(ModifierKind::Hover), name)
+    } else if let Some(name) = rest.strip_prefix("focused:") {
+        (Some(ModifierKind::Focused), name)
     } else if let Some(name) = rest.strip_prefix("pressed:") {
         (Some(ModifierKind::Pressed), name)
     } else if let Some(name) = rest.strip_prefix("starting:") {
@@ -304,7 +312,10 @@ mod tests {
             ElementRef::Box,
             ElementRef::Popup,
             ElementRef::Panel,
+            ElementRef::Window,
             ElementRef::Text,
+            ElementRef::Scroll,
+            ElementRef::TextField,
         ]
         .into_iter()
         .flat_map(|element| element_props(element).iter().map(|spec| spec.name))

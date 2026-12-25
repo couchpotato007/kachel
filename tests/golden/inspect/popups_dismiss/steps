@@ -1,6 +1,8 @@
 # Band 0: Escape. The menu's popup has no handler for Escape, so Escape dismisses it.
 b0_open: inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/0/0/0
 b0_open_tree: inspect --socket {socket} --json tree
+# A repeat of Escape neither dismisses the grabbing menu nor reaches its handlers: the menu stays open (#251).
+b0_repeat_escape: inspect --socket {socket} --json key surface=popup-1 key=Escape repeat=true
 b0_escape: inspect --socket {socket} --json key surface=popup-1 key=Escape
 b0_closed: inspect --socket {socket} --json tree
 # The keep popup's box handles Escape, so Escape keeps it open.

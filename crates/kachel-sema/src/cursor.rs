@@ -5,7 +5,7 @@ use kachel_syntax::{lex, Kind, Token};
 use std::collections::HashSet;
 
 /// The props that hold a modifier block.
-pub(crate) const MODIFIERS: [&str; 4] = ["hover", "pressed", "starting", "exiting"];
+pub(crate) const MODIFIERS: [&str; 5] = ["hover", "focused", "pressed", "starting", "exiting"];
 /// The keywords that start an item.
 pub(crate) const ITEM_KEYWORDS: [&str; 11] =
     ["fn", "component", "let", "state", "derived", "enum", "type", "pub", "local", "import", "test"];

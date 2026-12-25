@@ -1,0 +1,38 @@
+# The element of `shell.window` is a host: in the tree, with no size and no picture. The window of the state is not open yet.
+step:rest . surfaces.host-1.kind = "host"
+step:rest . surfaces.host-1.size = absent
+step:rest #unseen props.text = "in the tree, but not on the screen"
+step:rest . surfaces.window-2 = absent
+
+# The element of the second `shell.window` is a `Window` itself: its handler keeps it open.
+step:rest . surfaces.window-1.parent = "host-2"
+step:rest . surfaces.window-1.title = "Direct"
+step:closed . surfaces.window-1.title = "Direct"
+
+# The package state opens the window. It belongs to the host and to no output.
+step:opened . surfaces.window-2.kind = "window"
+step:opened . surfaces.window-2.parent = "host-1"
+step:opened . surfaces.window-2.output = null
+step:opened . surfaces.window-2.size = {"w": 200, "h": 100}
+
+# A popup outside a window and a panel are not shown (W0014 on stderr).
+step:opened . surfaces.popup-1 = absent
+step:opened . surfaces.panel-1 = absent
+
+# The only output goes: its bar closes, and the window stays with its size and its state.
+step:unplugged_tree . surfaces.bar-DP-1 = absent
+step:unplugged_tree . surfaces.window-2.size = {"w": 320, "h": 240}
+step:unplugged_window #count props.text = "1"
+
+# Without any output it takes clicks and opens its popups, below the 40 x 20 px box.
+step:alone_window #count props.text = "2"
+step:alone_tree . surfaces.popup-1.parent = "window-2"
+
+# The output comes back: the bar opens again, and the window is the same one.
+step:replugged_tree . surfaces.bar-DP-1.kind = "bar"
+step:replugged_tree . surfaces.window-2.size = {"w": 320, "h": 240}
+step:replugged_window #count props.text = "2"
+
+# The window goes with the state; the host stays.
+step:closed . surfaces.window-2 = absent
+step:closed . surfaces.host-1.kind = "host"

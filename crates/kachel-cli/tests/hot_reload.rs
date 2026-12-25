@@ -663,6 +663,226 @@ fn a_bar_is_reused_across_a_reload(backend: &str) {
     assert!(shell.frames() > before, "the bar was reopened: its frame count went on from {before}");
 }
 
+/// A bar whose root is a `Scroll` of 40 px with `boxes` boxes of 30 px in `colour`: the content is 30 px times `boxes` long.
+fn scroll_bar(boxes: usize, colour: &str) -> String {
+    let items: String = (0..boxes)
+        .map(|_| format!("      Box {{ width = 100px, height = 30px, paint = [Fill({colour})] }},\n"))
+        .collect();
+    format!(
+        r#"import "kachel/shell"
+
+component Bar()
+  Scroll {{ width = 100px, height = 40px,
+{items}  }}
+end
+
+pub fn main()
+  shell.bar({{output = "HEADLESS-1", anchor = Top, height = 40px}}, Bar {{}})
+end
+"#
+    )
+}
+
+/// The `scroll` of the first node of `node` that has one, in the order of the children (ADR 0100): its extent and offset.
+fn find_scroll(node: &Json) -> Json {
+    if let Some(scroll) = node.get("scroll") {
+        return scroll.clone();
+    }
+    let children = node["children"].as_array().map_or(&[][..], Vec::as_slice);
+    children.iter().map(find_scroll).find(|scroll| !scroll.is_null()).unwrap_or(Json::Null)
+}
+
+/// A scroll keeps its offset across a reload (ADR 0100, point 10): the offset of the `Scroll` of the bar stays with the same
+/// content, and is limited again when the new content is shorter.
+fn a_scroll_keeps_its_offset_across_a_reload_and_is_limited_by_shorter_content(backend: &str) {
+    let dir = scratch("scroll_reload", backend);
+    let shell = Shell::start(&dir, &scroll_bar(6, "#38bdf8ff"), backend);
+    // Six boxes are 180 px long and the view 40 px: the offset is limited to 140 px, and 60 px are asked.
+    let moved = shell.call("scroll", json!({"surface": "bar-HEADLESS-1", "x": 10, "y": 10, "dy": 60}));
+    assert_eq!(moved["scrolled"]["offset"], json!(60.0), "{backend}: the wheel moved the scroll: {moved}");
+
+    shell.reload_after(&scroll_bar(6, "#22c55eff"));
+    let offset = |shell: &Shell| {
+        let tree = shell.call("tree", json!({}));
+        find_scroll(&tree["surfaces"]["bar-HEADLESS-1"]["root"])["offset"].clone()
+    };
+    assert_eq!(offset(&shell), json!(60.0), "{backend}: the same content keeps the offset");
+
+    // Three boxes are 90 px long: the offset is limited to 50 px by the new layout.
+    shell.reload_after(&scroll_bar(3, "#22c55eff"));
+    assert_eq!(offset(&shell), json!(50.0), "{backend}: shorter content limits the offset");
+}
+
+/// A bar with a `TextField` whose text is the state `name`, `width` px wide.
+fn field_bar(width: usize) -> String {
+    let body = format!(
+        r#"component Bar()
+  state name = ""
+  TextField {{ text = name, width = {width}px, on_change = fn(t) name = t end }}
+end
+"#
+    );
+    bar_in_main(&body, "", "Bar {}")
+}
+
+/// A `TextField` keeps its text and its cursor across a reload, and takes keys again after it (ADR 0101, point 3).
+fn a_text_field_keeps_its_cursor_across_a_reload(backend: &str) {
+    let dir = scratch("field_reload", backend);
+    let shell = Shell::start(&dir, &field_bar(200), backend);
+    let key = |key: &str, text: &str| shell.call("key", json!({"surface": "bar-HEADLESS-1", "key": key, "text": text}));
+    let field = || shell.call("tree", json!({}))["surfaces"]["bar-HEADLESS-1"]["root"].to_string();
+    key("Tab", "");
+    for letter in ["a", "b", "c"] {
+        key(letter, letter);
+    }
+    key("Left", "");
+    let before = field();
+    assert!(before.contains(r#""cursor":2"#) && before.contains(r#""text":"abc""#), "{backend}: {before}");
+
+    shell.reload_after(&field_bar(160));
+    let after = field();
+    assert!(after.contains(r#""cursor":2"#) && after.contains(r#""text":"abc""#), "{backend}: {after}");
+
+    // Tab puts the cursor at the end, and the next letter goes to the new program.
+    key("Tab", "");
+    key("d", "d");
+    let typed = field();
+    assert!(typed.contains(r#""cursor":4"#) && typed.contains(r#""text":"abcd""#), "{backend}: {typed}");
+}
+
+/// The bar of `field_bar`, whose field has `autofocus` (ADR 0101, point 8).
+fn autofocus_field_bar(width: usize) -> String {
+    let body = format!(
+        r#"component Bar()
+  state name = ""
+  TextField {{ text = name, width = {width}px, autofocus = true, on_change = fn(t) name = t end }}
+end
+"#
+    );
+    bar_in_main(&body, "", "Bar {}")
+}
+
+/// A `TextField` with `autofocus` takes the first key without a click or a Tab, and keeps its cursor across a reload. A
+/// reload drops the focus of every node, and a field that is kept does not take it again (ADR 0101, points 3 and 8).
+fn an_autofocus_field_takes_the_first_key_and_keeps_its_cursor_across_a_reload(backend: &str) {
+    let dir = scratch("autofocus_reload", backend);
+    let shell = Shell::start(&dir, &autofocus_field_bar(200), backend);
+    let key = |key: &str, text: &str| shell.call("key", json!({"surface": "bar-HEADLESS-1", "key": key, "text": text}));
+    let field = || shell.call("tree", json!({}))["surfaces"]["bar-HEADLESS-1"]["root"].to_string();
+    for letter in ["a", "b", "c"] {
+        key(letter, letter);
+    }
+    key("Left", "");
+    let before = field();
+    assert!(before.contains(r#""cursor":2"#) && before.contains(r#""text":"abc""#), "{backend}: {before}");
+
+    shell.reload_after(&autofocus_field_bar(160));
+    let after = field();
+    assert!(after.contains(r#""cursor":2"#) && after.contains(r#""text":"abc""#), "{backend}: {after}");
+
+    // The reload dropped the focus: the next key is not handled by the field, and the text stays as it was.
+    let reply = key("d", "d");
+    assert!(reply["handled_by"].is_null(), "{backend}: the field does not take the key after a reload: {reply}");
+    let kept = field();
+    assert!(kept.contains(r#""cursor":2"#) && kept.contains(r#""text":"abc""#), "{backend}: {kept}");
+}
+
+/// The clipboard of a headless run is kept across a reload: the program's new version pastes what the run copied before
+/// it (ADR 0101, #255, point 13).
+fn a_clipboard_is_kept_across_a_reload(backend: &str) {
+    let dir = scratch("clipboard_reload", backend);
+    let shell = Shell::start(&dir, &field_bar(200), backend);
+    let before = shell.call("clipboard.set", json!({"text": "kept"}));
+    assert_eq!(before, json!({"set": true}), "{backend}: the clipboard is set");
+
+    shell.reload_after(&field_bar(160));
+    let after = shell.call("clipboard.get", json!({}));
+    assert_eq!(after, json!({"text": "kept"}), "{backend}: the clipboard is still there after the reload");
+}
+
+/// Windows of a bar (`bar_body`) and of `shell.window` (`host_body`), in the column of a component each.
+fn windows_shell(bar_body: &str, host_body: &str) -> String {
+    let body = format!(
+        r#"component Counter({{label}})
+  state count = 0
+  Text {{ text = "{{label}} {{count}}" }}
+end
+
+component Bar()
+  Row {{ {bar_body} }}
+end
+
+component Host()
+  Column {{ {host_body} }}
+end
+"#
+    );
+    bar_in_main(&body, "  shell.window(Host {})\n", "Bar {}")
+}
+
+/// A window with the app id `id` and a `Counter`.
+fn counter_window(id: &str, label: &str) -> String {
+    format!(
+        "Window {{ title = \"{label}\", app_id = \"{id}\", width = 200px, height = 100px, on_close = fn() end, \
+         Counter {{ label = \"{label}\" }} }},"
+    )
+}
+
+fn a_window_keeps_its_surface_its_size_and_its_state_across_a_reload(backend: &str) {
+    let dir = scratch("window_reuse", backend);
+    let host = format!("{}{}", counter_window("notes", "notes"), counter_window("gone", "gone"));
+    let shell = Shell::start(&dir, &windows_shell(&counter_window("tools", "tools"), &host), backend);
+    let surfaces = || shell.call("tree", json!({}))["surfaces"].clone();
+    let named = |surfaces: &Json, app_id: &str| {
+        let all = surfaces.as_object().expect("the surfaces");
+        all.iter().find(|(_, scene)| scene["app_id"] == app_id).map(|(name, scene)| (name.clone(), scene.clone()))
+    };
+    let before = surfaces();
+    let (notes, _) = named(&before, "notes").expect("the window of `shell.window`");
+    let (tools, _) = named(&before, "tools").expect("the window of the bar");
+    assert!(named(&before, "gone").is_some(), "the second window of `shell.window`");
+    for (name, width) in [(&notes, 500), (&tools, 400)] {
+        shell.call("window", json!({"surface": name, "action": "resize", "width": width, "height": 300}));
+    }
+    shell.call("state.set", json!({"path": "Bar/Counter", "name": "count", "value": 2}));
+    let before = surfaces();
+    let frames = |scene: &Json| scene["frames"].as_u64().expect("the frames");
+
+    // The edit changes a text and a title, puts a node before each window, so its place in the tree is another one, and
+    // renders the second window no more.
+    let text = "Text { text = \"new\" },";
+    let bar = format!("{text}{}", counter_window("tools", "tools two"));
+    shell.reload_after(&windows_shell(&bar, &format!("{text}{}", counter_window("notes", "notes two"))));
+
+    let after = surfaces();
+    for (id, name, width) in [("notes", &notes, 500.0), ("tools", &tools, 400.0)] {
+        let (now, scene) = named(&after, id).unwrap_or_else(|| panic!("the window `{id}` stays: {after}"));
+        assert_eq!(&now, name, "the window keeps its name");
+        assert_eq!(scene["size"]["w"].as_f64(), Some(width), "the window `{id}` keeps its size");
+        assert_eq!(scene["title"], format!("{id} two"), "the window `{id}` shows the edit");
+        assert!(frames(&scene) > frames(&before[name]), "the window `{id}` keeps its surface: its frames go on");
+    }
+    assert!(named(&after, "gone").is_none(), "the window that is not rendered any more is closed: {after}");
+    assert_eq!(shell.state("Bar/Counter", "count"), json!(2), "the state in the window is kept");
+    let texts = shell.texts();
+    assert!(texts.contains(&"tools two 2".to_string()), "the state is shown: {texts:?}");
+
+    // A second reload with no change of the tree: each window is found by its place.
+    shell.reload_after(&windows_shell(&bar, &format!("{text}{}", counter_window("notes", "notes three"))));
+    let last = surfaces();
+    assert_eq!(last[&notes]["title"], "notes three");
+    assert_eq!(last[&notes]["size"]["w"].as_f64(), Some(500.0));
+
+    // The element of `shell.window` has no picture.
+    let refused = rpc(&shell.socket, "screenshot", json!({"surface": "host-1"})).expect("an answer").to_string();
+    assert!(refused.contains("has no picture"), "{refused}");
+
+    // Without `shell.window` its windows are closed.
+    shell.reload_after(&text_bar("one"));
+    let none = surfaces();
+    assert_eq!(none.as_object().expect("the surfaces").len(), 1, "only the bar is left: {none}");
+}
+
 fn a_state_survives_an_edit_elsewhere(backend: &str) {
     let dir = scratch("state_keeps", backend);
     let shell = Shell::start(&dir, &counter_bar("one", "state count = 0"), backend);
@@ -1610,6 +1830,11 @@ on_both_backends!(
     a_reload_to_no_surface_keeps_the_socket,
     no_reload_keeps_the_running_version,
     a_bar_is_reused_across_a_reload,
+    a_scroll_keeps_its_offset_across_a_reload_and_is_limited_by_shorter_content,
+    a_text_field_keeps_its_cursor_across_a_reload,
+    an_autofocus_field_takes_the_first_key_and_keeps_its_cursor_across_a_reload,
+    a_clipboard_is_kept_across_a_reload,
+    a_window_keeps_its_surface_its_size_and_its_state_across_a_reload,
     a_state_survives_an_edit_elsewhere,
     a_state_is_reset_when_its_type_changes,
     a_vector_state_survives_an_edit_elsewhere,
@@ -1789,9 +2014,9 @@ fn home_env(home: &Path, xdg: &Path) -> [(&'static str, String); 4] {
     [("HOME", text(home)), ("XDG_STATE_HOME", text(xdg)), ("XDG_CONFIG_HOME", text(xdg)), ("XDG_CACHE_HOME", text(xdg))]
 }
 
-/// Clicks the wallpaper button of the example bar on HEADLESS-1 (node 0/0/1/0/0): the picker opens.
+/// Clicks the wallpaper button (`#wallpaper`) of the example bar on HEADLESS-1: the picker window opens.
 fn open_picker(shell: &Shell) {
-    let out = inspect_cli(&shell.socket, &["click", "surface=bar-HEADLESS-1", "node=0/0/1/0/0"]);
+    let out = inspect_cli(&shell.socket, &["click", "surface=bar-HEADLESS-1", "node=#wallpaper"]);
     assert!(out.status.success(), "the picker opens: {}", stderr_of(&out));
 }
 
@@ -1815,13 +2040,26 @@ fn has_node(shell: &Shell, id: &str) -> bool {
     ids.iter().any(|shown| shown == id)
 }
 
+/// The name of the surface of the picker window: the one whose tree has the search field (#256).
+fn picker_surface(shell: &Shell) -> String {
+    let tree = shell.call("tree", json!({}));
+    for (name, scene) in tree["surfaces"].as_object().into_iter().flatten() {
+        let mut ids = Vec::new();
+        collect_ids(&scene["root"], &mut ids);
+        if ids.iter().any(|id| id == "picker-search") {
+            return name.clone();
+        }
+    }
+    panic!("the picker window is not in the tree");
+}
+
 /// The names of the surfaces in the tree.
 fn surface_names(shell: &Shell) -> Vec<String> {
     let tree = shell.call("tree", json!({}));
     tree["surfaces"].as_object().into_iter().flat_map(|s| s.keys().cloned()).collect()
 }
 
-/// The wallpaper picker follows its directory (M10-14, ADR 0091): with no directory the panel says so, an empty one
+/// The wallpaper picker follows its directory (M10-14, ADR 0091): with no directory the window says so, an empty one
 /// gets the other hint, a picture added to it is a thumbnail, and a removed picture is gone again. The run's `HOME` is
 /// the scratch directory.
 fn the_picker_follows_its_directory(backend: &str) {
@@ -1867,31 +2105,24 @@ fn the_picker_without_a_background_changes_the_colors(backend: &str) {
         surface_names(&shell).into_iter().filter(|name| name.starts_with("background-")).collect();
     assert!(backgrounds.is_empty(), "{backend}: no background is made: {backgrounds:?}");
 
-    let out = inspect_cli(&shell.socket, &["click", "surface=panel-1", "node=0/0/1/0/0/0/0"]);
+    let surface = picker_surface(&shell);
+    let out = inspect_cli(&shell.socket, &["click", &format!("surface={surface}"), "node=#thumbnail-a.png"]);
     assert!(out.status.success(), "{backend}: the picture is chosen: {}", stderr_of(&out));
     within_2_seconds("the colors are those of the picture", || shell.state("theme", "source") == json!("Material"));
     let layers = shell.state("wallpaper", "layers");
     assert_eq!(layers.as_array().map(Vec::len), Some(1), "{backend}: the choice is held: {layers}");
 }
 
-/// The node `id` in the tree below `node`, with its path as `inspect click` takes it: `root` for the node itself, then
-/// the indices of the children (`0/0/1/2/0`).
-fn node_path(node: &Json, id: &str, root: &str) -> Option<String> {
-    if node["id"].as_str() == Some(id) {
-        return Some(root.to_string());
-    }
-    for (index, child) in node["children"].as_array().into_iter().flatten().enumerate() {
-        if let Some(path) = node_path(child, id, &format!("{root}/{index}")) {
-            return Some(path);
-        }
-    }
-    None
-}
-
 /// Clicks the node at `path` of `surface` on the shell, and asserts that the click is answered.
 fn click_path(shell: &Shell, surface: &str, path: &str) {
     let out = inspect_cli(&shell.socket, &["click", &format!("surface={surface}"), &format!("node={path}")]);
     assert!(out.status.success(), "the click on {surface} {path}: {}", stderr_of(&out));
+}
+
+/// Clicks the node with `id` on the surface `surface` of the shell, and asserts that the click is answered.
+fn click_id(shell: &Shell, surface: &str, id: &str) {
+    let out = inspect_cli(&shell.socket, &["click", &format!("surface={surface}"), &format!("node=#{id}")]);
+    assert!(out.status.success(), "the click on {surface} #{id}: {}", stderr_of(&out));
 }
 
 /// The remembered choice of the example bar (M10-15): a picture and the light theme that were chosen are written to the
@@ -1912,14 +2143,12 @@ fn the_remembered_choice_survives_a_restart(backend: &str) {
     let shell = Shell::start_env(&dir, EXAMPLE_MAIN, backend, &[], true, &env);
     open_picker(&shell);
     within_2_seconds("the thumbnail is shown", || has_node(&shell, "thumbnail-a.png"));
-    let tree = shell.call("tree", json!({}));
-    let path =
-        node_path(&tree["surfaces"]["panel-1"]["root"], "thumbnail-a.png", "0").expect("the thumbnail has a path");
-    click_path(&shell, "panel-1", &path);
+    let surface = picker_surface(&shell);
+    click_id(&shell, &surface, "thumbnail-a.png");
     within_2_seconds("the picture is shown", || shell.state("wallpaper", "shown") == json!(1));
 
-    // The first click after the picker is open only closes it (a click outside the picker); a second one switches to
-    // light.
+    // The picker is a window of its own (#256): a click on the bar reaches the bar and switches to light. The loop
+    // only repeats the click if the first one did not switch.
     for _ in 0..2 {
         if shell.state("theme", "dark") == json!(false) {
             break;

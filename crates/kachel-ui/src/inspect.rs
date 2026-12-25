@@ -17,10 +17,11 @@ use kachel_diag::report_to_json;
 use kachel_ir::{Panic, Runtime};
 use kachel_render::{DrawList, Frame, RenderError};
 use serde_json::{json, Map, Value as Json};
+use unicode_segmentation::UnicodeSegmentation;
 
 use crate::backend::{PointerAction, SurfaceBackend, SurfaceId};
 use crate::facts::Facts;
-use crate::message::{Answer, AskError, Input, InputDone, KeyPress, Listed, Point, Question, Shown};
+use crate::message::{Answer, AskError, FocusedField, Input, InputDone, KeyPress, Listed, Point, Question, Shown};
 use crate::motion::FRAME_MS;
 use crate::paint;
 use crate::render_side::SurfaceKind;
@@ -46,7 +47,9 @@ const RECORD_SAMPLES_MAX: usize = 512;
 /// The space a change keeps around the changed pixels, in logical px (ADR 0085).
 const RECORD_PAD: f32 = 8.0;
 /// The actions `record` does (its `do`).
-const RECORD_ACTIONS: [&str; 4] = ["click", "key", "pointer", "state.set"];
+const RECORD_ACTIONS: [&str; 7] = ["click", "key", "pointer", "scroll", "state.set", "type", "window"];
+/// The largest side of a window that `window` sets, in logical pixels.
+const WINDOW_SIDE_MAX: i64 = 16_384;
 
 /// A request that arrived: the connection to answer on, and the line that was sent.
 pub(crate) struct Request {
@@ -307,9 +310,9 @@ pub fn unbase64(text: &str) -> Option<Vec<u8>> {
 
 /// A failed request: its JSON-RPC code, a message, and the data (a diagnostic has `code` and `message` there).
 pub(crate) struct RpcError {
-    code: i64,
-    message: String,
-    data: Option<Json>,
+    pub(crate) code: i64,
+    pub(crate) message: String,
+    pub(crate) data: Option<Json>,
 }
 
 fn invalid(message: impl Into<String>) -> RpcError {
@@ -385,14 +388,22 @@ fn keyboard_name(keyboard: Keyboard) -> &'static str {
     }
 }
 
-/// The `kind` of an open surface in `tree` (#118, #120): `bar`, `background`, or `popup` or `panel` with the name of
-/// its `parent` and its `position`. A panel also has its `output`, `keyboard` and `exclusive_zone`.
+/// The `kind` of an open surface in `tree` (#118, #120, ADR 0099): `bar`, `background`, `host` (the element of
+/// `shell.window`), or `popup`, `panel` or `window` with the name of its `parent`. A popup and a panel have their `position`, a panel also its `output`, `keyboard` and
+/// `exclusive_zone`, and a window its `output`, `title`, `app_id` and `min_size`.
 fn surface_kind(map: &mut Map<String, Json>, surface: &Shown, all: &[Shown]) {
     let name_of = |id: SurfaceId| all.iter().find(|other| other.id == id).map(|other| other.name.clone());
     match &surface.kind {
         SurfaceKind::Bar => {
             let background = surface.desc.anchor == kachel_ir::Anchor::All;
             map.insert("kind".into(), json!(if background { "background" } else { "bar" }));
+        }
+        SurfaceKind::Host => {
+            // It is not shown, so it has no size and no frames of its own.
+            map.insert("kind".into(), json!("host"));
+            for key in ["size", "scale", "frames"] {
+                map.remove(key);
+            }
         }
         SurfaceKind::Popup { parent, position, .. } => {
             map.insert("kind".into(), json!("popup"));
@@ -413,6 +424,17 @@ fn surface_kind(map: &mut Map<String, Json>, surface: &Shown, all: &[Shown]) {
             if let Some(panel) = &surface.desc.panel {
                 map.insert("keyboard".into(), json!(keyboard_name(panel.keyboard)));
                 map.insert("exclusive_zone".into(), json!(panel.exclusive_zone));
+            }
+        }
+        SurfaceKind::Window { parent, .. } => {
+            map.insert("kind".into(), json!("window"));
+            map.insert("parent".into(), json!(name_of(*parent).unwrap_or_default()));
+            // A window of `shell.window` belongs to no output.
+            map.insert("output".into(), json!(Some(&surface.desc.output).filter(|output| !output.is_empty())));
+            if let Some(window) = &surface.desc.window {
+                map.insert("title".into(), json!(window.title));
+                map.insert("app_id".into(), json!(window.app_id));
+                map.insert("min_size".into(), json!({"w": window.min.0, "h": window.min.1}));
             }
         }
     }
@@ -519,6 +541,27 @@ fn record_frames(params: &Json) -> Result<usize, RpcError> {
     }
 }
 
+/// The grapheme clusters of `text`: `type` sends one key press for each (ADR 0101, point 10), as `field.rs` counts them.
+pub(crate) fn clusters(text: &str) -> Vec<&str> {
+    text.graphemes(true).collect()
+}
+
+/// The `text` of a `type`: a text with at least one character and no control character (`char::is_control`), since
+/// Return and Tab are sent with `key` (ADR 0101, point 10).
+pub(crate) fn type_text_param(params: &Json) -> Result<&str, RpcError> {
+    let text = match params.get("text") {
+        Some(text) => text.as_str().ok_or_else(|| invalid("`text` must be a string"))?,
+        None => return Err(invalid("`type` needs `text`")),
+    };
+    if text.is_empty() {
+        return Err(invalid("`text` must not be empty"));
+    }
+    if text.chars().any(char::is_control) {
+        return Err(invalid("`text` holds a control character; send Return or Tab with `key`"));
+    }
+    Ok(text)
+}
+
 /// The action of a `record`: its `do` and the parameters that stay with it, or None without a `do` (ADR 0085).
 fn record_action(params: &Json) -> Result<Option<(String, Json)>, RpcError> {
     let Json::Object(map) = params else {
@@ -533,7 +576,7 @@ fn record_action(params: &Json) -> Result<Option<(String, Json)>, RpcError> {
     };
     match given.as_str() {
         Some(method) if RECORD_ACTIONS.contains(&method) => Ok(Some((method.to_string(), Json::Object(action)))),
-        _ => Err(invalid(format!("`do` must be click, key, pointer or state.set, not {given}"))),
+        _ => Err(invalid(format!("`do` must be click, key, pointer, scroll, state.set, type or window, not {given}"))),
     }
 }
 
@@ -593,7 +636,7 @@ fn place(node: &Node, facts: &Facts, surface: &str, path: &str, parent: Option<&
     let effect = match &node.effect_shown {
         Some(shown) => Some(paint::effect_json(&shown.file, &shown.args, shown.margin)),
         None => {
-            let state = crate::style::State { hovered: node.hovered, pressed: node.pressed, ..Default::default() };
+            let state = crate::style::State::of(node);
             crate::paint::effect_item(&crate::style::effective_props(&node.data.look, state))
                 .map(|item| paint::effect_json(&item.file, &item.args, item.margin))
         }
@@ -616,8 +659,8 @@ fn place(node: &Node, facts: &Facts, surface: &str, path: &str, parent: Option<&
         args,
     });
     for (index, child) in node.children.iter().enumerate() {
-        // A popup or panel is a surface of its own; its node here only holds its place.
-        if matches!(kind_of(child).0.as_str(), "Popup" | "Panel") {
+        // A popup, a panel or a window is a surface of its own; its node here only holds its place.
+        if child.data.kind.is_own_surface() {
             continue;
         }
         place(child, facts, surface, &format!("{path}/{index}"), Some(node), out);
@@ -898,7 +941,12 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             "click" => self.click(params),
             "find" => self.find(params),
             "key" => self.key(params),
+            "type" => self.type_text(params),
+            "clipboard.get" => self.clipboard_get(),
+            "clipboard.set" => self.clipboard_set(params),
             "pointer" => self.pointer(params),
+            "scroll" => self.scroll(params),
+            "window" => self.window(params),
             "clock.advance" => self.clock_advance(params),
             "wait" => self.wait_fake(params),
             "fake.log" => self.fake_log(params),
@@ -1034,7 +1082,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         let Answer::Input(done) = self.ask(Question::Input { surface: surface.to_string(), input }) else {
             unreachable!("the question is an input");
         };
-        let mut done = done.map_err(ask_error)?;
+        let mut done = *done.map_err(ask_error)?;
         let mut outcome = Ok(Delivered::default());
         for event in std::mem::take(&mut done.events) {
             let delivered = self.deliver(event);
@@ -1060,8 +1108,12 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
 
     /// `key {surface, key, text?, mods?}` (#115): delivers a key press to the surface, as the keyboard would. `key` is the xkb
     /// keysym name (`Escape`, `Down`, `a`); `text` is what the key produces (default empty); `mods` is a comma list of `ctrl`,
-    /// `alt`, `shift` and `super` (E0033 for another name). The result is the path of the node that handled the key (null when
-    /// none did), the path of the focused node (null for the surface root), and the popup or panel that an `Escape` dismissed.
+    /// `alt`, `shift` and `super` (E0033 for another name). `repeat` (bool, default false) marks a key the keyboard repeats while
+    /// it is held (#251): it moves the focus with Tab and reaches `on_key`, but does not click or dismiss. The result is the path
+    /// of the node that handled the key (null when none did), the path of the focused node (null for the surface root), and the
+    /// popup or panel that an `Escape` dismissed.
+    /// A Tab that a handler may take is answered by the program first, so `focused` is the focus after it. `clicked` is the
+    /// path of the node whose `on_click` an Enter or a Space ran, when one did (#251).
     fn key(&mut self, params: &Json) -> Result<Json, RpcError> {
         self.check_revision(params)?;
         let surface = str_param(params, "surface")?;
@@ -1073,7 +1125,11 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             Some(text) => text.as_str().ok_or_else(|| invalid("`text` must be a string"))?,
             None => "",
         };
-        let mut press = KeyPress { name: name.to_string(), text: text.to_string(), ..KeyPress::default() };
+        let repeat = match params.get("repeat") {
+            Some(repeat) => repeat.as_bool().ok_or_else(|| invalid("`repeat` must be a boolean"))?,
+            None => false,
+        };
+        let mut press = KeyPress { name: name.to_string(), text: text.to_string(), repeat, ..KeyPress::default() };
         if let Some(mods) = params.get("mods") {
             let mods = mods.as_str().ok_or_else(|| invalid("`mods` must be a string"))?;
             for modifier in mods.split(',').map(str::trim).filter(|m| !m.is_empty()) {
@@ -1091,12 +1147,107 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
                 }
             }
         }
-        let (done, delivered) = self.input(surface, Input::Key(press))?;
-        let mut reply = json!({"handled_by": delivered.taken_by, "focused": done.focused});
+        let (done, delivered) = self.send_key(surface, press)?;
+        // A key that waits for the program (#251, #253): the program answers it now, and the focus and the scroll are
+        // the ones after its answer.
+        let (focused, scrolled) = if done.waits {
+            let Answer::Focused(focused) = self.ask(Question::Focused { surface: surface.to_string() }) else {
+                unreachable!("the question asks for the focus");
+            };
+            let Answer::Scrolled(scrolled) = self.ask(Question::Scrolled { surface: surface.to_string() }) else {
+                unreachable!("the question asks for the scroll");
+            };
+            (focused, scrolled)
+        } else {
+            (done.focused, done.scrolled)
+        };
+        let scrolled = scrolled.map_or(Json::Null, |(node, offset)| json!({"node": node, "offset": offset}));
+        let handled_by = delivered.taken_by.or(done.taken);
+        let mut reply = json!({"handled_by": handled_by, "focused": focused, "scrolled": scrolled});
+        if let Some(path) = delivered.clicked {
+            reply["clicked"] = json!(path);
+        }
         if let Some(name) = done.escape.filter(|_| delivered.escaped) {
             reply["dismissed"] = json!(name);
         }
         Ok(reply)
+    }
+
+    /// Sends `press` to the surface, as `key` does. A key that waits for the program (#251) is answered before this
+    /// returns: the focus and the text are the ones after its answer.
+    fn send_key(&mut self, surface: &str, press: KeyPress) -> Result<(InputDone, Delivered), RpcError> {
+        let (done, delivered) = self.input(surface, Input::Key(press))?;
+        if done.waits {
+            self.settle_and_commit();
+        }
+        Ok((done, delivered))
+    }
+
+    /// The focused `TextField` of the surface, as the render side has it after the last answer (ADR 0101, point 10).
+    fn focused_field(&mut self, surface: &str) -> Result<Option<FocusedField>, RpcError> {
+        // A program that removed the field is seen once the surface is drawn again: its focus goes with the node.
+        self.frame();
+        let Answer::Field(field) = self.ask(Question::Field { surface: surface.to_string() }) else {
+            unreachable!("the question asks for the field");
+        };
+        field.map_err(invalid)
+    }
+
+    /// `type {surface, text, revision?}`: types `text` into the focused `TextField` of the surface, one key press per
+    /// grapheme cluster, each one answered before the next (ADR 0101, point 10). Replies with the field's text and its
+    /// cursor in clusters. Refused before any key when `text` is no text to type or no field has the focus; stops with
+    /// `invalid` when the focus leaves the field in the middle.
+    pub(crate) fn type_text(&mut self, params: &Json) -> Result<Json, RpcError> {
+        self.check_revision(params)?;
+        let surface = str_param(params, "surface")?;
+        let text = type_text_param(params)?;
+        let Some(FocusedField { ident, .. }) = self.focused_field(surface)? else {
+            return Err(invalid("no TextField has the focus: click the field or send Tab first"));
+        };
+        // Another field that takes the focus in the middle does not get the rest of the text.
+        let still = |field: Option<FocusedField>| field.filter(|field| field.ident == ident);
+        for (typed, cluster) in clusters(text).into_iter().enumerate() {
+            if typed > 0 && still(self.focused_field(surface)?).is_none() {
+                return Err(invalid(format!(
+                    "the focus left the field after {typed} clusters; the rest of the text is not typed"
+                )));
+            }
+            let press = KeyPress { name: cluster.to_string(), text: cluster.to_string(), ..KeyPress::default() };
+            self.send_key(surface, press)?;
+        }
+        match still(self.focused_field(surface)?) {
+            Some(field) => Ok(json!({"text": field.text, "cursor": field.cursor})),
+            None => Err(invalid("the focus left the field at the end of the text")),
+        }
+    }
+
+    /// `clipboard.get`: the clipboard of the run, `{"text": string or null}` (ADR 0101, #255, point 13). Refused with
+    /// E0043 on a display, where the clipboard belongs to the user.
+    fn clipboard_get(&mut self) -> Result<Json, RpcError> {
+        let text = self.clipboard(None)?;
+        Ok(json!({"text": text}))
+    }
+
+    /// `clipboard.set {text}`: sets the clipboard of the run to `text`, a string, the empty one too (ADR 0101, #255,
+    /// point 13). Refused with E0043 on a display, where the clipboard belongs to the user.
+    fn clipboard_set(&mut self, params: &Json) -> Result<Json, RpcError> {
+        let Some(Json::String(text)) = params.get("text") else {
+            return Err(invalid("`text` must be a string"));
+        };
+        self.clipboard(Some(text.clone()))?;
+        Ok(json!({"set": true}))
+    }
+
+    /// The clipboard of the run after `set` replaced it when given (`Question::Clipboard`). On a display, where the
+    /// backend keeps none, it is refused with E0043.
+    fn clipboard(&mut self, set: Option<String>) -> Result<Option<String>, RpcError> {
+        let Answer::Clipboard(clipboard) = self.ask(Question::Clipboard { set }) else {
+            unreachable!("the question asks for the clipboard");
+        };
+        clipboard.ok_or_else(|| {
+            let message = "the clipboard belongs to the user on a display: `clipboard` needs `--headless`";
+            diagnostic("E0043", message.into())
+        })
     }
 
     /// `pointer {surface, x, y | node, action}` with `action` `move`, `down`, `up` or `leave` (SPEC 11.4, ADR 0033 point 5):
@@ -1123,6 +1274,56 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             reply["dragged"] = json!({"node": node, "phase": phase.variant()});
         }
         Ok(with_dismissed(reply, done.dismissed))
+    }
+
+    /// `scroll {surface, x, y | node, dx?, dy?}` (ADR 0100, points 6 and 9): a wheel scroll at the point, by `dx` and `dy` in
+    /// logical pixels, positive towards the end. The `Scroll` that moves answers with its path and new offset, or null; the
+    /// answer has the hovered paths after it. At least one of `dx` and `dy` is needed.
+    fn scroll(&mut self, params: &Json) -> Result<Json, RpcError> {
+        self.check_revision(params)?;
+        let surface = str_param(params, "surface")?;
+        let point = pointer_position(params, PointerAction::Move)?;
+        if params.get("dx").is_none() && params.get("dy").is_none() {
+            return Err(invalid("`scroll` needs `dx` or `dy`"));
+        }
+        let way = |key: &str| match params.get(key) {
+            None => Ok(0.0),
+            Some(_) => match num_param(params, key)? {
+                n if n.is_finite() => Ok(n as f32),
+                _ => Err(invalid(format!("`{key}` must be a finite number"))),
+            },
+        };
+        let (done, _) = self.input(surface, Input::Scroll(point, (way("dx")?, way("dy")?)))?;
+        let scrolled = done.scrolled.map_or(Json::Null, |(node, offset)| json!({"node": node, "offset": offset}));
+        Ok(json!({"scrolled": scrolled, "hovered": done.hovered}))
+    }
+
+    /// `window {surface, action: close | resize, width?, height?}` (ADR 0099): does to a window what a compositor does. `close`
+    /// asks it to close, so its `on_close` runs; the answer says whether it was asked, which a leaving window is not. `resize`
+    /// gives it a size in whole logical pixels, also one below its smallest; on a display it is E0042.
+    fn window(&mut self, params: &Json) -> Result<Json, RpcError> {
+        self.check_revision(params)?;
+        let surface = str_param(params, "surface")?;
+        match str_param(params, "action")? {
+            "close" => {
+                let (done, _) = self.input(surface, Input::Close)?;
+                Ok(json!({"asked": done.done}))
+            }
+            "resize" => {
+                let side = |key: &str| match int_param(params, key)? {
+                    side if (1..=WINDOW_SIDE_MAX).contains(&side) => Ok(side),
+                    side => Err(invalid(format!("`{key}` must be from 1 to {WINDOW_SIDE_MAX}, not {side}"))),
+                };
+                let (width, height) = (side("width")?, side("height")?);
+                let (done, _) = self.input(surface, Input::Resize((width as f32, height as f32)))?;
+                if !done.done {
+                    let message = "the compositor decides the size of a window: `resize` needs `--headless`";
+                    return Err(diagnostic("E0042", message.into()));
+                }
+                Ok(json!({"size": {"w": width, "h": height}}))
+            }
+            other => Err(invalid(format!("unknown window action `{other}`"))),
+        }
     }
 
     /// `clock.advance {by}` or `clock.advance {settle: true}` (ADR 0031, ADR 0067; renamed from `time.advance` in #122). `by` moves the fake clock forward in frames:
@@ -1521,5 +1722,37 @@ mod tests {
         finished.recv_timeout(Duration::from_secs(30)).expect("the reply gives up on a client that does not read");
         assert!(started.elapsed() >= Duration::from_secs(4), "the write waits for the client first");
         drop(reader);
+    }
+
+    #[test]
+    fn type_sends_one_press_per_grapheme_cluster() {
+        assert_eq!(clusters("Gr\u{fc}\u{df}e"), ["G", "r", "\u{fc}", "\u{df}", "e"], "umlauts, sharp s: one each");
+        assert_eq!(clusters("e\u{301}x").len(), 2, "a letter with a combining mark is one cluster");
+        let family = "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}";
+        assert_eq!(clusters(family).len(), 1, "an emoji with joiners is one");
+        assert!(clusters("").is_empty());
+    }
+
+    #[test]
+    fn type_refuses_a_text_that_is_no_text_to_type() {
+        let refused = |params: Json| type_text_param(&params).expect_err("refused").message;
+        assert!(refused(json!({"surface": "s"})).contains("`text`"), "a missing text is refused");
+        assert_eq!(refused(json!({"text": 5})), "`text` must be a string", "a number is not a text");
+        assert_eq!(refused(json!({"text": ""})), "`text` must not be empty");
+        let control = refused(json!({"text": "a\nb"}));
+        assert!(control.contains("control character") && control.contains("`key`"), "{control}");
+        assert!(refused(json!({"text": "a\tb"})).contains("control character"), "Tab is a control character too");
+        assert_eq!(type_text_param(&json!({"text": "Gr\u{fc}\u{df}e"})).ok(), Some("Gr\u{fc}\u{df}e"));
+    }
+
+    #[test]
+    fn record_takes_type_with_its_text() {
+        let Some((method, action)) = record_action(&json!({"do": "type", "surface": "s", "text": "ab"})).ok().flatten()
+        else {
+            panic!("type is an action of record");
+        };
+        assert_eq!(method, "type");
+        assert_eq!(action, json!({"surface": "s", "text": "ab"}), "the text arrives with the action");
+        assert_eq!(RECORD_ACTIONS, ["click", "key", "pointer", "scroll", "state.set", "type", "window"], "sorted");
     }
 }

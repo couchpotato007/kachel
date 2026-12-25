@@ -68,9 +68,10 @@ end
 ";
 
 /// The sway configuration: the first output is 800 by 600 at the origin, and the desktop is a flat colour (so that the bar is
-/// told apart from it on a screenshot).
+/// told apart from it on a screenshot). An output that is added later gets no colour: swaybg draws it on the layer Background,
+/// where the surface that comes last is on top, so it could cover a background of the shell.
 const SWAY_CONFIG: &str = "output HEADLESS-1 mode 800x600 pos 0 0
-output * bg #336699 solid_color
+output HEADLESS-1 bg #336699 solid_color
 ";
 
 /// The colour of the desktop of `SWAY_CONFIG`.
@@ -96,12 +97,17 @@ struct Sway {
 
 impl Sway {
     fn start(dir: &Path) -> Sway {
+        Sway::start_with(dir, "")
+    }
+
+    /// Starts sway with `SWAY_CONFIG` and the lines `extra` after it.
+    fn start_with(dir: &Path, extra: &str) -> Sway {
         let _ = fs::remove_dir_all(dir);
         fs::create_dir_all(dir).expect("the runtime directory is created");
         // sway refuses a runtime directory that other users can reach.
         fs::set_permissions(dir, fs::Permissions::from_mode(0o700)).expect("the runtime directory is private");
         let config = dir.join("sway.conf");
-        fs::write(&config, SWAY_CONFIG).expect("the sway configuration is written");
+        fs::write(&config, format!("{SWAY_CONFIG}{extra}")).expect("the sway configuration is written");
         let log = fs::File::create(dir.join("sway.log")).expect("the sway log is created");
         let child = Command::new("sway")
             .arg("-c")
@@ -268,6 +274,14 @@ impl VirtualPointer {
     /// A release of the left button.
     fn release(&mut self) {
         self.pointer.button(0, BTN_LEFT, wl_pointer::ButtonState::Released);
+        self.pointer.frame();
+        self.flush();
+    }
+
+    /// A vertical scroll of `dy` logical pixels, positive towards the end, from a finger, which moves the pixels given.
+    fn scroll_y(&mut self, dy: f64) {
+        self.pointer.axis_source(wl_pointer::AxisSource::Finger);
+        self.pointer.axis(0, wl_pointer::Axis::VerticalScroll, dy);
         self.pointer.frame();
         self.flush();
     }
@@ -473,6 +487,19 @@ fn run_shell_to(sway: &Sway, base: &Path, backend: &str, shell: &Path, stdout: S
 /// `kachel run` of `shell` on the display of `sway`, without waiting for anything: its inspector socket is `base`/inspect.sock,
 /// its stderr goes to `base`/kachel.err. The process is killed when the returned guard is dropped.
 fn spawn_kachel(sway: &Sway, base: &Path, backend: &str, shell: &Path, stdout: Stdio) -> Process {
+    spawn_kachel_in(sway, base, backend, shell, stdout, None)
+}
+
+/// As `spawn_kachel`, with the locale `LC_ALL` of the process when `locale` is given: the compose table of a dead key
+/// depends on it (ADR 0101, point 11).
+fn spawn_kachel_in(
+    sway: &Sway,
+    base: &Path,
+    backend: &str,
+    shell: &Path,
+    stdout: Stdio,
+    locale: Option<&str>,
+) -> Process {
     let mut command = Command::new(KACHEL);
     command
         .arg("run")
@@ -485,6 +512,9 @@ fn spawn_kachel(sway: &Sway, base: &Path, backend: &str, shell: &Path, stdout: S
         .env_remove("NIRI_SOCKET")
         .env("KACHEL_FRAME_LOG", base.join("frames.jsonl"))
         .env("VK_ICD_FILENAMES", lavapipe_icd());
+    if let Some(locale) = locale {
+        command.env("LC_ALL", locale);
+    }
     Process(
         command
             .stdout(stdout)
@@ -995,6 +1025,189 @@ fn keys_on(backend: &str) {
     drop(kachel);
     drop(sway);
     let _ = fs::remove_dir_all(&base);
+}
+
+/// A bar with a button that opens an exclusive panel: its `TextField` has `autofocus`, so it takes the keys at once, and
+/// its `on_change` keeps the text in the bar's state `typed` (ADR 0101, points 8 and 11).
+const TEXT_SHELL: &str = "import \"kachel/shell\"
+
+component Bar({output})
+  state open = false
+  state typed = \"\"
+  Row { gap = 6px,
+    Text { text = \"type\", on_click = fn() open = not open end, padding = 4px, color = #ffffff, paint = [Fill(#333333)] },
+    if open then
+      Panel { position = TopRight, margin = 8px, keyboard = Exclusive,
+        TextField { id = \"field\", text = typed, width = 200px, autofocus = true, on_change = fn(t) typed = t end },
+      },
+    end,
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 30px}, Bar {output = o.name}) end)
+end
+";
+
+#[test]
+fn a_text_field_takes_the_typed_text_on_sway() {
+    for tool in ["sway", "grim", "timeout", "wtype"] {
+        if !on_path(tool) {
+            eprintln!("skipped: `{tool}` is not on PATH; the Wayland test runs in the devshell (`nix develop`)");
+            return;
+        }
+    }
+    for backend in BACKENDS {
+        text_on(backend);
+    }
+}
+
+/// The text of an `autofocus` field of an exclusive panel: an umlaut comes in as typed, and a dead key with `e` gives
+/// `é`. The locale of the kachel process is `C.UTF-8` when the system has it, else `en_US.UTF-8` (ADR 0101, point 11).
+fn text_on(backend: &str) {
+    let base = std::env::temp_dir().join(format!("kachel-sway-{}-t{backend}", std::process::id()));
+    let sway = Sway::start(&base.join("run"));
+    let shell = base.join("main.kl");
+    fs::write(&shell, TEXT_SHELL).expect("the shell is written");
+    let socket = base.join("inspect.sock");
+    let kachel = spawn_kachel_in(&sway, &base, backend, &shell, Stdio::null(), Some(locale(&sway)));
+    wait_for("the bar of HEADLESS-1 to be drawn", || {
+        try_surfaces(&socket).is_some_and(|s| s.get("bar-HEADLESS-1").is_some_and(|bar| bar.get("root").is_some()))
+    });
+    let mut pointer = VirtualPointer::connect(&sway.dir, &sway.display);
+    click_at(&mut pointer, bar_button_centre(&socket, 0));
+    wait_for("the panel with the field to map", || try_surfaces(&socket).is_some_and(|s| s.get("panel-1").is_some()));
+
+    type_keys(&sway, &["\u{fc}"]);
+    wait_for("the field to get the umlaut", || bar_state(&socket, "typed").as_deref() == Some("\u{fc}"));
+    type_keys(&sway, &["-k", "dead_acute", "-k", "e"]);
+    wait_for("the field to get the dead key and e", || bar_state(&socket, "typed").as_deref() == Some("\u{fc}\u{e9}"));
+
+    drop(kachel);
+    drop(sway);
+    let _ = fs::remove_dir_all(&base);
+}
+
+#[test]
+fn a_text_field_copies_and_pastes_through_the_clipboard_on_sway() {
+    for tool in ["sway", "grim", "timeout", "wtype", "wl-copy", "wl-paste"] {
+        if !on_path(tool) {
+            eprintln!("skipped: `{tool}` is not on PATH; the Wayland test runs in the devshell (`nix develop`)");
+            return;
+        }
+    }
+    for backend in BACKENDS {
+        clipboard_on(backend);
+    }
+}
+
+/// The clipboard of a text field on `backend` (ADR 0101, #255, points 10 to 12). A text that `wl-copy` sets comes in
+/// with Ctrl+V, a newline as a space. Ctrl+C gives the field's text to `wl-paste`, and a paste of our own copy comes
+/// from memory. Ctrl+X empties the field and keeps its text on the clipboard. Another `wl-copy` takes the clipboard
+/// over. The inspector's `clipboard.get` and `clipboard.set` are refused with E0043.
+fn clipboard_on(backend: &str) {
+    let base = std::env::temp_dir().join(format!("kachel-sway-{}-c{backend}", std::process::id()));
+    let sway = Sway::start(&base.join("run"));
+    let shell = base.join("main.kl");
+    fs::write(&shell, TEXT_SHELL).expect("the shell is written");
+    let socket = base.join("inspect.sock");
+    let kachel = spawn_kachel_in(&sway, &base, backend, &shell, Stdio::null(), Some(locale(&sway)));
+    wait_for("the bar of HEADLESS-1 to be drawn", || {
+        try_surfaces(&socket).is_some_and(|s| s.get("bar-HEADLESS-1").is_some_and(|bar| bar.get("root").is_some()))
+    });
+    let mut pointer = VirtualPointer::connect(&sway.dir, &sway.display);
+    click_at(&mut pointer, bar_button_centre(&socket, 0));
+    wait_for("the panel with the field to map", || try_surfaces(&socket).is_some_and(|s| s.get("panel-1").is_some()));
+
+    // 1. The text of another client: its newline is one space in the field.
+    let _first = wl_copy(&sway, "eins\nzwei");
+    wait_for("the clipboard to hold the text of wl-copy", || wl_paste(&sway).as_deref() == Some("eins\nzwei"));
+    type_keys(&sway, &["-M", "ctrl", "v", "-m", "ctrl"]);
+    wait_for("the field to take the text as one line", || bar_state(&socket, "typed").as_deref() == Some("eins zwei"));
+
+    // 2. Ctrl+C copies the field's text, which wl-paste reads through a pipe of kachel. A later paste is our own copy.
+    type_keys(&sway, &["-M", "ctrl", "a", "-m", "ctrl"]);
+    type_keys(&sway, &["-M", "ctrl", "c", "-m", "ctrl"]);
+    wait_for("the clipboard to hold the text of the field", || wl_paste(&sway).as_deref() == Some("eins zwei"));
+    type_keys(&sway, &["-k", "End"]);
+    type_keys(&sway, &["-M", "ctrl", "v", "-m", "ctrl"]);
+    wait_for("the field to take our own text", || bar_state(&socket, "typed").as_deref() == Some("eins zweieins zwei"));
+
+    // 3. Ctrl+X empties the field and keeps the cut text on the clipboard.
+    type_keys(&sway, &["-M", "ctrl", "a", "-m", "ctrl"]);
+    type_keys(&sway, &["-M", "ctrl", "x", "-m", "ctrl"]);
+    wait_for("the field to be emptied by the cut", || bar_state(&socket, "typed").as_deref() == Some(""));
+    wait_for("the clipboard to hold the cut text", || wl_paste(&sway).as_deref() == Some("eins zweieins zwei"));
+
+    // 4. Another wl-copy takes the clipboard over, and the paste brings its text.
+    let _second = wl_copy(&sway, "drei");
+    wait_for("the clipboard to hold the text of the second wl-copy", || wl_paste(&sway).as_deref() == Some("drei"));
+    type_keys(&sway, &["-M", "ctrl", "v", "-m", "ctrl"]);
+    wait_for("the field to take the text of the second wl-copy", || {
+        bar_state(&socket, "typed").as_deref() == Some("drei")
+    });
+
+    // 5. The clipboard here belongs to the user: the inspector neither reads nor changes it.
+    for args in [&["clipboard.get"][..], &["clipboard.set", "text=vier"]] {
+        let out = Command::new(KACHEL)
+            .args(["inspect", "--socket"])
+            .arg(&socket)
+            .args(args)
+            .output()
+            .expect("kachel inspect runs");
+        let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        assert!(!out.status.success() && said.contains("E0043"), "{args:?} is refused on a display: {said}");
+        assert!(!said.contains("drei"), "the refusal does not show the clipboard: {said}");
+    }
+    assert_eq!(wl_paste(&sway).as_deref(), Some("drei"), "the clipboard is as it was");
+
+    drop(kachel);
+    drop(sway);
+    let _ = fs::remove_dir_all(&base);
+}
+
+/// `wl-copy --foreground TEXT` on the display of `sway`: the child serves the clipboard until another client takes it,
+/// and it is killed with the test, also on a panic.
+fn wl_copy(sway: &Sway, text: &str) -> Process {
+    Process(
+        Command::new("wl-copy")
+            .arg("--foreground")
+            .arg(text)
+            .env("XDG_RUNTIME_DIR", &sway.dir)
+            .env("WAYLAND_DISPLAY", &sway.display)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("wl-copy runs"),
+    )
+}
+
+/// The text of the clipboard by `wl-paste --no-newline` on the display of `sway`, within ten seconds; None when the
+/// clipboard holds none, or when it fails.
+fn wl_paste(sway: &Sway) -> Option<String> {
+    let out = Command::new("timeout")
+        .arg("10")
+        .arg("wl-paste")
+        .arg("--no-newline")
+        .env("XDG_RUNTIME_DIR", &sway.dir)
+        .env("WAYLAND_DISPLAY", &sway.display)
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+    out.status.success().then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+/// The locale of the kachel process of the sway tests: `C.UTF-8` when the system has it, else `en_US.UTF-8`.
+fn locale(sway: &Sway) -> &'static str {
+    let listed = Command::new("locale").arg("-a").env("XDG_RUNTIME_DIR", &sway.dir).output();
+    let has_c =
+        listed.is_ok_and(|out| String::from_utf8_lossy(&out.stdout).lines().any(|l| l == "C.utf8" || l == "C.UTF-8"));
+    if has_c {
+        "C.UTF-8"
+    } else {
+        "en_US.UTF-8"
+    }
 }
 
 /// A bar at the bottom of each output with a button that opens a popup (#119). The popup is 80 by 40 px, magenta, placed below
@@ -1541,6 +1754,67 @@ const POINTER_WGSL: &str = "fn paint(in: Input) -> vec4f {
 }
 ";
 
+/// A bar of 40 px with a `Scroll` of 40 px that holds four boxes of 30 px: its content is 120 px, so its offset is limited to 80 px.
+const SCROLL_SHELL: &str = r#"import "kachel/shell"
+
+component Bar({output})
+  Scroll { width = 200px, height = 40px, paint = [Fill(#1e293bff)],
+    Box { width = 200px, height = 30px, paint = [Fill(#38bdf8ff)] },
+    Box { width = 200px, height = 30px, paint = [Fill(#22c55eff)] },
+    Box { width = 200px, height = 30px, paint = [Fill(#f59e0bff)] },
+    Box { width = 200px, height = 30px, paint = [Fill(#ef4444ff)] },
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 40px}, Bar {output = o.name}) end)
+end
+"#;
+
+/// The offset of the first `Scroll` of the scene `node`, depth first (ADR 0100).
+fn scroll_offset(node: &Json) -> Option<f64> {
+    if let Some(offset) = node["scroll"]["offset"].as_f64() {
+        return Some(offset);
+    }
+    node["children"].as_array()?.iter().find_map(scroll_offset)
+}
+
+#[test]
+fn a_wheel_scrolls_the_scroll_under_the_pointer_on_sway() {
+    for tool in ["sway", "timeout"] {
+        if !on_path(tool) {
+            eprintln!("skipped: `{tool}` is not on PATH; the Wayland test runs in the devshell (`nix develop`)");
+            return;
+        }
+    }
+    for backend in BACKENDS {
+        wheel_scrolls_on(backend);
+    }
+}
+
+/// A wheel of the virtual pointer over the bar moves its `Scroll` by the pixels given, to its end of 80 px (ADR 0100).
+fn wheel_scrolls_on(backend: &str) {
+    let base = std::env::temp_dir().join(format!("kachel-swscroll-{}-{backend}", std::process::id()));
+    let sway = Sway::start(&base.join("run"));
+    let shell = base.join("main.kl");
+    fs::write(&shell, SCROLL_SHELL).expect("the shell is written");
+    let (socket, kachel) = run_shell(&sway, &base, backend, &shell);
+    let offset = || scroll_offset(&surfaces(&socket)["bar-HEADLESS-1"]["root"]);
+
+    let mut pointer = VirtualPointer::connect(&sway.dir, &sway.display);
+    pointer.move_to(20, 20, OUTPUT_SIZE);
+    sleep(Duration::from_millis(300));
+    pointer.scroll_y(30.0);
+    wait_for("the wheel to move the scroll by 30 px", || offset() == Some(30.0));
+    pointer.scroll_y(80.0);
+    wait_for("the scroll to stop at its end of 80 px", || offset() == Some(80.0));
+    eprintln!("{backend}: the wheel moved the scroll to 80 px");
+
+    drop(kachel);
+    drop(sway);
+    let _ = fs::remove_dir_all(&base);
+}
+
 #[test]
 fn a_pointer_move_draws_a_shader_that_reads_the_pointer_on_sway() {
     for tool in ["sway", "grim", "timeout"] {
@@ -1981,4 +2255,395 @@ fn background_on(backend: &str) {
     drop(kachel);
     drop(sway);
     let _ = fs::remove_dir_all(&base);
+}
+
+/// A bar with a button that opens a window (ADR 0099). The window is magenta, 200 by 100 px at first and at least 120 by 60. Its
+/// text shows the last key; the key `r` renames it. A click on `menu` opens a popup below it. The first request to close is
+/// refused, the second closes it.
+const WINDOW_SHELL: &str = r##"import "kachel/shell"
+
+component Bar({output})
+  state open = false
+  state menu = false
+  state asked = 0
+  state last = "none"
+  state title = "First"
+  Row { height = 30px, paint = [Fill(#000000)],
+    Text { text = "open", on_click = fn() open = true end, padding = 4px, color = #ffffff, paint = [Fill(#333333)] },
+    if open then
+      Window { title = title, app_id = "kachel.test", width = 200px, height = 100px, min_width = 120px, min_height = 60px,
+        paint = [Fill(#ff00ff)],
+        on_close = fn()
+          asked = asked + 1
+          if asked == 2 then open = false end
+        end,
+        on_key = fn(k)
+          last = k.name
+          if k.name == "r" then title = "Second" end
+          true
+        end,
+        Box { width = 60px, height = 20px, paint = [Fill(#000000)], on_click = fn() menu = true end,
+          if menu then
+            Popup { placement = Below, on_dismiss = fn() menu = false end,
+              Box { width = 40px, height = 20px, paint = [Fill(#00ff00)] },
+            },
+          end,
+        },
+      },
+    end,
+  }
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 30px}, Bar {output = "HEADLESS-1"})
+end
+"##;
+
+#[test]
+fn a_window_is_sized_closed_and_focused_by_sway() {
+    for tool in ["sway", "grim", "timeout", "wtype"] {
+        if !on_path(tool) {
+            eprintln!("skipped: `{tool}` is not on PATH; the Wayland test runs in the devshell (`nix develop`)");
+            return;
+        }
+    }
+    for backend in BACKENDS {
+        window_on(backend);
+    }
+}
+
+/// The window of the app id `kachel.test` in the tree of `sway`; None when there is none.
+fn sway_window(sway: &Sway) -> Option<Json> {
+    fn find(node: &Json) -> Option<Json> {
+        if node["app_id"] == "kachel.test" {
+            return Some(node.clone());
+        }
+        let below = ["nodes", "floating_nodes"].into_iter().filter_map(|key| node[key].as_array()).flatten();
+        below.into_iter().find_map(find)
+    }
+    find(&serde_json::from_str(&sway.msg(&["-t", "get_tree"])).expect("sway gives its tree"))
+}
+
+/// The size of the content of the window in the tree of `sway`.
+fn sway_size(sway: &Sway) -> Option<(i64, i64)> {
+    let rect = sway_window(sway)?["window_rect"].clone();
+    Some((rect["width"].as_i64()?, rect["height"].as_i64()?))
+}
+
+/// The size of the surface `name` in the scene.
+fn scene_size(socket: &Path, name: &str) -> Option<(i64, i64)> {
+    let size = try_surfaces(socket)?.get(name)?["size"].clone();
+    Some((size["w"].as_f64()? as i64, size["h"].as_f64()? as i64))
+}
+
+/// The size in pixels of a screenshot of the surface `name`: its logical size times the scale it is drawn at.
+fn drawn_size(socket: &Path, file: &Path, name: &str) -> Option<(u32, u32)> {
+    let status = Command::new(KACHEL)
+        .args(["inspect", "--socket"])
+        .arg(socket)
+        .args(["screenshot", &format!("surface={name}"), "--out"])
+        .arg(file)
+        .stdout(Stdio::null())
+        .status()
+        .expect("kachel inspect runs");
+    let bytes = status.success().then(|| fs::read(file).ok())??;
+    let side = |at: usize| u32::from_be_bytes(bytes[at..at + 4].try_into().expect("four bytes"));
+    Some((side(16), side(20)))
+}
+
+/// The window of `WINDOW_SHELL` on `backend`: sway tiles it over the workspace, floats it, resizes it, moves it to an output of
+/// another scale, focuses it for the keys, and asks it to close, which the program refuses once.
+fn window_on(backend: &str) {
+    let base = std::env::temp_dir().join(format!("kachel-sway-{}-w{backend}", std::process::id()));
+    let sway = Sway::start(&base.join("run"));
+    let shell = base.join("main.kl");
+    fs::write(&shell, WINDOW_SHELL).expect("the shell is written");
+    let kachel = spawn_debug_kachel(&sway, &base, backend, &shell);
+    let socket = base.join("inspect.sock");
+    wait_for("the bar of HEADLESS-1 to be drawn", || {
+        try_surfaces(&socket).is_some_and(|s| s.get("bar-HEADLESS-1").is_some_and(|bar| bar.get("root").is_some()))
+    });
+    let shot = base.join("window.ppm");
+    let mut pointer = VirtualPointer::connect(&sway.dir, &sway.display);
+
+    // Tiled: sway gives the size, and the content fills it. The title and the app id are those of the element.
+    click_at(&mut pointer, bar_button_centre(&socket, 0));
+    wait_for("the window to map", || sway_window(&sway).is_some());
+    let shown = sway_window(&sway).expect("the window is mapped");
+    assert_eq!(shown["name"], "First", "sway shows the title");
+    wait_for("the window to be laid out in its tile", || {
+        sway_size(&sway).is_some_and(|size| size.0 > 600 && scene_size(&socket, "window-1") == Some(size))
+    });
+    wait_for("the window to be drawn in its tile", || {
+        magenta_box(&sway, &shot)
+            .is_some_and(|(x0, _, x1, _)| Some((x1 - x0 + 1) as i64) == sway_size(&sway).map(|s| s.0))
+    });
+
+    // Floating: the size is left to the window, which takes its first one.
+    sway.msg(&["[app_id=kachel.test] floating enable"]);
+    wait_for("the window to float at its first size", || scene_size(&socket, "window-1") == Some((200, 100)));
+    // A resize by the user, and one below the smallest size. sway counts its border and title bar in, so the content is less.
+    sway.msg(&["[app_id=kachel.test] resize set 300 200"]);
+    wait_for("the content to follow the resize", || {
+        let size = scene_size(&socket, "window-1");
+        size.is_some_and(|size| (280..=300).contains(&size.0)) && size == sway_size(&sway)
+    });
+    // sway's own command goes below the smallest size: the content is laid out in what it gives all the same.
+    sway.msg(&["[app_id=kachel.test] resize set 80 60"]);
+    wait_for("the content to follow a size below the smallest one", || {
+        let size = scene_size(&socket, "window-1");
+        size.is_some_and(|size| size.0 < 120) && size == sway_size(&sway)
+    });
+    sway.msg(&["[app_id=kachel.test] resize set 300 200"]);
+    wait_for("the window to be large again", || scene_size(&socket, "window-1").is_some_and(|size| size.0 > 200));
+
+    // The keys come with the focus; the title follows the state.
+    sway.msg(&["[app_id=kachel.test] focus"]);
+    type_keys(&sway, &["r"]);
+    wait_for("the window to get r", || bar_state(&socket, "last").as_deref() == Some("r"));
+    wait_for("sway to show the new title", || sway_window(&sway).is_some_and(|w| w["name"] == "Second"));
+
+    // A popup opens below its element in the window, and a press on the desktop dismisses it.
+    let rect = |key: &str, side: &str| sway_window(&sway).expect("the window")[key][side].as_u64().expect("a number");
+    let content = (rect("rect", "x") + rect("window_rect", "x"), rect("rect", "y") + rect("window_rect", "y"));
+    click_at(&mut pointer, (content.0 as u32 + 10, content.1 as u32 + 10));
+    wait_for("the popup of the window", || try_surfaces(&socket).is_some_and(|s| s.get("popup-1").is_some()));
+    assert_eq!(surfaces(&socket)["popup-1"]["parent"], "window-1", "the popup is one of the window");
+    // Centred below the 60 by 20 px element at the corner of the window: x (60 - 40) / 2, y 20.
+    wait_for("the popup to be placed", || {
+        try_surfaces(&socket).is_some_and(|s| s["popup-1"]["position"] == serde_json::json!({"x": 10.0, "y": 20.0}))
+    });
+    click_at(&mut pointer, (780, 580));
+    wait_for("the popup to be dismissed", || bar_flag(&socket, "menu") == Some(false));
+
+    // On an output of scale 2 the window is drawn at that scale, and at scale 1 again on the way back.
+    let png = base.join("window.png");
+    let size = scene_size(&socket, "window-1").expect("the window is open");
+    let times = |scale: i64| Some(((size.0 * scale) as u32, (size.1 * scale) as u32));
+    assert_eq!(drawn_size(&socket, &png, "window-1"), times(1), "the window is drawn at scale 1");
+    sway.msg(&["create_output"]);
+    sway.msg(&["output HEADLESS-2 scale 1.5"]);
+    sway.msg(&["[app_id=kachel.test] move to output HEADLESS-2"]);
+    wait_for("the window to be drawn at the next whole scale", || drawn_size(&socket, &png, "window-1") == times(2));
+    sway.msg(&["[app_id=kachel.test] move to output HEADLESS-1"]);
+    wait_for("the window to be drawn at scale 1 again", || drawn_size(&socket, &png, "window-1") == times(1));
+
+    // The first request to close is refused: the window stays. The second one closes it.
+    sway.msg(&["[app_id=kachel.test] kill"]);
+    wait_for("the window to be asked", || {
+        try_inspect(&socket, &["state.get", "path=Bar"]).is_some_and(|s| s["state"]["asked"] == 1)
+    });
+    sleep(Duration::from_millis(300));
+    assert!(sway_window(&sway).is_some(), "a refused close keeps the window");
+    sway.msg(&["[app_id=kachel.test] kill"]);
+    wait_for("the window to close", || sway_window(&sway).is_none());
+    assert!(surfaces(&socket).get("window-1").is_none(), "the window is not in the scene any more");
+    assert!(surfaces(&socket).get("bar-HEADLESS-1").is_some(), "the bar stays");
+    let errors = fs::read_to_string(base.join("kachel.err")).expect("the stderr log is read");
+    assert!(!errors.contains("error["), "no error was reported");
+    // What sway's tree does not show is in the requests: the smallest size, and that the decorations are asked of sway.
+    assert!(errors.contains(".set_min_size(120, 60)"), "the smallest size is sent");
+    assert!(errors.contains("zxdg_toplevel_decoration_v1") && errors.contains(".set_mode(2)"), "sway is to decorate");
+
+    drop(kachel);
+    drop(sway);
+    let _ = fs::remove_dir_all(&base);
+}
+
+/// A bar per output, and a magenta window of `shell.window` (ADR 0099) that a package state holds open. `{TITLE}` is its title.
+const SHELL_WINDOW_SHELL: &str = r##"import "kachel/shell"
+
+state open = true
+
+component Bar({output})
+  Row { height = 30px, paint = [Fill(#000000)], Text { text = output } }
+end
+
+component Windows()
+  state typed = ""
+  Column {
+    if open then
+      Window { title = "{TITLE}", app_id = "kachel.test", width = 200px, height = 100px, paint = [Fill(#ff00ff)],
+        on_close = fn() open = false end,
+        on_key = fn(k)
+          typed = typed .. k.name
+          true
+        end,
+      },
+    end,
+  }
+end
+
+pub fn main()
+  shell.window(Windows {})
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 30px}, Bar {output = o.name}) end)
+end
+"##;
+
+#[test]
+fn a_window_of_the_shell_outlives_its_output_and_a_reload_on_sway() {
+    for tool in ["sway", "grim", "timeout", "wtype"] {
+        if !on_path(tool) {
+            eprintln!("skipped: `{tool}` is not on PATH; the Wayland test runs in the devshell (`nix develop`)");
+            return;
+        }
+    }
+    for backend in BACKENDS {
+        shell_window_on(backend);
+    }
+}
+
+/// The window of `SHELL_WINDOW_SHELL` on `backend`: a hot reload keeps the window of sway with its size, its keyboard focus and its
+/// state; and it stays when the outputs go, the last one included.
+fn shell_window_on(backend: &str) {
+    let base = std::env::temp_dir().join(format!("kachel-sway-{}-s{backend}", std::process::id()));
+    let sway = Sway::start(&base.join("run"));
+    let shell = base.join("main.kl");
+    fs::write(&shell, SHELL_WINDOW_SHELL.replace("{TITLE}", "one")).expect("the shell is written");
+    let (socket, kachel) = run_shell(&sway, &base, backend, &shell);
+    let shot = base.join("window.ppm");
+    wait_for("the window to map", || sway_window(&sway).is_some_and(|w| w["name"] == "one"));
+    let id = sway_window(&sway).expect("the window")["id"].clone();
+    let typed = |keys: &str| {
+        try_inspect(&socket, &["state.get", "path=Windows"]).is_some_and(|answer| answer["state"]["typed"] == keys)
+    };
+    sway.msg(&["[app_id=kachel.test] floating enable, resize set 400 300, focus"]);
+    wait_for("the window to have its new size", || scene_size(&socket, "window-1").is_some_and(|size| size.0 > 300));
+    let size = scene_size(&socket, "window-1");
+    type_keys(&sway, &["a"]);
+    wait_for("the window to get a", || typed("a"));
+
+    // A hot reload: the same window of sway has the new title, and the keys still go to it.
+    fs::write(&shell, SHELL_WINDOW_SHELL.replace("{TITLE}", "two")).expect("the edit is written");
+    wait_for("sway to show the new title", || sway_window(&sway).is_some_and(|w| w["name"] == "two"));
+    assert_eq!(sway_window(&sway).expect("the window")["id"], id, "the reload keeps the window");
+    wait_for("the window after the reload", || scene_size(&socket, "window-1") == size);
+    type_keys(&sway, &["b"]);
+    wait_for("the window to get b, with its state kept", || typed("ab"));
+
+    // The output the window is on goes, then the last one: the bars close, and the window stays.
+    sway.msg(&["create_output"]);
+    wait_for("the bar of the new output", || {
+        try_surfaces(&socket).is_some_and(|s| s.get("bar-HEADLESS-2").is_some_and(|bar| bar.get("root").is_some()))
+    });
+    sway.msg(&["[app_id=kachel.test] move to output HEADLESS-2"]);
+    for (name, bar) in [("HEADLESS-2", "bar-HEADLESS-2"), ("HEADLESS-1", "bar-HEADLESS-1")] {
+        sway.msg(&["output", name, "unplug"]);
+        wait_for("the bar to close with its output", || try_surfaces(&socket).is_some_and(|s| s.get(bar).is_none()));
+        assert!(surfaces(&socket).get("window-1").is_some(), "the window stays when {name} goes");
+    }
+
+    // A new output shows the same window again, and it draws.
+    sway.msg(&["create_output"]);
+    wait_for("the bar of the next output", || {
+        try_surfaces(&socket).is_some_and(|s| s.get("bar-HEADLESS-3").is_some_and(|bar| bar.get("root").is_some()))
+    });
+    assert_eq!(sway_window(&sway).expect("the window is still there")["id"], id, "it is the same window");
+    wait_for("the window to be drawn on the new output", || {
+        sway.grim("HEADLESS-3", "ppm", &shot);
+        let bytes = fs::read(&shot).expect("the screenshot is read");
+        let (width, height, data) = read_ppm(&bytes);
+        (0..height).any(|y| (0..width).any(|x| pixel(data, width, x, y) == MAGENTA))
+    });
+    sway.msg(&["[app_id=kachel.test] kill"]);
+    wait_for("the window to close", || sway_window(&sway).is_none());
+
+    drop(kachel);
+    drop(sway);
+    let _ = fs::remove_dir_all(&base);
+}
+
+/// A window with two stops, `one` and `two`: a Tab moves the focus from one to the other, and an `a` goes to the focused one. `one`
+/// records every `a` it gets in `held`, so a held key shows its repeats (#251).
+const TAB_SHELL: &str = r##"import "kachel/shell"
+
+component Bar({output})
+  state open = false
+  state seen = "none"
+  state held = ""
+  Row { height = 30px, paint = [Fill(#000000)],
+    Text { text = "open", on_click = fn() open = true end, padding = 4px, color = #ffffff, paint = [Fill(#333333)] },
+    if open then
+      Window { title = "Focus", app_id = "kachel.test", width = 200px, height = 100px, on_close = fn() open = false end,
+        Column {
+          Text { id = "one", text = "one", padding = 4px, on_click = fn() seen = "click" end,
+            on_key = fn(k)
+              if k.name == "a" then
+                seen = "one"
+                held = held .. "x"
+                true
+              else
+                false
+              end
+            end },
+          Text { id = "two", text = "two", padding = 4px, on_click = fn() seen = "click" end,
+            on_key = fn(k)
+              if k.name == "a" then
+                seen = "two"
+                true
+              else
+                false
+              end
+            end },
+        },
+      }
+    end,
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 30px}, Bar {output = o.name}) end)
+end
+"##;
+
+#[test]
+fn a_tab_moves_the_focus_in_a_window_and_a_held_key_repeats_on_sway() {
+    for tool in ["sway", "grim", "timeout", "wtype"] {
+        if !on_path(tool) {
+            eprintln!("skipped: `{tool}` is not on PATH; the Wayland test runs in the devshell (`nix develop`)");
+            return;
+        }
+    }
+    for backend in BACKENDS {
+        tab_on(backend);
+    }
+}
+
+fn tab_on(backend: &str) {
+    let base = std::env::temp_dir().join(format!("kachel-sway-{}-t{backend}", std::process::id()));
+    // The keyboard of the test repeats at a rate that is quick enough to count (#251).
+    let sway = Sway::start_with(&base.join("run"), "input * repeat_rate 25\ninput * repeat_delay 300\n");
+    let shell = base.join("main.kl");
+    fs::write(&shell, TAB_SHELL).expect("the shell is written");
+    let _kachel = spawn_debug_kachel(&sway, &base, backend, &shell);
+    let socket = base.join("inspect.sock");
+    wait_for("the bar of HEADLESS-1 to be drawn", || {
+        try_surfaces(&socket).is_some_and(|s| s.get("bar-HEADLESS-1").is_some_and(|bar| bar.get("root").is_some()))
+    });
+    let mut pointer = VirtualPointer::connect(&sway.dir, &sway.display);
+    click_at(&mut pointer, bar_button_centre(&socket, 0));
+    wait_for("the window to map", || sway_window(&sway).is_some());
+    sway.msg(&["[app_id=kachel.test] focus"]);
+
+    // The first Tab focuses `one`, which takes the `a`.
+    type_keys(&sway, &["-k", "Tab"]);
+    type_keys(&sway, &["a"]);
+    wait_for("the Tab to focus `one`, which takes the a", || bar_state(&socket, "seen").as_deref() == Some("one"));
+
+    // A held `a` repeats: `one` gets it again and again, and nothing more after the release.
+    let before = bar_state(&socket, "held").unwrap_or_default();
+    type_keys(&sway, &["-P", "a", "-s", "1200", "-p", "a"]);
+    wait_for("the held a to reach `one` at least three times", || {
+        bar_state(&socket, "held").is_some_and(|held| held.len() >= before.len() + 4)
+    });
+    let released = bar_state(&socket, "held").unwrap_or_default();
+    sleep(Duration::from_millis(300));
+    assert_eq!(bar_state(&socket, "held").unwrap_or_default(), released, "no key comes after the release");
+
+    // The second Tab focuses `two`.
+    type_keys(&sway, &["-k", "Tab"]);
+    type_keys(&sway, &["a"]);
+    wait_for("the second Tab to focus `two`, which takes the a", || {
+        bar_state(&socket, "seen").as_deref() == Some("two")
+    });
 }

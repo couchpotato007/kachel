@@ -139,7 +139,7 @@ fn screenshot_props() -> Json {
 /// The parameters of `record`: the action it does (`do`) with the parameters of that action, `frames`, `for` and `png`.
 fn record_props() -> Json {
     json!({
-        "do": {"type": "string", "enum": ["click", "key", "pointer", "state.set"], "description": "The action to record. Without it the motion that already runs is recorded."},
+        "do": {"type": "string", "enum": ["click", "key", "pointer", "scroll", "state.set", "type", "window"], "description": "The action to record. Without it the motion that already runs is recorded."},
         "frames": prop("integer", "The frames of the film strip, from 2 to 48. 12 when absent."),
         "for": {"type": ["string", "integer"], "description": "Records this long instead of until rest: `150ms`, `2s` (at most 60 s), or whole ms. Needed for a shader that reads the time, which never rests."},
         "png": prop("boolean", "false leaves out the film strip image, so the answer is the course only. True when absent."),
@@ -147,9 +147,13 @@ fn record_props() -> Json {
         "node": node_prop(),
         "x": prop("number", "The x of a click or pointer action, in logical pixels of the surface, when `node` is absent."),
         "y": prop("number", "The y of a click or pointer action, in logical pixels of the surface, when `node` is absent."),
-        "action": {"type": "string", "enum": ["move", "down", "up", "leave"], "description": "The pointer action of `do=pointer`."},
+        "action": {"type": "string", "enum": ["move", "down", "up", "leave", "close", "resize"], "description": "The action of `do=pointer` (move, down, up, leave) or `do=window` (close, resize)."},
+        "dx": prop("number", "The horizontal way of a `do=scroll` in logical pixels, positive towards the end."),
+        "dy": prop("number", "The vertical way of a `do=scroll` in logical pixels, positive towards the end."),
+        "width": prop("integer", "The new width of `do=window action=resize`."),
+        "height": prop("integer", "The new height of `do=window action=resize`."),
         "key": prop("string", "The xkb keysym name of `do=key`, such as `Escape` or `a`."),
-        "text": prop("string", "The text the key of `do=key` produces."),
+        "text": prop("string", "The text the key of `do=key` produces, or the text that `do=type` types into the focused field."),
         "mods": prop("string", "A comma list of the modifiers `ctrl`, `alt`, `shift` and `super` for `do=key`."),
         "path": prop("string", "The path of the instance of `do=state.set`."),
         "name": prop("string", "The name of the `state` of `do=state.set`."),
@@ -169,12 +173,40 @@ fn pointer_props() -> Json {
     }))
 }
 
+fn scroll_props() -> Json {
+    let mut properties = point_props(json!({"surface": surface_prop()}));
+    properties["dx"] =
+        prop("number", "The horizontal way in logical pixels, positive towards the end. Give `dx` or `dy`.");
+    properties["dy"] =
+        prop("number", "The vertical way in logical pixels, positive towards the end. Give `dx` or `dy`.");
+    properties
+}
+
 fn key_props() -> Json {
     json!({
         "surface": surface_prop(),
         "key": prop("string", "The xkb keysym name, such as `Escape`, `Down` or `a`."),
         "text": prop("string", "The text the key produces (empty when absent)."),
         "mods": prop("string", "A comma list of the modifiers `ctrl`, `alt`, `shift` and `super`."),
+        "repeat": prop("boolean", "A key the keyboard repeats while held: it moves the focus and reaches `on_key`, but does not click or dismiss."),
+        "revision": revision_prop(),
+    })
+}
+
+fn type_props() -> Json {
+    json!({
+        "surface": surface_prop(),
+        "text": prop("string", "The text to type, at least one character, with no control character. Each grapheme cluster is one key press."),
+        "revision": revision_prop(),
+    })
+}
+
+fn window_props() -> Json {
+    json!({
+        "surface": prop("string", "The name of the open window, such as `window-1`."),
+        "action": {"type": "string", "enum": ["close", "resize"], "description": "`close` asks the window to close, so its `on_close` runs. `resize` gives it `width` and `height`."},
+        "width": prop("integer", "The new width in logical pixels, for `resize`."),
+        "height": prop("integer", "The new height in logical pixels, for `resize`."),
         "revision": revision_prop(),
     })
 }
@@ -196,6 +228,10 @@ fn logs_props() -> Json {
 
 fn no_props() -> Json {
     json!({})
+}
+
+fn clipboard_props() -> Json {
+    json!({"text": prop("string", "The text the clipboard of the run is set to; it may be empty.")})
 }
 
 fn fake_log_props() -> Json {
@@ -236,7 +272,7 @@ const TOOLS: &[Tool] = &[
     },
     Tool {
         method: "record",
-        description: "Records a motion over time on a fake clock: does `do` (a click, key, pointer or state.set with its own parameters) or \
+        description: "Records a motion over time on a fake clock: does `do` (a click, key, pointer, scroll, state.set, type or window with its own parameters) or \
             records the motion that already runs, until it rests or for `for`. Answers the course, the list of the elements that change \
             (their position, size, opacity and gliding shader or effect arguments at each frame), and a film strip image of the frames. \
             Use it instead of `screenshot` to check an animation: `screenshot` shows one moment. Needs a shell run with `--fake time=FILE`.",
@@ -256,10 +292,42 @@ const TOOLS: &[Tool] = &[
         required: &["surface", "action"],
     },
     Tool {
+        method: "scroll",
+        description: "Scrolls with the wheel at the point, by `dx` and `dy` in logical pixels, positive towards the end. The innermost `Scroll` on the way up that can still move takes all of it. Answers the path and new offset of the `Scroll` that moved, or null, and the hovered paths. Needs `dx` or `dy`.",
+        properties: scroll_props,
+        required: &["surface"],
+    },
+    Tool {
         method: "key",
-        description: "Delivers a key press to the surface, as the keyboard would. Answers the node that handled it and the focused node.",
+        description: "Delivers a key press to the surface, as the keyboard would. Answers the node that handled it and the focused node. Enter and Space click the focused node; Tab moves the focus.",
         properties: key_props,
         required: &["surface", "key"],
+    },
+    Tool {
+        method: "type",
+        description: "Types `text` into the focused `TextField` of the surface, one key press per grapheme cluster, each answered by the program before the next. Answers the field's text and its cursor in clusters. Refused when no field has the focus (click the field or send Tab first), and for a control character: send Return or Tab with `key`.",
+        properties: type_props,
+        required: &["surface", "text"],
+    },
+    Tool {
+        method: "clipboard.get",
+        description: "The text of the clipboard of the run: `text` is null when it holds none. Refused with E0043 on a \
+                      display, where the clipboard belongs to the user.",
+        properties: no_props,
+        required: &[],
+    },
+    Tool {
+        method: "clipboard.set",
+        description: "Sets the clipboard of the run to `text`, so that a `Ctrl+V` in a `TextField` pastes it. \
+                      Refused with E0043 on a display, where the clipboard belongs to the user.",
+        properties: clipboard_props,
+        required: &["text"],
+    },
+    Tool {
+        method: "window",
+        description: "Does to a `Window` what the compositor does: asks it to close, or resizes it. `asked` is false for a window that is closing already. `resize` works headless only (E0042).",
+        properties: window_props,
+        required: &["surface", "action"],
     },
     Tool {
         method: "clock.advance",

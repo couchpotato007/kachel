@@ -182,7 +182,45 @@ check on niri of which changes are not noticed (ADR 0094).
 #244: reviewed (the spec #234, ADR 0094 to 0098) and measured. A reload of `examples/bar` takes 58 to 94 ms (ADR 0097 "Settled in #244"); memory
 and CPU during a drag are in ADR 0096. Found and fixed: a panel or popup kept its old buffer scale when the scale of its output changed; a refusal that
 comes after Keep left the editor waiting. The user tested the whole list on niri and accepted it (2026-12-25). **M11 is done** and merged into `main`.
-Next: M12 "Daily shell", to be specified. The user added ordinary windows and isolated parts of a shell to it (SPEC 13 and 14).
+
+## M12 specified
+M12 "Windows" was settled with the user in a grilling session (2026-12-25), spec issue #246. Decisions: ordinary windows in the process and
+on the program thread of the shell (ADR 0099); `Scroll` (ADR 0100); `TextField` and the focus by Tab (ADR 0101). Isolated parts and several
+programs were discussed and put off without a milestone (SPEC 14). "Daily shell" is now M13, "Complete shell" M14 (SPEC 13). The "Details"
+of the three ADRs are proposed by Claude, for review. Tickets #247-#257 (M12-01 to
+M12-11, milestone M12, native "blocked by" dependencies), integration branch `m12-windows`, strictly one after another.
+#247 done: the element `Window` headless (ADR 0099 "Settled in #247"): scene kind `window`, inspector method `window` (`close`, `resize`, E0042),
+goldens `inspect/windows`, `windows_motion`, `windows_panic`. #248 done: windows on Wayland as `xdg_toplevel` (sway test `a_window_is_sized_closed_and_focused_by_sway`), and a window demo in
+`examples/bar` (the small square after the drag knob). Open for the user: the first size on niri (ADR 0099 "Settled in #248"). #249 done: `shell.window` for windows
+that belong to no output, and windows that keep surface, size and state across a hot reload (golden `inspect/shell_window`, sway test
+`a_window_of_the_shell_outlives_its_output_and_a_reload_on_sway`). #250 done: the monitor editor of
+`examples/bar` is a window that stays when a monitor goes (ADR 0094 "Settled in #250"). #251 done: Tab and Shift+Tab move the focus over
+the elements that are `focusable` (by default those with `on_click`); Enter and Space click the focused one; the block `focused` gives the
+look while the focus shows; a held key repeats at the compositor's rate (`kachel-wayland/src/repeat.rs`); the inspector `key` takes `repeat`
+and replies `clicked` (ADR 0101 "Settled in #251", proposed by Claude). Goldens `inspect/focus`, `inspect/focus_keys`, `check/blocks`;
+sway test `a_tab_moves_the_focus_in_a_window_and_a_held_key_repeats_on_sway`. #252 done: `Scroll` (ADR 0100 "Settled in #252",
+proposed by Claude): a box that shows a part of its children along one axis, moved by the wheel and the touchpad; the offset is kept
+by the render side (a clip in the draw list; a hot reload keeps it). The inspector method `scroll` and the scene field `scroll`.
+Goldens `render/scroll`, `inspect/scroll`. The bar, the keys and the focus into view come in #253. #253 done: the bar of
+`Scroll` (`bar_width`, `bar_color`; the thumb is dragged with the pointer), the arrows, Page Up and Down, Home and End scroll
+when no `on_key` takes them, Tab scrolls the focus into view (ADR 0100 "Settled in #253", proposed by Claude). Measured with
+1,000 entries (ADR 0100): 23 ms a frame while scrolling. M12 leaves it at that; before a list of many hundred entries comes,
+that frame is to be profiled. Goldens `inspect/scroll` (bands E to G), `render/scroll`; the inspector `key` replies `scrolled`. #254 done: `TextField` (ADR 0101 "Settled in #254", proposed by Claude): one line of text
+the program owns, with its cursor, the keys it edits, click, Tab and `autofocus`; the inspector `type`; dead keys through xkb.
+The window demo in `examples/bar` has one. Goldens `render/text_field`, `inspect/text_field`, `inspect/sample_bar`. #255
+done: the selection (Shift with the cursor keys, Ctrl+A, a drag, a double click), `selection_color`, and Ctrl+C, Ctrl+X
+and Ctrl+V through the clipboard of the backend: on Wayland the `wl_data_device`, tested on sway; headless the run's
+clipboard, which `clipboard.get` and `clipboard.set` read and set (E0043 on a display) (ADR 0101 "Settled in #255",
+proposed by Claude). Goldens `inspect/text_field` and `inspect/sample_bar`, `render/text_field`. #256 done: the wallpaper
+picker is a window (`title` "Wallpaper", 704 x 520 px, min 320 x 300 px) with a `TextField` that filters the pictures by
+their names, the pictures scroll and fill the room that is left, Return chooses the first match, and the keyboard alone
+reaches every picture (Tab, Enter, Escape). Goldens `inspect/bar_picker`, `inspect/bar_wallpaper`, `inspect/bar_borders`;
+Rust tests `the_picker_follows_its_directory`, `the_picker_without_a_background_changes_the_colors`,
+`the_remembered_choice_survives_a_restart`. #257: reviewed (the spec #246, ADR 0099 to 0101) and measured (ADR 0099
+"Measured in #257"): with the windows closed the runtime needs what it needed at the end of M11; a usual reload of `examples/bar` takes 74 to 78 ms.
+Fixed: a paste ends after 10,000 characters, a bar of a `Scroll` that is dragged while its box is empty, outdated explain
+texts and guides. M12 was
+accepted by the user on niri on 2026-12-25. Next: M13 "Daily shell" (SPEC 13), not specified yet.
 
 ## M1 and M2 done
 M2 "First bar" (spec issue #16, tickets #17–#32) is done and merged into `main` (PR #33, integration branch `m2-first-bar`;

@@ -1,0 +1,22 @@
+# A text: 200px wide, and 32px high: one line of the 16px font (20px) with 6px of padding above and below. Its field state
+# is the program's text, with the cursor at byte 0 and no offset: nothing has the focus yet.
+out.json #t_text type = "TextField"
+out.json #t_text bounds = {"x": 10, "y": 10, "w": 200, "h": 32}
+out.json #t_text field = {"text": "Hello", "placeholder": "", "cursor": 0, "offset": 0, "selection": null}
+# A placeholder: the text is empty and the placeholder is the field's own state.
+out.json #t_empty bounds = {"x": 10, "y": 50, "w": 200, "h": 32}
+out.json #t_empty field = {"text": "", "placeholder": "Search", "cursor": 0, "offset": 0, "selection": null}
+# Its own colours: the placeholder colour and the cursor colour are the computed values, as `bar_color` is.
+out.json #t_colors computed.placeholder_color = "#94a3b8ff"
+out.json #t_colors computed.cursor_color = "#facc15ff"
+out.json #t_colors field.placeholder = "Name"
+# A text longer than the field: the box stays 200px wide and 32px high, and the text is not in its size.
+out.json #t_long bounds = {"x": 10, "y": 130, "w": 200, "h": 32}
+out.json #t_long field.text = "a text longer than the field, which is cut at its padding without an ellipsis"
+# A width and a padding of its own: 120px wide, and 4px above and below the line: 28px high.
+out.json #t_wide bounds = {"x": 10, "y": 170, "w": 120, "h": 28}
+# Grown in a Row of 300px beside a 40px box and an 8px gap: 200px + the 52px of room left = 252px.
+out.json #t_row bounds.w = 300
+out.json #t_grow bounds = {"x": 10, "y": 205, "w": 252, "h": 28}
+# The box beside it is centred on the row's height (the field is 28px high, the box 20px).
+out.json #t_row_box bounds.y = 209

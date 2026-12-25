@@ -11,6 +11,8 @@ use crate::{Align, Kind, Node};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ModifierKind {
     Hover,
+    /// The `focused` block: the node has the focus and the focus is shown (#251, ADR 0101).
+    Focused,
     Pressed,
     /// The values an element glides from when it appears (#112): applied only in the fold of a first frame (`State::starting`).
     Starting,
@@ -22,11 +24,27 @@ pub enum ModifierKind {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct State {
     pub hovered: bool,
+    /// The node has the focus and the focus is shown (`focused` block, #251).
+    pub focused: bool,
     pub pressed: bool,
     /// The first frame of a node that appears: its `starting` values are folded in (#112, ADR 0069).
     pub starting: bool,
     /// A ghost that leaves: its `exiting` values are folded in (#112, ADR 0069).
     pub exiting: bool,
+}
+
+impl State {
+    /// The state of a drawn node: its hover, its focus (shown) and its press. Starting and exiting are not part of it: a
+    /// caller sets them with `..State::of(node)` where they hold.
+    pub fn of(node: &Node) -> State {
+        State {
+            hovered: node.hovered,
+            focused: node.focus_shown,
+            pressed: node.pressed,
+            starting: false,
+            exiting: false,
+        }
+    }
 }
 
 /// Where a child of a `Box` is placed out of the flow (M6-02, `place`): one of nine places of the Box's content box, in the
@@ -95,6 +113,11 @@ pub const NONE: Computed = Computed {
     max_width: None,
     max_height: None,
     radius: 0.0,
+    bar_width: None,
+    bar_color: None,
+    placeholder_color: None,
+    cursor_color: None,
+    selection_color: None,
     text_size: DEFAULT_TEXT_SIZE,
     font_weight: DEFAULT_FONT_WEIGHT,
     font: None,
@@ -136,6 +159,20 @@ pub struct Computed {
     pub max_height: Option<f32>,
     /// The corner radius, in logical pixels.
     pub radius: f32,
+    /// The width of the bar of a `Scroll` (ADR 0100, #253), in logical pixels; `None` when not set, and then the bar
+    /// is 4 px (applied where the bar is painted). 0 is no bar.
+    pub bar_width: Option<f32>,
+    /// The colour of the bar of a `Scroll` (#253); `None` when not set, and then the shown text colour at 40 % of its
+    /// alpha (applied where the bar is painted).
+    pub bar_color: Option<[u8; 4]>,
+    /// The colour of the placeholder of a `TextField` (ADR 0101, #254); `None` when not set, and then the shown `color`
+    /// at 50 % of its alpha (applied where the field is painted).
+    pub placeholder_color: Option<[u8; 4]>,
+    /// The colour of the cursor of a `TextField` (ADR 0101, #254); `None` when not set, and then the shown `color`.
+    pub cursor_color: Option<[u8; 4]>,
+    /// The colour of the selection of a `TextField` (ADR 0101, #255); `None` when not set, and then the shown `color`
+    /// at 30 % of its alpha (applied where the selection is painted).
+    pub selection_color: Option<[u8; 4]>,
     /// The font size of the text, in logical pixels.
     pub text_size: f32,
     /// The font weight of the text: from 600 the bold face.
@@ -183,6 +220,11 @@ impl Computed {
             offset,
             color: _,
             radius: _,
+            bar_width: _,
+            bar_color: _,
+            placeholder_color: _,
+            cursor_color: _,
+            selection_color: _,
             opacity: _,
             translate: _,
             scale: _,
@@ -318,6 +360,7 @@ pub fn effective_props(look: &Look, state: State) -> Cow<'_, [(&'static str, Pla
     let mut laid: Option<Vec<(&'static str, Plain)>> = None;
     for (kind, active) in [
         (ModifierKind::Hover, state.hovered),
+        (ModifierKind::Focused, state.focused),
         (ModifierKind::Pressed, state.pressed),
         (ModifierKind::Starting, state.starting),
         (ModifierKind::Exiting, state.exiting),
@@ -474,6 +517,11 @@ fn start(kind: &Kind, props: &[(&'static str, Plain)]) -> Option<Computed> {
         max_width: opt_length(props, "max_width"),
         max_height: opt_length(props, "max_height"),
         radius: opt_length(props, "radius").unwrap_or(0.0),
+        bar_width: opt_length(props, "bar_width"),
+        bar_color: opt_color(props, "bar_color"),
+        placeholder_color: opt_color(props, "placeholder_color"),
+        cursor_color: opt_color(props, "cursor_color"),
+        selection_color: opt_color(props, "selection_color"),
         text_size: opt_length(props, "size").map_or(DEFAULT_TEXT_SIZE, |size| size.max(0.0)),
         font_weight: opt_int(props, "weight").map_or(DEFAULT_FONT_WEIGHT, |weight| weight.clamp(1, 1000)),
         font: match find(props, "font") {
@@ -495,7 +543,7 @@ fn start(kind: &Kind, props: &[(&'static str, Plain)]) -> Option<Computed> {
 
 /// The folded style of a built-in element under `parent`, or `None` for a component and an error node, which have none.
 pub fn of(node: &Node, parent: Inherit) -> Option<Folded> {
-    let state = State { hovered: node.hovered, pressed: node.pressed, starting: false, exiting: false };
+    let state = State { starting: false, exiting: false, ..State::of(node) };
     of_state(node, parent, state)
 }
 
@@ -583,12 +631,12 @@ mod tests {
     }
 
     /// Every computed field, with a change of it from `NONE` (the field alone differs), and whether it is a layout
-    /// field (ADR 0064). The table lists the 25 fields of `Computed`; `layout_eq` names each one, so a new field is
+    /// field (ADR 0064). The table lists the 27 fields of `Computed`; `layout_eq` names each one, so a new field is
     /// classified there.
     #[test]
     fn layout_eq_tells_layout_fields_from_paint_fields_for_every_field() {
         type Change = fn(&mut Computed);
-        let table: [(&str, Change, bool); 25] = [
+        let table: [(&str, Change, bool); 30] = [
             ("padding", |c| c.padding[2] = 3.0, true),
             ("margin", |c| c.margin[1] = 3.0, true),
             ("gap", |c| c.gap = 3.0, true),
@@ -606,6 +654,11 @@ mod tests {
             ("max_width", |c| c.max_width = Some(30.0), true),
             ("max_height", |c| c.max_height = Some(30.0), true),
             ("radius", |c| c.radius = 4.0, false),
+            ("bar_width", |c| c.bar_width = Some(2.0), false),
+            ("bar_color", |c| c.bar_color = Some([1, 2, 3, 4]), false),
+            ("placeholder_color", |c| c.placeholder_color = Some([1, 2, 3, 4]), false),
+            ("cursor_color", |c| c.cursor_color = Some([1, 2, 3, 4]), false),
+            ("selection_color", |c| c.selection_color = Some([1, 2, 3, 4]), false),
             ("text_size", |c| c.text_size = 20.0, true),
             ("font_weight", |c| c.font_weight = 700, true),
             ("font", |c| c.font = Some("Kachel Mono"), true),
@@ -657,6 +710,32 @@ mod effective_tests {
         State { hovered, pressed, ..State::default() }
     }
 
+    /// A record of `bar_color` and `bar_width` (its fields in label order), as a `hover` block with both sets.
+    fn bar_block(width: f32, color: [u8; 4]) -> Owned {
+        let ty = Ty::Record(vec![("bar_color".into(), Ty::Color), ("bar_width".into(), Ty::Length)], None);
+        Owned::new(vec![u64::from(u32::from_le_bytes(color)), f64::from(width).to_bits()], type_info(&ty))
+    }
+
+    /// A `hover` block with `bar_width` and `bar_color` gives both only while hovered (#253): idle the props (4px,
+    /// red), hovered the block (8px, blue).
+    #[test]
+    fn a_hover_block_gives_the_bar_only_while_hovered() {
+        const RED: [u8; 4] = [0xff, 0, 0, 0xff];
+        const BLUE: [u8; 4] = [0, 0, 0xff, 0xff];
+        let props: Vec<(Rc<str>, Owned)> = vec![
+            ("bar_width".into(), length(4.0)),
+            ("bar_color".into(), Owned::new(vec![u64::from(u32::from_le_bytes(RED))], type_info(&Ty::Color))),
+            ("hover".into(), bar_block(8.0, BLUE)),
+        ];
+        let look = Look::of(&props, &Default::default());
+        let idle = effective_props(&look, state(false, false));
+        assert_eq!(opt_length(&idle, "bar_width"), Some(4.0));
+        assert_eq!(opt_color(&idle, "bar_color"), Some(RED));
+        let hovered = effective_props(&look, state(true, false));
+        assert_eq!(opt_length(&hovered, "bar_width"), Some(8.0));
+        assert_eq!(opt_color(&hovered, "bar_color"), Some(BLUE));
+    }
+
     /// `hover = {padding = 6px}` over `padding = 4px`: idle gives 4, hovered gives 6.
     #[test]
     fn a_hover_block_lays_its_fields_over_the_props_while_hovered() {
@@ -679,6 +758,24 @@ mod effective_tests {
         ];
         assert_eq!(padding_of(&effective_props(&Look::of(&props, &Default::default()), state(true, true))), Some(8.0));
         assert_eq!(padding_of(&effective_props(&Look::of(&props, &Default::default()), state(true, false))), Some(6.0));
+    }
+
+    /// `focused` lays its values over `hover`, and `pressed` over `focused` (order: hover, focused, pressed, starting,
+    /// exiting).
+    #[test]
+    fn focused_wins_over_hover_and_pressed_over_focused() {
+        let props: Vec<(Rc<str>, Owned)> = vec![
+            ("hover".into(), block(&[("padding", 6.0)])),
+            ("focused".into(), block(&[("padding", 7.0)])),
+            ("pressed".into(), block(&[("padding", 8.0)])),
+        ];
+        let look = Look::of(&props, &Default::default());
+        let hovered_focused = State { hovered: true, focused: true, ..State::default() };
+        assert_eq!(padding_of(&effective_props(&look, hovered_focused)), Some(7.0), "focused wins over hover");
+        let focused = State { focused: true, ..State::default() };
+        assert_eq!(padding_of(&effective_props(&look, focused)), Some(7.0));
+        let all = State { hovered: true, focused: true, pressed: true, ..State::default() };
+        assert_eq!(padding_of(&effective_props(&look, all)), Some(8.0), "pressed wins over focused");
     }
 
     /// A field the node does not have is pushed; a node without an active block borrows its props.

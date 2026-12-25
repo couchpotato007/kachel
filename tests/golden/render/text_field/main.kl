@@ -1,0 +1,39 @@
+-- TextField (ADR 0101, #254): one line of text that the program owns. Each field has an id and says what it shows. The
+-- fields take no focus here (no input yet), so their cursor is 0 and their offset is 0; the PNG shows the look.
+
+component TextFields()
+  Box {
+    width = 400px, height = 240px,
+
+    -- a text: its box is 200px wide (the width of a field that sets none), and one line of the 16px font (20px) with a
+    -- padding of 6px at the top and bottom: 32px high. The padding does not add to the 200px.
+    TextField { id = "t_text", place = TopLeft, x = 10px, y = 10px, text = "Hello", on_change = fn(s) () end,
+      size = 16px, padding = 6px, color = #f8fafcff, paint = [Fill(#1e293bff)] },
+
+    -- a placeholder: the text is empty, so the placeholder shows in the text colour at half its alpha.
+    TextField { id = "t_empty", place = TopLeft, x = 10px, y = 50px, text = "", placeholder = "Search",
+      on_change = fn(s) () end, size = 16px, padding = 6px, color = #f8fafcff, paint = [Fill(#1e293bff)] },
+
+    -- its own colours: the placeholder and the cursor have their colours, the text its own.
+    TextField { id = "t_colors", place = TopLeft, x = 10px, y = 90px, text = "", placeholder = "Name",
+      placeholder_color = #94a3b8ff, cursor_color = #facc15ff, on_change = fn(s) () end, size = 16px, padding = 6px,
+      color = #f8fafcff, paint = [Fill(#1e293bff)] },
+
+    -- a text longer than the field: it is cut at the padding and has no ellipsis, and the box does not grow with it.
+    TextField { id = "t_long", place = TopLeft, x = 10px, y = 130px,
+      text = "a text longer than the field, which is cut at its padding without an ellipsis",
+      on_change = fn(s) () end, size = 16px, padding = 6px, color = #f8fafcff, paint = [Fill(#1e293bff)] },
+
+    -- a width and a horizontal padding of its own: 120px wide, and 4px above and below the line: 28px high.
+    TextField { id = "t_wide", place = TopLeft, x = 10px, y = 170px, text = "Wide", width = 120px, size = 16px,
+      padding_x = 10px, padding_y = 4px, on_change = fn(s) () end, color = #f8fafcff, paint = [Fill(#1e293bff)] },
+
+    -- growing in a Row of 300px: the field has 200px and grows into the room that the 40px box and the 8px gap leave,
+    -- so it is 252px wide.
+    Row { id = "t_row", place = TopLeft, x = 10px, y = 205px, width = 300px, gap = 8px,
+      TextField { id = "t_grow", grow = 1, text = "", placeholder = "Grow", on_change = fn(s) () end, size = 16px,
+        padding = 4px, color = #f8fafcff, paint = [Fill(#1e293bff)] },
+      Box { id = "t_row_box", width = 40px, height = 20px, paint = [Fill(#38bdf8ff)] },
+    },
+  }
+end

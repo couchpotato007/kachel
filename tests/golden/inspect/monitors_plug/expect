@@ -24,3 +24,11 @@ step:replugged_tree #m-DP-1 props.text = "DP-1 Acme One serial - size - modes 1 
 # NOPE is not connected: its unplug at 4000 ms is refused with a warning (stderr), and nothing changes.
 step:refused_tree . surfaces.bar-DP-1.size = {"w": 1280, "h": 30}
 step:refused_tree #m-DP-1 props.text = "DP-1 Acme One serial - size - modes 1 first preferred true mode 1920x1080 at 60.0 Hz preferred true vrr false false area 0,0 1280x720 scale 1.0 normal"
+
+# A window below the bar of DP-2 (ADR 0099): it is there while DP-2 is connected, with its output and its size, and it
+# closes with its bar when DP-2 is unplugged.
+step:plugged_tree . surfaces.window-1.kind = "window"
+step:plugged_tree . surfaces.window-1.parent = "bar-DP-2"
+step:plugged_tree . surfaces.window-1.output = "DP-2"
+step:plugged_tree . surfaces.window-1.size = {"w": 200, "h": 30}
+step:unplugged_tree . surfaces.window-1 = absent

@@ -31,6 +31,10 @@ pub const FRAME_MS: i64 = 16;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Field {
     Color,
+    BarColor,
+    PlaceholderColor,
+    CursorColor,
+    SelectionColor,
     Opacity,
     PaddingTop,
     PaddingRight,
@@ -48,6 +52,7 @@ pub enum Field {
     MaxWidth,
     MaxHeight,
     Radius,
+    BarWidth,
     TextSize,
     TranslateX,
     TranslateY,
@@ -56,8 +61,12 @@ pub enum Field {
 
 impl Field {
     /// Every field, the colours first (the order of the animations of a node).
-    pub const ALL: [Field; 22] = [
+    pub const ALL: [Field; 27] = [
         Field::Color,
+        Field::BarColor,
+        Field::PlaceholderColor,
+        Field::CursorColor,
+        Field::SelectionColor,
         Field::Opacity,
         Field::PaddingTop,
         Field::PaddingRight,
@@ -75,6 +84,7 @@ impl Field {
         Field::MaxWidth,
         Field::MaxHeight,
         Field::Radius,
+        Field::BarWidth,
         Field::TextSize,
         Field::TranslateX,
         Field::TranslateY,
@@ -85,6 +95,10 @@ impl Field {
     pub fn name(self) -> &'static str {
         match self {
             Field::Color => "color",
+            Field::BarColor => "bar_color",
+            Field::PlaceholderColor => "placeholder_color",
+            Field::CursorColor => "cursor_color",
+            Field::SelectionColor => "selection_color",
             Field::Opacity => "opacity",
             Field::PaddingTop => "padding_top",
             Field::PaddingRight => "padding_right",
@@ -102,6 +116,7 @@ impl Field {
             Field::MaxWidth => "max_width",
             Field::MaxHeight => "max_height",
             Field::Radius => "radius",
+            Field::BarWidth => "bar_width",
             Field::TextSize => "text_size",
             Field::TranslateX => "translate_x",
             Field::TranslateY => "translate_y",
@@ -111,13 +126,20 @@ impl Field {
 
     /// Whether the field is a colour (its values are RGBA).
     pub fn is_color(self) -> bool {
-        matches!(self, Field::Color)
+        matches!(
+            self,
+            Field::Color | Field::BarColor | Field::PlaceholderColor | Field::CursorColor | Field::SelectionColor
+        )
     }
 
     /// The value the field has in `c`. `None` for an optional length that is not set: such a field is never animated.
     fn get(self, c: &Computed) -> Option<Value> {
         Some(match self {
             Field::Color => Value::Color(c.color),
+            Field::BarColor => return c.bar_color.map(Value::Color),
+            Field::PlaceholderColor => return c.placeholder_color.map(Value::Color),
+            Field::CursorColor => return c.cursor_color.map(Value::Color),
+            Field::SelectionColor => return c.selection_color.map(Value::Color),
             Field::Opacity => Value::Length(c.opacity),
             Field::PaddingTop => Value::Length(c.padding[0]),
             Field::PaddingRight => Value::Length(c.padding[1]),
@@ -135,6 +157,7 @@ impl Field {
             Field::MaxWidth => return c.max_width.map(Value::Length),
             Field::MaxHeight => return c.max_height.map(Value::Length),
             Field::Radius => Value::Length(c.radius),
+            Field::BarWidth => return c.bar_width.map(Value::Length),
             Field::TextSize => Value::Length(c.text_size),
             Field::TranslateX => Value::Length(c.translate[0]),
             Field::TranslateY => Value::Length(c.translate[1]),
@@ -147,6 +170,10 @@ impl Field {
     fn set(self, c: &mut Computed, value: Value) {
         match (self, value) {
             (Field::Color, Value::Color(x)) => c.color = x,
+            (Field::BarColor, Value::Color(x)) => c.bar_color = Some(x),
+            (Field::PlaceholderColor, Value::Color(x)) => c.placeholder_color = Some(x),
+            (Field::CursorColor, Value::Color(x)) => c.cursor_color = Some(x),
+            (Field::SelectionColor, Value::Color(x)) => c.selection_color = Some(x),
             (Field::Opacity, Value::Length(x)) => c.opacity = x,
             (Field::PaddingTop, Value::Length(x)) => c.padding[0] = x,
             (Field::PaddingRight, Value::Length(x)) => c.padding[1] = x,
@@ -164,6 +191,7 @@ impl Field {
             (Field::MaxWidth, Value::Length(x)) => c.max_width = Some(x),
             (Field::MaxHeight, Value::Length(x)) => c.max_height = Some(x),
             (Field::Radius, Value::Length(x)) => c.radius = x,
+            (Field::BarWidth, Value::Length(x)) => c.bar_width = Some(x),
             (Field::TextSize, Value::Length(x)) => c.text_size = x,
             (Field::TranslateX, Value::Length(x)) => c.translate[0] = x,
             (Field::TranslateY, Value::Length(x)) => c.translate[1] = x,
@@ -794,11 +822,8 @@ fn node_stack(
     };
     match prev {
         None if block_has_paint(node, ModifierKind::Starting, kind) => {
-            let starting = block_stack(
-                &node.data.look,
-                State { hovered: node.hovered, pressed: node.pressed, starting: true, exiting: false },
-                kind,
-            );
+            let starting =
+                block_stack(&node.data.look, State { starting: true, exiting: false, ..State::of(node) }, kind);
             let from = StackProp { target: starting, run: None, lifecycle: false, exit: false };
             lifecycle(&from, ModifierKind::Starting)
         }
@@ -814,7 +839,7 @@ fn loads_picture(stack: &[PaintItem]) -> bool {
 
 /// The stack of a node that waits for its picture (ADR 0091): the one of its `starting` block, else its own.
 fn waiting_stack(node: &Node, own: Vec<PaintItem>, kind: StackKind) -> StackProp {
-    let state = State { hovered: node.hovered, pressed: node.pressed, starting: true, exiting: false };
+    let state = State { starting: true, exiting: false, ..State::of(node) };
     let starting = block_has_paint(node, ModifierKind::Starting, kind);
     let target = if starting { block_stack(&node.data.look, state, kind) } else { own };
     StackProp { target, run: None, lifecycle: false, exit: false }
@@ -963,7 +988,11 @@ fn paint_driver(node: &Node, stack: StackKind) -> Option<Driver> {
         Site::Named(name) if *name == stack.prop() => Some(*d),
         _ => None,
     });
-    for (kind, holds) in [(ModifierKind::Hover, node.hovered), (ModifierKind::Pressed, node.pressed)] {
+    for (kind, holds) in [
+        (ModifierKind::Hover, node.hovered),
+        (ModifierKind::Focused, node.focus_shown),
+        (ModifierKind::Pressed, node.pressed),
+    ] {
         if !holds {
             continue;
         }
@@ -989,7 +1018,11 @@ fn effect_arg_drivers(node: &Node) -> Vec<ArgDriver> {
             out.push((0, arg.clone(), *driver));
         }
     }
-    for (kind, holds) in [(ModifierKind::Hover, node.hovered), (ModifierKind::Pressed, node.pressed)] {
+    for (kind, holds) in [
+        (ModifierKind::Hover, node.hovered),
+        (ModifierKind::Focused, node.focus_shown),
+        (ModifierKind::Pressed, node.pressed),
+    ] {
         if !holds {
             continue;
         }
@@ -1023,7 +1056,11 @@ fn paint_arg_drivers(node: &Node) -> Vec<ArgDriver> {
             put(&mut out, *layer, arg, *driver);
         }
     }
-    for (kind, holds) in [(ModifierKind::Hover, node.hovered), (ModifierKind::Pressed, node.pressed)] {
+    for (kind, holds) in [
+        (ModifierKind::Hover, node.hovered),
+        (ModifierKind::Focused, node.focus_shown),
+        (ModifierKind::Pressed, node.pressed),
+    ] {
         if !holds {
             continue;
         }
@@ -1593,12 +1630,12 @@ fn ghost_of(
     last_stack: Option<&StackProp>,
     last_effect: Option<&StackProp>,
 ) -> Option<Ghost> {
-    let state = State { hovered: false, pressed: false, starting: false, exiting: true };
+    let state = State { hovered: false, focused: false, pressed: false, starting: false, exiting: true };
     // A component has no style: the element its body builds is the one that glides out (a component's `if` branch).
     let exiting = style::of_state(element_root(&last.node), last.inherit, state)?;
     // The opacity of the node in its normal state: an `exiting` style that does not change it leaves it to the fade
     // below.
-    let normal = State { hovered: last.node.hovered, pressed: last.node.pressed, starting: false, exiting: false };
+    let normal = State { starting: false, exiting: false, ..State::of(&last.node) };
     let normal_opacity =
         style::of_state(element_root(&last.node), last.inherit, normal).and_then(|f| Field::Opacity.get(&f.computed));
     // The `exiting` driver of every field (M6-08), computed before the node is moved. A ghost is only recorded for a
@@ -1616,7 +1653,7 @@ fn ghost_of(
         let root = element_root(&last.node);
         let target = block_stack(
             &root.data.look,
-            State { hovered: false, pressed: false, starting: false, exiting: true },
+            State { hovered: false, focused: false, pressed: false, starting: false, exiting: true },
             StackKind::Paint,
         );
         let from = last_stack.cloned().unwrap_or_else(|| StackProp {
@@ -1632,7 +1669,7 @@ fn ghost_of(
     });
     // The `exiting` effect (#174) runs as the paint stack does: from the effect the node showed, under its `exiting`
     // driver.
-    let exiting_state = State { hovered: false, pressed: false, starting: false, exiting: true };
+    let exiting_state = State { hovered: false, focused: false, pressed: false, starting: false, exiting: true };
     let effect_margin =
         paint::effect_margin(&style::effective_props(&element_root(&last.node).data.look, exiting_state));
     let effect = block_has_paint(element_root(&last.node), ModifierKind::Exiting, StackKind::Effect).then(|| {
@@ -1831,7 +1868,11 @@ fn field_drivers(node: &Node) -> Vec<(Field, Driver)> {
             }
         }
     }
-    for (kind, holds) in [(ModifierKind::Hover, node.hovered), (ModifierKind::Pressed, node.pressed)] {
+    for (kind, holds) in [
+        (ModifierKind::Hover, node.hovered),
+        (ModifierKind::Focused, node.focus_shown),
+        (ModifierKind::Pressed, node.pressed),
+    ] {
         if !holds {
             continue;
         }
@@ -1891,7 +1932,7 @@ fn visit(
     let own_surface = node.data.kind.is_own_surface() && !is_root;
     // The values a node glides in from (#112): its style folded in the `starting` state, on its first frame only.
     let from_values: Option<Computed> = if first_sight && node_has_modifier(node, Some(ModifierKind::Starting)) {
-        let state = State { hovered: node.hovered, pressed: node.pressed, starting: true, exiting: false };
+        let state = State { starting: true, exiting: false, ..State::of(node) };
         style::of_state(node, parent_inherit, state).map(|folded| folded.computed)
     } else {
         None
@@ -1916,7 +1957,7 @@ fn visit(
     let effect_key = effect_ident(&ident);
     let effect_args = effect_arg_drivers(node);
     let effect = node.folded.is_some().then(|| {
-        let state = State { hovered: node.hovered, pressed: node.pressed, ..State::default() };
+        let state = State::of(node);
         let target = paint::effect_stack(&style::effective_props(&node.data.look, state));
         if waits {
             return waiting_stack(node, target, StackKind::Effect);
@@ -1935,7 +1976,7 @@ fn visit(
             node.paint_shown = Some(stack.target.iter().map(|item| (item.clone(), 1.0)).collect());
         }
         if block_has_paint(node, ModifierKind::Starting, StackKind::Effect) {
-            let state = State { hovered: node.hovered, pressed: node.pressed, starting: true, exiting: false };
+            let state = State { starting: true, exiting: false, ..State::of(node) };
             node.effect_shown = paint::effect_item(&style::effective_props(&node.data.look, state)).cloned();
         }
     }
@@ -2075,7 +2116,7 @@ fn effect_shown(run: &StackRun, now: i64, margin: f32) -> Option<EffectItem> {
 
 /// The margin of the effect a node's state holds (#174), 0 when it has none.
 fn node_effect_margin(node: &Node) -> f32 {
-    let state = State { hovered: node.hovered, pressed: node.pressed, ..State::default() };
+    let state = State::of(node);
     paint::effect_margin(&style::effective_props(&node.data.look, state))
 }
 
@@ -2522,6 +2563,47 @@ mod tests {
         assert!((shown.scale - 0.75).abs() < 1e-6, "halfway: {}", shown.scale);
     }
 
+    /// A glide of the bar's width and colour (#253): at 100ms of 200 the width is 6 and the colour the middle of red
+    /// and blue, at 200ms both are the targets and no run is left.
+    #[test]
+    fn a_bar_glide_interpolates_width_and_colour() {
+        let props = || vec![(label("$motion:bar_width"), curve(8, 200)), (label("$motion:bar_color"), curve(8, 200))];
+        let mut c = style::NONE;
+        c.bar_width = Some(4.0);
+        c.bar_color = Some(RED);
+        let mut motion = Motion::default();
+        motion.step(&mut with_computed(c, props()), None, 0);
+        c.bar_width = Some(8.0);
+        c.bar_color = Some(BLUE);
+        let mut n = with_computed(c, props());
+        assert!(motion.step(&mut n, None, 0));
+        let mut n = with_computed(c, props());
+        assert!(motion.step(&mut n, None, 100));
+        let shown = n.folded.as_ref().expect("a built-in node").computed;
+        assert_eq!(shown.bar_width, Some(6.0), "halfway");
+        assert_eq!(shown.bar_color, Some(mix(RED, BLUE, 0.5)), "halfway");
+        let mut n = with_computed(c, props());
+        assert!(!motion.step(&mut n, None, 200), "the glide is over at its end");
+        let shown = n.folded.as_ref().expect("a built-in node").computed;
+        assert_eq!(shown.bar_width, Some(8.0));
+        assert_eq!(shown.bar_color, Some(BLUE));
+        assert!(n.animations.is_empty());
+    }
+
+    /// A bar width that was unset and is now set runs no glide: it shows the new width at once (#253).
+    #[test]
+    fn a_bar_width_set_for_the_first_time_shows_at_once() {
+        let props = || vec![(label("$motion:bar_width"), curve(8, 200))];
+        let mut motion = Motion::default();
+        motion.step(&mut with_computed(style::NONE, props()), None, 0);
+        let mut c = style::NONE;
+        c.bar_width = Some(8.0);
+        let mut n = with_computed(c, props());
+        assert!(!motion.step(&mut n, None, 0), "no run from unset");
+        assert_eq!(n.folded.as_ref().expect("a built-in node").computed.bar_width, Some(8.0));
+        assert!(n.animations.is_empty());
+    }
+
     /// A glide of the padding moves every side, and the run is listed as a tween (#111).
     #[test]
     fn a_glide_of_padding_moves_every_side() {
@@ -2557,7 +2639,7 @@ mod tests {
             field.set(&mut c, value);
             assert_eq!(field.get(&c), Some(value), "{}", field.name());
         }
-        assert_eq!(Field::ALL.len(), 22);
+        assert_eq!(Field::ALL.len(), 27, "the three colours of a text field (#254, #255) are fields too");
         let names: std::collections::HashSet<&str> = Field::ALL.iter().map(|f| f.name()).collect();
         assert_eq!(names.len(), Field::ALL.len(), "the names are unique");
     }
@@ -2567,6 +2649,8 @@ mod tests {
     fn an_unset_optional_length_has_no_value() {
         let c = style::NONE;
         assert_eq!(c.width, None);
+        assert_eq!(Field::BarWidth.get(&c), None, "a bar width that is not set is not animated (#253)");
+        assert_eq!(Field::BarColor.get(&c), None, "a bar colour that is not set is not animated (#253)");
         assert_eq!(Field::Width.get(&c), None);
         assert_eq!(Field::MaxHeight.get(&c), None);
         assert_eq!(Field::Gap.get(&c), Some(Value::Length(0.0)));

@@ -1,0 +1,15 @@
+# A click on the field focuses it; `type` writes `one-two`, one key per cluster.
+click_field: inspect --socket {socket} --json click surface=bar-HEADLESS-1 node=#field
+type_words: inspect --socket {socket} --json type surface=bar-HEADLESS-1 text=one-two
+# The centre of the field lies behind the text: a press there puts the cursor at the end, in `two`. The release ends it.
+press_first: inspect --socket {socket} --json pointer surface=bar-HEADLESS-1 action=down node=#field
+release_first: inspect --socket {socket} --json pointer surface=bar-HEADLESS-1 action=up
+# 100 ms later the second press is a double click: it selects `two`, the segment from byte 4 to 7.
+advance_100: inspect --socket {socket} --json clock.advance by=100
+press_second: inspect --socket {socket} --json pointer surface=bar-HEADLESS-1 action=down node=#field
+release_second: inspect --socket {socket} --json pointer surface=bar-HEADLESS-1 action=up
+double_tree: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+# 401 ms after the second press a press is a first press again: it places the cursor and selects nothing.
+advance_401: inspect --socket {socket} --json clock.advance by=401
+press_late: inspect --socket {socket} --json pointer surface=bar-HEADLESS-1 action=down node=#field
+late_tree: inspect --socket {socket} --json tree surface=bar-HEADLESS-1

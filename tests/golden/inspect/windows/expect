@@ -1,0 +1,107 @@
+# Scene: each window is a surface of the bar, with its kind, output, title and app id, size and smallest size.
+# The notes window has its props; the plain one has none: its size is its content (100 x 50) and its padding (8 px on each side),
+# 116 x 66, and its title and app id are the defaults. A window without `min_width` has a smallest size of 0.
+step:opened . surfaces.window-1.kind = "window"
+step:opened . surfaces.window-1.parent = "bar-HEADLESS-1"
+step:opened . surfaces.window-1.output = "HEADLESS-1"
+step:opened . surfaces.window-1.title = "Notes"
+step:opened . surfaces.window-1.app_id = "my-shell.notes"
+step:opened . surfaces.window-1.size = {"w": 480, "h": 320}
+step:opened . surfaces.window-1.min_size = {"w": 240, "h": 0}
+step:opened . surfaces.window-1.position = absent
+step:opened . surfaces.window-2.title = ""
+step:opened . surfaces.window-2.app_id = "kachel"
+step:opened . surfaces.window-2.size = {"w": 116, "h": 66}
+step:opened . surfaces.window-2.min_size = {"w": 0, "h": 0}
+# The small window opens at its smallest width (200 px), not at its first one (100 px); its height is the first one.
+step:opened . surfaces.window-3.size = {"w": 200, "h": 80}
+step:opened . surfaces.window-3.min_size = {"w": 200, "h": 0}
+step:opened . surfaces.window-4.size = {"w": 300, "h": 200}
+# The fit window has no size: its content (200 x 100) is its size, its smallest width is 100.
+step:opened . surfaces.window-5.size = {"w": 200, "h": 100}
+step:opened . surfaces.window-5.min_size = {"w": 100, "h": 0}
+step:opened . surfaces.window-6.title = "Refuse"
+step:opened . surfaces.window-6.size = {"w": 160, "h": 100}
+step:opened . surfaces.window-7.title = "Input"
+step:opened . surfaces.window-7.size = {"w": 240, "h": 160}
+step:opened . surfaces.window-8.title = "Popup"
+step:opened . surfaces.window-8.size = {"w": 200, "h": 120}
+
+# Two windows open at once: all of them are in the tree, and the notes window is one of them.
+step:opened . surfaces.window-4.kind = "window"
+
+# The title comes from the state: the window keeps its name and its size.
+step:renamed . surfaces.window-1.title = "Renamed"
+step:renamed . surfaces.window-1.size = {"w": 480, "h": 320}
+step:renamed . surfaces.window-1.kind = "window"
+
+# Escape is not handled by the notes window: nothing is handled and nothing is dismissed; the window is still open.
+step:esc_notes . handled_by = null
+step:esc_notes . dismissed = absent
+step:notes_kept . surfaces.window-1.kind = "window"
+
+# A close asks the window and its `on_close` closes it: the answer is `asked = true`, and only the other windows stay.
+step:close_notes . asked = true
+step:notes_closed . surfaces.window-1 = absent
+step:notes_closed . surfaces.window-2.kind = "window"
+
+# A refusing `on_close` changes only the count: the window stays, and the next close runs the handler again.
+step:close_refuse . asked = true
+step:refuse_once . surfaces.bar-HEADLESS-1.root.state.refusals = 1
+step:refuse_once . surfaces.window-6.kind = "window"
+step:close_refuse_again . asked = true
+step:refuse_twice . surfaces.bar-HEADLESS-1.root.state.refusals = 2
+step:refuse_twice . surfaces.window-6.kind = "window"
+
+# Resize to larger: the `grow` box fills the window, which is 400 x 300.
+step:resize_grow . size = {"w": 400, "h": 300}
+step:grown . surfaces.window-4.size = {"w": 400, "h": 300}
+step:grown . surfaces.window-4.root.children[0].bounds = {"x": 0, "y": 0, "w": 400, "h": 300}
+step:grown . surfaces.window-4.root.bounds = {"x": 0, "y": 0, "w": 400, "h": 300}
+# Resize to smaller than the content and than `min_width`: the size is the new one, and the root has it too.
+step:resize_fit . size = {"w": 50, "h": 40}
+step:fitted . surfaces.window-5.size = {"w": 50, "h": 40}
+step:fitted . surfaces.window-5.root.bounds = {"x": 0, "y": 0, "w": 50, "h": 40}
+# A click in the fit window changes the state: the size stays. `clicked` is "f" from here on.
+step:fit_clicked . surfaces.window-5.size = {"w": 50, "h": 40}
+step:fit_clicked . surfaces.bar-HEADLESS-1.root.state.clicked = "f"
+
+# Input: Enter is handled by the window's `on_key` (its root is `0`); Escape reaches it, is not handled, and nothing is
+# dismissed. `typed` holds both names. The click on the box of the window ran its `on_click`: `clicked` is "fi".
+step:key_enter . handled_by = "0"
+step:key_escape . handled_by = null
+step:key_escape . dismissed = absent
+step:hovered . surfaces.bar-HEADLESS-1.root.state.hovered = "in"
+step:hovered . surfaces.bar-HEADLESS-1.root.state.typed = "EnterEscape"
+step:hovered . surfaces.bar-HEADLESS-1.root.state.clicked = "fi"
+# A drag of 20 px from the window: the window's `on_drag` gets the start and the end, and the release is no click.
+step:dragged . surfaces.bar-HEADLESS-1.root.state.dragged = "DragStartDragEnd"
+step:dragged . surfaces.bar-HEADLESS-1.root.state.clicked = "fi"
+
+# A popup in a window: its parent is the window, and it is below the anchor (its bottom edge at 40 px, the anchor's
+# height) at the anchor's left edge, since it is as wide as the anchor. It grabs, as it has an `on_dismiss`.
+step:popped . surfaces.popup-1.parent = "window-8"
+step:popped . surfaces.popup-1.position = {"x": 0, "y": 40}
+step:popped . surfaces.popup-1.grab = true
+# Escape dismisses the popup, and the window stays.
+step:esc_pop . dismissed = "popup-1"
+step:esc_pop . handled_by = null
+step:popup_gone . surfaces.popup-1 = absent
+step:popup_gone . surfaces.window-8.kind = "window"
+# A click outside the popup dismisses it, and is consumed: `other` does not run, so `clicked` is still "fi".
+step:popped_again . surfaces.popup-2.parent = "window-8"
+step:other_dismissed . surfaces.popup-2 = absent
+step:other_dismissed . surfaces.bar-HEADLESS-1.root.state.clicked = "fi"
+step:other_dismissed . surfaces.window-8.kind = "window"
+
+# A click in a window dismisses the grabbing popup of the bar (popup-3), and is consumed as well.
+step:menu_open . surfaces.popup-3.parent = "bar-HEADLESS-1"
+step:menu_open . surfaces.popup-3.grab = true
+step:menu_dismissed . surfaces.popup-3 = absent
+step:menu_dismissed . surfaces.bar-HEADLESS-1.root.state.clicked = "fi"
+step:menu_dismissed . surfaces.window-8.kind = "window"
+
+# The input window closes with its `on_close`.
+step:close_input . asked = true
+step:input_closed . surfaces.window-7 = absent
+step:input_closed . surfaces.window-6.kind = "window"

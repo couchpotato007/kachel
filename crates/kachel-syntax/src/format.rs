@@ -5,7 +5,7 @@ use crate::{lex, parse, Kind, SyntaxError};
 use std::ops::Range;
 
 /// The blocks of an element that hold properties, written like the element: `hover = { ... }`.
-const MODIFIERS: [&str; 4] = ["hover", "pressed", "starting", "exiting"];
+const MODIFIERS: [&str; 5] = ["hover", "focused", "pressed", "starting", "exiting"];
 /// The keywords that start a top-level item.
 const ITEMS: [&str; 9] = ["fn", "component", "let", "enum", "type", "pub", "local", "import", "test"];
 const STEP: usize = 2;

@@ -70,6 +70,8 @@ Bars and panels sit on the layer `Top`; the shell cannot draw behind the windows
 - The picker is Kachel code: `examples/bar/picker.kl` (panel) and `examples/bar/wallpaper` (package). A choice puts a layer
   with opacity 0 on top and asks for its colors; when both are there, one handler shows the layer and gives the theme
   its scheme. Older choices are dropped by their number. A picture that fails changes nothing and is named in the panel.
+  Changed in #256: the picker is a window of its own (`shell.window`, title "Wallpaper", app id `kachel.wallpaper`),
+  not a panel; the `wallpaper` button of every bar toggles it, and the note is named in the window.
 - `wallpaper.enabled = false` opens no background; a choice then changes the colors only.
 - A placed child of a `Box` cannot fill it, so the background takes its size from `niri.outputs`.
 

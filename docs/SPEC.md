@@ -309,7 +309,7 @@ There are no user-defined type classes, traits, instances or overloads. A type v
 - **`try e`** returns early from the enclosing function with the `None` / `Err(x)` of `e`; the function's return type
   must be an `Option` resp. a `Result` with the same error type.
 - **Threads:** program code runs on one thread. The runtime owns worker threads (process I/O, image decoding) and
-  posts results back to the event loop. M12 is to split a shell into isolated parts (section 14).
+  posts results back to the event loop. Isolated parts are an open question (section 14).
 - **Event loop (M2):** one poll-based loop; Wayland, the niri socket, D-Bus, processes, inotify and timers are fd
   sources. Program code never blocks: every slow operation is asynchronous (section 9.2).
 
@@ -400,7 +400,8 @@ end
   element: `Clock { format = "%H:%M:%S" }`.
 - A component call creates a **scope** that owns its `state`, `derived` values, opened sources and child scopes.
   Destroying the scope releases all of them. `state` and `derived` are only allowed in component bodies.
-- The built-in elements are `Text`, `Row`, `Column`, `Box`, `Popup` and `Panel`; their properties are in section 10.7.
+- The built-in elements are `Text`, `Row`, `Column`, `Box`, `Popup`, `Panel`, `Window` and `Scroll`; their properties
+  are in section 10.7, and `Scroll` (ADR 0100) in section 10.12.
 
 ### 10.2 State, derived values and bindings
 - `state x = e` declares a reactive cell; `x = e`, `x += e` write it, but only in event handlers and in `main`.
@@ -436,7 +437,8 @@ without a compositor or host access (ADR 0038).
 ### 10.6 The shell as a project
 A shell is an ordinary Kachel project whose `pub fn main()` opens surfaces, e.g.
 `shell.bar({output = o, anchor = Top, height = 30px}, Bar {})`. `shell.background({output = o}, Root {})` opens a surface
-behind all windows of an output that covers it, with any element as its root (ADR 0091). It runs with
+behind all windows of an output that covers it, with any element as its root (ADR 0091). `shell.window(Root {})` shows the
+`Window`s that an element renders by package state; they belong to no output (ADR 0099). It runs with
 `kachel run ~/.config/kachel`. Hot reload
 watches the project: on a change the project is checked again; with errors the running version stays and the
 diagnostics are reported; otherwise the tree is rebuilt, and a component keeps its `state` if its position in the
@@ -448,12 +450,12 @@ ADR 0076, 0077 and 0078. It replaces the style utilities, the motion package and
 (#141) removes from the code.
 
 - **Properties.** Layout, text and behaviour are named properties, in any order. Every element takes `on_click`, `on_hover`,
-  `on_drag` (ADR 0096), `on_key`, `on_load` (its pictures can be shown, or not; ADR 0091), `id`, the modifiers, `paint`, `radius`, `opacity`, `translate_x`, `translate_y`, `scale`, sizes, spacing and the text
+  `on_drag` (ADR 0096), `on_key`, `on_load` (its pictures can be shown, or not; ADR 0091), `id`, `focusable` (ADR 0101), the modifiers, `paint`, `radius`, `opacity`, `translate_x`, `translate_y`, `scale`, sizes, spacing and the text
   values. `Row`, `Column` and `Box` are flex containers; a child of a `Box` can be placed with `place`, `x` and `y`.
 - **Paint.** `paint: [Paint]` is painted from the first entry to the last, inside the element's box with its `radius`; a shadow
   is painted outside it. Paints take no room in the layout.
 - **Text values** `color`, `size`, `weight` and `font` (M7-13) are inherited; nothing else is.
-- **Modifiers.** `hover`, `pressed`, `starting` and `exiting` are blocks of properties that replace the base values.
+- **Modifiers.** `hover`, `focused`, `pressed`, `starting` and `exiting` are blocks of properties that replace the base values.
 - **Motion.** `value ~ motion` at a property, a modifier entry or an argument of a paint in a `paint` list; elsewhere `E0327`.
   The grammar gains `motion_expr = pipe_expr ["~" pipe_expr]` as the value of an entry, a modifier entry or a paint's argument.
 - **Render tree.** A frame computes only what moves and runs no program code.
@@ -521,6 +523,40 @@ code in `examples/bar`.
 - **Dragging.** `on_drag` is a prop of every element.
 - **Keeping an arrangement.** A shell writes files of its own that niri's configuration includes; it never changes `config.kdl`.
 - `--fake niri=FILE` applies the changes and can plug and unplug monitors.
+
+### 10.12 Windows (normative for M12)
+ADR 0099 to 0101, with the details in each; spec issue #246.
+
+- **Windows.** `Window` is an element, open while it is rendered; the compositor moves, resizes and closes it like any window. Closing calls
+  `on_close`, which is required and decides. `shell.window` in `main` holds windows that belong to no bar. All of it runs in the process and
+  on the program thread of the shell.
+- **Scrolling (ADR 0100, #252).** `Scroll` shows a part of its children along one axis (`horizontal`, vertical by
+  default). The wheel and the touchpad move it; one notch of the wheel is 48 px. The innermost `Scroll` under the
+  pointer that can still move in that direction takes the event. The offset belongs to the render side: it moves while a
+  handler is busy, and a hot reload keeps it. The scene node of a `Scroll` carries `scroll: {axis, offset, visible,
+  content, bar}`. The inspector method `scroll {surface, x, y | node, dx?, dy?}` replies `{"scrolled": {node, offset} or
+  null, "hovered"}`.
+- **Scrolling: bar and keys (ADR 0100, #253).** The bar is the thumb of a `Scroll`, shown only when its content is longer
+  than its box. `bar_width` (length, default 4px; 0px hides it) and `bar_color` (default: the inherited `color` at 40 %
+  of its alpha) style it. A press on the thumb drags the bar and clicks nothing; `scroll.bar` gives its place, or null.
+  The arrows (48 px), Page Up and Page Down (90 % of the visible part), Home and End scroll the innermost `Scroll` of the
+  focus that can still move that way, when no `on_key` took the key and no Ctrl, Alt, Super or Shift is down. The
+  inspector `key` replies `scrolled` as `scroll` does. A focus that Tab moves is scrolled into view; a click is not.
+- **Text (ADR 0101, #254).** `TextField` is one line of text the user edits. Its text belongs to the program: `text` is shown, and
+  each edit comes out through `on_change` with the whole new text; the cursor and the offset are the render side's. A focused
+  field takes its keys before any `on_key` (letters, BackSpace, Delete, the arrows, Home, End, and Return with `on_submit`). A
+  press focuses it and places the cursor; `autofocus` gives the focus to a new field. The inspector `type` types into it.
+  Selection, copy and paste (ADR 0101, #255): Shift with Left, Right, Home and End selects, Ctrl+A selects all, a drag
+  selects, and a double click selects a word. Typing, a paste, BackSpace and Delete replace or remove a selection.
+  Ctrl+A, Ctrl+C, Ctrl+X and Ctrl+V are taken before any `on_key`. Copy and paste go through the clipboard of the
+  backend: the user's on a display, the run's headless, where the inspector reads and sets it. `selection_color`
+  (default: `color` at 30 % of its alpha) paints a selection while the field has the focus. The scene's
+  `field.selection` is null or `{start, end}` in clusters. A pasted text becomes one line. The IME is not in M12.
+- **Focus (ADR 0101, #251).** Tab and Shift+Tab move the focus over the elements with `focusable` (default: `on_click`, and a `TextField`), in the
+  order of the tree, and wrap. A key that no `on_key` takes moves it; Enter and Space click the focused element. A held key repeats
+  at the compositor's rate. The modifier `focused` gives the look while the focus is shown. The inspector `key` takes `repeat`
+  and replies `clicked` when Enter or Space clicked; the scene lists `focused` under `modifiers`.
+- Every part works headless and through the inspector.
 
 ## 11. Tooling and agent interfaces
 
@@ -598,6 +634,12 @@ and a golden test.
   the panel is dismissed: a press or `click` on another surface of the shell (the press is consumed), an `Escape` that no
   `on_key` handled, or the keyboard focus leaving the panel for a surface that is not the panel or its descendants. A
   leaving panel is never dismissed. The inspector's `dismissed` reply covers the press and the Escape.
+- M12 (ADR 0099, #247): the element `Window {title, app_id, on_close, width, height, min_width, min_height}` with the look of
+  10.7: an ordinary window of the compositor, open while it is rendered. `on_close` (`fn()`) is required and runs when the
+  compositor asks the window to close; nothing else happens then. `width` and `height` are its first size (the size of the
+  content without them), and the compositor has the last word on its size. The scene of a window carries `kind` `window`,
+  `parent`, `output`, `title`, `app_id` and `min_size`. `shell.window` (#249) holds windows that belong to no output; its element
+  is `host-N` with `kind` `host` in the scene. An open window keeps its surface, size and state across a hot reload.
 - M5 (ADR 0070, #113): shadows and linear gradients, mixed in premultiplied OKLab, are paint only. They are written as paints
   (section 10.7).
 - M5 (ADR 0068 amendment, #124): `KACHEL_REDUCED_MOTION=1` (read once when a shell or a render starts; any other value is off)
@@ -645,7 +687,7 @@ and a golden test.
 
 ### 11.5 Later (provisional)
 An MCP server over the inspector
-socket with `key`, `scroll`, `eval`, `reload`, `logs`, `perf`; recording and replaying source event streams;
+socket with `eval`, `reload`, `logs`, `perf`; recording and replaying source event streams;
 `kachel snapshot` for image comparisons. With the MCP server (M5): `find` (nodes by text, key or a stable element id
 instead of index paths) and a revision in `tree` results that `click` and `pointer` may send, so that an action on a
 stale tree is refused (ideas from the rune framework, `.scratch/recherche.md`). Done in M5 (#121): `find`, the element `id`, the revision and E0034, see ADR 0031 (amendment of 2026-12-21) and `docs/guides/inspector.md`. Done in M5 (#123): `kachel mcp` with one tool per inspector method, attached or headless, see ADR 0074.
@@ -713,8 +755,9 @@ stale tree is refused (ideas from the rune framework, `.scratch/recherche.md`). 
 | M9 | Editor | `kachel lsp` (ADR 0086), error nodes (ADR 0087), `kachel fmt` (ADR 0088), a tree-sitter grammar and a Neovim plugin; the user works on `examples/bar` with them in their own Neovim |
 | M10 | Theming | package state (ADR 0090), background surfaces, JPEG and WebP (ADR 0091), `kachel/material` and `std/color` (ADR 0092), `std/fs` (ADR 0093); in `examples/bar` the user picks a wallpaper or Catppuccin and light or dark, the shell glides to the new colors and remembers the choice, all in Kachel code |
 | M11 | Monitor management | `niri.monitors` and its action (ADR 0094), files that niri includes (ADR 0095), `on_drag` (ADR 0096), a reload of `examples/bar` under 100 ms (#233); in `examples/bar` the user arranges monitors with the mouse, an unconfirmed change goes back, a known set of monitors gets its arrangement back, and niri's border colors follow the theme, all in Kachel code |
-| M12 | Daily shell | notifications, launcher (with a text field), OSD, audio and media, tray, clipboard, D-Bus generation; ordinary windows (`shell.window`), with the monitor editor of `examples/bar` in one; the parts of a shell are isolated: one that crashes or hangs does not take the others with it (section 14) |
-| M13 | Complete shell | lock screen, settings UI, control center (network, bluetooth, power), plugins |
+| M12 | Windows | ordinary windows (ADR 0099), `Scroll` (ADR 0100), `TextField`, focus by Tab and the text clipboard (ADR 0101); in `examples/bar` the monitor editor is a window that outlives an unplugged monitor, and the wallpaper picker is a window with a search field and a scrolling list; with its windows closed the bar costs no more than before |
+| M13 | Daily shell | notifications, launcher, OSD, audio and media, tray, clipboard history, D-Bus generation |
+| M14 | Complete shell | lock screen, settings UI, control center (network, bluetooth, power), plugins |
 
 The order was reviewed with the user after M2 (2026-12-19); M4 of the first plan was split into M4 and M5. Before M5
 (2026-12-21) `serve`, the LSP and theming from the wallpaper moved out of M5 into a new M6; later milestones moved by one.
@@ -722,29 +765,26 @@ Before M6 (2026-12-22) the styles were decided again (ADR 0076 to 0079): two new
 theming", which builds on the syntax; later milestones moved by two. After M7 (2026-12-23) "Shaders in Kachel" became M8, and the
 later milestones moved by one. Before M9 (2026-12-23) "Editor and theming" was split into M9 and M10; later milestones moved by one.
 `kachel serve` was dropped (ADR 0086). In the M10 session (2026-12-24) the theme templates were dropped (ADR 0089).
+In the M12 session (2026-12-25) "Windows" became M12, and "Daily shell" and "Complete shell" moved by one; isolated parts left the plan
+(ADR 0099, section 14).
 
 ## 14. Open questions
 - A built-in display that was turned off at the dock stays dark when the dock is taken away while the shell does not run (M11, ADR 0095).
 - Glass effects that read what is behind a surface (after M7, ADR 0079).
 - Video as an element, wanted by the user for backgrounds (ADR 0091): needs a decoder (ffmpeg or GStreamer), best in hardware, and a
   surface that draws all the time.
-- **Ordinary windows (M12, wanted by the user):** until now there are only layer-shell surfaces and popups, so the monitor editor is a
-  panel. `shell.window` opens an `xdg_toplevel` that niri manages like any window: title, app id, first and smallest size, resizing and
-  closing by the compositor (closing reaches the program as an event), in the inspector and headless as the other surfaces. The monitor
-  editor moves there; closing it with an unconfirmed change goes back, as Escape does.
-- **Isolated parts (M12, wanted by the user):** once there are windows, a shell no longer runs all its program code on one thread, and
-  a part that crashes does not end the shell. To be settled when M12 is specified, with an ADR that amends point 3 of ADR 0004:
-  - Today: a panic of program code is caught (section 7), but a handler that never returns stops all program code, and a crash of the
-    runtime, of native code or of a graphics driver ends the whole process.
-  - Threads or processes: threads help against a part that hangs, but not against a memory error or an abort, which end every thread of the
-    process. Only a process per part contains those, at the price of memory and start time (to be measured). Proposed: processes for
-    windows and other large parts, with bars and panels together in one.
-  - Also open: what a part is and how a program names it, how parts share state such as the theme (messages; reference counts are not
-    atomic, ADR 0004), who restarts a crashed part and how often, and how reload and the inspector cover all parts.
+- **Isolated parts and several programs (no milestone):** a handler that never returns stops all program code, and a crash of the runtime, of
+  native code or of a graphics driver ends the whole process. Discussed for M12 and put off by the user (ADR 0099). What the session found:
+  - Threads help against a part that hangs, but not against a crash; only a process per part contains that. Its cost in memory and start
+    time is not measured.
+  - The way that was sketched: a part is a program of its own with a `main`; a project holds several, named in a `kachel.toml`, that share
+    packages; package state can be shared between them as `serde` values; one program starts and supervises another.
+  - Noctalia v5 (looked at on 2026-12-25, commit 4990542) is one process. Its Luau plugins run on worker threads with 25 ms of CPU time for a
+    call, and are turned off after repeated timeouts or errors.
 - **Validation shell (user):** once the shell domain is complete, a large, complex shell is written in Kachel to check
   whether the language and its built-ins suffice and what is missing. Points to check there: units and colors
   (ADR 0019), in particular arithmetic with units (`2px * 3px` is allowed, `width * 2` is not; a `scale(l, f)`
   built-in or "unit times float" are candidates); single-line strings (whether multi-line raw strings are needed for
-  help texts, templates and commands); and the isolated parts of M12.
+  help texts, templates and commands); and whether isolated parts are needed.
 - Rasterizer, text and layout libraries (spike at the start of M2).
 - Exact APIs of built-in services and elements (M2 tickets).
