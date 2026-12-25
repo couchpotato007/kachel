@@ -874,6 +874,8 @@ fn run_shell<B: SurfaceBackend>(
     let mut program = program;
     let mut render = render;
     let mut carry = None;
+    // The program of the generation before: it is freed after the first frame of the new one (#244).
+    let mut replaced = None;
     let mut panics = Vec::new();
     let mut refused = 0;
     // The compiled code lives across the generations (ADR 0053, point 5): a reload compiles only what the cache lacks.
@@ -882,7 +884,8 @@ fn run_shell<B: SurfaceBackend>(
     let checked = Rc::new(RefCell::new(Checked::default()));
     loop {
         let main = program.main.expect("a checked program has a main");
-        match run_generation(&program, main, out, run, carry.take(), fakes, render, engine, &mut cache, &checked) {
+        let old = replaced.take();
+        match run_generation(&program, main, out, run, carry.take(), fakes, render, engine, &mut cache, &checked, old) {
             Generation::Done(RunEnd::Done(last, count)) => {
                 panics.extend(last);
                 return RunEnd::Done(panics, refused + count);
@@ -898,7 +901,7 @@ fn run_shell<B: SurfaceBackend>(
             } => {
                 panics.extend(done);
                 refused += count;
-                program = next;
+                replaced = Some(std::mem::replace(&mut program, next));
                 render = next_render;
                 carry = Some(*next_carry);
                 fakes = *next_fakes;
@@ -936,17 +939,21 @@ fn run_generation<B: SurfaceBackend>(
     engine: Backend,
     cache: &mut kachel_jit::JitCache,
     checked: &Rc<RefCell<Checked>>,
+    replaced: Option<Program>,
 ) -> Generation<B> {
     // The code of the session runs on the engine of `--backend` (ADR 0049): the JIT compiles `main` and the components,
     // which are the entries of the session (its event handlers are closures of these functions).
     // A generation the JIT refuses runs on the interpreter when the run may fall back (ADR 0059, point 2). The next generation
     // decides again, so a reload that removes the construct goes back to the JIT.
     let mut compiled_count = None;
+    let mut garbage: (Option<Program>, Option<kachel_ir::MonoProgram>) = (replaced, None);
     let compiled = match engine {
         Backend::Jit => {
             let entries: Vec<FnId> = std::iter::once(main).chain(component_entries(program)).collect();
             let mono = kachel_ir::monomorphize(program, &entries);
-            match kachel_jit::Compiled::compile_session_with(&mono, cache) {
+            let compiled = kachel_jit::Compiled::compile_session_with(&mono, cache);
+            garbage.1 = Some(mono);
+            match compiled {
                 Ok(compiled) => Some(compiled),
                 Err(unsupported) if run.fallback => {
                     fallback_warning(unsupported, run.json);
@@ -972,8 +979,13 @@ fn run_generation<B: SurfaceBackend>(
     };
     let mut shell = Shell::on(&mut runtime, program, render);
     if compiled_count.is_some() {
-        // ADR 0058, points 1 and 2: the compiler's text pages and heap are given back once `main` has started, on this thread.
-        shell.after_main_starts(kachel_ir::release_startup_memory);
+        // ADR 0058, points 1 and 2: the compiler's text pages and heap are given back once `main` has started, on this
+        // thread. What the compiler is done with is freed then too: before the first frame of a reload it would cost the user
+        // about 10 ms of waiting (#244).
+        shell.after_main_starts(move || {
+            drop(std::mem::take(&mut garbage));
+            kachel_ir::release_startup_memory();
+        });
     }
     if let Some(mut carry) = carry {
         // The instances this reload compiled (`reload.status`, "compiled"): None on the interpreter.

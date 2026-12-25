@@ -185,9 +185,11 @@ fn write_confirmed()
   end
 end
 
--- A part of the steps may be done already, so everything goes back.
+-- A part of the steps may be done already, so everything goes back. After Keep nothing goes back: what niri has then
+-- is shown and written.
 fn refused(why: string)
-  go_back()
+  asked = None
+  if option.is_none(confirmed) then settle_later(request) else go_back() end
   problem = why
 end
 

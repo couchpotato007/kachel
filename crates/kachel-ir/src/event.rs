@@ -1011,8 +1011,7 @@ impl<'a> Runtime<'a> {
         on_files: Rc<dyn Fn(Vec<FileEvent>)>,
     ) -> std::io::Result<()> {
         let watch = FileWatch::new(root)?;
-        // The source waits on a duplicate of the descriptor; the events are read through the watch itself.
-        let ready = watch.try_clone_fd()?;
+        let ready = watch.fd();
         let watch = Rc::new(RefCell::new(watch));
         self.sched.borrow_mut().watch = Some(Rc::clone(&watch));
         // Weak: the loop holds this callback, so a strong reference would keep the scheduler, and with it the sources

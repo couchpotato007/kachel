@@ -163,8 +163,8 @@ pub(crate) struct EnumExport {
     pub item_start: usize,
     /// The number of type parameters.
     pub arity: usize,
-    /// The variants by tag (the declaration index).
-    pub variants: Vec<VariantExport>,
+    /// The variants by tag (the declaration index). Shared: every use of a variant copies the export.
+    pub variants: Arc<[VariantExport]>,
     /// The type variables of the enum's parameters, in declaration order (the variables of `Ty::Enum`'s arguments).
     pub params: Vec<u32>,
 }
@@ -1574,7 +1574,7 @@ impl<'a> Checker<'a> {
             vis_span: en.vis_span.clone(),
             item_start: en.span.start,
             arity: en.params.len(),
-            variants: Vec::new(),
+            variants: Arc::from([]),
             params: Vec::new(),
         });
     }
@@ -1761,7 +1761,7 @@ impl<'a> Checker<'a> {
             }
             self.type_env.clear();
             self.closed = None;
-            self.own_enums[k].variants = variants;
+            self.own_enums[k].variants = variants.into();
             self.own_enums[k].params = params.clone();
             let sig = self.own_enums[k].sig();
             self.sigs.insert(global, sig);
@@ -1784,16 +1784,14 @@ impl<'a> Checker<'a> {
     /// The variants a bare name can refer to: those of the package's enums, or, if the package has none of that
     /// name, those of the prelude (package items shadow prelude variants, SPEC 6.4).
     fn variant_candidates(&self, name: &str) -> Vec<(EnumExport, usize)> {
-        let found = |enums: &[EnumExport]| -> Vec<(EnumExport, usize)> {
-            enums.iter().filter_map(|e| e.variant(name).map(|v| (e.clone(), v.tag))).collect()
-        };
-        let own = found(&self.own_enums);
+        let found = |e: &EnumExport| e.variant(name).map(|v| (e.clone(), v.tag));
+        let own: Vec<_> = self.own_enums.iter().filter_map(found).collect();
         if !own.is_empty() {
             return own;
         }
         // `Fit` is found by `fit_variant` only, so that `Stretch` elsewhere stays `Align`'s (M7, ADR 0079, #175).
         self.prelude_export()
-            .map(|p| found(&p.enums.iter().filter(|e| e.name != "Fit").cloned().collect::<Vec<_>>()))
+            .map(|p| p.enums.iter().filter(|e| e.name != "Fit").filter_map(found).collect())
             .unwrap_or_default()
     }
 
@@ -4601,7 +4599,7 @@ impl<'a> Checker<'a> {
         }
         for en in enums {
             let index = en.global - self.base;
-            for variant in &en.variants {
+            for variant in en.variants.iter() {
                 let mut namer = AnnNamer { keep_alias: true, ..AnnNamer::default() };
                 let ty = self.zonk(&variant.scheme.ty);
                 let text = self.typed_text(&ty, 0, &mut namer);
@@ -7619,7 +7617,7 @@ impl<'a> Checker<'a> {
                     en.variants.first().map(|v| v.scheme.vars.iter().map(|(p, _)| *p).collect()).unwrap_or_default();
                 let map: HashMap<u32, Ty> = params.into_iter().zip(args.iter().cloned()).collect();
                 let mut variants = Vec::new();
-                for v in &en.variants {
+                for v in en.variants.iter() {
                     let fields = match &v.scheme.ty {
                         Ty::Fn(fields, _) => fields.clone(),
                         _ => Vec::new(),

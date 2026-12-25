@@ -6,9 +6,10 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ffi::{CString, OsStr};
 use std::fs;
 use std::io;
-use std::os::fd::{AsFd, AsRawFd, BorrowedFd, FromRawFd, OwnedFd};
+use std::os::fd::{AsFd, AsRawFd, BorrowedFd, FromRawFd, OwnedFd, RawFd};
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 /// The events that change a file or the tree of directories.
 const EVENTS: u32 = libc::IN_MODIFY
@@ -37,9 +38,47 @@ impl FileEvent {
     }
 }
 
+/// The descriptor of an inotify. The kernel takes about 15 ms to close one that has watches, and a reload closes those of
+/// the old generation while the user waits for the new one: a thread of its own closes it (#244). The event loop waits on
+/// the same descriptor (`Arc`), not on a duplicate, so that the last owner is always this type.
+pub(crate) struct InotifyFd(Option<OwnedFd>);
+
+impl InotifyFd {
+    pub fn new() -> io::Result<Arc<InotifyFd>> {
+        // SAFETY: inotify_init1 takes flags only; a negative result is an error, handled below.
+        let raw = unsafe { libc::inotify_init1(libc::IN_NONBLOCK | libc::IN_CLOEXEC) };
+        if raw < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: `raw` is a new descriptor that nothing else owns.
+        let fd = unsafe { OwnedFd::from_raw_fd(raw) };
+        Ok(Arc::new(InotifyFd(Some(fd))))
+    }
+}
+
+impl AsFd for InotifyFd {
+    fn as_fd(&self) -> BorrowedFd<'_> {
+        self.0.as_ref().expect("the descriptor is there until the drop").as_fd()
+    }
+}
+
+impl AsRawFd for InotifyFd {
+    fn as_raw_fd(&self) -> RawFd {
+        self.as_fd().as_raw_fd()
+    }
+}
+
+impl Drop for InotifyFd {
+    fn drop(&mut self) {
+        let fd = self.0.take();
+        // Without a thread the closure is dropped here, and the descriptor is closed with it.
+        let _ = std::thread::Builder::new().name("inotify-close".into()).spawn(move || drop(fd));
+    }
+}
+
 /// The inotify watches of a project directory, and of the directories of pictures outside it (`set_extra`).
 pub struct FileWatch {
-    fd: OwnedFd,
+    fd: Arc<InotifyFd>,
     root: PathBuf,
     /// The directories whose watch failed, which were reported (W0010) once each.
     reported: HashSet<PathBuf>,
@@ -77,13 +116,7 @@ pub(crate) fn records(bytes: &[u8]) -> Vec<Record> {
 impl FileWatch {
     /// Watches `root` and its subdirectories. The error is the one of `inotify_init1`.
     pub fn new(root: &Path) -> io::Result<FileWatch> {
-        // SAFETY: inotify_init1 takes flags only; a negative result is an error, handled below.
-        let raw = unsafe { libc::inotify_init1(libc::IN_NONBLOCK | libc::IN_CLOEXEC) };
-        if raw < 0 {
-            return Err(io::Error::last_os_error());
-        }
-        // SAFETY: `raw` is a new descriptor that nothing else owns.
-        let fd = unsafe { OwnedFd::from_raw_fd(raw) };
+        let fd = InotifyFd::new()?;
         let mut watch = FileWatch {
             fd,
             root: root.to_path_buf(),
@@ -96,9 +129,9 @@ impl FileWatch {
         Ok(watch)
     }
 
-    /// A duplicate of the descriptor, which is readable when events wait (the event loop waits on it).
-    pub fn try_clone_fd(&self) -> io::Result<OwnedFd> {
-        self.fd.try_clone()
+    /// The descriptor, which is readable when events wait (the event loop waits on it).
+    pub(crate) fn fd(&self) -> Arc<InotifyFd> {
+        Arc::clone(&self.fd)
     }
 
     /// Adds a watch to `dir` and to its subdirectories that are not hidden. A directory that cannot be watched is reported
@@ -237,6 +270,20 @@ mod tests {
             std::thread::sleep(Duration::from_millis(10));
         }
         false
+    }
+
+    #[test]
+    fn the_last_owner_of_the_descriptor_closes_it() {
+        // The write end of a pipe in place of an inotify: the read end sees the end once it is closed.
+        let (mut reader, writer) = std::io::pipe().expect("a pipe");
+        let watch = Arc::new(InotifyFd(Some(writer.into())));
+        let of_the_loop = Arc::clone(&watch);
+        drop(watch);
+        // SAFETY: a query of a descriptor that `of_the_loop` keeps open.
+        assert!(unsafe { libc::fcntl(of_the_loop.as_raw_fd(), libc::F_GETFD) } >= 0);
+        drop(of_the_loop);
+        // Blocks until the thread has closed the write end.
+        assert_eq!(std::io::Read::read(&mut reader, &mut [0; 1]).expect("the pipe is read"), 0);
     }
 
     #[test]

@@ -791,3 +791,50 @@ end
         }
     }
 }
+
+/// The package `monitors` of `examples/bar`: Keep is chosen before niri refuses the change. Nothing goes back then, and the
+/// editor shows and writes what niri has, not the arrangement that was wanted.
+#[test]
+fn a_refusal_after_keep_leaves_the_arrangement_that_niri_has() {
+    let bar = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/bar");
+    for backend in BACKENDS {
+        let dir = test_dir("keep", backend);
+        let flag = flag(backend);
+        for package in ["monitors", "included"] {
+            fs::create_dir(dir.join(package)).expect("a directory");
+            for file in fs::read_dir(bar.join(package)).expect("the package of the example") {
+                let file = file.expect("an entry").path();
+                fs::copy(&file, dir.join(package).join(file.file_name().expect("a name"))).expect("the file is copied");
+            }
+        }
+        fs::create_dir(dir.join("disk")).expect("the fake disk");
+        fs::write(
+            dir.join("main.kl"),
+            r#"import "kachel/niri"
+import "monitors"
+import "std/time"
+
+pub fn main()
+  monitors.start()
+  monitors.set_scale(niri.monitors[0], 2.0)
+  print("wanted {monitors.shown[0].width}")
+  monitors.confirm()
+  time.after(3s, fn() print("shown {monitors.shown[0].width}, {monitors.problem}") end)
+end
+"#,
+        )
+        .expect("the program is written");
+        let replies = vec![r#"{"Err": "no"}"#.to_string()];
+        let mock = Mock::with_replies(&dir.join("s.sock"), initial_state(), vec![dp1_capable()], replies);
+
+        let args = ["run", &flag, "--fake", "time=clock.json", "--fake", "fs=disk", "main.kl"];
+        let result = kachel(&dir, &args, Some("s.sock"));
+        let requests = change_requests(&mock);
+        drop(mock);
+
+        assert!(result.status.success(), "{backend}: the run succeeds: {}", result.stderr);
+        assert_eq!(requests.len(), 1, "{backend}: nothing is set back: {requests:?}");
+        let expected = "wanted 960\nshown 1920, niri: the change was refused: no\n";
+        assert_eq!(result.stdout, expected, "{backend}: the real width is back: {}", result.stderr);
+    }
+}

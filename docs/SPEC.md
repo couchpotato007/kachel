@@ -724,6 +724,9 @@ later milestones moved by one. Before M9 (2026-12-23) "Editor and theming" was s
 `kachel serve` was dropped (ADR 0086). In the M10 session (2026-12-24) the theme templates were dropped (ADR 0089).
 
 ## 14. Open questions
+- Whether plugging in a monitor that niri has configured as off is noticed (M11, ADR 0094): it changes neither the workspaces nor the
+  Wayland outputs, and niri has no event for it. To be checked on niri.
+- A built-in display that was turned off at the dock stays dark when the dock is taken away while the shell does not run (M11, ADR 0095).
 - Glass effects that read what is behind a surface (after M7, ADR 0079).
 - Video as an element, wanted by the user for backgrounds (ADR 0091): needs a decoder (ffmpeg or GStreamer), best in hardware, and a
   surface that draws all the time.

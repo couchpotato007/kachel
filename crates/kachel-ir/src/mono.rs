@@ -248,12 +248,21 @@ pub(crate) type Dynamic = (BTreeSet<FnId>, Option<Refused>);
 /// component is dynamic too (it is an instance of its creator). A dynamic function runs on the interpreter (ADR 0050,
 /// Amendment): mono makes no instance of it.
 pub(crate) fn dynamic_functions(program: &Program) -> Dynamic {
-    let edges: Vec<Vec<(FnId, bool, Span)>> = program
+    // Each body is read once; a lambda counts for the functions that create it too, however deep it is in them.
+    let items: Vec<Vec<Item>> = program
         .functions
         .iter()
         .map(|function| {
             let mut out = Vec::new();
-            call_edges(program, &function.body, &mut out);
+            body_items(program, &function.body, &mut out);
+            out
+        })
+        .collect();
+    let edges: Vec<Vec<Edge>> = items
+        .iter()
+        .map(|own| {
+            let mut out = Vec::new();
+            call_edges(&items, own, &mut out);
             out
         })
         .collect();
@@ -292,17 +301,36 @@ pub(crate) fn dynamic_functions(program: &Program) -> Dynamic {
     (dynamic, first)
 }
 
-/// The calls of function items and item values in `e`, and in the lambdas it creates, as (callee, whether the call grows
-/// a type variable of the caller, the span of the item). A call of a lambda or a closure is no edge: it is not a function item.
-fn call_edges(program: &Program, e: &Expr, out: &mut Vec<(FnId, bool, Span)>) {
-    if let ExprKind::Function(callee) = &e.kind {
-        out.push((*callee, grows(program, *callee, &e.ty), e.span));
-    }
-    if let ExprKind::Lambda { func, .. } = &e.kind {
-        call_edges(program, &program.functions[*func].body, out);
+/// A use of a function item: (callee, whether it grows a type variable of the caller, the span of the item).
+type Edge = (FnId, bool, Span);
+
+/// What the calls of a body are collected from, in its order.
+enum Item {
+    Edge(Edge),
+    /// A lambda the body creates: its calls count here.
+    Lambda(FnId),
+}
+
+/// The calls of function items, the item values and the lambdas in `e`, without the bodies of the lambdas. A call of a
+/// lambda or a closure is no edge: it is not a function item.
+fn body_items(program: &Program, e: &Expr, out: &mut Vec<Item>) {
+    match &e.kind {
+        ExprKind::Function(callee) => out.push(Item::Edge((*callee, grows(program, *callee, &e.ty), e.span))),
+        ExprKind::Lambda { func, .. } => out.push(Item::Lambda(*func)),
+        _ => {}
     }
     for child in children(e) {
-        call_edges(program, child, out);
+        body_items(program, child, out);
+    }
+}
+
+/// The edges of `own`, with those of the lambdas in it in their places.
+fn call_edges(items: &[Vec<Item>], own: &[Item], out: &mut Vec<Edge>) {
+    for item in own {
+        match item {
+            Item::Edge(edge) => out.push(*edge),
+            Item::Lambda(func) => call_edges(items, &items[*func], out),
+        }
     }
 }
 
@@ -320,17 +348,21 @@ fn lambdas_in(program: &Program, e: &Expr, out: &mut Vec<FnId>) {
 /// Whether the use of function `callee` at type `ty` (its type as the caller's body shows it) nests a type variable in a
 /// type argument: a type argument with a variable that is not itself a bare variable.
 fn grows(program: &Program, callee: FnId, ty: &Ty) -> bool {
+    // Without a variable in the use there is none in a type argument: that is most uses.
+    if !matches!(ty, Ty::Fn(..)) || !subst::has_var(ty) {
+        return false;
+    }
     let mut s = Subst::new();
-    if !matches!(ty, Ty::Fn(..)) || !subst::matches(&program.functions[callee].ty, ty, &mut s) {
+    if !subst::matches(&program.functions[callee].ty, ty, &mut s) {
         return false;
     }
     s.values().any(|t| !matches!(t, Ty::Var(_)) && subst::has_var(t))
 }
 
 /// The strongly connected components of the graph `edges` (Tarjan), as the index of each node's component.
-fn strongly_connected(edges: &[Vec<(FnId, bool, Span)>]) -> Vec<usize> {
+fn strongly_connected(edges: &[Vec<Edge>]) -> Vec<usize> {
     struct Tarjan<'g> {
-        edges: &'g [Vec<(FnId, bool, Span)>],
+        edges: &'g [Vec<Edge>],
         index: Vec<Option<usize>>,
         low: Vec<usize>,
         on_stack: Vec<bool>,

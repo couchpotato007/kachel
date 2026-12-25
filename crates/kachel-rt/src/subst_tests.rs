@@ -56,6 +56,20 @@ fn an_unbound_variable_closes_to_unit() {
 }
 
 #[test]
+fn closing_reaches_every_level_and_what_the_variables_stand_for() {
+    // {inner: [{a: x5 | row 6}], z: x7} with row 6 = {b: x8 | row 9}: the bound row is sorted in and closed itself, and an
+    // unbound variable is unit at any depth, also when `s` binds a variable of the same number elsewhere.
+    let alias = |ty: Ty| Ty::Alias { name: "Name".into(), args: Vec::new(), ty: Box::new(ty) };
+    let inner = rec(&[("c", Ty::Var(5))], Some(6));
+    let ty = rec(&[("inner", alias(Ty::Array(Box::new(inner)))), ("z", Ty::Var(7))], Some(10));
+    let mut s = Subst::new();
+    s.insert(5, alias(Ty::Int));
+    s.insert(6, rec(&[("b", Ty::Var(5))], Some(9)));
+    let closed = rec(&[("b", Ty::Unit), ("c", Ty::Int)], None);
+    assert_eq!(close(&ty, &s), rec(&[("inner", Ty::Array(Box::new(closed))), ("z", Ty::Unit)], None));
+}
+
+#[test]
 fn an_enum_matches_by_id_and_arguments() {
     let option = |arg: Ty| Ty::Enum { id: 3, name: "Option".into(), args: vec![arg] };
     let mut s = Subst::new();

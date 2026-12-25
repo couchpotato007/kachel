@@ -52,6 +52,28 @@ Medians of ten reloads each, same machine, before and after:
 - The process holds about 2.5 MB more after a reload (VmRSS 27.0 and 29.5 MB).
 - A new line at the top of a file moves every position in it, so all its functions are compiled again. That is now the largest part (48 ms).
 
+## Settled in #244
+At the end of M11 `examples/bar` has 2,370 lines, more than twice as many as in #233, and a reload took longer than 100 ms again. The bar of #233 did not:
+the time had grown with the example. What was found and changed:
+
+- **Closing an inotify that has watches takes the kernel about 15 ms.** A reload closed two while the user waited (the watch of the project and that of
+  `std/fs`). A thread of its own closes them now. This was the largest part, and no profile of the program's own time showed it.
+- The program and the compiler's intermediate form of the generation before are freed after the first frame of the new one, where memory is given back.
+- `subst::close` walks a type once; it copied the rest of the type at each level. An enum shares its variants instead of copying them at each use.
+- The calls of a function are read once per function, also those in nested lambdas.
+
+Medians of ten reloads each (release, JIT, headless, two cores), in ms:
+
+| | #243 | #244 | bar of #233 with #244 |
+|---|---|---|---|
+| a line in `bar.kl` | 114 | 58 | 28 |
+| a line in `theme.kl` | 108 | 62 | 32 |
+| a new line at the top of `bar.kl` (183 instances; 156 in #233) | 152 | 94 | 58 |
+
+- The first reload of a run takes 110 to 150 ms, because it fills the cache.
+- The time still grows with the size of the example: about half of it is checking, lowering and shaders, the rest monomorphizing and compiling. For a shell
+  twice as large the next step is to do these by function too.
+
 ## Alternatives
 - Check single functions again: finer, but the checker infers types over groups of functions, and most of the time was elsewhere.
 - Check packages in parallel: the container and small machines have few cores, and the work itself was unnecessary.
