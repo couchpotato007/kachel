@@ -41,6 +41,24 @@ niri forgets it when the `output` part of its configuration changes. This answer
 - Still to be checked on niri by the user: which changes are not noticed, in particular a monitor plugged in that is configured as off,
   and whether niri's answer is already new when it reports a loaded configuration.
 
+### Settled in #236
+- `niri.change_monitor(NAME, [Change], callback)`, with the enum `Change` of `kachel/niri`. The errors are values in the callback, without
+  a diagnostic code, as those of `std/fs` and `std/proc`. All texts begin with `niri: `. In a binding or a `derived` it is E0510.
+- niri 26.04 takes some changes that it does not carry out, so they are refused before niri is asked: a monitor that is not connected
+  (niri keeps the change for later), a mode the monitor does not report (niri uses the preferred one), VRR on a monitor without it, a
+  scale outside 0.1 to 10 (niri clamps it), and a position out of range.
+- The refusal of a change in a list comes at its turn: the changes before it are applied and stay.
+- The calls of a program run one after another, each with all its changes.
+- niri answers before it applies a change. `niri.monitors` is read 100 ms and 1 s after the last change of a call, and 100 ms after a
+  loaded configuration (changes the point of #235). The user checks on niri whether a mode and VRR show up by then.
+- The fake follows niri 26.04. The logical size is the mode, turned by the transform and divided by the scale; a scale is a multiple of
+  1/120. The place it takes is rounded up, the size it reports is cut. After each change all monitors are placed again: those with a
+  position first, then the others, each group by make, model, serial number and connector. One without a position, or whose position
+  overlaps a monitor placed before it, goes to the right of all placed ones at y 0. The positions in the fake file count as configured.
+- The automatic mode is the preferred one with the highest refresh rate, else the first. The automatic scale comes from the pixel
+  density, as on niri; it is 1 without a physical size.
+- The fake does not move workspaces when a monitor is turned off. A refused change is no line in its log.
+
 ## Alternatives
 - The protocol wlr-output-management: independent of niri, but a second connection for what the IPC already offers.
 - Disabled monitors in `niri.outputs`: every bar would have to filter them.

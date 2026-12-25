@@ -172,7 +172,7 @@ pub fn niri_native<H: ServiceHost>(
     h: &mut H,
     caller: Caller<'_>,
     op: NiriOp,
-    args: Vec<Owned>,
+    mut args: Vec<Owned>,
     span: Span,
 ) -> Result<Owned, Panic> {
     if op.is_source() {
@@ -181,10 +181,17 @@ pub fn niri_native<H: ServiceHost>(
     let name = match op {
         NiriOp::FocusWorkspace => "niri.focus_workspace",
         NiriOp::Spawn => "niri.spawn",
+        NiriOp::ChangeMonitor => "niri.change_monitor",
         _ => "niri.focus_window",
     };
     if let Some(panic) = action_in_computation(caller, name, span) {
         return Err(panic);
+    }
+    if let NiriOp::ChangeMonitor = op {
+        let callback = args.pop().expect("three arguments");
+        let changes = crate::niri_change::changes(&args[1]);
+        h.state().sched.borrow_mut().change_monitor(text(&args[0]), changes, callback, span);
+        return Ok(words::owned_unit());
     }
     if let NiriOp::Spawn = op {
         // SAFETY: the word is the argument of type [string] (`kachel/niri`), a live array while `args` lives.
@@ -509,7 +516,9 @@ fn niri_source_name(op: NiriOp) -> &'static str {
         NiriOp::Workspaces => "workspaces",
         NiriOp::Windows => "windows",
         NiriOp::FocusedWindow => "focused_window",
-        NiriOp::FocusWorkspace | NiriOp::FocusWindow | NiriOp::Spawn => unreachable!("an action is not a source"),
+        NiriOp::FocusWorkspace | NiriOp::FocusWindow | NiriOp::ChangeMonitor | NiriOp::Spawn => {
+            unreachable!("an action is not a source")
+        }
     }
 }
 

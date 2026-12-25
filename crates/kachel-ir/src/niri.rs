@@ -11,10 +11,11 @@ use kachel_rt::{array_new, str_new, type_info, Owned};
 use kachel_sema::Ty;
 use kachel_std::NiriOp;
 use niri_ipc::state::{EventStreamState, EventStreamStatePart};
-use niri_ipc::{Action, Event, Mode, Output, Transform, Window, Workspace, WorkspaceReferenceArg};
+use niri_ipc::{Action, Event, Mode, Output, Request, Transform, Window, Workspace, WorkspaceReferenceArg};
 
 use crate::event::Sched;
 use crate::json::prelude_id;
+use crate::niri_change::{admit, unknown, Changes, Configured};
 use crate::niri_socket::SocketBackend;
 use crate::Program;
 
@@ -94,6 +95,11 @@ pub fn parse_fake_niri(text: &str) -> Result<FakeFile, String> {
 pub(crate) enum Answer {
     Outputs(Result<BTreeMap<String, Output>, String>),
     Action(Result<(), String>),
+    /// The changes of the call `id` of `change_monitor` are sent, or one was refused (ADR 0094).
+    Changed {
+        id: u64,
+        result: Result<(), String>,
+    },
 }
 
 /// Where the events of the service come from and where its actions go (ADR 0029). The backend is called with the loop's
@@ -112,6 +118,12 @@ pub(crate) trait Backend {
     fn outputs_changed(&mut self, _sched: &mut Sched) {}
     /// The answer of a request for the outputs came.
     fn outputs_answered(&mut self, _sched: &mut Sched) {}
+    /// Changes the monitor `name` (ADR 0094). The answer is `Answer::Changed` with `id`, which comes to the loop later.
+    fn change_monitor(&mut self, sched: &mut Sched, id: u64, name: String, changes: Changes);
+    /// The answer of a call of `change_monitor` came.
+    fn change_answered(&mut self, _sched: &mut Sched) {}
+    /// The monitor `name` of the fake was plugged in or out.
+    fn plugged(&mut self, _name: &str) {}
     /// A retry that the backend scheduled after its backoff.
     fn retry(&mut self, _sched: &mut Sched) {}
     /// The connection ended.
@@ -137,6 +149,8 @@ pub(crate) struct FakeBackend {
     pub log: Option<PathBuf>,
     /// The same lines, kept for the inspector (`fake.log`, ADR 0031).
     pub recorded: std::cell::RefCell<Vec<String>>,
+    /// The configuration of its monitors.
+    configured: Configured,
 }
 
 impl Backend for FakeBackend {
@@ -161,14 +175,41 @@ impl Backend for FakeBackend {
         }
     }
 
+    fn change_monitor(&mut self, sched: &mut Sched, id: u64, name: String, changes: Changes) {
+        let mut monitors = sched.niri.monitors().clone();
+        let mut result = if monitors.contains_key(&name) { Ok(()) } else { Err(unknown(&name)) };
+        if result.is_ok() {
+            for change in changes {
+                match admit(&monitors[&name], change) {
+                    Ok(action) => {
+                        self.record(&Request::Output { output: name.clone(), action: action.clone() });
+                        self.configured.apply(&mut monitors, &name, &action);
+                    }
+                    Err(message) => {
+                        result = Err(message);
+                        break;
+                    }
+                }
+            }
+        }
+        // A second call before the loop goes on starts from the new state; the program sees it after the answer, as on niri.
+        sched.niri.set_monitors(monitors);
+        sched.schedule(0, crate::event::Action::NiriAnswer(Answer::Changed { id, result }));
+        sched.schedule(0, crate::event::Action::NiriMonitors);
+    }
+
+    fn plugged(&mut self, name: &str) {
+        self.configured.forget(name);
+    }
+
     fn warn_ignored(&self, event: &Event) {
         crate::logged_eprintln!("warning[W0003]: the fake niri ignores an event it cannot apply: {event:?}");
     }
 }
 
 impl FakeBackend {
-    /// Appends the action to the log of the fake, one JSON line per action.
-    fn record(&self, action: &Action) {
+    /// Appends the action, or the request that changes a monitor, to the log of the fake, one JSON line each.
+    fn record(&self, action: &impl serde::Serialize) {
         let line = serde_json::to_string(action).expect("an action is JSON");
         self.recorded.borrow_mut().push(line.clone());
         if let Some(path) = &self.log {
@@ -204,7 +245,11 @@ impl Niri {
         (
             niri,
             std::mem::take(&mut file.events),
-            Box::new(FakeBackend { log, recorded: std::cell::RefCell::new(recorded) }),
+            Box::new(FakeBackend {
+                log,
+                recorded: std::cell::RefCell::new(recorded),
+                configured: Configured::default(),
+            }),
         )
     }
 
@@ -304,7 +349,9 @@ impl Niri {
                 let focused = self.state.windows.windows.values().find(|w| w.is_focused);
                 option_words(program, &window_ty(program), focused.map(|w| window_words(program, w)))
             }
-            NiriOp::FocusWorkspace | NiriOp::FocusWindow | NiriOp::Spawn => unreachable!("an action is not a source"),
+            NiriOp::FocusWorkspace | NiriOp::FocusWindow | NiriOp::ChangeMonitor | NiriOp::Spawn => {
+                unreachable!("an action is not a source")
+            }
         };
         Owned::new(words, type_info(&source_ty(program, op)))
     }
@@ -434,7 +481,9 @@ pub(crate) fn source_ty(program: &Program, op: NiriOp) -> Ty {
         NiriOp::Workspaces => Ty::Array(Box::new(workspace_ty(program))),
         NiriOp::Windows => Ty::Array(Box::new(window_ty(program))),
         NiriOp::FocusedWindow => option_ty(program, &window_ty(program)),
-        NiriOp::FocusWorkspace | NiriOp::FocusWindow | NiriOp::Spawn => unreachable!("an action is not a source"),
+        NiriOp::FocusWorkspace | NiriOp::FocusWindow | NiriOp::ChangeMonitor | NiriOp::Spawn => {
+            unreachable!("an action is not a source")
+        }
     }
 }
 

@@ -169,7 +169,8 @@ strictly one after another.
 #233 done: a reload does again only what an edit changed (ADR 0097); an edit within a line of `examples/bar` takes 51 to 66 ms (before
 149 to 162 ms).
 #235 done: `niri.monitors` lists the connected monitors, also those that are off; the fake niri plugs and unplugs them. Open: the
-check on niri of which changes are not noticed (ADR 0094). Next: #236.
+check on niri of which changes are not noticed (ADR 0094).
+#236 done: `niri.change_monitor` changes a monitor; the fake niri applies the change and places the monitors as niri does. Next: #237.
 
 ## M1 and M2 done
 M2 "First bar" (spec issue #16, tickets #17–#32) is done and merged into `main` (PR #33, integration branch `m2-first-bar`;

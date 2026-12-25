@@ -49,6 +49,9 @@ pub enum NiriOp {
     FocusWorkspace,
     /// `focus_window(id: int)`: an action that focuses the window with the id.
     FocusWindow,
+    /// `change_monitor_raw(name, changes, callback)`: an action that changes a monitor (ADR 0094). A change is a tuple of a kind,
+    /// two integers and a float; the callback gets the error, which is empty if there is none.
+    ChangeMonitor,
     /// `spawn(command: [string])`: an action that starts the program with its arguments, as a child of niri (ADR 0082).
     Spawn,
 }
@@ -544,6 +547,14 @@ pub const INTRINSICS: &[Intrinsic] = &[
         native: Native::Niri(NiriOp::FocusWindow),
         public: true,
         doc: "Focuses the window with the id. The compositor reports the change as an event, so sources change at the next turn of the loop. Not allowed in a binding or `derived` value (E0510).",
+    },
+    Intrinsic {
+        package: "kachel/niri",
+        name: "change_monitor_raw",
+        signature: "fn(string, [(int, int, int, float)], fn(string) -> ()) -> ()",
+        native: Native::Niri(NiriOp::ChangeMonitor),
+        public: false,
+        doc: "The action of `change_monitor`: sends the changes in order and calls the callback with the error (empty if there is none). Not allowed in a binding or `derived` value (E0510).",
     },
     Intrinsic {
         package: "kachel/niri",

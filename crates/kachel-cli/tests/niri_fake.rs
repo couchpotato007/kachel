@@ -112,3 +112,80 @@ fn a_script_entry_needs_exactly_one_of_event_plug_and_unplug() {
         }
     }
 }
+
+/// Two monitors: DP-1 (1920x1080 at 0,0, no VRR) and DP-2 (2560x1440 at 1920,0, VRR supported).
+const MONITORS: &str = r#"{
+  "outputs": {
+    "DP-1": {"name": "DP-1", "make": "Acme", "model": "One", "serial": null, "physical_size": null,
+      "modes": [{"width": 1920, "height": 1080, "refresh_rate": 60000, "is_preferred": true}],
+      "current_mode": 0, "is_custom_mode": false, "vrr_supported": false, "vrr_enabled": false,
+      "logical": {"x": 0, "y": 0, "width": 1920, "height": 1080, "scale": 1.0, "transform": "Normal"}},
+    "DP-2": {"name": "DP-2", "make": "Acme", "model": "Two", "serial": null, "physical_size": null,
+      "modes": [{"width": 2560, "height": 1440, "refresh_rate": 60000, "is_preferred": true}],
+      "current_mode": 0, "is_custom_mode": false, "vrr_supported": true, "vrr_enabled": false,
+      "logical": {"x": 1920, "y": 0, "width": 2560, "height": 1440, "scale": 1.0, "transform": "Normal"}}
+  },
+  "workspaces": [],
+  "windows": [],
+  "events": []
+}"#;
+
+/// Five calls of `change_monitor`; each callback prints its answer. The first two are accepted, the third names a
+/// monitor that is not connected, the fourth asks for VRR on DP-1 (refused), and the fifth applies its first scale and
+/// refuses the second.
+const CHANGES: &str = r#"import "kachel/niri"
+
+fn told(label: string): fn(Result[(), string]) -> ()
+  fn(r: Result[(), string])
+    match r
+      Ok(_) => print("{label}: ok")
+      Err(e) => print("{label}: {e}")
+    end
+  end
+end
+
+pub fn main()
+  niri.change_monitor("DP-1", [niri.SetScale(1.5)], told("a"))
+  niri.change_monitor("DP-2", [niri.SetTransform(niri.Rotated90), niri.SetScale(1.25)], told("b"))
+  niri.change_monitor("NOPE", [niri.TurnOff], told("c"))
+  niri.change_monitor("DP-1", [niri.SetVrr(true)], told("d"))
+  niri.change_monitor("DP-1", [niri.SetScale(2.0), niri.SetScale(20.0)], told("e"))
+end
+"#;
+
+#[test]
+fn a_change_of_a_monitor_is_logged_once_per_accepted_change_and_not_when_refused() {
+    for backend in BACKENDS {
+        let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("niri_fake_change_{backend}"));
+        fs::create_dir_all(&dir).expect("a directory");
+        fs::write(dir.join("main.kl"), CHANGES).expect("the program is written");
+        fs::write(dir.join("fake.json"), MONITORS).expect("the fake is written");
+        let log = dir.join("actions.jsonl");
+        // The log is appended to, so each test run starts from an empty one.
+        let _ = fs::remove_file(&log);
+        let output = common::kachel()
+            .args(["run", &flag(backend), "--fake", "niri=fake.json", "--fake-log", "actions.jsonl", "main.kl"])
+            .current_dir(&dir)
+            .output()
+            .expect("kachel runs");
+        assert!(output.status.success(), "{backend}: the run succeeds: {}", String::from_utf8_lossy(&output.stderr));
+        let answers = String::from_utf8_lossy(&output.stdout);
+        assert_eq!(
+            answers,
+            "a: ok\nb: ok\nc: niri: no monitor `NOPE` is connected\n\
+             d: niri: `DP-1` has no variable refresh rate\ne: niri: the scale 20 is not between 0.1 and 10\n",
+            "{backend}: each callback gets its answer"
+        );
+        let recorded = fs::read_to_string(&log).expect("the log exists");
+        assert_eq!(
+            recorded,
+            concat!(
+                "{\"Output\":{\"output\":\"DP-1\",\"action\":{\"Scale\":{\"scale\":{\"Specific\":1.5}}}}}\n",
+                "{\"Output\":{\"output\":\"DP-2\",\"action\":{\"Transform\":{\"transform\":\"90\"}}}}\n",
+                "{\"Output\":{\"output\":\"DP-2\",\"action\":{\"Scale\":{\"scale\":{\"Specific\":1.25}}}}}\n",
+                "{\"Output\":{\"output\":\"DP-1\",\"action\":{\"Scale\":{\"scale\":{\"Specific\":2.0}}}}}\n",
+            ),
+            "{backend}: one line per accepted change, none for the refused ones"
+        );
+    }
+}

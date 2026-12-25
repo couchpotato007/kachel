@@ -5,7 +5,7 @@
 //! after a connection that worked.
 
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::io::{self, ErrorKind, Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
@@ -15,16 +15,20 @@ use std::time::Duration;
 
 use calloop::generic::Generic;
 use calloop::{Interest, Mode, PostAction};
-use niri_ipc::{Action as NiriAction, Event, Output, Reply, Request, Response};
+use niri_ipc::{Action as NiriAction, Event, Output, OutputConfigChanged, Reply, Request, Response};
 
 use crate::event::{Action, Queue, Sched};
 use crate::niri::{Answer, Backend};
+use crate::niri_change::{admit, unknown, Changes};
 
 /// How long a request or the start of the event stream waits for niri.
 const TIMEOUT: Duration = Duration::from_secs(2);
 /// The first retry delay and the largest one, in ms (ADR 0029).
 const BACKOFF_MIN: i64 = 1_000;
 const BACKOFF_MAX: i64 = 30_000;
+/// When the outputs are read after a change of a monitor, in ms: niri answers before it applies the change, and a new mode may take a
+/// moment (ADR 0094).
+const AFTER_CHANGE: [i64; 2] = [100, 1_000];
 
 /// The backend that talks to niri's socket. `path` is None when `$NIRI_SOCKET` is not set: the service then has no backend,
 /// and nothing is retried (W0002).
@@ -39,6 +43,9 @@ pub(crate) struct SocketBackend {
     /// runs at a time, so the last answer is never older than the last change (ADR 0094).
     asking: bool,
     ask_again: bool,
+    /// Whether the changes of a call of `change_monitor` are being sent, and the calls that wait for them.
+    changing: bool,
+    waiting: VecDeque<(u64, String, Changes)>,
 }
 
 impl SocketBackend {
@@ -51,6 +58,8 @@ impl SocketBackend {
             backoff: BACKOFF_MIN,
             asking: false,
             ask_again: false,
+            changing: false,
+            waiting: VecDeque::new(),
         }
     }
 
@@ -138,6 +147,37 @@ impl Backend for SocketBackend {
         self.asking = false;
         if std::mem::take(&mut self.ask_again) {
             self.outputs_changed(sched);
+        }
+    }
+
+    fn change_monitor(&mut self, sched: &mut Sched, id: u64, name: String, changes: Changes) {
+        let Some(path) = self.path.clone() else {
+            let result = Err("niri: `NIRI_SOCKET` is not set".to_string());
+            sched.schedule(0, Action::NiriAnswer(Answer::Changed { id, result }));
+            return;
+        };
+        if self.changing {
+            self.waiting.push_back((id, name, changes));
+            return;
+        }
+        self.changing = true;
+        sched.niri_inflight += 1;
+        let answers = sched.reply.clone();
+        thread::spawn(move || {
+            let result = change_monitor(&path, &name, changes);
+            let _ = answers.send(Answer::Changed { id, result });
+        });
+    }
+
+    fn change_answered(&mut self, sched: &mut Sched) {
+        if !std::mem::take(&mut self.changing) {
+            return;
+        }
+        for delay in AFTER_CHANGE {
+            sched.schedule(delay, Action::NiriAsk);
+        }
+        if let Some((id, name, changes)) = self.waiting.pop_front() {
+            self.change_monitor(sched, id, name, changes);
         }
     }
 
@@ -273,6 +313,25 @@ fn outputs(path: &Path) -> Result<BTreeMap<String, Output>, String> {
         Ok(Err(message)) => Err(format!("niri refused to list the outputs: {message}")),
         Err(message) => Err(format!("cannot read the outputs of $NIRI_SOCKET ({}): {message}", path.display())),
     }
+}
+
+/// Sends the changes of the monitor `name` in order, until one is refused (ADR 0094). niri keeps a change for a monitor that is not
+/// connected, so the monitor is looked up first.
+fn change_monitor(path: &Path, name: &str, changes: Changes) -> Result<(), String> {
+    let outputs = outputs(path).map_err(|message| format!("niri: {message}"))?;
+    let output = outputs.get(name).ok_or_else(|| unknown(name))?;
+    for change in changes {
+        let action = admit(output, change)?;
+        match request(path, &Request::Output { output: name.to_string(), action }) {
+            Ok(Ok(Response::OutputConfigChanged(OutputConfigChanged::OutputWasMissing))) => return Err(unknown(name)),
+            Ok(Ok(_)) => {}
+            Ok(Err(message)) => return Err(format!("niri: niri refused the change: {message}")),
+            Err(message) => {
+                return Err(format!("niri: cannot send the change to $NIRI_SOCKET ({}): {message}", path.display()))
+            }
+        }
+    }
+    Ok(())
 }
 
 /// One request on a connection of its own. The outer error is the connection, the inner one is niri's reply.
