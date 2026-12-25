@@ -4590,6 +4590,39 @@ fn a_space_is_typed_into_the_field_and_is_not_a_click() {
     });
 }
 
+/// Ctrl+A selects the whole text of the focused field, and a letter typed then replaces that selection with one
+/// `on_change` of the whole new text (ADR 0101, points 2 and 3, #255).
+#[test]
+fn a_letter_typed_over_a_selection_replaces_it_in_one_change() {
+    with_tab_program(&upper_program(), |shell| {
+        focus_field(shell);
+        type_letter(shell, "a");
+        type_letter(shell, "b");
+        for _ in 0..6 {
+            turn(shell);
+        }
+        assert_eq!(field_text(shell), "AB");
+        let id = shell.render.open[0].id;
+        shell.render.key_event(id, KeyPress { name: "a".into(), text: "a".into(), ctrl: true, ..KeyPress::default() });
+        turn(shell);
+        assert_eq!(focused_selection(shell), Some(0..2), "Ctrl+A selects the whole text");
+        type_letter(shell, "c");
+        for _ in 0..6 {
+            turn(shell);
+        }
+        assert_eq!(field_text(shell), "C", "the letter replaces the selection");
+        assert_eq!(focused_selection(shell), None, "nothing is selected after the letter");
+        assert_eq!(seen_and_log(shell), ("C".into(), "a|Ab|c|".into()), "one change, of the whole new text");
+    });
+}
+
+/// The selection of the focused field of the first surface, as the render side keeps it (#255).
+fn focused_selection(shell: &Shell<'_, '_, Headless>) -> Option<std::ops::Range<usize>> {
+    let view = &shell.render.open[0].view;
+    let ident = view.focus().expect("a field has the focus");
+    view.field(ident).expect("the focused field has a state").selection()
+}
+
 /// The node with the identity `ident` in `node`, leaving ones included (the identity the focus holds).
 fn node_by_ident<'n>(node: &'n Node, ident: &str) -> Option<&'n Node> {
     if &*node.ident == ident {

@@ -53,6 +53,18 @@ type_grusse: inspect --socket {socket} --json type surface=bar-HEADLESS-1 text=G
 # `text=5` is the string `5`, not a number: the CLI sends it as text, and the field takes it as one more cluster.
 type_five: inspect --socket {socket} --json type surface=bar-HEADLESS-1 text=5
 late_typed_tree: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+# Shift+Left twice selects the last two clusters of `qGrüße5`: the anchor stays at the end, and the cursor moves back.
+shift_left_1: inspect --socket {socket} --json key surface=bar-HEADLESS-1 key=Left mods=shift
+shift_left_2: inspect --socket {socket} --json key surface=bar-HEADLESS-1 key=Left mods=shift
+selected_tree: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+# A letter typed over the selection replaces it in one change, and nothing stays selected.
+type_z: inspect --socket {socket} --json key surface=bar-HEADLESS-1 key=z text=z
+replaced_tree: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+# Ctrl+A selects the whole text, and BackSpace removes the selection: the field is empty, with the cursor at its start.
+select_all: inspect --socket {socket} --json key surface=bar-HEADLESS-1 key=a mods=ctrl
+select_all_tree: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+backspace_all: inspect --socket {socket} --json key surface=bar-HEADLESS-1 key=BackSpace
+empty_tree: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
 # A click on `setter` takes the focus: it is a stop, but no field. `type` is refused before any key is sent.
 click_setter: inspect --socket {socket} --json click surface=bar-HEADLESS-1 node=#setter
 refused_type: ! inspect --socket {socket} --json type surface=bar-HEADLESS-1 text=x

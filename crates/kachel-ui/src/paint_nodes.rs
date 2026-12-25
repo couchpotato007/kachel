@@ -105,10 +105,13 @@ const BAR_WIDTH: f32 = 4.0;
 /// The share of the text colour's alpha that the bar of a `Scroll` has when its style sets no colour (#253).
 const BAR_ALPHA: f32 = 0.4;
 
+/// The share of the text colour's alpha that the selection of a `TextField` has when its style sets no colour (#255).
+const SELECTION_ALPHA: f32 = 0.3;
+
 /// The text of a `TextField` (ADR 0101, #254), painted after its box: the text its state shows (`Field::text`), inside
 /// its content box and clipped to it, moved left by its offset, or the placeholder at the start while the text is
-/// empty; then the cursor when the field has the focus. The cursor's last place is the content box's end less its
-/// width, so that the clip does not cut it.
+/// empty. Behind the text, while the field has the focus, its selection (#255); after it the cursor. The cursor's last
+/// place is the content box's end less its width, so that the clip does not cut it.
 fn paint_field(node: &Node, painter: &mut Painter, c: &Computed, opacity: f32, placeholder: &str) {
     let b = node.painted;
     let s = node.paint_scale;
@@ -121,6 +124,21 @@ fn paint_field(node: &Node, painter: &mut Painter, c: &Computed, opacity: f32, p
     let system = node.data.look.fonts.system();
     let size = c.text_size * s;
     painter.begin_clip([x, y, w, h]);
+    // The caret stops are shaped once, for the selection and the cursor (#255); they are needed only with the focus.
+    let stops = node.focused.then(|| painter.caret_stops(face, system, text, size, c.font_weight));
+    let place = |byte: usize| {
+        let stops = stops.as_deref().unwrap_or(&[]);
+        stops.iter().find(|(at, _)| *at == byte).or(stops.last()).map_or(0.0, |&(_, at)| at)
+    };
+    if let (true, Some(range)) = (node.focused, field.selection()) {
+        let from = x + place(range.start) - field.offset * s;
+        let to = x + place(range.end) - field.offset * s;
+        let color = c.selection_color.unwrap_or_else(|| {
+            let [r, g, bl, a] = c.color;
+            [r, g, bl, (f32::from(a) * SELECTION_ALPHA).round() as u8]
+        });
+        painter.rect(from, y, to - from, kachel_render::line_height(size), 0.0, scaled(color, opacity));
+    }
     if text.is_empty() {
         // The placeholder defaults to the text colour at half its alpha.
         let [r, g, bl, a] = c.color;
@@ -132,8 +150,7 @@ fn paint_field(node: &Node, painter: &mut Painter, c: &Computed, opacity: f32, p
         painter.text_in(face, system, text, x - shift, y, size, c.font_weight, scaled(c.color, opacity), None);
     }
     if node.focused {
-        let stops = painter.caret_stops(face, system, text, size, c.font_weight);
-        let at = stops.iter().find(|(byte, _)| *byte == field.cursor).or(stops.last()).map_or(0.0, |&(_, at)| at);
+        let at = place(field.cursor);
         let cursor_x = (x + at - field.offset * s).min(x + w - s);
         let color = c.cursor_color.unwrap_or(c.color);
         painter.rect(cursor_x, y, s, kachel_render::line_height(size), 0.0, scaled(color, opacity));
@@ -559,7 +576,7 @@ mod tests {
             node.painted = node.bounds;
             let computed = Computed { text_size: 16.0, padding: [5.0; 4], color: RED, ..style::NONE };
             node.folded = Some(style::Folded { computed, inherited: Vec::new(), inherit: style::Inherit::default() });
-            node.field = Some(Field { text: "ab".into(), cursor: 2, offset: 0.0, pending: false });
+            node.field = Some(Field { text: "ab".into(), cursor: 2, anchor: 2, offset: 0.0, pending: false });
             node.focused = focused;
             node
         };
@@ -592,7 +609,7 @@ mod tests {
         node.painted = node.bounds;
         let computed = Computed { text_size: 16.0, padding: [5.0; 4], color: RED, ..style::NONE };
         node.folded = Some(style::Folded { computed, inherited: Vec::new(), inherit: style::Inherit::default() });
-        node.field = Some(Field { text: "abc".into(), cursor: 3, offset: 0.0, pending: true });
+        node.field = Some(Field { text: "abc".into(), cursor: 3, anchor: 3, offset: 0.0, pending: true });
         node.focused = true;
         let carets: Vec<[f32; 4]> = painted(&node)
             .commands
@@ -604,6 +621,49 @@ mod tests {
             .collect();
         let width = kachel_render::text_size(&mut kachel_render::font_system(), "abc", 16.0, 400).0;
         assert_eq!(carets, vec![[15.0 + width, 25.0, 1.0, 20.0]], "the caret is at the end of the shown text");
+    }
+
+    /// A selection of a focused `TextField` is a rectangle behind the text, from the place of its start to the place of
+    /// its end, in the text colour at 30 % of its alpha; `selection_color` replaces that colour, and without the focus
+    /// there is none (ADR 0101, point 7, #255).
+    #[test]
+    fn a_selection_paints_a_rectangle_behind_the_text() {
+        let field = |focused: bool, selection_color: Option<[u8; 4]>| {
+            let data = Arc::new(NodeData {
+                kind: Kind::TextField { text: "abc".into(), placeholder: String::new(), autofocus: false },
+                look: Look::default(),
+                id: None,
+                handlers: Handlers::default(),
+            });
+            let mut node = Node::new(Arc::from("0"), data, Vec::new());
+            node.bounds = Bounds { x: 10.0, y: 20.0, w: 200.0, h: 30.0 };
+            node.painted = node.bounds;
+            let computed = Computed { text_size: 16.0, padding: [5.0; 4], color: RED, selection_color, ..style::NONE };
+            node.folded = Some(style::Folded { computed, inherited: Vec::new(), inherit: style::Inherit::default() });
+            node.field = Some(Field { text: "abc".into(), cursor: 2, anchor: 0, offset: 0.0, pending: false });
+            node.focused = focused;
+            node
+        };
+        let selections = |node: &Node| -> Vec<(usize, [f32; 4], [u8; 4])> {
+            let commands = painted(node).commands;
+            let text = commands.iter().position(|c| matches!(c, Command::Text { .. })).expect("the text is painted");
+            commands
+                .iter()
+                .enumerate()
+                .filter_map(|(i, c)| match c {
+                    Command::Rect { rect, color, .. } if rect[2] != 1.0 && i < text => Some((i, *rect, *color)),
+                    _ => None,
+                })
+                .collect()
+        };
+        let width = kachel_render::text_size(&mut kachel_render::font_system(), "ab", 16.0, 400).0;
+        let shown = selections(&field(true, None));
+        assert_eq!(shown.len(), 1, "one selection, before the text: {shown:?}");
+        let (_, rect, color) = shown[0];
+        assert_eq!(color, [255, 0, 0, 77], "the text colour at 30 % of its alpha");
+        assert!((rect[0] - 15.0).abs() < 0.01 && (rect[2] - width).abs() < 0.01, "from the start to the end: {rect:?}");
+        assert_eq!(selections(&field(true, Some([0, 255, 0, 128])))[0].2, [0, 255, 0, 128], "selection_color");
+        assert!(selections(&field(false, None)).is_empty(), "no focus, no selection");
     }
 
     /// An image takes the opacity of its ancestors, as the other paints do.

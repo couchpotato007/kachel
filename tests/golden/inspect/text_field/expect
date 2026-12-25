@@ -74,5 +74,24 @@ step:type_five . text = "qGrüße5"
 step:type_five . cursor = 7
 step:late_typed_tree #late field.text = "qGrüße5"
 step:late_typed_tree #late field.cursor = 7
+# Shift+Left twice selects `e5`, the last two clusters: the selection runs from cluster 5 to 7, and the cursor is at 5.
+step:shift_left_1 . handled_by = "0/0/0/0/8"
+step:shift_left_2 . handled_by = "0/0/0/0/8"
+step:selected_tree #late field.selection.start = 5
+step:selected_tree #late field.selection.end = 7
+step:selected_tree #late field.cursor = 5
+# The letter replaces the selection with one change: `qGrüßz`, the cursor behind the letter, nothing selected.
+step:type_z . handled_by = "0/0/0/0/8"
+step:replaced_tree #late field.text = "qGrüßz"
+step:replaced_tree #late field.cursor = 6
+step:replaced_tree #late field.selection = null
+# Ctrl+A selects all six clusters; BackSpace removes them, and the field is empty.
+step:select_all . handled_by = "0/0/0/0/8"
+step:select_all_tree #late field.selection.start = 0
+step:select_all_tree #late field.selection.end = 6
+step:backspace_all . handled_by = "0/0/0/0/8"
+step:empty_tree #late field.text = ""
+step:empty_tree #late field.cursor = 0
+step:empty_tree #late field.selection = null
 # Without a focused field `type` is refused with the way to get one, and the text is not changed.
 step:refused_type . error.message = "no TextField has the focus: click the field or send Tab first"

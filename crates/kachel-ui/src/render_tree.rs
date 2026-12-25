@@ -714,10 +714,10 @@ impl RenderTree {
     /// field.
     pub(crate) fn edit_field(&mut self, ident: &str, edit: &FieldEdit) -> Option<(bool, Arc<str>)> {
         let field = self.fields.get_mut(ident)?;
-        let before = field.cursor;
+        let before = (field.cursor, field.anchor);
         let changed = field.apply(edit);
         let text = Arc::clone(&field.text);
-        if changed || field.cursor != before {
+        if changed || (field.cursor, field.anchor) != before {
             self.mark_stale();
         }
         Some((changed, text))
@@ -731,11 +731,12 @@ impl RenderTree {
     }
 
     /// Places the cursor of the `TextField` `ident` at `cursor`, a byte place on a cluster boundary of its text (a press
-    /// places it, ADR 0101, #254). The surface is drawn again when the cursor moved.
+    /// places it, ADR 0101, #254), with the anchor there too: no selection. The surface is drawn again when it moved.
     pub(crate) fn set_field_cursor(&mut self, ident: &str, cursor: usize) {
         if let Some(field) = self.fields.get_mut(ident) {
-            if field.cursor != cursor {
+            if field.cursor != cursor || field.anchor != cursor {
                 field.cursor = cursor;
+                field.anchor = cursor;
                 self.mark_stale();
             }
         }
@@ -1750,7 +1751,10 @@ mod text_field_state_tests {
         let mut tree = RenderTree::new(false);
         laid_out(&mut tree, text_field("f", "abc"));
         tree.field_to_end("f");
-        assert_eq!(tree.edit_field("f", &FieldEdit::Left { word: false }), Some((false, Arc::from("abc"))));
+        assert_eq!(
+            tree.edit_field("f", &FieldEdit::Left { word: false, select: false }),
+            Some((false, Arc::from("abc")))
+        );
         assert_eq!(tree.field("f").map(|f| f.cursor), Some(2), "the cursor moved, and nothing changed in the text");
         laid_out(&mut tree, text_field("f", "abc"));
         assert_eq!(tree.field("f").map(|f| f.cursor), Some(2), "a new tree of the program keeps the cursor");
@@ -1827,7 +1831,7 @@ mod text_field_state_tests {
             "the caret at the end: {offset} for a text {width} wide"
         );
         assert!(width - offset < 200.0, "the caret is inside the box");
-        tree.edit_field("f", &FieldEdit::Home);
+        tree.edit_field("f", &FieldEdit::Home { select: false });
         laid_out(&mut tree, text_field("f", &long));
         assert_eq!(tree.field("f").map(|f| f.offset), Some(0.0), "with the cursor at the start the text is back");
     }

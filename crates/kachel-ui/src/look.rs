@@ -98,6 +98,7 @@ const LABELS: &[&str] = &[
     "bar_color",
     "placeholder_color",
     "cursor_color",
+    "selection_color",
     "size",
     "weight",
     "font",

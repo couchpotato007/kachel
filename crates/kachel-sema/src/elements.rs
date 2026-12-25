@@ -127,7 +127,7 @@ static TEXT_PROPS: [PropSpec; 50] = [
 /// The props of `TextField` (ADR 0101, #254), in declaration order: its own props first, then exactly the props of
 /// `Text` except `text`, `on_click` and `on_drag` (a press belongs to the cursor, and to the selection in #255). A unit
 /// test keeps the rest equal to `TEXT_PROPS`.
-static TEXT_FIELD_PROPS: [PropSpec; 54] = [
+static TEXT_FIELD_PROPS: [PropSpec; 55] = [
     PropSpec { name: "text", ty: PropTy::Str, fill: PropFill::Required },
     PropSpec { name: "on_change", ty: PropTy::TextHandler, fill: PropFill::Required },
     PropSpec { name: "on_submit", ty: PropTy::TextHandler, fill: PropFill::Optional },
@@ -135,6 +135,7 @@ static TEXT_FIELD_PROPS: [PropSpec; 54] = [
     PropSpec { name: "autofocus", ty: PropTy::Bool, fill: PropFill::Optional },
     PropSpec { name: "placeholder_color", ty: PropTy::Color, fill: PropFill::Optional },
     PropSpec { name: "cursor_color", ty: PropTy::Color, fill: PropFill::Optional },
+    PropSpec { name: "selection_color", ty: PropTy::Color, fill: PropFill::Optional },
     PropSpec { name: "width", ty: PropTy::Length, fill: PropFill::Optional },
     PropSpec { name: "height", ty: PropTy::Length, fill: PropFill::Optional },
     PropSpec { name: "on_key", ty: PropTy::KeyHandler, fill: PropFill::Optional },
@@ -574,12 +575,12 @@ mod tests {
 
     /// `Scroll` takes the props of a container, `horizontal` first and the bar props after it (ADR 0100, #253): the
     /// container's props must not drift apart from the rest.
-    /// `TextField` takes its own five props first (ADR 0101, #254), then the props of `Text` except `text`, `on_click`
+    /// `TextField` takes its own props first (ADR 0101, #254, #255), then the props of `Text` except `text`, `on_click`
     /// and `on_drag`: a press belongs to the cursor, and to the selection in #255. The rest must not drift from `Text`.
     #[test]
     fn text_field_takes_the_props_of_text_but_no_press() {
         let field = element_props(ElementRef::TextField);
-        let own: Vec<(&str, PropTy, PropFill)> = field[..7].iter().map(|s| (s.name, s.ty, s.fill)).collect();
+        let own: Vec<(&str, PropTy, PropFill)> = field[..8].iter().map(|s| (s.name, s.ty, s.fill)).collect();
         assert_eq!(
             own,
             vec![
@@ -590,6 +591,7 @@ mod tests {
                 ("autofocus", PropTy::Bool, PropFill::Optional),
                 ("placeholder_color", PropTy::Color, PropFill::Optional),
                 ("cursor_color", PropTy::Color, PropFill::Optional),
+                ("selection_color", PropTy::Color, PropFill::Optional),
             ]
         );
         let rest: Vec<PropSpec> = element_props(ElementRef::Text)
@@ -597,7 +599,7 @@ mod tests {
             .filter(|s| !matches!(s.name, "text" | "on_click" | "on_drag"))
             .copied()
             .collect();
-        assert_eq!(&field[7..], &rest[..]);
+        assert_eq!(&field[8..], &rest[..]);
         assert!(field.iter().all(|s| s.name != "on_click" && s.name != "on_drag"));
     }
 
