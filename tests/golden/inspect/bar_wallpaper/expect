@@ -1,8 +1,8 @@
-# The wallpaper picker of the example bar (M10-14, ADR 0091): a panel of thumbnails of `~/Pictures/Wallpapers` (here
+# The wallpaper picker of the example bar (M10-14, ADR 0091): a window of thumbnails of `~/Pictures/Wallpapers` (here
 # `disk/home/user/Pictures/Wallpapers`), the themes, and the wallpaper behind every output. The layers of the background
 # are the children of the background's Box (`root.children[0]`): `wallpaper-N` by choice number N.
 #
-# 1. The panel opens: thumbnails of the three pictures and of `broken.jpg` (a picture by its name), none of `notes.txt`.
+# 1. The window opens: thumbnails of the three pictures and of `broken.jpg` (a picture by its name), none of `notes.txt`.
 #    No thumbnail is marked (a border of 0 px), and `pick-mocha` is the chosen theme.
 step:open_tree #thumbnail-blue.webp props.paint[1].Image.state = "ready"
 step:open_tree #thumbnail-broken.jpg props.paint[1].Image.state = "failed"
@@ -11,14 +11,15 @@ step:open_tree #thumbnail-red.png props.paint[1].Image.state = "ready"
 step:open_tree #thumbnail-notes.txt . = absent
 step:open_tree #picker-hint . = absent
 step:open_tree #picker-problem . = absent
-# The thumbnails scroll (ADR 0100, #252): two rows of 152 px in a box of 112 px, so one and a half rows show.
-step:open_tree #pictures scroll.visible = 112.0
-step:open_tree #pictures scroll.content = 152.0
+# The window is 520 px high, so the pictures fill the room that is left (384 px here, #256). The four pictures fit in one row
+# of 72 px, so nothing scrolls: the offset is 0.
+step:open_tree #pictures scroll.visible = 384.0
+step:open_tree #pictures scroll.offset = 0.0
 step:open_tree #thumbnail-blue.webp props.paint[2].Border[0] = 0.0
 step:open_tree #thumbnail-purple.jpg props.paint[2].Border[0] = 0.0
 step:open_tree #thumbnail-red.png props.paint[2].Border[0] = 0.0
-step:open_tree . surfaces.panel-1.root.children[0].children[0].children[1].children[0].props.paint[0].Fill = "#cba6f7ff"
-step:open_tree . surfaces.panel-1.root.children[0].children[0].children[0].children[0].props.paint[0].Fill = "#313244ff"
+step:open_tree #pick-mocha props.paint[0].Fill = "#cba6f7ff"
+step:open_tree #pick-material props.paint[0].Fill = "#313244ff"
 step:open_wallpaper . state.layers = []
 step:open_wallpaper . state.shown = 0
 step:open_theme . state.source = "Catppuccin"
@@ -82,7 +83,7 @@ step:broken_wallpaper . state.problem = "broken.jpg cannot be used: not a PNG, J
 step:broken_wallpaper . state.shown = 4
 step:broken_wallpaper . state.layers = [{"number":4,"path":"~/Pictures/Wallpapers/blue.webp"}]
 step:broken_bg . surfaces.background-DP-1.root.children[0].children[0].id = "wallpaper-4"
-step:broken_tree . surfaces.panel-3.root.children[0].children[2].children[0].props.text = "broken.jpg cannot be used: not a PNG, JPEG, WebP or SVG image"
+step:broken_tree #picker-problem props.text = "broken.jpg cannot be used: not a PNG, JPEG, WebP or SVG image"
 step:broken_tree #thumbnail-broken.jpg props.paint[1].Image.state = "failed"
 step:broken_tree #thumbnail-blue.webp props.paint[2].Border[0] = 3.0
 

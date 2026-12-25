@@ -225,8 +225,10 @@ end
 - `placeholder` shows while the text is empty, in `placeholder_color` (default: `color` at half its alpha). `cursor_color` is the
   colour of the cursor (default: `color`). The cursor is a 1 px line; it does not blink, and it shows only while the field has
   the focus. `focused = { ... }` gives the look while the focus shows, as for other elements.
-- A field is one line of its font plus its padding, 200 px wide when nothing else gives a width. A longer text is cut at the
-  padding, with no ellipsis; the field moves the text so that the cursor stays in view.
+- A field is one line of its font plus its padding, also in a column that is too low for it (a `height` or `min_height`
+  of its own changes that). It is 200 px wide when nothing else gives a width (`width`, or `align_self = Stretch` in a
+  column). A longer text is cut at the padding, with no ellipsis; the field moves the text so that the cursor stays in
+  view.
 - Dead keys are composed by xkb; the compose table depends on the locale of the process.
 - A field in a bar gets no keys on Wayland, as an `on_key` in a bar does not (see Keyboard above).
 - Selection: Shift with Left, Right, Home or End selects, Ctrl+A selects the whole text, a drag with the mouse selects,

@@ -1,0 +1,102 @@
+# The window (#256): one window of 704 x 520 logical px, titled Wallpaper, with the app id of the picker.
+step:open_tree . surfaces.window-1.size.w = 704
+step:open_tree . surfaces.window-1.size.h = 520
+step:open_tree . surfaces.window-1.root.props.title = "Wallpaper"
+step:open_tree . surfaces.window-1.root.props.app_id = "kachel.wallpaper"
+# The search field has the focus at the opening and is empty; it is as wide as the content (704 - 2 * 12 = 680 px).
+step:open_tree #picker-search focused = true
+step:open_tree #picker-search field.text = ""
+step:open_tree #picker-search bounds.w = 680.0
+# The pictures fill the room that is left under the rows, the field and the gaps: 384 px, and no scroll yet.
+step:open_tree #pictures bounds.h = 384.0
+step:open_tree #pictures scroll.visible = 384.0
+step:open_tree #pictures scroll.offset = 0.0
+# The twelve pictures in the order of the directory; the thumbnail's id is `thumbnail-NAME`.
+step:open_tree #pictures children[0].children[0].children[0].id = "thumbnail-Alps.png"
+step:open_tree #pictures children[0].children[1].children[0].id = "thumbnail-Beach.jpg"
+step:open_tree #pictures children[0].children[2].children[0].id = "thumbnail-City_lights.png"
+step:open_tree #pictures children[0].children[3].children[0].id = "thumbnail-Dunes.webp"
+step:open_tree #pictures children[0].children[4].children[0].id = "thumbnail-Forest.png"
+step:open_tree #pictures children[0].children[5].children[0].id = "thumbnail-Lake.jpg"
+step:open_tree #pictures children[0].children[6].children[0].id = "thumbnail-Moss.webp"
+step:open_tree #pictures children[0].children[7].children[0].id = "thumbnail-Night-sky.webp"
+step:open_tree #pictures children[0].children[8].children[0].id = "thumbnail-Ocean.png"
+step:open_tree #pictures children[0].children[9].children[0].id = "thumbnail-Sunset.jpg"
+step:open_tree #pictures children[0].children[10].children[0].id = "thumbnail-alpine-lake.png"
+step:open_tree #pictures children[0].children[11].children[0].id = "thumbnail-Über den Wolken.png"
+step:open_tree #picker-none . = absent
+step:open_tree #picker-hint . = absent
+step:open_wallpaper . state.layers = []
+step:open_wallpaper . state.shown = 0
+# ALP: lower case in both, so Alps.png and alpine-lake.png, and nothing else.
+step:alp_tree #picker-search field.text = "ALP"
+step:alp_tree #pictures children[0].children[0].children[0].id = "thumbnail-Alps.png"
+step:alp_tree #pictures children[0].children[1].children[0].id = "thumbnail-alpine-lake.png"
+step:alp_tree #pictures children[0].children[2] = absent
+# The button of the other bar closes the window (one window at a time: window-1 is gone and no second one is made).
+step:close_tree . surfaces.window-1 = absent
+step:close_tree . surfaces.window-2 = absent
+# The same button again opens it with an empty query and all pictures: a new window, the field focused.
+step:reopen_tree . surfaces.window-2.size.w = 704
+step:reopen_tree . surfaces.window-1 = absent
+step:reopen_tree #picker-search focused = true
+step:reopen_tree #picker-search field.text = ""
+# ÜBER: the umlaut in capitals finds Über den Wolken.png.
+step:umlaut_tree #picker-search field.text = "ÜBER"
+step:umlaut_tree #pictures children[0].children[0].children[0].id = "thumbnail-Über den Wolken.png"
+step:umlaut_tree #pictures children[0].children[1] = absent
+# zzz: no picture has it; the note says so and there are no pictures (`pictures` is absent).
+step:none_tree #picker-search field.text = "zzz"
+step:none_tree #picker-none props.text = "No picture has \"zzz\" in its name."
+step:none_tree #pictures . = absent
+# BackSpace brings the pictures back: all twelve again.
+step:back_tree #picker-search field.text = ""
+step:back_tree #picker-none . = absent
+step:back_tree #pictures scroll.visible = 384.0
+step:back_tree #thumbnail-Forest.png id = "thumbnail-Forest.png"
+# 320 x 300: the field is 296 px wide, the pictures are the room that is left (157 px) and scroll (content 472 px).
+step:small_tree . surfaces.window-2.size.w = 320
+step:small_tree . surfaces.window-2.size.h = 300
+step:small_tree #picker-search bounds.w = 296.0
+# The field keeps its line in the low window; the pictures get the room that is left.
+step:small_tree #picker-search bounds.h = 34.0
+step:small_tree #pictures scroll.visible = 134.0
+step:small_tree #pictures scroll.content = 472.0
+step:small_tree #pictures scroll.offset = 0.0
+# The note of a long query stays inside the window: 296 px of content, cut with an ellipsis.
+step:narrow_tree #picker-none bounds.w = 296.0
+step:narrow_tree #picker-none computed.ellipsis = true
+# The wheel over the pictures scrolls them by 100 px.
+step:wheel . scrolled = {"node":"0/0/0/2/0/0","offset":100.0}
+step:wheel_tree #pictures scroll.offset = 100.0
+# Page Down in the field (`Next`) scrolls the pictures by 90 % of the visible part (141 px): 241.3 px.
+step:pgdn_tree #pictures scroll.offset = 220.6000061035156
+# Tab from the field goes to the first picture, which is out of view: the pictures scroll it into view (offset 0).
+step:tab1_tree #thumbnail-Alps.png focused = true
+step:tab1_tree #pictures scroll.offset = 0.0
+# The sixth picture (Lake.jpg) is out of view too: Tab to it scrolls by the 75 px that bring its bottom edge in.
+step:tab6_tree #thumbnail-Lake.jpg focused = true
+step:tab6_tree #pictures scroll.offset = 98.0
+# Enter on the focused picture chooses it; the window stays open at its size.
+step:enter_wallpaper . state.layers = [{"number":1,"path":"~/Pictures/Wallpapers/Lake.jpg"}]
+step:enter_tree . surfaces.window-2.size.w = 320
+# The field gets the focus by a click; `moss` finds Moss.webp only, and Return chooses the first match.
+step:moss_wallpaper . state.shown = 2
+# Moss is on top of Lake, which still fades out (the fade of the first choice has not ended).
+step:moss_wallpaper . state.layers = [{"number":1,"path":"~/Pictures/Wallpapers/Lake.jpg"},{"number":2,"path":"~/Pictures/Wallpapers/Moss.webp"}]
+step:moss_tree . surfaces.window-2.size.w = 320
+# 1000 x 800: the field takes the width, the pictures the height that is left (698 px).
+step:big_tree . surfaces.window-2.size.w = 1000
+step:big_tree . surfaces.window-2.size.h = 800
+step:big_tree #picker-search bounds.w = 976.0
+step:big_tree #pictures bounds.h = 698.0
+step:big_tree #pictures scroll.visible = 698.0
+# Escape closes the window.
+step:esc_tree . surfaces.window-2 = absent
+# The window glides with the theme (300 ms): the card's gradient is Material dark before Dark is clicked, half way
+# through the glide (150 ms, progress 0.5) it is between both colours, and after 300 ms it is the light one.
+step:glide_before_tree . surfaces.window-3.root.props.paint = [{"Gradient":["Down",["#282a2fff","#1d2024ff"]]}]
+step:glide_150_tree . surfaces.window-3.root.paint_run.progress = 0.5
+step:glide_150_tree . surfaces.window-3.root.paint_shown[0].layer.Gradient = {"direction":4,"stops":["#b8b9bfff","#b9bac0ff"]}
+step:glide_300_tree . surfaces.window-3.root.props.paint = [{"Gradient":["Down",["#e7e8eeff","#ededf4ff"]]}]
+step:glide_300_tree . surfaces.window-3.root.paint_shown = absent

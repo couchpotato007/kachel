@@ -4,8 +4,14 @@ import "kachel/shell"
 import "std/array"
 import "std/color"
 import "std/fs"
+import "std/str"
 import "theme"
+
 import "wallpaper"
+
+-- Whether the wallpaper picker is open. The button `wallpaper` of every bar toggles it, so there is one window for all
+-- of them (#256). The window belongs to no bar: `main` opens it once with `shell.window`.
+state picking = false
 
 -- A choice of the picker: a word that is marked when it is the current one.
 component Choice({id, label, chosen, on_press})
@@ -14,10 +20,16 @@ component Choice({id, label, chosen, on_press})
     paint = [Fill(if chosen then theme.colors.accent else theme.colors.button end)] ~ theme.glide,
     hover = { paint = [Fill(color.lighter(if chosen then theme.colors.accent else theme.colors.button end, 0.08))] },
     focused = {
-      paint = [Fill(if chosen then theme.colors.accent else theme.colors.button end), Border(2px, theme.colors.text)] ~ theme.glide,
+      paint = [
+        Fill(if chosen then theme.colors.accent else theme.colors.button end),
+        Border(2px, theme.colors.text),
+      ] ~ theme.glide,
     },
     on_click = on_press,
-    Text { text = label, size = 12px, color = if chosen then theme.colors.on_accent else theme.colors.text end ~ theme.glide },
+    Text {
+      text = label, size = 12px,
+      color = if chosen then theme.colors.on_accent else theme.colors.text end ~ theme.glide,
+    },
   }
 end
 
@@ -30,11 +42,14 @@ component Swatch({accent})
       Border(if theme.accent == accent then 3px else 0px end, theme.colors.text),
     ] ~ theme.glide,
     opacity = 1.0 ~ Ease(150ms), hover = { opacity = 0.8 },
+    focused = {
+      paint = [Fill(catppuccin.accent(theme.shown_flavor, accent)), Border(2px, theme.colors.text)] ~ theme.glide,
+    },
     on_click = fn() theme.set_accent(accent) end,
   }
 end
 
--- A picture of the directory. The one that is shown has a border.
+-- A picture of the directory. The one that is shown has a border; the focused one has a border of the text colour.
 component Thumbnail({name})
   let path = "{wallpaper.folder}/{name}"
   Box {
@@ -44,38 +59,75 @@ component Thumbnail({name})
       Border(if wallpaper.current == path then 3px else 0px end, theme.colors.accent),
     ] ~ theme.glide,
     opacity = 1.0 ~ Ease(150ms), hover = { opacity = 0.8 },
+    focused = {
+      paint = [Fill(theme.colors.button), Image(path, {fit = Cover}), Border(2px, theme.colors.text)] ~ theme.glide,
+    },
     on_click = fn() wallpaper.choose(path) end,
   }
 end
 
 -- A line of text for what the picker has to say.
 component Note({id, text})
-  Text { id = id, text = text, size = 12px, color = theme.colors.quiet ~ theme.glide, max_width = 400px }
+  -- In a small window the text shrinks with its row and ends in "…".
+  Row {
+    align_self = Stretch,
+    Text {
+      id = id, text = text, size = 12px, color = theme.colors.quiet ~ theme.glide,
+      min_width = 0px, max_width = 400px, shrink = 1,
+    },
+  }
 end
 
--- The pictures of the directory, or why there are none. The list follows the directory.
-component Pictures()
-  derived found = fs.list(wallpaper.folder)
-  Column {
-    gap = 8px,
+-- Whether the name of a picture holds the query: both in lower case, the spaces at both ends of the query ignored.
+fn matches(name: string, query: string): bool
+  str.contains(str.lower(name), str.lower(str.trim(query)))
+end
+
+-- The pictures whose names match the query, in the order of the directory.
+fn shown_pictures(entries: [fs.Entry], query: string): [fs.Entry]
+  array.filter(entries, fn(e) wallpaper.is_picture(e) and matches(e.name, query) end)
+end
+
+-- Return in the search field chooses the first picture shown, when the query is not empty and one matches.
+fn choose_first(found: Result[[fs.Entry], string], query: string)
+  if str.trim(query) != "" then
     match found
-      Err(_) => Note { id = "picker-hint", text = "Put pictures into {wallpaper.folder}: there is no such directory yet." }
+      Ok(entries) => match array.first(shown_pictures(entries, query))
+        Some(e) => wallpaper.choose("{wallpaper.folder}/{e.name}")
+        None => ()
+      end
+      Err(_) => ()
+    end
+  end
+end
+
+-- The pictures of the directory that match the query, or why there are none. They fill the room that is left.
+-- The thumbnails wrap in the width of the window and scroll; the bar at the side is kept clear of them.
+component Pictures({found, query})
+  Column {
+    grow = 1, shrink = 1, min_height = 0px, align_self = Stretch, gap = 8px,
+    match found
+      Err(_) => Note {
+        id = "picker-hint", text = "Put pictures into {wallpaper.folder}: there is no such directory yet.",
+      }
       Ok(entries) =>
         if array.any(entries, wallpaper.is_picture) then
-          -- The thumbnails scroll in one and a half rows (ADR 0100): the wheel shows the pictures past the first rows.
-          -- The bar at the side shows the part in view (#253): it is dragged with the pointer, the arrows and Page Up and
-          -- Down scroll too. It gets wider and lighter under the pointer.
-          Scroll { id = "pictures", max_height = 112px,
-            bar_width = 4px ~ theme.glide,
-            bar_color = theme.colors.accent ~ theme.glide,
-            hover = { bar_width = 8px, bar_color = color.lighter(theme.colors.accent, 0.08) },
-            Row {
-              gap = 8px, width = 400px, wrap = true, justify = Start, align = Start,
-              for e in array.filter(entries, wallpaper.is_picture) key e.name do
-                Thumbnail { name = e.name },
-              end,
-            },
-          }
+          if array.any(entries, fn(e) wallpaper.is_picture(e) and matches(e.name, query) end) then
+            Scroll {
+              id = "pictures", grow = 1, shrink = 1, min_height = 0px, align_self = Stretch, padding_right = 12px,
+              bar_width = 4px ~ theme.glide,
+              bar_color = theme.colors.accent ~ theme.glide,
+              hover = { bar_width = 8px, bar_color = color.lighter(theme.colors.accent, 0.08) },
+              Row {
+                gap = 8px, wrap = true, align_self = Stretch, justify = Start, align = Start,
+                for e in shown_pictures(entries, query) key e.name do
+                  Thumbnail { name = e.name },
+                end,
+              },
+            }
+          else
+            Note { id = "picker-none", text = "No picture has \"{query}\" in its name." }
+          end
         else
           Note { id = "picker-hint", text = "Put pictures into {wallpaper.folder}: it has no JPEG, PNG or WebP yet." }
         end
@@ -83,44 +135,79 @@ component Pictures()
   }
 end
 
---- The panel in which the user picks a wallpaper or a theme (M10, ADR 0089). `close` runs from its `on_dismiss`.
-component Picker({close})
-  Panel {
-    position = TopRight, keyboard = OnDemand, on_dismiss = close,
-    padding_top = 8px, padding_right = 8px, padding_bottom = 40px, padding_left = 24px,
-    opacity = 1.0 ~ Ease(200ms), translate_y = 0px ~ Ease(200ms),
-    starting = { opacity = 0.0, translate_y = -8px },
-    exiting = { opacity = 0.0, translate_y = -8px },
-    Column {
-      gap = 10px, padding = 12px, radius = 8px,
-      paint = [
-        Shadow({x = 0px, y = 8px, blur = 10px, spread = -6px, color = #0000001a}),
-        Shadow({x = 0px, y = 20px, blur = 25px, spread = -5px, color = #0000001a}),
-        Gradient(Down, [theme.colors.card, theme.colors.card_end]),
-      ] ~ theme.glide,
-      Row {
-        gap = 6px,
-        Choice { id = "pick-material", label = "Wallpaper", chosen = theme.source == theme.Material, on_press = fn() theme.set_source(theme.Material) end },
-        Choice { id = "pick-mocha", label = "Mocha", chosen = is_flavor(theme.Mocha), on_press = fn() pick_flavor(theme.Mocha) end },
-        Choice { id = "pick-macchiato", label = "Macchiato", chosen = is_flavor(theme.Macchiato), on_press = fn() pick_flavor(theme.Macchiato) end },
-        Choice { id = "pick-frappe", label = "Frappé", chosen = is_flavor(theme.Frappe), on_press = fn() pick_flavor(theme.Frappe) end },
-        Choice { id = "pick-dark", label = if theme.dark then "Dark" else "Light" end, chosen = false, on_press = theme.toggle_dark },
+-- The content of the window. The query is a state of this component, so each opening of the window starts empty.
+component Content()
+  state query = ""
+  derived found = fs.list(wallpaper.folder)
+  Column {
+    grow = 1, shrink = 1, min_height = 0px, align_self = Stretch, gap = 10px, padding = 12px,
+    Row {
+      gap = 6px, wrap = true,
+      Choice {
+        id = "pick-material", label = "Wallpaper", chosen = theme.source == theme.Material,
+        on_press = fn() theme.set_source(theme.Material) end,
       },
-      Pictures {},
-      if theme.source == theme.Catppuccin then
-        Row {
-          gap = 8px,
-          for a in catppuccin.accents key show(a) do
-            Swatch { accent = a },
-          end,
-        }
-      end,
-      if included.hinted(included.colors) then IncludeHint { file = included.colors } end,
-      if included.problem != "" then Note { id = "write-problem", text = included.problem } end,
-      if wallpaper.problem != "" then
-        Note { id = "picker-problem", text = wallpaper.problem }
-      end,
+      Choice {
+        id = "pick-mocha", label = "Mocha", chosen = is_flavor(theme.Mocha),
+        on_press = fn() pick_flavor(theme.Mocha) end,
+      },
+      Choice {
+        id = "pick-macchiato", label = "Macchiato", chosen = is_flavor(theme.Macchiato),
+        on_press = fn() pick_flavor(theme.Macchiato) end,
+      },
+      Choice {
+        id = "pick-frappe", label = "Frappé", chosen = is_flavor(theme.Frappe),
+        on_press = fn() pick_flavor(theme.Frappe) end,
+      },
+      Choice {
+        id = "pick-dark", label = if theme.dark then "Dark" else "Light" end, chosen = false,
+        on_press = theme.toggle_dark,
+      },
     },
+    TextField {
+      id = "picker-search", autofocus = true, placeholder = "Search", text = query,
+      align_self = Stretch, padding = 8px, radius = 6px,
+      on_change = fn(t) query = t end,
+      on_submit = fn(t) choose_first(found, query) end,
+      color = theme.colors.text, cursor_color = theme.colors.accent,
+      selection_color = color.opacity(theme.colors.accent, 0.35),
+      paint = [Fill(theme.colors.button)] ~ theme.glide,
+      focused = { paint = [Fill(color.lighter(theme.colors.button, 0.12))] },
+    },
+    Pictures { found = found, query = query },
+    if theme.source == theme.Catppuccin then
+      Row {
+        gap = 8px, wrap = true,
+        for a in catppuccin.accents key show(a) do
+          Swatch { accent = a },
+        end,
+      }
+    end,
+    if included.hinted(included.colors) then IncludeHint { file = included.colors } end,
+    if included.problem != "" then Note { id = "write-problem", text = included.problem } end,
+    if wallpaper.problem != "" then
+      Note { id = "picker-problem", text = wallpaper.problem }
+    end,
+  }
+end
+
+--- The window in which the user picks a wallpaper or a theme (M10, ADR 0089; a window since #256). It is open while
+--- `picking`.
+component Picker()
+  Column {
+    if picking then
+      Window {
+        title = "Wallpaper", app_id = "kachel.wallpaper", width = 704px, height = 520px,
+        min_width = 320px, min_height = 300px,
+        paint = [Gradient(Down, [theme.colors.card, theme.colors.card_end])] ~ theme.glide,
+        on_close = fn() picking = false end,
+        on_key = fn(k)
+          if k.name == "Escape" then picking = false end
+          k.name == "Escape"
+        end,
+        Content {},
+      },
+    end,
   }
 end
 

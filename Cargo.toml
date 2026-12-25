@@ -24,9 +24,13 @@ chrono = { version = "0.4", default-features = false, features = ["std", "clock"
 chrono-tz = "0.10"
 
 # Tests run the debug binary hundreds of times: the dependencies (Cranelift, wgpu, taffy, cosmic-text) are optimized, the
-# workspace crates stay quick to rebuild. Line tables only keep the binaries small and the links fast.
+# workspace crates lightly (the interpreter, the JIT's front end and the pixel loops are most of the suite's time; debug
+# assertions and overflow checks stay on). Line tables only keep the binaries small and the links fast.
 [profile.dev]
+opt-level = 1
 debug = "line-tables-only"
 
 [profile.dev.package."*"]
 opt-level = 2
+debug-assertions = false
+overflow-checks = false

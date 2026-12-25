@@ -55,7 +55,7 @@ A search field, settings and the launcher of M13 need them.
    (default: the colour at 50 % alpha), `cursor_color` (default: the colour), the props of `Text` except `on_click` and
    `on_drag`, and the box props. A field has no children. Its two colours glide and stand in blocks, as `bar_color` does
    (#253).
-2. Size: one line of its font plus its padding. Width 200 px when nothing else gives one; never by its text.
+2. Size: one line of its font plus its padding. Width 200 px when nothing else gives one (`align_self = Stretch` in a column does, #256); never by its text.
 3. The text is cut to the content box and shifted by an own offset, the least way that keeps the cursor visible. The
    cursor is a 1 px line of the height of the line. It does not blink, and it shows only while the field has the focus.
 4. The cursor and the offset are state of the render side, kept by node identity (also across a hot reload). The text is

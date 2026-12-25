@@ -2014,9 +2014,9 @@ fn home_env(home: &Path, xdg: &Path) -> [(&'static str, String); 4] {
     [("HOME", text(home)), ("XDG_STATE_HOME", text(xdg)), ("XDG_CONFIG_HOME", text(xdg)), ("XDG_CACHE_HOME", text(xdg))]
 }
 
-/// Clicks the wallpaper button of the example bar on HEADLESS-1 (node 0/0/1/0/0): the picker opens.
+/// Clicks the wallpaper button (`#wallpaper`) of the example bar on HEADLESS-1: the picker window opens.
 fn open_picker(shell: &Shell) {
-    let out = inspect_cli(&shell.socket, &["click", "surface=bar-HEADLESS-1", "node=0/0/1/0/0"]);
+    let out = inspect_cli(&shell.socket, &["click", "surface=bar-HEADLESS-1", "node=#wallpaper"]);
     assert!(out.status.success(), "the picker opens: {}", stderr_of(&out));
 }
 
@@ -2040,13 +2040,26 @@ fn has_node(shell: &Shell, id: &str) -> bool {
     ids.iter().any(|shown| shown == id)
 }
 
+/// The name of the surface of the picker window: the one whose tree has the search field (#256).
+fn picker_surface(shell: &Shell) -> String {
+    let tree = shell.call("tree", json!({}));
+    for (name, scene) in tree["surfaces"].as_object().into_iter().flatten() {
+        let mut ids = Vec::new();
+        collect_ids(&scene["root"], &mut ids);
+        if ids.iter().any(|id| id == "picker-search") {
+            return name.clone();
+        }
+    }
+    panic!("the picker window is not in the tree");
+}
+
 /// The names of the surfaces in the tree.
 fn surface_names(shell: &Shell) -> Vec<String> {
     let tree = shell.call("tree", json!({}));
     tree["surfaces"].as_object().into_iter().flat_map(|s| s.keys().cloned()).collect()
 }
 
-/// The wallpaper picker follows its directory (M10-14, ADR 0091): with no directory the panel says so, an empty one
+/// The wallpaper picker follows its directory (M10-14, ADR 0091): with no directory the window says so, an empty one
 /// gets the other hint, a picture added to it is a thumbnail, and a removed picture is gone again. The run's `HOME` is
 /// the scratch directory.
 fn the_picker_follows_its_directory(backend: &str) {
@@ -2092,31 +2105,24 @@ fn the_picker_without_a_background_changes_the_colors(backend: &str) {
         surface_names(&shell).into_iter().filter(|name| name.starts_with("background-")).collect();
     assert!(backgrounds.is_empty(), "{backend}: no background is made: {backgrounds:?}");
 
-    let out = inspect_cli(&shell.socket, &["click", "surface=panel-1", "node=#thumbnail-a.png"]);
+    let surface = picker_surface(&shell);
+    let out = inspect_cli(&shell.socket, &["click", &format!("surface={surface}"), "node=#thumbnail-a.png"]);
     assert!(out.status.success(), "{backend}: the picture is chosen: {}", stderr_of(&out));
     within_2_seconds("the colors are those of the picture", || shell.state("theme", "source") == json!("Material"));
     let layers = shell.state("wallpaper", "layers");
     assert_eq!(layers.as_array().map(Vec::len), Some(1), "{backend}: the choice is held: {layers}");
 }
 
-/// The node `id` in the tree below `node`, with its path as `inspect click` takes it: `root` for the node itself, then
-/// the indices of the children (`0/0/1/2/0`).
-fn node_path(node: &Json, id: &str, root: &str) -> Option<String> {
-    if node["id"].as_str() == Some(id) {
-        return Some(root.to_string());
-    }
-    for (index, child) in node["children"].as_array().into_iter().flatten().enumerate() {
-        if let Some(path) = node_path(child, id, &format!("{root}/{index}")) {
-            return Some(path);
-        }
-    }
-    None
-}
-
 /// Clicks the node at `path` of `surface` on the shell, and asserts that the click is answered.
 fn click_path(shell: &Shell, surface: &str, path: &str) {
     let out = inspect_cli(&shell.socket, &["click", &format!("surface={surface}"), &format!("node={path}")]);
     assert!(out.status.success(), "the click on {surface} {path}: {}", stderr_of(&out));
+}
+
+/// Clicks the node with `id` on the surface `surface` of the shell, and asserts that the click is answered.
+fn click_id(shell: &Shell, surface: &str, id: &str) {
+    let out = inspect_cli(&shell.socket, &["click", &format!("surface={surface}"), &format!("node=#{id}")]);
+    assert!(out.status.success(), "the click on {surface} #{id}: {}", stderr_of(&out));
 }
 
 /// The remembered choice of the example bar (M10-15): a picture and the light theme that were chosen are written to the
@@ -2137,14 +2143,12 @@ fn the_remembered_choice_survives_a_restart(backend: &str) {
     let shell = Shell::start_env(&dir, EXAMPLE_MAIN, backend, &[], true, &env);
     open_picker(&shell);
     within_2_seconds("the thumbnail is shown", || has_node(&shell, "thumbnail-a.png"));
-    let tree = shell.call("tree", json!({}));
-    let path =
-        node_path(&tree["surfaces"]["panel-1"]["root"], "thumbnail-a.png", "0").expect("the thumbnail has a path");
-    click_path(&shell, "panel-1", &path);
+    let surface = picker_surface(&shell);
+    click_id(&shell, &surface, "thumbnail-a.png");
     within_2_seconds("the picture is shown", || shell.state("wallpaper", "shown") == json!(1));
 
-    // The first click after the picker is open only closes it (a click outside the picker); a second one switches to
-    // light.
+    // The picker is a window of its own (#256): a click on the bar reaches the bar and switches to light. The loop
+    // only repeats the click if the first one did not switch.
     for _ in 0..2 {
         if shell.state("theme", "dark") == json!(false) {
             break;

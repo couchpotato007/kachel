@@ -70,7 +70,8 @@ closure grows by 2.8 GB (Mesa 1.07 GB, LLVM 0.6 GB), the same for both variants.
   when a channel differs by more than 48; a case passes at most 1.0 % differing pixels. Stdout, stderr, exit code and
   the scene JSON must be identical. Each PNG case runs twice on the GPU: the bytes are identical in every case (lavapipe
   is byte-stable). M4-12: the cross-check against the CPU and the second GPU run against it are removed; each PNG case
-  still runs twice and must write identical bytes.
+  still runs twice and must write identical bytes. #256: where a case has an interpreter pass, that pass is the second
+  run: it is compared with the same expected bytes.
 - **Known differences.** Five cases exceed 1.0 %, for CPU-side causes (see the experiment below). They are listed in
   `tests/golden/gpu_known_differences.txt` with their measured share; a listed case passes up to that share plus 0.10
   points, and a listed case under 1.0 % is stale. The list is deleted in M4-12 (#99), when tiny-skia goes and the PNGs

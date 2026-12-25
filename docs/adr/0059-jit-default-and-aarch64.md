@@ -26,7 +26,8 @@ without running it.
    compiles without error. Nothing is linked or run. A construct that fails only on aarch64 is fixed or reported.
    Implementation (74-B): the check is `lower::cross_check`, switched on by `KACHEL_JIT_CROSS_CHECK`, which the golden
    harness sets for every case, so every case that reaches the JIT is also compiled for aarch64; a failure is an
-   unexpected stderr line of that case.
+   unexpected stderr line of that case. Since #256 a program that several cases share (`examples/bar`) is checked once
+   per subcommand, not once per case: it is the same code each time, and it was a large part of the suite's time.
 4. **LANGUAGE.md** gets what M3 changes for authors: tail calls (guaranteed, also through function values), the stack
    limit (E0506), `kachel dump` and `kachel bench`, under its line budget, every block checked on both backends.
 
