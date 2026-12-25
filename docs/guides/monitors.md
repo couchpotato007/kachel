@@ -40,7 +40,7 @@ The colors of niri's border and focus ring follow the theme of the shell, in `~/
 include optional=true "kachel/colors.kdl"
 ```
 
-The file sets colors only. Whether niri draws a border or a focus ring stays your choice. The picker shows the line until it is there.
+The file sets colors only. Whether niri draws a border or a focus ring stays your choice. The picker window shows the line until it is there.
 
 ## With Nix
 

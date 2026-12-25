@@ -20,10 +20,16 @@ component Choice({id, label, chosen, on_press})
     paint = [Fill(if chosen then theme.colors.accent else theme.colors.button end)] ~ theme.glide,
     hover = { paint = [Fill(color.lighter(if chosen then theme.colors.accent else theme.colors.button end, 0.08))] },
     focused = {
-      paint = [Fill(if chosen then theme.colors.accent else theme.colors.button end), Border(2px, theme.colors.text)] ~ theme.glide,
+      paint = [
+        Fill(if chosen then theme.colors.accent else theme.colors.button end),
+        Border(2px, theme.colors.text),
+      ] ~ theme.glide,
     },
     on_click = on_press,
-    Text { text = label, size = 12px, color = if chosen then theme.colors.on_accent else theme.colors.text end ~ theme.glide },
+    Text {
+      text = label, size = 12px,
+      color = if chosen then theme.colors.on_accent else theme.colors.text end ~ theme.glide,
+    },
   }
 end
 
@@ -36,7 +42,9 @@ component Swatch({accent})
       Border(if theme.accent == accent then 3px else 0px end, theme.colors.text),
     ] ~ theme.glide,
     opacity = 1.0 ~ Ease(150ms), hover = { opacity = 0.8 },
-    focused = { paint = [Fill(catppuccin.accent(theme.shown_flavor, accent)), Border(2px, theme.colors.text)] ~ theme.glide },
+    focused = {
+      paint = [Fill(catppuccin.accent(theme.shown_flavor, accent)), Border(2px, theme.colors.text)] ~ theme.glide,
+    },
     on_click = fn() theme.set_accent(accent) end,
   }
 end
@@ -51,14 +59,23 @@ component Thumbnail({name})
       Border(if wallpaper.current == path then 3px else 0px end, theme.colors.accent),
     ] ~ theme.glide,
     opacity = 1.0 ~ Ease(150ms), hover = { opacity = 0.8 },
-    focused = { paint = [Fill(theme.colors.button), Image(path, {fit = Cover}), Border(2px, theme.colors.text)] ~ theme.glide },
+    focused = {
+      paint = [Fill(theme.colors.button), Image(path, {fit = Cover}), Border(2px, theme.colors.text)] ~ theme.glide,
+    },
     on_click = fn() wallpaper.choose(path) end,
   }
 end
 
 -- A line of text for what the picker has to say.
 component Note({id, text})
-  Text { id = id, text = text, size = 12px, color = theme.colors.quiet ~ theme.glide, max_width = 400px }
+  -- In a small window the text shrinks with its row and ends in "…".
+  Row {
+    align_self = Stretch,
+    Text {
+      id = id, text = text, size = 12px, color = theme.colors.quiet ~ theme.glide,
+      min_width = 0px, max_width = 400px, shrink = 1,
+    },
+  }
 end
 
 -- Whether the name of a picture holds the query: both in lower case, the spaces at both ends of the query ignored.
@@ -90,11 +107,14 @@ component Pictures({found, query})
   Column {
     grow = 1, shrink = 1, min_height = 0px, align_self = Stretch, gap = 8px,
     match found
-      Err(_) => Note { id = "picker-hint", text = "Put pictures into {wallpaper.folder}: there is no such directory yet." }
+      Err(_) => Note {
+        id = "picker-hint", text = "Put pictures into {wallpaper.folder}: there is no such directory yet.",
+      }
       Ok(entries) =>
         if array.any(entries, wallpaper.is_picture) then
           if array.any(entries, fn(e) wallpaper.is_picture(e) and matches(e.name, query) end) then
-            Scroll { id = "pictures", grow = 1, shrink = 1, min_height = 0px, align_self = Stretch, padding_right = 12px,
+            Scroll {
+              id = "pictures", grow = 1, shrink = 1, min_height = 0px, align_self = Stretch, padding_right = 12px,
               bar_width = 4px ~ theme.glide,
               bar_color = theme.colors.accent ~ theme.glide,
               hover = { bar_width = 8px, bar_color = color.lighter(theme.colors.accent, 0.08) },
@@ -123,14 +143,30 @@ component Content()
     grow = 1, shrink = 1, min_height = 0px, align_self = Stretch, gap = 10px, padding = 12px,
     Row {
       gap = 6px, wrap = true,
-      Choice { id = "pick-material", label = "Wallpaper", chosen = theme.source == theme.Material, on_press = fn() theme.set_source(theme.Material) end },
-      Choice { id = "pick-mocha", label = "Mocha", chosen = is_flavor(theme.Mocha), on_press = fn() pick_flavor(theme.Mocha) end },
-      Choice { id = "pick-macchiato", label = "Macchiato", chosen = is_flavor(theme.Macchiato), on_press = fn() pick_flavor(theme.Macchiato) end },
-      Choice { id = "pick-frappe", label = "Frappé", chosen = is_flavor(theme.Frappe), on_press = fn() pick_flavor(theme.Frappe) end },
-      Choice { id = "pick-dark", label = if theme.dark then "Dark" else "Light" end, chosen = false, on_press = theme.toggle_dark },
+      Choice {
+        id = "pick-material", label = "Wallpaper", chosen = theme.source == theme.Material,
+        on_press = fn() theme.set_source(theme.Material) end,
+      },
+      Choice {
+        id = "pick-mocha", label = "Mocha", chosen = is_flavor(theme.Mocha),
+        on_press = fn() pick_flavor(theme.Mocha) end,
+      },
+      Choice {
+        id = "pick-macchiato", label = "Macchiato", chosen = is_flavor(theme.Macchiato),
+        on_press = fn() pick_flavor(theme.Macchiato) end,
+      },
+      Choice {
+        id = "pick-frappe", label = "Frappé", chosen = is_flavor(theme.Frappe),
+        on_press = fn() pick_flavor(theme.Frappe) end,
+      },
+      Choice {
+        id = "pick-dark", label = if theme.dark then "Dark" else "Light" end, chosen = false,
+        on_press = theme.toggle_dark,
+      },
     },
     TextField {
-      id = "picker-search", autofocus = true, placeholder = "Search", text = query, align_self = Stretch, padding = 8px, radius = 6px,
+      id = "picker-search", autofocus = true, placeholder = "Search", text = query,
+      align_self = Stretch, padding = 8px, radius = 6px,
       on_change = fn(t) query = t end,
       on_submit = fn(t) choose_first(found, query) end,
       color = theme.colors.text, cursor_color = theme.colors.accent,
@@ -155,12 +191,14 @@ component Content()
   }
 end
 
---- The window in which the user picks a wallpaper or a theme (M10, ADR 0089; a window since #256). It is open while `picking`.
+--- The window in which the user picks a wallpaper or a theme (M10, ADR 0089; a window since #256). It is open while
+--- `picking`.
 component Picker()
   Column {
     if picking then
       Window {
-        title = "Wallpaper", app_id = "kachel.wallpaper", width = 704px, height = 520px, min_width = 320px, min_height = 300px,
+        title = "Wallpaper", app_id = "kachel.wallpaper", width = 704px, height = 520px,
+        min_width = 320px, min_height = 300px,
         paint = [Gradient(Down, [theme.colors.card, theme.colors.card_end])] ~ theme.glide,
         on_close = fn() picking = false end,
         on_key = fn(k)

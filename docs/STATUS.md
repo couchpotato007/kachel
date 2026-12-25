@@ -211,7 +211,12 @@ The window demo in `examples/bar` has one. Goldens `render/text_field`, `inspect
 done: the selection (Shift with the cursor keys, Ctrl+A, a drag, a double click), `selection_color`, and Ctrl+C, Ctrl+X
 and Ctrl+V through the clipboard of the backend: on Wayland the `wl_data_device`, tested on sway; headless the run's
 clipboard, which `clipboard.get` and `clipboard.set` read and set (E0043 on a display) (ADR 0101 "Settled in #255",
-proposed by Claude). Goldens `inspect/text_field` and `inspect/sample_bar`, `render/text_field`. Next: #256.
+proposed by Claude). Goldens `inspect/text_field` and `inspect/sample_bar`, `render/text_field`. #256 done: the wallpaper
+picker is a window (`title` "Wallpaper", 704 x 520 px, min 320 x 300 px) with a `TextField` that filters the pictures by
+their names, the pictures scroll and fill the room that is left, Return chooses the first match, and the keyboard alone
+reaches every picture (Tab, Enter, Escape). Goldens `inspect/bar_picker`, `inspect/bar_wallpaper`, `inspect/bar_borders`;
+Rust tests `the_picker_follows_its_directory`, `the_picker_without_a_background_changes_the_colors`,
+`the_remembered_choice_survives_a_restart`. Next: #257.
 
 ## M1 and M2 done
 M2 "First bar" (spec issue #16, tickets #17–#32) is done and merged into `main` (PR #33, integration branch `m2-first-bar`;

@@ -4,7 +4,7 @@ One place for the colors of a shell: chosen by the user, computed from a wallpap
 
 There is no theme mechanism in the language (ADR 0089). A theme is an ordinary package with a `state` for the choice and a
 `derived` value for the colors. `examples/bar` has all of this at work: the packages `theme`, `catppuccin` and `wallpaper`,
-and the panel `picker.kl`. Copy them and change the names.
+and the window `picker.kl` (a window since #256). Copy them and change the names.
 
 ## A theme package
 

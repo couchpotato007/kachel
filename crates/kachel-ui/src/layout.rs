@@ -439,6 +439,10 @@ fn add(
             let (_, line) = measure.text_size(fs, "", c.text_size, c.font_weight);
             let height = padded((0.0, line), &c).1;
             let mut style = leaf_style(&c, root, surface, (TEXT_FIELD_WIDTH, height));
+            // A column that is too low does not cut the line (#256): without a `height` of its own the field keeps it.
+            if !root && c.height.is_none() && c.min_height.is_none() {
+                style.min_size.height = length(height);
+            }
             if root || c.width.is_some() || c.align_self != Some(Align::Stretch) {
                 return tree.new_leaf(style).expect("taffy leaf");
             }
@@ -825,6 +829,30 @@ mod tests {
         assert_eq!(width(Kind::Column, None, 120.0), 120.0, "also narrower than 200 px");
         assert_eq!(width(Kind::Column, Some(80.0), 400.0), 80.0);
         assert_eq!(width(Kind::Row, None, 400.0), 200.0);
+    }
+
+    /// A field keeps its line in a column that is too low for its children, stretched or not (#256).
+    #[test]
+    fn a_text_field_does_not_shrink_below_its_line() {
+        for align_self in [None, Some(Align::Stretch)] {
+            let mut top = boxed(Bounds::default(), style::NONE);
+            Arc::make_mut(&mut top.data).kind = Kind::Column;
+            let look = Computed { text_size: 16.0, shrink: 1.0, align_self, ..style::NONE };
+            let mut field = boxed(Bounds::default(), look);
+            Arc::make_mut(&mut field.data).kind =
+                Kind::TextField { text: String::new(), placeholder: String::new(), autofocus: false };
+            field.field = Some(Field::default());
+            top.children = vec![field.clone(), field];
+            lay_out(
+                &mut top,
+                (400.0, 10.0, 1.0),
+                &mut font_system(),
+                &mut Measure::default(),
+                &Laid::default(),
+                &Offsets::new(),
+            );
+            assert_eq!(top.children[0].bounds.h, 16.0 * 1.25, "{align_self:?}");
+        }
     }
 
     /// A text whose line is more than 1 px wider than its box is cut (M7-15, ADR 0081): `cut` is the content width of the

@@ -1,5 +1,5 @@
-# The picker opens on a click on the wallpaper button (node 0/0/1/0/0) of DP-1: the window opens.
-open_click: inspect --socket {socket} click surface=bar-DP-1 node=0/0/1/0/0
+# The picker opens on a click on the wallpaper button (`#wallpaper`) of DP-1: the window opens.
+open_click: inspect --socket {socket} click surface=bar-DP-1 node=#wallpaper
 open_settle: settle
 open_tree: inspect --socket {socket} --json tree surface=window-1
 open_bg: inspect --socket {socket} --json tree surface=background-DP-1
