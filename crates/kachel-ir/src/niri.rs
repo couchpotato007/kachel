@@ -31,6 +31,9 @@ pub struct FakeFile {
     pub windows: Vec<Window>,
     #[serde(default)]
     pub events: Vec<Scripted>,
+    /// The monitors whose changes niri refuses, by name, each with the reason (ADR 0094).
+    #[serde(default)]
+    pub refuse: BTreeMap<String, String>,
 }
 
 /// An entry of the script: it happens `after_ms` after the start of the run, on the loop's clock. In the file it has one of
@@ -180,7 +183,8 @@ impl Backend for FakeBackend {
         let mut result = if monitors.contains_key(&name) { Ok(()) } else { Err(unknown(&name)) };
         if result.is_ok() {
             for change in changes {
-                match admit(&monitors[&name], change) {
+                let refused = sched.niri.refuse.get(&name).map(|why| crate::niri_change::refused(why));
+                match admit(&monitors[&name], change).and_then(|action| refused.map_or(Ok(action), Err)) {
                     Ok(action) => {
                         self.record(&Request::Output { output: name.clone(), action: action.clone() });
                         self.configured.apply(&mut monitors, &name, &action);
@@ -229,6 +233,8 @@ pub struct Niri {
     pub(crate) monitors_read: bool,
     /// The workspaces and windows, updated by the events of the stream.
     state: EventStreamState,
+    /// The refusals of the fake (`FakeFile::refuse`).
+    refuse: BTreeMap<String, String>,
 }
 
 impl Niri {
@@ -241,7 +247,13 @@ impl Niri {
         let mut state = EventStreamState::default();
         state.workspaces.workspaces = file.workspaces.drain(..).map(|w| (w.id, w)).collect();
         state.windows.windows = file.windows.drain(..).map(|w| (w.id, w)).collect();
-        let niri = Niri { outputs: file.outputs.clone(), monitors: file.outputs, monitors_read: false, state };
+        let niri = Niri {
+            outputs: file.outputs.clone(),
+            monitors: file.outputs,
+            monitors_read: false,
+            state,
+            refuse: file.refuse,
+        };
         (
             niri,
             std::mem::take(&mut file.events),
@@ -261,6 +273,7 @@ impl Niri {
             workspaces: self.state.workspaces.workspaces.values().cloned().collect(),
             windows: self.state.windows.windows.values().cloned().collect(),
             events,
+            refuse: self.refuse.clone(),
         }
     }
 
@@ -271,6 +284,7 @@ impl Niri {
             monitors: BTreeMap::new(),
             monitors_read: false,
             state: EventStreamState::default(),
+            refuse: BTreeMap::new(),
         }
     }
 

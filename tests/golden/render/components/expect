@@ -13,6 +13,9 @@ out.json #pair_slot children[0].children[0].children[0].children[1].props.color 
 out.json #generic children[0].children[0].props.text = "value 1"
 out.json #generic children[1].children[0].props.text = "value two"
 out.json #generic children[2].children[0].props.text = "value true"
+# A conversion of a generic prop and of a field of one, at int and at Length: 2 * 3 = 6 and 2 * 4 = 8 for both uses.
+out.json #twice children[0].children[0].props.text = "6.0 8.0"
+out.json #twice children[1].children[0].props.text = "6.0 8.0"
 # A component of a package, qualified: the defaults colour #ebcb8b, and the second Badge overrides it with #a3be8c.
 out.json #shelf children[0].children[0].children[0].props.text = "ok"
 out.json #shelf children[0].props.color = "#ebcb8bff"

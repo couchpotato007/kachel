@@ -189,3 +189,54 @@ fn a_change_of_a_monitor_is_logged_once_per_accepted_change_and_not_when_refused
         );
     }
 }
+
+/// Two changes: the first is of DP-2, which the fake file refuses; the second is of DP-1, which it does not.
+const REFUSED: &str = r#"import "kachel/niri"
+
+fn told(label: string): fn(Result[(), string]) -> ()
+  fn(r: Result[(), string])
+    match r
+      Ok(_) => print("{label}: ok")
+      Err(e) => print("{label}: {e}")
+    end
+  end
+end
+
+pub fn main()
+  niri.change_monitor("DP-2", [niri.SetScale(1.25), niri.SetVrr(true)], told("a"))
+  niri.change_monitor("DP-1", [niri.SetScale(1.5)], told("b"))
+end
+"#;
+
+#[test]
+fn a_refused_monitor_answers_with_its_reason_and_another_monitor_still_changes() {
+    // The file of `MONITORS` with a `refuse` entry for DP-2 (ADR 0094): the changes of DP-2 are refused, those of DP-1
+    // are not.
+    let file = MONITORS.replacen("\"workspaces\": [],", "\"refuse\": {\"DP-2\": \"no\"},\n  \"workspaces\": [],", 1);
+    assert!(file.contains("\"refuse\""), "the file has the refusal");
+    for backend in BACKENDS {
+        let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("niri_fake_refused_{backend}"));
+        fs::create_dir_all(&dir).expect("a directory");
+        fs::write(dir.join("main.kl"), REFUSED).expect("the program is written");
+        fs::write(dir.join("fake.json"), &file).expect("the fake is written");
+        let log = dir.join("actions.jsonl");
+        // The log is appended to, so each test run starts from an empty one.
+        let _ = fs::remove_file(&log);
+        let output = common::kachel()
+            .args(["run", &flag(backend), "--fake", "niri=fake.json", "--fake-log", "actions.jsonl", "main.kl"])
+            .current_dir(&dir)
+            .output()
+            .expect("kachel runs");
+        assert!(output.status.success(), "{backend}: the run succeeds: {}", String::from_utf8_lossy(&output.stderr));
+        let answers = String::from_utf8_lossy(&output.stdout);
+        assert_eq!(
+            answers, "a: niri: the change was refused: no\nb: ok\n",
+            "{backend}: the refused callback gets the reason, the other one ok"
+        );
+        let recorded = fs::read_to_string(&log).expect("the log exists");
+        assert_eq!(
+            recorded, "{\"Output\":{\"output\":\"DP-1\",\"action\":{\"Scale\":{\"scale\":{\"Specific\":1.5}}}}}\n",
+            "{backend}: no line for the refused change, the line of the accepted one"
+        );
+    }
+}

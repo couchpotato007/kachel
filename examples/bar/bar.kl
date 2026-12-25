@@ -76,11 +76,13 @@ component Workspaces({output})
     -- the start; with a computed path the fade would wait until the photo is loaded (#224).
     Box { id = "photo-demo", width = 33px, height = 22px, radius = 6px, paint = [Image("photo.jpg", {fit = Cover})],
       opacity = 1.0 ~ Ease(600ms), starting = { opacity = 0.0 } },
-    -- The connected monitors (M11, ADR 0094): the name of one that is off is faint.
+    -- The connected monitors (M11, ADR 0094): the name of one that is off is faint. A click opens the editor.
     for m in niri.monitors key m.name do
       Text { id = "monitor-{m.name}", text = m.name, size = 12px, color = theme.colors.text ~ theme.glide,
-        opacity = if option.is_some(m.output) then 1.0 else 0.4 end ~ Ease(300ms) },
+        opacity = if option.is_some(m.output) then 1.0 else 0.4 end ~ Ease(300ms),
+        on_click = fn() edit(output, m.name) end },
     end,
+    if editor_output == Some(output) then Arrange {} end,
     DragDemo {},
   }
 end

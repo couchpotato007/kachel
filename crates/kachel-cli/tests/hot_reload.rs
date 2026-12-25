@@ -26,18 +26,22 @@ const EXAMPLE_BAR: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../
 const EXAMPLE_CALENDAR: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/bar/calendar.kl"));
 /// The picture of the clock's pill (M7-10): the bar paints it with `Image`, so the scratch copy needs it too.
 const EXAMPLE_PILL: &[u8] = include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/bar/pill.png"));
-/// The theme packages of the example bar (M10, ADR 0089): `main.kl` and `bar.kl` import them, so the scratch copy needs
-/// them too.
-const EXAMPLE_THEME: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/bar/theme/theme.kl"));
-const EXAMPLE_CATPPUCCIN: &str =
-    include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/bar/catppuccin/catppuccin.kl"));
-
-/// The theme packages of the example bar, written beside its files (the imports are relative to the project).
+/// Every `.kl` file of the example bar in the scratch directory `dir`: its files import its packages.
 fn write_example_packages(dir: &Path) {
-    fs::create_dir_all(dir.join("theme")).expect("the theme directory is made");
-    fs::write(dir.join("theme").join("theme.kl"), EXAMPLE_THEME).expect("theme.kl is written");
-    fs::create_dir_all(dir.join("catppuccin")).expect("the catppuccin directory is made");
-    fs::write(dir.join("catppuccin").join("catppuccin.kl"), EXAMPLE_CATPPUCCIN).expect("catppuccin.kl is written");
+    copy_sources(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/bar"), dir);
+}
+
+fn copy_sources(from: &Path, to: &Path) {
+    fs::create_dir_all(to).expect("the directory is made");
+    for entry in fs::read_dir(from).expect("the example bar is readable") {
+        let path = entry.expect("an entry of the directory").path();
+        let target = to.join(path.file_name().expect("the entry has a name"));
+        if path.is_dir() {
+            copy_sources(&path, &target);
+        } else if path.extension().is_some_and(|ext| ext == "kl") {
+            fs::copy(&path, &target).expect("the source file is copied");
+        }
+    }
 }
 
 /// A scratch directory of one test on one backend. Its name is short: a Unix socket path has a length limit.

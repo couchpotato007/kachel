@@ -1,0 +1,73 @@
+import "kachel/niri"
+import "std/array"
+import "std/option"
+
+import "std/time"
+
+--- The arrangement of the monitors (M11): what niri has, what the user wants, and the way from one to the other. The geometry is in
+--- `place.kl`, the editor in `arrange.kl` of the bar.
+
+-- What was asked for and is not in `niri.monitors` yet. The editor shows it meanwhile, so that the boxes do not jump back.
+state asked: Option[[Place]] = None
+-- The number of the last request: an answer to an older one changes nothing.
+state request = 0
+
+--- Why the last change did not happen; empty when it did.
+pub state problem = ""
+
+--- The monitors that are on, as niri has them.
+pub derived real = places_of(niri.monitors)
+
+--- The monitors that are on, as the user sees them: a change that is on its way is there already.
+pub derived shown = match asked
+  Some(places) => array.filter(places, fn(p) array.any(real, fn(q) q.name == p.name end) end)
+  None => real
+end
+
+--- The connected monitors that are off.
+pub derived off = array.filter(niri.monitors, fn(m) option.is_none(m.output) end)
+
+fn places_of(monitors: [niri.Monitor]): [Place]
+  array.fold(monitors, [], fn(places, m)
+    match m.output
+      Some(o) => append(places, {name = m.name, x = o.x, y = o.y, width = o.width, height = o.height})
+      None => places
+    end
+  end)
+end
+
+--- Moves the monitors to `places`, one after another. Every monitor gets its position, also one that stays: niri places those without
+--- one by itself.
+pub fn arrange(places: [Place])
+  let places = at_origin(places)
+  if not same(places, real) then
+    request = request + 1
+    problem = ""
+    asked = Some(places)
+    move(request, places, 0)
+  end
+end
+
+fn same(a: [Place], b: [Place]): bool
+  len(a) == len(b) and array.all(a, fn(p) array.contains(b, p) end)
+end
+
+fn move(number: int, places: [Place], next: int)
+  match array.get(places, next)
+    Some(p) => niri.change_monitor(p.name, [niri.MoveTo(p.x, p.y)], fn(r)
+      if number == request then
+        match r
+          Ok(_) => move(number, places, next + 1)
+          Err(why) => refused(why)
+        end
+      end
+    end)
+    -- niri applies a change after its answer, and the new state is read up to a second later (ADR 0094).
+    None => time.after(1200ms, fn() if number == request then asked = None end end)
+  end
+end
+
+fn refused(why: string)
+  problem = why
+  asked = None
+end

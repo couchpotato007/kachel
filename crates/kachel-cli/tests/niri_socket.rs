@@ -638,7 +638,7 @@ fn a_refused_change_ends_the_list_and_the_callback_gets_the_error() {
         assert!(result.status.success(), "{backend}: the run succeeds: {}", result.stderr);
         assert_eq!(requests.len(), 2, "{backend}: the third change is not sent: {requests:?}");
         assert_eq!(
-            result.stdout, "change: niri: niri refused the change: no\n",
+            result.stdout, "change: niri: the change was refused: no\n",
             "{backend}: the callback gets niri's refusal"
         );
     }

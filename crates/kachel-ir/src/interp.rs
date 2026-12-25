@@ -367,7 +367,7 @@ pub trait Evaluator: ServiceHost {
     /// Calls function `func` with `args` (the words of its parameters).
     fn call_function(&mut self, func: FnId, args: Vec<Owned>) -> Result<Owned, Panic>;
     /// Calls the component instance `instance` (a monomorphized program's, `ElementKind::ComponentInstance`) with `args`.
-    /// The interpreter has no instances: its components are called by function (`call_function`).
+    /// The interpreter makes one only for a generic component, whose instance is that of `kachel_rt::subst`.
     fn call_instance(&mut self, instance: usize, args: Vec<Owned>) -> Result<Owned, Panic>;
     /// The program function of a function value (a closure object or a function of the program), `None` for a built-in.
     /// The interpreter reads it from the closure object; the JIT keeps its own function words (ADR 0049).
@@ -418,8 +418,9 @@ impl<'a> Evaluator for Machine<'a> {
         Machine::call(self, func, args, None).map_err(into_panic)
     }
 
-    fn call_instance(&mut self, instance: usize, _args: Vec<Owned>) -> Result<Owned, Panic> {
-        unreachable!("the interpreter has no component instance {instance}: its program is not monomorphized")
+    fn call_instance(&mut self, instance: usize, args: Vec<Owned>) -> Result<Owned, Panic> {
+        let (func, subst) = subst::instance_of(instance as u32);
+        self.invoke(func, args, subst, &[], None).map_err(into_panic)
     }
 }
 
@@ -977,6 +978,12 @@ impl<'a> Machine<'a> {
         let ExprKind::Element { kind, props, children } = &e.kind else {
             unreachable!("`eval_element` is called for its kind only")
         };
+        let kind = match *kind {
+            ElementKind::Component(function) if crate::mono::is_generic_component(self.program, function) => {
+                self.component_instance(function, props)
+            }
+            kind => kind,
+        };
         let mut values = Vec::with_capacity(props.len());
         for (label, x) in props {
             let thunk = self.eval_owned(x, locals)?;
@@ -985,7 +992,19 @@ impl<'a> Machine<'a> {
         }
         let mut kids = Vec::with_capacity(children.len());
         self.children(children, locals, &mut kids)?;
-        Ok(element_words(ElementValue { kind: *kind, props: values, children: kids }))
+        Ok(element_words(ElementValue { kind, props: values, children: kids }))
+    }
+
+    /// The use of the generic component `function` with `props` in the current frame: the types of the props select the
+    /// instance, so that its body knows the types of its values, as in a monomorphized program.
+    fn component_instance(&self, function: FnId, props: &[(Rc<str>, Expr)]) -> ElementKind {
+        let tys: Vec<Ty> = props.iter().map(|(_, x)| concrete_in(self.frame(), &x.ty)).collect();
+        let labels = props.iter().map(|(label, _)| &**label);
+        let mut s = crate::mono::component_subst(self.program, function, labels.zip(&tys));
+        for ty in s.values_mut() {
+            *ty = subst::close(ty, &Subst::new());
+        }
+        ElementKind::ComponentInstance { function, instance: subst::instance(function, &s) as usize }
     }
 
     /// Makes a binding of the closure `thunk`: its value is the closure's, and it is recomputed when what it read changes.

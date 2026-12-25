@@ -35,6 +35,11 @@ component Shows()
   }
 end
 
+-- What a generic prop does may depend on its type: `float` reads an int and a length in different ways, also in a field.
+component Twice({n, size})
+  Text { text = "{float(n) * 2.0} {float(size.w) * 2.0}" }
+end
+
 -- `if`, `for` and `match` among the children: which branch shows, the rows of a keyed loop, and the first arm that matches.
 component Panel({on = true, mode = 2, rows = [{name = "alpha", n = 1}, {name = "beta", n = 2}, {name = "gamma", n = 3}]})
   Box { padding = 8px, radius = 8px, paint = [Fill(#2e3440)],
@@ -92,6 +97,10 @@ pub component Main()
     Row { id = "defaults", place = TopLeft, x = 0px, y = 0px, Label {} },
     Row { id = "pair_slot", place = TopLeft, x = 0px, y = 40px, pad(Pair { left = "a" }) },
     Row { id = "generic_slot", place = TopLeft, x = 200px, y = 0px, Shows {} },
+    Row { id = "twice", place = TopLeft, x = 300px, y = 0px, gap = 8px,
+      Twice { n = 3, size = {w = 4px, h = 1px} },
+      Twice { n = 3px, size = {w = 4} },
+    },
     Row { id = "shelf", place = TopLeft, x = 0px, y = 60px, gap = 6px,
       ui.Badge { label = "ok" },
       ui.Badge { label = "new", color = #a3be8c },
