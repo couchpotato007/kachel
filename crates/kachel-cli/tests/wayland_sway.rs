@@ -68,9 +68,10 @@ end
 ";
 
 /// The sway configuration: the first output is 800 by 600 at the origin, and the desktop is a flat colour (so that the bar is
-/// told apart from it on a screenshot).
+/// told apart from it on a screenshot). An output that is added later gets no colour: swaybg draws it on the layer Background,
+/// where the surface that comes last is on top, so it could cover a background of the shell.
 const SWAY_CONFIG: &str = "output HEADLESS-1 mode 800x600 pos 0 0
-output * bg #336699 solid_color
+output HEADLESS-1 bg #336699 solid_color
 ";
 
 /// The colour of the desktop of `SWAY_CONFIG`.
