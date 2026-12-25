@@ -1,6 +1,6 @@
 import "kachel/shell"
 
--- A double click selects a word of a `TextField` (ADR 0101, point 6, #255). The clock is fake, so the time between two
+-- A double click selects a word of a `TextField` (ADR 0101, #255, point 6). The clock is fake, so the time between two
 -- presses is exact: a second press within 400 ms of the first selects the word under the pointer, one 401 ms later does
 -- not. The hyphen is a word boundary: `one` and `two` are two words.
 component Bar({output})

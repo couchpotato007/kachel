@@ -65,6 +65,15 @@ select_all: inspect --socket {socket} --json key surface=bar-HEADLESS-1 key=a mo
 select_all_tree: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
 backspace_all: inspect --socket {socket} --json key surface=bar-HEADLESS-1 key=BackSpace
 empty_tree: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+# The clipboard is set to `one-two`; Ctrl+V pastes it at the cursor of `late`, which is empty, as one change.
+clipboard_set: inspect --socket {socket} --json clipboard.set text=one-two
+paste: inspect --socket {socket} --json key surface=bar-HEADLESS-1 key=v mods=ctrl
+paste_tree: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+# Ctrl+A selects the text, Ctrl+X copies it to the clipboard and removes it; `clipboard.get` reads the clipboard.
+cut_all: inspect --socket {socket} --json key surface=bar-HEADLESS-1 key=a mods=ctrl
+cut: inspect --socket {socket} --json key surface=bar-HEADLESS-1 key=x mods=ctrl
+cut_tree: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+clipboard_get: inspect --socket {socket} --json clipboard.get
 # A click on `setter` takes the focus: it is a stop, but no field. `type` is refused before any key is sent.
 click_setter: inspect --socket {socket} --json click surface=bar-HEADLESS-1 node=#setter
 refused_type: ! inspect --socket {socket} --json type surface=bar-HEADLESS-1 text=x

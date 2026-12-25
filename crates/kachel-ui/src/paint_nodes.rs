@@ -625,7 +625,7 @@ mod tests {
 
     /// A selection of a focused `TextField` is a rectangle behind the text, from the place of its start to the place of
     /// its end, in the text colour at 30 % of its alpha; `selection_color` replaces that colour, and without the focus
-    /// there is none (ADR 0101, point 7, #255).
+    /// there is none (ADR 0101, #255, point 7).
     #[test]
     fn a_selection_paints_a_rectangle_behind_the_text() {
         let field = |focused: bool, selection_color: Option<[u8; 4]>| {

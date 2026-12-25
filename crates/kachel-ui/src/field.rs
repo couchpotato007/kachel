@@ -209,16 +209,24 @@ impl Field {
     }
 }
 
-/// What a key does to a focused `TextField` (ADR 0101, point 6): an edit of its text, or its submit.
+/// What a key does to a focused `TextField` (ADR 0101, point 6): an edit of its text, or its submit, and the clipboard
+/// keys (ADR 0101, #255, points 9 and 10).
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum FieldKey {
     Edit(FieldEdit),
     Submit,
+    /// Ctrl+C: the selection goes to the clipboard.
+    Copy,
+    /// Ctrl+X: the selection goes to the clipboard and is removed.
+    Cut,
+    /// Ctrl+V: the clipboard goes in at the cursor, as one line.
+    Paste,
 }
 
 /// The key of a focused `TextField` that the field takes before any `on_key` (ADR 0101, point 6), if it takes this
 /// press: the named edits, the text that is typed, and Return with an `on_submit` (`submits`). Keys with Alt or Super
-/// are not taken, nor Return or Home or End with Ctrl; a Ctrl key that no edit names is not taken either.
+/// are not taken, nor Return or Home or End with Ctrl; a Ctrl key that no edit names is not taken either. Ctrl+A,
+/// Ctrl+C, Ctrl+X and Ctrl+V are taken without Shift too (ADR 0101, #255, point 9).
 pub(crate) fn field_key(press: &KeyPress, submits: bool) -> Option<FieldKey> {
     if press.alt || press.logo {
         return None;
@@ -228,6 +236,9 @@ pub(crate) fn field_key(press: &KeyPress, submits: bool) -> Option<FieldKey> {
     let edit = |edit: FieldEdit| Some(FieldKey::Edit(edit));
     match press.name.as_str() {
         "a" | "A" if ctrl && !select => return edit(FieldEdit::SelectAll),
+        "c" | "C" if ctrl && !select => return Some(FieldKey::Copy),
+        "x" | "X" if ctrl && !select => return Some(FieldKey::Cut),
+        "v" | "V" if ctrl && !select => return Some(FieldKey::Paste),
         "BackSpace" => return edit(FieldEdit::Backspace { word: ctrl }),
         "Delete" | "KP_Delete" => return edit(FieldEdit::Delete { word: ctrl }),
         "Left" | "KP_Left" => return edit(FieldEdit::Left { word: ctrl, select }),
@@ -239,6 +250,26 @@ pub(crate) fn field_key(press: &KeyPress, submits: bool) -> Option<FieldKey> {
     }
     let typed = !press.text.is_empty() && !ctrl && !press.text.chars().any(char::is_control);
     typed.then(|| FieldKey::Edit(FieldEdit::Insert(press.text.clone())))
+}
+
+/// The text a paste makes of the clipboard's `text` (ADR 0101, #255, point 11): one line. A line break at the end goes;
+/// each other line break (`\r\n`, `\n` or `\r`) and each tab is a space, and the other control characters go.
+pub(crate) fn one_line(text: &str) -> String {
+    let text = text.trim_end_matches(['\r', '\n']);
+    let mut line = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\r' if chars.peek() == Some(&'\n') => {
+                chars.next();
+                line.push(' ');
+            }
+            '\r' | '\n' | '\t' => line.push(' '),
+            c if c.is_control() => {}
+            c => line.push(c),
+        }
+    }
+    line
 }
 
 /// The byte places that are boundaries of a grapheme cluster of `text`, the end of the text included, in order.
@@ -314,7 +345,7 @@ fn in_text(node: &Node, x: f32) -> f32 {
     (x - node.painted.x) / scale - c.padding[3] + offset
 }
 
-/// The word that a double click at `x` on the surface selects (ADR 0101, point 6, #255): the segment of the word
+/// The word that a double click at `x` on the surface selects (ADR 0101, #255, point 6): the segment of the word
 /// boundaries that holds the cluster under the point. The cluster is the one whose two caret stops lie around the
 /// point: before the start the first cluster, behind the end the last one. An empty text gives 0..0.
 pub(crate) fn segment_at(node: &Node, x: f32, fonts: &mut FontSystem) -> Range<usize> {
@@ -689,10 +720,54 @@ mod tests {
             (key("Left", "", "a"), false, None),
             (key("BackSpace", "\u{8}", "l"), false, None),
             (key("a", "", ""), false, None),
+            (key("c", "\u{3}", "c"), false, Some(FieldKey::Copy)),
+            (key("C", "", "c"), false, Some(FieldKey::Copy)),
+            (key("x", "\u{18}", "c"), false, Some(FieldKey::Cut)),
+            (key("X", "", "c"), false, Some(FieldKey::Cut)),
+            (key("v", "\u{16}", "c"), false, Some(FieldKey::Paste)),
+            (key("V", "", "c"), false, Some(FieldKey::Paste)),
+            (key("c", "", "cs"), false, None),
+            (key("x", "", "ca"), false, None),
+            (key("v", "", "cl"), false, None),
+            (key("v", "", "a"), false, None),
+            (key("c", "c", "l"), false, None),
+            (key("V", "V", "s"), false, edit(Insert("V".into()))),
         ];
         for (press, submits, expected) in cases {
             assert_eq!(field_key(&press, submits), expected, "{press:?} with on_submit: {submits}");
         }
+    }
+
+    /// A pasted text is one line (ADR 0101, #255, point 11): each line break and tab is a space, a break at the end
+    /// goes, other control characters go; a text of breaks alone is empty.
+    #[test]
+    fn a_pasted_text_becomes_one_line() {
+        let cases = [
+            ("a\r\nb", "a b"),
+            ("a\nb", "a b"),
+            ("a\rb", "a b"),
+            ("a\n\nb", "a  b"),
+            ("a\tb", "a b"),
+            ("a\n", "a"),
+            ("a\r\n\n", "a"),
+            ("\n\r\n", ""),
+            ("", ""),
+            ("a\u{7}b", "ab"),
+            ("\u{1b}\u{7f}\u{0}", ""),
+            ("\u{e4}\u{1b}\u{f6} \u{df}", "\u{e4}\u{f6} \u{df}"),
+            ("Gru\u{308}\u{df}e", "Gru\u{308}\u{df}e"),
+        ];
+        for (text, line) in cases {
+            assert_eq!(one_line(text), line, "the text {text:?}");
+        }
+    }
+
+    /// A selected text is replaced by a pasted text at the cursor, and the cut or copied text is the selection.
+    #[test]
+    fn a_text_that_is_pasted_joins_the_text_at_the_cursor() {
+        let mut field = selected("abcd", 1, 3);
+        assert!(field.apply(&FieldEdit::Insert(one_line("x\ny"))));
+        assert_eq!((&*field.text, field.cursor, field.anchor), ("ax yd", 4, 4));
     }
 
     #[test]
@@ -878,7 +953,7 @@ mod tests {
         assert_eq!(cursor_at(&node, 4.0 + stops[2].1 + 0.5, &mut fonts), 2, "the boundary after 'b' is at its place");
     }
 
-    /// A double click selects the word under the pointer (ADR 0101, point 6, #255): the segment of the word boundaries
+    /// A double click selects the word under the pointer (ADR 0101, #255, point 6): the segment of the word boundaries
     /// that holds the cluster the pointer is on, so a press on a space selects the space. Before the start the first
     /// cluster, behind the end the last one; an empty text gives 0..0. The scale and the offset are 1 and 0 here.
     #[test]

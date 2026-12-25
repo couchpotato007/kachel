@@ -221,6 +221,8 @@ pub(crate) enum Question {
     Scrolled { surface: String },
     /// The focused `TextField` of the surface, once the program has answered: `Answer::Field` (`type`, ADR 0101, point 10).
     Field { surface: String },
+    /// The clipboard of the run: read, or set to `set` first; `Answer::Clipboard` (ADR 0101, #255, point 13).
+    Clipboard { set: Option<String> },
     /// The draw list of each surface shown, as it was drawn last: `Answer::Lists` (`record`, ADR 0085).
     Lists,
     /// The picture of a draw list, drawn now: `Answer::Drawn` (`record`, ADR 0085).
@@ -262,6 +264,9 @@ pub(crate) enum Answer {
     Scrolled(Option<(String, f32)>),
     /// The focused `TextField`, or None when the focus is on no field; an error text when the surface is not open.
     Field(Result<Option<FocusedField>, String>),
+    /// The clipboard of the run as it is now (ADR 0101, #255, point 13); None where the backend has none, as on a
+    /// display.
+    Clipboard(Option<Option<String>>),
 }
 
 /// The focused `TextField` of a surface: its identity, its text and its cursor in clusters (`type`, ADR 0101, point 10).

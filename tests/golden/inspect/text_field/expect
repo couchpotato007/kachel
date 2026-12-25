@@ -93,6 +93,14 @@ step:backspace_all . handled_by = "0/0/0/0/8"
 step:empty_tree #late field.text = ""
 step:empty_tree #late field.cursor = 0
 step:empty_tree #late field.selection = null
+# The clipboard is set; Ctrl+V pastes `one-two` into the empty field, one change, the cursor behind the text.
+step:clipboard_set . set = true
+step:paste_tree #late field.text = "one-two"
+step:paste_tree #late field.cursor = 7
+# Ctrl+X removes the selected text, and the clipboard has it.
+step:cut_tree #late field.text = ""
+step:cut_tree #late field.selection = null
+step:clipboard_get . text = "one-two"
 # Without a focused field `type` is refused with the way to get one, and the text is not changed.
 step:refused_type . error.message = "no TextField has the focus: click the field or send Tab first"
 step:click_late_words . clicked = null

@@ -6,8 +6,8 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use super::{DefaultKey, FieldPress, Open, PendingKey, RenderSide, SurfaceKind};
-use crate::backend::{PointerAction, SurfaceBackend, SurfaceId};
-use crate::field::{self, field_key, FieldKey};
+use crate::backend::{Paste, PointerAction, SurfaceBackend, SurfaceId};
+use crate::field::{self, field_key, one_line, FieldEdit, FieldKey};
 use crate::message::{Action, BarId, DragPhase, Event, Input, InputDone, KeyPress, NodeRef, Point, ToProgram};
 use crate::render_tree::{
     chain, contains, cut_off_on_way, field_at, focus_at, focus_from, has, hit, next_stop, node_at, path_of_ident,
@@ -459,7 +459,7 @@ impl<B: SurfaceBackend> RenderSide<B> {
     }
 
     /// Follows the drag of a selection by the pointer on the field `field_drag` of the surface at `index` (ADR 0101,
-    /// point 5, #255): a move puts the cursor where the pointer is and keeps the anchor. A press, a release or a leave
+    /// #255, point 5): a move puts the cursor where the pointer is and keeps the anchor. A press, a release or a leave
     /// ends it, and so does a field that is gone or leaving: its drag is dropped without a move.
     fn follow_field(&mut self, index: usize, action: PointerAction, at: Option<(f32, f32)>) {
         let open = &mut self.open[index];
@@ -481,8 +481,8 @@ impl<B: SurfaceBackend> RenderSide<B> {
         }
     }
 
-    /// Whether a press on the field `ident` at `point` at `now` is the second of a double click (ADR 0101, point 6,
-    /// #255): a press on the same field within 400 ms of the first, and at most 5 px away from it. It is kept as the
+    /// Whether a press on the field `ident` at `point` at `now` is the second of a double click (ADR 0101, #255, point
+    /// 6, #255): a press on the same field within 400 ms of the first, and at most 5 px away from it. It is kept as the
     /// last press, and the word it selects is returned for the second one. A third press starts again as a first one.
     fn double_click(&mut self, index: usize, ident: &Arc<str>, point: (f32, f32), now: i64) -> Option<Range<usize>> {
         const WITHIN_MS: i64 = 400;
@@ -616,10 +616,12 @@ impl<B: SurfaceBackend> RenderSide<B> {
     pub(super) fn key(&mut self, index: usize, press: KeyPress) -> Result<InputDone, String> {
         // A repeat is dropped while the program has not answered an earlier repeat or a key: a busy handler gets no
         // flood afterwards. A press is never dropped; it waits behind a pending key.
-        if press.repeat && (self.open[index].repeating.is_some() || self.open[index].pending.is_some()) {
+        // A paste that the backend answers later holds the keys of the surface the same way (ADR 0101, #255, point 10).
+        let held = |open: &Open| open.pending.is_some() || open.pasting.is_some();
+        if press.repeat && (self.open[index].repeating.is_some() || held(&self.open[index])) {
             return Ok(InputDone { focused: self.focused_path(index), ..InputDone::default() });
         }
-        if self.open[index].pending.is_some() {
+        if held(&self.open[index]) {
             self.open[index].waiting.push_back(press);
             return Ok(InputDone { focused: self.focused_path(index), ..InputDone::default() });
         }
@@ -727,27 +729,95 @@ impl<B: SurfaceBackend> RenderSide<B> {
     ) -> InputDone {
         let taken = Some(node.path.clone());
         let bar = self.open[index].bar;
-        let action = match key {
-            FieldKey::Edit(edit) => {
-                let Some((changed, text)) = self.open[index].view.edit_field(&ident, &edit) else {
-                    return InputDone { focused, taken, ..InputDone::default() };
-                };
-                if !changed {
-                    return InputDone { focused, taken, ..InputDone::default() };
-                }
-                Action::Edit { node, text: text.to_string() }
-            }
+        let cut = key == FieldKey::Cut;
+        let edit = match key {
+            FieldKey::Edit(edit) => edit,
             FieldKey::Submit => {
                 let text = self.open[index].view.field(&ident).map(|field| field.text.to_string()).unwrap_or_default();
-                Action::Submit { node, text }
+                let number = self.send(bar, Action::Submit { node, text });
+                self.open[index].pending = Some(PendingKey { number, default: DefaultKey::Field(ident) });
+                if repeat {
+                    self.open[index].repeating = Some(number);
+                }
+                return InputDone { focused, waits: true, taken, ..InputDone::default() };
             }
+            // A repeat of Ctrl+C or Ctrl+X does nothing; a Ctrl+C or Ctrl+X without a selection leaves the clipboard
+            // (ADR 0101, #255, point 9).
+            FieldKey::Copy | FieldKey::Cut if repeat => return InputDone { focused, taken, ..InputDone::default() },
+            FieldKey::Copy | FieldKey::Cut => {
+                let Some(text) = self.selected_text(index, &ident) else {
+                    return InputDone { focused, taken, ..InputDone::default() };
+                };
+                self.backend.copy(text);
+                if !cut {
+                    return InputDone { focused, taken, ..InputDone::default() };
+                }
+                FieldEdit::Backspace { word: false }
+            }
+            FieldKey::Paste => match self.backend.paste() {
+                Paste::Now(text) => match text.map(|text| one_line(&text)).filter(|line| !line.is_empty()) {
+                    Some(line) => FieldEdit::Insert(line),
+                    None => return InputDone { focused, taken, ..InputDone::default() },
+                },
+                // The keys behind it wait until `pasted` (ADR 0101, #255, point 10).
+                Paste::Later(number) => {
+                    self.open[index].pasting = Some((number, ident));
+                    return InputDone { focused, taken, ..InputDone::default() };
+                }
+            },
         };
+        let Some((changed, text)) = self.open[index].view.edit_field(&ident, &edit) else {
+            return InputDone { focused, taken, ..InputDone::default() };
+        };
+        if !changed {
+            return InputDone { focused, taken, ..InputDone::default() };
+        }
+        let action = Action::Edit { node, text: text.to_string() };
         let number = self.send(bar, action);
         self.open[index].pending = Some(PendingKey { number, default: DefaultKey::Field(ident) });
         if repeat {
             self.open[index].repeating = Some(number);
         }
         InputDone { focused, waits: true, taken, ..InputDone::default() }
+    }
+
+    /// The text of the selection of the field `ident` of the open surface at `index`; None when nothing is selected.
+    fn selected_text(&self, index: usize, ident: &str) -> Option<String> {
+        let field = self.open[index].view.field(ident)?;
+        Some(field.text[field.selection()?].to_string())
+    }
+
+    /// The backend answered the paste `number` with `text` (ADR 0101, #255, point 10). A paste that no surface waits
+    /// for is ignored. The text goes in at the cursor of the field that asked, when it still has the focus, as one
+    /// edit; then the keys that waited behind the paste go on, unless that edit is pending.
+    pub(super) fn pasted(&mut self, number: u64, text: Option<String>) {
+        let waits = |open: &Open| open.pasting.as_ref().is_some_and(|(waited, _)| *waited == number);
+        let Some(index) = self.open.iter().position(waits) else {
+            return;
+        };
+        let Some((_, ident)) = self.open[index].pasting.take() else {
+            return;
+        };
+        let focused = self.focused_path(index);
+        if let Some(line) = text.map(|text| one_line(&text)).filter(|line| !line.is_empty()) {
+            if let Some((node, field, _)) = self.focused_field(index, focused.as_deref()) {
+                if field == ident {
+                    self.take_field_key(index, focused, node, ident, FieldKey::Edit(FieldEdit::Insert(line)), false);
+                }
+            }
+        }
+        if self.open[index].pending.is_none() {
+            self.replay_waiting(index);
+        }
+    }
+
+    /// Goes on with the keys that waited behind a key or a paste of the open surface at `index`, in order, as after an
+    /// answer (ADR 0101, #255, point 10). A key that sets a pending one makes the keys after it wait again.
+    pub(super) fn replay_waiting(&mut self, index: usize) {
+        let waiting = std::mem::take(&mut self.open[index].waiting);
+        for press in waiting {
+            let _ = self.key(index, press);
+        }
     }
 
     /// Scrolls the `Scroll` that takes `key` from the focus of the open surface at `index` by the step of the key

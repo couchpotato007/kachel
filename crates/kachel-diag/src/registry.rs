@@ -3173,6 +3173,25 @@ Corrected: resize it in the compositor, or run the shell headless.
 ",
     },
     CodeInfo {
+        code: "E0043",
+        title: "the clipboard belongs to the user on a display",
+        explain: "\
+E0043: the clipboard belongs to the user on a display: `clipboard` needs `--headless`
+
+The inspector methods `clipboard.get` and `clipboard.set` read and set the clipboard of the run (ADR 0101). A
+shell on a display shares its clipboard with the user's session, so both are refused and nothing is read or changed.
+Headless, the clipboard is a value of the run: empty at its start, and kept across a reload.
+
+Wrong: read the clipboard of a shell that runs on the display.
+
+    kachel inspect --socket s.sock clipboard.get
+
+Corrected: run the shell headless.
+
+    kachel run --headless --inspect-socket s.sock shell.kl
+",
+    },
+    CodeInfo {
         code: "W0009",
         title: "shell.bar with a height below 1px",
         explain: "\

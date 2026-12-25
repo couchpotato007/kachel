@@ -4591,7 +4591,7 @@ fn a_space_is_typed_into_the_field_and_is_not_a_click() {
 }
 
 /// Ctrl+A selects the whole text of the focused field, and a letter typed then replaces that selection with one
-/// `on_change` of the whole new text (ADR 0101, points 2 and 3, #255).
+/// `on_change` of the whole new text (ADR 0101, #255, points 2 and 3).
 #[test]
 fn a_letter_typed_over_a_selection_replaces_it_in_one_change() {
     with_tab_program(&upper_program(), |shell| {
@@ -4744,7 +4744,7 @@ fn field_ends(shell: &Shell<'_, '_, Headless>) -> (f32, f32, f32) {
 }
 
 /// A press on the field and a drag to its right select the text from the press to the pointer; a drag from the right to
-/// the left selects backwards (ADR 0101, point 5, #255). The anchor stays where the press was.
+/// the left selects backwards (ADR 0101, #255, point 5). The anchor stays where the press was.
 #[test]
 fn a_drag_to_the_right_and_one_to_the_left_select_between_press_and_pointer() {
     with_tab_program(SELECT_PROGRAM, |shell| {
@@ -4764,7 +4764,7 @@ fn a_drag_to_the_right_and_one_to_the_left_select_between_press_and_pointer() {
     });
 }
 
-/// A drag beyond both ends of the field stops at the start and at the end of the text (ADR 0101, point 5, #255).
+/// A drag beyond both ends of the field stops at the start and at the end of the text (ADR 0101, #255, point 5).
 #[test]
 fn a_drag_beyond_both_ends_stops_at_the_start_and_the_end_of_the_text() {
     with_tab_program(SELECT_PROGRAM, |shell| {
@@ -4784,7 +4784,7 @@ fn a_drag_beyond_both_ends_stops_at_the_start_and_the_end_of_the_text() {
     });
 }
 
-/// A drag that reaches past the box shifts the text, so that the cursor stays visible (ADR 0101, point 5, #255).
+/// A drag that reaches past the box shifts the text, so that the cursor stays visible (ADR 0101, #255, point 5).
 #[test]
 fn a_long_text_shifts_while_dragged_so_that_the_cursor_stays_visible() {
     with_tab_program(SELECT_PROGRAM, |shell| {
@@ -4801,7 +4801,7 @@ fn a_long_text_shifts_while_dragged_so_that_the_cursor_stays_visible() {
     });
 }
 
-/// A release ends the drag: a move after it changes nothing (ADR 0101, point 5, #255).
+/// A release ends the drag: a move after it changes nothing (ADR 0101, #255, point 5).
 #[test]
 fn up_ends_the_drag_and_a_later_move_changes_nothing() {
     with_tab_program(SELECT_PROGRAM, |shell| {
@@ -4832,7 +4832,7 @@ fn leave_ends_the_drag_and_a_later_move_changes_nothing() {
     });
 }
 
-/// A field that leaves the tree during a drag ends the drag (ADR 0101, point 5, #255): the Box hides it on Escape.
+/// A field that leaves the tree during a drag ends the drag (ADR 0101, #255, point 5): the Box hides it on Escape.
 #[test]
 fn a_field_removed_during_the_drag_ends_it() {
     with_tab_program(SELECT_PROGRAM, |shell| {
@@ -4854,7 +4854,7 @@ fn a_field_removed_during_the_drag_ends_it() {
 }
 
 /// The drag over a field is the field's: an ancestor with an `on_drag` gets no drag, and its hover rests while the
-/// pointer is outside of it, until the release (ADR 0101, point 5, #255).
+/// pointer is outside of it, until the release (ADR 0101, #255, point 5).
 #[test]
 fn an_ancestor_with_on_drag_and_on_hover_gets_nothing_from_the_drag() {
     let program = r#"import "kachel/shell"
@@ -4918,7 +4918,7 @@ fn a_drag_right_after_an_edit_stays_inside_the_new_text() {
 }
 
 /// Two presses on one word within 400 ms select the word: the second press selects the segment under the pointer (ADR
-/// 0101, point 6, #255). The first press places the cursor at the start; the second selects `one`.
+/// 0101, #255, point 6). The first press places the cursor at the start; the second selects `one`.
 #[test]
 fn two_presses_within_400_ms_on_one_word_select_the_word() {
     with_tab_program(SELECT_PROGRAM, |shell| {
@@ -4933,7 +4933,7 @@ fn two_presses_within_400_ms_on_one_word_select_the_word() {
     });
 }
 
-/// A second press 401 ms after the first is a first press: it places the cursor and selects nothing (ADR 0101,
+/// A second press 401 ms after the first is a first press: it places the cursor and selects nothing (ADR 0101, #255,
 /// point 6).
 #[test]
 fn a_second_press_401_ms_after_the_first_selects_nothing() {
@@ -4949,7 +4949,7 @@ fn a_second_press_401_ms_after_the_first_selects_nothing() {
     });
 }
 
-/// A second press 6 px away from the first is a first press (ADR 0101, point 6, #255): it selects nothing.
+/// A second press 6 px away from the first is a first press (ADR 0101, #255, point 6): it selects nothing.
 #[test]
 fn a_second_press_6_px_away_from_the_first_selects_nothing() {
     with_tab_program(SELECT_PROGRAM, |shell| {
@@ -4964,7 +4964,7 @@ fn a_second_press_6_px_away_from_the_first_selects_nothing() {
     });
 }
 
-/// A third press starts again as a first one: after a double click it only places the cursor (ADR 0101, point 6, #255).
+/// A third press starts again as a first one: after a double click it only places the cursor (ADR 0101, #255, point 6).
 #[test]
 fn a_third_press_only_places_the_cursor() {
     with_tab_program(SELECT_PROGRAM, |shell| {
@@ -4983,7 +4983,7 @@ fn a_third_press_only_places_the_cursor() {
     });
 }
 
-/// A letter typed over a selection made by a drag replaces it in one edit: one `on_change` (ADR 0101, point 3, #255).
+/// A letter typed over a selection made by a drag replaces it in one edit: one `on_change` (ADR 0101, #255, point 3).
 #[test]
 fn a_letter_typed_after_a_drag_replaces_the_selection_with_one_change() {
     with_tab_program(SELECT_PROGRAM, |shell| {
@@ -5084,7 +5084,7 @@ end
 }
 
 /// A field with `autofocus` that appears by an `if` after a click takes the focus from the one that had it (ADR 0101,
-/// point 8). The click on the Text clears the focus, as a click on a node that is no stop does.
+/// #255, point 8). The click on the Text clears the focus, as a click on a node that is no stop does.
 #[test]
 fn an_autofocus_field_that_appears_later_takes_the_focus() {
     let program = r#"import "kachel/shell"
@@ -5398,5 +5398,393 @@ fn type_goes_on_from_the_text_the_program_answers() {
         let surface = shell.render.open[0].name.clone();
         let reply = shell.type_text(&json!({"surface": surface, "text": "ab"})).ok().expect("typed");
         assert_eq!(reply["text"], json!("a-b-"), "each answer is the text that the next edit starts from");
+    });
+}
+
+/// A `TextField` that starts with "one two three", `autofocus`, under a Box whose `on_key` logs the keys it gets: the
+/// clipboard keys of the field never reach that `on_key` (ADR 0101, #255, points 9 and 10). `seen` and `log` are the
+/// two Texts of the bar, in that order.
+const CLIP_PROGRAM: &str = r#"import "kachel/shell"
+
+component Bar({output})
+  state seen = "one two three"
+  state log = ""
+  Column {
+    Box {
+      on_key = fn(k)
+        log = "{log}key:{k.name}|"
+        false
+      end,
+      TextField { id = "field", text = seen, autofocus = true,
+        on_change = fn(t)
+          log = "{log}{t}|"
+          seen = t
+        end },
+    },
+    Text { text = seen },
+    Text { text = log },
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 60px}, Bar {output = o.name}) end)
+end
+"#;
+
+/// Two `TextField`s, the first `autofocus`, each with its own text: `seen` for the first, `other` for the second.
+const CLIP_TWO_PROGRAM: &str = r#"import "kachel/shell"
+
+component Bar({output})
+  state seen = "one two three"
+  state other = ""
+  Column {
+    TextField { id = "field", text = seen, autofocus = true, on_change = fn(t) seen = t end },
+    TextField { id = "other", text = other, on_change = fn(t) other = t end },
+    Text { text = seen },
+    Text { text = other },
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 60px}, Bar {output = o.name}) end)
+end
+"#;
+
+/// A backend that keeps its clipboard as `Headless` does. With `later` a paste is answered later: `Paste::Later` with
+/// the next number, which `asked` counts. The events the test queues are given as `Scripted`'s are.
+#[derive(Default)]
+struct Clip {
+    inner: Headless,
+    queued: Rc<std::cell::RefCell<Vec<BackendEvent>>>,
+    later: bool,
+    asked: Rc<Cell<u64>>,
+}
+
+impl SurfaceBackend for Clip {
+    fn open(&mut self, desc: &SurfaceDesc) -> Result<SurfaceId, String> {
+        self.inner.open(desc)
+    }
+
+    fn close(&mut self, id: SurfaceId) {
+        self.inner.close(id);
+    }
+
+    fn ready(&self, id: SurfaceId) -> Option<(f32, f32)> {
+        self.inner.ready(id)
+    }
+
+    fn present(&mut self, id: SurfaceId, list: &DrawList, fonts: &mut FontSystem) -> Result<bool, RenderError> {
+        self.inner.present(id, list, fonts)
+    }
+
+    fn take_events(&mut self) -> Vec<BackendEvent> {
+        std::mem::take(&mut self.queued.borrow_mut())
+    }
+
+    fn copy(&mut self, text: String) {
+        self.inner.copy(text);
+    }
+
+    fn paste(&mut self) -> crate::backend::Paste {
+        if !self.later {
+            return self.inner.paste();
+        }
+        let number = self.asked.get() + 1;
+        self.asked.set(number);
+        crate::backend::Paste::Later(number)
+    }
+
+    fn clipboard(&mut self) -> Option<&mut Option<String>> {
+        self.inner.clipboard()
+    }
+}
+
+/// Runs `program` on the backend `backend`, until the fake clock's 1000 ms, then calls `check` with the shell.
+fn with_clip(program: &str, backend: Clip, check: impl FnOnce(&mut Shell<'_, '_, Clip>)) {
+    static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!("kachel-clip-{}-{n}", std::process::id()));
+    fs::create_dir_all(&dir).expect("a directory");
+    let file = dir.join("main.kl");
+    fs::write(&file, program).expect("the program is written");
+    with_program_on(std::slice::from_ref(&file), FAKE, backend, check);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// A headless backend whose clipboard holds `text`.
+fn with_clipboard(text: &str) -> Headless {
+    let mut headless = Headless::default();
+    headless.copy(text.to_string());
+    headless
+}
+
+/// A key press of the keyboard focus of the first surface of a `Clip` shell, with its text and Ctrl or Shift.
+fn clip_key(shell: &mut Shell<'_, '_, Clip>, name: &str, text: &str, ctrl: bool, shift: bool) {
+    let id = shell.render.open[0].id;
+    let press = KeyPress { name: name.into(), text: text.into(), ctrl, shift, ..KeyPress::default() };
+    shell.render.key_event(id, press);
+}
+
+/// A key press that the keyboard repeats (`repeat`), with Ctrl.
+fn clip_repeat(shell: &mut Shell<'_, '_, Clip>, name: &str) {
+    let id = shell.render.open[0].id;
+    let press = KeyPress { name: name.into(), ctrl: true, repeat: true, ..KeyPress::default() };
+    shell.render.key_event(id, press);
+}
+
+/// The clipboard of a `Clip` shell, as the backend keeps it.
+fn clip_of(shell: &mut Shell<'_, '_, Clip>) -> Option<String> {
+    shell.render.backend.clipboard().and_then(|clipboard| clipboard.clone())
+}
+
+/// The Texts of the first surface of a `Clip` shell: the `seen` and the `log`, or the `seen` and the `other`.
+fn clip_texts(shell: &Shell<'_, '_, Clip>) -> (String, String) {
+    let texts = texts(shell.render.open[0].view.root().expect("a frame"));
+    (texts[0].clone(), texts[1].clone())
+}
+
+/// Ctrl+C copies the selection, and no key of it reaches the program: the `on_key` above the field logs nothing (ADR
+/// 0101, #255, points 9 and 10).
+#[test]
+fn copy_puts_the_selection_on_the_clipboard_and_no_key_reaches_the_program() {
+    with_clip(CLIP_PROGRAM, Clip::default(), |shell| {
+        turn(shell);
+        clip_key(shell, "Home", "", false, false);
+        for _ in 0..4 {
+            clip_key(shell, "Right", "", false, true);
+        }
+        clip_key(shell, "c", "", true, false);
+        assert_eq!(clip_of(shell), Some("one ".to_string()), "the selection is on the clipboard");
+        assert_eq!(clip_texts(shell), ("one two three".to_string(), String::new()), "the text is kept");
+        turn(shell);
+        assert_eq!(clip_texts(shell).1, String::new(), "no key went to the Box's on_key, and no edit was made");
+    });
+}
+
+/// Ctrl+C and Ctrl+X without a selection leave the clipboard as it is; Ctrl+X without one removes nothing (ADR 0101,
+/// #255, point 9).
+#[test]
+fn copy_and_cut_without_a_selection_leave_the_clipboard() {
+    let backend = Clip { inner: with_clipboard("kept"), ..Clip::default() };
+    with_clip(CLIP_PROGRAM, backend, |shell| {
+        turn(shell);
+        clip_key(shell, "c", "", true, false);
+        clip_key(shell, "x", "", true, false);
+        turn(shell);
+        assert_eq!(clip_of(shell), Some("kept".to_string()), "nothing was copied");
+        assert_eq!(clip_texts(shell).0, "one two three", "nothing was cut");
+    });
+}
+
+/// Ctrl+X copies the selection and removes it in one change: one `on_change` with the rest of the text (ADR 0101, #255,
+/// point 3).
+#[test]
+fn cut_copies_the_selection_and_removes_it_in_one_change() {
+    with_clip(CLIP_PROGRAM, Clip::default(), |shell| {
+        turn(shell);
+        clip_key(shell, "Home", "", false, false);
+        for _ in 0..4 {
+            clip_key(shell, "Right", "", false, true);
+        }
+        clip_key(shell, "x", "", true, false);
+        turn(shell);
+        turn(shell);
+        assert_eq!(clip_of(shell), Some("one ".to_string()), "the cut text is on the clipboard");
+        assert_eq!(clip_texts(shell), ("two three".to_string(), "two three|".to_string()), "one change");
+    });
+}
+
+/// Ctrl+V replaces the selection with the clipboard in one change (ADR 0101, #255, points 3 and 10).
+#[test]
+fn paste_over_a_selection_replaces_it_in_one_change() {
+    let backend = Clip { inner: with_clipboard("X"), ..Clip::default() };
+    with_clip(CLIP_PROGRAM, backend, |shell| {
+        turn(shell);
+        clip_key(shell, "Home", "", false, false);
+        for _ in 0..3 {
+            clip_key(shell, "Right", "", false, true);
+        }
+        clip_key(shell, "v", "", true, false);
+        turn(shell);
+        turn(shell);
+        assert_eq!(clip_texts(shell), ("X two three".to_string(), "X two three|".to_string()), "one change");
+    });
+}
+
+/// A paste of several lines is one line: each break and tab is a space, and the break at the end goes (ADR 0101, #255,
+/// point 11).
+#[test]
+fn a_paste_of_several_lines_is_one_line_at_the_cursor() {
+    let backend = Clip { inner: with_clipboard("a\r\nb\tc\n"), ..Clip::default() };
+    with_clip(CLIP_PROGRAM, backend, |shell| {
+        turn(shell);
+        clip_key(shell, "End", "", false, false);
+        clip_key(shell, "v", "", true, false);
+        turn(shell);
+        turn(shell);
+        assert_eq!(clip_texts(shell).0, "one two threea b c", "the lines are one line, at the end of the text");
+    });
+}
+
+/// A repeated Ctrl+C copies nothing; a repeated Ctrl+V pastes again, once the first paste is answered (ADR 0101, #255,
+/// point 9).
+#[test]
+fn a_repeated_copy_leaves_the_clipboard_and_a_repeated_paste_pastes_again() {
+    let backend = Clip { inner: with_clipboard("kept"), ..Clip::default() };
+    with_clip(CLIP_PROGRAM, backend, |shell| {
+        turn(shell);
+        clip_key(shell, "Home", "", false, false);
+        for _ in 0..4 {
+            clip_key(shell, "Right", "", false, true);
+        }
+        clip_repeat(shell, "c");
+        assert_eq!(clip_of(shell), Some("kept".to_string()), "a repeated copy does nothing");
+        clip_key(shell, "v", "", true, false);
+        turn(shell);
+        turn(shell);
+        assert_eq!(clip_texts(shell).0, "kepttwo three", "the paste replaced the selection");
+        clip_repeat(shell, "v");
+        turn(shell);
+        turn(shell);
+        assert_eq!(clip_texts(shell).0, "keptkepttwo three", "the repeat pasted again");
+    });
+}
+
+/// A paste that waits (`Later`) puts the keys typed behind it after the pasted text, in order, once it is answered (ADR
+/// 0101, #255, point 10).
+#[test]
+fn letters_typed_behind_a_waiting_paste_come_after_the_pasted_text() {
+    let backend = Clip { later: true, ..Clip::default() };
+    let asked = Rc::clone(&backend.asked);
+    let queued = Rc::clone(&backend.queued);
+    with_clip(CLIP_PROGRAM, backend, |shell| {
+        turn(shell);
+        clip_key(shell, "v", "", true, false);
+        clip_key(shell, "x", "x", false, false);
+        clip_key(shell, "y", "y", false, false);
+        assert_eq!(asked.get(), 1, "the paste asked the backend once");
+        assert_eq!(clip_texts(shell).0, "one two three", "nothing is inserted before the answer");
+        queued.borrow_mut().push(BackendEvent::Pasted { number: 1, text: Some("P".into()) });
+        shell.handle_input();
+        turn(shell);
+        turn(shell);
+        turn(shell);
+        assert_eq!(clip_texts(shell).0, "one two threePxy", "the pasted text, then the letters, in order");
+        let log = "one two threeP|one two threePx|one two threePxy|";
+        assert_eq!(clip_texts(shell).1, log, "one change for the pasted text, then one for each letter");
+    });
+}
+
+/// A paste holds the keys of its own surface only: a field of another surface takes its keys meanwhile (ADR 0101, #255,
+/// point 10).
+#[test]
+fn another_surface_takes_its_keys_while_a_paste_waits() {
+    let program = r#"import "kachel/shell"
+
+component Bar({start})
+  state seen = start
+  Column {
+    TextField { text = seen, autofocus = true, on_change = fn(t) seen = t end },
+    Text { text = seen },
+  }
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 60px}, Bar {start = "a"})
+  shell.bar({output = "HEADLESS-1", anchor = Bottom, height = 60px}, Bar {start = "b"})
+end
+"#;
+    let backend = Clip { later: true, ..Clip::default() };
+    let queued = Rc::clone(&backend.queued);
+    with_clip(program, backend, |shell| {
+        turn(shell);
+        let seen = |shell: &Shell<'_, '_, Clip>, index: usize| {
+            texts(shell.render.open[index].view.root().expect("a frame"))[0].clone()
+        };
+        let letter = |shell: &mut Shell<'_, '_, Clip>, index: usize| {
+            let id = shell.render.open[index].id;
+            shell.render.key_event(id, KeyPress { name: "x".into(), text: "x".into(), ..KeyPress::default() });
+        };
+        clip_key(shell, "v", "", true, false);
+        letter(shell, 0);
+        letter(shell, 1);
+        turn(shell);
+        turn(shell);
+        assert_eq!((seen(shell, 0), seen(shell, 1)), ("a".into(), "bx".into()), "only the first surface waits");
+        queued.borrow_mut().push(BackendEvent::Pasted { number: 1, text: Some("P".into()) });
+        shell.handle_input();
+        for _ in 0..3 {
+            turn(shell);
+        }
+        assert_eq!((seen(shell, 0), seen(shell, 1)), ("aPx".into(), "bx".into()), "the paste went to its field");
+    });
+}
+
+/// A paste answered with no text (`Pasted` with None) inserts nothing, and the keys waiting behind it go on (ADR 0101,
+/// #255, point 10).
+#[test]
+fn a_paste_answered_with_no_text_lets_the_waiting_keys_go_on() {
+    let backend = Clip { later: true, ..Clip::default() };
+    let queued = Rc::clone(&backend.queued);
+    with_clip(CLIP_PROGRAM, backend, |shell| {
+        turn(shell);
+        clip_key(shell, "v", "", true, false);
+        clip_key(shell, "x", "x", false, false);
+        queued.borrow_mut().push(BackendEvent::Pasted { number: 1, text: None });
+        shell.handle_input();
+        turn(shell);
+        turn(shell);
+        assert_eq!(clip_texts(shell).0, "one two threex", "only the letter went in, at the end the cursor is at");
+    });
+}
+
+/// A `Pasted` with a number that no surface waits for is ignored: the keys behind the paste still wait for its answer
+/// (ADR 0101, #255, point 10).
+#[test]
+fn a_pasted_with_a_wrong_number_is_ignored() {
+    let backend = Clip { later: true, ..Clip::default() };
+    let queued = Rc::clone(&backend.queued);
+    with_clip(CLIP_PROGRAM, backend, |shell| {
+        turn(shell);
+        clip_key(shell, "v", "", true, false);
+        clip_key(shell, "x", "x", false, false);
+        queued.borrow_mut().push(BackendEvent::Pasted { number: 99, text: Some("P".into()) });
+        shell.handle_input();
+        turn(shell);
+        assert_eq!(clip_texts(shell).0, "one two three", "the wrong number inserted nothing and the letter waits");
+        queued.borrow_mut().push(BackendEvent::Pasted { number: 1, text: None });
+        shell.handle_input();
+        turn(shell);
+        turn(shell);
+        assert_eq!(clip_texts(shell).0, "one two threex", "the right number lets the letter go on");
+    });
+}
+
+/// A paste whose focus moved by a press meanwhile is dropped, and the keys behind it go on in the field that has the
+/// focus now (ADR 0101, #255, point 10).
+#[test]
+fn a_paste_is_dropped_when_a_press_moved_the_focus_and_the_keys_go_to_the_new_field() {
+    let backend = Clip { later: true, ..Clip::default() };
+    let asked = Rc::clone(&backend.asked);
+    let queued = Rc::clone(&backend.queued);
+    with_clip(CLIP_TWO_PROGRAM, backend, |shell| {
+        turn(shell);
+        clip_key(shell, "v", "", true, false);
+        assert_eq!(asked.get(), 1, "the paste asked the backend once");
+        let id = shell.render.open[0].id;
+        let other =
+            node_with_ident(shell.render.open[0].view.root().expect("a frame"), "other").expect("shown").painted;
+        let (x, y) = (other.x + other.w / 2.0, other.y + other.h / 2.0);
+        shell.render.pointer_event(id, PointerAction::Down, x, y);
+        shell.render.pointer_event(id, PointerAction::Up, x, y);
+        clip_key(shell, "x", "x", false, false);
+        queued.borrow_mut().push(BackendEvent::Pasted { number: 1, text: Some("P".into()) });
+        shell.handle_input();
+        turn(shell);
+        turn(shell);
+        let root = shell.render.open[0].view.root().expect("a frame");
+        let texts = texts(root);
+        assert_eq!(texts[0], "one two three", "the paste did not go into the field that lost the focus");
+        assert_eq!(texts[1], "x", "the letter went into the field that has the focus");
     });
 }
