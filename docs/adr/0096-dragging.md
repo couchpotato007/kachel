@@ -33,6 +33,19 @@ pointer. A slider (volume, M12) needs the same.
 - The reply of `pointer` has `dragged` with the path and the last phase, only when the action caused one.
 - A pointer that is unplugged lets go of what it hovered, pressed or dragged; before, it stayed.
 
+### Measured in #244
+The editor of `examples/bar` on a headless sway with lavapipe, one output of 1920 x 1080, two cores (release, JIT); a monitor is dragged with 53 moves per
+second:
+
+| | VmRSS | CPU |
+|---|---|---|
+| idle, only the bar | 137 MB | 0.0 % |
+| the editor is open | 150 MB | 0.0 % |
+| dragging | 154 MB | 138 % of one core |
+| idle after the drag | 156 MB | 0.0 % |
+
+During the drag the program takes 8 % and the render threads 25 %. The other 105 % are lavapipe, which paints on the CPU what a GPU does.
+
 ## Alternatives
 - Raw events for press, move and release: every program would write the threshold and the capture again.
 - Moving the element on the render side without the program: smooth while a handler is busy, but snapping could not be program code.

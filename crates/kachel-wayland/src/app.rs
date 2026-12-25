@@ -197,7 +197,7 @@ fn transform(t: wl_output::Transform) -> niri_ipc::Transform {
 
 impl CompositorHandler for App {
     fn scale_factor_changed(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_surface::WlSurface, _: i32) {
-        // The scale of a bar is the one it was opened with; following a change is not done yet (ADR 0032).
+        // The scale of a surface follows its output, which `OutputHandler` reports (ADR 0032).
     }
 
     fn transform_changed(

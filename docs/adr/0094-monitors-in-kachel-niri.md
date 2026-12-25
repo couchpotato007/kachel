@@ -59,6 +59,11 @@ niri forgets it when the `output` part of its configuration changes. This answer
   density, as on niri; it is 1 without a physical size.
 - The fake does not move workspaces when a monitor is turned off. A refused change is no line in its log.
 
+### Checked in #244 on niri 26.04
+niri ran nested in a headless sway, with one output. A change of the scale is in `niri.monitors` and on the screen within 0.3 s, an unconfirmed one goes back
+after 15 s, and a confirmed one is there after a restart of niri without the shell. Not checked, because this niri has one output without modes: two monitors,
+a mode, VRR, plugging in and out, and whether a monitor that is configured as off is noticed when it is plugged in.
+
 ### Settled in #238
 - `"refuse": {"DP-2": "REASON"}` in the file of the fake makes it refuse the changes of a monitor, so that a shell can be tested on it.
 - The editor is a panel of `examples/bar` (`arrange.kl`), opened with a click on a monitor's name in the bar. The geometry and the

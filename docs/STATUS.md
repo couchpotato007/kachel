@@ -178,7 +178,10 @@ check on niri of which changes are not noticed (ADR 0094).
 #240 done: mode, scale, rotation, flipping, VRR and on/off in the editor (`monitors/settings.kl`); the inspector takes `node=#ID`.
 #241 done: a confirmed arrangement goes to `kachel/outputs.kdl` for niri (`included/`, `monitors/kdl.kl`, guide `monitors`).
 #242 done: the settings of each set of monitors are remembered and come back with it (`monitors/profiles.kl`).
-#243 done: the borders of niri take the colors of the theme (`borders.kl`, `kachel/colors.kdl`). Next: #244.
+#243 done: the borders of niri take the colors of the theme (`borders.kl`, `kachel/colors.kdl`).
+#244: reviewed (the spec #234, ADR 0094 to 0098) and measured. A reload of `examples/bar` takes 58 to 94 ms (ADR 0097 "Settled in #244"); memory
+and CPU during a drag are in ADR 0096. Found and fixed: a panel or popup kept its old buffer scale when the scale of its output changed; a refusal that
+comes after Keep left the editor waiting. Open: the acceptance by the user on niri with two monitors, then the merge into `main`.
 
 ## M1 and M2 done
 M2 "First bar" (spec issue #16, tickets #17–#32) is done and merged into `main` (PR #33, integration branch `m2-first-bar`;

@@ -1962,6 +1962,15 @@ fn background_on(backend: &str) {
         serde_json::json!({"w": 400, "h": 30}),
         "the bar follows the scale"
     );
+    // The open panel does too, though its logical size stays (#244): 8 px in from the right edge, 38 px down, 100 by 50,
+    // each twice as many pixels.
+    let mut shown = None;
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while shown != Some((584, 76, 783, 175)) && Instant::now() < deadline {
+        sleep(Duration::from_millis(100));
+        shown = magenta_box(&sway, &shot);
+    }
+    assert_eq!(shown, Some((584, 76, 783, 175)), "the open panel is drawn at the new scale");
 
     // Idle: a second without a change draws no frame of the background.
     sleep(Duration::from_millis(500));
