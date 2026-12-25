@@ -77,6 +77,13 @@ niri forgets it when the `output` part of its configuration changes. This answer
 - A change of the connected monitors drops the unconfirmed change and sets nothing. The example needed a way to react to that, which is
   `shell.on_change` (ADR 0098).
 
+### Settled in #240
+- The settings of the selected monitor are below the boxes (`examples/bar/monitors/settings.kl`). A change of the mode, scale or transform
+  sends the new positions of all monitors too, so that no overlap and no gap stays: what is on the right of a monitor or below it keeps
+  its distance.
+- A monitor that is turned on is placed by niri (`AutoPosition`), because its size is not known before.
+- Built-in is a connector that begins with `eDP`, `LVDS` or `DSI`. niri does not say it.
+
 ## Alternatives
 - The protocol wlr-output-management: independent of niri, but a second connection for what the IPC already offers.
 - Disabled monitors in `niri.outputs`: every bar would have to filter them.

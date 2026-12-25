@@ -56,7 +56,7 @@ f_log: inspect --socket {socket} --json fake.log service=niri
 f_tree: inspect --socket {socket} --json tree surface=panel-1
 # The change of e is still unconfirmed (the countdown is at about 12 s): `Keep` confirms it, so that Escape closes the editor.
 # Left alone, Escape would only take the change back (`monitors.kl`, 15 s).
-g_keep: inspect --socket {socket} click surface=panel-1 node=0/0/2/0/0/1/0
+g_keep: inspect --socket {socket} click surface=panel-1 node=#keep
 # g: Escape closes the editor.
 g_key: inspect --socket {socket} key surface=panel-1 key=Escape
 g_settle: settle

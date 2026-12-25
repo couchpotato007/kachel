@@ -12,7 +12,7 @@ use crate::render_tree::{
     root_element, Pointer,
 };
 use crate::tree::Birth;
-use crate::Node;
+use crate::{node_id, Node};
 
 const NO_FRAME: &str = "the surface has no frame yet";
 
@@ -167,7 +167,7 @@ impl<B: SurfaceBackend> RenderSide<B> {
                     Point::At(x, y) => Some((x, y)),
                     Point::Last => None,
                     Point::Node(path) => {
-                        let b = path_in(self.open[index].view.root().ok_or(NO_FRAME)?, &path)?.painted;
+                        let b = path_in(self.open[index].view.root().ok_or(NO_FRAME)?, &path)?.1.painted;
                         Some((b.x + b.w / 2.0, b.y + b.h / 2.0))
                     }
                 };
@@ -328,7 +328,7 @@ impl<B: SurfaceBackend> RenderSide<B> {
         let root = open.view.root().ok_or(NO_FRAME)?;
         let (path, focus) = match point {
             Point::Node(path) => {
-                path_in(root, &path)?;
+                let path = path_in(root, &path)?.0;
                 let focus = focus_from(root, &path);
                 (Some(path), focus)
             }
@@ -469,15 +469,37 @@ impl<B: SurfaceBackend> RenderSide<B> {
     }
 }
 
-/// The node at an index path from the surface root: `0` is the root, `0/2/1` the first child of the third child of the
-/// root's child 0 (the indices of the scene JSON, ADR 0031).
-pub(super) fn path_in<'n>(root: &'n Node, path: &str) -> Result<&'n Node, String> {
+/// The node that a request names, with its index path from the surface root: `0` is the root, `0/2/1` the first child of the third
+/// child of the root's child 0 (the indices of the scene JSON, ADR 0031), and `#ID` is the one node with this `id`.
+pub(super) fn path_in<'n>(root: &'n Node, path: &str) -> Result<(String, &'n Node), String> {
+    if let Some(id) = path.strip_prefix('#') {
+        let mut found = Vec::new();
+        with_id(root, id, "0", &mut found);
+        return match found.len() {
+            1 => Ok(found.remove(0)),
+            0 => Err(format!("no node with the id `{id}`")),
+            n => Err(format!("{n} nodes have the id `{id}`: name one by its path (`find id={id}`)")),
+        };
+    }
     let mut parts = path.split('/');
     if parts.next() != Some("0") {
-        return Err(format!("the node path `{path}` starts with the root `0`"));
+        return Err(format!("the node path `{path}` starts with the root `0`, or is `#ID`"));
     }
     if parts.any(|part| part.parse::<usize>().is_err()) {
         return Err(format!("`{path}` is not an index path"));
     }
-    node_at(root, path).ok_or_else(|| format!("no node at `{path}`"))
+    node_at(root, path).map(|node| (path.to_string(), node)).ok_or_else(|| format!("no node at `{path}`"))
+}
+
+/// The nodes with the id `id` below `node`, in tree order. A node that plays its exit is on its way out and does not count.
+fn with_id<'n>(node: &'n Node, id: &str, path: &str, found: &mut Vec<(String, &'n Node)>) {
+    if node.exiting {
+        return;
+    }
+    if node_id(node).as_deref() == Some(id) {
+        found.push((path.to_string(), node));
+    }
+    for (i, child) in node.children.iter().enumerate() {
+        with_id(child, id, &format!("{path}/{i}"), found);
+    }
 }

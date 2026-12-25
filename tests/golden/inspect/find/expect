@@ -30,3 +30,6 @@ step:dup_tree . surfaces.bar-HEADLESS-1.warnings = [{"code": "W0015", "id": "row
 step:scene #clock props.text = "clock 12:00"
 step:scene #go props.text = "go"
 step:scene . surfaces.bar-HEADLESS-1.root.children[0].children[0].children[2].id = absent
+
+# `node=#clock` moves the pointer to the one node with the id: `0/0/0/0`, the first text of the first row, with its ancestors.
+step:by_hash . hovered = ["0", "0/0", "0/0/0", "0/0/0/0"]

@@ -6,6 +6,7 @@
 ! inspect --socket {socket} find surface=bar-HEADLESS-1
 # A pointer request for a node that does not exist, an unknown action, and a surface that is not open (ADR 0031).
 ! inspect --socket {socket} pointer surface=bar-HEADLESS-1 node=0/9 action=move
+! inspect --socket {socket} pointer surface=bar-HEADLESS-1 node=#nobody action=move
 ! inspect --socket {socket} pointer surface=bar-HEADLESS-1 node=0/0/0 action=jump
 ! inspect --socket {socket} pointer surface=bar-NOPE x=1 y=1 action=move
 # A method that does not exist.

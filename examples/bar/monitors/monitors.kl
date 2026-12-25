@@ -89,13 +89,17 @@ fn changes_of(s: Setup): [niri.Change]
     |> array.fold([], array.concat)
 end
 
---- Moves the monitors to `places`, one after another. Every monitor gets its position, also one that stays: niri places those without
---- one by itself.
+--- Moves the monitors to `places`, one after another.
 pub fn arrange(places: [Place])
   let places = at_origin(places)
   if not same(places, real) then
-    change(array.map(places, fn(p)(p.name, [niri.MoveTo(p.x, p.y)]) end), places)
+    change(moves(places), places)
   end
+end
+
+-- A position for every monitor: niri places those without one by itself.
+fn moves(places: [Place]): [(string, [niri.Change])]
+  array.map(places, fn(p)(p.name, [niri.MoveTo(p.x, p.y)]) end)
 end
 
 fn same(a: [Place], b: [Place]): bool

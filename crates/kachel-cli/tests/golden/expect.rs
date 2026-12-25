@@ -113,7 +113,8 @@ fn parse_path(text: &str, line: usize) -> Result<Vec<Seg>, String> {
     Ok(out)
 }
 
-/// The node of `doc` whose `id` is `id`: exactly one object anywhere in the document.
+/// The node of `doc` whose `id` is `id`: exactly one object anywhere in the document. The `props` of a node are no node: a
+/// component that hands its prop `id` to its element has the id there too.
 pub fn find_node<'a>(doc: &'a Value, id: &str) -> Result<&'a Value, String> {
     fn collect<'a>(value: &'a Value, id: &str, found: &mut Vec<&'a Value>) {
         match value {
@@ -121,7 +122,7 @@ pub fn find_node<'a>(doc: &'a Value, id: &str) -> Result<&'a Value, String> {
                 if map.get("id").and_then(Value::as_str) == Some(id) {
                     found.push(value);
                 }
-                map.values().for_each(|child| collect(child, id, found));
+                map.iter().filter(|(key, _)| *key != "props").for_each(|(_, child)| collect(child, id, found));
             }
             Value::Array(items) => items.iter().for_each(|child| collect(child, id, found)),
             _ => {}
@@ -223,6 +224,12 @@ mod tests {
         assert_eq!(e.path, vec![Seg::Key("painted".into()), Seg::Key("x".into())]);
         assert_eq!(e.value, Some(json!(164)));
         assert_eq!(e.text, "step:half #moved painted.x = 164");
+    }
+
+    #[test]
+    fn the_prop_of_a_component_is_no_node() {
+        let tree = json!({"props": {"id": "a", "on": true}, "children": [{"id": "a", "bounds": 1}]});
+        assert_eq!(find_node(&tree, "a").unwrap()["bounds"], json!(1));
     }
 
     #[test]

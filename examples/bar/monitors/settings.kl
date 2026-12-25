@@ -1,0 +1,176 @@
+import "kachel/niri"
+import "std/array"
+import "std/option"
+import "std/str"
+
+--- The settings of one monitor (M11): its mode, scale, rotation, VRR, and whether it is on. Each function changes the monitor and
+--- moves the others, so that no overlap and no gap stays.
+
+--- The scales the editor offers.
+pub let scales = [1.0, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0]
+
+--- Whether the monitor is built into a laptop, by its connector.
+pub fn built_in(name: string): bool
+  array.any(["eDP", "LVDS", "DSI"], fn(kind) str.starts_with(name, kind) end)
+end
+
+--- The size of the area that a mode shows, in logical pixels, as niri computes it.
+pub fn logical_size(mode: niri.Mode, scale: float, transform: niri.Transform): (int, int)
+  let (width, height) = (int(float(mode.width) / scale), int(float(mode.height) / scale))
+  if quarters(transform) % 2 == 1 then (height, width) else (width, height) end
+end
+
+--- The quarter turns of a transform, 0 to 3.
+pub fn quarters(t: niri.Transform): int
+  match t
+    niri.Normal => 0
+    niri.Flipped => 0
+    niri.Rotated90 => 1
+    niri.Flipped90 => 1
+    niri.Rotated180 => 2
+    niri.Flipped180 => 2
+    niri.Rotated270 => 3
+    niri.Flipped270 => 3
+  end
+end
+
+--- Whether a transform mirrors the picture.
+pub fn flipped(t: niri.Transform): bool
+  array.contains([niri.Flipped, niri.Flipped90, niri.Flipped180, niri.Flipped270], t)
+end
+
+--- The transform of `turns` quarter turns, mirrored first when `flip` is true.
+pub fn transform_of(turns: int, flip: bool): niri.Transform
+  let plain = [niri.Normal, niri.Rotated90, niri.Rotated180, niri.Rotated270]
+  let mirrored = [niri.Flipped, niri.Flipped90, niri.Flipped180, niri.Flipped270]
+  if flip then mirrored[turns] else plain[turns] end
+end
+
+--- One mode per resolution, in the order of the monitor: the preferred one, else the one with the highest refresh rate.
+pub fn resolutions(modes: [niri.Mode]): [niri.Mode]
+  array.fold(modes, [], fn(found, m)
+    if array.any(found, fn(f) same_size(f, m) end) then found else append(found, best(array.filter(modes, fn(o) same_size(o, m) end))) end
+  end)
+end
+
+--- The modes with the resolution of `mode`, the highest refresh rate first.
+pub fn rates(modes: [niri.Mode], mode: niri.Mode): [niri.Mode]
+  array.sort_by(array.filter(modes, fn(m) same_size(m, mode) end), fn(a, b) a.refresh > b.refresh end)
+end
+
+--- Whether two modes have the same resolution.
+pub fn same_size(a: niri.Mode, b: niri.Mode): bool
+  a.width == b.width and a.height == b.height
+end
+
+fn best(modes: [niri.Mode]): niri.Mode
+  array.fold(modes, modes[0], fn(best, m)
+    if (m.preferred and not best.preferred) or (m.preferred == best.preferred and m.refresh > best.refresh) then m else best end
+  end)
+end
+
+--- Changes the mode of a monitor.
+pub fn set_mode(m: niri.Monitor, mode: niri.Mode)
+  match m.output
+    Some(o) => resize(m.name, [niri.SetMode(mode)], logical_size(mode, o.scale, o.transform))
+    None => ()
+  end
+end
+
+--- Changes the scale of a monitor.
+pub fn set_scale(m: niri.Monitor, scale: float)
+  match (m.output, m.current_mode)
+    (Some(o), Some(mode)) => resize(m.name, [niri.SetScale(scale)], logical_size(mode, scale, o.transform))
+    _ => ()
+  end
+end
+
+--- Changes how the picture of a monitor is turned and mirrored.
+pub fn set_transform(m: niri.Monitor, transform: niri.Transform)
+  match (m.output, m.current_mode)
+    (Some(o), Some(mode)) => resize(m.name, [niri.SetTransform(transform)], logical_size(mode, o.scale, transform))
+    _ => ()
+  end
+end
+
+--- Turns the variable refresh rate of a monitor on or off.
+pub fn set_vrr(m: niri.Monitor, on: bool)
+  change([(m.name, [niri.SetVrr(on)])], shown)
+end
+
+--- Whether a monitor can be turned off: another one has to stay on.
+pub fn can_turn_off(name: string): bool
+  array.any(real, fn(p) p.name != name end)
+end
+
+--- Turns a monitor off, and closes the gap it leaves.
+pub fn turn_off(name: string)
+  if can_turn_off(name) then
+    let rest = array.filter(shown, fn(p) p.name != name end)
+    let places = at_origin(settle(rest[0], array.drop(rest, 1), 0))
+    change(append(moves(places), (name, [niri.TurnOff])), places)
+  end
+end
+
+--- Turns a monitor on. niri places it, beside the others.
+pub fn turn_on(name: string)
+  change([(name, [niri.TurnOn, niri.AutoPosition])], shown)
+end
+
+-- Gives a monitor another size. The monitors on its right and below it keep their distance to it.
+fn resize(name: string, changes: [niri.Change], size: (int, int))
+  let (width, height) = size
+  match array.find(shown, fn(p) p.name == name end)
+    Some(old) => do
+      let places = at_origin(resized(old, width, height, array.filter(shown, fn(p) p.name != name end)))
+      change(array.concat([(name, changes)], moves(places)), places)
+    end
+    None => ()
+  end
+end
+
+fn resized(old: Place, width: int, height: int, others: [Place]): [Place]
+  let moved = array.map(others, fn(q)
+    let x = if q.x >= old.x + old.width then q.x + width - old.width else q.x end
+    let y = if q.y >= old.y + old.height then q.y + height - old.height else q.y end
+    {q with x = x, y = y}
+  end)
+  settle({old with width = width, height = height}, moved, 0)
+end
+
+test "a monitor that grows pushes its neighbours away"
+  let old = place("a", 0, 0, 1920, 1080)
+  let places = resized(old, 2560, 1440, [place("b", 1920, 0, 1920, 1080), place("c", 0, 1080, 1280, 720)])
+  assert(sound(places))
+  assert(array.contains(places, place("b", 2560, 0, 1920, 1080)))
+  assert(array.contains(places, place("c", 0, 1440, 1280, 720)))
+end
+
+test "a monitor that shrinks draws its neighbours near"
+  let old = place("a", 0, 0, 1920, 1080)
+  let places = resized(old, 960, 540, [place("b", 1920, 0, 1920, 1080)])
+  assert(places == [place("a", 0, 0, 960, 540), place("b", 960, 0, 1920, 1080)])
+end
+
+test "the size after scale and rotation"
+  let mode = {width = 2560, height = 1440, refresh = 60.0, preferred = true}
+  assert(logical_size(mode, 1.0, niri.Normal) == (2560, 1440))
+  assert(logical_size(mode, 1.5, niri.Flipped) == (1706, 960))
+  assert(logical_size(mode, 1.25, niri.Rotated270) == (1152, 2048))
+end
+
+test "a transform is turns and a mirror"
+  for flip in [false, true] do
+    for turns in [0, 1, 2, 3] do
+      assert(quarters(transform_of(turns, flip)) == turns)
+      assert(flipped(transform_of(turns, flip)) == flip)
+    end
+  end
+end
+
+test "one mode per resolution, the preferred or the fastest"
+  let mode = fn(width: int, refresh: float, preferred: bool) {width, height = 1080, refresh, preferred} end
+  let modes = [mode(1920, 60.0, true), mode(1920, 144.0, false), mode(1280, 60.0, false), mode(1280, 75.0, false)]
+  assert(resolutions(modes) == [mode(1920, 60.0, true), mode(1280, 75.0, false)])
+  assert(rates(modes, modes[0]) == [mode(1920, 144.0, false), mode(1920, 60.0, true)])
+end
