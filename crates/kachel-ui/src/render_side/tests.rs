@@ -3198,3 +3198,537 @@ fn a_release_in_the_part_a_scroll_cuts_off_is_no_click() {
         assert_eq!(scroll_text(shell), "1", "the release in the visible part is a click");
     });
 }
+
+/// A bar whose `Scroll` of 40 px holds a box of 60 px that counts its clicks and drags in the text of the bar (ADR
+/// 0100, point 5, ADR 0096). The thumb of the `Scroll` is the bar's own (#253).
+const THUMB_PROGRAM: &str = r#"import "kachel/shell"
+
+component Bar({output})
+  state log = ""
+  Column { width = 200px, height = 60px,
+    Scroll { width = 200px, height = 40px,
+      Box { width = 200px, height = 60px, paint = [Fill(#38bdf8ff)],
+        on_click = fn() log = log .. " click" end,
+        on_drag = fn(d) log = log .. " drag" end,
+      },
+    },
+    Text { text = log },
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 60px}, Bar {output = o.name}) end)
+end
+"#;
+
+/// The offset and the thumb (in the coordinates of the surface) of each `Scroll` of the shown tree of the bar,
+/// outermost first, as the bar paints them (#253).
+fn scrolls_of(shell: &Shell<'_, '_, Movable>) -> Vec<(f32, Option<Bounds>)> {
+    fn walk(node: &Node, out: &mut Vec<(f32, Option<Bounds>)>) {
+        if let (Kind::Scroll { .. }, Some(scroll)) = (&node.data.kind, node.scroll) {
+            out.push((scroll.offset, crate::paint_nodes::bar_of(node, &crate::layout::computed(node))));
+        }
+        for child in &node.children {
+            walk(child, out);
+        }
+    }
+    let mut out = Vec::new();
+    walk(shell.render.open[0].view.root().expect("a frame"), &mut out);
+    out
+}
+
+/// The identity of the first child of the first `Scroll` of the shown tree of the bar (#253).
+fn scroll_child_ident(shell: &Shell<'_, '_, Movable>) -> Arc<str> {
+    fn find(node: &Node) -> Option<Arc<str>> {
+        if matches!(node.data.kind, Kind::Scroll { .. }) {
+            return node.children.first().map(|child| Arc::clone(&child.ident));
+        }
+        node.children.iter().find_map(find)
+    }
+    find(shell.render.open[0].view.root().expect("a frame")).expect("a scroll with a child")
+}
+
+/// Queues `events` for the backend, handles them and draws the frame (#253).
+fn deliver(
+    shell: &mut Shell<'_, '_, Movable>,
+    queued: &Rc<std::cell::RefCell<Vec<BackendEvent>>>,
+    events: Vec<BackendEvent>,
+) {
+    queued.borrow_mut().extend(events);
+    shell.handle_input();
+    shell.frame();
+}
+
+/// A click of the inspector at (x, y) on the bar, which the program answers; the bar is drawn again (#253). A drag of
+/// the bar holds the pointer, not the program, so the program is asked this way while a thumb is dragged.
+fn click_at(shell: &mut Shell<'_, '_, Movable>, x: f32, y: f32) {
+    let name = shell.render.open[0].name.clone();
+    let done =
+        shell.render.input(&name, crate::message::Input::Click(crate::message::Point::At(x, y))).expect("the click");
+    // The inspector hands the events of its reply to its caller; here they go to the program, as the shell sends them.
+    for event in done.events {
+        shell.render.out.push(crate::message::ToProgram::Event(event));
+    }
+    shell.handle_input();
+    shell.settle_and_commit();
+    shell.frame();
+}
+
+/// A pointer event of the bar `bar` at (x, y).
+fn pointer_at(bar: SurfaceId, action: PointerAction, x: f32, y: f32) -> BackendEvent {
+    BackendEvent::Pointer { surface: bar, action, x, y }
+}
+
+/// A press on the thumb of a `Scroll` drags the bar: the thumb follows the pointer to both ends and beyond the surface,
+/// and the offset follows the thumb (ADR 0100, point 5, #253). The thumb is 24 px of the 36 px track, so 12 px of thumb
+/// way are 20 px of offset.
+#[test]
+fn a_press_on_the_thumb_moves_the_offset_to_both_ends_and_beyond_the_surface() {
+    with_movable("scroll-thumb-ends", THUMB_PROGRAM, |shell, queued| {
+        let bar = shell.render.open[0].id;
+        assert_eq!(scrolls_of(shell)[0].1.map(|thumb| thumb.y), Some(2.0), "the thumb starts at the top of its track");
+        deliver(shell, queued, vec![pointer_at(bar, PointerAction::Down, 192.0, 10.0)]);
+        deliver(shell, queued, vec![pointer_at(bar, PointerAction::Move, 192.0, 16.0)]);
+        assert_eq!(scrolls_of(shell)[0].0, 10.0, "6 px of way are 10 px of offset");
+        assert_eq!(scrolls_of(shell)[0].1.map(|thumb| thumb.y), Some(8.0), "the thumb moved 6 px down its track");
+        deliver(shell, queued, vec![pointer_at(bar, PointerAction::Move, 192.0, 200.0)]);
+        assert_eq!(scrolls_of(shell)[0].0, 20.0, "outside the surface, below it, the offset is at its end");
+        assert_eq!(scrolls_of(shell)[0].1.map(|thumb| thumb.y), Some(14.0), "the thumb is at the end of its track");
+        deliver(shell, queued, vec![pointer_at(bar, PointerAction::Move, 192.0, -50.0)]);
+        assert_eq!(scrolls_of(shell)[0].0, 0.0, "above the surface, the offset is at its start");
+        assert_eq!(scrolls_of(shell)[0].1.map(|thumb| thumb.y), Some(2.0), "the thumb is at the start of its track");
+        deliver(shell, queued, vec![pointer_at(bar, PointerAction::Up, 192.0, -50.0)]);
+        assert_eq!(scrolls_of(shell)[0].0, 0.0, "the release ends the drag");
+    });
+}
+
+/// A press on the thumb clicks nothing, calls no `on_drag` and keeps the focus (ADR 0100, point 5, #253): the drag of
+/// the bar takes the whole press, so the box under the thumb gets neither a click nor a drag.
+#[test]
+fn a_press_on_the_thumb_clicks_nothing_calls_no_on_drag_and_keeps_the_focus() {
+    with_movable("scroll-thumb-quiet", THUMB_PROGRAM, |shell, queued| {
+        let bar = shell.render.open[0].id;
+        let focused = scroll_child_ident(shell);
+        shell.render.open[0].view.set_focus(Some(Arc::clone(&focused)));
+        deliver(
+            shell,
+            queued,
+            vec![
+                pointer_at(bar, PointerAction::Down, 192.0, 10.0),
+                pointer_at(bar, PointerAction::Move, 192.0, 20.0),
+                pointer_at(bar, PointerAction::Up, 192.0, 20.0),
+            ],
+        );
+        assert!(scrolls_of(shell)[0].0 > 0.0, "the drag moved the content");
+        assert_eq!(scroll_text(shell), "", "no click and no drag reached the program");
+        assert_eq!(shell.render.open[0].view.focus(), Some(&focused), "the focus stays where it was");
+    });
+}
+
+/// A press beside the thumb is a press on the content: it clicks the box, and the bar does not move (ADR 0100, point
+/// 5).
+#[test]
+fn a_press_beside_the_thumb_clicks_the_content() {
+    with_movable("scroll-thumb-beside", THUMB_PROGRAM, |shell, queued| {
+        let bar = shell.render.open[0].id;
+        deliver(
+            shell,
+            queued,
+            vec![pointer_at(bar, PointerAction::Down, 100.0, 10.0), pointer_at(bar, PointerAction::Up, 100.0, 10.0)],
+        );
+        assert_eq!(scroll_text(shell), " click", "the press beside the thumb is the content's");
+        assert_eq!(scrolls_of(shell)[0].0, 0.0, "and the bar does not move");
+    });
+}
+
+/// A bar whose outer `Scroll` holds a box of 60 px and an inner `Scroll` of 40 px with a box of 60 px (ADR 0100, point
+/// 5).
+const NESTED_PROGRAM: &str = r#"import "kachel/shell"
+
+component Bar({output})
+  Column { width = 200px, height = 60px,
+    Scroll { width = 200px, height = 40px,
+      Box { width = 200px, height = 60px, paint = [Fill(#38bdf8ff)] },
+      Scroll { width = 200px, height = 40px,
+        Box { width = 200px, height = 60px, paint = [Fill(#22c55eff)] },
+      },
+    },
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 60px}, Bar {output = o.name}) end)
+end
+"#;
+
+/// Where two thumbs lie one over the other, the innermost `Scroll` takes the press: its offset moves, the outer one
+/// keeps its offset (ADR 0100, point 5, #253).
+#[test]
+fn the_innermost_thumb_under_the_press_takes_it() {
+    with_movable("scroll-thumb-nested", NESTED_PROGRAM, |shell, queued| {
+        let bar = shell.render.open[0].id;
+        queued.borrow_mut().push(BackendEvent::Scroll { surface: bar, x: 100.0, y: 5.0, dx: 0.0, dy: 40.0 });
+        shell.handle_input();
+        shell.frame();
+        let scrolls = scrolls_of(shell);
+        assert_eq!(scrolls.iter().map(|scroll| scroll.0).collect::<Vec<_>>(), vec![40.0, 0.0]);
+        let outer = scrolls[0].1.expect("the outer bar");
+        assert!(outer.y <= 28.0 && 28.0 < outer.y + outer.h, "the outer thumb lies under the press");
+        deliver(shell, queued, vec![pointer_at(bar, PointerAction::Down, 192.0, 28.0)]);
+        deliver(shell, queued, vec![pointer_at(bar, PointerAction::Move, 192.0, 34.0)]);
+        let scrolls = scrolls_of(shell);
+        assert_eq!(scrolls[1].0, 10.0, "the inner scroll moved by 6 px of way");
+        assert_eq!(scrolls[0].0, 40.0, "the outer scroll kept its offset");
+        deliver(shell, queued, vec![pointer_at(bar, PointerAction::Up, 192.0, 34.0)]);
+    });
+}
+
+/// A bar whose `Scroll` goes away when the pointer enters the box above it, while its thumb is dragged (ADR 0100, point
+/// 5).
+const VANISH_PROGRAM: &str = r#"import "kachel/shell"
+
+component Bar({output})
+  state shown = true
+  Column { width = 200px, height = 60px,
+    Box { width = 200px, height = 20px, paint = [Fill(#1e293bff)],
+      on_click = fn() shown = false end,
+    },
+    if shown then
+      Scroll { width = 200px, height = 40px,
+        Box { width = 200px, height = 60px, paint = [Fill(#38bdf8ff)] },
+      }
+    end
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 60px}, Bar {output = o.name}) end)
+end
+"#;
+
+/// An area that goes away while its thumb is dragged ends the drag: nothing is moved or clicked, and the release is no
+/// error (ADR 0100, point 5, #253).
+#[test]
+fn an_area_that_goes_away_while_its_thumb_is_dragged_ends_the_drag() {
+    with_movable("scroll-thumb-gone", VANISH_PROGRAM, |shell, queued| {
+        let bar = shell.render.open[0].id;
+        assert_eq!(scrolls_of(shell).len(), 1, "the scroll is shown");
+        deliver(
+            shell,
+            queued,
+            vec![pointer_at(bar, PointerAction::Down, 192.0, 30.0), pointer_at(bar, PointerAction::Move, 192.0, 36.0)],
+        );
+        assert_eq!(scrolls_of(shell)[0].0, 10.0, "the drag moved the offset");
+        click_at(shell, 192.0, 10.0);
+        assert!(scrolls_of(shell).is_empty(), "the click of the box above takes the scroll away");
+        deliver(
+            shell,
+            queued,
+            vec![pointer_at(bar, PointerAction::Move, 192.0, 40.0), pointer_at(bar, PointerAction::Up, 192.0, 40.0)],
+        );
+        assert!(scrolls_of(shell).is_empty(), "the drag does not bring it back");
+    });
+}
+
+/// A bar whose horizontal `Scroll` of 200 px holds a box of 300 px (ADR 0100, point 5).
+const HORIZONTAL_PROGRAM: &str = r#"import "kachel/shell"
+
+component Bar({output})
+  Column { width = 200px, height = 60px,
+    Scroll { width = 200px, height = 40px, horizontal = true,
+      Box { width = 300px, height = 40px, paint = [Fill(#38bdf8ff)] },
+    },
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 60px}, Bar {output = o.name}) end)
+end
+"#;
+
+/// A horizontal bar lies along the bottom edge: a press on its thumb drags it along the width, and the offset follows
+/// (ADR 0100, point 5, #253). The thumb is 130.67 px of the 196 px track, so its travel is 65.33 px for 100 px of
+/// offset.
+#[test]
+fn a_horizontal_thumb_is_dragged_along_the_width() {
+    with_movable("scroll-thumb-horizontal", HORIZONTAL_PROGRAM, |shell, queued| {
+        let bar = shell.render.open[0].id;
+        deliver(shell, queued, vec![pointer_at(bar, PointerAction::Down, 60.0, 36.0)]);
+        deliver(shell, queued, vec![pointer_at(bar, PointerAction::Move, 92.6667, 36.0)]);
+        let half = scrolls_of(shell)[0].0;
+        assert!((half - 50.0).abs() < 0.01, "half the travel is half the offset: {half}");
+        deliver(shell, queued, vec![pointer_at(bar, PointerAction::Move, 300.0, 36.0)]);
+        assert_eq!(scrolls_of(shell)[0].0, 100.0, "the end of the content");
+        let thumb = scrolls_of(shell)[0].1.expect("the bar");
+        assert!((thumb.x - 67.3333).abs() < 0.01, "the thumb is at the end of its track: {}", thumb.x);
+        deliver(shell, queued, vec![pointer_at(bar, PointerAction::Move, -100.0, 36.0)]);
+        assert_eq!(scrolls_of(shell)[0].0, 0.0, "the start of the content");
+        deliver(shell, queued, vec![pointer_at(bar, PointerAction::Up, -100.0, 36.0)]);
+    });
+}
+
+/// A `Scroll` with `scale = 0.5`: its way on the screen is divided by the scale, so 3 px on the screen are 6 px of the
+/// program, and 6 px of way are 10 px of offset (ADR 0100, point 5, #253).
+#[test]
+fn the_way_of_a_scaled_thumb_is_divided_by_the_scale() {
+    const SCALED: &str = r#"import "kachel/shell"
+
+component Bar({output})
+  Column { width = 200px, height = 60px,
+    Scroll { width = 200px, height = 40px, scale = 0.5,
+      Box { width = 200px, height = 60px, paint = [Fill(#38bdf8ff)] },
+    },
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 60px}, Bar {output = o.name}) end)
+end
+"#;
+    with_movable("scroll-thumb-scaled", SCALED, |shell, queued| {
+        let bar = shell.render.open[0].id;
+        let thumb = scrolls_of(shell)[0].1.expect("the bar");
+        let (x, y) = (thumb.x + thumb.w / 2.0, thumb.y + thumb.h / 2.0);
+        deliver(shell, queued, vec![pointer_at(bar, PointerAction::Down, x, y)]);
+        deliver(shell, queued, vec![pointer_at(bar, PointerAction::Move, x, y + 3.0)]);
+        assert_eq!(scrolls_of(shell)[0].0, 10.0, "3 px on the screen are 6 px of the program: 10 px of offset");
+        deliver(shell, queued, vec![pointer_at(bar, PointerAction::Up, x, y + 3.0)]);
+    });
+}
+
+/// The bar of `NESTED_PROGRAM` one 60 px taller, so that the inner `Scroll` lies inside the surface, below the outer
+/// box.
+const NESTED_TALL_PROGRAM: &str = r#"import "kachel/shell"
+
+component Bar({output})
+  Column { width = 200px, height = 120px,
+    Scroll { width = 200px, height = 40px,
+      Box { width = 200px, height = 60px, paint = [Fill(#38bdf8ff)] },
+      Scroll { width = 200px, height = 40px,
+        Box { width = 200px, height = 60px, paint = [Fill(#22c55eff)] },
+      },
+    },
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 120px}, Bar {output = o.name}) end)
+end
+"#;
+
+/// A thumb that an outer `Scroll` cuts off takes no press (ADR 0100, point 5, #253): the inner `Scroll` lies below the
+/// box of the outer one, so its thumb, inside the surface, is out of reach of the press and nothing moves.
+#[test]
+fn a_thumb_an_outer_scroll_cuts_off_takes_no_press() {
+    with_movable("scroll-thumb-cut", NESTED_TALL_PROGRAM, |shell, queued| {
+        let bar = shell.render.open[0].id;
+        let inner = scrolls_of(shell)[1].1.expect("the inner bar");
+        assert!(inner.y > 40.0, "the inner thumb lies below the outer box: {}", inner.y);
+        let (x, y) = (inner.x + inner.w / 2.0, inner.y + inner.h / 2.0);
+        deliver(
+            shell,
+            queued,
+            vec![
+                pointer_at(bar, PointerAction::Down, x, y),
+                pointer_at(bar, PointerAction::Move, x, y + 10.0),
+                pointer_at(bar, PointerAction::Up, x, y + 10.0),
+            ],
+        );
+        assert_eq!(
+            scrolls_of(shell).iter().map(|scroll| scroll.0).collect::<Vec<_>>(),
+            vec![0.0, 0.0],
+            "nothing moved"
+        );
+    });
+}
+
+/// A bar whose `Scroll` has a box of 60 px and a clickable box placed over the thumb (ADR 0100, point 5, #253): the box
+/// is the topmost node there, so it gets the press and the click.
+const BOX_OVER_PROGRAM: &str = r#"import "kachel/shell"
+
+component Bar({output})
+  state log = ""
+  Column { width = 200px, height = 60px,
+    Box { width = 200px, height = 40px,
+      Scroll { width = 200px, height = 40px,
+        Box { width = 200px, height = 60px, paint = [Fill(#38bdf8ff)] },
+      },
+      Box { place = TopLeft, x = 0px, y = 0px, width = 200px, height = 40px,
+        on_click = fn() log = log .. " click" end,
+      },
+    },
+    Text { text = log },
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 60px}, Bar {output = o.name}) end)
+end
+"#;
+
+/// A press on the thumb that a box placed over it covers is the box's press: it clicks the box, and the bar does not
+/// move (ADR 0100, point 5, #253).
+#[test]
+fn a_box_over_the_thumb_takes_the_press() {
+    with_movable("scroll-thumb-covered", BOX_OVER_PROGRAM, |shell, queued| {
+        let bar = shell.render.open[0].id;
+        deliver(
+            shell,
+            queued,
+            vec![pointer_at(bar, PointerAction::Down, 192.0, 10.0), pointer_at(bar, PointerAction::Up, 192.0, 10.0)],
+        );
+        assert_eq!(scroll_text(shell), " click", "the box over the thumb is clicked");
+        assert_eq!(scrolls_of(shell)[0].0, 0.0, "and the bar does not move");
+    });
+}
+
+/// A leave ends the bar drag, as it ends the drag of a node: the display sends no more moves once the pointer is lost,
+/// so the offset stays where it was and a later move does not move it (ADR 0096, ADR 0100, #253).
+#[test]
+fn a_leave_ends_the_bar_drag_and_the_offset_stays() {
+    with_movable("scroll-thumb-leave", THUMB_PROGRAM, |shell, queued| {
+        let bar = shell.render.open[0].id;
+        deliver(
+            shell,
+            queued,
+            vec![pointer_at(bar, PointerAction::Down, 192.0, 10.0), pointer_at(bar, PointerAction::Move, 192.0, 16.0)],
+        );
+        assert_eq!(scrolls_of(shell)[0].0, 10.0, "the drag moved the offset");
+        deliver(shell, queued, vec![pointer_at(bar, PointerAction::Leave, 192.0, 16.0)]);
+        deliver(shell, queued, vec![pointer_at(bar, PointerAction::Move, 192.0, 30.0)]);
+        assert_eq!(scrolls_of(shell)[0].0, 10.0, "after the leave the pointer moves nothing");
+    });
+}
+
+/// Rows of which each writes its name into `hovered` when the pointer enters it, in a `Scroll` of 40 px (ADR 0100,
+/// point 6).
+const HOVER_ROWS_PROGRAM: &str = r#"import "kachel/shell"
+
+component Bar({output})
+  state hovered = "none"
+  Column { width = 200px, height = 60px,
+    Scroll { width = 200px, height = 40px,
+      Box { width = 200px, height = 30px, paint = [Fill(#38bdf8ff)],
+        on_hover = fn(inside) if inside then hovered = "a" end end,
+      },
+      Box { width = 200px, height = 30px, paint = [Fill(#38bdf8ff)],
+        on_hover = fn(inside) if inside then hovered = "b" end end,
+      },
+      Box { width = 200px, height = 30px, paint = [Fill(#38bdf8ff)],
+        on_hover = fn(inside) if inside then hovered = "c" end end,
+      },
+      Box { width = 200px, height = 30px, paint = [Fill(#38bdf8ff)],
+        on_hover = fn(inside) if inside then hovered = "d" end end,
+      },
+    },
+    Text { text = hovered },
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 60px}, Bar {output = o.name}) end)
+end
+"#;
+
+/// The hover rests while the bar is dragged: the rows that the drag moves under the pointer get no `on_hover` until the
+/// release, and the release finds the row under the pointer (ADR 0100, point 6, #253).
+#[test]
+fn the_hover_rests_while_the_bar_is_dragged() {
+    with_movable("scroll-thumb-hover", HOVER_ROWS_PROGRAM, |shell, queued| {
+        let bar = shell.render.open[0].id;
+        deliver(shell, queued, vec![pointer_at(bar, PointerAction::Move, 100.0, 10.0)]);
+        assert_eq!(scroll_text(shell), "a", "the pointer is over `a`");
+        deliver(shell, queued, vec![pointer_at(bar, PointerAction::Down, 192.0, 10.0)]);
+        deliver(shell, queued, vec![pointer_at(bar, PointerAction::Move, 192.0, 16.0)]);
+        assert_eq!(scrolls_of(shell)[0].0, 40.0, "the drag moved the rows: `b` is under the pointer now");
+        assert_eq!(scroll_text(shell), "a", "during the drag no other row gets its hover");
+        deliver(shell, queued, vec![pointer_at(bar, PointerAction::Up, 192.0, 16.0)]);
+        assert_eq!(scroll_text(shell), "b", "the release finds the row under the pointer");
+    });
+}
+
+/// A `Scroll` that starts to leave, with an `exiting` look so that it is still drawn, ends the bar drag: a move
+/// afterwards moves nothing (ADR 0100, point 5, #253).
+#[test]
+fn a_scroll_that_starts_to_leave_ends_the_drag() {
+    const LEAVING: &str = r#"import "kachel/shell"
+
+component Bar({output})
+  state shown = true
+  Column { width = 200px, height = 60px,
+    if shown then
+      Scroll { width = 200px, height = 40px, exiting = { translate_y = 32px },
+        Box { width = 200px, height = 60px, paint = [Fill(#38bdf8ff)] },
+      }
+    end,
+    Box { width = 200px, height = 20px, paint = [Fill(#1e293bff)],
+      on_click = fn() shown = false end,
+    },
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 60px}, Bar {output = o.name}) end)
+end
+"#;
+    with_movable("scroll-thumb-leaving", LEAVING, |shell, queued| {
+        let bar = shell.render.open[0].id;
+        deliver(
+            shell,
+            queued,
+            vec![pointer_at(bar, PointerAction::Down, 192.0, 10.0), pointer_at(bar, PointerAction::Move, 192.0, 16.0)],
+        );
+        assert_eq!(scrolls_of(shell)[0].0, 10.0, "the drag moved the offset");
+        click_at(shell, 100.0, 50.0);
+        assert!(
+            shell.render.open[0].view.root().is_some_and(|root| {
+                fn leaving(node: &Node) -> bool {
+                    node.exiting || node.children.iter().any(leaving)
+                }
+                leaving(root)
+            }),
+            "the scroll is leaving and still drawn"
+        );
+        deliver(shell, queued, vec![pointer_at(bar, PointerAction::Move, 192.0, 30.0)]);
+        assert_eq!(scrolls_of(shell)[0].0, 10.0, "the leaving scroll takes no more of the drag");
+    });
+}
+
+/// A press on the thumb that dismisses a grabbing popup only dismisses it: no bar drag starts (ADR 0073, ADR 0100,
+/// #253).
+#[test]
+fn a_press_on_the_thumb_that_dismisses_a_popup_starts_no_drag() {
+    const DISMISS: &str = r#"import "kachel/shell"
+
+component Bar({output})
+  state shown = true
+  Column { width = 200px, height = 60px,
+    Scroll { width = 200px, height = 40px,
+      Box { width = 200px, height = 60px, paint = [Fill(#38bdf8ff)] },
+    },
+    Box { width = 200px, height = 20px,
+      if shown then
+        Popup { placement = Below, offset = 0px, on_dismiss = fn() shown = false end,
+          Box { width = 80px, height = 20px, paint = [Fill(#f59e0bff)] },
+        }
+      end
+    },
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 60px}, Bar {output = o.name}) end)
+end
+"#;
+    with_movable("scroll-thumb-dismiss", DISMISS, |shell, queued| {
+        let bar = shell.render.open[0].id;
+        assert_eq!(shell.render.open.len(), 2, "the bar and its popup are open");
+        deliver(
+            shell,
+            queued,
+            vec![pointer_at(bar, PointerAction::Down, 192.0, 10.0), pointer_at(bar, PointerAction::Move, 192.0, 16.0)],
+        );
+        assert_eq!(shell.render.open.len(), 1, "the press dismissed the popup");
+        assert_eq!(scrolls_of(shell)[0].0, 0.0, "and started no drag of the bar");
+    });
+}

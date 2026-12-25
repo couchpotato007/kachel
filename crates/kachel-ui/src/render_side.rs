@@ -237,6 +237,9 @@ pub(crate) struct Open {
     dismissing: Option<u64>,
     /// The press on a node with an `on_drag`, until the button is released (ADR 0096).
     drag: Option<input::Drag>,
+    /// The press on the thumb of a `Scroll`, until the button is released: the bar is dragged, no node gets the press
+    /// (#253).
+    bar_drag: Option<input::BarDrag>,
     /// The Tab that an `on_key` may take, until the program has answered it (#251). While it is pending, the keys of the
     /// surface wait in `waiting`.
     tab: Option<PendingTab>,
@@ -283,6 +286,7 @@ impl Open {
             must_present: false,
             dismissing: None,
             drag: None,
+            bar_drag: None,
             tab: None,
             waiting: VecDeque::new(),
             repeating: None,
@@ -919,6 +923,7 @@ impl<B: SurfaceBackend> RenderSide<B> {
                             reopened = Some(std::mem::replace(&mut self.open[at].view, blank).reopened());
                             // A panel is moved in place on a display, so its drag goes on where it is opened again too.
                             let drag = if resizable { self.open[at].drag.take() } else { None };
+                            let bar_drag = if resizable { self.open[at].bar_drag.take() } else { None };
                             self.close_popup(id);
                             let index = self.open_child(
                                 parent,
@@ -931,6 +936,7 @@ impl<B: SurfaceBackend> RenderSide<B> {
                             );
                             if let Some(index) = index {
                                 self.open[index].drag = drag;
+                                self.open[index].bar_drag = bar_drag;
                             }
                             index
                         }

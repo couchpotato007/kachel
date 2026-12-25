@@ -12,10 +12,10 @@ use std::sync::Arc;
 use kachel_render::paint::Layer;
 use kachel_render::{DrawList, FontSystem, Measure, Painter};
 
-use crate::layout::{lay_out, resolve, set_painted, Laid, LayoutPass, Offsets};
+use crate::layout::{computed, lay_out, resolve, set_painted, Laid, LayoutPass, Offsets};
 use crate::motion::{Animation, Field, LeavingRuns, Motion, PaintRun, Value};
 use crate::paint::PaintItem;
-use crate::paint_nodes::paint_with;
+use crate::paint_nodes::{grab_of, paint_with};
 use crate::raster::Rasters;
 use crate::style::{self, Folded, ModifierKind};
 use crate::tree::Handed;
@@ -925,6 +925,15 @@ pub(crate) fn cut_off_on_way(root: &Node, path: &str, x: f32, y: f32) -> bool {
         .iter()
         .filter_map(|ancestor| node_at(root, ancestor))
         .any(|ancestor| cut_off(ancestor, x, y))
+}
+
+/// The innermost `Scroll` whose thumb lies at (x, y) (ADR 0100, point 5, #253), as its index path. It is looked for
+/// among the nodes under the point, from the topmost one up: a thumb that a box placed over it covers takes no press,
+/// and what an outer `Scroll` cuts off, a popup below the root and a leaving node are not under the point at all.
+pub(crate) fn thumb_at(root: &Node, x: f32, y: f32) -> Option<String> {
+    pointed_at(root, x, y).into_iter().rev().find(|path| {
+        node_at(root, path).is_some_and(|node| grab_of(node, &computed(node)).is_some_and(|grab| contains(grab, x, y)))
+    })
 }
 
 pub(crate) fn contains(b: Bounds, x: f32, y: f32) -> bool {

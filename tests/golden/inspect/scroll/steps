@@ -31,3 +31,10 @@ h_wheel: inspect --socket {socket} scroll surface=bar-HEADLESS-1 x=120 y=100 dx=
 h_tree: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
 # The scroll is at its end: a second wheel moves nothing, and the answer still says what is hovered.
 h_end: inspect --socket {socket} scroll surface=bar-HEADLESS-1 x=120 y=100 dx=40
+# Band E: a drag of the bar of `sv` (ADR 0100, point 5). The thumb is at 33.33 px (offset 60); the press is on it, over
+# `sv_1`, and the pointer moves 8 px up, which moves the offset by 8 * 90 / 32 = 22.5 px. The release clicks nothing.
+e_down: inspect --socket {socket} pointer surface=bar-HEADLESS-1 x=200 y=38 action=down
+e_move: inspect --socket {socket} pointer surface=bar-HEADLESS-1 x=200 y=30 action=move
+e_tree: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+e_up: inspect --socket {socket} pointer surface=bar-HEADLESS-1 x=200 y=30 action=up
+e_leave: inspect --socket {socket} pointer surface=bar-HEADLESS-1 action=leave

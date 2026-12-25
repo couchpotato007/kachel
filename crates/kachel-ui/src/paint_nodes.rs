@@ -119,6 +119,22 @@ pub(crate) fn bar_of(node: &Node, c: &Computed) -> Option<Bounds> {
     bar_rect(node.bounds, scroll, *horizontal, width).map(|bar| on_painted(node, bar))
 }
 
+/// The area that a press on the thumb of a `Scroll` grabs (ADR 0100, point 5, #253), in the coordinates of the surface:
+/// the thumb, widened across its axis to 12 px at least, towards the inside of the box (its right or bottom edge stays
+/// where the thumb is). None when there is no bar.
+pub(crate) fn grab_of(node: &Node, c: &Computed) -> Option<Bounds> {
+    const MIN_GRAB: f32 = 12.0;
+    let bar = bar_of(node, c)?;
+    let Kind::Scroll { horizontal } = &node.data.kind else { return None };
+    Some(if *horizontal {
+        let h = bar.h.max(MIN_GRAB);
+        Bounds { y: bar.y + bar.h - h, h, ..bar }
+    } else {
+        let w = bar.w.max(MIN_GRAB);
+        Bounds { x: bar.x + bar.w - w, w, ..bar }
+    })
+}
+
 /// A box of the node in logical pixels before its transforms (`bounds`) moved to where the node paints it (`painted`):
 /// the transforms of the node are a scale and a move, so the box keeps its place in the scale of the painted box.
 pub(crate) fn on_painted(node: &Node, r: Bounds) -> Bounds {

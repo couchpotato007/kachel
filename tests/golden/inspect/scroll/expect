@@ -55,3 +55,13 @@ step:h_tree #sh_2 bounds.x = 70
 step:h_wheel . hovered = ["0", "0/0", "0/0/1", "0/0/1/2"]
 step:h_end . scrolled = null
 step:h_end . hovered = ["0", "0/0", "0/0/1", "0/0/1/2"]
+
+# Band E: the press on the thumb presses no node; the move follows the thumb to offset 37.5 px (the thumb at 25.33 px),
+# and the release clicks nothing and ends no drag of a node.
+step:e_down . pressed = null
+step:e_move . hovered = ["0", "0/0", "0/0/0", "0/0/0/0"]
+step:e_tree #sv scroll.offset = 37.5
+step:e_tree #sv scroll.bar.y = 25.33
+step:e_up . clicked = null
+step:e_up . dragged = absent
+step:e_leave . hovered = []

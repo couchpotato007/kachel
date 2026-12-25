@@ -9,10 +9,10 @@ use crate::backend::{PointerAction, SurfaceBackend, SurfaceId};
 use crate::message::{Action, BarId, DragPhase, Event, Input, InputDone, KeyPress, NodeRef, Point, ToProgram};
 use crate::render_tree::{
     chain, contains, cut_off_on_way, focus_at, focus_from, has, hit, next_stop, node_at, path_of_ident, pointed_at,
-    pressed_at, restyles, root_element, Pointer,
+    pressed_at, restyles, root_element, thumb_at, Pointer,
 };
 use crate::tree::Birth;
-use crate::{node_id, Node};
+use crate::{bar_offset, node_id, Kind, Node};
 
 const NO_FRAME: &str = "the surface has no frame yet";
 
@@ -79,6 +79,44 @@ impl Drag {
 
     fn action(&self, node: NodeRef, phase: DragPhase) -> Action {
         Action::Drag { node, phase, way: self.way, at: self.at }
+    }
+}
+
+/// A press on the thumb of a `Scroll` (ADR 0100, point 5, #253): the bar is dragged, and no node gets the press. The
+/// offset follows the way of the pointer along the bar, from the offset the `Scroll` had at the press.
+pub(super) struct BarDrag {
+    ident: Arc<str>,
+    birth: Birth,
+    /// Where the press was, on the surface.
+    from: (f32, f32),
+    /// The offset of the `Scroll` at the press.
+    offset: f32,
+}
+
+impl BarDrag {
+    /// The press at `at` on the `Scroll` at `path`, which has a thumb there.
+    fn press(root: &Node, path: &str, at: (f32, f32)) -> Option<BarDrag> {
+        let node = node_at(root, path)?;
+        let scroll = node.scroll?;
+        Some(BarDrag { ident: Arc::clone(&node.ident), birth: node.birth, from: at, offset: scroll.offset })
+    }
+
+    /// The offset that the pointer at `(x, y)` gives, with the identity of the `Scroll`. The way on the surface is
+    /// divided by the scale of the node (its painted box over its box before the transforms). None when the `Scroll` is
+    /// gone or leaving.
+    fn offset_at(&self, root: &Node, (x, y): (f32, f32)) -> Option<(Arc<str>, f32)> {
+        let path = path_of_ident(root, "0", &self.ident)?;
+        let node = node_at(root, &path).filter(|node| node.birth == self.birth && !node.exiting)?;
+        let (Kind::Scroll { horizontal }, Some(scroll)) = (&node.data.kind, node.scroll) else {
+            return None;
+        };
+        let (b, p) = (node.bounds, node.painted);
+        let (scale, along) = if *horizontal {
+            (if b.w > 0.0 { p.w / b.w } else { 1.0 }, x - self.from.0)
+        } else {
+            (if b.h > 0.0 { p.h / b.h } else { 1.0 }, y - self.from.1)
+        };
+        Some((Arc::clone(&self.ident), bar_offset(scroll, self.offset, along / scale)))
     }
 }
 
@@ -227,7 +265,8 @@ impl<B: SurfaceBackend> RenderSide<B> {
         let pointer = self.open[index].view.pointer().clone();
         let mut done =
             InputDone { scrolled, hovered: pointer.hovered, pressed: pointer.pressed, ..InputDone::default() };
-        if done.scrolled.is_some() && pointer.at.is_some() && self.open[index].drag.is_none() {
+        let dragged = self.open[index].drag.is_some() || self.open[index].bar_drag.is_some();
+        if done.scrolled.is_some() && pointer.at.is_some() && !dragged {
             let moved = self.pointer(index, PointerAction::Move, pointer.at)?;
             done.hovered = moved.hovered;
             done.pressed = moved.pressed;
@@ -262,6 +301,8 @@ impl<B: SurfaceBackend> RenderSide<B> {
         let (drags, dragged) = self.follow_drag(index, action, at.or(before.at));
         let open = &self.open[index];
         let root = open.view.root().ok_or(NO_FRAME)?;
+        // A press on the thumb finds the hover at its place; from there the hover rests until the release (#253).
+        let resting = open.bar_drag.is_some() && action != PointerAction::Down;
         let mut pointer = before.clone();
         let mut clicked = None;
         let mut focus = None;
@@ -269,10 +310,18 @@ impl<B: SurfaceBackend> RenderSide<B> {
             pointer = Pointer::default();
         } else if let Some((x, y)) = at {
             pointer.at = Some((x, y));
-            pointer.hovered = pointed_at(root, x, y);
+            if !resting {
+                pointer.hovered = pointed_at(root, x, y);
+            }
         }
         match (action, pointer.at) {
-            (PointerAction::Down, at) => pointer.pressed = at.and_then(|(x, y)| pressed_at(root, x, y)),
+            // A press on a thumb presses no node: the bar takes it (#253).
+            (PointerAction::Down, at) => {
+                pointer.pressed = match at {
+                    Some((x, y)) if open.bar_drag.is_none() => pressed_at(root, x, y),
+                    _ => None,
+                };
+            }
             (PointerAction::Up, at) => {
                 let pressed = pointer.pressed.take();
                 let node = pressed.as_deref().and_then(|path| node_at(root, path));
@@ -327,14 +376,38 @@ impl<B: SurfaceBackend> RenderSide<B> {
             return (Vec::new(), false);
         };
         let mut actions = Vec::new();
+        // A press or a leave ends a bar drag: once the pointer is lost, the display sends no more moves (#253).
+        if matches!(action, PointerAction::Down | PointerAction::Leave) {
+            open.bar_drag = None;
+        }
         if matches!(action, PointerAction::Down | PointerAction::Leave) {
             if let Some(lost) = open.drag.take().filter(|drag| drag.started) {
                 actions.extend(lost.node(root).map(|node| lost.action(node, DragPhase::Cancel)));
             }
         }
         if action == PointerAction::Down {
+            if let Some(at) = at {
+                if let Some(bar) = thumb_at(root, at.0, at.1).and_then(|path| BarDrag::press(root, &path, at)) {
+                    open.bar_drag = Some(bar);
+                    return (actions, false);
+                }
+            }
             open.drag = at.and_then(|at| Drag::press(root, at));
             return (actions, false);
+        }
+        // A bar drag takes the pointer where it goes, outside the surface too. It ends at the release, which clicks
+        // nothing, and a `Scroll` that is gone ends it too.
+        if let Some(bar) = open.bar_drag.take() {
+            let released = action == PointerAction::Up;
+            let moved = at.and_then(|at| bar.offset_at(root, at));
+            let alive = moved.is_some();
+            if let Some((ident, offset)) = moved {
+                open.view.set_offset(&ident, offset);
+            }
+            if alive && !released {
+                open.bar_drag = Some(bar);
+            }
+            return (actions, released);
         }
         let (Some(mut drag), Some(at)) = (open.drag.take(), at) else {
             return (actions, false);
@@ -353,6 +426,7 @@ impl<B: SurfaceBackend> RenderSide<B> {
     /// The surface at `index` goes away: its drag is cancelled (ADR 0096). The program drops the call when the node is gone.
     pub(super) fn lose_drag(&mut self, index: usize) {
         let open = &mut self.open[index];
+        open.bar_drag = None;
         let Some(drag) = open.drag.take().filter(|drag| drag.started) else {
             return;
         };

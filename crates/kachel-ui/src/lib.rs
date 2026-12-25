@@ -280,30 +280,49 @@ pub(crate) struct Scrolled {
     pub(crate) content: f32,
 }
 
-/// The bar of a `Scroll` in logical pixels, before the transforms of the node (ADR 0100, #253): a thumb of `width` at
-/// the end edge of the box (the bottom edge when `horizontal`), 2 px in from the edges. The track is the box less 2 px
-/// at each end; the thumb is `visible / content` of it, at least 24 px and at most the track, and its place moves from
-/// the start to the end with the offset. `None` when the content does not go beyond the box by more than 0.5 px, when
-/// `width` is 0, or when the box has no track.
-pub(crate) fn bar_rect(bounds: Bounds, scroll: Scrolled, horizontal: bool, width: f32) -> Option<Bounds> {
+/// The track and the thumb of the bar of a `Scroll` along its axis, in logical pixels (ADR 0100, #253): the track is
+/// the box less 2 px at each end, the thumb is `visible / content` of it, at least 24 px and at most the track. None
+/// when the content does not go beyond the box by more than 0.5 px, or when the box has no track.
+fn bar_span(scroll: Scrolled) -> Option<(f32, f32)> {
     const INSET: f32 = 2.0;
     const MIN_THUMB: f32 = 24.0;
-    let Scrolled { offset, visible, content } = scroll;
-    let extra = content - visible;
-    if width <= 0.0 || extra <= 0.5 {
+    let Scrolled { visible, content, .. } = scroll;
+    if content - visible <= 0.5 {
         return None;
     }
     let track = (visible - 2.0 * INSET).max(0.0);
     if track <= 0.0 {
         return None;
     }
-    let thumb = (track * visible / content).max(MIN_THUMB).min(track);
+    Some((track, (track * visible / content).max(MIN_THUMB).min(track)))
+}
+
+/// The bar of a `Scroll` in logical pixels, before the transforms of the node (ADR 0100, #253): a thumb of `width` at
+/// the end edge of the box (the bottom edge when `horizontal`), 2 px in from the edges, at the place the offset gives
+/// (`bar_span`). None when there is no bar, or when `width` is 0.
+pub(crate) fn bar_rect(bounds: Bounds, scroll: Scrolled, horizontal: bool, width: f32) -> Option<Bounds> {
+    const INSET: f32 = 2.0;
+    let (track, thumb) = bar_span(scroll).filter(|_| width > 0.0)?;
+    let Scrolled { offset, visible, content } = scroll;
+    let extra = content - visible;
     let place = (track - thumb) * offset.clamp(0.0, extra) / extra;
     Some(if horizontal {
         Bounds { x: bounds.x + INSET + place, y: bounds.y + bounds.h - INSET - width, w: thumb, h: width }
     } else {
         Bounds { x: bounds.x + bounds.w - INSET - width, y: bounds.y + INSET + place, w: width, h: thumb }
     })
+}
+
+/// The offset that a way of `way` logical pixels along the bar makes from the offset `at` (ADR 0100, point 5, #253):
+/// the thumb travels `track - thumb` for the content's extent beyond the box, so the offset moves `way` times that
+/// extent over the travel. The offset is not limited here. `at` when the bar has no travel.
+pub(crate) fn bar_offset(scroll: Scrolled, at: f32, way: f32) -> f32 {
+    let Some((track, thumb)) = bar_span(scroll) else { return at };
+    let travel = track - thumb;
+    if travel <= 0.0 {
+        return at;
+    }
+    at + way * (scroll.content - scroll.visible) / travel
 }
 
 /// Which handler props a node has (ADR 0078, #117, #115, #125): each flag is true when the prop is there and is a
