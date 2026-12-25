@@ -1,0 +1,188 @@
+import "kachel/niri"
+import "kachel/shell"
+import "monitors"
+import "std/array"
+import "std/option"
+import "theme"
+
+-- The room of the boxes, and how near a box comes to a common line before it goes there, both in pixels of the editor.
+let room = {width = 640.0, height = 360.0}
+let reach = 8.0
+
+-- How the arrangement is drawn: pixels of the editor per logical pixel, and where 0, 0 is.
+type View = {factor: float, x: float, y: float}
+
+-- A box that is being dragged: the view at the start, which stays, and the way so far.
+type Held = {name: string, view: View, dx: float, dy: float}
+
+-- What `on_drag` gives its handler (ADR 0096).
+type Dragged = {phase: Drag, dx: Length, dy: Length, x: Length, y: Length}
+
+-- The output whose bar shows the editor, and the monitor that the keys move.
+state editing: Option[string] = None
+state selected = ""
+
+-- The editor goes to the first monitor when its own is turned off, so it is always seen.
+derived editor_output = match editing
+  Some(name) if array.any(niri.outputs, fn(o) o.name == name end) => Some(name)
+  Some(_) => option.map(array.get(niri.outputs, 0), fn(o) o.name end)
+  None => None
+end
+
+-- Opens the editor in the bar of `output`, with the monitor `name` selected.
+fn edit(output: string, name: string)
+  selected = name
+  editing = Some(output)
+end
+
+-- The view that shows `places` in the middle, with room on each side for the largest one to be dragged to.
+fn view_of(places: [monitors.Place]): View
+  let left = option.unwrap_or(array.min(array.map(places, fn(p) p.x end)), 0)
+  let top = option.unwrap_or(array.min(array.map(places, fn(p) p.y end)), 0)
+  let right = option.unwrap_or(array.max(array.map(places, fn(p) p.x + p.width end)), 1)
+  let bottom = option.unwrap_or(array.max(array.map(places, fn(p) p.y + p.height end)), 1)
+  let (width, height) = (float(right - left), float(bottom - top))
+  let wide = float(option.unwrap_or(array.max(array.map(places, fn(p) p.width end)), 0))
+  let high = float(option.unwrap_or(array.max(array.map(places, fn(p) p.height end)), 0))
+  let factor = min(room.width / (width + 2.0 * wide), room.height / (height + 2.0 * high))
+  {
+    factor,
+    x = room.width / 2.0 - (float(left) + width / 2.0) * factor,
+    y = room.height / 2.0 - (float(top) + height / 2.0) * factor,
+  }
+end
+
+fn named(places: [monitors.Place], name: string): Option[monitors.Place]
+  array.find(places, fn(p) p.name == name end)
+end
+
+fn without(places: [monitors.Place], name: string): [monitors.Place]
+  array.filter(places, fn(p) p.name != name end)
+end
+
+fn held_name(held: Option[Held]): Option[string]
+  option.map(held, fn(h) h.name end)
+end
+
+-- Where the pointer holds the box, in logical pixels.
+fn carried(p: monitors.Place, held: Held): monitors.Place
+  { p with x = p.x + int(held.dx / held.view.factor), y = p.y + int(held.dy / held.view.factor) }
+end
+
+-- The arrangement when the box is let go now.
+fn planned(places: [monitors.Place], held: Option[Held]): [monitors.Place]
+  match held
+    Some(h) => match named(places, h.name)
+      Some(p) => monitors.settle(carried(p, h), without(places, h.name), int(reach / h.view.factor))
+      None => places
+    end
+    None => places
+  end
+end
+
+-- One monitor: its name and its logical size. The one the keys move has a border in the accent color.
+component Screen({place, view, selected, on_press, on_drag})
+  Box {
+    id = "screen-{place.name}", place = TopLeft, justify = Center, align = Center, radius = 4px,
+    x = px(view.x + float(place.x) * view.factor) ~ theme.glide, y = px(view.y + float(place.y) * view.factor) ~ theme.glide,
+    width = px(float(place.width) * view.factor), height = px(float(place.height) * view.factor),
+    paint = [Fill(theme.colors.button), Border(if selected then 2px else 1px end, if selected then theme.colors.accent else theme.colors.quiet end)] ~ theme.glide,
+    on_click = on_press, on_drag = on_drag,
+    Text { text = place.name, size = 12px, color = theme.colors.text ~ theme.glide },
+    Text { text = "{place.width}×{place.height}", size = 10px, color = theme.colors.quiet ~ theme.glide },
+  }
+end
+
+--- The panel in which the user arranges the monitors (M11): a box is dragged, or moved with the arrow keys.
+component Arrange()
+  state held: Option[Held] = None
+  derived plan = planned(monitors.shown, held)
+  derived view = match held
+    Some(h) => h.view
+    None => view_of(monitors.shown)
+  end
+  let press = fn(name: string) selected = name end
+  let drag = fn(name: string, d: Dragged)
+    match d.phase
+      DragStart => do
+        selected = name
+        held = Some({name = name, view = view_of(monitors.shown), dx = float(d.dx), dy = float(d.dy)})
+      end
+      DragMove => do held = option.map(held, fn(h) {h with dx = float(d.dx), dy = float(d.dy)} end) end
+      DragEnd => do
+        let places = planned(monitors.shown, option.map(held, fn(h) {h with dx = float(d.dx), dy = float(d.dy)} end))
+        held = None
+        monitors.arrange(places)
+      end
+      DragCancel => do held = None end
+    end
+  end
+  let step = fn(dx: int, dy: int)
+    match named(monitors.shown, selected)
+      Some(p) => do
+        let others = without(monitors.shown, selected)
+        monitors.arrange(monitors.settle(monitors.step(p, others, dx, dy), others, 0))
+      end
+      None => ()
+    end
+    true
+  end
+  Panel {
+    position = Middle, keyboard = Exclusive, on_dismiss = fn() editing = None end, padding = 24px,
+    opacity = 1.0 ~ Ease(200ms), starting = { opacity = 0.0 }, exiting = { opacity = 0.0 },
+    on_key = fn(k)
+      match k.name
+        "Left" => step(-1, 0)
+        "Right" => step(1, 0)
+        "Up" => step(0, -1)
+        "Down" => step(0, 1)
+        _ => false
+      end
+    end,
+    Column {
+      gap = 10px, padding = 12px, radius = 8px,
+      paint = [
+        Shadow({x = 0px, y = 8px, blur = 10px, spread = -6px, color = #0000001a}),
+        Gradient(Down, [theme.colors.card, theme.colors.card_end]),
+      ] ~ theme.glide,
+      Box {
+        id = "screens", width = px(room.width), height = px(room.height), radius = 6px, paint = [Fill(theme.colors.ground)] ~ theme.glide,
+        -- Where the dragged box goes when it is let go.
+        for p in array.filter(plan, fn(p) held_name(held) == Some(p.name) end) key p.name do
+          Box {
+            id = "landing", place = TopLeft, x = px(view.x + float(p.x) * view.factor), y = px(view.y + float(p.y) * view.factor),
+            width = px(float(p.width) * view.factor), height = px(float(p.height) * view.factor), radius = 4px,
+            paint = [Border(2px, theme.colors.accent)], opacity = 0.6,
+          },
+        end,
+        for p in monitors.shown key p.name do
+          Screen {
+            place = shown_place(p, plan, held), view, selected = p.name == selected,
+            on_press = fn() press(p.name) end, on_drag = fn(d) drag(p.name, d) end,
+          },
+        end,
+      },
+      if len(monitors.off) > 0 then
+        Row {
+          gap = 6px, align = Center,
+          Text { text = "Off", size = 12px, color = theme.colors.quiet ~ theme.glide },
+          for m in monitors.off key m.name do
+            Text { id = "off-{m.name}", text = m.name, size = 12px, padding = 4px, radius = 4px, opacity = 0.6, color = theme.colors.text ~ theme.glide,
+              paint = [Border(1px, theme.colors.quiet)] ~ theme.glide },
+          end,
+        }
+      end,
+      if monitors.problem != "" then
+        Text { id = "arrange-problem", text = monitors.problem, size = 12px, color = theme.colors.urgent ~ theme.glide, max_width = 640px }
+      end,
+    },
+  }
+end
+
+-- Where a box is drawn: the dragged one under the pointer, the others where they will be.
+fn shown_place(p: monitors.Place, plan: [monitors.Place], held: Option[Held]): monitors.Place
+  match held
+    Some(h) if h.name == p.name => carried(p, h)
+    _ => option.unwrap_or(named(plan, p.name), p)
+  end
+end

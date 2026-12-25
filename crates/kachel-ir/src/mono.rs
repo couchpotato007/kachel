@@ -390,7 +390,7 @@ fn strongly_connected(edges: &[Vec<(FnId, bool, Span)>]) -> Vec<usize> {
 
 /// Whether `function` is a component with type variables in its props record (SPEC 6.2): it has no instance until a use
 /// site gives its variables (70-D).
-fn is_generic_component(program: &Program, function: FnId) -> bool {
+pub(crate) fn is_generic_component(program: &Program, function: FnId) -> bool {
     component_at(program, function).is_some() && !props_vars(program, function).is_empty()
 }
 
@@ -400,6 +400,24 @@ fn prop_value_ty(ty: &Ty) -> Ty {
         Ty::Fn(params, ret) if params.is_empty() => (**ret).clone(),
         other => other.clone(),
     }
+}
+
+/// The substitution of a use of component `function` with props of the concrete types `props` (70-D). The variables of the
+/// component's props record are matched against the types of the props the use sets; a prop left out takes its default, and the
+/// variables only that default has are not bound. The interpreter calls a component with the same substitution.
+pub(crate) fn component_subst<'a>(
+    program: &Program,
+    function: FnId,
+    props: impl Iterator<Item = (&'a str, &'a Ty)>,
+) -> Subst {
+    let component = component_at(program, function).expect("a use of a component names a component");
+    let site: Vec<(String, Ty)> = props.map(|(label, ty)| (label.to_string(), prop_value_ty(ty))).collect();
+    let set = component.props.iter().filter(|prop| site.iter().any(|(label, _)| **label == *prop.name));
+    let pattern = Ty::Record(set.map(|prop| (prop.name.to_string(), prop.ty.clone())).collect(), None);
+    let mut s = Subst::new();
+    let matched = subst::matches(&pattern, &Ty::Record(site, None), &mut s);
+    debug_assert!(matched, "the props of a use of `{}` match its props (sema)", component.name);
+    s
 }
 
 /// The state of one monomorphization.
@@ -679,25 +697,9 @@ impl<'p> Mono<'p> {
         Expr { ty, span: e.span, kind }
     }
 
-    /// The instance of component `function` used with `props` (already rewritten, so their types are concrete). The
-    /// variables of the component's props record are matched against the types of the props the use sets; a prop left out
-    /// takes its default, and the variables only that default has stay `unit` (see `instance`).
+    /// The instance of component `function` used with `props` (already rewritten, so their types are concrete).
     fn component_instance(&mut self, function: FnId, props: &[(Rc<str>, Expr)], at: Span) -> usize {
-        let program = self.program;
-        let component = component_at(program, function).expect("a use of a component names a component");
-        let pattern = Ty::Record(
-            component
-                .props
-                .iter()
-                .filter(|prop| props.iter().any(|(label, _)| **label == *prop.name))
-                .map(|prop| (prop.name.to_string(), prop.ty.clone()))
-                .collect(),
-            None,
-        );
-        let site = Ty::Record(props.iter().map(|(label, x)| (label.to_string(), prop_value_ty(&x.ty))).collect(), None);
-        let mut s = Subst::new();
-        let matched = subst::matches(&pattern, &site, &mut s);
-        debug_assert!(matched, "the props of a use of `{}` match its props (sema)", component.name);
+        let s = component_subst(self.program, function, props.iter().map(|(label, x)| (&**label, &x.ty)));
         self.instance(function, &s, at)
     }
 

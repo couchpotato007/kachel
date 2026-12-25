@@ -61,6 +61,11 @@ pub(crate) const TRANSFORMS: [Transform; 8] = [
     Transform::Flipped270,
 ];
 
+/// The error of a change that niri refuses.
+pub(crate) fn refused(why: &str) -> String {
+    format!("niri: the change was refused: {why}")
+}
+
 /// The error of a monitor that is not connected. niri would keep the change for later, so it is not asked.
 pub(crate) fn unknown(name: &str) -> String {
     format!("niri: no monitor `{name}` is connected")

@@ -325,7 +325,7 @@ fn change_monitor(path: &Path, name: &str, changes: Changes) -> Result<(), Strin
         match request(path, &Request::Output { output: name.to_string(), action }) {
             Ok(Ok(Response::OutputConfigChanged(OutputConfigChanged::OutputWasMissing))) => return Err(unknown(name)),
             Ok(Ok(_)) => {}
-            Ok(Err(message)) => return Err(format!("niri: niri refused the change: {message}")),
+            Ok(Err(message)) => return Err(crate::niri_change::refused(&message)),
             Err(message) => {
                 return Err(format!("niri: cannot send the change to $NIRI_SOCKET ({}): {message}", path.display()))
             }

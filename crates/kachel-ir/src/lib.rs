@@ -151,8 +151,8 @@ pub enum ElementKind {
     Panel,
     Component(FnId),
     /// A component element of a monomorphized program (70-D): the instance (`MonoProgram::instances`) that the use
-    /// site's
-    /// props select, with the component's function. The interpreter's IR never has one; the session calls the instance.
+    /// site's props select, with the component's function. The interpreter's IR never has one, but the elements it
+    /// makes of a generic component do; the session calls the instance.
     ComponentInstance {
         function: FnId,
         instance: usize,

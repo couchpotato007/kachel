@@ -59,6 +59,16 @@ niri forgets it when the `output` part of its configuration changes. This answer
   density, as on niri; it is 1 without a physical size.
 - The fake does not move workspaces when a monitor is turned off. A refused change is no line in its log.
 
+### Settled in #238
+- `"refuse": {"DP-2": "REASON"}` in the file of the fake makes it refuse the changes of a monitor, so that a shell can be tested on it.
+- The editor is a panel of `examples/bar` (`arrange.kl`), opened with a click on a monitor's name in the bar. The geometry and the
+  requests are the package `examples/bar/monitors`. A box that is let go goes to the nearest free edge, and to a common line of two
+  monitors within 8 pixels of the editor; a frame shows the place during the drag. A monitor that lost its neighbour follows.
+- Two monitors share at least 100 logical pixels of an edge, so that the pointer finds the way. The top left corner of the whole
+  arrangement is 0, 0.
+- niri has no change of several monitors at once, so every monitor gets its position in a call of its own. The editor shows the wanted
+  arrangement until niri reports it, and the real one after a refusal.
+
 ## Alternatives
 - The protocol wlr-output-management: independent of niri, but a second connection for what the IPC already offers.
 - Disabled monitors in `niri.outputs`: every bar would have to filter them.

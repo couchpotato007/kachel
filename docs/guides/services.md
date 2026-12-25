@@ -232,7 +232,7 @@ A menu starts its programs this way; `std/proc.spawn` is killed with the shell, 
 entry with `"plug": OUTPUT` or `"unplug": "DP-2"` in place of `event` connects or disconnects a monitor. Actions are
 recorded with `--fake-log FILE`, one JSON line each, such as `{"FocusWorkspace":{"reference":{"Id":3}}}`. A change of a monitor is
 one line per change, `{"Output":{"output":"DP-1","action":{"Scale":{"scale":{"Specific":1.5}}}}}`; the fake applies it and
-places the monitors as niri does.
+places the monitors as niri does. `"refuse": {"DP-2": "no"}` in the file makes it refuse each change of that monitor, with that reason.
 `kachel render --advance MS` runs the loop for MS ms before the snapshot.
 
 ```json fake=niri

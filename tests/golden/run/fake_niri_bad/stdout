@@ -1,1 +1,1 @@
-fake.json:1:1: error[E0513]: the fake niri file is not valid: unknown field `workspace`, expected one of `outputs`, `workspaces`, `windows`, `events` at line 1 column 12
+fake.json:1:1: error[E0513]: the fake niri file is not valid: unknown field `workspace`, expected one of `outputs`, `workspaces`, `windows`, `events`, `refuse` at line 1 column 12
