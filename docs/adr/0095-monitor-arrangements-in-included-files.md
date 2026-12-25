@@ -49,6 +49,12 @@ colors the **last** counts.
   monitor at the next start. A shell with no profile at all writes nothing.
 - Nothing is sent when the monitors already have the settings of the profile, as at the start of niri with the included file.
 
+### Settled in #243
+- `active-color` is the accent of the theme and `inactive-color` its button color, for `border` and `focus-ring` (`examples/bar/borders.kl`).
+- The file is written when the colors change (`shell.on_change`), and at the start and when the line appears in `config.kdl`, so that it exists where
+  it is included. A shell that does not know of a line writes it at a change of the theme only.
+- The hint is in the picker, where the theme is chosen.
+
 ## Consequences
 - niri 26.04 or newer is needed for `include optional=true`.
 - A block in `kachel/outputs.kdl` hides the user's whole block for that monitor, also settings the editor does not know

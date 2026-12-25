@@ -28,6 +28,17 @@ The shell remembers the confirmed arrangement of each set of connected monitors 
 when the set is connected again, also when a monitor is at another connector. A set that it does not know turns all its monitors on, so a laptop
 whose display is off at the dock is not dark without it. This works while the shell runs.
 
+## Border colors
+
+The colors of niri's border and focus ring follow the theme of the shell, in `~/.config/niri/kachel/colors.kdl`. Add its line **at the bottom** of
+`config.kdl`, because niri takes the last color:
+
+```kdl
+include optional=true "kachel/colors.kdl"
+```
+
+The file sets colors only. Whether niri draws a border or a focus ring stays your choice. The picker shows the line until it is there.
+
 ## With Nix
 
 With Nix, `config.kdl` is a link into the store, but the directory `~/.config/niri` can still be written, and that is all the shell needs. Put the line

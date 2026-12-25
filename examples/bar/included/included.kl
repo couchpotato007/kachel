@@ -13,6 +13,9 @@ pub type File = {name: string, purpose: string, place: string}
 --- The arrangement of the monitors. Of two blocks for a monitor niri takes the first, so this file comes first.
 pub let outputs: File = {name = "outputs.kdl", purpose = "To keep this after a restart", place = "at the top"}
 
+--- The colors of the window borders. Of two colors niri takes the last, so this file comes last.
+pub let colors: File = {name = "colors.kdl", purpose = "To give the window borders these colors", place = "at the bottom"}
+
 --- The directory of niri's configuration.
 pub let folder = "{fs.config_dir()}/niri"
 
@@ -30,13 +33,18 @@ pub state problem = ""
 
 --- The names of the files that `config.kdl` does not include. It follows `config.kdl`.
 pub derived missing = match fs.watch("{folder}/config.kdl")
-  Ok(text) => array.filter([outputs.name], fn(name) not includes(text, name) end)
-  Err(_) => [outputs.name]
+  Ok(text) => array.filter([outputs.name, colors.name], fn(name) not includes(text, name) end)
+  Err(_) => [outputs.name, colors.name]
+end
+
+--- Whether `config.kdl` does not include the file.
+pub fn is_missing(f: File): bool
+  array.contains(missing, f.name)
 end
 
 --- Whether the user is told that `config.kdl` does not include the file.
 pub fn hinted(f: File): bool
-  array.contains(missing, f.name) and not array.contains(dismissed, f.name)
+  is_missing(f) and not array.contains(dismissed, f.name)
 end
 
 --- The line that includes a file, for `config.kdl`.

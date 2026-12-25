@@ -1,4 +1,5 @@
 import "catppuccin"
+import "included"
 import "kachel/shell"
 import "std/array"
 import "std/color"
@@ -103,6 +104,8 @@ component Picker({close})
           end,
         }
       end,
+      if included.hinted(included.colors) then IncludeHint { file = included.colors } end,
+      if included.problem != "" then Note { id = "write-problem", text = included.problem } end,
       if wallpaper.problem != "" then
         Note { id = "picker-problem", text = wallpaper.problem }
       end,
