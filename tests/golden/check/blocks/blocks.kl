@@ -67,3 +67,8 @@ component FocusableNotBool()
   -- a type error: `focusable` takes a bool
   Box { focusable = 1 }
 end
+
+component FocusedUnknown()
+  -- an unknown property in `focused` is an error, as in `hover`
+  Box { focused = { no_such_prop = 1 } }
+end

@@ -239,6 +239,8 @@ pub(crate) struct Open {
     tab: Option<PendingTab>,
     /// The keys that came while `tab` is pending, in order; they are replayed when the Tab is answered (#251).
     waiting: VecDeque<KeyPress>,
+    /// The number of the repeated key that the program has not answered yet (#251): a further repeat is dropped until then.
+    repeating: Option<u64>,
 }
 
 /// A Tab that was sent to the program and waits for its answer (#251): the number of its event, and whether it moves back.
@@ -280,6 +282,7 @@ impl Open {
             drag: None,
             tab: None,
             waiting: VecDeque::new(),
+            repeating: None,
         }
     }
 }
@@ -355,6 +358,11 @@ impl<B: Display> RenderSide<B> {
     /// Reads and handles what the display has sent, without waiting.
     pub(crate) fn pump(&mut self) {
         self.backend.pump();
+    }
+
+    /// Takes the key repeat that is due (#251).
+    pub(crate) fn woke(&mut self) {
+        self.backend.woke();
     }
 }
 
@@ -530,6 +538,12 @@ impl<B: SurfaceBackend> RenderSide<B> {
                 handed.changed(self.kept.entry(bar).or_default());
                 open.view.receive(handed);
                 self.due.insert(bar);
+            }
+        }
+        // The repeats that the program has answered (#251): a further repeat may come.
+        for open in &mut self.open {
+            if open.repeating.is_some_and(|event| event <= commit.handled) {
+                open.repeating = None;
             }
         }
         // The Tabs that the program has answered (#251): one that no `on_key` took moves the focus, and the keys that waited
@@ -713,9 +727,9 @@ impl<B: SurfaceBackend> RenderSide<B> {
                 BackendEvent::Outputs(outputs) => self.out.push(ToProgram::Outputs(outputs)),
                 BackendEvent::Pointer { surface, action, x, y } => self.pointer_event(surface, action, x, y),
                 BackendEvent::Frame(surface) => self.frame_callback(surface),
-                BackendEvent::Key { surface, name, text, ctrl, alt, shift, super_ } => {
+                BackendEvent::Key { surface, name, text, ctrl, alt, shift, super_, repeat } => {
                     let target = self.key_target(surface);
-                    self.key_event(target, KeyPress { name, text, ctrl, alt, shift, logo: super_ });
+                    self.key_event(target, KeyPress { name, text, ctrl, alt, shift, logo: super_, repeat });
                 }
                 BackendEvent::PopupPlaced { surface, x, y } => self.popup_placed(surface, (x, y)),
                 BackendEvent::PopupDone(surface) => self.popup_done(surface),

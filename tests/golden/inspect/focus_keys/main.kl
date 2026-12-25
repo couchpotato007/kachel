@@ -5,8 +5,17 @@ import "kachel/palette" as p
 -- the focused stop, and a Return that an `on_key` takes does not click. Each handler records what it saw in `last`.
 component Bar({output})
   state last = ""
+  state removed = false
   Column { padding = 4px, gap = 4px,
-    Text { id = "plain", text = "plain", padding = 4px, on_click = fn() last = "plain" end },
+    Text { id = "plain", text = "plain", padding = 4px, on_click = fn() last = "plain" end,
+      on_key = fn(k)
+        if k.name == "t" then
+          removed = false
+          true
+        else
+          false
+        end
+      end },
     Text { id = "taker", text = "taker", padding = 4px,
       on_key = fn(k)
         if k.name == "Tab" then
@@ -27,6 +36,19 @@ component Bar({output})
       end },
     Text { id = "clicker", text = "clicker", padding = 4px, on_click = fn() last = "clicker" end,
       focused = { paint = [Fill(p.slate_500)] } },
+    if not removed then
+      Text { id = "gone", text = "gone", padding = 4px, on_click = fn() last = "gone" end,
+        on_key = fn(k)
+          if k.name == "g" then
+            removed = true
+            true
+          else
+            false
+          end
+        end,
+        exiting = { opacity = 0.0 ~ Linear(300ms) } }
+    end,
+    Text { id = "after", text = "after", padding = 4px, on_click = fn() last = "after" end },
     Text { id = "shown", text = "last: {last}", padding = 4px },
   }
 end

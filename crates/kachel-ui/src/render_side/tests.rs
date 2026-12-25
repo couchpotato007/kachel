@@ -492,6 +492,7 @@ fn a_key_event_runs_the_on_key_of_its_surface() {
             alt: false,
             shift: false,
             super_: false,
+            repeat: false,
         });
         shell.handle_input();
         let root = shell.render.open[0].view.root().expect("a frame");
@@ -545,6 +546,7 @@ fn a_backend_key_goes_to_the_grabbing_popup_of_its_surface() {
             alt: false,
             shift: false,
             super_: false,
+            repeat: false,
         });
         shell.handle_input();
         let root = shell.render.open[0].view.root().expect("a frame");
@@ -2923,5 +2925,46 @@ fn keys_behind_a_pending_tab_keep_their_order() {
         assert_eq!(focused_text(shell).as_deref(), Some("one"), "two untaken Tabs wrap from `one` over `two` to `one`");
         let texts = texts(shell.render.open[0].view.root().expect("a frame"));
         assert!(texts.iter().any(|t| t == "one-a"), "the `a` went to the node after both Tabs: {texts:?}");
+    });
+}
+
+/// A key press of the keyboard focus of the first surface, as a repeat of the keyboard (#251).
+fn press_repeat(shell: &mut Shell<'_, '_, Headless>, name: &str) {
+    let id = shell.render.open[0].id;
+    shell.render.key_event(id, KeyPress { name: name.to_string(), repeat: true, ..KeyPress::default() });
+}
+
+/// The keys the render side sent to the program since the last clear: the name and whether each is a repeat (#251).
+fn sent_keys(shell: &Shell<'_, '_, Headless>) -> Vec<(String, bool)> {
+    shell
+        .render
+        .out
+        .iter()
+        .filter_map(|message| match message {
+            ToProgram::Event(crate::message::Event { action: crate::message::Action::Key { press, .. }, .. }) => {
+                Some((press.name.clone(), press.repeat))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// A repeat is dropped while the program has not answered an earlier repeat; a press is never dropped, and a repeat goes on
+/// once the program has answered (#251).
+#[test]
+fn a_repeat_is_dropped_until_the_program_answers_one() {
+    with_tab_program(&tab_program(false), |shell| {
+        press_key(shell, "Tab");
+        turn(shell);
+        turn(shell);
+        shell.render.out.clear();
+        press_repeat(shell, "a");
+        press_repeat(shell, "a");
+        press_key(shell, "a");
+        assert_eq!(sent_keys(shell), vec![("a".to_string(), true), ("a".to_string(), false)]);
+        turn(shell);
+        shell.render.out.clear();
+        press_repeat(shell, "a");
+        assert_eq!(sent_keys(shell), vec![("a".to_string(), true)], "answered: the next repeat goes on");
     });
 }

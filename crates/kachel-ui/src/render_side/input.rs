@@ -393,6 +393,11 @@ impl<B: SurfaceBackend> RenderSide<B> {
     /// `on_key` takes it, and Enter or Space clicks the focused stop (#251): when the program has to say whether it took the
     /// key, the press is sent and waits, and the keys behind it wait too.
     pub(super) fn key(&mut self, index: usize, press: KeyPress) -> Result<InputDone, String> {
+        // A repeat is dropped while the program has not answered an earlier repeat or a Tab: a busy handler gets no flood
+        // afterwards. A press is never dropped; it waits behind a pending Tab.
+        if press.repeat && (self.open[index].repeating.is_some() || self.open[index].tab.is_some()) {
+            return Ok(InputDone { focused: self.focused_path(index), ..InputDone::default() });
+        }
         if self.open[index].tab.is_some() {
             self.open[index].waiting.push_back(press);
             return Ok(InputDone { focused: self.focused_path(index), ..InputDone::default() });
@@ -415,8 +420,10 @@ impl<B: SurfaceBackend> RenderSide<B> {
             let focused = self.step_focus(index, back);
             return Ok(InputDone { focused, ..InputDone::default() });
         }
-        let dismiss = open.dismissable().filter(|_| press.name == "Escape").map(|root| named(root, "0"));
-        let enter = bare && matches!(press.name.as_str(), "Return" | "KP_Enter" | "space");
+        // A repeat neither dismisses nor clicks (#251).
+        let dismiss =
+            open.dismissable().filter(|_| press.name == "Escape" && !press.repeat).map(|root| named(root, "0"));
+        let enter = bare && !press.repeat && matches!(press.name.as_str(), "Return" | "KP_Enter" | "space");
         let click = focused.as_ref().filter(|_| enter).and_then(|path| {
             node_at(root, path)
                 .filter(|node| !node.exiting && node.data.handlers.stop && node.data.handlers.click)
@@ -431,9 +438,13 @@ impl<B: SurfaceBackend> RenderSide<B> {
         }
         let shown = click.is_some();
         if escapes || !nodes.is_empty() || shown {
+            let repeat = press.repeat;
             let number = self.send(bar, Action::Key { press, nodes, dismiss, click, tab: false });
             if escapes {
                 self.open[index].dismissing = Some(number);
+            }
+            if repeat {
+                self.open[index].repeating = Some(number);
             }
         }
         if shown {

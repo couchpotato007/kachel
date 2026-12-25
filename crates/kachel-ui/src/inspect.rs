@@ -1082,8 +1082,10 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
 
     /// `key {surface, key, text?, mods?}` (#115): delivers a key press to the surface, as the keyboard would. `key` is the xkb
     /// keysym name (`Escape`, `Down`, `a`); `text` is what the key produces (default empty); `mods` is a comma list of `ctrl`,
-    /// `alt`, `shift` and `super` (E0033 for another name). The result is the path of the node that handled the key (null when
-    /// none did), the path of the focused node (null for the surface root), and the popup or panel that an `Escape` dismissed.
+    /// `alt`, `shift` and `super` (E0033 for another name). `repeat` (bool, default false) marks a key the keyboard repeats while
+    /// it is held (#251): it moves the focus with Tab and reaches `on_key`, but does not click or dismiss. The result is the path
+    /// of the node that handled the key (null when none did), the path of the focused node (null for the surface root), and the
+    /// popup or panel that an `Escape` dismissed.
     /// A Tab that a handler may take is answered by the program first, so `focused` is the focus after it. `clicked` is the
     /// path of the node whose `on_click` an Enter or a Space ran, when one did (#251).
     fn key(&mut self, params: &Json) -> Result<Json, RpcError> {
@@ -1097,7 +1099,11 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             Some(text) => text.as_str().ok_or_else(|| invalid("`text` must be a string"))?,
             None => "",
         };
-        let mut press = KeyPress { name: name.to_string(), text: text.to_string(), ..KeyPress::default() };
+        let repeat = match params.get("repeat") {
+            Some(repeat) => repeat.as_bool().ok_or_else(|| invalid("`repeat` must be a boolean"))?,
+            None => false,
+        };
+        let mut press = KeyPress { name: name.to_string(), text: text.to_string(), repeat, ..KeyPress::default() };
         if let Some(mods) = params.get("mods") {
             let mods = mods.as_str().ok_or_else(|| invalid("`mods` must be a string"))?;
             for modifier in mods.split(',').map(str::trim).filter(|m| !m.is_empty()) {

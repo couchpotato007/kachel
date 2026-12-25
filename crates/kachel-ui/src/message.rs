@@ -184,7 +184,7 @@ pub(crate) struct NodeRef {
 }
 
 /// A key press as the `on_key` handlers get it (#115): the xkb key name, the text it produces and the modifiers. `logo`
-/// is the `super` modifier.
+/// is the `super` modifier. `repeat` is a key the keyboard repeats while it is held (#251): it neither clicks nor dismisses.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct KeyPress {
     pub(crate) name: String,
@@ -193,6 +193,7 @@ pub(crate) struct KeyPress {
     pub(crate) alt: bool,
     pub(crate) shift: bool,
     pub(crate) logo: bool,
+    pub(crate) repeat: bool,
 }
 
 /// What the inspector asks the render side.

@@ -177,6 +177,7 @@ fn key_props() -> Json {
         "key": prop("string", "The xkb keysym name, such as `Escape`, `Down` or `a`."),
         "text": prop("string", "The text the key produces (empty when absent)."),
         "mods": prop("string", "A comma list of the modifiers `ctrl`, `alt`, `shift` and `super`."),
+        "repeat": prop("boolean", "A key the keyboard repeats while held: it moves the focus and reaches `on_key`, but does not click or dismiss."),
         "revision": revision_prop(),
     })
 }
@@ -269,7 +270,7 @@ const TOOLS: &[Tool] = &[
     },
     Tool {
         method: "key",
-        description: "Delivers a key press to the surface, as the keyboard would. Answers the node that handled it and the focused node.",
+        description: "Delivers a key press to the surface, as the keyboard would. Answers the node that handled it and the focused node. Enter and Space click the focused node; Tab moves the focus.",
         properties: key_props,
         required: &["surface", "key"],
     },

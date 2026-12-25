@@ -32,3 +32,10 @@ shown_tree: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
 # A click on `glide` focuses it, but the press takes the shown focus back: the look is off.
 click_glide: inspect --socket {socket} click surface=bar-HEADLESS-1 node=#glide
 clicked_tree: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+# A repeat of Return on the focused `glide` (not shown after the click) neither clicks it nor is answered as a click (#251).
+key_rep_ret: inspect --socket {socket} key surface=bar-HEADLESS-1 key=Return repeat=true
+# A repeat of Tab moves the focus like a Tab: from `glide` to `reach`.
+key_rep_tab: inspect --socket {socket} key surface=bar-HEADLESS-1 key=Tab repeat=true
+# A Tab from `reach` to `last`, which has an on_click, and a Return on it: `last` is clicked, its path is answered.
+key_tab: inspect --socket {socket} key surface=bar-HEADLESS-1 key=Tab
+key_ret: inspect --socket {socket} key surface=bar-HEADLESS-1 key=Return

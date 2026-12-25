@@ -38,3 +38,5 @@ blocks.kl:63:21: error[E0334]: `focusable` cannot change in a modifier
   label at 63:21: not allowed in `focused`
   note: a modifier block holds look and layout properties; handlers, `id`, `text`, `place`, `style` and other modifiers are not allowed
 blocks.kl:68:21: error[E0301]: expected bool, found int
+blocks.kl:73:21: error[E0306]: `Box` has no prop `no_such_prop`
+  label at 73:21: not a prop of this element
