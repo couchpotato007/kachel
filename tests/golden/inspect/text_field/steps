@@ -68,3 +68,14 @@ empty_tree: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
 # A click on `setter` takes the focus: it is a stop, but no field. `type` is refused before any key is sent.
 click_setter: inspect --socket {socket} --json click surface=bar-HEADLESS-1 node=#setter
 refused_type: ! inspect --socket {socket} --json type surface=bar-HEADLESS-1 text=x
+# A click on `late` focuses it, and `type` writes `one-two` into it: the cursor is at the end, after seven clusters.
+click_late_words: inspect --socket {socket} --json click surface=bar-HEADLESS-1 node=#late
+type_late: inspect --socket {socket} --json type surface=bar-HEADLESS-1 text=one-two
+# A press at the centre of `late` lies behind the text: the cursor goes to the end. A drag to the far left selects all.
+drag_down: inspect --socket {socket} --json pointer surface=bar-HEADLESS-1 action=down node=#late
+drag_left: inspect --socket {socket} --json pointer surface=bar-HEADLESS-1 action=move x=-500 y=10
+drag_tree: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+drag_up: inspect --socket {socket} --json pointer surface=bar-HEADLESS-1 action=up
+# The release ends the drag: a move to the right after it changes neither the cursor nor the selection.
+after_up: inspect --socket {socket} --json pointer surface=bar-HEADLESS-1 action=move x=5000 y=10
+after_up_tree: inspect --socket {socket} --json tree surface=bar-HEADLESS-1

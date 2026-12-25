@@ -95,3 +95,15 @@ step:empty_tree #late field.cursor = 0
 step:empty_tree #late field.selection = null
 # Without a focused field `type` is refused with the way to get one, and the text is not changed.
 step:refused_type . error.message = "no TextField has the focus: click the field or send Tab first"
+step:click_late_words . clicked = null
+step:type_late . text = "one-two"
+step:type_late . cursor = 7
+# A drag from the end of the text to the far left selects all of it: the anchor stays at the end, the cursor at the
+# start.
+step:drag_down . clicked = null
+step:drag_tree #late field.selection.start = 0
+step:drag_tree #late field.selection.end = 7
+step:drag_tree #late field.cursor = 0
+# After the release the move to the right changes nothing.
+step:after_up_tree #late field.cursor = 0
+step:after_up_tree #late field.selection.end = 7

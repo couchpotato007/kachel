@@ -2,9 +2,10 @@
 //! or a lost focus dismisses (ADR 0072, ADR 0073). The display and the inspector use the same functions. All of it is decided
 //! from the trees that are shown; a node that has a handler for what happened is named to the program in an `Event`.
 
+use std::ops::Range;
 use std::sync::Arc;
 
-use super::{DefaultKey, Open, PendingKey, RenderSide, SurfaceKind};
+use super::{DefaultKey, FieldPress, Open, PendingKey, RenderSide, SurfaceKind};
 use crate::backend::{PointerAction, SurfaceBackend, SurfaceId};
 use crate::field::{self, field_key, FieldKey};
 use crate::message::{Action, BarId, DragPhase, Event, Input, InputDone, KeyPress, NodeRef, Point, ToProgram};
@@ -278,7 +279,9 @@ impl<B: SurfaceBackend> RenderSide<B> {
         let pointer = self.open[index].view.pointer().clone();
         let mut done =
             InputDone { scrolled, hovered: pointer.hovered, pressed: pointer.pressed, ..InputDone::default() };
-        let dragged = self.open[index].drag.is_some() || self.open[index].bar_drag.is_some();
+        let dragged = self.open[index].drag.is_some()
+            || self.open[index].bar_drag.is_some()
+            || self.open[index].field_drag.is_some();
         if done.scrolled.is_some() && pointer.at.is_some() && !dragged {
             let moved = self.pointer(index, PointerAction::Move, pointer.at)?;
             done.hovered = moved.hovered;
@@ -301,6 +304,7 @@ impl<B: SurfaceBackend> RenderSide<B> {
             }
         }
         let before = self.open[index].view.pointer().clone();
+        let now = self.now();
         if action == PointerAction::Down {
             // A press takes the shown focus back: the focus stays, the `focused` look goes (#251).
             self.set_focus_shown(index, false);
@@ -311,11 +315,13 @@ impl<B: SurfaceBackend> RenderSide<B> {
                 return Ok(InputDone { hovered, pressed, dismissed, ..InputDone::default() });
             }
         }
+        self.follow_field(index, action, at.or(before.at));
         let (drags, dragged) = self.follow_drag(index, action, at.or(before.at));
         let open = &self.open[index];
         let root = open.view.root().ok_or(NO_FRAME)?;
-        // A press on the thumb finds the hover at its place; from there the hover rests until the release (#253).
-        let resting = open.bar_drag.is_some() && action != PointerAction::Down;
+        // A press on the thumb finds the hover at its place; from there the hover rests until the release (#253). The
+        // hover of a selection by the pointer rests in the same way (#255).
+        let resting = (open.bar_drag.is_some() || open.field_drag.is_some()) && action != PointerAction::Down;
         let mut pointer = before.clone();
         let mut clicked = None;
         let mut focus = None;
@@ -368,7 +374,14 @@ impl<B: SurfaceBackend> RenderSide<B> {
         }
         if let Some((ident, cursor)) = field_press {
             self.set_focus(index, Some(Arc::clone(&ident)));
-            self.open[index].view.set_field_cursor(&ident, cursor);
+            // The second press of a double click selects the word under the pointer; the press starts a drag (#255).
+            let word = at.and_then(|point| self.double_click(index, &ident, point, now));
+            self.open[index].field_drag = Some(Arc::clone(&ident));
+            let view = &mut self.open[index].view;
+            match word {
+                Some(word) => view.set_field_selection(&ident, word.start, word.end),
+                None => view.set_field_cursor(&ident, cursor),
+            }
         }
         let view = &mut self.open[index].view;
         // A move of the pointer draws a shader that reads it again, without the program (M7-07, ADR 0079).
@@ -445,10 +458,59 @@ impl<B: SurfaceBackend> RenderSide<B> {
         (actions, ended)
     }
 
+    /// Follows the drag of a selection by the pointer on the field `field_drag` of the surface at `index` (ADR 0101,
+    /// point 5, #255): a move puts the cursor where the pointer is and keeps the anchor. A press, a release or a leave
+    /// ends it, and so does a field that is gone or leaving: its drag is dropped without a move.
+    fn follow_field(&mut self, index: usize, action: PointerAction, at: Option<(f32, f32)>) {
+        let open = &mut self.open[index];
+        if matches!(action, PointerAction::Down | PointerAction::Up | PointerAction::Leave) {
+            open.field_drag = None;
+        }
+        let (Some(ident), Some((x, _)), PointerAction::Move) = (open.field_drag.clone(), at, action) else {
+            return;
+        };
+        let cursor = open.view.root().and_then(|root| {
+            let path = path_of_ident(root, "0", &ident)?;
+            let node = node_at(root, &path)?;
+            let live = !node.exiting && matches!(node.data.kind, Kind::TextField { .. });
+            live.then(|| field::cursor_at(node, x, &mut self.fonts))
+        });
+        match cursor {
+            Some(cursor) => self.open[index].view.drag_field_cursor(&ident, cursor),
+            None => self.open[index].field_drag = None,
+        }
+    }
+
+    /// Whether a press on the field `ident` at `point` at `now` is the second of a double click (ADR 0101, point 6,
+    /// #255): a press on the same field within 400 ms of the first, and at most 5 px away from it. It is kept as the
+    /// last press, and the word it selects is returned for the second one. A third press starts again as a first one.
+    fn double_click(&mut self, index: usize, ident: &Arc<str>, point: (f32, f32), now: i64) -> Option<Range<usize>> {
+        const WITHIN_MS: i64 = 400;
+        const NEAR_PX: f32 = 5.0;
+        let open = &mut self.open[index];
+        let last = open.field_press.take();
+        let second = last.is_some_and(|last| {
+            let (dx, dy) = (point.0 - last.point.0, point.1 - last.point.1);
+            !last.second
+                && last.ident == *ident
+                && (0..=WITHIN_MS).contains(&(now - last.at))
+                && dx * dx + dy * dy <= NEAR_PX * NEAR_PX
+        });
+        open.field_press = Some(FieldPress { ident: Arc::clone(ident), at: now, point, second });
+        if !second {
+            return None;
+        }
+        let root = open.view.root()?;
+        let path = path_of_ident(root, "0", ident)?;
+        let node = node_at(root, &path)?;
+        Some(field::segment_at(node, point.0, &mut self.fonts))
+    }
+
     /// The surface at `index` goes away: its drag is cancelled (ADR 0096). The program drops the call when the node is gone.
     pub(super) fn lose_drag(&mut self, index: usize) {
         let open = &mut self.open[index];
         open.bar_drag = None;
+        open.field_drag = None;
         let Some(drag) = open.drag.take().filter(|drag| drag.started) else {
             return;
         };

@@ -730,13 +730,24 @@ impl RenderTree {
         }
     }
 
-    /// Places the cursor of the `TextField` `ident` at `cursor`, a byte place on a cluster boundary of its text (a press
-    /// places it, ADR 0101, #254), with the anchor there too: no selection. The surface is drawn again when it moved.
+    /// Places the cursor of the `TextField` `ident` at `cursor` (a press places it, ADR 0101, #254), with the anchor
+    /// there too: no selection.
     pub(crate) fn set_field_cursor(&mut self, ident: &str, cursor: usize) {
+        self.set_field_selection(ident, cursor, cursor);
+    }
+
+    /// Moves the cursor of the `TextField` `ident` to `cursor` and keeps the anchor: the drag of a selection (#255).
+    pub(crate) fn drag_field_cursor(&mut self, ident: &str, cursor: usize) {
+        if let Some(anchor) = self.fields.get(ident).map(|field| field.anchor) {
+            self.set_field_selection(ident, anchor, cursor);
+        }
+    }
+
+    /// Selects the text of the `TextField` `ident` from `anchor` to `cursor`: a double click selects a word (#255). The
+    /// surface is drawn again when it changed.
+    pub(crate) fn set_field_selection(&mut self, ident: &str, anchor: usize, cursor: usize) {
         if let Some(field) = self.fields.get_mut(ident) {
-            if field.cursor != cursor || field.anchor != cursor {
-                field.cursor = cursor;
-                field.anchor = cursor;
+            if field.select(anchor, cursor) {
                 self.mark_stale();
             }
         }

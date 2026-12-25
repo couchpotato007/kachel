@@ -96,6 +96,15 @@ impl Field {
         self.follow(text);
     }
 
+    /// Puts the anchor and the cursor at these byte places. They come from the text that was drawn last, and an edit
+    /// may have changed it since: each goes to the boundary of `text` at or before it. Returns whether one moved.
+    pub(crate) fn select(&mut self, anchor: usize, cursor: usize) -> bool {
+        let to = (floor(&self.text, anchor), floor(&self.text, cursor));
+        let moved = to != (self.anchor, self.cursor);
+        (self.anchor, self.cursor) = to;
+        moved
+    }
+
     /// Moves the cursor to the end of the text, and the anchor with it.
     pub(crate) fn move_to_end(&mut self) {
         self.cursor = self.text.len();
@@ -293,10 +302,37 @@ pub(crate) fn cursor_at(node: &Node, x: f32, fonts: &mut FontSystem) -> usize {
     let Some(field) = node.field.as_ref().filter(|field| !field.text.is_empty()) else {
         return 0;
     };
+    nearest(&stops_of(node, &field.text, fonts), in_text(node, x))
+}
+
+/// The place in the shown text of `node` under the point `x` on the surface: the box's place, divided by the scale of
+/// the node, less the left padding, plus the offset of the text.
+fn in_text(node: &Node, x: f32) -> f32 {
     let c = computed(node);
     let scale = if node.bounds.w > 0.0 { node.painted.w / node.bounds.w } else { 1.0 };
-    let in_text = (x - node.painted.x) / scale - c.padding[3] + field.offset;
-    nearest(&stops_of(node, &field.text, fonts), in_text)
+    let offset = node.field.as_ref().map_or(0.0, |field| field.offset);
+    (x - node.painted.x) / scale - c.padding[3] + offset
+}
+
+/// The word that a double click at `x` on the surface selects (ADR 0101, point 6, #255): the segment of the word
+/// boundaries that holds the cluster under the point. The cluster is the one whose two caret stops lie around the
+/// point: before the start the first cluster, behind the end the last one. An empty text gives 0..0.
+pub(crate) fn segment_at(node: &Node, x: f32, fonts: &mut FontSystem) -> Range<usize> {
+    let Some(field) = node.field.as_ref().filter(|field| !field.text.is_empty()) else {
+        return 0..0;
+    };
+    let stops = stops_of(node, &field.text, fonts);
+    let at = in_text(node, x);
+    let Some(index) = stops.windows(2).position(|pair| at < pair[1].1).or(stops.len().checked_sub(2)) else {
+        return 0..0;
+    };
+    let byte = stops[index].0;
+    field
+        .text
+        .split_word_bound_indices()
+        .map(|(start, word)| start..start + word.len())
+        .find(|range| range.contains(&byte))
+        .unwrap_or(0..0)
 }
 
 /// The byte place of the stop nearest to `x`; the first of two equally near. 0 when there is no stop.
@@ -840,5 +876,32 @@ mod tests {
         let (_, x_end) = stops[stops.len() - 1];
         assert_eq!(cursor_at(&node, x_end + 4.0 - 0.5, &mut fonts), 3, "the end of the text is found at its place");
         assert_eq!(cursor_at(&node, 4.0 + stops[2].1 + 0.5, &mut fonts), 2, "the boundary after 'b' is at its place");
+    }
+
+    /// A double click selects the word under the pointer (ADR 0101, point 6, #255): the segment of the word boundaries
+    /// that holds the cluster the pointer is on, so a press on a space selects the space. Before the start the first
+    /// cluster, behind the end the last one; an empty text gives 0..0. The scale and the offset are 1 and 0 here.
+    #[test]
+    fn a_double_click_selects_the_segment_under_the_pointer() {
+        let mut fonts = kachel_render::font_system();
+        let text = "ab cd a\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}x";
+        let bounds = Bounds { x: 0.0, y: 0.0, w: 300.0, h: 30.0 };
+        let node = field_node(text, 0.0, bounds, bounds);
+        let stops = stops_of(&node, text, &mut fonts);
+        // The point in the middle of the cluster that starts at `byte`, on the surface (a scale of 1, no offset).
+        let middle = |byte: usize| {
+            let i = stops.iter().position(|&(at, _)| at == byte).expect("a cluster boundary");
+            4.0 + (stops[i].1 + stops[i + 1].1) / 2.0
+        };
+        let emoji = 7;
+        let x = text.find('x').expect("the x");
+        assert_eq!(segment_at(&node, middle(1), &mut fonts), 0..2, "the b selects the word ab");
+        assert_eq!(segment_at(&node, middle(2), &mut fonts), 2..3, "the space selects the space");
+        assert_eq!(segment_at(&node, middle(3), &mut fonts), 3..5, "the c selects the word cd");
+        assert_eq!(segment_at(&node, middle(emoji), &mut fonts), emoji..x, "the emoji is one segment");
+        assert_eq!(segment_at(&node, 4.0 - 50.0, &mut fonts), 0..2, "before the start the first cluster");
+        assert_eq!(segment_at(&node, 4.0 + 10_000.0, &mut fonts), x..x + 1, "behind the end the last cluster");
+        let empty = field_node("", 0.0, bounds, bounds);
+        assert_eq!(segment_at(&empty, 40.0, &mut fonts), 0..0, "an empty text gives 0..0");
     }
 }

@@ -213,6 +213,19 @@ struct CarriedWindow {
     ident: Arc<str>,
 }
 
+/// The last press on a `TextField` of an open surface: a second press on the same field soon after it, and near it, is
+/// a double click (ADR 0101, point 6, #255).
+pub(crate) struct FieldPress {
+    /// The field that was pressed.
+    pub(crate) ident: Arc<str>,
+    /// When it was pressed, in ms of the render side's clock.
+    pub(crate) at: i64,
+    /// Where it was pressed, on the surface.
+    pub(crate) point: (f32, f32),
+    /// Whether this press was the second of a double click: a third press starts again.
+    pub(crate) second: bool,
+}
+
 /// An open surface of the shell: the bar it belongs to, its id in the backend, what it was opened with,
 /// its frames so far, and its last frame.
 pub(crate) struct Open {
@@ -243,6 +256,10 @@ pub(crate) struct Open {
     /// The press on the thumb of a `Scroll`, until the button is released: the bar is dragged, no node gets the press
     /// (#253).
     bar_drag: Option<input::BarDrag>,
+    /// The field that a press took, until the button is released: its cursor follows the pointer (#255).
+    field_drag: Option<Arc<str>>,
+    /// The last press on a field, for a double click (#255).
+    field_press: Option<FieldPress>,
     /// The key that an `on_key` may take, until the program has answered it (#251, #253): a Tab or a key that scrolls.
     /// While it is pending, the keys of the surface wait in `waiting`.
     pending: Option<PendingKey>,
@@ -304,6 +321,8 @@ impl Open {
             dismissing: None,
             drag: None,
             bar_drag: None,
+            field_drag: None,
+            field_press: None,
             pending: None,
             answered: None,
             waiting: VecDeque::new(),

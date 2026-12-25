@@ -4692,6 +4692,319 @@ fn a_release_beside_the_field_keeps_its_focus() {
     });
 }
 
+/// The program of the mouse tests (ADR 0101, #255): a field in a Box 120 px wide, with a text wider than the box. The
+/// Box takes Escape and hides the field, which ends a drag on the field.
+const SELECT_PROGRAM: &str = r#"import "kachel/shell"
+
+component Bar({output})
+  state seen = "one two three four five six seven"
+  state show = true
+  state log = ""
+  Column {
+    Box { id = "frame", width = 120px, height = 40px,
+      on_key = fn(k)
+        if k.name == "Escape" then
+          show = false
+          true
+        else
+          false
+        end
+      end,
+      if show then
+        TextField { id = "field", text = seen,
+          on_change = fn(t)
+            log = "{log}{t}|"
+            seen = t
+          end }
+      end },
+    Text { text = log },
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 60px}, Bar {output = o.name}) end)
+end
+"#;
+
+/// The text of `SELECT_PROGRAM`, which is 33 bytes long.
+const SEVEN_WORDS: usize = 33;
+
+/// The anchor, the cursor and the selection of the focused field of the first surface.
+fn field_state(shell: &Shell<'_, '_, Headless>) -> (usize, usize, Option<std::ops::Range<usize>>) {
+    let view = &shell.render.open[0].view;
+    let ident = view.focus().expect("a field has the focus");
+    let field = view.field(ident).expect("the focused field has a state");
+    (field.anchor, field.cursor, field.selection())
+}
+
+/// The height of the middle of the field, and its left and right ends, a little inside the box.
+fn field_ends(shell: &Shell<'_, '_, Headless>) -> (f32, f32, f32) {
+    let field = painted_of(shell, "field");
+    (field.y + field.h / 2.0, field.x + 2.0, field.x + field.w - 4.0)
+}
+
+/// A press on the field and a drag to its right select the text from the press to the pointer; a drag from the right to
+/// the left selects backwards (ADR 0101, point 5, #255). The anchor stays where the press was.
+#[test]
+fn a_drag_to_the_right_and_one_to_the_left_select_between_press_and_pointer() {
+    with_tab_program(SELECT_PROGRAM, |shell| {
+        turn(shell);
+        let (y, left, right) = field_ends(shell);
+        pointer_on_first(shell, PointerAction::Down, left, y);
+        pointer_on_first(shell, PointerAction::Move, right, y);
+        let (anchor, cursor, selection) = field_state(shell);
+        assert_eq!(anchor, 0, "the anchor stays where the press was");
+        assert!(cursor > 0, "the cursor moved to the right, to the pointer");
+        assert_eq!(selection, Some(0..cursor), "the text from the press to the pointer is selected");
+        pointer_on_first(shell, PointerAction::Up, right, y);
+        pointer_on_first(shell, PointerAction::Down, right, y);
+        assert_eq!(field_state(shell), (cursor, cursor, None), "a press on the right places the cursor there");
+        pointer_on_first(shell, PointerAction::Move, left, y);
+        assert_eq!(field_state(shell), (cursor, 0, Some(0..cursor)), "a drag to the left selects backwards");
+    });
+}
+
+/// A drag beyond both ends of the field stops at the start and at the end of the text (ADR 0101, point 5, #255).
+#[test]
+fn a_drag_beyond_both_ends_stops_at_the_start_and_the_end_of_the_text() {
+    with_tab_program(SELECT_PROGRAM, |shell| {
+        turn(shell);
+        let field = painted_of(shell, "field");
+        let (x, y) = (field.x + field.w / 2.0, field.y + field.h / 2.0);
+        pointer_on_first(shell, PointerAction::Down, x, y);
+        let (anchor, middle, _) = field_state(shell);
+        pointer_on_first(shell, PointerAction::Move, field.x - 300.0, y);
+        assert_eq!(field_state(shell), (anchor, 0, Some(0..anchor)), "left of the box is the start of the text");
+        pointer_on_first(shell, PointerAction::Move, field.x + field.w + 300.0, y);
+        assert_eq!(
+            field_state(shell),
+            (anchor, SEVEN_WORDS, Some(anchor..SEVEN_WORDS)),
+            "right of the box is the end of the text, and the press at {middle} stays the anchor"
+        );
+    });
+}
+
+/// A drag that reaches past the box shifts the text, so that the cursor stays visible (ADR 0101, point 5, #255).
+#[test]
+fn a_long_text_shifts_while_dragged_so_that_the_cursor_stays_visible() {
+    with_tab_program(SELECT_PROGRAM, |shell| {
+        turn(shell);
+        let (y, left, _) = field_ends(shell);
+        let field = painted_of(shell, "field");
+        pointer_on_first(shell, PointerAction::Down, left, y);
+        pointer_on_first(shell, PointerAction::Move, field.x + field.w + 300.0, y);
+        turn(shell);
+        assert_eq!(field_state(shell).1, SEVEN_WORDS, "the drag reaches the end of the text");
+        let view = &shell.render.open[0].view;
+        let ident = view.focus().expect("a field has the focus");
+        assert!(view.field(ident).expect("a state").offset != 0.0, "the text shifted to show the cursor at its end");
+    });
+}
+
+/// A release ends the drag: a move after it changes nothing (ADR 0101, point 5, #255).
+#[test]
+fn up_ends_the_drag_and_a_later_move_changes_nothing() {
+    with_tab_program(SELECT_PROGRAM, |shell| {
+        turn(shell);
+        let (y, left, right) = field_ends(shell);
+        pointer_on_first(shell, PointerAction::Down, left, y);
+        pointer_on_first(shell, PointerAction::Move, right, y);
+        let (_, cursor, _) = field_state(shell);
+        pointer_on_first(shell, PointerAction::Up, right, y);
+        pointer_on_first(shell, PointerAction::Move, left, y);
+        assert_eq!(field_state(shell), (0, cursor, Some(0..cursor)), "the move after the release changes nothing");
+    });
+}
+
+/// A leave ends the drag, as the release does: the pointer is lost, and a move that comes back changes nothing.
+#[test]
+fn leave_ends_the_drag_and_a_later_move_changes_nothing() {
+    with_tab_program(SELECT_PROGRAM, |shell| {
+        turn(shell);
+        let (y, left, right) = field_ends(shell);
+        pointer_on_first(shell, PointerAction::Down, left, y);
+        pointer_on_first(shell, PointerAction::Move, right, y);
+        let (_, cursor, _) = field_state(shell);
+        pointer_on_first(shell, PointerAction::Leave, 0.0, 0.0);
+        pointer_on_first(shell, PointerAction::Move, left, y);
+        assert_eq!(field_state(shell), (0, cursor, Some(0..cursor)), "the move after the leave changes nothing");
+        assert!(shell.render.open[0].field_drag.is_none(), "the leave ended the drag");
+    });
+}
+
+/// A field that leaves the tree during a drag ends the drag (ADR 0101, point 5, #255): the Box hides it on Escape.
+#[test]
+fn a_field_removed_during_the_drag_ends_it() {
+    with_tab_program(SELECT_PROGRAM, |shell| {
+        turn(shell);
+        let (y, left, right) = field_ends(shell);
+        pointer_on_first(shell, PointerAction::Down, left, y);
+        pointer_on_first(shell, PointerAction::Move, right, y);
+        assert!(shell.render.open[0].field_drag.is_some(), "the press on the field started a drag of it");
+        press_key(shell, "Escape");
+        for _ in 0..6 {
+            turn(shell);
+        }
+        let root = shell.render.open[0].view.root().expect("a frame");
+        assert!(node_with_ident(root, "field").is_none(), "the field is hidden");
+        pointer_on_first(shell, PointerAction::Move, left, y);
+        assert!(shell.render.open[0].field_drag.is_none(), "the next move finds the field gone and ends the drag");
+        turn(shell);
+    });
+}
+
+/// The drag over a field is the field's: an ancestor with an `on_drag` gets no drag, and its hover rests while the
+/// pointer is outside of it, until the release (ADR 0101, point 5, #255).
+#[test]
+fn an_ancestor_with_on_drag_and_on_hover_gets_nothing_from_the_drag() {
+    let program = r#"import "kachel/shell"
+
+component Bar({output})
+  state log = ""
+  Column {
+    Box { id = "outer", on_drag = fn(d) log = "{log}drag|" end,
+      on_hover = fn(inside) log = "{log}{inside}|" end,
+      TextField { id = "field", text = "one two three", on_change = fn(t) end } },
+    Text { text = log },
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 60px}, Bar {output = o.name}) end)
+end
+"#;
+    let log = |shell: &mut Shell<'_, '_, Headless>| {
+        for _ in 0..6 {
+            turn(shell);
+        }
+        texts(shell.render.open[0].view.root().expect("a frame")).join("")
+    };
+    with_tab_program(program, |shell| {
+        turn(shell);
+        let field = painted_of(shell, "field");
+        let (x, y) = (field.x + 2.0, field.y + field.h / 2.0);
+        pointer_on_first(shell, PointerAction::Down, x, y);
+        assert_eq!(log(shell), "true|", "the press finds the hover at its place");
+        pointer_on_first(shell, PointerAction::Move, field.x + field.w - 4.0, y);
+        pointer_on_first(shell, PointerAction::Move, field.x + field.w + 40.0, y + 400.0);
+        assert_eq!(log(shell), "true|", "no drag, and the hover rests outside of the Box");
+        pointer_on_first(shell, PointerAction::Up, field.x + field.w + 40.0, y + 400.0);
+        assert_eq!(log(shell), "true|false|", "the release takes the hover up again");
+    });
+}
+
+/// The text gets shorter and the pointer moves before the next frame: the place comes from the text drawn last, and it
+/// is limited to the text the field has now, so the next letter goes to its end (#255).
+#[test]
+fn a_drag_right_after_an_edit_stays_inside_the_new_text() {
+    with_tab_program(SELECT_PROGRAM, |shell| {
+        turn(shell);
+        let (y, left, right) = field_ends(shell);
+        pointer_on_first(shell, PointerAction::Down, left, y);
+        let id = shell.render.open[0].id;
+        shell.render.key_event(id, KeyPress { name: "a".into(), text: "a".into(), ctrl: true, ..KeyPress::default() });
+        shell.render.key_event(id, KeyPress { name: "BackSpace".into(), ..KeyPress::default() });
+        pointer_on_first(shell, PointerAction::Move, right, y);
+        assert_eq!(field_state(shell), (0, 0, None), "the empty text has only the place 0");
+        for _ in 0..6 {
+            turn(shell);
+        }
+        type_letter(shell, "x");
+        for _ in 0..6 {
+            turn(shell);
+        }
+        assert_eq!(field_text(shell), "x");
+    });
+}
+
+/// Two presses on one word within 400 ms select the word: the second press selects the segment under the pointer (ADR
+/// 0101, point 6, #255). The first press places the cursor at the start; the second selects `one`.
+#[test]
+fn two_presses_within_400_ms_on_one_word_select_the_word() {
+    with_tab_program(SELECT_PROGRAM, |shell| {
+        turn(shell);
+        let (y, left, _) = field_ends(shell);
+        shell.render.apply(ToRender::Tick(1000));
+        pointer_on_first(shell, PointerAction::Down, left, y);
+        pointer_on_first(shell, PointerAction::Up, left, y);
+        shell.render.apply(ToRender::Tick(1399));
+        pointer_on_first(shell, PointerAction::Down, left, y);
+        assert_eq!(field_state(shell), (0, 3, Some(0..3)), "the second press selects the word `one`");
+    });
+}
+
+/// A second press 401 ms after the first is a first press: it places the cursor and selects nothing (ADR 0101,
+/// point 6).
+#[test]
+fn a_second_press_401_ms_after_the_first_selects_nothing() {
+    with_tab_program(SELECT_PROGRAM, |shell| {
+        turn(shell);
+        let (y, left, _) = field_ends(shell);
+        shell.render.apply(ToRender::Tick(1000));
+        pointer_on_first(shell, PointerAction::Down, left, y);
+        pointer_on_first(shell, PointerAction::Up, left, y);
+        shell.render.apply(ToRender::Tick(1401));
+        pointer_on_first(shell, PointerAction::Down, left, y);
+        assert_eq!(field_state(shell), (0, 0, None), "401 ms is too late for a double click");
+    });
+}
+
+/// A second press 6 px away from the first is a first press (ADR 0101, point 6, #255): it selects nothing.
+#[test]
+fn a_second_press_6_px_away_from_the_first_selects_nothing() {
+    with_tab_program(SELECT_PROGRAM, |shell| {
+        turn(shell);
+        let (y, left, _) = field_ends(shell);
+        shell.render.apply(ToRender::Tick(1000));
+        pointer_on_first(shell, PointerAction::Down, left, y);
+        pointer_on_first(shell, PointerAction::Up, left, y);
+        shell.render.apply(ToRender::Tick(1100));
+        pointer_on_first(shell, PointerAction::Down, left + 6.0, y);
+        assert_eq!(field_state(shell).2, None, "6 px is too far for a double click");
+    });
+}
+
+/// A third press starts again as a first one: after a double click it only places the cursor (ADR 0101, point 6, #255).
+#[test]
+fn a_third_press_only_places_the_cursor() {
+    with_tab_program(SELECT_PROGRAM, |shell| {
+        turn(shell);
+        let (y, left, _) = field_ends(shell);
+        shell.render.apply(ToRender::Tick(1000));
+        pointer_on_first(shell, PointerAction::Down, left, y);
+        pointer_on_first(shell, PointerAction::Up, left, y);
+        shell.render.apply(ToRender::Tick(1100));
+        pointer_on_first(shell, PointerAction::Down, left, y);
+        pointer_on_first(shell, PointerAction::Up, left, y);
+        assert_eq!(field_state(shell), (0, 3, Some(0..3)), "the second press selected the word");
+        shell.render.apply(ToRender::Tick(1200));
+        pointer_on_first(shell, PointerAction::Down, left, y);
+        assert_eq!(field_state(shell), (0, 0, None), "the third press places the cursor and selects nothing");
+    });
+}
+
+/// A letter typed over a selection made by a drag replaces it in one edit: one `on_change` (ADR 0101, point 3, #255).
+#[test]
+fn a_letter_typed_after_a_drag_replaces_the_selection_with_one_change() {
+    with_tab_program(SELECT_PROGRAM, |shell| {
+        turn(shell);
+        let (y, left, right) = field_ends(shell);
+        pointer_on_first(shell, PointerAction::Down, left, y);
+        pointer_on_first(shell, PointerAction::Move, right, y);
+        pointer_on_first(shell, PointerAction::Up, right, y);
+        let (_, cursor, _) = field_state(shell);
+        type_letter(shell, "Z");
+        turn(shell);
+        turn(shell);
+        let seen = field_text(shell);
+        let text = "one two three four five six seven";
+        assert_eq!(seen, format!("Z{}", &text[cursor..]), "the letter replaced the selected {cursor} bytes");
+        let root = shell.render.open[0].view.root().expect("a frame");
+        assert_eq!(texts(root)[0], format!("{seen}|"), "one on_change for the letter");
+        assert_eq!(field_state(shell).2, None, "nothing stays selected");
+    });
+}
+
 /// A press on a field inside a Box with an `on_click` and an `on_drag` runs neither, also when the pointer moves on
 /// before the release (ADR 0101, #254): the field takes the press.
 #[test]
