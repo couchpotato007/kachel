@@ -53,6 +53,8 @@ pub struct Shell<'s, 'a, B: SurfaceBackend> {
     /// The number of the last event that was handled, and the one that the last commit named.
     handled: u64,
     acknowledged: u64,
+    /// The Tab events that no `on_key` took, since the last commit (#251): the commit lists them.
+    untaken: Vec<u64>,
     /// The number of the last commit of this generation; 0 before the first.
     commits: u64,
     /// Every surface of this generation has shown a frame.
@@ -105,6 +107,8 @@ pub(crate) struct Delivered {
     pub(crate) taken_by: Option<String>,
     /// The key was taken by no node and dismissed its surface.
     pub(crate) escaped: bool,
+    /// The path of the node whose `on_click` ran for an Enter or a Space (#251).
+    pub(crate) clicked: Option<String>,
 }
 
 /// The record a key handler takes (#115): its labels are sorted, as the record type of `on_key` is.
@@ -142,6 +146,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             changes: Vec::new(),
             handled: 0,
             acknowledged: 0,
+            untaken: Vec::new(),
             commits: 0,
             all_shown: false,
             outputs: BTreeMap::new(),
@@ -545,6 +550,13 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         }
     }
 
+    /// Settles the tree and commits what changed, as the handlers of an event need it (`deliver`). The inspector calls it after
+    /// a Tab that waits for the program, so that the render side gets the answer (#251).
+    pub(crate) fn settle_and_commit(&mut self) {
+        self.tree.settle();
+        self.commit();
+    }
+
     /// Tells the render side what changed since the last commit: the time and the outputs, the bars, and the trees with
     /// damage.
     fn commit(&mut self) {
@@ -570,13 +582,19 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             trees.push((bar, handed));
         }
         let bars = std::mem::take(&mut self.changes);
-        if self.commits > 0 && bars.is_empty() && trees.is_empty() && self.handled == self.acknowledged {
+        let untaken = std::mem::take(&mut self.untaken);
+        if self.commits > 0
+            && bars.is_empty()
+            && trees.is_empty()
+            && untaken.is_empty()
+            && self.handled == self.acknowledged
+        {
             return;
         }
         self.commits += 1;
         self.acknowledged = self.handled;
         let (generation, number, handled) = (self.generation, self.commits, self.handled);
-        self.render.apply(ToRender::Commit(Commit { generation, number, handled, bars, trees }));
+        self.render.apply(ToRender::Commit(Commit { generation, number, handled, bars, trees, untaken }));
     }
 
     /// Handles the messages of the render side, in order.
@@ -653,8 +671,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
     /// first panic ends the event and is returned.
     pub(crate) fn deliver(&mut self, event: Event) -> Result<Delivered, Panic> {
         // The handlers of an event see everything that happened before it, and a node that is gone by now gets no event.
-        self.tree.settle();
-        self.commit();
+        self.settle_and_commit();
         let Event { number, bar, action } = event;
         self.handled = number;
         let mut delivered = Delivered::default();
@@ -668,12 +685,21 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             }
             Action::Dismiss(node) => drop(self.run_prop(bar, &node, "on_dismiss", |_| Vec::new())?),
             Action::Close(node) => drop(self.run_prop(bar, &node, "on_close", |_| Vec::new())?),
-            Action::Key { press, nodes, dismiss } => {
+            Action::Key { press, nodes, dismiss, click, tab } => {
                 for node in nodes {
                     let taken = self.run_prop(bar, &node, "on_key", |_| vec![key_record(&press)])?;
                     if taken.is_some_and(|taken| taken.words()[0] != 0) {
                         delivered.taken_by = Some(node.path);
                         return Ok(delivered);
+                    }
+                }
+                // Nobody took the key: a Tab is untaken (the render side moves the focus), an Enter or a Space clicks.
+                if tab {
+                    self.untaken.push(number);
+                }
+                if let Some(node) = click {
+                    if self.run_prop(bar, &node, "on_click", |_| Vec::new())?.is_some() {
+                        delivered.clicked = Some(node.path);
                     }
                 }
                 if let Some(node) = dismiss {

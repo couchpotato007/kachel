@@ -1,0 +1,29 @@
+# Keys that activate (ADR 0101, #251). A click on `taker` focuses it, and its `on_key` takes the Tab after it: the focus stays
+# there, and the reply names the node that took the Tab.
+step:click_taker . clicked = null
+step:tab_taken . handled_by = "0/0/1"
+step:tab_taken . focused = "0/0/1"
+# A click on `plain` focuses it. Tab skips `taker`: it has an on_key but no on_click, so it is no stop.
+step:click_plain . clicked = "0/0/0"
+step:tab_skip . handled_by = null
+step:tab_skip . focused = "0/0/2"
+# Return on `returner` is taken by its on_key, so its on_click does not run (`clicked` is null).
+step:click_returner . clicked = "0/0/2"
+step:return_taken . handled_by = "0/0/2"
+step:return_taken . clicked = absent
+# Tab from `returner` is not taken by its on_key, so the focus moves on to `clicker`, and the Return after it clicks.
+step:tab_untaken . handled_by = null
+step:tab_untaken . focused = "0/0/3"
+step:return_click . handled_by = null
+step:return_click . clicked = "0/0/3"
+# The focus is shown after the Tab; the `last` text shows what the click did.
+step:clicker_tree #clicker modifiers[0].active = true
+step:clicker_tree #shown props.text = "last: clicker"
+# Space with ctrl is no click; a plain space is one.
+step:space_ctrl . clicked = absent
+step:space_click . clicked = "0/0/3"
+# A mouse click moves the focus without showing it; the Return after it clicks and shows the focus.
+step:click_clicker . clicked = "0/0/3"
+step:clicker_hidden_tree #clicker modifiers[0].active = false
+step:return_shown . clicked = "0/0/3"
+step:clicker_shown_tree #clicker modifiers[0].active = true

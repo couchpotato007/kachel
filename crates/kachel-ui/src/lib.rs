@@ -192,7 +192,7 @@ pub struct Node {
     /// The node is the focused node of its surface (#115): the last click that reached a node with `on_key` set it.
     /// Set by `mark`, before `layout`.
     pub(crate) focused: bool,
-    /// The focus of the node is shown (#251): for the `focused` block, false until the keyboard moved it. Nothing sets it yet.
+    /// The focus of the node is shown (#251): for the `focused` block, false until the keyboard moved it.
     pub(crate) focus_shown: bool,
     /// The folded style, with the values inherited from the parent (set by `layout`; `None` for a component and an
     /// error).
@@ -301,8 +301,7 @@ pub(crate) fn handlers_of(props: &[(Rc<str>, Owned)]) -> Handlers {
 }
 
 /// The handlers of a built-in element with the props `props` (#251): `stop` is `focusable` when the element sets it,
-/// else
-/// whether it has an `on_click`.
+/// else whether it has an `on_click`.
 pub(crate) fn element_handlers(props: &[(Rc<str>, Owned)]) -> Handlers {
     let mut handlers = handlers_of(props);
     handlers.stop = match prop(props, "focusable") {

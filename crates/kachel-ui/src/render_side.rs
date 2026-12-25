@@ -4,7 +4,7 @@
 //! committed a change of its tree, or when it is stale or moves; otherwise it is not touched (SPEC 10.4). It lives on the thread
 //! of the program or on its own (`link.rs`), and does not know which.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Instant;
@@ -234,6 +234,18 @@ pub(crate) struct Open {
     dismissing: Option<u64>,
     /// The press on a node with an `on_drag`, until the button is released (ADR 0096).
     drag: Option<input::Drag>,
+    /// The Tab that an `on_key` may take, until the program has answered it (#251). While it is pending, the keys of the
+    /// surface wait in `waiting`.
+    tab: Option<PendingTab>,
+    /// The keys that came while `tab` is pending, in order; they are replayed when the Tab is answered (#251).
+    waiting: VecDeque<KeyPress>,
+}
+
+/// A Tab that was sent to the program and waits for its answer (#251): the number of its event, and whether it moves back.
+#[derive(Clone, Copy)]
+pub(crate) struct PendingTab {
+    number: u64,
+    back: bool,
 }
 
 impl Open {
@@ -266,6 +278,8 @@ impl Open {
             must_present: false,
             dismissing: None,
             drag: None,
+            tab: None,
+            waiting: VecDeque::new(),
         }
     }
 }
@@ -516,6 +530,25 @@ impl<B: SurfaceBackend> RenderSide<B> {
                 handed.changed(self.kept.entry(bar).or_default());
                 open.view.receive(handed);
                 self.due.insert(bar);
+            }
+        }
+        // The Tabs that the program has answered (#251): one that no `on_key` took moves the focus, and the keys that waited
+        // behind it go on, in order, on the tree that is shown now.
+        let answered: Vec<(SurfaceId, PendingTab)> = self
+            .open
+            .iter_mut()
+            .filter_map(|open| open.tab.take_if(|tab| tab.number <= commit.handled).map(|tab| (open.id, tab)))
+            .collect();
+        for (id, tab) in answered {
+            let Some(index) = self.open.iter().position(|open| open.id == id) else {
+                continue;
+            };
+            if commit.untaken.contains(&tab.number) {
+                self.step_focus(index, tab.back);
+            }
+            let waiting = std::mem::take(&mut self.open[index].waiting);
+            for press in waiting {
+                let _ = self.key(index, press);
             }
         }
     }

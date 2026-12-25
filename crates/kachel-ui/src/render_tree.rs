@@ -631,8 +631,7 @@ impl RenderTree {
         }
         self.root = Some(drawn.node);
         self.unshown = None;
-        // A focused node that is gone from the shown tree, or leaves it, loses the focus for good (#251): a node that
-        // comes
+        // A focused node that is gone from the shown tree, or leaves it, loses the focus for good (#251): a node that comes
         // back with the same identity does not get it.
         if let (Some(focus), Some(root)) = (&self.focus, &self.root) {
             if path_of_ident(root, "0", focus).is_none() {
@@ -921,8 +920,8 @@ fn indices(path: &str) -> Vec<usize> {
 }
 
 /// The stops of the keyboard focus of the shown tree, in pre-order (#251, ADR 0101): the nodes with `stop`, as index
-/// paths.
-/// A leaving node and its subtree are skipped, and so are the popups, panels and windows below the root, as `hit` does.
+/// paths. A leaving node and its subtree are skipped, and so are the popups, panels and windows below the root, as `hit`
+/// does.
 pub(crate) fn stops(root: &Node) -> Vec<String> {
     fn walk(node: &Node, path: &str, out: &mut Vec<String>) {
         if node.exiting || is_popup_below_root(node, path) {
@@ -940,10 +939,8 @@ pub(crate) fn stops(root: &Node) -> Vec<String> {
     out
 }
 
-/// The stop that Tab (or Shift+Tab, `back`) moves the focus to (#251): the first stop after the focused path in
-/// pre-order,
-/// or the last one before it when `back`. A focused node that is no stop counts too. The order starts over at the end,
-/// and
+/// The stop that Tab (or Shift+Tab, `back`) moves the focus to (#251): the first stop after the focused path in pre-order,
+/// or the last one before it when `back`. A focused node that is no stop counts too. The order starts over at the end, and
 /// without a focus the first stop (or the last, for `back`) is the one. None when there is no stop.
 pub(crate) fn next_stop(root: &Node, focus: Option<&str>, back: bool) -> Option<String> {
     let all = stops(root);
@@ -958,8 +955,7 @@ pub(crate) fn next_stop(root: &Node, focus: Option<&str>, back: bool) -> Option<
     }
 }
 
-/// The focus a click at `path` sets (#115, #251): the identity of the nearest ancestor-or-self of that node with
-/// `on_key` or
+/// The focus a click at `path` sets (#115, #251): the identity of the nearest ancestor-or-self of that node with `on_key` or
 /// that is a stop, or None (the surface root).
 pub(crate) fn focus_from(root: &Node, path: &str) -> Option<Arc<str>> {
     chain(path).into_iter().rev().find_map(|p| {

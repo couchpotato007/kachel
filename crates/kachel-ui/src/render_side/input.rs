@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use super::{Open, RenderSide, SurfaceKind};
+use super::{Open, PendingTab, RenderSide, SurfaceKind};
 use crate::backend::{PointerAction, SurfaceBackend, SurfaceId};
 use crate::message::{Action, BarId, DragPhase, Event, Input, InputDone, KeyPress, NodeRef, Point, ToProgram};
 use crate::render_tree::{
@@ -366,13 +366,40 @@ impl<B: SurfaceBackend> RenderSide<B> {
         Ok(InputDone { clicked, ..InputDone::default() })
     }
 
+    /// The path of the focused node of the open surface at `index`, if it has one in the shown tree (#251).
+    pub(super) fn focused_path(&self, index: usize) -> Option<String> {
+        let open = &self.open[index];
+        let root = open.view.root()?;
+        open.view.focus().and_then(|ident| path_of_ident(root, "0", ident))
+    }
+
+    /// Moves the focus of the open surface at `index` to the next stop, or to the previous one when `back`, as Tab and
+    /// Shift+Tab do (#251). The focus is shown. Returns the path of the focused node after the move.
+    pub(super) fn step_focus(&mut self, index: usize, back: bool) -> Option<String> {
+        let focused = self.focused_path(index);
+        let root = self.open[index].view.root()?;
+        let moved = next_stop(root, focused.as_deref(), back);
+        let ident = moved.as_ref().and_then(|path| node_at(root, path)).map(|node| Arc::clone(&node.ident));
+        if let Some(ident) = ident {
+            self.set_focus(index, Some(ident));
+            self.set_focus_shown(index, true);
+        }
+        moved.or(focused)
+    }
+
     /// Delivers `press` to the open surface at `index` (#115, #118): it starts at the focused node, or at the root when none
     /// is focused, and bubbles to the root over the nodes that have an `on_key`. Leaving nodes are skipped. An `Escape` that
-    /// none of them takes dismisses the surface, if it can be dismissed; the program decides that.
-    fn key(&mut self, index: usize, press: KeyPress) -> Result<InputDone, String> {
+    /// none of them takes dismisses the surface, if it can be dismissed; the program decides that. Tab moves the focus when no
+    /// `on_key` takes it, and Enter or Space clicks the focused stop (#251): when the program has to say whether it took the
+    /// key, the press is sent and waits, and the keys behind it wait too.
+    pub(super) fn key(&mut self, index: usize, press: KeyPress) -> Result<InputDone, String> {
+        if self.open[index].tab.is_some() {
+            self.open[index].waiting.push_back(press);
+            return Ok(InputDone { focused: self.focused_path(index), ..InputDone::default() });
+        }
+        let focused = self.focused_path(index);
         let open = &self.open[index];
         let root = open.view.root().ok_or(NO_FRAME)?;
-        let focused = open.view.focus().and_then(|ident| path_of_ident(root, "0", ident));
         let start = focused.clone().unwrap_or_else(|| root_element(root));
         let nodes: Vec<NodeRef> = chain(&start)
             .iter()
@@ -381,29 +408,36 @@ impl<B: SurfaceBackend> RenderSide<B> {
                 node_at(root, path).filter(|node| !node.exiting && node.data.handlers.key).map(|node| named(node, path))
             })
             .collect();
-        // Tab moves the focus at once when no `on_key` on the way takes it (#251, ADR 0101 point 3). With one, the key
-        // goes to
-        // the program as before: the round trip comes after.
-        let tab = matches!(press.name.as_str(), "Tab" | "ISO_Left_Tab") && !(press.ctrl || press.alt || press.logo);
+        let bare = !(press.ctrl || press.alt || press.logo);
+        let tab = bare && matches!(press.name.as_str(), "Tab" | "ISO_Left_Tab");
+        let back = press.name == "ISO_Left_Tab" || press.shift;
         if tab && nodes.is_empty() {
-            let back = press.name == "ISO_Left_Tab" || press.shift;
-            let moved = next_stop(root, focused.as_deref(), back);
-            let ident = moved.as_ref().and_then(|path| node_at(root, path)).map(|node| Arc::clone(&node.ident));
-            let focused = moved.or(focused);
-            if let Some(ident) = ident {
-                self.set_focus(index, Some(ident));
-                self.set_focus_shown(index, true);
-            }
+            let focused = self.step_focus(index, back);
             return Ok(InputDone { focused, ..InputDone::default() });
         }
         let dismiss = open.dismissable().filter(|_| press.name == "Escape").map(|root| named(root, "0"));
+        let enter = bare && matches!(press.name.as_str(), "Return" | "KP_Enter" | "space");
+        let click = focused.as_ref().filter(|_| enter).and_then(|path| {
+            node_at(root, path)
+                .filter(|node| !node.exiting && node.data.handlers.stop && node.data.handlers.click)
+                .map(|node| named(node, path))
+        });
         let (bar, escapes) = (open.bar, dismiss.is_some());
         let escape = escapes.then(|| open.name.clone());
-        if escapes || !nodes.is_empty() {
-            let number = self.send(bar, Action::Key { press, nodes, dismiss });
+        if tab {
+            let number = self.send(bar, Action::Key { press, nodes, dismiss: None, click: None, tab: true });
+            self.open[index].tab = Some(PendingTab { number, back });
+            return Ok(InputDone { focused, tab: true, ..InputDone::default() });
+        }
+        let shown = click.is_some();
+        if escapes || !nodes.is_empty() || shown {
+            let number = self.send(bar, Action::Key { press, nodes, dismiss, click, tab: false });
             if escapes {
                 self.open[index].dismissing = Some(number);
             }
+        }
+        if shown {
+            self.set_focus_shown(index, true);
         }
         Ok(InputDone { focused, escape, ..InputDone::default() })
     }

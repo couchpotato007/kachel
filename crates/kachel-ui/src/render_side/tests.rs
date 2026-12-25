@@ -2777,3 +2777,151 @@ fn a_window_the_compositor_resized_is_laid_out_in_its_new_size() {
     });
     let _ = fs::remove_dir_all(&dir);
 }
+
+/// Two stops, `one` and `two`, that take an `a` in their `on_key` and record it in `seen`, which a Text shows. `one` takes Tab
+/// too when `takes_tab` (#251).
+fn tab_program(takes_tab: bool) -> String {
+    let one_tab = if takes_tab {
+        r#"if k.name == "Tab" then
+            seen = "one-tab"
+            true
+          else
+            false
+          end"#
+    } else {
+        "false"
+    };
+    format!(
+        r#"import "kachel/shell"
+
+component Bar({{output}})
+  state seen = "none"
+  Column {{
+    Text {{ text = "one", on_click = fn() end,
+      on_key = fn(k)
+        if k.name == "a" then
+          seen = "one-a"
+          true
+        else
+          {one_tab}
+        end
+      end }},
+    Text {{ text = "two", on_click = fn() end,
+      on_key = fn(k)
+        if k.name == "a" then
+          seen = "two-a"
+          true
+        else
+          false
+        end
+      end }},
+    Text {{ text = seen }},
+  }}
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({{output = o.name, anchor = Top, height = 60px}}, Bar {{output = o.name}}) end)
+end
+"#
+    )
+}
+
+/// Runs `program` on a headless shell, then calls `check`.
+fn with_tab_program(program: &str, check: impl FnOnce(&mut Shell<'_, '_, Headless>)) {
+    static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!("kachel-tab-queue-{}-{n}", std::process::id()));
+    fs::create_dir_all(&dir).expect("a directory");
+    let file = dir.join("main.kl");
+    fs::write(&file, program).expect("the program is written");
+    with_program_on(std::slice::from_ref(&file), FAKE, Headless::default(), check);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// One turn of the loop, as `run` takes it: the trees are settled and committed, then the frame and the messages.
+fn turn(shell: &mut Shell<'_, '_, Headless>) {
+    shell.settle_and_commit();
+    shell.frame();
+}
+
+/// A key press of the keyboard focus of the first surface of the shell, through the render side (`key_event`).
+fn press_key(shell: &mut Shell<'_, '_, Headless>, name: &str) {
+    let id = shell.render.open[0].id;
+    shell.render.key_event(id, KeyPress { name: name.to_string(), ..KeyPress::default() });
+}
+
+/// The text of the focused node of the first surface, if it is a Text.
+fn focused_text(shell: &Shell<'_, '_, Headless>) -> Option<String> {
+    fn find<'n>(node: &'n Node, ident: &str) -> Option<&'n Node> {
+        if &*node.ident == ident {
+            return Some(node);
+        }
+        node.children.iter().find_map(|child| find(child, ident))
+    }
+    let view = &shell.render.open[0].view;
+    let node = find(view.root()?, view.focus()?)?;
+    match &node.data.kind {
+        Kind::Text { text } => Some(text.clone()),
+        _ => None,
+    }
+}
+
+/// A Tab that no `on_key` takes is answered by the program in its next commit, and the key behind it waits until then: the
+/// `a` goes to the node that the Tab focused, not to the one that had the focus when it was pressed (#251).
+#[test]
+fn a_key_behind_a_pending_tab_waits_and_goes_to_the_new_focus() {
+    with_tab_program(&tab_program(false), |shell| {
+        press_key(shell, "Tab");
+        turn(shell);
+        assert_eq!(focused_text(shell).as_deref(), Some("one"), "the first Tab moves at once, nothing takes it");
+        press_key(shell, "Tab");
+        press_key(shell, "a");
+        assert_eq!(
+            focused_text(shell).as_deref(),
+            Some("one"),
+            "the Tab waits for the program: the focus has not moved"
+        );
+        for _ in 0..4 {
+            turn(shell);
+        }
+        assert_eq!(focused_text(shell).as_deref(), Some("two"), "the program did not take the Tab: the focus moved on");
+        let texts = texts(shell.render.open[0].view.root().expect("a frame"));
+        assert!(texts.iter().any(|t| t == "two-a"), "the `a` went to `two`, the new focus: {texts:?}");
+    });
+}
+
+/// A Tab that an `on_key` takes keeps the focus, and the key behind it goes to that node (#251).
+#[test]
+fn a_key_behind_a_tab_that_an_on_key_takes_goes_to_the_old_focus() {
+    with_tab_program(&tab_program(true), |shell| {
+        press_key(shell, "Tab");
+        turn(shell);
+        press_key(shell, "Tab");
+        press_key(shell, "a");
+        for _ in 0..4 {
+            turn(shell);
+        }
+        assert_eq!(focused_text(shell).as_deref(), Some("one"), "`one` took the Tab: the focus stays");
+        let texts = texts(shell.render.open[0].view.root().expect("a frame"));
+        assert!(texts.iter().any(|t| t == "one-a"), "the `a` went to `one`: {texts:?}");
+    });
+}
+
+/// Keys behind a pending Tab keep their order: a second Tab that is pressed while the first waits is answered in turn, and the
+/// letter after it goes to the node that the second Tab focused (#251).
+#[test]
+fn keys_behind_a_pending_tab_keep_their_order() {
+    with_tab_program(&tab_program(false), |shell| {
+        press_key(shell, "Tab");
+        turn(shell);
+        press_key(shell, "Tab");
+        press_key(shell, "Tab");
+        press_key(shell, "a");
+        for _ in 0..6 {
+            turn(shell);
+        }
+        assert_eq!(focused_text(shell).as_deref(), Some("one"), "two untaken Tabs wrap from `one` over `two` to `one`");
+        let texts = texts(shell.render.open[0].view.root().expect("a frame"));
+        assert!(texts.iter().any(|t| t == "one-a"), "the `a` went to the node after both Tabs: {texts:?}");
+    });
+}

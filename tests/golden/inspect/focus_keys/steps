@@ -1,0 +1,24 @@
+# A click on `taker` focuses it (its on_key is there, so it is the focus) but it has no on_click: `clicked` is null.
+click_taker: inspect --socket {socket} --json click surface=bar-HEADLESS-1 node=#taker
+# Tab: the on_key of `taker` takes it, so the focus stays on `taker`, and the reply names the node that took the Tab.
+tab_taken: inspect --socket {socket} --json key surface=bar-HEADLESS-1 key=Tab
+# A click on `plain` (a stop by its on_click) focuses it. Tab skips `taker`, which has an on_key but no on_click, so it is no stop.
+click_plain: inspect --socket {socket} --json click surface=bar-HEADLESS-1 node=#plain
+tab_skip: inspect --socket {socket} --json key surface=bar-HEADLESS-1 key=Tab
+# Return on `returner` is taken by its on_key: its on_click does not run, so `last` stays.
+click_returner: inspect --socket {socket} --json click surface=bar-HEADLESS-1 node=#returner
+return_taken: inspect --socket {socket} --json key surface=bar-HEADLESS-1 key=Return
+# Tab from `returner`: its on_key does not take Tab, so the focus moves on to `clicker`. Return is taken by no on_key:
+# `clicker` clicks, and the reply gives its path.
+tab_untaken: inspect --socket {socket} --json key surface=bar-HEADLESS-1 key=Tab
+return_click: inspect --socket {socket} --json key surface=bar-HEADLESS-1 key=Return
+clicker_tree: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+# Space with ctrl is no click.
+space_ctrl: inspect --socket {socket} --json key surface=bar-HEADLESS-1 key=space mods=ctrl
+# Space is a click too.
+space_click: inspect --socket {socket} --json key surface=bar-HEADLESS-1 key=space
+# A mouse click on `clicker` moves the focus there but does not show it; Return then clicks it and shows the focus.
+click_clicker: inspect --socket {socket} --json click surface=bar-HEADLESS-1 node=#clicker
+clicker_hidden_tree: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+return_shown: inspect --socket {socket} --json key surface=bar-HEADLESS-1 key=Return
+clicker_shown_tree: inspect --socket {socket} --json tree surface=bar-HEADLESS-1

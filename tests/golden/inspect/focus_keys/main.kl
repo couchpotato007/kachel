@@ -1,0 +1,36 @@
+import "kachel/shell"
+import "kachel/palette" as p
+
+-- Keys that activate (ADR 0101, #251): a Tab that an `on_key` takes stays, a Tab that none takes moves on, Return and Space click
+-- the focused stop, and a Return that an `on_key` takes does not click. Each handler records what it saw in `last`.
+component Bar({output})
+  state last = ""
+  Column { padding = 4px, gap = 4px,
+    Text { id = "plain", text = "plain", padding = 4px, on_click = fn() last = "plain" end },
+    Text { id = "taker", text = "taker", padding = 4px,
+      on_key = fn(k)
+        if k.name == "Tab" then
+          last = "taker-tab"
+          true
+        else
+          false
+        end
+      end },
+    Text { id = "returner", text = "returner", padding = 4px, on_click = fn() last = "returner-click" end,
+      on_key = fn(k)
+        if k.name == "Return" then
+          last = "returner-key"
+          true
+        else
+          false
+        end
+      end },
+    Text { id = "clicker", text = "clicker", padding = 4px, on_click = fn() last = "clicker" end,
+      focused = { paint = [Fill(p.slate_500)] } },
+    Text { id = "shown", text = "last: {last}", padding = 4px },
+  }
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 60px}, Bar {output = "HEADLESS-1"})
+end

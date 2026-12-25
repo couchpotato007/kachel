@@ -1084,6 +1084,8 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
     /// keysym name (`Escape`, `Down`, `a`); `text` is what the key produces (default empty); `mods` is a comma list of `ctrl`,
     /// `alt`, `shift` and `super` (E0033 for another name). The result is the path of the node that handled the key (null when
     /// none did), the path of the focused node (null for the surface root), and the popup or panel that an `Escape` dismissed.
+    /// A Tab that a handler may take is answered by the program first, so `focused` is the focus after it. `clicked` is the
+    /// path of the node whose `on_click` an Enter or a Space ran, when one did (#251).
     fn key(&mut self, params: &Json) -> Result<Json, RpcError> {
         self.check_revision(params)?;
         let surface = str_param(params, "surface")?;
@@ -1114,7 +1116,20 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             }
         }
         let (done, delivered) = self.input(surface, Input::Key(press))?;
-        let mut reply = json!({"handled_by": delivered.taken_by, "focused": done.focused});
+        // A Tab that waits for the program (#251): the program answers it now, and the focus is the one after its answer.
+        let focused = if done.tab {
+            self.settle_and_commit();
+            let Answer::Focused(focused) = self.ask(Question::Focused { surface: surface.to_string() }) else {
+                unreachable!("the question asks for the focus");
+            };
+            focused
+        } else {
+            done.focused
+        };
+        let mut reply = json!({"handled_by": delivered.taken_by, "focused": focused});
+        if let Some(path) = delivered.clicked {
+            reply["clicked"] = json!(path);
+        }
         if let Some(name) = done.escape.filter(|_| delivered.escaped) {
             reply["dismissed"] = json!(name);
         }
