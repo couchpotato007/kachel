@@ -1,6 +1,6 @@
 # 0053: Hot reload on the JIT (M3-21, #71)
 
-Date: 2026-12-20 · Status: accepted (proposed by Claude, accepted by the user 2026-12-20)
+Date: 2026-12-20 · Status: accepted (proposed by Claude, accepted by the user 2026-12-20). Reload time: ADR 0097
 
 ## Context
 ADR 0034 (amended) and ADR 0035 point 10 ask for: state handed to the next generation by value, closures and regexes

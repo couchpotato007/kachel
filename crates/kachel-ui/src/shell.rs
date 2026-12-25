@@ -246,7 +246,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
     }
 
     /// Installs the memory release (ADR 0058): `f` runs once when `run` has started `main`, before its loop, and once more
-    /// after the first frame that is presented. Never more often.
+    /// after the first frame that is presented. Never more often. After a reload it runs after the first frame only.
     pub fn after_main_starts(&mut self, f: impl FnMut() + 'static) {
         self.release_memory = Some(Box::new(f));
     }
@@ -258,7 +258,10 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
     pub fn run(&mut self, main: FnId) -> Result<Vec<Panic>, Panic> {
         self.render.attach(self.tree.runtime());
         self.tree.runtime().start_main(main)?;
-        self.release_memory();
+        // A reload gives the memory back after its first frame only: before it, the user waits (ADR 0097).
+        if self.reload.started.is_none() {
+            self.release_memory();
+        }
         if let Some(started) = self.reload.started.take() {
             self.reload.ms = Some(u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX));
         }

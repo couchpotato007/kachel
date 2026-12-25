@@ -1160,7 +1160,7 @@ end
 ";
     let p = program("reached", src);
     let shader = only(&p);
-    let mono = monomorphize_shader(&p, shader.function, &shader.callee);
+    let mono = monomorphize_shader(&p, shader.function, &shader.callee, crate::mono::dynamic_functions(&p));
     let names: Vec<&str> = mono.instances.iter().map(|i| i.func.name.as_str()).collect();
     assert_eq!(names.len(), 2, "the shader and `half`: {names:?}");
     let text = generate(&p, &shader).expect("the subset holds");

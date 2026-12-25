@@ -6,14 +6,14 @@ use serde::Serialize;
 use std::ops::Range;
 
 /// A position in a source file. `line` and `col` are 1-based; `col` counts Unicode scalar values.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Hash)]
 pub struct Pos {
     pub line: usize,
     pub col: usize,
 }
 
 /// A span in a source file. `end` is exclusive.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Hash)]
 pub struct Span {
     pub start: Pos,
     pub end: Pos,
@@ -26,6 +26,31 @@ pub fn pos_at(source: &str, byte_offset: usize) -> Pos {
     let line = before.matches('\n').count() + 1;
     let col = source[line_start..byte_offset].chars().count() + 1;
     Pos { line, col }
+}
+
+/// The starts of the lines of a text: many positions of one text without a scan from its start for each (ADR 0097).
+pub struct Lines<'a> {
+    source: &'a str,
+    starts: Vec<usize>,
+}
+
+impl<'a> Lines<'a> {
+    pub fn new(source: &'a str) -> Lines<'a> {
+        let starts = std::iter::once(0).chain(source.match_indices('\n').map(|(at, _)| at + 1)).collect();
+        Lines { source, starts }
+    }
+
+    /// The same as `pos_at` of the text.
+    pub fn pos_at(&self, byte_offset: usize) -> Pos {
+        let line = self.starts.partition_point(|start| *start <= byte_offset);
+        let col = self.source[self.starts[line - 1]..byte_offset].chars().count() + 1;
+        Pos { line, col }
+    }
+
+    /// The same as `span_of` of the text.
+    pub fn span_of(&self, byte_range: Range<usize>) -> Span {
+        Span { start: self.pos_at(byte_range.start), end: self.pos_at(byte_range.end) }
+    }
 }
 
 /// The span of a byte range in `source`.
@@ -326,5 +351,22 @@ mod span_tests {
     #[test]
     fn empty_source_has_span_one_one_to_one_one() {
         assert_eq!(span_of("", 0..0), Span { start: Pos { line: 1, col: 1 }, end: Pos { line: 1, col: 1 } });
+    }
+}
+
+#[cfg(test)]
+mod lines_tests {
+    use super::*;
+
+    #[test]
+    fn the_line_index_gives_the_positions_of_the_text() {
+        for source in ["", "\n", "a", "let ä = \"ö\"\n\n  b\n", "one\ntwo", "\n\nx\n"] {
+            let lines = Lines::new(source);
+            let offsets: Vec<usize> = (0..=source.len()).filter(|at| source.is_char_boundary(*at)).collect();
+            for &at in &offsets {
+                assert_eq!(lines.pos_at(at), pos_at(source, at), "{source:?} at {at}");
+                assert_eq!(lines.span_of(at..source.len()), span_of(source, at..source.len()), "{source:?} from {at}");
+            }
+        }
     }
 }

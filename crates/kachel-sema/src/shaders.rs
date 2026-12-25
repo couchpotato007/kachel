@@ -26,6 +26,8 @@ pub(crate) enum FileFail {
 /// The shader files of one analysis, by the path as written in `Shader(PATH)`.
 #[derive(Default)]
 pub(crate) struct ShaderFiles {
+    /// Whether a file was asked for since this was last cleared: the package that asked is checked every time.
+    pub used: bool,
     /// The result of each file and use, read at its first call.
     results: BTreeMap<(String, Use), Result<Arc<Compiled>, FileFail>>,
     /// The diagnostics of the `.wgsl` files (E0337, E0340), one per file.
@@ -45,6 +47,7 @@ impl ShaderFiles {
         path: &str,
         use_: Use,
     ) -> Result<Arc<Compiled>, FileFail> {
+        self.used = true;
         let key = (path.to_string(), use_);
         if let Some(done) = self.results.get(&key) {
             return done.clone();

@@ -16,7 +16,7 @@ use kachel_ir::{
 use kachel_sema::complete::Completion;
 use kachel_sema::query::{self, Definition, FileRef, Query, Reference, Symbol, TypeAt};
 use kachel_sema::rename::RenameEdit;
-use kachel_sema::{analyze_std, analyze_with, Analysis, Arg, Overlay, Policy};
+use kachel_sema::{analyze_again, analyze_std, analyze_with, Analysis, Arg, Overlay, Policy};
 use kachel_ui::{Carry, Check, Headless, NoDisplay, Render, RenderSettings, Shell, SurfaceBackend, SurfaceView};
 use kachel_wayland::{BackendError, WaylandBackend};
 use serde::Serialize;
@@ -25,6 +25,7 @@ use std::fs;
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::rc::Rc;
 use std::time::Instant;
 
 mod bench;
@@ -683,7 +684,8 @@ fn lower_path(path: &str, fonts: Policy) -> Result<Program, Box<Diagnostic>> {
     let args = arguments(&[path], &mut report);
     let mut analysis = analyze_with(&args, fonts).map_err(|e| Box::new(driver_error("E0001", e.to_string(), path)))?;
     // The shader functions are made shaders here too (ADR 0083, M8-07): a refused one stops the run.
-    kachel_ir::lower_with_shaders(&mut analysis).map_err(|refusals| Box::new(refusal_diagnostic(&refusals[0])))
+    kachel_ir::lower_with_shaders(&mut analysis, &mut Default::default())
+        .map_err(|refusals| Box::new(refusal_diagnostic(&refusals[0])))
 }
 
 /// What one backend captured of a shell run, as `Captured`: the callback panics as `kachel run` writes them, with its exit
@@ -809,13 +811,18 @@ fn project_root(path: &str) -> PathBuf {
     }
 }
 
+/// What the check of a reload keeps for the next one (ADR 0097): the checked packages and the checked shader functions.
+type Checked = (kachel_sema::Cache, kachel_ir::CheckedShaders);
+
 /// The check of a project on a hot reload (ADR 0034): the analysis of `kachel run`, and the program when it has no errors
-/// and a `main`. Its report holds the diagnostics of the check.
-fn reload_check(path: String, fonts: Policy) -> Check {
+/// and a `main`. Its report holds the diagnostics of the check. `kept` holds the checked packages from one reload to the
+/// next (ADR 0097).
+fn reload_check(path: String, fonts: Policy, kept: Rc<RefCell<Checked>>) -> Check {
     Box::new(move || {
         let mut report = Report { diagnostics: Vec::new(), files_checked: 0 };
         let args = arguments(&[path.as_str()], &mut report);
-        let mut analysis = match analyze_with(&args, fonts) {
+        let checked = analyze_again(&args, fonts, &Overlay::default(), &mut kept.borrow_mut().0);
+        let mut analysis = match checked {
             Ok(analysis) => analysis,
             Err(e) => {
                 report.diagnostics.push(driver_error("E0001", e.to_string(), &path));
@@ -827,7 +834,7 @@ fn reload_check(path: String, fonts: Policy) -> Check {
         if report.has_errors() {
             return Err(report);
         }
-        let program = match kachel_ir::lower_with_shaders(&mut analysis) {
+        let program = match kachel_ir::lower_with_shaders(&mut analysis, &mut kept.borrow_mut().1) {
             Ok(program) => program,
             Err(refusals) => {
                 report.diagnostics.extend(refusals.iter().map(refusal_diagnostic));
@@ -871,9 +878,11 @@ fn run_shell<B: SurfaceBackend>(
     let mut refused = 0;
     // The compiled code lives across the generations (ADR 0053, point 5): a reload compiles only what the cache lacks.
     let mut cache = kachel_jit::JitCache::default();
+    // Empty until the first reload, so a shell that is never edited does not pay for it (ADR 0097).
+    let checked = Rc::new(RefCell::new(Checked::default()));
     loop {
         let main = program.main.expect("a checked program has a main");
-        match run_generation(&program, main, out, run, carry.take(), fakes, render, engine, &mut cache) {
+        match run_generation(&program, main, out, run, carry.take(), fakes, render, engine, &mut cache, &checked) {
             Generation::Done(RunEnd::Done(last, count)) => {
                 panics.extend(last);
                 return RunEnd::Done(panics, refused + count);
@@ -926,6 +935,7 @@ fn run_generation<B: SurfaceBackend>(
     render: Render<B>,
     engine: Backend,
     cache: &mut kachel_jit::JitCache,
+    checked: &Rc<RefCell<Checked>>,
 ) -> Generation<B> {
     // The code of the session runs on the engine of `--backend` (ADR 0049): the JIT compiles `main` and the components,
     // which are the entries of the session (its event handlers are closures of these functions).
@@ -982,6 +992,7 @@ fn run_generation<B: SurfaceBackend>(
             reload_check(
                 run.project.clone(),
                 font_policy(run.headless, !matches!(run.snapshot, Snapshot::None), !run.fake_args.is_empty()),
+                Rc::clone(checked),
             ),
         );
     }

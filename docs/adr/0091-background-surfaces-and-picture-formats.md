@@ -105,6 +105,5 @@ On the user's niri with a real GPU (2026-12-24, three runs each, which differ by
 | CPU idle | 0.0 % | 0.0 % | |
 | CPU during ten changes in a row | | 17 % | |
 
-**Open question:** the example misses the goal of ADR 0053 (a reload under 100 ms). `kachel check` takes 100 ms for it instead of 42 ms;
-the example has 986 lines instead of 321, and a profile shows no single expensive place. Checking only the changed packages again would be
-the way; it is not part of M10.
+**Closed by ADR 0097 (#233):** the example missed the goal of ADR 0053 (a reload under 100 ms). It now takes 51 to 66 ms for an edit
+within a line.

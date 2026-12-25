@@ -8,11 +8,12 @@
 //! expression (E0346).
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use kachel_shader::Use;
 use kachel_std::{FloatOp, MathOp, Native};
 
-use crate::mono::{monomorphize_shader, MonoProgram};
+use crate::mono::{dynamic_functions, monomorphize_shader, Dynamic, MonoProgram};
 use crate::{BinOp, Builtin, EnumDef, Expr, ExprKind, FnId, Literal, MatchPat, PathStep, Program, Stmt, Ty};
 use kachel_diag::Span;
 
@@ -84,7 +85,11 @@ fn finish(shader: &ShaderFunction, refusals: Vec<Refusal>) -> Vec<Refusal> {
 /// The WGSL of one shader function, or the refusals that stop it. The text holds what `kachel-shader` does not append:
 /// the structs, the functions and the entry `paint`.
 pub fn generate(program: &Program, shader: &ShaderFunction) -> Result<String, Vec<Refusal>> {
-    let mono = monomorphize_shader(program, shader.function, &shader.callee);
+    generate_with(program, shader, dynamic_functions(program))
+}
+
+fn generate_with(program: &Program, shader: &ShaderFunction, dynamic: Dynamic) -> Result<String, Vec<Refusal>> {
+    let mono = monomorphize_shader(program, shader.function, &shader.callee, dynamic);
     let Some(&(_, root)) = mono.entries.iter().find(|(f, _)| *f == shader.function) else {
         return Err(Vec::new());
     };
@@ -1367,13 +1372,17 @@ pub fn check(text: &str, shader: &ShaderFunction, program: &Program) -> Result<k
 /// refusals are returned (E0346 for the subset, E0026 for WGSL that naga refuses). A program without shader functions
 /// is not lowered here.
 pub fn attach_shader_functions(analysis: &mut kachel_sema::Analysis) -> Vec<Refusal> {
-    attach(analysis).0
+    attach(analysis, &mut CheckedShaders::default()).0
 }
 
 /// `attach_shader_functions` and `lower` in one, for a caller that needs both on one thread (a reload): the program is
 /// lowered once (#198). The program has errors if there are refusals, and is not to be run.
-pub fn lower_with_shaders(analysis: &mut kachel_sema::Analysis) -> Result<Program, Vec<Refusal>> {
-    let (refusals, lowered) = attach(analysis);
+/// A shader whose WGSL `kept` holds is not checked again (ADR 0097).
+pub fn lower_with_shaders(
+    analysis: &mut kachel_sema::Analysis,
+    kept: &mut CheckedShaders,
+) -> Result<Program, Vec<Refusal>> {
+    let (refusals, lowered) = attach(analysis, kept);
     if !refusals.is_empty() {
         return Err(refusals);
     }
@@ -1385,8 +1394,14 @@ pub fn lower_with_shaders(analysis: &mut kachel_sema::Analysis) -> Result<Progra
     Ok(program)
 }
 
+/// The shader functions that passed in the last round, by their WGSL and use (ADR 0097).
+#[derive(Default)]
+pub struct CheckedShaders {
+    kept: BTreeMap<(String, kachel_shader::Use), Arc<kachel_shader::Compiled>>,
+}
+
 /// The refusals, and the program if it was lowered for them: with the shaders it had before.
-fn attach(analysis: &mut kachel_sema::Analysis) -> (Vec<Refusal>, Option<Program>) {
+fn attach(analysis: &mut kachel_sema::Analysis, kept: &mut CheckedShaders) -> (Vec<Refusal>, Option<Program>) {
     // A program that did not check is not lowered: its names may not resolve (the commands still report its errors).
     if analysis.diagnostics.iter().any(|d| d.severity == kachel_diag::Severity::Error) {
         return (Vec::new(), None);
@@ -1397,12 +1412,18 @@ fn attach(analysis: &mut kachel_sema::Analysis) -> (Vec<Refusal>, Option<Program
     }
     let program = crate::lower(analysis);
     let mut refusals: Vec<Refusal> = Vec::new();
+    let mut before = std::mem::take(&mut kept.kept);
+    let dynamic = dynamic_functions(&program);
     for shader in &program.shader_functions {
-        let found = match generate(&program, shader) {
+        let found = match generate_with(&program, shader, dynamic.clone()) {
             Err(list) => list,
-            Ok(text) => match check(&text, shader, &program) {
+            Ok(text) => match before
+                .remove(&(text.clone(), shader.use_))
+                .map_or_else(|| check(&text, shader, &program).map(Arc::new), Ok)
+            {
                 Ok(compiled) => {
-                    analysis.shaders.insert((shader.name.clone(), shader.use_), std::sync::Arc::new(compiled));
+                    analysis.shaders.insert((shader.name.clone(), shader.use_), Arc::clone(&compiled));
+                    kept.kept.insert((text, shader.use_), compiled);
                     continue;
                 }
                 Err(refused) => vec![refused],

@@ -17,7 +17,7 @@ use kachel_diag::Span;
 use kachel_ir::services::ServiceHost;
 use kachel_ir::signal::Host;
 use kachel_ir::{Evaluator, FnId, MonoProgram, Owned, Panic, Program, SessionState, Ty};
-use keys::{closure_word, instance_keys};
+use keys::closure_word;
 use lower::{CachedFn, Entry};
 use runtime::{JitCtx, Tables};
 use std::cell::RefCell;
@@ -178,13 +178,9 @@ pub struct Compiled {
     functions: HashMap<u64, FnId>,
 }
 
-/// The program function of each instance of `mono`, by the closure word of its key.
-fn closure_functions(mono: &MonoProgram) -> HashMap<u64, FnId> {
-    mono.instances
-        .iter()
-        .zip(instance_keys(mono))
-        .map(|(instance, key)| (closure_word(key), instance.function))
-        .collect()
+/// The program function of each instance of `mono`, by the closure word of its key (`keys`, by instance).
+fn closure_functions(mono: &MonoProgram, keys: &[u64]) -> HashMap<u64, FnId> {
+    mono.instances.iter().zip(keys).map(|(instance, key)| (closure_word(*key), instance.function)).collect()
 }
 
 /// The compiled code that outlives one compilation (ADR 0044, Part B): the code of each instance by its key, the tables
@@ -269,7 +265,7 @@ impl Compiled {
             instance_shims: product.instance_shims,
             plus_one: std::env::var("KACHEL_JIT_FAULT").is_ok_and(|fault| fault == "print_plus_one"),
             enums: mono.enums.clone(),
-            functions: closure_functions(mono),
+            functions: closure_functions(mono, &product.keys),
         })
     }
 
