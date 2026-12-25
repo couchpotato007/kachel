@@ -41,8 +41,6 @@ const ENVIRONMENT_ONLY: &[(&str, &str)] = &[
     ("W0012", "crates/kachel-jit/src/lower.rs"),
     // The perf map cannot be written when `/tmp` is not writable or the disk is full.
     ("W0013", "crates/kachel-jit/src/lower.rs"),
-    // The backend refuses a popup: only a Wayland compositor without xdg_wm_base does (#119), and the headless one opens them all.
-    ("W0014", "crates/kachel-ui/src/render_side.rs"),
     // Only a shell on a display refuses to resize a window (ADR 0099): the headless backend resizes them all.
     ("E0042", "crates/kachel-ui/src/inspect.rs"),
 ];

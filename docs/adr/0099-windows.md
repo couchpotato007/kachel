@@ -52,6 +52,18 @@ per part, with several programs in a project, shared state between them and supe
   moved to another output is drawn again at that output's scale.
 - **A compositor without `xdg_wm_base`** shows no window: W0014, as for a popup.
 
+### Settled in #249 (proposed by Claude, for review)
+- **`shell.window(element)`** opens a *host*: the tree of the element, laid out but never shown. The backend does not know it. In the
+  scene it is `host-N` with `kind` `host`, without size and frames, so that an agent sees the state that opens the windows.
+- **Its windows have no output** (`output` is null) and start at scale 1 until the compositor names another scale. A popup outside a
+  window, and a panel, are refused with W0014: there is nothing to place them on.
+- **It counts as an open surface**, so the run goes on without a window and without an output, as the present rule says for a bar. In
+  `shell.each_output` it closes with the output, as everything opened there.
+- **Across a hot reload** a window is found again below the same bar or host by its app id and its place in the tree, then by the app id
+  alone (an edit moved it), then by the place alone (an edit changed the app id). It keeps its surface, size, name and keyboard focus. The
+  others are closed after the first frame of their bar or host, which says what the new program renders.
+- **A window that is out of sight** takes no frame. The reload does not wait for it, so the inspector goes on answering.
+
 ## Alternatives
 - **A thread per window:** helps against a handler that hangs, but reference counts are not atomic (ADR 0004), and a crash still ends all.
 - **A process per window or part:** contains crashes too. It needs a second program, state shared as data, supervision, and a GPU connection

@@ -315,6 +315,46 @@ component Notes()
 end
 ```
 
+A window that is not part of a bar goes into `main` with `shell.window`. Its element has no surface of its own and belongs to no
+output: a package `state` opens and closes the windows that it renders, and any bar can change that state.
+
+```kachel check
+import "kachel/shell"
+
+state open = false
+
+component Bar({output})
+  Row { Text { text = "settings", on_click = fn() open = true end } }
+end
+
+component Windows()
+  Column {
+    if open then
+      Window { title = "Settings", width = 480px, height = 320px, on_close = fn() open = false end,
+        Text { text = "one window, whichever bar opened it" },
+      },
+    end,
+  }
+end
+
+pub fn main()
+  shell.window(Windows {})
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 30px}, Bar { output = o.name }) end)
+end
+```
+
+| | `Window` in a bar | `Window` in `shell.window` |
+|---|---|---|
+| The state that opens it | the component's own | a package `state` |
+| A click on each of two bars | opens two windows | opens one |
+| The output goes away | the window closes with the bar | the window stays, also without any output |
+
+What `shell.window` renders outside a `Window` is not shown, and neither is a popup there or a panel in one of its windows (W0014).
+The element keeps the run going as a bar does, also while no window is open. Call it in `main`: in `each_output` its windows would
+close with the output.
+
+- A hot reload keeps an open window: its surface, its size, its name and its state. The new program's window with the same `app_id`
+  takes it over, the one at the same place in the tree first. A window that the new program does not render closes.
 - `on_close` (`fn()`) is required (E0305): it runs when the compositor asks the window to close (its key, a close button), and
   nothing else happens. The window goes when the program no longer renders it, so a handler that changes no state keeps it open.
 - `title` is what the compositor shows (empty by default), `app_id` what its window rules match (`kachel` by default). A change of
@@ -329,7 +369,8 @@ end
 - A window is part of the shell's program: a panic in a handler is undone and reported as everywhere, but a handler that never
   returns stops the bar too.
 - Each window is named `window-N`, counted from 1 per run. Its scene has `kind` `window`, `parent`, `output`, `title`, `app_id`
-  and `min_size`, and no position, which a compositor tells nobody. The inspector's `window` asks it to close and resizes it.
+  and `min_size`; the parent of a window of `shell.window` is its element, `host-N` with `kind` `host`, and its `output` is null. It
+  has no position, which a compositor tells nobody. The inspector's `window` asks it to close and resizes it.
 - On Wayland it is an `xdg_toplevel`. niri and sway tile it like any window: to have it float at its first size, match its app id in a
   window rule (niri: `window-rule { match app-id="^my-shell.notes$"; open-floating true }`).
 

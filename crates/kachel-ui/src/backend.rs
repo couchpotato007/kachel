@@ -31,9 +31,9 @@ pub struct SurfaceDesc {
 }
 
 impl SurfaceDesc {
-    /// Whether the surface is a bar or a background: no popup, panel or window.
+    /// Whether the surface is a bar or a background: no popup, panel or window, and not the element of `shell.window`.
     pub fn is_bar(&self) -> bool {
-        self.popup.is_none() && self.panel.is_none() && self.window.is_none()
+        self.anchor != Anchor::Nowhere && self.popup.is_none() && self.panel.is_none() && self.window.is_none()
     }
 }
 
@@ -125,6 +125,10 @@ pub enum BackendEvent {
 pub trait SurfaceBackend {
     /// Opens a surface and returns its id. An error is shown and the surface is not opened.
     fn open(&mut self, desc: &SurfaceDesc) -> Result<SurfaceId, String>;
+    /// Whether the backend shows surfaces at all: the element of `shell.window` is asked for before its first window (ADR 0099).
+    fn shows(&self) -> Result<(), String> {
+        Ok(())
+    }
     /// What a bar is drawn on, where it paints nothing or something translucent: opaque black, as `kachel render` does
     /// it, or nothing, when a compositor puts the surface over what is behind it (ADR 0091).
     fn bar_ground(&self) -> [u8; 4] {
@@ -205,6 +209,12 @@ impl SurfaceBackend for NoDisplay {
     fn open(&mut self, _desc: &SurfaceDesc) -> Result<SurfaceId, String> {
         Err("there is no Wayland display (WAYLAND_DISPLAY is not set): the bar is not opened; \
              `kachel run` shows bars on $WAYLAND_DISPLAY, `--headless` renders them offscreen"
+            .into())
+    }
+
+    fn shows(&self) -> Result<(), String> {
+        Err("there is no Wayland display (WAYLAND_DISPLAY is not set): the windows of `shell.window` are not opened; \
+             `kachel run` shows them on $WAYLAND_DISPLAY, `--headless` renders them offscreen"
             .into())
     }
 

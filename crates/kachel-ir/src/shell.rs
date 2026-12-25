@@ -8,7 +8,7 @@ use crate::event::Sched;
 use crate::signal::NodeId;
 use crate::Owned;
 
-/// The edge a surface is anchored to: the prelude enum `Anchor` (SPEC 10.6), or all edges for a background (ADR 0091).
+/// The edge a surface is anchored to: the prelude enum `Anchor` (SPEC 10.6), all edges for a background (ADR 0091), or nowhere.
 /// Left and Right come with vertical bars.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Anchor {
@@ -16,16 +16,19 @@ pub enum Anchor {
     Bottom,
     /// A background: it covers its output, behind the windows and the bars.
     All,
+    /// The element of `shell.window` (ADR 0099): it has no surface of its own and is on no output, but its windows have one.
+    Nowhere,
 }
 
 impl Anchor {
-    /// The anchor of a tag of `bar_raw`: a variant of the prelude enum `Anchor` in declaration order, or 2 for a
-    /// background.
+    /// The anchor of a tag of `bar_raw`: a variant of the prelude enum `Anchor` in declaration order, 2 for a
+    /// background, or 3 for the element of `shell.window`.
     pub(crate) fn from_tag(tag: usize) -> Anchor {
         match tag {
             0 => Anchor::Top,
             1 => Anchor::Bottom,
-            _ => Anchor::All,
+            2 => Anchor::All,
+            _ => Anchor::Nowhere,
         }
     }
 
@@ -34,6 +37,7 @@ impl Anchor {
         match self {
             Anchor::Top | Anchor::Bottom => ("shell.bar", "bar"),
             Anchor::All => ("shell.background", "background"),
+            Anchor::Nowhere => ("shell.window", "window"),
         }
     }
 }
@@ -112,17 +116,20 @@ impl Sched {
     /// `shell.bar` and `shell.background`: asks for a surface on `output`, anchored to `anchor`, and `height` logical
     /// pixels tall if it is a bar. A second background of an output gives W0020 and no surface. A height below 1px
     /// gives W0009 and no surface, and so does an output that niri does not list (W0007). Without a UI to take surfaces
-    /// it gives E0016 (W0008 before ADR 0032). Returns whether it was queued.
+    /// it gives E0016 (W0008 before ADR 0032). The element of `shell.window` (`Nowhere`) needs no output. Returns whether it was queued.
     pub(crate) fn open_surface(&mut self, output: &str, anchor: Anchor, height: f64, root: Owned) -> bool {
         let (function, kind) = anchor.names();
-        if anchor != Anchor::All && height < 1.0 {
+        if matches!(anchor, Anchor::Top | Anchor::Bottom) && height < 1.0 {
             crate::logged_eprintln!(
                 "warning[W0009]: shell.bar: height {height}px is less than 1px; the bar is not opened"
             );
             return false;
         }
         self.niri_start();
-        let Some((width, output_height, scale)) = self.niri.output_geometry(output) else {
+        // An element without a surface counts as one logical pixel: only its windows are shown (ADR 0099).
+        let geometry =
+            if anchor == Anchor::Nowhere { Some((1.0, 1.0, 1.0)) } else { self.niri.output_geometry(output) };
+        let Some((width, output_height, scale)) = geometry else {
             let known = self.niri.output_names().join(", ");
             crate::logged_eprintln!(
                 "warning[W0007]: {function}: there is no output `{output}` (outputs: {known}); the {kind} is not opened"
@@ -135,7 +142,7 @@ impl Sched {
             );
             return false;
         }
-        let height = if anchor == Anchor::All { output_height } else { height };
+        let height = if matches!(anchor, Anchor::All | Anchor::Nowhere) { output_height } else { height };
         if anchor == Anchor::All && self.surfaces.open.iter().any(|o| o.anchor == anchor && o.output == output) {
             crate::logged_eprintln!(
                 "warning[W0020]: shell.background: the output `{output}` has a background already; the second one is not opened"

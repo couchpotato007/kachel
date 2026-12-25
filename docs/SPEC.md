@@ -436,7 +436,8 @@ without a compositor or host access (ADR 0038).
 ### 10.6 The shell as a project
 A shell is an ordinary Kachel project whose `pub fn main()` opens surfaces, e.g.
 `shell.bar({output = o, anchor = Top, height = 30px}, Bar {})`. `shell.background({output = o}, Root {})` opens a surface
-behind all windows of an output that covers it, with any element as its root (ADR 0091). It runs with
+behind all windows of an output that covers it, with any element as its root (ADR 0091). `shell.window(Root {})` shows the
+`Window`s that an element renders by package state; they belong to no output (ADR 0099). It runs with
 `kachel run ~/.config/kachel`. Hot reload
 watches the project: on a change the project is checked again; with errors the running version stays and the
 diagnostics are reported; otherwise the tree is rebuilt, and a component keeps its `state` if its position in the
@@ -613,7 +614,8 @@ and a golden test.
   10.7: an ordinary window of the compositor, open while it is rendered. `on_close` (`fn()`) is required and runs when the
   compositor asks the window to close; nothing else happens then. `width` and `height` are its first size (the size of the
   content without them), and the compositor has the last word on its size. The scene of a window carries `kind` `window`,
-  `parent`, `output`, `title`, `app_id` and `min_size`.
+  `parent`, `output`, `title`, `app_id` and `min_size`. `shell.window` (#249) holds windows that belong to no output; its element
+  is `host-N` with `kind` `host` in the scene. An open window keeps its surface, size and state across a hot reload.
 - M5 (ADR 0070, #113): shadows and linear gradients, mixed in premultiplied OKLab, are paint only. They are written as paints
   (section 10.7).
 - M5 (ADR 0068 amendment, #124): `KACHEL_REDUCED_MOTION=1` (read once when a shell or a render starts; any other value is off)

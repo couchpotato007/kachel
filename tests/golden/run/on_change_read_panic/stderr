@@ -1,5 +1,5 @@
 panic[E0505]: read failed
   at broken (main.kl:5:3)
   at kachel/shell.on_change_raw (:1:1)
-  at kachel/shell.on_change (kachel/shell/shell.kl:46:3)
+  at kachel/shell.on_change (kachel/shell/shell.kl:54:3)
   at main (main.kl:9:3)

@@ -107,7 +107,7 @@ impl Open {
         let shown = match self.kind {
             SurfaceKind::Popup { .. } => self.grabs(),
             SurfaceKind::Panel { .. } => true,
-            SurfaceKind::Bar | SurfaceKind::Window { .. } => false,
+            SurfaceKind::Bar | SurfaceKind::Host | SurfaceKind::Window { .. } => false,
         };
         (shown && self.dismissing.is_none()).then_some(root)
     }

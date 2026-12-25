@@ -25,6 +25,7 @@ use crate::message::{
 };
 use crate::motion::FRAME_MS;
 use crate::reload::{Carry, Check, Reload, QUIET_MS};
+use crate::render_side::SurfaceKind;
 use crate::{scene, Tree};
 
 /// One open bar as the snapshot of a run shows it (ADR 0030): its name, its output, the number of frames rendered for
@@ -337,6 +338,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         let shown = self.shown(true)?;
         Ok(shown
             .into_iter()
+            .filter(|surface| surface.kind != SurfaceKind::Host)
             .filter_map(|mut surface| {
                 let frame = surface.frame.take()?;
                 let scene = self.scene_of(&surface);

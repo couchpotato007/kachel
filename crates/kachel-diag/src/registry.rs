@@ -2931,7 +2931,8 @@ W0014: the backend cannot open a surface
 A `Popup` (#118), a `Panel` (#120) and a `Window` (ADR 0099) are shown as surfaces of their own. The backend that presents the shell may refuse
 to open one: the Wayland backend refuses a popup or a window only when the compositor has no `xdg_wm_base` (#119; panels are
 layer surfaces there). The warning names the kind (`popup`, `panel` or `window`), its node and the reason, once for each one
-that the backend refuses while its node is in the tree. It is skipped, and its parent is not affected: the run goes on, and
+that the backend refuses while its node is in the tree. The element of `shell.window` has no surface and no output, so a `Popup`
+in it is refused outside a `Window`, and a `Panel` everywhere. A refused one is skipped, and its parent is not affected: the run goes on, and
 the exit code is not changed. A refused popup, panel or window is not a refused bar (E0016).
 
 Wrong: a `Popup` in a shell that runs on a backend without popup surfaces.
@@ -2939,6 +2940,14 @@ Wrong: a `Popup` in a shell that runs on a backend without popup surfaces.
     shell.bar({output = \"DP-1\", anchor = Top, height = 30px}, Bar {})
 
 Corrected: on a backend that cannot show popups, use the headless backend, or keep the content in the bar.
+
+Wrong: a panel in `shell.window`, which has no output to place it on.
+
+    shell.window(Panel { position = TopRight, Text { text = \"hi\" } })
+
+Corrected: a panel in the bar of an output, or a window.
+
+    shell.window(Window { on_close = fn() end, Text { text = \"hi\" } })
 ",
     },
     CodeInfo {
