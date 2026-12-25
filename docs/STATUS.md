@@ -187,7 +187,8 @@ comes after Keep left the editor waiting. The user tested the whole list on niri
 M12 "Windows" was settled with the user in a grilling session (2026-12-25), spec issue #246. Decisions: ordinary windows in the process and
 on the program thread of the shell (ADR 0099); `Scroll` (ADR 0100); `TextField` and the focus by Tab (ADR 0101). Isolated parts and several
 programs were discussed and put off without a milestone (SPEC 14). "Daily shell" is now M13, "Complete shell" M14 (SPEC 13). The "Details"
-of the three ADRs are proposed by Claude, for review. Next: the tickets of #246.
+of the three ADRs are proposed by Claude, for review. Tickets #247-#257 (M12-01 to
+M12-11, milestone M12, native "blocked by" dependencies), integration branch `m12-windows`, strictly one after another. Next: #247.
 
 ## M1 and M2 done
 M2 "First bar" (spec issue #16, tickets #17–#32) is done and merged into `main` (PR #33, integration branch `m2-first-bar`;
