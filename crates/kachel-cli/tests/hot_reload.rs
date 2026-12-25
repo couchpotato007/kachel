@@ -663,6 +663,89 @@ fn a_bar_is_reused_across_a_reload(backend: &str) {
     assert!(shell.frames() > before, "the bar was reopened: its frame count went on from {before}");
 }
 
+/// Windows of a bar (`bar_body`) and of `shell.window` (`host_body`), in the column of a component each.
+fn windows_shell(bar_body: &str, host_body: &str) -> String {
+    let body = format!(
+        r#"component Counter({{label}})
+  state count = 0
+  Text {{ text = "{{label}} {{count}}" }}
+end
+
+component Bar()
+  Row {{ {bar_body} }}
+end
+
+component Host()
+  Column {{ {host_body} }}
+end
+"#
+    );
+    bar_in_main(&body, "  shell.window(Host {})\n", "Bar {}")
+}
+
+/// A window with the app id `id` and a `Counter`.
+fn counter_window(id: &str, label: &str) -> String {
+    format!(
+        "Window {{ title = \"{label}\", app_id = \"{id}\", width = 200px, height = 100px, on_close = fn() end, \
+         Counter {{ label = \"{label}\" }} }},"
+    )
+}
+
+fn a_window_keeps_its_surface_its_size_and_its_state_across_a_reload(backend: &str) {
+    let dir = scratch("window_reuse", backend);
+    let host = format!("{}{}", counter_window("notes", "notes"), counter_window("gone", "gone"));
+    let shell = Shell::start(&dir, &windows_shell(&counter_window("tools", "tools"), &host), backend);
+    let surfaces = || shell.call("tree", json!({}))["surfaces"].clone();
+    let named = |surfaces: &Json, app_id: &str| {
+        let all = surfaces.as_object().expect("the surfaces");
+        all.iter().find(|(_, scene)| scene["app_id"] == app_id).map(|(name, scene)| (name.clone(), scene.clone()))
+    };
+    let before = surfaces();
+    let (notes, _) = named(&before, "notes").expect("the window of `shell.window`");
+    let (tools, _) = named(&before, "tools").expect("the window of the bar");
+    assert!(named(&before, "gone").is_some(), "the second window of `shell.window`");
+    for (name, width) in [(&notes, 500), (&tools, 400)] {
+        shell.call("window", json!({"surface": name, "action": "resize", "width": width, "height": 300}));
+    }
+    shell.call("state.set", json!({"path": "Bar/Counter", "name": "count", "value": 2}));
+    let before = surfaces();
+    let frames = |scene: &Json| scene["frames"].as_u64().expect("the frames");
+
+    // The edit changes a text and a title, puts a node before each window, so its place in the tree is another one, and
+    // renders the second window no more.
+    let text = "Text { text = \"new\" },";
+    let bar = format!("{text}{}", counter_window("tools", "tools two"));
+    shell.reload_after(&windows_shell(&bar, &format!("{text}{}", counter_window("notes", "notes two"))));
+
+    let after = surfaces();
+    for (id, name, width) in [("notes", &notes, 500.0), ("tools", &tools, 400.0)] {
+        let (now, scene) = named(&after, id).unwrap_or_else(|| panic!("the window `{id}` stays: {after}"));
+        assert_eq!(&now, name, "the window keeps its name");
+        assert_eq!(scene["size"]["w"].as_f64(), Some(width), "the window `{id}` keeps its size");
+        assert_eq!(scene["title"], format!("{id} two"), "the window `{id}` shows the edit");
+        assert!(frames(&scene) > frames(&before[name]), "the window `{id}` keeps its surface: its frames go on");
+    }
+    assert!(named(&after, "gone").is_none(), "the window that is not rendered any more is closed: {after}");
+    assert_eq!(shell.state("Bar/Counter", "count"), json!(2), "the state in the window is kept");
+    let texts = shell.texts();
+    assert!(texts.contains(&"tools two 2".to_string()), "the state is shown: {texts:?}");
+
+    // A second reload with no change of the tree: each window is found by its place.
+    shell.reload_after(&windows_shell(&bar, &format!("{text}{}", counter_window("notes", "notes three"))));
+    let last = surfaces();
+    assert_eq!(last[&notes]["title"], "notes three");
+    assert_eq!(last[&notes]["size"]["w"].as_f64(), Some(500.0));
+
+    // The element of `shell.window` has no picture.
+    let refused = rpc(&shell.socket, "screenshot", json!({"surface": "host-1"})).expect("an answer").to_string();
+    assert!(refused.contains("has no picture"), "{refused}");
+
+    // Without `shell.window` its windows are closed.
+    shell.reload_after(&text_bar("one"));
+    let none = surfaces();
+    assert_eq!(none.as_object().expect("the surfaces").len(), 1, "only the bar is left: {none}");
+}
+
 fn a_state_survives_an_edit_elsewhere(backend: &str) {
     let dir = scratch("state_keeps", backend);
     let shell = Shell::start(&dir, &counter_bar("one", "state count = 0"), backend);
@@ -1610,6 +1693,7 @@ on_both_backends!(
     a_reload_to_no_surface_keeps_the_socket,
     no_reload_keeps_the_running_version,
     a_bar_is_reused_across_a_reload,
+    a_window_keeps_its_surface_its_size_and_its_state_across_a_reload,
     a_state_survives_an_edit_elsewhere,
     a_state_is_reset_when_its_type_changes,
     a_vector_state_survives_an_edit_elsewhere,

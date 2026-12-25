@@ -2175,3 +2175,106 @@ fn window_on(backend: &str) {
     drop(sway);
     let _ = fs::remove_dir_all(&base);
 }
+
+/// A bar per output, and a magenta window of `shell.window` (ADR 0099) that a package state holds open. `{TITLE}` is its title.
+const SHELL_WINDOW_SHELL: &str = r##"import "kachel/shell"
+
+state open = true
+
+component Bar({output})
+  Row { height = 30px, paint = [Fill(#000000)], Text { text = output } }
+end
+
+component Windows()
+  state typed = ""
+  Column {
+    if open then
+      Window { title = "{TITLE}", app_id = "kachel.test", width = 200px, height = 100px, paint = [Fill(#ff00ff)],
+        on_close = fn() open = false end,
+        on_key = fn(k)
+          typed = typed .. k.name
+          true
+        end,
+      },
+    end,
+  }
+end
+
+pub fn main()
+  shell.window(Windows {})
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 30px}, Bar {output = o.name}) end)
+end
+"##;
+
+#[test]
+fn a_window_of_the_shell_outlives_its_output_and_a_reload_on_sway() {
+    for tool in ["sway", "grim", "timeout", "wtype"] {
+        if !on_path(tool) {
+            eprintln!("skipped: `{tool}` is not on PATH; the Wayland test runs in the devshell (`nix develop`)");
+            return;
+        }
+    }
+    for backend in BACKENDS {
+        shell_window_on(backend);
+    }
+}
+
+/// The window of `SHELL_WINDOW_SHELL` on `backend`: a hot reload keeps the window of sway with its size, its keyboard focus and its
+/// state; and it stays when the outputs go, the last one included.
+fn shell_window_on(backend: &str) {
+    let base = std::env::temp_dir().join(format!("kachel-sway-{}-s{backend}", std::process::id()));
+    let sway = Sway::start(&base.join("run"));
+    let shell = base.join("main.kl");
+    fs::write(&shell, SHELL_WINDOW_SHELL.replace("{TITLE}", "one")).expect("the shell is written");
+    let (socket, kachel) = run_shell(&sway, &base, backend, &shell);
+    let shot = base.join("window.ppm");
+    wait_for("the window to map", || sway_window(&sway).is_some_and(|w| w["name"] == "one"));
+    let id = sway_window(&sway).expect("the window")["id"].clone();
+    let typed = |keys: &str| {
+        try_inspect(&socket, &["state.get", "path=Windows"]).is_some_and(|answer| answer["state"]["typed"] == keys)
+    };
+    sway.msg(&["[app_id=kachel.test] floating enable, resize set 400 300, focus"]);
+    wait_for("the window to have its new size", || scene_size(&socket, "window-1").is_some_and(|size| size.0 > 300));
+    let size = scene_size(&socket, "window-1");
+    type_keys(&sway, &["a"]);
+    wait_for("the window to get a", || typed("a"));
+
+    // A hot reload: the same window of sway has the new title, and the keys still go to it.
+    fs::write(&shell, SHELL_WINDOW_SHELL.replace("{TITLE}", "two")).expect("the edit is written");
+    wait_for("sway to show the new title", || sway_window(&sway).is_some_and(|w| w["name"] == "two"));
+    assert_eq!(sway_window(&sway).expect("the window")["id"], id, "the reload keeps the window");
+    wait_for("the window after the reload", || scene_size(&socket, "window-1") == size);
+    type_keys(&sway, &["b"]);
+    wait_for("the window to get b, with its state kept", || typed("ab"));
+
+    // The output the window is on goes, then the last one: the bars close, and the window stays.
+    sway.msg(&["create_output"]);
+    wait_for("the bar of the new output", || {
+        try_surfaces(&socket).is_some_and(|s| s.get("bar-HEADLESS-2").is_some_and(|bar| bar.get("root").is_some()))
+    });
+    sway.msg(&["[app_id=kachel.test] move to output HEADLESS-2"]);
+    for (name, bar) in [("HEADLESS-2", "bar-HEADLESS-2"), ("HEADLESS-1", "bar-HEADLESS-1")] {
+        sway.msg(&["output", name, "unplug"]);
+        wait_for("the bar to close with its output", || try_surfaces(&socket).is_some_and(|s| s.get(bar).is_none()));
+        assert!(surfaces(&socket).get("window-1").is_some(), "the window stays when {name} goes");
+    }
+
+    // A new output shows the same window again, and it draws.
+    sway.msg(&["create_output"]);
+    wait_for("the bar of the next output", || {
+        try_surfaces(&socket).is_some_and(|s| s.get("bar-HEADLESS-3").is_some_and(|bar| bar.get("root").is_some()))
+    });
+    assert_eq!(sway_window(&sway).expect("the window is still there")["id"], id, "it is the same window");
+    wait_for("the window to be drawn on the new output", || {
+        sway.grim("HEADLESS-3", "ppm", &shot);
+        let bytes = fs::read(&shot).expect("the screenshot is read");
+        let (width, height, data) = read_ppm(&bytes);
+        (0..height).any(|y| (0..width).any(|x| pixel(data, width, x, y) == MAGENTA))
+    });
+    sway.msg(&["[app_id=kachel.test] kill"]);
+    wait_for("the window to close", || sway_window(&sway).is_none());
+
+    drop(kachel);
+    drop(sway);
+    let _ = fs::remove_dir_all(&base);
+}

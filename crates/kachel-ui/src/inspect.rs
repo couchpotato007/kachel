@@ -387,8 +387,8 @@ fn keyboard_name(keyboard: Keyboard) -> &'static str {
     }
 }
 
-/// The `kind` of an open surface in `tree` (#118, #120, ADR 0099): `bar`, `background`, or `popup`, `panel` or `window` with
-/// the name of its `parent`. A popup and a panel have their `position`, a panel also its `output`, `keyboard` and
+/// The `kind` of an open surface in `tree` (#118, #120, ADR 0099): `bar`, `background`, `host` (the element of
+/// `shell.window`), or `popup`, `panel` or `window` with the name of its `parent`. A popup and a panel have their `position`, a panel also its `output`, `keyboard` and
 /// `exclusive_zone`, and a window its `output`, `title`, `app_id` and `min_size`.
 fn surface_kind(map: &mut Map<String, Json>, surface: &Shown, all: &[Shown]) {
     let name_of = |id: SurfaceId| all.iter().find(|other| other.id == id).map(|other| other.name.clone());
@@ -396,6 +396,13 @@ fn surface_kind(map: &mut Map<String, Json>, surface: &Shown, all: &[Shown]) {
         SurfaceKind::Bar => {
             let background = surface.desc.anchor == kachel_ir::Anchor::All;
             map.insert("kind".into(), json!(if background { "background" } else { "bar" }));
+        }
+        SurfaceKind::Host => {
+            // It is not shown, so it has no size and no frames of its own.
+            map.insert("kind".into(), json!("host"));
+            for key in ["size", "scale", "frames"] {
+                map.remove(key);
+            }
         }
         SurfaceKind::Popup { parent, position, .. } => {
             map.insert("kind".into(), json!("popup"));
@@ -421,7 +428,8 @@ fn surface_kind(map: &mut Map<String, Json>, surface: &Shown, all: &[Shown]) {
         SurfaceKind::Window { parent, .. } => {
             map.insert("kind".into(), json!("window"));
             map.insert("parent".into(), json!(name_of(*parent).unwrap_or_default()));
-            map.insert("output".into(), json!(surface.desc.output));
+            // A window of `shell.window` belongs to no output.
+            map.insert("output".into(), json!(Some(&surface.desc.output).filter(|output| !output.is_empty())));
             if let Some(window) = &surface.desc.window {
                 map.insert("title".into(), json!(window.title));
                 map.insert("app_id".into(), json!(window.app_id));

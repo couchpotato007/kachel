@@ -43,6 +43,8 @@ of `examples/bar`: its `cmd` starts the shell, its `steps` file runs one request
   `{"asked": true}`, or `false` for a window that is leaving already. Look at `tree` to see whether it closed.
   `window surface=NAME action=resize width=W height=H` gives it a size in whole logical pixels, also one below its smallest
   size, and the content is laid out in it. On a display the compositor decides the size, so `resize` is E0042 there.
+- The element of `shell.window` is `host-N` with `kind` `host`: its tree says which windows it renders. It is not shown itself, so it
+  has no `size` and no screenshot, and its windows have a null `output`.
 - A popup with a margin (an effect with a `margin`, ADR 0083): its surface entry has `margin`, the margin on each side (absent
   without one). The `x` and `y` of `click` and `pointer`, and the `bounds` of the tree, count from the content's corner: a
   point in the margin is negative or past the content's size, and a press there dismisses the popup.

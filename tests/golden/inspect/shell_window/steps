@@ -1,0 +1,22 @@
+# The bar opens the window through a package state. The host has the element of `shell.window`, and the window is below it.
+rest: inspect --socket {socket} --json tree
+open: inspect --socket {socket} click surface=bar-DP-1 node=#open
+opened: inspect --socket {socket} --json tree
+# The window has a size and a state of its own, which stay when its output goes.
+resize: inspect --socket {socket} window surface=window-2 action=resize width=320 height=240
+count: inspect --socket {socket} click surface=window-2 node=#count
+# DP-1, the only output, is unplugged at 1000 ms, and plugged in again at 2000 ms.
+unplugged: advance 1100ms
+unplugged_tree: inspect --socket {socket} --json tree
+unplugged_window: inspect --socket {socket} --json tree surface=window-2
+count_alone: inspect --socket {socket} click surface=window-2 node=#count
+menu: inspect --socket {socket} click surface=window-2 node=#menu
+alone_tree: inspect --socket {socket} --json tree
+alone_window: inspect --socket {socket} --json tree surface=window-2
+dismiss: inspect --socket {socket} --json key surface=popup-1 key=Escape
+replugged: advance 1100ms
+replugged_tree: inspect --socket {socket} --json tree
+replugged_window: inspect --socket {socket} --json tree surface=window-2
+# The bar that came back closes the window through the same state.
+close: inspect --socket {socket} click surface=bar-DP-1 node=#open
+closed: inspect --socket {socket} --json tree

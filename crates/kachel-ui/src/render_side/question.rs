@@ -6,7 +6,7 @@ use std::hash::{Hash, Hasher};
 use kachel_render::{crop, Frame, RenderError};
 
 use super::input::path_in;
-use super::{frame_of, RenderSide};
+use super::{frame_of, RenderSide, SurfaceKind};
 use crate::backend::SurfaceBackend;
 use crate::message::{Answer, AskError, Listed, Question, Shown};
 use crate::{kind_of, node_id, Node};
@@ -42,6 +42,7 @@ impl<B: SurfaceBackend> RenderSide<B> {
     fn listed(&self) -> Vec<Listed> {
         self.open
             .iter()
+            .filter(|open| open.kind != SurfaceKind::Host)
             .filter_map(|open| open.view.list().map(|list| Listed { name: open.name.clone(), list: list.clone() }))
             .collect()
     }
@@ -64,7 +65,8 @@ impl<B: SurfaceBackend> RenderSide<B> {
     fn shown(&mut self, frames: bool) -> Result<Vec<Shown>, RenderError> {
         let mut shown = Vec::new();
         for open in &mut self.open {
-            let frame = if frames { frame_of(open, &mut self.fonts)?.cloned() } else { None };
+            let frame =
+                if frames && open.kind != SurfaceKind::Host { frame_of(open, &mut self.fonts)?.cloned() } else { None };
             let Some(root) = open.view.root().cloned() else {
                 continue;
             };
@@ -88,6 +90,9 @@ impl<B: SurfaceBackend> RenderSide<B> {
     fn picture(&mut self, surface: &str, node: Option<&str>) -> Result<Frame, AskError> {
         let index = self.open_index(surface).map_err(AskError::Invalid)?;
         let open = &mut self.open[index];
+        if open.kind == SurfaceKind::Host {
+            return Err(AskError::Invalid(format!("`{surface}` has no picture: only its windows are shown")));
+        }
         let no_frame = || AskError::Invalid("the surface has no frame yet".into());
         let frame = frame_of(open, &mut self.fonts).map_err(AskError::Render)?.ok_or_else(no_frame)?.clone();
         let Some(path) = node else {

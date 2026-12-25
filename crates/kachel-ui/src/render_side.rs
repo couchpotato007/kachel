@@ -28,22 +28,27 @@ mod tests;
 /// The ground of a background surface, which nothing is behind: opaque black, as `kachel render` paints it by default.
 const BACKGROUND: [u8; 4] = [0, 0, 0, 0xff];
 
-/// What an open surface is (#118, #120, ADR 0099): a bar of an output, or a popup, a panel or a window of another surface, with
+/// The size of a host, which is laid out but not shown (ADR 0099).
+const HOST_SIZE: (f32, f32) = (1.0, 1.0);
+
+/// What an open surface is (#118, #120, ADR 0099): a bar of an output, a host (the element of `shell.window`, which the backend does
+/// not know: only its windows are shown), or a popup, a panel or a window of another surface, with
 /// the ident of its node. A popup's position is in its parent's coordinates, a panel's in its output's; only the compositor
 /// knows that of a window.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum SurfaceKind {
     Bar,
+    Host,
     Popup { parent: SurfaceId, ident: Arc<str>, position: (f32, f32) },
     Panel { parent: SurfaceId, ident: Arc<str>, position: (f32, f32) },
     Window { parent: SurfaceId, ident: Arc<str> },
 }
 
 impl SurfaceKind {
-    /// The parent and the ident of a popup, a panel or a window; None for a bar.
+    /// The parent and the ident of a popup, a panel or a window; None for a bar or a host.
     pub(crate) fn child(&self) -> Option<(SurfaceId, &Arc<str>)> {
         match self {
-            SurfaceKind::Bar => None,
+            SurfaceKind::Bar | SurfaceKind::Host => None,
             SurfaceKind::Popup { parent, ident, .. }
             | SurfaceKind::Panel { parent, ident, .. }
             | SurfaceKind::Window { parent, ident } => Some((*parent, ident)),
@@ -60,10 +65,10 @@ impl SurfaceKind {
         matches!(self, SurfaceKind::Window { .. })
     }
 
-    /// The position of a popup or a panel; None for a bar or a window.
+    /// The position of a popup or a panel; None for the others.
     pub(crate) fn position(&self) -> Option<(f32, f32)> {
         match self {
-            SurfaceKind::Bar | SurfaceKind::Window { .. } => None,
+            SurfaceKind::Bar | SurfaceKind::Host | SurfaceKind::Window { .. } => None,
             SurfaceKind::Popup { position, .. } | SurfaceKind::Panel { position, .. } => Some(*position),
         }
     }
@@ -191,6 +196,15 @@ struct CarriedSurface {
     frames: u64,
     /// The time the shaders of the surface count from (M7-07): a hot reload keeps the time going.
     time_origin: Option<i64>,
+    /// What finds the node of a window again (ADR 0099); None for the others.
+    window: Option<CarriedWindow>,
+}
+
+/// The place of a window of the last generation: its name, the name of the bar or host it is below, and the ident of its node.
+struct CarriedWindow {
+    name: String,
+    root: String,
+    ident: Arc<str>,
 }
 
 /// An open surface of the shell: the bar it belongs to, its id in the backend, what it was opened with,
@@ -201,8 +215,8 @@ pub(crate) struct Open {
     pub(crate) desc: SurfaceDesc,
     /// A bar, or a popup of its parent (#118).
     pub(crate) kind: SurfaceKind,
-    /// The name of the surface in the inspector: `bar-OUTPUT`, `background-OUTPUT`, or `popup-N`, `panel-N` or `window-N`,
-    /// each counted from 1 per run (#118).
+    /// The name of the surface in the inspector: `bar-OUTPUT`, `background-OUTPUT`, or `host-N`, `popup-N`, `panel-N` or
+    /// `window-N`, each counted from 1 per run (#118).
     pub(crate) name: String,
     /// Where the surface sits on its output, in logical pixels: a bar at its anchor, a popup at its parent's origin plus its
     /// position. A window is taken to be in the middle of its output, since only the compositor knows its place.
@@ -290,7 +304,7 @@ pub struct RenderSide<B: SurfaceBackend> {
     /// The nodes of each bar whose facts the program keeps for it: those committed since, and those shown.
     kept: HashMap<BarId, HashSet<Arc<str>>>,
     /// The surfaces of the last generation that this one may reuse; the ones it does not reopen are closed with its first
-    /// commit (ADR 0034).
+    /// commit (ADR 0034). The windows wait for the first frame of their bar or host, whose tree says which are still there.
     carried: Vec<CarriedSurface>,
     /// A frame was presented on the backend.
     presented: bool,
@@ -302,6 +316,8 @@ pub struct RenderSide<B: SurfaceBackend> {
     panels_opened: u64,
     /// The windows opened so far in this run, for their names (ADR 0099).
     windows_opened: u64,
+    /// The hosts opened so far in this run, for their names (ADR 0099).
+    hosts_opened: u64,
     /// The popups a backend refused, by parent and ident: they are not tried again while their node is there (#118). The
     /// entries of a parent are dropped when it closes (`forget_surface`, #127).
     skipped_popups: Vec<(SurfaceId, Arc<str>)>,
@@ -354,6 +370,7 @@ impl<B: SurfaceBackend> RenderSide<B> {
             popups_opened: 0,
             panels_opened: 0,
             windows_opened: 0,
+            hosts_opened: 0,
             skipped_popups: Vec::new(),
             warned_ids: Vec::new(),
             compositor_dismissed: Vec::new(),
@@ -378,11 +395,18 @@ impl<B: SurfaceBackend> RenderSide<B> {
     /// are open may be reused for them. What the display and the program were told before no longer counts.
     fn restart(&mut self) {
         let open = std::mem::take(&mut self.open);
-        self.carried.extend(open.into_iter().map(|open| CarriedSurface {
-            id: open.id,
-            desc: open.desc,
-            frames: open.frames,
-            time_origin: open.view.time_origin(),
+        let roots: HashMap<BarId, String> =
+            open.iter().filter(|open| open.kind.child().is_none()).map(|open| (open.bar, open.name.clone())).collect();
+        self.carried.extend(open.into_iter().filter(|open| open.kind != SurfaceKind::Host).map(|open| {
+            let window = match open.kind {
+                SurfaceKind::Window { ident, .. } => {
+                    let root = roots.get(&open.bar).cloned().unwrap_or_default();
+                    Some(CarriedWindow { name: open.name, root, ident })
+                }
+                _ => None,
+            };
+            let time_origin = open.view.time_origin();
+            CarriedSurface { id: open.id, desc: open.desc, frames: open.frames, time_origin, window }
         }));
         self.out.retain(ToProgram::outlives_generation);
         self.measure = Measure::default();
@@ -394,11 +418,17 @@ impl<B: SurfaceBackend> RenderSide<B> {
         self.all_shown = false;
         self.popups_opened = 0;
         self.panels_opened = 0;
-        self.windows_opened = 0;
+        // A window that stays keeps its name, so the numbers go on after it.
+        if self.carried.iter().all(|kept| kept.window.is_none()) {
+            self.windows_opened = 0;
+        }
+        self.hosts_opened = 0;
         self.skipped_popups.clear();
         self.warned_ids.clear();
         self.compositor_dismissed.clear();
-        self.focused = None;
+        // The compositor does not say again that a window which stays has the focus.
+        self.focused =
+            self.focused.filter(|id| self.carried.iter().any(|kept| kept.id == *id && kept.window.is_some()));
         self.next_focus = None;
     }
 
@@ -468,10 +498,9 @@ impl<B: SurfaceBackend> RenderSide<B> {
             }
         }
         // The surfaces of the last generation that this one did not reopen (ADR 0034).
-        for kept in std::mem::take(&mut self.carried) {
-            self.backend.close(kept.id);
-            self.backend.free_layers();
-        }
+        let roots: Vec<String> =
+            self.open.iter().filter(|open| open.kind.child().is_none()).map(|open| open.name.clone()).collect();
+        self.close_carried(|kept| !kept.window.as_ref().is_some_and(|window| roots.contains(&window.root)));
         // The dismissals that the program has handled: a popup that is still there can be dismissed again.
         for open in &mut self.open {
             if open.dismissing.is_some_and(|event| event <= commit.handled) {
@@ -489,6 +518,60 @@ impl<B: SurfaceBackend> RenderSide<B> {
                 self.due.insert(bar);
             }
         }
+    }
+
+    /// Closes the surfaces of the last generation that are `gone`, the last opened first: a popup goes before its parent.
+    fn close_carried(&mut self, gone: impl Fn(&CarriedSurface) -> bool) {
+        for at in (0..self.carried.len()).rev() {
+            if gone(&self.carried[at]) {
+                let kept = self.carried.remove(at);
+                self.backend.close(kept.id);
+                self.backend.free_layers();
+            }
+        }
+    }
+
+    /// Takes over the window of the last generation that the node of `request` below `parent` showed (ADR 0099): it keeps its
+    /// surface, its size and its name. It is the window with the same app id at the same place in the tree, else (an edit moved the
+    /// node) the first one with the same app id that none of the windows in `idents` has, else the one at the same place.
+    fn adopt_window(
+        &mut self,
+        parent: SurfaceId,
+        request: &PopupRequest,
+        idents: &[(Arc<str>, String)],
+    ) -> Option<usize> {
+        let Kind::Window { app_id, .. } = &request.data.kind else {
+            return None;
+        };
+        if self.carried.is_empty() {
+            return None;
+        }
+        let bar = self.open.iter().find(|open| open.id == parent)?.bar;
+        let root = self.open.iter().find(|open| open.bar == bar)?.name.clone();
+        let find = |wanted: &dyn Fn(&CarriedSurface, &CarriedWindow) -> bool| {
+            self.carried
+                .iter()
+                .position(|kept| kept.window.as_ref().is_some_and(|window| window.root == root && wanted(kept, window)))
+        };
+        let same_app = |kept: &CarriedSurface, app_id: &str| {
+            kept.desc.window.as_ref().is_some_and(|window| window.app_id == app_id)
+        };
+        // Another window of this tree that is still at its place keeps its surface.
+        let taken = |kept: &CarriedSurface, window: &CarriedWindow| {
+            idents.iter().any(|(ident, app_id)| *ident == window.ident && same_app(kept, app_id))
+        };
+        let at = find(&|kept, window| window.ident == request.ident && same_app(kept, app_id))
+            .or_else(|| find(&|kept, window| same_app(kept, app_id) && !taken(kept, window)))
+            .or_else(|| find(&|kept, window| window.ident == request.ident && !taken(kept, window)))?;
+        let kept = self.carried.remove(at);
+        let name = kept.window?.name;
+        let kind = SurfaceKind::Window { parent, ident: request.ident.clone() };
+        let origin = self.window_origin(&kept.desc.output, (kept.desc.width, kept.desc.height));
+        let view = self.new_view().with_time_origin(kept.time_origin);
+        let mut open = Open::new(bar, kept.id, kept.desc, kind, name, origin, kept.frames, view);
+        open.must_present = true;
+        self.open.push(open);
+        Some(self.open.len() - 1)
     }
 
     /// Where a bar sits on its output: at the top, or at the bottom (its height from the bottom edge). A background
@@ -517,12 +600,18 @@ impl<B: SurfaceBackend> RenderSide<B> {
     }
 
     fn open_bar(&mut self, bar: BarId, desc: SurfaceDesc) {
+        if desc.anchor == Anchor::Nowhere {
+            return self.open_host(bar, desc);
+        }
         let origin = self.origin_of(&desc);
         let kind = if desc.anchor == Anchor::All { "background" } else { "bar" };
         let name = format!("{kind}-{}", desc.output);
         // A surface of the last generation on the same output and anchor is reused (ADR 0034): it is shown on the same
         // backend surface, and its frames go on counting.
-        let reused = self.carried.iter().position(|c| c.desc.output == desc.output && c.desc.anchor == desc.anchor);
+        let reused = self
+            .carried
+            .iter()
+            .position(|c| c.desc.is_bar() && c.desc.output == desc.output && c.desc.anchor == desc.anchor);
         let (id, frames, time_origin) = match reused {
             Some(at) => {
                 let kept = self.carried.remove(at);
@@ -545,14 +634,33 @@ impl<B: SurfaceBackend> RenderSide<B> {
         self.out.push(ToProgram::Opened);
     }
 
+    /// Opens the element of `shell.window` (ADR 0099). The backend is not told: it has no surface.
+    fn open_host(&mut self, bar: BarId, desc: SurfaceDesc) {
+        if let Err(message) = self.backend.shows() {
+            kachel_ir::logged_eprintln!("error[E0016]: {message}");
+            self.out.push(ToProgram::Refused(bar));
+            return;
+        }
+        self.hosts_opened += 1;
+        // The backends count their ids from 1.
+        let id = SurfaceId(u64::MAX - bar);
+        let name = format!("host-{}", self.hosts_opened);
+        let view = self.new_view();
+        self.open.push(Open::new(bar, id, desc, SurfaceKind::Host, name, (0.0, 0.0), 0, view));
+        self.out.push(ToProgram::Opened);
+    }
+
     fn close_bar(&mut self, bar: BarId) {
         let Some(at) = self.open.iter().position(|open| open.bar == bar) else {
             return;
         };
         let open = self.open.remove(at);
         self.remove_popups(open.id);
-        self.backend.close(open.id);
-        self.backend.free_layers();
+        self.close_carried(|kept| kept.window.as_ref().is_some_and(|window| window.root == open.name));
+        if open.kind != SurfaceKind::Host {
+            self.backend.close(open.id);
+            self.backend.free_layers();
+        }
         self.forget_surface(open.id, &open.name);
         self.kept.remove(&bar);
         self.due.remove(&bar);
@@ -668,6 +776,7 @@ impl<B: SurfaceBackend> RenderSide<B> {
             ),
         };
         let now = self.now();
+        let idents = if self.carried.is_empty() { Vec::new() } else { window_idents(&requests) };
         let mut seen: Vec<Arc<str>> = Vec::new();
         for mut request in requests {
             seen.push(request.ident.clone());
@@ -678,7 +787,11 @@ impl<B: SurfaceBackend> RenderSide<B> {
             // whole output.
             let free = self.free_area(&desc.output, panel_area, (parent, &request.ident));
             let areas = (popup_area, free);
-            let existing = self.open.iter().position(|open| open.kind.child() == Some((parent, &request.ident)));
+            let existing = self
+                .open
+                .iter()
+                .position(|open| open.kind.child() == Some((parent, &request.ident)))
+                .or_else(|| self.adopt_window(parent, &request, &idents));
             // A window that got another size is somewhere else on its output, and its popups are with it (ADR 0099).
             if let Some(open) = existing.map(|at| &mut self.open[at]) {
                 if let SurfaceKind::Popup { position: (x, y), .. } = open.kind {
@@ -830,8 +943,10 @@ impl<B: SurfaceBackend> RenderSide<B> {
         }
         let open = &self.open[at];
         let (id, desc, origin) = (open.id, open.desc.clone(), open.origin);
-        let requests =
-            open.view.root().map_or_else(Vec::new, |root| popups_of(root, open.view.motion(), width, height, false));
+        let requests = open
+            .view
+            .root()
+            .map_or_else(Vec::new, |root| popups_of(root, open.view.motion(), width, height, false, false));
         self.sync_popups(id, desc, origin, requests);
         true
     }
@@ -884,9 +999,20 @@ impl<B: SurfaceBackend> RenderSide<B> {
         origin: (f32, f32),
         shown: Place,
     ) -> Option<usize> {
-        let bar = self.open.iter().find(|open| open.id == parent).map(|open| open.bar)?;
+        let (bar, in_host) =
+            self.open.iter().find(|open| open.id == parent).map(|open| (open.bar, open.kind == SurfaceKind::Host))?;
         let child = child_desc(desc, parent, (x, y), (width, height), &shown);
-        match self.backend.open(&child) {
+        // What belongs to no output (ADR 0099): a popup needs a window around it, and a panel an output.
+        let opened = match &shown {
+            Place::Popup { .. } if in_host => {
+                Err("a popup in `shell.window` is shown only inside a `Window`".to_string())
+            }
+            Place::Panel(_) if desc.output.is_empty() => {
+                Err("a panel needs an output, and `shell.window` belongs to none".to_string())
+            }
+            _ => self.backend.open(&child),
+        };
+        match opened {
             Ok(id) => {
                 let (kind, name, origin) = match &shown {
                     Place::Popup { .. } => {
@@ -940,7 +1066,7 @@ impl<B: SurfaceBackend> RenderSide<B> {
                 let origin = self.window_origin(&child.output, (child.width, child.height));
                 (SurfaceKind::Window { parent, ident }, origin)
             }
-            SurfaceKind::Bar => return false,
+            SurfaceKind::Bar | SurfaceKind::Host => return false,
         };
         if !self.backend.resize(id, &child) {
             return false;
@@ -1045,6 +1171,9 @@ impl<B: SurfaceBackend> RenderSide<B> {
     /// when the backend did not take it: its bar gets another whole frame, or its error is sent, and the caller stops.
     fn present_drawn(&mut self, index: usize, drawn: &Drawn) -> Option<bool> {
         let open = &self.open[index];
+        if open.kind == SurfaceKind::Host {
+            return Some(false);
+        }
         let pass = drawn.pass;
         let unchanged = !open.must_present && open.view.unchanged(drawn);
         let touched = open.view.touched();
@@ -1110,7 +1239,7 @@ impl<B: SurfaceBackend> RenderSide<B> {
             self.fail(RenderError::EmptyFrame { width: width as u32, height: height as u32, scale });
             return;
         };
-        let requests = popups_of(&drawn.node, self.open[index].view.motion(), width, height, true);
+        let requests = popups_of(&drawn.node, self.open[index].view.motion(), width, height, true, false);
         let id = self.open[index].id;
         if self.present_drawn(index, &drawn).is_none() {
             self.open[index].view.not_shown(drawn.node);
@@ -1172,17 +1301,25 @@ impl<B: SurfaceBackend> RenderSide<B> {
     /// question needs its state now (`catch_up`).
     fn ready(&self, index: usize) -> Option<(f32, f32)> {
         let open = &self.open[index];
-        let waits = self.answering && open.view.root().is_some();
-        self.backend.ready(open.id).or_else(|| waits.then_some((open.desc.width, open.desc.height)))
+        // A window that was kept across a reload has shown a frame of the last generation.
+        let waits = self.answering && (open.view.root().is_some() || (open.kind.is_window() && open.frames > 0));
+        self.backend_ready(open).or_else(|| waits.then_some((open.desc.width, open.desc.height)))
+    }
+
+    /// The size of the next frame of `open` when the backend can take one. A host has no frames, so it never waits.
+    fn backend_ready(&self, open: &Open) -> Option<(f32, f32)> {
+        if open.kind == SurfaceKind::Host {
+            return Some(HOST_SIZE);
+        }
+        self.backend.ready(open.id)
     }
 
     /// Brings the surfaces that wait for the backend to the state of the last commit, so that an answer holds the nodes of the
     /// commit whose facts the program has (ADR 0078). They are laid out and painted, but presented only when the backend is
     /// ready: that may never be on an output that is off. A surface that has shown no frame yet is left out.
     fn catch_up(&mut self) {
-        let waits = |open: &Open| {
-            (self.due.contains(&open.bar) || open.view.is_stale()) && self.backend.ready(open.id).is_none()
-        };
+        let waits =
+            |open: &Open| (self.due.contains(&open.bar) || open.view.is_stale()) && self.backend_ready(open).is_none();
         if self.open.iter().any(waits) {
             self.answering = true;
             self.frame();
@@ -1245,12 +1382,19 @@ impl<B: SurfaceBackend> RenderSide<B> {
             }
             let open = &mut self.open[at];
             note_duplicate_ids(&mut self.warned_ids, &open.name, &drawn.node);
-            let requests = popups_of(&drawn.node, open.view.motion(), width, height, true);
+            let requests =
+                popups_of(&drawn.node, open.view.motion(), width, height, true, open.kind == SurfaceKind::Host);
             let (id, origin, desc) = (open.id, open.origin, open.desc.clone());
             open.view.show(drawn);
             self.free_after_show(at);
             // The popups of the surface are drawn after it, whenever it is drawn (#118).
             self.sync_popups(id, desc, origin, requests);
+            // The windows of the last generation that the tree does not have any more. A window that could not be drawn yet does
+            // not say which windows are in it: the bar is due then, and drawn again.
+            if !self.carried.is_empty() && !self.due.contains(&bar) {
+                let root = self.open[at].name.clone();
+                self.close_carried(|kept| kept.window.as_ref().is_some_and(|window| window.root == root));
+            }
             self.release_nodes(bar);
             // Its popups and panels have their own motion (#125).
             animating |= self.bar_running(bar);
@@ -1272,7 +1416,9 @@ impl<B: SurfaceBackend> RenderSide<B> {
                 self.out.push(ToProgram::Pictures(wants));
             }
         }
-        let shown = self.committed > 0 && self.open.iter().all(|open| open.view.root().is_some());
+        // A window that was kept across a reload can be out of sight, and then takes no frame until it is seen again.
+        let has_shown = |open: &Open| open.view.root().is_some() || (open.kind.is_window() && open.frames > 0);
+        let shown = self.committed > 0 && self.open.iter().all(has_shown);
         if shown && !std::mem::replace(&mut self.all_shown, true) {
             self.out.push(ToProgram::AllShown);
         }
@@ -1345,10 +1491,9 @@ impl<B: SurfaceBackend> RenderSide<B> {
         }
         let open = &self.open[at];
         let (id, desc, origin) = (open.id, open.desc.clone(), open.origin);
-        let requests = open
-            .view
-            .root()
-            .map_or_else(Vec::new, |root| popups_of(root, open.view.motion(), desc.width, desc.height, false));
+        let requests = open.view.root().map_or_else(Vec::new, |root| {
+            popups_of(root, open.view.motion(), desc.width, desc.height, false, open.kind == SurfaceKind::Host)
+        });
         self.sync_popups(id, desc, origin, requests);
         // The program drops the facts of the nodes that left when a ghost went or a popup closed (#142).
         if self.bar_counts(bar) != counts {
@@ -1374,7 +1519,7 @@ impl<B: SurfaceBackend> RenderSide<B> {
                         free.h -= open.desc.height;
                     }
                     Anchor::Bottom => free.h -= open.desc.height,
-                    Anchor::All => {}
+                    Anchor::All | Anchor::Nowhere => {}
                 },
                 (Some(_), Some(panel)) if panel.exclusive_zone > 0.0 => {
                     let zone = panel.exclusive_zone;
@@ -1416,6 +1561,17 @@ impl<B: SurfaceBackend> RenderSide<B> {
             .filter(|open| open.bar == bar)
             .fold((0, 0), |(ghosts, surfaces), open| (ghosts + open.view.motion().ghosts(), surfaces + 1))
     }
+}
+
+/// The ident and the app id of each window in `requests`.
+fn window_idents(requests: &[PopupRequest]) -> Vec<(Arc<str>, String)> {
+    requests
+        .iter()
+        .filter_map(|request| match &request.data.kind {
+            Kind::Window { app_id, .. } => Some((request.ident.clone(), app_id.clone())),
+            _ => None,
+        })
+        .collect()
 }
 
 /// The place of a popup, a panel or a window with `data` at `anchor`, laid out at `size`, in the coordinates of its parent
@@ -1481,11 +1637,19 @@ fn popup_margin(look: &crate::look::Look) -> f32 {
 }
 
 /// The popups of a laid-out surface of `width` x `height`, in tree order. `with_nodes` asks for their nodes too: the
-/// program path sends them, a surface drawn without the program does not (#143).
-fn popups_of(node: &Node, motion: &Motion, width: f32, height: f32, with_nodes: bool) -> Vec<PopupRequest> {
+/// program path sends them, a surface drawn without the program does not (#143). The root is the surface itself, but not in a host
+/// (`in_host`): there it may be a window (ADR 0099).
+fn popups_of(
+    node: &Node,
+    motion: &Motion,
+    width: f32,
+    height: f32,
+    with_nodes: bool,
+    in_host: bool,
+) -> Vec<PopupRequest> {
     let mut out = Vec::new();
     let surface = Bounds { x: 0.0, y: 0.0, w: width, h: height };
-    popups_in(node, motion, None, surface, true, node.exiting, with_nodes, &mut out);
+    popups_in(node, motion, None, surface, !in_host, node.exiting, with_nodes, &mut out);
     out
 }
 
