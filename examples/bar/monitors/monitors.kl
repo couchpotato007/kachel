@@ -27,6 +27,10 @@ state confirmed: Option[[Setup]] = None
 
 -- Whether a confirmed arrangement waits to be written, until niri reports it.
 state unwritten = false
+-- Whether it becomes the profile of the connected monitors then, too.
+state unremembered = false
+-- The set of monitors whose profile was applied last.
+state handled: [(string, string, string, Option[string])] = []
 
 --- The seconds until an unconfirmed change goes back; 0 when nothing is to be confirmed.
 pub state left = 0
@@ -46,20 +50,41 @@ end
 --- The connected monitors that are off.
 pub derived off = array.filter(niri.monitors, fn(m) option.is_none(m.output) end)
 
---- Has to run once, in `main`: a monitor that is plugged in or out drops the change that waits for a confirmation.
+--- Has to run once, in `main`: a monitor that is plugged in or out drops the change that waits for a confirmation, and brings back
+--- the settings of the set that is connected then.
 pub fn start()
-  shell.on_change(connected, fn(_)
-    forget()
-    unwritten = false
-  end)
+  shell.on_change(connected, fn(_) set_changed() end)
   -- A reload of the shell keeps the states but not the timers.
   asked = None
   if left > 0 then count_down(request) end
-  write_confirmed()
+  if handled == connected() then write_confirmed() else set_changed() end
 end
 
-fn connected(): [string]
-  array.map(niri.monitors, fn(m) m.name end)
+-- The connected monitors, each with what it is recognised by.
+fn connected(): [(string, string, string, Option[string])]
+  array.map(niri.monitors, fn(m)(m.name, m.make, m.model, m.serial) end)
+end
+
+-- Applies the profile of the connected monitors. Without one all of them are turned on, and niri places them; but the first set of
+-- a run without one keeps what the user configured, unless all are off.
+fn set_changed()
+  let first = len(handled) == 0
+  handled = connected()
+  forget()
+  unwritten = false
+  unremembered = false
+  match profile_of(niri.monitors)
+    Some(setups) => do
+      unwritten = true
+      if array.all(setups, fn(s) array.any(niri.monitors, fn(m) setup_of(m) == s end) end) then write_confirmed()
+      else restore(request, steps_to(setups), 0) end
+    end
+    None => if len(off) > 0 and (not first or len(real) == 0) then
+      -- `outputs.kdl` is of another set. Who never confirmed an arrangement has no such file and gets none.
+      unwritten = len(profiles) > 0
+      restore(request, array.map(off, fn(m)(m.name, [niri.TurnOn]) end), 0)
+    end
+  end
 end
 
 fn places_of(monitors: [niri.Monitor]): [Place]
@@ -155,6 +180,8 @@ fn write_confirmed()
   if unwritten and left == 0 and option.is_none(asked) then
     unwritten = false
     included.write(included.outputs, blocks(niri.monitors))
+    if unremembered then remember(niri.monitors) end
+    unremembered = false
   end
 end
 
@@ -178,6 +205,7 @@ pub fn confirm()
   confirmed = None
   left = 0
   unwritten = true
+  unremembered = true
   write_confirmed()
 end
 
@@ -186,24 +214,28 @@ pub fn go_back()
   match confirmed
     Some(setups) => do
       forget()
-      let setups = array.filter(setups, fn(s) array.contains(connected(), s.name) end)
-      -- Those that are on come first, so that one is on at any time.
-      restore(request, array.concat(array.filter(setups, fn(s) s.on end), array.filter(setups, fn(s) not s.on end)), 0)
+      restore(request, steps_to(setups), 0)
     end
     None => ()
   end
 end
 
--- One that is refused does not keep the others from going back.
-fn restore(number: int, setups: [Setup], next: int)
-  match array.get(setups, next)
-    Some(s) => niri.change_monitor(s.name, changes_of(s), fn(r)
+-- The steps that give the monitors these settings. Those that are on come first, so that one is on at any time.
+fn steps_to(setups: [Setup]): [(string, [niri.Change])]
+  array.concat(array.filter(setups, fn(s) s.on end), array.filter(setups, fn(s) not s.on end))
+    |> array.map(fn(s)(s.name, changes_of(s)) end)
+end
+
+-- Sends the steps as `send` does, but one that is refused does not keep the others from their settings.
+fn restore(number: int, steps: [(string, [niri.Change])], next: int)
+  match array.get(steps, next)
+    Some((name, changes)) => niri.change_monitor(name, changes, fn(r)
       if number == request then
         match r
           Ok(_) => ()
           Err(why) => do problem = why end
         end
-        restore(number, setups, next + 1)
+        restore(number, steps, next + 1)
       end
     end)
     None => settle_later(number)
