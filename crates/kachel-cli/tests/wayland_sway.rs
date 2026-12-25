@@ -486,6 +486,19 @@ fn run_shell_to(sway: &Sway, base: &Path, backend: &str, shell: &Path, stdout: S
 /// `kachel run` of `shell` on the display of `sway`, without waiting for anything: its inspector socket is `base`/inspect.sock,
 /// its stderr goes to `base`/kachel.err. The process is killed when the returned guard is dropped.
 fn spawn_kachel(sway: &Sway, base: &Path, backend: &str, shell: &Path, stdout: Stdio) -> Process {
+    spawn_kachel_in(sway, base, backend, shell, stdout, None)
+}
+
+/// As `spawn_kachel`, with the locale `LC_ALL` of the process when `locale` is given: the compose table of a dead key
+/// depends on it (ADR 0101, point 11).
+fn spawn_kachel_in(
+    sway: &Sway,
+    base: &Path,
+    backend: &str,
+    shell: &Path,
+    stdout: Stdio,
+    locale: Option<&str>,
+) -> Process {
     let mut command = Command::new(KACHEL);
     command
         .arg("run")
@@ -498,6 +511,9 @@ fn spawn_kachel(sway: &Sway, base: &Path, backend: &str, shell: &Path, stdout: S
         .env_remove("NIRI_SOCKET")
         .env("KACHEL_FRAME_LOG", base.join("frames.jsonl"))
         .env("VK_ICD_FILENAMES", lavapipe_icd());
+    if let Some(locale) = locale {
+        command.env("LC_ALL", locale);
+    }
     Process(
         command
             .stdout(stdout)
@@ -1008,6 +1024,79 @@ fn keys_on(backend: &str) {
     drop(kachel);
     drop(sway);
     let _ = fs::remove_dir_all(&base);
+}
+
+/// A bar with a button that opens an exclusive panel: its `TextField` has `autofocus`, so it takes the keys at once, and
+/// its `on_change` keeps the text in the bar's state `typed` (ADR 0101, points 8 and 11).
+const TEXT_SHELL: &str = "import \"kachel/shell\"
+
+component Bar({output})
+  state open = false
+  state typed = \"\"
+  Row { gap = 6px,
+    Text { text = \"type\", on_click = fn() open = not open end, padding = 4px, color = #ffffff, paint = [Fill(#333333)] },
+    if open then
+      Panel { position = TopRight, margin = 8px, keyboard = Exclusive,
+        TextField { id = \"field\", text = typed, width = 200px, autofocus = true, on_change = fn(t) typed = t end },
+      },
+    end,
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 30px}, Bar {output = o.name}) end)
+end
+";
+
+#[test]
+fn a_text_field_takes_the_typed_text_on_sway() {
+    for tool in ["sway", "grim", "timeout", "wtype"] {
+        if !on_path(tool) {
+            eprintln!("skipped: `{tool}` is not on PATH; the Wayland test runs in the devshell (`nix develop`)");
+            return;
+        }
+    }
+    for backend in BACKENDS {
+        text_on(backend);
+    }
+}
+
+/// The text of an `autofocus` field of an exclusive panel: an umlaut comes in as typed, and a dead key with `e` gives
+/// `é`. The locale of the kachel process is `C.UTF-8` when the system has it, else `en_US.UTF-8` (ADR 0101, point 11).
+fn text_on(backend: &str) {
+    let base = std::env::temp_dir().join(format!("kachel-sway-{}-t{backend}", std::process::id()));
+    let sway = Sway::start(&base.join("run"));
+    let shell = base.join("main.kl");
+    fs::write(&shell, TEXT_SHELL).expect("the shell is written");
+    let socket = base.join("inspect.sock");
+    let kachel = spawn_kachel_in(&sway, &base, backend, &shell, Stdio::null(), Some(locale(&sway)));
+    wait_for("the bar of HEADLESS-1 to be drawn", || {
+        try_surfaces(&socket).is_some_and(|s| s.get("bar-HEADLESS-1").is_some_and(|bar| bar.get("root").is_some()))
+    });
+    let mut pointer = VirtualPointer::connect(&sway.dir, &sway.display);
+    click_at(&mut pointer, bar_button_centre(&socket, 0));
+    wait_for("the panel with the field to map", || try_surfaces(&socket).is_some_and(|s| s.get("panel-1").is_some()));
+
+    type_keys(&sway, &["\u{fc}"]);
+    wait_for("the field to get the umlaut", || bar_state(&socket, "typed").as_deref() == Some("\u{fc}"));
+    type_keys(&sway, &["-k", "dead_acute", "-k", "e"]);
+    wait_for("the field to get the dead key and e", || bar_state(&socket, "typed").as_deref() == Some("\u{fc}\u{e9}"));
+
+    drop(kachel);
+    drop(sway);
+    let _ = fs::remove_dir_all(&base);
+}
+
+/// The locale of the kachel process of the sway tests: `C.UTF-8` when the system has it, else `en_US.UTF-8`.
+fn locale(sway: &Sway) -> &'static str {
+    let listed = Command::new("locale").arg("-a").env("XDG_RUNTIME_DIR", &sway.dir).output();
+    let has_c =
+        listed.is_ok_and(|out| String::from_utf8_lossy(&out.stdout).lines().any(|l| l == "C.utf8" || l == "C.UTF-8"));
+    if has_c {
+        "C.UTF-8"
+    } else {
+        "en_US.UTF-8"
+    }
 }
 
 /// A bar at the bottom of each output with a button that opens a popup (#119). The popup is 80 by 40 px, magenta, placed below

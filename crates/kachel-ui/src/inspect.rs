@@ -17,10 +17,11 @@ use kachel_diag::report_to_json;
 use kachel_ir::{Panic, Runtime};
 use kachel_render::{DrawList, Frame, RenderError};
 use serde_json::{json, Map, Value as Json};
+use unicode_segmentation::UnicodeSegmentation;
 
 use crate::backend::{PointerAction, SurfaceBackend, SurfaceId};
 use crate::facts::Facts;
-use crate::message::{Answer, AskError, Input, InputDone, KeyPress, Listed, Point, Question, Shown};
+use crate::message::{Answer, AskError, FocusedField, Input, InputDone, KeyPress, Listed, Point, Question, Shown};
 use crate::motion::FRAME_MS;
 use crate::paint;
 use crate::render_side::SurfaceKind;
@@ -46,7 +47,7 @@ const RECORD_SAMPLES_MAX: usize = 512;
 /// The space a change keeps around the changed pixels, in logical px (ADR 0085).
 const RECORD_PAD: f32 = 8.0;
 /// The actions `record` does (its `do`).
-const RECORD_ACTIONS: [&str; 6] = ["click", "key", "pointer", "scroll", "state.set", "window"];
+const RECORD_ACTIONS: [&str; 7] = ["click", "key", "pointer", "scroll", "state.set", "type", "window"];
 /// The largest side of a window that `window` sets, in logical pixels.
 const WINDOW_SIDE_MAX: i64 = 16_384;
 
@@ -309,9 +310,9 @@ pub fn unbase64(text: &str) -> Option<Vec<u8>> {
 
 /// A failed request: its JSON-RPC code, a message, and the data (a diagnostic has `code` and `message` there).
 pub(crate) struct RpcError {
-    code: i64,
-    message: String,
-    data: Option<Json>,
+    pub(crate) code: i64,
+    pub(crate) message: String,
+    pub(crate) data: Option<Json>,
 }
 
 fn invalid(message: impl Into<String>) -> RpcError {
@@ -540,6 +541,27 @@ fn record_frames(params: &Json) -> Result<usize, RpcError> {
     }
 }
 
+/// The grapheme clusters of `text`: `type` sends one key press for each (ADR 0101, point 10), as `field.rs` counts them.
+pub(crate) fn clusters(text: &str) -> Vec<&str> {
+    text.graphemes(true).collect()
+}
+
+/// The `text` of a `type`: a text with at least one character and no control character (`char::is_control`), since
+/// Return and Tab are sent with `key` (ADR 0101, point 10).
+pub(crate) fn type_text_param(params: &Json) -> Result<&str, RpcError> {
+    let text = match params.get("text") {
+        Some(text) => text.as_str().ok_or_else(|| invalid("`text` must be a string"))?,
+        None => return Err(invalid("`type` needs `text`")),
+    };
+    if text.is_empty() {
+        return Err(invalid("`text` must not be empty"));
+    }
+    if text.chars().any(char::is_control) {
+        return Err(invalid("`text` holds a control character; send Return or Tab with `key`"));
+    }
+    Ok(text)
+}
+
 /// The action of a `record`: its `do` and the parameters that stay with it, or None without a `do` (ADR 0085).
 fn record_action(params: &Json) -> Result<Option<(String, Json)>, RpcError> {
     let Json::Object(map) = params else {
@@ -554,7 +576,7 @@ fn record_action(params: &Json) -> Result<Option<(String, Json)>, RpcError> {
     };
     match given.as_str() {
         Some(method) if RECORD_ACTIONS.contains(&method) => Ok(Some((method.to_string(), Json::Object(action)))),
-        _ => Err(invalid(format!("`do` must be click, key, pointer, scroll, state.set or window, not {given}"))),
+        _ => Err(invalid(format!("`do` must be click, key, pointer, scroll, state.set, type or window, not {given}"))),
     }
 }
 
@@ -919,6 +941,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             "click" => self.click(params),
             "find" => self.find(params),
             "key" => self.key(params),
+            "type" => self.type_text(params),
             "pointer" => self.pointer(params),
             "scroll" => self.scroll(params),
             "window" => self.window(params),
@@ -1122,11 +1145,10 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
                 }
             }
         }
-        let (done, delivered) = self.input(surface, Input::Key(press))?;
+        let (done, delivered) = self.send_key(surface, press)?;
         // A key that waits for the program (#251, #253): the program answers it now, and the focus and the scroll are
         // the ones after its answer.
         let (focused, scrolled) = if done.waits {
-            self.settle_and_commit();
             let Answer::Focused(focused) = self.ask(Question::Focused { surface: surface.to_string() }) else {
                 unreachable!("the question asks for the focus");
             };
@@ -1147,6 +1169,54 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             reply["dismissed"] = json!(name);
         }
         Ok(reply)
+    }
+
+    /// Sends `press` to the surface, as `key` does. A key that waits for the program (#251) is answered before this
+    /// returns: the focus and the text are the ones after its answer.
+    fn send_key(&mut self, surface: &str, press: KeyPress) -> Result<(InputDone, Delivered), RpcError> {
+        let (done, delivered) = self.input(surface, Input::Key(press))?;
+        if done.waits {
+            self.settle_and_commit();
+        }
+        Ok((done, delivered))
+    }
+
+    /// The focused `TextField` of the surface, as the render side has it after the last answer (ADR 0101, point 10).
+    fn focused_field(&mut self, surface: &str) -> Result<Option<FocusedField>, RpcError> {
+        // A program that removed the field is seen once the surface is drawn again: its focus goes with the node.
+        self.frame();
+        let Answer::Field(field) = self.ask(Question::Field { surface: surface.to_string() }) else {
+            unreachable!("the question asks for the field");
+        };
+        field.map_err(invalid)
+    }
+
+    /// `type {surface, text, revision?}`: types `text` into the focused `TextField` of the surface, one key press per
+    /// grapheme cluster, each one answered before the next (ADR 0101, point 10). Replies with the field's text and its
+    /// cursor in clusters. Refused before any key when `text` is no text to type or no field has the focus; stops with
+    /// `invalid` when the focus leaves the field in the middle.
+    pub(crate) fn type_text(&mut self, params: &Json) -> Result<Json, RpcError> {
+        self.check_revision(params)?;
+        let surface = str_param(params, "surface")?;
+        let text = type_text_param(params)?;
+        let Some(FocusedField { ident, .. }) = self.focused_field(surface)? else {
+            return Err(invalid("no TextField has the focus: click the field or send Tab first"));
+        };
+        // Another field that takes the focus in the middle does not get the rest of the text.
+        let still = |field: Option<FocusedField>| field.filter(|field| field.ident == ident);
+        for (typed, cluster) in clusters(text).into_iter().enumerate() {
+            if typed > 0 && still(self.focused_field(surface)?).is_none() {
+                return Err(invalid(format!(
+                    "the focus left the field after {typed} clusters; the rest of the text is not typed"
+                )));
+            }
+            let press = KeyPress { name: cluster.to_string(), text: cluster.to_string(), ..KeyPress::default() };
+            self.send_key(surface, press)?;
+        }
+        match still(self.focused_field(surface)?) {
+            Some(field) => Ok(json!({"text": field.text, "cursor": field.cursor})),
+            None => Err(invalid("the focus left the field at the end of the text")),
+        }
     }
 
     /// `pointer {surface, x, y | node, action}` with `action` `move`, `down`, `up` or `leave` (SPEC 11.4, ADR 0033 point 5):
@@ -1621,5 +1691,37 @@ mod tests {
         finished.recv_timeout(Duration::from_secs(30)).expect("the reply gives up on a client that does not read");
         assert!(started.elapsed() >= Duration::from_secs(4), "the write waits for the client first");
         drop(reader);
+    }
+
+    #[test]
+    fn type_sends_one_press_per_grapheme_cluster() {
+        assert_eq!(clusters("Gr\u{fc}\u{df}e"), ["G", "r", "\u{fc}", "\u{df}", "e"], "umlauts, sharp s: one each");
+        assert_eq!(clusters("e\u{301}x").len(), 2, "a letter with a combining mark is one cluster");
+        let family = "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}";
+        assert_eq!(clusters(family).len(), 1, "an emoji with joiners is one");
+        assert!(clusters("").is_empty());
+    }
+
+    #[test]
+    fn type_refuses_a_text_that_is_no_text_to_type() {
+        let refused = |params: Json| type_text_param(&params).expect_err("refused").message;
+        assert!(refused(json!({"surface": "s"})).contains("`text`"), "a missing text is refused");
+        assert_eq!(refused(json!({"text": 5})), "`text` must be a string", "a number is not a text");
+        assert_eq!(refused(json!({"text": ""})), "`text` must not be empty");
+        let control = refused(json!({"text": "a\nb"}));
+        assert!(control.contains("control character") && control.contains("`key`"), "{control}");
+        assert!(refused(json!({"text": "a\tb"})).contains("control character"), "Tab is a control character too");
+        assert_eq!(type_text_param(&json!({"text": "Gr\u{fc}\u{df}e"})).ok(), Some("Gr\u{fc}\u{df}e"));
+    }
+
+    #[test]
+    fn record_takes_type_with_its_text() {
+        let Some((method, action)) = record_action(&json!({"do": "type", "surface": "s", "text": "ab"})).ok().flatten()
+        else {
+            panic!("type is an action of record");
+        };
+        assert_eq!(method, "type");
+        assert_eq!(action, json!({"surface": "s", "text": "ab"}), "the text arrives with the action");
+        assert_eq!(RECORD_ACTIONS, ["click", "key", "pointer", "scroll", "state.set", "type", "window"], "sorted");
     }
 }

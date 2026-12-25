@@ -219,6 +219,8 @@ pub(crate) enum Question {
     /// The `Scroll` that the last key of the surface moved once the program has answered it, and its new offset:
     /// `Answer::Scrolled` (#253).
     Scrolled { surface: String },
+    /// The focused `TextField` of the surface, once the program has answered: `Answer::Field` (`type`, ADR 0101, point 10).
+    Field { surface: String },
     /// The draw list of each surface shown, as it was drawn last: `Answer::Lists` (`record`, ADR 0085).
     Lists,
     /// The picture of a draw list, drawn now: `Answer::Drawn` (`record`, ADR 0085).
@@ -258,6 +260,15 @@ pub(crate) enum Answer {
     Drawn(Result<Frame, RenderError>),
     Focused(Option<String>),
     Scrolled(Option<(String, f32)>),
+    /// The focused `TextField`, or None when the focus is on no field; an error text when the surface is not open.
+    Field(Result<Option<FocusedField>, String>),
+}
+
+/// The focused `TextField` of a surface: its identity, its text and its cursor in clusters (`type`, ADR 0101, point 10).
+pub(crate) struct FocusedField {
+    pub(crate) ident: Arc<str>,
+    pub(crate) text: String,
+    pub(crate) cursor: usize,
 }
 
 /// A surface and its draw list as it was drawn last (ADR 0085): what `record` samples.

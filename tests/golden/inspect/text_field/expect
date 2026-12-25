@@ -66,3 +66,13 @@ step:type_x . handled_by = "0/0/0/0/1"
 step:click_opener . clicked = "0/0/0/0/7"
 step:type_q_late . handled_by = "0/0/0/0/8"
 step:late_tree #late field.text = "q"
+# `type` answers the field's text and its cursor in clusters: `q` and `Grüße` make six, and the cursor is at the end.
+step:type_grusse . text = "qGrüße"
+step:type_grusse . cursor = 6
+# The digit `5` is one more cluster, typed at the end.
+step:type_five . text = "qGrüße5"
+step:type_five . cursor = 7
+step:late_typed_tree #late field.text = "qGrüße5"
+step:late_typed_tree #late field.cursor = 7
+# Without a focused field `type` is refused with the way to get one, and the text is not changed.
+step:refused_type . error.message = "no TextField has the focus: click the field or send Tab first"

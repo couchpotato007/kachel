@@ -48,3 +48,11 @@ type_x: inspect --socket {socket} --json key surface=bar-HEADLESS-1 key=x text=x
 click_opener: inspect --socket {socket} --json click surface=bar-HEADLESS-1 node=#opener
 type_q_late: inspect --socket {socket} --json key surface=bar-HEADLESS-1 key=q text=q
 late_tree: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+# `type` types `Grüße` into `late`, which has the focus since its click: five clusters, each one a key press that `on_change` answers.
+type_grusse: inspect --socket {socket} --json type surface=bar-HEADLESS-1 text=Grüße
+# `text=5` is the string `5`, not a number: the CLI sends it as text, and the field takes it as one more cluster.
+type_five: inspect --socket {socket} --json type surface=bar-HEADLESS-1 text=5
+late_typed_tree: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+# A click on `setter` takes the focus: it is a stop, but no field. `type` is refused before any key is sent.
+click_setter: inspect --socket {socket} --json click surface=bar-HEADLESS-1 node=#setter
+refused_type: ! inspect --socket {socket} --json type surface=bar-HEADLESS-1 text=x

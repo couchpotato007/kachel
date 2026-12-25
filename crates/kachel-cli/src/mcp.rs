@@ -139,7 +139,7 @@ fn screenshot_props() -> Json {
 /// The parameters of `record`: the action it does (`do`) with the parameters of that action, `frames`, `for` and `png`.
 fn record_props() -> Json {
     json!({
-        "do": {"type": "string", "enum": ["click", "key", "pointer", "scroll", "state.set", "window"], "description": "The action to record. Without it the motion that already runs is recorded."},
+        "do": {"type": "string", "enum": ["click", "key", "pointer", "scroll", "state.set", "type", "window"], "description": "The action to record. Without it the motion that already runs is recorded."},
         "frames": prop("integer", "The frames of the film strip, from 2 to 48. 12 when absent."),
         "for": {"type": ["string", "integer"], "description": "Records this long instead of until rest: `150ms`, `2s` (at most 60 s), or whole ms. Needed for a shader that reads the time, which never rests."},
         "png": prop("boolean", "false leaves out the film strip image, so the answer is the course only. True when absent."),
@@ -153,7 +153,7 @@ fn record_props() -> Json {
         "width": prop("integer", "The new width of `do=window action=resize`."),
         "height": prop("integer", "The new height of `do=window action=resize`."),
         "key": prop("string", "The xkb keysym name of `do=key`, such as `Escape` or `a`."),
-        "text": prop("string", "The text the key of `do=key` produces."),
+        "text": prop("string", "The text the key of `do=key` produces, or the text that `do=type` types into the focused field."),
         "mods": prop("string", "A comma list of the modifiers `ctrl`, `alt`, `shift` and `super` for `do=key`."),
         "path": prop("string", "The path of the instance of `do=state.set`."),
         "name": prop("string", "The name of the `state` of `do=state.set`."),
@@ -189,6 +189,14 @@ fn key_props() -> Json {
         "text": prop("string", "The text the key produces (empty when absent)."),
         "mods": prop("string", "A comma list of the modifiers `ctrl`, `alt`, `shift` and `super`."),
         "repeat": prop("boolean", "A key the keyboard repeats while held: it moves the focus and reaches `on_key`, but does not click or dismiss."),
+        "revision": revision_prop(),
+    })
+}
+
+fn type_props() -> Json {
+    json!({
+        "surface": surface_prop(),
+        "text": prop("string", "The text to type, at least one character, with no control character. Each grapheme cluster is one key press."),
         "revision": revision_prop(),
     })
 }
@@ -290,6 +298,12 @@ const TOOLS: &[Tool] = &[
         description: "Delivers a key press to the surface, as the keyboard would. Answers the node that handled it and the focused node. Enter and Space click the focused node; Tab moves the focus.",
         properties: key_props,
         required: &["surface", "key"],
+    },
+    Tool {
+        method: "type",
+        description: "Types `text` into the focused `TextField` of the surface, one key press per grapheme cluster, each answered by the program before the next. Answers the field's text and its cursor in clusters. Refused when no field has the focus (click the field or send Tab first), and for a control character: send Return or Tab with `key`.",
+        properties: type_props,
+        required: &["surface", "text"],
     },
     Tool {
         method: "window",

@@ -4922,3 +4922,135 @@ end
     });
     let _ = fs::remove_dir_all(&dir);
 }
+
+/// A program with a `TextField` that has `autofocus` and whose `on_change` keeps the text it is given (`type`, ADR 0101,
+/// point 10).
+const TYPE_PROGRAM: &str = r#"import "kachel/shell"
+
+component Bar({output})
+  state shown = ""
+  Column {
+    TextField { id = "field", text = shown, autofocus = true, on_change = fn(t) shown = t end },
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 60px}, Bar {output = o.name}) end)
+end
+"#;
+
+/// `type` sends one key press per grapheme cluster to the focused field, and replies with the text and the cursor in
+/// clusters the program answered (ADR 0101, point 10).
+#[test]
+fn type_sends_each_cluster_and_replies_with_the_text_and_the_cursor() {
+    with_tab_program(TYPE_PROGRAM, |shell| {
+        turn(shell);
+        let surface = shell.render.open[0].name.clone();
+        let reply = shell.type_text(&json!({"surface": surface, "text": "Gr\u{fc}\u{df}e"})).ok().expect("typed");
+        assert_eq!(reply, json!({"text": "Gr\u{fc}\u{df}e", "cursor": 5}), "the text and the cursor in clusters");
+        assert_eq!(focused_text(shell), None, "the focus stays on the field");
+    });
+}
+
+/// `type` is refused before any key when no field has the focus, or the surface is not open (ADR 0101, point 10).
+#[test]
+fn type_is_refused_when_no_field_has_the_focus() {
+    let program = TYPE_PROGRAM.replace("autofocus = true, ", "");
+    with_tab_program(&program, |shell| {
+        turn(shell);
+        let surface = shell.render.open[0].name.clone();
+        let message = |shell: &mut Shell<'_, '_, Headless>, params: serde_json::Value| {
+            shell.type_text(&params).expect_err("refused").message
+        };
+        let focus_msg = message(shell, json!({"surface": surface.clone(), "text": "x"}));
+        assert_eq!(focus_msg, "no TextField has the focus: click the field or send Tab first");
+        assert_eq!(focused_id(shell), None, "no field has the focus, and no key was sent");
+        let missing = message(shell, json!({"surface": "nope", "text": "x"}));
+        assert!(missing.contains("no open surface `nope`"), "{missing}");
+    });
+}
+
+/// A field that loses the focus while `type` runs (an `on_change` closes it) stops the typing: the reply is `invalid`
+/// and says how many clusters were typed (ADR 0101, point 10).
+#[test]
+fn type_stops_when_the_focus_leaves_the_field_in_the_middle() {
+    let program = r#"import "kachel/shell"
+
+component Bar({output})
+  state show = true
+  state shown = ""
+  Column {
+    if show then
+      TextField { id = "field", text = shown, autofocus = true,
+        on_change = fn(t)
+          shown = t
+          if t == "ab" then show = false end
+        end },
+    end,
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 60px}, Bar {output = o.name}) end)
+end
+"#;
+    with_tab_program(program, |shell| {
+        turn(shell);
+        let surface = shell.render.open[0].name.clone();
+        let refused = shell.type_text(&json!({"surface": surface, "text": "abc"})).expect_err("refused");
+        assert!(refused.message.contains("after 2 clusters"), "{}", refused.message);
+    });
+}
+
+/// Another field that takes the focus in the middle (its `autofocus`) gets nothing of the text: `type` stops, as it does
+/// when the focus is on no field. After the last cluster the same is an error too, since there is no text to reply with
+/// (ADR 0101, point 10).
+#[test]
+fn type_does_not_go_on_in_another_field() {
+    let program = r#"import "kachel/shell"
+
+component Bar({output})
+  state more = false
+  state first = ""
+  state second = ""
+  Column {
+    TextField { id = "first", text = first, autofocus = true,
+      on_change = fn(t)
+        first = t
+        if t == "ab" then more = true end
+      end },
+    if more then
+      TextField { id = "second", text = second, autofocus = true, on_change = fn(t) second = t end },
+    end,
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 60px}, Bar {output = o.name}) end)
+end
+"#;
+    for (text, says) in [("abc", "after 2 clusters"), ("ab", "at the end of the text")] {
+        with_tab_program(program, |shell| {
+            turn(shell);
+            let surface = shell.render.open[0].name.clone();
+            let refused = shell.type_text(&json!({"surface": surface, "text": text})).expect_err("refused");
+            assert!(refused.message.contains(says), "{text}: {}", refused.message);
+            let view = &shell.render.open[0].view;
+            let second = view.focus().and_then(|ident| view.field(ident)).expect("the second field has the focus");
+            assert_eq!(&*second.text, "", "{text}: nothing is typed into the second field");
+        });
+    }
+}
+
+/// The text `type` answers with is the one the program made of the edits: an `on_change` that adds a `-` makes each
+/// edit go on from it (ADR 0101, point 5).
+#[test]
+fn type_goes_on_from_the_text_the_program_answers() {
+    let program = TYPE_PROGRAM.replace("shown = t end", "shown = \"{t}-\" end");
+    with_tab_program(&program, |shell| {
+        turn(shell);
+        let surface = shell.render.open[0].name.clone();
+        let reply = shell.type_text(&json!({"surface": surface, "text": "ab"})).ok().expect("typed");
+        assert_eq!(reply["text"], json!("a-b-"), "each answer is the text that the next edit starts from");
+    });
+}
