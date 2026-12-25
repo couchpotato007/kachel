@@ -229,7 +229,16 @@ end
   padding, with no ellipsis; the field moves the text so that the cursor stays in view.
 - Dead keys are composed by xkb; the compose table depends on the locale of the process.
 - A field in a bar gets no keys on Wayland, as an `on_key` in a bar does not (see Keyboard above).
-- Selection, copy and paste come with #255. The inspector types a text into the focused field (the inspector guide).
+- Selection: Shift with Left, Right, Home or End selects, Ctrl+A selects the whole text, a drag with the mouse selects,
+  and a double click selects a word (a press on a space selects the space). Left and Right without Shift go to the start
+  or the end of a selection. Typing, a paste, BackSpace and Delete replace or remove the selection. The selection is
+  drawn in `selection_color` (default: `color` at 30 % of its alpha), and only while the field has the focus.
+- Clipboard: Ctrl+C copies the selection, Ctrl+X cuts it, Ctrl+V pastes at the cursor. The field takes these keys before
+  any `on_key`, also with nothing selected. On a display the clipboard is the user's, through Wayland. A pasted text
+  becomes one line: line breaks and tabs become spaces. A paste takes a moment, and the keys of its window wait for it.
+  A paste is one change for `on_change`.
+- The inspector types a text into the focused field (the inspector guide). It reads and sets the clipboard of a headless
+  run.
 
 ## Scrolling
 

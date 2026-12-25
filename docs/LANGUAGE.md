@@ -726,7 +726,7 @@ end
 | `Row`, `Column` | `gap`, `justify`, `align`, `wrap` | any, in a line |
 | `Box` | as `Row` | any, in a column; `place`, `x` and `y` place one freely |
 | `Scroll` | as `Row`, `horizontal`, `bar_width`, `bar_color` | any, in a column or a row; it shows a part of them (`surfaces` guide) |
-| `TextField` | `text: string` and `on_change: fn(string)` (required), `on_submit`, `placeholder`, `autofocus`, `placeholder_color`, `cursor_color`; as `Text`, without `on_click` and `on_drag` | none; one line, `on_change` gives each edit |
+| `TextField` | `text: string` and `on_change: fn(string)` (required), `on_submit`, `placeholder`, `autofocus`, `placeholder_color`, `cursor_color`, `selection_color`; as `Text`, without `on_click` and `on_drag` | none; one line, `on_change` gives each edit |
 | `Popup`, `Panel`, `Window` | the `surfaces` guide | any, a surface of its own |
 
 Every element takes these optional props (exceptions above): `on_click`, `on_hover`, `on_drag`, `on_key`, `on_load`, `id`, `focusable` (Tab

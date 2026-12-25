@@ -38,6 +38,18 @@ of `examples/bar`: its `cmd` starts the shell, its `steps` file runs one request
   answered by the program before the next (the surfaces guide, Text fields). The reply has `text`, the text of the field now,
   and `cursor`, in clusters. It is refused with an error when no field of the surface has the focus (click the field or send
   Tab with `key` first), and for a control character: send Return or Tab with `key`. `text=5` is the string `5`. (#254)
+- Selection (#255): `key surface=NAME key=Right mods=shift` moves the cursor of the focused field one cluster and keeps
+  its anchor, so the selection grows; `mods=shift` with Left, Home or End works the same way. `key key=a mods=ctrl`
+  selects the whole text, and `key key=c mods=ctrl` copies the selection. In `tree`, the field's `selection` is null, or
+  `{start, end}` in clusters.
+- A mouse selection: `pointer surface=NAME x=X y=Y action=down`, then `pointer ... action=move` at the other end with
+  the button still held, then `action=up`. Two `down` presses on the same field within 400 ms and at most 5 px apart
+  select the word under the pointer; on a real clock the time is the wall clock, on a fake clock it is the clock's.
+  `click` never selects a word.
+- The clipboard of a headless run (#255): `clipboard.get` answers `{"text": string or null}` (the shell prints the text,
+  or `no text`), and `clipboard.set text=T` sets it to `T`, the empty text too (it answers `set`). The clipboard is
+  empty when the run starts and is kept across a reload. On a display both are refused with E0043, because the clipboard
+  there belongs to the user (`kachel explain E0043`).
 - The scene marks the focused node with `"focused": true`; no other node carries the key. A node with a `focused` block lists it in its
   `modifiers`, with `active` while the focus is shown (after Tab, Enter or Space, not after a press).
 - The scene node of a `Scroll` has `scroll`: `axis` (`vertical` or `horizontal`), `offset`, `visible` and `content` in logical
@@ -185,7 +197,8 @@ On a refused click (E0034), call `find` again and retry with the revision it rep
 `kachel mcp` serves the inspector to an MCP client over stdio. Each inspector method is a tool of the same name, with the
 same arguments; a `.` in a method's name is a `_` in its tool name: `state_get`, `clock_advance`, `reload_status`,
 `fake_log`. The tools are `tree`, `find`, `state_get`, `state_set`, `screenshot`, `click`, `pointer`, `scroll`,
-`key`, `type`, `clock_advance`, `wait`, `logs`, `reload`, `reload_status` and `fake_log`. A `screenshot` comes back as a PNG image.
+`key`, `type`, `clipboard_get`, `clipboard_set`, `clock_advance`, `wait`, `logs`, `reload`, `reload_status`
+and `fake_log`. A `screenshot` comes back as a PNG image.
 
 Two modes:
 

@@ -1103,7 +1103,7 @@ fn a_text_field_copies_and_pastes_through_the_clipboard_on_sway() {
 /// The clipboard of a text field on `backend` (ADR 0101, #255, points 10 to 12). A text that `wl-copy` sets comes in
 /// with Ctrl+V, a newline as a space. Ctrl+C gives the field's text to `wl-paste`, and a paste of our own copy comes
 /// from memory. Ctrl+X empties the field and keeps its text on the clipboard. Another `wl-copy` takes the clipboard
-/// over.
+/// over. The inspector's `clipboard.get` and `clipboard.set` are refused with E0043.
 fn clipboard_on(backend: &str) {
     let base = std::env::temp_dir().join(format!("kachel-sway-{}-c{backend}", std::process::id()));
     let sway = Sway::start(&base.join("run"));
@@ -1145,6 +1145,20 @@ fn clipboard_on(backend: &str) {
     wait_for("the field to take the text of the second wl-copy", || {
         bar_state(&socket, "typed").as_deref() == Some("drei")
     });
+
+    // 5. The clipboard here belongs to the user: the inspector neither reads nor changes it.
+    for args in [&["clipboard.get"][..], &["clipboard.set", "text=vier"]] {
+        let out = Command::new(KACHEL)
+            .args(["inspect", "--socket"])
+            .arg(&socket)
+            .args(args)
+            .output()
+            .expect("kachel inspect runs");
+        let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        assert!(!out.status.success() && said.contains("E0043"), "{args:?} is refused on a display: {said}");
+        assert!(!said.contains("drei"), "the refusal does not show the clipboard: {said}");
+    }
+    assert_eq!(wl_paste(&sway).as_deref(), Some("drei"), "the clipboard is as it was");
 
     drop(kachel);
     drop(sway);

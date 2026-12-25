@@ -71,8 +71,8 @@ A search field, settings and the launcher of M13 need them.
    Super (Space too: it does not click); BackSpace and Delete (a cluster; with Ctrl a word); Left and Right (a cluster;
    with Ctrl a word); Home and End, and their KP_ variants; Return and KP_Enter when there is an `on_submit`. These are
    taken also when nothing can move. All others bubble as in ADR 0071: Tab, Escape, Up, Down, Page Up and Down, Enter
-   without `on_submit`, everything with Alt or Super, and unknown Ctrl keys. Shift with an arrow moves as without Shift
-   (until #255).
+   without `on_submit`, everything with Alt or Super, and unknown Ctrl keys. Shift with an arrow selects (see "Settled
+   in #255", point 2).
 7. Words are found with `unicode-segmentation`. Left goes to the start of the word before, Right to the end of the word
    after.
 8. Focus: a field is always a stop of Tab unless `focusable = false`. A click focuses it either way and puts the cursor
@@ -92,3 +92,54 @@ A search field, settings and the launcher of M13 need them.
 - Dead keys are composed by smithay-client-toolkit (xkb compose). The compose table depends on the locale of the
   process.
 - A field in a bar gets no keys on Wayland, because a bar has no keyboard focus.
+
+### Settled in #255 (proposed by Claude, for review)
+1. **The anchor.** `Field` gets `anchor`, the other end of the selection: a byte place on a cluster boundary. The
+   selection is what lies between the anchor and the cursor; equal means no selection. The render side owns it as it
+   owns the cursor, keeps it by identity, also across a hot reload. The program cannot read or set it.
+2. **Shift and the cursor keys.** Shift with Left, Right, Home or End (also with Ctrl, and the KP_ variants) moves the
+   cursor and keeps the anchor. Ctrl+Home and Ctrl+End still bubble. Without Shift the anchor goes with the cursor.
+   Left and Right without Ctrl, with a selection, go to its start or its end and move no further; with Ctrl they move
+   from the cursor. Ctrl+A selects the whole text: the anchor at the start, the cursor at the end.
+3. **Edits over a selection.** Typing, a paste, BackSpace and Delete (with Ctrl too) replace or remove the selection
+   when there is one, and nothing else. Afterwards the anchor is at the cursor.
+4. **The program's text.** A text the program sends that equals the shown one keeps the selection. Another text ends
+   it: the anchor goes to the cursor, which follows the rule of "Settled in #254", point 5.
+5. **The mouse.** A press places the cursor and the anchor. A move with the button held moves the cursor to the
+   nearest cluster boundary and keeps the anchor. The cursor may leave the box: the place is limited to the text, and
+   the text shifts so that the cursor stays visible. A release, a press or a leave ends the drag. The hover rests from
+   the press to the release, as the thumb of a `Scroll` does (#253). A field that goes away or starts to exit ends it.
+6. **Double click.** A second press on the same field within 400 ms of the first, and at most 5 px away, selects the
+   word boundary segment under the pointer. The time is the render side's clock, so a fake clock counts. A press on a
+   space selects the space. A third press starts again as a first one. The inspector's `click` is never a double
+   click; two `pointer action=down` calls are. After a double click, a drag moves the cursor to the nearest cluster
+   boundary and keeps the anchor.
+7. **Look.** `selection_color` is a colour; its default is the shown `color` at 30 % of its alpha. It glides and
+   stands in blocks, as `cursor_color` does. It is painted behind the text, as high as the cursor and cut to the
+   content box, and only while the field has the focus. The cursor stays visible at its end. The selection itself stays
+   when the focus goes.
+8. **Scene.** `field.selection` is null, or `{start, end}` in clusters with start < end. The reply of `type` is
+   unchanged.
+9. **Keys the field always takes.** Ctrl+A, Ctrl+C, Ctrl+X and Ctrl+V, without Shift, Alt or Super, are taken before
+   any `on_key`, also when nothing is selected. The key name is `a` or `A` (Caps Lock), and so on. Ctrl+C and Ctrl+X
+   without a selection leave the clipboard as it is. A repeat of Ctrl+C or Ctrl+X does nothing; a repeat of Ctrl+V
+   pastes again.
+10. **The clipboard belongs to the backend.** `SurfaceBackend::copy(text)` and `SurfaceBackend::paste()` are its
+    calls. `paste` answers `Paste::Now(Option<String>)`, or `Paste::Later(number)`; then the backend reports
+    `BackendEvent::Pasted { number, text }` later. While a paste is on its way, the further keys of that surface wait
+    in order behind it; the other surfaces go on. The text goes in at the cursor of the field that asked, if it still
+    has the focus; otherwise it is dropped.
+11. **One line, one edit.** A pasted text becomes one line: `\r\n`, `\n`, `\r` and tab each become a space, and
+    line breaks at the end are dropped. Other control characters are dropped. An empty result does nothing. A paste
+    is one edit, so one `on_change`.
+12. **Wayland.** The clipboard goes through `wl_data_device` (smithay-client-toolkit). A paste takes the first of
+    `text/plain;charset=utf-8`, `UTF8_STRING` and `text/plain` that the selection offers. A copy offers these three
+    and also `STRING` and `TEXT`. There is no primary selection. The pipes are non-blocking and an epoll watches them,
+    so reads and writes never block the render thread. A read ends after 1 s from its start, at more than 1 MiB, or at
+    an error, and then nothing is pasted; text that is not UTF-8 is nothing too. A write ends at the reader's close or
+    after 1 s without progress. Our own copy is pasted from memory, not through the compositor, until the compositor
+    cancels our source.
+13. **Headless and the inspector.** Headless, the clipboard is a value of the run: empty at its start and kept across
+    a hot reload. `clipboard.get` answers `{"text": string or null}`. `clipboard.set {text}` answers `{"set": true}`;
+    the text may be empty. On a display both are refused with E0043, because the clipboard there belongs to the user.
+    The MCP server has the tools `clipboard_get` and `clipboard_set`.

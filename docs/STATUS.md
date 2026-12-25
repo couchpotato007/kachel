@@ -207,7 +207,11 @@ when no `on_key` takes them, Tab scrolls the focus into view (ADR 0100 "Settled 
 1,000 entries (ADR 0100): 23 ms a frame while scrolling. M12 leaves it at that; before a list of many hundred entries comes,
 that frame is to be profiled. Goldens `inspect/scroll` (bands E to G), `render/scroll`; the inspector `key` replies `scrolled`. #254 done: `TextField` (ADR 0101 "Settled in #254", proposed by Claude): one line of text
 the program owns, with its cursor, the keys it edits, click, Tab and `autofocus`; the inspector `type`; dead keys through xkb.
-The window demo in `examples/bar` has one. Goldens `render/text_field`, `inspect/text_field`, `inspect/sample_bar`. Next: #255.
+The window demo in `examples/bar` has one. Goldens `render/text_field`, `inspect/text_field`, `inspect/sample_bar`. #255
+done: the selection (Shift with the cursor keys, Ctrl+A, a drag, a double click), `selection_color`, and Ctrl+C, Ctrl+X
+and Ctrl+V through the clipboard of the backend: on Wayland the `wl_data_device`, tested on sway; headless the run's
+clipboard, which `clipboard.get` and `clipboard.set` read and set (E0043 on a display) (ADR 0101 "Settled in #255",
+proposed by Claude). Goldens `inspect/text_field` and `inspect/sample_bar`, `render/text_field`. Next: #256.
 
 ## M1 and M2 done
 M2 "First bar" (spec issue #16, tickets #17–#32) is done and merged into `main` (PR #33, integration branch `m2-first-bar`;
