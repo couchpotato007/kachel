@@ -267,7 +267,11 @@ impl<B: SurfaceBackend> RenderSide<B> {
 
     /// The answer to a scroll that moved `scrolled` on the open surface at `index`: the hover is found again at the
     /// pointer's last place, unless a drag holds the pointer (ADR 0100, point 9). Nothing is asked of the program.
-    fn moved_by_scroll(&mut self, index: usize, scrolled: Option<(String, f32)>) -> Result<InputDone, String> {
+    pub(super) fn moved_by_scroll(
+        &mut self,
+        index: usize,
+        scrolled: Option<(String, f32)>,
+    ) -> Result<InputDone, String> {
         let pointer = self.open[index].view.pointer().clone();
         let mut done =
             InputDone { scrolled, hovered: pointer.hovered, pressed: pointer.pressed, ..InputDone::default() };
@@ -492,7 +496,9 @@ impl<B: SurfaceBackend> RenderSide<B> {
     }
 
     /// Moves the focus of the open surface at `index` to the next stop, or to the previous one when `back`, as Tab and
-    /// Shift+Tab do (#251). The focus is shown. Returns the path of the focused node after the move.
+    /// Shift+Tab do (#251). The focus is shown, and the `Scroll`s above the new focus scroll it into view (#253, ADR
+    /// 0100, point 8): the innermost one that moved is kept in `answered`. Returns the path of the focused node after
+    /// the move.
     pub(super) fn step_focus(&mut self, index: usize, back: bool) -> Option<String> {
         let focused = self.focused_path(index);
         let root = self.open[index].view.root()?;
@@ -501,6 +507,10 @@ impl<B: SurfaceBackend> RenderSide<B> {
         if let Some(ident) = ident {
             self.set_focus(index, Some(ident));
             self.set_focus_shown(index, true);
+        }
+        if let Some(path) = &moved {
+            let scrolled = self.open[index].view.scroll_into_view(path);
+            self.open[index].answered = scrolled.first().cloned();
         }
         moved.or(focused)
     }
@@ -538,7 +548,8 @@ impl<B: SurfaceBackend> RenderSide<B> {
         let back = press.name == "ISO_Left_Tab" || press.shift;
         if tab && nodes.is_empty() {
             let focused = self.step_focus(index, back);
-            return Ok(InputDone { focused, ..InputDone::default() });
+            let scrolled = self.open[index].answered.clone();
+            return Ok(InputDone { focused, ..self.moved_by_scroll(index, scrolled)? });
         }
         // A repeat neither dismisses nor clicks (#251).
         let dismiss =

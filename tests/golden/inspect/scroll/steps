@@ -46,3 +46,13 @@ f_end: inspect --socket {socket} --json key surface=bar-HEADLESS-1 key=End
 f_home: inspect --socket {socket} --json key surface=bar-HEADLESS-1 key=Home
 # `sh` is outside the focus's Scrolls, and `sv` takes no horizontal key: Left moves nothing.
 f_left: inspect --socket {socket} --json key surface=bar-HEADLESS-1 key=Left
+# Band G: a Tab moves the focus into view (ADR 0100, point 8, #253). The wheel of 45 px puts `sg_2` half out at the top
+# and `sg_4` half out at the bottom. A click on `sg_2` focuses it and scrolls nothing (its offset stays 45 px).
+g_wheel: inspect --socket {socket} scroll surface=bar-HEADLESS-1 x=20 y=190 dy=45
+g_click: inspect --socket {socket} --json click surface=bar-HEADLESS-1 node=#sg_2
+g_tree: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+# Tab goes to `sg_3`, which is whole in view: nothing moves, and the reply names no Scroll.
+g_tab: inspect --socket {socket} --json key surface=bar-HEADLESS-1 key=Tab
+# Tab goes to `sg_4`, which is cut off at the bottom: the Scroll moves 15 px to its end region, 60 px.
+g_tab2: inspect --socket {socket} --json key surface=bar-HEADLESS-1 key=Tab
+g_tree2: inspect --socket {socket} --json tree surface=bar-HEADLESS-1

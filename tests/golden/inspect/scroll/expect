@@ -73,3 +73,15 @@ step:f_end . scrolled.node = "0/0/0"
 step:f_end . scrolled.offset = 90
 step:f_home . scrolled.offset = 0
 step:f_left . scrolled = null
+
+# Band G: the wheel moves `sg` to 45 px; the click on `sg_2` leaves the offset, the Tab to the whole `sg_3` moves
+# nothing, and the Tab to `sg_4` (45 to 75 px, cut off by 15 px) moves `sg` to 60 px, which the reply names.
+step:g_wheel . scrolled.node = "0/0/3"
+step:g_wheel . scrolled.offset = 45
+step:g_click . clicked = "0/0/3/1"
+step:g_tree #sg scroll.offset = 45
+step:g_tab . scrolled = null
+step:g_tab2 . scrolled.node = "0/0/3"
+step:g_tab2 . scrolled.offset = 60
+step:g_tree2 #sg scroll.offset = 60
+step:g_tree2 #sg_4 painted.y = 210

@@ -583,6 +583,9 @@ impl<B: SurfaceBackend> RenderSide<B> {
                 match key.default {
                     DefaultKey::Tab { back } => {
                         self.step_focus(index, back);
+                        // The hover is found again after the Scroll that the focus moved (#253, ADR 0100, point 10).
+                        let scrolled = self.open[index].answered.clone();
+                        let _ = self.moved_by_scroll(index, scrolled);
                     }
                     DefaultKey::Scroll(scroll) => {
                         self.open[index].answered =

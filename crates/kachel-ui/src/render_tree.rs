@@ -734,6 +734,59 @@ impl RenderTree {
         Some((path, self.offsets.get(&ident).copied().unwrap_or(start)))
     }
 
+    /// Scrolls the `Scroll`s above the node at `path` so that its box is shown (ADR 0100, point 8, #253): innermost
+    /// first, each by the least way on its axis. A box longer than the visible part is shown from its start. The
+    /// places are those the node has after the inner `Scroll`s moved, and the limits are those of `set_offset`. Gives
+    /// the `Scroll`s that moved, innermost first, with their new offsets.
+    pub(crate) fn scroll_into_view(&mut self, path: &str) -> Vec<(String, f32)> {
+        let mut moved = Vec::new();
+        let Some(root) = self.root.as_ref() else {
+            return moved;
+        };
+        let above: Vec<String> = chain(path).into_iter().filter(|p| p != path).rev().collect();
+        let scrolls: Vec<(String, Arc<str>, bool)> = above
+            .iter()
+            .filter_map(|p| {
+                let node = node_at(root, p).filter(|node| !node.exiting)?;
+                match (&node.data.kind, node.scroll) {
+                    (Kind::Scroll { horizontal }, Some(_)) => Some((p.clone(), Arc::clone(&node.ident), *horizontal)),
+                    _ => None,
+                }
+            })
+            .collect();
+        for (scroll_path, ident, horizontal) in scrolls {
+            let Some(root) = self.root.as_ref() else {
+                break;
+            };
+            let (Some(scroll), Some(target)) =
+                (node_at(root, &scroll_path).and_then(|n| n.scroll), node_at(root, path))
+            else {
+                break;
+            };
+            let window = shown_start(root, &scroll_path, horizontal);
+            let start = shown_start(root, path, horizontal);
+            let len = along(target.bounds, horizontal);
+            let end = window + scroll.visible;
+            let delta = if len > scroll.visible || start < window {
+                start - window
+            } else if start + len > end {
+                start + len - end
+            } else {
+                0.0
+            };
+            if delta == 0.0 {
+                continue;
+            }
+            let before = scroll.offset;
+            self.set_offset(&ident, before + delta);
+            let after = self.offsets.get(&ident).copied().unwrap_or(before);
+            if after != before {
+                moved.push((scroll_path, after));
+            }
+        }
+        moved
+    }
+
     /// Rebuilds the offsets from the shown tree (ADR 0100, point 2): the limited offset of each `Scroll` that is there,
     /// the leaving ones too. A tree with no `Scroll` and no offsets is not walked.
     fn keep_offsets(&mut self) {
@@ -791,6 +844,35 @@ fn set_scroll(node: &mut Node, ident: &str, offset: f32) -> Option<f32> {
 /// shown yet.
 fn moves_along(start: f32, max: f32, along: f32) -> bool {
     (along > 0.0 && start < max) || (along < 0.0 && start > 0.0)
+}
+
+/// The length of `bounds` along the axis of a `Scroll`.
+fn along(bounds: Bounds, horizontal: bool) -> f32 {
+    if horizontal {
+        bounds.w
+    } else {
+        bounds.h
+    }
+}
+
+/// The start of the box at `path` on an axis, as it is shown: its layout start less the offsets of the `Scroll`s above
+/// it on that axis, before the transforms (ADR 0100, point 3). A `Scroll` shows its own start unmoved by its own
+/// offset.
+fn shown_start(root: &Node, path: &str, horizontal: bool) -> f32 {
+    let Some(node) = node_at(root, path) else {
+        return 0.0;
+    };
+    let shift: f32 = chain(path)
+        .into_iter()
+        .filter(|p| p != path)
+        .filter_map(|p| node_at(root, &p))
+        .filter_map(|n| match (&n.data.kind, n.scroll) {
+            (Kind::Scroll { horizontal: h }, Some(scroll)) if *h == horizontal => Some(scroll.offset),
+            _ => None,
+        })
+        .sum();
+    let start = if horizontal { node.bounds.x } else { node.bounds.y };
+    start - shift
 }
 
 /// The paths of the `Scroll`s of `node` in tree order, `path` being the path of `node`.

@@ -3895,10 +3895,18 @@ fn a_focused_node_scrolls_its_innermost_scroll_then_the_outer_one() {
         press_key(shell, "Tab");
         turn(shell);
         assert!(shell.render.open[0].view.focus().is_some(), "Tab focused the first box of the inner Scroll");
+        // The Tab brought the box into view in the outer Scroll (ADR 0100, point 8): the box is 30 px down and
+        // ends at 60 px.
+        assert_eq!(offsets_in_order(shell), vec![20.0, 0.0], "the Tab scrolled the outer Scroll by 20 px");
         press_key(shell, "Down");
-        assert_eq!(offsets_in_order(shell), vec![0.0, 20.0], "the inner Scroll of the focus moves to its end first");
+        assert_eq!(offsets_in_order(shell), vec![20.0, 20.0], "the inner Scroll of the focus moves to its end first");
         press_key(shell, "Down");
-        assert_eq!(offsets_in_order(shell), vec![48.0, 20.0], "the inner one is at its end: the outer one moves");
+        // The outer Scroll's limit is its content less its visible part: 130 - 40 = 90 px, so 68 px is not a limit.
+        assert_eq!(
+            offsets_in_order(shell),
+            vec![68.0, 20.0],
+            "the inner one is at its end: the outer one moves by 48 px"
+        );
     });
 }
 
@@ -3991,15 +3999,17 @@ fn the_taker_is_looked_up_again_when_the_answer_comes() {
         turn(shell);
         turn(shell);
         press_key(shell, "Down");
+        // The outer Scroll is at 20 px after the Tab: the point (100, 35) is still over the inner one, whose box is
+        // at 10 to 40 px.
         let id = shell.render.open[0].id;
         shell.render.scroll_event(id, (100.0, 35.0), (0.0, 100.0));
-        assert_eq!(offsets_in_order(shell), vec![0.0, 20.0], "the wheel moved the inner Scroll to its end");
+        assert_eq!(offsets_in_order(shell), vec![20.0, 20.0], "the wheel moved the inner Scroll to its end");
         turn(shell);
         turn(shell);
         assert_eq!(
             offsets_in_order(shell),
-            vec![48.0, 20.0],
-            "the inner one is at its end when answered: the outer one moves"
+            vec![68.0, 20.0],
+            "the inner one is at its end when answered: the outer one moves by 48 px, from 20 px to 68 px"
         );
     });
 }
@@ -4017,4 +4027,361 @@ fn the_hover_is_found_again_after_a_key_scrolls() {
         assert!(!before.is_empty(), "the pointer is over a box");
         assert_ne!(before, after, "the box under the pointer changed with the scroll");
     });
+}
+
+/// A box of `width` by `height` px with a focus stop (an `on_click`), in a `Scroll`'s children (#253, ADR 0100,
+/// point 8).
+fn stop_box(width: u32, height: u32) -> String {
+    format!("Box {{ width = {width}px, height = {height}px, paint = [Fill(#38bdf8ff)], on_click = fn() end }},\n")
+}
+
+/// A box of `width` by `height` px that is no focus stop.
+fn plain_box(width: u32, height: u32) -> String {
+    format!("Box {{ width = {width}px, height = {height}px, paint = [Fill(#38bdf8ff)] }},\n")
+}
+
+/// A vertical `Scroll` of 200 x 40 px with `children`, in a bar (#253).
+fn scroll_of(children: &str) -> String {
+    format!("Scroll {{ width = 200px, height = 40px,\n{children}}},\n")
+}
+
+/// A horizontal `Scroll` of 200 x 40 px with `children`, in a bar (#253).
+fn hscroll_of(children: &str) -> String {
+    format!("Scroll {{ width = 200px, height = 40px, horizontal = true,\n{children}}},\n")
+}
+
+/// A bar whose column holds `content`, and nothing else (#253).
+fn focus_program(content: &str) -> String {
+    format!(
+        r#"import "kachel/shell"
+
+component Bar({{output}})
+  Column {{ width = 200px, height = 60px,
+{content}  }}
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({{output = o.name, anchor = Top, height = 60px}}, Bar {{output = o.name}}) end)
+end
+"#
+    )
+}
+
+/// Four stops of 200 x 30 px in a `Scroll`: the content is 120 px, the offset goes to 80 px.
+fn four_stops() -> String {
+    focus_program(&scroll_of(&stop_box(200, 30).repeat(4)))
+}
+
+/// Tab moves the focus into view, forwards and back, and wraps at both ends: each box is shown from the least way
+/// (#253, ADR 0100, point 8).
+#[test]
+fn a_tab_moves_the_focus_into_view_forwards_and_backwards_and_wraps() {
+    with_tab_program(&four_stops(), |shell| {
+        turn(shell);
+        press_key(shell, "Tab");
+        assert_eq!(offsets_in_order(shell), vec![0.0], "the first box is in view");
+        press_key(shell, "Tab");
+        assert_eq!(offsets_in_order(shell), vec![20.0], "the second box ends at 60 px: the way is 20 px");
+        press_key(shell, "Tab");
+        assert_eq!(offsets_in_order(shell), vec![50.0], "the third box ends at 90 px: the way is 30 px more");
+        press_key(shell, "Tab");
+        assert_eq!(offsets_in_order(shell), vec![80.0], "the last box is shown at the end of the content");
+        press_key(shell, "Tab");
+        assert_eq!(offsets_in_order(shell), vec![0.0], "Tab from the last stop wraps to the first, which is shown");
+        press_with(shell, "Tab", (false, true, false));
+        assert_eq!(offsets_in_order(shell), vec![80.0], "Shift+Tab from the first stop wraps to the last one");
+    });
+}
+
+/// A Tab into a nested area scrolls both `Scroll`s, the innermost first, and the outer one counts with the place the
+/// node has after the inner one moved (#253, ADR 0100, point 8).
+#[test]
+fn a_tab_scrolls_every_scroll_above_the_focus_innermost_first() {
+    let inner = scroll_of(&format!("{}{}{}", plain_box(200, 30), plain_box(200, 30), stop_box(200, 30)));
+    let outer = scroll_of(&format!("{}{}{}", plain_box(200, 30), inner, plain_box(200, 30)));
+    with_tab_program(&focus_program(&outer), |shell| {
+        turn(shell);
+        press_key(shell, "Tab");
+        assert_eq!(
+            offsets_in_order(shell),
+            vec![30.0, 50.0],
+            "the inner Scroll moves its last box to its end (50 px), then the outer one shows the box (30 px)"
+        );
+    });
+}
+
+/// A Tab into a horizontal `Scroll` moves it along its width (#253, ADR 0100, point 8).
+#[test]
+fn a_tab_moves_a_horizontal_scroll_along_its_width() {
+    let boxes = (0..4).map(|_| stop_box(60, 30)).collect::<String>();
+    with_tab_program(&focus_program(&hscroll_of(&boxes)), |shell| {
+        turn(shell);
+        for _ in 0..3 {
+            press_key(shell, "Tab");
+        }
+        assert_eq!(offsets_in_order(shell), vec![0.0], "the first three boxes are in view");
+        press_key(shell, "Tab");
+        assert_eq!(offsets_in_order(shell), vec![40.0], "the fourth box ends at 240 px: the way is 40 px");
+        press_key(shell, "Tab");
+        assert_eq!(offsets_in_order(shell), vec![0.0], "the wrap shows the first box again");
+    });
+}
+
+/// A box longer than the visible part is shown from its start (#253, ADR 0100, point 8).
+#[test]
+fn a_box_longer_than_the_visible_part_is_shown_from_its_start() {
+    let children = format!("{}{}{}", plain_box(200, 30), stop_box(200, 60), plain_box(200, 30));
+    with_tab_program(&focus_program(&scroll_of(&children)), |shell| {
+        turn(shell);
+        press_key(shell, "Tab");
+        assert_eq!(offsets_in_order(shell), vec![30.0], "the box of 60 px starts at the top of the 40 px part");
+    });
+}
+
+/// A box that is already whole in view moves nothing, and the reply names no scroll (#253, ADR 0100, point 8).
+#[test]
+fn a_box_already_in_view_moves_nothing() {
+    let children = format!("{}{}{}", plain_box(200, 30), stop_box(200, 30), stop_box(200, 30));
+    with_tab_program(&focus_program(&scroll_of(&children)), |shell| {
+        turn(shell);
+        let id = shell.render.open[0].id;
+        shell.render.scroll_event(id, (100.0, 20.0), (0.0, 20.0));
+        assert_eq!(offsets_in_order(shell), vec![20.0]);
+        press_key(shell, "Tab");
+        assert_eq!(offsets_in_order(shell), vec![20.0], "the second box is whole at 10 to 40 px: nothing moves");
+        // The inspector's `key` reports the Scroll that the Tab moved: the third box ends at 90 px, so the offset
+        // is 50 px.
+        let name = shell.render.open[0].name.clone();
+        let done = shell
+            .render
+            .input(&name, crate::message::Input::Key(KeyPress { name: "Tab".into(), ..KeyPress::default() }));
+        assert_eq!(
+            done.expect("the key").scrolled.map(|(_, offset)| offset),
+            Some(50.0),
+            "the reply names the moved Scroll"
+        );
+    });
+}
+
+/// A click that sets the focus scrolls nothing (#253, ADR 0100, point 8).
+#[test]
+fn a_click_that_sets_the_focus_scrolls_nothing() {
+    with_tab_program(&four_stops(), |shell| {
+        turn(shell);
+        let id = shell.render.open[0].id;
+        shell.render.scroll_event(id, (100.0, 20.0), (0.0, 20.0));
+        let name = shell.render.open[0].name.clone();
+        let click = crate::message::Input::Click(crate::message::Point::At(100.0, 5.0));
+        shell.render.input(&name, click).expect("the click");
+        assert!(shell.render.open[0].view.focus().is_some(), "the click focused the box under the pointer");
+        assert_eq!(offsets_in_order(shell), vec![20.0], "the box is cut off, and the click does not scroll it");
+    });
+}
+
+/// A Tab that waits for an `on_key` scrolls once the program has answered it and did not take it (#253, ADR 0100,
+/// point 8).
+#[test]
+fn a_tab_that_waits_for_an_on_key_scrolls_after_the_answer() {
+    // The first box has an `on_key` that takes no key: a Tab from it waits, and the second box is the next
+    // stop.
+    let first = stop_box(200, 30).replace("on_click", "on_key = fn(k) false end, on_click");
+    let children = format!("{first}{}{}", stop_box(200, 30), plain_box(200, 30));
+    with_tab_program(&focus_program(&scroll_of(&children)), |shell| {
+        turn(shell);
+        press_key(shell, "Tab");
+        press_key(shell, "Tab");
+        assert_eq!(offsets_in_order(shell), vec![0.0], "the Tab from the first box waits for the program");
+        for _ in 0..4 {
+            turn(shell);
+        }
+        assert_eq!(offsets_in_order(shell), vec![20.0], "the program did not take the Tab: the box is shown");
+    });
+}
+
+/// After a Tab scrolls, the hover is found again at the pointer's last place (#253, ADR 0100, point 10).
+#[test]
+fn the_hover_is_found_again_after_a_tab_scrolls() {
+    with_tab_program(&four_stops(), |shell| {
+        turn(shell);
+        let id = shell.render.open[0].id;
+        shell.render.pointer_event(id, PointerAction::Move, 100.0, 10.0);
+        press_key(shell, "Tab");
+        let before = shell.render.open[0].view.pointer().hovered.clone();
+        press_key(shell, "Tab");
+        let after = shell.render.open[0].view.pointer().hovered.clone();
+        assert!(!before.is_empty(), "the pointer is over a box");
+        assert_ne!(before, after, "the box under the pointer changed with the scroll");
+    });
+}
+
+/// With an `on_key` in the way and no `Scroll` that can take an arrow, nothing waits (#253, ADR 0100, point 7).
+#[test]
+fn an_on_key_without_a_scroll_that_can_move_makes_nothing_wait() {
+    with_tab_program(&tab_program(false), |shell| {
+        turn(shell);
+        press_key(shell, "Down");
+        assert!(shell.render.open[0].pending.is_none(), "no Scroll takes the arrow: nothing waits for the program");
+    });
+}
+
+/// Alt with an arrow scrolls nothing (#253, ADR 0100, point 6).
+#[test]
+fn alt_with_an_arrow_scrolls_nothing() {
+    with_tab_program(&four_stops(), |shell| {
+        turn(shell);
+        let id = shell.render.open[0].id;
+        shell.render.key_event(id, KeyPress { name: "Down".into(), alt: true, ..KeyPress::default() });
+        assert_eq!(offsets_in_order(shell), vec![0.0], "Alt is not a scroll key");
+    });
+}
+
+/// Left and Right scroll a horizontal `Scroll` without a focus (#253, ADR 0100, point 6).
+#[test]
+fn left_and_right_scroll_a_horizontal_scroll_without_a_focus() {
+    let boxes = (0..4).map(|_| plain_box(60, 30)).collect::<String>();
+    with_tab_program(&focus_program(&hscroll_of(&boxes)), |shell| {
+        turn(shell);
+        press_key(shell, "Right");
+        assert_eq!(offsets_in_order(shell), vec![40.0], "Right goes to the end of the 40 px");
+        press_key(shell, "Left");
+        assert_eq!(offsets_in_order(shell), vec![0.0], "Left goes back by a line of 48 px, to the start");
+    });
+}
+
+/// The hover rests while a key scrolls during a drag of a node (#253, ADR 0100, point 10).
+#[test]
+fn the_hover_rests_when_a_key_scrolls_during_a_drag() {
+    let dragged = "Box { width = 200px, height = 30px, paint = [Fill(#38bdf8ff)], on_drag = fn(d) end },\n";
+    let children = format!("{dragged}{}{}{}", plain_box(200, 30), plain_box(200, 30), plain_box(200, 30));
+    with_tab_program(&focus_program(&scroll_of(&children)), |shell| {
+        turn(shell);
+        let id = shell.render.open[0].id;
+        shell.render.pointer_event(id, PointerAction::Move, 100.0, 10.0);
+        shell.render.pointer_event(id, PointerAction::Down, 100.0, 10.0);
+        shell.render.pointer_event(id, PointerAction::Move, 100.0, 20.0);
+        let before = shell.render.open[0].view.pointer().hovered.clone();
+        press_key(shell, "Down");
+        assert_eq!(offsets_in_order(shell), vec![48.0], "the key scrolls during the drag");
+        let after = shell.render.open[0].view.pointer().hovered.clone();
+        assert_eq!(before, after, "the hover rests while the node is dragged");
+    });
+}
+
+/// A bar with a box of 30 px that is a stop with an `on_key`, which is the focus after a click on it, and a `Scroll`
+/// of four boxes around it. The first box's `on_key` sets `gone` on `Down` and takes nothing, so the `Scroll` leaves
+/// the tree when the program answers. The `Column` takes `a` and sets `seen` (#253, ADR 0100, point 7).
+fn gone_taker_program() -> String {
+    r#"import "kachel/shell"
+
+component Bar({output})
+  state gone = false
+  state seen = "none"
+  Column { width = 200px, height = 60px,
+    on_key = fn(k)
+      if k.name == "a" then
+        seen = "a-ran"
+        true
+      else
+        false
+      end
+    end,
+    if not gone then
+      Scroll { width = 200px, height = 40px,
+        Box { id = "first", width = 200px, height = 30px, paint = [Fill(#38bdf8ff)], on_click = fn() end,
+          on_key = fn(k)
+            if k.name == "Down" then
+              gone = true
+            end
+            false
+          end },
+        Box { width = 200px, height = 30px, paint = [Fill(#38bdf8ff)] },
+        Box { width = 200px, height = 30px, paint = [Fill(#38bdf8ff)] },
+        Box { width = 200px, height = 30px, paint = [Fill(#38bdf8ff)] },
+      },
+    end,
+    Text { text = seen },
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 60px}, Bar {output = o.name}) end)
+end
+"#
+    .to_string()
+}
+
+/// The taker is gone when the program answers a key: the `Scroll` left the tree, so nothing moves and nothing
+/// panics. The `a` that waited behind the `Down` still runs, on the tree that is shown then (#253, ADR 0100,
+/// points 6 and 7).
+#[test]
+fn the_taker_gone_when_the_answer_comes_moves_nothing_and_the_waiting_key_runs() {
+    with_tab_program(&gone_taker_program(), |shell| {
+        turn(shell);
+        let name = shell.render.open[0].name.clone();
+        let click = crate::message::Input::Click(crate::message::Point::Node("#first".to_string()));
+        shell.render.input(&name, click).expect("the click focuses the first box");
+        press_key(shell, "Down");
+        press_key(shell, "a");
+        assert_eq!(offsets_in_order(shell), vec![0.0], "the Down waits for the program: nothing has moved yet");
+        for _ in 0..4 {
+            turn(shell);
+        }
+        assert!(offsets_in_order(shell).is_empty(), "the Scroll is gone when the program answers");
+        let texts = texts(shell.render.open[0].view.root().expect("a frame"));
+        assert!(texts.iter().any(|t| t == "a-ran"), "the `a` that waited behind the Down ran: {texts:?}");
+    });
+}
+
+/// A `Scroll` that is leaving takes no key: its ghost keeps its offset, and nothing is asked of the program (#253,
+/// ADR 0100, point 6). The ghost is shown in the tree with `exiting` set while it fades.
+#[test]
+fn a_leaving_scroll_takes_no_key() {
+    let program = r#"import "kachel/shell"
+
+component Bar({output})
+  state open = true
+  Column { width = 200px, height = 60px,
+    Text { text = "toggle", on_click = fn() open = not open end },
+    if open then
+      Scroll { id = "leaving", width = 200px, height = 40px, opacity = 1.0 ~ Ease(200ms), exiting = { opacity = 0.0 },
+        Box { width = 200px, height = 30px, paint = [Fill(#38bdf8ff)] },
+        Box { width = 200px, height = 30px, paint = [Fill(#38bdf8ff)] },
+        Box { width = 200px, height = 30px, paint = [Fill(#38bdf8ff)] },
+        Box { width = 200px, height = 30px, paint = [Fill(#38bdf8ff)] },
+      },
+    end,
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 60px}, Bar {output = o.name}) end)
+end
+"#;
+    with_tab_program(program, |shell| {
+        turn(shell);
+        let id = shell.render.open[0].id;
+        let at = {
+            let root = shell.render.open[0].view.root().expect("a frame");
+            let scroll = node_with_ident(root, "leaving").expect("the Scroll");
+            (scroll.painted.x + 10.0, scroll.painted.y + 10.0)
+        };
+        shell.render.scroll_event(id, at, (0.0, 20.0));
+        assert_eq!(offsets_in_order(shell), vec![20.0], "the wheel moves the Scroll to 20 px");
+        click_toggle(shell);
+        let root = shell.render.open[0].view.root().expect("a frame");
+        let ghost = node_with_ident(root, "leaving").expect("the Scroll is still there while it fades");
+        assert!(ghost.exiting, "the Scroll is leaving: it is a ghost");
+        assert_eq!(offsets_in_order(shell), vec![20.0], "the ghost keeps its offset");
+        press_key(shell, "Down");
+        assert_eq!(offsets_in_order(shell), vec![20.0], "the leaving Scroll takes no key: its offset is unchanged");
+        assert!(sent_keys(shell).is_empty(), "no program is asked: the key is not taken by any node");
+    });
+}
+
+/// The node with the `id` `id` in `node`, leaving ones included.
+fn node_with_ident<'n>(node: &'n Node, id: &str) -> Option<&'n Node> {
+    if crate::node_id(node).as_deref() == Some(id) {
+        return Some(node);
+    }
+    node.children.iter().find_map(|child| node_with_ident(child, id))
 }
