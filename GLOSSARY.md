@@ -83,7 +83,9 @@
 - **Source**: a reactive value or event stream offered by a service (for example the list of niri workspaces); real or
   fake, recordable.
 - **State**: a reactive mutable cell owned by a scope.
-- **Surface**: a Wayland surface of the shell (layer-shell bar or panel, popup, session-lock surface).
+- **Surface**: a Wayland surface of the shell (layer-shell bar or panel, popup, window, session-lock surface).
 - **Theme**: the colors a shell shows at a time, named by their use; written by the program, not a part of Kachel. Not a "palette", which
   is a collection of colors without a use.
 - **Wallpaper**: the picture shown behind all windows of an output, by the shell or by another program. Not the surface it is shown on.
+- **Window**: a surface that the compositor manages like the window of any other application, with a title and an app id. Not a *panel*,
+  which the shell places itself. The windows that niri lists belong to all applications.

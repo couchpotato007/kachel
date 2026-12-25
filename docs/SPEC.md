@@ -309,7 +309,7 @@ There are no user-defined type classes, traits, instances or overloads. A type v
 - **`try e`** returns early from the enclosing function with the `None` / `Err(x)` of `e`; the function's return type
   must be an `Option` resp. a `Result` with the same error type.
 - **Threads:** program code runs on one thread. The runtime owns worker threads (process I/O, image decoding) and
-  posts results back to the event loop. M12 is to split a shell into isolated parts (section 14).
+  posts results back to the event loop. Isolated parts are an open question (section 14).
 - **Event loop (M2):** one poll-based loop; Wayland, the niri socket, D-Bus, processes, inotify and timers are fd
   sources. Program code never blocks: every slow operation is asynchronous (section 9.2).
 
@@ -522,6 +522,17 @@ code in `examples/bar`.
 - **Keeping an arrangement.** A shell writes files of its own that niri's configuration includes; it never changes `config.kdl`.
 - `--fake niri=FILE` applies the changes and can plug and unplug monitors.
 
+### 10.12 Windows (normative for M12)
+ADR 0099 to 0101, with the details in each; spec issue #246.
+
+- **Windows.** `Window` is an element, open while it is rendered; the compositor moves, resizes and closes it like any window. Closing calls
+  `on_close`, which is required and decides. `shell.window` in `main` holds windows that belong to no bar. All of it runs in the process and
+  on the program thread of the shell.
+- **Scrolling.** `Scroll` shows a part of its content along one axis, moved by wheel, touchpad and keyboard, with a bar that can be restyled.
+- **Text.** `TextField` has one line; its text belongs to the program, which gets changes through `on_change`.
+- **Focus.** Tab reaches text fields and everything with `on_click`; Enter and Space click. The modifier `focused` gives the look.
+- Every part works headless and through the inspector.
+
 ## 11. Tooling and agent interfaces
 
 ADR 0010. Every command writes JSON to stdout with `--json` and human-readable text otherwise.
@@ -713,8 +724,9 @@ stale tree is refused (ideas from the rune framework, `.scratch/recherche.md`). 
 | M9 | Editor | `kachel lsp` (ADR 0086), error nodes (ADR 0087), `kachel fmt` (ADR 0088), a tree-sitter grammar and a Neovim plugin; the user works on `examples/bar` with them in their own Neovim |
 | M10 | Theming | package state (ADR 0090), background surfaces, JPEG and WebP (ADR 0091), `kachel/material` and `std/color` (ADR 0092), `std/fs` (ADR 0093); in `examples/bar` the user picks a wallpaper or Catppuccin and light or dark, the shell glides to the new colors and remembers the choice, all in Kachel code |
 | M11 | Monitor management | `niri.monitors` and its action (ADR 0094), files that niri includes (ADR 0095), `on_drag` (ADR 0096), a reload of `examples/bar` under 100 ms (#233); in `examples/bar` the user arranges monitors with the mouse, an unconfirmed change goes back, a known set of monitors gets its arrangement back, and niri's border colors follow the theme, all in Kachel code |
-| M12 | Daily shell | notifications, launcher (with a text field), OSD, audio and media, tray, clipboard, D-Bus generation; ordinary windows (`shell.window`), with the monitor editor of `examples/bar` in one; the parts of a shell are isolated: one that crashes or hangs does not take the others with it (section 14) |
-| M13 | Complete shell | lock screen, settings UI, control center (network, bluetooth, power), plugins |
+| M12 | Windows | ordinary windows (ADR 0099), `Scroll` (ADR 0100), `TextField`, focus by Tab and the text clipboard (ADR 0101); in `examples/bar` the monitor editor is a window that outlives an unplugged monitor, and the wallpaper picker is a window with a search field and a scrolling list; with its windows closed the bar costs no more than before |
+| M13 | Daily shell | notifications, launcher, OSD, audio and media, tray, clipboard history, D-Bus generation |
+| M14 | Complete shell | lock screen, settings UI, control center (network, bluetooth, power), plugins |
 
 The order was reviewed with the user after M2 (2026-12-19); M4 of the first plan was split into M4 and M5. Before M5
 (2026-12-21) `serve`, the LSP and theming from the wallpaper moved out of M5 into a new M6; later milestones moved by one.
@@ -722,29 +734,26 @@ Before M6 (2026-12-22) the styles were decided again (ADR 0076 to 0079): two new
 theming", which builds on the syntax; later milestones moved by two. After M7 (2026-12-23) "Shaders in Kachel" became M8, and the
 later milestones moved by one. Before M9 (2026-12-23) "Editor and theming" was split into M9 and M10; later milestones moved by one.
 `kachel serve` was dropped (ADR 0086). In the M10 session (2026-12-24) the theme templates were dropped (ADR 0089).
+In the M12 session (2026-12-25) "Windows" became M12, and "Daily shell" and "Complete shell" moved by one; isolated parts left the plan
+(ADR 0099, section 14).
 
 ## 14. Open questions
 - A built-in display that was turned off at the dock stays dark when the dock is taken away while the shell does not run (M11, ADR 0095).
 - Glass effects that read what is behind a surface (after M7, ADR 0079).
 - Video as an element, wanted by the user for backgrounds (ADR 0091): needs a decoder (ffmpeg or GStreamer), best in hardware, and a
   surface that draws all the time.
-- **Ordinary windows (M12, wanted by the user):** until now there are only layer-shell surfaces and popups, so the monitor editor is a
-  panel. `shell.window` opens an `xdg_toplevel` that niri manages like any window: title, app id, first and smallest size, resizing and
-  closing by the compositor (closing reaches the program as an event), in the inspector and headless as the other surfaces. The monitor
-  editor moves there; closing it with an unconfirmed change goes back, as Escape does.
-- **Isolated parts (M12, wanted by the user):** once there are windows, a shell no longer runs all its program code on one thread, and
-  a part that crashes does not end the shell. To be settled when M12 is specified, with an ADR that amends point 3 of ADR 0004:
-  - Today: a panic of program code is caught (section 7), but a handler that never returns stops all program code, and a crash of the
-    runtime, of native code or of a graphics driver ends the whole process.
-  - Threads or processes: threads help against a part that hangs, but not against a memory error or an abort, which end every thread of the
-    process. Only a process per part contains those, at the price of memory and start time (to be measured). Proposed: processes for
-    windows and other large parts, with bars and panels together in one.
-  - Also open: what a part is and how a program names it, how parts share state such as the theme (messages; reference counts are not
-    atomic, ADR 0004), who restarts a crashed part and how often, and how reload and the inspector cover all parts.
+- **Isolated parts and several programs (no milestone):** a handler that never returns stops all program code, and a crash of the runtime, of
+  native code or of a graphics driver ends the whole process. Discussed for M12 and put off by the user (ADR 0099). What the session found:
+  - Threads help against a part that hangs, but not against a crash; only a process per part contains that. Its cost in memory and start
+    time is not measured.
+  - The way that was sketched: a part is a program of its own with a `main`; a project holds several, named in a `kachel.toml`, that share
+    packages; package state can be shared between them as `serde` values; one program starts and supervises another.
+  - Noctalia v5 (looked at on 2026-12-25, commit 4990542) is one process. Its Luau plugins run on worker threads with 25 ms of CPU time for a
+    call, and are turned off after repeated timeouts or errors.
 - **Validation shell (user):** once the shell domain is complete, a large, complex shell is written in Kachel to check
   whether the language and its built-ins suffice and what is missing. Points to check there: units and colors
   (ADR 0019), in particular arithmetic with units (`2px * 3px` is allowed, `width * 2` is not; a `scale(l, f)`
   built-in or "unit times float" are candidates); single-line strings (whether multi-line raw strings are needed for
-  help texts, templates and commands); and the isolated parts of M12.
+  help texts, templates and commands); and whether isolated parts are needed.
 - Rasterizer, text and layout libraries (spike at the start of M2).
 - Exact APIs of built-in services and elements (M2 tickets).

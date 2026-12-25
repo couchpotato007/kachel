@@ -182,7 +182,12 @@ check on niri of which changes are not noticed (ADR 0094).
 #244: reviewed (the spec #234, ADR 0094 to 0098) and measured. A reload of `examples/bar` takes 58 to 94 ms (ADR 0097 "Settled in #244"); memory
 and CPU during a drag are in ADR 0096. Found and fixed: a panel or popup kept its old buffer scale when the scale of its output changed; a refusal that
 comes after Keep left the editor waiting. The user tested the whole list on niri and accepted it (2026-12-25). **M11 is done** and merged into `main`.
-Next: M12 "Daily shell", to be specified. The user added ordinary windows and isolated parts of a shell to it (SPEC 13 and 14).
+
+## M12 specified
+M12 "Windows" was settled with the user in a grilling session (2026-12-25), spec issue #246. Decisions: ordinary windows in the process and
+on the program thread of the shell (ADR 0099); `Scroll` (ADR 0100); `TextField` and the focus by Tab (ADR 0101). Isolated parts and several
+programs were discussed and put off without a milestone (SPEC 14). "Daily shell" is now M13, "Complete shell" M14 (SPEC 13). The "Details"
+of the three ADRs are proposed by Claude, for review. Next: the tickets of #246.
 
 ## M1 and M2 done
 M2 "First bar" (spec issue #16, tickets #17–#32) is done and merged into `main` (PR #33, integration branch `m2-first-bar`;
