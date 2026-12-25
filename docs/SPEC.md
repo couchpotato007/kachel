@@ -449,12 +449,12 @@ ADR 0076, 0077 and 0078. It replaces the style utilities, the motion package and
 (#141) removes from the code.
 
 - **Properties.** Layout, text and behaviour are named properties, in any order. Every element takes `on_click`, `on_hover`,
-  `on_drag` (ADR 0096), `on_key`, `on_load` (its pictures can be shown, or not; ADR 0091), `id`, the modifiers, `paint`, `radius`, `opacity`, `translate_x`, `translate_y`, `scale`, sizes, spacing and the text
+  `on_drag` (ADR 0096), `on_key`, `on_load` (its pictures can be shown, or not; ADR 0091), `id`, `focusable` (ADR 0101), the modifiers, `paint`, `radius`, `opacity`, `translate_x`, `translate_y`, `scale`, sizes, spacing and the text
   values. `Row`, `Column` and `Box` are flex containers; a child of a `Box` can be placed with `place`, `x` and `y`.
 - **Paint.** `paint: [Paint]` is painted from the first entry to the last, inside the element's box with its `radius`; a shadow
   is painted outside it. Paints take no room in the layout.
 - **Text values** `color`, `size`, `weight` and `font` (M7-13) are inherited; nothing else is.
-- **Modifiers.** `hover`, `pressed`, `starting` and `exiting` are blocks of properties that replace the base values.
+- **Modifiers.** `hover`, `focused`, `pressed`, `starting` and `exiting` are blocks of properties that replace the base values.
 - **Motion.** `value ~ motion` at a property, a modifier entry or an argument of a paint in a `paint` list; elsewhere `E0327`.
   The grammar gains `motion_expr = pipe_expr ["~" pipe_expr]` as the value of an entry, a modifier entry or a paint's argument.
 - **Render tree.** A frame computes only what moves and runs no program code.
@@ -531,7 +531,10 @@ ADR 0099 to 0101, with the details in each; spec issue #246.
   on the program thread of the shell.
 - **Scrolling.** `Scroll` shows a part of its content along one axis, moved by wheel, touchpad and keyboard, with a bar that can be restyled.
 - **Text.** `TextField` has one line; its text belongs to the program, which gets changes through `on_change`.
-- **Focus.** Tab reaches text fields and everything with `on_click`; Enter and Space click. The modifier `focused` gives the look.
+- **Focus (ADR 0101, #251).** Tab and Shift+Tab move the focus over the elements with `focusable` (default: `on_click`), in the
+  order of the tree, and wrap. A key that no `on_key` takes moves it; Enter and Space click the focused element. A held key repeats
+  at the compositor's rate. The modifier `focused` gives the look while the focus is shown. The inspector `key` takes `repeat`
+  and replies `clicked` when Enter or Space clicked; the scene lists `focused` under `modifiers`.
 - Every part works headless and through the inspector.
 
 ## 11. Tooling and agent interfaces

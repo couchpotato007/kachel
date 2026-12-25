@@ -194,7 +194,11 @@ goldens `inspect/windows`, `windows_motion`, `windows_panic`. #248 done: windows
 `examples/bar` (the small square after the drag knob). Open for the user: the first size on niri (ADR 0099 "Settled in #248"). #249 done: `shell.window` for windows
 that belong to no output, and windows that keep surface, size and state across a hot reload (golden `inspect/shell_window`, sway test
 `a_window_of_the_shell_outlives_its_output_and_a_reload_on_sway`). #250 done: the monitor editor of
-`examples/bar` is a window that stays when a monitor goes (ADR 0094 "Settled in #250"). Next: #251.
+`examples/bar` is a window that stays when a monitor goes (ADR 0094 "Settled in #250"). #251 done: Tab and Shift+Tab move the focus over
+the elements that are `focusable` (by default those with `on_click`); Enter and Space click the focused one; the block `focused` gives the
+look while the focus shows; a held key repeats at the compositor's rate (`kachel-wayland/src/repeat.rs`); the inspector `key` takes `repeat`
+and replies `clicked` (ADR 0101 "Settled in #251", proposed by Claude). Goldens `inspect/focus`, `inspect/focus_keys`, `check/blocks`;
+sway test `a_tab_moves_the_focus_in_a_window_and_a_held_key_repeats_on_sway`. Next: #252.
 
 ## M1 and M2 done
 M2 "First bar" (spec issue #16, tickets #17–#32) is done and merged into `main` (PR #33, integration branch `m2-first-bar`;

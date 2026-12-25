@@ -30,3 +30,22 @@ A search field, settings and the launcher of M13 need them.
 ## Alternatives
 - A field that owns its text, which the program asks for: less code for one field, but a second kind of state beside `state`.
 - Focus only by an explicit property: safe, but every program would forget it somewhere.
+
+### Settled in #251 (proposed by Claude, for review)
+1. `focusable` (bool) is a prop of every built-in element. Default: an element with `on_click` is focusable. `false` takes it out,
+   `true` puts an element without `on_click` in. It is not allowed in a modifier block.
+2. The order is the pre-order of the shown tree of one surface; Tab and Shift+Tab (`ISO_Left_Tab`) go to the next and the previous
+   stop and wrap. Without a focus, Tab gives the first stop and Shift+Tab the last. Ctrl, Alt or Super with Tab is no focus key.
+3. A key bubbles through `on_key` first, as in ADR 0071. Only when no handler takes it: Tab moves the focus, and Enter, KP_Enter or
+   Space without Ctrl, Alt or Super clicks the focused element when it is focusable and has `on_click`. Escape dismisses as before.
+   Enter and Space show the focus.
+4. When an `on_key` is in the way of a Tab, the Tab waits for the program's answer, and further keys of that surface wait behind it,
+   in order. A handler that takes the Tab keeps the focus. A handler that panics keeps the focus too. The waiting keys are dropped
+   when the surface closes and at a hot reload.
+5. A click focuses the nearest ancestor-or-self that has `on_key` or is focusable.
+6. The block `focused` holds while the node has the focus and the focus is shown. Blocks apply in the order hover, focused,
+   pressed, starting, exiting; later wins. The focus is shown after Tab, Enter or Space, and hidden by a pointer press.
+7. The focus is lost for good when its node leaves the shown tree or starts to exit. A new node with the same identity does not get it.
+8. A key that the keyboard repeats is repeated by Kachel's own timer in `kachel-wayland` (`repeat.rs`), at the compositor's rate after
+   its delay, and it stops on release, on focus loss and when the keyboard goes. A repeat reaches `on_key` and moves Tab, but neither
+   clicks nor dismisses. Repeats are dropped while the program has not answered an earlier repeat or a Tab; a press is never dropped.

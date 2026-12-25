@@ -13,6 +13,9 @@ component Choice({id, label, chosen, on_press})
     id = id, padding_x = 8px, height = 24px, radius = 6px, justify = Center, align = Center,
     paint = [Fill(if chosen then theme.colors.accent else theme.colors.button end)] ~ theme.glide,
     hover = { paint = [Fill(color.lighter(if chosen then theme.colors.accent else theme.colors.button end, 0.08))] },
+    focused = {
+      paint = [Fill(if chosen then theme.colors.accent else theme.colors.button end), Border(2px, theme.colors.text)] ~ theme.glide,
+    },
     on_click = on_press,
     Text { text = label, size = 12px, color = if chosen then theme.colors.on_accent else theme.colors.text end ~ theme.glide },
   }

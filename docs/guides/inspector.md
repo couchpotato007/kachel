@@ -22,12 +22,15 @@ of `examples/bar`: its `cmd` starts the shell, its `steps` file runs one request
   surface; `up` over the pressed node runs its handler as `click` does. The result lists the hovered paths and the
   pressed and clicked paths. A change of the hovered paths calls the `on_hover` handlers of those nodes (the surfaces
   guide). A step that starts, moves or ends a drag adds `dragged`: the `node` and the `phase` (`on_drag`, the surfaces guide).
-- `key surface=NAME key=KEYSYM [text=T] [mods=ctrl,alt,shift,super]`: delivers a key as the keyboard would, to the focused
+- `key surface=NAME key=KEYSYM [text=T] [mods=ctrl,alt,shift,super] [repeat=true]`: delivers a key as the keyboard would, to the focused
   node and up through its ancestors (the `on_key` handlers of the surfaces guide). `key` is the xkb keysym name and is
   required. The reply lists `handled_by`, the path of the node that returned `true` (or null), and `focused`, the path of
   the focused node (or null for the surface root). An unknown modifier is `E0033`. In a `steps` file a line `key ARGS` is
-  this method.
-- The scene marks the focused node with `"focused": true`; no other node carries the key.
+  this method. `repeat=true` is a key the keyboard repeats while it is held: it moves the focus and reaches `on_key`, but
+  does not click (Enter, Space) or dismiss (Escape). Tab moves the focus; Enter and Space click the focused element when it
+  has `on_click`, and the reply then has `clicked`, the path of that node (#251).
+- The scene marks the focused node with `"focused": true`; no other node carries the key. A node with a `focused` block lists it in its
+  `modifiers`, with `active` while the focus is shown (after Tab, Enter or Space, not after a press).
 - A node whose `starting` glide waits for its loading picture (ADR 0091, #224) has `"waits_for_picture": true`; it
   shows its `starting` values until the picture is ready or failed. `wait` does not answer meanwhile.
 - Popups are surfaces (the surfaces guide): `popup-N` with `kind`, `parent`, `position` and `grab` in the tree. A press
