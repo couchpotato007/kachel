@@ -2,19 +2,19 @@
 start_files: inspect --socket {socket} --json fake.log service=fs
 open: inspect --socket {socket} click surface=bar-DP-1 node=#wallpaper
 open_settle: settle
-open_tree: inspect --socket {socket} --json tree surface=panel-1
+open_tree: inspect --socket {socket} --json tree surface=window-1
 # Another flavor, then the same one again.
-frappe: inspect --socket {socket} click surface=panel-1 node=#pick-frappe
+frappe: inspect --socket {socket} click surface=window-1 node=#pick-frappe
 frappe_settle: settle
-again: inspect --socket {socket} click surface=panel-1 node=#pick-frappe
+again: inspect --socket {socket} click surface=window-1 node=#pick-frappe
 again_settle: settle
 again_files: inspect --socket {socket} --json fake.log service=fs
 # An accent, light, and a picture (its colors are those of `bar_remembered`).
-peach: inspect --socket {socket} click surface=panel-1 node=#accent-Peach
+peach: inspect --socket {socket} click surface=window-1 node=#accent-Peach
 peach_settle: settle
-light: inspect --socket {socket} click surface=panel-1 node=#pick-dark
+light: inspect --socket {socket} click surface=window-1 node=#pick-dark
 light_settle: settle
-blue: inspect --socket {socket} click surface=panel-1 node=#thumbnail-blue.webp
+blue: inspect --socket {socket} click surface=window-1 node=#thumbnail-blue.webp
 blue_settle: settle
 blue_tree: inspect --socket {socket} --json tree surface=bar-DP-1
 blue_files: inspect --socket {socket} --json fake.log service=fs

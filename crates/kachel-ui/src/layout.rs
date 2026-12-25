@@ -438,7 +438,23 @@ fn add(
             // does not add to it. The text does not change the size, so it is not measured.
             let (_, line) = measure.text_size(fs, "", c.text_size, c.font_weight);
             let height = padded((0.0, line), &c).1;
-            tree.new_leaf(leaf_style(&c, root, surface, (TEXT_FIELD_WIDTH, height))).expect("taffy leaf")
+            let mut style = leaf_style(&c, root, surface, (TEXT_FIELD_WIDTH, height));
+            if root || c.width.is_some() || c.align_self != Some(Align::Stretch) {
+                return tree.new_leaf(style).expect("taffy leaf");
+            }
+            // `Stretch` gives a width (#256), and taffy only stretches an automatic one: then the 200 px are the size of its
+            // content, a child that only taffy knows.
+            style.size.width = auto();
+            if c.min_width.is_none() {
+                style.min_size.width = length(0.0);
+            }
+            let content = Style {
+                size: Size { width: length(TEXT_FIELD_WIDTH), height: auto() },
+                min_size: Size { width: length(0.0), height: auto() },
+                ..Default::default()
+            };
+            let content = tree.new_leaf(content).expect("taffy leaf");
+            tree.new_with_children(style, &[content]).expect("taffy container")
         }
         Kind::Error { component, code, .. } => {
             let content = measure.text_size(fs, &error_text(component, code), ERROR_TEXT_SIZE, 400);
@@ -779,6 +795,36 @@ mod tests {
             "the text does not change the box"
         );
         assert_eq!(long.cut, None, "a text field is not cut with an ellipsis");
+    }
+
+    /// `align_self = Stretch` gives a field the width of its column (#256); in a row, where it is about the height, the
+    /// field keeps its 200 px, and an own width wins.
+    #[test]
+    fn a_stretched_text_field_is_as_wide_as_its_column() {
+        fn width(parent: Kind, own: Option<f32>, room: f32) -> f32 {
+            let mut top = boxed(Bounds::default(), style::NONE);
+            Arc::make_mut(&mut top.data).kind = parent;
+            let look = Computed { text_size: 16.0, width: own, align_self: Some(Align::Stretch), ..style::NONE };
+            let mut field = boxed(Bounds::default(), look);
+            Arc::make_mut(&mut field.data).kind =
+                Kind::TextField { text: String::new(), placeholder: String::new(), autofocus: false };
+            field.field = Some(Field::default());
+            top.children = vec![field];
+            lay_out(
+                &mut top,
+                (room, 100.0, 1.0),
+                &mut font_system(),
+                &mut Measure::default(),
+                &Laid::default(),
+                &Offsets::new(),
+            );
+            assert_eq!(top.children[0].bounds.h, 16.0 * 1.25, "one line high");
+            top.children[0].bounds.w
+        }
+        assert_eq!(width(Kind::Column, None, 400.0), 400.0);
+        assert_eq!(width(Kind::Column, None, 120.0), 120.0, "also narrower than 200 px");
+        assert_eq!(width(Kind::Column, Some(80.0), 400.0), 80.0);
+        assert_eq!(width(Kind::Row, None, 400.0), 200.0);
     }
 
     /// A text whose line is more than 1 px wider than its box is cut (M7-15, ADR 0081): `cut` is the content width of the

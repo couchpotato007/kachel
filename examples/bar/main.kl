@@ -7,6 +7,7 @@ pub fn main()
   monitors.start()
   follow_theme()
   shell.window(Editor {})
+  shell.window(Picker {})
   shell.each_output(fn(o)
     if wallpaper.enabled then shell.background({output = o.name}, wallpaper.Wallpaper { output = o.name }) end
     shell.bar({output = o.name, anchor = Top, height = 30px}, Bar { output = o.name })
