@@ -242,6 +242,9 @@ pub enum Command {
         time: f32,
         pointer: [f32; 2],
     },
+    /// The clip of the commands after it (`Painter::begin_clip`): only what lies in `rect` (`[x, y, w, h]`, logical
+    /// pixels on the surface) is drawn. `None` ends the clip (#252).
+    Clip { rect: Option<[f32; 4]> },
     /// An effect of the box `rect` (`[x, y, w, h]`, logical pixels) with a `margin` (logical pixels) around it: the
     /// compiled file `shader` (kind `Effect`) is drawn over the box and its margin, with the parameter block `params`,
     /// times `opacity`. Its `content` is the picture `layer` of the box, its children and the margin (#174, ADR 0079).
@@ -265,6 +268,7 @@ impl PartialEq for Command {
             (Command::Rect { rect: a, radius: ra, color: ca }, Command::Rect { rect: b, radius: rb, color: cb }) => {
                 a == b && ra == rb && ca == cb
             }
+            (Command::Clip { rect: a }, Command::Clip { rect: b }) => a == b,
             (
                 Command::Border { rect: a, radius: ra, widths: wa, color: ca },
                 Command::Border { rect: b, radius: rb, widths: wb, color: cb },
@@ -467,15 +471,28 @@ pub struct Painter<'a> {
     recorded: usize,
     /// The logical offset of everything recorded from now on (`shift`): a popup's content is painted inside its margin.
     shift: [f32; 2],
+    /// The clips begun and not ended, the outermost first, each cut to the one around it (`begin_clip`).
+    clips: Vec<[f32; 4]>,
 }
 
 /// An effect begun by `Painter::begin_effect` and not ended yet: the list the effect's commands are recorded over, the
 /// box and its margin, and the device pixels of the texture its content has (`None` for an empty box).
 struct PendingEffect {
     outer: DrawList,
+    /// The clips of the list around the effect, put back when the effect ends (`begin_effect`).
+    clips: Vec<[f32; 4]>,
     rect: [f32; 4],
     margin: f32,
     region: Option<[i32; 4]>,
+}
+
+/// The rectangle `a` cut to `b`: its width and height are never below 0, so disjoint rectangles give an empty one.
+fn intersect(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
+    let x = a[0].max(b[0]);
+    let y = a[1].max(b[1]);
+    let right = (a[0] + a[2]).min(b[0] + b[2]);
+    let bottom = (a[1] + a[3]).min(b[1] + b[3]);
+    [x, y, (right - x).max(0.0), (bottom - y).max(0.0)]
 }
 
 impl<'a> Painter<'a> {
@@ -501,6 +518,7 @@ impl<'a> Painter<'a> {
             kept: Vec::new(),
             recorded: 0,
             shift: [0.0, 0.0],
+            clips: Vec::new(),
         })
     }
 
@@ -515,6 +533,50 @@ impl<'a> Painter<'a> {
     /// The rectangle `rect` moved by `shift`.
     fn moved(&self, rect: [f32; 4]) -> [f32; 4] {
         [rect[0] + self.shift[0], rect[1] + self.shift[1], rect[2], rect[3]]
+    }
+
+    /// Whether a command whose drawn area is `area` (`[x, y, w, h]`, logical pixels on the surface) can show under the
+    /// clip that holds: always without a clip, and never under an empty one. An area that touches the clip from outside
+    /// does not show (#252).
+    fn shows(&self, area: [f32; 4]) -> bool {
+        let Some(&[cx, cy, cw, ch]) = self.clips.last() else {
+            return true;
+        };
+        if cw <= 0.0 || ch <= 0.0 {
+            return false;
+        }
+        let [x, y, w, h] = area;
+        x < cx + cw && x + w > cx && y < cy + ch && y + h > cy
+    }
+
+    /// Records a clip command: one that is the last command is replaced, as no command lies between the two (#252).
+    fn record_clip(&mut self, rect: Option<[f32; 4]>) {
+        match self.list.commands.last_mut() {
+            Some(Command::Clip { rect: last }) => *last = rect,
+            _ => self.list.commands.push(Command::Clip { rect }),
+        }
+    }
+
+    /// Starts a clip to the rectangle `rect` (`[x, y, w, h]`, logical pixels, moved by `shift`): what is recorded until
+    /// `end_clip` is drawn only inside it, cut to the clip that holds around it. What lies outside it is not recorded.
+    pub fn begin_clip(&mut self, rect: [f32; 4]) {
+        let [x, y, w, h] = self.moved(rect);
+        let rect = [x, y, w.max(0.0), h.max(0.0)];
+        let rect = match self.clips.last() {
+            Some(&outer) => intersect(rect, outer),
+            None => rect,
+        };
+        self.clips.push(rect);
+        self.record_clip(Some(rect));
+    }
+
+    /// Ends the clip begun last (`begin_clip`): what is recorded after it is cut to the clip that holds then.
+    ///
+    /// # Panics
+    /// When no clip is begun.
+    pub fn end_clip(&mut self) {
+        self.clips.pop().expect("end_clip without begin_clip");
+        self.record_clip(self.clips.last().copied());
     }
 
     /// Records one line of `text` with its top left corner at (`x`, `y`), in logical pixels, at `size` and a font `weight`,
@@ -540,8 +602,13 @@ impl<'a> Painter<'a> {
         width: Option<f32>,
     ) {
         let size = size.max(MIN_TEXT_SIZE);
-        let faces = text_faces(self.fs, text, face, weight, system);
         let (x, y) = (x + self.shift[0], y + self.shift[1]);
+        // A line that cannot show is dropped before it is shaped: its box is the line height with a font size of slack
+        // above and below, and it reaches right of its start (#252).
+        if !self.shows([x, y - size, f32::INFINITY, line_height(size) + 2.0 * size]) {
+            return;
+        }
+        let faces = text_faces(self.fs, text, face, weight, system);
         self.list.commands.push(Command::Text { text: text.to_string(), x, y, size, weight, color, faces, width });
     }
 
@@ -554,7 +621,9 @@ impl<'a> Painter<'a> {
     /// rounded with `radius`, at most half the smaller side.
     pub fn rect(&mut self, x: f32, y: f32, w: f32, h: f32, radius: f32, color: [u8; 4]) {
         let rect = self.moved([x, y, w, h]);
-        self.list.commands.push(Command::Rect { rect, radius, color });
+        if self.shows(rect) {
+            self.list.commands.push(Command::Rect { rect, radius, color });
+        }
     }
 
     /// Records the border of the rectangle `[x, y, w, h]` in logical pixels, with the widths `[top, right, bottom, left]`
@@ -562,7 +631,9 @@ impl<'a> Painter<'a> {
     /// one: the inner corners have the radius less the widest side, at least 0 (ADR 0033).
     pub fn border(&mut self, rect: [f32; 4], radius: f32, widths: [f32; 4], color: [u8; 4]) {
         let rect = self.moved(rect);
-        self.list.commands.push(Command::Border { rect, radius, widths, color });
+        if self.shows(rect) {
+            self.list.commands.push(Command::Border { rect, radius, widths, color });
+        }
     }
 
     /// Records a box shadow of the rectangle `rect` (`[x, y, w, h]`, logical pixels) with corners of `radius`, moved by
@@ -571,14 +642,26 @@ impl<'a> Painter<'a> {
     pub fn shadow(&mut self, rect: [f32; 4], radius: f32, offset: [f32; 2], blur: f32, spread: f32, color: [u8; 4]) {
         let [x, y] = offset;
         let rect = self.moved(rect);
-        self.list.commands.push(Command::Shadow { rect, radius, x, y, blur, spread, color });
+        // The shadow is drawn over its box grown by the spread and by 1.5 times the blur (3 sigma) on each side (ADR 0070).
+        let reach = 1.5 * blur.max(0.0);
+        let area = [
+            rect[0] + x - spread - reach,
+            rect[1] + y - spread - reach,
+            rect[2] + 2.0 * spread + 2.0 * reach,
+            rect[3] + 2.0 * spread + 2.0 * reach,
+        ];
+        if self.shows(area) {
+            self.list.commands.push(Command::Shadow { rect, radius, x, y, blur, spread, color });
+        }
     }
 
     /// Records a linear gradient of the rectangle `rect` with corners of `radius`, in `direction` (0 to 7), through the
     /// colour `stops` (position from 0 to 1, straight RGBA) (ADR 0070).
     pub fn gradient(&mut self, rect: [f32; 4], radius: f32, direction: u8, stops: &[(f32, [u8; 4])]) {
         let rect = self.moved(rect);
-        self.list.commands.push(Command::Gradient { rect, radius, direction, stops: stops.to_vec() });
+        if self.shows(rect) {
+            self.list.commands.push(Command::Gradient { rect, radius, direction, stops: stops.to_vec() });
+        }
     }
 
     /// Records `layer` drawn at `offset` (device pixels) with `opacity` (0 to 1) (ADR 0078, M7-05). The layer's list
@@ -587,7 +670,15 @@ impl<'a> Painter<'a> {
         let scale = self.list.scale;
         let offset =
             [offset[0] + (self.shift[0] * scale).round() as i32, offset[1] + (self.shift[1] * scale).round() as i32];
-        self.list.commands.push(Command::Layer { layer, offset, opacity });
+        let area = [
+            offset[0] as f32 / scale,
+            offset[1] as f32 / scale,
+            layer.list.width as f32 / scale,
+            layer.list.height as f32 / scale,
+        ];
+        if self.shows(area) {
+            self.list.commands.push(Command::Layer { layer, offset, opacity });
+        }
     }
 
     /// Records a `Shader` paint of the rectangle `rect` (`[x, y, w, h]`, logical pixels) with corners of `radius`,
@@ -605,7 +696,9 @@ impl<'a> Painter<'a> {
     ) {
         let params = shader_params(&shader, args);
         let rect = self.moved(rect);
-        self.list.commands.push(Command::Shader { rect, radius, shader, params, opacity, time, pointer });
+        if self.shows(rect) {
+            self.list.commands.push(Command::Shader { rect, radius, shader, params, opacity, time, pointer });
+        }
     }
 
     /// Records an `Image` paint of the rectangle `rect` (`[x, y, w, h]`, logical pixels) with corners of `radius`: the
@@ -622,7 +715,9 @@ impl<'a> Painter<'a> {
         opacity: f32,
     ) {
         let rect = self.moved(rect);
-        self.list.commands.push(Command::Image { rect, radius, picture, fit, slice, unit, opacity });
+        if self.shows(rect) {
+            self.list.commands.push(Command::Image { rect, radius, picture, fit, slice, unit, opacity });
+        }
     }
 
     /// The scale of the surface: device pixels per logical pixel.
@@ -686,7 +781,10 @@ impl<'a> Painter<'a> {
             commands: Vec::new(),
         };
         let outer = std::mem::replace(&mut self.list, content);
-        self.effects.push(PendingEffect { outer, rect, margin, region });
+        // The content starts without clips: the region above is what it can reach, and the clips of the list around it
+        // hold for the effect itself, when it ends.
+        let clips = std::mem::take(&mut self.clips);
+        self.effects.push(PendingEffect { outer, clips, rect, margin, region });
     }
 
     /// Ends the effect begun last (`begin_effect`): its content is recorded as a layer, and the effect is drawn with
@@ -704,7 +802,9 @@ impl<'a> Painter<'a> {
         pointer: [f32; 2],
     ) {
         let pending = self.effects.pop().expect("end_effect without begin_effect");
+        debug_assert!(self.clips.is_empty(), "end_effect with a clip that is not ended");
         let content = std::mem::replace(&mut self.list, pending.outer);
+        self.clips = pending.clips;
         if pending.region.is_none() {
             return;
         }
@@ -715,7 +815,10 @@ impl<'a> Painter<'a> {
         self.recorded += 1;
         let layer = kept.unwrap_or_else(|| Arc::new(Layer { list: content }));
         let (rect, margin) = (pending.rect, pending.margin);
-        self.list.commands.push(Command::Effect { layer, rect, margin, shader, params, opacity, time, pointer });
+        let [x, y, w, h] = rect;
+        if self.shows([x - margin, y - margin, w + 2.0 * margin, h + 2.0 * margin]) {
+            self.list.commands.push(Command::Effect { layer, rect, margin, shader, params, opacity, time, pointer });
+        }
     }
 
     /// The layers of the effects of the last frame (`DrawList::effect_layers`): an effect whose content is equal to the
@@ -730,6 +833,7 @@ impl<'a> Painter<'a> {
     /// In a debug build, when an effect is begun and not ended: that is a bug of the caller.
     pub fn finish(self) -> DrawList {
         debug_assert!(self.effects.is_empty(), "finish with an effect that is not ended");
+        debug_assert!(self.clips.is_empty(), "finish with a clip that is not ended");
         self.list
     }
 }
@@ -1310,5 +1414,208 @@ mod shader_colour_tests {
             let got = f32::from_ne_bytes(block[4 * k..4 * k + 4].try_into().expect("four bytes"));
             assert!((f64::from(got) - want).abs() < 1e-6, "component {k}: the block has {got}, the CPU {want}");
         }
+    }
+}
+
+#[cfg(test)]
+mod clip_tests {
+    use super::*;
+    use crate::font_system;
+    use kachel_shader::{compile, Use};
+
+    const RED: [u8; 4] = [255, 0, 0, 255];
+
+    fn new_painter(fs: &mut FontSystem) -> Painter<'_> {
+        Painter::new(fs, 100, 100, 1.0, [0; 4]).expect("a painter")
+    }
+
+    fn clip_commands(list: &DrawList) -> Vec<Option<[f32; 4]>> {
+        list.commands
+            .iter()
+            .filter_map(|command| match command {
+                Command::Clip { rect } => Some(*rect),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn rect_at(list: &DrawList, at: [f32; 4]) -> bool {
+        list.commands.iter().any(|command| matches!(command, Command::Rect { rect, .. } if *rect == at))
+    }
+
+    /// Nested clips are cut to each other; ending the inner one gives the outer one back, and ending the last one gives
+    /// no clip.
+    #[test]
+    fn nested_clips_are_intersected_and_ending_one_gives_the_outer_back() {
+        let mut fs = font_system();
+        let mut painter = new_painter(&mut fs);
+        painter.begin_clip([0.0, 0.0, 10.0, 10.0]);
+        painter.begin_clip([5.0, 5.0, 10.0, 10.0]);
+        painter.rect(0.0, 0.0, 30.0, 30.0, 0.0, RED);
+        painter.end_clip();
+        painter.rect(0.0, 0.0, 30.0, 30.0, 0.0, RED);
+        painter.end_clip();
+        let list = painter.finish();
+        assert_eq!(
+            clip_commands(&list),
+            vec![Some([5.0, 5.0, 5.0, 5.0]), Some([0.0, 0.0, 10.0, 10.0]), None],
+            "the inner clip is the intersection, then the outer one, then none"
+        );
+        assert!(matches!(list.commands[1], Command::Rect { .. }), "the rectangle under the inner clip is recorded");
+        assert!(matches!(list.commands[2], Command::Clip { rect: Some(_) }));
+        assert!(matches!(list.commands[3], Command::Rect { .. }), "the rectangle under the outer clip is recorded");
+        assert!(matches!(list.commands[4], Command::Clip { rect: None }));
+    }
+
+    /// Two clips with no command between them are one command: the last one holds.
+    #[test]
+    fn two_clip_commands_in_a_row_become_one() {
+        let mut fs = font_system();
+        let mut painter = new_painter(&mut fs);
+        painter.begin_clip([0.0, 0.0, 10.0, 10.0]);
+        painter.begin_clip([2.0, 2.0, 4.0, 4.0]);
+        painter.end_clip();
+        painter.end_clip();
+        let list = painter.finish();
+        assert_eq!(clip_commands(&list), vec![None], "one clip command, the last one that holds");
+    }
+
+    /// Disjoint clips give an empty clip: nothing under it is recorded.
+    #[test]
+    fn disjoint_clips_give_an_empty_rectangle() {
+        let mut fs = font_system();
+        let mut painter = new_painter(&mut fs);
+        painter.begin_clip([0.0, 0.0, 10.0, 10.0]);
+        painter.begin_clip([20.0, 20.0, 5.0, 5.0]);
+        painter.rect(21.0, 21.0, 2.0, 2.0, 0.0, RED);
+        painter.end_clip();
+        painter.end_clip();
+        let list = painter.finish();
+        assert!(!rect_at(&list, [21.0, 21.0, 2.0, 2.0]), "nothing under an empty clip is recorded");
+        let [_, _, w, h] = intersect([0.0, 0.0, 10.0, 10.0], [20.0, 20.0, 5.0, 5.0]);
+        assert_eq!((w, h), (0.0, 0.0), "the intersection of disjoint rectangles is empty");
+    }
+
+    /// A clip is moved by `shift` as a rectangle is.
+    #[test]
+    fn shift_moves_a_clip() {
+        let mut fs = font_system();
+        let mut painter = new_painter(&mut fs);
+        painter.shift(10.0, 5.0);
+        painter.begin_clip([0.0, 0.0, 4.0, 4.0]);
+        painter.rect(0.0, 0.0, 1.0, 1.0, 0.0, RED);
+        painter.end_clip();
+        let list = painter.finish();
+        assert_eq!(clip_commands(&list), vec![Some([10.0, 5.0, 4.0, 4.0]), None]);
+        assert!(rect_at(&list, [10.0, 5.0, 1.0, 1.0]), "the rectangle is moved with the clip, so it is inside it");
+    }
+
+    /// The content of an effect has no clip of the list around the effect; the clip holds again after the effect.
+    #[test]
+    fn a_clip_is_not_in_the_content_of_an_effect_and_holds_again_after_it() {
+        let mut fs = font_system();
+        let identity = Arc::new(
+            compile("fn effect(in: Input) -> vec4f { return content(in.pos); }\n", Use::Effect).expect("valid"),
+        );
+        let mut painter = new_painter(&mut fs);
+        painter.begin_clip([0.0, 0.0, 10.0, 10.0]);
+        painter.begin_effect([0.0, 0.0, 20.0, 20.0], 0.0);
+        painter.rect(15.0, 15.0, 2.0, 2.0, 0.0, RED);
+        painter.end_effect(identity, &[], 1.0, 0.0, [0.0, 0.0]);
+        painter.rect(15.0, 15.0, 2.0, 2.0, 0.0, RED);
+        painter.rect(1.0, 1.0, 2.0, 2.0, 0.0, RED);
+        painter.end_clip();
+        let list = painter.finish();
+        let Some(Command::Effect { layer, .. }) = list.commands.iter().find(|c| matches!(c, Command::Effect { .. }))
+        else {
+            panic!("the effect is recorded");
+        };
+        assert!(rect_at(&layer.list, [15.0, 15.0, 2.0, 2.0]), "the content is not cut to the clip");
+        assert_eq!(list.commands.iter().filter(|c| matches!(c, Command::Rect { .. })).count(), 1, "after: cut");
+        assert!(rect_at(&list, [1.0, 1.0, 2.0, 2.0]), "the clip holds after the effect: what is inside is recorded");
+    }
+
+    /// Lists with other clips are other lists.
+    #[test]
+    fn lists_with_different_clips_are_not_equal() {
+        let record = |clip: [f32; 4]| {
+            let mut fs = font_system();
+            let mut painter = new_painter(&mut fs);
+            painter.begin_clip(clip);
+            painter.rect(0.0, 0.0, 5.0, 5.0, 0.0, RED);
+            painter.end_clip();
+            painter.finish()
+        };
+        assert_eq!(record([0.0, 0.0, 10.0, 10.0]), record([0.0, 0.0, 10.0, 10.0]));
+        assert_ne!(record([0.0, 0.0, 10.0, 10.0]), record([0.0, 0.0, 11.0, 10.0]));
+    }
+
+    /// A rectangle wholly outside the clip is not recorded; one partly inside is.
+    #[test]
+    fn a_rectangle_outside_the_clip_is_not_recorded_and_one_partly_inside_is() {
+        let mut fs = font_system();
+        let mut painter = new_painter(&mut fs);
+        painter.begin_clip([10.0, 10.0, 10.0, 10.0]);
+        painter.rect(0.0, 0.0, 10.0, 10.0, 0.0, RED);
+        painter.rect(5.0, 5.0, 10.0, 10.0, 0.0, RED);
+        painter.rect(20.0, 12.0, 3.0, 3.0, 0.0, RED);
+        painter.end_clip();
+        let list = painter.finish();
+        assert!(!rect_at(&list, [0.0, 0.0, 10.0, 10.0]), "touching the clip from outside is outside");
+        assert!(rect_at(&list, [5.0, 5.0, 10.0, 10.0]), "partly inside");
+        assert!(!rect_at(&list, [20.0, 12.0, 3.0, 3.0]), "right of the clip");
+    }
+
+    /// A shadow whose box is outside the clip is kept when its blur reaches in, and dropped when it does not.
+    #[test]
+    fn a_shadow_whose_blur_reaches_into_the_clip_is_kept() {
+        let mut fs = font_system();
+        let mut painter = new_painter(&mut fs);
+        painter.begin_clip([0.0, 0.0, 10.0, 10.0]);
+        painter.shadow([14.0, 0.0, 4.0, 4.0], 0.0, [0.0, 0.0], 4.0, 0.0, RED);
+        painter.shadow([14.0, 0.0, 4.0, 4.0], 0.0, [0.0, 0.0], 0.0, 0.0, RED);
+        painter.end_clip();
+        let list = painter.finish();
+        let shadows = list.commands.iter().filter(|c| matches!(c, Command::Shadow { .. })).count();
+        assert_eq!(shadows, 1, "the blurred one reaches in (3 sigma of blur 4 is 6 px), the sharp one does not");
+    }
+
+    /// A text line above the clip is dropped before it is shaped; one cut by the clip's top edge is kept.
+    #[test]
+    fn a_text_line_above_the_clip_is_dropped_and_one_cut_by_its_edge_is_kept() {
+        let mut fs = font_system();
+        let mut painter = new_painter(&mut fs);
+        painter.begin_clip([0.0, 40.0, 100.0, 10.0]);
+        painter.text("above", 0.0, 0.0, 12.0, 400, RED);
+        painter.text("cut", 0.0, 35.0, 12.0, 400, RED);
+        painter.end_clip();
+        let list = painter.finish();
+        let texts: Vec<&str> = list
+            .commands
+            .iter()
+            .filter_map(|c| match c {
+                Command::Text { text, .. } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(texts, ["cut"]);
+    }
+
+    /// A time shader outside the clip does not draw the time: the list is not drawn again for it.
+    #[test]
+    fn a_time_shader_outside_the_clip_does_not_draw_time() {
+        let time =
+            Arc::new(compile("fn paint(in: Input) -> vec4f { return vec4f(in.time); }\n", Use::Paint).expect("valid"));
+        let mut fs = font_system();
+        let mut painter = new_painter(&mut fs);
+        painter.begin_clip([0.0, 0.0, 10.0, 10.0]);
+        painter.shader([50.0, 50.0, 5.0, 5.0], 0.0, time.clone(), &[], 1.0, 0.0, [0.0, 0.0]);
+        painter.end_clip();
+        assert!(!painter.finish().draws_time(), "a shader out of sight draws nothing");
+        let mut painter = Painter::new(&mut fs, 100, 100, 1.0, [0; 4]).expect("a painter");
+        painter.begin_clip([0.0, 0.0, 10.0, 10.0]);
+        painter.shader([5.0, 5.0, 5.0, 5.0], 0.0, time, &[], 1.0, 0.0, [0.0, 0.0]);
+        painter.end_clip();
+        assert!(painter.finish().draws_time(), "a shader in sight does");
     }
 }
