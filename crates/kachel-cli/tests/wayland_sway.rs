@@ -1087,6 +1087,102 @@ fn text_on(backend: &str) {
     let _ = fs::remove_dir_all(&base);
 }
 
+#[test]
+fn a_text_field_copies_and_pastes_through_the_clipboard_on_sway() {
+    for tool in ["sway", "grim", "timeout", "wtype", "wl-copy", "wl-paste"] {
+        if !on_path(tool) {
+            eprintln!("skipped: `{tool}` is not on PATH; the Wayland test runs in the devshell (`nix develop`)");
+            return;
+        }
+    }
+    for backend in BACKENDS {
+        clipboard_on(backend);
+    }
+}
+
+/// The clipboard of a text field on `backend` (ADR 0101, #255, points 10 to 12). A text that `wl-copy` sets comes in
+/// with Ctrl+V, a newline as a space. Ctrl+C gives the field's text to `wl-paste`, and a paste of our own copy comes
+/// from memory. Ctrl+X empties the field and keeps its text on the clipboard. Another `wl-copy` takes the clipboard
+/// over.
+fn clipboard_on(backend: &str) {
+    let base = std::env::temp_dir().join(format!("kachel-sway-{}-c{backend}", std::process::id()));
+    let sway = Sway::start(&base.join("run"));
+    let shell = base.join("main.kl");
+    fs::write(&shell, TEXT_SHELL).expect("the shell is written");
+    let socket = base.join("inspect.sock");
+    let kachel = spawn_kachel_in(&sway, &base, backend, &shell, Stdio::null(), Some(locale(&sway)));
+    wait_for("the bar of HEADLESS-1 to be drawn", || {
+        try_surfaces(&socket).is_some_and(|s| s.get("bar-HEADLESS-1").is_some_and(|bar| bar.get("root").is_some()))
+    });
+    let mut pointer = VirtualPointer::connect(&sway.dir, &sway.display);
+    click_at(&mut pointer, bar_button_centre(&socket, 0));
+    wait_for("the panel with the field to map", || try_surfaces(&socket).is_some_and(|s| s.get("panel-1").is_some()));
+
+    // 1. The text of another client: its newline is one space in the field.
+    let _first = wl_copy(&sway, "eins\nzwei");
+    wait_for("the clipboard to hold the text of wl-copy", || wl_paste(&sway).as_deref() == Some("eins\nzwei"));
+    type_keys(&sway, &["-M", "ctrl", "v", "-m", "ctrl"]);
+    wait_for("the field to take the text as one line", || bar_state(&socket, "typed").as_deref() == Some("eins zwei"));
+
+    // 2. Ctrl+C copies the field's text, which wl-paste reads through a pipe of kachel. A later paste is our own copy.
+    type_keys(&sway, &["-M", "ctrl", "a", "-m", "ctrl"]);
+    type_keys(&sway, &["-M", "ctrl", "c", "-m", "ctrl"]);
+    wait_for("the clipboard to hold the text of the field", || wl_paste(&sway).as_deref() == Some("eins zwei"));
+    type_keys(&sway, &["-k", "End"]);
+    type_keys(&sway, &["-M", "ctrl", "v", "-m", "ctrl"]);
+    wait_for("the field to take our own text", || bar_state(&socket, "typed").as_deref() == Some("eins zweieins zwei"));
+
+    // 3. Ctrl+X empties the field and keeps the cut text on the clipboard.
+    type_keys(&sway, &["-M", "ctrl", "a", "-m", "ctrl"]);
+    type_keys(&sway, &["-M", "ctrl", "x", "-m", "ctrl"]);
+    wait_for("the field to be emptied by the cut", || bar_state(&socket, "typed").as_deref() == Some(""));
+    wait_for("the clipboard to hold the cut text", || wl_paste(&sway).as_deref() == Some("eins zweieins zwei"));
+
+    // 4. Another wl-copy takes the clipboard over, and the paste brings its text.
+    let _second = wl_copy(&sway, "drei");
+    wait_for("the clipboard to hold the text of the second wl-copy", || wl_paste(&sway).as_deref() == Some("drei"));
+    type_keys(&sway, &["-M", "ctrl", "v", "-m", "ctrl"]);
+    wait_for("the field to take the text of the second wl-copy", || {
+        bar_state(&socket, "typed").as_deref() == Some("drei")
+    });
+
+    drop(kachel);
+    drop(sway);
+    let _ = fs::remove_dir_all(&base);
+}
+
+/// `wl-copy --foreground TEXT` on the display of `sway`: the child serves the clipboard until another client takes it,
+/// and it is killed with the test, also on a panic.
+fn wl_copy(sway: &Sway, text: &str) -> Process {
+    Process(
+        Command::new("wl-copy")
+            .arg("--foreground")
+            .arg(text)
+            .env("XDG_RUNTIME_DIR", &sway.dir)
+            .env("WAYLAND_DISPLAY", &sway.display)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("wl-copy runs"),
+    )
+}
+
+/// The text of the clipboard by `wl-paste --no-newline` on the display of `sway`, within ten seconds; None when the
+/// clipboard holds none, or when it fails.
+fn wl_paste(sway: &Sway) -> Option<String> {
+    let out = Command::new("timeout")
+        .arg("10")
+        .arg("wl-paste")
+        .arg("--no-newline")
+        .env("XDG_RUNTIME_DIR", &sway.dir)
+        .env("WAYLAND_DISPLAY", &sway.display)
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+    out.status.success().then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
 /// The locale of the kachel process of the sway tests: `C.UTF-8` when the system has it, else `en_US.UTF-8`.
 fn locale(sway: &Sway) -> &'static str {
     let listed = Command::new("locale").arg("-a").env("XDG_RUNTIME_DIR", &sway.dir).output();

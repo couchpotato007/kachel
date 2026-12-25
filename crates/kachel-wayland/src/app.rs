@@ -3,9 +3,14 @@
 //! (`BackendEvent`, `SurfaceBackend::take_events`).
 
 use crate::repeat::Repeat;
-use kachel_ui::{Align, BackendEvent, Placement, PointerAction, PopupDesc, SurfaceId};
+use crate::transfer::Transfers;
+use kachel_ui::{Align, BackendEvent, Paste, Placement, PointerAction, PopupDesc, SurfaceId};
 use niri_ipc::{LogicalOutput, Output};
 use smithay_client_toolkit::compositor::{CompositorHandler, CompositorState};
+use smithay_client_toolkit::data_device_manager::data_device::{DataDevice, DataDeviceHandler};
+use smithay_client_toolkit::data_device_manager::data_offer::{DataOfferHandler, DragOffer};
+use smithay_client_toolkit::data_device_manager::data_source::{CopyPasteSource, DataSourceHandler};
+use smithay_client_toolkit::data_device_manager::{DataDeviceManagerState, WritePipe};
 use smithay_client_toolkit::output::{OutputHandler, OutputInfo, OutputState};
 use smithay_client_toolkit::reexports::protocols::xdg::shell::client::xdg_positioner::{
     Anchor, ConstraintAdjustment, Gravity,
@@ -21,13 +26,23 @@ use smithay_client_toolkit::shell::xdg::XdgShell;
 use smithay_client_toolkit::shell::WaylandSurface;
 use smithay_client_toolkit::{delegate_registry, registry_handlers};
 use std::collections::BTreeMap;
+use std::sync::Arc;
 use std::time::Instant;
-use wayland_client::protocol::{wl_keyboard, wl_output, wl_pointer, wl_seat, wl_surface};
+use wayland_client::protocol::{
+    wl_data_device, wl_data_device_manager::DndAction, wl_data_source, wl_keyboard, wl_output, wl_pointer, wl_seat,
+    wl_surface,
+};
 use wayland_client::{Connection, QueueHandle};
 use xkbcommon::xkb;
 
 /// `BTN_LEFT` of linux/input-event-codes.h: the button that clicks (ADR 0032).
 const BTN_LEFT: u32 = 0x110;
+
+/// The types of a copy of ours, in the order the compositor is offered them (ADR 0101, #255, point 12).
+const COPY_TYPES: [&str; 5] = ["text/plain;charset=utf-8", "text/plain", "UTF8_STRING", "STRING", "TEXT"];
+
+/// The types a paste takes, the first one that the selection offers (ADR 0101, #255, point 12).
+const PASTE_TYPES: [&str; 3] = ["text/plain;charset=utf-8", "UTF8_STRING", "text/plain"];
 
 /// The logical pixels that one notch of the wheel scrolls by (ADR 0100, point 6).
 const WHEEL_STEP: f32 = 48.0;
@@ -126,6 +141,18 @@ pub(crate) struct App {
     pub(crate) bars: Vec<Bar>,
     /// What the handlers saw since the last `take_events`, in order.
     pub(crate) events: Vec<BackendEvent>,
+    /// The data device manager, if the compositor has one; without it there is no clipboard (ADR 0101, #255, point 12).
+    pub(crate) data_device_manager: Option<DataDeviceManagerState>,
+    /// The data device of the seat, made with its keyboard.
+    pub(crate) data_device: Option<DataDevice>,
+    /// The pipes of the clipboard: the reads of a paste and the writes of a copy (ADR 0101, #255, point 12).
+    pub(crate) transfers: Transfers,
+    /// Our own copy: its source, which the compositor asks for the text, and the text. A paste of ours takes the text
+    /// from memory; the compositor's selection is not read then.
+    pub(crate) copy_source: Option<CopyPasteSource>,
+    pub(crate) clipboard: Option<Arc<str>>,
+    /// The number of the next paste that comes later (ADR 0101, #255, point 10).
+    pub(crate) next_paste: u64,
 }
 
 impl Bar {
@@ -362,6 +389,11 @@ impl SeatHandler for App {
         if capability == Capability::Keyboard && self.keyboard.is_none() {
             // The keymap is the one the compositor sends: the user's layout (ADR 0071).
             self.keyboard = self.seat_state.get_keyboard(qh, &seat, None).ok();
+            // The data device is made with the keyboard: the seat's selection comes through it (ADR 0101, #255, point
+            // 12).
+            if self.data_device.is_none() {
+                self.data_device = self.data_device_manager.as_ref().map(|manager| manager.get_data_device(qh, &seat));
+            }
         }
     }
 
@@ -440,6 +472,46 @@ impl PointerHandler for App {
 }
 
 impl App {
+    /// Copies `text` as the selection of the seat, with the serial of the last press or key. Without a serial or a data
+    /// device nothing is copied (ADR 0101, #255, point 10).
+    pub(crate) fn copy(&mut self, text: String, qh: &QueueHandle<Self>) {
+        let (Some(serial), Some(manager), Some(device)) =
+            (self.input_serial, self.data_device_manager.as_ref(), self.data_device.as_ref())
+        else {
+            return;
+        };
+        let source = manager.create_copy_paste_source(qh, COPY_TYPES);
+        source.set_selection(device, serial);
+        self.copy_source = Some(source);
+        self.clipboard = Some(Arc::from(text));
+    }
+
+    /// The text of the clipboard for a paste (ADR 0101, #255, point 10). Our own copy answers from memory (point 12).
+    /// Else the selection's first offered type of `PASTE_TYPES` is read through a pipe, which the transfers read.
+    pub(crate) fn paste(&mut self) -> Paste {
+        if let Some(text) = &self.clipboard {
+            return Paste::Now(Some(text.to_string()));
+        }
+        let Some(offer) = self.data_device.as_ref().and_then(|device| device.data().selection_offer()) else {
+            return Paste::Now(None);
+        };
+        let mime = offer.with_mime_types(|types| {
+            PASTE_TYPES.into_iter().find(|wanted| types.iter().any(|offered| offered.as_str() == *wanted))
+        });
+        let Some(mime) = mime else {
+            return Paste::Now(None);
+        };
+        match offer.receive(mime.to_string()) {
+            Ok(pipe) => {
+                let number = self.next_paste;
+                self.next_paste += 1;
+                self.transfers.read(number, pipe.into(), Instant::now());
+                Paste::Later(number)
+            }
+            Err(_) => Paste::Now(None),
+        }
+    }
+
     /// The shell id of the bar whose layer surface is `surface`, if it is one.
     fn bar_id(&self, surface: &wl_surface::WlSurface) -> Option<SurfaceId> {
         self.bars.iter().find(|bar| bar.wl_surface() == surface).map(|bar| bar.id)
@@ -575,6 +647,76 @@ impl KeyboardHandler for App {
     ) {
         self.modifiers = modifiers;
     }
+}
+
+impl DataDeviceHandler for App {
+    // Drag and drop is not used: the handlers see the events and do nothing with them (ADR 0101, #255, point 12).
+    fn enter(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &wl_data_device::WlDataDevice,
+        _: f64,
+        _: f64,
+        _: &wl_surface::WlSurface,
+    ) {
+    }
+
+    fn leave(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_data_device::WlDataDevice) {}
+
+    fn motion(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_data_device::WlDataDevice, _: f64, _: f64) {}
+
+    fn selection(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_data_device::WlDataDevice) {}
+
+    fn drop_performed(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_data_device::WlDataDevice) {}
+}
+
+impl DataOfferHandler for App {
+    fn source_actions(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &mut DragOffer, _: DndAction) {}
+
+    fn selected_action(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &mut DragOffer, _: DndAction) {}
+}
+
+impl DataSourceHandler for App {
+    fn accept_mime(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &wl_data_source::WlDataSource,
+        _: Option<String>,
+    ) {
+    }
+
+    /// The compositor asks for our text: it is written into the pipe by the transfers, which go on after this (ADR
+    /// 0101, #255, point 12). A source that is not ours gets no text, and its pipe is closed.
+    fn send_request(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        source: &wl_data_source::WlDataSource,
+        _: String,
+        fd: WritePipe,
+    ) {
+        if let (Some(ours), Some(text)) = (&self.copy_source, &self.clipboard) {
+            if ours.inner() == source {
+                self.transfers.write(text.clone(), fd.into(), Instant::now());
+            }
+        }
+    }
+
+    /// Another client took the selection: our text is gone. A write that runs keeps its own copy of the text.
+    fn cancelled(&mut self, _: &Connection, _: &QueueHandle<Self>, source: &wl_data_source::WlDataSource) {
+        if self.copy_source.as_ref().is_some_and(|ours| ours.inner() == source) {
+            self.copy_source = None;
+            self.clipboard = None;
+        }
+    }
+
+    fn dnd_dropped(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_data_source::WlDataSource) {}
+
+    fn dnd_finished(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_data_source::WlDataSource) {}
+
+    fn action(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_data_source::WlDataSource, _: DndAction) {}
 }
 
 impl WindowHandler for App {
