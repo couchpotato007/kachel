@@ -11,7 +11,7 @@ operations.
   acceptance checklist (`- [ ]`). Everything in English.
 - **Working on a ticket**: assign it (`gh issue edit <n> --add-assignee @me`) when starting. When done: tick the
   checklist in the body, add a comment with what was learned, close the issue, then update `docs/STATUS.md`.
-- Tickets are done strictly one after another (one cargo process at a time, see `CLAUDE.md`).
+- Tickets are done strictly one after another.
 - **`gh` here is 2.46**: it has no `--parent` / `--add-sub-issue`. Add a sub-issue with
   `gh api --method POST repos/couchpotato007/kachel/issues/<parent>/sub_issues -F sub_issue_id=<child-db-id>`, where
   the database id comes from `gh api repos/couchpotato007/kachel/issues/<n> --jq .id`.
