@@ -353,6 +353,8 @@ pub(crate) struct Handlers {
     pub(crate) dismiss: bool,
     /// `on_close`.
     pub(crate) close: bool,
+    /// `on_submit` of a `TextField` (ADR 0101, #254): Return in the field hands its text to it.
+    pub(crate) submit: bool,
     /// A stop of the keyboard focus (#251, ADR 0101): a built-in element with `focusable`, or without it and with
     /// `on_click`.
     /// Only `element_handlers` sets it; a component never is a stop.
@@ -369,17 +371,19 @@ pub(crate) fn handlers_of(props: &[(Rc<str>, Owned)]) -> Handlers {
         key: is_function("on_key"),
         dismiss: is_function("on_dismiss"),
         close: is_function("on_close"),
+        submit: is_function("on_submit"),
         stop: false,
     }
 }
 
-/// The handlers of a built-in element with the props `props` (#251): `stop` is `focusable` when the element sets it,
-/// else whether it has an `on_click`.
-pub(crate) fn element_handlers(props: &[(Rc<str>, Owned)]) -> Handlers {
+/// The handlers of a built-in element of `kind` with the props `props` (#251): `stop` is `focusable` when the element
+/// sets it, else whether it has an `on_click`, or it is a `TextField`, which is a stop of Tab unless it says otherwise
+/// (ADR 0101, point 8).
+pub(crate) fn element_handlers(kind: ElementKind, props: &[(Rc<str>, Owned)]) -> Handlers {
     let mut handlers = handlers_of(props);
     handlers.stop = match prop(props, "focusable") {
         Some(value) => value.words()[0] != 0,
-        None => handlers.click,
+        None => handlers.click || kind == ElementKind::TextField,
     };
     handlers
 }

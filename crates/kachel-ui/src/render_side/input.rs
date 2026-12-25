@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use super::{DefaultKey, Open, PendingKey, RenderSide, SurfaceKind};
 use crate::backend::{PointerAction, SurfaceBackend, SurfaceId};
+use crate::field::{field_key, FieldKey};
 use crate::message::{Action, BarId, DragPhase, Event, Input, InputDone, KeyPress, NodeRef, Point, ToProgram};
 use crate::render_tree::{
     chain, contains, cut_off_on_way, focus_at, focus_from, has, hit, next_stop, node_at, path_of_ident, pointed_at,
@@ -503,8 +504,15 @@ impl<B: SurfaceBackend> RenderSide<B> {
         let focused = self.focused_path(index);
         let root = self.open[index].view.root()?;
         let moved = next_stop(root, focused.as_deref(), back);
-        let ident = moved.as_ref().and_then(|path| node_at(root, path)).map(|node| Arc::clone(&node.ident));
-        if let Some(ident) = ident {
+        let target = moved
+            .as_ref()
+            .and_then(|path| node_at(root, path))
+            .map(|node| (Arc::clone(&node.ident), matches!(node.data.kind, Kind::TextField { .. })));
+        if let Some((ident, is_field)) = target {
+            if is_field {
+                // A Tab into a `TextField` puts its cursor at the end (ADR 0101, point 8).
+                self.open[index].view.field_to_end(&ident);
+            }
             self.set_focus(index, Some(ident));
             self.set_focus_shown(index, true);
         }
@@ -533,6 +541,13 @@ impl<B: SurfaceBackend> RenderSide<B> {
         }
         self.open[index].answered = None;
         let focused = self.focused_path(index);
+        // A focused `TextField` takes the keys it edits before any `on_key` (ADR 0101, point 6).
+        let field = self
+            .focused_field(index, focused.as_deref())
+            .and_then(|(node, ident, submits)| field_key(&press, submits).map(|key| (node, ident, key)));
+        if let Some((node, ident, key)) = field {
+            return Ok(self.take_field_key(index, focused, node, ident, key, press.repeat));
+        }
         let open = &self.open[index];
         let root = open.view.root().ok_or(NO_FRAME)?;
         let start = focused.clone().unwrap_or_else(|| root_element(root));
@@ -599,6 +614,56 @@ impl<B: SurfaceBackend> RenderSide<B> {
             self.set_focus_shown(index, true);
         }
         Ok(InputDone { focused, escape, ..InputDone::default() })
+    }
+
+    /// The `TextField` at `path` of the open surface at `index`, when it is not leaving: its node, its identity and
+    /// whether it has an `on_submit` (ADR 0101, point 6).
+    fn focused_field(&self, index: usize, path: Option<&str>) -> Option<(NodeRef, Arc<str>, bool)> {
+        let path = path?;
+        let root = self.open[index].view.root()?;
+        let node = node_at(root, path)?;
+        if node.exiting || !matches!(node.data.kind, Kind::TextField { .. }) {
+            return None;
+        }
+        Some((named(node, path), Arc::clone(&node.ident), node.data.handlers.submit))
+    }
+
+    /// The focused `TextField` of the open surface at `index` takes `key` (ADR 0101, points 5 and 6). An edit that
+    /// changes the text is shown at once and sent as `Action::Edit`, a submit as `Action::Submit`; both wait for the
+    /// answer, and the keys behind them wait too. A cursor move, or an edit that changes nothing, is the field's own:
+    /// nothing is sent.
+    fn take_field_key(
+        &mut self,
+        index: usize,
+        focused: Option<String>,
+        node: NodeRef,
+        ident: Arc<str>,
+        key: FieldKey,
+        repeat: bool,
+    ) -> InputDone {
+        let taken = Some(node.path.clone());
+        let bar = self.open[index].bar;
+        let action = match key {
+            FieldKey::Edit(edit) => {
+                let Some((changed, text)) = self.open[index].view.edit_field(&ident, &edit) else {
+                    return InputDone { focused, taken, ..InputDone::default() };
+                };
+                if !changed {
+                    return InputDone { focused, taken, ..InputDone::default() };
+                }
+                Action::Edit { node, text: text.to_string() }
+            }
+            FieldKey::Submit => {
+                let text = self.open[index].view.field(&ident).map(|field| field.text.to_string()).unwrap_or_default();
+                Action::Submit { node, text }
+            }
+        };
+        let number = self.send(bar, action);
+        self.open[index].pending = Some(PendingKey { number, default: DefaultKey::Field(ident) });
+        if repeat {
+            self.open[index].repeating = Some(number);
+        }
+        InputDone { focused, waits: true, taken, ..InputDone::default() }
     }
 
     /// Scrolls the `Scroll` that takes `key` from the focus of the open surface at `index` by the step of the key

@@ -678,7 +678,6 @@ impl RenderTree {
     }
 
     /// The state of the `TextField` with the identity `ident`, as the render side keeps it.
-    #[allow(dead_code)] // the keys of #254 part b call it; until then the tests do.
     pub(crate) fn field(&self, ident: &str) -> Option<&field::Field> {
         self.fields.get(ident)
     }
@@ -686,7 +685,6 @@ impl RenderTree {
     /// Applies `edit` to the `TextField` `ident` (ADR 0101, point 5): the text it shows changes at once, and the
     /// surface is drawn again from its nodes. Gives whether the text changed and the text. None when there is no such
     /// field.
-    #[allow(dead_code)] // the keys of #254 part b call it; until then the tests do.
     pub(crate) fn edit_field(&mut self, ident: &str, edit: &FieldEdit) -> Option<(bool, Arc<str>)> {
         let field = self.fields.get_mut(ident)?;
         let before = field.cursor;
@@ -699,7 +697,6 @@ impl RenderTree {
     }
 
     /// Moves the cursor of the `TextField` `ident` to the end of its text.
-    #[allow(dead_code)] // the keys of #254 part b call it; until then the tests do.
     pub(crate) fn field_to_end(&mut self, ident: &str) {
         if self.fields.get_mut(ident).map(field::Field::move_to_end).is_some() {
             self.mark_stale();
@@ -708,7 +705,6 @@ impl RenderTree {
 
     /// The program answered the last edit of the `TextField` `ident`: its text is the one of the newest tree (ADR 0101,
     /// point 5). The newest tree is the one committed and not drawn yet, else the one not shown, else the one drawn.
-    #[allow(dead_code)] // the answers of #254 part b call it; until then the tests do.
     pub(crate) fn answer_field(&mut self, ident: &str) {
         let newest = self.received.as_ref().or(self.unshown.as_ref()).or(self.root.as_ref());
         let Some(text) = newest.and_then(|node| text_of(node, ident)) else {
@@ -1036,7 +1032,6 @@ fn field_states(node: &Node, out: &mut Fields) {
 }
 
 /// The text the `TextField` with the identity `ident` in `node` shows as the program has it, if there is such a field.
-#[allow(dead_code)] // `answer_field` uses it, and the answers of #254 part b call that.
 fn text_of(node: &Node, ident: &str) -> Option<String> {
     if &*node.ident == ident {
         return match &node.data.kind {
@@ -1346,7 +1341,8 @@ pub(crate) fn mark(node: &mut Node, path: &str, pointer: &Pointer, focus: Option
     node.hovered = has(&pointer.hovered, path);
     node.pressed = pointer.pressed.as_deref() == Some(path);
     node.focused = focus == Some(&*node.ident);
-    node.focus_shown = node.focused && shown;
+    // A focused field shows its cursor whether or not the focus is shown by the keyboard (ADR 0101, point 8).
+    node.focus_shown = node.focused && (shown || matches!(node.data.kind, Kind::TextField { .. }));
     for (i, child) in node.children.iter_mut().enumerate() {
         mark(child, &format!("{path}/{i}"), pointer, focus, shown);
     }

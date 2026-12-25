@@ -257,19 +257,20 @@ pub(crate) struct Open {
 
 /// A key that was sent to the program and waits for its answer (#251, #253): the number of its event, and what it does
 /// when no `on_key` takes it.
-#[derive(Clone, Copy)]
 pub(crate) struct PendingKey {
     number: u64,
     default: DefaultKey,
 }
 
 /// What a key does when no `on_key` takes it (ADR 0101, point 3; ADR 0100, point 6).
-#[derive(Clone, Copy)]
 pub(crate) enum DefaultKey {
     /// A Tab: it moves the focus, back when `back`.
     Tab { back: bool },
     /// A key that scrolls the `Scroll` that takes it when the answer comes.
     Scroll(ScrollKey),
+    /// An edit or a submit of the `TextField` with this identity: the answer takes the program's text (ADR 0101, point
+    /// 5).
+    Field(Arc<str>),
 }
 
 impl Open {
@@ -583,18 +584,18 @@ impl<B: SurfaceBackend> RenderSide<B> {
             let Some(index) = self.open.iter().position(|open| open.id == id) else {
                 continue;
             };
-            if commit.untaken.contains(&key.number) {
-                match key.default {
-                    DefaultKey::Tab { back } => {
-                        self.step_focus(index, back);
-                        // The hover is found again after the Scroll that the focus moved (#253, ADR 0100, point 10).
-                        let scrolled = self.open[index].answered.clone();
-                        let _ = self.moved_by_scroll(index, scrolled);
-                    }
-                    DefaultKey::Scroll(scroll) => {
-                        self.open[index].answered =
-                            self.scroll_by_key(index, scroll).ok().and_then(|done| done.scrolled);
-                    }
+            match key.default {
+                // Whatever the program did with the edit, the field now shows the program's text (ADR 0101, point 5).
+                DefaultKey::Field(ident) => self.open[index].view.answer_field(&ident),
+                _ if !commit.untaken.contains(&key.number) => {}
+                DefaultKey::Tab { back } => {
+                    self.step_focus(index, back);
+                    // The hover is found again after the Scroll that the focus moved (#253, ADR 0100, point 10).
+                    let scrolled = self.open[index].answered.clone();
+                    let _ = self.moved_by_scroll(index, scrolled);
+                }
+                DefaultKey::Scroll(scroll) => {
+                    self.open[index].answered = self.scroll_by_key(index, scroll).ok().and_then(|done| done.scrolled);
                 }
             }
             let waiting = std::mem::take(&mut self.open[index].waiting);

@@ -133,6 +133,11 @@ pub(crate) enum Action {
     Dismiss(NodeRef),
     /// `on_close` of the node, the root of a window that is asked to close (ADR 0099).
     Close(NodeRef),
+    /// `on_change` of a `TextField`, with the whole new text (ADR 0101, point 5). It is answered like a key: the commit
+    /// that follows names it as handled, and the field then shows the program's text.
+    Edit { node: NodeRef, text: String },
+    /// `on_submit` of a `TextField`, with its text, when Return is pressed in it (ADR 0101, point 6).
+    Submit { node: NodeRef, text: String },
 }
 
 /// What a drag does (ADR 0096), as the prelude enum `Drag` names it.
@@ -248,7 +253,7 @@ pub(crate) enum Answer {
     Structure(u64),
     Surfaces(Result<Vec<Shown>, RenderError>),
     Picture(Result<Frame, AskError>),
-    Input(Result<InputDone, AskError>),
+    Input(Result<Box<InputDone>, AskError>),
     Lists(Vec<Listed>),
     Drawn(Result<Frame, RenderError>),
     Focused(Option<String>),
@@ -298,6 +303,8 @@ pub(crate) struct InputDone {
     pub(crate) dismissed: Vec<String>,
     /// The name of the surface that an `Escape` dismisses if no handler takes the key.
     pub(crate) escape: Option<String>,
+    /// The path of the `TextField` that took the key itself (ADR 0101, point 6): no `on_key` ran for it.
+    pub(crate) taken: Option<String>,
     /// Whether a key was sent and waits for the program's answer (#251, #253): the focus, and the scroll, are then
     /// asked after the events.
     pub(crate) waits: bool,

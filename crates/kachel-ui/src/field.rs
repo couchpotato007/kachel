@@ -1,10 +1,6 @@
 //! The state of a `TextField` (ADR 0101, #254): the text its cursor belongs to, the cursor and the offset of the text.
 //! The render side keeps it by identity, as it keeps the offset of a `Scroll`; an edit changes it here before the
 //! program has answered (`pending`).
-//!
-//! The edits (`FieldEdit`, `apply`, `answer`, `move_to_end`) are reached from the keys only in the part that follows
-//! this one (#254, b): until then only the tests call them, so they are allowed to be dead code here.
-#![allow(dead_code)]
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -14,6 +10,7 @@ use kachel_render::FontSystem;
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::layout::computed;
+use crate::message::KeyPress;
 use crate::{Kind, Node};
 
 /// The state of every `TextField` of a surface, by identity (ADR 0101, point 4).
@@ -141,6 +138,36 @@ impl Field {
         self.pending = true;
         true
     }
+}
+
+/// What a key does to a focused `TextField` (ADR 0101, point 6): an edit of its text, or its submit.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum FieldKey {
+    Edit(FieldEdit),
+    Submit,
+}
+
+/// The key of a focused `TextField` that the field takes before any `on_key` (ADR 0101, point 6), if it takes this
+/// press: the named edits, the text that is typed, and Return with an `on_submit` (`submits`). Keys with Alt or Super
+/// are not taken, nor Return or Home or End with Ctrl; a Ctrl key that no edit names is not taken either.
+pub(crate) fn field_key(press: &KeyPress, submits: bool) -> Option<FieldKey> {
+    if press.alt || press.logo {
+        return None;
+    }
+    let ctrl = press.ctrl;
+    let edit = |edit: FieldEdit| Some(FieldKey::Edit(edit));
+    match press.name.as_str() {
+        "BackSpace" => return edit(FieldEdit::Backspace { word: ctrl }),
+        "Delete" | "KP_Delete" => return edit(FieldEdit::Delete { word: ctrl }),
+        "Left" | "KP_Left" => return edit(FieldEdit::Left { word: ctrl }),
+        "Right" | "KP_Right" => return edit(FieldEdit::Right { word: ctrl }),
+        "Home" | "KP_Home" if !ctrl => return edit(FieldEdit::Home),
+        "End" | "KP_End" if !ctrl => return edit(FieldEdit::End),
+        "Return" | "KP_Enter" if submits && !ctrl => return Some(FieldKey::Submit),
+        _ => {}
+    }
+    let typed = !press.text.is_empty() && !ctrl && !press.text.chars().any(char::is_control);
+    typed.then(|| FieldKey::Edit(FieldEdit::Insert(press.text.clone())))
 }
 
 /// The byte places that are boundaries of a grapheme cluster of `text`, the end of the text included, in order.
@@ -463,6 +490,61 @@ mod tests {
         field.answer("abc!");
         assert_eq!(&*field.text, "abc!");
         assert_eq!(field.cursor, 4, "the cursor was at the end, and the text appended goes behind it");
+    }
+
+    /// The key press `name` with `text` and the modifiers `mods` (`c` Ctrl, `a` Alt, `s` Shift, `l` Super).
+    fn key(name: &str, text: &str, mods: &str) -> KeyPress {
+        KeyPress {
+            name: name.into(),
+            text: text.into(),
+            ctrl: mods.contains('c'),
+            alt: mods.contains('a'),
+            shift: mods.contains('s'),
+            logo: mods.contains('l'),
+            repeat: false,
+        }
+    }
+
+    /// Which keys the field takes (ADR 0101, point 6): the named keys and the text, not those with Alt or Super, nor
+    /// the control keys and Ctrl keys that no edit names; Return only with an `on_submit`.
+    #[test]
+    fn the_keys_a_field_takes() {
+        use FieldEdit::*;
+        let edit = |edit: FieldEdit| Some(FieldKey::Edit(edit));
+        let cases = [
+            (key("BackSpace", "\u{8}", ""), false, edit(Backspace { word: false })),
+            (key("BackSpace", "\u{8}", "c"), false, edit(Backspace { word: true })),
+            (key("Delete", "", ""), false, edit(Delete { word: false })),
+            (key("KP_Delete", "", "c"), false, edit(Delete { word: true })),
+            (key("Left", "", "c"), false, edit(Left { word: true })),
+            (key("KP_Right", "", ""), false, edit(Right { word: false })),
+            (key("Home", "", ""), false, edit(Home)),
+            (key("KP_End", "", ""), false, edit(End)),
+            (key("a", "a", ""), false, edit(Insert("a".into()))),
+            (key("a", "A", "s"), false, edit(Insert("A".into()))),
+            (key("KP_1", "1", ""), false, edit(Insert("1".into()))),
+            (key("space", " ", ""), false, edit(Insert(" ".into()))),
+            (key("Return", "\r", ""), true, Some(FieldKey::Submit)),
+            (key("KP_Enter", "\r", ""), true, Some(FieldKey::Submit)),
+            (key("Return", "\r", ""), false, None),
+            (key("KP_Enter", "\r", ""), false, None),
+            (key("Return", "\r", "c"), true, None),
+            (key("Home", "", "c"), false, None),
+            (key("End", "", "c"), false, None),
+            (key("Tab", "\t", ""), false, None),
+            (key("Escape", "\u{1b}", ""), false, None),
+            (key("Up", "", ""), false, None),
+            (key("Page_Up", "", ""), false, None),
+            (key("k", "\u{b}", "c"), false, None),
+            (key("a", "a", "a"), false, None),
+            (key("a", "a", "l"), false, None),
+            (key("Left", "", "a"), false, None),
+            (key("BackSpace", "\u{8}", "l"), false, None),
+            (key("a", "", ""), false, None),
+        ];
+        for (press, submits, expected) in cases {
+            assert_eq!(field_key(&press, submits), expected, "{press:?} with on_submit: {submits}");
+        }
     }
 
     #[test]

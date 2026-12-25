@@ -1,0 +1,41 @@
+import "kachel/shell"
+
+-- Typing in a `TextField` (ADR 0101, #254): a focused field takes the keys it edits before any `on_key`, the Box above
+-- the fields gets only the keys no field takes, and `on_change` gets the whole text after each edit. `changes` counts
+-- the calls of `on_change` of `first`.
+component Bar({output})
+  state first = ""
+  state second = ""
+  state submitted = ""
+  state keys = ""
+  state changes = 0
+  Column { padding = 4px, gap = 4px,
+    Box { id = "outer", padding = 4px,
+      on_key = fn(k)
+        if k.name != "Tab" then
+          keys = "{keys}{k.name} "
+        end
+        false
+      end,
+      Column { gap = 4px,
+        TextField { id = "first", text = first, placeholder = "first", width = 200px,
+          on_change = fn(t)
+            first = t
+            changes = changes + 1
+          end },
+        TextField { id = "fixed", text = "fixed", focusable = false, width = 200px, on_change = fn(t) end },
+        TextField { id = "second", text = second, width = 200px,
+          on_change = fn(t) second = t end,
+          on_submit = fn(t) submitted = t end },
+        Text { id = "keys", text = "keys: {keys}" },
+        Text { id = "submitted", text = "submitted: {submitted}" },
+        Text { id = "changes", text = "changes: {changes}" },
+        Text { id = "setter", text = "set", on_click = fn() first = "zz{first}" end },
+      },
+    },
+  }
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 60px}, Bar {output = "HEADLESS-1"})
+end

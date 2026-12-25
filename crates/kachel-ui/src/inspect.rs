@@ -1057,7 +1057,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         let Answer::Input(done) = self.ask(Question::Input { surface: surface.to_string(), input }) else {
             unreachable!("the question is an input");
         };
-        let mut done = done.map_err(ask_error)?;
+        let mut done = *done.map_err(ask_error)?;
         let mut outcome = Ok(Delivered::default());
         for event in std::mem::take(&mut done.events) {
             let delivered = self.deliver(event);
@@ -1138,7 +1138,8 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             (done.focused, done.scrolled)
         };
         let scrolled = scrolled.map_or(Json::Null, |(node, offset)| json!({"node": node, "offset": offset}));
-        let mut reply = json!({"handled_by": delivered.taken_by, "focused": focused, "scrolled": scrolled});
+        let handled_by = delivered.taken_by.or(done.taken);
+        let mut reply = json!({"handled_by": handled_by, "focused": focused, "scrolled": scrolled});
         if let Some(path) = delivered.clicked {
             reply["clicked"] = json!(path);
         }

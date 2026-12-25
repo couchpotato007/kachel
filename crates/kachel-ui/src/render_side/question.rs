@@ -32,7 +32,9 @@ impl<B: SurfaceBackend> RenderSide<B> {
             Question::Moving => Answer::Yes(self.open.iter().any(|open| open.view.motion().is_animating())),
             Question::Surfaces { frames } => Answer::Surfaces(self.shown(frames)),
             Question::Picture { surface, node } => Answer::Picture(self.picture(&surface, node.as_deref())),
-            Question::Input { surface, input } => Answer::Input(self.input(&surface, input).map_err(AskError::Invalid)),
+            Question::Input { surface, input } => {
+                Answer::Input(self.input(&surface, input).map(Box::new).map_err(AskError::Invalid))
+            }
             Question::Focused { surface } => Answer::Focused(self.focused_on(&surface)),
             Question::Scrolled { surface } => Answer::Scrolled(self.scrolled_by_answer(&surface)),
             Question::Lists => Answer::Lists(self.listed()),

@@ -713,6 +713,43 @@ fn a_scroll_keeps_its_offset_across_a_reload_and_is_limited_by_shorter_content(b
     assert_eq!(offset(&shell), json!(50.0), "{backend}: shorter content limits the offset");
 }
 
+/// A bar with a `TextField` whose text is the state `name`, `width` px wide.
+fn field_bar(width: usize) -> String {
+    let body = format!(
+        r#"component Bar()
+  state name = ""
+  TextField {{ text = name, width = {width}px, on_change = fn(t) name = t end }}
+end
+"#
+    );
+    bar_in_main(&body, "", "Bar {}")
+}
+
+/// A `TextField` keeps its text and its cursor across a reload, and takes keys again after it (ADR 0101, point 3).
+fn a_text_field_keeps_its_cursor_across_a_reload(backend: &str) {
+    let dir = scratch("field_reload", backend);
+    let shell = Shell::start(&dir, &field_bar(200), backend);
+    let key = |key: &str, text: &str| shell.call("key", json!({"surface": "bar-HEADLESS-1", "key": key, "text": text}));
+    let field = || shell.call("tree", json!({}))["surfaces"]["bar-HEADLESS-1"]["root"].to_string();
+    key("Tab", "");
+    for letter in ["a", "b", "c"] {
+        key(letter, letter);
+    }
+    key("Left", "");
+    let before = field();
+    assert!(before.contains(r#""cursor":2"#) && before.contains(r#""text":"abc""#), "{backend}: {before}");
+
+    shell.reload_after(&field_bar(160));
+    let after = field();
+    assert!(after.contains(r#""cursor":2"#) && after.contains(r#""text":"abc""#), "{backend}: {after}");
+
+    // Tab puts the cursor at the end, and the next letter goes to the new program.
+    key("Tab", "");
+    key("d", "d");
+    let typed = field();
+    assert!(typed.contains(r#""cursor":4"#) && typed.contains(r#""text":"abcd""#), "{backend}: {typed}");
+}
+
 /// Windows of a bar (`bar_body`) and of `shell.window` (`host_body`), in the column of a component each.
 fn windows_shell(bar_body: &str, host_body: &str) -> String {
     let body = format!(
@@ -1744,6 +1781,7 @@ on_both_backends!(
     no_reload_keeps_the_running_version,
     a_bar_is_reused_across_a_reload,
     a_scroll_keeps_its_offset_across_a_reload_and_is_limited_by_shorter_content,
+    a_text_field_keeps_its_cursor_across_a_reload,
     a_window_keeps_its_surface_its_size_and_its_state_across_a_reload,
     a_state_survives_an_edit_elsewhere,
     a_state_is_reset_when_its_type_changes,
