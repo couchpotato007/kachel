@@ -1,0 +1,110 @@
+import "kachel/shell"
+import "kachel/niri"
+
+fn transform_name(t: niri.Transform): string
+  match t
+    niri.Normal => "normal"
+    niri.Rotated90 => "90"
+    _ => "other"
+  end
+end
+
+-- One line per monitor: its name, the mode it runs, its area (`off` when it is off), and its VRR.
+fn describe(m: niri.Monitor): string
+  let mode = match m.current_mode
+    Some(c) => "{c.width}x{c.height}@{c.refresh}"
+    None => "-"
+  end
+  let area = match m.output
+    Some(a) => "{a.x},{a.y} {a.width}x{a.height} scale {a.scale} {transform_name(a.transform)}"
+    None => "off"
+  end
+  "{m.name} mode {mode} area {area} vrr {m.vrr_supported} {m.vrr_enabled}"
+end
+
+-- The answer of a change as the text of the result: `ok`, or the error.
+fn answer(r: Result[(), string]): string
+  match r
+    Ok(_) => "ok"
+    Err(e) => e
+  end
+end
+
+-- One button per call of `niri.change_monitor`, in the order of the steps. The answer of the last call is the text of
+-- `result`; the monitors are listed in the bar of DP-1 with the text of each one.
+component Bar({output})
+  state result = "none"
+  Column { gap = 4px,
+    Text { id = "result", text = "result {result}" },
+    for m in niri.monitors key m.name do
+      Text { id = "m-{m.name}", text = describe(m) }
+    end,
+    Text { id = "btn-a1", text = "a1", on_click = fn()
+      niri.change_monitor("DP-1", [niri.SetMode({width = 1280, height = 720, refresh = 60.0, preferred = false})],
+        fn(r) result = answer(r) end)
+    end },
+    Text { id = "btn-a2", text = "a2", on_click = fn()
+      niri.change_monitor("DP-1", [niri.AutoMode],
+        fn(r) result = answer(r) end)
+    end },
+    Text { id = "btn-b1", text = "b1", on_click = fn()
+      niri.change_monitor("DP-2", [niri.SetTransform(niri.Rotated90), niri.SetScale(1.25)],
+        fn(r) result = answer(r) end)
+    end },
+    Text { id = "btn-b2", text = "b2", on_click = fn()
+      niri.change_monitor("DP-1", [niri.SetScale(1.5)],
+        fn(r) result = answer(r) end)
+    end },
+    Text { id = "btn-c1", text = "c1", on_click = fn()
+      niri.change_monitor("DP-2", [niri.MoveTo(100, 0)],
+        fn(r) result = answer(r) end)
+    end },
+    Text { id = "btn-c2", text = "c2", on_click = fn()
+      niri.change_monitor("DP-2", [niri.AutoPosition],
+        fn(r) result = answer(r) end)
+    end },
+    Text { id = "btn-c3", text = "c3", on_click = fn()
+      niri.change_monitor("DP-2", [niri.MoveTo(-3000, 0)],
+        fn(r) result = answer(r) end)
+    end },
+    Text { id = "btn-d1", text = "d1", on_click = fn()
+      niri.change_monitor("DP-2", [niri.SetVrr(true)],
+        fn(r) result = answer(r) end)
+    end },
+    Text { id = "btn-d2", text = "d2", on_click = fn()
+      niri.change_monitor("DP-1", [niri.SetVrr(true)],
+        fn(r) result = answer(r) end)
+    end },
+    Text { id = "btn-e1", text = "e1", on_click = fn()
+      niri.change_monitor("DP-2", [niri.TurnOff],
+        fn(r) result = answer(r) end)
+    end },
+    Text { id = "btn-e2", text = "e2", on_click = fn()
+      niri.change_monitor("DP-2", [niri.TurnOn],
+        fn(r) result = answer(r) end)
+    end },
+    Text { id = "btn-f", text = "f", on_click = fn()
+      niri.change_monitor("DP-1", [niri.SetScale(2.0), niri.SetScale(20.0), niri.MoveTo(5000, 0)],
+        fn(r) result = answer(r) end)
+    end },
+    Text { id = "btn-g1", text = "g1", on_click = fn()
+      niri.change_monitor("NOPE", [niri.TurnOff],
+        fn(r) result = answer(r) end)
+    end },
+    Text { id = "btn-g2", text = "g2", on_click = fn()
+      niri.change_monitor("DP-1", [niri.SetMode({width = 800, height = 600, refresh = 60.0, preferred = false})],
+        fn(r) result = answer(r) end)
+    end },
+  }
+end
+
+pub fn main()
+  shell.bar({output = "DP-1", anchor = Top, height = 420px}, Bar {output = "DP-1"})
+  -- A bar of DP-2 opened by `each_output`: it is closed when DP-2 turns off, and opened again when it turns on
+  -- (ADR 0030).
+  shell.each_output(fn(o)
+    if o.name == "DP-2" then
+      shell.bar({output = "DP-2", anchor = Top, height = 30px}, Text { id = "bar2", text = "bar DP-2" })
+    end
+  end)
+end

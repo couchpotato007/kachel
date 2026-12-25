@@ -2,7 +2,9 @@
 -- read is a tracked read of the source (SPEC 9.2). The `*_raw` functions are native (see the intrinsic table in
 -- `kachel-std/src/lib.rs`); the fields of the types follow niri's IPC types, mapped in ADR 0027.
 
---- The niri compositor: outputs, monitors, workspaces, windows and the focus actions. Types follow niri's IPC (ADR 0027).
+import "std/array"
+
+--- The niri compositor: outputs, monitors, workspaces, windows, and actions that focus, start programs and change monitors. Types follow niri's IPC (ADR 0027).
 --- The sources (`outputs`, `monitors`, `workspaces`, `windows`, `focused_window`) are read without parentheses and tracked like a `state`.
 
 --- An output (monitor) in logical coordinates. Outputs that are disabled are not listed; the list is by name.
@@ -33,6 +35,21 @@ pub type Area = {x: int, y: int, width: int, height: int, scale: float, transfor
 --- `serial` and `physical_size` (in millimeters) are None when the monitor does not say them. VRR is the variable refresh rate.
 pub type Monitor = {name: string, make: string, model: string, serial: Option[string], physical_size: Option[Size], modes: [Mode], current_mode: Option[Mode], vrr_supported: bool, vrr_enabled: bool, output: Option[Area]}
 
+--- A change of a monitor, for `change_monitor`. `SetMode` takes a mode of the monitor's `modes`; custom modes are not offered. The
+--- `Auto` changes give the choice back to niri. `MoveTo` is the top left corner (x, y) in logical coordinates.
+pub enum Change
+  TurnOn
+  TurnOff
+  SetMode(Mode)
+  AutoMode
+  SetScale(float)
+  AutoScale
+  SetTransform(Transform)
+  MoveTo(int, int)
+  AutoPosition
+  SetVrr(bool)
+end
+
 --- A workspace. `output` is None when no output is connected; `idx` is the position on its output.
 pub type Workspace = {id: int, idx: int, name: Option[string], output: Option[string], is_active: bool, is_focused: bool, is_urgent: bool, active_window_id: Option[int]}
 
@@ -53,3 +70,44 @@ pub let windows: [Window] = windows_raw()
 
 --- The focused window, if a window has the focus.
 pub let focused_window: Option[Window] = focused_window_raw()
+
+--- An action: changes the monitor `name` (its connector, such as `DP-1`). The changes are sent to niri in order, and the first one
+--- that is refused ends the list; those before it stay. The callback gets `Ok(())` when niri accepted all of them, else the error:
+--- the monitor is not connected or does not report the mode, niri refused, or there is no connection. The new state shows in
+--- `monitors` a moment later. The change lasts until niri ends or the `output` part of its configuration changes. Not allowed in a
+--- binding or `derived` value (E0510).
+pub fn change_monitor(name: string, changes: [Change], callback: fn(Result[(), string]) -> ()): ()
+  let answer = fn(error: string)
+    callback(if error == "" then Ok(()) else Err(error) end)
+  end
+  change_monitor_raw(name, changes |> array.map(raw), answer)
+end
+
+--- A change for the native side: its kind, two integers and a float (intrinsic signatures name no enums).
+fn raw(change: Change): (int, int, int, float)
+  match change
+    TurnOff => (0, 0, 0, 0.0)
+    TurnOn => (1, 0, 0, 0.0)
+    SetMode(m) => (2, m.width, m.height, m.refresh)
+    AutoMode => (3, 0, 0, 0.0)
+    SetScale(scale) => (4, 0, 0, scale)
+    AutoScale => (5, 0, 0, 0.0)
+    SetTransform(t) => (6, transform_tag(t), 0, 0.0)
+    MoveTo(x, y) => (7, x, y, 0.0)
+    AutoPosition => (8, 0, 0, 0.0)
+    SetVrr(on) => (9, if on then 1 else 0 end, 0, 0.0)
+  end
+end
+
+fn transform_tag(t: Transform): int
+  match t
+    Normal => 0
+    Rotated90 => 1
+    Rotated180 => 2
+    Rotated270 => 3
+    Flipped => 4
+    Flipped90 => 5
+    Flipped180 => 6
+    Flipped270 => 7
+  end
+end

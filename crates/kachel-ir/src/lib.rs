@@ -12,6 +12,7 @@ mod lower;
 mod memory;
 mod mono;
 mod niri;
+mod niri_change;
 mod niri_socket;
 pub mod nodes;
 mod picture;

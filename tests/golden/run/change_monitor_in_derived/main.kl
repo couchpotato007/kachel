@@ -1,0 +1,14 @@
+-- A `derived` value cannot change a monitor: `niri.change_monitor` is refused at run time (E0510, ADR 0094). The trace names the
+-- function and the derived value; nothing is sent.
+import "kachel/niri"
+
+derived peek = turned()
+
+fn turned(): int
+  niri.change_monitor("DP-1", [niri.TurnOff], fn(r) () end)
+  1
+end
+
+pub fn main()
+  print(peek)
+end

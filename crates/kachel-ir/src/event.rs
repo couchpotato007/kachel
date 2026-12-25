@@ -29,6 +29,7 @@ use crate::follow::{Follow, What};
 use crate::fs::{FakeFs, Files};
 use crate::interp::{shorten_overflow, Evaluator, Machine, Panic, Session, SessionState, ROOT_OWNER};
 use crate::niri::{Answer, Backend, FakeNiri, Happening, Niri, Scripted};
+use crate::niri_change::Changes;
 use crate::picture::{Outcome as PictureOutcome, Pictures, Waiting};
 use crate::proc::{self as process, Credits, Event as ProcEvent, Running, Spec};
 use crate::services;
@@ -110,6 +111,10 @@ pub(crate) enum Action {
     Niri(niri_ipc::Event),
     /// A scripted monitor of the fake niri is plugged in or out (ADR 0094).
     NiriPlug(Happening),
+    /// A change set the monitors of the fake niri: the sources that read them are written again (ADR 0094).
+    NiriMonitors,
+    /// The outputs of niri may have changed a moment ago: asks for them (ADR 0094).
+    NiriAsk,
     /// The socket backend of niri retries its connection after its backoff (ADR 0029).
     NiriRetry,
     /// The event stream of the socket backend ended (ADR 0029).
@@ -212,6 +217,9 @@ pub(crate) struct Sched {
     niri_started: bool,
     /// The requests to niri whose answer has not come yet (ADR 0029). The loop waits for them.
     pub(crate) niri_inflight: usize,
+    /// The callbacks of the calls of `change_monitor` that wait for their answer, and where each was called.
+    niri_callbacks: BTreeMap<u64, (Owned, Span)>,
+    next_niri_callback: u64,
     /// The channel the worker threads of niri post their answers to.
     pub(crate) reply: Sender<Answer>,
     /// Whether a connected niri and followed files keep the loop waiting, as a running child does (`kachel run`, not `render
@@ -294,6 +302,8 @@ impl Sched {
             niri_backend: None,
             niri_started: false,
             niri_inflight: 0,
+            niri_callbacks: BTreeMap::new(),
+            next_niri_callback: 0,
             reply,
             keep_sources: false,
             inspector: false,
@@ -362,6 +372,15 @@ impl Sched {
     pub(crate) fn niri_act(&mut self, action: niri_ipc::Action) -> Vec<niri_ipc::Event> {
         self.niri_start();
         self.with_backend(|backend, sched| backend.act(sched, action))
+    }
+
+    /// Changes the monitor `name` (ADR 0094). `callback` gets the error, or an empty string, as a handler.
+    pub(crate) fn change_monitor(&mut self, name: &str, changes: Changes, callback: Owned, span: Span) {
+        self.niri_start();
+        let id = self.next_niri_callback;
+        self.next_niri_callback += 1;
+        self.niri_callbacks.insert(id, (callback, span));
+        self.with_backend(|backend, sched| backend.change_monitor(sched, id, name.to_string(), changes));
     }
 
     /// Whether the niri backend has an open connection.
@@ -1153,6 +1172,11 @@ impl<'a> Runtime<'a> {
                 Action::Picture { id, outcome } => self.picture_event(id, outcome),
                 Action::Niri(event) => self.niri_event(event),
                 Action::NiriPlug(plug) => self.niri_plug(plug),
+                Action::NiriMonitors => {
+                    let monitors = self.sched.borrow().niri.monitors().clone();
+                    self.niri_monitors(monitors);
+                }
+                Action::NiriAsk => self.sched.borrow_mut().ask_outputs(),
                 Action::NiriRetry => {
                     self.sched.borrow_mut().with_backend(|backend, sched| backend.retry(sched));
                     self.session.refresh_niri();
@@ -1175,9 +1199,13 @@ impl<'a> Runtime<'a> {
             sched.with_backend(|backend, _| backend.warn_ignored(&event));
             return;
         }
-        if matches!(event, niri_ipc::Event::WorkspacesChanged { .. } | niri_ipc::Event::ConfigLoaded { failed: false })
-        {
-            sched.ask_outputs();
+        match event {
+            niri_ipc::Event::WorkspacesChanged { .. } => sched.ask_outputs(),
+            // niri sends this before its own list of the outputs is new.
+            niri_ipc::Event::ConfigLoaded { failed: false } => {
+                sched.schedule(100, Action::NiriAsk);
+            }
+            _ => {}
         }
         drop(sched);
         self.session.refresh_niri();
@@ -1186,6 +1214,9 @@ impl<'a> Runtime<'a> {
     /// A monitor of the fake niri is plugged in or out: the outputs follow, as they do on niri.
     fn niri_plug(&mut self, plug: Happening) {
         let mut monitors = self.sched.borrow().niri.monitors().clone();
+        if let Happening::Plug(output) = &plug {
+            self.sched.borrow_mut().with_backend(|backend, _| backend.plugged(&output.name));
+        }
         match plug {
             Happening::Plug(output) => {
                 monitors.insert(output.name.clone(), *output);
@@ -1223,13 +1254,24 @@ impl<'a> Runtime<'a> {
         {
             let mut sched = self.sched.borrow_mut();
             sched.niri_inflight = sched.niri_inflight.saturating_sub(1);
-            if let Answer::Outputs(_) = &answer {
-                sched.with_backend(|backend, sched| backend.outputs_answered(sched));
+            match &answer {
+                Answer::Outputs(_) => sched.with_backend(|backend, sched| backend.outputs_answered(sched)),
+                Answer::Changed { .. } => sched.with_backend(|backend, sched| backend.change_answered(sched)),
+                Answer::Action(_) => {}
             }
         }
         match answer {
             Answer::Outputs(Ok(outputs)) => self.niri_monitors(outputs),
             Answer::Outputs(Err(message)) => crate::logged_eprintln!("warning[W0004]: niri: {message}"),
+            Answer::Changed { id, result } => {
+                let called = self.sched.borrow_mut().niri_callbacks.remove(&id);
+                let (callback, span) = called.expect("a call of change_monitor is answered once");
+                let error = kachel_rt::str_new(&result.err().unwrap_or_default());
+                let error = Owned::new(vec![error], kachel_rt::type_info(&kachel_sema::Ty::Str));
+                if let Err(panic) = self.session.call_closure(ROOT_OWNER, &callback, vec![error], span) {
+                    self.sched.borrow_mut().panics.push(panic);
+                }
+            }
             Answer::Action(Ok(())) => {}
             Answer::Action(Err(message)) => crate::logged_eprintln!("warning[W0005]: niri: {message}"),
         }
