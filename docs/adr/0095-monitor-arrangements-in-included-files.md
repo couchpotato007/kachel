@@ -30,6 +30,15 @@ colors the **last** counts.
 - Only a change of the set of connected monitors applies a profile, never a change of their settings.
 - The line is looked for in `config.kdl` only. A line in another included file is not found, so the hint can be dismissed.
 
+### Settled in #241
+- The files are the package `examples/bar/included`: the text, the `include` line, the hint and a KDL string. The blocks are
+  `examples/bar/monitors/kdl.kl`.
+- The file is written once niri reports the confirmed arrangement, about a second after the last change. An equal text is not written, because
+  niri loads its configuration again at each write.
+- The line is found when it begins with `include` and names `"kachel/outputs.kdl"`; `config.kdl` is watched, so the hint goes when the line
+  is there. `Copy` uses `wl-copy`. `$NIRI_CONFIG` is not looked at.
+- A monitor that is off is written as `off` alone, and a mode that the monitor does not report is left out.
+
 ## Consequences
 - niri 26.04 or newer is needed for `include optional=true`.
 - A block in `kachel/outputs.kdl` hides the user's whole block for that monitor, also settings the editor does not know
