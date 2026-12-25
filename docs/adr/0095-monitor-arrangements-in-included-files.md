@@ -39,6 +39,16 @@ colors the **last** counts.
   is there. `Copy` uses `wl-copy`. `$NIRI_CONFIG` is not looked at.
 - A monitor that is off is written as `off` alone, and a mode that the monitor does not report is left out.
 
+### Settled in #242
+- The profiles are `~/.local/state/kachel-bar/monitors.json`, one list of monitors per set (`examples/bar/monitors/profiles.kl`). A monitor is
+  recognised by make, model and serial number; of equal ones each gets the settings of its connector, and one at a new connector what is left.
+- A change of the set is noticed with `shell.on_change` (ADR 0098). It drops an unconfirmed change first.
+- **The first set of a run without a profile keeps what the user configured**, unless all its monitors are off. Otherwise the shell would turn on a
+  monitor that the user turned off in `config.kdl`, at its very first start. A set that comes later turns all its monitors on.
+- For a set without a profile `outputs.kdl` is written with what niri then has, because the old text is of another set and could turn off a
+  monitor at the next start. A shell with no profile at all writes nothing.
+- Nothing is sent when the monitors already have the settings of the profile, as at the start of niri with the included file.
+
 ## Consequences
 - niri 26.04 or newer is needed for `include optional=true`.
 - A block in `kachel/outputs.kdl` hides the user's whole block for that monitor, also settings the editor does not know

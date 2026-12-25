@@ -1,0 +1,12 @@
+# a: the settings are those of the profile already, so nothing is sent; the file for niri is missing and gets written.
+step:a_niri . [0] = absent
+step:a_files . [0].WriteFile.path = "/home/user/.config/niri/kachel/outputs.kdl"
+step:a_files . [0].WriteFile.text = "// Written by the Kachel shell, and overwritten by it. Included by config.kdl, at the top.\noutput \"DP-1\" {\n    mode \"2560x1440@60.0\"\n    scale 1.0\n    transform \"normal\"\n    position x=0 y=0\n}\n\noutput \"eDP-1\" {\n    off\n}\n"
+step:a_files . [1] = absent
+# b: {eDP-1} has no profile, so it is turned on, gets its bar, and is on in the file too, for a start of niri without the dock.
+step:b_niri . [0].Output = {"output": "eDP-1", "action": "On"}
+step:b_niri . [1] = absent
+step:b_tree #monitor-eDP-1 props.text = "eDP-1"
+step:b_files . [1].WriteFile.path = "/home/user/.config/niri/kachel/outputs.kdl"
+step:b_files . [1].WriteFile.text = "// Written by the Kachel shell, and overwritten by it. Included by config.kdl, at the top.\noutput \"eDP-1\" {\n    mode \"1280x720@60.0\"\n    scale 1.0\n    transform \"normal\"\n    position x=0 y=0\n}\n"
+step:b_files . [2] = absent

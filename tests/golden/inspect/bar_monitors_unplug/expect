@@ -12,6 +12,8 @@ step:b_tree #screen-DP-1 bounds.y = 156
 step:b_later_tree #question . = absent
 step:b_later_tree #screen-DP-2 bounds.x = 202.25
 step:b_later_tree #screen-DP-1 bounds.x = 349.75
+# The three places of the drag are all that was sent: the set of the two has no profile, and both are on.
+step:b_log . [3] = absent
 
 # g: the editor is a new surface on the bar of DP-2 (`panel-3`), and the old one is gone. DP-2 alone has the view 1/16
 # (1080 wide and 1920 high: 640 / 3240 = 0.1975 and 360 / 5760 = 0.0625), so it is at 320 - 540 / 16 = 286.25 (+ 36 =

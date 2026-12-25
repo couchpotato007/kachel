@@ -176,7 +176,8 @@ check on niri of which changes are not noticed (ADR 0094).
 `monitors/`). Found on the way and fixed: the interpreter lost the types of a generic component.
 #239 done: an unconfirmed change goes back after 15 seconds; `shell.on_change` runs a handler when a value changes (ADR 0098).
 #240 done: mode, scale, rotation, flipping, VRR and on/off in the editor (`monitors/settings.kl`); the inspector takes `node=#ID`.
-#241 done: a confirmed arrangement goes to `kachel/outputs.kdl` for niri (`included/`, `monitors/kdl.kl`, guide `monitors`). Next: #242.
+#241 done: a confirmed arrangement goes to `kachel/outputs.kdl` for niri (`included/`, `monitors/kdl.kl`, guide `monitors`).
+#242 done: the settings of each set of monitors are remembered and come back with it (`monitors/profiles.kl`). Next: #243.
 
 ## M1 and M2 done
 M2 "First bar" (spec issue #16, tickets #17–#32) is done and merged into `main` (PR #33, integration branch `m2-first-bar`;

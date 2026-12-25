@@ -12,6 +12,7 @@ b_advance: advance 6000ms
 b_tree: inspect --socket {socket} --json tree surface=panel-1
 b_later: advance 20000ms
 b_later_tree: inspect --socket {socket} --json tree surface=panel-1
+b_log: inspect --socket {socket} --json fake.log service=niri
 # g: DP-1, whose bar shows the editor, is unplugged at 30 s: the editor opens on the bar of DP-2, the one monitor left.
 g_advance: advance 5000ms
 g_all: inspect --socket {socket} --json tree

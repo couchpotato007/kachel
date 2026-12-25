@@ -22,6 +22,14 @@ include optional=true "kachel/outputs.kdl"
   monitor, also settings that the editor does not know (`hot-corners`, `layout`, `focus-at-startup`). Delete the file to go back to yours.
 - Until the line is there, the editor shows it. "Do not show again" hides the hint, for a line in another file that the shell does not see.
 
+## Profiles
+
+The shell remembers the confirmed arrangement of each set of connected monitors in `~/.local/state/kachel-bar/monitors.json` and brings it back
+when the set is connected again, also when a monitor is at another connector. A set that it does not know turns all its monitors on, so a laptop
+whose display is off at the dock is not dark without it. This works while the shell runs.
+
+## With Nix
+
 With Nix, `config.kdl` is a link into the store, but the directory `~/.config/niri` can still be written, and that is all the shell needs. Put the line
 into the text of the configuration, such as `programs.niri.config` or the `source` of `xdg.configFile."niri/config.kdl"`. Do not manage the
 directory `niri/kachel` itself with Nix, and do not link the whole directory `niri` into the store.
