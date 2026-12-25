@@ -1,0 +1,12 @@
+# `config.kdl` does not include the file: the start writes nothing, and the picker says what is missing.
+start_files: inspect --socket {socket} --json fake.log service=fs
+open: inspect --socket {socket} click surface=bar-DP-1 node=#wallpaper
+open_settle: settle
+open_tree: inspect --socket {socket} --json tree surface=panel-1
+# A change of the theme writes the file, so that it is there when the line is added.
+frappe: inspect --socket {socket} click surface=panel-1 node=#pick-frappe
+frappe_settle: settle
+frappe_files: inspect --socket {socket} --json fake.log service=fs
+dismiss: inspect --socket {socket} click surface=panel-1 node=#dismiss-colors.kdl
+dismiss_settle: settle
+dismiss_tree: inspect --socket {socket} --json tree surface=panel-2

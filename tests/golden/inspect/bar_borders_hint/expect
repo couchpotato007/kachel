@@ -1,0 +1,6 @@
+step:start_files . [0] = absent
+step:open_tree #hint-colors.kdl props.text = "To give the window borders these colors, add this line to /home/user/.config/niri/config.kdl, at the bottom:"
+step:frappe_files . [2].WriteFile.path = "/home/user/.config/niri/kachel/colors.kdl"
+step:frappe_files . [2].WriteFile.text = "// Written by the Kachel shell, and overwritten by it. Included by config.kdl, at the bottom.\nlayout {\n    border {\n        active-color \"#ca9ee6\"\n        inactive-color \"#414559\"\n    }\n    focus-ring {\n        active-color \"#ca9ee6\"\n        inactive-color \"#414559\"\n    }\n}\n"
+step:frappe_files . [3] = absent
+step:dismiss_tree #hint-colors.kdl . = absent
