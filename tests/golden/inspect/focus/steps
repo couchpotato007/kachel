@@ -1,0 +1,34 @@
+# Before any key nothing is focused. Tab goes to the first stop in tree order: `outer` (a Box with on_click, `0/0/0`).
+key_a: inspect --socket {socket} key surface=bar-HEADLESS-1 key=Tab
+# Pre-order: the Text `inner` in the Box comes next, and `plain` (no on_click) is no stop.
+key_b: inspect --socket {socket} key surface=bar-HEADLESS-1 key=Tab
+# `skipped` has focusable = false, so Tab goes over it to `glide`, which has a `focused` look that glides.
+key_c: inspect --socket {socket} key surface=bar-HEADLESS-1 key=Tab
+# Shown at once after the Tab, and 100 ms into its glide (a fifth of the 500 ms).
+glide_run: advance 100ms
+glide_tree: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+# The rest of the 500 ms: the glide is at its end.
+glide_end: advance 400ms
+glide_end_tree: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+# `h` on the focused `glide` is handled by its on_key: the program hides it, so the focused node is removed.
+key_h: inspect --socket {socket} key surface=bar-HEADLESS-1 key=h
+gone_tree: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+# The focus went for good with `glide`: Tab starts over at the first stop, `outer`.
+key_a2: inspect --socket {socket} key surface=bar-HEADLESS-1 key=Tab
+# Shift+Tab from the first stop wraps to the last one, `show`.
+key_back: inspect --socket {socket} key surface=bar-HEADLESS-1 key=Tab mods=shift
+# Tab from the last stop wraps to the first one.
+key_fwd: inspect --socket {socket} key surface=bar-HEADLESS-1 key=Tab
+key_back2: inspect --socket {socket} key surface=bar-HEADLESS-1 key=Tab mods=shift
+# ISO_Left_Tab is what xkb gives for Shift+Tab: back to `last`, then back to `reach`, which is focusable = true without on_click.
+key_back3: inspect --socket {socket} key surface=bar-HEADLESS-1 key=ISO_Left_Tab
+key_back4: inspect --socket {socket} key surface=bar-HEADLESS-1 key=Tab mods=shift
+# `f` on the focused `reach` toggles `extra`: a Text `new` comes before `reach` and the focus stays on `reach`.
+key_f: inspect --socket {socket} key surface=bar-HEADLESS-1 key=f
+sibling_tree: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+# `show` brings `glide` back: the focus is on `show` now, so `glide` is not focused, and its focused look is off.
+click_show: inspect --socket {socket} click surface=bar-HEADLESS-1 node=#show
+shown_tree: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+# A click on `glide` focuses it, but the press takes the shown focus back: the look is off.
+click_glide: inspect --socket {socket} click surface=bar-HEADLESS-1 node=#glide
+clicked_tree: inspect --socket {socket} --json tree surface=bar-HEADLESS-1

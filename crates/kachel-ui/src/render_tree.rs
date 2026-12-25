@@ -38,6 +38,8 @@ pub(crate) struct RenderTree {
     motion: Motion,
     pointer: Pointer,
     focus: Option<Arc<str>>,
+    /// The focus is shown: the keyboard moved it, and a pointer press has not taken it back (#251, ADR 0101).
+    focus_shown: bool,
     laid: Laid,
     pass: LayoutPass,
     /// The pointer or the focus changed what the nodes show, and no frame has drawn it yet (#143).
@@ -148,6 +150,7 @@ impl RenderTree {
             motion: Motion::new(reduced),
             pointer: Pointer::default(),
             focus: None,
+            focus_shown: false,
             laid: Laid::default(),
             pass: LayoutPass::Full,
             stale: false,
@@ -268,6 +271,16 @@ impl RenderTree {
         self.focus = focus;
     }
 
+    /// Whether the focus is shown (#251): the `focused` look only holds then.
+    pub(crate) fn focus_shown(&self) -> bool {
+        self.focus_shown
+    }
+
+    /// Sets whether the focus is shown (#251).
+    pub(crate) fn set_focus_shown(&mut self, shown: bool) {
+        self.focus_shown = shown;
+    }
+
     /// Marks the surface stale: the pointer or the focus changed what its nodes show (#143). Its next frame restyles
     /// the nodes it has, without the program.
     pub(crate) fn mark_stale(&mut self) {
@@ -278,7 +291,7 @@ impl RenderTree {
     /// paints nothing: the ancestors of a hovered node show it in the tree (#143). Nothing is laid out or painted.
     pub(crate) fn remark(&mut self) {
         if let Some(root) = self.root.as_mut() {
-            mark(root, "0", &self.pointer, self.focus.as_deref());
+            mark(root, "0", &self.pointer, self.focus.as_deref(), self.focus_shown);
         }
     }
 
@@ -306,7 +319,7 @@ impl RenderTree {
             Some(last) => follow(&self.pointer, last, node),
             None => self.pointer.clone(),
         };
-        mark(node, "0", &pointer, self.focus.as_deref());
+        mark(node, "0", &pointer, self.focus.as_deref(), self.focus_shown);
     }
 
     /// Takes a tree the program committed: the shape of `handed`, with the data it hands over and the data of the old
@@ -618,6 +631,15 @@ impl RenderTree {
         }
         self.root = Some(drawn.node);
         self.unshown = None;
+        // A focused node that is gone from the shown tree, or leaves it, loses the focus for good (#251): a node that
+        // comes
+        // back with the same identity does not get it.
+        if let (Some(focus), Some(root)) = (&self.focus, &self.root) {
+            if path_of_ident(root, "0", focus).is_none() {
+                self.focus = None;
+                self.focus_shown = false;
+            }
+        }
         self.ticking = !self.reduced && (drawn.list.draws_time() || self.rasters.borrow().stretched());
         self.reads_pointer = drawn.list.draws_pointer();
         self.list = Some(drawn.list);
@@ -882,21 +904,68 @@ pub(crate) fn path_of(node: &Node, ident: &str, path: &str) -> Option<String> {
 }
 
 /// Sets the hovered, pressed and focused flags of a snapshot from the pointer and the focus of its surface, before
-/// layout reads them.
-pub(crate) fn mark(node: &mut Node, path: &str, pointer: &Pointer, focus: Option<&str>) {
+/// layout reads them. `shown` is whether the focus is shown: the focused node then has `focus_shown` (#251).
+pub(crate) fn mark(node: &mut Node, path: &str, pointer: &Pointer, focus: Option<&str>, shown: bool) {
     node.hovered = has(&pointer.hovered, path);
     node.pressed = pointer.pressed.as_deref() == Some(path);
     node.focused = focus == Some(&*node.ident);
+    node.focus_shown = node.focused && shown;
     for (i, child) in node.children.iter_mut().enumerate() {
-        mark(child, &format!("{path}/{i}"), pointer, focus);
+        mark(child, &format!("{path}/{i}"), pointer, focus, shown);
     }
 }
 
-/// The focus a click at `path` sets (#115): the identity of the nearest ancestor-or-self of that node with `on_key`, or
-/// None (the surface root).
+/// The index path of a node as its numbers, so that `0/10` comes after `0/9` (#251).
+fn indices(path: &str) -> Vec<usize> {
+    path.split('/').skip(1).filter_map(|part| part.parse().ok()).collect()
+}
+
+/// The stops of the keyboard focus of the shown tree, in pre-order (#251, ADR 0101): the nodes with `stop`, as index
+/// paths.
+/// A leaving node and its subtree are skipped, and so are the popups, panels and windows below the root, as `hit` does.
+pub(crate) fn stops(root: &Node) -> Vec<String> {
+    fn walk(node: &Node, path: &str, out: &mut Vec<String>) {
+        if node.exiting || is_popup_below_root(node, path) {
+            return;
+        }
+        if node.data.handlers.stop {
+            out.push(path.to_string());
+        }
+        for (i, child) in node.children.iter().enumerate() {
+            walk(child, &format!("{path}/{i}"), out);
+        }
+    }
+    let mut out = Vec::new();
+    walk(root, "0", &mut out);
+    out
+}
+
+/// The stop that Tab (or Shift+Tab, `back`) moves the focus to (#251): the first stop after the focused path in
+/// pre-order,
+/// or the last one before it when `back`. A focused node that is no stop counts too. The order starts over at the end,
+/// and
+/// without a focus the first stop (or the last, for `back`) is the one. None when there is no stop.
+pub(crate) fn next_stop(root: &Node, focus: Option<&str>, back: bool) -> Option<String> {
+    let all = stops(root);
+    let Some(focus) = focus else {
+        return if back { all.last().cloned() } else { all.first().cloned() };
+    };
+    let at = indices(focus);
+    if back {
+        all.iter().rev().find(|path| indices(path) < at).or(all.last()).cloned()
+    } else {
+        all.iter().find(|path| indices(path) > at).or(all.first()).cloned()
+    }
+}
+
+/// The focus a click at `path` sets (#115, #251): the identity of the nearest ancestor-or-self of that node with
+/// `on_key` or
+/// that is a stop, or None (the surface root).
 pub(crate) fn focus_from(root: &Node, path: &str) -> Option<Arc<str>> {
     chain(path).into_iter().rev().find_map(|p| {
-        node_at(root, &p).filter(|node| !node.exiting && node.data.handlers.key).map(|node| node.ident.clone())
+        node_at(root, &p)
+            .filter(|node| !node.exiting && (node.data.handlers.key || node.data.handlers.stop))
+            .map(|node| node.ident.clone())
     })
 }
 
@@ -1149,5 +1218,99 @@ mod time_origin_tests {
         assert!(RenderTree::new(false).with_worker(true).rasters_on_worker());
         assert!(RenderTree::new(false).with_worker(true).reopened().rasters_on_worker());
         assert!(!RenderTree::new(false).with_worker(false).rasters_on_worker());
+    }
+}
+
+/// The stops of the keyboard focus and the order Tab goes through them (#251, ADR 0101 point 2).
+#[cfg(test)]
+mod focus_order_tests {
+    use super::*;
+    use crate::look::Look;
+    use crate::{Align, Handlers, NodeData, Placement};
+
+    fn node(stop: bool, children: Vec<Node>) -> Node {
+        let handlers = Handlers { stop, ..Handlers::default() };
+        Node::new(
+            Arc::from("n"),
+            Arc::new(NodeData { kind: Kind::Box, look: Look::default(), id: None, handlers }),
+            children,
+        )
+    }
+
+    /// `0` (no stop) with children: a stop, a plain box with a stop inside, and a stop.
+    fn tree() -> Node {
+        node(false, vec![node(true, vec![]), node(false, vec![node(true, vec![])]), node(true, vec![])])
+    }
+
+    #[test]
+    fn stops_are_in_pre_order() {
+        assert_eq!(stops(&tree()), vec!["0/0", "0/1/0", "0/2"]);
+    }
+
+    #[test]
+    fn tab_goes_to_the_next_stop_and_starts_over_at_the_end() {
+        let root = tree();
+        assert_eq!(next_stop(&root, Some("0/0"), false).as_deref(), Some("0/1/0"));
+        assert_eq!(next_stop(&root, Some("0/1/0"), false).as_deref(), Some("0/2"));
+        assert_eq!(next_stop(&root, Some("0/2"), false).as_deref(), Some("0/0"), "wraps at the end");
+    }
+
+    #[test]
+    fn shift_tab_goes_back_and_starts_over_at_the_start() {
+        let root = tree();
+        assert_eq!(next_stop(&root, Some("0/2"), true).as_deref(), Some("0/1/0"));
+        assert_eq!(next_stop(&root, Some("0/0"), true).as_deref(), Some("0/2"), "wraps at the start");
+    }
+
+    #[test]
+    fn a_focus_on_no_stop_moves_to_the_next_or_previous_one() {
+        let root = tree();
+        assert_eq!(next_stop(&root, Some("0/1"), false).as_deref(), Some("0/1/0"));
+        assert_eq!(next_stop(&root, Some("0/1"), true).as_deref(), Some("0/0"));
+    }
+
+    #[test]
+    fn without_a_focus_tab_takes_the_first_and_shift_tab_the_last() {
+        let root = tree();
+        assert_eq!(next_stop(&root, None, false).as_deref(), Some("0/0"));
+        assert_eq!(next_stop(&root, None, true).as_deref(), Some("0/2"));
+    }
+
+    #[test]
+    fn no_stop_gives_no_next_one() {
+        let root = node(false, vec![node(false, vec![])]);
+        assert_eq!(next_stop(&root, None, false), None);
+        assert_eq!(next_stop(&root, Some("0/0"), false), None);
+    }
+
+    #[test]
+    fn indices_are_compared_as_numbers() {
+        let root = node(false, (0..11).map(|_| node(true, vec![])).collect());
+        assert_eq!(next_stop(&root, Some("0/9"), false).as_deref(), Some("0/10"));
+        assert_eq!(next_stop(&root, Some("0/10"), true).as_deref(), Some("0/9"));
+    }
+
+    #[test]
+    fn a_leaving_node_and_its_subtree_are_no_stops() {
+        let mut leaving = node(true, vec![node(true, vec![])]);
+        leaving.exiting = true;
+        let root = node(false, vec![node(true, vec![]), leaving, node(true, vec![])]);
+        assert_eq!(stops(&root), vec!["0/0", "0/2"]);
+    }
+
+    #[test]
+    fn a_popup_below_the_root_is_no_stop() {
+        let popup = Node::new(
+            Arc::from("p"),
+            Arc::new(NodeData {
+                kind: Kind::Popup { placement: Placement::Below, align: Align::Start, offset: 0.0 },
+                look: Look::default(),
+                id: None,
+                handlers: Handlers { stop: true, ..Handlers::default() },
+            }),
+            vec![],
+        );
+        let root = node(false, vec![node(true, vec![]), popup]);
+        assert_eq!(stops(&root), vec!["0/0"]);
     }
 }

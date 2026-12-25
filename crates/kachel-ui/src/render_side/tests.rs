@@ -150,7 +150,7 @@ fn assert_same_as_full_layout(shell: &Shell<'_, '_, Headless>) {
     let open = &shell.render.open[0];
     let last = open.view.root().expect("a frame");
     let (mut full, _) = shell.tree.surface_snapshot(shell.scope_of(open.bar));
-    mark(&mut full, "0", &open.view.pointer(), open.view.focus().map(|focus| &**focus));
+    mark(&mut full, "0", &open.view.pointer(), open.view.focus().map(|focus| &**focus), open.view.focus_shown());
     let (width, height) = (open.desc.width, open.desc.height);
     let (pass, _) = layout(
         &mut full,
@@ -1189,7 +1189,7 @@ fn timed_frame(
     let (width, height, scale) = (open.desc.width, open.desc.height, open.desc.scale);
     let start = Instant::now();
     let (mut node, _) = shell.tree.surface_snapshot(shell.scope_of(open.bar));
-    mark(&mut node, "0", pointer, None);
+    mark(&mut node, "0", pointer, None, false);
     let (pass, _) = layout(&mut node, (width, height, scale), fs, measure, laid, None);
     let mut painter = Painter::new(fs, width as u32, height as u32, scale, BACKGROUND).expect("a non-empty surface");
     paint(&node, &mut painter);

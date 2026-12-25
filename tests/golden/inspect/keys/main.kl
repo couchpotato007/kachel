@@ -2,7 +2,8 @@ import "kachel/shell"
 import "kachel/palette" as p
 
 -- Keys on a bar: a Column that sees every key it gets (the root takes keys when nothing is focused), holding a Box that
--- handles Down and passes other keys up, and a Text in the Box. A click on the Text focuses the Box, so keys start there.
+-- handles Down and passes other keys up, and a Text in the Box. A click on the Text focuses the Text (a stop), so keys
+-- start there.
 -- Each handler records what it saw in the state of the bar.
 component Bar({output})
   state column_keys = 0

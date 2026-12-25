@@ -1,6 +1,6 @@
 # Before any click nothing has focus, so a key starts at the root: only the Column sees it, and nothing handles it.
 key_none: key surface=bar-HEADLESS-1 key=a
-# The click on the text focuses the box (the nearest ancestor with `on_key`), so the next keys start there.
+# The click on the text focuses the text itself (it is a stop, ADR 0101), so the next keys start there and bubble up.
 click: inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/0/0
 click_tree: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
 # Down is handled by the box, so the Column does not see it.

@@ -8,8 +8,8 @@ use super::{Open, RenderSide, SurfaceKind};
 use crate::backend::{PointerAction, SurfaceBackend, SurfaceId};
 use crate::message::{Action, BarId, DragPhase, Event, Input, InputDone, KeyPress, NodeRef, Point, ToProgram};
 use crate::render_tree::{
-    chain, contains, focus_at, focus_from, has, hit, node_at, path_of_ident, pointed_at, pressed_at, restyles,
-    root_element, Pointer,
+    chain, contains, focus_at, focus_from, has, hit, next_stop, node_at, path_of_ident, pointed_at, pressed_at,
+    restyles, root_element, Pointer,
 };
 use crate::tree::Birth;
 use crate::{node_id, Node};
@@ -212,6 +212,8 @@ impl<B: SurfaceBackend> RenderSide<B> {
         }
         let before = self.open[index].view.pointer().clone();
         if action == PointerAction::Down {
+            // A press takes the shown focus back: the focus stays, the `focused` look goes (#251).
+            self.set_focus_shown(index, false);
             // A press outside a grabbing popup dismisses it and is consumed, as a Wayland grab does (#118).
             let dismissed = self.dismiss_outside(index);
             if !dismissed.is_empty() {
@@ -356,6 +358,7 @@ impl<B: SurfaceBackend> RenderSide<B> {
         });
         let bar = open.bar;
         self.set_focus(index, focus);
+        self.set_focus_shown(index, false);
         let clicked = node.as_ref().map(|node| node.path.clone());
         if let Some(node) = node {
             self.send(bar, Action::Click(node));
@@ -378,6 +381,21 @@ impl<B: SurfaceBackend> RenderSide<B> {
                 node_at(root, path).filter(|node| !node.exiting && node.data.handlers.key).map(|node| named(node, path))
             })
             .collect();
+        // Tab moves the focus at once when no `on_key` on the way takes it (#251, ADR 0101 point 3). With one, the key
+        // goes to
+        // the program as before: the round trip comes after.
+        let tab = matches!(press.name.as_str(), "Tab" | "ISO_Left_Tab") && !(press.ctrl || press.alt || press.logo);
+        if tab && nodes.is_empty() {
+            let back = press.name == "ISO_Left_Tab" || press.shift;
+            let moved = next_stop(root, focused.as_deref(), back);
+            let ident = moved.as_ref().and_then(|path| node_at(root, path)).map(|node| Arc::clone(&node.ident));
+            let focused = moved.or(focused);
+            if let Some(ident) = ident {
+                self.set_focus(index, Some(ident));
+                self.set_focus_shown(index, true);
+            }
+            return Ok(InputDone { focused, ..InputDone::default() });
+        }
         let dismiss = open.dismissable().filter(|_| press.name == "Escape").map(|root| named(root, "0"));
         let (bar, escapes) = (open.bar, dismiss.is_some());
         let escape = escapes.then(|| open.name.clone());
@@ -410,6 +428,15 @@ impl<B: SurfaceBackend> RenderSide<B> {
         let view = &mut self.open[index].view;
         if view.focus() != focus.as_ref() {
             view.set_focus(focus);
+            view.mark_stale();
+        }
+    }
+
+    /// Sets whether the focus of the open surface at `index` is shown (#251). A change makes the surface stale.
+    fn set_focus_shown(&mut self, index: usize, shown: bool) {
+        let view = &mut self.open[index].view;
+        if view.focus_shown() != shown {
+            view.set_focus_shown(shown);
             view.mark_stale();
         }
     }
