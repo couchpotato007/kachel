@@ -2650,3 +2650,130 @@ fn a_second_down_without_up_cancels_the_started_drag() {
     });
     let _ = fs::remove_dir_all(&dir);
 }
+
+/// A bar and a window that is open from the start. The window's `on_close` counts the requests in the state, and the window
+/// shows the count, so a test sees every run (ADR 0099). The count changes and the window is still rendered, so it stays open.
+const WINDOW_PROGRAM: &str = r#"import "kachel/shell"
+
+component Bar({output})
+  state closes = 0
+  Column {
+    Text { text = "bar" },
+    Window { width = 200px, height = 100px, on_close = fn() closes = closes + 1 end,
+      Text { text = "{closes}" },
+    },
+  }
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 30px}, Bar {output = "HEADLESS-1"})
+end
+"#;
+
+/// A backend that gives a window the size `size` once `ready` is asked for it, as a compositor does (ADR 0099). The other
+/// surfaces are `Headless`'s, and the events the test queues are given.
+struct Sized {
+    inner: Headless,
+    queued: Rc<std::cell::RefCell<Vec<BackendEvent>>>,
+    windows: Vec<SurfaceId>,
+    size: Rc<Cell<(f32, f32)>>,
+}
+
+impl SurfaceBackend for Sized {
+    fn open(&mut self, desc: &SurfaceDesc) -> Result<SurfaceId, String> {
+        let id = self.inner.open(desc)?;
+        if desc.window.is_some() {
+            self.windows.push(id);
+        }
+        Ok(id)
+    }
+
+    fn close(&mut self, id: SurfaceId) {
+        self.inner.close(id);
+    }
+
+    fn ready(&self, id: SurfaceId) -> Option<(f32, f32)> {
+        if self.windows.contains(&id) {
+            Some(self.size.get())
+        } else {
+            self.inner.ready(id)
+        }
+    }
+
+    fn present(&mut self, id: SurfaceId, list: &DrawList, fonts: &mut FontSystem) -> Result<bool, RenderError> {
+        self.inner.present(id, list, fonts)
+    }
+
+    fn take_events(&mut self) -> Vec<BackendEvent> {
+        std::mem::take(&mut self.queued.borrow_mut())
+    }
+}
+
+/// A `CloseRequested` runs the window's `on_close` once, and only as often as the compositor asks: the window stays open,
+/// since the program still renders it (ADR 0099).
+#[test]
+fn a_close_request_of_a_window_runs_its_on_close_once() {
+    let dir = std::env::temp_dir().join(format!("kachel-close-req-{}", std::process::id()));
+    fs::create_dir_all(&dir).expect("a directory");
+    let file = dir.join("main.kl");
+    fs::write(&file, WINDOW_PROGRAM).expect("the program is written");
+    let queued = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let opened = Rc::new(Cell::new(0));
+    let backend = Scripted { inner: Headless::default(), queued: Rc::clone(&queued), opened: Rc::clone(&opened) };
+    with_program_on(std::slice::from_ref(&file), FAKE, backend, |shell| {
+        assert_eq!(shell.render.open.len(), 2, "the bar and its window are open");
+        let window = shell.render.open[1].id;
+        queued.borrow_mut().push(BackendEvent::CloseRequested(window));
+        shell.handle_input();
+        let root = shell.render.open[1].view.root().expect("a frame");
+        assert_eq!(texts(root), vec!["1".to_string()], "on_close ran once");
+        assert_eq!(shell.render.open.len(), 2, "the window is still rendered, so it stays open");
+        shell.handle_input();
+        let root = shell.render.open[1].view.root().expect("a frame");
+        assert_eq!(texts(root), vec!["1".to_string()], "without a new request on_close does not run again");
+    });
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// The `window` resize of the inspector (E0042 on a display) is refused by a backend that does not resize windows: the
+/// answer is not done, and the window keeps its size. The backend is `Scripted`, which keeps the trait's default.
+#[test]
+fn a_resize_that_the_backend_refuses_changes_no_window() {
+    let dir = std::env::temp_dir().join(format!("kachel-resize-refused-{}", std::process::id()));
+    fs::create_dir_all(&dir).expect("a directory");
+    let file = dir.join("main.kl");
+    fs::write(&file, WINDOW_PROGRAM).expect("the program is written");
+    let queued = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let opened = Rc::new(Cell::new(0));
+    let backend = Scripted { inner: Headless::default(), queued: Rc::clone(&queued), opened: Rc::clone(&opened) };
+    with_program_on(std::slice::from_ref(&file), FAKE, backend, |shell| {
+        let done =
+            shell.render.input("window-1", crate::message::Input::Resize((50.0, 40.0))).expect("the window is open");
+        assert!(!done.done, "the backend gives no size: the answer is not done, and the inspector says E0042");
+        let root = shell.render.open[1].view.root().expect("a frame");
+        assert_eq!((root.bounds.w, root.bounds.h), (200.0, 100.0), "the window keeps its size");
+    });
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// A `Resized` lays the window out in the size `ready` gives it, and draws it (ADR 0099).
+#[test]
+fn a_window_the_compositor_resized_is_laid_out_in_its_new_size() {
+    let dir = std::env::temp_dir().join(format!("kachel-resized-{}", std::process::id()));
+    fs::create_dir_all(&dir).expect("a directory");
+    let file = dir.join("main.kl");
+    fs::write(&file, WINDOW_PROGRAM).expect("the program is written");
+    let queued = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let size = Rc::new(Cell::new((200.0_f32, 100.0_f32)));
+    let backend =
+        Sized { inner: Headless::default(), queued: Rc::clone(&queued), windows: Vec::new(), size: Rc::clone(&size) };
+    with_program_on(std::slice::from_ref(&file), FAKE, backend, |shell| {
+        let window = shell.render.open[1].id;
+        size.set((400.0, 300.0));
+        queued.borrow_mut().push(BackendEvent::Resized(window));
+        shell.handle_input();
+        let root = shell.render.open[1].view.root().expect("a frame");
+        assert_eq!((root.bounds.w, root.bounds.h), (400.0, 300.0), "the window is laid out in the size ready gives");
+    });
+    let _ = fs::remove_dir_all(&dir);
+}

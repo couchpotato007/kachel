@@ -293,6 +293,45 @@ The text opens the panel at the top right. Escape closes it, and so does a press
 the shell, or the keyboard focus leaving the panel (`on_dismiss`, #125). The sample shell's calendar
 (`examples/bar/calendar.kl`) is the same kind of panel: a grid of the month, closed the same way.
 
+## Windows
+
+`Window { ... }` (ADR 0099) shows its children in an ordinary window, which the compositor places, moves and resizes like that
+of any other program. It is open while it is rendered, as a panel is, and several can be open. A window below a bar closes with
+its bar. Use a panel for what belongs to the bar, and a window for what the user works in for a while.
+
+```kachel check
+component Notes()
+  state open = false
+  Row {
+    Text { text = "notes", on_click = fn() open = true end },
+    if open then
+      Window { title = "Notes", app_id = "my-shell.notes", width = 480px, height = 320px, min_width = 240px,
+        padding = 12px, paint = [Fill(#1e293b)],
+        on_close = fn() open = false end,
+        Text { text = "close me like any window" },
+      },
+    end,
+  }
+end
+```
+
+- `on_close` (`fn()`) is required (E0305): it runs when the compositor asks the window to close (its key, a close button), and
+  nothing else happens. The window goes when the program no longer renders it, so a handler that changes no state keeps it open.
+- `title` is what the compositor shows (empty by default), `app_id` what its window rules match (`kachel` by default). A change of
+  one of them, or of the smallest size, reaches the open window.
+- `width` and `height` are its **first** size, read when it opens; without one the window is as large as its content. After that
+  the compositor decides, and the children are laid out in the size it gives: use `grow` and `align_self = Stretch` on them.
+  `min_width` and `min_height` are the smallest size asked of the compositor, which may still give a smaller one.
+- The other props are those of a `Panel` without `position`, `margin`, `keyboard`, `exclusive_zone`, `on_dismiss`, `max_width`
+  and `max_height`. The children stack as in a `Box`. A window without a `paint` is see-through.
+- A window is never dismissed: a press outside does nothing to it, and neither does Escape, unless an `on_key` handles it.
+- A `Popup` in a window works as in a bar. Kachel draws no title bar, and there are no modal windows.
+- A window is part of the shell's program: a panic in a handler is undone and reported as everywhere, but a handler that never
+  returns stops the bar too.
+- Each window is named `window-N`, counted from 1 per run. Its scene has `kind` `window`, `parent`, `output`, `title`, `app_id`
+  and `min_size`, and no position, which a compositor tells nobody. The inspector's `window` asks it to close and resizes it.
+- The Wayland backend refuses windows with W0014 until #248; they are shown headless.
+
 The sample shell `examples/bar` (a bar per output with workspaces and a clock) is the reference for a shell project;
 `kachel check examples/bar` is clean.
 The taskbar `examples/xp` (a bar per output at the bottom edge, with a start button, the windows and a clock) is a second

@@ -149,6 +149,8 @@ pub enum ElementKind {
     Popup,
     /// `Panel` (#120): its props `position`, `margin`, `keyboard` and `exclusive_zone` are read by the UI.
     Panel,
+    /// `Window` (ADR 0099): its props `title`, `app_id`, `min_width` and `min_height` are read by the UI.
+    Window,
     Component(FnId),
     /// A component element of a monomorphized program (70-D): the instance (`MonoProgram::instances`) that the use
     /// site's props select, with the component's function. The interpreter's IR never has one, but the elements it

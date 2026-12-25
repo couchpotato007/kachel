@@ -41,3 +41,8 @@ component TextGap()
   -- E0306: `Text` has no prop `gap`
   Text { text = "x", gap = 4px }
 end
+
+component WindowMaxWidth()
+  -- E0306: a window has no `max_width`: its size is the compositor's, and `width` and `min_width` are its sizes
+  Window { on_close = fn() end, max_width = 100px }
+end

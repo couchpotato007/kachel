@@ -2624,6 +2624,7 @@ impl<'a> Checker<'a> {
                     "Box" => Some(ElementRef::Box),
                     "Popup" => Some(ElementRef::Popup),
                     "Panel" => Some(ElementRef::Panel),
+                    "Window" => Some(ElementRef::Window),
                     _ => None,
                 },
             },
@@ -2670,10 +2671,8 @@ impl<'a> Checker<'a> {
             }
             Some(builtin) => {
                 let rule = match builtin {
-                    ElementRef::Row | ElementRef::Column | ElementRef::Box | ElementRef::Popup | ElementRef::Panel => {
-                        ChildRule::Allowed
-                    }
-                    _ => ChildRule::Refused,
+                    ElementRef::Text | ElementRef::Component(_) => ChildRule::Refused,
+                    _ => ChildRule::Allowed,
                 };
                 (self.builtin_props(builtin), rule)
             }
@@ -2786,11 +2785,20 @@ impl<'a> Checker<'a> {
         if target.is_some() && !broken {
             for (k, (prop, _, fill)) in expected.iter().enumerate() {
                 if !set[k] && *fill == PropFill::Required {
-                    self.error(
+                    let notes = if target == Some(ElementRef::Window) {
+                        vec!["the window closes when it is no longer rendered: `on_close` changes the state that shows it, \
+                              or keeps the window open"
+                            .into()]
+                    } else {
+                        vec![]
+                    };
+                    self.push(
                         "E0305",
                         format!("missing required prop `{prop}` of `{elem_name}`"),
                         name.span.clone(),
                         vec![(name.span.clone(), format!("`{prop}` has no default and is not set"))],
+                        notes,
+                        vec![],
                     );
                 }
             }
@@ -3295,7 +3303,7 @@ impl<'a> Checker<'a> {
         let ExprKind::Element { qual: None, name, entries } = &child.kind else {
             return;
         };
-        let builtin = matches!(name.name.as_str(), "Text" | "Row" | "Column" | "Box" | "Popup" | "Panel");
+        let builtin = matches!(name.name.as_str(), "Text" | "Row" | "Column" | "Box" | "Popup" | "Panel" | "Window");
         if !builtin || self.top_in(self.cur_file, &name.name).is_some() {
             return;
         }

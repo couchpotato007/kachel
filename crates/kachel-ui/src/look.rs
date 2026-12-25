@@ -304,6 +304,7 @@ mod tests {
             ElementRef::Box,
             ElementRef::Popup,
             ElementRef::Panel,
+            ElementRef::Window,
             ElementRef::Text,
         ]
         .into_iter()

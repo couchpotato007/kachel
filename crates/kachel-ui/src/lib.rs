@@ -18,6 +18,7 @@ use taffy::Position as TaffyPosition;
 
 pub use backend::{
     BackendEvent, Display, Headless, NoDisplay, PointerAction, PopupDesc, SurfaceBackend, SurfaceDesc, SurfaceId,
+    WindowDesc,
 };
 pub use inspect::{base64, default_socket, socket_dir, unbase64, Inspector};
 pub use link::{Render, RenderSettings};
@@ -123,6 +124,9 @@ pub enum Kind {
     /// `Panel` (#120): a surface of its own, placed on its output. `margin` is the gap to the anchored edges and
     /// `exclusive_zone` the space it reserves, in logical pixels.
     Panel { position: Position, margin: f32, keyboard: Keyboard, exclusive_zone: f32 },
+    /// `Window` (ADR 0099): an ordinary window of the compositor, which decides its size. `min` is the smallest size, in
+    /// logical pixels (0 where none is set).
+    Window { title: String, app_id: String, min: (f32, f32) },
     /// A component instance, by its name. Its only child is the element the component returned; its scope (path, state
     /// and
     /// derived values) is in the facts of the node (#142).
@@ -132,11 +136,10 @@ pub enum Kind {
 }
 
 impl Kind {
-    /// Whether the node is drawn on a surface of its own, out of its parent's flow (#118, #120): a popup or a panel.
-    /// Such a
-    /// node takes no room in its parent, gets no input there and is painted on its own surface.
+    /// Whether the node is drawn on a surface of its own, out of its parent's flow (#118, #120): a popup, a panel or a
+    /// window. Such a node takes no room in its parent, gets no input there and is painted on its own surface.
     pub(crate) fn is_own_surface(&self) -> bool {
-        matches!(self, Kind::Popup { .. } | Kind::Panel { .. })
+        matches!(self, Kind::Popup { .. } | Kind::Panel { .. } | Kind::Window { .. })
     }
 }
 
@@ -272,6 +275,8 @@ pub(crate) struct Handlers {
     pub(crate) key: bool,
     /// `on_dismiss`.
     pub(crate) dismiss: bool,
+    /// `on_close`.
+    pub(crate) close: bool,
 }
 
 /// The handlers of an element or a component with the props `props`.
@@ -283,6 +288,7 @@ pub(crate) fn handlers_of(props: &[(Rc<str>, Owned)]) -> Handlers {
         drag: is_function("on_drag"),
         key: is_function("on_key"),
         dismiss: is_function("on_dismiss"),
+        close: is_function("on_close"),
     }
 }
 
@@ -299,6 +305,11 @@ const WHITE: [u8; 4] = [0xff, 0xff, 0xff, 0xff];
 const TEXT_LABELS: &[&str] = &["text"];
 #[cfg(test)]
 const PANEL_LABELS: &[&str] = &["position", "margin", "keyboard", "exclusive_zone"];
+#[cfg(test)]
+const WINDOW_LABELS: &[&str] = &["title", "app_id", "min_width", "min_height"];
+
+/// The app id of a window that sets none.
+const DEFAULT_APP_ID: &str = "kachel";
 
 /// The kind of a built-in element with its props (SPEC 10.1). Sema gives every prop a value: the defaults are in the
 /// lowered element. A component is not built-in.
@@ -318,6 +329,14 @@ fn builtin_kind(kind: ElementKind, props: &[(Rc<str>, Owned)]) -> Kind {
             margin: opt_length(props, "margin").unwrap_or(0.0),
             keyboard: keyboard_prop(props),
             exclusive_zone: opt_length(props, "exclusive_zone").unwrap_or(0.0),
+        },
+        ElementKind::Window => Kind::Window {
+            title: text_prop(props, "title"),
+            app_id: prop(props, "app_id").and_then(text_of).unwrap_or(DEFAULT_APP_ID).to_string(),
+            min: (
+                opt_length(props, "min_width").unwrap_or(0.0).max(0.0),
+                opt_length(props, "min_height").unwrap_or(0.0).max(0.0),
+            ),
         },
         ElementKind::Component(_) | ElementKind::ComponentInstance { .. } => {
             unreachable!("a component is built by its instance")
@@ -473,6 +492,7 @@ pub(crate) fn kind_of(node: &Node) -> (String, bool) {
         Kind::Box => ("Box".to_string(), false),
         Kind::Popup { .. } => ("Popup".to_string(), false),
         Kind::Panel { .. } => ("Panel".to_string(), false),
+        Kind::Window { .. } => ("Window".to_string(), false),
         Kind::Component { component } => (component.clone(), true),
         Kind::Error { .. } => ("Error".to_string(), false),
     }
@@ -662,7 +682,7 @@ fn computed_json(kind: &Kind, c: &Computed, inherited: &[&str], fonts: &Fonts) -
     }
     let direction = match kind {
         Kind::Row => Some("row"),
-        Kind::Column | Kind::Box | Kind::Popup { .. } | Kind::Panel { .. } => Some("column"),
+        Kind::Column | Kind::Box | Kind::Popup { .. } | Kind::Panel { .. } | Kind::Window { .. } => Some("column"),
         _ => None,
     };
     if direction.is_some() {
@@ -978,7 +998,8 @@ mod tests {
 
     #[test]
     fn builtin_labels_are_element_props() {
-        let cases: [(ElementRef, &[&str]); 2] = [(ElementRef::Text, TEXT_LABELS), (ElementRef::Panel, PANEL_LABELS)];
+        let cases: [(ElementRef, &[&str]); 3] =
+            [(ElementRef::Text, TEXT_LABELS), (ElementRef::Panel, PANEL_LABELS), (ElementRef::Window, WINDOW_LABELS)];
         for (element, labels) in cases {
             let names: Vec<&str> = element_props(element).iter().map(|spec| spec.name).collect();
             for label in labels {

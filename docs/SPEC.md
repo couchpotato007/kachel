@@ -400,7 +400,7 @@ end
   element: `Clock { format = "%H:%M:%S" }`.
 - A component call creates a **scope** that owns its `state`, `derived` values, opened sources and child scopes.
   Destroying the scope releases all of them. `state` and `derived` are only allowed in component bodies.
-- The built-in elements are `Text`, `Row`, `Column`, `Box`, `Popup` and `Panel`; their properties are in section 10.7.
+- The built-in elements are `Text`, `Row`, `Column`, `Box`, `Popup`, `Panel` and `Window`; their properties are in section 10.7.
 
 ### 10.2 State, derived values and bindings
 - `state x = e` declares a reactive cell; `x = e`, `x += e` write it, but only in event handlers and in `main`.
@@ -609,6 +609,11 @@ and a golden test.
   the panel is dismissed: a press or `click` on another surface of the shell (the press is consumed), an `Escape` that no
   `on_key` handled, or the keyboard focus leaving the panel for a surface that is not the panel or its descendants. A
   leaving panel is never dismissed. The inspector's `dismissed` reply covers the press and the Escape.
+- M12 (ADR 0099, #247): the element `Window {title, app_id, on_close, width, height, min_width, min_height}` with the look of
+  10.7: an ordinary window of the compositor, open while it is rendered. `on_close` (`fn()`) is required and runs when the
+  compositor asks the window to close; nothing else happens then. `width` and `height` are its first size (the size of the
+  content without them), and the compositor has the last word on its size. The scene of a window carries `kind` `window`,
+  `parent`, `output`, `title`, `app_id` and `min_size`.
 - M5 (ADR 0070, #113): shadows and linear gradients, mixed in premultiplied OKLab, are paint only. They are written as paints
   (section 10.7).
 - M5 (ADR 0068 amendment, #124): `KACHEL_REDUCED_MOTION=1` (read once when a shell or a render starts; any other value is off)

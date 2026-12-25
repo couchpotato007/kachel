@@ -95,6 +95,8 @@ pub enum ElementRef {
     /// its
     /// content.
     Panel,
+    /// `Window` (ADR 0099, built-in): an ordinary window of the compositor, with its children as its content.
+    Window,
     /// A component of the package, by global item id.
     Component(usize),
 }

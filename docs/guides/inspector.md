@@ -38,6 +38,11 @@ of `examples/bar`: its `cmd` starts the shell, its `steps` file runs one request
   of keyboard focus: that comes from the compositor on Wayland only.
 - Panels are surfaces too (ADR 0073): `panel-N` with `kind` `panel`, `parent`, `output`, `position`, `keyboard` and
   `exclusive_zone` in the tree. A `click` on a panel's button or a `key` reaches it like any surface.
+- Windows are surfaces too (ADR 0099): `window-N` with `kind` `window`, `parent`, `output`, `title`, `app_id` and `min_size` in the
+  tree. `window surface=NAME action=close` asks it to close, as the compositor does: its `on_close` runs, and the answer is
+  `{"asked": true}`, or `false` for a window that is leaving already. Look at `tree` to see whether it closed.
+  `window surface=NAME action=resize width=W height=H` gives it a size in whole logical pixels, also one below its smallest
+  size, and the content is laid out in it. On a display the compositor decides the size, so `resize` is E0042 there.
 - A popup with a margin (an effect with a `margin`, ADR 0083): its surface entry has `margin`, the margin on each side (absent
   without one). The `x` and `y` of `click` and `pointer`, and the `bounds` of the tree, count from the content's corner: a
   point in the margin is negative or past the content's size, and a press there dismisses the popup.
@@ -80,7 +85,7 @@ On a fake clock, `wait` moves the clock itself, so the same three lines show the
 ## Seeing an animation (`record`, ADR 0085, #186, #187)
 
 - `record {do?, frames?, for?, png?, ...the parameters of the action}` does the action and answers the frames of what it shows. `do` is
-  `click`, `key`, `pointer` or `state.set`; the other parameters are those of that action, flat beside `do`:
+  `click`, `key`, `pointer`, `state.set` or `window`; the other parameters are those of that action, flat beside `do`:
   `record do=click surface=bar-DP-1 node=0/1`. Without `do` the motion that already runs is recorded.
 - `for=150ms` (or `for=2s`, or whole ms) records that long instead of until rest, more than 0 and at most 60 s, else `invalid`.
   It is for a shader that reads the time and never rests: the frames spread over it and the frame at the end is there, even
@@ -105,7 +110,7 @@ On a fake clock, `wait` moves the clock itself, so the same three lines show the
   `#slider Box bar-DP-1 0/0/1: x 4 -> 104, opacity 0.016 -> 1 (0-208 ms)`.
 - If nothing changed, the answer is `{"changed": false, "duration": ms, "frames": [...], "course": []}`, the CLI says `nothing changed`, and no file is
   written.
-- Popups and panels that open or close during the recording are surfaces like any other: they are in the strip while they
+- Popups, panels and windows that open or close during the recording are surfaces like any other: they are in the strip while they
   are shown, and a closing one stays until it is gone.
 - Only on a fake clock (`--fake time=FILE`): on a real clock it is E0036 (`kachel explain E0036`), before the action is done.
 - A motion that does not rest ends with E0032 after 60 s of fake time, as `settle` does: no picture is written.

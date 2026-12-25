@@ -139,7 +139,7 @@ fn screenshot_props() -> Json {
 /// The parameters of `record`: the action it does (`do`) with the parameters of that action, `frames`, `for` and `png`.
 fn record_props() -> Json {
     json!({
-        "do": {"type": "string", "enum": ["click", "key", "pointer", "state.set"], "description": "The action to record. Without it the motion that already runs is recorded."},
+        "do": {"type": "string", "enum": ["click", "key", "pointer", "state.set", "window"], "description": "The action to record. Without it the motion that already runs is recorded."},
         "frames": prop("integer", "The frames of the film strip, from 2 to 48. 12 when absent."),
         "for": {"type": ["string", "integer"], "description": "Records this long instead of until rest: `150ms`, `2s` (at most 60 s), or whole ms. Needed for a shader that reads the time, which never rests."},
         "png": prop("boolean", "false leaves out the film strip image, so the answer is the course only. True when absent."),
@@ -147,7 +147,9 @@ fn record_props() -> Json {
         "node": node_prop(),
         "x": prop("number", "The x of a click or pointer action, in logical pixels of the surface, when `node` is absent."),
         "y": prop("number", "The y of a click or pointer action, in logical pixels of the surface, when `node` is absent."),
-        "action": {"type": "string", "enum": ["move", "down", "up", "leave"], "description": "The pointer action of `do=pointer`."},
+        "action": {"type": "string", "enum": ["move", "down", "up", "leave", "close", "resize"], "description": "The action of `do=pointer` (move, down, up, leave) or `do=window` (close, resize)."},
+        "width": prop("integer", "The new width of `do=window action=resize`."),
+        "height": prop("integer", "The new height of `do=window action=resize`."),
         "key": prop("string", "The xkb keysym name of `do=key`, such as `Escape` or `a`."),
         "text": prop("string", "The text the key of `do=key` produces."),
         "mods": prop("string", "A comma list of the modifiers `ctrl`, `alt`, `shift` and `super` for `do=key`."),
@@ -175,6 +177,16 @@ fn key_props() -> Json {
         "key": prop("string", "The xkb keysym name, such as `Escape`, `Down` or `a`."),
         "text": prop("string", "The text the key produces (empty when absent)."),
         "mods": prop("string", "A comma list of the modifiers `ctrl`, `alt`, `shift` and `super`."),
+        "revision": revision_prop(),
+    })
+}
+
+fn window_props() -> Json {
+    json!({
+        "surface": prop("string", "The name of the open window, such as `window-1`."),
+        "action": {"type": "string", "enum": ["close", "resize"], "description": "`close` asks the window to close, so its `on_close` runs. `resize` gives it `width` and `height`."},
+        "width": prop("integer", "The new width in logical pixels, for `resize`."),
+        "height": prop("integer", "The new height in logical pixels, for `resize`."),
         "revision": revision_prop(),
     })
 }
@@ -236,7 +248,7 @@ const TOOLS: &[Tool] = &[
     },
     Tool {
         method: "record",
-        description: "Records a motion over time on a fake clock: does `do` (a click, key, pointer or state.set with its own parameters) or \
+        description: "Records a motion over time on a fake clock: does `do` (a click, key, pointer, state.set or window with its own parameters) or \
             records the motion that already runs, until it rests or for `for`. Answers the course, the list of the elements that change \
             (their position, size, opacity and gliding shader or effect arguments at each frame), and a film strip image of the frames. \
             Use it instead of `screenshot` to check an animation: `screenshot` shows one moment. Needs a shell run with `--fake time=FILE`.",
@@ -260,6 +272,12 @@ const TOOLS: &[Tool] = &[
         description: "Delivers a key press to the surface, as the keyboard would. Answers the node that handled it and the focused node.",
         properties: key_props,
         required: &["surface", "key"],
+    },
+    Tool {
+        method: "window",
+        description: "Does to a `Window` what the compositor does: asks it to close, or resizes it. `asked` is false for a window that is closing already. `resize` works headless only (E0042).",
+        properties: window_props,
+        required: &["surface", "action"],
     },
     Tool {
         method: "clock.advance",

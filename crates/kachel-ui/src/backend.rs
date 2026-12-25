@@ -26,6 +26,15 @@ pub struct SurfaceDesc {
     pub popup: Option<PopupDesc>,
     /// The panel this surface shows, or None (#120).
     pub panel: Option<PanelDesc>,
+    /// The window this surface shows, or None (ADR 0099).
+    pub window: Option<WindowDesc>,
+}
+
+impl SurfaceDesc {
+    /// Whether the surface is a bar or a background: no popup, panel or window.
+    pub fn is_bar(&self) -> bool {
+        self.popup.is_none() && self.panel.is_none() && self.window.is_none()
+    }
 }
 
 /// Where a popup surface sits (#118): its parent surface, and the top left corner of the popup in the parent's coordinates.
@@ -57,6 +66,15 @@ pub struct PanelDesc {
     pub exclusive_zone: f32,
     pub width: Option<f32>,
     pub height: Option<f32>,
+}
+
+/// What a window tells the compositor (ADR 0099). The `width` and `height` of its `SurfaceDesc` are its first size when it is
+/// opened, and the size it has after that. `min` is its smallest size, 0 where it has none.
+#[derive(Debug, Clone, PartialEq)]
+pub struct WindowDesc {
+    pub title: String,
+    pub app_id: String,
+    pub min: (f32, f32),
 }
 
 /// A pointer action on a surface (SPEC 11.4): the `action` of a `pointer` request and of `BackendEvent::Pointer`.
@@ -96,6 +114,10 @@ pub enum BackendEvent {
     /// The keyboard focus is now on `surface` (one of the shell's surfaces), or on None when it is on no surface of the shell
     /// (#125, ADR 0073). The shell applies only the last one of a batch, after the other events of the batch.
     Focus(Option<SurfaceId>),
+    /// The compositor asks the window to close (ADR 0099). The shell runs its `on_close`, and nothing else.
+    CloseRequested(SurfaceId),
+    /// The compositor gave the window another size: `ready` has it. The window is laid out in it and drawn.
+    Resized(SurfaceId),
 }
 
 /// Where the surfaces are presented (SPEC 10.4, ADR 0030): offscreen for `kachel run --headless`; the Wayland backend
@@ -128,6 +150,11 @@ pub trait SurfaceBackend {
     /// Wayland, a popup's anchor and placement (#119). False when it cannot; the shell then closes the surface and
     /// opens it again. The surface is drawn again after it.
     fn resize(&mut self, _id: SurfaceId, _desc: &SurfaceDesc) -> bool {
+        false
+    }
+    /// Gives the open window `id` another size, as a compositor does (ADR 0099): the inspector asks for it. False when the
+    /// backend has a compositor, which alone decides the size.
+    fn resize_window(&mut self, _id: SurfaceId, _size: (f32, f32)) -> bool {
         false
     }
     /// The logical size of the next frame of the surface, if the backend can take one now. A surface that is not ready
@@ -219,12 +246,16 @@ impl SurfaceBackend for Headless {
     }
 
     fn resize(&mut self, id: SurfaceId, desc: &SurfaceDesc) -> bool {
-        // Popups and panels are opened again, as before; a bar or a background follows its output.
-        let follows = desc.popup.is_none() && desc.panel.is_none();
-        if follows {
+        // Popups and panels are opened again, as before; a bar or a background follows its output, and a window stays open.
+        if desc.is_bar() {
             self.sizes.insert(id, (desc.width, desc.height));
         }
-        follows
+        desc.is_bar() || desc.window.is_some()
+    }
+
+    fn resize_window(&mut self, id: SurfaceId, size: (f32, f32)) -> bool {
+        self.sizes.insert(id, size);
+        true
     }
 
     fn close(&mut self, id: SurfaceId) {

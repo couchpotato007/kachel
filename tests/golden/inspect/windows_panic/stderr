@@ -1,0 +1,2 @@
+panic[E0505]: boom in a window
+  at <lambda> (main.kl:16:11)

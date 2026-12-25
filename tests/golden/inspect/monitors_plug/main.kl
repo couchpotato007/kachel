@@ -46,6 +46,12 @@ component Bar({output, list})
       Text { text = describe(m), id = "m-{m.name}" }
     end,
     Text { text = "{len(niri.outputs)}", id = "outputs-{output}" },
+    -- A window below the bar of DP-2 (ADR 0099): it closes with its output, when DP-2 is unplugged.
+    if output == "DP-2" then
+      Window { title = "Dock", width = 200px, height = 30px, on_close = fn() end,
+        Text { text = "dock" },
+      },
+    end,
   }
 end
 
