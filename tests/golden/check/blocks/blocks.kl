@@ -45,3 +45,10 @@ component HoverDrag()
   -- E0334: `on_drag` is a handler, and handlers are not allowed in `hover`
   Box { hover = { on_drag = fn(d) end } }
 end
+
+component WindowHover()
+  -- E0334: `title` is what the compositor shows, not a look, so it is not allowed in `hover`
+  Window { on_close = fn() end, hover = { title = "x" } }
+  -- E0334: `on_close` is a handler, and handlers are not allowed in `hover`
+  Window { on_close = fn() end, hover = { on_close = fn() end } }
+end

@@ -23,3 +23,7 @@ props.kl:36:9: error[E0306]: `Box` has no prop `style`
   note: the look is written as properties (`padding`, `radius`, `paint`, ...): see `kachel doc guide styles`
 props.kl:42:22: error[E0306]: `Text` has no prop `gap`
   label at 42:22: not a prop of this element
+props.kl:47:33: error[E0306]: `Window` has no prop `max_width`
+  label at 47:33: not a prop of this element
+  note: did you mean `min_width`?
+  fix: rename the prop to `min_width`

@@ -125,6 +125,8 @@ pub(crate) enum Action {
     Key { press: KeyPress, nodes: Vec<NodeRef>, dismiss: Option<NodeRef> },
     /// `on_dismiss` of the node, the root of a popup or a panel.
     Dismiss(NodeRef),
+    /// `on_close` of the node, the root of a window that is asked to close (ADR 0099).
+    Close(NodeRef),
 }
 
 /// What a drag does (ADR 0096), as the prelude enum `Drag` names it.
@@ -212,6 +214,10 @@ pub(crate) enum Input {
     Click(Point),
     Pointer(PointerAction, Point),
     Key(KeyPress),
+    /// The compositor asks the window to close (ADR 0099).
+    Close,
+    /// The compositor gives the window this size, in logical pixels.
+    Resize((f32, f32)),
 }
 
 /// Where the pointer is.
@@ -274,6 +280,8 @@ pub(crate) struct InputDone {
     pub(crate) dismissed: Vec<String>,
     /// The name of the surface that an `Escape` dismisses if no handler takes the key.
     pub(crate) escape: Option<String>,
+    /// Whether the window was asked to close, or has its new size: `Input::Close`, `Input::Resize`.
+    pub(crate) done: bool,
     pub(crate) events: Vec<Event>,
 }
 

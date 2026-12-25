@@ -1316,7 +1316,7 @@ Corrected: the block written in place.
 E0334: an entry cannot change in a modifier
 
 A modifier block holds look and layout properties. The handlers (`on_click`, `on_key`, `on_hover`, `on_drag`, `on_load`,
-`on_dismiss`), `id`, `text`, `place` and the modifiers themselves (`hover`, `pressed`) are not allowed in a block, and
+`on_dismiss`, `on_close`), `id`, `text`, `title`, `app_id`, `place` and the modifiers themselves (`hover`, `pressed`) are not allowed in a block, and
 the label shows the name. A handler belongs on the element itself.
 
 Wrong: a handler in a block.
@@ -2928,11 +2928,11 @@ Corrected: make the directory readable, or move it out of the project.
         explain: "\
 W0014: the backend cannot open a surface
 
-A `Popup` (#118) and a `Panel` (#120) are shown as surfaces of their own. The backend that presents the shell may refuse
-to open one: the Wayland backend refuses a popup only when the compositor has no `xdg_wm_base` (#119; panels are layer
-surfaces there). The warning names the kind (`popup` or `panel`) and the popup or panel, and the reason, once for each one that the backend refuses
-while its node is in the tree. It is skipped, and its parent is not affected: the run goes on, and the exit code is not
-changed. A refused popup or panel is not a refused bar (E0016).
+A `Popup` (#118), a `Panel` (#120) and a `Window` (ADR 0099) are shown as surfaces of their own. The backend that presents the shell may refuse
+to open one: the Wayland backend refuses a popup or a window only when the compositor has no `xdg_wm_base` (#119; panels are
+layer surfaces there). The warning names the kind (`popup`, `panel` or `window`), its node and the reason, once for each one
+that the backend refuses while its node is in the tree. It is skipped, and its parent is not affected: the run goes on, and
+the exit code is not changed. A refused popup, panel or window is not a refused bar (E0016).
 
 Wrong: a `Popup` in a shell that runs on a backend without popup surfaces.
 
@@ -3139,6 +3139,26 @@ Corrected: take a name that is not used in between.
     fn f(b: int): int
       base + b
     end
+",
+    },
+    CodeInfo {
+        code: "E0042",
+        title: "the compositor decides the size of a window",
+        explain: "\
+E0042: the compositor decides the size of a window: `resize` needs `--headless`
+
+The inspector method `window` with `action=resize` gives a `Window` another size, as a compositor does (ADR 0099). A shell on
+a display has a compositor, which alone decides the size, so the request is refused and the window is not changed.
+`action=close` works in both.
+
+Wrong: resize a window of a shell that runs on the display.
+
+    kachel inspect window surface=window-1 action=resize width=400 height=300
+
+Corrected: resize it in the compositor, or run the shell headless.
+
+    kachel run --headless --inspect-socket s.sock shell.kl
+    kachel inspect --socket s.sock window surface=window-1 action=resize width=400 height=300
 ",
     },
     CodeInfo {

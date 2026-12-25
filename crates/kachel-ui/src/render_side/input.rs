@@ -107,7 +107,7 @@ impl Open {
         let shown = match self.kind {
             SurfaceKind::Popup { .. } => self.grabs(),
             SurfaceKind::Panel { .. } => true,
-            SurfaceKind::Bar => false,
+            SurfaceKind::Bar | SurfaceKind::Window { .. } => false,
         };
         (shown && self.dismissing.is_none()).then_some(root)
     }
@@ -174,6 +174,18 @@ impl<B: SurfaceBackend> RenderSide<B> {
                 self.pointer(index, action, at)
             }
             Input::Key(press) => self.key(index, press),
+            Input::Close | Input::Resize(_) if !self.open[index].kind.is_window() => {
+                Err(format!("`{surface}` is not a window"))
+            }
+            Input::Close => Ok(InputDone { done: self.ask_to_close(index), ..InputDone::default() }),
+            Input::Resize(size) => {
+                let id = self.open[index].id;
+                let done = self.backend.resize_window(id, size);
+                if done {
+                    self.resized(id);
+                }
+                Ok(InputDone { done, ..InputDone::default() })
+            }
         };
         let mut done = done?;
         for message in self.out.split_off(sent) {
@@ -376,6 +388,21 @@ impl<B: SurfaceBackend> RenderSide<B> {
             }
         }
         Ok(InputDone { focused, escape, ..InputDone::default() })
+    }
+
+    /// Asks the window at `index` to close, as the compositor does (ADR 0099): the program runs its `on_close`, and the window
+    /// goes when it is no longer rendered. A window that leaves already is not asked, nor one whose program has not answered
+    /// the last time. Whether it was asked.
+    pub(super) fn ask_to_close(&mut self, index: usize) -> bool {
+        let open = &self.open[index];
+        let root = open.view.root().filter(|root| !root.exiting && root.data.handlers.close);
+        let (Some(root), None) = (root, open.dismissing) else {
+            return false;
+        };
+        let action = Action::Close(named(root, "0"));
+        let number = self.send(open.bar, action);
+        self.open[index].dismissing = Some(number);
+        true
     }
 
     /// Sets the focus of the open surface at `index` (#115). A change makes the surface stale, so its next frame shows it.

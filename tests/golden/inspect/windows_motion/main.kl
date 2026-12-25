@@ -1,0 +1,39 @@
+import "kachel/shell"
+import "kachel/palette" as p
+
+-- Windows under `record` (ADR 0085, ADR 0099): a window fades out when it is closed and is gone after its exit (`exiting`), it is
+-- closed and resized by `record` itself, and a window paints a shader and a picture. Window-1 is `a` (it fades in at the start),
+-- window-2 is `c` (it stays open) and window-3 is `b` (a button opens it).
+component Bar({output})
+  state a = true
+  state b = false
+  state closes = 0
+  Column { gap = 4px,
+    Row { height = 30px, gap = 4px,
+      Text { id = "open_b", text = "b", on_click = fn() b = true end },
+    },
+    if a then
+      Window { title = "A", width = 200px, height = 100px,
+        on_close = fn() a = false end,
+        opacity = 1.0 ~ Linear(200ms), starting = { opacity = 0.0 }, exiting = { opacity = 0.0 },
+        Text { id = "a_text", text = "a" },
+      },
+    end,
+    Window { title = "C", width = 200px, height = 120px,
+      on_close = fn() closes = closes + 1 end,
+      paint = [Shader("gloss.wgsl", {strength = 1.0, tint = #ffffffff})],
+      Box { id = "picture", width = 60px, height = 40px, paint = [Image("picture.png")] },
+    },
+    if b then
+      Window { title = "B", width = 200px, height = 100px,
+        on_close = fn() b = false end,
+        opacity = 1.0 ~ Linear(200ms), starting = { opacity = 0.0 }, exiting = { opacity = 0.0 },
+        Text { id = "b_text", text = "b" },
+      },
+    end,
+  }
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 30px}, Bar {output = "HEADLESS-1"})
+end

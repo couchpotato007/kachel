@@ -1304,6 +1304,7 @@ impl<'a> Lowerer<'a> {
                     ElementRef::Box => ElementKind::Box,
                     ElementRef::Popup => ElementKind::Popup,
                     ElementRef::Panel => ElementKind::Panel,
+                    ElementRef::Window => ElementKind::Window,
                     ElementRef::Component(_) => unreachable!("a component is handled above"),
                 };
                 let mut props = Vec::new();

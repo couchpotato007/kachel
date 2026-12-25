@@ -46,7 +46,9 @@ const RECORD_SAMPLES_MAX: usize = 512;
 /// The space a change keeps around the changed pixels, in logical px (ADR 0085).
 const RECORD_PAD: f32 = 8.0;
 /// The actions `record` does (its `do`).
-const RECORD_ACTIONS: [&str; 4] = ["click", "key", "pointer", "state.set"];
+const RECORD_ACTIONS: [&str; 5] = ["click", "key", "pointer", "state.set", "window"];
+/// The largest side of a window that `window` sets, in logical pixels.
+const WINDOW_SIDE_MAX: i64 = 16_384;
 
 /// A request that arrived: the connection to answer on, and the line that was sent.
 pub(crate) struct Request {
@@ -385,8 +387,9 @@ fn keyboard_name(keyboard: Keyboard) -> &'static str {
     }
 }
 
-/// The `kind` of an open surface in `tree` (#118, #120): `bar`, `background`, or `popup` or `panel` with the name of
-/// its `parent` and its `position`. A panel also has its `output`, `keyboard` and `exclusive_zone`.
+/// The `kind` of an open surface in `tree` (#118, #120, ADR 0099): `bar`, `background`, or `popup`, `panel` or `window` with
+/// the name of its `parent`. A popup and a panel have their `position`, a panel also its `output`, `keyboard` and
+/// `exclusive_zone`, and a window its `output`, `title`, `app_id` and `min_size`.
 fn surface_kind(map: &mut Map<String, Json>, surface: &Shown, all: &[Shown]) {
     let name_of = |id: SurfaceId| all.iter().find(|other| other.id == id).map(|other| other.name.clone());
     match &surface.kind {
@@ -413,6 +416,16 @@ fn surface_kind(map: &mut Map<String, Json>, surface: &Shown, all: &[Shown]) {
             if let Some(panel) = &surface.desc.panel {
                 map.insert("keyboard".into(), json!(keyboard_name(panel.keyboard)));
                 map.insert("exclusive_zone".into(), json!(panel.exclusive_zone));
+            }
+        }
+        SurfaceKind::Window { parent, .. } => {
+            map.insert("kind".into(), json!("window"));
+            map.insert("parent".into(), json!(name_of(*parent).unwrap_or_default()));
+            map.insert("output".into(), json!(surface.desc.output));
+            if let Some(window) = &surface.desc.window {
+                map.insert("title".into(), json!(window.title));
+                map.insert("app_id".into(), json!(window.app_id));
+                map.insert("min_size".into(), json!({"w": window.min.0, "h": window.min.1}));
             }
         }
     }
@@ -533,7 +546,7 @@ fn record_action(params: &Json) -> Result<Option<(String, Json)>, RpcError> {
     };
     match given.as_str() {
         Some(method) if RECORD_ACTIONS.contains(&method) => Ok(Some((method.to_string(), Json::Object(action)))),
-        _ => Err(invalid(format!("`do` must be click, key, pointer or state.set, not {given}"))),
+        _ => Err(invalid(format!("`do` must be click, key, pointer, state.set or window, not {given}"))),
     }
 }
 
@@ -616,8 +629,8 @@ fn place(node: &Node, facts: &Facts, surface: &str, path: &str, parent: Option<&
         args,
     });
     for (index, child) in node.children.iter().enumerate() {
-        // A popup or panel is a surface of its own; its node here only holds its place.
-        if matches!(kind_of(child).0.as_str(), "Popup" | "Panel") {
+        // A popup, a panel or a window is a surface of its own; its node here only holds its place.
+        if child.data.kind.is_own_surface() {
             continue;
         }
         place(child, facts, surface, &format!("{path}/{index}"), Some(node), out);
@@ -899,6 +912,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             "find" => self.find(params),
             "key" => self.key(params),
             "pointer" => self.pointer(params),
+            "window" => self.window(params),
             "clock.advance" => self.clock_advance(params),
             "wait" => self.wait_fake(params),
             "fake.log" => self.fake_log(params),
@@ -1123,6 +1137,34 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             reply["dragged"] = json!({"node": node, "phase": phase.variant()});
         }
         Ok(with_dismissed(reply, done.dismissed))
+    }
+
+    /// `window {surface, action: close | resize, width?, height?}` (ADR 0099): does to a window what a compositor does. `close`
+    /// asks it to close, so its `on_close` runs; the answer says whether it was asked, which a leaving window is not. `resize`
+    /// gives it a size in whole logical pixels, also one below its smallest; on a display it is E0042.
+    fn window(&mut self, params: &Json) -> Result<Json, RpcError> {
+        self.check_revision(params)?;
+        let surface = str_param(params, "surface")?;
+        match str_param(params, "action")? {
+            "close" => {
+                let (done, _) = self.input(surface, Input::Close)?;
+                Ok(json!({"asked": done.done}))
+            }
+            "resize" => {
+                let side = |key: &str| match int_param(params, key)? {
+                    side if (1..=WINDOW_SIDE_MAX).contains(&side) => Ok(side),
+                    side => Err(invalid(format!("`{key}` must be from 1 to {WINDOW_SIDE_MAX}, not {side}"))),
+                };
+                let (width, height) = (side("width")?, side("height")?);
+                let (done, _) = self.input(surface, Input::Resize((width as f32, height as f32)))?;
+                if !done.done {
+                    let message = "the compositor decides the size of a window: `resize` needs `--headless`";
+                    return Err(diagnostic("E0042", message.into()));
+                }
+                Ok(json!({"size": {"w": width, "h": height}}))
+            }
+            other => Err(invalid(format!("unknown window action `{other}`"))),
+        }
     }
 
     /// `clock.advance {by}` or `clock.advance {settle: true}` (ADR 0031, ADR 0067; renamed from `time.advance` in #122). `by` moves the fake clock forward in frames:

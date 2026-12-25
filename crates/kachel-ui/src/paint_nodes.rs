@@ -73,8 +73,8 @@ fn paint_at(node: &Node, painter: &mut Painter, opacity: f32, rasters: &mut Rast
                     scaled(WHITE, opacity),
                 );
             }
-            // A popup returned above: it is painted on its own surface.
-            Kind::Component { .. } | Kind::Popup { .. } | Kind::Panel { .. } => {}
+            // A popup, a panel or a window returned above: it is painted on its own surface.
+            Kind::Component { .. } | Kind::Popup { .. } | Kind::Panel { .. } | Kind::Window { .. } => {}
         }
         for child in &node.children {
             paint_at(child, painter, opacity, rasters);

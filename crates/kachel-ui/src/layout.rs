@@ -138,6 +138,7 @@ enum LaidKind {
     Box,
     Popup,
     Panel,
+    Window,
     Component,
     Error { component: String, code: &'static str },
 }
@@ -152,6 +153,7 @@ impl LaidKind {
             Kind::Box => LaidKind::Box,
             Kind::Popup { .. } => LaidKind::Popup,
             Kind::Panel { .. } => LaidKind::Panel,
+            Kind::Window { .. } => LaidKind::Window,
             Kind::Component { .. } => LaidKind::Component,
             Kind::Error { component, code, .. } => LaidKind::Error { component: component.clone(), code },
         }
@@ -169,6 +171,7 @@ impl LaidKind {
             | (LaidKind::Box, Kind::Box)
             | (LaidKind::Popup, Kind::Popup { .. })
             | (LaidKind::Panel, Kind::Panel { .. })
+            | (LaidKind::Window, Kind::Window { .. })
             | (LaidKind::Component, Kind::Component { .. }) => true,
             _ => false,
         }
@@ -374,13 +377,18 @@ fn add(
             let style = container(&computed(node), FlexDirection::Column, root, surface);
             add_children(node, style, tree, fs, measure, surface)
         }
-        // A popup or a panel takes no room in its parent (#118, #120): inside a surface it is out of the flow, with no taffy
-        // children. Its content is laid out on its own surface, where it is the root.
-        Kind::Popup { .. } | Kind::Panel { .. } if !root => {
+        // A popup, a panel or a window takes no room in its parent (#118, #120): inside a surface it is out of the flow, with
+        // no taffy children. Its content is laid out on its own surface, where it is the root.
+        kind if kind.is_own_surface() && !root => {
             tree.new_leaf(Style { display: taffy::Display::None, ..Default::default() }).expect("taffy leaf")
         }
-        Kind::Box | Kind::Popup { .. } | Kind::Panel { .. } => {
-            let style = container(&computed(node), FlexDirection::Column, root, surface);
+        Kind::Box | Kind::Popup { .. } | Kind::Panel { .. } | Kind::Window { .. } => {
+            let mut c = computed(node);
+            // The sizes of a window are wishes to the compositor (ADR 0099): its content gets the size the window has.
+            if matches!(node.data.kind, Kind::Window { .. }) {
+                (c.width, c.height, c.min_width, c.min_height) = (None, None, None, None);
+            }
+            let style = container(&c, FlexDirection::Column, root, surface);
             let children: Vec<NodeId> =
                 node.children.iter().map(|c| add(c, tree, fs, measure, surface, false)).collect();
             // A placed child of a box is out of the flow (M6-02): taffy takes it out, and `place` sets its bounds.
@@ -435,7 +443,7 @@ pub(crate) fn same_popup_size(node: &Node, old: Option<&Node>, laid: &Laid) -> b
     old.is_none_or(|old| explicit(node) == explicit(old)) && laid.matches(node)
 }
 
-/// The size a popup takes at its largest (#118): its node laid out at max-content, with its `width` and `height` props
+/// The size a popup takes at its largest (#118), which is also the first size of a window (ADR 0099): its node laid out at max-content, with its `width` and `height` props
 /// when they are set. Its children are laid out as the children of a column, and its nested popups are out of the flow.
 pub(crate) fn popup_size(node: &Node, fs: &mut FontSystem, measure: &mut Measure) -> (f32, f32) {
     let mut tree: TaffyTree<f32> = TaffyTree::new();
@@ -448,6 +456,11 @@ pub(crate) fn popup_size(node: &Node, fs: &mut FontSystem, measure: &mut Measure
     let size = tree.layout(top).expect("taffy layout").size;
     let width = node.data.look.length("width").unwrap_or(size.width);
     let height = node.data.look.length("height").unwrap_or(size.height);
+    // A window opens no smaller than its smallest size (ADR 0099).
+    let (width, height) = match node.data.kind {
+        Kind::Window { min, .. } => (width.max(min.0), height.max(min.1)),
+        _ => (width, height),
+    };
     // A surface is at least 1 x 1: a Wayland layer surface of 0 x 0 is a protocol error, so an empty panel is drawn
     // as one pixel on every backend (#182).
     (width.ceil().max(1.0), height.ceil().max(1.0))
@@ -545,7 +558,7 @@ fn place(node: &mut Node, tree: &TaffyTree<f32>, id: NodeId, parent: (f32, f32),
             place(&mut node.children[0], tree, id, parent, top);
             node.bounds = node.children[0].bounds;
         }
-        Kind::Popup { .. } | Kind::Panel { .. } if !top => node.bounds = Bounds::default(),
+        _ if node.data.kind.is_own_surface() && !top => node.bounds = Bounds::default(),
         _ => {
             node.bounds = Bounds { x, y, w: layout.size.width, h: layout.size.height };
             node.line_w = tree.get_node_context(id).copied().unwrap_or(0.0);

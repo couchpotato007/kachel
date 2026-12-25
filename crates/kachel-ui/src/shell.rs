@@ -665,6 +665,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
                 self.run_prop(bar, &node, "on_drag", |handler| vec![drag_argument(handler, phase.variant(), way, at)])?;
             }
             Action::Dismiss(node) => drop(self.run_prop(bar, &node, "on_dismiss", |_| Vec::new())?),
+            Action::Close(node) => drop(self.run_prop(bar, &node, "on_close", |_| Vec::new())?),
             Action::Key { press, nodes, dismiss } => {
                 for node in nodes {
                     let taken = self.run_prop(bar, &node, "on_key", |_| vec![key_record(&press)])?;

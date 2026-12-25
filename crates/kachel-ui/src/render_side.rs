@@ -12,7 +12,7 @@ use std::time::Instant;
 use kachel_ir::Anchor;
 use kachel_render::{font_system, DrawList, FontSystem, Frame, Measure, RenderError};
 
-use crate::backend::{BackendEvent, Display, PanelDesc, PopupDesc, SurfaceBackend, SurfaceDesc, SurfaceId};
+use crate::backend::{BackendEvent, Display, PanelDesc, PopupDesc, SurfaceBackend, SurfaceDesc, SurfaceId, WindowDesc};
 use crate::frame_log::{thread_cpu_us, FrameLog};
 use crate::message::{BarChange, BarId, Commit, KeyPress, ToProgram, ToRender};
 use crate::motion::Motion;
@@ -28,23 +28,25 @@ mod tests;
 /// The ground of a background surface, which nothing is behind: opaque black, as `kachel render` paints it by default.
 const BACKGROUND: [u8; 4] = [0, 0, 0, 0xff];
 
-/// What an open surface is (#118, #120): a bar of an output, a popup of another surface, or a panel of another surface, with
-/// the ident of its node. A popup's position is in its parent's coordinates, a panel's in its output's.
+/// What an open surface is (#118, #120, ADR 0099): a bar of an output, or a popup, a panel or a window of another surface, with
+/// the ident of its node. A popup's position is in its parent's coordinates, a panel's in its output's; only the compositor
+/// knows that of a window.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum SurfaceKind {
     Bar,
     Popup { parent: SurfaceId, ident: Arc<str>, position: (f32, f32) },
     Panel { parent: SurfaceId, ident: Arc<str>, position: (f32, f32) },
+    Window { parent: SurfaceId, ident: Arc<str> },
 }
 
 impl SurfaceKind {
-    /// The parent and the ident of a popup or a panel; None for a bar.
+    /// The parent and the ident of a popup, a panel or a window; None for a bar.
     pub(crate) fn child(&self) -> Option<(SurfaceId, &Arc<str>)> {
         match self {
             SurfaceKind::Bar => None,
-            SurfaceKind::Popup { parent, ident, .. } | SurfaceKind::Panel { parent, ident, .. } => {
-                Some((*parent, ident))
-            }
+            SurfaceKind::Popup { parent, ident, .. }
+            | SurfaceKind::Panel { parent, ident, .. }
+            | SurfaceKind::Window { parent, ident } => Some((*parent, ident)),
         }
     }
 
@@ -53,16 +55,21 @@ impl SurfaceKind {
         matches!(self, SurfaceKind::Popup { .. }) && desc.popup.as_ref().is_some_and(|popup| popup.grab)
     }
 
-    /// The position of a popup or a panel; None for a bar.
+    /// Whether it is a window (ADR 0099).
+    pub(crate) fn is_window(&self) -> bool {
+        matches!(self, SurfaceKind::Window { .. })
+    }
+
+    /// The position of a popup or a panel; None for a bar or a window.
     pub(crate) fn position(&self) -> Option<(f32, f32)> {
         match self {
-            SurfaceKind::Bar => None,
+            SurfaceKind::Bar | SurfaceKind::Window { .. } => None,
             SurfaceKind::Popup { position, .. } | SurfaceKind::Panel { position, .. } => Some(*position),
         }
     }
 }
 
-/// How a popup or a panel node is shown, as the sync decides it (#118, #120).
+/// How a popup, a panel or a window node is shown, as the sync decides it (#118, #120, ADR 0099).
 enum Place {
     /// A popup, which grabs when it has an `on_dismiss`, and the inputs of its positioner (#119).
     Popup {
@@ -74,10 +81,11 @@ enum Place {
         margin: f32,
     },
     Panel(PanelDesc),
+    Window(WindowDesc),
 }
 
-/// The desc of the surface of a popup or a panel `shown` of `parent` at `position` with `width` and `height` (#118, #120). The
-/// output and the scale are those of the parent.
+/// The desc of the surface of a popup, a panel or a window `shown` of `parent` at `position` with `width` and `height`
+/// (#118, #120, ADR 0099). The output and the scale are those of the parent.
 fn child_desc(
     desc: &SurfaceDesc,
     parent: SurfaceId,
@@ -93,11 +101,12 @@ fn child_desc(
         scale: desc.scale,
         popup: shown.popup(parent, (x, y)),
         panel: shown.panel(),
+        window: shown.window(),
     }
 }
 
 impl Place {
-    /// The popup description of the surface, in its parent's coordinates at `position`; None for a panel.
+    /// The popup description of the surface, in its parent's coordinates at `position`; None for the others.
     fn popup(&self, parent: SurfaceId, (x, y): (f32, f32)) -> Option<PopupDesc> {
         match self {
             Place::Popup { grab, anchor, placement, align, offset, margin } => Some(PopupDesc {
@@ -111,15 +120,23 @@ impl Place {
                 offset: *offset,
                 margin: *margin,
             }),
-            Place::Panel(_) => None,
+            Place::Panel(_) | Place::Window(_) => None,
         }
     }
 
-    /// The panel description of the surface; None for a popup.
+    /// The panel description of the surface; None for the others.
     fn panel(&self) -> Option<PanelDesc> {
         match self {
-            Place::Popup { .. } => None,
             Place::Panel(desc) => Some(desc.clone()),
+            Place::Popup { .. } | Place::Window(_) => None,
+        }
+    }
+
+    /// The window description of the surface; None for the others.
+    fn window(&self) -> Option<WindowDesc> {
+        match self {
+            Place::Window(desc) => Some(desc.clone()),
+            Place::Popup { .. } | Place::Panel(_) => None,
         }
     }
 
@@ -128,6 +145,7 @@ impl Place {
         match self {
             Place::Popup { .. } => "popup",
             Place::Panel(_) => "panel",
+            Place::Window(_) => "window",
         }
     }
 }
@@ -183,11 +201,11 @@ pub(crate) struct Open {
     pub(crate) desc: SurfaceDesc,
     /// A bar, or a popup of its parent (#118).
     pub(crate) kind: SurfaceKind,
-    /// The name of the surface in the inspector: `bar-OUTPUT`, `background-OUTPUT`, or `popup-N` counted from 1 per run
-    /// (#118).
+    /// The name of the surface in the inspector: `bar-OUTPUT`, `background-OUTPUT`, or `popup-N`, `panel-N` or `window-N`,
+    /// each counted from 1 per run (#118).
     pub(crate) name: String,
     /// Where the surface sits on its output, in logical pixels: a bar at its anchor, a popup at its parent's origin plus its
-    /// position.
+    /// position. A window is taken to be in the middle of its output, since only the compositor knows its place.
     pub(crate) origin: (f32, f32),
     pub(crate) frames: u64,
     /// The frame of the last render, drawn on demand (a screenshot, a snapshot) and cleared when a new list arrives.
@@ -282,6 +300,8 @@ pub struct RenderSide<B: SurfaceBackend> {
     popups_opened: u64,
     /// The panels opened so far in this run, for their names (#120).
     panels_opened: u64,
+    /// The windows opened so far in this run, for their names (ADR 0099).
+    windows_opened: u64,
     /// The popups a backend refused, by parent and ident: they are not tried again while their node is there (#118). The
     /// entries of a parent are dropped when it closes (`forget_surface`, #127).
     skipped_popups: Vec<(SurfaceId, Arc<str>)>,
@@ -333,6 +353,7 @@ impl<B: SurfaceBackend> RenderSide<B> {
             failed: false,
             popups_opened: 0,
             panels_opened: 0,
+            windows_opened: 0,
             skipped_popups: Vec::new(),
             warned_ids: Vec::new(),
             compositor_dismissed: Vec::new(),
@@ -373,6 +394,7 @@ impl<B: SurfaceBackend> RenderSide<B> {
         self.all_shown = false;
         self.popups_opened = 0;
         self.panels_opened = 0;
+        self.windows_opened = 0;
         self.skipped_popups.clear();
         self.warned_ids.clear();
         self.compositor_dismissed.clear();
@@ -435,7 +457,8 @@ impl<B: SurfaceBackend> RenderSide<B> {
             match change {
                 BarChange::Open { bar, output, anchor, width, height, scale } => {
                     let scale = self.backend.render_scale(scale);
-                    self.open_bar(bar, SurfaceDesc { output, anchor, width, height, scale, popup: None, panel: None });
+                    let (popup, panel, window) = (None, None, None);
+                    self.open_bar(bar, SurfaceDesc { output, anchor, width, height, scale, popup, panel, window });
                 }
                 BarChange::Fit { bar, width, height, scale } => {
                     let scale = self.backend.render_scale(scale);
@@ -555,6 +578,12 @@ impl<B: SurfaceBackend> RenderSide<B> {
                 }
                 BackendEvent::PopupPlaced { surface, x, y } => self.popup_placed(surface, (x, y)),
                 BackendEvent::PopupDone(surface) => self.popup_done(surface),
+                BackendEvent::CloseRequested(surface) => {
+                    if let Some(index) = self.open.iter().position(|open| open.id == surface) {
+                        self.ask_to_close(index);
+                    }
+                }
+                BackendEvent::Resized(surface) => self.resized(surface),
             }
         }
         true
@@ -620,10 +649,10 @@ impl<B: SurfaceBackend> RenderSide<B> {
         self.moving.extend(running.map(|open| open.bar));
     }
 
-    /// Syncs the popups and panels of the surface `parent`, whose desc is `desc` and origin on its output `origin` (#118,
-    /// #120), with the children of its laid-out tree (`requests`, in tree order). A new one is opened; one whose position or
-    /// size changed is closed and opened again there; one whose node is gone is closed. Each is then drawn, with its own
-    /// children after it. A surface the backend refuses is reported once and skipped (not a refused bar, no E0016).
+    /// Syncs the popups, panels and windows of the surface `parent`, whose desc is `desc` and origin on its output `origin`
+    /// (#118, #120, ADR 0099), with the children of its laid-out tree (`requests`, in tree order). A new one is opened; one
+    /// whose position or size changed is closed and opened again there; one whose node is gone is closed. A window that is
+    /// open keeps the size the compositor gave it. Each is then drawn, with its own children after it. A surface the backend refuses is reported once and skipped (not a refused bar, no E0016).
     fn sync_popups(&mut self, parent: SurfaceId, desc: SurfaceDesc, origin: (f32, f32), requests: Vec<PopupRequest>) {
         let size = (desc.width, desc.height);
         // A popup is placed in the coordinates of its parent, a panel in those of its output. Without the output's size, a
@@ -650,6 +679,12 @@ impl<B: SurfaceBackend> RenderSide<B> {
             let free = self.free_area(&desc.output, panel_area, (parent, &request.ident));
             let areas = (popup_area, free);
             let existing = self.open.iter().position(|open| open.kind.child() == Some((parent, &request.ident)));
+            // A window that got another size is somewhere else on its output, and its popups are with it (ADR 0099).
+            if let Some(open) = existing.map(|at| &mut self.open[at]) {
+                if let SurfaceKind::Popup { position: (x, y), .. } = open.kind {
+                    open.origin = (origin.0 + x, origin.1 + y);
+                }
+            }
             // A child that is leaving finishes its exit where it is: a dismissal by the compositor does not reopen it,
             // which would ask for a grab again (#182).
             if let (Some(at), Some(_)) = (existing, &request.exit) {
@@ -684,7 +719,10 @@ impl<B: SurfaceBackend> RenderSide<B> {
                     && same_popup_size(&node, open.view.root(), laid);
                 fits.then_some((open.desc.width, open.desc.height))
             });
-            let (width, height) = kept.unwrap_or_else(|| popup_size(&node, &mut self.fonts, &mut self.measure));
+            let (width, height) = match existing.filter(|&at| self.open[at].kind.is_window()) {
+                Some(at) => self.size_of(at),
+                None => kept.unwrap_or_else(|| popup_size(&node, &mut self.fonts, &mut self.measure)),
+            };
             let (position, shown) = place_child(&request.data, request.anchor, (width, height), areas);
             // The view of a child that is opened again: it keeps its motion and has no last tree (#125).
             let mut reopened: Option<RenderTree> = None;
@@ -699,6 +737,7 @@ impl<B: SurfaceBackend> RenderSide<B> {
                         // Moved in place when the backend can: a panel, or a popup whose grab did not change (#119).
                         let resizable = match (&open.kind, &shown) {
                             (SurfaceKind::Panel { .. }, Place::Panel(_)) => true,
+                            (SurfaceKind::Window { .. }, Place::Window(_)) => true,
                             (SurfaceKind::Popup { .. }, Place::Popup { grab, .. }) => {
                                 open.desc.popup.as_ref().is_some_and(|popup| popup.grab == *grab)
                             }
@@ -774,7 +813,7 @@ impl<B: SurfaceBackend> RenderSide<B> {
         if !still {
             return false;
         }
-        let (width, height) = (open.desc.width, open.desc.height);
+        let (width, height) = self.size_of(at);
         let (position, shown) = place_child(&request.data, request.anchor, (width, height), areas);
         if !self.child_unchanged(at, parent, position, &shown, (width, height)) {
             return false;
@@ -815,7 +854,7 @@ impl<B: SurfaceBackend> RenderSide<B> {
         // reported position (#119). The anchor is left out: a move of it changes x and y if it moves the popup, and
         // changes nothing otherwise. A panel's position is the one it was opened at.
         let placed = match shown {
-            Place::Popup { .. } => true,
+            Place::Popup { .. } | Place::Window(_) => true,
             Place::Panel(_) => open.kind.position() == Some(position),
         };
         !self.reopens(open)
@@ -824,11 +863,12 @@ impl<B: SurfaceBackend> RenderSide<B> {
             && open.desc.height == height
             && open.desc.popup.as_ref().map(popup_key) == shown.popup(parent, position).as_ref().map(popup_key)
             && open.desc.panel == shown.panel()
+            && open.desc.window == shown.window()
     }
 
-    /// Opens the surface of a popup or a panel of `parent` at `position` with `size` (#118, #120): a popup at the parent's
-    /// `origin` plus its position, a panel at its position on the output. Its index in `open`, or None when the backend
-    /// refuses it: that is reported once (W0014) and the child is skipped.
+    /// Opens the surface of a popup, a panel or a window of `parent` at `position` with `size` (#118, #120, ADR 0099): a popup at
+    /// the parent's `origin` plus its position, a panel at its position on the output, a window where the compositor puts it.
+    /// Its index in `open`, or None when the backend refuses it: that is reported once (W0014) and the child is skipped.
     #[allow(clippy::too_many_arguments)]
     fn open_child(
         &mut self,
@@ -855,6 +895,12 @@ impl<B: SurfaceBackend> RenderSide<B> {
                         let kind = SurfaceKind::Panel { parent, ident: ident.clone(), position: (x, y) };
                         (kind, format!("panel-{}", self.panels_opened), (x, y))
                     }
+                    Place::Window(_) => {
+                        self.windows_opened += 1;
+                        let kind = SurfaceKind::Window { parent, ident: ident.clone() };
+                        let origin = self.window_origin(&desc.output, (width, height));
+                        (kind, format!("window-{}", self.windows_opened), origin)
+                    }
                 };
                 let view = self.new_view();
                 self.open.push(Open::new(bar, id, child, kind, name, origin, 0, view));
@@ -869,7 +915,8 @@ impl<B: SurfaceBackend> RenderSide<B> {
     }
 
     /// Moves the open popup or panel at `index` to `child` at `position` in place (ADR 0073, #119), if the backend resizes it.
-    /// Its popups are closed with it: they are opened again at its new origin when it is drawn. False when the backend cannot.
+    /// Its popups are closed with it: they are opened again at its new origin when it is drawn. A window gets its new title and
+    /// smallest size, and keeps its popups (ADR 0099). False when the backend cannot.
     fn resize_child(
         &mut self,
         index: usize,
@@ -879,26 +926,54 @@ impl<B: SurfaceBackend> RenderSide<B> {
         ident: &Arc<str>,
     ) -> bool {
         let id = self.open[index].id;
-        let (parent, popup) = match &self.open[index].kind {
-            SurfaceKind::Panel { parent, .. } => (*parent, false),
-            SurfaceKind::Popup { parent, .. } => (*parent, true),
+        let ident = ident.clone();
+        let (kind, origin) = match self.open[index].kind {
+            SurfaceKind::Popup { parent, .. } => {
+                (SurfaceKind::Popup { parent, ident, position }, (origin.0 + position.0, origin.1 + position.1))
+            }
+            SurfaceKind::Panel { parent, .. } => (SurfaceKind::Panel { parent, ident, position }, position),
+            SurfaceKind::Window { parent, .. } => {
+                let origin = self.window_origin(&child.output, (child.width, child.height));
+                (SurfaceKind::Window { parent, ident }, origin)
+            }
             SurfaceKind::Bar => return false,
         };
         if !self.backend.resize(id, &child) {
             return false;
         }
-        self.remove_popups(id);
-        let open = &mut self.open[index];
-        if popup {
-            open.kind = SurfaceKind::Popup { parent, ident: ident.clone(), position };
-            open.origin = (origin.0 + position.0, origin.1 + position.1);
-        } else {
-            open.kind = SurfaceKind::Panel { parent, ident: ident.clone(), position };
-            open.origin = position;
+        if !kind.is_window() {
+            self.remove_popups(id);
         }
+        let open = &mut self.open[index];
+        (open.kind, open.origin) = (kind, origin);
         open.desc = child;
         open.must_present = true;
         true
+    }
+
+    /// The size of the open surface at `index`: the one the backend has for its next frame, else the one it was drawn at.
+    fn size_of(&self, index: usize) -> (f32, f32) {
+        let open = &self.open[index];
+        if !open.kind.is_window() {
+            return (open.desc.width, open.desc.height);
+        }
+        self.backend.ready(open.id).unwrap_or((open.desc.width, open.desc.height))
+    }
+
+    /// Where a window of `size` is taken to be on `output`, for the popups in it (ADR 0099): in the middle. A compositor tells
+    /// no window its place, and places the popups itself.
+    fn window_origin(&self, output: &str, size: (f32, f32)) -> (f32, f32) {
+        self.outputs
+            .get(output)
+            .map_or((0.0, 0.0), |(width, height)| (((width - size.0) / 2.0).floor(), ((height - size.1) / 2.0).floor()))
+    }
+
+    /// The window `surface` has another size (ADR 0099): it is laid out in it and drawn, from its own nodes.
+    fn resized(&mut self, surface: SurfaceId) {
+        if let Some(open) = self.open.iter_mut().find(|open| open.id == surface) {
+            open.must_present = true;
+            self.moving.insert(open.bar);
+        }
     }
 
     /// The compositor placed the popup `surface` at `position`, in its parent's coordinates (#119). The reported position and
@@ -1284,7 +1359,7 @@ impl<B: SurfaceBackend> RenderSide<B> {
                 continue;
             }
             match (open.kind.child(), &open.desc.panel) {
-                (None, _) if open.desc.popup.is_none() && open.desc.panel.is_none() => match open.desc.anchor {
+                (None, _) if open.desc.is_bar() => match open.desc.anchor {
                     Anchor::Top => {
                         free.y += open.desc.height;
                         free.h -= open.desc.height;
@@ -1334,8 +1409,8 @@ impl<B: SurfaceBackend> RenderSide<B> {
     }
 }
 
-/// The place of a popup or a panel with `data` at `anchor`, laid out at `size`, in the coordinates of its parent or of
-/// its output (`areas`, #118, #120), and what the surface shows as (`Place`).
+/// The place of a popup, a panel or a window with `data` at `anchor`, laid out at `size`, in the coordinates of its parent
+/// or of its output (`areas`, #118, #120), and what the surface shows as (`Place`).
 fn place_child(
     data: &NodeData,
     anchor: Bounds,
@@ -1361,7 +1436,10 @@ fn place_child(
             };
             (at, Place::Panel(panel))
         }
-        _ => unreachable!("a popup request is a popup or a panel node"),
+        Kind::Window { ref title, ref app_id, min } => {
+            ((0.0, 0.0), Place::Window(WindowDesc { title: title.clone(), app_id: app_id.clone(), min }))
+        }
+        _ => unreachable!("a popup request is a popup, a panel or a window node"),
     }
 }
 

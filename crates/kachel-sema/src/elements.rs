@@ -140,8 +140,11 @@ pub const NOT_IN_BLOCK: &[&str] = &[
     "on_drag",
     "on_load",
     "on_dismiss",
+    "on_close",
     "id",
     "text",
+    "title",
+    "app_id",
     "place",
     "hover",
     "pressed",
@@ -302,6 +305,47 @@ static PANEL_PROPS: [PropSpec; 39] = [
     PropSpec { name: "id", ty: PropTy::Str, fill: PropFill::Optional },
 ];
 
+/// The props of `Window`, in declaration order (ADR 0099): its title and app id, the required `on_close`, and the props of a
+/// `Panel` that do not place it. `width` and `height` are its first size, `min_width` and `min_height` its smallest one: the
+/// compositor decides the size after that. A window is open while it is rendered.
+static WINDOW_PROPS: [PropSpec; 35] = [
+    PropSpec { name: "title", ty: PropTy::Str, fill: PropFill::Optional },
+    PropSpec { name: "app_id", ty: PropTy::Str, fill: PropFill::Optional },
+    PropSpec { name: "on_close", ty: PropTy::Handler, fill: PropFill::Required },
+    PropSpec { name: "on_hover", ty: PropTy::HoverHandler, fill: PropFill::Optional },
+    PropSpec { name: "on_drag", ty: PropTy::DragHandler, fill: PropFill::Optional },
+    PropSpec { name: "on_load", ty: PropTy::LoadHandler, fill: PropFill::Optional },
+    PropSpec { name: "on_key", ty: PropTy::KeyHandler, fill: PropFill::Optional },
+    PropSpec { name: "padding", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "padding_x", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "padding_y", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "padding_top", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "padding_right", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "padding_bottom", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "padding_left", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "gap", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "min_width", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "min_height", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "radius", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "paint", ty: PropTy::Paints, fill: PropFill::EmptyArray },
+    PropSpec { name: "effect", ty: PropTy::Enum("Effect"), fill: PropFill::Optional },
+    PropSpec { name: "width", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "height", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "color", ty: PropTy::Color, fill: PropFill::Optional },
+    PropSpec { name: "size", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "weight", ty: PropTy::Int, fill: PropFill::Optional },
+    PropSpec { name: "font", ty: PropTy::Str, fill: PropFill::Optional },
+    PropSpec { name: "opacity", ty: PropTy::Float, fill: PropFill::Optional },
+    PropSpec { name: "translate_x", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "translate_y", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "scale", ty: PropTy::Float, fill: PropFill::Optional },
+    PropSpec { name: "hover", ty: PropTy::Modifier, fill: PropFill::Optional },
+    PropSpec { name: "pressed", ty: PropTy::Modifier, fill: PropFill::Optional },
+    PropSpec { name: "starting", ty: PropTy::Modifier, fill: PropFill::Optional },
+    PropSpec { name: "exiting", ty: PropTy::Modifier, fill: PropFill::Optional },
+    PropSpec { name: "id", ty: PropTy::Str, fill: PropFill::Optional },
+];
+
 /// The props of a built-in element (SPEC 10.1) in declaration order, `width` and `height` (optional) included. A
 /// component has no built-in props here, so it gets none.
 pub fn element_props(element: ElementRef) -> &'static [PropSpec] {
@@ -310,6 +354,7 @@ pub fn element_props(element: ElementRef) -> &'static [PropSpec] {
         ElementRef::Row | ElementRef::Column | ElementRef::Box => &CONTAINER_PROPS,
         ElementRef::Popup => &POPUP_PROPS,
         ElementRef::Panel => &PANEL_PROPS,
+        ElementRef::Window => &WINDOW_PROPS,
         ElementRef::Component(_) => &[],
     }
 }

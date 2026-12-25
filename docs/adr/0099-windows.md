@@ -30,6 +30,18 @@ per part, with several programs in a project, shared state between them and supe
 - The scene has the kind `window`, with title, app id and size. Headless a window opens in its first size.
 - The inspector can ask a window to close and can resize it, as the compositor does.
 
+### Settled in #247 (proposed by Claude, for review)
+- **Props:** `title`, `app_id`, `on_close`, and those of `Panel` that do not place it. Without `max_*`: only the compositor could keep
+  to a largest size, and a tiling one does not. The default app id is `kachel`.
+- **The size** is read once, when the window opens, and is at least the smallest size. In the window itself `width`, `height`,
+  `min_width` and `min_height` play no part: the root fills the size the window has, also one that is smaller than the content.
+- **A changed title, app id or smallest size** reaches the open window, which keeps its size and its popups.
+- **A request to close** is asked again only after the program has answered the last one, so an impatient user does not run
+  `on_close` twice in one busy moment. A leaving window is not asked.
+- **No position** in the scene. Headless, a window counts as centred on its output, which matters only for popups at its edges.
+- **The inspector** has one method `window` with `action` `close` or `resize`, also for `record`. `resize` is refused on a display
+  (E0042).
+
 ## Alternatives
 - **A thread per window:** helps against a handler that hangs, but reference counts are not atomic (ADR 0004), and a crash still ends all.
 - **A process per window or part:** contains crashes too. It needs a second program, state shared as data, supervision, and a GPU connection

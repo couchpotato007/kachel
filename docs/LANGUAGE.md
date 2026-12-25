@@ -726,7 +726,7 @@ end
 | `Text` | `text: string` (required) | none |
 | `Row`, `Column` | `gap`, `justify`, `align`, `wrap` | any, in a line |
 | `Box` | as `Row` | any, in a column; `place`, `x` and `y` place one freely |
-| `Popup`, `Panel` | the `surfaces` guide | any, a surface of its own |
+| `Popup`, `Panel`, `Window` | the `surfaces` guide | any, a surface of its own |
 
 Every element takes the same optional props: `on_click`, `on_hover`, `on_drag`, `on_key`, `on_load`, `id`; spacing, sizes, flex;
 the inherited `color`, `size`, `weight` and `font`; `paint`, `radius`, `opacity`, transforms; and the blocks `hover`,

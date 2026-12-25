@@ -392,7 +392,7 @@ end
   negative in the margin. Nothing is drawn beyond the margin, and `content` is transparent where the picture does not reach.
 - The result is not clipped to the rounded corners: the function decides what is drawn outside the box.
 - The opacity of the element and of its ancestors multiplies the result; the picture inside is at full opacity.
-- A child that is on its own surface (a popup or a panel) is not part of the picture.
+- A child that is on its own surface (a popup, a panel or a window) is not part of the picture.
 - Layout does not change. A `margin` is a length, and a computed one below 0 counts as 0px; a literal one below 0 is E0329.
   Hit testing does not change; `hover`, `starting`, `exiting` and nesting work as for an effect of a file, below.
 - Its floats, lengths and colours glide with `~`, as those of a shader paint do. The content of an effect is drawn again only

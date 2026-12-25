@@ -242,6 +242,9 @@ impl SurfaceBackend for WaylandBackend {
         if let Some(popup) = &desc.popup {
             return self.open_popup(desc, popup);
         }
+        if desc.window.is_some() {
+            return Err("windows are not shown on Wayland yet (#248)".into());
+        }
         let client = &mut self.client;
         let Some(output) = client.app.output_named(&desc.output) else {
             return Err(format!("there is no output `{}` on the Wayland display", desc.output));

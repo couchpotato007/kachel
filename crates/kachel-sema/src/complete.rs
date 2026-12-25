@@ -37,7 +37,7 @@ impl Completion {
 }
 
 /// The built-in elements (SPEC 10.1).
-const ELEMENTS: [&str; 6] = ["Text", "Row", "Column", "Box", "Popup", "Panel"];
+const ELEMENTS: [&str; 7] = ["Text", "Row", "Column", "Box", "Popup", "Panel", "Window"];
 /// The built-in types.
 const TYPES: [&str; 15] = [
     "int", "float", "bool", "string", "Length", "Duration", "Color", "Vec2", "Vec3", "Vec4", "Regex", "Time",
