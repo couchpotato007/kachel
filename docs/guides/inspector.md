@@ -15,6 +15,7 @@ of `examples/bar`: its `cmd` starts the shell, its `steps` file runs one request
   or of a package (`path=theme`, `path=main` for the root package). A `derived` value cannot be set (`E0008`).
 - `screenshot surface=NAME [node=P] --out FILE.png`: the frame, or the part a node covers. A node path is `0` (the
   surface root), then child indices: `0/0/2` is the third child of the root's first child.
+  Everywhere a node is named, `#ID` is the one node of the surface with this `id` (`node=#save`).
 - `click surface=NAME x=X y=Y` or `node=P`: runs the `on_click` of the topmost node at the point (logical pixels), or of
   the node. A panicking handler has its state writes undone and is reported; its actions stay.
 - `pointer surface=NAME x=X y=Y` or `node=P`, `action=move|down|up|leave`: drives the hover and pressed state of a

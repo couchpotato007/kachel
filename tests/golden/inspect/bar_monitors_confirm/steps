@@ -36,7 +36,7 @@ e_start: inspect --socket {socket} pointer surface=panel-1 x=400 y=201 action=mo
 e_drag: inspect --socket {socket} pointer surface=panel-1 x=163 y=203 action=move
 e_up: inspect --socket {socket} pointer surface=panel-1 x=163 y=203 action=up
 e_arranged: inspect --socket {socket} --json tree surface=panel-1
-e_back: inspect --socket {socket} click surface=panel-1 node=0/0/2/0/0/2/0
+e_back: inspect --socket {socket} click surface=panel-1 node=#go-back
 e_tree: inspect --socket {socket} --json tree surface=panel-1
 # c: a drag, then Escape: the change goes back at once and the editor stays open; a second Escape closes it.
 c_move: inspect --socket {socket} pointer surface=panel-1 x=470 y=200 action=move
@@ -59,7 +59,7 @@ a_start: inspect --socket {socket} pointer surface=panel-2 x=400 y=201 action=mo
 a_drag: inspect --socket {socket} pointer surface=panel-2 x=163 y=203 action=move
 a_up: inspect --socket {socket} pointer surface=panel-2 x=163 y=203 action=up
 a_arranged: inspect --socket {socket} --json tree surface=panel-2
-a_keep: inspect --socket {socket} click surface=panel-2 node=0/0/2/0/0/1/0
+a_keep: inspect --socket {socket} click surface=panel-2 node=#keep
 a_kept: inspect --socket {socket} --json tree surface=panel-2
 a_20: advance 20000ms
 a_tree: inspect --socket {socket} --json tree surface=panel-2

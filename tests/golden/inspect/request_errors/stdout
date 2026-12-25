@@ -10,6 +10,9 @@ exit 1
 $ inspect --socket {socket} pointer surface=bar-HEADLESS-1 node=0/9 action=move
 error[E0025]: no node at `0/9`
 exit 1
+$ inspect --socket {socket} pointer surface=bar-HEADLESS-1 node=#nobody action=move
+error[E0025]: no node with the id `nobody`
+exit 1
 $ inspect --socket {socket} pointer surface=bar-HEADLESS-1 node=0/0/0 action=jump
 error[E0025]: unknown pointer action `jump`
 exit 1

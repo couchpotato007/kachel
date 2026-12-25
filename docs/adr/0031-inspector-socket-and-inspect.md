@@ -125,3 +125,8 @@ pointer. Scene nodes carry `hovered` and `pressed`.
    answered and the parked waits (with the time they waited so far) go on to the new generation: the socket file is never
    missing in between, and is removed only when the run ends. The new generation answers once its surfaces have their
    first frame, and it starts with the old revision + 1, so a revision read before the reload is refused (E0034).
+
+## Addition (2026-12-25, #240): a node by its id
+Status: proposed (decided by Claude, for review). Wherever a request takes a node path (`click`, `pointer`, `screenshot`), `#ID` names the
+one node of the surface with this `id`. No node or several nodes with the id are an error (`E0025`); a node that plays its exit does
+not count. An index path changes with every element that is added before the node, an id does not.

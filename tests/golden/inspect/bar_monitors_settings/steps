@@ -1,0 +1,86 @@
+# The settings of the selected monitor (`examples/bar/monitors/settings.kl`). A change that alters the height of the panel opens it
+# again under the next name (`panel-2` ...). `advance` lets niri answer; `#keep` confirms each change.
+open: inspect --socket {socket} click surface=bar-DP-1 node=#monitor-DP-1
+open_settle: settle
+open_tree: inspect --socket {socket} --json tree surface=panel-1
+# b: DP-1: another refresh rate, resolution, scale, rotation, flipped, VRR.
+b_rate: inspect --socket {socket} click surface=panel-1 node=#rate-144.0
+b_rate_wait: advance 1300ms
+b_rate_tree: inspect --socket {socket} --json tree surface=panel-1
+b_rate_keep: inspect --socket {socket} click surface=panel-1 node=#keep
+b_rate_keep_wait: advance 1300ms
+b_mode: inspect --socket {socket} click surface=panel-1 node=#mode-1920x1080
+b_mode_wait: advance 1300ms
+b_mode_tree: inspect --socket {socket} --json tree surface=panel-2
+b_mode_keep: inspect --socket {socket} click surface=panel-2 node=#keep
+b_mode_keep_wait: advance 1300ms
+b_scale: inspect --socket {socket} click surface=panel-2 node=#scale-1.25
+b_scale_wait: advance 1300ms
+b_scale_tree: inspect --socket {socket} --json tree surface=panel-3
+b_scale_keep: inspect --socket {socket} click surface=panel-3 node=#keep
+b_scale_keep_wait: advance 1300ms
+b_turn: inspect --socket {socket} click surface=panel-3 node=#turn-90
+b_turn_wait: advance 1300ms
+b_turn_tree: inspect --socket {socket} --json tree surface=panel-4
+b_turn_keep: inspect --socket {socket} click surface=panel-4 node=#keep
+b_turn_keep_wait: advance 1300ms
+b_flip: inspect --socket {socket} click surface=panel-4 node=#flip
+b_flip_wait: advance 1300ms
+b_flip_tree: inspect --socket {socket} --json tree surface=panel-4
+b_flip_keep: inspect --socket {socket} click surface=panel-4 node=#keep
+b_flip_keep_wait: advance 1300ms
+b_vrr: inspect --socket {socket} click surface=panel-4 node=#vrr
+b_vrr_wait: advance 1300ms
+b_vrr_tree: inspect --socket {socket} --json tree surface=panel-4
+b_vrr_keep: inspect --socket {socket} click surface=panel-4 node=#keep
+b_vrr_keep_wait: advance 1300ms
+# c, d: DP-2 has no VRR. It is turned off, selected among those that are off, and turned on again.
+d_select: inspect --socket {socket} click surface=panel-4 node=#screen-DP-2
+d_select_wait: advance 1300ms
+c_tree: inspect --socket {socket} --json tree surface=panel-5
+d_off: inspect --socket {socket} click surface=panel-5 node=#turn-off
+d_off_wait: advance 1300ms
+d_off_tree: inspect --socket {socket} --json tree surface=panel-6
+d_off_keep: inspect --socket {socket} click surface=panel-6 node=#keep
+d_off_keep_wait: advance 1300ms
+d_select_off: inspect --socket {socket} click surface=panel-6 node=#off-DP-2
+d_select_off_wait: advance 1300ms
+d_on: inspect --socket {socket} click surface=panel-6 node=#turn-on
+d_on_wait: advance 1300ms
+d_on_tree: inspect --socket {socket} --json tree surface=panel-7
+d_on_keep: inspect --socket {socket} click surface=panel-7 node=#keep
+d_on_keep_wait: advance 1300ms
+# e: the built-in display: a warning first, then `Keep on`, then `Turn off anyway`.
+e_select: inspect --socket {socket} click surface=panel-7 node=#screen-eDP-1
+e_select_wait: advance 1300ms
+e_off: inspect --socket {socket} click surface=panel-7 node=#turn-off
+e_off_wait: advance 1300ms
+e_warned: inspect --socket {socket} --json tree surface=panel-8
+e_log: inspect --socket {socket} --json fake.log service=niri
+e_keep_on: inspect --socket {socket} click surface=panel-8 node=#keep-on
+e_keep_on_wait: advance 1300ms
+e_kept: inspect --socket {socket} --json tree surface=panel-9
+e_off2: inspect --socket {socket} click surface=panel-9 node=#turn-off
+e_off2_wait: advance 1300ms
+e_anyway: inspect --socket {socket} click surface=panel-10 node=#turn-off-anyway
+e_anyway_wait: advance 1300ms
+e_tree: inspect --socket {socket} --json tree surface=panel-12
+e_keep: inspect --socket {socket} click surface=panel-12 node=#keep
+e_keep_wait: advance 1300ms
+# f: DP-2 is turned off too: the last monitor cannot be turned off.
+f_select: inspect --socket {socket} click surface=panel-12 node=#screen-DP-2
+f_select_wait: advance 1300ms
+f_off: inspect --socket {socket} click surface=panel-13 node=#turn-off
+f_off_wait: advance 1300ms
+f_keep: inspect --socket {socket} click surface=panel-14 node=#keep
+f_keep_wait: advance 1300ms
+f_last: inspect --socket {socket} click surface=panel-14 node=#screen-DP-1
+f_last_wait: advance 1300ms
+f_tree: inspect --socket {socket} --json tree surface=panel-15
+# g: a scale without an answer goes back after 15 s. DP-1 is 540 wide at scale 2, so the panel is narrower meanwhile (another name).
+g_scale: inspect --socket {socket} click surface=panel-15 node=#scale-2.0
+g_scale_wait: advance 1300ms
+g_asked: inspect --socket {socket} --json tree surface=panel-16
+g_15: advance 15000ms
+g_tree: inspect --socket {socket} --json tree surface=panel-17
+log: inspect --socket {socket} --json fake.log service=niri
