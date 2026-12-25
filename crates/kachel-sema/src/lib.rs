@@ -99,7 +99,7 @@ pub enum ElementRef {
     Component(usize),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Builtin {
     /// `forall a. fn(a) -> ()`
     Print,
@@ -227,7 +227,7 @@ pub struct TypeUse {
 
 /// What `json.decode` needs: the shape of the decoded type, and the enums it uses (an enum refers to its entry
 /// by index, so a recursive enum has a finite schema).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct JsonSchema {
     pub root: JsonShape,
     pub enums: Vec<JsonEnum>,
@@ -235,7 +235,7 @@ pub struct JsonSchema {
 
 /// The JSON shape of a type that satisfies `serde` (ADR 0020). `Option` is its own shape: `None` is `null`
 /// (and an absent record field), `Some(x)` is `x`. Other enums are externally tagged.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum JsonShape {
     Int,
     Float,
@@ -261,7 +261,7 @@ pub enum JsonShape {
 }
 
 /// An enum of a decoded type: its global id, its name and its variants by tag, with the shape of each payload.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct JsonEnum {
     pub id: usize,
     pub name: String,
@@ -292,17 +292,19 @@ pub struct ItemText {
 }
 
 /// One source file of a checked package.
+#[derive(Clone)]
 pub struct CheckedFile {
     /// The path the file is reported under.
     pub path: String,
     /// The path on disk (empty for an embedded standard file).
     pub disk_path: PathBuf,
     pub text: String,
-    pub file: File,
+    pub file: Arc<File>,
 }
 
 /// The insertions that annotate one function (`kachel annotate`, SPEC 11.1): the file index in the package, whether
 /// the function is `pub`, and the text to insert at each byte offset of that file, in order.
+#[derive(Clone)]
 pub struct Annotation {
     pub file: usize,
     pub public: bool,
@@ -310,6 +312,7 @@ pub struct Annotation {
 }
 
 /// An intrinsic of a checked package.
+#[derive(Clone)]
 pub struct CheckedIntrinsic {
     pub name: String,
     pub global: usize,
@@ -320,6 +323,7 @@ pub struct CheckedIntrinsic {
 
 /// An enum of a checked package: its global id, its name, and its variants by tag, with the number of payload
 /// fields of each.
+#[derive(Clone)]
 pub struct CheckedEnum {
     pub global: usize,
     pub name: String,
@@ -330,6 +334,7 @@ pub struct CheckedEnum {
 }
 
 /// A package after checking. Items of the files come first in global numbering (file order).
+#[derive(Clone)]
 pub struct CheckedPackage {
     /// The import path (`geo/shapes`, `std/math`), or `""` for a root package.
     pub name: String,
@@ -363,7 +368,7 @@ pub struct Analysis {
     /// The project root: the directory that relative paths of `Shader` and `Image` are relative to (#175).
     pub root_dir: PathBuf,
     /// The packages that were checked, dependencies before the packages that import them.
-    pub packages: Vec<CheckedPackage>,
+    pub packages: Vec<Arc<CheckedPackage>>,
     /// The index in `packages` of the package of the first argument, if it was checked.
     pub root: Option<usize>,
     /// The number of user files (std files excluded) that were loaded.
@@ -388,19 +393,60 @@ pub fn analyze(args: &[Arg]) -> io::Result<Analysis> {
 /// `analyze` with the system fonts of `policy` (M7-14): a headless run looks at `KACHEL_FONT_DIRS` only, so its check
 /// and its run find the same fonts.
 pub fn analyze_with(args: &[Arg], policy: Policy) -> io::Result<Analysis> {
-    analyze_roots(args, &[], policy, &Overlay::default())
+    analyze_roots(args, &[], policy, &Overlay::default(), &mut Cache::default())
+}
+
+/// `analyze_overlay` that keeps the checked packages in `cache` for the next call (ADR 0097). A package whose files, item
+/// ids and imports are those of the last call is not checked again. The result is that of `analyze_overlay`. A cache
+/// belongs to one set of arguments.
+pub fn analyze_again(args: &[Arg], policy: Policy, overlay: &Overlay, cache: &mut Cache) -> io::Result<Analysis> {
+    analyze_roots(args, &[], policy, overlay, cache)
+}
+
+/// What an analysis keeps for the next one of the same arguments (ADR 0097).
+#[derive(Default)]
+pub struct Cache {
+    parses: load::Parses,
+    /// The checked packages of the last analysis, by import path and project root. A package that reads files (shaders,
+    /// pictures, fonts) is not kept: its result depends on more than its text.
+    packages: HashMap<(String, PathBuf), Kept>,
+    /// The number of checks so far. Each result gets one, so that a package sees that an import was checked again.
+    checks: u64,
+}
+
+/// A checked package of the last analysis: what its result depends on, and the result.
+struct Kept {
+    inputs: Inputs,
+    check: u64,
+    diagnostics: Vec<Diagnostic>,
+    package: Arc<CheckedPackage>,
+    export: Arc<check::Export>,
+}
+
+/// Everything the check of a package reads, apart from files on disk. Two equal inputs give the same result.
+#[derive(PartialEq)]
+struct Inputs {
+    /// The path and the text of each file, and the position of its item and node ids: the item base.
+    files: Vec<(String, PathBuf, String)>,
+    base: usize,
+    /// Whether a file could not be read or has a syntax error.
+    syntax_errors: bool,
+    /// Per import, by file: the package it names, as (index, check), or None.
+    imports: Vec<Vec<Option<(usize, u64)>>>,
+    /// The packages every package may read: the prelude and those with vector forms, as (index, check).
+    shared: Vec<(usize, Option<u64>)>,
 }
 
 /// `analyze_with` where the texts of `overlay` (unsaved buffers of the language server, #203) replace the disk texts
 /// of their files. A file of the overlay may be missing on disk.
 pub fn analyze_overlay(args: &[Arg], policy: Policy, overlay: &Overlay) -> io::Result<Analysis> {
-    analyze_roots(args, &[], policy, overlay)
+    analyze_roots(args, &[], policy, overlay, &mut Cache::default())
 }
 
 /// Analyses the embedded standard package `path` (such as `std/str`) and everything it imports. The root of
 /// the result is that package; the queries use it to list a standard package without a project.
 pub fn analyze_std(path: &str) -> io::Result<Analysis> {
-    analyze_roots(&[], &[path], Policy::Machine, &Overlay::default())
+    analyze_roots(&[], &[path], Policy::Machine, &Overlay::default(), &mut Cache::default())
 }
 
 /// The note of E0207 for an import of a package that was removed (M6-141): what to write instead.
@@ -414,8 +460,14 @@ fn removed_package_note(path: &str) -> Option<String> {
     }
 }
 
-fn analyze_roots(args: &[Arg], std_roots: &[&str], policy: Policy, overlay: &Overlay) -> io::Result<Analysis> {
-    let loaded = load::load(args, std_roots, overlay)?;
+fn analyze_roots(
+    args: &[Arg],
+    std_roots: &[&str],
+    policy: Policy,
+    overlay: &Overlay,
+    cache: &mut Cache,
+) -> io::Result<Analysis> {
+    let loaded = load::load(args, std_roots, overlay, &mut cache.parses)?;
     let mut pkgs = loaded.packages;
     let mut diagnostics = loaded.unreadable;
     // The shader files are read and checked once for the whole analysis (M7, ADR 0079).
@@ -464,7 +516,10 @@ fn analyze_roots(args: &[Arg], std_roots: &[&str], policy: Policy, overlay: &Ove
     }
 
     // Check the packages without syntax errors in dependency order.
-    let mut exports = (0..pkgs.len()).map(|_| None).collect::<Vec<_>>();
+    let mut exports: Vec<Option<Arc<check::Export>>> = (0..pkgs.len()).map(|_| None).collect();
+    // The number of the check that gave each export (`Cache::checks`).
+    let mut stamps: Vec<Option<u64>> = vec![None; pkgs.len()];
+    let mut kept = std::mem::take(&mut cache.packages);
     // The prelude is loaded with every program; its enums are visible in every other package (SPEC 8).
     let prelude_index = pkgs.iter().position(|p| p.name == kachel_std::PRELUDE_PATH);
     // The functions with vector forms, each with the index in `exports` of its package (ADR 0084, #190).
@@ -502,7 +557,7 @@ fn analyze_roots(args: &[Arg], std_roots: &[&str], policy: Policy, overlay: &Ove
                 }
             })
             .collect();
-        let imports = pkgs[p]
+        let imports: Vec<Vec<check::ImportIn>> = pkgs[p]
             .asts
             .iter()
             .enumerate()
@@ -527,6 +582,33 @@ fn analyze_roots(args: &[Arg], std_roots: &[&str], policy: Policy, overlay: &Ove
             })
             .collect();
         let natives: Vec<Native> = kachel_std::intrinsics_of(&pkgs[p].name).map(|i| i.native).collect();
+        let inputs = Inputs {
+            files: pkgs[p].files.iter().map(|f| (f.display.clone(), f.path.clone(), f.text.clone())).collect(),
+            base: item_base,
+            syntax_errors: !pkgs[p].syntax.is_empty(),
+            imports: imports
+                .iter()
+                .map(|file| file.iter().map(|i| i.target.and_then(|t| Some((t, stamps[t]?)))).collect())
+                .collect(),
+            shared: prelude_index
+                .into_iter()
+                .chain(vector_forms.iter().map(|(at, _)| *at))
+                .map(|at| (at, stamps[at]))
+                .collect(),
+        };
+        let key = (pkgs[p].name.clone(), pkgs[p].root_dir.clone());
+        checked_index[p] = Some(checked.len());
+        if let Some(found) = kept.remove(&key).filter(|found| found.inputs == inputs) {
+            diagnostics.extend(found.diagnostics.iter().cloned());
+            exports[p] = Some(Arc::clone(&found.export));
+            stamps[p] = Some(found.check);
+            checked.push(Arc::clone(&found.package));
+            cache.packages.insert(key, found);
+            continue;
+        }
+        shader_files.borrow_mut().used = false;
+        image_files.borrow_mut().used = false;
+        font_files.borrow_mut().used = false;
         let owned = owned_by(args, &pkgs[p]);
         let package = &mut pkgs[p];
         let out = check::check_package(&check::PackageIn {
@@ -546,7 +628,7 @@ fn analyze_roots(args: &[Arg], std_roots: &[&str], policy: Policy, overlay: &Ove
             shader_root: &package.root_dir,
             shader_root_display: &package.root_display,
         });
-        diagnostics.extend(out.diags);
+        diagnostics.extend(out.diags.iter().cloned());
         let intrinsic_tys = out.intrinsic_tys;
         let enums = out
             .export
@@ -559,12 +641,14 @@ fn analyze_roots(args: &[Arg], std_roots: &[&str], policy: Policy, overlay: &Ove
                 variants: e.variants.iter().map(|v| (v.name.clone(), v.payload.clone())).collect(),
             })
             .collect();
-        exports[p] = Some(out.export);
+        let export = Arc::new(out.export);
+        exports[p] = Some(Arc::clone(&export));
+        cache.checks += 1;
+        stamps[p] = Some(cache.checks);
 
         let files = std::mem::take(&mut package.files);
         let asts = std::mem::take(&mut package.asts);
-        checked_index[p] = Some(checked.len());
-        checked.push(CheckedPackage {
+        let done = Arc::new(CheckedPackage {
             name: package.name.clone(),
             files: files
                 .into_iter()
@@ -583,6 +667,12 @@ fn analyze_roots(args: &[Arg], std_roots: &[&str], policy: Policy, overlay: &Ove
             owned,
             annotations: out.annotations,
         });
+        checked.push(Arc::clone(&done));
+        let reads_files = shader_files.borrow().used || image_files.borrow().used || font_files.borrow().used;
+        if !reads_files {
+            let kept = Kept { inputs, check: cache.checks, diagnostics: out.diags, package: done, export };
+            cache.packages.insert(key, kept);
+        }
     }
 
     let root = loaded.roots.first().and_then(|&r| checked_index[r]);
@@ -732,7 +822,7 @@ fn cycle_diagnostic(pkgs: &[load::Package], cycle: &[(usize, usize)]) -> Diagnos
 /// The names of the shader functions of a program: the first (function, parameters) of a name is `fn NAME`,
 /// the next ones `fn NAME #2`, `#3`, ... in the order of the function's item id and then the text of the parameters. The
 /// names are program-wide, so two private functions of the same name in two files do not share a shader.
-fn number_shader_names(packages: &mut [CheckedPackage]) {
+fn number_shader_names(packages: &mut [Arc<CheckedPackage>]) {
     let mut keys: BTreeSet<(String, usize, String)> = BTreeSet::new();
     for pkg in packages.iter() {
         for call in pkg.model.shader_calls.values() {
@@ -749,13 +839,22 @@ fn number_shader_names(packages: &mut [CheckedPackage]) {
         let name = if *n == 1 { key.0.clone() } else { format!("{} #{}", key.0, n) };
         names.insert(key, name);
     }
+    let renamed = |call: &ShaderCall| {
+        let key = (call.path.clone(), call.function?, format!("{:?}", call.params));
+        names.get(&key).filter(|name| **name != call.path).cloned()
+    };
+    // A package is shared with the cache, which keeps the names as written: only one that changes is copied.
     for pkg in packages.iter_mut() {
-        for call in pkg.model.shader_calls.values_mut() {
-            if let Some(function) = call.function {
-                if let Some(name) = names.get(&(call.path.clone(), function, format!("{:?}", call.params))) {
-                    call.path = name.clone();
-                }
+        if !pkg.model.shader_calls.values().any(|call| renamed(call).is_some()) {
+            continue;
+        }
+        for call in Arc::make_mut(pkg).model.shader_calls.values_mut() {
+            if let Some(name) = renamed(call) {
+                call.path = name;
             }
         }
     }
 }
+
+#[cfg(test)]
+mod again_tests;

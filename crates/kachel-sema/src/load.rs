@@ -9,6 +9,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::io;
 use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
 
 /// One source file: the path it is reported under, and its text.
 #[derive(Debug, Clone)]
@@ -49,7 +50,7 @@ pub struct Package {
     /// The display path of the project root, as the user wrote it.
     pub root_display: String,
     pub files: Vec<SourceFile>,
-    pub asts: Vec<ast::File>,
+    pub asts: Vec<Arc<ast::File>>,
     /// The number of node ids of the package; they are dense over all its files.
     pub node_count: usize,
     /// Syntax errors of all files.
@@ -363,8 +364,9 @@ impl Loader {
 
 /// Loads the packages of the arguments and of everything they import, parses their files, and
 /// records the import edges. Syntax errors are kept in `Package::syntax`; checking is not done here. The texts
-/// of `overlay` replace the disk texts of their files, and count as files that exist.
-pub fn load(args: &[Arg], std_roots: &[&str], overlay: &Overlay) -> io::Result<Loaded> {
+/// of `overlay` replace the disk texts of their files, and count as files that exist. A file that `parses` holds is not
+/// parsed again.
+pub fn load(args: &[Arg], std_roots: &[&str], overlay: &Overlay, parses: &mut Parses) -> io::Result<Loaded> {
     let mut loader =
         Loader { packages: Vec::new(), by_key: HashMap::new(), unreadable: Vec::new(), overlay: overlay.clone() };
     // The prelude comes first, so that it is checked before every package that uses it (SPEC 8).
@@ -408,7 +410,7 @@ pub fn load(args: &[Arg], std_roots: &[&str], overlay: &Overlay) -> io::Result<L
     // processed in turn.
     let mut next = 0;
     while next < loader.packages.len() {
-        parse_package(&mut loader.packages[next]);
+        parse_package(&mut loader.packages[next], parses);
         if loader.packages[next].std {
             let package = loader.packages[next].name.clone();
             let items = item_names(&loader.packages[next]);
@@ -429,6 +431,7 @@ pub fn load(args: &[Arg], std_roots: &[&str], overlay: &Overlay) -> io::Result<L
         }
         next += 1;
     }
+    parses.end_round();
     Ok(Loaded { packages: loader.packages, roots, unreadable: loader.unreadable })
 }
 
@@ -461,25 +464,61 @@ pub(crate) fn check_std_names(package: &str, items: &[String], intrinsics: &[&st
     }
 }
 
+/// The files that the last analysis parsed (ADR 0097): a file with the same path, text and first node id has the same
+/// tree. A file that a round does not ask for is forgotten at its end.
+#[derive(Default)]
+pub struct Parses {
+    kept: HashMap<String, Parse>,
+    round: HashMap<String, Parse>,
+}
+
+/// The parse of one file: what it was made from, and what it gave.
+#[derive(Clone)]
+struct Parse {
+    text: String,
+    first: u32,
+    ast: Arc<ast::File>,
+    errors: Vec<Diagnostic>,
+    after: u32,
+}
+
+impl Parses {
+    fn parse(&mut self, file: &SourceFile, first: u32) -> Parse {
+        let kept = self.kept.remove(&file.display).filter(|kept| kept.first == first && kept.text == file.text);
+        let parse = kept.unwrap_or_else(|| {
+            let (ast, errors, after) = kachel_syntax::parse_from(&file.text, first);
+            let errors = errors
+                .into_iter()
+                .map(|e| Diagnostic {
+                    code: e.code.to_string(),
+                    severity: Severity::Error,
+                    message: e.message.clone(),
+                    file: file.display.clone(),
+                    span: span_of(&file.text, e.span.clone()),
+                    labels: vec![],
+                    notes: vec![],
+                    fixes: vec![],
+                })
+                .collect();
+            Parse { text: file.text.clone(), first, ast: Arc::new(ast), errors, after }
+        });
+        self.round.insert(file.display.clone(), parse.clone());
+        parse
+    }
+
+    fn end_round(&mut self) {
+        self.kept = std::mem::take(&mut self.round);
+    }
+}
+
 /// Parses the files of a package with one id space, and keeps the syntax errors.
-fn parse_package(package: &mut Package) {
+fn parse_package(package: &mut Package, parses: &mut Parses) {
     let mut next_id = 0u32;
     for file in &package.files {
-        let (ast, errors, after) = kachel_syntax::parse_from(&file.text, next_id);
-        next_id = after;
-        for e in errors {
-            package.syntax.push(Diagnostic {
-                code: e.code.to_string(),
-                severity: Severity::Error,
-                message: e.message.clone(),
-                file: file.display.clone(),
-                span: span_of(&file.text, e.span.clone()),
-                labels: vec![],
-                notes: vec![],
-                fixes: vec![],
-            });
-        }
-        package.asts.push(ast);
+        let parse = parses.parse(file, next_id);
+        next_id = parse.after;
+        package.syntax.extend(parse.errors);
+        package.asts.push(parse.ast);
     }
     package.node_count = next_id as usize;
 }
@@ -603,7 +642,7 @@ mod overlay_tests {
         fs::write(dir.0.join("main.kl"), "let x = 1\n").unwrap();
         let mut overlay = Overlay::default();
         overlay.insert(&dir.0.join("main.kl"), "let x = 2\n".into());
-        let loaded = load(&[arg_for(&dir.0)], &[], &overlay).expect("load");
+        let loaded = load(&[arg_for(&dir.0)], &[], &overlay, &mut Parses::default()).expect("load");
         let shown = format!("{}/main.kl", dir.0.display());
         assert_eq!(text_of(&loaded, &shown).as_deref(), Some("let x = 2\n"));
         assert_eq!(fs::read_to_string(dir.0.join("main.kl")).unwrap(), "let x = 1\n", "the disk is not changed");
@@ -615,7 +654,7 @@ mod overlay_tests {
         fs::write(dir.0.join("main.kl"), "let x = 1\n").unwrap();
         let mut overlay = Overlay::default();
         overlay.insert(&dir.0.join("extra.kl"), "let y = 2\n".into());
-        let loaded = load(&[arg_for(&dir.0)], &[], &overlay).expect("load");
+        let loaded = load(&[arg_for(&dir.0)], &[], &overlay, &mut Parses::default()).expect("load");
         let root = &loaded.packages[loaded.roots[0]];
         let names: Vec<&str> = root.files.iter().map(|f| f.display.as_str()).collect();
         assert_eq!(names.len(), 2, "the unsaved file is a file of the package: {names:?}");
@@ -628,7 +667,7 @@ mod overlay_tests {
         fs::write(dir.0.join("main.kl"), "let x = 1\n").unwrap();
         let mut overlay = Overlay::default();
         overlay.insert(&dir.0.join("geo").join("shapes.kl"), "let s = 3\n".into());
-        let loaded = load(&[arg_for(&dir.0)], &[], &overlay).expect("load");
+        let loaded = load(&[arg_for(&dir.0)], &[], &overlay, &mut Parses::default()).expect("load");
         let shown = format!("{}/geo/shapes.kl", dir.0.display());
         assert!(has_file(&loaded, &shown), "a package for the directory `geo` that is only in the overlay");
         let geo = loaded.packages.iter().find(|p| p.name == "geo").expect("package geo");
@@ -641,7 +680,7 @@ mod overlay_tests {
         let path = dir.0.join("solo.kl");
         let mut overlay = Overlay::default();
         overlay.insert(&path, "let z = 4\n".into());
-        let loaded = load(&[arg_for(&path)], &[], &overlay).expect("load");
+        let loaded = load(&[arg_for(&path)], &[], &overlay, &mut Parses::default()).expect("load");
         assert_eq!(text_of(&loaded, &path.display().to_string()).as_deref(), Some("let z = 4\n"));
     }
 
@@ -661,7 +700,7 @@ mod overlay_tests {
         overlay.insert(&dir.0.join("main.kl"), "let x = 2\n".into());
         overlay.remove(&dir.0.join("main.kl"));
         assert!(overlay.is_empty());
-        let loaded = load(&[arg_for(&dir.0)], &[], &overlay).expect("load");
+        let loaded = load(&[arg_for(&dir.0)], &[], &overlay, &mut Parses::default()).expect("load");
         assert_eq!(text_of(&loaded, &format!("{}/main.kl", dir.0.display())).as_deref(), Some("let x = 1\n"));
     }
 }

@@ -73,6 +73,8 @@ pub(crate) struct Entry {
 /// What lowering produces: the module that owns the code, the tables of the panic sites, and the addresses of the shims.
 pub(crate) struct Product {
     pub module: JITModule,
+    /// The key of each instance of the program.
+    pub keys: Vec<u64>,
     /// The code of the functions this compilation made, by instance key: the address, the signature, and the borrow flags
     /// of its parameters (ADR 0044, Part B; ADR 0054, point 4).
     pub compiled: Vec<(u64, usize, Signature, Vec<bool>)>,
@@ -271,7 +273,7 @@ pub(crate) fn compile(
     // The tables are taken out of the cache while this compilation runs, and put back whatever happens: the code in
     // the cache refers to their indices and owns their literals.
     let tables = std::mem::take(&mut *cache.tables.borrow_mut());
-    let mut unit = Unit::new(mono, keys, cache.code.clone(), tables, session);
+    let mut unit = Unit::new(mono, keys.clone(), cache.code.clone(), tables, session);
     unit.global_base = globals.base.clone();
     unit.want_clif = want_clif;
     let outcome = unit.lower_roots(&roots);
@@ -285,6 +287,7 @@ pub(crate) fn compile(
     }
     Ok(Product {
         module: unit.module,
+        keys,
         compiled,
         closures,
         deps: unit.deps,
@@ -3131,7 +3134,7 @@ impl<'c, 'p, 'f, M: Module> FnCompiler<'c, 'p, 'f, M> {
         self.unit.interp = true;
         let site = self.unit.tables.interps.len() as u32;
         self.unit.tables.interps.push(runtime::InterpSite {
-            program: Rc::clone(&self.unit.mono.program),
+            program: Rc::clone(self.unit.mono.program.as_ref().expect("a program with a dynamic function is kept")),
             function,
             subst: subst.clone(),
             args: arg_infos,
