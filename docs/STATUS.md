@@ -193,7 +193,8 @@ M12-11, milestone M12, native "blocked by" dependencies), integration branch `m1
 goldens `inspect/windows`, `windows_motion`, `windows_panic`. #248 done: windows on Wayland as `xdg_toplevel` (sway test `a_window_is_sized_closed_and_focused_by_sway`), and a window demo in
 `examples/bar` (the small square after the drag knob). Open for the user: the first size on niri (ADR 0099 "Settled in #248"). #249 done: `shell.window` for windows
 that belong to no output, and windows that keep surface, size and state across a hot reload (golden `inspect/shell_window`, sway test
-`a_window_of_the_shell_outlives_its_output_and_a_reload_on_sway`). Next: #250.
+`a_window_of_the_shell_outlives_its_output_and_a_reload_on_sway`). #250 done: the monitor editor of
+`examples/bar` is a window that stays when a monitor goes (ADR 0094 "Settled in #250"). Next: #251.
 
 ## M1 and M2 done
 M2 "First bar" (spec issue #16, tickets #17–#32) is done and merged into `main` (PR #33, integration branch `m2-first-bar`;

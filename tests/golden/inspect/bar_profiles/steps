@@ -1,9 +1,9 @@
 # The confirmed settings of a set of monitors come back when the set does (`monitors/profiles.kl`, ADR 0095).
 open: inspect --socket {socket} click surface=bar-eDP-1 node=#monitor-DP-1
 open_settle: settle
-a_scale: inspect --socket {socket} click surface=panel-1 node=#scale-2.0
+a_scale: inspect --socket {socket} click surface=window-1 node=#scale-2.0
 a_wait: advance 1300ms
-a_keep: inspect --socket {socket} click surface=panel-1 node=#keep
+a_keep: inspect --socket {socket} click surface=window-1 node=#keep
 a_later: advance 10000ms
 a_niri: inspect --socket {socket} --json fake.log service=niri
 a_files: inspect --socket {socket} --json fake.log service=fs

@@ -2,62 +2,73 @@
 # 0/0/0/0/3.
 open: inspect --socket {socket} click surface=bar-DP-1 node=0/0/0/0/3
 open_settle: settle
-open_tree: inspect --socket {socket} --json tree surface=panel-1
-open_shot: inspect --socket {socket} screenshot surface=panel-1 --out panel.png
-open_off: inspect --socket {socket} --json find surface=panel-1 id=screen-HDMI-A-1
-# b: DP-2 is dragged from the press at (470, 200) to (163, 203): the way is -307, 3 px, which is -4912, 48 logical px.
+open_tree: inspect --socket {socket} --json tree surface=window-1
+open_shot: inspect --socket {socket} screenshot surface=window-1 --out window.png
+open_off: inspect --socket {socket} --json find surface=window-1 id=screen-HDMI-A-1
+# w: a click on another monitor in another bar opens no second window, it selects DP-2. The window is made larger and smaller, as niri
+# does it: the boxes get what the settings leave.
+w_again: inspect --socket {socket} click surface=bar-DP-2 node=#monitor-DP-2
+w_settle: settle
+w_all: inspect --socket {socket} --json tree
+w_large: inspect --socket {socket} window surface=window-1 action=resize width=1200 height=900
+w_large_tree: inspect --socket {socket} --json tree surface=window-1
+w_small: inspect --socket {socket} window surface=window-1 action=resize width=480 height=520
+w_small_tree: inspect --socket {socket} --json tree surface=window-1
+w_first: inspect --socket {socket} window surface=window-1 action=resize width=664 height=605
+w_dp1: inspect --socket {socket} click surface=window-1 node=#screen-DP-1
+# b: DP-2 is dragged from the press at (446, 176) to (139, 179): the way is -307, 3 px, which is -4912, 48 logical px.
 # During the drag the box follows the pointer and `landing` shows the place of the release; after the release niri has
 # the three moves.
-b_move: inspect --socket {socket} pointer surface=panel-1 x=470 y=200 action=move
-b_down: inspect --socket {socket} pointer surface=panel-1 action=down
-b_start: inspect --socket {socket} pointer surface=panel-1 x=400 y=201 action=move
-b_drag: inspect --socket {socket} pointer surface=panel-1 x=163 y=203 action=move
-b_during: inspect --socket {socket} --json tree surface=panel-1
-b_up: inspect --socket {socket} pointer surface=panel-1 x=163 y=203 action=up
+b_move: inspect --socket {socket} pointer surface=window-1 x=446 y=176 action=move
+b_down: inspect --socket {socket} pointer surface=window-1 action=down
+b_start: inspect --socket {socket} pointer surface=window-1 x=376 y=177 action=move
+b_drag: inspect --socket {socket} pointer surface=window-1 x=139 y=179 action=move
+b_during: inspect --socket {socket} --json tree surface=window-1
+b_up: inspect --socket {socket} pointer surface=window-1 x=139 y=179 action=up
 b_log: inspect --socket {socket} --json fake.log service=niri
 b_advance: advance 1300ms
-b_tree: inspect --socket {socket} --json tree surface=panel-1
-# c: eDP-1 is dragged from (290, 170) to (410, 192) and let go in the middle of DP-1: it goes to the top edge of DP-1,
+b_tree: inspect --socket {socket} --json tree surface=window-1
+# c: eDP-1 is dragged from (266, 146) to (386, 168) and let go in the middle of DP-1: it goes to the top edge of DP-1,
 # and DP-2 has lost its neighbour, so it is set beside eDP-1 (no gap, no overlap).
-c_move: inspect --socket {socket} pointer surface=panel-1 x=290 y=170 action=move
-c_down: inspect --socket {socket} pointer surface=panel-1 action=down
-c_start: inspect --socket {socket} pointer surface=panel-1 x=300 y=170 action=move
-c_drag: inspect --socket {socket} pointer surface=panel-1 x=410 y=192 action=move
-c_during: inspect --socket {socket} --json tree surface=panel-1
-c_up: inspect --socket {socket} pointer surface=panel-1 x=410 y=192 action=up
+c_move: inspect --socket {socket} pointer surface=window-1 x=266 y=146 action=move
+c_down: inspect --socket {socket} pointer surface=window-1 action=down
+c_start: inspect --socket {socket} pointer surface=window-1 x=276 y=146 action=move
+c_drag: inspect --socket {socket} pointer surface=window-1 x=386 y=168 action=move
+c_during: inspect --socket {socket} --json tree surface=window-1
+c_up: inspect --socket {socket} pointer surface=window-1 x=386 y=168 action=up
 c_log: inspect --socket {socket} --json fake.log service=niri
 c_advance: advance 1300ms
-c_tree: inspect --socket {socket} --json tree surface=panel-1
-# d: DP-1, the middle monitor, is dragged from (380, 220) to (598, 347) and let go far to the lower right: it stands at
+c_tree: inspect --socket {socket} --json tree surface=window-1
+# d: DP-1, the middle monitor, is dragged from (356, 196) to (574, 323) and let go far to the lower right: it stands at
 # the bottom of eDP-1, and DP-2 and eDP-1 are set again around it.
-d_move: inspect --socket {socket} pointer surface=panel-1 x=380 y=220 action=move
-d_down: inspect --socket {socket} pointer surface=panel-1 action=down
-d_start: inspect --socket {socket} pointer surface=panel-1 x=390 y=230 action=move
-d_drag: inspect --socket {socket} pointer surface=panel-1 x=598 y=347 action=move
-d_up: inspect --socket {socket} pointer surface=panel-1 x=598 y=347 action=up
+d_move: inspect --socket {socket} pointer surface=window-1 x=356 y=196 action=move
+d_down: inspect --socket {socket} pointer surface=window-1 action=down
+d_start: inspect --socket {socket} pointer surface=window-1 x=366 y=206 action=move
+d_drag: inspect --socket {socket} pointer surface=window-1 x=574 y=323 action=move
+d_up: inspect --socket {socket} pointer surface=window-1 x=574 y=323 action=up
 d_advance: advance 1300ms
-d_tree: inspect --socket {socket} --json tree surface=panel-1
+d_tree: inspect --socket {socket} --json tree surface=window-1
 # e: a click on DP-2 selects it; Right moves it round the end of eDP-1 (DP-2 is blocked at x 0 to 20, so it goes below
 # eDP-1).
-e_click2: inspect --socket {socket} click surface=panel-1 x=240 y=220
-e_key2: inspect --socket {socket} key surface=panel-1 key=Right
+e_click2: inspect --socket {socket} click surface=window-1 x=216 y=196
+e_key2: inspect --socket {socket} key surface=window-1 key=Right
 e_advance2: advance 1300ms
-e_click1: inspect --socket {socket} click surface=panel-1 x=400 y=220
-e_key1: inspect --socket {socket} key surface=panel-1 key=Left
+e_click1: inspect --socket {socket} click surface=window-1 x=376 y=196
+e_key1: inspect --socket {socket} key surface=window-1 key=Left
 e_advance1: advance 1300ms
-e_tree: inspect --socket {socket} --json tree surface=panel-1
+e_tree: inspect --socket {socket} --json tree surface=window-1
 # f: a drag of DP-1 that the pointer leaves is cancelled: no change, and no new line in the log.
-f_move: inspect --socket {socket} pointer surface=panel-1 x=400 y=220 action=move
-f_down: inspect --socket {socket} pointer surface=panel-1 action=down
-f_start: inspect --socket {socket} pointer surface=panel-1 x=420 y=230 action=move
-f_leave: inspect --socket {socket} pointer surface=panel-1 action=leave
+f_move: inspect --socket {socket} pointer surface=window-1 x=376 y=196 action=move
+f_down: inspect --socket {socket} pointer surface=window-1 action=down
+f_start: inspect --socket {socket} pointer surface=window-1 x=396 y=206 action=move
+f_leave: inspect --socket {socket} pointer surface=window-1 action=leave
 f_advance: advance 1300ms
 f_log: inspect --socket {socket} --json fake.log service=niri
-f_tree: inspect --socket {socket} --json tree surface=panel-1
+f_tree: inspect --socket {socket} --json tree surface=window-1
 # The change of e is still unconfirmed (the countdown is at about 12 s): `Keep` confirms it, so that Escape closes the editor.
 # Left alone, Escape would only take the change back (`monitors.kl`, 15 s).
-g_keep: inspect --socket {socket} click surface=panel-1 node=#keep
+g_keep: inspect --socket {socket} click surface=window-1 node=#keep
 # g: Escape closes the editor.
-g_key: inspect --socket {socket} key surface=panel-1 key=Escape
+g_key: inspect --socket {socket} key surface=window-1 key=Escape
 g_settle: settle
 g_tree: inspect --socket {socket} --json tree

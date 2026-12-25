@@ -1,16 +1,16 @@
-# DP-1 is dragged from (300, 190) to (420, 310): the way is 120, 120 px, which is 1920, 1920 logical px. The plan puts
+# DP-1 is dragged from (252, 166) to (396, 286): the way is 120, 120 px, which is 1920, 1920 logical px. The plan puts
 # DP-1 below DP-2, and after the origin moves to 0, 0 niri gets DP-1 at 0, 1920 (accepted) and then DP-2 at 0, 0, which
 # is refused.
 open: inspect --socket {socket} click surface=bar-DP-1 node=0/0/0/0/3
 open_settle: settle
-open_tree: inspect --socket {socket} --json tree surface=panel-1
-b_move: inspect --socket {socket} pointer surface=panel-1 x=300 y=190 action=move
-b_down: inspect --socket {socket} pointer surface=panel-1 action=down
-b_start: inspect --socket {socket} pointer surface=panel-1 x=305 y=195 action=move
-b_drag: inspect --socket {socket} pointer surface=panel-1 x=420 y=310 action=move
-b_during: inspect --socket {socket} --json tree surface=panel-1
-b_up: inspect --socket {socket} pointer surface=panel-1 x=420 y=310 action=up
+open_tree: inspect --socket {socket} --json tree surface=window-1
+b_move: inspect --socket {socket} pointer surface=window-1 x=276 y=166 action=move
+b_down: inspect --socket {socket} pointer surface=window-1 action=down
+b_start: inspect --socket {socket} pointer surface=window-1 x=281 y=171 action=move
+b_drag: inspect --socket {socket} pointer surface=window-1 x=396 y=286 action=move
+b_during: inspect --socket {socket} --json tree surface=window-1
+b_up: inspect --socket {socket} pointer surface=window-1 x=396 y=286 action=up
 b_log: inspect --socket {socket} --json fake.log service=niri
 b_advance: advance 1300ms
-# The editor has one line more now, so its panel is another surface headless: `panel-2`.
-b_tree: inspect --socket {socket} --json tree surface=panel-2
+# The editor has one line more now, and the window keeps its size: the boxes get less room.
+b_tree: inspect --socket {socket} --json tree surface=window-1

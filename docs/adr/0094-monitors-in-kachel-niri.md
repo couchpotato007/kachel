@@ -83,6 +83,13 @@ The user then tested these on their own niri with two monitors (2026-12-25) and 
 - A change of the connected monitors drops the unconfirmed change and sets nothing. The example needed a way to react to that, which is
   `shell.on_change` (ADR 0098).
 
+### Settled in #250 (M12, proposed by Claude, for review)
+- The editor is a window of `shell.window` (ADR 0099), no longer a panel of the bar that was clicked. It stays when any monitor goes, so
+  it no longer moves to another bar. A click on a monitor while it is open selects that monitor.
+- Closing the window sets an unconfirmed change back, as Escape does. The countdown is package state and runs without the window.
+- The boxes get what the settings leave of the window. The scale of the drawing does not follow the window: a component cannot read its own
+  size. The drawing keeps room for one more monitor on each side, so a smaller window first cuts off only that.
+
 ### Settled in #240
 - The settings of the selected monitor are below the boxes (`examples/bar/monitors/settings.kl`). A change of the mode, scale or transform
   sends the new positions of all monitors too, so that no overlap and no gap stays: what is on the right of a monitor or below it keeps

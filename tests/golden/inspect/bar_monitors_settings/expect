@@ -1,6 +1,6 @@
 # The boxes: the view shows all monitors and room for the largest one on each side, so its factor is the smaller of 640
-# / (W + 2 * w) and 360 / (H + 2 * h), and a box is at 36 + 320 + (x - W / 2) * factor (the panel's padding and the
-# column's are 36). All monitors start at y 0. The factor is 360 / 5760 = 1/16 while a monitor 1920 high is on (DP-2).
+# / (W + 2 * w) and 360 / (H + 2 * h), and a box is at 12 + 320 + (x - W / 2) * factor (the padding
+# of the column is 12). All monitors start at y 0. The factor is 360 / 5760 = 1/16 while a monitor 1920 high is on (DP-2).
 # The chosen one of the choices has the accent #cba6f7, the others the color #313244 of a button.
 
 # a: one choice per resolution, the preferred one marked and the current one chosen, and the rates of the current resolution.
@@ -16,37 +16,37 @@ step:open_tree #scale-1.0 props.paint = [{"Fill": "#cba6f7ff"}]
 step:open_tree #turn-0 props.paint = [{"Fill": "#cba6f7ff"}]
 step:open_tree #flip props.paint = [{"Fill": "#313244ff"}]
 step:open_tree #vrr children[0].props.text = "Off"
-step:open_tree #screen-eDP-1 bounds.x = 202.25
-step:open_tree #screen-DP-1 bounds.x = 282.25
-step:open_tree #screen-DP-2 bounds.x = 442.25
+step:open_tree #screen-eDP-1 bounds.x = 178.25
+step:open_tree #screen-DP-1 bounds.x = 258.25
+step:open_tree #screen-DP-2 bounds.x = 418.25
 
 # b: DP-1 stays at 1280 behind eDP-1, and DP-2 stays at its right edge. 144 Hz: the size stays.
 step:b_rate_tree #rate-144.0 props.paint = [{"Fill": "#cba6f7ff"}]
-step:b_rate_tree #screen-eDP-1 bounds.x = 202.25
-step:b_rate_tree #screen-DP-1 bounds.x = 282.25
-step:b_rate_tree #screen-DP-2 bounds.x = 442.25
+step:b_rate_tree #screen-eDP-1 bounds.x = 178.25
+step:b_rate_tree #screen-DP-1 bounds.x = 258.25
+step:b_rate_tree #screen-DP-2 bounds.x = 418.25
 # 1920 x 1080: DP-2 at 1280 + 1920 = 3200. The only rate of the resolution is 60 Hz.
 step:b_mode_tree #mode-1920x1080 props.paint = [{"Fill": "#cba6f7ff"}]
 step:b_mode_tree #rate-144.0 . = absent
-step:b_mode_tree #screen-eDP-1 bounds.x = 222.25
-step:b_mode_tree #screen-DP-1 bounds.x = 302.25
-step:b_mode_tree #screen-DP-2 bounds.x = 422.25
+step:b_mode_tree #screen-eDP-1 bounds.x = 198.25
+step:b_mode_tree #screen-DP-1 bounds.x = 278.25
+step:b_mode_tree #screen-DP-2 bounds.x = 398.25
 # Scale 1.25: 1536 x 864, DP-2 at 2816.
 step:b_scale_tree #scale-1.25 props.paint = [{"Fill": "#cba6f7ff"}]
-step:b_scale_tree #screen-eDP-1 bounds.x = 234.25
-step:b_scale_tree #screen-DP-1 bounds.x = 314.25
-step:b_scale_tree #screen-DP-2 bounds.x = 410.25
+step:b_scale_tree #screen-eDP-1 bounds.x = 210.25
+step:b_scale_tree #screen-DP-1 bounds.x = 290.25
+step:b_scale_tree #screen-DP-2 bounds.x = 386.25
 # 90 degrees: 864 x 1536, DP-2 at 2144 (a rotated monitor beside eDP-1 with its scale 1.5).
 step:b_turn_tree #turn-90 props.paint = [{"Fill": "#cba6f7ff"}]
-step:b_turn_tree #screen-eDP-1 bounds.x = 255.25
-step:b_turn_tree #screen-DP-1 bounds.x = 335.25
-step:b_turn_tree #screen-DP-2 bounds.x = 389.25
+step:b_turn_tree #screen-eDP-1 bounds.x = 231.25
+step:b_turn_tree #screen-DP-1 bounds.x = 311.25
+step:b_turn_tree #screen-DP-2 bounds.x = 365.25
 # Flipped, and VRR: the size stays.
 step:b_flip_tree #flip props.paint = [{"Fill": "#cba6f7ff"}]
 step:b_flip_tree #turn-90 props.paint = [{"Fill": "#cba6f7ff"}]
-step:b_flip_tree #screen-eDP-1 bounds.x = 255.25
-step:b_flip_tree #screen-DP-1 bounds.x = 335.25
-step:b_flip_tree #screen-DP-2 bounds.x = 389.25
+step:b_flip_tree #screen-eDP-1 bounds.x = 231.25
+step:b_flip_tree #screen-DP-1 bounds.x = 311.25
+step:b_flip_tree #screen-DP-2 bounds.x = 365.25
 step:b_vrr_tree #vrr children[0].props.text = "On"
 
 # c: DP-2 has no VRR.
@@ -55,26 +55,26 @@ step:c_tree #turn-off children[0].props.text = "Turn off"
 
 # d: without DP-2 the arrangement is 2144 x 1536 (factor 360 / 4608). niri places it at the right of the others when it is on again.
 step:d_off_tree #off-DP-2 props.text = "DP-2"
-step:d_off_tree #screen-eDP-1 bounds.x = 272.25
-step:d_off_tree #screen-DP-1 bounds.x = 372.25
+step:d_off_tree #screen-eDP-1 bounds.x = 248.25
+step:d_off_tree #screen-DP-1 bounds.x = 348.25
 step:d_on_tree #off-DP-2 . = absent
-step:d_on_tree #screen-eDP-1 bounds.x = 255.25
-step:d_on_tree #screen-DP-1 bounds.x = 335.25
-step:d_on_tree #screen-DP-2 bounds.x = 389.25
+step:d_on_tree #screen-eDP-1 bounds.x = 231.25
+step:d_on_tree #screen-DP-1 bounds.x = 311.25
+step:d_on_tree #screen-DP-2 bounds.x = 365.25
 
 # e: the warning, and nothing is sent (26 requests so far); `Keep on` takes it away. Without eDP-1 the others move to 0.
 step:e_warned #warning props.text = "This is the built-in display. Without the shell it stays off when the others are unplugged."
 step:e_log . [26] = absent
 step:e_kept #warning . = absent
-step:e_kept #screen-eDP-1 bounds.x = 255.25
+step:e_kept #screen-eDP-1 bounds.x = 231.25
 step:e_tree #off-eDP-1 props.text = "eDP-1"
-step:e_tree #screen-DP-1 bounds.x = 295.25
-step:e_tree #screen-DP-2 bounds.x = 349.25
+step:e_tree #screen-DP-1 bounds.x = 271.25
+step:e_tree #screen-DP-2 bounds.x = 325.25
 
 # f: DP-1 is the last one that is on.
 step:f_tree #turn-off . = absent
 step:f_tree #scale-1.25 props.paint = [{"Fill": "#cba6f7ff"}]
-step:f_tree #screen-DP-1 bounds.x = 322.25
+step:f_tree #screen-DP-1 bounds.x = 298.25
 
 # g: after 15 s the scale is 1.25 again, with every other setting.
 step:g_asked #scale-2.0 props.paint = [{"Fill": "#cba6f7ff"}]
