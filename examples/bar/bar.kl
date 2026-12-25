@@ -58,9 +58,11 @@ component DragDemo()
 end
 
 -- The window demo (M12, ADR 0099): a click on the small square opens an ordinary window, which the compositor sizes and moves. It
--- closes by the compositor's own close command, by Escape, or by a second click on the square.
+-- closes by the compositor's own close command, by Escape, or by a second click on the square. Its text field takes the typed
+-- keys and shows a greeting; Escape bubbles from the field and still closes the window.
 component WindowDemo()
   state open = false
+  state name = ""
   Box {
     id = "window-demo", width = 16px, height = 16px, radius = 4px, paint = [Fill(theme.colors.button)] ~ theme.glide,
     hover = { paint = [Fill(color.lighter(theme.colors.button, 0.12))] },
@@ -74,9 +76,17 @@ component WindowDemo()
           if k.name == "Escape" then open = false end
           k.name == "Escape"
         end,
-        Row {
-          grow = 1, align_self = Stretch, justify = Center, align = Center,
+        Column {
+          grow = 1, align_self = Stretch, justify = Center, align = Center, gap = 12px,
           Text { id = "demo-time", text = time.format(time.now(1s), "%H:%M:%S"), size = 32px, color = theme.colors.text ~ theme.glide },
+          TextField {
+            id = "demo-name", autofocus = true, placeholder = "Your name", text = name, width = 200px, padding = 8px, radius = 6px,
+            on_change = fn(t) name = t end,
+            color = theme.colors.text, cursor_color = theme.colors.accent,
+            paint = [Fill(theme.colors.button)] ~ theme.glide,
+            focused = { paint = [Fill(color.lighter(theme.colors.button, 0.12))] },
+          },
+          Text { id = "demo-greeting", text = if name == "" then "" else "Hello, {name}!" end, color = theme.colors.text },
         },
       },
     end,

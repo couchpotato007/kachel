@@ -34,10 +34,16 @@ of `examples/bar`: its `cmd` starts the shell, its `steps` file runs one request
   does not click (Enter, Space) or dismiss (Escape). Tab moves the focus; Enter and Space click the focused element when it
   has `on_click`, and the reply then has `clicked`, the path of that node (#251). The reply has `scrolled` as `scroll` has
   it (null when nothing moved): a key that scrolls a `Scroll`, or a Tab that scrolls a focus into view, names it (#253).
+- `type surface=NAME text=T`: types `T` into the focused `TextField` of the surface, one key press per grapheme cluster, each
+  answered by the program before the next (the surfaces guide, Text fields). The reply has `text`, the text of the field now,
+  and `cursor`, in clusters. It is refused with an error when no field of the surface has the focus (click the field or send
+  Tab with `key` first), and for a control character: send Return or Tab with `key`. `text=5` is the string `5`. (#254)
 - The scene marks the focused node with `"focused": true`; no other node carries the key. A node with a `focused` block lists it in its
   `modifiers`, with `active` while the focus is shown (after Tab, Enter or Space, not after a press).
 - The scene node of a `Scroll` has `scroll`: `axis` (`vertical` or `horizontal`), `offset`, `visible` and `content` in logical
   px, and `bar`, the thumb as `{x, y, width, height}` in the coordinates of `painted`, or null when there is no bar (#253).
+- The scene node of a `TextField` has `field`: `text`, `placeholder` (or null), `cursor` (in clusters) and `offset`, the
+  place of the text in its box (#254). The focus is `focused` as for any node.
 - A node whose `starting` glide waits for its loading picture (ADR 0091, #224) has `"waits_for_picture": true`; it
   shows its `starting` values until the picture is ready or failed. `wait` does not answer meanwhile.
 - Popups are surfaces (the surfaces guide): `popup-N` with `kind`, `parent`, `position` and `grab` in the tree. A press
@@ -97,7 +103,7 @@ On a fake clock, `wait` moves the clock itself, so the same three lines show the
 ## Seeing an animation (`record`, ADR 0085, #186, #187)
 
 - `record {do?, frames?, for?, png?, ...the parameters of the action}` does the action and answers the frames of what it
-  shows. `do` is `click`, `key`, `pointer`, `scroll`, `state.set` or `window`; the other parameters are those of that
+  shows. `do` is `click`, `key`, `pointer`, `scroll`, `state.set`, `type` or `window`; the other parameters are those of that
   action, flat beside `do`: `record do=click surface=bar-DP-1 node=0/1`. Without `do` the motion that already runs is
   recorded.
 - `for=150ms` (or `for=2s`, or whole ms) records that long instead of until rest, more than 0 and at most 60 s, else `invalid`.
@@ -179,7 +185,7 @@ On a refused click (E0034), call `find` again and retry with the revision it rep
 `kachel mcp` serves the inspector to an MCP client over stdio. Each inspector method is a tool of the same name, with the
 same arguments; a `.` in a method's name is a `_` in its tool name: `state_get`, `clock_advance`, `reload_status`,
 `fake_log`. The tools are `tree`, `find`, `state_get`, `state_set`, `screenshot`, `click`, `pointer`, `scroll`,
-`key`, `clock_advance`, `wait`, `logs`, `reload`, `reload_status` and `fake_log`. A `screenshot` comes back as a PNG image.
+`key`, `type`, `clock_advance`, `wait`, `logs`, `reload`, `reload_status` and `fake_log`. A `screenshot` comes back as a PNG image.
 
 Two modes:
 

@@ -49,3 +49,46 @@ A search field, settings and the launcher of M13 need them.
 8. A key that the keyboard repeats is repeated by Kachel's own timer in `kachel-wayland` (`repeat.rs`), at the compositor's rate after
    its delay, and it stops on release, on focus loss and when the keyboard goes. A repeat reaches `on_key` and moves Tab, but neither
    clicks nor dismisses. Repeats are dropped while the program has not answered an earlier repeat or a Tab; a press is never dropped.
+
+### Settled in #254 (proposed by Claude, for review)
+1. Props: `text` and `on_change` are required. Then `on_submit`, `placeholder`, `autofocus`, `placeholder_color`
+   (default: the colour at 50 % alpha), `cursor_color` (default: the colour), the props of `Text` except `on_click` and
+   `on_drag`, and the box props. A field has no children. Its two colours glide and stand in blocks, as `bar_color` does
+   (#253).
+2. Size: one line of its font plus its padding. Width 200 px when nothing else gives one; never by its text.
+3. The text is cut to the content box and shifted by an own offset, the least way that keeps the cursor visible. The
+   cursor is a 1 px line of the height of the line. It does not blink, and it shows only while the field has the focus.
+4. The cursor and the offset are state of the render side, kept by node identity (also across a hot reload). The text is
+   the program's.
+5. An edit is applied on the render side, shown at once, and `on_change` gets the whole new text. The surface's further
+   keys wait for the answer (point 4 of "Settled in #251"). With the answer the field shows the program's text. The
+   cursor stays where the edit put it when the program took the text as it is. When it set another one that still ends
+   with what stood behind the cursor, the cursor stands before that; else it keeps its place, limited to the text and on
+   a cluster boundary. A panic in the handler counts as an answer. An edit that changes
+   nothing calls nothing. A program that sets another text without an edit gets the same cursor rule, and `on_change` is
+   not called.
+6. Keys the field takes before any `on_key`, its own too: a text without control characters and without Ctrl, Alt or
+   Super (Space too: it does not click); BackSpace and Delete (a cluster; with Ctrl a word); Left and Right (a cluster;
+   with Ctrl a word); Home and End, and their KP_ variants; Return and KP_Enter when there is an `on_submit`. These are
+   taken also when nothing can move. All others bubble as in ADR 0071: Tab, Escape, Up, Down, Page Up and Down, Enter
+   without `on_submit`, everything with Alt or Super, and unknown Ctrl keys. Shift with an arrow moves as without Shift
+   (until #255).
+7. Words are found with `unicode-segmentation`. Left goes to the start of the word before, Right to the end of the word
+   after.
+8. Focus: a field is always a stop of Tab unless `focusable = false`. A click focuses it either way and puts the cursor
+   at the nearest cluster boundary. `focused` holds for it whenever it has the focus. Tab into it puts the cursor at the
+   end. `autofocus`: a node that is new on the shown tree takes the focus, cursor at the end; of several new ones, the
+   first in tree order.
+9. Scene: `field: {text, placeholder, cursor, offset}`, with `cursor` counted in clusters.
+10. Right-to-left text is painted as `Text` paints it. The cursor in it is not promised. A line break in `text` is shown
+    as `Text` shows it.
+- A press on a field focuses it at the press and places the cursor. It never clicks or drags an ancestor.
+- A press while an edit is pending places the cursor at once, and the waiting keys go in there.
+- A field has no `on_click` and no `on_drag`. Repeats are dropped while an answer is pending; presses are not.
+- `autofocus`: only a node that is new counts. A hot reload that keeps the node does not count. One that comes back
+  while it was leaving counts as new.
+- Inspector `type`: one key press per grapheme cluster, each answered before the next. It refuses control characters,
+  and it is refused when the focus of the surface is no field. It stops when the focus leaves the field.
+- Dead keys are composed by smithay-client-toolkit (xkb compose). The compose table depends on the locale of the
+  process.
+- A field in a bar gets no keys on Wayland, because a bar has no keyboard focus.

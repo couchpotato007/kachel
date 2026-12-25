@@ -542,8 +542,12 @@ ADR 0099 to 0101, with the details in each; spec issue #246.
   The arrows (48 px), Page Up and Page Down (90 % of the visible part), Home and End scroll the innermost `Scroll` of the
   focus that can still move that way, when no `on_key` took the key and no Ctrl, Alt, Super or Shift is down. The
   inspector `key` replies `scrolled` as `scroll` does. A focus that Tab moves is scrolled into view; a click is not.
-- **Text.** `TextField` has one line; its text belongs to the program, which gets changes through `on_change`.
-- **Focus (ADR 0101, #251).** Tab and Shift+Tab move the focus over the elements with `focusable` (default: `on_click`), in the
+- **Text (ADR 0101, #254).** `TextField` is one line of text the user edits. Its text belongs to the program: `text` is shown, and
+  each edit comes out through `on_change` with the whole new text; the cursor and the offset are the render side's. A focused
+  field takes its keys before any `on_key` (letters, BackSpace, Delete, the arrows, Home, End, and Return with `on_submit`). A
+  press focuses it and places the cursor; `autofocus` gives the focus to a new field. The inspector `type` types into it.
+  Selection, copy and paste come in #255; the IME is not in M12.
+- **Focus (ADR 0101, #251).** Tab and Shift+Tab move the focus over the elements with `focusable` (default: `on_click`, and a `TextField`), in the
   order of the tree, and wrap. A key that no `on_key` takes moves it; Enter and Space click the focused element. A held key repeats
   at the compositor's rate. The modifier `focused` gives the look while the focus is shown. The inspector `key` takes `repeat`
   and replies `clicked` when Enter or Space clicked; the scene lists `focused` under `modifiers`.

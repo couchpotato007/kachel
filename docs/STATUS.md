@@ -205,7 +205,9 @@ Goldens `render/scroll`, `inspect/scroll`. The bar, the keys and the focus into 
 `Scroll` (`bar_width`, `bar_color`; the thumb is dragged with the pointer), the arrows, Page Up and Down, Home and End scroll
 when no `on_key` takes them, Tab scrolls the focus into view (ADR 0100 "Settled in #253", proposed by Claude). Measured with
 1,000 entries (ADR 0100): 23 ms a frame while scrolling. M12 leaves it at that; before a list of many hundred entries comes,
-that frame is to be profiled. Goldens `inspect/scroll` (bands E to G), `render/scroll`; the inspector `key` replies `scrolled`. Next: #254.
+that frame is to be profiled. Goldens `inspect/scroll` (bands E to G), `render/scroll`; the inspector `key` replies `scrolled`. #254 done: `TextField` (ADR 0101 "Settled in #254", proposed by Claude): one line of text
+the program owns, with its cursor, the keys it edits, click, Tab and `autofocus`; the inspector `type`; dead keys through xkb.
+The window demo in `examples/bar` has one. Goldens `render/text_field`, `inspect/text_field`, `inspect/sample_bar`. Next: #255.
 
 ## M1 and M2 done
 M2 "First bar" (spec issue #16, tickets #17–#32) is done and merged into `main` (PR #33, integration branch `m2-first-bar`;
