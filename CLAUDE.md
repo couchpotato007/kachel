@@ -22,12 +22,6 @@ the effort goes into services, i.e. the connections to niri, D-Bus, PipeWire, CL
 
 ## Development
 - Toolchain only via the flake: `nix develop -c cargo test` (the flake is created in the first M1 ticket).
-- **Resources:** the user's machine has 8 cores and 15 GB RAM. Only **one** cargo process at a time: never parallel builds,
-  never several implementer agents that each build, never `cargo` outside the devshell (it links with mold). The golden
-  cases run in parallel, one thread per core; the whole suite takes about 100 s. Prefer `cargo test -p <crate>`.
-- **Stay inside the working directory:** run cargo through `.agent-notes/dev.sh [-C WORKTREE] cargo ...` (untracked; it puts
-  `CARGO_HOME`, `CARGO_TARGET_DIR`, `TMPDIR` and `XDG_CACHE_HOME` under the checkout and holds a lock, so only one cargo runs).
-  Worktrees go to `.worktrees/`, work orders and notes to `.agent-notes/` (both untracked, listed in `.git/info/exclude`).
 - **Golden cases are cut by theme (ADR 0080):** new behaviour becomes an expectation in the fitting theme case (`expect`:
   `out.json #id bounds.x = 33`, `step:NAME #id painted.x = 164`), with an id on the node and a comment that names the
   behaviour. A new case only for a new theme, or when a process of its own is needed (a panic, a start error, other flags,
