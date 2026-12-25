@@ -32,9 +32,12 @@ of `examples/bar`: its `cmd` starts the shell, its `steps` file runs one request
   the focused node (or null for the surface root). An unknown modifier is `E0033`. In a `steps` file a line `key ARGS` is
   this method. `repeat=true` is a key the keyboard repeats while it is held: it moves the focus and reaches `on_key`, but
   does not click (Enter, Space) or dismiss (Escape). Tab moves the focus; Enter and Space click the focused element when it
-  has `on_click`, and the reply then has `clicked`, the path of that node (#251).
+  has `on_click`, and the reply then has `clicked`, the path of that node (#251). The reply has `scrolled` as `scroll` has
+  it (null when nothing moved): a key that scrolls a `Scroll`, or a Tab that scrolls a focus into view, names it (#253).
 - The scene marks the focused node with `"focused": true`; no other node carries the key. A node with a `focused` block lists it in its
   `modifiers`, with `active` while the focus is shown (after Tab, Enter or Space, not after a press).
+- The scene node of a `Scroll` has `scroll`: `axis` (`vertical` or `horizontal`), `offset`, `visible` and `content` in logical
+  px, and `bar`, the thumb as `{x, y, width, height}` in the coordinates of `painted`, or null when there is no bar (#253).
 - A node whose `starting` glide waits for its loading picture (ADR 0091, #224) has `"waits_for_picture": true`; it
   shows its `starting` values until the picture is ready or failed. `wait` does not answer meanwhile.
 - Popups are surfaces (the surfaces guide): `popup-N` with `kind`, `parent`, `position` and `grab` in the tree. A press

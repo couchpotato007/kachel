@@ -725,7 +725,7 @@ end
 | `Text` | `text: string` (required) | none |
 | `Row`, `Column` | `gap`, `justify`, `align`, `wrap` | any, in a line |
 | `Box` | as `Row` | any, in a column; `place`, `x` and `y` place one freely |
-| `Scroll` | as `Row`, `horizontal` | any, in a column or a row; it shows a part of them (`surfaces` guide) |
+| `Scroll` | as `Row`, `horizontal`, `bar_width`, `bar_color` | any, in a column or a row; it shows a part of them (`surfaces` guide) |
 | `Popup`, `Panel`, `Window` | the `surfaces` guide | any, a surface of its own |
 
 Every element takes these optional props: `on_click`, `on_hover`, `on_drag`, `on_key`, `on_load`, `id`, `focusable` (Tab
