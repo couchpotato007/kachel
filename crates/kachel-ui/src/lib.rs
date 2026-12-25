@@ -15,6 +15,7 @@ use serde_json::{json, Map, Value as Json};
 use style::{Computed, Place, State};
 use taffy::prelude::*;
 use taffy::Position as TaffyPosition;
+use unicode_segmentation::UnicodeSegmentation;
 
 pub use backend::{
     BackendEvent, Display, Headless, NoDisplay, PointerAction, PopupDesc, SurfaceBackend, SurfaceDesc, SurfaceId,
@@ -28,6 +29,7 @@ pub use tree::{StateError, Tree};
 
 mod backend;
 mod facts;
+mod field;
 mod fonts;
 mod frame_log;
 mod inspect;
@@ -40,6 +42,7 @@ pub use motion::reduced_from_env;
 mod paint;
 mod paint_nodes;
 pub use facts::{Fact, Facts};
+use field::Field;
 use fonts::Fonts;
 use layout::*;
 use look::Look;
@@ -122,6 +125,9 @@ pub enum Kind {
     /// `Scroll` (ADR 0100): its children lie in a column, or in a row when `horizontal`, and show only the part of them
     /// that its box holds; the offset is kept by the render tree (`Node::scroll`).
     Scroll { horizontal: bool },
+    /// `TextField` (ADR 0101, #254): one line of the program's `text`; `placeholder` shows while the text is empty.
+    /// With `autofocus` a new field takes the keyboard focus.
+    TextField { text: String, placeholder: String, autofocus: bool },
     /// `Popup` (#118): anchored to its parent element, with its children as its content. `offset` is in logical pixels.
     Popup { placement: Placement, align: Align, offset: f32 },
     /// `Panel` (#120): a surface of its own, placed on its output. `margin` is the gap to the anchored edges and
@@ -219,6 +225,8 @@ pub struct Node {
     pub(crate) exiting: bool,
     /// The part of a `Scroll` that its layout and offset give (ADR 0100); `None` for the other kinds.
     pub(crate) scroll: Option<Scrolled>,
+    /// The state of a `TextField` (ADR 0101, #254): its cursor and the offset of its text; `None` for the other kinds.
+    pub(crate) field: Option<Field>,
     /// The paint stack the motion shows while a stack runs (M6-07): its layers with their alphas; `None` paints the
     /// node's own
     /// stack.
@@ -238,6 +246,10 @@ impl Node {
     /// A node with its identity, its data and its children, and the state `layout` and the motion set later: a fresh
     /// node, as `Tree::nodes` makes it.
     pub(crate) fn new(ident: Arc<str>, data: Arc<NodeData>, children: Vec<Node>) -> Node {
+        let field = match &data.kind {
+            Kind::TextField { text, .. } => Some(Field::of(text)),
+            _ => None,
+        };
         Node {
             data,
             children,
@@ -256,6 +268,7 @@ impl Node {
             birth: tree::Birth::default(),
             exiting: false,
             scroll: None,
+            field,
             paint_shown: None,
             paint_run: None,
             effect_shown: None,
@@ -341,6 +354,8 @@ pub(crate) struct Handlers {
     pub(crate) dismiss: bool,
     /// `on_close`.
     pub(crate) close: bool,
+    /// `on_submit` of a `TextField` (ADR 0101, #254): Return in the field hands its text to it.
+    pub(crate) submit: bool,
     /// A stop of the keyboard focus (#251, ADR 0101): a built-in element with `focusable`, or without it and with
     /// `on_click`.
     /// Only `element_handlers` sets it; a component never is a stop.
@@ -357,17 +372,19 @@ pub(crate) fn handlers_of(props: &[(Rc<str>, Owned)]) -> Handlers {
         key: is_function("on_key"),
         dismiss: is_function("on_dismiss"),
         close: is_function("on_close"),
+        submit: is_function("on_submit"),
         stop: false,
     }
 }
 
-/// The handlers of a built-in element with the props `props` (#251): `stop` is `focusable` when the element sets it,
-/// else whether it has an `on_click`.
-pub(crate) fn element_handlers(props: &[(Rc<str>, Owned)]) -> Handlers {
+/// The handlers of a built-in element of `kind` with the props `props` (#251): `stop` is `focusable` when the element
+/// sets it, else whether it has an `on_click`, or it is a `TextField`, which is a stop of Tab unless it says otherwise
+/// (ADR 0101, point 8).
+pub(crate) fn element_handlers(kind: ElementKind, props: &[(Rc<str>, Owned)]) -> Handlers {
     let mut handlers = handlers_of(props);
     handlers.stop = match prop(props, "focusable") {
         Some(value) => value.words()[0] != 0,
-        None => handlers.click,
+        None => handlers.click || kind == ElementKind::TextField,
     };
     handlers
 }
@@ -396,6 +413,11 @@ const DEFAULT_APP_ID: &str = "kachel";
 fn builtin_kind(kind: ElementKind, props: &[(Rc<str>, Owned)]) -> Kind {
     match kind {
         ElementKind::Text => Kind::Text { text: text_prop(props, "text") },
+        ElementKind::TextField => Kind::TextField {
+            text: text_prop(props, "text"),
+            placeholder: text_prop(props, "placeholder"),
+            autofocus: bool_prop(props, "autofocus"),
+        },
         ElementKind::Row => Kind::Row,
         ElementKind::Column => Kind::Column,
         ElementKind::Box => Kind::Box,
@@ -577,6 +599,7 @@ pub(crate) fn kind_of(node: &Node) -> (String, bool) {
         Kind::Column => ("Column".to_string(), false),
         Kind::Box => ("Box".to_string(), false),
         Kind::Scroll { .. } => ("Scroll".to_string(), false),
+        Kind::TextField { .. } => ("TextField".to_string(), false),
         Kind::Popup { .. } => ("Popup".to_string(), false),
         Kind::Panel { .. } => ("Panel".to_string(), false),
         Kind::Window { .. } => ("Window".to_string(), false),
@@ -659,6 +682,12 @@ fn node_json(node: &Node, facts: &Facts) -> Json {
         "hovered": node.hovered,
         "pressed": node.pressed,
     });
+    // The state of a `TextField` (ADR 0101, #254): its text, placeholder, cursor (in clusters) and offset.
+    if let (Kind::TextField { placeholder, .. }, Some(field)) = (&node.data.kind, &node.field) {
+        let cursor = field.text.get(..field.cursor).map_or(0, |before| before.graphemes(true).count());
+        out["field"] =
+            json!({"text": &*field.text, "placeholder": placeholder, "cursor": cursor, "offset": field.offset});
+    }
     // A `starting` block is active while a run of kind `starting` runs on the node, an `exiting` block on a ghost
     // (#139).
     let starting = node.waiting || node.animations.iter().any(|a| a.kind == "starting");
@@ -849,8 +878,17 @@ fn computed_json(kind: &Kind, c: &Computed, inherited: &[&str], fonts: &Fonts) -
             out.insert(label.into(), json!(size));
         }
     }
-    if matches!(kind, Kind::Text { .. }) {
+    if matches!(kind, Kind::Text { .. } | Kind::TextField { .. }) {
         out.insert("color".into(), json!(style::hex(c.color)));
+    }
+    // The colours of a text field's placeholder and cursor, when the program sets them (#254).
+    if matches!(kind, Kind::TextField { .. }) {
+        if let Some(color) = c.placeholder_color {
+            out.insert("placeholder_color".into(), json!(style::hex(color)));
+        }
+        if let Some(color) = c.cursor_color {
+            out.insert("cursor_color".into(), json!(style::hex(color)));
+        }
     }
     // The bar of a scroll (#253): its width and colour, when the program sets them.
     if matches!(kind, Kind::Scroll { .. }) {
@@ -1198,5 +1236,24 @@ mod scroll_bar_tests {
         assert_eq!(bar_rect(BOX, scroll(0.0, 200.0, 200.5), false, 4.0), None);
         assert_eq!(bar_rect(BOX, scroll(0.0, 200.0, 400.0), false, 0.0), None);
         assert_eq!(bar_rect(BOX, scroll(0.0, 3.0, 400.0), false, 4.0), None);
+    }
+}
+
+#[cfg(test)]
+mod field_state_tests {
+    use super::*;
+
+    /// A new `TextField` has the state `cursor` 0 and offset 0; the other kinds have no state (ADR 0101, #254).
+    #[test]
+    fn a_text_field_starts_with_its_state_and_other_kinds_have_none() {
+        let data = |kind| NodeData { kind, look: Look::default(), id: None, handlers: Handlers::default() };
+        let field = Node::new(
+            Arc::from("0"),
+            Arc::new(data(Kind::TextField { text: String::new(), placeholder: String::new(), autofocus: false })),
+            Vec::new(),
+        );
+        assert_eq!(field.field, Some(Field::of("")));
+        let text = Node::new(Arc::from("0"), Arc::new(data(Kind::Text { text: String::new() })), Vec::new());
+        assert_eq!(text.field, None);
     }
 }

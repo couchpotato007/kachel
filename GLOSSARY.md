@@ -88,6 +88,7 @@
   fake, recordable.
 - **State**: a reactive mutable cell owned by a scope.
 - **Surface**: a Wayland surface of the shell (layer-shell bar or panel, popup, window, session-lock surface).
+- **TextField**: one line of text the user edits. Its text is the program's (`text`, `on_change`); its cursor and offset are the render side's (ADR 0101).
 - **Theme**: the colors a shell shows at a time, named by their use; written by the program, not a part of Kachel. Not a "palette", which
   is a collection of colors without a use.
 - **Wallpaper**: the picture shown behind all windows of an output, by the shell or by another program. Not the surface it is shown on.

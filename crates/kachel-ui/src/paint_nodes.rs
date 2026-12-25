@@ -64,6 +64,10 @@ fn paint_at(node: &Node, painter: &mut Painter, opacity: f32, rasters: &mut Rast
             Kind::Box | Kind::Row | Kind::Column | Kind::Scroll { .. } => {
                 paint_box(node, painter, &c, opacity, rasters)
             }
+            Kind::TextField { placeholder, .. } => {
+                paint_box(node, painter, &c, opacity, rasters);
+                paint_field(node, painter, &c, opacity, placeholder);
+            }
             Kind::Error { component, code, .. } => {
                 painter.rect(b.x, b.y, b.w, b.h, 0.0, scaled(ERROR_BACKGROUND, opacity));
                 centred_text(
@@ -100,6 +104,42 @@ fn paint_at(node: &Node, painter: &mut Painter, opacity: f32, rasters: &mut Rast
 const BAR_WIDTH: f32 = 4.0;
 /// The share of the text colour's alpha that the bar of a `Scroll` has when its style sets no colour (#253).
 const BAR_ALPHA: f32 = 0.4;
+
+/// The text of a `TextField` (ADR 0101, #254), painted after its box: the text its state shows (`Field::text`), inside
+/// its content box and clipped to it, moved left by its offset, or the placeholder at the start while the text is
+/// empty; then the cursor when the field has the focus. The cursor's last place is the content box's end less its
+/// width, so that the clip does not cut it.
+fn paint_field(node: &Node, painter: &mut Painter, c: &Computed, opacity: f32, placeholder: &str) {
+    let b = node.painted;
+    let s = node.paint_scale;
+    let field = node.field.clone().unwrap_or_default();
+    let text: &str = &field.text;
+    let (x, y) = (b.x + c.padding[3] * s, b.y + c.padding[0] * s);
+    let w = (b.w - (c.padding[1] + c.padding[3]) * s).max(0.0);
+    let h = (b.h - (c.padding[0] + c.padding[2]) * s).max(0.0);
+    let face = node.data.look.fonts.face(c.font, c.font_weight);
+    let system = node.data.look.fonts.system();
+    let size = c.text_size * s;
+    painter.begin_clip([x, y, w, h]);
+    if text.is_empty() {
+        // The placeholder defaults to the text colour at half its alpha.
+        let [r, g, bl, a] = c.color;
+        let default = [r, g, bl, (f32::from(a) * 0.5).round() as u8];
+        let color = c.placeholder_color.unwrap_or(default);
+        painter.text_in(face, system, placeholder, x, y, size, c.font_weight, scaled(color, opacity), None);
+    } else {
+        let shift = field.offset * s;
+        painter.text_in(face, system, text, x - shift, y, size, c.font_weight, scaled(c.color, opacity), None);
+    }
+    if node.focused {
+        let stops = painter.caret_stops(face, system, text, size, c.font_weight);
+        let at = stops.iter().find(|(byte, _)| *byte == field.cursor).or(stops.last()).map_or(0.0, |&(_, at)| at);
+        let cursor_x = (x + at - field.offset * s).min(x + w - s);
+        let color = c.cursor_color.unwrap_or(c.color);
+        painter.rect(cursor_x, y, s, kachel_render::line_height(size), 0.0, scaled(color, opacity));
+    }
+    painter.end_clip();
+}
 
 /// The bar of a `Scroll` (ADR 0100, #253): its thumb, drawn with its colour and the opacity of the node, at the place
 /// `bar_rect` gives. Nothing when there is no bar (`bar_width` 0 or nothing to scroll).
@@ -501,6 +541,69 @@ mod tests {
             panic!("one image is recorded: {commands:?}");
         };
         assert_eq!((*slice, *slice * *unit), (4.0, 2.0));
+    }
+
+    /// A focused `TextField` draws its caret: a 1 px line of the line's height, at the place of its cursor in the text and
+    /// in its colour (ADR 0101, #254). Without the focus there is none.
+    #[test]
+    fn a_focused_text_field_draws_its_caret_at_the_cursor() {
+        let field = |focused: bool| {
+            let data = Arc::new(NodeData {
+                kind: Kind::TextField { text: "ab".into(), placeholder: String::new(), autofocus: false },
+                look: Look::default(),
+                id: None,
+                handlers: Handlers::default(),
+            });
+            let mut node = Node::new(Arc::from("0"), data, Vec::new());
+            node.bounds = Bounds { x: 10.0, y: 20.0, w: 200.0, h: 30.0 };
+            node.painted = node.bounds;
+            let computed = Computed { text_size: 16.0, padding: [5.0; 4], color: RED, ..style::NONE };
+            node.folded = Some(style::Folded { computed, inherited: Vec::new(), inherit: style::Inherit::default() });
+            node.field = Some(Field { text: "ab".into(), cursor: 2, offset: 0.0, pending: false });
+            node.focused = focused;
+            node
+        };
+        let carets = |commands: &[Command]| -> Vec<[f32; 4]> {
+            commands
+                .iter()
+                .filter_map(|c| match c {
+                    Command::Rect { rect, color, .. } if rect[2] == 1.0 && *color == RED => Some(*rect),
+                    _ => None,
+                })
+                .collect()
+        };
+        assert!(carets(&painted(&field(false)).commands).is_empty(), "no focus, no caret");
+        let width = kachel_render::text_size(&mut kachel_render::font_system(), "ab", 16.0, 400).0;
+        assert_eq!(carets(&painted(&field(true)).commands), vec![[15.0 + width, 25.0, 1.0, 20.0]]);
+    }
+
+    /// A `TextField` paints the text its state shows, not the program's text: the caret is at the place of the cursor
+    /// in the shown text (ADR 0101, points 4 and 5, #254).
+    #[test]
+    fn a_text_field_paints_the_text_its_state_shows() {
+        let data = Arc::new(NodeData {
+            kind: Kind::TextField { text: "ab".into(), placeholder: String::new(), autofocus: false },
+            look: Look::default(),
+            id: None,
+            handlers: Handlers::default(),
+        });
+        let mut node = Node::new(Arc::from("0"), data, Vec::new());
+        node.bounds = Bounds { x: 10.0, y: 20.0, w: 200.0, h: 30.0 };
+        node.painted = node.bounds;
+        let computed = Computed { text_size: 16.0, padding: [5.0; 4], color: RED, ..style::NONE };
+        node.folded = Some(style::Folded { computed, inherited: Vec::new(), inherit: style::Inherit::default() });
+        node.field = Some(Field { text: "abc".into(), cursor: 3, offset: 0.0, pending: true });
+        node.focused = true;
+        let carets: Vec<[f32; 4]> = painted(&node)
+            .commands
+            .iter()
+            .filter_map(|c| match c {
+                Command::Rect { rect, color, .. } if rect[2] == 1.0 && *color == RED => Some(*rect),
+                _ => None,
+            })
+            .collect();
+        let width = kachel_render::text_size(&mut kachel_render::font_system(), "abc", 16.0, 400).0;
+        assert_eq!(carets, vec![[15.0 + width, 25.0, 1.0, 20.0]], "the caret is at the end of the shown text");
     }
 
     /// An image takes the opacity of its ancestors, as the other paints do.

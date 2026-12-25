@@ -10,6 +10,8 @@ kachel-ir = { path = "../kachel-ir" }
 kachel-image = { path = "../kachel-image" }
 kachel-font = { path = "../kachel-font" }
 kachel-render = { path = "../kachel-render" }
+# The grapheme clusters of a `TextField`: its scene counts its cursor in them (ADR 0101, #254).
+unicode-segmentation = "1.14"
 kachel-shader = { path = "../kachel-shader" }
 niri-ipc = "26.4"
 serde_json = { version = "1", features = ["preserve_order"] }

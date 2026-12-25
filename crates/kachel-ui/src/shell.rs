@@ -685,6 +685,12 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             }
             Action::Dismiss(node) => drop(self.run_prop(bar, &node, "on_dismiss", |_| Vec::new())?),
             Action::Close(node) => drop(self.run_prop(bar, &node, "on_close", |_| Vec::new())?),
+            Action::Edit { node, text } => {
+                self.run_prop(bar, &node, "on_change", |_| vec![owned_str(&text)])?;
+            }
+            Action::Submit { node, text } => {
+                self.run_prop(bar, &node, "on_submit", |_| vec![owned_str(&text)])?;
+            }
             Action::Key { press, nodes, dismiss, click, waits } => {
                 for node in nodes {
                     let taken = self.run_prop(bar, &node, "on_key", |_| vec![key_record(&press)])?;

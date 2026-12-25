@@ -11,6 +11,7 @@ use cosmic_text::{
 
 use kachel_image::{Fit, Picture};
 use kachel_shader::{Compiled, ParamTy};
+use unicode_segmentation::UnicodeSegmentation;
 
 use crate::{bundled_coverage, typeface, FONT_FAMILY};
 
@@ -128,6 +129,69 @@ pub fn text_size_pieces(fs: &mut FontSystem, faces: &Pieces, text: &str, size: f
     buffer.shape_until_scroll(false);
     let width = buffer.layout_runs().map(|run| run.line_w).fold(0.0_f32, f32::max);
     (width, line_height(size))
+}
+
+/// The caret stops of `text` in the face and system given (ADR 0101, #254): the pieces are those of `text_faces`, and
+/// the stops are those of `caret_stops`. The layout and the painter of a text field both use it.
+pub fn caret_stops_in(
+    fs: &mut FontSystem,
+    face: Option<&kachel_font::Face>,
+    system: &kachel_font::System,
+    text: &str,
+    size: f32,
+    weight: i64,
+) -> Vec<(usize, f32)> {
+    let faces = text_faces(fs, text, face, weight, system);
+    caret_stops(fs, &faces, text, size, weight)
+}
+
+/// The caret stops of `text` in its pieces (ADR 0101, #254): for every boundary of a grapheme cluster, from byte 0 to
+/// the end, the x in logical pixels from the start of the line. It is shaped as `text_size_pieces` shapes it. A glyph
+/// that covers several clusters (a ligature) is divided evenly among them. The last stop is the width of the line.
+pub fn caret_stops(fs: &mut FontSystem, faces: &Pieces, text: &str, size: f32, weight: i64) -> Vec<(usize, f32)> {
+    let size = size.max(MIN_TEXT_SIZE);
+    let mut boundaries: Vec<usize> = text.grapheme_indices(true).map(|(at, _)| at).collect();
+    boundaries.push(text.len());
+    let mut buffer = Buffer::new(fs, Metrics::new(size, line_height(size)));
+    let mut buffer = buffer.borrow_with(fs);
+    buffer.set_size(None, None);
+    buffer.set_wrap(Wrap::None);
+    set_pieces(&mut buffer, text, faces, weight);
+    buffer.shape_until_scroll(false);
+    let mut xs: Vec<Option<f32>> = vec![None; boundaries.len()];
+    let mut width = 0.0_f32;
+    for run in buffer.layout_runs() {
+        width = width.max(run.line_w);
+        for glyph in run.glyphs {
+            // Its start and end are at its edges, the boundaries between them evenly inside. The glyphs of one cluster may
+            // each cover a part of it: the end belongs to the last one, and it may cover no boundary at all.
+            let first = boundaries.partition_point(|&at| at <= glyph.start);
+            let end = boundaries.partition_point(|&at| at < glyph.end);
+            if first > 0 && boundaries[first - 1] == glyph.start {
+                xs[first - 1].get_or_insert(glyph.x);
+            }
+            let parts = (end - first + 1) as f32;
+            for i in first..end {
+                xs[i].get_or_insert(glyph.x + glyph.w * ((i - first + 1) as f32 / parts));
+            }
+            if boundaries.get(end) == Some(&glyph.end) {
+                xs[end] = Some(glyph.x + glyph.w);
+            }
+        }
+    }
+    let mut last = 0.0_f32;
+    let mut stops: Vec<(usize, f32)> = boundaries
+        .iter()
+        .zip(xs)
+        .map(|(&at, x)| {
+            last = x.unwrap_or(last);
+            (at, last)
+        })
+        .collect();
+    if let Some(end) = stops.last_mut() {
+        end.1 = width;
+    }
+    stops
 }
 
 /// The most entries a `Measure` keeps; when it is full, the cache is cleared (ADR 0064).
@@ -610,6 +674,18 @@ impl<'a> Painter<'a> {
         }
         let faces = text_faces(self.fs, text, face, weight, system);
         self.list.commands.push(Command::Text { text: text.to_string(), x, y, size, weight, color, faces, width });
+    }
+
+    /// The caret stops of `text` in the face and system given, as `caret_stops_in` gives them (ADR 0101, #254).
+    pub fn caret_stops(
+        &mut self,
+        face: Option<&kachel_font::Face>,
+        system: &kachel_font::System,
+        text: &str,
+        size: f32,
+        weight: i64,
+    ) -> Vec<(usize, f32)> {
+        caret_stops_in(self.fs, face, system, text, size, weight)
     }
 
     /// The width and height of one line of `text` at `size` and a font weight, in logical pixels (as `text_size`).
@@ -1617,5 +1693,63 @@ mod clip_tests {
         painter.shader([5.0, 5.0, 5.0, 5.0], 0.0, time, &[], 1.0, 0.0, [0.0, 0.0]);
         painter.end_clip();
         assert!(painter.finish().draws_time(), "a shader in sight does");
+    }
+}
+
+#[cfg(test)]
+mod caret_tests {
+    use super::*;
+    use crate::font_system;
+
+    /// The stops of `text` in the bundled font at size 16, weight 400.
+    fn stops(text: &str) -> Vec<(usize, f32)> {
+        let mut fs = font_system();
+        caret_stops(&mut fs, &single(text, None), text, 16.0, 400)
+    }
+
+    /// The stops rise from byte 0 to the end, one per grapheme boundary; the last is the width of the text (ADR 0101).
+    #[test]
+    fn letters_have_a_stop_at_each_boundary_and_the_last_is_the_width() {
+        let mut fs = font_system();
+        let width = text_size_pieces(&mut fs, &single("abc", None), "abc", 16.0, 400).0;
+        let got = stops("abc");
+        assert_eq!(got.iter().map(|(at, _)| *at).collect::<Vec<_>>(), vec![0, 1, 2, 3]);
+        assert_eq!(got[0].1, 0.0);
+        assert!(got[1].1 > 0.0 && got[1].1 < got[2].1 && got[2].1 < width, "rising: {got:?}");
+        assert_eq!(got[3].1, width);
+    }
+
+    /// A letter and a combining accent are one cluster: two stops, at byte 0 and at the end.
+    #[test]
+    fn a_combining_mark_is_part_of_its_letter() {
+        let text = "e\u{301}";
+        let got = stops(text);
+        assert_eq!(got.iter().map(|(at, _)| *at).collect::<Vec<_>>(), vec![0, text.len()]);
+        assert_eq!(got[0].1, 0.0);
+        assert!(got[1].1 > 0.0);
+    }
+
+    /// A family emoji joined by zero-width joiners is one cluster, however many people it shows.
+    #[test]
+    fn a_zwj_sequence_is_one_cluster() {
+        let text = "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}";
+        let got = stops(text);
+        assert_eq!(got.iter().map(|(at, _)| *at).collect::<Vec<_>>(), vec![0, text.len()]);
+    }
+
+    /// The stop after a cluster drawn with several glyphs is behind the last of them, also when more text follows.
+    #[test]
+    fn the_stop_after_a_cluster_of_several_glyphs_is_behind_all_of_them() {
+        let family = "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}";
+        let width = text_size_pieces(&mut font_system(), &single(family, None), family, 16.0, 400).0;
+        let got = stops(&format!("{family}a"));
+        assert_eq!(got[1].0, family.len());
+        assert!((got[1].1 - width).abs() < 0.01, "the stop is at {}, the cluster is {width} px wide", got[1].1);
+    }
+
+    /// The empty text has the one stop at 0.
+    #[test]
+    fn the_empty_text_has_one_stop_at_zero() {
+        assert_eq!(stops(""), vec![(0, 0.0)]);
     }
 }

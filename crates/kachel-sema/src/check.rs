@@ -2623,6 +2623,7 @@ impl<'a> Checker<'a> {
                     "Column" => Some(ElementRef::Column),
                     "Box" => Some(ElementRef::Box),
                     "Scroll" => Some(ElementRef::Scroll),
+                    "TextField" => Some(ElementRef::TextField),
                     "Popup" => Some(ElementRef::Popup),
                     "Panel" => Some(ElementRef::Panel),
                     "Window" => Some(ElementRef::Window),
@@ -2672,7 +2673,7 @@ impl<'a> Checker<'a> {
             }
             Some(builtin) => {
                 let rule = match builtin {
-                    ElementRef::Text | ElementRef::Component(_) => ChildRule::Refused,
+                    ElementRef::Text | ElementRef::TextField | ElementRef::Component(_) => ChildRule::Refused,
                     _ => ChildRule::Allowed,
                 };
                 (self.builtin_props(builtin), rule)
@@ -3240,6 +3241,7 @@ impl<'a> Checker<'a> {
                     PropTy::Handler => Ty::Fn(Vec::new(), Box::new(Ty::Unit)),
                     PropTy::KeyHandler => Ty::Fn(vec![elements::key_record_ty()], Box::new(Ty::Bool)),
                     PropTy::HoverHandler => Ty::Fn(vec![Ty::Bool], Box::new(Ty::Unit)),
+                    PropTy::TextHandler => Ty::Fn(vec![Ty::Str], Box::new(Ty::Unit)),
                     PropTy::DragHandler => {
                         let en = self.prelude_enum("Drag").expect("the prelude declares `Drag`");
                         let phase = Ty::Enum { id: en.global, name: en.name.clone(), args: Vec::new() };
@@ -3303,8 +3305,10 @@ impl<'a> Checker<'a> {
         let ExprKind::Element { qual: None, name, entries } = &child.kind else {
             return;
         };
-        let builtin =
-            matches!(name.name.as_str(), "Text" | "Row" | "Column" | "Box" | "Scroll" | "Popup" | "Panel" | "Window");
+        let builtin = matches!(
+            name.name.as_str(),
+            "Text" | "TextField" | "Row" | "Column" | "Box" | "Scroll" | "Popup" | "Panel" | "Window"
+        );
         if !builtin || self.top_in(self.cur_file, &name.name).is_some() {
             return;
         }

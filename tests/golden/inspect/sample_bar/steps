@@ -74,6 +74,10 @@ win_click: inspect --socket {socket} click surface=bar-DP-1 node=#window-demo
 win_settle: settle
 win_resize: inspect --socket {socket} window surface=window-1 action=resize width=500 height=300
 win_tree: inspect --socket {socket} --json tree surface=window-1
+# The text field of the window (ADR 0101, #254) has the focus from its appearance: `Jörg` is typed into it, one key press per cluster,
+# and its greeting follows the name.
+type_name: inspect --socket {socket} --json type surface=window-1 text=Jörg
+name_tree: inspect --socket {socket} --json tree surface=window-1
 win_close: inspect --socket {socket} --json window surface=window-1 action=close
 win_gone: settle
 win_gone_tree: inspect --socket {socket} --json tree

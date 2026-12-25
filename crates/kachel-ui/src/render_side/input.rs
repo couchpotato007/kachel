@@ -6,10 +6,11 @@ use std::sync::Arc;
 
 use super::{DefaultKey, Open, PendingKey, RenderSide, SurfaceKind};
 use crate::backend::{PointerAction, SurfaceBackend, SurfaceId};
+use crate::field::{self, field_key, FieldKey};
 use crate::message::{Action, BarId, DragPhase, Event, Input, InputDone, KeyPress, NodeRef, Point, ToProgram};
 use crate::render_tree::{
-    chain, contains, cut_off_on_way, focus_at, focus_from, has, hit, next_stop, node_at, path_of_ident, pointed_at,
-    pressed_at, restyles, root_element, scroll_key, thumb_at, Pointer, ScrollKey,
+    chain, contains, cut_off_on_way, field_at, focus_at, focus_from, has, hit, next_stop, node_at, path_of_ident,
+    pointed_at, pressed_at, restyles, root_element, scroll_key, thumb_at, Pointer, ScrollKey,
 };
 use crate::tree::Birth;
 use crate::{bar_offset, node_id, Kind, Node};
@@ -35,10 +36,12 @@ pub(super) struct Drag {
 impl Drag {
     /// The press at (x, y): on the topmost node there, or its nearest ancestor, that has an `on_drag`.
     fn press(root: &Node, (x, y): (f32, f32)) -> Option<Drag> {
+        // A field takes the press, so no node above it gets a drag (ADR 0101, #254).
         let node = pointed_at(root, x, y)
             .iter()
             .rev()
             .filter_map(|path| node_at(root, path))
+            .take_while(|node| !matches!(node.data.kind, Kind::TextField { .. }))
             .find(|node| !node.exiting && node.data.handlers.drag)?;
         Some(Drag {
             ident: Arc::clone(&node.ident),
@@ -344,6 +347,11 @@ impl<B: SurfaceBackend> RenderSide<B> {
             }
             _ => {}
         }
+        // A press on a field focuses it and places its cursor at the press, before the release (ADR 0101, #254).
+        let field_press = match (action, pointer.at) {
+            (PointerAction::Down, Some((x, y))) if open.bar_drag.is_none() => field_at(root, x, y, &mut self.fonts),
+            _ => None,
+        };
         let restyle = restyles(root, "0", &before, &pointer);
         // The hovers come before the drag or the click that the same action makes.
         let mut actions = hovers(root, &before.hovered, &pointer.hovered);
@@ -357,6 +365,10 @@ impl<B: SurfaceBackend> RenderSide<B> {
         let bar = open.bar;
         if let Some(focus) = focus {
             self.set_focus(index, focus);
+        }
+        if let Some((ident, cursor)) = field_press {
+            self.set_focus(index, Some(Arc::clone(&ident)));
+            self.open[index].view.set_field_cursor(&ident, cursor);
         }
         let view = &mut self.open[index].view;
         // A move of the pointer draws a shader that reads it again, without the program (M7-07, ADR 0079).
@@ -462,24 +474,35 @@ impl<B: SurfaceBackend> RenderSide<B> {
         }
         let open = &self.open[index];
         let root = open.view.root().ok_or(NO_FRAME)?;
-        let (path, focus) = match point {
+        // On a field the click places its cursor where a press there would (ADR 0101, #254): at the centre of the box for
+        // a node, at the point for a point.
+        let (path, focus, placed) = match point {
             Point::Node(path) => {
                 let path = path_in(root, &path)?.0;
                 let focus = focus_from(root, &path);
-                (Some(path), focus)
+                let placed =
+                    node_at(root, &path).filter(|node| matches!(node.data.kind, Kind::TextField { .. })).map(|node| {
+                        let b = node.painted;
+                        (Arc::clone(&node.ident), field::cursor_at(node, b.x + b.w / 2.0, &mut self.fonts))
+                    });
+                (Some(path), focus, placed)
             }
             Point::At(x, y) => {
                 let mut found = None;
                 hit(root, "0", x, y, &mut found);
-                (found, focus_at(root, x, y))
+                (found, focus_at(root, x, y), field_at(root, x, y, &mut self.fonts))
             }
-            Point::Last => (None, None),
+            Point::Last => (None, None, None),
         };
         let node = path.and_then(|path| {
             node_at(root, &path).filter(|node| node.data.handlers.click).map(|node| named(node, &path))
         });
         let bar = open.bar;
         self.set_focus(index, focus);
+        if let Some((ident, cursor)) = placed {
+            self.set_focus(index, Some(Arc::clone(&ident)));
+            self.open[index].view.set_field_cursor(&ident, cursor);
+        }
         self.set_focus_shown(index, false);
         let clicked = node.as_ref().map(|node| node.path.clone());
         if let Some(node) = node {
@@ -503,8 +526,15 @@ impl<B: SurfaceBackend> RenderSide<B> {
         let focused = self.focused_path(index);
         let root = self.open[index].view.root()?;
         let moved = next_stop(root, focused.as_deref(), back);
-        let ident = moved.as_ref().and_then(|path| node_at(root, path)).map(|node| Arc::clone(&node.ident));
-        if let Some(ident) = ident {
+        let target = moved
+            .as_ref()
+            .and_then(|path| node_at(root, path))
+            .map(|node| (Arc::clone(&node.ident), matches!(node.data.kind, Kind::TextField { .. })));
+        if let Some((ident, is_field)) = target {
+            if is_field {
+                // A Tab into a `TextField` puts its cursor at the end (ADR 0101, point 8).
+                self.open[index].view.field_to_end(&ident);
+            }
             self.set_focus(index, Some(ident));
             self.set_focus_shown(index, true);
         }
@@ -533,6 +563,13 @@ impl<B: SurfaceBackend> RenderSide<B> {
         }
         self.open[index].answered = None;
         let focused = self.focused_path(index);
+        // A focused `TextField` takes the keys it edits before any `on_key` (ADR 0101, point 6).
+        let field = self
+            .focused_field(index, focused.as_deref())
+            .and_then(|(node, ident, submits)| field_key(&press, submits).map(|key| (node, ident, key)));
+        if let Some((node, ident, key)) = field {
+            return Ok(self.take_field_key(index, focused, node, ident, key, press.repeat));
+        }
         let open = &self.open[index];
         let root = open.view.root().ok_or(NO_FRAME)?;
         let start = focused.clone().unwrap_or_else(|| root_element(root));
@@ -599,6 +636,56 @@ impl<B: SurfaceBackend> RenderSide<B> {
             self.set_focus_shown(index, true);
         }
         Ok(InputDone { focused, escape, ..InputDone::default() })
+    }
+
+    /// The `TextField` at `path` of the open surface at `index`, when it is not leaving: its node, its identity and
+    /// whether it has an `on_submit` (ADR 0101, point 6).
+    fn focused_field(&self, index: usize, path: Option<&str>) -> Option<(NodeRef, Arc<str>, bool)> {
+        let path = path?;
+        let root = self.open[index].view.root()?;
+        let node = node_at(root, path)?;
+        if node.exiting || !matches!(node.data.kind, Kind::TextField { .. }) {
+            return None;
+        }
+        Some((named(node, path), Arc::clone(&node.ident), node.data.handlers.submit))
+    }
+
+    /// The focused `TextField` of the open surface at `index` takes `key` (ADR 0101, points 5 and 6). An edit that
+    /// changes the text is shown at once and sent as `Action::Edit`, a submit as `Action::Submit`; both wait for the
+    /// answer, and the keys behind them wait too. A cursor move, or an edit that changes nothing, is the field's own:
+    /// nothing is sent.
+    fn take_field_key(
+        &mut self,
+        index: usize,
+        focused: Option<String>,
+        node: NodeRef,
+        ident: Arc<str>,
+        key: FieldKey,
+        repeat: bool,
+    ) -> InputDone {
+        let taken = Some(node.path.clone());
+        let bar = self.open[index].bar;
+        let action = match key {
+            FieldKey::Edit(edit) => {
+                let Some((changed, text)) = self.open[index].view.edit_field(&ident, &edit) else {
+                    return InputDone { focused, taken, ..InputDone::default() };
+                };
+                if !changed {
+                    return InputDone { focused, taken, ..InputDone::default() };
+                }
+                Action::Edit { node, text: text.to_string() }
+            }
+            FieldKey::Submit => {
+                let text = self.open[index].view.field(&ident).map(|field| field.text.to_string()).unwrap_or_default();
+                Action::Submit { node, text }
+            }
+        };
+        let number = self.send(bar, action);
+        self.open[index].pending = Some(PendingKey { number, default: DefaultKey::Field(ident) });
+        if repeat {
+            self.open[index].repeating = Some(number);
+        }
+        InputDone { focused, waits: true, taken, ..InputDone::default() }
     }
 
     /// Scrolls the `Scroll` that takes `key` from the focus of the open surface at `index` by the step of the key

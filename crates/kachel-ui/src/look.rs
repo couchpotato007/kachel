@@ -96,6 +96,8 @@ const LABELS: &[&str] = &[
     "radius",
     "bar_width",
     "bar_color",
+    "placeholder_color",
+    "cursor_color",
     "size",
     "weight",
     "font",
@@ -312,6 +314,7 @@ mod tests {
             ElementRef::Window,
             ElementRef::Text,
             ElementRef::Scroll,
+            ElementRef::TextField,
         ]
         .into_iter()
         .flat_map(|element| element_props(element).iter().map(|spec| spec.name))

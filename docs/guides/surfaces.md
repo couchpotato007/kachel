@@ -160,8 +160,9 @@ end
   surface root when there is none. A key starts at the focused node and bubbles up through its ancestors, and each
   `on_key` on the way is called until one returns `true`. With nothing focused a key starts at the surface's root element.
 - A panic in a handler stops the bubble and undoes its state writes, as a click does. A leaving node gets no key.
-- There is no text field and no IME. Tab moves the focus (see Focus below), and the arrows, Page Up and Down, Home and End
-  scroll a `Scroll` (see Scrolling). `kachel inspect key` sends a key headless (see the inspector guide).
+- There is no IME. A focused `TextField` takes the keys it edits before any `on_key` (see Text fields). Tab moves the focus
+  (see Focus below), and the arrows, Page Up and Down, Home and End scroll a `Scroll` (see Scrolling). `kachel inspect key`
+  sends a key headless (see the inspector guide).
 - Keys on Wayland need keyboard focus, which the compositor gives (#116, ADR 0032 amendment). A bar never has it, so its
   `on_key` gets no keys there. A panel has it by its `keyboard` mode: `Exclusive` at once while open, `OnDemand` after a
   click into it, `Never` not at all. A popup has no keyboard focus of its own: a key of its parent goes to the popup that
@@ -172,8 +173,8 @@ end
 ## Focus
 
 Tab and Shift+Tab move the focus from one element to the next or the previous one of the surface, in the order of the tree,
-and wrap around. They stop at every element with `on_click`; `focusable = false` takes one out, and `focusable = true` puts
-one without `on_click` in. A key goes to the `on_key` handlers first. When none takes it, Tab moves the focus, and Enter or
+and wrap around. They stop at every element with `on_click` and at every `TextField`; `focusable = false` takes one out, and
+`focusable = true` puts one without `on_click` in. A key goes to the `on_key` handlers first. When none takes it, Tab moves the focus, and Enter or
 Space clicks the focused element when it has `on_click`. The block `focused = { ... }` gives the look while the focus is shown: it is shown
 after Tab, Enter or Space, and a press with the pointer hides it.
 
@@ -187,6 +188,48 @@ component Form()
   }
 end
 ```
+
+## Text fields
+
+A `TextField` is one line of text that the user edits. The text belongs to the program: `text` is what it shows, and each
+edit comes out through `on_change` as the whole new text, so the program keeps it, limits it or sets it again. The cursor
+and the offset of the text are kept by the render side (ADR 0101, #254).
+
+```kachel check
+component Search()
+  state query = ""
+  state submitted = ""
+  Column {
+    padding = 8px, gap = 8px,
+    TextField {
+      id = "search", text = query, placeholder = "Search", width = 200px, autofocus = true,
+      on_change = fn(t) query = t end,
+      on_submit = fn(t) submitted = t end,
+    },
+    Text { text = "submitted: {submitted}" },
+  }
+end
+```
+
+- The keys a focused field takes come before any `on_key`, its own too: text (without Ctrl, Alt or Super), BackSpace and
+  Delete, Left and Right, Home and End; with Ctrl, BackSpace, Delete, Left and Right work by word. Return goes to `on_submit`
+  when there is one. The others bubble as for any element: Escape, Up, Down, Page Up and Down, Tab, a Return without
+  `on_submit`, keys with Alt or Super, and unknown Ctrl keys. So the Escape of a window still closes it.
+- Each edit is shown at once and answered by `on_change`; the keys that follow wait for the answer, so no edit is lost. When the
+  program sets another text, the field shows it. The cursor stays before the text that stood behind it when the new text still
+  ends with that; else it keeps its place, or goes to the end of a shorter text.
+- A press on a field focuses it and puts the cursor at the nearest place in the text. It never clicks the element above it. Tab
+  moves the focus into a field with the cursor at the end, and a field is a stop of Tab unless `focusable = false`.
+- `autofocus = true` gives the focus to a field that appears new in the shown tree, with the cursor at the end. A hot reload
+  that keeps the field does not count as new. Of several new fields, the first in tree order gets it.
+- `placeholder` shows while the text is empty, in `placeholder_color` (default: `color` at half its alpha). `cursor_color` is the
+  colour of the cursor (default: `color`). The cursor is a 1 px line; it does not blink, and it shows only while the field has
+  the focus. `focused = { ... }` gives the look while the focus shows, as for other elements.
+- A field is one line of its font plus its padding, 200 px wide when nothing else gives a width. A longer text is cut at the
+  padding, with no ellipsis; the field moves the text so that the cursor stays in view.
+- Dead keys are composed by xkb; the compose table depends on the locale of the process.
+- A field in a bar gets no keys on Wayland, as an `on_key` in a bar does not (see Keyboard above).
+- Selection, copy and paste come with #255. The inspector types a text into the focused field (the inspector guide).
 
 ## Scrolling
 

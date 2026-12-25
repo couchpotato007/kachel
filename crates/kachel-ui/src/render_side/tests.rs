@@ -2842,7 +2842,7 @@ fn with_tab_program(program: &str, check: impl FnOnce(&mut Shell<'_, '_, Headles
 }
 
 /// One turn of the loop, as `run` takes it: the trees are settled and committed, then the frame and the messages.
-fn turn(shell: &mut Shell<'_, '_, Headless>) {
+fn turn<B: SurfaceBackend>(shell: &mut Shell<'_, '_, B>) {
     shell.settle_and_commit();
     shell.frame();
 }
@@ -4384,4 +4384,673 @@ fn node_with_ident<'n>(node: &'n Node, id: &str) -> Option<&'n Node> {
         return Some(node);
     }
     node.children.iter().find_map(|child| node_with_ident(child, id))
+}
+
+/// A `TextField` of the test programs (ADR 0101, #254): `on_change` appends the text it gets to `log` and runs
+/// `change`, `on_submit` appends the submitted text to `log` and empties `seen`. `seen` and `log` are the two Texts of
+/// the bar, in that order.
+fn field_program(change: &str) -> String {
+    r#"import "kachel/shell"
+import "std/str"
+
+component Bar({output})
+  state seen = ""
+  state log = ""
+  Column {
+    TextField { id = "field", text = seen,
+      on_change = fn(t)
+        log = "{log}{t}|"
+        @CHANGE@
+      end,
+      on_submit = fn(t)
+        log = "{log}submit:{t}|"
+        seen = ""
+      end },
+    Text { text = seen },
+    Text { text = log },
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 60px}, Bar {output = o.name}) end)
+end
+"#
+    .replace("@CHANGE@", change)
+}
+
+/// The upper-casing program: each edit is answered with its upper case.
+fn upper_program() -> String {
+    field_program("seen = str.upper(t)")
+}
+
+/// The text of the focused `TextField` of the first surface as the render side shows it.
+fn field_text(shell: &Shell<'_, '_, Headless>) -> String {
+    let view = &shell.render.open[0].view;
+    let ident = view.focus().expect("a field has the focus");
+    view.field(ident).expect("the focused field has a state").text.to_string()
+}
+
+/// The two Texts of the bar: what the program shows as `seen`, and the `log` of what its handlers got.
+fn seen_and_log(shell: &Shell<'_, '_, Headless>) -> (String, String) {
+    let texts = texts(shell.render.open[0].view.root().expect("a frame"));
+    (texts[0].clone(), texts[1].clone())
+}
+
+/// The focus goes to the field: a Tab that no `on_key` takes moves it to the first stop, the field.
+fn focus_field(shell: &mut Shell<'_, '_, Headless>) {
+    turn(shell);
+    press_key(shell, "Tab");
+    turn(shell);
+    assert!(shell.render.open[0].view.focus().is_some(), "the Tab focused the field");
+}
+
+/// A letter typed into the focused field: the key carries its text, as the keyboard gives it.
+fn type_letter(shell: &mut Shell<'_, '_, Headless>, letter: &str) {
+    let id = shell.render.open[0].id;
+    shell.render.key_event(id, KeyPress { name: letter.to_string(), text: letter.to_string(), ..KeyPress::default() });
+}
+
+/// Letters pressed without a turn between them: each edit waits for the answer of the one before, and the text shown
+/// before an answer is the edited one (ADR 0101, point 5).
+#[test]
+fn letters_pressed_in_a_row_each_go_to_the_text_the_program_made_of_the_one_before() {
+    with_tab_program(&upper_program(), |shell| {
+        focus_field(shell);
+        type_letter(shell, "a");
+        type_letter(shell, "b");
+        type_letter(shell, "c");
+        assert_eq!(field_text(shell), "a", "the edited text is shown before the answer; the letters behind wait");
+        for _ in 0..6 {
+            turn(shell);
+        }
+        assert_eq!(field_text(shell), "ABC", "the program's text is shown after the answers");
+        assert_eq!(seen_and_log(shell), ("ABC".into(), "a|Ab|ABc|".into()), "each text went to on_change, in order");
+    });
+}
+
+/// A program that limits the text to two letters: the third letter is refused, and the field shows the program's text.
+#[test]
+fn a_limited_text_is_shown_as_the_program_has_it() {
+    with_tab_program(&field_program("if str.len(t) <= 2 then seen = t end"), |shell| {
+        focus_field(shell);
+        type_letter(shell, "a");
+        type_letter(shell, "b");
+        type_letter(shell, "c");
+        for _ in 0..6 {
+            turn(shell);
+        }
+        assert_eq!(field_text(shell), "ab", "the refused letter is gone from the field");
+        assert_eq!(seen_and_log(shell), ("ab".into(), "a|ab|abc|".into()));
+    });
+}
+
+/// A program that ignores the change: its text stays empty, and the field shows that text after the answer.
+#[test]
+fn a_change_the_program_ignores_leaves_the_field_with_the_program_text() {
+    with_tab_program(&field_program(""), |shell| {
+        focus_field(shell);
+        type_letter(shell, "a");
+        type_letter(shell, "b");
+        for _ in 0..6 {
+            turn(shell);
+        }
+        assert_eq!(field_text(shell), "");
+        assert_eq!(
+            seen_and_log(shell),
+            (String::new(), "a|b|".into()),
+            "the second letter goes to the program's empty text"
+        );
+    });
+}
+
+/// BackSpace behind a pending letter removes the letter the program has made of it (ADR 0101, point 5).
+#[test]
+fn backspace_behind_a_pending_letter_removes_it_from_the_answered_text() {
+    with_tab_program(&upper_program(), |shell| {
+        focus_field(shell);
+        type_letter(shell, "a");
+        press_key(shell, "BackSpace");
+        for _ in 0..6 {
+            turn(shell);
+        }
+        assert_eq!(field_text(shell), "");
+        assert_eq!(seen_and_log(shell), (String::new(), "a||".into()));
+    });
+}
+
+/// Return behind a letter submits the text with the letter in it; a handler that empties the text lets the next letter
+/// start a new one (ADR 0101, point 5).
+#[test]
+fn return_behind_a_letter_submits_it_and_the_next_letter_starts_again() {
+    with_tab_program(&upper_program(), |shell| {
+        focus_field(shell);
+        type_letter(shell, "a");
+        press_key(shell, "Return");
+        type_letter(shell, "b");
+        for _ in 0..8 {
+            turn(shell);
+        }
+        assert_eq!(field_text(shell), "B");
+        assert_eq!(seen_and_log(shell), ("B".into(), "a|submit:A|b|".into()));
+    });
+}
+
+/// A repeat of a key is dropped while an edit is pending; a press of the same key is not (ADR 0101, point 5).
+#[test]
+fn a_repeat_is_dropped_while_an_edit_is_pending_and_a_press_is_not() {
+    with_tab_program(&upper_program(), |shell| {
+        focus_field(shell);
+        type_letter(shell, "a");
+        press_repeat(shell, "BackSpace");
+        for _ in 0..6 {
+            turn(shell);
+        }
+        assert_eq!(seen_and_log(shell), ("A".into(), "a|".into()), "the repeat did nothing");
+        press_key(shell, "BackSpace");
+        for _ in 0..6 {
+            turn(shell);
+        }
+        assert_eq!(seen_and_log(shell), (String::new(), "a||".into()), "the press removed the letter");
+    });
+}
+
+/// A panic in `on_change` counts as the answer: the field shows the program's text, and the key after it works.
+#[test]
+fn a_panic_in_on_change_is_an_answer_and_the_next_key_works() {
+    with_tab_program(&field_program("if t == \"a\" then panic(\"boom\") end"), |shell| {
+        focus_field(shell);
+        type_letter(shell, "a");
+        for _ in 0..4 {
+            turn(shell);
+        }
+        assert_eq!(field_text(shell), "", "the panic left the program's text");
+        type_letter(shell, "b");
+        for _ in 0..4 {
+            turn(shell);
+        }
+        assert_eq!(field_text(shell), "");
+        assert_eq!(seen_and_log(shell).1, "b|", "the key after the panic reached on_change");
+    });
+}
+
+/// A space is typed into the field, it is not a click (ADR 0101, point 6). The inspector's `key` gives no text with a
+/// space, so the keyboard press is sent here.
+#[test]
+fn a_space_is_typed_into_the_field_and_is_not_a_click() {
+    with_tab_program(&upper_program(), |shell| {
+        focus_field(shell);
+        type_letter(shell, "a");
+        let id = shell.render.open[0].id;
+        shell.render.key_event(id, KeyPress { name: "space".into(), text: " ".into(), ..KeyPress::default() });
+        for _ in 0..6 {
+            turn(shell);
+        }
+        assert_eq!(field_text(shell), "A ");
+        assert_eq!(seen_and_log(shell), ("A ".into(), "a|A |".into()));
+    });
+}
+
+/// The node with the identity `ident` in `node`, leaving ones included (the identity the focus holds).
+fn node_by_ident<'n>(node: &'n Node, ident: &str) -> Option<&'n Node> {
+    if &*node.ident == ident {
+        return Some(node);
+    }
+    node.children.iter().find_map(|child| node_by_ident(child, ident))
+}
+
+/// The program id of the focused node of the first surface, if the focus is on a node with an id (#254).
+fn focused_id<B: SurfaceBackend>(shell: &Shell<'_, '_, B>) -> Option<String> {
+    let view = &shell.render.open[0].view;
+    let focus = view.focus()?;
+    node_by_ident(view.root()?, focus).and_then(crate::node_id)
+}
+
+/// The painted box of the node with the program id `id` in the first surface.
+fn painted_of(shell: &Shell<'_, '_, Headless>, id: &str) -> Bounds {
+    node_with_ident(shell.render.open[0].view.root().expect("a frame"), id).expect("the node is shown").painted
+}
+
+/// A pointer action of the pointer on the first surface at (x, y), through the render side (`pointer_event`).
+fn pointer_on_first(shell: &mut Shell<'_, '_, Headless>, action: PointerAction, x: f32, y: f32) {
+    let id = shell.render.open[0].id;
+    shell.render.pointer_event(id, action, x, y);
+}
+
+/// The cursor of the focused field of the first surface.
+fn focused_cursor(shell: &Shell<'_, '_, Headless>) -> usize {
+    let view = &shell.render.open[0].view;
+    let ident = view.focus().expect("a field has the focus");
+    view.field(ident).expect("the focused field has a state").cursor
+}
+
+/// A press places the cursor at the place of the press and focuses the field before the release; the release where the
+/// press was keeps it; a letter typed after goes in at the cursor (ADR 0101, #254).
+#[test]
+fn a_press_focuses_the_field_and_places_the_cursor_before_the_release() {
+    with_tab_program(&upper_program(), |shell| {
+        turn(shell);
+        let field = painted_of(shell, "field");
+        let (x, y) = (field.x + 1.0, field.y + field.h / 2.0);
+        pointer_on_first(shell, PointerAction::Down, x, y);
+        assert_eq!(focused_id(shell).as_deref(), Some("field"), "the press focuses the field");
+        assert_eq!(focused_cursor(shell), 0, "the press at the start puts the cursor there, before the release");
+        pointer_on_first(shell, PointerAction::Up, x, y);
+        assert_eq!(focused_id(shell).as_deref(), Some("field"), "the release where the press was keeps the focus");
+        type_letter(shell, "a");
+        type_letter(shell, "b");
+        for _ in 0..6 {
+            turn(shell);
+        }
+        assert_eq!(field_text(shell), "AB", "the letters go in at the cursor, which the press placed");
+        assert_eq!(seen_and_log(shell), ("AB".into(), "a|Ab|".into()), "each text went to on_change, in order");
+    });
+}
+
+/// A release beside the field, after a press in it, keeps the focus: the field gets it at the press (ADR 0101, #254).
+#[test]
+fn a_release_beside_the_field_keeps_its_focus() {
+    with_tab_program(&upper_program(), |shell| {
+        turn(shell);
+        let field = painted_of(shell, "field");
+        pointer_on_first(shell, PointerAction::Down, field.x + 1.0, field.y + 1.0);
+        pointer_on_first(shell, PointerAction::Up, field.x + field.w + 40.0, field.y + field.h + 10.0);
+        turn(shell);
+        assert_eq!(focused_id(shell).as_deref(), Some("field"), "a release outside the field keeps the focus");
+    });
+}
+
+/// A press on a field inside a Box with an `on_click` and an `on_drag` runs neither, also when the pointer moves on
+/// before the release (ADR 0101, #254): the field takes the press.
+#[test]
+fn a_press_on_a_field_inside_a_box_with_click_and_drag_runs_neither() {
+    let program = r#"import "kachel/shell"
+
+component Bar({output})
+  state seen = ""
+  state log = ""
+  Column {
+    Box { id = "box", on_click = fn() log = "{log}click|" end,
+      on_drag = fn(d) log = "{log}drag:{d.phase}|" end,
+      TextField { id = "field", text = seen, on_change = fn(t) seen = t end } },
+    Text { text = log },
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 60px}, Bar {output = o.name}) end)
+end
+"#;
+    with_tab_program(program, |shell| {
+        turn(shell);
+        let field = painted_of(shell, "field");
+        let (x, y) = (field.x + field.w / 2.0, field.y + field.h / 2.0);
+        pointer_on_first(shell, PointerAction::Down, x, y);
+        pointer_on_first(shell, PointerAction::Move, x + 50.0, y);
+        pointer_on_first(shell, PointerAction::Up, x + 50.0, y);
+        turn(shell);
+        assert_eq!(texts(shell.render.open[0].view.root().expect("a frame"))[0], "", "no click and no drag ran");
+        assert_eq!(focused_id(shell).as_deref(), Some("field"), "the press focused the field");
+    });
+}
+
+/// `autofocus` takes the focus in the first frame of the field, with the cursor at the end of its text (ADR 0101, point 8).
+#[test]
+fn autofocus_takes_the_focus_in_the_first_frame() {
+    let program = r#"import "kachel/shell"
+
+component Bar({output})
+  Column {
+    TextField { id = "field", text = "abc", autofocus = true, on_change = fn(t) end },
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 60px}, Bar {output = o.name}) end)
+end
+"#;
+    with_tab_program(program, |shell| {
+        turn(shell);
+        assert_eq!(focused_id(shell).as_deref(), Some("field"), "the new field has the focus at once");
+        assert_eq!(focused_cursor(shell), 3, "the cursor is at the end of the text");
+    });
+}
+
+/// Of two new fields with `autofocus`, the first in tree order takes the focus (ADR 0101, point 8).
+#[test]
+fn of_two_autofocus_fields_the_first_takes_it() {
+    let program = r#"import "kachel/shell"
+
+component Bar({output})
+  Column {
+    TextField { id = "one", text = "", autofocus = true, on_change = fn(t) end },
+    TextField { id = "two", text = "", autofocus = true, on_change = fn(t) end },
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 60px}, Bar {output = o.name}) end)
+end
+"#;
+    with_tab_program(program, |shell| {
+        turn(shell);
+        assert_eq!(focused_id(shell).as_deref(), Some("one"), "the first of the two takes the focus");
+    });
+}
+
+/// A field with `autofocus` that appears by an `if` after a click takes the focus from the one that had it (ADR 0101,
+/// point 8). The click on the Text clears the focus, as a click on a node that is no stop does.
+#[test]
+fn an_autofocus_field_that_appears_later_takes_the_focus() {
+    let program = r#"import "kachel/shell"
+
+component Bar({output})
+  state show = false
+  Column {
+    TextField { id = "one", text = "", autofocus = true, on_change = fn(t) end },
+    Text { id = "toggle", text = "show", on_click = fn() show = true end },
+    if show then
+      TextField { id = "two", text = "", autofocus = true, on_change = fn(t) end },
+    end,
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 60px}, Bar {output = o.name}) end)
+end
+"#;
+    with_tab_program(program, |shell| {
+        turn(shell);
+        assert_eq!(focused_id(shell).as_deref(), Some("one"));
+        let toggle = painted_of(shell, "toggle");
+        pointer_on_first(shell, PointerAction::Down, toggle.x + 1.0, toggle.y + 1.0);
+        pointer_on_first(shell, PointerAction::Up, toggle.x + 1.0, toggle.y + 1.0);
+        turn(shell);
+        turn(shell);
+        assert_eq!(focused_id(shell).as_deref(), Some("two"), "the new field takes the focus");
+    });
+}
+
+/// A field whose `autofocus` turns true while the node stays does not take the focus again (ADR 0101, point 8).
+#[test]
+fn an_autofocus_that_turns_true_later_does_not_take_the_focus() {
+    let program = r#"import "kachel/shell"
+
+component Bar({output})
+  state show = false
+  Column {
+    TextField { id = "one", text = "", on_change = fn(t) end },
+    Text { id = "toggle", text = "show", on_click = fn() show = true end },
+    TextField { id = "two", text = "", autofocus = show, on_change = fn(t) end },
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 60px}, Bar {output = o.name}) end)
+end
+"#;
+    with_tab_program(program, |shell| {
+        focus_field(shell);
+        assert_eq!(focused_id(shell).as_deref(), Some("one"));
+        let toggle = painted_of(shell, "toggle");
+        pointer_on_first(shell, PointerAction::Down, toggle.x + 1.0, toggle.y + 1.0);
+        pointer_on_first(shell, PointerAction::Up, toggle.x + 1.0, toggle.y + 1.0);
+        turn(shell);
+        turn(shell);
+        assert_ne!(focused_id(shell).as_deref(), Some("two"), "a node that stays does not take the focus again");
+    });
+}
+
+/// A field with `autofocus` that leaves and comes back while it leaves takes the focus again, with its cursor at the end
+/// (ADR 0101, point 8). The leaving field stays in the tree as `exiting`, and the focus is not on it while it leaves.
+#[test]
+fn an_autofocus_field_that_comes_back_while_it_leaves_takes_the_focus_again() {
+    let program = r#"import "kachel/shell"
+
+component Bar({output})
+  state show = false
+  Column {
+    Text { id = "open", text = "open", on_click = fn() show = true end },
+    Text { id = "toggle", text = "close", on_click = fn() show = false end },
+    if show then
+      TextField { id = "field", text = "abc", autofocus = true, on_change = fn(t) end,
+        opacity = 1.0 ~ Ease(200ms), exiting = { opacity = 0.0 } },
+    end,
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 60px}, Bar {output = o.name}) end)
+end
+"#;
+    with_tab_program(program, |shell| {
+        turn(shell);
+        let open = painted_of(shell, "open");
+        pointer_on_first(shell, PointerAction::Down, open.x + 1.0, open.y + 1.0);
+        pointer_on_first(shell, PointerAction::Up, open.x + 1.0, open.y + 1.0);
+        turn(shell);
+        turn(shell);
+        assert_eq!(focused_id(shell).as_deref(), Some("field"), "the field appears and has the focus");
+        press_key(shell, "Left");
+        turn(shell);
+        assert_eq!(focused_cursor(shell), 2, "Left moves the cursor to 2");
+        let toggle = painted_of(shell, "toggle");
+        pointer_on_first(shell, PointerAction::Down, toggle.x + 1.0, toggle.y + 1.0);
+        pointer_on_first(shell, PointerAction::Up, toggle.x + 1.0, toggle.y + 1.0);
+        turn(shell);
+        turn(shell);
+        assert_eq!(
+            focused_id(shell).as_deref(),
+            Some("toggle"),
+            "the click on the Text, a stop, takes the focus from the field"
+        );
+        let root = shell.render.open[0].view.root().expect("a frame");
+        assert!(
+            node_with_ident(root, "field").is_some_and(|node| node.exiting),
+            "the field is still in the tree, leaving"
+        );
+        let open = painted_of(shell, "open");
+        pointer_on_first(shell, PointerAction::Down, open.x + 1.0, open.y + 1.0);
+        pointer_on_first(shell, PointerAction::Up, open.x + 1.0, open.y + 1.0);
+        turn(shell);
+        turn(shell);
+        assert_eq!(
+            focused_id(shell).as_deref(),
+            Some("field"),
+            "the field that comes back while it leaves has the focus"
+        );
+        assert_eq!(focused_cursor(shell), 3, "its cursor is at the end of the text");
+    });
+}
+
+/// A headless backend that does not take a frame while `refusing` is set: `present` answers Ok(false), as a backend
+/// that is not ready does (ADR 0101, point 8).
+struct RefusingFrames {
+    inner: Headless,
+    refusing: Rc<Cell<bool>>,
+}
+
+impl SurfaceBackend for RefusingFrames {
+    fn open(&mut self, desc: &SurfaceDesc) -> Result<SurfaceId, String> {
+        self.inner.open(desc)
+    }
+
+    fn close(&mut self, id: SurfaceId) {
+        self.inner.close(id);
+    }
+
+    fn ready(&self, id: SurfaceId) -> Option<(f32, f32)> {
+        self.inner.ready(id)
+    }
+
+    fn present(&mut self, id: SurfaceId, list: &DrawList, fonts: &mut FontSystem) -> Result<bool, RenderError> {
+        if self.refusing.get() {
+            return Ok(false);
+        }
+        self.inner.present(id, list, fonts)
+    }
+}
+
+/// A frame that the backend does not take leaves the focus alone: a new field with `autofocus` takes it in the next frame
+/// that is shown, not before (ADR 0101, point 8).
+#[test]
+fn a_frame_that_is_not_shown_leaves_the_focus_to_the_next_shown_one() {
+    let program = r#"import "kachel/shell"
+
+component Bar({output})
+  Column {
+    TextField { id = "field", text = "abc", autofocus = true, on_change = fn(t) end },
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 60px}, Bar {output = o.name}) end)
+end
+"#;
+    let dir = std::env::temp_dir().join(format!("kachel-not-shown-{}", std::process::id()));
+    fs::create_dir_all(&dir).expect("a directory");
+    let file = dir.join("main.kl");
+    fs::write(&file, program).expect("the program is written");
+    let refusing = Rc::new(Cell::new(true));
+    let backend = RefusingFrames { inner: Headless::default(), refusing: Rc::clone(&refusing) };
+    with_program_on(std::slice::from_ref(&file), FAKE, backend, |shell| {
+        turn(shell);
+        turn(shell);
+        assert_eq!(focused_id(shell), None, "the frames that were not shown leave the focus alone");
+        refusing.set(false);
+        turn(shell);
+        assert_eq!(focused_id(shell).as_deref(), Some("field"), "the next frame that is shown gives it to the field");
+    });
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// A program with a `TextField` that has `autofocus` and whose `on_change` keeps the text it is given (`type`, ADR 0101,
+/// point 10).
+const TYPE_PROGRAM: &str = r#"import "kachel/shell"
+
+component Bar({output})
+  state shown = ""
+  Column {
+    TextField { id = "field", text = shown, autofocus = true, on_change = fn(t) shown = t end },
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 60px}, Bar {output = o.name}) end)
+end
+"#;
+
+/// `type` sends one key press per grapheme cluster to the focused field, and replies with the text and the cursor in
+/// clusters the program answered (ADR 0101, point 10).
+#[test]
+fn type_sends_each_cluster_and_replies_with_the_text_and_the_cursor() {
+    with_tab_program(TYPE_PROGRAM, |shell| {
+        turn(shell);
+        let surface = shell.render.open[0].name.clone();
+        let reply = shell.type_text(&json!({"surface": surface, "text": "Gr\u{fc}\u{df}e"})).ok().expect("typed");
+        assert_eq!(reply, json!({"text": "Gr\u{fc}\u{df}e", "cursor": 5}), "the text and the cursor in clusters");
+        assert_eq!(focused_text(shell), None, "the focus stays on the field");
+    });
+}
+
+/// `type` is refused before any key when no field has the focus, or the surface is not open (ADR 0101, point 10).
+#[test]
+fn type_is_refused_when_no_field_has_the_focus() {
+    let program = TYPE_PROGRAM.replace("autofocus = true, ", "");
+    with_tab_program(&program, |shell| {
+        turn(shell);
+        let surface = shell.render.open[0].name.clone();
+        let message = |shell: &mut Shell<'_, '_, Headless>, params: serde_json::Value| {
+            shell.type_text(&params).expect_err("refused").message
+        };
+        let focus_msg = message(shell, json!({"surface": surface.clone(), "text": "x"}));
+        assert_eq!(focus_msg, "no TextField has the focus: click the field or send Tab first");
+        assert_eq!(focused_id(shell), None, "no field has the focus, and no key was sent");
+        let missing = message(shell, json!({"surface": "nope", "text": "x"}));
+        assert!(missing.contains("no open surface `nope`"), "{missing}");
+    });
+}
+
+/// A field that loses the focus while `type` runs (an `on_change` closes it) stops the typing: the reply is `invalid`
+/// and says how many clusters were typed (ADR 0101, point 10).
+#[test]
+fn type_stops_when_the_focus_leaves_the_field_in_the_middle() {
+    let program = r#"import "kachel/shell"
+
+component Bar({output})
+  state show = true
+  state shown = ""
+  Column {
+    if show then
+      TextField { id = "field", text = shown, autofocus = true,
+        on_change = fn(t)
+          shown = t
+          if t == "ab" then show = false end
+        end },
+    end,
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 60px}, Bar {output = o.name}) end)
+end
+"#;
+    with_tab_program(program, |shell| {
+        turn(shell);
+        let surface = shell.render.open[0].name.clone();
+        let refused = shell.type_text(&json!({"surface": surface, "text": "abc"})).expect_err("refused");
+        assert!(refused.message.contains("after 2 clusters"), "{}", refused.message);
+    });
+}
+
+/// Another field that takes the focus in the middle (its `autofocus`) gets nothing of the text: `type` stops, as it does
+/// when the focus is on no field. After the last cluster the same is an error too, since there is no text to reply with
+/// (ADR 0101, point 10).
+#[test]
+fn type_does_not_go_on_in_another_field() {
+    let program = r#"import "kachel/shell"
+
+component Bar({output})
+  state more = false
+  state first = ""
+  state second = ""
+  Column {
+    TextField { id = "first", text = first, autofocus = true,
+      on_change = fn(t)
+        first = t
+        if t == "ab" then more = true end
+      end },
+    if more then
+      TextField { id = "second", text = second, autofocus = true, on_change = fn(t) second = t end },
+    end,
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 60px}, Bar {output = o.name}) end)
+end
+"#;
+    for (text, says) in [("abc", "after 2 clusters"), ("ab", "at the end of the text")] {
+        with_tab_program(program, |shell| {
+            turn(shell);
+            let surface = shell.render.open[0].name.clone();
+            let refused = shell.type_text(&json!({"surface": surface, "text": text})).expect_err("refused");
+            assert!(refused.message.contains(says), "{text}: {}", refused.message);
+            let view = &shell.render.open[0].view;
+            let second = view.focus().and_then(|ident| view.field(ident)).expect("the second field has the focus");
+            assert_eq!(&*second.text, "", "{text}: nothing is typed into the second field");
+        });
+    }
+}
+
+/// The text `type` answers with is the one the program made of the edits: an `on_change` that adds a `-` makes each
+/// edit go on from it (ADR 0101, point 5).
+#[test]
+fn type_goes_on_from_the_text_the_program_answers() {
+    let program = TYPE_PROGRAM.replace("shown = t end", "shown = \"{t}-\" end");
+    with_tab_program(&program, |shell| {
+        turn(shell);
+        let surface = shell.render.open[0].name.clone();
+        let reply = shell.type_text(&json!({"surface": surface, "text": "ab"})).ok().expect("typed");
+        assert_eq!(reply["text"], json!("a-b-"), "each answer is the text that the next edit starts from");
+    });
 }

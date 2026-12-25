@@ -1422,7 +1422,7 @@ impl<'s, 'a> Tree<'s, 'a> {
                         kind: builtin_kind(*kind, &values),
                         look: Look::of(&values, &self.assets),
                         id: id_of(&values),
-                        handlers: element_handlers(&values),
+                        handlers: element_handlers(*kind, &values),
                     })
                 });
                 out.push(Handed { ident: Arc::from(ident), birth, data, children: kids });

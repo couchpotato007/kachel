@@ -13,6 +13,7 @@ use kachel_ir::Anchor;
 use kachel_render::{font_system, DrawList, FontSystem, Frame, Measure, RenderError};
 
 use crate::backend::{BackendEvent, Display, PanelDesc, PopupDesc, SurfaceBackend, SurfaceDesc, SurfaceId, WindowDesc};
+use crate::field::Fields;
 use crate::frame_log::{thread_cpu_us, FrameLog};
 use crate::layout::Offsets;
 use crate::message::{BarChange, BarId, Commit, KeyPress, ToProgram, ToRender};
@@ -201,6 +202,8 @@ struct CarriedSurface {
     window: Option<CarriedWindow>,
     /// The offsets of the `Scroll`s of the surface, by identity (ADR 0100, point 10): a hot reload keeps them.
     offsets: Offsets,
+    /// The state of the `TextField`s of the surface, by identity (ADR 0101, point 4): a hot reload keeps it.
+    fields: Fields,
 }
 
 /// The place of a window of the last generation: its name, the name of the bar or host it is below, and the ident of its node.
@@ -254,19 +257,20 @@ pub(crate) struct Open {
 
 /// A key that was sent to the program and waits for its answer (#251, #253): the number of its event, and what it does
 /// when no `on_key` takes it.
-#[derive(Clone, Copy)]
 pub(crate) struct PendingKey {
     number: u64,
     default: DefaultKey,
 }
 
 /// What a key does when no `on_key` takes it (ADR 0101, point 3; ADR 0100, point 6).
-#[derive(Clone, Copy)]
 pub(crate) enum DefaultKey {
     /// A Tab: it moves the focus, back when `back`.
     Tab { back: bool },
     /// A key that scrolls the `Scroll` that takes it when the answer comes.
     Scroll(ScrollKey),
+    /// An edit or a submit of the `TextField` with this identity: the answer takes the program's text (ADR 0101, point
+    /// 5).
+    Field(Arc<str>),
 }
 
 impl Open {
@@ -450,7 +454,8 @@ impl<B: SurfaceBackend> RenderSide<B> {
             };
             let time_origin = open.view.time_origin();
             let offsets = open.view.offsets();
-            CarriedSurface { id: open.id, desc: open.desc, frames: open.frames, time_origin, window, offsets }
+            let fields = open.view.fields();
+            CarriedSurface { id: open.id, desc: open.desc, frames: open.frames, time_origin, window, offsets, fields }
         }));
         self.out.retain(ToProgram::outlives_generation);
         self.measure = Measure::default();
@@ -579,18 +584,18 @@ impl<B: SurfaceBackend> RenderSide<B> {
             let Some(index) = self.open.iter().position(|open| open.id == id) else {
                 continue;
             };
-            if commit.untaken.contains(&key.number) {
-                match key.default {
-                    DefaultKey::Tab { back } => {
-                        self.step_focus(index, back);
-                        // The hover is found again after the Scroll that the focus moved (#253, ADR 0100, point 10).
-                        let scrolled = self.open[index].answered.clone();
-                        let _ = self.moved_by_scroll(index, scrolled);
-                    }
-                    DefaultKey::Scroll(scroll) => {
-                        self.open[index].answered =
-                            self.scroll_by_key(index, scroll).ok().and_then(|done| done.scrolled);
-                    }
+            match key.default {
+                // Whatever the program did with the edit, the field now shows the program's text (ADR 0101, point 5).
+                DefaultKey::Field(ident) => self.open[index].view.answer_field(&ident),
+                _ if !commit.untaken.contains(&key.number) => {}
+                DefaultKey::Tab { back } => {
+                    self.step_focus(index, back);
+                    // The hover is found again after the Scroll that the focus moved (#253, ADR 0100, point 10).
+                    let scrolled = self.open[index].answered.clone();
+                    let _ = self.moved_by_scroll(index, scrolled);
+                }
+                DefaultKey::Scroll(scroll) => {
+                    self.open[index].answered = self.scroll_by_key(index, scroll).ok().and_then(|done| done.scrolled);
                 }
             }
             let waiting = std::mem::take(&mut self.open[index].waiting);
@@ -647,7 +652,8 @@ impl<B: SurfaceBackend> RenderSide<B> {
         let name = kept.window?.name;
         let kind = SurfaceKind::Window { parent, ident: request.ident.clone() };
         let origin = self.window_origin(&kept.desc.output, (kept.desc.width, kept.desc.height));
-        let view = self.new_view().with_time_origin(kept.time_origin).with_offsets(kept.offsets);
+        let view =
+            self.new_view().with_time_origin(kept.time_origin).with_offsets(kept.offsets).with_fields(kept.fields);
         let mut open = Open::new(bar, kept.id, kept.desc, kind, name, origin, kept.frames, view);
         open.must_present = true;
         self.open.push(open);
@@ -692,13 +698,13 @@ impl<B: SurfaceBackend> RenderSide<B> {
             .carried
             .iter()
             .position(|c| c.desc.is_bar() && c.desc.output == desc.output && c.desc.anchor == desc.anchor);
-        let (id, frames, time_origin, offsets) = match reused {
+        let (id, frames, time_origin, offsets, fields) = match reused {
             Some(at) => {
                 let kept = self.carried.remove(at);
-                (kept.id, kept.frames, kept.time_origin, kept.offsets)
+                (kept.id, kept.frames, kept.time_origin, kept.offsets, kept.fields)
             }
             None => match self.backend.open(&desc) {
-                Ok(id) => (id, 0, None, Offsets::new()),
+                Ok(id) => (id, 0, None, Offsets::new(), Fields::new()),
                 Err(message) => {
                     kachel_ir::logged_eprintln!("error[E0016]: {message}");
                     self.out.push(ToProgram::Refused(bar));
@@ -706,7 +712,7 @@ impl<B: SurfaceBackend> RenderSide<B> {
                 }
             },
         };
-        let view = self.new_view().with_time_origin(time_origin).with_offsets(offsets);
+        let view = self.new_view().with_time_origin(time_origin).with_offsets(offsets).with_fields(fields);
         // The backgrounds come first: they are below the bars.
         let behind = self.open.iter().take_while(|open| open.is_background()).count();
         let at = if desc.anchor == Anchor::All { behind } else { self.open.len() };

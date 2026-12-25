@@ -2,13 +2,15 @@
 
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
+use std::sync::Arc;
 
 use kachel_render::{crop, Frame, RenderError};
+use unicode_segmentation::UnicodeSegmentation;
 
 use super::input::path_in;
 use super::{frame_of, RenderSide, SurfaceKind};
 use crate::backend::SurfaceBackend;
-use crate::message::{Answer, AskError, Listed, Question, Shown};
+use crate::message::{Answer, AskError, FocusedField, Listed, Question, Shown};
 use crate::{kind_of, node_id, Node};
 
 /// The structure of a tree for the revision (#121): per node in pre-order its `ident`, its type, its id, whether it exits, and
@@ -32,9 +34,12 @@ impl<B: SurfaceBackend> RenderSide<B> {
             Question::Moving => Answer::Yes(self.open.iter().any(|open| open.view.motion().is_animating())),
             Question::Surfaces { frames } => Answer::Surfaces(self.shown(frames)),
             Question::Picture { surface, node } => Answer::Picture(self.picture(&surface, node.as_deref())),
-            Question::Input { surface, input } => Answer::Input(self.input(&surface, input).map_err(AskError::Invalid)),
+            Question::Input { surface, input } => {
+                Answer::Input(self.input(&surface, input).map(Box::new).map_err(AskError::Invalid))
+            }
             Question::Focused { surface } => Answer::Focused(self.focused_on(&surface)),
             Question::Scrolled { surface } => Answer::Scrolled(self.scrolled_by_answer(&surface)),
+            Question::Field { surface } => Answer::Field(self.field_on(&surface)),
             Question::Lists => Answer::Lists(self.listed()),
             Question::Draw { list } => Answer::Drawn(kachel_render::render(&list, &mut self.fonts)),
         }
@@ -43,6 +48,21 @@ impl<B: SurfaceBackend> RenderSide<B> {
     /// The path of the focused node of the surface named `surface`; None without a focus or when it is not open (#251).
     fn focused_on(&self, surface: &str) -> Option<String> {
         self.focused_path(self.open_index(surface).ok()?)
+    }
+
+    /// The focused `TextField` of the surface named `surface`, with its text and its cursor in clusters (ADR 0101, point 10).
+    /// None when the focus is on no field; an error text when the surface is not open.
+    fn field_on(&self, surface: &str) -> Result<Option<FocusedField>, String> {
+        let index = self.open_index(surface)?;
+        let open = &self.open[index];
+        let Some(ident) = open.view.focus() else {
+            return Ok(None);
+        };
+        let Some(field) = open.view.field(ident) else {
+            return Ok(None);
+        };
+        let cursor = field.text.get(..field.cursor).map_or(0, |before| before.graphemes(true).count());
+        Ok(Some(FocusedField { ident: Arc::clone(ident), text: field.text.to_string(), cursor }))
     }
 
     /// The `Scroll` that the last answered key of the surface named `surface` moved (#253); None when it is not open.

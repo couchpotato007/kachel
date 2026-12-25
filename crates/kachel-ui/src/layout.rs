@@ -147,7 +147,12 @@ pub(crate) struct Laid {
     nodes: Vec<LaidNode>,
     /// Whether a node of the layout is a `Scroll` (ADR 0100): the render tree keeps offsets only then.
     scrolls: bool,
+    /// Whether a node of the layout is a `TextField` (ADR 0101): the render tree keeps their state only then.
+    fields: bool,
 }
+
+/// The width of a `TextField` in logical pixels, when nothing else gives one (ADR 0101, #254).
+pub(crate) const TEXT_FIELD_WIDTH: f32 = 200.0;
 
 /// One node of a `Laid`: what it laid out as, the number of its children and the box it got.
 #[derive(Debug, Clone)]
@@ -169,12 +174,19 @@ enum LaidKind {
     Row,
     Column,
     Box,
-    Scroll { horizontal: bool },
+    Scroll {
+        horizontal: bool,
+    },
+    /// The size of a text field does not depend on its text, so no text is kept (ADR 0101, #254).
+    TextField,
     Popup,
     Panel,
     Window,
     Component,
-    Error { component: String, code: &'static str },
+    Error {
+        component: String,
+        code: &'static str,
+    },
 }
 
 impl LaidKind {
@@ -186,6 +198,7 @@ impl LaidKind {
             Kind::Column => LaidKind::Column,
             Kind::Box => LaidKind::Box,
             Kind::Scroll { horizontal } => LaidKind::Scroll { horizontal: *horizontal },
+            Kind::TextField { .. } => LaidKind::TextField,
             Kind::Popup { .. } => LaidKind::Popup,
             Kind::Panel { .. } => LaidKind::Panel,
             Kind::Window { .. } => LaidKind::Window,
@@ -202,6 +215,7 @@ impl LaidKind {
                 old == component && old_code == code
             }
             (LaidKind::Scroll { horizontal: old }, Kind::Scroll { horizontal }) => old == horizontal,
+            (LaidKind::TextField, Kind::TextField { .. }) => true,
             (LaidKind::Row, Kind::Row)
             | (LaidKind::Column, Kind::Column)
             | (LaidKind::Box, Kind::Box)
@@ -219,13 +233,19 @@ impl Laid {
     pub(crate) fn of(root: &Node, size: (f32, f32, f32)) -> Laid {
         let mut nodes = Vec::new();
         let mut scrolls = false;
-        push_nodes(root, &mut nodes, &mut scrolls);
-        Laid { size: Some(size), nodes, scrolls }
+        let mut fields = false;
+        push_nodes(root, &mut nodes, &mut scrolls, &mut fields);
+        Laid { size: Some(size), nodes, scrolls, fields }
     }
 
     /// Whether the layout has a `Scroll` (`scrolls`).
     pub(crate) fn has_scroll(&self) -> bool {
         self.scrolls
+    }
+
+    /// Whether the layout has a `TextField` (`fields`).
+    pub(crate) fn has_field(&self) -> bool {
+        self.fields
     }
 
     /// Whether `root` lays out as this layout does, node by node in pre-order: the same kind, the same computed values
@@ -253,8 +273,9 @@ impl Laid {
 }
 
 /// Appends the layout of `node` and of its children, in pre-order.
-fn push_nodes(node: &Node, out: &mut Vec<LaidNode>, scrolls: &mut bool) {
+fn push_nodes(node: &Node, out: &mut Vec<LaidNode>, scrolls: &mut bool, fields: &mut bool) {
     *scrolls |= node.scroll.is_some();
+    *fields |= matches!(node.data.kind, Kind::TextField { .. });
     out.push(LaidNode {
         kind: LaidKind::of(node),
         computed: node.folded.as_ref().map(|folded| folded.computed),
@@ -264,7 +285,7 @@ fn push_nodes(node: &Node, out: &mut Vec<LaidNode>, scrolls: &mut bool) {
         scroll: node.scroll.map(|scroll| (scroll.visible, scroll.content)),
     });
     for child in &node.children {
-        push_nodes(child, out, scrolls);
+        push_nodes(child, out, scrolls, fields);
     }
 }
 
@@ -409,6 +430,15 @@ fn add(
             // The line without its padding: a text is cut by its line and the content box it gets (M7-15).
             let line = measure.text_size_pieces(fs, &faces, text, c.text_size, c.font_weight);
             tree.new_leaf_with_context(leaf_style(&c, root, surface, padded(line, &c)), line.0).expect("taffy leaf")
+        }
+        Kind::TextField { .. } => {
+            let c = computed(node);
+            node.data.look.fonts.warn_unknown(c.font);
+            // One line of the font high, with the vertical padding; the width is `TEXT_FIELD_WIDTH` and the padding
+            // does not add to it. The text does not change the size, so it is not measured.
+            let (_, line) = measure.text_size(fs, "", c.text_size, c.font_weight);
+            let height = padded((0.0, line), &c).1;
+            tree.new_leaf(leaf_style(&c, root, surface, (TEXT_FIELD_WIDTH, height))).expect("taffy leaf")
         }
         Kind::Error { component, code, .. } => {
             let content = measure.text_size(fs, &error_text(component, code), ERROR_TEXT_SIZE, 400);
@@ -713,6 +743,42 @@ mod tests {
         node.bounds = b;
         node.folded = Some(folded);
         node
+    }
+
+    /// A `TextField` is one line high with its vertical padding and 200 px wide, whatever its text (ADR 0101, #254): a
+    /// longer text or a placeholder does not change its box, and its text is never cut.
+    #[test]
+    fn a_text_field_is_a_line_high_and_200_px_wide_whatever_its_text() {
+        fn laid_out(text: &str, placeholder: &str) -> Node {
+            let mut row = boxed(Bounds::default(), style::NONE);
+            Arc::make_mut(&mut row.data).kind = Kind::Row;
+            let padding = [3.0, 4.0, 3.0, 4.0];
+            let mut field = boxed(Bounds::default(), Computed { text_size: 16.0, padding, ..style::NONE });
+            Arc::make_mut(&mut field.data).kind =
+                Kind::TextField { text: text.to_string(), placeholder: placeholder.to_string(), autofocus: false };
+            field.field = Some(Field::default());
+            row.children = vec![field];
+            lay_out(
+                &mut row,
+                (400.0, 100.0, 1.0),
+                &mut font_system(),
+                &mut Measure::default(),
+                &Laid::default(),
+                &Offsets::new(),
+            );
+            row
+        }
+        let short = laid_out("", "Search");
+        let long = laid_out("a text much longer than the 200 px that the field has, so that it could not fit", "");
+        let (short, long) = (&short.children[0], &long.children[0]);
+        assert_eq!(short.bounds.w, 200.0, "the field is 200 px wide");
+        assert_eq!(short.bounds.h, 16.0 * 1.25 + 6.0, "one line of the font with the vertical padding");
+        assert_eq!(
+            (long.bounds.w, long.bounds.h),
+            (short.bounds.w, short.bounds.h),
+            "the text does not change the box"
+        );
+        assert_eq!(long.cut, None, "a text field is not cut with an ellipsis");
     }
 
     /// A text whose line is more than 1 px wider than its box is cut (M7-15, ADR 0081): `cut` is the content width of the

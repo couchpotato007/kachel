@@ -147,6 +147,9 @@ pub enum ElementKind {
     Box,
     /// `Scroll` (ADR 0100): its prop `horizontal` is read by the UI; its children lie along its axis.
     Scroll,
+    /// `TextField` (ADR 0101): its props `text`, `placeholder` and the colours are read by the UI; it takes no
+    /// children.
+    TextField,
     /// `Popup` (#118): its props `placement`, `align` and `offset` are read by the UI.
     Popup,
     /// `Panel` (#120): its props `position`, `margin`, `keyboard` and `exclusive_zone` are read by the UI.
