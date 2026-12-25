@@ -10,3 +10,4 @@ props.kl:51:25: error[E0301]: expected {blur: Length, color: Color, spread: Leng
 props.kl:57:24: error[E0301]: expected Motion, found int
 props.kl:64:15: error[E0301]: expected fn(Result[(), string]) -> (), found fn(int) -> int
   label at 64:25: int because of this operand
+props.kl:72:15: error[E0301]: expected fn({dx: Length, dy: Length, phase: Drag, x: Length, y: Length}) -> (), found fn() -> ()

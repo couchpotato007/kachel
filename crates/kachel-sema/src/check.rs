@@ -3233,6 +3233,11 @@ impl<'a> Checker<'a> {
                     PropTy::Handler => Ty::Fn(Vec::new(), Box::new(Ty::Unit)),
                     PropTy::KeyHandler => Ty::Fn(vec![elements::key_record_ty()], Box::new(Ty::Bool)),
                     PropTy::HoverHandler => Ty::Fn(vec![Ty::Bool], Box::new(Ty::Unit)),
+                    PropTy::DragHandler => {
+                        let en = self.prelude_enum("Drag").expect("the prelude declares `Drag`");
+                        let phase = Ty::Enum { id: en.global, name: en.name.clone(), args: Vec::new() };
+                        Ty::Fn(vec![elements::drag_record_ty(phase)], Box::new(Ty::Unit))
+                    }
                     PropTy::LoadHandler => {
                         let en = self.prelude_enum("Result").expect("the prelude declares `Result`");
                         let result = Ty::Enum { id: en.global, name: en.name.clone(), args: vec![Ty::Unit, Ty::Str] };

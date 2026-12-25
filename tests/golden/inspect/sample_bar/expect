@@ -116,3 +116,14 @@ step:start . surfaces.bar-DP-1.root.children[0].props.paint[1].Shader.file = abs
 # The calendar's title dissolves with `fade`, a Kachel function (ADR 0083): its effect is named by the function.
 step:cal_mid #calendar-title effect.function = "fade"
 step:cal_mid #calendar-title effect.file = absent
+
+# The drag demo: a move without a press starts nothing; the move of 30 px with the button held is the start of the drag on
+# the knob (its path is the one the pointer reply names); the knob is moved by 30 px after 1000 ms; the release is its end,
+# and the knob is back at 0 after 1000 ms, with no click.
+step:drag_move . dragged = absent
+step:drag_start . dragged = {"node": "0/0/0/0/6/0", "phase": "DragStart"}
+step:drag_moved_tree #drag-demo bounds.x = 270
+step:drag_moved_tree #drag-demo painted.x = 300
+step:drag_up . dragged = {"node": "0/0/0/0/6/0", "phase": "DragEnd"}
+step:drag_up . clicked = null
+step:drag_back_tree #drag-demo painted = absent

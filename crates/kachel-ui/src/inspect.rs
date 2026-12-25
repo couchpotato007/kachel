@@ -1117,7 +1117,11 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             _ => pointer_position(params, action)?,
         };
         let (done, _) = self.input(surface, Input::Pointer(action, point))?;
-        let reply = json!({"hovered": done.hovered, "pressed": done.pressed, "clicked": done.clicked});
+        let mut reply = json!({"hovered": done.hovered, "pressed": done.pressed, "clicked": done.clicked});
+        // Only when the action moved a drag on (ADR 0096).
+        if let Some((node, phase)) = done.dragged {
+            reply["dragged"] = json!({"node": node, "phase": phase.variant()});
+        }
         Ok(with_dismissed(reply, done.dismissed))
     }
 

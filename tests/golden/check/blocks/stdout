@@ -25,3 +25,6 @@ blocks.kl:36:63: error[E0334]: `on_click` cannot change in a modifier
 blocks.kl:41:19: error[E0334]: `on_load` cannot change in a modifier
   label at 41:19: not allowed in `hover`
   note: a modifier block holds look and layout properties; handlers, `id`, `text`, `place`, `style` and other modifiers are not allowed
+blocks.kl:46:19: error[E0334]: `on_drag` cannot change in a modifier
+  label at 46:19: not allowed in `hover`
+  note: a modifier block holds look and layout properties; handlers, `id`, `text`, `place`, `style` and other modifiers are not allowed

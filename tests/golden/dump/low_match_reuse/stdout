@@ -4,9 +4,9 @@ block : ()
   let 0 =
     call tail=false : List
       instance 1 : fn(List) -> List
-      variant enum 14 tag 1 : List
+      variant enum 15 tag 1 : List
         int 1 : int
-        variant enum 14 tag 0 : List
+        variant enum 15 tag 0 : List
   call tail=true : () ; tail
     builtin print : fn(int) -> ()
     int 0 : int
@@ -17,10 +17,10 @@ block : ()
 block : List
   match : List ; drop_reuse s0
     local 0 : List ; move s0
-    arm Variant { enum_id: 14, tag: 0, args: [] }
-      variant enum 14 tag 0 : List ; reuse
-    arm Variant { enum_id: 14, tag: 1, args: [Bind(1), Bind(2)] }
-      variant enum 14 tag 1 : List ; reuse
+    arm Variant { enum_id: 15, tag: 0, args: [] }
+      variant enum 15 tag 0 : List ; reuse
+    arm Variant { enum_id: 15, tag: 1, args: [Bind(1), Bind(2)] }
+      variant enum 15 tag 1 : List ; reuse
         binary Add : int
           local 1 : int ; move s1
           int 1 : int

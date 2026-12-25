@@ -266,6 +266,8 @@ pub(crate) struct Handlers {
     pub(crate) click: bool,
     /// `on_hover`.
     pub(crate) hover: bool,
+    /// `on_drag`.
+    pub(crate) drag: bool,
     /// `on_key`.
     pub(crate) key: bool,
     /// `on_dismiss`.
@@ -278,6 +280,7 @@ pub(crate) fn handlers_of(props: &[(Rc<str>, Owned)]) -> Handlers {
     Handlers {
         click: is_function("on_click"),
         hover: is_function("on_hover"),
+        drag: is_function("on_drag"),
         key: is_function("on_key"),
         dismiss: is_function("on_dismiss"),
     }
