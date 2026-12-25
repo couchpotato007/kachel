@@ -105,7 +105,7 @@ pub enum FsOp {
     Dir,
 }
 
-/// The operations of `kachel/shell` (M2 ticket #28, SPEC 10.6, ADR 0030). Both are actions: the interpreter opens the
+/// The operations of `kachel/shell` (M2 ticket #28, SPEC 10.6, ADR 0030). All are actions: the interpreter opens the
 /// surfaces and calls the callbacks of the output watchers (`bar_raw` takes the tag of the anchor, Top 0 and Bottom 1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ShellOp {
@@ -113,6 +113,8 @@ pub enum ShellOp {
     Bar,
     /// `each_output_raw(callback)`: calls the callback for every output, and again when one appears.
     EachOutput,
+    /// `on_change_raw(read, f)`: calls `f` as a handler with each new value of `read()`.
+    OnChange,
 }
 
 /// The operations of `kachel/material` that read a picture (ADR 0092). They run as services, beside the program.
@@ -579,6 +581,14 @@ pub const INTRINSICS: &[Intrinsic] = &[
         native: Native::Shell(ShellOp::EachOutput),
         public: false,
         doc: "The action of `each_output`: calls the callback for every output, and again when an output appears. Not allowed in a binding or `derived` value (E0510).",
+    },
+    Intrinsic {
+        package: "kachel/shell",
+        name: "on_change_raw",
+        signature: "fn(fn() -> a, fn(a) -> ()) -> ()",
+        native: Native::Shell(ShellOp::OnChange),
+        public: false,
+        doc: "The action of `on_change`: calls the second function with each new value of the first one. Not allowed in a binding or `derived` value (E0510).",
     },
     Intrinsic {
         package: "std/time",

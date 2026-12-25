@@ -1538,8 +1538,68 @@ fn no_reload_turns_the_pictures_off(backend: &str) {
     assert_eq!(shell.status()["generation"], 1);
 }
 
+/// The program of a change test: `main` registers a handler that writes `seen` and counts the calls in `calls`, and a bar
+/// that shows both. `tag` names the version, so that the handler of which one ran is in the text.
+fn change_bar(tag: &str) -> String {
+    format!(
+        "import \"kachel/shell\"\n\n\
+         state level = 0\nstate seen = \"none\"\nstate calls = 0\n\n\
+         component Bar()\n  Text {{ text = \"{{seen}} {{calls}}\" }}\nend\n\n\
+         pub fn main()\n  shell.on_change(fn() level end, fn(v)\n    seen = \"{tag} {{v}}\"\n    calls = calls + 1\n  end)\n  \
+         shell.bar({{output = \"HEADLESS-1\", anchor = Top, height = 30px}}, Bar {{}})\nend\n"
+    )
+}
+
+/// The program of a click test: the bar's text is clicked, and the click writes `level`, which `main`'s handler reads.
+fn click_bar() -> String {
+    "import \"kachel/shell\"\n\n\
+     state level = 0\nstate seen = \"none\"\nstate calls = 0\n\n\
+     component Bar()\n  Text { text = \"press {level} {seen} {calls}\", on_click = fn() level = level + 1 end }\nend\n\n\
+     pub fn main()\n  shell.on_change(fn() level end, fn(v)\n    seen = \"{v}\"\n    calls = calls + 1\n  end)\n  \
+     shell.bar({output = \"HEADLESS-1\", anchor = Top, height = 30px}, Bar {})\nend\n"
+        .to_string()
+}
+
+/// A click whose handler writes a state runs the handler of `shell.on_change` once for it, in the same shell (ADR 0098).
+/// After that the shell is idle: the clock moves on and no frame is presented.
+fn a_click_that_writes_a_state_runs_the_change_handler_once(backend: &str) {
+    let dir = scratch("on_change_click", backend);
+    let shell = Shell::start(&dir, &click_bar(), backend);
+    assert_eq!(shell.texts(), vec!["press 0 none 0".to_string()], "no change at the start");
+
+    shell.call("click", json!({"surface": "bar-HEADLESS-1", "x": 2, "y": 2}));
+    shell.wait_for(|| shell.texts() == vec!["press 1 1 1".to_string()], "the handler runs after the first click");
+    shell.call("click", json!({"surface": "bar-HEADLESS-1", "x": 2, "y": 2}));
+    shell.wait_for(|| shell.texts() == vec!["press 2 2 2".to_string()], "the handler runs after the second click");
+
+    let frames = shell.frames();
+    shell.call("clock.advance", json!({"by": 5000}));
+    assert_eq!(shell.texts(), vec!["press 2 2 2".to_string()], "nothing runs while the bar is idle");
+    assert_eq!(shell.frames(), frames, "an idle bar presents no frame");
+}
+
+/// A reload starts `main` again, so its `shell.on_change` call is the new one (ADR 0098): after the reload a change runs the
+/// new handler once, and the old one not. The states are kept by the reload (ADR 0090), so the count goes on from 1.
+fn a_change_after_a_reload_runs_the_new_handler_once(backend: &str) {
+    let dir = scratch("on_change_reload", backend);
+    let shell = Shell::start(&dir, &change_bar("one"), backend);
+    assert_eq!(shell.texts(), vec!["none 0".to_string()], "no change at the start");
+
+    shell.call("state.set", json!({"path": "main", "name": "level", "value": 1}));
+    shell.wait_for(|| shell.texts() == vec!["one 1 1".to_string()], "the old handler runs once");
+
+    shell.reload_after(&change_bar("two"));
+    assert_eq!(shell.texts(), vec!["one 1 1".to_string()], "the reload keeps the states and calls nothing");
+
+    shell.call("state.set", json!({"path": "main", "name": "level", "value": 2}));
+    shell.wait_for(|| shell.texts() == vec!["two 2 2".to_string()], "the new handler runs once");
+    assert_eq!(shell.state("main", "calls"), json!(2), "one call of the new handler, none of the old one");
+}
+
 on_both_backends!(
     an_edit_of_a_text_shows_in_the_next_tree,
+    a_change_after_a_reload_runs_the_new_handler_once,
+    a_click_that_writes_a_state_runs_the_change_handler_once,
     reload_runs_at_once_without_the_debounce,
     reload_with_an_error_keeps_the_version,
     reload_needs_a_reloading_shell,

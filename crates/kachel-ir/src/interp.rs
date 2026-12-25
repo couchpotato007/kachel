@@ -616,10 +616,13 @@ impl<'a> Session<'a> {
         self.evaluator.state().signals.rollback_journal();
     }
 
-    /// Refreshes the signals that changed, and gives the bindings whose outcome changed, in the order they ran.
+    /// Refreshes the signals that changed, and gives the bindings whose outcome changed, in the order they ran. The callbacks
+    /// of `shell.on_change` are queued: they run as handlers in the next iteration of the loop (ADR 0098).
     pub fn flush(&mut self) -> Vec<NodeId> {
         let sig = self.evaluator.state().signals.clone();
-        sig.flush(&mut *self.evaluator)
+        let mut changed = sig.flush(&mut *self.evaluator);
+        self.evaluator.state().sched.borrow_mut().queue_changes(&mut changed, |id| sig.peek(id));
+        changed
     }
 
     /// Destroys signals that are no longer needed, e.g. the ones of a scope that is gone.

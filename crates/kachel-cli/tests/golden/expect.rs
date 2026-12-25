@@ -84,7 +84,8 @@ fn parse_target(word: &str, line: usize) -> Result<Target, String> {
     Ok(Target::File(word.to_string()))
 }
 
-/// `a.b[0][1].c`: each part is a key, optionally followed by one or more `[n]`.
+/// `a.b[0][1].c`: each part is a key, optionally followed by one or more `[n]`. In a document that is an array the path begins
+/// with its `[n]`.
 fn parse_path(text: &str, line: usize) -> Result<Vec<Seg>, String> {
     let bad = || format!("expect line {line}: bad path `{text}`");
     let mut out = Vec::new();
@@ -92,13 +93,14 @@ fn parse_path(text: &str, line: usize) -> Result<Vec<Seg>, String> {
     if text == "." {
         return Ok(out);
     }
-    for part in text.split('.') {
+    for (at, part) in text.split('.').enumerate() {
         let key_end = part.find('[').unwrap_or(part.len());
         let key = &part[..key_end];
-        if key.is_empty() {
+        if !key.is_empty() {
+            out.push(Seg::Key(key.to_string()));
+        } else if at > 0 || part.is_empty() {
             return Err(bad());
         }
-        out.push(Seg::Key(key.to_string()));
         let mut rest = &part[key_end..];
         while !rest.is_empty() {
             let inner = rest.strip_prefix('[').ok_or_else(bad)?;
@@ -221,6 +223,14 @@ mod tests {
         assert_eq!(e.path, vec![Seg::Key("painted".into()), Seg::Key("x".into())]);
         assert_eq!(e.value, Some(json!(164)));
         assert_eq!(e.text, "step:half #moved painted.x = 164");
+    }
+
+    #[test]
+    fn a_path_into_an_array_document_begins_with_an_index() {
+        let parsed = parse("step:log . [1].a[0] = 2\n").unwrap();
+        assert_eq!(parsed[0].path, vec![Seg::Index(1), Seg::Key("a".into()), Seg::Index(0)]);
+        assert_eq!(at_path(&json!([0, {"a": [2]}]), &parsed[0].path), Ok(&json!(2)));
+        assert!(parse("step:log . a.[1] = 2\n").is_err());
     }
 
     #[test]

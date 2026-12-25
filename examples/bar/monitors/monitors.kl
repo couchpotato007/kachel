@@ -1,16 +1,31 @@
 import "kachel/niri"
+import "kachel/shell"
 import "std/array"
 import "std/option"
-
 import "std/time"
 
---- The arrangement of the monitors (M11): what niri has, what the user wants, and the way from one to the other. The geometry is in
---- `place.kl`, the editor in `arrange.kl` of the bar.
+--- The arrangement of the monitors (M11): what niri has, what the user wants, and the way from one to the other. A change applies
+--- at once and goes back by itself unless the user confirms it (`left`, `confirm`, `go_back`). The geometry is in `place.kl`, the
+--- editor in `arrange.kl` of the bar.
+
+--- The settings of a connected monitor, all that is set again when a change goes back. `mode` is None when the monitor is off or
+--- runs a mode it does not report.
+pub type Setup = {
+  name: string, on: bool, mode: Option[niri.Mode], scale: float, transform: niri.Transform, x: int, y: int, vrr: Option[bool],
+}
+
+--- How long the user has to confirm a change, in seconds.
+pub let patience = 15
 
 -- What was asked for and is not in `niri.monitors` yet. The editor shows it meanwhile, so that the boxes do not jump back.
 state asked: Option[[Place]] = None
 -- The number of the last request: an answer to an older one changes nothing.
 state request = 0
+-- The last confirmed settings, while a change is not confirmed yet.
+state confirmed: Option[[Setup]] = None
+
+--- The seconds until an unconfirmed change goes back; 0 when nothing is to be confirmed.
+pub state left = 0
 
 --- Why the last change did not happen; empty when it did.
 pub state problem = ""
@@ -27,6 +42,18 @@ end
 --- The connected monitors that are off.
 pub derived off = array.filter(niri.monitors, fn(m) option.is_none(m.output) end)
 
+--- Has to run once, in `main`: a monitor that is plugged in or out drops the change that waits for a confirmation.
+pub fn start()
+  shell.on_change(connected, fn(_) forget() end)
+  -- A reload of the shell keeps the states but not the timers.
+  asked = None
+  if left > 0 then count_down(request) end
+end
+
+fn connected(): [string]
+  array.map(niri.monitors, fn(m) m.name end)
+end
+
 fn places_of(monitors: [niri.Monitor]): [Place]
   array.fold(monitors, [], fn(places, m)
     match m.output
@@ -36,15 +63,38 @@ fn places_of(monitors: [niri.Monitor]): [Place]
   end)
 end
 
+fn setup_of(m: niri.Monitor): Setup
+  let vrr = if m.vrr_supported then Some(m.vrr_enabled) else None end
+  match m.output
+    Some(o) => {
+      name = m.name, on = true, mode = array.find(m.modes, fn(mode) Some(mode) == m.current_mode end),
+      scale = o.scale, transform = o.transform, x = o.x, y = o.y, vrr,
+    }
+    None => {name = m.name, on = false, mode = None, scale = 1.0, transform = niri.Normal, x = 0, y = 0, vrr}
+  end
+end
+
+-- The changes that give a monitor its settings again.
+fn changes_of(s: Setup): [niri.Change]
+  if not s.on then return [niri.TurnOff] end
+  let mode = match s.mode
+    Some(mode) => [niri.SetMode(mode)]
+    None => []
+  end
+  let vrr = match s.vrr
+    Some(on) => [niri.SetVrr(on)]
+    None => []
+  end
+  [[niri.TurnOn], mode, [niri.SetScale(s.scale), niri.SetTransform(s.transform)], vrr, [niri.MoveTo(s.x, s.y)]]
+    |> array.fold([], array.concat)
+end
+
 --- Moves the monitors to `places`, one after another. Every monitor gets its position, also one that stays: niri places those without
 --- one by itself.
 pub fn arrange(places: [Place])
   let places = at_origin(places)
   if not same(places, real) then
-    request = request + 1
-    problem = ""
-    asked = Some(places)
-    move(request, places, 0)
+    change(array.map(places, fn(p)(p.name, [niri.MoveTo(p.x, p.y)]) end), places)
   end
 end
 
@@ -52,22 +102,91 @@ fn same(a: [Place], b: [Place]): bool
   len(a) == len(b) and array.all(a, fn(p) array.contains(b, p) end)
 end
 
-fn move(number: int, places: [Place], next: int)
-  match array.get(places, next)
-    Some(p) => niri.change_monitor(p.name, [niri.MoveTo(p.x, p.y)], fn(r)
+-- Sends the steps, each the changes of one monitor. `places` is where the monitors will be. The settings before the first
+-- unconfirmed change are kept, and the time to confirm starts again with each change.
+fn change(steps: [(string, [niri.Change])], places: [Place])
+  request = request + 1
+  problem = ""
+  asked = Some(places)
+  if option.is_none(confirmed) then confirmed = Some(array.map(niri.monitors, setup_of)) end
+  left = patience
+  count_down(request)
+  send(request, steps, 0)
+end
+
+fn send(number: int, steps: [(string, [niri.Change])], next: int)
+  match array.get(steps, next)
+    Some((name, changes)) => niri.change_monitor(name, changes, fn(r)
       if number == request then
         match r
-          Ok(_) => move(number, places, next + 1)
+          Ok(_) => send(number, steps, next + 1)
           Err(why) => refused(why)
         end
       end
     end)
-    -- niri applies a change after its answer, and the new state is read up to a second later (ADR 0094).
-    None => time.after(1200ms, fn() if number == request then asked = None end end)
+    None => settle_later(number)
   end
 end
 
+-- niri applies a change after its answer, and the new state is read up to a second later (ADR 0094).
+fn settle_later(number: int)
+  time.after(1200ms, fn() if number == request then asked = None end end)
+end
+
+-- A part of the steps may be done already, so everything goes back.
 fn refused(why: string)
+  go_back()
   problem = why
+end
+
+fn count_down(number: int)
+  time.after(1s, fn()
+    if number == request and left > 0 then
+      left = left - 1
+      if left == 0 then go_back() else count_down(number) end
+    end
+  end)
+end
+
+--- Keeps the change.
+pub fn confirm()
+  confirmed = None
+  left = 0
+end
+
+--- Sets the last confirmed settings again, of the monitors that are connected.
+pub fn go_back()
+  match confirmed
+    Some(setups) => do
+      forget()
+      let setups = array.filter(setups, fn(s) array.contains(connected(), s.name) end)
+      -- Those that are on come first, so that one is on at any time.
+      restore(request, array.concat(array.filter(setups, fn(s) s.on end), array.filter(setups, fn(s) not s.on end)), 0)
+    end
+    None => ()
+  end
+end
+
+-- One that is refused does not keep the others from going back.
+fn restore(number: int, setups: [Setup], next: int)
+  match array.get(setups, next)
+    Some(s) => niri.change_monitor(s.name, changes_of(s), fn(r)
+      if number == request then
+        match r
+          Ok(_) => ()
+          Err(why) => do problem = why end
+        end
+        restore(number, setups, next + 1)
+      end
+    end)
+    None => ()
+  end
+end
+
+-- Drops the unconfirmed change without setting anything.
+fn forget()
+  request = request + 1
   asked = None
+  confirmed = None
+  left = 0
 end

@@ -69,6 +69,14 @@ niri forgets it when the `output` part of its configuration changes. This answer
 - niri has no change of several monitors at once, so every monitor gets its position in a call of its own. The editor shows the wanted
   arrangement until niri reports it, and the real one after a refusal.
 
+### Settled in #239
+- The countdown is `examples/bar/monitors/monitors.kl`. The settings of all monitors before the first unconfirmed change are kept; Go back,
+  Escape, a click beside the editor and the end of the 15 seconds set all of them again, those that are on first. A refusal sets them
+  again too, because the changes before it are done.
+- The question is a row of the editor. When the monitor with the editor goes, the editor opens on the first one that is on.
+- A change of the connected monitors drops the unconfirmed change and sets nothing. The example needed a way to react to that, which is
+  `shell.on_change` (ADR 0098).
+
 ## Alternatives
 - The protocol wlr-output-management: independent of niri, but a second connection for what the IPC already offers.
 - Disabled monitors in `niri.outputs`: every bar would have to filter them.

@@ -1,0 +1,73 @@
+# b: DP-2 is dragged as in `bar_monitors` (b). The release starts the countdown at 15 s; 14 s later it says 1 s.
+step:b_arranged #question props.text = "Keep this? It goes back in 15 s."
+step:b_question #question props.text = "Keep this? It goes back in 1 s."
+# After the 15th second nothing is left to confirm, and the settings before the drag are set again: the editor of
+# `bar_monitors` (a) before any change: eDP-1 at 202.25, 156 (80 x 45), DP-1 at 282.25, 156 (160 x 90), DP-2 at 442.25,
+# 156 (68 x 120), the question row empty.
+step:b_tree #question . = absent
+step:b_tree #screen-eDP-1 bounds.x = 202.25
+step:b_tree #screen-eDP-1 bounds.y = 156
+step:b_tree #screen-DP-1 bounds.x = 282.25
+step:b_tree #screen-DP-1 bounds.y = 156
+step:b_tree #screen-DP-2 bounds.x = 442.25
+step:b_tree #screen-DP-2 bounds.y = 156
+
+# The requests: three positions for the drag (DP-2 at 0, eDP-1 after its 1080, DP-1 after 1080 + 1280 = 2360), then every setting
+# of `niri.json` for each monitor that was on, and last the one that was off. Nothing else is sent.
+step:b_log . [0].Output = {"output": "DP-2", "action": {"Position": {"position": {"Specific": {"x": 0, "y": 0}}}}}
+step:b_log . [1].Output = {"output": "eDP-1", "action": {"Position": {"position": {"Specific": {"x": 1080, "y": 0}}}}}
+step:b_log . [2].Output = {"output": "DP-1", "action": {"Position": {"position": {"Specific": {"x": 2360, "y": 0}}}}}
+step:b_log . [3].Output = {"output": "DP-1", "action": "On"}
+step:b_log . [4].Output = {"output": "DP-1", "action": {"Mode": {"mode": {"Specific": {"width": 2560, "height": 1440, "refresh": 60.0}}}}}
+step:b_log . [5].Output = {"output": "DP-1", "action": {"Scale": {"scale": {"Specific": 1.0}}}}
+step:b_log . [6].Output = {"output": "DP-1", "action": {"Transform": {"transform": "Normal"}}}
+step:b_log . [7].Output = {"output": "DP-1", "action": {"Position": {"position": {"Specific": {"x": 1280, "y": 0}}}}}
+step:b_log . [8].Output = {"output": "DP-2", "action": "On"}
+step:b_log . [9].Output = {"output": "DP-2", "action": {"Mode": {"mode": {"Specific": {"width": 1920, "height": 1080, "refresh": 60.0}}}}}
+step:b_log . [10].Output = {"output": "DP-2", "action": {"Scale": {"scale": {"Specific": 1.0}}}}
+step:b_log . [11].Output = {"output": "DP-2", "action": {"Transform": {"transform": "90"}}}
+step:b_log . [12].Output = {"output": "DP-2", "action": {"Position": {"position": {"Specific": {"x": 3840, "y": 0}}}}}
+step:b_log . [13].Output = {"output": "eDP-1", "action": "On"}
+step:b_log . [14].Output = {"output": "eDP-1", "action": {"Mode": {"mode": {"Specific": {"width": 1920, "height": 1080, "refresh": 60.0}}}}}
+step:b_log . [15].Output = {"output": "eDP-1", "action": {"Scale": {"scale": {"Specific": 1.5}}}}
+step:b_log . [16].Output = {"output": "eDP-1", "action": {"Transform": {"transform": "Normal"}}}
+step:b_log . [17].Output = {"output": "eDP-1", "action": {"Position": {"position": {"Specific": {"x": 0, "y": 0}}}}}
+step:b_log . [18].Output = {"output": "HDMI-A-1", "action": "Off"}
+step:b_log . [19] = absent
+
+# d: the second drag starts the 15 s again, so 10 s after it 5 s are left. Then the boxes of the start are back (b).
+step:d_second #question props.text = "Keep this? It goes back in 15 s."
+step:d_question #question props.text = "Keep this? It goes back in 5 s."
+step:d_tree #question . = absent
+step:d_tree #screen-eDP-1 bounds.x = 202.25
+step:d_tree #screen-DP-1 bounds.x = 282.25
+step:d_tree #screen-DP-2 bounds.x = 442.25
+step:d_tree #screen-DP-2 bounds.y = 156
+
+# e: the question says 15 s after the release; `Go back` sets the settings before the drag again (the boxes of b).
+step:e_arranged #question props.text = "Keep this? It goes back in 15 s."
+step:e_tree #question . = absent
+step:e_tree #screen-eDP-1 bounds.x = 202.25
+step:e_tree #screen-DP-1 bounds.x = 282.25
+step:e_tree #screen-DP-2 bounds.x = 442.25
+
+# c: Escape sets the settings before the drag again at once, and the editor stays; the second Escape closes it.
+step:c_arranged #question props.text = "Keep this? It goes back in 15 s."
+step:c_tree #question . = absent
+step:c_tree #screens bounds.x = 36
+step:c_tree #screen-eDP-1 bounds.x = 202.25
+step:c_tree #screen-DP-1 bounds.x = 282.25
+step:c_tree #screen-DP-2 bounds.x = 442.25
+step:c_closed . surfaces.panel-1 = absent
+
+# a: `Keep` removes the question at once; after 20 s the arrangement of the drag is still there (the boxes of
+# `bar_monitors` (b): DP-2 at 202.25, eDP-1 at 269.75, DP-1 at 349.75, all at y 156).
+step:a_arranged #question props.text = "Keep this? It goes back in 15 s."
+step:a_kept #question . = absent
+step:a_tree #question . = absent
+step:a_tree #screen-DP-2 bounds.x = 202.25
+step:a_tree #screen-DP-2 bounds.y = 156
+step:a_tree #screen-eDP-1 bounds.x = 269.75
+step:a_tree #screen-eDP-1 bounds.y = 156
+step:a_tree #screen-DP-1 bounds.x = 349.75
+step:a_tree #screen-DP-1 bounds.y = 156

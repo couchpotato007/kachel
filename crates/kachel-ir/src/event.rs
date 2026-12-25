@@ -415,6 +415,22 @@ impl Sched {
         }
     }
 
+    /// Takes the bindings of `shell.on_change` out of `changed` and queues their callbacks with the values that `value` gives, in
+    /// the order of the calls. A panic of a binding is reported instead.
+    pub(crate) fn queue_changes(&mut self, changed: &mut Vec<NodeId>, value: impl Fn(NodeId) -> Result<Owned, Panic>) {
+        for change in &self.surfaces.changes {
+            let Some(at) = changed.iter().position(|id| *id == change.id) else {
+                continue;
+            };
+            changed.remove(at);
+            let (callback, span) = (change.callback.clone(), change.span);
+            match value(change.id) {
+                Ok(value) => self.queue.borrow_mut().push_back((None, Action::Answer { callback, value, span })),
+                Err(panic) => self.panics.push(panic),
+            }
+        }
+    }
+
     /// Schedules `action` to be due after `delay` ms (none if it is negative). Returns the id of the timer.
     pub(crate) fn schedule(&mut self, delay: i64, action: Action) -> u64 {
         let delay = delay.max(0);

@@ -6,12 +6,12 @@
 use crate::event::{Action, ProcKind};
 use crate::follow::What;
 use crate::fs::UserDir;
-use crate::interp::{show_nested_of, show_of, word_of, SessionState};
+use crate::interp::{show_nested_of, show_of, word_of, SessionState, ROOT_OWNER};
 use crate::picture::{Outcome, Waiting};
-use crate::shell::{Anchor, Watcher};
+use crate::shell::{Anchor, Change, Watcher};
 use crate::signal::{self, Host, NodeId};
 use crate::words;
-use crate::{proc as process, FnId, Panic, Program, Ty};
+use crate::{nodes, proc as process, FnId, Panic, Program, Ty};
 use kachel_diag::Span;
 use kachel_rt::{self as rt, Owned};
 use kachel_std::{FsOp, NiriOp, PictureOp, ProcOp, ShellOp, TimeOp};
@@ -224,7 +224,7 @@ pub fn niri_native<H: ServiceHost>(
     Ok(words::owned_unit())
 }
 
-/// The actions of `kachel/shell` (ADR 0030). Both are errors inside a binding (E0510).
+/// The actions of `kachel/shell` (ADR 0030, ADR 0098). All are errors inside a binding (E0510).
 pub fn shell_op<H: ServiceHost>(
     h: &mut H,
     caller: Caller<'_>,
@@ -251,6 +251,19 @@ pub fn shell_op<H: ServiceHost>(
             let callback = args.pop().expect("one argument");
             h.state().sched.borrow_mut().surfaces.watchers.push(Watcher { callback, span, known: Vec::new() });
             check_outputs(h);
+            Ok(words::owned_unit())
+        }
+        ShellOp::OnChange => {
+            if let Some(panic) = action_in_computation(caller, "shell.on_change", span) {
+                return Err(panic);
+            }
+            let callback = args.pop().expect("two arguments");
+            let read = args.pop().expect("one argument");
+            // The program owns the binding, so that it outlives the component whose handler made it.
+            let signals = h.state().signals();
+            let id = nodes::binding(&signals, h, ROOT_OWNER, read, span);
+            signals.peek(id)?;
+            h.state().sched.borrow_mut().surfaces.changes.push(Change { id, callback, span });
             Ok(words::owned_unit())
         }
     }

@@ -1,0 +1,11 @@
+-- A `read` that panics at the call is a panic of the call (ADR 0098): it is reported at once, and the program goes on.
+import "kachel/shell"
+
+fn broken(): int
+  panic("read failed")
+end
+
+pub fn main()
+  shell.on_change(fn() broken() end, fn(v) print("never {v}") end)
+  print("after the call")
+end
