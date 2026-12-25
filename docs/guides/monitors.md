@@ -1,12 +1,15 @@
 # Monitors
 
 How the example shell `examples/bar` arranges the monitors of niri and keeps the arrangement (ADR 0094, ADR 0095). All of it is program
-code: copy the packages `monitors` and `included` and the file `arrange.kl` into your own shell.
+code: copy the packages `monitors` and `included` and the file `arrange.kl` into your own shell, and call `monitors.start()` and
+`shell.window(Editor {})` in `main`.
 
 ## Arranging
 
-A click on a monitor's name in the bar opens the editor. Drag a box, or move the selected one with the arrow keys; the settings of the
-selected monitor are below. A change applies at once and goes back after 15 seconds unless you choose Keep. Escape goes back at once.
+A click on a monitor's name in the bar opens the editor, an ordinary window with the app id `kachel.monitors`. It stays open while
+monitors are plugged in and out. Drag a box, or move the selected one with the arrow keys; the settings of the
+selected monitor are below. A change applies at once and goes back after 15 seconds unless you choose Keep. Escape goes back at once, and a second Escape
+closes the editor. Closing the window goes back too.
 
 ## Keeping the arrangement
 

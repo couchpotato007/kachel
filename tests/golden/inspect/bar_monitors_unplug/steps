@@ -2,18 +2,21 @@
 # unplugged 5 s after start (the script of the fake niri), in the countdown: the question goes, and nothing is set.
 open: inspect --socket {socket} click surface=bar-DP-1 node=0/0/0/0/3
 open_settle: settle
-b_move: inspect --socket {socket} pointer surface=panel-1 x=470 y=200 action=move
-b_down: inspect --socket {socket} pointer surface=panel-1 action=down
-b_start: inspect --socket {socket} pointer surface=panel-1 x=400 y=201 action=move
-b_drag: inspect --socket {socket} pointer surface=panel-1 x=163 y=203 action=move
-b_up: inspect --socket {socket} pointer surface=panel-1 x=163 y=203 action=up
-b_arranged: inspect --socket {socket} --json tree surface=panel-1
+b_move: inspect --socket {socket} pointer surface=window-1 x=446 y=176 action=move
+b_down: inspect --socket {socket} pointer surface=window-1 action=down
+b_start: inspect --socket {socket} pointer surface=window-1 x=376 y=177 action=move
+b_drag: inspect --socket {socket} pointer surface=window-1 x=139 y=179 action=move
+b_up: inspect --socket {socket} pointer surface=window-1 x=139 y=179 action=up
+b_arranged: inspect --socket {socket} --json tree surface=window-1
 b_advance: advance 6000ms
-b_tree: inspect --socket {socket} --json tree surface=panel-1
+b_tree: inspect --socket {socket} --json tree surface=window-1
 b_later: advance 20000ms
-b_later_tree: inspect --socket {socket} --json tree surface=panel-1
+b_later_tree: inspect --socket {socket} --json tree surface=window-1
 b_log: inspect --socket {socket} --json fake.log service=niri
-# g: DP-1, whose bar shows the editor, is unplugged at 30 s: the editor opens on the bar of DP-2, the one monitor left.
+# g: DP-1, whose bar opened the editor, is unplugged at 30 s: its bar goes, and the editor stays (`shell.window`, ADR 0099).
 g_advance: advance 5000ms
 g_all: inspect --socket {socket} --json tree
-g_tree: inspect --socket {socket} --json tree surface=panel-3
+g_tree: inspect --socket {socket} --json tree surface=window-1
+# h: DP-1 comes back at 35 s: the same window shows it again.
+h_advance: advance 5000ms
+h_tree: inspect --socket {socket} --json tree surface=window-1

@@ -1,4 +1,4 @@
 # `config.kdl` includes the file, so the editor has no hint.
 open: inspect --socket {socket} click surface=bar-DP-1 node=#monitor-DP-1
 open_settle: settle
-open_tree: inspect --socket {socket} --json tree surface=panel-1
+open_tree: inspect --socket {socket} --json tree surface=window-1

@@ -1,102 +1,114 @@
 # a: the editor opens on DP-1 with the true proportions. The view is factor 1/16 (640 / (4920 + 2 * 2560) = 0.0637 and
 # 360 / (1920 + 2 * 1920) = 0.0625; the smaller counts), centred: x = 320 - (0 + 4920 / 2) / 16 = 166.25, y = 180 -
-# (1920 / 2) / 16 = 120. The screens box is at 36, 36 (the panel's padding 24 and the column's 12). So eDP-1 (1280 x 720
-# at 0, 0) is at 202.25, 156, 80 x 45; DP-1 (2560 x 1440 at 1280, 0) at 282.25, 156, 160 x 90; DP-2 (1080 x 1920 at
-# 3840, 0) at 442.25, 156, 67.5 x 120. The layout takes the width 67.5 as 68 (whole pixels); the position keeps its
+# (1920 / 2) / 16 = 120. The screens box is at 12, 12 (the column's padding). So eDP-1 (1280 x 720
+# at 0, 0) is at 178.25, 132, 80 x 45; DP-1 (2560 x 1440 at 1280, 0) at 258.25, 132, 160 x 90; DP-2 (1080 x 1920 at
+# 3840, 0) at 418.25, 132, 67.5 x 120. The layout takes the width 67.5 as 68 (whole pixels); the position keeps its
 # fraction.
-step:open_tree #screens bounds.x = 36
-step:open_tree #screens bounds.y = 36
-step:open_tree #screen-eDP-1 bounds.x = 202.25
-step:open_tree #screen-eDP-1 bounds.y = 156
+step:open_tree #screens bounds.x = 12
+step:open_tree #screens bounds.y = 12
+step:open_tree #screen-eDP-1 bounds.x = 178.25
+step:open_tree #screen-eDP-1 bounds.y = 132
 step:open_tree #screen-eDP-1 bounds.w = 80
 step:open_tree #screen-eDP-1 bounds.h = 45
-step:open_tree #screen-DP-1 bounds.x = 282.25
-step:open_tree #screen-DP-1 bounds.y = 156
+step:open_tree #screen-DP-1 bounds.x = 258.25
+step:open_tree #screen-DP-1 bounds.y = 132
 step:open_tree #screen-DP-1 bounds.w = 160
 step:open_tree #screen-DP-1 bounds.h = 90
-step:open_tree #screen-DP-2 bounds.x = 442.25
-step:open_tree #screen-DP-2 bounds.y = 156
+step:open_tree #screen-DP-2 bounds.x = 418.25
+step:open_tree #screen-DP-2 bounds.y = 132
 step:open_tree #screen-DP-2 bounds.w = 68
 step:open_tree #screen-DP-2 bounds.h = 120
 step:open_tree #off-HDMI-A-1 props.text = "HDMI-A-1"
 step:open_off . matches = []
 
+# w: one window, with DP-2 selected (its border is 2 px). In 1200 x 900 the ground of the boxes is wider by 536 and higher by 295, so the
+# boxes are 268 px further right; in 480 x 520 they are 92 px further left (480 - 664 = -184), and the last setting is still inside.
+step:w_all . surfaces.window-1.title = "Monitors"
+step:w_all . surfaces.window-2 = absent
+step:w_large_tree #screens bounds.w = 1176
+step:w_large_tree #screens bounds.h = 655
+step:w_large_tree #screen-DP-2 bounds.x = 686.25
+step:w_small_tree #screens bounds.w = 456
+step:w_small_tree #screens bounds.h = 275
+step:w_small_tree #screen-DP-2 bounds.x = 326.25
+step:w_small_tree #turn-off bounds.h = 24
+
 # b: the drag of DP-2 by (-307, 3) px is (-4912, 48) logical px: 3840 - 4912 = -1072 and 0 + 48. In the view of the
-# start the box is at 166.25 - 67 = 99.25 (+ 36 = 135.25) and 120 + 3 (+ 36 = 159). The landing is the arrangement of
+# start the box is at 166.25 - 67 = 99.25 (+ 12 = 111.25) and 120 + 3 (+ 12 = 135). The landing is the arrangement of
 # the release: DP-2 at -1080, 0 (the left of eDP-1, 1080 wide: 1080 - 1080 = -1080, 8 px away from the wanted place in
-# the editor) at 166.25 - 67.5 = 98.75 (+ 36).
-step:b_during #landing bounds.x = 134.75
-step:b_during #landing bounds.y = 156
+# the editor) at 166.25 - 67.5 = 98.75 (+ 12).
+step:b_during #landing bounds.x = 110.75
+step:b_during #landing bounds.y = 132
 step:b_during #landing bounds.h = 120
 step:b_during #landing bounds.w = 68
-step:b_during #screen-DP-2 bounds.x = 135.25
-step:b_during #screen-DP-2 bounds.y = 159
-step:b_during #screen-eDP-1 bounds.x = 202.25
-step:b_during #screen-DP-1 bounds.x = 282.25
+step:b_during #screen-DP-2 bounds.x = 111.25
+step:b_during #screen-DP-2 bounds.y = 135
+step:b_during #screen-eDP-1 bounds.x = 178.25
+step:b_during #screen-DP-1 bounds.x = 258.25
 # The release: DP-2 at 0, 0; eDP-1 at 1080, 0; DP-1 at 2360, 0 (the left edge at 0, 0). The view stays: 320 - 2460 / 16
-# = 166.25. DP-2 at 202.25; eDP-1 at 166.25 + 67.5 = 233.75 (+ 36 = 269.75); DP-1 at 166.25 + 147.5 = 313.75 (+ 36 =
-# 349.75). No landing is left.
+# = 166.25. DP-2 at 178.25; eDP-1 at 166.25 + 67.5 = 233.75 (+ 12 = 245.75); DP-1 at 166.25 + 147.5 = 313.75 (+ 12 =
+# 325.75). No landing is left.
 step:b_tree #landing . = absent
-step:b_tree #screen-DP-2 bounds.x = 202.25
-step:b_tree #screen-DP-2 bounds.y = 156
-step:b_tree #screen-eDP-1 bounds.x = 269.75
-step:b_tree #screen-eDP-1 bounds.y = 156
-step:b_tree #screen-DP-1 bounds.x = 349.75
-step:b_tree #screen-DP-1 bounds.y = 156
+step:b_tree #screen-DP-2 bounds.x = 178.25
+step:b_tree #screen-DP-2 bounds.y = 132
+step:b_tree #screen-eDP-1 bounds.x = 245.75
+step:b_tree #screen-eDP-1 bounds.y = 132
+step:b_tree #screen-DP-1 bounds.x = 325.75
+step:b_tree #screen-DP-1 bounds.y = 132
 
 # c: eDP-1 by (120, 22) px: 1080 + 1920 = 3000 and 0 + 352. The view of the start is 1/16 (166.25, 120). The landing is
 # the arrangement of the release: eDP-1 at 3000, -720 (the top of DP-1, which is at 2360, 0 in that plan; the nearest
-# free edge), DP-2 follows to 1280, 0 (it lost its neighbour), so the landing is at 166.25 + 3000 / 16 = 353.75 (+ 36 =
-# 389.75) and 120 - 45 = 75 (+ 36 = 111). The dragged eDP-1 is at 166.25 + 187.5 = 353.75 (+ 36) and 120 + 22 = 142 (+
-# 36 = 178). DP-2 is drawn at 1280, 0 (+ 36 = 282.25).
-step:c_during #landing bounds.x = 389.75
-step:c_during #landing bounds.y = 111
+# free edge), DP-2 follows to 1280, 0 (it lost its neighbour), so the landing is at 166.25 + 3000 / 16 = 353.75 (+ 12 =
+# 365.75) and 120 - 45 = 75 (+ 12 = 87). The dragged eDP-1 is at 166.25 + 187.5 = 353.75 (+ 12) and 120 + 22 = 142 (+
+# 36 = 154). DP-2 is drawn at 1280, 0 (+ 12 = 258.25).
+step:c_during #landing bounds.x = 365.75
+step:c_during #landing bounds.y = 87
 step:c_during #landing bounds.w = 80
 step:c_during #landing bounds.h = 45
-step:c_during #screen-eDP-1 bounds.x = 389.75
-step:c_during #screen-eDP-1 bounds.y = 178
-step:c_during #screen-DP-2 bounds.x = 282.25
-step:c_during #screen-DP-1 bounds.x = 349.75
+step:c_during #screen-eDP-1 bounds.x = 365.75
+step:c_during #screen-eDP-1 bounds.y = 154
+step:c_during #screen-DP-2 bounds.x = 258.25
+step:c_during #screen-DP-1 bounds.x = 325.75
 # The release: eDP-1 at 1720, 0 (3000 - 1280 = 1720 after the origin is moved to 0, 0; y -720 + 720 = 0); DP-1 at 1080,
 # 720; DP-2 at 0, 720. The view is 1/18: x = 320 - (1820 / 18) = 218.8889, y = 180 - (1320 / 18) = 106.6667 (the bounds
-# 3640 and 2640 wide and high). eDP-1 at 218.8889 + 1720 / 18 = 314.4444 (+ 36 = 350.4444) and 106.6667 (+ 36 =
-# 142.6667); DP-1 at 218.8889 + 60 = 278.8889 (+ 36 = 314.8889) and 106.6667 + 40 = 146.6667 (+ 36 = 182.6667); DP-2 at
-# 218.8889 (+ 36 = 254.8889) and 182.6667.
-step:c_tree #screen-eDP-1 bounds.x = 350.4444
-step:c_tree #screen-eDP-1 bounds.y = 142.6667
-step:c_tree #screen-DP-1 bounds.x = 314.8889
-step:c_tree #screen-DP-1 bounds.y = 182.6667
-step:c_tree #screen-DP-2 bounds.x = 254.8889
-step:c_tree #screen-DP-2 bounds.y = 182.6667
+# 3640 and 2640 wide and high). eDP-1 at 218.8889 + 1720 / 18 = 314.4444 (+ 12 = 326.4444) and 106.6667 (+ 12 =
+# 118.6667); DP-1 at 218.8889 + 60 = 278.8889 (+ 12 = 290.8889) and 106.6667 + 40 = 146.6667 (+ 12 = 158.6667); DP-2 at
+# 218.8889 (+ 12 = 230.8889) and 158.6667.
+step:c_tree #screen-eDP-1 bounds.x = 326.4444
+step:c_tree #screen-eDP-1 bounds.y = 118.6667
+step:c_tree #screen-DP-1 bounds.x = 290.8889
+step:c_tree #screen-DP-1 bounds.y = 158.6667
+step:c_tree #screen-DP-2 bounds.x = 230.8889
+step:c_tree #screen-DP-2 bounds.y = 158.6667
 
 # d: DP-1 by (218, 127) px: 1080 + 218 * 18 = 5004 and 720 + 127 * 18 = 3006 (the quotients are exact in binary). The
 # nearest free edge is the bottom of eDP-1 at 2900, 720 (the x is clamped to 2900 = 1720 + 1280 - 100); DP-2 lost its
 # neighbour and is set at the nearest free place to 0, 720: beside eDP-1 at 640, 620 (1720 - 1080, and 620 so that 100
 # px share an edge). The origin moves by -640: DP-1 2260, 720; eDP-1 1080, 0; DP-2 0, 620. The view is 18/319 = 0.05643:
-# x = 320 - 2410 * 18 / 319 = 184.0125, y = 180 - 1270 * 18 / 319 = 108.3386, so DP-1 is at 36 + 184.0125 + 2260 * 18 /
-# 319 = 347.5361 and 36 + 108.3386 + 720 * 18 / 319 = 184.9655.
-step:d_tree #screen-DP-1 bounds.x = 347.5361
-step:d_tree #screen-DP-1 bounds.y = 184.9655
-step:d_tree #screen-eDP-1 bounds.x = 280.9530
-step:d_tree #screen-eDP-1 bounds.y = 144.3386
-step:d_tree #screen-DP-2 bounds.x = 220.0125
-step:d_tree #screen-DP-2 bounds.y = 179.3229
+# x = 320 - 2410 * 18 / 319 = 184.0125, y = 180 - 1270 * 18 / 319 = 108.3386, so DP-1 is at 12 + 184.0125 + 2260 * 18 /
+# 319 = 323.5361 and 12 + 108.3386 + 720 * 18 / 319 = 160.9655.
+step:d_tree #screen-DP-1 bounds.x = 323.5361
+step:d_tree #screen-DP-1 bounds.y = 160.9655
+step:d_tree #screen-eDP-1 bounds.x = 256.9530
+step:d_tree #screen-eDP-1 bounds.y = 120.3386
+step:d_tree #screen-DP-2 bounds.x = 196.0125
+step:d_tree #screen-DP-2 bounds.y = 155.3229
 
 # e: the first key moves DP-2 round the bottom-left end of eDP-1: the steps of 20 px are blocked (the box would cover
 # eDP-1) until 120 px, where it stands at 120, 720 (beside the bottom of eDP-1, which is at 1080 .. 2360 wide). The
 # origin then moves by -120: DP-2 at 0, 720; eDP-1 at 960, 0; DP-1 at 2140, 720. The second key moves DP-1 one step (20
 # px) left, to 2120, 720, which still touches eDP-1; the others stay, and the origin is 0, 0. The view is 1/18 at x =
 # 320 - 2350 / 18 = 189.4444 (before the last key) and 190 after it.
-step:e_tree #screen-DP-2 bounds.x = 226
-step:e_tree #screen-DP-2 bounds.y = 182.6667
-step:e_tree #screen-eDP-1 bounds.x = 279.3333
-step:e_tree #screen-eDP-1 bounds.y = 142.6667
-step:e_tree #screen-DP-1 bounds.x = 343.7778
-step:e_tree #screen-DP-1 bounds.y = 182.6667
+step:e_tree #screen-DP-2 bounds.x = 202
+step:e_tree #screen-DP-2 bounds.y = 158.6667
+step:e_tree #screen-eDP-1 bounds.x = 255.3333
+step:e_tree #screen-eDP-1 bounds.y = 118.6667
+step:e_tree #screen-DP-1 bounds.x = 319.7778
+step:e_tree #screen-DP-1 bounds.y = 158.6667
 
 # f: a cancelled drag changes nothing: the log is the same and DP-1 stays where it was.
-step:f_tree #screen-DP-1 bounds.x = 343.7778
-step:f_tree #screen-DP-1 bounds.y = 182.6667
+step:f_tree #screen-DP-1 bounds.x = 319.7778
+step:f_tree #screen-DP-1 bounds.y = 158.6667
 
 # g: Escape closes the editor: its surface is gone.
-step:g_tree . surfaces.panel-1 = absent
+step:g_tree . surfaces.window-1 = absent

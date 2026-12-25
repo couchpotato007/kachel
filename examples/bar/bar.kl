@@ -106,9 +106,8 @@ component Workspaces({output})
     for m in niri.monitors key m.name do
       Text { id = "monitor-{m.name}", text = m.name, size = 12px, color = theme.colors.text ~ theme.glide,
         opacity = if option.is_some(m.output) then 1.0 else 0.4 end ~ Ease(300ms),
-        on_click = fn() edit(output, m.name) end },
+        on_click = fn() edit(m.name) end },
     end,
-    if editor_output == Some(output) then Arrange {} end,
     DragDemo {},
     WindowDemo {},
   }
