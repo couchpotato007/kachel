@@ -505,6 +505,7 @@ pub fn niri_value(st: &SessionState, program: &Program, op: NiriOp) -> Owned {
 fn niri_source_name(op: NiriOp) -> &'static str {
     match op {
         NiriOp::Outputs => "outputs",
+        NiriOp::Monitors => "monitors",
         NiriOp::Workspaces => "workspaces",
         NiriOp::Windows => "windows",
         NiriOp::FocusedWindow => "focused_window",

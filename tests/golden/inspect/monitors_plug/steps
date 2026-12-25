@@ -1,0 +1,12 @@
+# The monitors come and go with the script of the fake niri: DP-2 is plugged in at 1000 ms and out at 2000 ms, DP-1 is
+# plugged in again with a logical width of 1280 at 3000 ms, and NOPE (not connected) is unplugged at 4000 ms. Each step
+# advances 1100 ms.
+start: inspect --socket {socket} --json tree
+plugged: advance 1100ms
+plugged_tree: inspect --socket {socket} --json tree
+unplugged: advance 1100ms
+unplugged_tree: inspect --socket {socket} --json tree
+replugged: advance 1100ms
+replugged_tree: inspect --socket {socket} --json tree
+refused: advance 1100ms
+refused_tree: inspect --socket {socket} --json tree

@@ -17,6 +17,11 @@ step:start . surfaces.bar-DP-1.root.children[0].children[1].children[0].children
 step:start . surfaces.bar-DP-1.root.children[0].children[1].children[0].children[0].bounds = {"x": 1652, "y": 4, "w": 72, "h": 22}
 step:start . surfaces.bar-DP-1.root.children[0].children[1].children[1].children[0].bounds.x = 1730
 step:start . surfaces.bar-DP-1.root.children[0].children[1].children[2].children[0].bounds.x = 1815
+# The monitors (M11, ADR 0094) end the left row of the bar: DP-1 is on, so its name is opaque. The bar of HDMI-A-1 has
+# one too, so the path is used: the Workspaces row holds the two workspaces, the kachel demo and the photo, then the
+# monitors.
+step:start . surfaces.bar-DP-1.root.children[0].children[0].children[0].children[4].props.text = "DP-1"
+step:start . surfaces.bar-DP-1.root.children[0].children[0].children[0].children[4].computed.opacity = 1.0
 
 # Hover: the pointer over workspace 2 makes it hovered, and its hover paint fades in over 300 ms: 100 ms in, the fade is a third
 # of the way (progress 0.333); after 300 ms it has settled.

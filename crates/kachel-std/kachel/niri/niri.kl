@@ -2,11 +2,36 @@
 -- read is a tracked read of the source (SPEC 9.2). The `*_raw` functions are native (see the intrinsic table in
 -- `kachel-std/src/lib.rs`); the fields of the types follow niri's IPC types, mapped in ADR 0027.
 
---- The niri compositor: outputs, workspaces, windows and the focus actions. Types follow niri's IPC (ADR 0027).
---- The sources (`outputs`, `workspaces`, `windows`, `focused_window`) are read without parentheses and tracked like a `state`.
+--- The niri compositor: outputs, monitors, workspaces, windows and the focus actions. Types follow niri's IPC (ADR 0027).
+--- The sources (`outputs`, `monitors`, `workspaces`, `windows`, `focused_window`) are read without parentheses and tracked like a `state`.
 
 --- An output (monitor) in logical coordinates. Outputs that are disabled are not listed; the list is by name.
 pub type Output = {name: string, make: string, model: string, x: int, y: int, width: int, height: int, scale: float}
+
+--- A size in whole units: pixels for a mode, millimeters for a monitor.
+pub type Size = {width: int, height: int}
+
+--- A mode that a monitor reports: its size in physical pixels, its refresh rate in Hz, and whether the monitor prefers it.
+pub type Mode = {width: int, height: int, refresh: float, preferred: bool}
+
+--- How the picture of a monitor is turned, counter-clockwise. The flipped ones are mirrored first.
+pub enum Transform
+  Normal
+  Rotated90
+  Rotated180
+  Rotated270
+  Flipped
+  Flipped90
+  Flipped180
+  Flipped270
+end
+
+--- The place of a monitor among the others, in logical coordinates: `width` and `height` are its size after scale and transform.
+pub type Area = {x: int, y: int, width: int, height: int, scale: float, transform: Transform}
+
+--- A connected monitor (ADR 0094). `output` is the area it shows, or None when it is off; `current_mode` is None then too.
+--- `serial` and `physical_size` (in millimeters) are None when the monitor does not say them. VRR is the variable refresh rate.
+pub type Monitor = {name: string, make: string, model: string, serial: Option[string], physical_size: Option[Size], modes: [Mode], current_mode: Option[Mode], vrr_supported: bool, vrr_enabled: bool, output: Option[Area]}
 
 --- A workspace. `output` is None when no output is connected; `idx` is the position on its output.
 pub type Workspace = {id: int, idx: int, name: Option[string], output: Option[string], is_active: bool, is_focused: bool, is_urgent: bool, active_window_id: Option[int]}
@@ -16,6 +41,9 @@ pub type Window = {id: int, title: Option[string], app_id: Option[string], pid: 
 
 --- The outputs, by name.
 pub let outputs: [Output] = outputs_raw()
+
+--- The connected monitors by name, also those that are off, which `outputs` does not list.
+pub let monitors: [Monitor] = monitors_raw()
 
 --- The workspaces, by output and then by index.
 pub let workspaces: [Workspace] = workspaces_raw()

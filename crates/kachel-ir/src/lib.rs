@@ -50,7 +50,7 @@ pub use kachel_syntax::ast::BinOp;
 pub use lower::lower;
 pub use memory::release_startup_memory;
 pub use mono::{body_lines, body_lines_with, monomorphize, referenced_instances, Instance, MonoProgram, RefusalKind};
-pub use niri::{parse_fake_niri, FakeFile, FakeNiri, Scripted};
+pub use niri::{parse_fake_niri, FakeFile, FakeNiri, Happening, Scripted};
 pub use shell::{Anchor, SurfaceEvent, SurfaceRequest};
 pub use signal::NodeId;
 pub use signature::{builtin_signature, native_type_args, native_type_tys, runs_on_words};
@@ -198,6 +198,8 @@ pub struct EnumDef {
     pub id: usize,
     /// Whether the enum is declared by the prelude (`Option`, `Result`): `json` treats `Option` specially.
     pub prelude: bool,
+    /// The import path of the package that declares it (`kachel/niri`), or `""` for a root package.
+    pub package: String,
     /// The type variables of the enum's parameters, in declaration order. The payload types are in these variables.
     pub params: Vec<u32>,
     pub variants: Vec<(String, Vec<Ty>)>,

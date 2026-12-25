@@ -63,18 +63,28 @@ struct Mock {
     thread: Option<JoinHandle<()>>,
 }
 
+/// The `Outputs` answers of a mock, and how many were given: each request gets the next one, and the last one repeats.
+type Answers = Mutex<(Vec<String>, usize)>;
+
 impl Mock {
     fn start(socket: &Path, stream_lines: Vec<String>) -> Mock {
+        Mock::with_outputs(socket, stream_lines, Vec::new())
+    }
+
+    /// A mock whose `Outputs` requests get `outputs` in turn (each one a JSON map of the outputs); with none, they get
+    /// the empty map.
+    fn with_outputs(socket: &Path, stream_lines: Vec<String>, outputs: Vec<String>) -> Mock {
         let listener = UnixListener::bind(socket).expect("the mock binds its socket");
         listener.set_nonblocking(true).expect("the mock listens without blocking");
         let stop = Arc::new(AtomicBool::new(false));
         let requests = Arc::new(Mutex::new(Vec::new()));
+        let answers = Arc::new(Mutex::new((outputs, 0)));
         let (stop_thread, requests_thread) = (Arc::clone(&stop), Arc::clone(&requests));
         let thread = thread::spawn(move || {
             let deadline = Instant::now() + RUN_LIMIT;
             while !stop_thread.load(Ordering::SeqCst) && Instant::now() < deadline {
                 match listener.accept() {
-                    Ok((stream, _)) => serve(stream, &stream_lines, &requests_thread),
+                    Ok((stream, _)) => serve(stream, &stream_lines, &requests_thread, &answers),
                     Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => thread::sleep(Duration::from_millis(5)),
                     Err(e) => panic!("the mock cannot accept: {e}"),
                 }
@@ -99,7 +109,7 @@ impl Drop for Mock {
 }
 
 /// Answers one connection: one request line, then the reply (and the script, for an event stream).
-fn serve(mut stream: UnixStream, stream_lines: &[String], requests: &Mutex<Vec<String>>) {
+fn serve(mut stream: UnixStream, stream_lines: &[String], requests: &Mutex<Vec<String>>, answers: &Answers) {
     stream.set_nonblocking(false).expect("a blocking connection");
     stream.set_read_timeout(Some(Duration::from_secs(5))).expect("a read timeout");
     let mut line = String::new();
@@ -119,7 +129,7 @@ fn serve(mut stream: UnixStream, stream_lines: &[String], requests: &Mutex<Vec<S
                 reply.push('\n');
             }
         }
-        Request::Outputs => reply.push_str("{\"Ok\": {\"Outputs\": {}}}\n"),
+        Request::Outputs => reply.push_str(&format!("{{\"Ok\": {{\"Outputs\": {}}}}}\n", next_answer(answers))),
         Request::Action(_) => reply.push_str("{\"Ok\": \"Handled\"}\n"),
         _ => reply.push_str("{\"Err\": \"not part of this mock\"}\n"),
     }
@@ -129,6 +139,30 @@ fn serve(mut stream: UnixStream, stream_lines: &[String], requests: &Mutex<Vec<S
 /// The initial state of the mock: the two workspaces and no windows.
 fn initial_state() -> Vec<String> {
     vec![WORKSPACES.replace('\n', " "), WINDOWS.to_string()]
+}
+
+/// The next `Outputs` answer of the mock: the empty map when it has none.
+fn next_answer(answers: &Answers) -> String {
+    let mut guard = answers.lock().expect("the answers are not poisoned");
+    let (list, given) = &mut *guard;
+    let answer = if list.is_empty() { "{}".to_string() } else { list[(*given).min(list.len() - 1)].clone() };
+    *given += 1;
+    answer
+}
+
+/// The outputs of niri with DP-1 on (a logical size) or off (no logical size, as niri reports a monitor that is off).
+fn dp1_outputs(on: bool) -> String {
+    let logical = if on {
+        r#"{"x": 0, "y": 0, "width": 1920, "height": 1080, "scale": 1.0, "transform": "Normal"}"#
+    } else {
+        "null"
+    };
+    let fields = concat!(
+        r#""name": "DP-1", "make": "Acme", "model": "One", "#,
+        r#""modes": [], "current_mode": null, "is_custom_mode": false, "#,
+        r#""vrr_supported": false, "vrr_enabled": false"#,
+    );
+    format!(r#"{{"DP-1": {{{fields}, "logical": {logical}}}}}"#)
 }
 
 /// The fake file with the same two workspaces, and `events` as its script.
@@ -387,5 +421,107 @@ fn the_workspaces_component_renders_the_same_from_the_socket_as_from_the_fake() 
         assert!(fake.status.success(), "{backend}: the fake render succeeds: {}", fake.stderr);
         assert_eq!(real_scene, fake_scene, "{backend}: the scenes are the same");
         assert!(real_scene.contains("\"on_click\""), "{backend}: the buttons are in the scene: {real_scene}");
+    }
+}
+
+/// Prints the monitors and the outputs now, and again after a second: `on` or `off` for the first monitor, then the
+/// number of monitors and the number of outputs (`niri.outputs` lists the monitors that are on).
+const MONITORS_PROGRAM: &str = r#"import "kachel/niri"
+import "std/option"
+import "std/time"
+
+fn describe(): string
+  let on = if option.is_some(niri.monitors[0].output) then "on" else "off" end
+  "{on}/{len(niri.monitors)}/{len(niri.outputs)}"
+end
+
+pub fn main()
+  print(describe())
+  time.after(1s, fn() print(describe()) end)
+end
+"#;
+
+/// The `Outputs` requests of the first connection. The mock ends its event stream after the script, so the backend
+/// loses the connection, connects again and asks for the outputs again: those requests are not counted.
+fn outputs_requests(mock: &Mock) -> usize {
+    let mut streams = 0;
+    let mut outputs = 0;
+    for line in mock.requests() {
+        if line.contains("EventStream") {
+            streams += 1;
+            if streams == 2 {
+                break;
+            }
+        } else if line.contains("Outputs") {
+            outputs += 1;
+        }
+    }
+    outputs
+}
+
+#[test]
+fn a_loaded_configuration_asks_niri_for_the_outputs_again() {
+    for backend in BACKENDS {
+        let dir = test_dir("loaded", backend);
+        let flag = flag(backend);
+        fs::write(dir.join("main.kl"), MONITORS_PROGRAM).expect("the program is written");
+        // DP-1 is on when the program starts; the configuration loads after that, and by then DP-1 is off.
+        let mut stream = initial_state();
+        stream.push(r#"{"ConfigLoaded": {"failed": false}}"#.to_string());
+        let mock = Mock::with_outputs(&dir.join("s.sock"), stream, vec![dp1_outputs(true), dp1_outputs(false)]);
+
+        let result = kachel(&dir, &["run", &flag, "--fake", "time=clock.json", "main.kl"], Some("s.sock"));
+        let requests = outputs_requests(&mock);
+        drop(mock);
+
+        assert!(result.status.success(), "{backend}: the run succeeds: {}", result.stderr);
+        assert_eq!(requests, 2, "{backend}: one request at the start and one for the loaded configuration");
+        assert_eq!(result.stdout, "on/1/1\noff/1/0\n", "{backend}: the monitors before and after the change");
+    }
+}
+
+#[test]
+fn a_configuration_that_failed_to_load_asks_for_nothing() {
+    for backend in BACKENDS {
+        let dir = test_dir("failed", backend);
+        let flag = flag(backend);
+        fs::write(dir.join("main.kl"), MONITORS_PROGRAM).expect("the program is written");
+        let mut stream = initial_state();
+        stream.push(r#"{"ConfigLoaded": {"failed": true}}"#.to_string());
+        let mock = Mock::with_outputs(&dir.join("s.sock"), stream, vec![dp1_outputs(true), dp1_outputs(false)]);
+
+        let result = kachel(&dir, &["run", &flag, "--fake", "time=clock.json", "main.kl"], Some("s.sock"));
+        let requests = outputs_requests(&mock);
+        drop(mock);
+
+        assert!(result.status.success(), "{backend}: the run succeeds: {}", result.stderr);
+        assert_eq!(requests, 1, "{backend}: only the request at the start is sent");
+    }
+}
+
+#[test]
+fn several_changes_in_a_row_end_with_the_last_answer() {
+    for backend in BACKENDS {
+        let dir = test_dir("changes", backend);
+        let flag = flag(backend);
+        fs::write(dir.join("main.kl"), MONITORS_PROGRAM).expect("the program is written");
+        // Three workspace changes: each one may ask niri again, but the requests do not run at the same time, so at
+        // most three follow the request at the start. Every answer after the first is DP-1 off.
+        let mut stream = initial_state();
+        stream.push(WORKSPACES.replace('\n', " "));
+        stream.push(WORKSPACES.replace('\n', " "));
+        let mock = Mock::with_outputs(&dir.join("s.sock"), stream, vec![dp1_outputs(true), dp1_outputs(false)]);
+
+        let result = kachel(&dir, &["run", &flag, "--fake", "time=clock.json", "main.kl"], Some("s.sock"));
+        let requests = outputs_requests(&mock);
+        drop(mock);
+
+        assert!(result.status.success(), "{backend}: the run succeeds: {}", result.stderr);
+        assert!((1..=4).contains(&requests), "{backend}: the start and at most three changes ask: {requests} requests");
+        assert!(
+            result.stdout.ends_with("off/1/0\n"),
+            "{backend}: the last answer is what the end sees: {}",
+            result.stdout
+        );
     }
 }

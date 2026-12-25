@@ -11,7 +11,7 @@ use kachel_rt::{array_new, str_new, type_info, Owned};
 use kachel_sema::Ty;
 use kachel_std::NiriOp;
 use niri_ipc::state::{EventStreamState, EventStreamStatePart};
-use niri_ipc::{Action, Event, Output, Window, Workspace, WorkspaceReferenceArg};
+use niri_ipc::{Action, Event, Mode, Output, Transform, Window, Workspace, WorkspaceReferenceArg};
 
 use crate::event::Sched;
 use crate::json::prelude_id;
@@ -32,12 +32,47 @@ pub struct FakeFile {
     pub events: Vec<Scripted>,
 }
 
-/// An event of the script: it arrives `after_ms` after the start of the run, on the loop's clock.
+/// An entry of the script: it happens `after_ms` after the start of the run, on the loop's clock. In the file it has one of
+/// the keys `event`, `plug` and `unplug` beside `after_ms`.
 #[derive(Debug, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(try_from = "ScriptedEntry")]
 pub struct Scripted {
     pub after_ms: i64,
-    pub event: Event,
+    pub what: Happening,
+}
+
+/// What a script makes happen (ADR 0027, ADR 0094).
+#[derive(Debug, Clone)]
+pub enum Happening {
+    /// `event`: an event of niri's stream.
+    Event(Event),
+    /// `plug`: the monitor is connected. One with the same name is replaced.
+    Plug(Box<Output>),
+    /// `unplug`: the monitor with this name is disconnected.
+    Unplug(String),
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ScriptedEntry {
+    after_ms: i64,
+    event: Option<Event>,
+    plug: Option<Box<Output>>,
+    unplug: Option<String>,
+}
+
+impl TryFrom<ScriptedEntry> for Scripted {
+    type Error = &'static str;
+
+    fn try_from(entry: ScriptedEntry) -> Result<Scripted, Self::Error> {
+        let what = match (entry.event, entry.plug, entry.unplug) {
+            (Some(event), None, None) => Happening::Event(event),
+            (None, Some(output), None) => Happening::Plug(output),
+            (None, None, Some(name)) => Happening::Unplug(name),
+            _ => return Err("an entry of `events` needs exactly one of `event`, `plug` and `unplug`"),
+        };
+        Ok(Scripted { after_ms: entry.after_ms, what })
+    }
 }
 
 /// The `--fake niri=FILE` of a run, and the `--fake-log FILE` that records its actions, if one is given. `recorded` holds the
@@ -73,8 +108,10 @@ pub(crate) trait Backend {
     /// Makes an action. The fake applies it and returns the events niri reports for it; the socket sends it on a worker
     /// thread, and its answer comes to the loop later.
     fn act(&mut self, sched: &mut Sched, action: Action) -> Vec<Event>;
-    /// The workspaces changed, so the outputs may have too (niri has no event for them): asks for them again.
+    /// The outputs may have changed (niri has no event for them, ADR 0094): asks for them again.
     fn outputs_changed(&mut self, _sched: &mut Sched) {}
+    /// The answer of a request for the outputs came.
+    fn outputs_answered(&mut self, _sched: &mut Sched) {}
     /// A retry that the backend scheduled after its backoff.
     fn retry(&mut self, _sched: &mut Sched) {}
     /// The connection ended.
@@ -142,8 +179,13 @@ impl FakeBackend {
 
 /// The state of the niri service of a run: its outputs, workspaces and windows.
 pub struct Niri {
-    /// The outputs by name. niri reports them on request, not in the event stream, so they do not change with events.
+    /// The outputs by name: niri's, or those of a backend that knows them (ADR 0032). niri reports them on request, not in the
+    /// event stream, so they do not change with events.
     outputs: BTreeMap<String, Output>,
+    /// The monitors by name, as niri's last `Outputs` reply gives them, also those that are off (ADR 0094).
+    monitors: BTreeMap<String, Output>,
+    /// Whether the program has read `monitors`. Without that nobody needs them where another backend knows the outputs.
+    pub(crate) monitors_read: bool,
     /// The workspaces and windows, updated by the events of the stream.
     state: EventStreamState,
 }
@@ -158,7 +200,7 @@ impl Niri {
         let mut state = EventStreamState::default();
         state.workspaces.workspaces = file.workspaces.drain(..).map(|w| (w.id, w)).collect();
         state.windows.windows = file.windows.drain(..).map(|w| (w.id, w)).collect();
-        let niri = Niri { outputs: file.outputs, state };
+        let niri = Niri { outputs: file.outputs.clone(), monitors: file.outputs, monitors_read: false, state };
         (
             niri,
             std::mem::take(&mut file.events),
@@ -170,7 +212,7 @@ impl Niri {
     /// windows it has now.
     pub(crate) fn as_file(&self, events: Vec<Scripted>) -> FakeFile {
         FakeFile {
-            outputs: self.outputs.clone(),
+            outputs: self.monitors.clone(),
             workspaces: self.state.workspaces.workspaces.values().cloned().collect(),
             windows: self.state.windows.windows.values().cloned().collect(),
             events,
@@ -179,7 +221,12 @@ impl Niri {
 
     /// A service with no state: the state of a run before its backend is set.
     pub(crate) fn empty() -> Niri {
-        Niri { outputs: BTreeMap::new(), state: EventStreamState::default() }
+        Niri {
+            outputs: BTreeMap::new(),
+            monitors: BTreeMap::new(),
+            monitors_read: false,
+            state: EventStreamState::default(),
+        }
     }
 
     /// Whether the workspace `id` is known.
@@ -195,6 +242,16 @@ impl Niri {
     /// Replaces the outputs, as niri's `Outputs` reply gives them.
     pub(crate) fn set_outputs(&mut self, outputs: BTreeMap<String, Output>) {
         self.outputs = outputs;
+    }
+
+    /// Replaces the monitors, as niri's `Outputs` reply gives them.
+    pub(crate) fn set_monitors(&mut self, monitors: BTreeMap<String, Output>) {
+        self.monitors = monitors;
+    }
+
+    /// The monitors by name, as niri describes them.
+    pub(crate) fn monitors(&self) -> &BTreeMap<String, Output> {
+        &self.monitors
     }
 
     /// The names of the outputs that are listed (those with a logical size), in order.
@@ -228,6 +285,10 @@ impl Niri {
         let words = match op {
             NiriOp::Outputs => {
                 list_words(&output_ty(), self.outputs.iter().filter_map(|(name, o)| output_words(name, o)).collect())
+            }
+            NiriOp::Monitors => {
+                let words = self.monitors.iter().map(|(name, o)| monitor_words(program, name, o)).collect();
+                list_words(&monitor_ty(program), words)
             }
             NiriOp::Workspaces => {
                 let mut all: Vec<&Workspace> = self.state.workspaces.workspaces.values().collect();
@@ -292,6 +353,51 @@ pub(crate) fn output_ty() -> Ty {
     ])
 }
 
+/// The type of a size of `kachel/niri` (`Size`).
+fn size_ty() -> Ty {
+    record_ty(&[("height", Ty::Int), ("width", Ty::Int)])
+}
+
+/// The type of a mode of a monitor (`Mode`).
+fn mode_ty() -> Ty {
+    record_ty(&[("height", Ty::Int), ("preferred", Ty::Bool), ("refresh", Ty::Float), ("width", Ty::Int)])
+}
+
+/// The type of the area of a monitor (`Area`).
+fn area_ty(program: &Program) -> Ty {
+    record_ty(&[
+        ("height", Ty::Int),
+        ("scale", Ty::Float),
+        ("transform", transform_ty(program)),
+        ("width", Ty::Int),
+        ("x", Ty::Int),
+        ("y", Ty::Int),
+    ])
+}
+
+/// The enum `Transform` of `kachel/niri`. A program that reads the monitors has the package, so it is declared.
+fn transform_ty(program: &Program) -> Ty {
+    let def = program.enums.iter().find(|def| def.package == "kachel/niri" && def.name == "Transform");
+    let id = def.expect("kachel/niri declares Transform").id;
+    Ty::Enum { id, name: "Transform".to_string(), args: Vec::new() }
+}
+
+/// The type of a monitor record of `kachel/niri` (`Monitor`).
+fn monitor_ty(program: &Program) -> Ty {
+    record_ty(&[
+        ("current_mode", option_ty(program, &mode_ty())),
+        ("make", Ty::Str),
+        ("model", Ty::Str),
+        ("modes", Ty::Array(Box::new(mode_ty()))),
+        ("name", Ty::Str),
+        ("output", option_ty(program, &area_ty(program))),
+        ("physical_size", option_ty(program, &size_ty())),
+        ("serial", option_ty(program, &Ty::Str)),
+        ("vrr_enabled", Ty::Bool),
+        ("vrr_supported", Ty::Bool),
+    ])
+}
+
 /// The type of a workspace record of `kachel/niri` (`Workspace`).
 pub(crate) fn workspace_ty(program: &Program) -> Ty {
     record_ty(&[
@@ -324,6 +430,7 @@ pub(crate) fn window_ty(program: &Program) -> Ty {
 pub(crate) fn source_ty(program: &Program, op: NiriOp) -> Ty {
     match op {
         NiriOp::Outputs => Ty::Array(Box::new(output_ty())),
+        NiriOp::Monitors => Ty::Array(Box::new(monitor_ty(program))),
         NiriOp::Workspaces => Ty::Array(Box::new(workspace_ty(program))),
         NiriOp::Windows => Ty::Array(Box::new(window_ty(program))),
         NiriOp::FocusedWindow => option_ty(program, &window_ty(program)),
@@ -391,6 +498,68 @@ fn output_words(name: &str, output: &Output) -> Option<Vec<u64>> {
             ("scale", vec![logical.scale.to_bits()]),
         ],
     ))
+}
+
+/// A connected monitor (`Monitor` of `kachel/niri`, ADR 0094).
+fn monitor_words(program: &Program, name: &str, output: &Output) -> Vec<u64> {
+    let size =
+        output.physical_size.map(|(w, h)| record_of(&size_ty(), vec![("width", int_word(w)), ("height", int_word(h))]));
+    let area = output.logical.map(|logical| {
+        record_of(
+            &area_ty(program),
+            vec![
+                ("x", int_word(logical.x)),
+                ("y", int_word(logical.y)),
+                ("width", int_word(logical.width)),
+                ("height", int_word(logical.height)),
+                ("scale", vec![logical.scale.to_bits()]),
+                ("transform", transform_words(program, logical.transform)),
+            ],
+        )
+    });
+    let current = output.current_mode.and_then(|index| output.modes.get(index)).map(mode_words);
+    record_of(
+        &monitor_ty(program),
+        vec![
+            ("name", str_word(name)),
+            ("make", str_word(&output.make)),
+            ("model", str_word(&output.model)),
+            ("serial", option_words(program, &Ty::Str, output.serial.as_deref().map(str_word))),
+            ("physical_size", option_words(program, &size_ty(), size)),
+            ("modes", list_words(&mode_ty(), output.modes.iter().map(mode_words).collect())),
+            ("current_mode", option_words(program, &mode_ty(), current)),
+            ("vrr_supported", bool_word(output.vrr_supported)),
+            ("vrr_enabled", bool_word(output.vrr_enabled)),
+            ("output", option_words(program, &area_ty(program), area)),
+        ],
+    )
+}
+
+fn mode_words(mode: &Mode) -> Vec<u64> {
+    record_of(
+        &mode_ty(),
+        vec![
+            ("width", int_word(mode.width)),
+            ("height", int_word(mode.height)),
+            ("refresh", vec![(f64::from(mode.refresh_rate) / 1000.0).to_bits()]),
+            ("preferred", bool_word(mode.is_preferred)),
+        ],
+    )
+}
+
+fn transform_words(program: &Program, transform: Transform) -> Vec<u64> {
+    let name = match transform {
+        Transform::Normal => "Normal",
+        Transform::_90 => "Rotated90",
+        Transform::_180 => "Rotated180",
+        Transform::_270 => "Rotated270",
+        Transform::Flipped => "Flipped",
+        Transform::Flipped90 => "Flipped90",
+        Transform::Flipped180 => "Flipped180",
+        Transform::Flipped270 => "Flipped270",
+    };
+    let info = type_info(&transform_ty(program));
+    kachel_rt::build::variant(info, kachel_rt::build::tag_of(info, name), Vec::new(), &[])
 }
 
 fn workspace_words(program: &Program, w: &Workspace) -> Vec<u64> {

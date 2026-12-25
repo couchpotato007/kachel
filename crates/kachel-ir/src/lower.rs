@@ -256,6 +256,7 @@ fn build_enums(analysis: &Analysis, program: &mut Program) -> EnumTable {
                 name: e.name.clone(),
                 id: e.global,
                 prelude: pkg.name == kachel_std::PRELUDE_PATH,
+                package: pkg.name.clone(),
                 params: e.params.clone(),
                 variants: e.variants.clone(),
             });

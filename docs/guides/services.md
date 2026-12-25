@@ -194,6 +194,12 @@ Reference: `kachel doc std/fs`.
 `import "kachel/niri"` is the niri compositor (SPEC 9.4, ADR 0027). Types follow niri's IPC; outputs are in their logical
 layout; disabled outputs are not listed.
 
+`niri.monitors` lists the connected monitors, also those that are off (ADR 0094): make, model, serial number, the modes
+they report and the current one, VRR, and as `output` the area they show, or `None` when they are off. Bars go on
+`niri.outputs` (`shell.each_output`); a program that arranges monitors reads `niri.monitors`. niri has no event for
+monitors, so they are read again when the workspaces change, when niri loaded its configuration, and when Wayland reports
+a change of an output.
+
 Without `--fake niri=FILE` the state comes from the niri socket `$NIRI_SOCKET` (ADR 0029): its event stream, and actions
 on a connection of their own. Without the variable there is no backend (`W0002`): the sources are empty and actions do
 nothing. A lost connection is reported once (`W0004`) and retried after 1s, doubling to 30s; a refused action is
@@ -203,7 +209,8 @@ nothing. A lost connection is reported once (`W0004`) and retried after 1s, doub
 A menu starts its programs this way; `std/proc.spawn` is killed with the shell, so it is not used for that.
 
 `--fake niri=FILE` (for `run` and `render`) gives the state of a file in niri's JSON shapes: `outputs`, `workspaces`,
-`windows`, and `events` as `{"after_ms": N, "event": ...}` on the loop's clock (an unknown id is `W0003`). Actions are
+`windows`, and `events` as `{"after_ms": N, "event": ...}` on the loop's clock (an unknown id is `W0003`). An
+entry with `"plug": OUTPUT` or `"unplug": "DP-2"` in place of `event` connects or disconnects a monitor. Actions are
 recorded with `--fake-log FILE`, one JSON line each, such as `{"FocusWorkspace":{"reference":{"Id":3}}}`.
 `kachel render --advance MS` runs the loop for MS ms before the snapshot.
 

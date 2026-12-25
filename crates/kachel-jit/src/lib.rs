@@ -1962,6 +1962,7 @@ mod tests {
             name: "Node".into(),
             id: 0,
             prelude: false,
+            package: String::new(),
             params: Vec::new(),
             variants: vec![
                 ("Leaf".into(), Vec::new()),
@@ -1977,6 +1978,7 @@ mod tests {
             name: "Option".into(),
             id: 1,
             prelude: true,
+            package: String::new(),
             params: vec![7],
             variants: vec![("None".into(), Vec::new()), ("Some".into(), vec![Ty::Var(7)])],
         }
