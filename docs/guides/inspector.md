@@ -196,8 +196,8 @@ On a refused click (E0034), call `find` again and retry with the revision it rep
 
 `kachel mcp` serves the inspector to an MCP client over stdio. Each inspector method is a tool of the same name, with the
 same arguments; a `.` in a method's name is a `_` in its tool name: `state_get`, `clock_advance`, `reload_status`,
-`fake_log`. The tools are `tree`, `find`, `state_get`, `state_set`, `screenshot`, `click`, `pointer`, `scroll`,
-`key`, `type`, `clipboard_get`, `clipboard_set`, `clock_advance`, `wait`, `logs`, `reload`, `reload_status`
+`fake_log`. The tools are `tree`, `find`, `state_get`, `state_set`, `screenshot`, `click`, `pointer`, `window`,
+`scroll`, `key`, `type`, `clipboard_get`, `clipboard_set`, `clock_advance`, `wait`, `logs`, `reload`, `reload_status`
 and `fake_log`. A `screenshot` comes back as a PNG image.
 
 Two modes:

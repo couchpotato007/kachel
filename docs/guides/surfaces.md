@@ -237,7 +237,7 @@ end
   drawn in `selection_color` (default: `color` at 30 % of its alpha), and only while the field has the focus.
 - Clipboard: Ctrl+C copies the selection, Ctrl+X cuts it, Ctrl+V pastes at the cursor. The field takes these keys before
   any `on_key`, also with nothing selected. On a display the clipboard is the user's, through Wayland. A pasted text
-  becomes one line: line breaks and tabs become spaces. A paste takes a moment, and the keys of its window wait for it.
+  becomes one line: line breaks and tabs become spaces, and it ends after 10,000 characters. A paste takes a moment, and the keys of its window wait for it.
   A paste is one change for `on_change`.
 - The inspector types a text into the focused field (the inspector guide). It reads and sets the clipboard of a headless
   run.

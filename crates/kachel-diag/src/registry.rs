@@ -1223,9 +1223,9 @@ Corrected: a padding of 0px or more.
         explain: "\
 E0330: `place` only works on a child of a `Box`
 
-The props `place`, `x` and `y` place a child of a `Box` out of the flow. A `Row` or `Column` lays its children out in a
-line, so a child of one of them has no place to go: the checker refuses these props on a built-in child written directly
-in a `Row` or `Column`. The label names the parent. To place an element, put it in a `Box`.
+The props `place`, `x` and `y` place a child of a `Box` out of the flow. A `Row`, `Column` or `Scroll` lays its children
+out in a line, so a child of one of them has no place to go: the checker refuses these props on a built-in child written
+directly in a `Row`, `Column` or `Scroll`. The label names the parent. To place an element, put it in a `Box`.
 
 Wrong: `place` on a child of a `Row`.
 
@@ -1317,9 +1317,9 @@ Corrected: the block written in place.
 E0334: an entry cannot change in a modifier
 
 A modifier block holds look and layout properties. The handlers (`on_click`, `on_key`, `on_hover`, `on_drag`, `on_load`,
-`on_dismiss`, `on_close`), `id`, `focusable`, `text`, `title`, `app_id`, `place` and the modifiers themselves (`hover`,
-`focused`, `pressed`) are not allowed in a block, and
-the label shows the name. A handler belongs on the element itself.
+`on_change`, `on_submit`, `on_dismiss`, `on_close`), `id`, `focusable`, `text`, `placeholder`, `autofocus`, `title`,
+`app_id`, `place` and the modifiers themselves (`hover`, `focused`, `pressed`) are not allowed in a block, and the label
+shows the name. A handler belongs on the element itself.
 
 Wrong: a handler in a block.
 

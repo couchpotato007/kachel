@@ -3302,6 +3302,15 @@ fn a_press_on_the_thumb_moves_the_offset_to_both_ends_and_beyond_the_surface() {
     });
 }
 
+/// The way of the pointer along a bar is divided by the scale its box is painted with; a box that is laid out or painted
+/// empty has the scale 1, so the offset stays a number (#257).
+#[test]
+fn an_empty_box_has_the_scale_one_for_a_drag_of_its_bar() {
+    for (laid, painted, scale) in [(40.0, 20.0, 0.5), (40.0, 0.0, 1.0), (0.0, 0.0, 1.0), (0.0, 40.0, 1.0)] {
+        assert_eq!(super::input::painted_scale(laid, painted), scale, "{laid} laid out, {painted} painted");
+    }
+}
+
 /// A press on the thumb clicks nothing, calls no `on_drag` and keeps the focus (ADR 0100, point 5, #253): the drag of
 /// the bar takes the whole press, so the box under the thumb gets neither a click nor a drag.
 #[test]

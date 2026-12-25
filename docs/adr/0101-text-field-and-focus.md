@@ -131,7 +131,9 @@ A search field, settings and the launcher of M13 need them.
     has the focus; otherwise it is dropped.
 11. **One line, one edit.** A pasted text becomes one line: `\r\n`, `\n`, `\r` and tab each become a space, and
     line breaks at the end are dropped. Other control characters are dropped. An empty result does nothing. A paste
-    is one edit, so one `on_change`.
+    is one edit, so one `on_change`. It ends after 10,000 characters (grapheme clusters, #257): each key shapes the whole
+    line, measured at about 3 ms for 1,000 characters, so 1 MiB pasted by mistake would stop the shell for seconds. A
+    text that the program sets is not cut.
 12. **Wayland.** The clipboard goes through `wl_data_device` (smithay-client-toolkit). A paste takes the first of
     `text/plain;charset=utf-8`, `UTF8_STRING` and `text/plain` that the selection offers. A copy offers these three
     and also `STRING` and `TEXT`. There is no primary selection. The pipes are non-blocking and an epoll watches them,
