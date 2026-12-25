@@ -19,6 +19,8 @@ pub enum PropTy {
     HoverHandler,
     /// `fn({dx, dy, phase, x, y}) -> ()`: a drag handler (ADR 0096); the phase is the prelude enum `Drag`.
     DragHandler,
+    /// `fn(string) -> ()`: called with the whole new text of a `TextField` after an edit (ADR 0101, #254).
+    TextHandler,
     /// `fn(Result[(), string]) -> ()`: called when the pictures of the element's `paint` are ready, or one cannot be shown
     /// (ADR 0091).
     LoadHandler,
@@ -122,6 +124,66 @@ static TEXT_PROPS: [PropSpec; 50] = [
     PropSpec { name: "id", ty: PropTy::Str, fill: PropFill::Optional },
 ];
 
+/// The props of `TextField` (ADR 0101, #254), in declaration order: its own props first, then exactly the props of
+/// `Text` except `text`, `on_click` and `on_drag` (a press belongs to the cursor, and to the selection in #255). A unit
+/// test keeps the rest equal to `TEXT_PROPS`.
+static TEXT_FIELD_PROPS: [PropSpec; 54] = [
+    PropSpec { name: "text", ty: PropTy::Str, fill: PropFill::Required },
+    PropSpec { name: "on_change", ty: PropTy::TextHandler, fill: PropFill::Required },
+    PropSpec { name: "on_submit", ty: PropTy::TextHandler, fill: PropFill::Optional },
+    PropSpec { name: "placeholder", ty: PropTy::Str, fill: PropFill::Optional },
+    PropSpec { name: "autofocus", ty: PropTy::Bool, fill: PropFill::Optional },
+    PropSpec { name: "placeholder_color", ty: PropTy::Color, fill: PropFill::Optional },
+    PropSpec { name: "cursor_color", ty: PropTy::Color, fill: PropFill::Optional },
+    PropSpec { name: "width", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "height", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "on_key", ty: PropTy::KeyHandler, fill: PropFill::Optional },
+    PropSpec { name: "on_hover", ty: PropTy::HoverHandler, fill: PropFill::Optional },
+    PropSpec { name: "on_load", ty: PropTy::LoadHandler, fill: PropFill::Optional },
+    PropSpec { name: "place", ty: PropTy::Enum("Position"), fill: PropFill::Optional },
+    PropSpec { name: "x", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "y", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "padding", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "padding_x", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "padding_y", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "padding_top", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "padding_right", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "padding_bottom", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "padding_left", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "margin", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "margin_x", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "margin_y", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "margin_top", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "margin_right", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "margin_bottom", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "margin_left", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "min_width", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "min_height", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "max_width", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "max_height", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "align_self", ty: PropTy::Enum("Align"), fill: PropFill::Optional },
+    PropSpec { name: "grow", ty: PropTy::Int, fill: PropFill::Optional },
+    PropSpec { name: "shrink", ty: PropTy::Int, fill: PropFill::Optional },
+    PropSpec { name: "radius", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "paint", ty: PropTy::Paints, fill: PropFill::EmptyArray },
+    PropSpec { name: "color", ty: PropTy::Color, fill: PropFill::Optional },
+    PropSpec { name: "size", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "weight", ty: PropTy::Int, fill: PropFill::Optional },
+    PropSpec { name: "font", ty: PropTy::Str, fill: PropFill::Optional },
+    PropSpec { name: "opacity", ty: PropTy::Float, fill: PropFill::Optional },
+    PropSpec { name: "translate_x", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "translate_y", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "scale", ty: PropTy::Float, fill: PropFill::Optional },
+    PropSpec { name: "effect", ty: PropTy::Enum("Effect"), fill: PropFill::Optional },
+    PropSpec { name: "hover", ty: PropTy::Modifier, fill: PropFill::Optional },
+    PropSpec { name: "pressed", ty: PropTy::Modifier, fill: PropFill::Optional },
+    PropSpec { name: "focused", ty: PropTy::Modifier, fill: PropFill::Optional },
+    PropSpec { name: "starting", ty: PropTy::Modifier, fill: PropFill::Optional },
+    PropSpec { name: "exiting", ty: PropTy::Modifier, fill: PropFill::Optional },
+    PropSpec { name: "focusable", ty: PropTy::Bool, fill: PropFill::Optional },
+    PropSpec { name: "id", ty: PropTy::Str, fill: PropFill::Optional },
+];
+
 /// The arguments of the variants of `Paint` that glide (M6-07c, ADR 0077): by position, the name of each argument;
 /// every
 /// listed argument takes a `~`. A `~` on any other argument is E0327.
@@ -141,6 +203,10 @@ pub const NOT_IN_BLOCK: &[&str] = &[
     "on_hover",
     "on_drag",
     "on_load",
+    "on_change",
+    "on_submit",
+    "placeholder",
+    "autofocus",
     "on_dismiss",
     "on_close",
     "id",
@@ -427,6 +493,7 @@ pub fn element_props(element: ElementRef) -> &'static [PropSpec] {
         ElementRef::Text => &TEXT_PROPS,
         ElementRef::Row | ElementRef::Column | ElementRef::Box => &CONTAINER_PROPS,
         ElementRef::Scroll => &SCROLL_PROPS,
+        ElementRef::TextField => &TEXT_FIELD_PROPS,
         ElementRef::Popup => &POPUP_PROPS,
         ElementRef::Panel => &PANEL_PROPS,
         ElementRef::Window => &WINDOW_PROPS,
@@ -507,6 +574,33 @@ mod tests {
 
     /// `Scroll` takes the props of a container, `horizontal` first and the bar props after it (ADR 0100, #253): the
     /// container's props must not drift apart from the rest.
+    /// `TextField` takes its own five props first (ADR 0101, #254), then the props of `Text` except `text`, `on_click`
+    /// and `on_drag`: a press belongs to the cursor, and to the selection in #255. The rest must not drift from `Text`.
+    #[test]
+    fn text_field_takes_the_props_of_text_but_no_press() {
+        let field = element_props(ElementRef::TextField);
+        let own: Vec<(&str, PropTy, PropFill)> = field[..7].iter().map(|s| (s.name, s.ty, s.fill)).collect();
+        assert_eq!(
+            own,
+            vec![
+                ("text", PropTy::Str, PropFill::Required),
+                ("on_change", PropTy::TextHandler, PropFill::Required),
+                ("on_submit", PropTy::TextHandler, PropFill::Optional),
+                ("placeholder", PropTy::Str, PropFill::Optional),
+                ("autofocus", PropTy::Bool, PropFill::Optional),
+                ("placeholder_color", PropTy::Color, PropFill::Optional),
+                ("cursor_color", PropTy::Color, PropFill::Optional),
+            ]
+        );
+        let rest: Vec<PropSpec> = element_props(ElementRef::Text)
+            .iter()
+            .filter(|s| !matches!(s.name, "text" | "on_click" | "on_drag"))
+            .copied()
+            .collect();
+        assert_eq!(&field[7..], &rest[..]);
+        assert!(field.iter().all(|s| s.name != "on_click" && s.name != "on_drag"));
+    }
+
     #[test]
     fn scroll_takes_the_props_of_a_container_and_horizontal() {
         let scroll = element_props(ElementRef::Scroll);

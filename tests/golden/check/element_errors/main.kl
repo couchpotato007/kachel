@@ -29,3 +29,10 @@ component BadScroll()
     Text { text = "a", place = TopLeft },
   }
 end
+
+component BadField()
+  -- E0305: `on_change` is required, as nothing can be typed without it; E0307: a field takes no children
+  TextField { text = "a", placeholder = "b", Text { text = "c" } }
+  -- E0306: a press belongs to the cursor (ADR 0101, #254), so a field has no `on_click`
+  TextField { text = "a", on_change = fn(s) () end, on_click = fn() () end }
+end

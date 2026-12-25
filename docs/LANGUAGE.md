@@ -726,14 +726,15 @@ end
 | `Row`, `Column` | `gap`, `justify`, `align`, `wrap` | any, in a line |
 | `Box` | as `Row` | any, in a column; `place`, `x` and `y` place one freely |
 | `Scroll` | as `Row`, `horizontal`, `bar_width`, `bar_color` | any, in a column or a row; it shows a part of them (`surfaces` guide) |
+| `TextField` | `text: string` and `on_change: fn(string)` (required), `on_submit`, `placeholder`, `autofocus`, `placeholder_color`, `cursor_color`; as `Text`, without `on_click` and `on_drag` | none; one line, `on_change` gives each edit |
 | `Popup`, `Panel`, `Window` | the `surfaces` guide | any, a surface of its own |
 
-Every element takes these optional props: `on_click`, `on_hover`, `on_drag`, `on_key`, `on_load`, `id`, `focusable` (Tab
+Every element takes these optional props (exceptions above): `on_click`, `on_hover`, `on_drag`, `on_key`, `on_load`, `id`, `focusable` (Tab
 reaches it; default: it has `on_click`); spacing, sizes, flex; the inherited `color`, `size`, `weight`, `font`; `paint`, `radius`,
 `opacity`, transforms; the blocks `hover`, `focused`, `pressed`, `starting`, `exiting`. A button is a component on `Box`. An `id`
 is unique in a surface (W0015); an unknown prop is `E0306`. Looks: `kachel doc guide styles` (`Shader`, `Image`, `effect`, `font`).
-A shader paint or effect can be a Kachel function, `Shader(gloss, {strength = 0.6})` (ADR 0083); `fn gloss(input, p)`
-returns a `Vec4`, and E0345 and E0346 refuse what the GPU lacks. The second way is a WGSL file, `Shader("gloss.wgsl")`.
+A shader is a Kachel function, `Shader(gloss, {strength = 0.6})` (ADR 0083; `fn gloss(input, p)` returns a `Vec4`; E0345 and
+E0346 refuse what the GPU lacks), or a WGSL file, `Shader("gloss.wgsl")`.
 
 `value ~ motion` makes the shown value glide to each new value: `width = if open then 200px else 40px end ~ Bouncy` (the
 `motion` guide). It stands only at a property, an entry of a block or an argument of a paint (`E0327`).
@@ -748,8 +749,7 @@ component Chip({text, active = false, on_click})
 end
 ```
 
-A component that panics while built shows an `Error` node (ADR 0023). `kachel render` draws a component to a PNG; its flags
-are in the `tools` guide (`kachel doc guide tools`).
+A component that panics while built shows an `Error` node (ADR 0023). `kachel render` draws one to a PNG (`tools` guide).
 
 ## State, derived values and bindings
 

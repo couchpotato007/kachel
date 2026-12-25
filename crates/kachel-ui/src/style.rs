@@ -115,6 +115,8 @@ pub const NONE: Computed = Computed {
     radius: 0.0,
     bar_width: None,
     bar_color: None,
+    placeholder_color: None,
+    cursor_color: None,
     text_size: DEFAULT_TEXT_SIZE,
     font_weight: DEFAULT_FONT_WEIGHT,
     font: None,
@@ -162,6 +164,11 @@ pub struct Computed {
     /// The colour of the bar of a `Scroll` (#253); `None` when not set, and then the shown text colour at 40 % of its
     /// alpha (applied where the bar is painted).
     pub bar_color: Option<[u8; 4]>,
+    /// The colour of the placeholder of a `TextField` (ADR 0101, #254); `None` when not set, and then the shown `color`
+    /// at 50 % of its alpha (applied where the field is painted).
+    pub placeholder_color: Option<[u8; 4]>,
+    /// The colour of the cursor of a `TextField` (ADR 0101, #254); `None` when not set, and then the shown `color`.
+    pub cursor_color: Option<[u8; 4]>,
     /// The font size of the text, in logical pixels.
     pub text_size: f32,
     /// The font weight of the text: from 600 the bold face.
@@ -211,6 +218,8 @@ impl Computed {
             radius: _,
             bar_width: _,
             bar_color: _,
+            placeholder_color: _,
+            cursor_color: _,
             opacity: _,
             translate: _,
             scale: _,
@@ -505,6 +514,8 @@ fn start(kind: &Kind, props: &[(&'static str, Plain)]) -> Option<Computed> {
         radius: opt_length(props, "radius").unwrap_or(0.0),
         bar_width: opt_length(props, "bar_width"),
         bar_color: opt_color(props, "bar_color"),
+        placeholder_color: opt_color(props, "placeholder_color"),
+        cursor_color: opt_color(props, "cursor_color"),
         text_size: opt_length(props, "size").map_or(DEFAULT_TEXT_SIZE, |size| size.max(0.0)),
         font_weight: opt_int(props, "weight").map_or(DEFAULT_FONT_WEIGHT, |weight| weight.clamp(1, 1000)),
         font: match find(props, "font") {
@@ -619,7 +630,7 @@ mod tests {
     #[test]
     fn layout_eq_tells_layout_fields_from_paint_fields_for_every_field() {
         type Change = fn(&mut Computed);
-        let table: [(&str, Change, bool); 27] = [
+        let table: [(&str, Change, bool); 29] = [
             ("padding", |c| c.padding[2] = 3.0, true),
             ("margin", |c| c.margin[1] = 3.0, true),
             ("gap", |c| c.gap = 3.0, true),
@@ -639,6 +650,8 @@ mod tests {
             ("radius", |c| c.radius = 4.0, false),
             ("bar_width", |c| c.bar_width = Some(2.0), false),
             ("bar_color", |c| c.bar_color = Some([1, 2, 3, 4]), false),
+            ("placeholder_color", |c| c.placeholder_color = Some([1, 2, 3, 4]), false),
+            ("cursor_color", |c| c.cursor_color = Some([1, 2, 3, 4]), false),
             ("text_size", |c| c.text_size = 20.0, true),
             ("font_weight", |c| c.font_weight = 700, true),
             ("font", |c| c.font = Some("Kachel Mono"), true),

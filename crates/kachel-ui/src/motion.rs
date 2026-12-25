@@ -32,6 +32,8 @@ pub const FRAME_MS: i64 = 16;
 pub enum Field {
     Color,
     BarColor,
+    PlaceholderColor,
+    CursorColor,
     Opacity,
     PaddingTop,
     PaddingRight,
@@ -58,9 +60,11 @@ pub enum Field {
 
 impl Field {
     /// Every field, the colours first (the order of the animations of a node).
-    pub const ALL: [Field; 24] = [
+    pub const ALL: [Field; 26] = [
         Field::Color,
         Field::BarColor,
+        Field::PlaceholderColor,
+        Field::CursorColor,
         Field::Opacity,
         Field::PaddingTop,
         Field::PaddingRight,
@@ -90,6 +94,8 @@ impl Field {
         match self {
             Field::Color => "color",
             Field::BarColor => "bar_color",
+            Field::PlaceholderColor => "placeholder_color",
+            Field::CursorColor => "cursor_color",
             Field::Opacity => "opacity",
             Field::PaddingTop => "padding_top",
             Field::PaddingRight => "padding_right",
@@ -117,7 +123,7 @@ impl Field {
 
     /// Whether the field is a colour (its values are RGBA).
     pub fn is_color(self) -> bool {
-        matches!(self, Field::Color | Field::BarColor)
+        matches!(self, Field::Color | Field::BarColor | Field::PlaceholderColor | Field::CursorColor)
     }
 
     /// The value the field has in `c`. `None` for an optional length that is not set: such a field is never animated.
@@ -125,6 +131,8 @@ impl Field {
         Some(match self {
             Field::Color => Value::Color(c.color),
             Field::BarColor => return c.bar_color.map(Value::Color),
+            Field::PlaceholderColor => return c.placeholder_color.map(Value::Color),
+            Field::CursorColor => return c.cursor_color.map(Value::Color),
             Field::Opacity => Value::Length(c.opacity),
             Field::PaddingTop => Value::Length(c.padding[0]),
             Field::PaddingRight => Value::Length(c.padding[1]),
@@ -156,6 +164,8 @@ impl Field {
         match (self, value) {
             (Field::Color, Value::Color(x)) => c.color = x,
             (Field::BarColor, Value::Color(x)) => c.bar_color = Some(x),
+            (Field::PlaceholderColor, Value::Color(x)) => c.placeholder_color = Some(x),
+            (Field::CursorColor, Value::Color(x)) => c.cursor_color = Some(x),
             (Field::Opacity, Value::Length(x)) => c.opacity = x,
             (Field::PaddingTop, Value::Length(x)) => c.padding[0] = x,
             (Field::PaddingRight, Value::Length(x)) => c.padding[1] = x,
@@ -2621,7 +2631,7 @@ mod tests {
             field.set(&mut c, value);
             assert_eq!(field.get(&c), Some(value), "{}", field.name());
         }
-        assert_eq!(Field::ALL.len(), 24);
+        assert_eq!(Field::ALL.len(), 26, "the two colours of a text field (#254) are fields too");
         let names: std::collections::HashSet<&str> = Field::ALL.iter().map(|f| f.name()).collect();
         assert_eq!(names.len(), Field::ALL.len(), "the names are unique");
     }

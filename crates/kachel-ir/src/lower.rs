@@ -1303,6 +1303,7 @@ impl<'a> Lowerer<'a> {
                     ElementRef::Column => ElementKind::Column,
                     ElementRef::Box => ElementKind::Box,
                     ElementRef::Scroll => ElementKind::Scroll,
+                    ElementRef::TextField => ElementKind::TextField,
                     ElementRef::Popup => ElementKind::Popup,
                     ElementRef::Panel => ElementKind::Panel,
                     ElementRef::Window => ElementKind::Window,
@@ -1587,6 +1588,7 @@ impl<'a> Lowerer<'a> {
                     PropTy::Handler => Ty::Fn(Vec::new(), Box::new(Ty::Unit)),
                     PropTy::KeyHandler => Ty::Fn(vec![elements::key_record_ty()], Box::new(Ty::Bool)),
                     PropTy::HoverHandler => Ty::Fn(vec![Ty::Bool], Box::new(Ty::Unit)),
+                    PropTy::TextHandler => Ty::Fn(vec![Ty::Str], Box::new(Ty::Unit)),
                     PropTy::DragHandler => {
                         let (_, global) = self.enums.prelude_enum("Drag");
                         let phase = Ty::Enum { id: global, name: "Drag".into(), args: Vec::new() };

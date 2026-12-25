@@ -21,3 +21,9 @@ main.kl:28:40: error[E0301]: expected Length, found string
 main.kl:29:24: error[E0330]: `place` only works on a child of a `Box`
   label at 29:24: the parent is a `Scroll`
   note: a `Scroll` lays its children out in a line; put the child in a `Box` to place it
+main.kl:35:46: error[E0307]: `TextField` takes no children
+  label at 35:46: a child is not allowed here
+main.kl:35:3: error[E0305]: missing required prop `on_change` of `TextField`
+  label at 35:3: `on_change` has no default and is not set
+main.kl:37:53: error[E0306]: `TextField` has no prop `on_click`
+  label at 37:53: not a prop of this element
