@@ -12,6 +12,7 @@ use std::sync::Arc;
 use kachel_render::paint::Layer;
 use kachel_render::{DrawList, FontSystem, Measure, Painter};
 
+use crate::field::{self, FieldEdit, Fields};
 use crate::layout::{computed, lay_out, resolve, set_painted, Laid, LayoutPass, Offsets};
 use crate::motion::{Animation, Field, LeavingRuns, Motion, PaintRun, Value};
 use crate::paint::PaintItem;
@@ -44,6 +45,9 @@ pub(crate) struct RenderTree {
     /// The offsets of the `Scroll`s of the shown tree, by identity (ADR 0100, point 2): kept across frames and hot
     /// reloads, and limited again by every layout. A `Scroll` that is gone is dropped at `show`.
     offsets: Offsets,
+    /// The state of the `TextField`s of the shown tree, by identity (ADR 0101, point 4): kept across frames and hot
+    /// reloads, and rebuilt from the shown tree at `show`. A field that is gone is dropped there.
+    fields: Fields,
     pass: LayoutPass,
     /// The pointer or the focus changed what the nodes show, and no frame has drawn it yet (#143).
     stale: bool,
@@ -156,6 +160,7 @@ impl RenderTree {
             focus_shown: false,
             laid: Laid::default(),
             offsets: Offsets::new(),
+            fields: Fields::new(),
             pass: LayoutPass::Full,
             stale: false,
             layer: None,
@@ -430,6 +435,7 @@ impl RenderTree {
     ) -> Result<Drawn, Node> {
         let (width, height, scale) = size;
         let (pass, laid) = lay_out(&mut node, size, fonts, measure, &self.laid, &self.offsets);
+        self.place_fields(&mut node, laid.as_ref(), fonts);
         if !is_texture_motion(&node) {
             // The surface is the content with `margin` on each side (ADR 0083, point 3); the content is painted at the
             // margin.
@@ -523,12 +529,14 @@ impl RenderTree {
             return;
         };
         let (pass, laid) = lay_out(&mut node, size, fonts, measure, &self.laid, &self.offsets);
+        self.place_fields(&mut node, laid.as_ref(), fonts);
         self.root = Some(node);
         self.pass = pass;
         if let Some(laid) = laid {
             self.laid = laid;
         }
         self.keep_offsets();
+        self.keep_fields();
     }
 
     /// Records that the surface was not drawn and its nodes did not change (#143): its last layout still holds.
@@ -654,6 +662,83 @@ impl RenderTree {
         }
         self.offsets.insert(Arc::clone(ident), applied);
         self.mark_stale();
+    }
+
+    /// The state of the `TextField`s of the shown tree, by identity (ADR 0101, point 4): a hot reload carries them.
+    pub(crate) fn fields(&self) -> Fields {
+        self.fields.clone()
+    }
+
+    /// Gives the tree the state of the `TextField`s of the tree it replaces. No answer is pending in them any more: the
+    /// new program does not answer an edit of the old one (ADR 0101, point 4).
+    pub(crate) fn with_fields(mut self, fields: Fields) -> RenderTree {
+        self.fields =
+            fields.into_iter().map(|(ident, field)| (ident, field::Field { pending: false, ..field })).collect();
+        self
+    }
+
+    /// The state of the `TextField` with the identity `ident`, as the render side keeps it.
+    #[allow(dead_code)] // the keys of #254 part b call it; until then the tests do.
+    pub(crate) fn field(&self, ident: &str) -> Option<&field::Field> {
+        self.fields.get(ident)
+    }
+
+    /// Applies `edit` to the `TextField` `ident` (ADR 0101, point 5): the text it shows changes at once, and the
+    /// surface is drawn again from its nodes. Gives whether the text changed and the text. None when there is no such
+    /// field.
+    #[allow(dead_code)] // the keys of #254 part b call it; until then the tests do.
+    pub(crate) fn edit_field(&mut self, ident: &str, edit: &FieldEdit) -> Option<(bool, Arc<str>)> {
+        let field = self.fields.get_mut(ident)?;
+        let before = field.cursor;
+        let changed = field.apply(edit);
+        let text = Arc::clone(&field.text);
+        if changed || field.cursor != before {
+            self.mark_stale();
+        }
+        Some((changed, text))
+    }
+
+    /// Moves the cursor of the `TextField` `ident` to the end of its text.
+    #[allow(dead_code)] // the keys of #254 part b call it; until then the tests do.
+    pub(crate) fn field_to_end(&mut self, ident: &str) {
+        if self.fields.get_mut(ident).map(field::Field::move_to_end).is_some() {
+            self.mark_stale();
+        }
+    }
+
+    /// The program answered the last edit of the `TextField` `ident`: its text is the one of the newest tree (ADR 0101,
+    /// point 5). The newest tree is the one committed and not drawn yet, else the one not shown, else the one drawn.
+    #[allow(dead_code)] // the answers of #254 part b call it; until then the tests do.
+    pub(crate) fn answer_field(&mut self, ident: &str) {
+        let newest = self.received.as_ref().or(self.unshown.as_ref()).or(self.root.as_ref());
+        let Some(text) = newest.and_then(|node| text_of(node, ident)) else {
+            return;
+        };
+        if self.fields.get_mut(ident).map(|field| field.answer(&text)).is_some() {
+            self.mark_stale();
+        }
+    }
+
+    /// Places the state of the `TextField`s of `node`, which `lay_out` has laid out (`field::place`). Nothing is walked
+    /// when the tree has no field and the render side keeps none.
+    fn place_fields(&self, node: &mut Node, laid: Option<&Laid>, fonts: &mut FontSystem) {
+        if self.fields.is_empty() && !laid.unwrap_or(&self.laid).has_field() {
+            return;
+        }
+        field::place(node, &self.fields, fonts);
+    }
+
+    /// Rebuilds the state of the `TextField`s from the shown tree (ADR 0101, point 4): each field that is there, the
+    /// leaving ones too. A tree with no field and no state is not walked.
+    fn keep_fields(&mut self) {
+        if self.fields.is_empty() && !self.laid.has_field() {
+            return;
+        }
+        let mut fields = Fields::new();
+        if let Some(root) = &self.root {
+            field_states(root, &mut fields);
+        }
+        self.fields = fields;
     }
 
     /// Scrolls at the point (x, y) by the way `way` in logical pixels, positive towards the end (ADR 0100, point 6). The
@@ -823,6 +908,7 @@ impl RenderTree {
         }
         self.pass = drawn.pass;
         self.keep_offsets();
+        self.keep_fields();
         self.layer = drawn.layer;
         self.texture = drawn.texture;
     }
@@ -937,6 +1023,28 @@ impl ScrollKey {
     fn takes_axis(self, horizontal: bool) -> bool {
         self.horizontal.is_none_or(|axis| axis == horizontal)
     }
+}
+
+/// The state of the `TextField`s of `node`, by identity (`keep_fields`): the state each field has when it is shown.
+fn field_states(node: &Node, out: &mut Fields) {
+    if let Some(state) = &node.field {
+        out.insert(Arc::clone(&node.ident), state.clone());
+    }
+    for child in &node.children {
+        field_states(child, out);
+    }
+}
+
+/// The text the `TextField` with the identity `ident` in `node` shows as the program has it, if there is such a field.
+#[allow(dead_code)] // `answer_field` uses it, and the answers of #254 part b call that.
+fn text_of(node: &Node, ident: &str) -> Option<String> {
+    if &*node.ident == ident {
+        return match &node.data.kind {
+            Kind::TextField { text, .. } => Some(text.clone()),
+            _ => None,
+        };
+    }
+    node.children.iter().find_map(|child| text_of(child, ident))
 }
 
 /// The offsets of the `Scroll`s of `node`, by identity (`keep_offsets`). A leaving one keeps its offset until it is gone:
@@ -1522,6 +1630,166 @@ fn content_list(
     }
     set_painted(node, (1.0, 0.0, 0.0));
     list
+}
+
+#[cfg(test)]
+mod text_field_state_tests {
+    use super::*;
+    use crate::field::Field as TextState;
+    use crate::look::Look;
+    use crate::tree::Birth;
+    use crate::{Handlers, NodeData};
+
+    /// The text of the `TextField`s of these tests, a size of 16 px.
+    const SIZE: f32 = 16.0;
+
+    /// A `TextField` with the identity `ident` that shows `text` and is 200 px wide (the layout gives it).
+    fn text_field(ident: &str, text: &str) -> Node {
+        let kind = Kind::TextField { text: text.to_string(), placeholder: String::new() };
+        let data = Arc::new(NodeData { kind, look: Look::default(), id: None, handlers: Handlers::default() });
+        let mut node = Node::new(Arc::from(ident), data, Vec::new());
+        let c = style::Computed { text_size: SIZE, font_weight: 400, ..style::NONE };
+        node.folded = Some(Folded { computed: c, inherited: Vec::new(), inherit: style::Inherit::default() });
+        node
+    }
+
+    /// A box with the identity `ident`, to replace a tree that has no field.
+    fn plain(ident: &str) -> Node {
+        let data =
+            Arc::new(NodeData { kind: Kind::Box, look: Look::default(), id: None, handlers: Handlers::default() });
+        Node::new(Arc::from(ident), data, Vec::new())
+    }
+
+    /// Lays `root` out as the tree of a surface of 200 x 100 px and keeps it as the tree drawn last (`advance_unseen`).
+    fn laid_out(tree: &mut RenderTree, root: Node) {
+        tree.root = Some(root);
+        tree.advance_unseen((200.0, 100.0, 1.0), 0, &mut kachel_render::font_system(), &mut Measure::default());
+    }
+
+    /// The text of the field `ident` in the tree drawn last, as the program's node has it.
+    fn program_text(tree: &RenderTree, ident: &str) -> String {
+        match &tree.root.as_ref().expect("a tree").data.kind {
+            Kind::TextField { text, .. } => {
+                assert_eq!(&*tree.root.as_ref().expect("a tree").ident, ident);
+                text.clone()
+            }
+            other => panic!("not a text field: {other:?}"),
+        }
+    }
+
+    /// A cursor and an offset survive a new tree of the program; a field that is gone drops its state, and it starts
+    /// again at the start when it comes back (ADR 0101, point 4).
+    #[test]
+    fn the_state_of_a_field_is_kept_by_identity_and_dropped_with_its_node() {
+        let mut tree = RenderTree::new(false);
+        laid_out(&mut tree, text_field("f", "abc"));
+        tree.field_to_end("f");
+        assert_eq!(tree.edit_field("f", &FieldEdit::Left { word: false }), Some((false, Arc::from("abc"))));
+        assert_eq!(tree.field("f").map(|f| f.cursor), Some(2), "the cursor moved, and nothing changed in the text");
+        laid_out(&mut tree, text_field("f", "abc"));
+        assert_eq!(tree.field("f").map(|f| f.cursor), Some(2), "a new tree of the program keeps the cursor");
+        laid_out(&mut tree, plain("f"));
+        assert!(tree.field("f").is_none(), "the field is gone with its node");
+        laid_out(&mut tree, text_field("f", "abc"));
+        assert_eq!(tree.field("f").map(|f| f.cursor), Some(0), "a field that comes back starts at the start");
+    }
+
+    /// The state comes through `fields` and `with_fields` to a tree of another surface, with no answer pending in it.
+    #[test]
+    fn the_state_is_carried_to_a_new_tree_with_nothing_pending() {
+        let mut tree = RenderTree::new(false);
+        laid_out(&mut tree, text_field("f", "ab"));
+        tree.field_to_end("f");
+        assert_eq!(tree.edit_field("f", &FieldEdit::Insert("c".into())).map(|(changed, _)| changed), Some(true));
+        assert_eq!(tree.field("f").map(|f| f.pending), Some(true), "the edit waits for the program");
+        let carried = RenderTree::new(false).with_fields(tree.fields());
+        let kept: &TextState = carried.field("f").expect("the field is carried");
+        assert_eq!((&*kept.text, kept.cursor, kept.pending), ("abc", 3, false));
+    }
+
+    /// An edit changes the shown text at once: the next frame of the tree the program has not changed draws the edited
+    /// text, while the program's node still has its own (ADR 0101, point 5).
+    #[test]
+    fn an_edit_is_what_the_next_frame_without_the_program_shows() {
+        let mut tree = RenderTree::new(false);
+        laid_out(&mut tree, text_field("f", "ab"));
+        let before = tree.own_frame(
+            Reason::Restyle,
+            (200.0, 100.0, 1.0),
+            0,
+            &mut kachel_render::font_system(),
+            &mut Measure::default(),
+            [0; 4],
+        );
+        assert!(before.is_some());
+        tree.show(before.expect("a frame"));
+        tree.field_to_end("f");
+        assert_eq!(tree.edit_field("f", &FieldEdit::Insert("x".into())), Some((true, Arc::from("abx"))));
+        assert!(tree.is_stale(), "the edit draws the surface again");
+        let drawn = tree
+            .own_frame(
+                Reason::Restyle,
+                (200.0, 100.0, 1.0),
+                0,
+                &mut kachel_render::font_system(),
+                &mut Measure::default(),
+                [0; 4],
+            )
+            .expect("a frame");
+        let shown = match drawn.node.field.as_ref() {
+            Some(field) => field.text.clone(),
+            None => panic!("the field is placed"),
+        };
+        assert_eq!(&*shown, "abx");
+        assert_eq!(program_text(&tree, "f"), "ab", "the program's tree still has its own text");
+    }
+
+    /// A long text with the cursor at its end is shifted, so that the caret is inside the box; with the cursor at the
+    /// start the text is back at 0 (ADR 0101, point 3).
+    #[test]
+    fn a_long_text_is_shifted_to_keep_the_caret_in_the_box() {
+        let long = "m".repeat(60);
+        let mut tree = RenderTree::new(false);
+        laid_out(&mut tree, text_field("f", &long));
+        assert_eq!(tree.field("f").map(|f| f.offset), Some(0.0), "the cursor is at the start");
+        tree.field_to_end("f");
+        laid_out(&mut tree, text_field("f", &long));
+        let width = kachel_render::text_size(&mut kachel_render::font_system(), &long, SIZE, 400).0;
+        let offset = tree.field("f").expect("the field").offset;
+        assert!(
+            (offset - (width + 1.0 - 200.0)).abs() < 0.01,
+            "the caret at the end: {offset} for a text {width} wide"
+        );
+        assert!(width - offset < 200.0, "the caret is inside the box");
+        tree.edit_field("f", &FieldEdit::Home);
+        laid_out(&mut tree, text_field("f", &long));
+        assert_eq!(tree.field("f").map(|f| f.offset), Some(0.0), "with the cursor at the start the text is back");
+    }
+
+    /// The answer of the program takes its text, from the tree it committed and that no frame drew yet (ADR 0101,
+    /// point 5): nothing is pending any more, and the cursor stays where the edit put it.
+    #[test]
+    fn an_answer_takes_the_text_of_the_newest_tree() {
+        let mut tree = RenderTree::new(false);
+        laid_out(&mut tree, text_field("f", "ab"));
+        tree.field_to_end("f");
+        tree.edit_field("f", &FieldEdit::Insert("c".into()));
+        let handed = Handed {
+            ident: Arc::from("f"),
+            birth: Birth::default(),
+            data: Some(Arc::new(NodeData {
+                kind: Kind::TextField { text: "abc".into(), placeholder: String::new() },
+                look: Look::default(),
+                id: None,
+                handlers: Handlers::default(),
+            })),
+            children: Vec::new(),
+        };
+        tree.receive(handed);
+        tree.answer_field("f");
+        let kept = tree.field("f").expect("the field");
+        assert_eq!((&*kept.text, kept.cursor, kept.pending), ("abc", 3, false));
+    }
 }
 
 #[cfg(test)]

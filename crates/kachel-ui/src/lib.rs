@@ -29,6 +29,7 @@ pub use tree::{StateError, Tree};
 
 mod backend;
 mod facts;
+mod field;
 mod fonts;
 mod frame_log;
 mod inspect;
@@ -41,6 +42,7 @@ pub use motion::reduced_from_env;
 mod paint;
 mod paint_nodes;
 pub use facts::{Fact, Facts};
+use field::Field;
 use fonts::Fonts;
 use layout::*;
 use look::Look;
@@ -243,7 +245,10 @@ impl Node {
     /// A node with its identity, its data and its children, and the state `layout` and the motion set later: a fresh
     /// node, as `Tree::nodes` makes it.
     pub(crate) fn new(ident: Arc<str>, data: Arc<NodeData>, children: Vec<Node>) -> Node {
-        let field = matches!(data.kind, Kind::TextField { .. }).then(Field::default);
+        let field = match &data.kind {
+            Kind::TextField { text, .. } => Some(Field::of(text)),
+            _ => None,
+        };
         Node {
             data,
             children,
@@ -285,26 +290,6 @@ pub(crate) struct Scrolled {
     pub(crate) offset: f32,
     pub(crate) visible: f32,
     pub(crate) content: f32,
-}
-
-/// The state of a `TextField` (ADR 0101, #254), kept by identity like the offset of a `Scroll`: the cursor as a byte
-/// place on a boundary of a grapheme cluster, and the offset of its text in logical pixels.
-#[derive(Debug, Clone, Copy, Default, PartialEq)]
-pub(crate) struct Field {
-    pub(crate) cursor: usize,
-    pub(crate) offset: f32,
-}
-
-/// The offset of the text of a `TextField` (ADR 0101, point 3, #254), in logical pixels: the least move from `offset`
-/// that keeps the cursor's 1 px inside the `visible` box, given the cursor at `cursor` and the text `text_w` wide, and
-/// never empty space after the text while text is hidden at the start. Zero when the text and the cursor fit. Part b
-/// uses it.
-#[allow(dead_code)]
-pub(crate) fn field_offset(offset: f32, cursor: f32, text_w: f32, visible: f32) -> f32 {
-    let least = (cursor + 1.0 - visible).max(0.0);
-    let most = cursor.max(0.0).max(least);
-    let end = (text_w + 1.0 - visible).max(0.0);
-    offset.max(least).min(most).min(end)
 }
 
 /// The track and the thumb of the bar of a `Scroll` along its axis, in logical pixels (ADR 0100, #253): the track is
@@ -691,9 +676,10 @@ fn node_json(node: &Node, facts: &Facts) -> Json {
         "pressed": node.pressed,
     });
     // The state of a `TextField` (ADR 0101, #254): its text, placeholder, cursor (in clusters) and offset.
-    if let (Kind::TextField { text, placeholder }, Some(field)) = (&node.data.kind, node.field) {
-        let cursor = text.get(..field.cursor).map_or(0, |before| before.graphemes(true).count());
-        out["field"] = json!({"text": text, "placeholder": placeholder, "cursor": cursor, "offset": field.offset});
+    if let (Kind::TextField { placeholder, .. }, Some(field)) = (&node.data.kind, &node.field) {
+        let cursor = field.text.get(..field.cursor).map_or(0, |before| before.graphemes(true).count());
+        out["field"] =
+            json!({"text": &*field.text, "placeholder": placeholder, "cursor": cursor, "offset": field.offset});
     }
     // A `starting` block is active while a run of kind `starting` runs on the node, an `exiting` block on a ghost
     // (#139).
@@ -1247,42 +1233,6 @@ mod scroll_bar_tests {
 }
 
 #[cfg(test)]
-mod text_field_tests {
-    use super::*;
-
-    /// A text and its cursor that fit the box: nothing moves, and a text that fits is shown from its start (ADR 0101,
-    /// point 3, #254).
-    #[test]
-    fn a_text_that_fits_with_its_cursor_does_not_move() {
-        assert_eq!(field_offset(0.0, 3.0, 20.0, 100.0), 0.0);
-        assert_eq!(field_offset(5.0, 3.0, 20.0, 100.0), 0.0, "a text that fits is shown from its start");
-        assert_eq!(field_offset(0.0, 0.0, 0.0, 100.0), 0.0, "an empty text does not move");
-    }
-
-    /// A cursor past the right edge moves the text by the least amount that keeps its 1 px inside the box; a cursor
-    /// that is inside the box leaves the offset as it is.
-    #[test]
-    fn a_cursor_past_the_right_edge_moves_the_text_the_least_way() {
-        assert_eq!(field_offset(0.0, 150.0, 200.0, 100.0), 51.0, "150 + 1 px - 100 px");
-        assert_eq!(field_offset(60.0, 150.0, 200.0, 100.0), 60.0, "a cursor already inside the box keeps the offset");
-    }
-
-    /// A cursor before the start of the box moves the text back until the cursor is at its left edge.
-    #[test]
-    fn a_cursor_before_the_box_moves_the_text_back() {
-        assert_eq!(field_offset(40.0, 10.0, 200.0, 100.0), 10.0);
-    }
-
-    /// Text hidden at the start is never followed by empty space at the end: the offset is at most the text's end
-    /// plus the cursor's 1 px, less the box.
-    #[test]
-    fn no_empty_space_follows_the_text_while_text_is_hidden() {
-        assert_eq!(field_offset(80.0, 100.0, 100.0, 50.0), 51.0, "the cursor at the end: 100 + 1 px - 50 px");
-        assert_eq!(field_offset(80.0, 10.0, 100.0, 50.0), 10.0, "a cursor near the start moves the text back");
-    }
-}
-
-#[cfg(test)]
 mod field_state_tests {
     use super::*;
 
@@ -1295,7 +1245,7 @@ mod field_state_tests {
             Arc::new(data(Kind::TextField { text: String::new(), placeholder: String::new() })),
             Vec::new(),
         );
-        assert_eq!(field.field, Some(Field { cursor: 0, offset: 0.0 }));
+        assert_eq!(field.field, Some(Field::of("")));
         let text = Node::new(Arc::from("0"), Arc::new(data(Kind::Text { text: String::new() })), Vec::new());
         assert_eq!(text.field, None);
     }

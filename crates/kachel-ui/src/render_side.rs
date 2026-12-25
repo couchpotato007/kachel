@@ -13,6 +13,7 @@ use kachel_ir::Anchor;
 use kachel_render::{font_system, DrawList, FontSystem, Frame, Measure, RenderError};
 
 use crate::backend::{BackendEvent, Display, PanelDesc, PopupDesc, SurfaceBackend, SurfaceDesc, SurfaceId, WindowDesc};
+use crate::field::Fields;
 use crate::frame_log::{thread_cpu_us, FrameLog};
 use crate::layout::Offsets;
 use crate::message::{BarChange, BarId, Commit, KeyPress, ToProgram, ToRender};
@@ -201,6 +202,8 @@ struct CarriedSurface {
     window: Option<CarriedWindow>,
     /// The offsets of the `Scroll`s of the surface, by identity (ADR 0100, point 10): a hot reload keeps them.
     offsets: Offsets,
+    /// The state of the `TextField`s of the surface, by identity (ADR 0101, point 4): a hot reload keeps it.
+    fields: Fields,
 }
 
 /// The place of a window of the last generation: its name, the name of the bar or host it is below, and the ident of its node.
@@ -450,7 +453,8 @@ impl<B: SurfaceBackend> RenderSide<B> {
             };
             let time_origin = open.view.time_origin();
             let offsets = open.view.offsets();
-            CarriedSurface { id: open.id, desc: open.desc, frames: open.frames, time_origin, window, offsets }
+            let fields = open.view.fields();
+            CarriedSurface { id: open.id, desc: open.desc, frames: open.frames, time_origin, window, offsets, fields }
         }));
         self.out.retain(ToProgram::outlives_generation);
         self.measure = Measure::default();
@@ -647,7 +651,8 @@ impl<B: SurfaceBackend> RenderSide<B> {
         let name = kept.window?.name;
         let kind = SurfaceKind::Window { parent, ident: request.ident.clone() };
         let origin = self.window_origin(&kept.desc.output, (kept.desc.width, kept.desc.height));
-        let view = self.new_view().with_time_origin(kept.time_origin).with_offsets(kept.offsets);
+        let view =
+            self.new_view().with_time_origin(kept.time_origin).with_offsets(kept.offsets).with_fields(kept.fields);
         let mut open = Open::new(bar, kept.id, kept.desc, kind, name, origin, kept.frames, view);
         open.must_present = true;
         self.open.push(open);
@@ -692,13 +697,13 @@ impl<B: SurfaceBackend> RenderSide<B> {
             .carried
             .iter()
             .position(|c| c.desc.is_bar() && c.desc.output == desc.output && c.desc.anchor == desc.anchor);
-        let (id, frames, time_origin, offsets) = match reused {
+        let (id, frames, time_origin, offsets, fields) = match reused {
             Some(at) => {
                 let kept = self.carried.remove(at);
-                (kept.id, kept.frames, kept.time_origin, kept.offsets)
+                (kept.id, kept.frames, kept.time_origin, kept.offsets, kept.fields)
             }
             None => match self.backend.open(&desc) {
-                Ok(id) => (id, 0, None, Offsets::new()),
+                Ok(id) => (id, 0, None, Offsets::new(), Fields::new()),
                 Err(message) => {
                     kachel_ir::logged_eprintln!("error[E0016]: {message}");
                     self.out.push(ToProgram::Refused(bar));
@@ -706,7 +711,7 @@ impl<B: SurfaceBackend> RenderSide<B> {
                 }
             },
         };
-        let view = self.new_view().with_time_origin(time_origin).with_offsets(offsets);
+        let view = self.new_view().with_time_origin(time_origin).with_offsets(offsets).with_fields(fields);
         // The backgrounds come first: they are below the bars.
         let behind = self.open.iter().take_while(|open| open.is_background()).count();
         let at = if desc.anchor == Anchor::All { behind } else { self.open.len() };

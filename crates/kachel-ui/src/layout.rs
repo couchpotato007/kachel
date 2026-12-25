@@ -147,6 +147,8 @@ pub(crate) struct Laid {
     nodes: Vec<LaidNode>,
     /// Whether a node of the layout is a `Scroll` (ADR 0100): the render tree keeps offsets only then.
     scrolls: bool,
+    /// Whether a node of the layout is a `TextField` (ADR 0101): the render tree keeps their state only then.
+    fields: bool,
 }
 
 /// The width of a `TextField` in logical pixels, when nothing else gives one (ADR 0101, #254).
@@ -231,13 +233,19 @@ impl Laid {
     pub(crate) fn of(root: &Node, size: (f32, f32, f32)) -> Laid {
         let mut nodes = Vec::new();
         let mut scrolls = false;
-        push_nodes(root, &mut nodes, &mut scrolls);
-        Laid { size: Some(size), nodes, scrolls }
+        let mut fields = false;
+        push_nodes(root, &mut nodes, &mut scrolls, &mut fields);
+        Laid { size: Some(size), nodes, scrolls, fields }
     }
 
     /// Whether the layout has a `Scroll` (`scrolls`).
     pub(crate) fn has_scroll(&self) -> bool {
         self.scrolls
+    }
+
+    /// Whether the layout has a `TextField` (`fields`).
+    pub(crate) fn has_field(&self) -> bool {
+        self.fields
     }
 
     /// Whether `root` lays out as this layout does, node by node in pre-order: the same kind, the same computed values
@@ -265,8 +273,9 @@ impl Laid {
 }
 
 /// Appends the layout of `node` and of its children, in pre-order.
-fn push_nodes(node: &Node, out: &mut Vec<LaidNode>, scrolls: &mut bool) {
+fn push_nodes(node: &Node, out: &mut Vec<LaidNode>, scrolls: &mut bool, fields: &mut bool) {
     *scrolls |= node.scroll.is_some();
+    *fields |= matches!(node.data.kind, Kind::TextField { .. });
     out.push(LaidNode {
         kind: LaidKind::of(node),
         computed: node.folded.as_ref().map(|folded| folded.computed),
@@ -276,7 +285,7 @@ fn push_nodes(node: &Node, out: &mut Vec<LaidNode>, scrolls: &mut bool) {
         scroll: node.scroll.map(|scroll| (scroll.visible, scroll.content)),
     });
     for child in &node.children {
-        push_nodes(child, out, scrolls);
+        push_nodes(child, out, scrolls, fields);
     }
 }
 

@@ -1,0 +1,474 @@
+//! The state of a `TextField` (ADR 0101, #254): the text its cursor belongs to, the cursor and the offset of the text.
+//! The render side keeps it by identity, as it keeps the offset of a `Scroll`; an edit changes it here before the
+//! program has answered (`pending`).
+//!
+//! The edits (`FieldEdit`, `apply`, `answer`, `move_to_end`) are reached from the keys only in the part that follows
+//! this one (#254, b): until then only the tests call them, so they are allowed to be dead code here.
+#![allow(dead_code)]
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use kachel_render::paint::caret_stops_in;
+use kachel_render::FontSystem;
+use unicode_segmentation::UnicodeSegmentation;
+
+use crate::layout::computed;
+use crate::{Kind, Node};
+
+/// The state of every `TextField` of a surface, by identity (ADR 0101, point 4).
+pub(crate) type Fields = HashMap<Arc<str>, Field>;
+
+/// The state of one `TextField` (ADR 0101, point 4).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(crate) struct Field {
+    /// The text the cursor belongs to: the program's, or the edited one until the program has answered.
+    pub(crate) text: Arc<str>,
+    /// A byte place on a cluster boundary of `text`.
+    pub(crate) cursor: usize,
+    /// The offset of the text in logical pixels (`field_offset`).
+    pub(crate) offset: f32,
+    /// An edit was sent and not answered yet: `text` is shown instead of the program's.
+    pub(crate) pending: bool,
+}
+
+/// A change the keys make to the text of a field (ADR 0101, points 5 to 7).
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum FieldEdit {
+    Insert(String),
+    /// Deletes the cluster before the cursor, or with `word` the text back to the start of the word before.
+    Backspace {
+        word: bool,
+    },
+    /// Deletes the cluster after the cursor, or with `word` the text up to the end of the word after.
+    Delete {
+        word: bool,
+    },
+    Left {
+        word: bool,
+    },
+    Right {
+        word: bool,
+    },
+    Home,
+    End,
+}
+
+impl Field {
+    /// The state of a field that shows `text`: the cursor at the start, the text not moved, nothing pending.
+    pub(crate) fn of(text: &str) -> Field {
+        Field { text: Arc::from(text), cursor: 0, offset: 0.0, pending: false }
+    }
+
+    /// Takes the text of the program. While an edit is pending the program's text is not taken: the program has not
+    /// answered it yet.
+    pub(crate) fn follow(&mut self, text: &str) {
+        if self.pending || *self.text == *text {
+            return;
+        }
+        // The cursor stays before the text that stood behind it, when the new text still ends with that text.
+        let behind = self.text.get(self.cursor..).unwrap_or("");
+        let cursor = if text.ends_with(behind) { text.len() - behind.len() } else { self.cursor.min(text.len()) };
+        self.cursor = floor(text, cursor);
+        self.text = Arc::from(text);
+    }
+
+    /// The program answered the last edit with `text`: nothing is pending, and the text is taken (`follow`).
+    pub(crate) fn answer(&mut self, text: &str) {
+        self.pending = false;
+        self.follow(text);
+    }
+
+    /// Moves the cursor to the end of the text.
+    pub(crate) fn move_to_end(&mut self) {
+        self.cursor = self.text.len();
+    }
+
+    /// Applies `edit` to the text and the cursor. Returns whether the text changed; then it is pending. An edit that
+    /// changes nothing changes nothing.
+    pub(crate) fn apply(&mut self, edit: &FieldEdit) -> bool {
+        let text = Arc::clone(&self.text);
+        let cursor = self.cursor;
+        if let FieldEdit::Insert(inserted) = edit {
+            if inserted.is_empty() {
+                return false;
+            }
+            let mut new = String::with_capacity(text.len() + inserted.len());
+            new.push_str(&text[..cursor]);
+            new.push_str(inserted);
+            new.push_str(&text[cursor..]);
+            self.cursor = ceil(&new, cursor + inserted.len());
+            self.text = Arc::from(new);
+            self.pending = true;
+            return true;
+        }
+        let (from, to) = match edit {
+            FieldEdit::Insert(_) => unreachable!("an insert returned above"),
+            FieldEdit::Backspace { word } => {
+                let target = if *word { word_left(&text, cursor) } else { prev_boundary(&text, cursor) };
+                (target, cursor)
+            }
+            FieldEdit::Delete { word } => {
+                let target = if *word { word_right(&text, cursor) } else { next_boundary(&text, cursor) };
+                (cursor, target)
+            }
+            FieldEdit::Left { word } => {
+                self.cursor = if *word { word_left(&text, cursor) } else { prev_boundary(&text, cursor) };
+                return false;
+            }
+            FieldEdit::Right { word } => {
+                self.cursor = if *word { word_right(&text, cursor) } else { next_boundary(&text, cursor) };
+                return false;
+            }
+            FieldEdit::Home => {
+                self.cursor = 0;
+                return false;
+            }
+            FieldEdit::End => {
+                self.cursor = text.len();
+                return false;
+            }
+        };
+        if from == to {
+            return false;
+        }
+        let mut new = String::with_capacity(text.len());
+        new.push_str(&text[..from]);
+        new.push_str(&text[to..]);
+        // The text around the cut may join to one cluster.
+        self.cursor = ceil(&new, from);
+        self.text = Arc::from(new);
+        self.pending = true;
+        true
+    }
+}
+
+/// The byte places that are boundaries of a grapheme cluster of `text`, the end of the text included, in order.
+fn boundaries(text: &str) -> Vec<usize> {
+    let mut places: Vec<usize> = text.grapheme_indices(true).map(|(at, _)| at).collect();
+    places.push(text.len());
+    places
+}
+
+/// The largest boundary of `text` that is at most `at`.
+fn floor(text: &str, at: usize) -> usize {
+    let places = boundaries(text);
+    places[places.partition_point(|&place| place <= at).saturating_sub(1)]
+}
+
+/// The smallest boundary of `text` that is at least `at`; the end of the text when there is none.
+fn ceil(text: &str, at: usize) -> usize {
+    let places = boundaries(text);
+    places.get(places.partition_point(|&place| place < at)).copied().unwrap_or(text.len())
+}
+
+/// The boundary before `at`, which is a boundary of `text`; 0 at the start.
+fn prev_boundary(text: &str, at: usize) -> usize {
+    let places = boundaries(text);
+    places[places.partition_point(|&place| place < at).saturating_sub(1)]
+}
+
+/// The boundary after `at`, which is a boundary of `text`; the end of the text when there is none.
+fn next_boundary(text: &str, at: usize) -> usize {
+    ceil(text, at + 1)
+}
+
+/// The start of the last word of `text` that starts before `at`, else 0 (Ctrl+Left).
+fn word_left(text: &str, at: usize) -> usize {
+    text.unicode_word_indices().map(|(start, _)| start).take_while(|&start| start < at).last().unwrap_or(0)
+}
+
+/// The end of the first word of `text` that ends after `at`, else the end of the text (Ctrl+Right).
+fn word_right(text: &str, at: usize) -> usize {
+    text.unicode_word_indices().map(|(start, word)| start + word.len()).find(|&end| end > at).unwrap_or(text.len())
+}
+
+/// Places the state of every `TextField` of `node` after its layout (ADR 0101, points 3 and 4): the state the render
+/// side kept for its identity, else a new one. It takes the program's text, and its offset is what `field_offset`
+/// computes for the cursor.
+pub(crate) fn place(node: &mut Node, fields: &Fields, fonts: &mut FontSystem) {
+    if let Kind::TextField { text, .. } = &node.data.kind {
+        let mut field = fields.get(&node.ident).cloned().unwrap_or_else(|| Field::of(text));
+        field.follow(text);
+        let placed = shifted(node, field, fonts);
+        node.field = Some(placed);
+    }
+    for child in &mut node.children {
+        place(child, fields, fonts);
+    }
+}
+
+/// The offset of the text of `field`, which is shown in the box of `node` (laid out): the text is shaped in the face of
+/// the node, and its cursor's x and the width of the text give the least move that keeps the cursor in the box.
+fn shifted(node: &Node, mut field: Field, fonts: &mut FontSystem) -> Field {
+    let c = computed(node);
+    let visible = (node.bounds.w - (c.padding[1] + c.padding[3])).max(0.0);
+    let (at, width) = if field.text.is_empty() {
+        (0.0, 0.0)
+    } else {
+        let face = node.data.look.fonts.face(c.font, c.font_weight);
+        let system = node.data.look.fonts.system();
+        let stops = caret_stops_in(fonts, face, system, &field.text, c.text_size, c.font_weight);
+        let at = stops.iter().find(|(byte, _)| *byte == field.cursor).or(stops.last()).map_or(0.0, |&(_, x)| x);
+        (at, stops.last().map_or(0.0, |&(_, x)| x))
+    };
+    field.offset = field_offset(field.offset, at, width, visible);
+    field
+}
+
+/// The offset of the text of a `TextField` (ADR 0101, point 3, #254), in logical pixels: the least move from `offset`
+/// that keeps the cursor's 1 px inside the `visible` box, given the cursor at `cursor` and the text `text_w` wide, and
+/// never empty space after the text while text is hidden at the start. Zero when the text and the cursor fit.
+pub(crate) fn field_offset(offset: f32, cursor: f32, text_w: f32, visible: f32) -> f32 {
+    let least = (cursor + 1.0 - visible).max(0.0);
+    let most = cursor.max(0.0).max(least);
+    let end = (text_w + 1.0 - visible).max(0.0);
+    offset.max(least).min(most).min(end)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A text and its cursor that fit the box: nothing moves, and a text that fits is shown from its start (ADR 0101,
+    /// point 3, #254).
+    #[test]
+    fn a_text_that_fits_with_its_cursor_does_not_move() {
+        assert_eq!(field_offset(0.0, 3.0, 20.0, 100.0), 0.0);
+        assert_eq!(field_offset(5.0, 3.0, 20.0, 100.0), 0.0, "a text that fits is shown from its start");
+        assert_eq!(field_offset(0.0, 0.0, 0.0, 100.0), 0.0, "an empty text does not move");
+    }
+
+    /// A cursor past the right edge moves the text by the least amount that keeps its 1 px inside the box; a cursor
+    /// that is inside the box leaves the offset as it is.
+    #[test]
+    fn a_cursor_past_the_right_edge_moves_the_text_the_least_way() {
+        assert_eq!(field_offset(0.0, 150.0, 200.0, 100.0), 51.0, "150 + 1 px - 100 px");
+        assert_eq!(field_offset(60.0, 150.0, 200.0, 100.0), 60.0, "a cursor already inside the box keeps the offset");
+    }
+
+    /// A cursor before the start of the box moves the text back until the cursor is at its left edge.
+    #[test]
+    fn a_cursor_before_the_box_moves_the_text_back() {
+        assert_eq!(field_offset(40.0, 10.0, 200.0, 100.0), 10.0);
+    }
+
+    /// Text hidden at the start is never followed by empty space at the end: the offset is at most the text's end
+    /// plus the cursor's 1 px, less the box.
+    #[test]
+    fn no_empty_space_follows_the_text_while_text_is_hidden() {
+        assert_eq!(field_offset(80.0, 100.0, 100.0, 50.0), 51.0, "the cursor at the end: 100 + 1 px - 50 px");
+        assert_eq!(field_offset(80.0, 10.0, 100.0, 50.0), 10.0, "a cursor near the start moves the text back");
+    }
+
+    /// The text of the edit tests: a umlaut, a sharp s, a space, a family emoji (one cluster of 18 bytes), a space, an
+    /// `e` with a combining acute accent (one cluster of 3 bytes) and an `x`.
+    const MIXED: &str = "h\u{e4}\u{df} \u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467} e\u{301}x";
+
+    /// A field that shows `text` with the cursor at `cursor`.
+    fn at(text: &str, cursor: usize) -> Field {
+        Field { cursor, ..Field::of(text) }
+    }
+
+    /// The byte place after `prefix` in `MIXED`.
+    fn after(prefix: &str) -> usize {
+        MIXED.find(prefix).expect("the prefix is in the text") + prefix.len()
+    }
+
+    #[test]
+    fn a_new_field_shows_its_text_with_the_cursor_at_the_start() {
+        assert_eq!(Field::of("ab"), Field { text: Arc::from("ab"), cursor: 0, offset: 0.0, pending: false });
+    }
+
+    /// Backspace removes one cluster before the cursor: the family emoji and the `e` with its mark are one step each.
+    #[test]
+    fn backspace_removes_one_cluster_before_the_cursor() {
+        let mut field = at(MIXED, MIXED.len());
+        assert!(field.apply(&FieldEdit::Backspace { word: false }));
+        assert_eq!(&*field.text, "h\u{e4}\u{df} \u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467} e\u{301}");
+        assert_eq!(field.cursor, field.text.len());
+        let mut field = at(MIXED, after("e\u{301}"));
+        assert!(field.apply(&FieldEdit::Backspace { word: false }));
+        assert_eq!(&*field.text, "h\u{e4}\u{df} \u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467} x", "the mark goes with e");
+        let mut field = at(MIXED, after("\u{1F467}"));
+        assert!(field.apply(&FieldEdit::Backspace { word: false }));
+        assert_eq!(&*field.text, "h\u{e4}\u{df}  e\u{301}x", "the emoji is one step");
+        assert_eq!(field.cursor, after("h\u{e4}\u{df} "));
+    }
+
+    #[test]
+    fn backspace_at_the_start_changes_nothing() {
+        let mut field = at(MIXED, 0);
+        assert!(!field.apply(&FieldEdit::Backspace { word: false }));
+        assert_eq!(field, at(MIXED, 0), "nothing is pending either");
+    }
+
+    /// Delete removes the cluster after the cursor, the family emoji as one.
+    #[test]
+    fn delete_removes_one_cluster_after_the_cursor() {
+        let mut field = at(MIXED, after("h\u{e4}\u{df} "));
+        assert!(field.apply(&FieldEdit::Delete { word: false }));
+        assert_eq!(&*field.text, "h\u{e4}\u{df}  e\u{301}x");
+        assert_eq!(field.cursor, after("h\u{e4}\u{df} "));
+        let mut field = at(MIXED, MIXED.len());
+        assert!(!field.apply(&FieldEdit::Delete { word: false }), "at the end nothing follows");
+    }
+
+    /// What a deletion brings together may be one cluster, as the two halves of a flag are: the cursor goes behind it.
+    #[test]
+    fn a_deletion_that_joins_its_neighbours_puts_the_cursor_behind_the_new_cluster() {
+        for (edit, cursor) in [(FieldEdit::Backspace { word: false }, 5), (FieldEdit::Delete { word: false }, 4)] {
+            let mut field = at("\u{1F1E9}a\u{1F1EA}", cursor);
+            assert!(field.apply(&edit));
+            assert_eq!((&*field.text, field.cursor), ("\u{1F1E9}\u{1F1EA}", 8), "{edit:?}");
+        }
+    }
+
+    /// Left and Right move over one cluster: the family emoji and the `e` with its mark are one step each.
+    #[test]
+    fn left_and_right_step_over_one_cluster() {
+        let start = after("h\u{e4}\u{df} ");
+        let mut field = at(MIXED, start);
+        assert!(!field.apply(&FieldEdit::Right { word: false }), "a move changes no text");
+        assert_eq!(field.cursor, after("h\u{e4}\u{df} \u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}"));
+        assert!(!field.pending);
+        assert!(!field.apply(&FieldEdit::Left { word: false }));
+        assert_eq!(field.cursor, start);
+        assert!(!field.apply(&FieldEdit::Left { word: false }));
+        assert_eq!(field.cursor, after("h\u{e4}\u{df}"), "the space is one step");
+        assert!(!field.apply(&FieldEdit::Left { word: false }));
+        assert_eq!(field.cursor, after("h\u{e4}"), "the sharp s is one step");
+        assert!(!at(MIXED, 0).apply(&FieldEdit::Left { word: false }), "at the start Left stays");
+    }
+
+    #[test]
+    fn home_and_end_move_to_the_ends() {
+        let mut field = at(MIXED, after("e\u{301}"));
+        assert!(!field.apply(&FieldEdit::Home));
+        assert_eq!(field.cursor, 0);
+        assert!(!field.apply(&FieldEdit::End));
+        assert_eq!(field.cursor, MIXED.len());
+    }
+
+    /// Insert puts the text at the cursor, and the cursor goes behind it.
+    #[test]
+    fn insert_puts_the_text_at_the_cursor() {
+        let mut field = at("ac", 1);
+        assert!(field.apply(&FieldEdit::Insert("b".into())));
+        assert_eq!((&*field.text, field.cursor), ("abc", 2));
+        assert!(field.pending, "an edit is pending until the program answers");
+        let mut field = at("ab", 1);
+        assert!(!field.apply(&FieldEdit::Insert(String::new())), "an empty insert changes nothing");
+        assert!(!field.pending);
+    }
+
+    /// A combining mark that joins the text before the cursor makes the cursor go up to the next boundary, so that it
+    /// never sits inside a cluster.
+    #[test]
+    fn a_mark_inserted_at_the_cursor_joins_and_the_cursor_goes_past_it() {
+        let mut field = at("ex", 1);
+        assert!(field.apply(&FieldEdit::Insert("\u{301}".into())));
+        assert_eq!(&*field.text, "e\u{301}x");
+        assert_eq!(field.cursor, 3, "after the joined cluster, not inside it");
+    }
+
+    /// Words of "foo  bar-baz, qux": Left goes to the start of the word before, Right to the end of the word after.
+    #[test]
+    fn words_are_what_ctrl_moves_and_deletes_over() {
+        let text = "foo  bar-baz, qux";
+        let mut field = at(text, 0);
+        field.apply(&FieldEdit::Right { word: true });
+        assert_eq!(field.cursor, 3, "the end of foo");
+        field.apply(&FieldEdit::Right { word: true });
+        assert_eq!(field.cursor, 8, "the end of bar");
+        field.apply(&FieldEdit::Right { word: true });
+        assert_eq!(field.cursor, 12, "the end of baz");
+        field.apply(&FieldEdit::Left { word: true });
+        assert_eq!(field.cursor, 9, "the start of baz");
+        field.apply(&FieldEdit::Left { word: true });
+        assert_eq!(field.cursor, 5, "the start of bar");
+        field.apply(&FieldEdit::Left { word: true });
+        assert_eq!(field.cursor, 0);
+        let mut field = at(text, 5);
+        assert!(field.apply(&FieldEdit::Backspace { word: true }));
+        assert_eq!(&*field.text, "bar-baz, qux", "back to the start of foo");
+        let mut field = at(text, 0);
+        assert!(field.apply(&FieldEdit::Delete { word: true }));
+        assert_eq!(&*field.text, "  bar-baz, qux", "the end of foo goes");
+    }
+
+    /// A text the program sets without an edit is taken, and the cursor stays where it was when the text around it is
+    /// the same (`follow`).
+    #[test]
+    fn follow_takes_appended_text_and_keeps_the_cursor_before_what_stood_behind_it() {
+        let mut field = at("abc", 1);
+        field.follow("xabc");
+        assert_eq!((&*field.text, field.cursor), ("xabc", 2), "the text behind the cursor is still there");
+        let mut field = at("abc", 3);
+        field.follow("abcd");
+        assert_eq!((&*field.text, field.cursor), ("abcd", 4), "the cursor at the end stays at the end");
+    }
+
+    #[test]
+    fn follow_limits_the_cursor_to_a_cut_text() {
+        let mut field = at("abcdef", 6);
+        field.follow("abc");
+        assert_eq!(field.cursor, 3);
+        let mut field = at("abcdef", 2);
+        field.follow("abc");
+        assert_eq!(field.cursor, 2, "the text behind the cursor is gone, the cursor stays in the text");
+    }
+
+    #[test]
+    fn follow_keeps_the_cursor_where_an_upper_cased_text_has_it() {
+        let mut field = at("abc", 1);
+        field.follow("ABC");
+        assert_eq!((&*field.text, field.cursor), ("ABC", 1), "nothing behind the cursor matches, so it stays");
+    }
+
+    #[test]
+    fn follow_of_an_emptied_text_puts_the_cursor_at_its_start() {
+        let mut field = at("abc", 2);
+        field.follow("");
+        assert_eq!((&*field.text, field.cursor), ("", 0));
+    }
+
+    #[test]
+    fn follow_of_a_wholly_different_text_keeps_the_cursor_in_it() {
+        let mut field = at("abc", 2);
+        field.follow("xy");
+        assert_eq!((&*field.text, field.cursor), ("xy", 2));
+        let mut field = at("abc", 2);
+        field.follow("z");
+        assert_eq!(field.cursor, 1, "the cursor is limited to the text");
+    }
+
+    /// A cursor that would land inside a cluster of the new text goes down to the boundary before it.
+    #[test]
+    fn follow_puts_the_cursor_on_a_cluster_boundary() {
+        let mut field = at("abc", 2);
+        field.follow("ab\u{301}");
+        assert_eq!(field.cursor, 1, "byte 2 is inside b\u{301}, so the cursor goes to the start of that cluster");
+    }
+
+    /// While an edit is pending the program's text is not taken; the answer takes the program's text.
+    #[test]
+    fn follow_does_nothing_while_an_edit_is_pending_and_answer_ends_it() {
+        let mut field = at("ab", 2);
+        field.apply(&FieldEdit::Insert("c".into()));
+        field.follow("zz");
+        assert_eq!((&*field.text, field.cursor, field.pending), ("abc", 3, true));
+        field.answer("abc");
+        assert_eq!((&*field.text, field.cursor, field.pending), ("abc", 3, false), "the same text keeps the cursor");
+        field.answer("abc!");
+        assert_eq!(&*field.text, "abc!");
+        assert_eq!(field.cursor, 4, "the cursor was at the end, and the text appended goes behind it");
+    }
+
+    #[test]
+    fn move_to_end_moves_the_cursor_to_the_end() {
+        let mut field = at("abc", 0);
+        field.move_to_end();
+        assert_eq!(field.cursor, 3);
+    }
+}

@@ -131,6 +131,20 @@ pub fn text_size_pieces(fs: &mut FontSystem, faces: &Pieces, text: &str, size: f
     (width, line_height(size))
 }
 
+/// The caret stops of `text` in the face and system given (ADR 0101, #254): the pieces are those of `text_faces`, and
+/// the stops are those of `caret_stops`. The layout and the painter of a text field both use it.
+pub fn caret_stops_in(
+    fs: &mut FontSystem,
+    face: Option<&kachel_font::Face>,
+    system: &kachel_font::System,
+    text: &str,
+    size: f32,
+    weight: i64,
+) -> Vec<(usize, f32)> {
+    let faces = text_faces(fs, text, face, weight, system);
+    caret_stops(fs, &faces, text, size, weight)
+}
+
 /// The caret stops of `text` in its pieces (ADR 0101, #254): for every boundary of a grapheme cluster, from byte 0 to
 /// the end, the x in logical pixels from the start of the line. It is shaped as `text_size_pieces` shapes it. A glyph
 /// that covers several clusters (a ligature) is divided evenly among them. The last stop is the width of the line.
@@ -662,7 +676,7 @@ impl<'a> Painter<'a> {
         self.list.commands.push(Command::Text { text: text.to_string(), x, y, size, weight, color, faces, width });
     }
 
-    /// The caret stops of `text` in the face and system given, as `caret_stops` gives them (ADR 0101, #254).
+    /// The caret stops of `text` in the face and system given, as `caret_stops_in` gives them (ADR 0101, #254).
     pub fn caret_stops(
         &mut self,
         face: Option<&kachel_font::Face>,
@@ -671,8 +685,7 @@ impl<'a> Painter<'a> {
         size: f32,
         weight: i64,
     ) -> Vec<(usize, f32)> {
-        let faces = text_faces(self.fs, text, face, weight, system);
-        caret_stops(self.fs, &faces, text, size, weight)
+        caret_stops_in(self.fs, face, system, text, size, weight)
     }
 
     /// The width and height of one line of `text` at `size` and a font weight, in logical pixels (as `text_size`).
