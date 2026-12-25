@@ -127,3 +127,12 @@ step:drag_moved_tree #drag-demo painted.x = 300
 step:drag_up . dragged = {"node": "0/0/0/0/6/0", "phase": "DragEnd"}
 step:drag_up . clicked = null
 step:drag_back_tree #drag-demo painted = absent
+
+# The window demo (ADR 0099): the click opens a window; its time is in the middle of the size the compositor gives (500 by 300); the
+# close command closes it and leaves the bar.
+step:win_tree . surfaces.window-1.kind = "window"
+step:win_tree . surfaces.window-1.title = "Kachel window"
+step:win_tree . surfaces.window-1.size = {"w": 500, "h": 300}
+step:win_close . asked = true
+step:win_gone_tree . surfaces.window-1 = absent
+step:win_gone_tree . surfaces.bar-DP-1.kind = "bar"

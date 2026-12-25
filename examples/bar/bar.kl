@@ -57,6 +57,32 @@ component DragDemo()
   }
 end
 
+-- The window demo (M12, ADR 0099): a click on the small square opens an ordinary window, which the compositor sizes and moves. It
+-- closes by the compositor's own close command, by Escape, or by a second click on the square.
+component WindowDemo()
+  state open = false
+  Box {
+    id = "window-demo", width = 16px, height = 16px, radius = 4px, paint = [Fill(theme.colors.button)] ~ theme.glide,
+    hover = { paint = [Fill(color.lighter(theme.colors.button, 0.12))] },
+    on_click = fn() open = not open end,
+    if open then
+      Window {
+        id = "demo-window", title = "Kachel window", app_id = "kachel.demo", width = 360px, height = 200px, min_width = 200px, min_height = 100px,
+        paint = [Fill(theme.colors.card)] ~ theme.glide,
+        on_close = fn() open = false end,
+        on_key = fn(k)
+          if k.name == "Escape" then open = false end
+          k.name == "Escape"
+        end,
+        Row {
+          grow = 1, align_self = Stretch, justify = Center, align = Center,
+          Text { id = "demo-time", text = time.format(time.now(1s), "%H:%M:%S"), size = 32px, color = theme.colors.text ~ theme.glide },
+        },
+      },
+    end,
+  }
+end
+
 -- The workspaces of one output as buttons.
 component Workspaces({output})
   Row {
@@ -84,6 +110,7 @@ component Workspaces({output})
     end,
     if editor_output == Some(output) then Arrange {} end,
     DragDemo {},
+    WindowDemo {},
   }
 end
 

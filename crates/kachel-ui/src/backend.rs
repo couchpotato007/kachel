@@ -152,6 +152,11 @@ pub trait SurfaceBackend {
     fn resize(&mut self, _id: SurfaceId, _desc: &SurfaceDesc) -> bool {
         false
     }
+    /// The scale the open window `id` is drawn at, once the compositor told one: a window can be on another output than its bar
+    /// (ADR 0099). None: the scale it was opened with.
+    fn window_scale(&self, _id: SurfaceId) -> Option<f32> {
+        None
+    }
     /// Gives the open window `id` another size, as a compositor does (ADR 0099): the inspector asks for it. False when the
     /// backend has a compositor, which alone decides the size.
     fn resize_window(&mut self, _id: SurfaceId, _size: (f32, f32)) -> bool {

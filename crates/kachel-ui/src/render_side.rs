@@ -743,7 +743,10 @@ impl<B: SurfaceBackend> RenderSide<B> {
                             }
                             _ => false,
                         };
-                        let child = child_desc(&desc, parent, position, (width, height), &shown);
+                        let mut child = child_desc(&desc, parent, position, (width, height), &shown);
+                        if open.kind.is_window() {
+                            child.scale = self.window_scale(open);
+                        }
                         if resizable && !marked && self.resize_child(at, child, position, origin, &request.ident) {
                             Some(at)
                         } else {
@@ -864,6 +867,7 @@ impl<B: SurfaceBackend> RenderSide<B> {
             && open.desc.popup.as_ref().map(popup_key) == shown.popup(parent, position).as_ref().map(popup_key)
             && open.desc.panel == shown.panel()
             && open.desc.window == shown.window()
+            && self.window_scale(open) == open.desc.scale
     }
 
     /// Opens the surface of a popup, a panel or a window of `parent` at `position` with `size` (#118, #120, ADR 0099): a popup at
@@ -958,6 +962,11 @@ impl<B: SurfaceBackend> RenderSide<B> {
             return (open.desc.width, open.desc.height);
         }
         self.backend.ready(open.id).unwrap_or((open.desc.width, open.desc.height))
+    }
+
+    /// The scale of `open` for its next frame: that of its desc, unless the compositor wants a window at another one.
+    fn window_scale(&self, open: &Open) -> f32 {
+        self.backend.window_scale(open.id).unwrap_or(open.desc.scale)
     }
 
     /// Where a window of `size` is taken to be on `output`, for the popups in it (ADR 0099): in the middle. A compositor tells

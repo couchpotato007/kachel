@@ -1982,3 +1982,196 @@ fn background_on(backend: &str) {
     drop(sway);
     let _ = fs::remove_dir_all(&base);
 }
+
+/// A bar with a button that opens a window (ADR 0099). The window is magenta, 200 by 100 px at first and at least 120 by 60. Its
+/// text shows the last key; the key `r` renames it. A click on `menu` opens a popup below it. The first request to close is
+/// refused, the second closes it.
+const WINDOW_SHELL: &str = r##"import "kachel/shell"
+
+component Bar({output})
+  state open = false
+  state menu = false
+  state asked = 0
+  state last = "none"
+  state title = "First"
+  Row { height = 30px, paint = [Fill(#000000)],
+    Text { text = "open", on_click = fn() open = true end, padding = 4px, color = #ffffff, paint = [Fill(#333333)] },
+    if open then
+      Window { title = title, app_id = "kachel.test", width = 200px, height = 100px, min_width = 120px, min_height = 60px,
+        paint = [Fill(#ff00ff)],
+        on_close = fn()
+          asked = asked + 1
+          if asked == 2 then open = false end
+        end,
+        on_key = fn(k)
+          last = k.name
+          if k.name == "r" then title = "Second" end
+          true
+        end,
+        Box { width = 60px, height = 20px, paint = [Fill(#000000)], on_click = fn() menu = true end,
+          if menu then
+            Popup { placement = Below, on_dismiss = fn() menu = false end,
+              Box { width = 40px, height = 20px, paint = [Fill(#00ff00)] },
+            },
+          end,
+        },
+      },
+    end,
+  }
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 30px}, Bar {output = "HEADLESS-1"})
+end
+"##;
+
+#[test]
+fn a_window_is_sized_closed_and_focused_by_sway() {
+    for tool in ["sway", "grim", "timeout", "wtype"] {
+        if !on_path(tool) {
+            eprintln!("skipped: `{tool}` is not on PATH; the Wayland test runs in the devshell (`nix develop`)");
+            return;
+        }
+    }
+    for backend in BACKENDS {
+        window_on(backend);
+    }
+}
+
+/// The window of the app id `kachel.test` in the tree of `sway`; None when there is none.
+fn sway_window(sway: &Sway) -> Option<Json> {
+    fn find(node: &Json) -> Option<Json> {
+        if node["app_id"] == "kachel.test" {
+            return Some(node.clone());
+        }
+        let below = ["nodes", "floating_nodes"].into_iter().filter_map(|key| node[key].as_array()).flatten();
+        below.into_iter().find_map(find)
+    }
+    find(&serde_json::from_str(&sway.msg(&["-t", "get_tree"])).expect("sway gives its tree"))
+}
+
+/// The size of the content of the window in the tree of `sway`.
+fn sway_size(sway: &Sway) -> Option<(i64, i64)> {
+    let rect = sway_window(sway)?["window_rect"].clone();
+    Some((rect["width"].as_i64()?, rect["height"].as_i64()?))
+}
+
+/// The size of the surface `name` in the scene.
+fn scene_size(socket: &Path, name: &str) -> Option<(i64, i64)> {
+    let size = try_surfaces(socket)?.get(name)?["size"].clone();
+    Some((size["w"].as_f64()? as i64, size["h"].as_f64()? as i64))
+}
+
+/// The size in pixels of a screenshot of the surface `name`: its logical size times the scale it is drawn at.
+fn drawn_size(socket: &Path, file: &Path, name: &str) -> Option<(u32, u32)> {
+    let status = Command::new(KACHEL)
+        .args(["inspect", "--socket"])
+        .arg(socket)
+        .args(["screenshot", &format!("surface={name}"), "--out"])
+        .arg(file)
+        .stdout(Stdio::null())
+        .status()
+        .expect("kachel inspect runs");
+    let bytes = status.success().then(|| fs::read(file).ok())??;
+    let side = |at: usize| u32::from_be_bytes(bytes[at..at + 4].try_into().expect("four bytes"));
+    Some((side(16), side(20)))
+}
+
+/// The window of `WINDOW_SHELL` on `backend`: sway tiles it over the workspace, floats it, resizes it, moves it to an output of
+/// another scale, focuses it for the keys, and asks it to close, which the program refuses once.
+fn window_on(backend: &str) {
+    let base = std::env::temp_dir().join(format!("kachel-sway-{}-w{backend}", std::process::id()));
+    let sway = Sway::start(&base.join("run"));
+    let shell = base.join("main.kl");
+    fs::write(&shell, WINDOW_SHELL).expect("the shell is written");
+    let kachel = spawn_debug_kachel(&sway, &base, backend, &shell);
+    let socket = base.join("inspect.sock");
+    wait_for("the bar of HEADLESS-1 to be drawn", || {
+        try_surfaces(&socket).is_some_and(|s| s.get("bar-HEADLESS-1").is_some_and(|bar| bar.get("root").is_some()))
+    });
+    let shot = base.join("window.ppm");
+    let mut pointer = VirtualPointer::connect(&sway.dir, &sway.display);
+
+    // Tiled: sway gives the size, and the content fills it. The title and the app id are those of the element.
+    click_at(&mut pointer, bar_button_centre(&socket, 0));
+    wait_for("the window to map", || sway_window(&sway).is_some());
+    let shown = sway_window(&sway).expect("the window is mapped");
+    assert_eq!(shown["name"], "First", "sway shows the title");
+    wait_for("the window to be laid out in its tile", || {
+        sway_size(&sway).is_some_and(|size| size.0 > 600 && scene_size(&socket, "window-1") == Some(size))
+    });
+    wait_for("the window to be drawn in its tile", || {
+        magenta_box(&sway, &shot)
+            .is_some_and(|(x0, _, x1, _)| Some((x1 - x0 + 1) as i64) == sway_size(&sway).map(|s| s.0))
+    });
+
+    // Floating: the size is left to the window, which takes its first one.
+    sway.msg(&["[app_id=kachel.test] floating enable"]);
+    wait_for("the window to float at its first size", || scene_size(&socket, "window-1") == Some((200, 100)));
+    // A resize by the user, and one below the smallest size. sway counts its border and title bar in, so the content is less.
+    sway.msg(&["[app_id=kachel.test] resize set 300 200"]);
+    wait_for("the content to follow the resize", || {
+        let size = scene_size(&socket, "window-1");
+        size.is_some_and(|size| (280..=300).contains(&size.0)) && size == sway_size(&sway)
+    });
+    // sway's own command goes below the smallest size: the content is laid out in what it gives all the same.
+    sway.msg(&["[app_id=kachel.test] resize set 80 60"]);
+    wait_for("the content to follow a size below the smallest one", || {
+        let size = scene_size(&socket, "window-1");
+        size.is_some_and(|size| size.0 < 120) && size == sway_size(&sway)
+    });
+    sway.msg(&["[app_id=kachel.test] resize set 300 200"]);
+    wait_for("the window to be large again", || scene_size(&socket, "window-1").is_some_and(|size| size.0 > 200));
+
+    // The keys come with the focus; the title follows the state.
+    sway.msg(&["[app_id=kachel.test] focus"]);
+    type_keys(&sway, &["r"]);
+    wait_for("the window to get r", || bar_state(&socket, "last").as_deref() == Some("r"));
+    wait_for("sway to show the new title", || sway_window(&sway).is_some_and(|w| w["name"] == "Second"));
+
+    // A popup opens below its element in the window, and a press on the desktop dismisses it.
+    let rect = |key: &str, side: &str| sway_window(&sway).expect("the window")[key][side].as_u64().expect("a number");
+    let content = (rect("rect", "x") + rect("window_rect", "x"), rect("rect", "y") + rect("window_rect", "y"));
+    click_at(&mut pointer, (content.0 as u32 + 10, content.1 as u32 + 10));
+    wait_for("the popup of the window", || try_surfaces(&socket).is_some_and(|s| s.get("popup-1").is_some()));
+    assert_eq!(surfaces(&socket)["popup-1"]["parent"], "window-1", "the popup is one of the window");
+    // Centred below the 60 by 20 px element at the corner of the window: x (60 - 40) / 2, y 20.
+    wait_for("the popup to be placed", || {
+        try_surfaces(&socket).is_some_and(|s| s["popup-1"]["position"] == serde_json::json!({"x": 10.0, "y": 20.0}))
+    });
+    click_at(&mut pointer, (780, 580));
+    wait_for("the popup to be dismissed", || bar_flag(&socket, "menu") == Some(false));
+
+    // On an output of scale 2 the window is drawn at that scale, and at scale 1 again on the way back.
+    let png = base.join("window.png");
+    let size = scene_size(&socket, "window-1").expect("the window is open");
+    let times = |scale: i64| Some(((size.0 * scale) as u32, (size.1 * scale) as u32));
+    assert_eq!(drawn_size(&socket, &png, "window-1"), times(1), "the window is drawn at scale 1");
+    sway.msg(&["create_output"]);
+    sway.msg(&["output HEADLESS-2 scale 1.5"]);
+    sway.msg(&["[app_id=kachel.test] move to output HEADLESS-2"]);
+    wait_for("the window to be drawn at the next whole scale", || drawn_size(&socket, &png, "window-1") == times(2));
+    sway.msg(&["[app_id=kachel.test] move to output HEADLESS-1"]);
+    wait_for("the window to be drawn at scale 1 again", || drawn_size(&socket, &png, "window-1") == times(1));
+
+    // The first request to close is refused: the window stays. The second one closes it.
+    sway.msg(&["[app_id=kachel.test] kill"]);
+    wait_for("the window to be asked", || {
+        try_inspect(&socket, &["state.get", "path=Bar"]).is_some_and(|s| s["state"]["asked"] == 1)
+    });
+    sleep(Duration::from_millis(300));
+    assert!(sway_window(&sway).is_some(), "a refused close keeps the window");
+    sway.msg(&["[app_id=kachel.test] kill"]);
+    wait_for("the window to close", || sway_window(&sway).is_none());
+    assert!(surfaces(&socket).get("window-1").is_none(), "the window is not in the scene any more");
+    assert!(surfaces(&socket).get("bar-HEADLESS-1").is_some(), "the bar stays");
+    let errors = fs::read_to_string(base.join("kachel.err")).expect("the stderr log is read");
+    assert!(!errors.contains("error["), "no error was reported");
+    // What sway's tree does not show is in the requests: the smallest size, and that the decorations are asked of sway.
+    assert!(errors.contains(".set_min_size(120, 60)"), "the smallest size is sent");
+    assert!(errors.contains("zxdg_toplevel_decoration_v1") && errors.contains(".set_mode(2)"), "sway is to decorate");
+
+    drop(kachel);
+    drop(sway);
+    let _ = fs::remove_dir_all(&base);
+}
