@@ -2622,6 +2622,7 @@ impl<'a> Checker<'a> {
                     "Row" => Some(ElementRef::Row),
                     "Column" => Some(ElementRef::Column),
                     "Box" => Some(ElementRef::Box),
+                    "Scroll" => Some(ElementRef::Scroll),
                     "Popup" => Some(ElementRef::Popup),
                     "Panel" => Some(ElementRef::Panel),
                     "Window" => Some(ElementRef::Window),
@@ -3294,16 +3295,16 @@ impl<'a> Checker<'a> {
     }
 
     /// E0330 (M6-02, ADR 0076): `place`, `x` and `y` work on a child of a `Box` only. A built-in element written as a
-    /// child of
-    /// a `Row` or `Column` that sets one of them is an error on the prop.
+    /// child of a `Row`, `Column` or `Scroll` that sets one of them is an error on the prop.
     fn placed_in_line(&mut self, child: &Expr, parent: &str) {
-        if !matches!(parent, "Row" | "Column") {
+        if !matches!(parent, "Row" | "Column" | "Scroll") {
             return;
         }
         let ExprKind::Element { qual: None, name, entries } = &child.kind else {
             return;
         };
-        let builtin = matches!(name.name.as_str(), "Text" | "Row" | "Column" | "Box" | "Popup" | "Panel" | "Window");
+        let builtin =
+            matches!(name.name.as_str(), "Text" | "Row" | "Column" | "Box" | "Scroll" | "Popup" | "Panel" | "Window");
         if !builtin || self.top_in(self.cur_file, &name.name).is_some() {
             return;
         }
@@ -3321,7 +3322,7 @@ impl<'a> Checker<'a> {
                 format!("`{label}` only works on a child of a `Box`"),
                 span.clone(),
                 vec![(span, format!("the parent is a `{parent}`"))],
-                vec!["a `Row` or `Column` lays its children out in a line; put the child in a `Box` to place it".into()],
+                vec![format!("a `{parent}` lays its children out in a line; put the child in a `Box` to place it")],
                 vec![],
             );
         }

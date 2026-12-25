@@ -9,7 +9,7 @@ use kachel_sema::{analyze, Arg};
 use serde_json::json;
 
 use super::*;
-use crate::layout::{layout, Laid};
+use crate::layout::{layout, Laid, Offsets};
 use crate::render_tree::TextureUse;
 use crate::render_tree::{mark, Pointer};
 use crate::{paint, Bounds, Kind, LayoutPass};
@@ -158,6 +158,7 @@ fn assert_same_as_full_layout(shell: &Shell<'_, '_, Headless>) {
         &mut font_system(),
         &mut Measure::default(),
         &Laid::default(),
+        &Offsets::new(),
         None,
     );
     assert_eq!(pass, LayoutPass::Full);
@@ -1192,7 +1193,7 @@ fn timed_frame(
     let start = Instant::now();
     let (mut node, _) = shell.tree.surface_snapshot(shell.scope_of(open.bar));
     mark(&mut node, "0", pointer, None, false);
-    let (pass, _) = layout(&mut node, (width, height, scale), fs, measure, laid, None);
+    let (pass, _) = layout(&mut node, (width, height, scale), fs, measure, laid, &Offsets::new(), None);
     let mut painter = Painter::new(fs, width as u32, height as u32, scale, BACKGROUND).expect("a non-empty surface");
     paint(&node, &mut painter);
     let _ = painter.finish();
@@ -2967,4 +2968,44 @@ fn a_repeat_is_dropped_until_the_program_answers_one() {
         press_repeat(shell, "a");
         assert_eq!(sent_keys(shell), vec![("a".to_string(), true)], "answered: the next repeat goes on");
     });
+}
+
+/// A popup in a scrolled child is anchored to the moved place (ADR 0100, point 5): its anchor is the painted box of its
+/// parent, which the offset of the scroll moved up.
+#[test]
+fn a_popup_in_a_scrolled_child_is_anchored_to_the_moved_place() {
+    use crate::style::{Computed, Folded, Inherit};
+    use crate::{Handlers, Node, NodeData};
+    fn boxed(kind: Kind, c: Computed, ident: &str) -> Node {
+        let data =
+            Arc::new(NodeData { kind, look: crate::look::Look::default(), id: None, handlers: Handlers::default() });
+        let mut node = Node::new(Arc::from(ident), data, Vec::new());
+        node.folded = Some(Folded { computed: c, inherited: Vec::new(), inherit: Inherit::default() });
+        node
+    }
+    let size = Computed { width: Some(100.0), height: Some(50.0), ..crate::style::NONE };
+    let block =
+        |ident: &str| boxed(Kind::Box, Computed { width: Some(20.0), height: Some(30.0), ..crate::style::NONE }, ident);
+    let mut anchored = block("s/0");
+    anchored.children.push(boxed(
+        Kind::Popup { placement: crate::Placement::Below, align: crate::Align::Center, offset: 0.0 },
+        crate::style::NONE,
+        "s/0/p",
+    ));
+    let mut root = boxed(Kind::Scroll { horizontal: false }, size, "s");
+    root.children = vec![anchored, block("s/1"), block("s/2")];
+    let offsets = Offsets::from([(Arc::from("s"), 10.0)]);
+    crate::layout::lay_out(
+        &mut root,
+        (200.0, 100.0, 1.0),
+        &mut font_system(),
+        &mut Measure::default(),
+        &Laid::default(),
+        &offsets,
+    );
+    let painted = root.children[0].painted;
+    assert_eq!(painted.y, -10.0, "the first box is moved up by the offset of 10 px");
+    let popups = popups_of(&root, &crate::motion::Motion::new(false), 100.0, 50.0, false, false);
+    assert_eq!(popups.len(), 1);
+    assert_eq!(popups[0].anchor, painted, "the popup is anchored to the moved box");
 }

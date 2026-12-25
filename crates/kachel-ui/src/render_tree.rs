@@ -12,7 +12,7 @@ use std::sync::Arc;
 use kachel_render::paint::Layer;
 use kachel_render::{DrawList, FontSystem, Measure, Painter};
 
-use crate::layout::{lay_out, resolve, set_painted, Laid, LayoutPass};
+use crate::layout::{lay_out, resolve, set_painted, Laid, LayoutPass, Offsets};
 use crate::motion::{Animation, Field, LeavingRuns, Motion, PaintRun, Value};
 use crate::paint::PaintItem;
 use crate::paint_nodes::paint_with;
@@ -41,6 +41,9 @@ pub(crate) struct RenderTree {
     /// The focus is shown: the keyboard moved it, and a pointer press has not taken it back (#251, ADR 0101).
     focus_shown: bool,
     laid: Laid,
+    /// The offsets of the `Scroll`s of the shown tree, by identity (ADR 0100, point 2): kept across frames and hot
+    /// reloads, and limited again by every layout. A `Scroll` that is gone is dropped at `show`.
+    offsets: Offsets,
     pass: LayoutPass,
     /// The pointer or the focus changed what the nodes show, and no frame has drawn it yet (#143).
     stale: bool,
@@ -152,6 +155,7 @@ impl RenderTree {
             focus: None,
             focus_shown: false,
             laid: Laid::default(),
+            offsets: Offsets::new(),
             pass: LayoutPass::Full,
             stale: false,
             layer: None,
@@ -413,7 +417,7 @@ impl RenderTree {
         background: [u8; 4],
     ) -> Result<Drawn, Node> {
         let (width, height, scale) = size;
-        let (pass, laid) = lay_out(&mut node, size, fonts, measure, &self.laid);
+        let (pass, laid) = lay_out(&mut node, size, fonts, measure, &self.laid, &self.offsets);
         if !is_texture_motion(&node) {
             // The surface is the content with `margin` on each side (ADR 0083, point 3); the content is painted at the
             // margin.
@@ -506,12 +510,13 @@ impl RenderTree {
         let Some(mut node) = self.advance_nodes(now) else {
             return;
         };
-        let (pass, laid) = lay_out(&mut node, size, fonts, measure, &self.laid);
+        let (pass, laid) = lay_out(&mut node, size, fonts, measure, &self.laid, &self.offsets);
         self.root = Some(node);
         self.pass = pass;
         if let Some(laid) = laid {
             self.laid = laid;
         }
+        self.keep_offsets();
     }
 
     /// Records that the surface was not drawn and its nodes did not change (#143): its last layout still holds.
@@ -624,6 +629,27 @@ impl RenderTree {
         }
     }
 
+    /// Sets the offset of the `Scroll` with the identity `ident` (ADR 0100, point 2): the next frame lays it out with
+    /// it, limited to its extent. The input sets it (part c); the tests now.
+    #[cfg_attr(not(test), expect(dead_code))]
+    pub(crate) fn set_offset(&mut self, ident: &Arc<str>, offset: f32) {
+        self.offsets.insert(Arc::clone(ident), offset);
+        self.mark_stale();
+    }
+
+    /// Rebuilds the offsets from the shown tree (ADR 0100, point 2): the limited offset of each `Scroll` that is there,
+    /// the leaving ones too. A tree with no `Scroll` and no offsets is not walked.
+    fn keep_offsets(&mut self) {
+        if self.offsets.is_empty() && !self.laid.has_scroll() {
+            return;
+        }
+        let mut offsets = Offsets::new();
+        if let Some(root) = &self.root {
+            scroll_offsets(root, &mut offsets);
+        }
+        self.offsets = offsets;
+    }
+
     /// Records a frame that was shown, and moves the paths of the pointer to its tree (#125).
     pub(crate) fn show(&mut self, drawn: Drawn) {
         if let Some(last) = &self.root {
@@ -646,8 +672,20 @@ impl RenderTree {
             self.laid = laid;
         }
         self.pass = drawn.pass;
+        self.keep_offsets();
         self.layer = drawn.layer;
         self.texture = drawn.texture;
+    }
+}
+
+/// The offsets of the `Scroll`s of `node`, by identity (`keep_offsets`). A leaving one keeps its offset until it is gone:
+/// its ghost is laid out on every frame, and its content must not jump back to the start while it fades.
+fn scroll_offsets(node: &Node, out: &mut Offsets) {
+    if let Some(scroll) = node.scroll {
+        out.insert(Arc::clone(&node.ident), scroll.offset);
+    }
+    for child in &node.children {
+        scroll_offsets(child, out);
     }
 }
 
@@ -796,9 +834,18 @@ pub(crate) fn hit(node: &Node, path: &str, x: f32, y: f32, found: &mut Option<St
     if node.data.handlers.click && contains(node.painted, x, y) {
         *found = Some(path.to_string());
     }
+    if cut_off(node, x, y) {
+        return;
+    }
     for (i, child) in node.children.iter().enumerate() {
         hit(child, &format!("{path}/{i}"), x, y, found);
     }
+}
+
+/// Whether the point (x, y) lies outside the box of a `Scroll` (ADR 0100, point 5): what the scroll cuts off takes no
+/// pointer, so its children are not searched.
+fn cut_off(node: &Node, x: f32, y: f32) -> bool {
+    matches!(node.data.kind, Kind::Scroll { .. }) && !contains(node.painted, x, y)
 }
 
 pub(crate) fn contains(b: Bounds, x: f32, y: f32) -> bool {
@@ -818,6 +865,9 @@ pub(crate) fn topmost(node: &Node, path: &str, x: f32, y: f32, found: &mut Optio
     }
     if contains(node.painted, x, y) {
         *found = Some(path.to_string());
+    }
+    if cut_off(node, x, y) {
+        return;
     }
     for (i, child) in node.children.iter().enumerate() {
         topmost(child, &format!("{path}/{i}"), x, y, found);
@@ -1308,5 +1358,124 @@ mod focus_order_tests {
         );
         let root = node(false, vec![node(true, vec![]), popup]);
         assert_eq!(stops(&root), vec!["0/0"]);
+    }
+
+    /// A node with the computed values `c`, which `advance_unseen` lays out as they are (it does not fold the look).
+    fn boxed(kind: Kind, handlers: Handlers, c: style::Computed, ident: &str) -> Node {
+        let data = Arc::new(NodeData { kind, look: Look::default(), id: None, handlers });
+        let mut node = Node::new(Arc::from(ident), data, Vec::new());
+        node.folded = Some(Folded { computed: c, inherited: Vec::new(), inherit: style::Inherit::default() });
+        node
+    }
+
+    /// A box that takes a click (`on_click`) and is `w` x `h` px.
+    fn clicked(ident: &str, w: f32, h: f32) -> Node {
+        let handlers = Handlers { click: true, ..Handlers::default() };
+        boxed(Kind::Box, handlers, style::Computed { width: Some(w), height: Some(h), ..style::NONE }, ident)
+    }
+
+    /// A `Scroll` of 100 x 50 px with the children `children`, the nodes with the identities `s/0`, `s/1`, ...
+    fn scroll(children: Vec<Node>) -> Node {
+        let c = style::Computed { width: Some(100.0), height: Some(50.0), ..style::NONE };
+        let mut node = boxed(Kind::Scroll { horizontal: false }, Handlers::default(), c, "s");
+        node.children = children;
+        node
+    }
+
+    /// Lays `root` out as the render tree of a surface of 200 x 100 px, from the offsets it keeps (`advance_unseen`).
+    fn laid_out(tree: &mut RenderTree, root: Node) -> Node {
+        tree.root = Some(root);
+        tree.advance_unseen((200.0, 100.0, 1.0), 0, &mut kachel_render::font_system(), &mut Measure::default());
+        tree.root.clone().expect("a laid-out tree")
+    }
+
+    /// `set_offset` moves what `topmost` and `hit` find: a box that the offset moves away from the point is not there
+    /// any more, and the box that comes to the point is (ADR 0100, point 5).
+    #[test]
+    fn an_offset_moves_what_the_pointer_finds() {
+        let mut tree = RenderTree::new(false);
+        let children = (0..3).map(|i| clicked(&format!("s/{i}"), 100.0, 30.0)).collect();
+        let root = laid_out(&mut tree, scroll(children));
+        let mut found = None;
+        topmost(&root, "0", 5.0, 40.0, &mut found);
+        assert_eq!(found.as_deref(), Some("0/1"), "the second box is under the point at first");
+        tree.set_offset(&Arc::from("s"), 20.0);
+        let root = laid_out(&mut tree, root);
+        let mut found = None;
+        topmost(&root, "0", 5.0, 40.0, &mut found);
+        assert_eq!(found.as_deref(), Some("0/2"), "the offset of 20 px moves the third box under the point");
+        let mut clicked_at = None;
+        hit(&root, "0", 5.0, 40.0, &mut clicked_at);
+        assert_eq!(clicked_at.as_deref(), Some("0/2"), "a click finds the moved box too");
+    }
+
+    /// A child that the scroll cuts off takes no pointer, even where it lies over a sibling of the scroll (ADR 0100,
+    /// point 5): the point below the scroll's box finds the sibling, not the child.
+    #[test]
+    fn a_child_cut_off_by_its_scroll_takes_no_pointer() {
+        let mut tree = RenderTree::new(false);
+        let mut column = boxed(Kind::Column, Handlers::default(), style::NONE, "c");
+        column.children =
+            vec![scroll(vec![clicked("s/0", 100.0, 30.0), clicked("s/1", 100.0, 30.0)]), clicked("sib", 100.0, 30.0)];
+        let root = laid_out(&mut tree, column);
+        // The sibling is at y 50 to 80; the second child of the scroll is at 30 to 60, cut off at 50.
+        let mut found = None;
+        topmost(&root, "0", 5.0, 55.0, &mut found);
+        assert_eq!(found.as_deref(), Some("0/1"), "the sibling is found, not the child cut off by the scroll");
+        let mut clicked_at = None;
+        hit(&root, "0", 5.0, 55.0, &mut clicked_at);
+        assert_eq!(clicked_at.as_deref(), Some("0/1"));
+        let mut inside = None;
+        topmost(&root, "0", 5.0, 40.0, &mut inside);
+        assert_eq!(inside.as_deref(), Some("0/0/1"), "a point inside the scroll still finds its child");
+    }
+
+    /// The offset survives a new tree of the program, and is limited again for good when the content gets shorter
+    /// (ADR 0100, point 2): the offset kept is the limited one.
+    #[test]
+    fn the_offset_survives_a_new_tree_and_is_limited_when_the_content_gets_shorter() {
+        let mut tree = RenderTree::new(false);
+        let children = (0..3).map(|i| clicked(&format!("s/{i}"), 100.0, 30.0)).collect();
+        laid_out(&mut tree, scroll(children));
+        tree.set_offset(&Arc::from("s"), 30.0);
+        let again = (0..3).map(|i| clicked(&format!("s/{i}"), 100.0, 30.0)).collect();
+        let root = laid_out(&mut tree, scroll(again));
+        assert_eq!(root.scroll.expect("an extent").offset, 30.0, "the new tree keeps the offset");
+        // Two boxes: the content is 60 px, the offset is limited to 10 px, and the tree keeps that.
+        let shorter = (0..2).map(|i| clicked(&format!("s/{i}"), 100.0, 30.0)).collect();
+        let root = laid_out(&mut tree, scroll(shorter));
+        assert_eq!(root.scroll.expect("an extent").offset, 10.0);
+        assert_eq!(tree.offsets.get("s").copied(), Some(10.0), "the offset kept is the limited one");
+    }
+
+    /// A scroll that is gone drops its offset: when it comes back, it starts at 0.
+    #[test]
+    fn a_scroll_that_comes_back_starts_at_zero() {
+        let mut tree = RenderTree::new(false);
+        let children = (0..3).map(|i| clicked(&format!("s/{i}"), 100.0, 30.0)).collect();
+        laid_out(&mut tree, scroll(children));
+        tree.set_offset(&Arc::from("s"), 20.0);
+        let gone = clicked("box", 100.0, 30.0);
+        laid_out(&mut tree, gone);
+        assert!(tree.offsets.is_empty(), "a tree without a scroll keeps no offset");
+        let children = (0..3).map(|i| clicked(&format!("s/{i}"), 100.0, 30.0)).collect();
+        let root = laid_out(&mut tree, scroll(children));
+        assert_eq!(root.scroll.expect("an extent").offset, 0.0, "the scroll that comes back starts at 0");
+    }
+
+    /// A scroll that is leaving keeps its offset: its ghost does not jump back to the start while it fades out.
+    #[test]
+    fn a_leaving_scroll_keeps_its_offset() {
+        let mut tree = RenderTree::new(false);
+        let children = (0..3).map(|i| clicked(&format!("s/{i}"), 100.0, 30.0)).collect();
+        laid_out(&mut tree, scroll(children));
+        tree.set_offset(&Arc::from("s"), 20.0);
+        let children = (0..3).map(|i| clicked(&format!("s/{i}"), 100.0, 30.0)).collect();
+        let mut leaving = scroll(children);
+        leaving.exiting = true;
+        for _ in 0..2 {
+            let root = laid_out(&mut tree, leaving.clone());
+            assert_eq!(root.scroll.expect("an extent").offset, 20.0);
+        }
     }
 }

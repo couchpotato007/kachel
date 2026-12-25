@@ -1,0 +1,47 @@
+-- Scroll (ADR 0100): a box that shows a part of its children along one axis. Each section is a placed child of the root, so
+-- no section moves another. The offset is 0 here (no input yet): what is cut off lies outside the box of its Scroll, and the
+-- PNG shows the cut.
+
+component Scrolls()
+  Box {
+    width = 400px, height = 240px,
+
+    -- vertical: six 30px boxes with a gap of 4 and a padding of 5 in a 100px scroll. The content is 6 * 30 + 5 * 4 + 5 + 5 =
+    -- 210px; the last box starts 175px down in the scroll (185px on the surface).
+    Scroll { id = "sv", place = TopLeft, x = 10px, y = 10px, width = 120px, height = 100px, padding = 5px, gap = 4px,
+      paint = [Fill(#1e293bff)],
+      Box { id = "sv_1", width = 100px, height = 30px, paint = [Fill(#38bdf8ff)] },
+      Box { id = "sv_2", width = 100px, height = 30px, paint = [Fill(#38bdf8ff)] },
+      Box { id = "sv_3", width = 100px, height = 30px, paint = [Fill(#38bdf8ff)] },
+      Box { id = "sv_4", width = 100px, height = 30px, paint = [Fill(#38bdf8ff)] },
+      Box { id = "sv_5", width = 100px, height = 30px, paint = [Fill(#38bdf8ff)] },
+      Box { id = "sv_6", width = 100px, height = 30px, paint = [Fill(#38bdf8ff)] },
+    },
+
+    -- horizontal: five 50px boxes with a gap of 4 and a padding of 4 in a 200px row. The content is 5 * 50 + 4 * 4 + 4 + 4 =
+    -- 274px, and the row is 40px high, so the boxes are 30px high and 4px down.
+    Scroll { id = "sh", place = TopLeft, x = 150px, y = 10px, width = 200px, height = 40px, horizontal = true, padding = 4px,
+      gap = 4px, paint = [Fill(#1e293bff)],
+      Box { id = "sh_1", width = 50px, height = 30px, paint = [Fill(#22c55eff)] },
+      Box { id = "sh_2", width = 50px, height = 30px, paint = [Fill(#22c55eff)] },
+      Box { id = "sh_3", width = 50px, height = 30px, paint = [Fill(#22c55eff)] },
+      Box { id = "sh_4", width = 50px, height = 30px, paint = [Fill(#22c55eff)] },
+      Box { id = "sh_5", width = 50px, height = 30px, paint = [Fill(#22c55eff)] },
+    },
+
+    -- fits: two 20px boxes in a 60px scroll without padding. The content is the visible size, not less.
+    Scroll { id = "sf", place = TopLeft, x = 10px, y = 130px, width = 120px, height = 60px, paint = [Fill(#1e293bff)],
+      Box { id = "sf_1", width = 100px, height = 20px, paint = [Fill(#f59e0bff)] },
+      Box { id = "sf_2", width = 100px, height = 20px, paint = [Fill(#f59e0bff)] },
+    },
+
+    -- justify: three 30px boxes in a 50px scroll with a padding of 5 and justify Center. Too much content starts at the
+    -- start padding, so that the first box is reached, and the third lies below the box and is cut off.
+    Scroll { id = "sc", place = TopLeft, x = 150px, y = 70px, width = 120px, height = 50px, padding = 5px,
+      justify = Center, paint = [Fill(#1e293bff)],
+      Box { id = "sc_1", width = 100px, height = 30px, paint = [Fill(#ef4444ff)] },
+      Box { id = "sc_2", width = 100px, height = 30px, paint = [Fill(#ef4444ff)] },
+      Box { id = "sc_3", width = 100px, height = 30px, paint = [Fill(#ef4444ff)] },
+    },
+  }
+end

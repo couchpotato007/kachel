@@ -89,6 +89,8 @@ pub enum ElementRef {
     Column,
     /// `Box` (SPEC 10.1, built-in).
     Box,
+    /// `Scroll` (ADR 0100, built-in): shows a part of its children along one axis, vertical unless `horizontal`.
+    Scroll,
     /// `Popup` (#118, built-in): anchored to its parent element, its children are its content.
     Popup,
     /// `Panel` (#120, built-in): a surface of its own on the output of the surface that holds it, with its children as
