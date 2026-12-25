@@ -252,8 +252,13 @@ pub(crate) fn field_key(press: &KeyPress, submits: bool) -> Option<FieldKey> {
     typed.then(|| FieldKey::Edit(FieldEdit::Insert(press.text.clone())))
 }
 
+/// The most characters (grapheme clusters) that a paste takes (#257). The whole line is shaped at each key, about 3 ms for
+/// 1,000 characters, so a large text pasted by mistake would stop the shell for seconds.
+const MAX_PASTE: usize = 10_000;
+
 /// The text a paste makes of the clipboard's `text` (ADR 0101, #255, point 11): one line. A line break at the end goes;
-/// each other line break (`\r\n`, `\n` or `\r`) and each tab is a space, and the other control characters go.
+/// each other line break (`\r\n`, `\n` or `\r`) and each tab is a space, and the other control characters go. It ends after
+/// `MAX_PASTE` characters (#257).
 pub(crate) fn one_line(text: &str) -> String {
     let text = text.trim_end_matches(['\r', '\n']);
     let mut line = String::with_capacity(text.len());
@@ -268,6 +273,9 @@ pub(crate) fn one_line(text: &str) -> String {
             c if c.is_control() => {}
             c => line.push(c),
         }
+    }
+    if let Some((end, _)) = line.grapheme_indices(true).nth(MAX_PASTE) {
+        line.truncate(end);
     }
     line
 }
@@ -760,6 +768,13 @@ mod tests {
         for (text, line) in cases {
             assert_eq!(one_line(text), line, "the text {text:?}");
         }
+    }
+
+    /// A pasted text ends after 10,000 characters, between two clusters (ADR 0101, #257).
+    #[test]
+    fn a_long_pasted_text_is_cut_between_two_characters() {
+        assert_eq!(one_line(&"u\u{308}".repeat(MAX_PASTE + 5)), "u\u{308}".repeat(MAX_PASTE));
+        assert_eq!(one_line(&"a".repeat(MAX_PASTE)).len(), MAX_PASTE);
     }
 
     /// A selected text is replaced by a pasted text at the cursor, and the cut or copied text is the selection.

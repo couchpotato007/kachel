@@ -272,7 +272,7 @@ const TOOLS: &[Tool] = &[
     },
     Tool {
         method: "record",
-        description: "Records a motion over time on a fake clock: does `do` (a click, key, pointer, state.set or window with its own parameters) or \
+        description: "Records a motion over time on a fake clock: does `do` (a click, key, pointer, scroll, state.set, type or window with its own parameters) or \
             records the motion that already runs, until it rests or for `for`. Answers the course, the list of the elements that change \
             (their position, size, opacity and gliding shader or effect arguments at each frame), and a film strip image of the frames. \
             Use it instead of `screenshot` to check an animation: `screenshot` shows one moment. Needs a shell run with `--fake time=FILE`.",

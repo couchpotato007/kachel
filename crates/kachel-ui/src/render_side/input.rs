@@ -86,6 +86,16 @@ impl Drag {
     }
 }
 
+/// The scale that a box `laid` long is painted with, `painted` long. 1 when one of them is empty: a way divided by a scale
+/// of 0 is no number, and an offset that is no number never scrolls again (#257).
+pub(super) fn painted_scale(laid: f32, painted: f32) -> f32 {
+    if laid > 0.0 && painted > 0.0 {
+        painted / laid
+    } else {
+        1.0
+    }
+}
+
 /// A press on the thumb of a `Scroll` (ADR 0100, point 5, #253): the bar is dragged, and no node gets the press. The
 /// offset follows the way of the pointer along the bar, from the offset the `Scroll` had at the press.
 pub(super) struct BarDrag {
@@ -116,9 +126,9 @@ impl BarDrag {
         };
         let (b, p) = (node.bounds, node.painted);
         let (scale, along) = if *horizontal {
-            (if b.w > 0.0 { p.w / b.w } else { 1.0 }, x - self.from.0)
+            (painted_scale(b.w, p.w), x - self.from.0)
         } else {
-            (if b.h > 0.0 { p.h / b.h } else { 1.0 }, y - self.from.1)
+            (painted_scale(b.h, p.h), y - self.from.1)
         };
         Some((Arc::clone(&self.ident), bar_offset(scroll, self.offset, along / scale)))
     }

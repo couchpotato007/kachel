@@ -14,6 +14,8 @@ component PlaceInRow({open})
       -- E0330: `x` is a placement prop, and the parent of this Text is a Row, not a Box
       Text { text = "b", x = 4px }
     end,
+    -- E0330: a `Scroll` lays its children out in a line too (M12)
+    Scroll { Text { text = "c", y = 4px } },
   }
 end
 

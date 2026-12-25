@@ -64,6 +64,23 @@ per part, with several programs in a project, shared state between them and supe
   others are closed after the first frame of their bar or host, which says what the new program renders.
 - **A window that is out of sight** takes no frame. The reload does not wait for it, so the inspector goes on answering.
 
+### Measured in #257
+Release builds of the end of M11 (c064b8ee) and of M12, in turn on the same machine (two cores, lavapipe, JIT), each with its own `examples/bar`.
+
+| | M11 | M12 |
+|---|---|---|
+| Bar on sway at rest, windows closed, VmRSS (median of 3) | 98.9 MB | 100.2 MB; 99.0 MB with the bar of M11 |
+| The same, CPU over 10 s | 0 to 0.3 % | 0 to 0.3 % |
+| Reload after a line in `bar.kl` (medians of ten, two rounds) | 68, 70 ms | 78, 74 ms |
+| Reload after a line in `theme.kl` | 71, 74 ms | 75, 76 ms |
+| Reload after a new line at the top of `bar.kl` | 106, 108 ms (183 instances) | 126, 124 ms (232 instances) |
+
+- The runtime costs nothing while no window is open. The 1.2 MB more belong to the larger program (the new picker and editor).
+- An open picker (12 small pictures, headless) takes about 4 MB more and no CPU at rest. After it is closed the memory does not go back.
+- A usual edit reloads below the goal of 100 ms. A line that moves the whole of `bar.kl` misses it, also with M11 on this day (94 ms in #244):
+  every function is compiled again (ADR 0097). It grows with the example, not with the window.
+- A headless reload was measured. The whole bar on the user's GPU was not.
+
 ## Alternatives
 - **A thread per window:** helps against a handler that hangs, but reference counts are not atomic (ADR 0004), and a crash still ends all.
 - **A process per window or part:** contains crashes too. It needs a second program, state shared as data, supervision, and a GPU connection
