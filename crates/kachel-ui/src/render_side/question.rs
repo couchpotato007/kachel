@@ -34,6 +34,7 @@ impl<B: SurfaceBackend> RenderSide<B> {
             Question::Picture { surface, node } => Answer::Picture(self.picture(&surface, node.as_deref())),
             Question::Input { surface, input } => Answer::Input(self.input(&surface, input).map_err(AskError::Invalid)),
             Question::Focused { surface } => Answer::Focused(self.focused_on(&surface)),
+            Question::Scrolled { surface } => Answer::Scrolled(self.scrolled_by_answer(&surface)),
             Question::Lists => Answer::Lists(self.listed()),
             Question::Draw { list } => Answer::Drawn(kachel_render::render(&list, &mut self.fonts)),
         }
@@ -42,6 +43,11 @@ impl<B: SurfaceBackend> RenderSide<B> {
     /// The path of the focused node of the surface named `surface`; None without a focus or when it is not open (#251).
     fn focused_on(&self, surface: &str) -> Option<String> {
         self.focused_path(self.open_index(surface).ok()?)
+    }
+
+    /// The `Scroll` that the last answered key of the surface named `surface` moved (#253); None when it is not open.
+    fn scrolled_by_answer(&self, surface: &str) -> Option<(String, f32)> {
+        self.open[self.open_index(surface).ok()?].answered.clone()
     }
 
     /// The draw list of each surface that has one, in the order the surfaces were opened (ADR 0085).

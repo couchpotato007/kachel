@@ -1,6 +1,6 @@
 # Vertical: the scroll is its box (100px) and its content is 210px, with the padding at both ends (5px) and the gaps (4px).
 # The scroll has no offset yet, so the boxes are where the layout puts them: the last one 175px down in the scroll.
-out.json #sv scroll = {"axis": "vertical", "offset": 0, "visible": 100, "content": 210}
+out.json #sv scroll = {"axis": "vertical", "offset": 0, "visible": 100, "content": 210, "bar": {"x": 124, "y": 12, "width": 4, "height": 45.71}}
 out.json #sv bounds = {"x": 10, "y": 10, "w": 120, "h": 100}
 out.json #sv_1 bounds = {"x": 15, "y": 15, "w": 100, "h": 30}
 out.json #sv_2 bounds.y = 49
@@ -8,15 +8,24 @@ out.json #sv_6 bounds = {"x": 15, "y": 185, "w": 100, "h": 30}
 # The boxes keep their height: the scroll does not shrink its children along its axis (ADR 0100, point 1).
 out.json #sv_3 bounds.h = 30
 # Horizontal: the axis is the row, the content 274px (4px padding at both ends, gaps of 4px), the row 40px high.
-out.json #sh scroll = {"axis": "horizontal", "offset": 0, "visible": 200, "content": 274}
+out.json #sh scroll = {"axis": "horizontal", "offset": 0, "visible": 200, "content": 274, "bar": {"x": 152, "y": 44, "width": 143.07, "height": 4}}
 out.json #sh_1 bounds = {"x": 154, "y": 14, "w": 50, "h": 30}
 out.json #sh_2 bounds.x = 208
 out.json #sh_5 bounds = {"x": 370, "y": 14, "w": 50, "h": 30}
 # A scroll that fits: its content is its visible size (60px), not the 40px of its boxes.
-out.json #sf scroll = {"axis": "vertical", "offset": 0, "visible": 60, "content": 60}
+out.json #sf scroll = {"axis": "vertical", "offset": 0, "visible": 60, "content": 60, "bar": null}
 out.json #sf_2 bounds = {"x": 10, "y": 150, "w": 100, "h": 20}
 # Justify Center with too much content: the first box starts at the start padding (5px below the scroll's top at 70px),
 # so that the content is reached from the start; the last box lies below the scroll's box.
-out.json #sc scroll = {"axis": "vertical", "offset": 0, "visible": 50, "content": 100}
+out.json #sc scroll = {"axis": "vertical", "offset": 0, "visible": 50, "content": 100, "bar": {"x": 264, "y": 72, "width": 4, "height": 24}}
 out.json #sc_1 bounds = {"x": 155, "y": 75, "w": 100, "h": 30}
 out.json #sc_3 bounds = {"x": 155, "y": 135, "w": 100, "h": 30}
+# The bar (ADR 0100, #253): the thumb is at the end edge, 2px in from the edges. `sb` sets its width and colour; its track is
+# 96px and its thumb 96 * 100 / 180 = 53.33px. The bar lies over the content, so the boxes of `sb` are not moved by it.
+out.json #sb scroll = {"axis": "vertical", "offset": 0, "visible": 100, "content": 180, "bar": {"x": 380, "y": 132, "width": 8, "height": 53.33}}
+out.json #sb_1 bounds = {"x": 290, "y": 130, "w": 80, "h": 60}
+# The bar's look is in the computed values of the scroll, as the program set it (#253): 8px in #f43f5e.
+out.json #sb computed.bar_width = 8
+out.json #sb computed.bar_color = "#f43f5eff"
+# `bar_width` 0 is no bar, though `sn` has more content than its box: its scroll is there, its bar is null.
+out.json #sn scroll = {"axis": "vertical", "offset": 0, "visible": 100, "content": 180, "bar": null}

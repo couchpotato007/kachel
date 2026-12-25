@@ -3198,3 +3198,1190 @@ fn a_release_in_the_part_a_scroll_cuts_off_is_no_click() {
         assert_eq!(scroll_text(shell), "1", "the release in the visible part is a click");
     });
 }
+
+/// A bar whose `Scroll` of 40 px holds a box of 60 px that counts its clicks and drags in the text of the bar (ADR
+/// 0100, point 5, ADR 0096). The thumb of the `Scroll` is the bar's own (#253).
+const THUMB_PROGRAM: &str = r#"import "kachel/shell"
+
+component Bar({output})
+  state log = ""
+  Column { width = 200px, height = 60px,
+    Scroll { width = 200px, height = 40px,
+      Box { width = 200px, height = 60px, paint = [Fill(#38bdf8ff)],
+        on_click = fn() log = log .. " click" end,
+        on_drag = fn(d) log = log .. " drag" end,
+      },
+    },
+    Text { text = log },
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 60px}, Bar {output = o.name}) end)
+end
+"#;
+
+/// The offset and the thumb (in the coordinates of the surface) of each `Scroll` of the shown tree of the bar,
+/// outermost first, as the bar paints them (#253).
+fn scrolls_of(shell: &Shell<'_, '_, Movable>) -> Vec<(f32, Option<Bounds>)> {
+    fn walk(node: &Node, out: &mut Vec<(f32, Option<Bounds>)>) {
+        if let (Kind::Scroll { .. }, Some(scroll)) = (&node.data.kind, node.scroll) {
+            out.push((scroll.offset, crate::paint_nodes::bar_of(node, &crate::layout::computed(node))));
+        }
+        for child in &node.children {
+            walk(child, out);
+        }
+    }
+    let mut out = Vec::new();
+    walk(shell.render.open[0].view.root().expect("a frame"), &mut out);
+    out
+}
+
+/// The identity of the first child of the first `Scroll` of the shown tree of the bar (#253).
+fn scroll_child_ident(shell: &Shell<'_, '_, Movable>) -> Arc<str> {
+    fn find(node: &Node) -> Option<Arc<str>> {
+        if matches!(node.data.kind, Kind::Scroll { .. }) {
+            return node.children.first().map(|child| Arc::clone(&child.ident));
+        }
+        node.children.iter().find_map(find)
+    }
+    find(shell.render.open[0].view.root().expect("a frame")).expect("a scroll with a child")
+}
+
+/// Queues `events` for the backend, handles them and draws the frame (#253).
+fn deliver(
+    shell: &mut Shell<'_, '_, Movable>,
+    queued: &Rc<std::cell::RefCell<Vec<BackendEvent>>>,
+    events: Vec<BackendEvent>,
+) {
+    queued.borrow_mut().extend(events);
+    shell.handle_input();
+    shell.frame();
+}
+
+/// A click of the inspector at (x, y) on the bar, which the program answers; the bar is drawn again (#253). A drag of
+/// the bar holds the pointer, not the program, so the program is asked this way while a thumb is dragged.
+fn click_at(shell: &mut Shell<'_, '_, Movable>, x: f32, y: f32) {
+    let name = shell.render.open[0].name.clone();
+    let done =
+        shell.render.input(&name, crate::message::Input::Click(crate::message::Point::At(x, y))).expect("the click");
+    // The inspector hands the events of its reply to its caller; here they go to the program, as the shell sends them.
+    for event in done.events {
+        shell.render.out.push(crate::message::ToProgram::Event(event));
+    }
+    shell.handle_input();
+    shell.settle_and_commit();
+    shell.frame();
+}
+
+/// A pointer event of the bar `bar` at (x, y).
+fn pointer_at(bar: SurfaceId, action: PointerAction, x: f32, y: f32) -> BackendEvent {
+    BackendEvent::Pointer { surface: bar, action, x, y }
+}
+
+/// A press on the thumb of a `Scroll` drags the bar: the thumb follows the pointer to both ends and beyond the surface,
+/// and the offset follows the thumb (ADR 0100, point 5, #253). The thumb is 24 px of the 36 px track, so 12 px of thumb
+/// way are 20 px of offset.
+#[test]
+fn a_press_on_the_thumb_moves_the_offset_to_both_ends_and_beyond_the_surface() {
+    with_movable("scroll-thumb-ends", THUMB_PROGRAM, |shell, queued| {
+        let bar = shell.render.open[0].id;
+        assert_eq!(scrolls_of(shell)[0].1.map(|thumb| thumb.y), Some(2.0), "the thumb starts at the top of its track");
+        deliver(shell, queued, vec![pointer_at(bar, PointerAction::Down, 192.0, 10.0)]);
+        deliver(shell, queued, vec![pointer_at(bar, PointerAction::Move, 192.0, 16.0)]);
+        assert_eq!(scrolls_of(shell)[0].0, 10.0, "6 px of way are 10 px of offset");
+        assert_eq!(scrolls_of(shell)[0].1.map(|thumb| thumb.y), Some(8.0), "the thumb moved 6 px down its track");
+        deliver(shell, queued, vec![pointer_at(bar, PointerAction::Move, 192.0, 200.0)]);
+        assert_eq!(scrolls_of(shell)[0].0, 20.0, "outside the surface, below it, the offset is at its end");
+        assert_eq!(scrolls_of(shell)[0].1.map(|thumb| thumb.y), Some(14.0), "the thumb is at the end of its track");
+        deliver(shell, queued, vec![pointer_at(bar, PointerAction::Move, 192.0, -50.0)]);
+        assert_eq!(scrolls_of(shell)[0].0, 0.0, "above the surface, the offset is at its start");
+        assert_eq!(scrolls_of(shell)[0].1.map(|thumb| thumb.y), Some(2.0), "the thumb is at the start of its track");
+        deliver(shell, queued, vec![pointer_at(bar, PointerAction::Up, 192.0, -50.0)]);
+        assert_eq!(scrolls_of(shell)[0].0, 0.0, "the release ends the drag");
+    });
+}
+
+/// A press on the thumb clicks nothing, calls no `on_drag` and keeps the focus (ADR 0100, point 5, #253): the drag of
+/// the bar takes the whole press, so the box under the thumb gets neither a click nor a drag.
+#[test]
+fn a_press_on_the_thumb_clicks_nothing_calls_no_on_drag_and_keeps_the_focus() {
+    with_movable("scroll-thumb-quiet", THUMB_PROGRAM, |shell, queued| {
+        let bar = shell.render.open[0].id;
+        let focused = scroll_child_ident(shell);
+        shell.render.open[0].view.set_focus(Some(Arc::clone(&focused)));
+        deliver(
+            shell,
+            queued,
+            vec![
+                pointer_at(bar, PointerAction::Down, 192.0, 10.0),
+                pointer_at(bar, PointerAction::Move, 192.0, 20.0),
+                pointer_at(bar, PointerAction::Up, 192.0, 20.0),
+            ],
+        );
+        assert!(scrolls_of(shell)[0].0 > 0.0, "the drag moved the content");
+        assert_eq!(scroll_text(shell), "", "no click and no drag reached the program");
+        assert_eq!(shell.render.open[0].view.focus(), Some(&focused), "the focus stays where it was");
+    });
+}
+
+/// A press beside the thumb is a press on the content: it clicks the box, and the bar does not move (ADR 0100, point
+/// 5).
+#[test]
+fn a_press_beside_the_thumb_clicks_the_content() {
+    with_movable("scroll-thumb-beside", THUMB_PROGRAM, |shell, queued| {
+        let bar = shell.render.open[0].id;
+        deliver(
+            shell,
+            queued,
+            vec![pointer_at(bar, PointerAction::Down, 100.0, 10.0), pointer_at(bar, PointerAction::Up, 100.0, 10.0)],
+        );
+        assert_eq!(scroll_text(shell), " click", "the press beside the thumb is the content's");
+        assert_eq!(scrolls_of(shell)[0].0, 0.0, "and the bar does not move");
+    });
+}
+
+/// A bar whose outer `Scroll` holds a box of 60 px and an inner `Scroll` of 40 px with a box of 60 px (ADR 0100, point
+/// 5).
+const NESTED_PROGRAM: &str = r#"import "kachel/shell"
+
+component Bar({output})
+  Column { width = 200px, height = 60px,
+    Scroll { width = 200px, height = 40px,
+      Box { width = 200px, height = 60px, paint = [Fill(#38bdf8ff)] },
+      Scroll { width = 200px, height = 40px,
+        Box { width = 200px, height = 60px, paint = [Fill(#22c55eff)] },
+      },
+    },
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 60px}, Bar {output = o.name}) end)
+end
+"#;
+
+/// Where two thumbs lie one over the other, the innermost `Scroll` takes the press: its offset moves, the outer one
+/// keeps its offset (ADR 0100, point 5, #253).
+#[test]
+fn the_innermost_thumb_under_the_press_takes_it() {
+    with_movable("scroll-thumb-nested", NESTED_PROGRAM, |shell, queued| {
+        let bar = shell.render.open[0].id;
+        queued.borrow_mut().push(BackendEvent::Scroll { surface: bar, x: 100.0, y: 5.0, dx: 0.0, dy: 40.0 });
+        shell.handle_input();
+        shell.frame();
+        let scrolls = scrolls_of(shell);
+        assert_eq!(scrolls.iter().map(|scroll| scroll.0).collect::<Vec<_>>(), vec![40.0, 0.0]);
+        let outer = scrolls[0].1.expect("the outer bar");
+        assert!(outer.y <= 28.0 && 28.0 < outer.y + outer.h, "the outer thumb lies under the press");
+        deliver(shell, queued, vec![pointer_at(bar, PointerAction::Down, 192.0, 28.0)]);
+        deliver(shell, queued, vec![pointer_at(bar, PointerAction::Move, 192.0, 34.0)]);
+        let scrolls = scrolls_of(shell);
+        assert_eq!(scrolls[1].0, 10.0, "the inner scroll moved by 6 px of way");
+        assert_eq!(scrolls[0].0, 40.0, "the outer scroll kept its offset");
+        deliver(shell, queued, vec![pointer_at(bar, PointerAction::Up, 192.0, 34.0)]);
+    });
+}
+
+/// A bar whose `Scroll` goes away when the pointer enters the box above it, while its thumb is dragged (ADR 0100, point
+/// 5).
+const VANISH_PROGRAM: &str = r#"import "kachel/shell"
+
+component Bar({output})
+  state shown = true
+  Column { width = 200px, height = 60px,
+    Box { width = 200px, height = 20px, paint = [Fill(#1e293bff)],
+      on_click = fn() shown = false end,
+    },
+    if shown then
+      Scroll { width = 200px, height = 40px,
+        Box { width = 200px, height = 60px, paint = [Fill(#38bdf8ff)] },
+      }
+    end
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 60px}, Bar {output = o.name}) end)
+end
+"#;
+
+/// An area that goes away while its thumb is dragged ends the drag: nothing is moved or clicked, and the release is no
+/// error (ADR 0100, point 5, #253).
+#[test]
+fn an_area_that_goes_away_while_its_thumb_is_dragged_ends_the_drag() {
+    with_movable("scroll-thumb-gone", VANISH_PROGRAM, |shell, queued| {
+        let bar = shell.render.open[0].id;
+        assert_eq!(scrolls_of(shell).len(), 1, "the scroll is shown");
+        deliver(
+            shell,
+            queued,
+            vec![pointer_at(bar, PointerAction::Down, 192.0, 30.0), pointer_at(bar, PointerAction::Move, 192.0, 36.0)],
+        );
+        assert_eq!(scrolls_of(shell)[0].0, 10.0, "the drag moved the offset");
+        click_at(shell, 192.0, 10.0);
+        assert!(scrolls_of(shell).is_empty(), "the click of the box above takes the scroll away");
+        deliver(
+            shell,
+            queued,
+            vec![pointer_at(bar, PointerAction::Move, 192.0, 40.0), pointer_at(bar, PointerAction::Up, 192.0, 40.0)],
+        );
+        assert!(scrolls_of(shell).is_empty(), "the drag does not bring it back");
+    });
+}
+
+/// A bar whose horizontal `Scroll` of 200 px holds a box of 300 px (ADR 0100, point 5).
+const HORIZONTAL_PROGRAM: &str = r#"import "kachel/shell"
+
+component Bar({output})
+  Column { width = 200px, height = 60px,
+    Scroll { width = 200px, height = 40px, horizontal = true,
+      Box { width = 300px, height = 40px, paint = [Fill(#38bdf8ff)] },
+    },
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 60px}, Bar {output = o.name}) end)
+end
+"#;
+
+/// A horizontal bar lies along the bottom edge: a press on its thumb drags it along the width, and the offset follows
+/// (ADR 0100, point 5, #253). The thumb is 130.67 px of the 196 px track, so its travel is 65.33 px for 100 px of
+/// offset.
+#[test]
+fn a_horizontal_thumb_is_dragged_along_the_width() {
+    with_movable("scroll-thumb-horizontal", HORIZONTAL_PROGRAM, |shell, queued| {
+        let bar = shell.render.open[0].id;
+        deliver(shell, queued, vec![pointer_at(bar, PointerAction::Down, 60.0, 36.0)]);
+        deliver(shell, queued, vec![pointer_at(bar, PointerAction::Move, 92.6667, 36.0)]);
+        let half = scrolls_of(shell)[0].0;
+        assert!((half - 50.0).abs() < 0.01, "half the travel is half the offset: {half}");
+        deliver(shell, queued, vec![pointer_at(bar, PointerAction::Move, 300.0, 36.0)]);
+        assert_eq!(scrolls_of(shell)[0].0, 100.0, "the end of the content");
+        let thumb = scrolls_of(shell)[0].1.expect("the bar");
+        assert!((thumb.x - 67.3333).abs() < 0.01, "the thumb is at the end of its track: {}", thumb.x);
+        deliver(shell, queued, vec![pointer_at(bar, PointerAction::Move, -100.0, 36.0)]);
+        assert_eq!(scrolls_of(shell)[0].0, 0.0, "the start of the content");
+        deliver(shell, queued, vec![pointer_at(bar, PointerAction::Up, -100.0, 36.0)]);
+    });
+}
+
+/// A `Scroll` with `scale = 0.5`: its way on the screen is divided by the scale, so 3 px on the screen are 6 px of the
+/// program, and 6 px of way are 10 px of offset (ADR 0100, point 5, #253).
+#[test]
+fn the_way_of_a_scaled_thumb_is_divided_by_the_scale() {
+    const SCALED: &str = r#"import "kachel/shell"
+
+component Bar({output})
+  Column { width = 200px, height = 60px,
+    Scroll { width = 200px, height = 40px, scale = 0.5,
+      Box { width = 200px, height = 60px, paint = [Fill(#38bdf8ff)] },
+    },
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 60px}, Bar {output = o.name}) end)
+end
+"#;
+    with_movable("scroll-thumb-scaled", SCALED, |shell, queued| {
+        let bar = shell.render.open[0].id;
+        let thumb = scrolls_of(shell)[0].1.expect("the bar");
+        let (x, y) = (thumb.x + thumb.w / 2.0, thumb.y + thumb.h / 2.0);
+        deliver(shell, queued, vec![pointer_at(bar, PointerAction::Down, x, y)]);
+        deliver(shell, queued, vec![pointer_at(bar, PointerAction::Move, x, y + 3.0)]);
+        assert_eq!(scrolls_of(shell)[0].0, 10.0, "3 px on the screen are 6 px of the program: 10 px of offset");
+        deliver(shell, queued, vec![pointer_at(bar, PointerAction::Up, x, y + 3.0)]);
+    });
+}
+
+/// The bar of `NESTED_PROGRAM` one 60 px taller, so that the inner `Scroll` lies inside the surface, below the outer
+/// box.
+const NESTED_TALL_PROGRAM: &str = r#"import "kachel/shell"
+
+component Bar({output})
+  Column { width = 200px, height = 120px,
+    Scroll { width = 200px, height = 40px,
+      Box { width = 200px, height = 60px, paint = [Fill(#38bdf8ff)] },
+      Scroll { width = 200px, height = 40px,
+        Box { width = 200px, height = 60px, paint = [Fill(#22c55eff)] },
+      },
+    },
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 120px}, Bar {output = o.name}) end)
+end
+"#;
+
+/// A thumb that an outer `Scroll` cuts off takes no press (ADR 0100, point 5, #253): the inner `Scroll` lies below the
+/// box of the outer one, so its thumb, inside the surface, is out of reach of the press and nothing moves.
+#[test]
+fn a_thumb_an_outer_scroll_cuts_off_takes_no_press() {
+    with_movable("scroll-thumb-cut", NESTED_TALL_PROGRAM, |shell, queued| {
+        let bar = shell.render.open[0].id;
+        let inner = scrolls_of(shell)[1].1.expect("the inner bar");
+        assert!(inner.y > 40.0, "the inner thumb lies below the outer box: {}", inner.y);
+        let (x, y) = (inner.x + inner.w / 2.0, inner.y + inner.h / 2.0);
+        deliver(
+            shell,
+            queued,
+            vec![
+                pointer_at(bar, PointerAction::Down, x, y),
+                pointer_at(bar, PointerAction::Move, x, y + 10.0),
+                pointer_at(bar, PointerAction::Up, x, y + 10.0),
+            ],
+        );
+        assert_eq!(
+            scrolls_of(shell).iter().map(|scroll| scroll.0).collect::<Vec<_>>(),
+            vec![0.0, 0.0],
+            "nothing moved"
+        );
+    });
+}
+
+/// A bar whose `Scroll` has a box of 60 px and a clickable box placed over the thumb (ADR 0100, point 5, #253): the box
+/// is the topmost node there, so it gets the press and the click.
+const BOX_OVER_PROGRAM: &str = r#"import "kachel/shell"
+
+component Bar({output})
+  state log = ""
+  Column { width = 200px, height = 60px,
+    Box { width = 200px, height = 40px,
+      Scroll { width = 200px, height = 40px,
+        Box { width = 200px, height = 60px, paint = [Fill(#38bdf8ff)] },
+      },
+      Box { place = TopLeft, x = 0px, y = 0px, width = 200px, height = 40px,
+        on_click = fn() log = log .. " click" end,
+      },
+    },
+    Text { text = log },
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 60px}, Bar {output = o.name}) end)
+end
+"#;
+
+/// A press on the thumb that a box placed over it covers is the box's press: it clicks the box, and the bar does not
+/// move (ADR 0100, point 5, #253).
+#[test]
+fn a_box_over_the_thumb_takes_the_press() {
+    with_movable("scroll-thumb-covered", BOX_OVER_PROGRAM, |shell, queued| {
+        let bar = shell.render.open[0].id;
+        deliver(
+            shell,
+            queued,
+            vec![pointer_at(bar, PointerAction::Down, 192.0, 10.0), pointer_at(bar, PointerAction::Up, 192.0, 10.0)],
+        );
+        assert_eq!(scroll_text(shell), " click", "the box over the thumb is clicked");
+        assert_eq!(scrolls_of(shell)[0].0, 0.0, "and the bar does not move");
+    });
+}
+
+/// A leave ends the bar drag, as it ends the drag of a node: the display sends no more moves once the pointer is lost,
+/// so the offset stays where it was and a later move does not move it (ADR 0096, ADR 0100, #253).
+#[test]
+fn a_leave_ends_the_bar_drag_and_the_offset_stays() {
+    with_movable("scroll-thumb-leave", THUMB_PROGRAM, |shell, queued| {
+        let bar = shell.render.open[0].id;
+        deliver(
+            shell,
+            queued,
+            vec![pointer_at(bar, PointerAction::Down, 192.0, 10.0), pointer_at(bar, PointerAction::Move, 192.0, 16.0)],
+        );
+        assert_eq!(scrolls_of(shell)[0].0, 10.0, "the drag moved the offset");
+        deliver(shell, queued, vec![pointer_at(bar, PointerAction::Leave, 192.0, 16.0)]);
+        deliver(shell, queued, vec![pointer_at(bar, PointerAction::Move, 192.0, 30.0)]);
+        assert_eq!(scrolls_of(shell)[0].0, 10.0, "after the leave the pointer moves nothing");
+    });
+}
+
+/// Rows of which each writes its name into `hovered` when the pointer enters it, in a `Scroll` of 40 px (ADR 0100,
+/// point 6).
+const HOVER_ROWS_PROGRAM: &str = r#"import "kachel/shell"
+
+component Bar({output})
+  state hovered = "none"
+  Column { width = 200px, height = 60px,
+    Scroll { width = 200px, height = 40px,
+      Box { width = 200px, height = 30px, paint = [Fill(#38bdf8ff)],
+        on_hover = fn(inside) if inside then hovered = "a" end end,
+      },
+      Box { width = 200px, height = 30px, paint = [Fill(#38bdf8ff)],
+        on_hover = fn(inside) if inside then hovered = "b" end end,
+      },
+      Box { width = 200px, height = 30px, paint = [Fill(#38bdf8ff)],
+        on_hover = fn(inside) if inside then hovered = "c" end end,
+      },
+      Box { width = 200px, height = 30px, paint = [Fill(#38bdf8ff)],
+        on_hover = fn(inside) if inside then hovered = "d" end end,
+      },
+    },
+    Text { text = hovered },
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 60px}, Bar {output = o.name}) end)
+end
+"#;
+
+/// The hover rests while the bar is dragged: the rows that the drag moves under the pointer get no `on_hover` until the
+/// release, and the release finds the row under the pointer (ADR 0100, point 6, #253).
+#[test]
+fn the_hover_rests_while_the_bar_is_dragged() {
+    with_movable("scroll-thumb-hover", HOVER_ROWS_PROGRAM, |shell, queued| {
+        let bar = shell.render.open[0].id;
+        deliver(shell, queued, vec![pointer_at(bar, PointerAction::Move, 100.0, 10.0)]);
+        assert_eq!(scroll_text(shell), "a", "the pointer is over `a`");
+        deliver(shell, queued, vec![pointer_at(bar, PointerAction::Down, 192.0, 10.0)]);
+        deliver(shell, queued, vec![pointer_at(bar, PointerAction::Move, 192.0, 16.0)]);
+        assert_eq!(scrolls_of(shell)[0].0, 40.0, "the drag moved the rows: `b` is under the pointer now");
+        assert_eq!(scroll_text(shell), "a", "during the drag no other row gets its hover");
+        deliver(shell, queued, vec![pointer_at(bar, PointerAction::Up, 192.0, 16.0)]);
+        assert_eq!(scroll_text(shell), "b", "the release finds the row under the pointer");
+    });
+}
+
+/// A `Scroll` that starts to leave, with an `exiting` look so that it is still drawn, ends the bar drag: a move
+/// afterwards moves nothing (ADR 0100, point 5, #253).
+#[test]
+fn a_scroll_that_starts_to_leave_ends_the_drag() {
+    const LEAVING: &str = r#"import "kachel/shell"
+
+component Bar({output})
+  state shown = true
+  Column { width = 200px, height = 60px,
+    if shown then
+      Scroll { width = 200px, height = 40px, exiting = { translate_y = 32px },
+        Box { width = 200px, height = 60px, paint = [Fill(#38bdf8ff)] },
+      }
+    end,
+    Box { width = 200px, height = 20px, paint = [Fill(#1e293bff)],
+      on_click = fn() shown = false end,
+    },
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 60px}, Bar {output = o.name}) end)
+end
+"#;
+    with_movable("scroll-thumb-leaving", LEAVING, |shell, queued| {
+        let bar = shell.render.open[0].id;
+        deliver(
+            shell,
+            queued,
+            vec![pointer_at(bar, PointerAction::Down, 192.0, 10.0), pointer_at(bar, PointerAction::Move, 192.0, 16.0)],
+        );
+        assert_eq!(scrolls_of(shell)[0].0, 10.0, "the drag moved the offset");
+        click_at(shell, 100.0, 50.0);
+        assert!(
+            shell.render.open[0].view.root().is_some_and(|root| {
+                fn leaving(node: &Node) -> bool {
+                    node.exiting || node.children.iter().any(leaving)
+                }
+                leaving(root)
+            }),
+            "the scroll is leaving and still drawn"
+        );
+        deliver(shell, queued, vec![pointer_at(bar, PointerAction::Move, 192.0, 30.0)]);
+        assert_eq!(scrolls_of(shell)[0].0, 10.0, "the leaving scroll takes no more of the drag");
+    });
+}
+
+/// A press on the thumb that dismisses a grabbing popup only dismisses it: no bar drag starts (ADR 0073, ADR 0100,
+/// #253).
+#[test]
+fn a_press_on_the_thumb_that_dismisses_a_popup_starts_no_drag() {
+    const DISMISS: &str = r#"import "kachel/shell"
+
+component Bar({output})
+  state shown = true
+  Column { width = 200px, height = 60px,
+    Scroll { width = 200px, height = 40px,
+      Box { width = 200px, height = 60px, paint = [Fill(#38bdf8ff)] },
+    },
+    Box { width = 200px, height = 20px,
+      if shown then
+        Popup { placement = Below, offset = 0px, on_dismiss = fn() shown = false end,
+          Box { width = 80px, height = 20px, paint = [Fill(#f59e0bff)] },
+        }
+      end
+    },
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 60px}, Bar {output = o.name}) end)
+end
+"#;
+    with_movable("scroll-thumb-dismiss", DISMISS, |shell, queued| {
+        let bar = shell.render.open[0].id;
+        assert_eq!(shell.render.open.len(), 2, "the bar and its popup are open");
+        deliver(
+            shell,
+            queued,
+            vec![pointer_at(bar, PointerAction::Down, 192.0, 10.0), pointer_at(bar, PointerAction::Move, 192.0, 16.0)],
+        );
+        assert_eq!(shell.render.open.len(), 1, "the press dismissed the popup");
+        assert_eq!(scrolls_of(shell)[0].0, 0.0, "and started no drag of the bar");
+    });
+}
+
+/// A bar with a vertical `Scroll` of four 30 px boxes in 40 px: the content is 120 px, so its offset goes from 0 to 80.
+/// The root Column gets `first` as its props (an `on_key`, or nothing): without a focus, a key starts at the root, so
+/// the keys of the tests below reach it there (#253).
+fn key_scroll_program(first: &str) -> String {
+    format!(
+        r#"import "kachel/shell"
+
+component Bar({{output}})
+  Column {{ width = 200px, height = 60px, {first}
+    Scroll {{ width = 200px, height = 40px,
+      Box {{ width = 200px, height = 30px, paint = [Fill(#38bdf8ff)] }},
+      Box {{ width = 200px, height = 30px, paint = [Fill(#38bdf8ff)] }},
+      Box {{ width = 200px, height = 30px, paint = [Fill(#38bdf8ff)] }},
+      Box {{ width = 200px, height = 30px, paint = [Fill(#38bdf8ff)] }},
+    }},
+  }}
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({{output = o.name, anchor = Top, height = 60px}}, Bar {{output = o.name}}) end)
+end
+"#
+    )
+}
+
+/// A bar with a `Scroll` of 40 px whose first child is a 30 px box, then an inner `Scroll` of 40 px with two 30 px
+/// boxes (its content is 60 px, its offset goes from 0 to 20), then two more 30 px boxes. The outer one goes from 0 to
+/// 90. The first box of the inner one has `first` as its props and an `on_click`, so Tab focuses it (#253).
+fn nested_scroll_program(first: &str) -> String {
+    format!(
+        r#"import "kachel/shell"
+
+component Bar({{output}})
+  Column {{ width = 200px, height = 60px,
+    Scroll {{ width = 200px, height = 40px,
+      Box {{ width = 200px, height = 30px, paint = [Fill(#38bdf8ff)] }},
+      Scroll {{ width = 200px, height = 40px,
+        Box {{ width = 200px, height = 30px, paint = [Fill(#38bdf8ff)], on_click = fn() end, {first} }},
+        Box {{ width = 200px, height = 30px, paint = [Fill(#38bdf8ff)] }},
+      }},
+      Box {{ width = 200px, height = 30px, paint = [Fill(#38bdf8ff)] }},
+      Box {{ width = 200px, height = 30px, paint = [Fill(#38bdf8ff)] }},
+    }},
+  }}
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({{output = o.name, anchor = Top, height = 60px}}, Bar {{output = o.name}}) end)
+end
+"#
+    )
+}
+
+/// The offsets of the `Scroll`s of the shown tree of the first bar, in tree order (#253).
+fn offsets_in_order<B: SurfaceBackend>(shell: &Shell<'_, '_, B>) -> Vec<f32> {
+    fn walk(node: &Node, out: &mut Vec<f32>) {
+        if let (Kind::Scroll { .. }, Some(scroll)) = (&node.data.kind, node.scroll) {
+            out.push(scroll.offset);
+        }
+        for child in &node.children {
+            walk(child, out);
+        }
+    }
+    let mut out = Vec::new();
+    walk(shell.render.open[0].view.root().expect("a frame"), &mut out);
+    out
+}
+
+/// A key press of the keyboard focus of the first surface, with the modifiers that are set (#253).
+fn press_with(shell: &mut Shell<'_, '_, Headless>, name: &str, modifiers: (bool, bool, bool)) {
+    let id = shell.render.open[0].id;
+    let (ctrl, shift, logo) = modifiers;
+    shell.render.key_event(id, KeyPress { name: name.to_string(), ctrl, shift, logo, ..KeyPress::default() });
+}
+
+/// Without an `on_key` nothing waits: each arrow key scrolls the `Scroll` at once, by 48 px, and stops at its ends. The
+/// render side sends the program nothing (#253, ADR 0100, points 6 and 10).
+#[test]
+fn the_arrow_keys_scroll_a_line_at_once_and_stop_at_the_ends() {
+    with_tab_program(&key_scroll_program(""), |shell| {
+        turn(shell);
+        shell.render.out.clear();
+        press_key(shell, "Down");
+        assert_eq!(offsets_in_order(shell), vec![48.0], "Down scrolls 48 px at once");
+        press_key(shell, "Down");
+        assert_eq!(offsets_in_order(shell), vec![80.0], "the second Down stops at the end, 80 px");
+        press_key(shell, "Up");
+        assert_eq!(offsets_in_order(shell), vec![32.0], "Up scrolls back by 48 px");
+        press_key(shell, "Up");
+        press_key(shell, "Up");
+        assert_eq!(offsets_in_order(shell), vec![0.0], "Up stops at the start");
+        assert!(sent_keys(shell).is_empty(), "no program is asked: nothing waits");
+    });
+}
+
+/// Page Down and Page Up move by 90 % of the visible part, Home and End go to the ends (#253, ADR 0100, point 6).
+#[test]
+fn the_page_and_end_keys_scroll_by_the_visible_part_or_to_the_ends() {
+    with_tab_program(&key_scroll_program(""), |shell| {
+        turn(shell);
+        press_key(shell, "Next");
+        assert_eq!(offsets_in_order(shell), vec![36.0], "Next scrolls 90 % of the 40 px visible part");
+        press_key(shell, "Next");
+        press_key(shell, "Next");
+        assert_eq!(offsets_in_order(shell), vec![80.0], "Next stops at the end");
+        press_key(shell, "Home");
+        assert_eq!(offsets_in_order(shell), vec![0.0], "Home goes to the start");
+        press_key(shell, "End");
+        assert_eq!(offsets_in_order(shell), vec![80.0], "End goes to the end");
+        press_key(shell, "Prior");
+        assert_eq!(offsets_in_order(shell), vec![44.0], "Prior scrolls back by 36 px");
+    });
+}
+
+/// The keypad names of the keys scroll like the keys (#253, ADR 0100, point 6).
+#[test]
+fn the_keypad_names_scroll_like_the_keys() {
+    with_tab_program(&key_scroll_program(""), |shell| {
+        turn(shell);
+        press_key(shell, "KP_Down");
+        assert_eq!(offsets_in_order(shell), vec![48.0], "KP_Down scrolls like Down");
+        press_key(shell, "KP_Home");
+        assert_eq!(offsets_in_order(shell), vec![0.0], "KP_Home goes to the start");
+        press_key(shell, "KP_Next");
+        assert_eq!(offsets_in_order(shell), vec![36.0], "KP_Next scrolls like Next");
+    });
+}
+
+/// A key with Ctrl, Alt, Super or Shift scrolls nothing (#253, ADR 0100, point 6).
+#[test]
+fn a_key_with_a_modifier_scrolls_nothing() {
+    with_tab_program(&key_scroll_program(""), |shell| {
+        turn(shell);
+        press_with(shell, "Down", (true, false, false));
+        press_with(shell, "Down", (false, true, false));
+        press_with(shell, "Down", (false, false, true));
+        assert_eq!(offsets_in_order(shell), vec![0.0], "Ctrl, Shift and Super with Down scroll nothing");
+        press_with(shell, "Next", (true, false, false));
+        assert_eq!(offsets_in_order(shell), vec![0.0], "Ctrl with Next scrolls nothing");
+    });
+}
+
+/// Without a focus, the first `Scroll` in tree order that can move that way takes the key: the outer one, as the inner
+/// one comes after it (#253, ADR 0100, point 6).
+#[test]
+fn without_a_focus_the_first_scroll_in_tree_order_takes_the_key() {
+    with_tab_program(&nested_scroll_program(""), |shell| {
+        turn(shell);
+        press_key(shell, "Down");
+        assert_eq!(offsets_in_order(shell), vec![48.0, 0.0], "the outer Scroll moves; the inner one stays");
+    });
+}
+
+/// From a focused node up, the innermost `Scroll` that can still move takes the key; at its end the outer one takes it
+/// (#253, ADR 0100, point 6).
+#[test]
+fn a_focused_node_scrolls_its_innermost_scroll_then_the_outer_one() {
+    with_tab_program(&nested_scroll_program(""), |shell| {
+        turn(shell);
+        press_key(shell, "Tab");
+        turn(shell);
+        assert!(shell.render.open[0].view.focus().is_some(), "Tab focused the first box of the inner Scroll");
+        // The Tab brought the box into view in the outer Scroll (ADR 0100, point 8): the box is 30 px down and
+        // ends at 60 px.
+        assert_eq!(offsets_in_order(shell), vec![20.0, 0.0], "the Tab scrolled the outer Scroll by 20 px");
+        press_key(shell, "Down");
+        assert_eq!(offsets_in_order(shell), vec![20.0, 20.0], "the inner Scroll of the focus moves to its end first");
+        press_key(shell, "Down");
+        // The outer Scroll's limit is its content less its visible part: 130 - 40 = 90 px, so 68 px is not a limit.
+        assert_eq!(
+            offsets_in_order(shell),
+            vec![68.0, 20.0],
+            "the inner one is at its end: the outer one moves by 48 px"
+        );
+    });
+}
+
+/// An `on_key` that takes the arrow keeps the scroll still (#253, ADR 0100, point 7).
+#[test]
+fn an_on_key_that_takes_the_arrow_scrolls_nothing() {
+    let first = "on_key = fn(k) if k.name == \"Down\" then true else false end end,";
+    with_tab_program(&key_scroll_program(first), |shell| {
+        turn(shell);
+        press_key(shell, "Down");
+        turn(shell);
+        turn(shell);
+        assert_eq!(offsets_in_order(shell), vec![0.0], "the program took the Down: the Scroll stays");
+    });
+}
+
+/// An `on_key` that does not take the arrow: the key waits for the answer, and the scroll happens once it is answered,
+/// not before (#253, ADR 0100, point 7).
+#[test]
+fn an_on_key_that_does_not_take_the_arrow_lets_the_scroll_happen_after_its_answer() {
+    with_tab_program(&key_scroll_program("on_key = fn(k) false end,"), |shell| {
+        turn(shell);
+        press_key(shell, "Down");
+        assert_eq!(offsets_in_order(shell), vec![0.0], "the Down waits for the program's answer");
+        turn(shell);
+        turn(shell);
+        assert_eq!(offsets_in_order(shell), vec![48.0], "the program did not take it: the Scroll moved");
+    });
+}
+
+/// An `on_key` that panics keeps the scroll where it is (#253, ADR 0100, point 7).
+#[test]
+fn an_on_key_that_panics_keeps_the_scroll() {
+    with_tab_program(&key_scroll_program("on_key = fn(k) panic(\"boom\") end,"), |shell| {
+        turn(shell);
+        press_key(shell, "Down");
+        turn(shell);
+        turn(shell);
+        assert_eq!(offsets_in_order(shell), vec![0.0], "a handler that panics does not scroll");
+    });
+}
+
+/// Keys behind a pending key wait in order, as behind a Tab: three keys that an `on_key` does not take scroll in turn
+/// (#253, ADR 0100, point 7).
+#[test]
+fn keys_behind_a_pending_scroll_key_keep_their_order() {
+    with_tab_program(&key_scroll_program("on_key = fn(k) false end,"), |shell| {
+        turn(shell);
+        press_key(shell, "Down");
+        press_key(shell, "Down");
+        press_key(shell, "Up");
+        assert_eq!(offsets_in_order(shell), vec![0.0], "all three wait");
+        for _ in 0..6 {
+            turn(shell);
+        }
+        assert_eq!(offsets_in_order(shell), vec![32.0], "48, then 80 at the end, then 32 back");
+    });
+}
+
+/// A repeat of an arrow key scrolls too; behind an `on_key` that does not take it, a repeat is dropped until the
+/// program has answered the one before (#253, ADR 0100, point 6).
+#[test]
+fn a_repeat_scrolls_and_waits_behind_an_on_key_like_the_first_press() {
+    with_tab_program(&key_scroll_program(""), |shell| {
+        turn(shell);
+        press_repeat(shell, "Down");
+        assert_eq!(offsets_in_order(shell), vec![48.0], "a repeat scrolls at once without an on_key");
+    });
+    with_tab_program(&key_scroll_program("on_key = fn(k) false end,"), |shell| {
+        turn(shell);
+        press_repeat(shell, "Down");
+        press_repeat(shell, "Down");
+        turn(shell);
+        turn(shell);
+        assert_eq!(offsets_in_order(shell), vec![48.0], "the second repeat was dropped while the first waited");
+        press_repeat(shell, "Down");
+        turn(shell);
+        turn(shell);
+        assert_eq!(offsets_in_order(shell), vec![80.0], "answered: the next repeat goes on");
+    });
+}
+
+/// The taker is looked up again when the program answers: the inner `Scroll` of the focus is at its end by then, so the
+/// outer one takes the key that waited (#253, ADR 0100, point 7).
+#[test]
+fn the_taker_is_looked_up_again_when_the_answer_comes() {
+    with_tab_program(&nested_scroll_program("on_key = fn(k) false end,"), |shell| {
+        turn(shell);
+        press_key(shell, "Tab");
+        turn(shell);
+        turn(shell);
+        press_key(shell, "Down");
+        // The outer Scroll is at 20 px after the Tab: the point (100, 35) is still over the inner one, whose box is
+        // at 10 to 40 px.
+        let id = shell.render.open[0].id;
+        shell.render.scroll_event(id, (100.0, 35.0), (0.0, 100.0));
+        assert_eq!(offsets_in_order(shell), vec![20.0, 20.0], "the wheel moved the inner Scroll to its end");
+        turn(shell);
+        turn(shell);
+        assert_eq!(
+            offsets_in_order(shell),
+            vec![68.0, 20.0],
+            "the inner one is at its end when answered: the outer one moves by 48 px, from 20 px to 68 px"
+        );
+    });
+}
+
+/// After a key scrolls, the hover is found again at the pointer's last place (#253, ADR 0100, point 10).
+#[test]
+fn the_hover_is_found_again_after_a_key_scrolls() {
+    with_tab_program(&key_scroll_program(""), |shell| {
+        turn(shell);
+        let id = shell.render.open[0].id;
+        shell.render.pointer_event(id, PointerAction::Move, 100.0, 10.0);
+        let before = shell.render.open[0].view.pointer().hovered.clone();
+        press_key(shell, "Down");
+        let after = shell.render.open[0].view.pointer().hovered.clone();
+        assert!(!before.is_empty(), "the pointer is over a box");
+        assert_ne!(before, after, "the box under the pointer changed with the scroll");
+    });
+}
+
+/// A box of `width` by `height` px with a focus stop (an `on_click`), in a `Scroll`'s children (#253, ADR 0100,
+/// point 8).
+fn stop_box(width: u32, height: u32) -> String {
+    format!("Box {{ width = {width}px, height = {height}px, paint = [Fill(#38bdf8ff)], on_click = fn() end }},\n")
+}
+
+/// A box of `width` by `height` px that is no focus stop.
+fn plain_box(width: u32, height: u32) -> String {
+    format!("Box {{ width = {width}px, height = {height}px, paint = [Fill(#38bdf8ff)] }},\n")
+}
+
+/// A vertical `Scroll` of 200 x 40 px with `children`, in a bar (#253).
+fn scroll_of(children: &str) -> String {
+    format!("Scroll {{ width = 200px, height = 40px,\n{children}}},\n")
+}
+
+/// A horizontal `Scroll` of 200 x 40 px with `children`, in a bar (#253).
+fn hscroll_of(children: &str) -> String {
+    format!("Scroll {{ width = 200px, height = 40px, horizontal = true,\n{children}}},\n")
+}
+
+/// A bar whose column holds `content`, and nothing else (#253).
+fn focus_program(content: &str) -> String {
+    format!(
+        r#"import "kachel/shell"
+
+component Bar({{output}})
+  Column {{ width = 200px, height = 60px,
+{content}  }}
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({{output = o.name, anchor = Top, height = 60px}}, Bar {{output = o.name}}) end)
+end
+"#
+    )
+}
+
+/// Four stops of 200 x 30 px in a `Scroll`: the content is 120 px, the offset goes to 80 px.
+fn four_stops() -> String {
+    focus_program(&scroll_of(&stop_box(200, 30).repeat(4)))
+}
+
+/// Tab moves the focus into view, forwards and back, and wraps at both ends: each box is shown from the least way
+/// (#253, ADR 0100, point 8).
+#[test]
+fn a_tab_moves_the_focus_into_view_forwards_and_backwards_and_wraps() {
+    with_tab_program(&four_stops(), |shell| {
+        turn(shell);
+        press_key(shell, "Tab");
+        assert_eq!(offsets_in_order(shell), vec![0.0], "the first box is in view");
+        press_key(shell, "Tab");
+        assert_eq!(offsets_in_order(shell), vec![20.0], "the second box ends at 60 px: the way is 20 px");
+        press_key(shell, "Tab");
+        assert_eq!(offsets_in_order(shell), vec![50.0], "the third box ends at 90 px: the way is 30 px more");
+        press_key(shell, "Tab");
+        assert_eq!(offsets_in_order(shell), vec![80.0], "the last box is shown at the end of the content");
+        press_key(shell, "Tab");
+        assert_eq!(offsets_in_order(shell), vec![0.0], "Tab from the last stop wraps to the first, which is shown");
+        press_with(shell, "Tab", (false, true, false));
+        assert_eq!(offsets_in_order(shell), vec![80.0], "Shift+Tab from the first stop wraps to the last one");
+    });
+}
+
+/// A Tab into a nested area scrolls both `Scroll`s, the innermost first, and the outer one counts with the place the
+/// node has after the inner one moved (#253, ADR 0100, point 8).
+#[test]
+fn a_tab_scrolls_every_scroll_above_the_focus_innermost_first() {
+    let inner = scroll_of(&format!("{}{}{}", plain_box(200, 30), plain_box(200, 30), stop_box(200, 30)));
+    let outer = scroll_of(&format!("{}{}{}", plain_box(200, 30), inner, plain_box(200, 30)));
+    with_tab_program(&focus_program(&outer), |shell| {
+        turn(shell);
+        press_key(shell, "Tab");
+        assert_eq!(
+            offsets_in_order(shell),
+            vec![30.0, 50.0],
+            "the inner Scroll moves its last box to its end (50 px), then the outer one shows the box (30 px)"
+        );
+    });
+}
+
+/// A Tab into a horizontal `Scroll` moves it along its width (#253, ADR 0100, point 8).
+#[test]
+fn a_tab_moves_a_horizontal_scroll_along_its_width() {
+    let boxes = (0..4).map(|_| stop_box(60, 30)).collect::<String>();
+    with_tab_program(&focus_program(&hscroll_of(&boxes)), |shell| {
+        turn(shell);
+        for _ in 0..3 {
+            press_key(shell, "Tab");
+        }
+        assert_eq!(offsets_in_order(shell), vec![0.0], "the first three boxes are in view");
+        press_key(shell, "Tab");
+        assert_eq!(offsets_in_order(shell), vec![40.0], "the fourth box ends at 240 px: the way is 40 px");
+        press_key(shell, "Tab");
+        assert_eq!(offsets_in_order(shell), vec![0.0], "the wrap shows the first box again");
+    });
+}
+
+/// A box longer than the visible part is shown from its start (#253, ADR 0100, point 8).
+#[test]
+fn a_box_longer_than_the_visible_part_is_shown_from_its_start() {
+    let children = format!("{}{}{}", plain_box(200, 30), stop_box(200, 60), plain_box(200, 30));
+    with_tab_program(&focus_program(&scroll_of(&children)), |shell| {
+        turn(shell);
+        press_key(shell, "Tab");
+        assert_eq!(offsets_in_order(shell), vec![30.0], "the box of 60 px starts at the top of the 40 px part");
+    });
+}
+
+/// A box that is already whole in view moves nothing, and the reply names no scroll (#253, ADR 0100, point 8).
+#[test]
+fn a_box_already_in_view_moves_nothing() {
+    let children = format!("{}{}{}", plain_box(200, 30), stop_box(200, 30), stop_box(200, 30));
+    with_tab_program(&focus_program(&scroll_of(&children)), |shell| {
+        turn(shell);
+        let id = shell.render.open[0].id;
+        shell.render.scroll_event(id, (100.0, 20.0), (0.0, 20.0));
+        assert_eq!(offsets_in_order(shell), vec![20.0]);
+        press_key(shell, "Tab");
+        assert_eq!(offsets_in_order(shell), vec![20.0], "the second box is whole at 10 to 40 px: nothing moves");
+        // The inspector's `key` reports the Scroll that the Tab moved: the third box ends at 90 px, so the offset
+        // is 50 px.
+        let name = shell.render.open[0].name.clone();
+        let done = shell
+            .render
+            .input(&name, crate::message::Input::Key(KeyPress { name: "Tab".into(), ..KeyPress::default() }));
+        assert_eq!(
+            done.expect("the key").scrolled.map(|(_, offset)| offset),
+            Some(50.0),
+            "the reply names the moved Scroll"
+        );
+    });
+}
+
+/// A click that sets the focus scrolls nothing (#253, ADR 0100, point 8).
+#[test]
+fn a_click_that_sets_the_focus_scrolls_nothing() {
+    with_tab_program(&four_stops(), |shell| {
+        turn(shell);
+        let id = shell.render.open[0].id;
+        shell.render.scroll_event(id, (100.0, 20.0), (0.0, 20.0));
+        let name = shell.render.open[0].name.clone();
+        let click = crate::message::Input::Click(crate::message::Point::At(100.0, 5.0));
+        shell.render.input(&name, click).expect("the click");
+        assert!(shell.render.open[0].view.focus().is_some(), "the click focused the box under the pointer");
+        assert_eq!(offsets_in_order(shell), vec![20.0], "the box is cut off, and the click does not scroll it");
+    });
+}
+
+/// A Tab that waits for an `on_key` scrolls once the program has answered it and did not take it (#253, ADR 0100,
+/// point 8).
+#[test]
+fn a_tab_that_waits_for_an_on_key_scrolls_after_the_answer() {
+    // The first box has an `on_key` that takes no key: a Tab from it waits, and the second box is the next
+    // stop.
+    let first = stop_box(200, 30).replace("on_click", "on_key = fn(k) false end, on_click");
+    let children = format!("{first}{}{}", stop_box(200, 30), plain_box(200, 30));
+    with_tab_program(&focus_program(&scroll_of(&children)), |shell| {
+        turn(shell);
+        press_key(shell, "Tab");
+        press_key(shell, "Tab");
+        assert_eq!(offsets_in_order(shell), vec![0.0], "the Tab from the first box waits for the program");
+        for _ in 0..4 {
+            turn(shell);
+        }
+        assert_eq!(offsets_in_order(shell), vec![20.0], "the program did not take the Tab: the box is shown");
+    });
+}
+
+/// After a Tab scrolls, the hover is found again at the pointer's last place (#253, ADR 0100, point 10).
+#[test]
+fn the_hover_is_found_again_after_a_tab_scrolls() {
+    with_tab_program(&four_stops(), |shell| {
+        turn(shell);
+        let id = shell.render.open[0].id;
+        shell.render.pointer_event(id, PointerAction::Move, 100.0, 10.0);
+        press_key(shell, "Tab");
+        let before = shell.render.open[0].view.pointer().hovered.clone();
+        press_key(shell, "Tab");
+        let after = shell.render.open[0].view.pointer().hovered.clone();
+        assert!(!before.is_empty(), "the pointer is over a box");
+        assert_ne!(before, after, "the box under the pointer changed with the scroll");
+    });
+}
+
+/// With an `on_key` in the way and no `Scroll` that can take an arrow, nothing waits (#253, ADR 0100, point 7).
+#[test]
+fn an_on_key_without_a_scroll_that_can_move_makes_nothing_wait() {
+    with_tab_program(&tab_program(false), |shell| {
+        turn(shell);
+        press_key(shell, "Down");
+        assert!(shell.render.open[0].pending.is_none(), "no Scroll takes the arrow: nothing waits for the program");
+    });
+}
+
+/// Alt with an arrow scrolls nothing (#253, ADR 0100, point 6).
+#[test]
+fn alt_with_an_arrow_scrolls_nothing() {
+    with_tab_program(&four_stops(), |shell| {
+        turn(shell);
+        let id = shell.render.open[0].id;
+        shell.render.key_event(id, KeyPress { name: "Down".into(), alt: true, ..KeyPress::default() });
+        assert_eq!(offsets_in_order(shell), vec![0.0], "Alt is not a scroll key");
+    });
+}
+
+/// Left and Right scroll a horizontal `Scroll` without a focus (#253, ADR 0100, point 6).
+#[test]
+fn left_and_right_scroll_a_horizontal_scroll_without_a_focus() {
+    let boxes = (0..4).map(|_| plain_box(60, 30)).collect::<String>();
+    with_tab_program(&focus_program(&hscroll_of(&boxes)), |shell| {
+        turn(shell);
+        press_key(shell, "Right");
+        assert_eq!(offsets_in_order(shell), vec![40.0], "Right goes to the end of the 40 px");
+        press_key(shell, "Left");
+        assert_eq!(offsets_in_order(shell), vec![0.0], "Left goes back by a line of 48 px, to the start");
+    });
+}
+
+/// The hover rests while a key scrolls during a drag of a node (#253, ADR 0100, point 10).
+#[test]
+fn the_hover_rests_when_a_key_scrolls_during_a_drag() {
+    let dragged = "Box { width = 200px, height = 30px, paint = [Fill(#38bdf8ff)], on_drag = fn(d) end },\n";
+    let children = format!("{dragged}{}{}{}", plain_box(200, 30), plain_box(200, 30), plain_box(200, 30));
+    with_tab_program(&focus_program(&scroll_of(&children)), |shell| {
+        turn(shell);
+        let id = shell.render.open[0].id;
+        shell.render.pointer_event(id, PointerAction::Move, 100.0, 10.0);
+        shell.render.pointer_event(id, PointerAction::Down, 100.0, 10.0);
+        shell.render.pointer_event(id, PointerAction::Move, 100.0, 20.0);
+        let before = shell.render.open[0].view.pointer().hovered.clone();
+        press_key(shell, "Down");
+        assert_eq!(offsets_in_order(shell), vec![48.0], "the key scrolls during the drag");
+        let after = shell.render.open[0].view.pointer().hovered.clone();
+        assert_eq!(before, after, "the hover rests while the node is dragged");
+    });
+}
+
+/// A bar with a box of 30 px that is a stop with an `on_key`, which is the focus after a click on it, and a `Scroll`
+/// of four boxes around it. The first box's `on_key` sets `gone` on `Down` and takes nothing, so the `Scroll` leaves
+/// the tree when the program answers. The `Column` takes `a` and sets `seen` (#253, ADR 0100, point 7).
+fn gone_taker_program() -> String {
+    r#"import "kachel/shell"
+
+component Bar({output})
+  state gone = false
+  state seen = "none"
+  Column { width = 200px, height = 60px,
+    on_key = fn(k)
+      if k.name == "a" then
+        seen = "a-ran"
+        true
+      else
+        false
+      end
+    end,
+    if not gone then
+      Scroll { width = 200px, height = 40px,
+        Box { id = "first", width = 200px, height = 30px, paint = [Fill(#38bdf8ff)], on_click = fn() end,
+          on_key = fn(k)
+            if k.name == "Down" then
+              gone = true
+            end
+            false
+          end },
+        Box { width = 200px, height = 30px, paint = [Fill(#38bdf8ff)] },
+        Box { width = 200px, height = 30px, paint = [Fill(#38bdf8ff)] },
+        Box { width = 200px, height = 30px, paint = [Fill(#38bdf8ff)] },
+      },
+    end,
+    Text { text = seen },
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 60px}, Bar {output = o.name}) end)
+end
+"#
+    .to_string()
+}
+
+/// The taker is gone when the program answers a key: the `Scroll` left the tree, so nothing moves and nothing
+/// panics. The `a` that waited behind the `Down` still runs, on the tree that is shown then (#253, ADR 0100,
+/// points 6 and 7).
+#[test]
+fn the_taker_gone_when_the_answer_comes_moves_nothing_and_the_waiting_key_runs() {
+    with_tab_program(&gone_taker_program(), |shell| {
+        turn(shell);
+        let name = shell.render.open[0].name.clone();
+        let click = crate::message::Input::Click(crate::message::Point::Node("#first".to_string()));
+        shell.render.input(&name, click).expect("the click focuses the first box");
+        press_key(shell, "Down");
+        press_key(shell, "a");
+        assert_eq!(offsets_in_order(shell), vec![0.0], "the Down waits for the program: nothing has moved yet");
+        for _ in 0..4 {
+            turn(shell);
+        }
+        assert!(offsets_in_order(shell).is_empty(), "the Scroll is gone when the program answers");
+        let texts = texts(shell.render.open[0].view.root().expect("a frame"));
+        assert!(texts.iter().any(|t| t == "a-ran"), "the `a` that waited behind the Down ran: {texts:?}");
+    });
+}
+
+/// A `Scroll` that is leaving takes no key: its ghost keeps its offset, and nothing is asked of the program (#253,
+/// ADR 0100, point 6). The ghost is shown in the tree with `exiting` set while it fades.
+#[test]
+fn a_leaving_scroll_takes_no_key() {
+    let program = r#"import "kachel/shell"
+
+component Bar({output})
+  state open = true
+  Column { width = 200px, height = 60px,
+    Text { text = "toggle", on_click = fn() open = not open end },
+    if open then
+      Scroll { id = "leaving", width = 200px, height = 40px, opacity = 1.0 ~ Ease(200ms), exiting = { opacity = 0.0 },
+        Box { width = 200px, height = 30px, paint = [Fill(#38bdf8ff)] },
+        Box { width = 200px, height = 30px, paint = [Fill(#38bdf8ff)] },
+        Box { width = 200px, height = 30px, paint = [Fill(#38bdf8ff)] },
+        Box { width = 200px, height = 30px, paint = [Fill(#38bdf8ff)] },
+      },
+    end,
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 60px}, Bar {output = o.name}) end)
+end
+"#;
+    with_tab_program(program, |shell| {
+        turn(shell);
+        let id = shell.render.open[0].id;
+        let at = {
+            let root = shell.render.open[0].view.root().expect("a frame");
+            let scroll = node_with_ident(root, "leaving").expect("the Scroll");
+            (scroll.painted.x + 10.0, scroll.painted.y + 10.0)
+        };
+        shell.render.scroll_event(id, at, (0.0, 20.0));
+        assert_eq!(offsets_in_order(shell), vec![20.0], "the wheel moves the Scroll to 20 px");
+        click_toggle(shell);
+        let root = shell.render.open[0].view.root().expect("a frame");
+        let ghost = node_with_ident(root, "leaving").expect("the Scroll is still there while it fades");
+        assert!(ghost.exiting, "the Scroll is leaving: it is a ghost");
+        assert_eq!(offsets_in_order(shell), vec![20.0], "the ghost keeps its offset");
+        press_key(shell, "Down");
+        assert_eq!(offsets_in_order(shell), vec![20.0], "the leaving Scroll takes no key: its offset is unchanged");
+        assert!(sent_keys(shell).is_empty(), "no program is asked: the key is not taken by any node");
+    });
+}
+
+/// The node with the `id` `id` in `node`, leaving ones included.
+fn node_with_ident<'n>(node: &'n Node, id: &str) -> Option<&'n Node> {
+    if crate::node_id(node).as_deref() == Some(id) {
+        return Some(node);
+    }
+    node.children.iter().find_map(|child| node_with_ident(child, id))
+}

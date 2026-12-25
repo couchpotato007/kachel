@@ -201,7 +201,11 @@ and replies `clicked` (ADR 0101 "Settled in #251", proposed by Claude). Goldens 
 sway test `a_tab_moves_the_focus_in_a_window_and_a_held_key_repeats_on_sway`. #252 done: `Scroll` (ADR 0100 "Settled in #252",
 proposed by Claude): a box that shows a part of its children along one axis, moved by the wheel and the touchpad; the offset is kept
 by the render side (a clip in the draw list; a hot reload keeps it). The inspector method `scroll` and the scene field `scroll`.
-Goldens `render/scroll`, `inspect/scroll`. The bar, the keys and the focus into view come in #253. Next: #253.
+Goldens `render/scroll`, `inspect/scroll`. The bar, the keys and the focus into view come in #253. #253 done: the bar of
+`Scroll` (`bar_width`, `bar_color`; the thumb is dragged with the pointer), the arrows, Page Up and Down, Home and End scroll
+when no `on_key` takes them, Tab scrolls the focus into view (ADR 0100 "Settled in #253", proposed by Claude). Measured with
+1,000 entries (ADR 0100): 23 ms a frame while scrolling. M12 leaves it at that; before a list of many hundred entries comes,
+that frame is to be profiled. Goldens `inspect/scroll` (bands E to G), `render/scroll`; the inspector `key` replies `scrolled`. Next: #254.
 
 ## M1 and M2 done
 M2 "First bar" (spec issue #16, tickets #17–#32) is done and merged into `main` (PR #33, integration branch `m2-first-bar`;

@@ -534,8 +534,14 @@ ADR 0099 to 0101, with the details in each; spec issue #246.
   default). The wheel and the touchpad move it; one notch of the wheel is 48 px. The innermost `Scroll` under the
   pointer that can still move in that direction takes the event. The offset belongs to the render side: it moves while a
   handler is busy, and a hot reload keeps it. The scene node of a `Scroll` carries `scroll: {axis, offset, visible,
-  content}`. The inspector method `scroll {surface, x, y | node, dx?, dy?}` replies `{"scrolled": {node, offset} or
-  null, "hovered"}`. The bar and the keyboard come with #253.
+  content, bar}`. The inspector method `scroll {surface, x, y | node, dx?, dy?}` replies `{"scrolled": {node, offset} or
+  null, "hovered"}`.
+- **Scrolling: bar and keys (ADR 0100, #253).** The bar is the thumb of a `Scroll`, shown only when its content is longer
+  than its box. `bar_width` (length, default 4px; 0px hides it) and `bar_color` (default: the inherited `color` at 40 %
+  of its alpha) style it. A press on the thumb drags the bar and clicks nothing; `scroll.bar` gives its place, or null.
+  The arrows (48 px), Page Up and Page Down (90 % of the visible part), Home and End scroll the innermost `Scroll` of the
+  focus that can still move that way, when no `on_key` took the key and no Ctrl, Alt, Super or Shift is down. The
+  inspector `key` replies `scrolled` as `scroll` does. A focus that Tab moves is scrolled into view; a click is not.
 - **Text.** `TextField` has one line; its text belongs to the program, which gets changes through `on_change`.
 - **Focus (ADR 0101, #251).** Tab and Shift+Tab move the focus over the elements with `focusable` (default: `on_click`), in the
   order of the tree, and wrap. A key that no `on_key` takes moves it; Enter and Space click the focused element. A held key repeats

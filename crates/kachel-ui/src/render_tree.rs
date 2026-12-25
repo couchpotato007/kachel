@@ -12,10 +12,10 @@ use std::sync::Arc;
 use kachel_render::paint::Layer;
 use kachel_render::{DrawList, FontSystem, Measure, Painter};
 
-use crate::layout::{lay_out, resolve, set_painted, Laid, LayoutPass, Offsets};
+use crate::layout::{computed, lay_out, resolve, set_painted, Laid, LayoutPass, Offsets};
 use crate::motion::{Animation, Field, LeavingRuns, Motion, PaintRun, Value};
 use crate::paint::PaintItem;
-use crate::paint_nodes::paint_with;
+use crate::paint_nodes::{grab_of, paint_with};
 use crate::raster::Rasters;
 use crate::style::{self, Folded, ModifierKind};
 use crate::tree::Handed;
@@ -686,12 +686,105 @@ impl RenderTree {
             };
             let start = self.offsets.get(&node.ident).copied().unwrap_or(0.0);
             let max = (scroll.content - scroll.visible).max(0.0);
-            let moves = (along > 0.0 && start < max) || (along < 0.0 && start > 0.0);
-            moves.then(|| (path.clone(), Arc::clone(&node.ident), (start + along).clamp(0.0, max)))
+            moves_along(start, max, along)
+                .then(|| (path.clone(), Arc::clone(&node.ident), (start + along).clamp(0.0, max)))
         })?;
         let (path, ident, offset) = target;
         self.set_offset(&ident, offset);
         Some((path, self.offsets.get(&ident).copied().unwrap_or(offset)))
+    }
+
+    /// The path of the `Scroll` that takes `key` (ADR 0100, point 6, #253): from the node at `focus` upwards, the
+    /// innermost one that can still move that way. Without a focus, or with a focus in no `Scroll`, the first one in
+    /// tree order that can. A leaving `Scroll` takes nothing.
+    pub(crate) fn scroll_key_taker(&self, focus: Option<&str>, key: ScrollKey) -> Option<String> {
+        let root = self.root.as_ref()?;
+        let takes = |path: &str| -> bool {
+            let Some(node) = node_at(root, path).filter(|node| !node.exiting) else {
+                return false;
+            };
+            let (Kind::Scroll { horizontal }, Some(scroll)) = (&node.data.kind, node.scroll) else {
+                return false;
+            };
+            let start = self.offsets.get(&node.ident).copied().unwrap_or(0.0);
+            let max = (scroll.content - scroll.visible).max(0.0);
+            key.takes_axis(*horizontal) && moves_along(start, max, key.along(scroll.visible))
+        };
+        let is_scroll =
+            |path: &str| node_at(root, path).is_some_and(|node| matches!(node.data.kind, Kind::Scroll { .. }));
+        let within: Vec<String> =
+            focus.map(chain).unwrap_or_default().into_iter().rev().filter(|p| is_scroll(p)).collect();
+        if focus.is_some() && !within.is_empty() {
+            return within.into_iter().find(|path| takes(path));
+        }
+        let mut all = Vec::new();
+        scroll_paths(root, "0", &mut all);
+        all.into_iter().find(|path| takes(path))
+    }
+
+    /// Moves the `Scroll` that takes `key` from the focus (`scroll_key_taker`) by the step of the key, as a wheel moves
+    /// a `Scroll` (`set_offset` limits it). Gives the path of the `Scroll` that moved and its new offset, or None when
+    /// none can.
+    pub(crate) fn scroll_by_key(&mut self, focus: Option<&str>, key: ScrollKey) -> Option<(String, f32)> {
+        let path = self.scroll_key_taker(focus, key)?;
+        let node = node_at(self.root.as_ref()?, &path)?;
+        let (ident, visible) = (Arc::clone(&node.ident), node.scroll?.visible);
+        let start = self.offsets.get(&ident).copied().unwrap_or(0.0);
+        self.set_offset(&ident, start + key.along(visible));
+        Some((path, self.offsets.get(&ident).copied().unwrap_or(start)))
+    }
+
+    /// Scrolls the `Scroll`s above the node at `path` so that its box is shown (ADR 0100, point 8, #253): innermost
+    /// first, each by the least way on its axis. A box longer than the visible part is shown from its start. The
+    /// places are those the node has after the inner `Scroll`s moved, and the limits are those of `set_offset`. Gives
+    /// the `Scroll`s that moved, innermost first, with their new offsets.
+    pub(crate) fn scroll_into_view(&mut self, path: &str) -> Vec<(String, f32)> {
+        let mut moved = Vec::new();
+        let Some(root) = self.root.as_ref() else {
+            return moved;
+        };
+        let above: Vec<String> = chain(path).into_iter().filter(|p| p != path).rev().collect();
+        let scrolls: Vec<(String, Arc<str>, bool)> = above
+            .iter()
+            .filter_map(|p| {
+                let node = node_at(root, p).filter(|node| !node.exiting)?;
+                match (&node.data.kind, node.scroll) {
+                    (Kind::Scroll { horizontal }, Some(_)) => Some((p.clone(), Arc::clone(&node.ident), *horizontal)),
+                    _ => None,
+                }
+            })
+            .collect();
+        for (scroll_path, ident, horizontal) in scrolls {
+            let Some(root) = self.root.as_ref() else {
+                break;
+            };
+            let (Some(scroll), Some(target)) =
+                (node_at(root, &scroll_path).and_then(|n| n.scroll), node_at(root, path))
+            else {
+                break;
+            };
+            let window = shown_start(root, &scroll_path, horizontal);
+            let start = shown_start(root, path, horizontal);
+            let len = along(target.bounds, horizontal);
+            let end = window + scroll.visible;
+            let delta = if len > scroll.visible || start < window {
+                start - window
+            } else if start + len > end {
+                start + len - end
+            } else {
+                0.0
+            };
+            if delta == 0.0 {
+                continue;
+            }
+            let before = scroll.offset;
+            self.set_offset(&ident, before + delta);
+            let after = self.offsets.get(&ident).copied().unwrap_or(before);
+            if after != before {
+                moved.push((scroll_path, after));
+            }
+        }
+        moved
     }
 
     /// Rebuilds the offsets from the shown tree (ADR 0100, point 2): the limited offset of each `Scroll` that is there,
@@ -745,6 +838,105 @@ fn set_scroll(node: &mut Node, ident: &str, offset: f32) -> Option<f32> {
         return Some(limited);
     }
     node.children.iter_mut().find_map(|child| set_scroll(child, ident, offset))
+}
+
+/// Whether an offset `start`, in 0..=`max`, moves by `along` (ADR 0100, point 6): only towards the part that is not
+/// shown yet.
+fn moves_along(start: f32, max: f32, along: f32) -> bool {
+    (along > 0.0 && start < max) || (along < 0.0 && start > 0.0)
+}
+
+/// The length of `bounds` along the axis of a `Scroll`.
+fn along(bounds: Bounds, horizontal: bool) -> f32 {
+    if horizontal {
+        bounds.w
+    } else {
+        bounds.h
+    }
+}
+
+/// The start of the box at `path` on an axis, as it is shown: its layout start less the offsets of the `Scroll`s above
+/// it on that axis, before the transforms (ADR 0100, point 3). A `Scroll` shows its own start unmoved by its own
+/// offset.
+fn shown_start(root: &Node, path: &str, horizontal: bool) -> f32 {
+    let Some(node) = node_at(root, path) else {
+        return 0.0;
+    };
+    let shift: f32 = chain(path)
+        .into_iter()
+        .filter(|p| p != path)
+        .filter_map(|p| node_at(root, &p))
+        .filter_map(|n| match (&n.data.kind, n.scroll) {
+            (Kind::Scroll { horizontal: h }, Some(scroll)) if *h == horizontal => Some(scroll.offset),
+            _ => None,
+        })
+        .sum();
+    let start = if horizontal { node.bounds.x } else { node.bounds.y };
+    start - shift
+}
+
+/// The paths of the `Scroll`s of `node` in tree order, `path` being the path of `node`.
+fn scroll_paths(node: &Node, path: &str, out: &mut Vec<String>) {
+    if matches!(node.data.kind, Kind::Scroll { .. }) {
+        out.push(path.to_string());
+    }
+    for (i, child) in node.children.iter().enumerate() {
+        scroll_paths(child, &format!("{path}/{i}"), out);
+    }
+}
+
+/// A key that scrolls a `Scroll` (ADR 0100, point 6, #253), as `scroll_key` reads it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct ScrollKey {
+    /// The axis the key moves along: `Some(horizontal)` for an arrow, None for the keys that take the axis of the
+    /// `Scroll`.
+    horizontal: Option<bool>,
+    /// -1 towards the start, 1 towards the end.
+    dir: f32,
+    step: KeyStep,
+}
+
+/// How far a key scrolls: a line, a page, or to the ends.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum KeyStep {
+    Line,
+    Page,
+    Ends,
+}
+
+/// The key `name` as a scroll, if it is one (ADR 0100, point 6): the arrows, Page Up and Page Down, Home and End, and
+/// their keypad names (`KP_`).
+pub(crate) fn scroll_key(name: &str) -> Option<ScrollKey> {
+    let name = name.strip_prefix("KP_").unwrap_or(name);
+    let (horizontal, dir, step) = match name {
+        "Up" => (Some(false), -1.0, KeyStep::Line),
+        "Down" => (Some(false), 1.0, KeyStep::Line),
+        "Left" => (Some(true), -1.0, KeyStep::Line),
+        "Right" => (Some(true), 1.0, KeyStep::Line),
+        "Prior" => (None, -1.0, KeyStep::Page),
+        "Next" => (None, 1.0, KeyStep::Page),
+        "Home" => (None, -1.0, KeyStep::Ends),
+        "End" => (None, 1.0, KeyStep::Ends),
+        _ => return None,
+    };
+    Some(ScrollKey { horizontal, dir, step })
+}
+
+impl ScrollKey {
+    /// The way the key makes along a `Scroll` of `visible` px: a line is 48 px, a page is 90 % of the visible part, and
+    /// the ends are as far as the content goes (infinite; `set_offset` limits it).
+    fn along(self, visible: f32) -> f32 {
+        match self.step {
+            KeyStep::Line => self.dir * 48.0,
+            KeyStep::Page => self.dir * visible * 0.9,
+            KeyStep::Ends => self.dir * f32::INFINITY,
+        }
+    }
+
+    /// Whether a `Scroll` of the axis `horizontal` takes the key.
+    fn takes_axis(self, horizontal: bool) -> bool {
+        self.horizontal.is_none_or(|axis| axis == horizontal)
+    }
 }
 
 /// The offsets of the `Scroll`s of `node`, by identity (`keep_offsets`). A leaving one keeps its offset until it is gone:
@@ -925,6 +1117,15 @@ pub(crate) fn cut_off_on_way(root: &Node, path: &str, x: f32, y: f32) -> bool {
         .iter()
         .filter_map(|ancestor| node_at(root, ancestor))
         .any(|ancestor| cut_off(ancestor, x, y))
+}
+
+/// The innermost `Scroll` whose thumb lies at (x, y) (ADR 0100, point 5, #253), as its index path. It is looked for
+/// among the nodes under the point, from the topmost one up: a thumb that a box placed over it covers takes no press,
+/// and what an outer `Scroll` cuts off, a popup below the root and a leaving node are not under the point at all.
+pub(crate) fn thumb_at(root: &Node, x: f32, y: f32) -> Option<String> {
+    pointed_at(root, x, y).into_iter().rev().find(|path| {
+        node_at(root, path).is_some_and(|node| grab_of(node, &computed(node)).is_some_and(|grab| contains(grab, x, y)))
+    })
 }
 
 pub(crate) fn contains(b: Bounds, x: f32, y: f32) -> bool {

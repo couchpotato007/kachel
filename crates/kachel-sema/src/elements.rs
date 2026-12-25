@@ -216,10 +216,13 @@ static CONTAINER_PROPS: [PropSpec; 53] = [
     PropSpec { name: "id", ty: PropTy::Str, fill: PropFill::Optional },
 ];
 
-/// The props of `Scroll` (ADR 0100), in declaration order: `horizontal`, then exactly the props of a container (`Row`,
-/// `Column`, `Box`). A unit test keeps the two tables equal, so they cannot drift apart.
-static SCROLL_PROPS: [PropSpec; 54] = [
+/// The props of `Scroll` (ADR 0100, #253), in declaration order: `horizontal`, `bar_width` and `bar_color`, then
+/// exactly the props of a container (`Row`, `Column`, `Box`). A unit test keeps the two tables equal, so they cannot
+/// drift apart.
+static SCROLL_PROPS: [PropSpec; 56] = [
     PropSpec { name: "horizontal", ty: PropTy::Bool, fill: PropFill::Optional },
+    PropSpec { name: "bar_width", ty: PropTy::Length, fill: PropFill::Optional },
+    PropSpec { name: "bar_color", ty: PropTy::Color, fill: PropFill::Optional },
     PropSpec { name: "on_key", ty: PropTy::KeyHandler, fill: PropFill::Optional },
     PropSpec { name: "on_hover", ty: PropTy::HoverHandler, fill: PropFill::Optional },
     PropSpec { name: "on_drag", ty: PropTy::DragHandler, fill: PropFill::Optional },
@@ -502,13 +505,18 @@ pub fn closest_name<'a>(name: &str, candidates: impl IntoIterator<Item = &'a str
 mod tests {
     use super::*;
 
-    /// `Scroll` takes the props of a container and `horizontal` first (ADR 0100): the two tables must not drift apart.
+    /// `Scroll` takes the props of a container, `horizontal` first and the bar props after it (ADR 0100, #253): the
+    /// container's props must not drift apart from the rest.
     #[test]
     fn scroll_takes_the_props_of_a_container_and_horizontal() {
         let scroll = element_props(ElementRef::Scroll);
         assert_eq!(scroll[0].name, "horizontal");
         assert_eq!(scroll[0].ty, PropTy::Bool);
-        assert_eq!(&scroll[1..], element_props(ElementRef::Column));
+        assert_eq!(scroll[1].name, "bar_width");
+        assert_eq!(scroll[1].ty, PropTy::Length);
+        assert_eq!(scroll[2].name, "bar_color");
+        assert_eq!(scroll[2].ty, PropTy::Color);
+        assert_eq!(&scroll[3..], element_props(ElementRef::Column));
     }
 
     #[test]

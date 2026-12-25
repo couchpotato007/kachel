@@ -63,7 +63,12 @@ component Pictures()
       Ok(entries) =>
         if array.any(entries, wallpaper.is_picture) then
           -- The thumbnails scroll in one and a half rows (ADR 0100): the wheel shows the pictures past the first rows.
+          -- The bar at the side shows the part in view (#253): it is dragged with the pointer, the arrows and Page Up and
+          -- Down scroll too. It gets wider and lighter under the pointer.
           Scroll { id = "pictures", max_height = 112px,
+            bar_width = 4px ~ theme.glide,
+            bar_color = theme.colors.accent ~ theme.glide,
+            hover = { bar_width = 8px, bar_color = color.lighter(theme.colors.accent, 0.08) },
             Row {
               gap = 8px, width = 400px, wrap = true, justify = Start, align = Start,
               for e in array.filter(entries, wallpaper.is_picture) key e.name do

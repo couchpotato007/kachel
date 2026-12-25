@@ -160,8 +160,8 @@ end
   surface root when there is none. A key starts at the focused node and bubbles up through its ancestors, and each
   `on_key` on the way is called until one returns `true`. With nothing focused a key starts at the surface's root element.
 - A panic in a handler stops the bubble and undoes its state writes, as a click does. A leaving node gets no key.
-- There is no text field and no IME. Tab moves the focus (see Focus below). `kachel inspect key` sends a key headless (see the
-  inspector guide).
+- There is no text field and no IME. Tab moves the focus (see Focus below), and the arrows, Page Up and Down, Home and End
+  scroll a `Scroll` (see Scrolling). `kachel inspect key` sends a key headless (see the inspector guide).
 - Keys on Wayland need keyboard focus, which the compositor gives (#116, ADR 0032 amendment). A bar never has it, so its
   `on_key` gets no keys there. A panel has it by its `keyboard` mode: `Exclusive` at once while open, `OnDemand` after a
   click into it, `Never` not at all. A popup has no keyboard focus of its own: a key of its parent goes to the popup that
@@ -215,6 +215,35 @@ end
   starts at 0.
 - A click needs its release inside the visible part of every `Scroll` above the node.
 - The inspector moves it with `scroll` (the inspector guide), and the scene node of a `Scroll` carries `scroll`.
+
+The bar is the thumb of the content, drawn at the end edge of the box (the bottom edge of a horizontal one), 2 px in from
+its edges. It shows only when the content is longer than the box. `bar_width` is its width (default 4px), and
+`bar_color` its colour (default: the inherited `color` at 40 % of its alpha). `bar_width = 0px` hides it. Both glide
+with `~` and may stand in blocks, such as `hover`. The thumb is at least 24 px long.
+
+```kachel check
+component Thumbs()
+  Scroll { max_height = 120px, bar_width = 6px, bar_color = #38bdf8ff, paint = [Fill(#1e293bff)],
+    hover = { bar_width = 10px },
+    for item in ["a", "b", "c", "d", "e", "f"] key item do
+      Text { text = item },
+    end,
+  }
+end
+```
+
+- A press on the thumb drags the bar: the offset follows the pointer, also outside the surface, until the release. That
+  press clicks nothing, calls no `on_drag` and keeps the focus. A press beside the thumb goes to the content as before.
+  A thumb that a sibling covers, or that an outer `Scroll` cuts off, takes no press.
+- The keys scroll when no `on_key` takes them and no Ctrl, Alt, Super or Shift is down. The arrows move 48 px along
+  their axis (Up and Down a vertical `Scroll`, Left and Right a horizontal one), Page Up and Page Down 90 % of the
+  visible part, and Home and End go to the ends. A repeat scrolls too. The `Scroll` that takes a key is the innermost one
+  above the focus that can still move that way; without a focus, or with a focus in no `Scroll`, the first one in tree
+  order that can. A leaving `Scroll` takes no key.
+- A key that an `on_key` is in the way of waits for its answer, as Tab does: it scrolls when the handler does not take
+  it. A handler that takes the key, or panics, leaves the place as it is.
+- A focus that Tab moves is scrolled into view: each `Scroll` above it moves by the least way that shows the whole
+  element, innermost first. An element longer than the visible part is shown from its start. A click does not scroll.
 
 ## Popups
 

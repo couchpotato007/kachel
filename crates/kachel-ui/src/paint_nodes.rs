@@ -89,7 +89,59 @@ fn paint_at(node: &Node, painter: &mut Painter, opacity: f32, rasters: &mut Rast
         if clip {
             painter.end_clip();
         }
+        // The bar of a `Scroll` is painted over its children, outside their clip (ADR 0100, #253).
+        if let Kind::Scroll { .. } = node.data.kind {
+            paint_bar(node, painter, &c, opacity);
+        }
     });
+}
+
+/// The width of the bar of a `Scroll` when its style sets none, in logical pixels (#253).
+const BAR_WIDTH: f32 = 4.0;
+/// The share of the text colour's alpha that the bar of a `Scroll` has when its style sets no colour (#253).
+const BAR_ALPHA: f32 = 0.4;
+
+/// The bar of a `Scroll` (ADR 0100, #253): its thumb, drawn with its colour and the opacity of the node, at the place
+/// `bar_rect` gives. Nothing when there is no bar (`bar_width` 0 or nothing to scroll).
+fn paint_bar(node: &Node, painter: &mut Painter, c: &Computed, opacity: f32) {
+    let Some(bar) = bar_of(node, c) else { return };
+    let [r, g, b, a] = c.color;
+    let default = [r, g, b, (f32::from(a) * BAR_ALPHA).round() as u8];
+    let color = c.bar_color.unwrap_or(default);
+    painter.rect(bar.x, bar.y, bar.w, bar.h, bar.w.min(bar.h) / 2.0, scaled(color, opacity));
+}
+
+/// The bar of a `Scroll` in the coordinates of the surface (`painted`), or `None` when there is none (ADR 0100, #253).
+/// Painting and the scene both take the bar from here.
+pub(crate) fn bar_of(node: &Node, c: &Computed) -> Option<Bounds> {
+    let (Kind::Scroll { horizontal }, Some(scroll)) = (&node.data.kind, node.scroll) else { return None };
+    let width = c.bar_width.unwrap_or(BAR_WIDTH);
+    bar_rect(node.bounds, scroll, *horizontal, width).map(|bar| on_painted(node, bar))
+}
+
+/// The area that a press on the thumb of a `Scroll` grabs (ADR 0100, point 5, #253), in the coordinates of the surface:
+/// the thumb, widened across its axis to 12 px at least, towards the inside of the box (its right or bottom edge stays
+/// where the thumb is). None when there is no bar.
+pub(crate) fn grab_of(node: &Node, c: &Computed) -> Option<Bounds> {
+    const MIN_GRAB: f32 = 12.0;
+    let bar = bar_of(node, c)?;
+    let Kind::Scroll { horizontal } = &node.data.kind else { return None };
+    Some(if *horizontal {
+        let h = bar.h.max(MIN_GRAB);
+        Bounds { y: bar.y + bar.h - h, h, ..bar }
+    } else {
+        let w = bar.w.max(MIN_GRAB);
+        Bounds { x: bar.x + bar.w - w, w, ..bar }
+    })
+}
+
+/// A box of the node in logical pixels before its transforms (`bounds`) moved to where the node paints it (`painted`):
+/// the transforms of the node are a scale and a move, so the box keeps its place in the scale of the painted box.
+pub(crate) fn on_painted(node: &Node, r: Bounds) -> Bounds {
+    let (b, p) = (node.bounds, node.painted);
+    let kx = if b.w > 0.0 { p.w / b.w } else { 1.0 };
+    let ky = if b.h > 0.0 { p.h / b.h } else { 1.0 };
+    Bounds { x: p.x + (r.x - b.x) * kx, y: p.y + (r.y - b.y) * ky, w: r.w * kx, h: r.h * ky }
 }
 
 /// The effect of `node` as it is shown now (#174): the one the motion shows while its stack runs, else the effect of
@@ -243,7 +295,7 @@ mod tests {
     use crate::layout::resolve;
     use crate::look::{Look, Plain, Props};
     use crate::paint::EffectItem;
-    use crate::{Bounds, Handlers, NodeData};
+    use crate::{Bounds, Handlers, NodeData, Scrolled};
     use kachel_image::{Fit, State};
     use kachel_render::paint::{Command, DrawList};
     use kachel_shader::{compile, Use};
@@ -461,5 +513,69 @@ mod tests {
             panic!("one image is recorded: {commands:?}");
         };
         assert_eq!(*opacity, 0.5);
+    }
+
+    /// A `Scroll` at `[x, y, w, h]` that scrolls by `scroll` (visible and content), with the children `children`.
+    fn scrolled(ident: &str, [x, y, w, h]: [f32; 4], scroll: Scrolled, children: Vec<Node>) -> Node {
+        let data = Arc::new(NodeData {
+            kind: Kind::Scroll { horizontal: false },
+            look: Look::default(),
+            id: None,
+            handlers: Handlers::default(),
+        });
+        let mut node = Node::new(Arc::from(ident), data, children);
+        resolve(&mut node, style::Inherit::default());
+        node.painted = Bounds { x, y, w, h };
+        node.bounds = node.painted;
+        node.scroll = Some(scroll);
+        node
+    }
+
+    /// The bar of a `Scroll` is painted after its children, in the default colour (the text colour at 40 % alpha), and
+    /// inside the clip of its box (ADR 0100, #253): the child's box comes first, then the bar.
+    #[test]
+    fn a_scroll_paints_its_bar_after_its_children() {
+        let child = boxed("0/0", [10.0, 20.0, 100.0, 50.0], fill(GREEN), vec![]);
+        let scroll = Scrolled { offset: 0.0, visible: 200.0, content: 400.0 };
+        let root = scrolled("0", [10.0, 20.0, 100.0, 200.0], scroll, vec![child]);
+        let bar = [104.0, 22.0, 4.0, 98.0];
+        let faint_white = [255, 255, 255, 102];
+        assert_eq!(
+            painted(&root).commands,
+            vec![
+                Command::Clip { rect: Some([10.0, 20.0, 100.0, 200.0]) },
+                Command::Rect { rect: [10.0, 20.0, 100.0, 50.0], radius: 0.0, color: GREEN },
+                Command::Clip { rect: None },
+                Command::Rect { rect: bar, radius: 2.0, color: faint_white },
+            ]
+        );
+    }
+
+    /// A bar of width 0 is not painted, and nothing is painted for a `Scroll` with nothing to scroll.
+    #[test]
+    fn a_bar_of_width_0_or_nothing_to_scroll_is_not_painted() {
+        let mut root =
+            scrolled("0", [10.0, 20.0, 100.0, 200.0], Scrolled { offset: 0.0, visible: 200.0, content: 400.0 }, vec![]);
+        root.folded.as_mut().expect("a folded style").computed.bar_width = Some(0.0);
+        assert!(!has_rect(&painted(&root)), "a bar of width 0 is not painted");
+        let still =
+            scrolled("0", [10.0, 20.0, 100.0, 200.0], Scrolled { offset: 0.0, visible: 200.0, content: 200.0 }, vec![]);
+        assert!(!has_rect(&painted(&still)), "a Scroll with nothing to scroll has no bar");
+    }
+
+    /// A bar that lies wholly outside the clip of an outer `Scroll` is not recorded (ADR 0100, point 4): the inner
+    /// `Scroll` sits beside the outer box, and its bar with it.
+    #[test]
+    fn a_bar_wholly_outside_an_outer_scroll_is_not_recorded() {
+        let inner_scroll = Scrolled { offset: 0.0, visible: 200.0, content: 400.0 };
+        let inner = scrolled("0/0", [100.0, 0.0, 100.0, 200.0], inner_scroll, vec![]);
+        let outer_scroll = Scrolled { offset: 0.0, visible: 50.0, content: 50.0 };
+        let outer = scrolled("0", [0.0, 0.0, 50.0, 50.0], outer_scroll, vec![inner]);
+        assert!(!has_rect(&painted(&outer)), "the bar outside the outer clip is not recorded");
+    }
+
+    /// Whether the list records a filled rectangle (a box or a bar).
+    fn has_rect(list: &DrawList) -> bool {
+        list.commands.iter().any(|command| matches!(command, Command::Rect { .. }))
     }
 }

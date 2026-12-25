@@ -4,15 +4,15 @@
 
 use std::sync::Arc;
 
-use super::{Open, PendingTab, RenderSide, SurfaceKind};
+use super::{DefaultKey, Open, PendingKey, RenderSide, SurfaceKind};
 use crate::backend::{PointerAction, SurfaceBackend, SurfaceId};
 use crate::message::{Action, BarId, DragPhase, Event, Input, InputDone, KeyPress, NodeRef, Point, ToProgram};
 use crate::render_tree::{
     chain, contains, cut_off_on_way, focus_at, focus_from, has, hit, next_stop, node_at, path_of_ident, pointed_at,
-    pressed_at, restyles, root_element, Pointer,
+    pressed_at, restyles, root_element, scroll_key, thumb_at, Pointer, ScrollKey,
 };
 use crate::tree::Birth;
-use crate::{node_id, Node};
+use crate::{bar_offset, node_id, Kind, Node};
 
 const NO_FRAME: &str = "the surface has no frame yet";
 
@@ -79,6 +79,44 @@ impl Drag {
 
     fn action(&self, node: NodeRef, phase: DragPhase) -> Action {
         Action::Drag { node, phase, way: self.way, at: self.at }
+    }
+}
+
+/// A press on the thumb of a `Scroll` (ADR 0100, point 5, #253): the bar is dragged, and no node gets the press. The
+/// offset follows the way of the pointer along the bar, from the offset the `Scroll` had at the press.
+pub(super) struct BarDrag {
+    ident: Arc<str>,
+    birth: Birth,
+    /// Where the press was, on the surface.
+    from: (f32, f32),
+    /// The offset of the `Scroll` at the press.
+    offset: f32,
+}
+
+impl BarDrag {
+    /// The press at `at` on the `Scroll` at `path`, which has a thumb there.
+    fn press(root: &Node, path: &str, at: (f32, f32)) -> Option<BarDrag> {
+        let node = node_at(root, path)?;
+        let scroll = node.scroll?;
+        Some(BarDrag { ident: Arc::clone(&node.ident), birth: node.birth, from: at, offset: scroll.offset })
+    }
+
+    /// The offset that the pointer at `(x, y)` gives, with the identity of the `Scroll`. The way on the surface is
+    /// divided by the scale of the node (its painted box over its box before the transforms). None when the `Scroll` is
+    /// gone or leaving.
+    fn offset_at(&self, root: &Node, (x, y): (f32, f32)) -> Option<(Arc<str>, f32)> {
+        let path = path_of_ident(root, "0", &self.ident)?;
+        let node = node_at(root, &path).filter(|node| node.birth == self.birth && !node.exiting)?;
+        let (Kind::Scroll { horizontal }, Some(scroll)) = (&node.data.kind, node.scroll) else {
+            return None;
+        };
+        let (b, p) = (node.bounds, node.painted);
+        let (scale, along) = if *horizontal {
+            (if b.w > 0.0 { p.w / b.w } else { 1.0 }, x - self.from.0)
+        } else {
+            (if b.h > 0.0 { p.h / b.h } else { 1.0 }, y - self.from.1)
+        };
+        Some((Arc::clone(&self.ident), bar_offset(scroll, self.offset, along / scale)))
     }
 }
 
@@ -224,10 +262,21 @@ impl<B: SurfaceBackend> RenderSide<B> {
             return Err(NO_FRAME.into());
         }
         let scrolled = self.open[index].view.scroll(at, way);
+        self.moved_by_scroll(index, scrolled)
+    }
+
+    /// The answer to a scroll that moved `scrolled` on the open surface at `index`: the hover is found again at the
+    /// pointer's last place, unless a drag holds the pointer (ADR 0100, point 9). Nothing is asked of the program.
+    pub(super) fn moved_by_scroll(
+        &mut self,
+        index: usize,
+        scrolled: Option<(String, f32)>,
+    ) -> Result<InputDone, String> {
         let pointer = self.open[index].view.pointer().clone();
         let mut done =
             InputDone { scrolled, hovered: pointer.hovered, pressed: pointer.pressed, ..InputDone::default() };
-        if done.scrolled.is_some() && pointer.at.is_some() && self.open[index].drag.is_none() {
+        let dragged = self.open[index].drag.is_some() || self.open[index].bar_drag.is_some();
+        if done.scrolled.is_some() && pointer.at.is_some() && !dragged {
             let moved = self.pointer(index, PointerAction::Move, pointer.at)?;
             done.hovered = moved.hovered;
             done.pressed = moved.pressed;
@@ -262,6 +311,8 @@ impl<B: SurfaceBackend> RenderSide<B> {
         let (drags, dragged) = self.follow_drag(index, action, at.or(before.at));
         let open = &self.open[index];
         let root = open.view.root().ok_or(NO_FRAME)?;
+        // A press on the thumb finds the hover at its place; from there the hover rests until the release (#253).
+        let resting = open.bar_drag.is_some() && action != PointerAction::Down;
         let mut pointer = before.clone();
         let mut clicked = None;
         let mut focus = None;
@@ -269,10 +320,18 @@ impl<B: SurfaceBackend> RenderSide<B> {
             pointer = Pointer::default();
         } else if let Some((x, y)) = at {
             pointer.at = Some((x, y));
-            pointer.hovered = pointed_at(root, x, y);
+            if !resting {
+                pointer.hovered = pointed_at(root, x, y);
+            }
         }
         match (action, pointer.at) {
-            (PointerAction::Down, at) => pointer.pressed = at.and_then(|(x, y)| pressed_at(root, x, y)),
+            // A press on a thumb presses no node: the bar takes it (#253).
+            (PointerAction::Down, at) => {
+                pointer.pressed = match at {
+                    Some((x, y)) if open.bar_drag.is_none() => pressed_at(root, x, y),
+                    _ => None,
+                };
+            }
             (PointerAction::Up, at) => {
                 let pressed = pointer.pressed.take();
                 let node = pressed.as_deref().and_then(|path| node_at(root, path));
@@ -327,14 +386,38 @@ impl<B: SurfaceBackend> RenderSide<B> {
             return (Vec::new(), false);
         };
         let mut actions = Vec::new();
+        // A press or a leave ends a bar drag: once the pointer is lost, the display sends no more moves (#253).
+        if matches!(action, PointerAction::Down | PointerAction::Leave) {
+            open.bar_drag = None;
+        }
         if matches!(action, PointerAction::Down | PointerAction::Leave) {
             if let Some(lost) = open.drag.take().filter(|drag| drag.started) {
                 actions.extend(lost.node(root).map(|node| lost.action(node, DragPhase::Cancel)));
             }
         }
         if action == PointerAction::Down {
+            if let Some(at) = at {
+                if let Some(bar) = thumb_at(root, at.0, at.1).and_then(|path| BarDrag::press(root, &path, at)) {
+                    open.bar_drag = Some(bar);
+                    return (actions, false);
+                }
+            }
             open.drag = at.and_then(|at| Drag::press(root, at));
             return (actions, false);
+        }
+        // A bar drag takes the pointer where it goes, outside the surface too. It ends at the release, which clicks
+        // nothing, and a `Scroll` that is gone ends it too.
+        if let Some(bar) = open.bar_drag.take() {
+            let released = action == PointerAction::Up;
+            let moved = at.and_then(|at| bar.offset_at(root, at));
+            let alive = moved.is_some();
+            if let Some((ident, offset)) = moved {
+                open.view.set_offset(&ident, offset);
+            }
+            if alive && !released {
+                open.bar_drag = Some(bar);
+            }
+            return (actions, released);
         }
         let (Some(mut drag), Some(at)) = (open.drag.take(), at) else {
             return (actions, false);
@@ -353,6 +436,7 @@ impl<B: SurfaceBackend> RenderSide<B> {
     /// The surface at `index` goes away: its drag is cancelled (ADR 0096). The program drops the call when the node is gone.
     pub(super) fn lose_drag(&mut self, index: usize) {
         let open = &mut self.open[index];
+        open.bar_drag = None;
         let Some(drag) = open.drag.take().filter(|drag| drag.started) else {
             return;
         };
@@ -412,7 +496,9 @@ impl<B: SurfaceBackend> RenderSide<B> {
     }
 
     /// Moves the focus of the open surface at `index` to the next stop, or to the previous one when `back`, as Tab and
-    /// Shift+Tab do (#251). The focus is shown. Returns the path of the focused node after the move.
+    /// Shift+Tab do (#251). The focus is shown, and the `Scroll`s above the new focus scroll it into view (#253, ADR
+    /// 0100, point 8): the innermost one that moved is kept in `answered`. Returns the path of the focused node after
+    /// the move.
     pub(super) fn step_focus(&mut self, index: usize, back: bool) -> Option<String> {
         let focused = self.focused_path(index);
         let root = self.open[index].view.root()?;
@@ -422,24 +508,30 @@ impl<B: SurfaceBackend> RenderSide<B> {
             self.set_focus(index, Some(ident));
             self.set_focus_shown(index, true);
         }
+        if let Some(path) = &moved {
+            let scrolled = self.open[index].view.scroll_into_view(path);
+            self.open[index].answered = scrolled.first().cloned();
+        }
         moved.or(focused)
     }
 
     /// Delivers `press` to the open surface at `index` (#115, #118): it starts at the focused node, or at the root when none
     /// is focused, and bubbles to the root over the nodes that have an `on_key`. Leaving nodes are skipped. An `Escape` that
-    /// none of them takes dismisses the surface, if it can be dismissed; the program decides that. Tab moves the focus when no
-    /// `on_key` takes it, and Enter or Space clicks the focused stop (#251): when the program has to say whether it took the
-    /// key, the press is sent and waits, and the keys behind it wait too.
+    /// none of them takes dismisses the surface, if it can be dismissed; the program decides that. Tab moves the focus
+    /// when no `on_key` takes it, and Enter or Space clicks the focused stop (#251). An arrow, Page Up or Down, Home or
+    /// End scrolls the `Scroll` that takes it when no `on_key` does (#253). When the program has to say whether it took
+    /// the key, the press is sent and waits, and the keys behind it wait too.
     pub(super) fn key(&mut self, index: usize, press: KeyPress) -> Result<InputDone, String> {
-        // A repeat is dropped while the program has not answered an earlier repeat or a Tab: a busy handler gets no flood
-        // afterwards. A press is never dropped; it waits behind a pending Tab.
-        if press.repeat && (self.open[index].repeating.is_some() || self.open[index].tab.is_some()) {
+        // A repeat is dropped while the program has not answered an earlier repeat or a key: a busy handler gets no
+        // flood afterwards. A press is never dropped; it waits behind a pending key.
+        if press.repeat && (self.open[index].repeating.is_some() || self.open[index].pending.is_some()) {
             return Ok(InputDone { focused: self.focused_path(index), ..InputDone::default() });
         }
-        if self.open[index].tab.is_some() {
+        if self.open[index].pending.is_some() {
             self.open[index].waiting.push_back(press);
             return Ok(InputDone { focused: self.focused_path(index), ..InputDone::default() });
         }
+        self.open[index].answered = None;
         let focused = self.focused_path(index);
         let open = &self.open[index];
         let root = open.view.root().ok_or(NO_FRAME)?;
@@ -456,7 +548,8 @@ impl<B: SurfaceBackend> RenderSide<B> {
         let back = press.name == "ISO_Left_Tab" || press.shift;
         if tab && nodes.is_empty() {
             let focused = self.step_focus(index, back);
-            return Ok(InputDone { focused, ..InputDone::default() });
+            let scrolled = self.open[index].answered.clone();
+            return Ok(InputDone { focused, ..self.moved_by_scroll(index, scrolled)? });
         }
         // A repeat neither dismisses nor clicks (#251).
         let dismiss =
@@ -467,17 +560,34 @@ impl<B: SurfaceBackend> RenderSide<B> {
                 .filter(|node| !node.exiting && node.data.handlers.stop && node.data.handlers.click)
                 .map(|node| named(node, path))
         });
+        // A key that scrolls, when neither Shift nor Ctrl, Alt or Super is down, and a `Scroll` can take it now (#253).
+        let scroll = (bare && !press.shift).then(|| scroll_key(&press.name)).flatten();
+        let taker = scroll.filter(|key| open.view.scroll_key_taker(focused.as_deref(), *key).is_some());
         let (bar, escapes) = (open.bar, dismiss.is_some());
         let escape = escapes.then(|| open.name.clone());
         if tab {
-            let number = self.send(bar, Action::Key { press, nodes, dismiss: None, click: None, tab: true });
-            self.open[index].tab = Some(PendingTab { number, back });
-            return Ok(InputDone { focused, tab: true, ..InputDone::default() });
+            let number = self.send(bar, Action::Key { press, nodes, dismiss: None, click: None, waits: true });
+            self.open[index].pending = Some(PendingKey { number, default: DefaultKey::Tab { back } });
+            return Ok(InputDone { focused, waits: true, ..InputDone::default() });
+        }
+        if let Some(key) = taker {
+            if nodes.is_empty() {
+                // Nothing is in the way: the scroll happens now, on the render side.
+                let done = self.scroll_by_key(index, key)?;
+                return Ok(InputDone { focused, ..done });
+            }
+            let repeat = press.repeat;
+            let number = self.send(bar, Action::Key { press, nodes, dismiss: None, click: None, waits: true });
+            self.open[index].pending = Some(PendingKey { number, default: DefaultKey::Scroll(key) });
+            if repeat {
+                self.open[index].repeating = Some(number);
+            }
+            return Ok(InputDone { focused, waits: true, ..InputDone::default() });
         }
         let shown = click.is_some();
         if escapes || !nodes.is_empty() || shown {
             let repeat = press.repeat;
-            let number = self.send(bar, Action::Key { press, nodes, dismiss, click, tab: false });
+            let number = self.send(bar, Action::Key { press, nodes, dismiss, click, waits: false });
             if escapes {
                 self.open[index].dismissing = Some(number);
             }
@@ -489,6 +599,14 @@ impl<B: SurfaceBackend> RenderSide<B> {
             self.set_focus_shown(index, true);
         }
         Ok(InputDone { focused, escape, ..InputDone::default() })
+    }
+
+    /// Scrolls the `Scroll` that takes `key` from the focus of the open surface at `index` by the step of the key
+    /// (#253, ADR 0100, point 6), and finds the hover again as a wheel does.
+    pub(super) fn scroll_by_key(&mut self, index: usize, key: ScrollKey) -> Result<InputDone, String> {
+        let focused = self.focused_path(index);
+        let moved = self.open[index].view.scroll_by_key(focused.as_deref(), key);
+        self.moved_by_scroll(index, moved)
     }
 
     /// Asks the window at `index` to close, as the compositor does (ADR 0099): the program runs its `on_close`, and the window

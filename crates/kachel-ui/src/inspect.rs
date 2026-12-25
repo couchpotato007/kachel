@@ -1123,17 +1123,22 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             }
         }
         let (done, delivered) = self.input(surface, Input::Key(press))?;
-        // A Tab that waits for the program (#251): the program answers it now, and the focus is the one after its answer.
-        let focused = if done.tab {
+        // A key that waits for the program (#251, #253): the program answers it now, and the focus and the scroll are
+        // the ones after its answer.
+        let (focused, scrolled) = if done.waits {
             self.settle_and_commit();
             let Answer::Focused(focused) = self.ask(Question::Focused { surface: surface.to_string() }) else {
                 unreachable!("the question asks for the focus");
             };
-            focused
+            let Answer::Scrolled(scrolled) = self.ask(Question::Scrolled { surface: surface.to_string() }) else {
+                unreachable!("the question asks for the scroll");
+            };
+            (focused, scrolled)
         } else {
-            done.focused
+            (done.focused, done.scrolled)
         };
-        let mut reply = json!({"handled_by": delivered.taken_by, "focused": focused});
+        let scrolled = scrolled.map_or(Json::Null, |(node, offset)| json!({"node": node, "offset": offset}));
+        let mut reply = json!({"handled_by": delivered.taken_by, "focused": focused, "scrolled": scrolled});
         if let Some(path) = delivered.clicked {
             reply["clicked"] = json!(path);
         }

@@ -24,8 +24,8 @@ component NoClose()
 end
 
 component BadScroll()
-  -- E0301: `horizontal` is a bool; a child of a Scroll may not be placed, as in a Row (E0330)
-  Scroll { horizontal = 1,
+  -- E0301: `horizontal` is a bool and `bar_width` a length (#253); a child of a Scroll may not be placed, as in a Row (E0330)
+  Scroll { horizontal = 1, bar_width = "x",
     Text { text = "a", place = TopLeft },
   }
 end
