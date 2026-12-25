@@ -192,6 +192,8 @@ pub struct Node {
     /// The node is the focused node of its surface (#115): the last click that reached a node with `on_key` set it.
     /// Set by `mark`, before `layout`.
     pub(crate) focused: bool,
+    /// The focus of the node is shown (#251): for the `focused` block, false until the keyboard moved it. Nothing sets it yet.
+    pub(crate) focus_shown: bool,
     /// The folded style, with the values inherited from the parent (set by `layout`; `None` for a component and an
     /// error).
     pub(crate) folded: Option<style::Folded>,
@@ -242,6 +244,7 @@ impl Node {
             hovered: false,
             pressed: false,
             focused: false,
+            focus_shown: false,
             folded: None,
             animations: Vec::new(),
             ident,
@@ -540,12 +543,13 @@ fn node_json(node: &Node, facts: &Facts) -> Json {
             // `id` (#121) is shown as the node's own `id`, not as a prop. An empty `paint` (M6, ADR 0076) is the
             // default, which
             // is left out, so the scenes of the programs that do not paint stay the same. The
-            // `hover`, `pressed`, `starting` and `exiting` blocks (M6, ADR 0076; #139) are shown under `modifiers`.
+            // `hover`, `focused`, `pressed`, `starting` and `exiting` blocks (M6, ADR 0076; #139; #251) are shown under
+            // `modifiers`.
             let has_id = node_id(node).is_some();
             for (label, value) in fact.props.iter().filter(|(label, value)| {
                 let default_paint =
                     &**label == "paint" && matches!(value.info().ty(), Ty::Array(_)) && value.array_len() == 0;
-                let block = matches!(&**label, "hover" | "pressed" | "starting" | "exiting");
+                let block = matches!(&**label, "hover" | "focused" | "pressed" | "starting" | "exiting");
                 &**label != "style"
                     && &**label != "effect"
                     && !label.starts_with('$')
@@ -574,14 +578,19 @@ fn node_json(node: &Node, facts: &Facts) -> Json {
     // A `starting` block is active while a run of kind `starting` runs on the node, an `exiting` block on a ghost
     // (#139).
     let starting = node.waiting || node.animations.iter().any(|a| a.kind == "starting");
-    let modifiers: Vec<Json> =
-        [("hover", node.hovered), ("pressed", node.pressed), ("starting", starting), ("exiting", node.exiting)]
-            .into_iter()
-            .filter_map(|(kind, active)| {
-                let (_, block) = fact.props.iter().find(|(label, _)| &**label == kind)?;
-                Some(json!({"kind": kind, "active": active, "props": scene_value(block, &fact.images)}))
-            })
-            .collect();
+    let modifiers: Vec<Json> = [
+        ("hover", node.hovered),
+        ("focused", node.focus_shown),
+        ("pressed", node.pressed),
+        ("starting", starting),
+        ("exiting", node.exiting),
+    ]
+    .into_iter()
+    .filter_map(|(kind, active)| {
+        let (_, block) = fact.props.iter().find(|(label, _)| &**label == kind)?;
+        Some(json!({"kind": kind, "active": active, "props": scene_value(block, &fact.images)}))
+    })
+    .collect();
     if !modifiers.is_empty() {
         out["modifiers"] = Json::Array(modifiers);
     }
@@ -592,7 +601,7 @@ fn node_json(node: &Node, facts: &Facts) -> Json {
     if let Some(shown) = &node.effect_shown {
         out["effect"] = paint::effect_json(&shown.file, &shown.args, shown.margin);
     } else {
-        let state = style::State { hovered: node.hovered, pressed: node.pressed, ..style::State::default() };
+        let state = style::State::of(&node);
         if let Some(item) = paint::effect_item(&style::effective_props(&node.data.look, state)) {
             out["effect"] = paint::effect_json(&item.file, &item.args, item.margin);
         }

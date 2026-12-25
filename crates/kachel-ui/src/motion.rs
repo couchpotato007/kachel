@@ -794,11 +794,8 @@ fn node_stack(
     };
     match prev {
         None if block_has_paint(node, ModifierKind::Starting, kind) => {
-            let starting = block_stack(
-                &node.data.look,
-                State { hovered: node.hovered, pressed: node.pressed, starting: true, exiting: false },
-                kind,
-            );
+            let starting =
+                block_stack(&node.data.look, State { starting: true, exiting: false, ..State::of(&node) }, kind);
             let from = StackProp { target: starting, run: None, lifecycle: false, exit: false };
             lifecycle(&from, ModifierKind::Starting)
         }
@@ -814,7 +811,7 @@ fn loads_picture(stack: &[PaintItem]) -> bool {
 
 /// The stack of a node that waits for its picture (ADR 0091): the one of its `starting` block, else its own.
 fn waiting_stack(node: &Node, own: Vec<PaintItem>, kind: StackKind) -> StackProp {
-    let state = State { hovered: node.hovered, pressed: node.pressed, starting: true, exiting: false };
+    let state = State { starting: true, exiting: false, ..State::of(&node) };
     let starting = block_has_paint(node, ModifierKind::Starting, kind);
     let target = if starting { block_stack(&node.data.look, state, kind) } else { own };
     StackProp { target, run: None, lifecycle: false, exit: false }
@@ -963,7 +960,11 @@ fn paint_driver(node: &Node, stack: StackKind) -> Option<Driver> {
         Site::Named(name) if *name == stack.prop() => Some(*d),
         _ => None,
     });
-    for (kind, holds) in [(ModifierKind::Hover, node.hovered), (ModifierKind::Pressed, node.pressed)] {
+    for (kind, holds) in [
+        (ModifierKind::Hover, node.hovered),
+        (ModifierKind::Focused, node.focus_shown),
+        (ModifierKind::Pressed, node.pressed),
+    ] {
         if !holds {
             continue;
         }
@@ -989,7 +990,11 @@ fn effect_arg_drivers(node: &Node) -> Vec<ArgDriver> {
             out.push((0, arg.clone(), *driver));
         }
     }
-    for (kind, holds) in [(ModifierKind::Hover, node.hovered), (ModifierKind::Pressed, node.pressed)] {
+    for (kind, holds) in [
+        (ModifierKind::Hover, node.hovered),
+        (ModifierKind::Focused, node.focus_shown),
+        (ModifierKind::Pressed, node.pressed),
+    ] {
         if !holds {
             continue;
         }
@@ -1023,7 +1028,11 @@ fn paint_arg_drivers(node: &Node) -> Vec<ArgDriver> {
             put(&mut out, *layer, arg, *driver);
         }
     }
-    for (kind, holds) in [(ModifierKind::Hover, node.hovered), (ModifierKind::Pressed, node.pressed)] {
+    for (kind, holds) in [
+        (ModifierKind::Hover, node.hovered),
+        (ModifierKind::Focused, node.focus_shown),
+        (ModifierKind::Pressed, node.pressed),
+    ] {
         if !holds {
             continue;
         }
@@ -1593,12 +1602,12 @@ fn ghost_of(
     last_stack: Option<&StackProp>,
     last_effect: Option<&StackProp>,
 ) -> Option<Ghost> {
-    let state = State { hovered: false, pressed: false, starting: false, exiting: true };
+    let state = State { hovered: false, focused: false, pressed: false, starting: false, exiting: true };
     // A component has no style: the element its body builds is the one that glides out (a component's `if` branch).
     let exiting = style::of_state(element_root(&last.node), last.inherit, state)?;
     // The opacity of the node in its normal state: an `exiting` style that does not change it leaves it to the fade
     // below.
-    let normal = State { hovered: last.node.hovered, pressed: last.node.pressed, starting: false, exiting: false };
+    let normal = State { starting: false, exiting: false, ..State::of(&last.node) };
     let normal_opacity =
         style::of_state(element_root(&last.node), last.inherit, normal).and_then(|f| Field::Opacity.get(&f.computed));
     // The `exiting` driver of every field (M6-08), computed before the node is moved. A ghost is only recorded for a
@@ -1616,7 +1625,7 @@ fn ghost_of(
         let root = element_root(&last.node);
         let target = block_stack(
             &root.data.look,
-            State { hovered: false, pressed: false, starting: false, exiting: true },
+            State { hovered: false, focused: false, pressed: false, starting: false, exiting: true },
             StackKind::Paint,
         );
         let from = last_stack.cloned().unwrap_or_else(|| StackProp {
@@ -1632,7 +1641,7 @@ fn ghost_of(
     });
     // The `exiting` effect (#174) runs as the paint stack does: from the effect the node showed, under its `exiting`
     // driver.
-    let exiting_state = State { hovered: false, pressed: false, starting: false, exiting: true };
+    let exiting_state = State { hovered: false, focused: false, pressed: false, starting: false, exiting: true };
     let effect_margin =
         paint::effect_margin(&style::effective_props(&element_root(&last.node).data.look, exiting_state));
     let effect = block_has_paint(element_root(&last.node), ModifierKind::Exiting, StackKind::Effect).then(|| {
@@ -1831,7 +1840,11 @@ fn field_drivers(node: &Node) -> Vec<(Field, Driver)> {
             }
         }
     }
-    for (kind, holds) in [(ModifierKind::Hover, node.hovered), (ModifierKind::Pressed, node.pressed)] {
+    for (kind, holds) in [
+        (ModifierKind::Hover, node.hovered),
+        (ModifierKind::Focused, node.focus_shown),
+        (ModifierKind::Pressed, node.pressed),
+    ] {
         if !holds {
             continue;
         }
@@ -1891,7 +1904,7 @@ fn visit(
     let own_surface = node.data.kind.is_own_surface() && !is_root;
     // The values a node glides in from (#112): its style folded in the `starting` state, on its first frame only.
     let from_values: Option<Computed> = if first_sight && node_has_modifier(node, Some(ModifierKind::Starting)) {
-        let state = State { hovered: node.hovered, pressed: node.pressed, starting: true, exiting: false };
+        let state = State { starting: true, exiting: false, ..State::of(&node) };
         style::of_state(node, parent_inherit, state).map(|folded| folded.computed)
     } else {
         None
@@ -1916,7 +1929,7 @@ fn visit(
     let effect_key = effect_ident(&ident);
     let effect_args = effect_arg_drivers(node);
     let effect = node.folded.is_some().then(|| {
-        let state = State { hovered: node.hovered, pressed: node.pressed, ..State::default() };
+        let state = State::of(&node);
         let target = paint::effect_stack(&style::effective_props(&node.data.look, state));
         if waits {
             return waiting_stack(node, target, StackKind::Effect);
@@ -1935,7 +1948,7 @@ fn visit(
             node.paint_shown = Some(stack.target.iter().map(|item| (item.clone(), 1.0)).collect());
         }
         if block_has_paint(node, ModifierKind::Starting, StackKind::Effect) {
-            let state = State { hovered: node.hovered, pressed: node.pressed, starting: true, exiting: false };
+            let state = State { starting: true, exiting: false, ..State::of(&node) };
             node.effect_shown = paint::effect_item(&style::effective_props(&node.data.look, state)).cloned();
         }
     }
@@ -2075,7 +2088,7 @@ fn effect_shown(run: &StackRun, now: i64, margin: f32) -> Option<EffectItem> {
 
 /// The margin of the effect a node's state holds (#174), 0 when it has none.
 fn node_effect_margin(node: &Node) -> f32 {
-    let state = State { hovered: node.hovered, pressed: node.pressed, ..State::default() };
+    let state = State::of(&node);
     paint::effect_margin(&style::effective_props(&node.data.look, state))
 }
 

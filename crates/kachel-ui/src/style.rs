@@ -11,6 +11,8 @@ use crate::{Align, Kind, Node};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ModifierKind {
     Hover,
+    /// The `focused` block: the node has the focus and the focus is shown (#251, ADR 0101).
+    Focused,
     Pressed,
     /// The values an element glides from when it appears (#112): applied only in the fold of a first frame (`State::starting`).
     Starting,
@@ -22,11 +24,27 @@ pub enum ModifierKind {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct State {
     pub hovered: bool,
+    /// The node has the focus and the focus is shown (`focused` block, #251).
+    pub focused: bool,
     pub pressed: bool,
     /// The first frame of a node that appears: its `starting` values are folded in (#112, ADR 0069).
     pub starting: bool,
     /// A ghost that leaves: its `exiting` values are folded in (#112, ADR 0069).
     pub exiting: bool,
+}
+
+impl State {
+    /// The state of a drawn node: its hover, its focus (shown) and its press. Starting and exiting are not part of it: a
+    /// caller sets them with `..State::of(node)` where they hold.
+    pub fn of(node: &Node) -> State {
+        State {
+            hovered: node.hovered,
+            focused: node.focus_shown,
+            pressed: node.pressed,
+            starting: false,
+            exiting: false,
+        }
+    }
 }
 
 /// Where a child of a `Box` is placed out of the flow (M6-02, `place`): one of nine places of the Box's content box, in the
@@ -318,6 +336,7 @@ pub fn effective_props(look: &Look, state: State) -> Cow<'_, [(&'static str, Pla
     let mut laid: Option<Vec<(&'static str, Plain)>> = None;
     for (kind, active) in [
         (ModifierKind::Hover, state.hovered),
+        (ModifierKind::Focused, state.focused),
         (ModifierKind::Pressed, state.pressed),
         (ModifierKind::Starting, state.starting),
         (ModifierKind::Exiting, state.exiting),
@@ -495,7 +514,7 @@ fn start(kind: &Kind, props: &[(&'static str, Plain)]) -> Option<Computed> {
 
 /// The folded style of a built-in element under `parent`, or `None` for a component and an error node, which have none.
 pub fn of(node: &Node, parent: Inherit) -> Option<Folded> {
-    let state = State { hovered: node.hovered, pressed: node.pressed, starting: false, exiting: false };
+    let state = State { starting: false, exiting: false, ..State::of(&node) };
     of_state(node, parent, state)
 }
 
@@ -679,6 +698,24 @@ mod effective_tests {
         ];
         assert_eq!(padding_of(&effective_props(&Look::of(&props, &Default::default()), state(true, true))), Some(8.0));
         assert_eq!(padding_of(&effective_props(&Look::of(&props, &Default::default()), state(true, false))), Some(6.0));
+    }
+
+    /// `focused` lays its values over `hover`, and `pressed` over `focused` (order: hover, focused, pressed, starting,
+    /// exiting).
+    #[test]
+    fn focused_wins_over_hover_and_pressed_over_focused() {
+        let props: Vec<(Rc<str>, Owned)> = vec![
+            ("hover".into(), block(&[("padding", 6.0)])),
+            ("focused".into(), block(&[("padding", 7.0)])),
+            ("pressed".into(), block(&[("padding", 8.0)])),
+        ];
+        let look = Look::of(&props, &Default::default());
+        let hovered_focused = State { hovered: true, focused: true, ..State::default() };
+        assert_eq!(padding_of(&effective_props(&look, hovered_focused)), Some(7.0), "focused wins over hover");
+        let focused = State { focused: true, ..State::default() };
+        assert_eq!(padding_of(&effective_props(&look, focused)), Some(7.0));
+        let all = State { hovered: true, focused: true, pressed: true, ..State::default() };
+        assert_eq!(padding_of(&effective_props(&look, all)), Some(8.0), "pressed wins over focused");
     }
 
     /// A field the node does not have is pushed; a node without an active block borrows its props.
