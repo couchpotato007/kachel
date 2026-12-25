@@ -733,8 +733,10 @@ mod tests {
             "block",
             &body("    hover = {opacity = 0.5, @},"),
             &["padding"],
-            &["opacity", "on_click", "hover", "Text", "if"],
+            &["opacity", "on_click", "on_drag", "hover", "Text", "if"],
         );
+        // `on_drag` is a handler of the elements that take one, offered next to `on_click` (ADR 0096).
+        check("handlers", "component Bar()\n  Box { @ }\nend\n", &["on_click", "on_drag"], &[]);
         check("not_closed", "component Bar()\n  Row { gap = 4px, @\nend\n\nfn f()\nend\n", &["justify"], &["gap"]);
         // `Text` has no children, and its text is required.
         assert_eq!(first("text", "component Bar()\n  Text { @ }\nend\n")[0], "text: string");

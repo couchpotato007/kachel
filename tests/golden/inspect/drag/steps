@@ -1,0 +1,59 @@
+# Band 0: the press on the box, and its way from the press: 3 px is nothing, 4 px starts the drag. The way of the next move is from
+# the press, although the box moved with `translate_x`. A move to the same point makes no call. The release ends the drag.
+a_move: inspect --socket {socket} pointer surface=bar-HEADLESS-1 x=50 y=30 action=move
+a_down: inspect --socket {socket} pointer surface=bar-HEADLESS-1 action=down
+a_3: inspect --socket {socket} pointer surface=bar-HEADLESS-1 x=53 y=30 action=move
+a_4: inspect --socket {socket} pointer surface=bar-HEADLESS-1 x=54 y=30 action=move
+a_record: inspect --socket {socket} --json record do=pointer surface=bar-HEADLESS-1 x=70 y=30 action=move frames=3 png=false
+a_same: inspect --socket {socket} pointer surface=bar-HEADLESS-1 x=70 y=30 action=move
+a_up: inspect --socket {socket} pointer surface=bar-HEADLESS-1 x=70 y=30 action=up
+a_settle: advance 1000ms
+a_tree: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+# Band 1: a press and a release 3 px away is a click of the box; the drag never starts.
+b_move: inspect --socket {socket} pointer surface=bar-HEADLESS-1 x=50 y=90 action=move
+b_down: inspect --socket {socket} pointer surface=bar-HEADLESS-1 action=down
+b_3: inspect --socket {socket} pointer surface=bar-HEADLESS-1 x=53 y=90 action=move
+b_up: inspect --socket {socket} pointer surface=bar-HEADLESS-1 x=53 y=90 action=up
+# Band 2: a press and a release 50 px away with no move between: a start and an end, and no click.
+c_move: inspect --socket {socket} pointer surface=bar-HEADLESS-1 x=50 y=150 action=move
+c_down: inspect --socket {socket} pointer surface=bar-HEADLESS-1 action=down
+c_up: inspect --socket {socket} pointer surface=bar-HEADLESS-1 x=100 y=150 action=up
+# Band 3: the button clicks below 4 px; above it the row is dragged and the button is not clicked; the inner box gets its own drag.
+d1_move: inspect --socket {socket} pointer surface=bar-HEADLESS-1 x=40 y=210 action=move
+d1_down: inspect --socket {socket} pointer surface=bar-HEADLESS-1 action=down
+d1_3: inspect --socket {socket} pointer surface=bar-HEADLESS-1 x=40 y=213 action=move
+d1_up: inspect --socket {socket} pointer surface=bar-HEADLESS-1 x=40 y=213 action=up
+d2_move: inspect --socket {socket} pointer surface=bar-HEADLESS-1 x=40 y=210 action=move
+d2_down: inspect --socket {socket} pointer surface=bar-HEADLESS-1 action=down
+d2_10: inspect --socket {socket} pointer surface=bar-HEADLESS-1 x=40 y=220 action=move
+d2_up: inspect --socket {socket} pointer surface=bar-HEADLESS-1 x=40 y=220 action=up
+d3_move: inspect --socket {socket} pointer surface=bar-HEADLESS-1 x=120 y=210 action=move
+d3_down: inspect --socket {socket} pointer surface=bar-HEADLESS-1 action=down
+d3_10: inspect --socket {socket} pointer surface=bar-HEADLESS-1 x=120 y=220 action=move
+d3_up: inspect --socket {socket} pointer surface=bar-HEADLESS-1 x=120 y=220 action=up
+# Band 4: the drag goes on outside the box and below the surface's top edge (negative y); the leave cancels it, and a later move calls nothing.
+e_move: inspect --socket {socket} pointer surface=bar-HEADLESS-1 x=50 y=270 action=move
+e_down: inspect --socket {socket} pointer surface=bar-HEADLESS-1 action=down
+e_30: inspect --socket {socket} pointer surface=bar-HEADLESS-1 x=50 y=300 action=move
+e_neg: inspect --socket {socket} pointer surface=bar-HEADLESS-1 x=50 y=-20 action=move
+e_leave: inspect --socket {socket} pointer surface=bar-HEADLESS-1 action=leave
+e_after: inspect --socket {socket} pointer surface=bar-HEADLESS-1 x=50 y=300 action=move
+# Band 5: the box removes itself at a way of 20 px: no call comes after that, and the release neither clicks nor ends.
+f_move: inspect --socket {socket} pointer surface=bar-HEADLESS-1 x=50 y=330 action=move
+f_down: inspect --socket {socket} pointer surface=bar-HEADLESS-1 action=down
+f_20: inspect --socket {socket} pointer surface=bar-HEADLESS-1 x=70 y=330 action=move
+f_later: inspect --socket {socket} pointer surface=bar-HEADLESS-1 x=80 y=330 action=move
+f_up: inspect --socket {socket} pointer surface=bar-HEADLESS-1 x=80 y=330 action=up
+# The popup: a timer closes it 100 ms after the start of its drag. The release then comes on the bar and does nothing.
+g_move: inspect --socket {socket} pointer surface=popup-1 x=20 y=20 action=move
+g_down: inspect --socket {socket} pointer surface=popup-1 action=down
+g_10: inspect --socket {socket} pointer surface=popup-1 x=30 y=20 action=move
+g_close: advance 100ms
+g_up: inspect --socket {socket} pointer surface=bar-HEADLESS-1 x=40 y=390 action=up
+# The panel: its margin follows its drag, so it moves (headless it is opened again, with a new name), and the drag goes on.
+h_move: inspect --socket {socket} pointer surface=panel-1 x=20 y=20 action=move
+h_down: inspect --socket {socket} pointer surface=panel-1 action=down
+h_10: inspect --socket {socket} pointer surface=panel-1 x=30 y=20 action=move
+h_25: inspect --socket {socket} pointer surface=panel-2 x=45 y=20 action=move
+h_up: inspect --socket {socket} pointer surface=panel-3 x=45 y=20 action=up
+log: inspect --socket {socket} --json tree

@@ -320,6 +320,11 @@ impl SeatHandler for App {
             if let Some(pointer) = self.pointer.take() {
                 pointer.release();
             }
+            // No leave comes from a pointer that is gone: what is hovered, pressed or dragged is let go (ADR 0096).
+            for bar in &self.bars {
+                let (surface, action) = (bar.id, PointerAction::Leave);
+                self.events.push(BackendEvent::Pointer { surface, action, x: 0.0, y: 0.0 });
+            }
         }
         if capability == Capability::Keyboard {
             if let Some(keyboard) = self.keyboard.take() {

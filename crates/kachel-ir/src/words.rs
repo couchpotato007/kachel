@@ -194,6 +194,24 @@ pub fn function_of(owned: &Owned) -> Option<usize> {
     (func < BUILTIN_BASE).then_some(func as usize)
 }
 
+/// The argument of the handler `on_drag` (ADR 0096): the variant `phase` of the prelude enum `Drag`, the way since the press and
+/// the position in the element at the press, in logical pixels.
+pub fn drag_argument(handler: &Owned, phase: &str, way: (f32, f32), at: (f32, f32)) -> Owned {
+    let Ty::Fn(params, _) = handler.info().ty() else { unreachable!("sema checks that `on_drag` is a function") };
+    let Ty::Record(fields, _) = &params[0] else { unreachable!("sema checks that `on_drag` takes a record") };
+    let (_, ty) = fields.iter().find(|(label, _)| label == "phase").expect("the record of a drag has a phase");
+    let info = rt::type_info(ty);
+    let phase = Owned::new(rt::build::variant(info, rt::build::tag_of(info, phase), Vec::new(), &[]), info);
+    let length = |px: f32| Owned::new(vec![f64::from(px).to_bits()], rt::type_info(&Ty::Length));
+    owned_record(vec![
+        (Rc::from("dx"), length(way.0)),
+        (Rc::from("dy"), length(way.1)),
+        (Rc::from("phase"), phase),
+        (Rc::from("x"), length(at.0)),
+        (Rc::from("y"), length(at.1)),
+    ])
+}
+
 /// The argument of the handler `on_load` (ADR 0091): the outcome as the `Result[(), string]` that it takes.
 pub fn load_argument(handler: &Owned, outcome: Result<(), String>) -> Owned {
     let Ty::Fn(params, _) = handler.info().ty() else { unreachable!("sema checks that `on_load` is a function") };

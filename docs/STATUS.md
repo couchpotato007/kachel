@@ -170,7 +170,8 @@ strictly one after another.
 149 to 162 ms).
 #235 done: `niri.monitors` lists the connected monitors, also those that are off; the fake niri plugs and unplugs them. Open: the
 check on niri of which changes are not noticed (ADR 0094).
-#236 done: `niri.change_monitor` changes a monitor; the fake niri applies the change and places the monitors as niri does. Next: #237.
+#236 done: `niri.change_monitor` changes a monitor; the fake niri applies the change and places the monitors as niri does.
+#237 done: `on_drag` on every element, driven headless with `pointer` (ADR 0096). Open: the check on the display of the user. Next: #238.
 
 ## M1 and M2 done
 M2 "First bar" (spec issue #16, tickets #17–#32) is done and merged into `main` (PR #33, integration branch `m2-first-bar`;

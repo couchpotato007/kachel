@@ -21,6 +21,18 @@ pointer. A slider (volume, M12) needs the same.
 - When the element or its surface goes away, or the pointer is lost, the drag is cancelled. An element that is gone gets no call.
 - The inspector needs no new method: `pointer` with `down`, `move` and `up` drives a drag.
 
+### Settled in #237
+- The argument is `{phase, dx, dy, x, y}`: `phase` is the prelude enum `Drag` (`DragStart`, `DragMove`, `DragEnd`, `DragCancel`; `Start` and
+  `End` belong to `Align`), `dx` and `dy` are the way since the press, `x` and `y` the place of the press in the element, all `Length`.
+- `DragStart` already carries the way that started the drag. A release far from the press without a move between is a start and an end.
+- `on_drag` does not change which element a click belongs to: a button inside a draggable row is clicked below 4 px, and above it the row
+  is dragged and nothing is clicked. A drag also leaves the keyboard focus where it is.
+- Waiting moves are joined by the program when it takes the messages of the render side, so a busy handler costs one more call at most.
+- The way is measured on the surface. A popup that is opened again elsewhere cancels the drag; a panel that is moved keeps it, but its
+  own movement then counts into the way, so a panel that is dragged by itself is not supported.
+- The reply of `pointer` has `dragged` with the path and the last phase, only when the action caused one.
+- A pointer that is unplugged lets go of what it hovered, pressed or dragged; before, it stayed.
+
 ## Alternatives
 - Raw events for press, move and release: every program would write the threshold and the capture again.
 - Moving the element on the render side without the program: smooth while a handler is busy, but snapping could not be program code.

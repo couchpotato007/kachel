@@ -9,8 +9,8 @@ use std::path::{Component, Path, PathBuf};
 use std::rc::Rc;
 
 use kachel_ir::{
-    load_argument, owned_bool, owned_record, owned_str, FileEvent, FnId, Owned, Panic, Program, Runtime, SurfaceEvent,
-    SurfaceRequest, ROOT_OWNER,
+    drag_argument, load_argument, owned_bool, owned_record, owned_str, FileEvent, FnId, Owned, Panic, Program, Runtime,
+    SurfaceEvent, SurfaceRequest, ROOT_OWNER,
 };
 use kachel_render::{Frame, RenderError};
 use serde_json::{json, Value as Json};
@@ -20,7 +20,8 @@ use crate::facts::Facts;
 use crate::inspect::{CarriedWait, Inspector};
 use crate::link::{Render, RenderSettings};
 use crate::message::{
-    Action, Answer, BarChange, BarId, Commit, Event, KeyPress, NodeRef, Question, Shown, ToProgram, ToRender,
+    join_moves, Action, Answer, BarChange, BarId, Commit, Event, KeyPress, NodeRef, Question, Shown, ToProgram,
+    ToRender,
 };
 use crate::motion::FRAME_MS;
 use crate::reload::{Carry, Check, Reload, QUIET_MS};
@@ -580,6 +581,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
     pub(crate) fn receive(&mut self) {
         let mut messages = std::mem::take(&mut self.later);
         messages.extend(self.render.take(self.generation));
+        join_moves(&mut messages);
         for message in messages {
             self.handle(message);
         }
@@ -655,21 +657,24 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         self.handled = number;
         let mut delivered = Delivered::default();
         match action {
-            Action::Click(node) => drop(self.run_prop(bar, &node, "on_click", Vec::new)?),
+            Action::Click(node) => drop(self.run_prop(bar, &node, "on_click", |_| Vec::new())?),
             Action::Hover { node, entered } => {
-                self.run_prop(bar, &node, "on_hover", || vec![owned_bool(entered)])?;
+                self.run_prop(bar, &node, "on_hover", |_| vec![owned_bool(entered)])?;
             }
-            Action::Dismiss(node) => drop(self.run_prop(bar, &node, "on_dismiss", Vec::new)?),
+            Action::Drag { node, phase, way, at } => {
+                self.run_prop(bar, &node, "on_drag", |handler| vec![drag_argument(handler, phase.variant(), way, at)])?;
+            }
+            Action::Dismiss(node) => drop(self.run_prop(bar, &node, "on_dismiss", |_| Vec::new())?),
             Action::Key { press, nodes, dismiss } => {
                 for node in nodes {
-                    let taken = self.run_prop(bar, &node, "on_key", || vec![key_record(&press)])?;
+                    let taken = self.run_prop(bar, &node, "on_key", |_| vec![key_record(&press)])?;
                     if taken.is_some_and(|taken| taken.words()[0] != 0) {
                         delivered.taken_by = Some(node.path);
                         return Ok(delivered);
                     }
                 }
                 if let Some(node) = dismiss {
-                    delivered.escaped = self.run_prop(bar, &node, "on_dismiss", Vec::new)?.is_some();
+                    delivered.escaped = self.run_prop(bar, &node, "on_dismiss", |_| Vec::new())?.is_some();
                 }
             }
         }
@@ -683,13 +688,16 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         bar: BarId,
         node: &NodeRef,
         label: &str,
-        args: impl FnOnce() -> Vec<Owned>,
+        args: impl FnOnce(&Owned) -> Vec<Owned>,
     ) -> Result<Option<Owned>, Panic> {
         if !self.tree.lives(node.birth) {
             return Ok(None);
         }
         match self.facts.get(&bar).and_then(|facts| facts.handler(&node.ident, label)) {
-            Some(value) => self.run_closure(&value, args()).map(Some),
+            Some(value) => {
+                let args = args(&value);
+                self.run_closure(&value, args).map(Some)
+            }
             None => Ok(None),
         }
     }

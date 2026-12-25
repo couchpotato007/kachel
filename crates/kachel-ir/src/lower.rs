@@ -1583,6 +1583,11 @@ impl<'a> Lowerer<'a> {
                     PropTy::Handler => Ty::Fn(Vec::new(), Box::new(Ty::Unit)),
                     PropTy::KeyHandler => Ty::Fn(vec![elements::key_record_ty()], Box::new(Ty::Bool)),
                     PropTy::HoverHandler => Ty::Fn(vec![Ty::Bool], Box::new(Ty::Unit)),
+                    PropTy::DragHandler => {
+                        let (_, global) = self.enums.prelude_enum("Drag");
+                        let phase = Ty::Enum { id: global, name: "Drag".into(), args: Vec::new() };
+                        Ty::Fn(vec![elements::drag_record_ty(phase)], Box::new(Ty::Unit))
+                    }
                     PropTy::LoadHandler => {
                         let (_, global) = self.enums.prelude_enum("Result");
                         let result = Ty::Enum { id: global, name: "Result".into(), args: vec![Ty::Unit, Ty::Str] };

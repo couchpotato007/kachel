@@ -40,3 +40,8 @@ component HoverLoad()
   -- E0334: `on_load` is a handler, and handlers are not allowed in `hover`
   Box { hover = { on_load = fn(r) end } }
 end
+
+component HoverDrag()
+  -- E0334: `on_drag` is a handler, and handlers are not allowed in `hover`
+  Box { hover = { on_drag = fn(d) end } }
+end

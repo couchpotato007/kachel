@@ -41,6 +41,8 @@ const SHELL: &str = "import \"kachel/shell\"
 component Bar({output})
   state clicks = 0
   state hot = false
+  -- The last phase of a drag on the text `drag`, with its way in y (ADR 0096).
+  state drag = \"\"
   Row { paint = [Fill(#000000)], gap = 6px,
     Text { text = \"{output} {clicks}\", size = 16px },
     Text {
@@ -51,6 +53,11 @@ component Bar({output})
       on_hover = fn(h) hot = h end,
       padding = 4px, radius = 4px, color = #ffffff, paint = [Fill(#333333)],
       hover = { paint = [Fill(#4c566a)] }, pressed = { paint = [Fill(#64748b)] },
+    },
+    Text {
+      text = \"drag\",
+      on_drag = fn(d) drag = \"{d.phase} {d.dy}\" end,
+      padding = 4px, paint = [Fill(#333333)],
     },
   }
 end
@@ -622,6 +629,20 @@ fn bars_on_each_output(backend: &str) {
     wait_for("the on_hover of the button to be called with false", || hot_state(&socket) == Some(false));
     assert_eq!(surfaces(&socket)["bar-HEADLESS-1"]["root"]["hovered"], false, "the bar itself is not hovered either");
 
+    // A drag on the text `drag` (ADR 0096): a press on it, a move out of the bar to the middle of the output, and a
+    // release. The release ends the drag, and its way is the way from the press: the bar is at the top, so it is in y.
+    let tree = surfaces(&socket);
+    let (press_x, press_y) =
+        drag_text_centre(&tree["bar-HEADLESS-1"]["root"], "drag").expect("the bar has the text of the drag");
+    pointer.move_to(press_x, press_y, OUTPUT_SIZE);
+    sleep(Duration::from_millis(300));
+    pointer.press();
+    pointer.move_to(400, 300, OUTPUT_SIZE);
+    pointer.release();
+    wait_for("the drag to end", || bar_state(&socket, "drag").is_some_and(|state| state.starts_with("DragEnd")));
+    let state = bar_state(&socket, "drag").expect("the state of the bar");
+    assert!(state.contains(&(300 - press_y).to_string()), "the way of the drag end is in y from the press: {state}");
+
     // A created output gets a bar; unplugging it closes the bar and leaves the other one (SPEC 10.6).
     sway.msg(&["create_output"]);
     wait_for("the bar of HEADLESS-2 to open", || {
@@ -884,6 +905,17 @@ fn bar_button_centre(socket: &Path, index: usize) -> (u32, u32) {
     let x = button["bounds"]["x"].as_f64().expect("x") + button["bounds"]["w"].as_f64().expect("w") / 2.0;
     let y = button["bounds"]["y"].as_f64().expect("y") + button["bounds"]["h"].as_f64().expect("h") / 2.0;
     (x as u32, y as u32)
+}
+
+/// The centre, in output coordinates, of the first text `text` in the scene `node`, depth first.
+fn drag_text_centre(node: &Json, text: &str) -> Option<(u32, u32)> {
+    if node["type"] == "Text" && node["props"]["text"] == text {
+        let bounds = &node["bounds"];
+        let x = bounds["x"].as_f64()? + bounds["w"].as_f64()? / 2.0;
+        let y = bounds["y"].as_f64()? + bounds["h"].as_f64()? / 2.0;
+        return Some((x as u32, y as u32));
+    }
+    node["children"].as_array()?.iter().find_map(|child| drag_text_centre(child, text))
 }
 
 /// A click at `at` on the output: a move, a pause for the enter, then press and release.

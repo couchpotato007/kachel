@@ -200,6 +200,8 @@ pub(crate) struct Open {
     /// The number of the event that asked the program to dismiss the surface, until a commit names it as handled: until then
     /// the surface is not dismissed again.
     dismissing: Option<u64>,
+    /// The press on a node with an `on_drag`, until the button is released (ADR 0096).
+    drag: Option<input::Drag>,
 }
 
 impl Open {
@@ -219,7 +221,20 @@ impl Open {
         frames: u64,
         view: RenderTree,
     ) -> Open {
-        Open { bar, id, desc, kind, name, origin, frames, frame: None, view, must_present: false, dismissing: None }
+        Open {
+            bar,
+            id,
+            desc,
+            kind,
+            name,
+            origin,
+            frames,
+            frame: None,
+            view,
+            must_present: false,
+            dismissing: None,
+            drag: None,
+        }
     }
 }
 
@@ -695,8 +710,22 @@ impl<B: SurfaceBackend> RenderSide<B> {
                         } else {
                             let blank = self.new_view();
                             reopened = Some(std::mem::replace(&mut self.open[at].view, blank).reopened());
+                            // A panel is moved in place on a display, so its drag goes on where it is opened again too.
+                            let drag = if resizable { self.open[at].drag.take() } else { None };
                             self.close_popup(id);
-                            self.open_child(parent, &desc, &request.ident, position, (width, height), origin, shown)
+                            let index = self.open_child(
+                                parent,
+                                &desc,
+                                &request.ident,
+                                position,
+                                (width, height),
+                                origin,
+                                shown,
+                            );
+                            if let Some(index) = index {
+                                self.open[index].drag = drag;
+                            }
+                            index
                         }
                     }
                 }
@@ -1024,6 +1053,7 @@ impl<B: SurfaceBackend> RenderSide<B> {
         self.remove_popups(id);
         self.compositor_dismissed.retain(|dismissed| *dismissed != id);
         if let Some(at) = self.open.iter().position(|open| open.id == id) {
+            self.lose_drag(at);
             let open = self.open.remove(at);
             self.backend.close(open.id);
             self.backend.free_layers();
