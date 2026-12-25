@@ -280,6 +280,32 @@ pub(crate) struct Scrolled {
     pub(crate) content: f32,
 }
 
+/// The bar of a `Scroll` in logical pixels, before the transforms of the node (ADR 0100, #253): a thumb of `width` at
+/// the end edge of the box (the bottom edge when `horizontal`), 2 px in from the edges. The track is the box less 2 px
+/// at each end; the thumb is `visible / content` of it, at least 24 px and at most the track, and its place moves from
+/// the start to the end with the offset. `None` when the content does not go beyond the box by more than 0.5 px, when
+/// `width` is 0, or when the box has no track.
+pub(crate) fn bar_rect(bounds: Bounds, scroll: Scrolled, horizontal: bool, width: f32) -> Option<Bounds> {
+    const INSET: f32 = 2.0;
+    const MIN_THUMB: f32 = 24.0;
+    let Scrolled { offset, visible, content } = scroll;
+    let extra = content - visible;
+    if width <= 0.0 || extra <= 0.5 {
+        return None;
+    }
+    let track = (visible - 2.0 * INSET).max(0.0);
+    if track <= 0.0 {
+        return None;
+    }
+    let thumb = (track * visible / content).max(MIN_THUMB).min(track);
+    let place = (track - thumb) * offset.clamp(0.0, extra) / extra;
+    Some(if horizontal {
+        Bounds { x: bounds.x + INSET + place, y: bounds.y + bounds.h - INSET - width, w: thumb, h: width }
+    } else {
+        Bounds { x: bounds.x + bounds.w - INSET - width, y: bounds.y + INSET + place, w: width, h: thumb }
+    })
+}
+
 /// Which handler props a node has (ADR 0078, #117, #115, #125): each flag is true when the prop is there and is a
 /// function.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -658,9 +684,13 @@ fn node_json(node: &Node, facts: &Facts) -> Json {
     if let Some(scroll) = &node.scroll {
         let axis = if matches!(node.data.kind, Kind::Scroll { horizontal: true }) { "horizontal" } else { "vertical" };
         let object = out.as_object_mut().expect("the node is an object");
+        // The bar: its thumb in the coordinates of `painted`, or null when there is none (ADR 0100, #253).
+        let bar = paint_nodes::bar_of(node, &computed(node))
+            .map_or(Json::Null, |bar| json!({"x": bar.x, "y": bar.y, "width": bar.w, "height": bar.h}));
+        let (offset, visible, content) = (scroll.offset, scroll.visible, scroll.content);
         object.insert(
             "scroll".into(),
-            json!({"axis": axis, "offset": scroll.offset, "visible": scroll.visible, "content": scroll.content}),
+            json!({"axis": axis, "offset": offset, "visible": visible, "content": content, "bar": bar}),
         );
     }
     if let Some(folded) = &node.folded {
@@ -727,7 +757,8 @@ fn place_name(place: Place) -> &'static str {
 
 /// The computed values as the scene shows them (ADR 0033): padding and margin as `[top, right, bottom, left]`, the flex
 /// factors, the sizes that are set, the `direction`, `gap`, `justify` and `items` of a flex container (`Row`, `Column`,
-/// `Box`) and the `color` of a text.
+/// `Box`), the `color` of a text, and the `bar_width` and `bar_color` of a `Scroll` when they are set (#253). Unset,
+/// the bar's defaults are applied where it is painted, so they are not in the scene.
 fn computed_json(kind: &Kind, c: &Computed, inherited: &[&str], fonts: &Fonts) -> Json {
     let mut out = Map::new();
     out.insert("padding".into(), json!(c.padding));
@@ -801,6 +832,15 @@ fn computed_json(kind: &Kind, c: &Computed, inherited: &[&str], fonts: &Fonts) -
     }
     if matches!(kind, Kind::Text { .. }) {
         out.insert("color".into(), json!(style::hex(c.color)));
+    }
+    // The bar of a scroll (#253): its width and colour, when the program sets them.
+    if matches!(kind, Kind::Scroll { .. }) {
+        if let Some(width) = c.bar_width {
+            out.insert("bar_width".into(), json!(width));
+        }
+        if let Some(color) = c.bar_color {
+            out.insert("bar_color".into(), json!(style::hex(color)));
+        }
     }
     Json::Object(out)
 }
@@ -1084,5 +1124,60 @@ mod tests {
                 assert!(names.contains(label), "{element:?} reads `{label}`, which its props table lacks");
             }
         }
+    }
+}
+
+/// The bar of a `Scroll` (ADR 0100, #253): its place and length from the extent of the box.
+#[cfg(test)]
+mod scroll_bar_tests {
+    use super::*;
+
+    const BOX: Bounds = Bounds { x: 10.0, y: 20.0, w: 100.0, h: 200.0 };
+
+    fn scroll(offset: f32, visible: f32, content: f32) -> Scrolled {
+        Scrolled { offset, visible, content }
+    }
+
+    /// The bar at the start, the middle and the end of a vertical box: the track is the box less 2 px at each end, the
+    /// thumb is `visible / content` of it, and its place moves with the offset.
+    #[test]
+    fn a_vertical_bar_sits_at_the_start_the_middle_and_the_end() {
+        let start = bar_rect(BOX, scroll(0.0, 200.0, 400.0), false, 4.0);
+        assert_eq!(start, Some(Bounds { x: 104.0, y: 22.0, w: 4.0, h: 98.0 }));
+        let middle = bar_rect(BOX, scroll(100.0, 200.0, 400.0), false, 4.0);
+        assert_eq!(middle, Some(Bounds { x: 104.0, y: 71.0, w: 4.0, h: 98.0 }));
+        let end = bar_rect(BOX, scroll(200.0, 200.0, 400.0), false, 4.0);
+        assert_eq!(end, Some(Bounds { x: 104.0, y: 120.0, w: 4.0, h: 98.0 }));
+    }
+
+    /// The thumb is at least 24 px long, and its end stops at the end of the track when the offset is the largest.
+    #[test]
+    fn the_thumb_is_at_least_24_px_long() {
+        let end = bar_rect(BOX, scroll(1800.0, 200.0, 2000.0), false, 4.0);
+        assert_eq!(end, Some(Bounds { x: 104.0, y: 194.0, w: 4.0, h: 24.0 }));
+    }
+
+    /// A horizontal bar lies along the bottom edge, with the track along the width.
+    #[test]
+    fn a_horizontal_bar_lies_along_the_bottom_edge() {
+        let start = bar_rect(BOX, scroll(0.0, 100.0, 200.0), true, 4.0);
+        assert_eq!(start, Some(Bounds { x: 12.0, y: 214.0, w: 48.0, h: 4.0 }));
+    }
+
+    /// The bar's width is `bar_width`: a wider bar sits further in from the edge.
+    #[test]
+    fn the_width_of_the_bar_is_bar_width() {
+        let wide = bar_rect(BOX, scroll(0.0, 200.0, 400.0), false, 8.0);
+        assert_eq!(wide, Some(Bounds { x: 100.0, y: 22.0, w: 8.0, h: 98.0 }));
+    }
+
+    /// Nothing to scroll (content not more than the box by 0.5 px), a bar of width 0 and a box too small for a track
+    /// give no bar.
+    #[test]
+    fn there_is_no_bar_without_something_to_scroll_or_with_bar_width_0() {
+        assert_eq!(bar_rect(BOX, scroll(0.0, 200.0, 200.0), false, 4.0), None);
+        assert_eq!(bar_rect(BOX, scroll(0.0, 200.0, 200.5), false, 4.0), None);
+        assert_eq!(bar_rect(BOX, scroll(0.0, 200.0, 400.0), false, 0.0), None);
+        assert_eq!(bar_rect(BOX, scroll(0.0, 3.0, 400.0), false, 4.0), None);
     }
 }

@@ -17,6 +17,7 @@ main.kl:23:3: error[E0305]: missing required prop `on_close` of `Window`
   label at 23:3: `on_close` has no default and is not set
   note: the window closes when it is no longer rendered: `on_close` changes the state that shows it, or keeps the window open
 main.kl:28:25: error[E0301]: expected bool, found int
+main.kl:28:40: error[E0301]: expected Length, found string
 main.kl:29:24: error[E0330]: `place` only works on a child of a `Box`
   label at 29:24: the parent is a `Scroll`
   note: a `Scroll` lays its children out in a line; put the child in a `Box` to place it

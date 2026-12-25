@@ -43,5 +43,21 @@ component Scrolls()
       Box { id = "sc_2", width = 100px, height = 30px, paint = [Fill(#ef4444ff)] },
       Box { id = "sc_3", width = 100px, height = 30px, paint = [Fill(#ef4444ff)] },
     },
+
+    -- the bar (#253): three 60px boxes in a 100px scroll, with an 8px bar in #f43f5e. The bar is painted over the content.
+    Scroll { id = "sb", place = TopLeft, x = 290px, y = 130px, width = 100px, height = 100px, bar_width = 8px,
+      bar_color = #f43f5eff, paint = [Fill(#1e293bff)],
+      Box { id = "sb_1", width = 80px, height = 60px, paint = [Fill(#a78bfaff)] },
+      Box { id = "sb_2", width = 80px, height = 60px, paint = [Fill(#a78bfaff)] },
+      Box { id = "sb_3", width = 80px, height = 60px, paint = [Fill(#a78bfaff)] },
+    },
+
+    -- no bar: `bar_width` 0 is no bar, and the content goes beyond the box.
+    Scroll { id = "sn", place = TopLeft, x = 150px, y = 130px, width = 120px, height = 100px, bar_width = 0px,
+      paint = [Fill(#1e293bff)],
+      Box { id = "sn_1", width = 100px, height = 60px, paint = [Fill(#38bdf8ff)] },
+      Box { id = "sn_2", width = 100px, height = 60px, paint = [Fill(#38bdf8ff)] },
+      Box { id = "sn_3", width = 100px, height = 60px, paint = [Fill(#38bdf8ff)] },
+    },
   }
 end

@@ -31,6 +31,7 @@ pub const FRAME_MS: i64 = 16;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Field {
     Color,
+    BarColor,
     Opacity,
     PaddingTop,
     PaddingRight,
@@ -48,6 +49,7 @@ pub enum Field {
     MaxWidth,
     MaxHeight,
     Radius,
+    BarWidth,
     TextSize,
     TranslateX,
     TranslateY,
@@ -56,8 +58,9 @@ pub enum Field {
 
 impl Field {
     /// Every field, the colours first (the order of the animations of a node).
-    pub const ALL: [Field; 22] = [
+    pub const ALL: [Field; 24] = [
         Field::Color,
+        Field::BarColor,
         Field::Opacity,
         Field::PaddingTop,
         Field::PaddingRight,
@@ -75,6 +78,7 @@ impl Field {
         Field::MaxWidth,
         Field::MaxHeight,
         Field::Radius,
+        Field::BarWidth,
         Field::TextSize,
         Field::TranslateX,
         Field::TranslateY,
@@ -85,6 +89,7 @@ impl Field {
     pub fn name(self) -> &'static str {
         match self {
             Field::Color => "color",
+            Field::BarColor => "bar_color",
             Field::Opacity => "opacity",
             Field::PaddingTop => "padding_top",
             Field::PaddingRight => "padding_right",
@@ -102,6 +107,7 @@ impl Field {
             Field::MaxWidth => "max_width",
             Field::MaxHeight => "max_height",
             Field::Radius => "radius",
+            Field::BarWidth => "bar_width",
             Field::TextSize => "text_size",
             Field::TranslateX => "translate_x",
             Field::TranslateY => "translate_y",
@@ -111,13 +117,14 @@ impl Field {
 
     /// Whether the field is a colour (its values are RGBA).
     pub fn is_color(self) -> bool {
-        matches!(self, Field::Color)
+        matches!(self, Field::Color | Field::BarColor)
     }
 
     /// The value the field has in `c`. `None` for an optional length that is not set: such a field is never animated.
     fn get(self, c: &Computed) -> Option<Value> {
         Some(match self {
             Field::Color => Value::Color(c.color),
+            Field::BarColor => return c.bar_color.map(Value::Color),
             Field::Opacity => Value::Length(c.opacity),
             Field::PaddingTop => Value::Length(c.padding[0]),
             Field::PaddingRight => Value::Length(c.padding[1]),
@@ -135,6 +142,7 @@ impl Field {
             Field::MaxWidth => return c.max_width.map(Value::Length),
             Field::MaxHeight => return c.max_height.map(Value::Length),
             Field::Radius => Value::Length(c.radius),
+            Field::BarWidth => return c.bar_width.map(Value::Length),
             Field::TextSize => Value::Length(c.text_size),
             Field::TranslateX => Value::Length(c.translate[0]),
             Field::TranslateY => Value::Length(c.translate[1]),
@@ -147,6 +155,7 @@ impl Field {
     fn set(self, c: &mut Computed, value: Value) {
         match (self, value) {
             (Field::Color, Value::Color(x)) => c.color = x,
+            (Field::BarColor, Value::Color(x)) => c.bar_color = Some(x),
             (Field::Opacity, Value::Length(x)) => c.opacity = x,
             (Field::PaddingTop, Value::Length(x)) => c.padding[0] = x,
             (Field::PaddingRight, Value::Length(x)) => c.padding[1] = x,
@@ -164,6 +173,7 @@ impl Field {
             (Field::MaxWidth, Value::Length(x)) => c.max_width = Some(x),
             (Field::MaxHeight, Value::Length(x)) => c.max_height = Some(x),
             (Field::Radius, Value::Length(x)) => c.radius = x,
+            (Field::BarWidth, Value::Length(x)) => c.bar_width = Some(x),
             (Field::TextSize, Value::Length(x)) => c.text_size = x,
             (Field::TranslateX, Value::Length(x)) => c.translate[0] = x,
             (Field::TranslateY, Value::Length(x)) => c.translate[1] = x,
@@ -2535,6 +2545,47 @@ mod tests {
         assert!((shown.scale - 0.75).abs() < 1e-6, "halfway: {}", shown.scale);
     }
 
+    /// A glide of the bar's width and colour (#253): at 100ms of 200 the width is 6 and the colour the middle of red
+    /// and blue, at 200ms both are the targets and no run is left.
+    #[test]
+    fn a_bar_glide_interpolates_width_and_colour() {
+        let props = || vec![(label("$motion:bar_width"), curve(8, 200)), (label("$motion:bar_color"), curve(8, 200))];
+        let mut c = style::NONE;
+        c.bar_width = Some(4.0);
+        c.bar_color = Some(RED);
+        let mut motion = Motion::default();
+        motion.step(&mut with_computed(c, props()), None, 0);
+        c.bar_width = Some(8.0);
+        c.bar_color = Some(BLUE);
+        let mut n = with_computed(c, props());
+        assert!(motion.step(&mut n, None, 0));
+        let mut n = with_computed(c, props());
+        assert!(motion.step(&mut n, None, 100));
+        let shown = n.folded.as_ref().expect("a built-in node").computed;
+        assert_eq!(shown.bar_width, Some(6.0), "halfway");
+        assert_eq!(shown.bar_color, Some(mix(RED, BLUE, 0.5)), "halfway");
+        let mut n = with_computed(c, props());
+        assert!(!motion.step(&mut n, None, 200), "the glide is over at its end");
+        let shown = n.folded.as_ref().expect("a built-in node").computed;
+        assert_eq!(shown.bar_width, Some(8.0));
+        assert_eq!(shown.bar_color, Some(BLUE));
+        assert!(n.animations.is_empty());
+    }
+
+    /// A bar width that was unset and is now set runs no glide: it shows the new width at once (#253).
+    #[test]
+    fn a_bar_width_set_for_the_first_time_shows_at_once() {
+        let props = || vec![(label("$motion:bar_width"), curve(8, 200))];
+        let mut motion = Motion::default();
+        motion.step(&mut with_computed(style::NONE, props()), None, 0);
+        let mut c = style::NONE;
+        c.bar_width = Some(8.0);
+        let mut n = with_computed(c, props());
+        assert!(!motion.step(&mut n, None, 0), "no run from unset");
+        assert_eq!(n.folded.as_ref().expect("a built-in node").computed.bar_width, Some(8.0));
+        assert!(n.animations.is_empty());
+    }
+
     /// A glide of the padding moves every side, and the run is listed as a tween (#111).
     #[test]
     fn a_glide_of_padding_moves_every_side() {
@@ -2570,7 +2621,7 @@ mod tests {
             field.set(&mut c, value);
             assert_eq!(field.get(&c), Some(value), "{}", field.name());
         }
-        assert_eq!(Field::ALL.len(), 22);
+        assert_eq!(Field::ALL.len(), 24);
         let names: std::collections::HashSet<&str> = Field::ALL.iter().map(|f| f.name()).collect();
         assert_eq!(names.len(), Field::ALL.len(), "the names are unique");
     }
@@ -2580,6 +2631,8 @@ mod tests {
     fn an_unset_optional_length_has_no_value() {
         let c = style::NONE;
         assert_eq!(c.width, None);
+        assert_eq!(Field::BarWidth.get(&c), None, "a bar width that is not set is not animated (#253)");
+        assert_eq!(Field::BarColor.get(&c), None, "a bar colour that is not set is not animated (#253)");
         assert_eq!(Field::Width.get(&c), None);
         assert_eq!(Field::MaxHeight.get(&c), None);
         assert_eq!(Field::Gap.get(&c), Some(Value::Length(0.0)));
