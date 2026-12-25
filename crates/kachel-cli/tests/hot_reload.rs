@@ -26,18 +26,22 @@ const EXAMPLE_BAR: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../
 const EXAMPLE_CALENDAR: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/bar/calendar.kl"));
 /// The picture of the clock's pill (M7-10): the bar paints it with `Image`, so the scratch copy needs it too.
 const EXAMPLE_PILL: &[u8] = include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/bar/pill.png"));
-/// The theme packages of the example bar (M10, ADR 0089): `main.kl` and `bar.kl` import them, so the scratch copy needs
-/// them too.
-const EXAMPLE_THEME: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/bar/theme/theme.kl"));
-const EXAMPLE_CATPPUCCIN: &str =
-    include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/bar/catppuccin/catppuccin.kl"));
-
-/// The theme packages of the example bar, written beside its files (the imports are relative to the project).
+/// Every `.kl` file of the example bar in the scratch directory `dir`: its files import its packages.
 fn write_example_packages(dir: &Path) {
-    fs::create_dir_all(dir.join("theme")).expect("the theme directory is made");
-    fs::write(dir.join("theme").join("theme.kl"), EXAMPLE_THEME).expect("theme.kl is written");
-    fs::create_dir_all(dir.join("catppuccin")).expect("the catppuccin directory is made");
-    fs::write(dir.join("catppuccin").join("catppuccin.kl"), EXAMPLE_CATPPUCCIN).expect("catppuccin.kl is written");
+    copy_sources(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/bar"), dir);
+}
+
+fn copy_sources(from: &Path, to: &Path) {
+    fs::create_dir_all(to).expect("the directory is made");
+    for entry in fs::read_dir(from).expect("the example bar is readable") {
+        let path = entry.expect("an entry of the directory").path();
+        let target = to.join(path.file_name().expect("the entry has a name"));
+        if path.is_dir() {
+            copy_sources(&path, &target);
+        } else if path.extension().is_some_and(|ext| ext == "kl") {
+            fs::copy(&path, &target).expect("the source file is copied");
+        }
+    }
 }
 
 /// A scratch directory of one test on one backend. Its name is short: a Unix socket path has a length limit.
@@ -1534,8 +1538,68 @@ fn no_reload_turns_the_pictures_off(backend: &str) {
     assert_eq!(shell.status()["generation"], 1);
 }
 
+/// The program of a change test: `main` registers a handler that writes `seen` and counts the calls in `calls`, and a bar
+/// that shows both. `tag` names the version, so that the handler of which one ran is in the text.
+fn change_bar(tag: &str) -> String {
+    format!(
+        "import \"kachel/shell\"\n\n\
+         state level = 0\nstate seen = \"none\"\nstate calls = 0\n\n\
+         component Bar()\n  Text {{ text = \"{{seen}} {{calls}}\" }}\nend\n\n\
+         pub fn main()\n  shell.on_change(fn() level end, fn(v)\n    seen = \"{tag} {{v}}\"\n    calls = calls + 1\n  end)\n  \
+         shell.bar({{output = \"HEADLESS-1\", anchor = Top, height = 30px}}, Bar {{}})\nend\n"
+    )
+}
+
+/// The program of a click test: the bar's text is clicked, and the click writes `level`, which `main`'s handler reads.
+fn click_bar() -> String {
+    "import \"kachel/shell\"\n\n\
+     state level = 0\nstate seen = \"none\"\nstate calls = 0\n\n\
+     component Bar()\n  Text { text = \"press {level} {seen} {calls}\", on_click = fn() level = level + 1 end }\nend\n\n\
+     pub fn main()\n  shell.on_change(fn() level end, fn(v)\n    seen = \"{v}\"\n    calls = calls + 1\n  end)\n  \
+     shell.bar({output = \"HEADLESS-1\", anchor = Top, height = 30px}, Bar {})\nend\n"
+        .to_string()
+}
+
+/// A click whose handler writes a state runs the handler of `shell.on_change` once for it, in the same shell (ADR 0098).
+/// After that the shell is idle: the clock moves on and no frame is presented.
+fn a_click_that_writes_a_state_runs_the_change_handler_once(backend: &str) {
+    let dir = scratch("on_change_click", backend);
+    let shell = Shell::start(&dir, &click_bar(), backend);
+    assert_eq!(shell.texts(), vec!["press 0 none 0".to_string()], "no change at the start");
+
+    shell.call("click", json!({"surface": "bar-HEADLESS-1", "x": 2, "y": 2}));
+    shell.wait_for(|| shell.texts() == vec!["press 1 1 1".to_string()], "the handler runs after the first click");
+    shell.call("click", json!({"surface": "bar-HEADLESS-1", "x": 2, "y": 2}));
+    shell.wait_for(|| shell.texts() == vec!["press 2 2 2".to_string()], "the handler runs after the second click");
+
+    let frames = shell.frames();
+    shell.call("clock.advance", json!({"by": 5000}));
+    assert_eq!(shell.texts(), vec!["press 2 2 2".to_string()], "nothing runs while the bar is idle");
+    assert_eq!(shell.frames(), frames, "an idle bar presents no frame");
+}
+
+/// A reload starts `main` again, so its `shell.on_change` call is the new one (ADR 0098): after the reload a change runs the
+/// new handler once, and the old one not. The states are kept by the reload (ADR 0090), so the count goes on from 1.
+fn a_change_after_a_reload_runs_the_new_handler_once(backend: &str) {
+    let dir = scratch("on_change_reload", backend);
+    let shell = Shell::start(&dir, &change_bar("one"), backend);
+    assert_eq!(shell.texts(), vec!["none 0".to_string()], "no change at the start");
+
+    shell.call("state.set", json!({"path": "main", "name": "level", "value": 1}));
+    shell.wait_for(|| shell.texts() == vec!["one 1 1".to_string()], "the old handler runs once");
+
+    shell.reload_after(&change_bar("two"));
+    assert_eq!(shell.texts(), vec!["one 1 1".to_string()], "the reload keeps the states and calls nothing");
+
+    shell.call("state.set", json!({"path": "main", "name": "level", "value": 2}));
+    shell.wait_for(|| shell.texts() == vec!["two 2 2".to_string()], "the new handler runs once");
+    assert_eq!(shell.state("main", "calls"), json!(2), "one call of the new handler, none of the old one");
+}
+
 on_both_backends!(
     an_edit_of_a_text_shows_in_the_next_tree,
+    a_change_after_a_reload_runs_the_new_handler_once,
+    a_click_that_writes_a_state_runs_the_change_handler_once,
     reload_runs_at_once_without_the_debounce,
     reload_with_an_error_keeps_the_version,
     reload_needs_a_reloading_shell,
@@ -1592,6 +1656,7 @@ on_both_backends!(
     the_remembered_choice_survives_a_restart,
     the_remembered_files_that_cannot_be_used_are_named,
     a_running_shell_prints_its_lines_at_once,
+    a_renamed_field_of_an_imported_type_is_refused_like_check_and_then_reloads,
 );
 
 /// The program of the `std/fs` sources on the real files of the home directory (ADR 0093): the text of `~/note` and the
@@ -2001,4 +2066,102 @@ fn the_remembered_files_that_cannot_be_used_are_named(backend: &str) {
         seen.iter().find(|line| line.starts_with("wallpaper: ")).unwrap_or_else(|| panic!("{backend}: {seen:?}"));
     assert!(theme.contains("kachel-bar/theme.json is not used"), "{backend}: {theme}");
     assert!(wallpaper.contains("kachel-bar/wallpaper.json is not used"), "{backend}: {wallpaper}");
+}
+
+/// The package `geo/looks` of the record-type test: it exports the record type `Tone` with the fields `fields`, and the
+/// shader function `look`, which paints `colour`.
+fn looks_package(fields: &str, colour: &str) -> String {
+    format!("pub type Tone = {{{fields}}}\n\npub fn look(input)\n  vec4({colour})\nend\n")
+}
+
+/// A bar with a `Counter` whose state the record-type test keeps, a box painted with `Shader(looks.look)`, and `main`
+/// that builds a `looks.Tone` with `literal` and reads its field `field`.
+fn tone_bar(literal: &str, field: &str) -> String {
+    format!(
+        "import \"kachel/shell\"\nimport \"geo/looks\"\n\n\
+         pub fn first(): float\n  let tone: looks.Tone = {literal}\n  tone.{field}\nend\n\n\
+         component Counter()\n  state count = 0\n  Text {{ text = \"counter\" }}\nend\n\n\
+         component Bar()\n  Column {{\n    Counter {{}},\n    Box {{ id = \"badge\", width = 40px, height = 20px, \
+         paint = [Shader(looks.look)] }},\n  }}\nend\n\n\
+         pub fn main()\n  shell.bar({{output = \"HEADLESS-1\", anchor = Top, height = 30px}}, Bar {{}})\nend\n"
+    )
+}
+
+/// The surfaces of the tree of `shell`, without the states of its components and the frames each surface has presented.
+fn without_state(shell: &Shell) -> Json {
+    let mut surfaces = shell.call("tree", json!({}))["surfaces"].clone();
+    strip_keys(&mut surfaces, &["state", "frames"]);
+    surfaces
+}
+
+/// Removes the entries named `keys` from every object of `value`, at any depth.
+fn strip_keys(value: &mut Json, keys: &[&str]) {
+    match value {
+        Json::Object(map) => {
+            for key in keys {
+                map.remove(*key);
+            }
+            map.values_mut().for_each(|child| strip_keys(child, keys));
+        }
+        Json::Array(items) => items.iter_mut().for_each(|child| strip_keys(child, keys)),
+        _ => {}
+    }
+}
+
+/// The first diagnostic that `kachel check --json` gives for the project in `dir`, checked from `dir` as the shell is
+/// (its files are named as `./main.kl`).
+fn check_first(dir: &Path) -> Json {
+    let output = common::kachel().current_dir(dir).args(["check", "--json", "."]).output().expect("kachel check runs");
+    let answer: Json = serde_json::from_slice(&output.stdout).expect("kachel check prints JSON");
+    answer["diagnostics"][0].clone()
+}
+
+/// A field of an exported record type that is renamed in its package only is refused by the reload with the code and
+/// the place that `kachel check` gives; the importer adapted, the reload goes through and the tree is that of a fresh
+/// start; and an edit of the body of the shader function reloads (ADR 0034, ADR 0083, ADR 0097).
+fn a_renamed_field_of_an_imported_type_is_refused_like_check_and_then_reloads(backend: &str) {
+    let dir = scratch("kachel_record", backend);
+    fs::create_dir_all(dir.join("geo/looks")).expect("the package directory");
+    let red = looks_package("red: float, green: float, blue: float", "1.0, 0.0, 0.0, 1.0");
+    fs::write(dir.join("geo/looks/looks.kl"), &red).expect("the package is written");
+    let shell = Shell::start(&dir, &tone_bar("{red = 1.0, green = 0.0, blue = 0.0}", "red"), backend);
+    shell.call("state.set", json!({"path": "Bar/Counter", "name": "count", "value": 2}));
+    let red_look = screenshot(&shell, "red");
+
+    // (a) the package renames `red` to `r`; `main` still reads `red`, so the reload is refused.
+    let renamed = looks_package("r: float, green: float, blue: float", "1.0, 0.0, 0.0, 1.0");
+    fs::write(dir.join("geo/looks/looks.kl"), &renamed).expect("the package is edited");
+    shell.wait_for(|| shell.status()["pending"] == true, "the edit is seen");
+    shell.call("clock.advance", json!({"by": 100}));
+    shell.wait_for(|| shell.status()["ok"] == false, "the check reports the error");
+    let status = shell.status();
+    assert_eq!(status["generation"], 1, "the running version stays: {status}");
+    let expected = check_first(&dir);
+    let reported = &status["diagnostics"][0];
+    assert_eq!(reported["code"], expected["code"], "the same code as kachel check: {status}");
+    assert_eq!(reported["file"], expected["file"], "the same file as kachel check: {status}");
+    assert_eq!(reported["span"], expected["span"], "the same place as kachel check: {status}");
+
+    // (b) `main` reads `r`: the reload goes through, and the tree is that of a freshly started shell.
+    shell.reload_after(&tone_bar("{r = 1.0, green = 0.0, blue = 0.0}", "r"));
+    let status = shell.status();
+    assert_eq!(status["ok"], true, "{status}");
+    assert_eq!(status["generation"], 2, "{status}");
+    let fresh_dir = scratch("kachel_record_fresh", backend);
+    fs::create_dir_all(fresh_dir.join("geo/looks")).expect("the package directory");
+    fs::write(fresh_dir.join("geo/looks/looks.kl"), &renamed).expect("the package is written");
+    let fresh = Shell::start(&fresh_dir, &tone_bar("{r = 1.0, green = 0.0, blue = 0.0}", "r"), backend);
+    // The reloaded shell keeps its count of 2 and the fresh one starts at 0: the states are left out of the comparison,
+    // as are the frames the bars have presented, which are not part of the tree's content.
+    assert_eq!(without_state(&shell), without_state(&fresh), "{backend}: the tree is that of a fresh start");
+
+    // (c) the body of the shader function changes: the reload goes through and the new look is shown.
+    let green = looks_package("r: float, green: float, blue: float", "0.0, 1.0, 0.0, 1.0");
+    fs::write(dir.join("geo/looks/looks.kl"), &green).expect("the package is edited");
+    shell.reload();
+    shell.wait_for(|| screenshot(&shell, "green") != red_look, "the new look is shown");
+    let status = shell.status();
+    assert_eq!(status["ok"], true, "{status}");
+    assert_eq!(status["generation"], 3, "{status}");
+    assert_eq!(shell.state("Bar/Counter", "count"), json!(2), "the state is kept");
 }

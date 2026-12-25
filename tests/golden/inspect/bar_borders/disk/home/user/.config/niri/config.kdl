@@ -1,0 +1,3 @@
+layout {
+}
+include optional=true "kachel/colors.kdl"

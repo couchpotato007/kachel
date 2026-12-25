@@ -64,3 +64,11 @@ component LoadHandler()
     on_load = fn(n) n + 1 end,
   }
 end
+
+-- E0301, on_drag: the handler gets the drag record, and this one takes no argument.
+component DragHandler()
+  Box {
+    -- E0301: `on_drag` must be fn({dx, dy, phase, x, y}) -> (), and this function is fn() -> ()
+    on_drag = fn() end,
+  }
+end

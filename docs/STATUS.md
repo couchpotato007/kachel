@@ -1,6 +1,6 @@
 # Status
 
-Last update: 2026-12-24
+Last update: 2026-12-25
 
 ## Where we are
 M1 to M6 are done and merged into `main` (M6 "Look and motion", #130, PR #148). The test overhaul (#150, tickets
@@ -155,9 +155,34 @@ shell features (ADR 0089); package state (ADR 0090); background surfaces, JPEG a
 "Details" of ADR 0090 to 0093 are proposed by Claude, for review. Tickets #216-#231 (M10-01 to M10-16, milestone M10, native "blocked
 by" dependencies), integration branch `m10-theming`, strictly one after another. Next: #216 (package state).
 #216 to #230 are done. #231: reviewed (ADR 0089 to 0093 and the stories of #215) and measured (ADR 0091 "Measured in #231"); the review
-added the accent row of the picker (story 48), three repairs of `fs.write` (ADR 0093) and tests. Accepted by the user on niri on 2026-12-24 (numbers in ADR 0091). Open: the review of the
-proposed parts of ADR 0090 to 0093. Open question: a reload of the example
-takes about 150 ms, over the goal of ADR 0053.
+added the accent row of the picker (story 48), three repairs of `fs.write` (ADR 0093) and tests. Accepted by the user on niri on 2026-12-24 (numbers in ADR 0091). The reload of the
+example, then about 150 ms, is under the goal of ADR 0053 again since #233.
+
+## M11 specified
+M10 is merged into `main` (PR #232). M11 "Monitor management" was settled with the user in a grilling session (2026-12-24), spec issue
+#234. Decisions: `niri.monitors` and its action (ADR 0094); files of the shell that niri includes, `config.kdl` is never written
+(ADR 0095); `on_drag` (ADR 0096). The editor, the monitor profiles and the confirmation are Kachel code in `examples/bar`. The "Details" of
+the three ADRs are proposed by Claude, for review; those of ADR 0090 to 0093 and ADR 0082 are accepted. #233 (the reload) is the first
+ticket; #85 stays open without a milestone.
+Tickets #233 and #235-#244 (M11-01 to M11-11, milestone M11, native "blocked by" dependencies), integration branch `m11-monitors`,
+strictly one after another.
+#233 done: a reload does again only what an edit changed (ADR 0097); an edit within a line of `examples/bar` takes 51 to 66 ms (before
+149 to 162 ms).
+#235 done: `niri.monitors` lists the connected monitors, also those that are off; the fake niri plugs and unplugs them. Open: the
+check on niri of which changes are not noticed (ADR 0094).
+#236 done: `niri.change_monitor` changes a monitor; the fake niri applies the change and places the monitors as niri does.
+#237 done: `on_drag` on every element, driven headless with `pointer` (ADR 0096). Open: the check on the display of the user.
+#238 done: a click on a monitor in `examples/bar` opens the editor, where boxes are dragged or moved with the arrow keys (`arrange.kl`,
+`monitors/`). Found on the way and fixed: the interpreter lost the types of a generic component.
+#239 done: an unconfirmed change goes back after 15 seconds; `shell.on_change` runs a handler when a value changes (ADR 0098).
+#240 done: mode, scale, rotation, flipping, VRR and on/off in the editor (`monitors/settings.kl`); the inspector takes `node=#ID`.
+#241 done: a confirmed arrangement goes to `kachel/outputs.kdl` for niri (`included/`, `monitors/kdl.kl`, guide `monitors`).
+#242 done: the settings of each set of monitors are remembered and come back with it (`monitors/profiles.kl`).
+#243 done: the borders of niri take the colors of the theme (`borders.kl`, `kachel/colors.kdl`).
+#244: reviewed (the spec #234, ADR 0094 to 0098) and measured. A reload of `examples/bar` takes 58 to 94 ms (ADR 0097 "Settled in #244"); memory
+and CPU during a drag are in ADR 0096. Found and fixed: a panel or popup kept its old buffer scale when the scale of its output changed; a refusal that
+comes after Keep left the editor waiting. The user tested the whole list on niri and accepted it (2026-12-25). **M11 is done** and merged into `main`.
+Next: M12 "Daily shell", to be specified. The user added ordinary windows and isolated parts of a shell to it (SPEC 13 and 14).
 
 ## M1 and M2 done
 M2 "First bar" (spec issue #16, tickets #17–#32) is done and merged into `main` (PR #33, integration branch `m2-first-bar`;

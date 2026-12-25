@@ -1,0 +1,128 @@
+# The boxes: the view shows all monitors and room for the largest one on each side, so its factor is the smaller of 640
+# / (W + 2 * w) and 360 / (H + 2 * h), and a box is at 36 + 320 + (x - W / 2) * factor (the panel's padding and the
+# column's are 36). All monitors start at y 0. The factor is 360 / 5760 = 1/16 while a monitor 1920 high is on (DP-2).
+# The chosen one of the choices has the accent #cba6f7, the others the color #313244 of a button.
+
+# a: one choice per resolution, the preferred one marked and the current one chosen, and the rates of the current resolution.
+step:open_tree #mode-2560x1440 children[0].props.text = "2560 × 1440 (preferred)"
+step:open_tree #mode-2560x1440 props.paint = [{"Fill": "#cba6f7ff"}]
+step:open_tree #mode-1920x1080 children[0].props.text = "1920 × 1080"
+step:open_tree #mode-1920x1080 props.paint = [{"Fill": "#313244ff"}]
+step:open_tree #rate-144.0 children[0].props.text = "144.0 Hz"
+step:open_tree #rate-144.0 props.paint = [{"Fill": "#313244ff"}]
+step:open_tree #rate-60.0 children[0].props.text = "60.0 Hz (preferred)"
+step:open_tree #rate-60.0 props.paint = [{"Fill": "#cba6f7ff"}]
+step:open_tree #scale-1.0 props.paint = [{"Fill": "#cba6f7ff"}]
+step:open_tree #turn-0 props.paint = [{"Fill": "#cba6f7ff"}]
+step:open_tree #flip props.paint = [{"Fill": "#313244ff"}]
+step:open_tree #vrr children[0].props.text = "Off"
+step:open_tree #screen-eDP-1 bounds.x = 202.25
+step:open_tree #screen-DP-1 bounds.x = 282.25
+step:open_tree #screen-DP-2 bounds.x = 442.25
+
+# b: DP-1 stays at 1280 behind eDP-1, and DP-2 stays at its right edge. 144 Hz: the size stays.
+step:b_rate_tree #rate-144.0 props.paint = [{"Fill": "#cba6f7ff"}]
+step:b_rate_tree #screen-eDP-1 bounds.x = 202.25
+step:b_rate_tree #screen-DP-1 bounds.x = 282.25
+step:b_rate_tree #screen-DP-2 bounds.x = 442.25
+# 1920 x 1080: DP-2 at 1280 + 1920 = 3200. The only rate of the resolution is 60 Hz.
+step:b_mode_tree #mode-1920x1080 props.paint = [{"Fill": "#cba6f7ff"}]
+step:b_mode_tree #rate-144.0 . = absent
+step:b_mode_tree #screen-eDP-1 bounds.x = 222.25
+step:b_mode_tree #screen-DP-1 bounds.x = 302.25
+step:b_mode_tree #screen-DP-2 bounds.x = 422.25
+# Scale 1.25: 1536 x 864, DP-2 at 2816.
+step:b_scale_tree #scale-1.25 props.paint = [{"Fill": "#cba6f7ff"}]
+step:b_scale_tree #screen-eDP-1 bounds.x = 234.25
+step:b_scale_tree #screen-DP-1 bounds.x = 314.25
+step:b_scale_tree #screen-DP-2 bounds.x = 410.25
+# 90 degrees: 864 x 1536, DP-2 at 2144 (a rotated monitor beside eDP-1 with its scale 1.5).
+step:b_turn_tree #turn-90 props.paint = [{"Fill": "#cba6f7ff"}]
+step:b_turn_tree #screen-eDP-1 bounds.x = 255.25
+step:b_turn_tree #screen-DP-1 bounds.x = 335.25
+step:b_turn_tree #screen-DP-2 bounds.x = 389.25
+# Flipped, and VRR: the size stays.
+step:b_flip_tree #flip props.paint = [{"Fill": "#cba6f7ff"}]
+step:b_flip_tree #turn-90 props.paint = [{"Fill": "#cba6f7ff"}]
+step:b_flip_tree #screen-eDP-1 bounds.x = 255.25
+step:b_flip_tree #screen-DP-1 bounds.x = 335.25
+step:b_flip_tree #screen-DP-2 bounds.x = 389.25
+step:b_vrr_tree #vrr children[0].props.text = "On"
+
+# c: DP-2 has no VRR.
+step:c_tree #vrr . = absent
+step:c_tree #turn-off children[0].props.text = "Turn off"
+
+# d: without DP-2 the arrangement is 2144 x 1536 (factor 360 / 4608). niri places it at the right of the others when it is on again.
+step:d_off_tree #off-DP-2 props.text = "DP-2"
+step:d_off_tree #screen-eDP-1 bounds.x = 272.25
+step:d_off_tree #screen-DP-1 bounds.x = 372.25
+step:d_on_tree #off-DP-2 . = absent
+step:d_on_tree #screen-eDP-1 bounds.x = 255.25
+step:d_on_tree #screen-DP-1 bounds.x = 335.25
+step:d_on_tree #screen-DP-2 bounds.x = 389.25
+
+# e: the warning, and nothing is sent (26 requests so far); `Keep on` takes it away. Without eDP-1 the others move to 0.
+step:e_warned #warning props.text = "This is the built-in display. Without the shell it stays off when the others are unplugged."
+step:e_log . [26] = absent
+step:e_kept #warning . = absent
+step:e_kept #screen-eDP-1 bounds.x = 255.25
+step:e_tree #off-eDP-1 props.text = "eDP-1"
+step:e_tree #screen-DP-1 bounds.x = 295.25
+step:e_tree #screen-DP-2 bounds.x = 349.25
+
+# f: DP-1 is the last one that is on.
+step:f_tree #turn-off . = absent
+step:f_tree #scale-1.25 props.paint = [{"Fill": "#cba6f7ff"}]
+step:f_tree #screen-DP-1 bounds.x = 322.25
+
+# g: after 15 s the scale is 1.25 again, with every other setting.
+step:g_asked #scale-2.0 props.paint = [{"Fill": "#cba6f7ff"}]
+step:g_asked #keep children[0].props.text = "Keep"
+step:g_tree #scale-1.25 props.paint = [{"Fill": "#cba6f7ff"}]
+step:g_tree #question . = absent
+
+# The requests, in the order of the steps; the confirmations send nothing.
+step:log . [0].Output = {"output": "DP-1", "action": {"Mode": {"mode": {"Specific": {"width": 2560, "height": 1440, "refresh": 144.0}}}}}
+step:log . [1].Output = {"output": "DP-1", "action": {"Position": {"position": {"Specific": {"x": 1280, "y": 0}}}}}
+step:log . [2].Output = {"output": "DP-2", "action": {"Position": {"position": {"Specific": {"x": 3840, "y": 0}}}}}
+step:log . [3].Output = {"output": "eDP-1", "action": {"Position": {"position": {"Specific": {"x": 0, "y": 0}}}}}
+step:log . [4].Output = {"output": "DP-1", "action": {"Mode": {"mode": {"Specific": {"width": 1920, "height": 1080, "refresh": 60.0}}}}}
+step:log . [5].Output = {"output": "DP-1", "action": {"Position": {"position": {"Specific": {"x": 1280, "y": 0}}}}}
+step:log . [6].Output = {"output": "DP-2", "action": {"Position": {"position": {"Specific": {"x": 3200, "y": 0}}}}}
+step:log . [7].Output = {"output": "eDP-1", "action": {"Position": {"position": {"Specific": {"x": 0, "y": 0}}}}}
+step:log . [8].Output = {"output": "DP-1", "action": {"Scale": {"scale": {"Specific": 1.25}}}}
+step:log . [9].Output = {"output": "DP-1", "action": {"Position": {"position": {"Specific": {"x": 1280, "y": 0}}}}}
+step:log . [10].Output = {"output": "DP-2", "action": {"Position": {"position": {"Specific": {"x": 2816, "y": 0}}}}}
+step:log . [11].Output = {"output": "eDP-1", "action": {"Position": {"position": {"Specific": {"x": 0, "y": 0}}}}}
+step:log . [12].Output = {"output": "DP-1", "action": {"Transform": {"transform": "90"}}}
+step:log . [13].Output = {"output": "DP-1", "action": {"Position": {"position": {"Specific": {"x": 1280, "y": 0}}}}}
+step:log . [14].Output = {"output": "DP-2", "action": {"Position": {"position": {"Specific": {"x": 2144, "y": 0}}}}}
+step:log . [15].Output = {"output": "eDP-1", "action": {"Position": {"position": {"Specific": {"x": 0, "y": 0}}}}}
+step:log . [16].Output = {"output": "DP-1", "action": {"Transform": {"transform": "Flipped90"}}}
+step:log . [17].Output = {"output": "DP-1", "action": {"Position": {"position": {"Specific": {"x": 1280, "y": 0}}}}}
+step:log . [18].Output = {"output": "DP-2", "action": {"Position": {"position": {"Specific": {"x": 2144, "y": 0}}}}}
+step:log . [19].Output = {"output": "eDP-1", "action": {"Position": {"position": {"Specific": {"x": 0, "y": 0}}}}}
+step:log . [20].Output = {"output": "DP-1", "action": {"Vrr": {"vrr": {"vrr": true, "on_demand": false}}}}
+step:log . [21].Output = {"output": "DP-1", "action": {"Position": {"position": {"Specific": {"x": 1280, "y": 0}}}}}
+step:log . [22].Output = {"output": "eDP-1", "action": {"Position": {"position": {"Specific": {"x": 0, "y": 0}}}}}
+step:log . [23].Output = {"output": "DP-2", "action": "Off"}
+step:log . [24].Output = {"output": "DP-2", "action": "On"}
+step:log . [25].Output = {"output": "DP-2", "action": {"Position": {"position": "Automatic"}}}
+step:log . [26].Output = {"output": "DP-1", "action": {"Position": {"position": {"Specific": {"x": 0, "y": 0}}}}}
+step:log . [27].Output = {"output": "DP-2", "action": {"Position": {"position": {"Specific": {"x": 864, "y": 0}}}}}
+step:log . [28].Output = {"output": "eDP-1", "action": "Off"}
+step:log . [29].Output = {"output": "DP-1", "action": {"Position": {"position": {"Specific": {"x": 0, "y": 0}}}}}
+step:log . [30].Output = {"output": "DP-2", "action": "Off"}
+step:log . [31].Output = {"output": "DP-1", "action": {"Scale": {"scale": {"Specific": 2.0}}}}
+step:log . [32].Output = {"output": "DP-1", "action": {"Position": {"position": {"Specific": {"x": 0, "y": 0}}}}}
+step:log . [33].Output = {"output": "DP-1", "action": "On"}
+step:log . [34].Output = {"output": "DP-1", "action": {"Mode": {"mode": {"Specific": {"width": 1920, "height": 1080, "refresh": 60.0}}}}}
+step:log . [35].Output = {"output": "DP-1", "action": {"Scale": {"scale": {"Specific": 1.25}}}}
+step:log . [36].Output = {"output": "DP-1", "action": {"Transform": {"transform": "Flipped90"}}}
+step:log . [37].Output = {"output": "DP-1", "action": {"Vrr": {"vrr": {"vrr": true, "on_demand": false}}}}
+step:log . [38].Output = {"output": "DP-1", "action": {"Position": {"position": {"Specific": {"x": 0, "y": 0}}}}}
+step:log . [39].Output = {"output": "DP-2", "action": "Off"}
+step:log . [40].Output = {"output": "HDMI-A-1", "action": "Off"}
+step:log . [41].Output = {"output": "eDP-1", "action": "Off"}
+step:log . [42] = absent

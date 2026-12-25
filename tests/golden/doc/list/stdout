@@ -1,5 +1,5 @@
 kachel/material  Material 3 color schemes: the colors of a shell for light and for dark, made from one color or a picture.
-kachel/niri      The niri compositor: outputs, workspaces, windows and the focus actions.
+kachel/niri      The niri compositor: outputs, monitors, workspaces, windows, and actions that focus, start programs and change monitors.
 kachel/palette   The Tailwind v3 palette as `Color` constants (ADR 0076).
 kachel/shell     The surfaces of a shell: bars on the outputs, anchored to an edge, and backgrounds behind the windows.
 std/array        Functions on arrays: lookups, transforms, folds, sorting and sums.
@@ -9,7 +9,7 @@ std/json         Encoding and decoding of `serde` values as JSON.
 std/map          The operations of `Map[k, v]`: lookups, updates, and the keys and values in insertion order.
 std/math         Constants and functions on numbers: `pi`, `e`, the float functions, `abs`, `clamp` and the wrapping integer arithmetic.
 std/option       Functions on the prelude's `Option`.
-std/prelude      The names every package sees without an import: the enums `Option`, `Result`, `Align`, `Async`, `Anchor`, `Placement`, `Position`, `Keyboard`, `Direction`, `Paint` and `Motion`, and the vector makers `vec2`, `vec3` and `vec4` (ADR 0084).
+std/prelude      The names every package sees without an import: the enums `Option`, `Result`, `Align`, `Async`, `Anchor`, `Placement`, `Position`, `Keyboard`, `Direction`, `Drag`, `Paint` and `Motion`, and the vector makers `vec2`, `vec3` and `vec4` (ADR 0084).
 std/proc         Processes: run a command as a source (`run`, `lines`) or as an action (`spawn`).
 std/re           Regular expressions in the dialect of the Rust `regex` crate (ADR 0021).
 std/result       Functions on the prelude's `Result`.

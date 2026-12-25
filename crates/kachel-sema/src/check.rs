@@ -16,10 +16,12 @@ use crate::{ShaderCall, TypeUse};
 use kachel_diag::{span_of, Diagnostic, Edit, Fix, Label, Severity};
 use kachel_shader::{ParamTy, Use};
 use kachel_syntax::ast::*;
+use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 use std::path::Path;
+use std::sync::Arc;
 
 /// Where a label or a fix edit is: a file of the package being checked, or a file of an imported
 /// package (`Other(package index, file index)`).
@@ -161,8 +163,8 @@ pub(crate) struct EnumExport {
     pub item_start: usize,
     /// The number of type parameters.
     pub arity: usize,
-    /// The variants by tag (the declaration index).
-    pub variants: Vec<VariantExport>,
+    /// The variants by tag (the declaration index). Shared: every use of a variant copies the export.
+    pub variants: Arc<[VariantExport]>,
     /// The type variables of the enum's parameters, in declaration order (the variables of `Ty::Enum`'s arguments).
     pub params: Vec<u32>,
 }
@@ -221,14 +223,14 @@ pub(crate) struct Named {
 /// The input of the checker for one package.
 pub(crate) struct PackageIn<'a> {
     pub files: &'a [SourceFile],
-    pub asts: &'a [File],
+    pub asts: &'a [Arc<File>],
     /// Whether a file of the package has a syntax error.
     pub syntax_errors: bool,
     pub node_count: usize,
     /// Per file, its imports in source order.
     pub imports: Vec<Vec<ImportIn>>,
     /// Per package index, its export (`None` for packages that are not checked).
-    pub exports: &'a [Option<Export>],
+    pub exports: &'a [Option<Arc<Export>>],
     /// The index in `exports` of the prelude, whose enums and variants every package sees (SPEC 8).
     pub prelude: Option<usize>,
     /// The functions with vector forms (ADR 0084, #190), each with the index in `exports` of its package.
@@ -1293,7 +1295,7 @@ struct Checker<'a> {
     /// The imports of each file, in source order.
     imports: Vec<Vec<ImportIn>>,
     /// The exports of the packages checked before this one.
-    exports: &'a [Option<Export>],
+    exports: &'a [Option<Arc<Export>>],
     /// The instance of each shared (monomorphic) import, by global id.
     shared: HashMap<usize, Ty>,
     intrinsics: &'a [IntrinsicIn],
@@ -1572,7 +1574,7 @@ impl<'a> Checker<'a> {
             vis_span: en.vis_span.clone(),
             item_start: en.span.start,
             arity: en.params.len(),
-            variants: Vec::new(),
+            variants: Arc::from([]),
             params: Vec::new(),
         });
     }
@@ -1759,7 +1761,7 @@ impl<'a> Checker<'a> {
             }
             self.type_env.clear();
             self.closed = None;
-            self.own_enums[k].variants = variants;
+            self.own_enums[k].variants = variants.into();
             self.own_enums[k].params = params.clone();
             let sig = self.own_enums[k].sig();
             self.sigs.insert(global, sig);
@@ -1767,7 +1769,7 @@ impl<'a> Checker<'a> {
     }
 
     fn prelude_export(&self) -> Option<&Export> {
-        self.prelude.and_then(|p| self.exports[p].as_ref())
+        self.prelude.and_then(|p| self.exports[p].as_deref())
     }
 
     /// The enum a name refers to in a type or a qualified variant: a package enum, else a prelude enum.
@@ -1782,16 +1784,14 @@ impl<'a> Checker<'a> {
     /// The variants a bare name can refer to: those of the package's enums, or, if the package has none of that
     /// name, those of the prelude (package items shadow prelude variants, SPEC 6.4).
     fn variant_candidates(&self, name: &str) -> Vec<(EnumExport, usize)> {
-        let found = |enums: &[EnumExport]| -> Vec<(EnumExport, usize)> {
-            enums.iter().filter_map(|e| e.variant(name).map(|v| (e.clone(), v.tag))).collect()
-        };
-        let own = found(&self.own_enums);
+        let found = |e: &EnumExport| e.variant(name).map(|v| (e.clone(), v.tag));
+        let own: Vec<_> = self.own_enums.iter().filter_map(found).collect();
         if !own.is_empty() {
             return own;
         }
         // `Fit` is found by `fit_variant` only, so that `Stretch` elsewhere stays `Align`'s (M7, ADR 0079, #175).
         self.prelude_export()
-            .map(|p| found(&p.enums.iter().filter(|e| e.name != "Fit").cloned().collect::<Vec<_>>()))
+            .map(|p| p.enums.iter().filter(|e| e.name != "Fit").filter_map(found).collect())
             .unwrap_or_default()
     }
 
@@ -3231,6 +3231,11 @@ impl<'a> Checker<'a> {
                     PropTy::Handler => Ty::Fn(Vec::new(), Box::new(Ty::Unit)),
                     PropTy::KeyHandler => Ty::Fn(vec![elements::key_record_ty()], Box::new(Ty::Bool)),
                     PropTy::HoverHandler => Ty::Fn(vec![Ty::Bool], Box::new(Ty::Unit)),
+                    PropTy::DragHandler => {
+                        let en = self.prelude_enum("Drag").expect("the prelude declares `Drag`");
+                        let phase = Ty::Enum { id: en.global, name: en.name.clone(), args: Vec::new() };
+                        Ty::Fn(vec![elements::drag_record_ty(phase)], Box::new(Ty::Unit))
+                    }
                     PropTy::LoadHandler => {
                         let en = self.prelude_enum("Result").expect("the prelude declares `Result`");
                         let result = Ty::Enum { id: en.global, name: en.name.clone(), args: vec![Ty::Unit, Ty::Str] };
@@ -3323,7 +3328,7 @@ impl<'a> Checker<'a> {
                 self.placed_in_line(child, elem);
                 let t = self.expr(child);
                 match rule {
-                    _ if self.shallow(&t) == Ty::Error => {}
+                    _ if *self.seen(&t) == Ty::Error => {}
                     ChildRule::Unknown => {}
                     ChildRule::Allowed => self.unify(
                         &Ty::Element,
@@ -3505,7 +3510,7 @@ impl<'a> Checker<'a> {
         };
         let ot = self.expr(operand);
         let ret = self.ret.clone();
-        if self.shallow(&ot) == Ty::Error {
+        if *self.seen(&ot) == Ty::Error {
             return Ty::Error;
         }
         let is_kind = |t: &Ty, en: &EnumExport| matches!(t, Ty::Enum { id, .. } if *id == en.global);
@@ -3797,10 +3802,10 @@ impl<'a> Checker<'a> {
             ExprKind::Member { base, name } if self.is_package(base) => self.assign_foreign(target, base, name),
             ExprKind::Member { base, name } => {
                 let base_ty = self.place(base);
-                let vector = matches!(self.shallow(&base_ty), Ty::Vec(_));
+                let vector = matches!(*self.seen(&base_ty), Ty::Vec(_));
                 let ty = self.field_ty(base_ty, name, base.span.clone());
                 // A component is a place; a swizzle of several letters is a value only (E0343).
-                if vector && matches!(self.shallow(&ty), Ty::Vec(_)) {
+                if vector && matches!(*self.seen(&ty), Ty::Vec(_)) {
                     self.error(
                         "E0343",
                         format!("the swizzle `.{}` cannot be assigned", name.name),
@@ -4551,7 +4556,7 @@ impl<'a> Checker<'a> {
     /// The query texts of one package: the type of every expression and binding (by node id), of every pattern
     /// that is not a binding, of every item and intrinsic, and the constructor type of every variant. The names
     /// of the variables are those of the item's signature, so one item uses one name per variable.
-    fn texts(&self, asts: &[File], enums: &[EnumExport]) -> Texts {
+    fn texts(&self, asts: &[Arc<File>], enums: &[EnumExport]) -> Texts {
         let items = self.items;
         let mut texts = Texts {
             nodes: vec![None; self.types.len()],
@@ -4594,7 +4599,7 @@ impl<'a> Checker<'a> {
         }
         for en in enums {
             let index = en.global - self.base;
-            for variant in &en.variants {
+            for variant in en.variants.iter() {
                 let mut namer = AnnNamer { keep_alias: true, ..AnnNamer::default() };
                 let ty = self.zonk(&variant.scheme.ty);
                 let text = self.typed_text(&ty, 0, &mut namer);
@@ -5475,7 +5480,7 @@ impl<'a> Checker<'a> {
             Some(Res::Item(g)) if matches!(self.items[g - self.base], Item::Fn(_)) => Some(g),
             _ => None,
         };
-        if self.shallow(&path_ty) == Ty::Error || self.is_skipped(&self.text_of(&path_arg.span)) {
+        if *self.seen(&path_ty) == Ty::Error || self.is_skipped(&self.text_of(&path_arg.span)) {
             if let Some(record) = record {
                 self.expr(record);
             }
@@ -5512,7 +5517,7 @@ impl<'a> Checker<'a> {
         } else {
             (Loc::Own(self.cur_file), path_arg.span.clone())
         };
-        if self.shallow(&ret) == Ty::Error {
+        if *self.seen(&ret) == Ty::Error {
             // The function has a syntax error (ADR 0087).
             if let Some(record) = record {
                 self.expr(record);
@@ -5578,7 +5583,7 @@ impl<'a> Checker<'a> {
             // A `~` glides a float, a `Length` or a `Color` argument, as for a file; a vector jumps, so `~` on a
             // vector argument is E0327 (a vector parameter is also a `Vec4` for a colour, which does glide).
             if let ExprKind::Motion { .. } = field.value.kind {
-                if matches!(self.shallow(&found), Ty::Vec(_)) {
+                if matches!(*self.seen(&found), Ty::Vec(_)) {
                     self.push(
                         "E0327",
                         format!("`{label}` is a vector, and `~` does not animate a vector parameter"),
@@ -6418,7 +6423,7 @@ impl<'a> Checker<'a> {
         let saved = self.calling.replace((e.id, callee.id));
         let callee_ty = self.expr(callee);
         self.calling = saved;
-        let unknown = self.shallow(&callee_ty) == Ty::Error;
+        let unknown = *self.seen(&callee_ty) == Ty::Error;
         if unknown || args.iter().any(|a| matches!(a.kind, ExprKind::Error(_))) {
             return self.broken_call(callee, &callee_ty, args);
         }
@@ -6503,7 +6508,7 @@ impl<'a> Checker<'a> {
                         chosen = Some((form, n));
                     }
                 }
-                None if form.vector_only && arg_tys.iter().any(|t| matches!(self.shallow(t), Ty::Var(_))) => {
+                None if form.vector_only && arg_tys.iter().any(|t| matches!(*self.seen(t), Ty::Var(_))) => {
                     // The size of the vector is open here: the form cannot be chosen (E0344, #190).
                     self.error(
                         "E0344",
@@ -6627,7 +6632,7 @@ impl<'a> Checker<'a> {
                 self.numeric(need, lhs.span.clone(), rhs.span.clone(), &lt, &rt, false)
             }
             BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge | BinOp::Eq | BinOp::Ne => {
-                let lt = if self.shallow(&lt) == Ty::Error { rt.clone() } else { lt };
+                let lt = if *self.seen(&lt) == Ty::Error { rt.clone() } else { lt };
                 self.unify(
                     &lt,
                     &rt,
@@ -6671,7 +6676,7 @@ impl<'a> Checker<'a> {
         if let Some(ty) = self.vector_mix(&need, &lhs, &rhs, lt, rt, compound) {
             return ty;
         }
-        if self.shallow(lt) == Ty::Error || self.shallow(rt) == Ty::Error {
+        if *self.seen(lt) == Ty::Error || *self.seen(rt) == Ty::Error {
             // The other operand can be a vector or a number: only that it is one of them is checked.
             for (t, span) in [(lt, &lhs), (rt, &rhs)] {
                 if let Err(clash) = self.constrain(&need, t, &mut Vec::new()) {
@@ -6933,18 +6938,11 @@ impl<'a> Checker<'a> {
         t
     }
 
-    /// Follows variable bindings at the top level only. A record is returned with its row merged: a row
-    /// variable that is bound to a row contributes that row's fields (SPEC 6.3).
     /// The type with the bindings of its variables followed at the top level. An alias is kept.
-    fn peel(&self, t: &Ty) -> Ty {
-        let mut t = t.clone();
-        loop {
-            let next = match &t {
-                Ty::Var(v) => self.subst[*v as usize].clone(),
-                _ => None,
-            };
-            match next {
-                Some(n) => t = n,
+    fn peel<'t>(&'t self, mut t: &'t Ty) -> &'t Ty {
+        while let Ty::Var(v) = t {
+            match &self.subst[*v as usize] {
+                Some(bound) => t = bound,
                 None => break,
             }
         }
@@ -6954,23 +6952,22 @@ impl<'a> Checker<'a> {
     /// Follows variable bindings and alias tags at the top level: the type an alias stands for. A record is
     /// returned with its row merged: a row variable that is bound to a row contributes that row's fields (SPEC 6.3).
     fn shallow(&self, t: &Ty) -> Ty {
+        self.seen(t).into_owned()
+    }
+
+    /// `shallow` without a copy of the type, unless a row must be merged. A walk over a type uses it: `shallow` copies the
+    /// whole type at each level.
+    fn seen<'t>(&'t self, t: &'t Ty) -> Cow<'t, Ty> {
         let mut t = self.peel(t);
-        loop {
-            let next = match &t {
-                Ty::Alias { ty, .. } => Some(self.peel(ty)),
-                _ => None,
-            };
-            match next {
-                Some(n) => t = n,
-                None => break,
-            }
+        while let Ty::Alias { ty, .. } = t {
+            t = self.peel(ty);
         }
         match t {
-            Ty::Record(fields, tail) => {
-                let (fields, tail) = self.merge_row(fields, tail);
-                Ty::Record(fields, tail)
+            Ty::Record(fields, Some(tail)) if self.subst[*tail as usize].is_some() => {
+                let (fields, tail) = self.merge_row(fields.clone(), Some(*tail));
+                Cow::Owned(Ty::Record(fields, tail))
             }
-            other => other,
+            other => Cow::Borrowed(other),
         }
     }
 
@@ -6994,59 +6991,63 @@ impl<'a> Checker<'a> {
     /// The type with all bindings substituted. Aliases stay, so that messages print their names.
     fn zonk(&self, t: &Ty) -> Ty {
         match self.peel(t) {
-            Ty::Alias { name, args, ty } => {
-                Ty::Alias { name, args: args.iter().map(|a| self.zonk(a)).collect(), ty: Box::new(self.zonk(&ty)) }
-            }
-            other => match self.shallow(&other) {
-                Ty::Fn(params, ret) => Ty::Fn(params.iter().map(|p| self.zonk(p)).collect(), Box::new(self.zonk(&ret))),
+            Ty::Alias { name, args, ty } => Ty::Alias {
+                name: name.clone(),
+                args: args.iter().map(|a| self.zonk(a)).collect(),
+                ty: Box::new(self.zonk(ty)),
+            },
+            other => match &*self.seen(other) {
+                Ty::Fn(params, ret) => Ty::Fn(params.iter().map(|p| self.zonk(p)).collect(), Box::new(self.zonk(ret))),
                 Ty::Tuple(items) => Ty::Tuple(items.iter().map(|i| self.zonk(i)).collect()),
-                Ty::Array(item) => Ty::Array(Box::new(self.zonk(&item))),
-                Ty::Map(k, v) => Ty::Map(Box::new(self.zonk(&k)), Box::new(self.zonk(&v))),
-                Ty::Enum { id, name, args } => Ty::Enum { id, name, args: args.iter().map(|a| self.zonk(a)).collect() },
-                Ty::Record(fields, tail) => {
-                    Ty::Record(fields.iter().map(|(l, t)| (l.clone(), self.zonk(t))).collect(), tail)
+                Ty::Array(item) => Ty::Array(Box::new(self.zonk(item))),
+                Ty::Map(k, v) => Ty::Map(Box::new(self.zonk(k)), Box::new(self.zonk(v))),
+                Ty::Enum { id, name, args } => {
+                    Ty::Enum { id: *id, name: name.clone(), args: args.iter().map(|a| self.zonk(a)).collect() }
                 }
-                other => other,
+                Ty::Record(fields, tail) => {
+                    Ty::Record(fields.iter().map(|(l, t)| (l.clone(), self.zonk(t))).collect(), *tail)
+                }
+                other => other.clone(),
             },
         }
     }
 
     /// The unbound variables of a type, in order of appearance (row variables included).
     fn free_vars(&self, t: &Ty, out: &mut Vec<u32>) {
-        match self.shallow(t) {
+        match &*self.seen(t) {
             Ty::Var(v) => {
-                if !out.contains(&v) {
-                    out.push(v);
+                if !out.contains(v) {
+                    out.push(*v);
                 }
             }
             Ty::Fn(params, ret) => {
-                for p in &params {
+                for p in params {
                     self.free_vars(p, out);
                 }
-                self.free_vars(&ret, out);
+                self.free_vars(ret, out);
             }
             Ty::Tuple(items) => {
-                for i in &items {
+                for i in items {
                     self.free_vars(i, out);
                 }
             }
-            Ty::Array(item) => self.free_vars(&item, out),
+            Ty::Array(item) => self.free_vars(item, out),
             Ty::Map(k, v) => {
-                self.free_vars(&k, out);
-                self.free_vars(&v, out);
+                self.free_vars(k, out);
+                self.free_vars(v, out);
             }
             Ty::Enum { args, .. } => {
-                for a in &args {
+                for a in args {
                     self.free_vars(a, out);
                 }
             }
             Ty::Record(fields, tail) => {
-                for (_, t) in &fields {
+                for (_, t) in fields {
                     self.free_vars(t, out);
                 }
                 if let Some(v) = tail {
-                    if !out.contains(&v) {
-                        out.push(v);
+                    if !out.contains(v) {
+                        out.push(*v);
                     }
                 }
             }
@@ -7055,14 +7056,14 @@ impl<'a> Checker<'a> {
     }
 
     fn occurs(&self, v: u32, t: &Ty) -> bool {
-        match self.shallow(t) {
-            Ty::Var(w) => w == v,
-            Ty::Fn(params, ret) => params.iter().any(|p| self.occurs(v, p)) || self.occurs(v, &ret),
+        match &*self.seen(t) {
+            Ty::Var(w) => *w == v,
+            Ty::Fn(params, ret) => params.iter().any(|p| self.occurs(v, p)) || self.occurs(v, ret),
             Ty::Tuple(items) => items.iter().any(|i| self.occurs(v, i)),
-            Ty::Array(item) => self.occurs(v, &item),
-            Ty::Map(k, val) => self.occurs(v, &k) || self.occurs(v, &val),
+            Ty::Array(item) => self.occurs(v, item),
+            Ty::Map(k, val) => self.occurs(v, k) || self.occurs(v, val),
             Ty::Enum { args, .. } => args.iter().any(|a| self.occurs(v, a)),
-            Ty::Record(fields, tail) => tail == Some(v) || fields.iter().any(|(_, t)| self.occurs(v, t)),
+            Ty::Record(fields, tail) => *tail == Some(v) || fields.iter().any(|(_, t)| self.occurs(v, t)),
             _ => false,
         }
     }
@@ -7135,28 +7136,30 @@ impl<'a> Checker<'a> {
 
     fn substitute(&self, t: &Ty, map: &HashMap<u32, Ty>) -> Ty {
         match self.peel(t) {
-            Ty::Var(v) => map.get(&v).cloned().unwrap_or(Ty::Var(v)),
+            Ty::Var(v) => map.get(v).cloned().unwrap_or(Ty::Var(*v)),
             Ty::Alias { name, args, ty } => Ty::Alias {
-                name,
+                name: name.clone(),
                 args: args.iter().map(|a| self.substitute(a, map)).collect(),
-                ty: Box::new(self.substitute(&ty, map)),
+                ty: Box::new(self.substitute(ty, map)),
             },
-            other => match self.shallow(&other) {
+            other => match &*self.seen(other) {
                 Ty::Fn(params, ret) => Ty::Fn(
                     params.iter().map(|p| self.substitute(p, map)).collect(),
-                    Box::new(self.substitute(&ret, map)),
+                    Box::new(self.substitute(ret, map)),
                 ),
                 Ty::Tuple(items) => Ty::Tuple(items.iter().map(|i| self.substitute(i, map)).collect()),
-                Ty::Array(item) => Ty::Array(Box::new(self.substitute(&item, map))),
-                Ty::Map(k, v) => Ty::Map(Box::new(self.substitute(&k, map)), Box::new(self.substitute(&v, map))),
-                Ty::Enum { id, name, args } => {
-                    Ty::Enum { id, name, args: args.iter().map(|a| self.substitute(a, map)).collect() }
-                }
+                Ty::Array(item) => Ty::Array(Box::new(self.substitute(item, map))),
+                Ty::Map(k, v) => Ty::Map(Box::new(self.substitute(k, map)), Box::new(self.substitute(v, map))),
+                Ty::Enum { id, name, args } => Ty::Enum {
+                    id: *id,
+                    name: name.clone(),
+                    args: args.iter().map(|a| self.substitute(a, map)).collect(),
+                },
                 Ty::Record(fields, tail) => {
                     let fields = fields.iter().map(|(l, t)| (l.clone(), self.substitute(t, map))).collect();
-                    substitute_row(fields, tail, map)
+                    substitute_row(fields, *tail, map)
                 }
-                other => other,
+                other => other.clone(),
             },
         }
     }
@@ -7614,7 +7617,7 @@ impl<'a> Checker<'a> {
                     en.variants.first().map(|v| v.scheme.vars.iter().map(|(p, _)| *p).collect()).unwrap_or_default();
                 let map: HashMap<u32, Ty> = params.into_iter().zip(args.iter().cloned()).collect();
                 let mut variants = Vec::new();
-                for v in &en.variants {
+                for v in en.variants.iter() {
                     let fields = match &v.scheme.ty {
                         Ty::Fn(fields, _) => fields.clone(),
                         _ => Vec::new(),

@@ -2,6 +2,7 @@ import "kachel/niri"
 import "std/array"
 import "std/color"
 import "std/math"
+import "std/option"
 import "std/time"
 import "theme"
 
@@ -44,6 +45,18 @@ component WorkspaceButton({ws})
   }
 end
 
+-- The drag demo (M11, ADR 0096): a knob that follows the pointer while it is dragged and springs back when it is let go.
+component DragDemo()
+  state way = 0px
+  Box {
+    id = "drag-demo", width = 16px, height = 16px, radius = 8px, paint = [Fill(theme.colors.accent)] ~ theme.glide,
+    translate_x = way ~ Bouncy,
+    on_drag = fn(d)
+      way = if d.phase == DragStart or d.phase == DragMove then d.dx else 0px end
+    end,
+  }
+end
+
 -- The workspaces of one output as buttons.
 component Workspaces({output})
   Row {
@@ -63,6 +76,14 @@ component Workspaces({output})
     -- the start; with a computed path the fade would wait until the photo is loaded (#224).
     Box { id = "photo-demo", width = 33px, height = 22px, radius = 6px, paint = [Image("photo.jpg", {fit = Cover})],
       opacity = 1.0 ~ Ease(600ms), starting = { opacity = 0.0 } },
+    -- The connected monitors (M11, ADR 0094): the name of one that is off is faint. A click opens the editor.
+    for m in niri.monitors key m.name do
+      Text { id = "monitor-{m.name}", text = m.name, size = 12px, color = theme.colors.text ~ theme.glide,
+        opacity = if option.is_some(m.output) then 1.0 else 0.4 end ~ Ease(300ms),
+        on_click = fn() edit(output, m.name) end },
+    end,
+    if editor_output == Some(output) then Arrange {} end,
+    DragDemo {},
   }
 end
 

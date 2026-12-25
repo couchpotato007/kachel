@@ -4,20 +4,12 @@ mod common;
 
 use serde_json::Value;
 use std::path::Path;
-use std::process::Command;
 
 /// `kachel bench --json ARGS` run in the fixture directory of `tests/golden/bench/json_format`; its parsed stdout.
 fn bench_json(args: &[&str]) -> Value {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/golden/bench/json_format");
-    let output = Command::new(env!("CARGO_BIN_EXE_kachel"))
-        .env("VK_ICD_FILENAMES", common::lavapipe_icd())
-        .env("XDG_STATE_HOME", common::fresh_state_home())
-        .arg("bench")
-        .arg("--json")
-        .args(args)
-        .current_dir(&dir)
-        .output()
-        .expect("kachel starts");
+    let output =
+        common::kachel().arg("bench").arg("--json").args(args).current_dir(&dir).output().expect("kachel starts");
     assert!(output.status.success(), "stderr: {}", String::from_utf8_lossy(&output.stderr));
     serde_json::from_slice(&output.stdout).expect("the output is one JSON document")
 }
@@ -52,9 +44,7 @@ fn compile_only_runs_nothing_and_reports_null_run_times() {
 #[test]
 fn the_sample_bar_compiles_well_within_its_budget() {
     let bar = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/bar");
-    let output = Command::new(env!("CARGO_BIN_EXE_kachel"))
-        .env("VK_ICD_FILENAMES", common::lavapipe_icd())
-        .env("XDG_STATE_HOME", common::fresh_state_home())
+    let output = common::kachel()
         .args(["bench", "--json", "--compile-only", "--backend", "jit"])
         .arg(&bar)
         .output()

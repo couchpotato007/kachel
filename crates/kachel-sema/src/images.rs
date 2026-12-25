@@ -11,12 +11,15 @@ use kachel_image::Source;
 /// The pictures of one analysis, by the path as written in `Image(PATH)`: the decoded picture, or why it cannot be used.
 #[derive(Default)]
 pub(crate) struct ImageFiles {
+    /// Whether a picture was asked for since this was last cleared: the package that asked is checked every time.
+    pub used: bool,
     results: BTreeMap<String, Result<Source, String>>,
 }
 
 impl ImageFiles {
     /// The picture at `path` (relative to `root`, the project root), read and decoded on the first request.
     pub(crate) fn get(&mut self, root: &Path, path: &str) -> Result<Source, String> {
+        self.used = true;
         if let Some(done) = self.results.get(path) {
             return done.clone();
         }

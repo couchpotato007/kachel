@@ -197,7 +197,7 @@ fn transform(t: wl_output::Transform) -> niri_ipc::Transform {
 
 impl CompositorHandler for App {
     fn scale_factor_changed(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_surface::WlSurface, _: i32) {
-        // The scale of a bar is the one it was opened with; following a change is not done yet (ADR 0032).
+        // The scale of a surface follows its output, which `OutputHandler` reports (ADR 0032).
     }
 
     fn transform_changed(
@@ -319,6 +319,11 @@ impl SeatHandler for App {
         if capability == Capability::Pointer {
             if let Some(pointer) = self.pointer.take() {
                 pointer.release();
+            }
+            // No leave comes from a pointer that is gone: what is hovered, pressed or dragged is let go (ADR 0096).
+            for bar in &self.bars {
+                let (surface, action) = (bar.id, PointerAction::Leave);
+                self.events.push(BackendEvent::Pointer { surface, action, x: 0.0, y: 0.0 });
             }
         }
         if capability == Capability::Keyboard {

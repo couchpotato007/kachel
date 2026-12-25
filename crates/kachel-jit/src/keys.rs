@@ -9,7 +9,7 @@
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 
-use kachel_ir::{referenced_instances, relabel_instances, MonoProgram};
+use kachel_ir::{hash_function, referenced_instances, MonoProgram};
 
 /// The word of a closure object that names its instance (`ClosureSite::function`): the instance's key, below the built-in
 /// base of the interpreter's function words (`kachel-ir`'s `words.rs`). It is the same in every compilation that has the
@@ -27,29 +27,25 @@ pub(crate) fn instance_keys(mono: &MonoProgram) -> Vec<u64> {
     let edges: Vec<Vec<usize>> =
         mono.instances.iter().map(|instance| referenced_instances(&instance.func.body)).collect();
     let mut keys = vec![0u64; n];
+    // The position of each member of the component at hand; no other instance has one.
+    let mut rank = vec![usize::MAX; n];
     // Tarjan emits a component after every component it reaches, so the callees' keys are known when a component is hashed.
     for component in strongly_connected_components(&edges) {
         let mut order = component.clone();
         order.sort_by_cached_key(|&m| {
             (mono.instances[m].func.name.clone(), format!("{:?}", mono.instances[m].type_args))
         });
-        let mut rank = vec![usize::MAX; n];
         for (position, &m) in order.iter().enumerate() {
             rank[m] = position;
         }
-        // The text of each member: its type arguments and its function, with the instance references replaced.
-        let texts: Vec<String> = order
-            .iter()
-            .map(|&m| {
-                let instance = &mono.instances[m];
-                let label = |w: usize| if rank[w] != usize::MAX { usize::MAX - rank[w] } else { keys[w] as usize };
-                let mut func = instance.func.clone();
-                func.body = relabel_instances(&instance.func.body, &label);
-                format!("{:?}|{:?}", instance.type_args, func)
-            })
-            .collect();
+        // Each member: its type arguments and its function, with the instance references replaced.
         let mut hasher = DefaultHasher::new();
-        texts.hash(&mut hasher);
+        for &m in &order {
+            let instance = &mono.instances[m];
+            let label = |w: usize| if rank[w] != usize::MAX { u64::MAX - rank[w] as u64 } else { keys[w] };
+            instance.type_args.hash(&mut hasher);
+            hash_function(&instance.func, &label, &mut hasher);
+        }
         let component_key = hasher.finish();
         for (position, &m) in order.iter().enumerate() {
             let mut member = DefaultHasher::new();
@@ -57,6 +53,7 @@ pub(crate) fn instance_keys(mono: &MonoProgram) -> Vec<u64> {
             position.hash(&mut member);
             keys[m] = member.finish();
         }
+        order.iter().for_each(|&m| rank[m] = usize::MAX);
     }
     keys
 }

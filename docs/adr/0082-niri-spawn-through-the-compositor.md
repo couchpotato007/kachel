@@ -1,6 +1,6 @@
 # 0082: A menu starts its programs through niri
 
-Date: 2026-12-23 · Status: proposed (decided by Claude, for review). Part of M7 (#181, M7-16).
+Date: 2026-12-23 · Status: accepted (proposed by Claude, accepted by the user 2026-12-24). Part of M7 (#181, M7-16).
 
 ## Context
 The XP start menu (`examples/xp/menu.kl`) starts a program when an entry is clicked. `std/proc.spawn` starts a child of

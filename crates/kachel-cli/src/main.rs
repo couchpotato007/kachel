@@ -16,7 +16,7 @@ use kachel_ir::{
 use kachel_sema::complete::Completion;
 use kachel_sema::query::{self, Definition, FileRef, Query, Reference, Symbol, TypeAt};
 use kachel_sema::rename::RenameEdit;
-use kachel_sema::{analyze_std, analyze_with, Analysis, Arg, Overlay, Policy};
+use kachel_sema::{analyze_again, analyze_std, analyze_with, Analysis, Arg, Overlay, Policy};
 use kachel_ui::{Carry, Check, Headless, NoDisplay, Render, RenderSettings, Shell, SurfaceBackend, SurfaceView};
 use kachel_wayland::{BackendError, WaylandBackend};
 use serde::Serialize;
@@ -25,6 +25,7 @@ use std::fs;
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::rc::Rc;
 use std::time::Instant;
 
 mod bench;
@@ -683,7 +684,8 @@ fn lower_path(path: &str, fonts: Policy) -> Result<Program, Box<Diagnostic>> {
     let args = arguments(&[path], &mut report);
     let mut analysis = analyze_with(&args, fonts).map_err(|e| Box::new(driver_error("E0001", e.to_string(), path)))?;
     // The shader functions are made shaders here too (ADR 0083, M8-07): a refused one stops the run.
-    kachel_ir::lower_with_shaders(&mut analysis).map_err(|refusals| Box::new(refusal_diagnostic(&refusals[0])))
+    kachel_ir::lower_with_shaders(&mut analysis, &mut Default::default())
+        .map_err(|refusals| Box::new(refusal_diagnostic(&refusals[0])))
 }
 
 /// What one backend captured of a shell run, as `Captured`: the callback panics as `kachel run` writes them, with its exit
@@ -809,13 +811,18 @@ fn project_root(path: &str) -> PathBuf {
     }
 }
 
+/// What the check of a reload keeps for the next one (ADR 0097): the checked packages and the checked shader functions.
+type Checked = (kachel_sema::Cache, kachel_ir::CheckedShaders);
+
 /// The check of a project on a hot reload (ADR 0034): the analysis of `kachel run`, and the program when it has no errors
-/// and a `main`. Its report holds the diagnostics of the check.
-fn reload_check(path: String, fonts: Policy) -> Check {
+/// and a `main`. Its report holds the diagnostics of the check. `kept` holds the checked packages from one reload to the
+/// next (ADR 0097).
+fn reload_check(path: String, fonts: Policy, kept: Rc<RefCell<Checked>>) -> Check {
     Box::new(move || {
         let mut report = Report { diagnostics: Vec::new(), files_checked: 0 };
         let args = arguments(&[path.as_str()], &mut report);
-        let mut analysis = match analyze_with(&args, fonts) {
+        let checked = analyze_again(&args, fonts, &Overlay::default(), &mut kept.borrow_mut().0);
+        let mut analysis = match checked {
             Ok(analysis) => analysis,
             Err(e) => {
                 report.diagnostics.push(driver_error("E0001", e.to_string(), &path));
@@ -827,7 +834,7 @@ fn reload_check(path: String, fonts: Policy) -> Check {
         if report.has_errors() {
             return Err(report);
         }
-        let program = match kachel_ir::lower_with_shaders(&mut analysis) {
+        let program = match kachel_ir::lower_with_shaders(&mut analysis, &mut kept.borrow_mut().1) {
             Ok(program) => program,
             Err(refusals) => {
                 report.diagnostics.extend(refusals.iter().map(refusal_diagnostic));
@@ -867,13 +874,18 @@ fn run_shell<B: SurfaceBackend>(
     let mut program = program;
     let mut render = render;
     let mut carry = None;
+    // The program of the generation before: it is freed after the first frame of the new one (#244).
+    let mut replaced = None;
     let mut panics = Vec::new();
     let mut refused = 0;
     // The compiled code lives across the generations (ADR 0053, point 5): a reload compiles only what the cache lacks.
     let mut cache = kachel_jit::JitCache::default();
+    // Empty until the first reload, so a shell that is never edited does not pay for it (ADR 0097).
+    let checked = Rc::new(RefCell::new(Checked::default()));
     loop {
         let main = program.main.expect("a checked program has a main");
-        match run_generation(&program, main, out, run, carry.take(), fakes, render, engine, &mut cache) {
+        let old = replaced.take();
+        match run_generation(&program, main, out, run, carry.take(), fakes, render, engine, &mut cache, &checked, old) {
             Generation::Done(RunEnd::Done(last, count)) => {
                 panics.extend(last);
                 return RunEnd::Done(panics, refused + count);
@@ -889,7 +901,7 @@ fn run_shell<B: SurfaceBackend>(
             } => {
                 panics.extend(done);
                 refused += count;
-                program = next;
+                replaced = Some(std::mem::replace(&mut program, next));
                 render = next_render;
                 carry = Some(*next_carry);
                 fakes = *next_fakes;
@@ -926,17 +938,22 @@ fn run_generation<B: SurfaceBackend>(
     render: Render<B>,
     engine: Backend,
     cache: &mut kachel_jit::JitCache,
+    checked: &Rc<RefCell<Checked>>,
+    replaced: Option<Program>,
 ) -> Generation<B> {
     // The code of the session runs on the engine of `--backend` (ADR 0049): the JIT compiles `main` and the components,
     // which are the entries of the session (its event handlers are closures of these functions).
     // A generation the JIT refuses runs on the interpreter when the run may fall back (ADR 0059, point 2). The next generation
     // decides again, so a reload that removes the construct goes back to the JIT.
     let mut compiled_count = None;
+    let mut garbage: (Option<Program>, Option<kachel_ir::MonoProgram>) = (replaced, None);
     let compiled = match engine {
         Backend::Jit => {
             let entries: Vec<FnId> = std::iter::once(main).chain(component_entries(program)).collect();
             let mono = kachel_ir::monomorphize(program, &entries);
-            match kachel_jit::Compiled::compile_session_with(&mono, cache) {
+            let compiled = kachel_jit::Compiled::compile_session_with(&mono, cache);
+            garbage.1 = Some(mono);
+            match compiled {
                 Ok(compiled) => Some(compiled),
                 Err(unsupported) if run.fallback => {
                     fallback_warning(unsupported, run.json);
@@ -962,8 +979,13 @@ fn run_generation<B: SurfaceBackend>(
     };
     let mut shell = Shell::on(&mut runtime, program, render);
     if compiled_count.is_some() {
-        // ADR 0058, points 1 and 2: the compiler's text pages and heap are given back once `main` has started, on this thread.
-        shell.after_main_starts(kachel_ir::release_startup_memory);
+        // ADR 0058, points 1 and 2: the compiler's text pages and heap are given back once `main` has started, on this
+        // thread. What the compiler is done with is freed then too: before the first frame of a reload it would cost the user
+        // about 10 ms of waiting (#244).
+        shell.after_main_starts(move || {
+            drop(std::mem::take(&mut garbage));
+            kachel_ir::release_startup_memory();
+        });
     }
     if let Some(mut carry) = carry {
         // The instances this reload compiled (`reload.status`, "compiled"): None on the interpreter.
@@ -982,6 +1004,7 @@ fn run_generation<B: SurfaceBackend>(
             reload_check(
                 run.project.clone(),
                 font_policy(run.headless, !matches!(run.snapshot, Snapshot::None), !run.fake_args.is_empty()),
+                Rc::clone(checked),
             ),
         );
     }
@@ -1084,7 +1107,8 @@ fn write_files(files: &[SnapshotFile], dir: &str) -> Result<(), String> {
 /// The niri of a headless run without one (ADR 0030): one output, `HEADLESS-1`, 1920 by 1080 at scale 1, and no windows.
 fn headless_outputs() -> FakeNiri {
     const OUTPUTS: &str = r#"{"outputs": {"HEADLESS-1": {"name": "HEADLESS-1", "make": "Headless", "model": "1",
-        "modes": [], "current_mode": null, "is_custom_mode": false, "vrr_supported": false, "vrr_enabled": false,
+        "modes": [{"width": 1920, "height": 1080, "refresh_rate": 60000, "is_preferred": true}], "current_mode": 0,
+        "is_custom_mode": false, "vrr_supported": false, "vrr_enabled": false,
         "logical": {"x": 0, "y": 0, "width": 1920, "height": 1080, "scale": 1.0, "transform": "Normal"}}}}"#;
     FakeNiri {
         file: parse_fake_niri(OUTPUTS).expect("the built-in outputs are a fake niri file"),

@@ -296,6 +296,8 @@ impl SurfaceBackend for WaylandBackend {
         let layout = layout_of(desc);
         apply(layer, &layout);
         layer.commit();
+        // After the commit, so that it is sent with the next frame, as above.
+        layer.wl_surface().set_buffer_scale(buffer_scale(desc.scale));
         // niri sends a configure only when the size changes. A change of margin, zone or keyboard mode alone is answered by
         // nothing, so the panel waits only for a new size and stays drawn otherwise, with the size the compositor gave.
         if resize_waits_for_configure(bar.asked, layout.size) {
@@ -498,6 +500,8 @@ impl WaylandBackend {
             bar.windowed = true;
             set_margin(own, &app.compositor, popup.margin, (desc.width, desc.height));
         }
+        // Sent with the next frame, whose buffer has this scale.
+        own.wl_surface().set_buffer_scale(buffer_scale(desc.scale));
         bar.margin = popup.margin;
         bar.size = (desc.width, desc.height);
         bar.configured = false;

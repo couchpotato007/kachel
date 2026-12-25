@@ -5,6 +5,7 @@
 use kachel_diag::Span;
 
 use crate::event::Sched;
+use crate::signal::NodeId;
 use crate::Owned;
 
 /// The edge a surface is anchored to: the prelude enum `Anchor` (SPEC 10.6), or all edges for a background (ADR 0091).
@@ -66,6 +67,13 @@ pub(crate) struct Watcher {
     pub known: Vec<String>,
 }
 
+/// A call of `shell.on_change` (ADR 0098): the binding of what it reads, its callback, and the span of the call (for panics).
+pub(crate) struct Change {
+    pub id: NodeId,
+    pub callback: Owned,
+    pub span: Span,
+}
+
 /// An open surface: its output, the `each_output` call that opened it by its output (`group`), if one did, and its size
 /// and the scale of its output.
 pub(crate) struct OpenSurface {
@@ -86,6 +94,7 @@ pub(crate) struct Surfaces {
     /// The surfaces that are open.
     pub open: Vec<OpenSurface>,
     pub watchers: Vec<Watcher>,
+    pub changes: Vec<Change>,
     /// The output whose callback is running: the surfaces it opens belong to that output.
     pub group: Option<String>,
     /// The outputs come from the backend, not from niri (ADR 0032).

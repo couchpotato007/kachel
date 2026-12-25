@@ -6,14 +6,81 @@ use std::sync::Arc;
 
 use super::{Open, RenderSide, SurfaceKind};
 use crate::backend::{PointerAction, SurfaceBackend, SurfaceId};
-use crate::message::{Action, BarId, Event, Input, InputDone, KeyPress, NodeRef, Point, ToProgram};
+use crate::message::{Action, BarId, DragPhase, Event, Input, InputDone, KeyPress, NodeRef, Point, ToProgram};
 use crate::render_tree::{
     chain, contains, focus_at, focus_from, has, hit, node_at, path_of_ident, pointed_at, pressed_at, restyles,
     root_element, Pointer,
 };
-use crate::Node;
+use crate::tree::Birth;
+use crate::{node_id, Node};
 
 const NO_FRAME: &str = "the surface has no frame yet";
+
+/// How far the pointer moves from the press before it is a drag, in logical pixels (ADR 0096).
+const DRAG_WAY: f32 = 4.0;
+
+/// A press on a node with an `on_drag` (ADR 0096). It is a drag once the pointer has moved `DRAG_WAY` from it.
+pub(super) struct Drag {
+    ident: Arc<str>,
+    birth: Birth,
+    /// Where the press was, on the surface: the way counts from there, also when the node moves.
+    from: (f32, f32),
+    /// Where the press was in the node.
+    at: (f32, f32),
+    /// The way the program knows.
+    way: (f32, f32),
+    started: bool,
+}
+
+impl Drag {
+    /// The press at (x, y): on the topmost node there, or its nearest ancestor, that has an `on_drag`.
+    fn press(root: &Node, (x, y): (f32, f32)) -> Option<Drag> {
+        let node = pointed_at(root, x, y)
+            .iter()
+            .rev()
+            .filter_map(|path| node_at(root, path))
+            .find(|node| !node.exiting && node.data.handlers.drag)?;
+        Some(Drag {
+            ident: Arc::clone(&node.ident),
+            birth: node.birth,
+            from: (x, y),
+            at: (x - node.painted.x, y - node.painted.y),
+            way: (0.0, 0.0),
+            started: false,
+        })
+    }
+
+    /// The node, if it is still there: one that is gone gets no call, and neither does another node in its place.
+    fn node(&self, root: &Node) -> Option<NodeRef> {
+        let path = path_of_ident(root, "0", &self.ident)?;
+        node_at(root, &path).filter(|node| node.birth == self.birth).map(|node| named(node, &path))
+    }
+
+    /// The pointer is at (x, y): the phases this makes. A press that is no drag yet starts one far enough from it.
+    fn follow(&mut self, (x, y): (f32, f32), released: bool) -> Vec<DragPhase> {
+        let way = (x - self.from.0, y - self.from.1);
+        let moved = way != self.way;
+        let mut phases = Vec::new();
+        if !self.started {
+            if way.0.hypot(way.1) < DRAG_WAY {
+                return phases;
+            }
+            self.started = true;
+            phases.push(DragPhase::Start);
+        } else if moved && !released {
+            phases.push(DragPhase::Move);
+        }
+        self.way = way;
+        if released {
+            phases.push(DragPhase::End);
+        }
+        phases
+    }
+
+    fn action(&self, node: NodeRef, phase: DragPhase) -> Action {
+        Action::Drag { node, phase, way: self.way, at: self.at }
+    }
+}
 
 impl Open {
     /// Whether the surface is a popup that grabs (#118): it has an `on_dismiss`, so an outside press or `Escape` dismisses it.
@@ -100,7 +167,7 @@ impl<B: SurfaceBackend> RenderSide<B> {
                     Point::At(x, y) => Some((x, y)),
                     Point::Last => None,
                     Point::Node(path) => {
-                        let b = path_in(self.open[index].view.root().ok_or(NO_FRAME)?, &path)?.painted;
+                        let b = path_in(self.open[index].view.root().ok_or(NO_FRAME)?, &path)?.1.painted;
                         Some((b.x + b.w / 2.0, b.y + b.h / 2.0))
                     }
                 };
@@ -140,6 +207,7 @@ impl<B: SurfaceBackend> RenderSide<B> {
                 return Ok(InputDone { hovered, pressed, dismissed, ..InputDone::default() });
             }
         }
+        let (drags, dragged) = self.follow_drag(index, action, at.or(before.at));
         let open = &self.open[index];
         let root = open.view.root().ok_or(NO_FRAME)?;
         let mut pointer = before.clone();
@@ -157,7 +225,7 @@ impl<B: SurfaceBackend> RenderSide<B> {
                 let pressed = pointer.pressed.take();
                 let node = pressed.as_deref().and_then(|path| node_at(root, path));
                 if let (Some(path), Some(node), Some((x, y))) = (pressed, node, at) {
-                    if contains(node.painted, x, y) {
+                    if !dragged && contains(node.painted, x, y) {
                         focus = Some(focus_at(root, x, y));
                         clicked = node.data.handlers.click.then(|| named(node, &path));
                     }
@@ -166,8 +234,13 @@ impl<B: SurfaceBackend> RenderSide<B> {
             _ => {}
         }
         let restyle = restyles(root, "0", &before, &pointer);
-        // The hovers come before the click that the same action makes.
+        // The hovers come before the drag or the click that the same action makes.
         let mut actions = hovers(root, &before.hovered, &pointer.hovered);
+        let drag = drags.last().and_then(|action| match action {
+            Action::Drag { node, phase, .. } => Some((node.path.clone(), *phase)),
+            _ => None,
+        });
+        actions.extend(drags);
         let clicked_path = clicked.as_ref().map(|node| node.path.clone());
         actions.extend(clicked.map(Action::Click));
         let bar = open.bar;
@@ -189,7 +262,51 @@ impl<B: SurfaceBackend> RenderSide<B> {
             self.send(bar, action);
         }
         let Pointer { hovered, pressed, .. } = pointer;
-        Ok(InputDone { hovered, pressed, clicked: clicked_path, ..InputDone::default() })
+        Ok(InputDone { hovered, pressed, clicked: clicked_path, dragged: drag, ..InputDone::default() })
+    }
+
+    /// Follows the drag of the surface at `index` with a pointer action at the point `at` (ADR 0096): the calls it makes, and
+    /// whether the action ends a drag, which never clicks. It goes on outside of the node and of the surface, as the display
+    /// sends the pointer there until the button is released. A pointer that leaves is lost, and so is a drag whose release
+    /// never came.
+    fn follow_drag(&mut self, index: usize, action: PointerAction, at: Option<(f32, f32)>) -> (Vec<Action>, bool) {
+        let open = &mut self.open[index];
+        let Some(root) = open.view.root() else {
+            return (Vec::new(), false);
+        };
+        let mut actions = Vec::new();
+        if matches!(action, PointerAction::Down | PointerAction::Leave) {
+            if let Some(lost) = open.drag.take().filter(|drag| drag.started) {
+                actions.extend(lost.node(root).map(|node| lost.action(node, DragPhase::Cancel)));
+            }
+        }
+        if action == PointerAction::Down {
+            open.drag = at.and_then(|at| Drag::press(root, at));
+            return (actions, false);
+        }
+        let (Some(mut drag), Some(at)) = (open.drag.take(), at) else {
+            return (actions, false);
+        };
+        let released = action == PointerAction::Up;
+        for phase in drag.follow(at, released) {
+            actions.extend(drag.node(root).map(|node| drag.action(node, phase)));
+        }
+        let ended = released && drag.started;
+        if !released {
+            open.drag = Some(drag);
+        }
+        (actions, ended)
+    }
+
+    /// The surface at `index` goes away: its drag is cancelled (ADR 0096). The program drops the call when the node is gone.
+    pub(super) fn lose_drag(&mut self, index: usize) {
+        let open = &mut self.open[index];
+        let Some(drag) = open.drag.take().filter(|drag| drag.started) else {
+            return;
+        };
+        let (bar, path) = (open.bar, String::from("0"));
+        let node = NodeRef { ident: Arc::clone(&drag.ident), birth: drag.birth, path };
+        self.send(bar, drag.action(node, DragPhase::Cancel));
     }
 
     /// A click of the inspector on the surface at `index` (ADR 0031): on the topmost node with a handler at the point, or on
@@ -211,7 +328,7 @@ impl<B: SurfaceBackend> RenderSide<B> {
         let root = open.view.root().ok_or(NO_FRAME)?;
         let (path, focus) = match point {
             Point::Node(path) => {
-                path_in(root, &path)?;
+                let path = path_in(root, &path)?.0;
                 let focus = focus_from(root, &path);
                 (Some(path), focus)
             }
@@ -352,15 +469,37 @@ impl<B: SurfaceBackend> RenderSide<B> {
     }
 }
 
-/// The node at an index path from the surface root: `0` is the root, `0/2/1` the first child of the third child of the
-/// root's child 0 (the indices of the scene JSON, ADR 0031).
-pub(super) fn path_in<'n>(root: &'n Node, path: &str) -> Result<&'n Node, String> {
+/// The node that a request names, with its index path from the surface root: `0` is the root, `0/2/1` the first child of the third
+/// child of the root's child 0 (the indices of the scene JSON, ADR 0031), and `#ID` is the one node with this `id`.
+pub(super) fn path_in<'n>(root: &'n Node, path: &str) -> Result<(String, &'n Node), String> {
+    if let Some(id) = path.strip_prefix('#') {
+        let mut found = Vec::new();
+        with_id(root, id, "0", &mut found);
+        return match found.len() {
+            1 => Ok(found.remove(0)),
+            0 => Err(format!("no node with the id `{id}`")),
+            n => Err(format!("{n} nodes have the id `{id}`: name one by its path (`find id={id}`)")),
+        };
+    }
     let mut parts = path.split('/');
     if parts.next() != Some("0") {
-        return Err(format!("the node path `{path}` starts with the root `0`"));
+        return Err(format!("the node path `{path}` starts with the root `0`, or is `#ID`"));
     }
     if parts.any(|part| part.parse::<usize>().is_err()) {
         return Err(format!("`{path}` is not an index path"));
     }
-    node_at(root, path).ok_or_else(|| format!("no node at `{path}`"))
+    node_at(root, path).map(|node| (path.to_string(), node)).ok_or_else(|| format!("no node at `{path}`"))
+}
+
+/// The nodes with the id `id` below `node`, in tree order. A node that plays its exit is on its way out and does not count.
+fn with_id<'n>(node: &'n Node, id: &str, path: &str, found: &mut Vec<(String, &'n Node)>) {
+    if node.exiting {
+        return;
+    }
+    if node_id(node).as_deref() == Some(id) {
+        found.push((path.to_string(), node));
+    }
+    for (i, child) in node.children.iter().enumerate() {
+        with_id(child, id, &format!("{path}/{i}"), found);
+    }
 }

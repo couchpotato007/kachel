@@ -1,0 +1,126 @@
+import "kachel/niri"
+import "std/array"
+import "std/fs"
+import "std/json"
+
+--- The monitor profiles (M11, ADR 0095): the last confirmed settings for each set of connected monitors.
+
+--- A monitor of a profile: what it is recognised by, and its settings. `setup.name` is the connector it had.
+pub type Known = {make: string, model: string, serial: Option[string], setup: Setup}
+
+--- What the shell remembers: one profile per set of monitors.
+pub type Memory = {profiles: [[Known]]}
+
+--- The file of the memory.
+pub let file = "{fs.state_dir()}/kachel-bar/monitors.json"
+
+-- The profiles, the last one that was confirmed at the end.
+state profiles = recall(fs.read(file))
+
+fn recall(text: Result[string, string]): [[Known]]
+  match text
+    Ok(text) => decoded(text)
+    Err(_) => []
+  end
+end
+
+fn decoded(text: string): [[Known]]
+  let memory: Result[Memory, string] = json.decode(text)
+  match memory
+    Ok(memory) => memory.profiles
+    Err(why) => no_profiles(why)
+  end
+end
+
+fn no_profiles(why: string): [[Known]]
+  print("monitors: {file} is not used: {why}")
+  []
+end
+
+fn known(m: niri.Monitor): Known
+  { make = m.make, model = m.model, serial = m.serial, setup = setup_of(m) }
+end
+
+-- The settings of the profile for the monitors that are connected `now`, if it is a profile of this set.
+fn fitting(profile: [Known], now: [Known]): Option[[Setup]]
+  if len(profile) != len(now) then return None end
+  -- Of two equal monitors, each gets the settings of its connector, so those that are still at their connector come first.
+  let stayed = array.filter(now, fn(n) array.any(profile, fn(k) equal(k, n) and k.setup.name == n.setup.name end) end)
+  let moved = array.filter(now, fn(n) not array.contains(stayed, n) end)
+  var rest = array.filter(profile, fn(k) not array.any(stayed, fn(n) equal(k, n) and k.setup.name == n.setup.name end) end)
+  var setups = array.map(stayed, fn(n) setup_for(n, profile) end)
+  for n in moved do
+    match array.find(rest, fn(k) equal(k, n) end)
+      Some(k) => do
+        setups = append(setups, {k.setup with name = n.setup.name})
+        rest = array.filter(rest, fn(other) other != k end)
+      end
+      None => do return None end
+    end
+  end
+  Some(setups)
+end
+
+fn equal(a: Known, b: Known): bool
+  a.make == b.make and a.model == b.model and a.serial == b.serial
+end
+
+-- The settings in the profile of a monitor that is at its connector.
+fn setup_for(n: Known, profile: [Known]): Setup
+  array.fold(profile, n.setup, fn(found, k) if equal(k, n) and k.setup.name == n.setup.name then k.setup else found end end)
+end
+
+-- The settings for the connected monitors; None when this set has no profile.
+fn profile_of(monitors: [niri.Monitor]): Option[[Setup]]
+  let now = array.map(monitors, known)
+  array.fold(profiles, None, fn(found, profile)
+    match fitting(profile, now)
+      Some(setups) => Some(setups)
+      None => found
+    end
+  end)
+end
+
+-- Keeps the settings as the profile of the connected monitors.
+fn remember(monitors: [niri.Monitor])
+  let now = array.map(monitors, known)
+  let others = array.filter(profiles, fn(profile) fitting(profile, now) == None end)
+  profiles = append(others, now)
+  let memory: Memory = {profiles = profiles}
+  fs.write(file, json.encode(memory), fn(r)
+    match r
+      Ok(_) => ()
+      Err(why) => do problem = "The arrangement is not remembered: {why}" end
+    end
+  end)
+end
+
+fn sample(name: string, serial: Option[string], x: int): Known
+  let setup: Setup = {name, on = true, mode = None, scale = 1.0, transform = niri.Normal, x, y = 0, vrr = None}
+  {make = "Acme", model = "One", serial, setup}
+end
+
+fn at(setups: Option[[Setup]]): [(string, int)]
+  match setups
+    Some(setups) => array.map(setups, fn(s)(s.name, s.x) end)
+    None => []
+  end
+end
+
+test "a monitor is recognised at another connector"
+  let profile = [sample("DP-1", Some("A"), 1), sample("DP-2", Some("B"), 2)]
+  assert(at(fitting(profile, [sample("DP-3", Some("A"), 0), sample("DP-2", Some("B"), 0)])) == [("DP-2", 2), ("DP-3", 1)])
+end
+
+test "two equal monitors without serial numbers keep their own settings"
+  let profile = [sample("DP-1", None, 1), sample("DP-2", None, 2)]
+  assert(at(fitting(profile, [sample("DP-1", None, 0), sample("DP-2", None, 0)])) == [("DP-1", 1), ("DP-2", 2)])
+  assert(at(fitting(profile, [sample("DP-2", None, 0), sample("DP-3", None, 0)])) == [("DP-2", 2), ("DP-3", 1)])
+end
+
+test "another set has no profile"
+  let profile = [sample("DP-1", Some("A"), 1)]
+  assert(fitting(profile, []) == None)
+  assert(fitting(profile, [sample("DP-1", Some("B"), 1)]) == None)
+  assert(fitting(profile, [sample("DP-1", Some("A"), 1), sample("DP-2", Some("B"), 1)]) == None)
+end

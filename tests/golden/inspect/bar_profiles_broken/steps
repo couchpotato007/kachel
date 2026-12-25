@@ -1,0 +1,5 @@
+# The file of the profiles is broken: it is reported, and the shell runs as without one.
+wait: advance 5000ms
+niri: inspect --socket {socket} --json fake.log service=niri
+files: inspect --socket {socket} --json fake.log service=fs
+logs: inspect --socket {socket} --json logs

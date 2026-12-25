@@ -11,6 +11,8 @@ use kachel_font::{Catalogue, System};
 /// The fonts of one analysis: the project's catalogue (made at the first `font` prop, from the root), the system fonts,
 /// and the literal names that no face has, which the checker warned about.
 pub(crate) struct FontFiles {
+    /// Whether a font was asked for since this was last cleared: the package that asked is checked every time.
+    pub used: bool,
     catalogue: Option<Catalogue>,
     system: Arc<System>,
     /// The literal names that no face has, which the checker warned about (W0018): a run does not warn about them
@@ -21,11 +23,12 @@ pub(crate) struct FontFiles {
 impl FontFiles {
     /// No font read yet; the system fonts are those of `system`.
     pub(crate) fn new(system: Arc<System>) -> FontFiles {
-        FontFiles { catalogue: None, system, unknown: Vec::new() }
+        FontFiles { used: false, catalogue: None, system, unknown: Vec::new() }
     }
 
     /// The project's catalogue of `root`, read on the first request.
     pub(crate) fn project(&mut self, root: &Path) -> &Catalogue {
+        self.used = true;
         self.catalogue.get_or_insert_with(|| Catalogue::project(root))
     }
 

@@ -6,10 +6,11 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::ffi::{CString, OsStr, OsString};
 use std::io;
-use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+use std::os::fd::AsRawFd;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use kachel_rt::{build, str_new, type_info, Owned};
@@ -17,7 +18,7 @@ use kachel_sema::Ty;
 
 use crate::fs::{Entry, Files};
 use crate::signal::NodeId;
-use crate::watch::{records, Record};
+use crate::watch::{records, InotifyFd, Record};
 
 /// The shortest time between two reads of one source, so that a file or a directory that changes all the time does not
 /// keep the shell busy.
@@ -117,9 +118,9 @@ impl Follow {
         (cell, made)
     }
 
-    /// A duplicate of the inotify descriptor, for the event loop.
-    pub fn fd(&self) -> Option<OwnedFd> {
-        self.inotify.as_ref()?.fd.try_clone().ok()
+    /// The inotify descriptor, for the event loop.
+    pub fn fd(&self) -> Option<Arc<InotifyFd>> {
+        Some(Arc::clone(&self.inotify.as_ref()?.fd))
     }
 
     /// Whether files outside the program can still change a source.
@@ -328,7 +329,7 @@ fn value(what: What, path: &str, files: &Files) -> Owned {
 
 /// An inotify and its watches by directory. Dropping it ends them.
 struct Inotify {
-    fd: OwnedFd,
+    fd: Arc<InotifyFd>,
     /// The directory of each watch.
     dirs: HashMap<i32, PathBuf>,
     /// The watch of each directory, and the events it asks for.
@@ -337,14 +338,7 @@ struct Inotify {
 
 impl Inotify {
     fn new() -> io::Result<Inotify> {
-        // SAFETY: inotify_init1 takes flags only; a negative result is an error, handled below.
-        let raw = unsafe { libc::inotify_init1(libc::IN_NONBLOCK | libc::IN_CLOEXEC) };
-        if raw < 0 {
-            return Err(io::Error::last_os_error());
-        }
-        // SAFETY: `raw` is a new descriptor that nothing else owns.
-        let fd = unsafe { OwnedFd::from_raw_fd(raw) };
-        Ok(Inotify { fd, dirs: HashMap::new(), watches: HashMap::new() })
+        Ok(Inotify { fd: InotifyFd::new()?, dirs: HashMap::new(), watches: HashMap::new() })
     }
 
     /// The records that are waiting; never blocks.

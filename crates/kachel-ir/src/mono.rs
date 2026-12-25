@@ -86,8 +86,9 @@ pub struct MonoProgram {
     /// it has one. The JIT runs the program with the dynamic functions on the interpreter (ADR 0050, Amendment); a test
     /// may refuse it instead (`kachel_jit`, `KACHEL_JIT_REFUSE_POLYMORPHIC_RECURSION`).
     pub polymorphic_recursion: Option<Refused>,
-    /// The program the instances were made from. A call of a dynamic function (`ExprKind::InterpCall`) runs on it.
-    pub program: Rc<Program>,
+    /// The program the instances were made from, when it has dynamic functions: a call of one (`ExprKind::InterpCall`)
+    /// runs on it. `None` otherwise, so that a program is copied only for them.
+    pub program: Option<Rc<Program>>,
 }
 
 impl MonoProgram {
@@ -105,25 +106,32 @@ impl MonoProgram {
 /// Monomorphizes what is reached from the initializers (without the sources), the components and `entries`.
 pub fn monomorphize(program: &Program, entries: &[FnId]) -> MonoProgram {
     let typed: Vec<(FnId, Option<Ty>)> = entries.iter().map(|function| (*function, None)).collect();
-    monomorphize_from(program, &typed, true)
+    monomorphize_from(program, &typed, true, dynamic_functions(program))
 }
 
 /// Monomorphizes what one shader function reaches, at the type `callee` of its call (its type variables are matched
 /// against it, see `item_match`), so that a generic one has an instance per call type. No component is made, and an
 /// initializer only when a made body reads its global: a shader does not pay for the rest of the program (#198).
-pub(crate) fn monomorphize_shader(program: &Program, function: FnId, callee: &Ty) -> MonoProgram {
-    monomorphize_from(program, &[(function, Some(callee.clone()))], false)
+/// `dynamic` are the dynamic functions of the program, the same for each of its shaders.
+pub(crate) fn monomorphize_shader(program: &Program, function: FnId, callee: &Ty, dynamic: Dynamic) -> MonoProgram {
+    monomorphize_from(program, &[(function, Some(callee.clone()))], false, dynamic)
 }
 
 /// The shared part: `whole` asks for the initializers and the components too, whether an entry reaches them or not.
-fn monomorphize_from(program: &Program, entries: &[(FnId, Option<Ty>)], whole: bool) -> MonoProgram {
-    let (dynamic, polymorphic_recursion) = dynamic_functions(program);
+fn monomorphize_from(
+    program: &Program,
+    entries: &[(FnId, Option<Ty>)],
+    whole: bool,
+    (dynamic, polymorphic_recursion): Dynamic,
+) -> MonoProgram {
     let read_globals = globals_of_dynamic(program, &dynamic);
+    let copied = (!dynamic.is_empty()).then(|| Rc::new(program.clone()));
     let mut mono = Mono {
         program,
         instances: Vec::new(),
         substs: Vec::new(),
         keys: HashMap::new(),
+        vars: HashMap::new(),
         queue: Vec::new(),
         dynamic,
         read_globals,
@@ -189,7 +197,7 @@ fn monomorphize_from(program: &Program, entries: &[(FnId, Option<Ty>)], whole: b
         enums: program.enums.clone(),
         refused: mono.refused,
         polymorphic_recursion,
-        program: Rc::new(program.clone()),
+        program: copied,
     }
 }
 
@@ -229,6 +237,9 @@ fn globals_of_dynamic(program: &Program, dynamic: &BTreeSet<FnId>) -> BTreeSet<u
     globals
 }
 
+/// The dynamic functions of a program, and the first call that grows a type in one of them (see `dynamic_functions`).
+pub(crate) type Dynamic = (BTreeSet<FnId>, Option<Refused>);
+
 /// The dynamic components of `program` (ADR 0050, point 1), and the first call that grows a type in one of them. The
 /// functions of a strongly connected component of the call graph that has a call whose type arguments grow, that is one
 /// that nests a variable of the caller in a type argument (`(a, int)` for `a`), are dynamic: such a cycle may make
@@ -236,13 +247,22 @@ fn globals_of_dynamic(program: &Program, dynamic: &BTreeSet<FnId>) -> BTreeSet<u
 /// bare variable does not grow, so the functions of such cycles are monomorphized as before. A lambda created in a dynamic
 /// component is dynamic too (it is an instance of its creator). A dynamic function runs on the interpreter (ADR 0050,
 /// Amendment): mono makes no instance of it.
-fn dynamic_functions(program: &Program) -> (BTreeSet<FnId>, Option<Refused>) {
-    let edges: Vec<Vec<(FnId, bool, Span)>> = program
+pub(crate) fn dynamic_functions(program: &Program) -> Dynamic {
+    // Each body is read once; a lambda counts for the functions that create it too, however deep it is in them.
+    let items: Vec<Vec<Item>> = program
         .functions
         .iter()
         .map(|function| {
             let mut out = Vec::new();
-            call_edges(program, &function.body, &mut out);
+            body_items(program, &function.body, &mut out);
+            out
+        })
+        .collect();
+    let edges: Vec<Vec<Edge>> = items
+        .iter()
+        .map(|own| {
+            let mut out = Vec::new();
+            call_edges(&items, own, &mut out);
             out
         })
         .collect();
@@ -281,17 +301,36 @@ fn dynamic_functions(program: &Program) -> (BTreeSet<FnId>, Option<Refused>) {
     (dynamic, first)
 }
 
-/// The calls of function items and item values in `e`, and in the lambdas it creates, as (callee, whether the call grows
-/// a type variable of the caller, the span of the item). A call of a lambda or a closure is no edge: it is not a function item.
-fn call_edges(program: &Program, e: &Expr, out: &mut Vec<(FnId, bool, Span)>) {
-    if let ExprKind::Function(callee) = &e.kind {
-        out.push((*callee, grows(program, *callee, &e.ty), e.span));
-    }
-    if let ExprKind::Lambda { func, .. } = &e.kind {
-        call_edges(program, &program.functions[*func].body, out);
+/// A use of a function item: (callee, whether it grows a type variable of the caller, the span of the item).
+type Edge = (FnId, bool, Span);
+
+/// What the calls of a body are collected from, in its order.
+enum Item {
+    Edge(Edge),
+    /// A lambda the body creates: its calls count here.
+    Lambda(FnId),
+}
+
+/// The calls of function items, the item values and the lambdas in `e`, without the bodies of the lambdas. A call of a
+/// lambda or a closure is no edge: it is not a function item.
+fn body_items(program: &Program, e: &Expr, out: &mut Vec<Item>) {
+    match &e.kind {
+        ExprKind::Function(callee) => out.push(Item::Edge((*callee, grows(program, *callee, &e.ty), e.span))),
+        ExprKind::Lambda { func, .. } => out.push(Item::Lambda(*func)),
+        _ => {}
     }
     for child in children(e) {
-        call_edges(program, child, out);
+        body_items(program, child, out);
+    }
+}
+
+/// The edges of `own`, with those of the lambdas in it in their places.
+fn call_edges(items: &[Vec<Item>], own: &[Item], out: &mut Vec<Edge>) {
+    for item in own {
+        match item {
+            Item::Edge(edge) => out.push(*edge),
+            Item::Lambda(func) => call_edges(items, &items[*func], out),
+        }
     }
 }
 
@@ -309,17 +348,21 @@ fn lambdas_in(program: &Program, e: &Expr, out: &mut Vec<FnId>) {
 /// Whether the use of function `callee` at type `ty` (its type as the caller's body shows it) nests a type variable in a
 /// type argument: a type argument with a variable that is not itself a bare variable.
 fn grows(program: &Program, callee: FnId, ty: &Ty) -> bool {
+    // Without a variable in the use there is none in a type argument: that is most uses.
+    if !matches!(ty, Ty::Fn(..)) || !subst::has_var(ty) {
+        return false;
+    }
     let mut s = Subst::new();
-    if !matches!(ty, Ty::Fn(..)) || !subst::matches(&program.functions[callee].ty, ty, &mut s) {
+    if !subst::matches(&program.functions[callee].ty, ty, &mut s) {
         return false;
     }
     s.values().any(|t| !matches!(t, Ty::Var(_)) && subst::has_var(t))
 }
 
 /// The strongly connected components of the graph `edges` (Tarjan), as the index of each node's component.
-fn strongly_connected(edges: &[Vec<(FnId, bool, Span)>]) -> Vec<usize> {
+fn strongly_connected(edges: &[Vec<Edge>]) -> Vec<usize> {
     struct Tarjan<'g> {
-        edges: &'g [Vec<(FnId, bool, Span)>],
+        edges: &'g [Vec<Edge>],
         index: Vec<Option<usize>>,
         low: Vec<usize>,
         on_stack: Vec<bool>,
@@ -379,7 +422,7 @@ fn strongly_connected(edges: &[Vec<(FnId, bool, Span)>]) -> Vec<usize> {
 
 /// Whether `function` is a component with type variables in its props record (SPEC 6.2): it has no instance until a use
 /// site gives its variables (70-D).
-fn is_generic_component(program: &Program, function: FnId) -> bool {
+pub(crate) fn is_generic_component(program: &Program, function: FnId) -> bool {
     component_at(program, function).is_some() && !props_vars(program, function).is_empty()
 }
 
@@ -391,14 +434,34 @@ fn prop_value_ty(ty: &Ty) -> Ty {
     }
 }
 
+/// The substitution of a use of component `function` with props of the concrete types `props` (70-D). The variables of the
+/// component's props record are matched against the types of the props the use sets; a prop left out takes its default, and the
+/// variables only that default has are not bound. The interpreter calls a component with the same substitution.
+pub(crate) fn component_subst<'a>(
+    program: &Program,
+    function: FnId,
+    props: impl Iterator<Item = (&'a str, &'a Ty)>,
+) -> Subst {
+    let component = component_at(program, function).expect("a use of a component names a component");
+    let site: Vec<(String, Ty)> = props.map(|(label, ty)| (label.to_string(), prop_value_ty(ty))).collect();
+    let set = component.props.iter().filter(|prop| site.iter().any(|(label, _)| **label == *prop.name));
+    let pattern = Ty::Record(set.map(|prop| (prop.name.to_string(), prop.ty.clone())).collect(), None);
+    let mut s = Subst::new();
+    let matched = subst::matches(&pattern, &Ty::Record(site, None), &mut s);
+    debug_assert!(matched, "the props of a use of `{}` match its props (sema)", component.name);
+    s
+}
+
 /// The state of one monomorphization.
 struct Mono<'p> {
     program: &'p Program,
     instances: Vec<Instance>,
-    /// The substitution of each instance over the variables of its function (see `vars_of`).
+    /// The substitution of each instance over the variables of its function (see `Vars`).
     substs: Vec<Subst>,
     /// The instance of each (function, type arguments) pair.
     keys: HashMap<(FnId, Vec<Ty>), usize>,
+    /// The variables of each function met so far: a function has many uses, and its body is read once for them.
+    vars: HashMap<FnId, Vars>,
     /// The instances whose bodies are not made yet.
     queue: Vec<usize>,
     /// The functions that are dynamic components: they run on the interpreter, so they have no instance (ADR 0050).
@@ -445,7 +508,18 @@ impl<'p> Mono<'p> {
             format!("{}[{}]", func.name, args.join(", "))
         };
         let id = self.instances.len();
-        self.instances.push(Instance { function, name, type_args: type_args.clone(), func: func.clone() });
+        // The body is made by `drain`; a copy of the program's would be thrown away.
+        let func = Function {
+            name: func.name.clone(),
+            file: func.file.clone(),
+            ty: Ty::Unit,
+            params: func.params,
+            slots: func.slots,
+            captures: func.captures.clone(),
+            capture_tys: Vec::new(),
+            body: Expr { ty: Ty::Unit, span: func.body.span, kind: ExprKind::Unit },
+        };
+        self.instances.push(Instance { function, name, type_args: type_args.clone(), func });
         self.substs.push(subst);
         self.keys.insert((function, type_args), id);
         self.queue.push(id);
@@ -454,11 +528,12 @@ impl<'p> Mono<'p> {
 
     /// The substitution of the variables of `function` that an instance under `s` has: each variable's closed type, and
     /// `unit` for a variable that `s` does not bind (see `instance`).
-    fn closed_subst(&self, function: FnId, s: &Subst) -> Subst {
-        vars_of(self.program, function, s)
-            .into_iter()
-            .map(|var| (var, s.get(&var).map(|t| subst::close(t, &Subst::new())).unwrap_or(Ty::Unit)))
-            .collect()
+    fn closed_subst(&mut self, function: FnId, s: &Subst) -> Subst {
+        let program = self.program;
+        let vars = self.vars.entry(function).or_insert_with(|| Vars::of(program, function));
+        let own = vars.props.iter().map(|var| (*var, s.get(var)));
+        let inner = vars.body.iter().filter_map(|var| Some((*var, Some(s.get(var)?))));
+        own.chain(inner).map(|(var, t)| (var, t.map_or(Ty::Unit, |t| subst::close(t, &Subst::new())))).collect()
     }
 
     /// The substitution that matches the function item `function` (its type, one-way) against the concrete type `callee_ty`
@@ -654,25 +729,9 @@ impl<'p> Mono<'p> {
         Expr { ty, span: e.span, kind }
     }
 
-    /// The instance of component `function` used with `props` (already rewritten, so their types are concrete). The
-    /// variables of the component's props record are matched against the types of the props the use sets; a prop left out
-    /// takes its default, and the variables only that default has stay `unit` (see `instance`).
+    /// The instance of component `function` used with `props` (already rewritten, so their types are concrete).
     fn component_instance(&mut self, function: FnId, props: &[(Rc<str>, Expr)], at: Span) -> usize {
-        let program = self.program;
-        let component = component_at(program, function).expect("a use of a component names a component");
-        let pattern = Ty::Record(
-            component
-                .props
-                .iter()
-                .filter(|prop| props.iter().any(|(label, _)| **label == *prop.name))
-                .map(|prop| (prop.name.to_string(), prop.ty.clone()))
-                .collect(),
-            None,
-        );
-        let site = Ty::Record(props.iter().map(|(label, x)| (label.to_string(), prop_value_ty(&x.ty))).collect(), None);
-        let mut s = Subst::new();
-        let matched = subst::matches(&pattern, &site, &mut s);
-        debug_assert!(matched, "the props of a use of `{}` match its props (sema)", component.name);
+        let s = component_subst(self.program, function, props.iter().map(|(label, x)| (&**label, &x.ty)));
         self.instance(function, &s, at)
     }
 
@@ -829,19 +888,23 @@ fn ty_depth(ty: &Ty) -> usize {
     }
 }
 
-/// The variables of a function's instances: those of its type, ascending. The checker puts the variables of a body in the
-/// type of its function, except those of a `let` it generalises (SPEC 6.2): `split_let` gives those to the copies of
-/// the `let`, so an instance of the function does not bind them (its name stays `main`, not `main[()]`).
-/// The variables of the instances of `function` under `s`: the variables of its type and of its props (`props_vars`), and
-/// those of its body that `s` binds. A body variable that only the body shows is not one of them: a let-polymorphic local
-/// is copied per use (`split_let`), and the body of an ordinary function has no other. A lambda's body can show a variable
-/// of its creating instance, which `s` binds (a prop's closure, 70-D).
-fn vars_of(program: &Program, function: FnId, s: &Subst) -> BTreeSet<u32> {
-    let mut out = props_vars(program, function);
-    let mut body = BTreeSet::new();
-    body_vars(program, &program.functions[function].body, &mut body);
-    out.extend(body.into_iter().filter(|v| s.contains_key(v)));
-    out
+/// The variables of a function that its instances have a type for. The checker puts the variables of a body in the type of
+/// its function, except those of a `let` it generalises (SPEC 6.2): `split_let` copies such a local per use, so an instance
+/// does not bind them (its name stays `main`, not `main[()]`). A lambda's body can show a variable of its creating
+/// instance, which the substitution of the use binds (a prop's closure, 70-D).
+struct Vars {
+    /// Those of its type and of its props (`props_vars`).
+    props: BTreeSet<u32>,
+    /// Those of its body (`body_vars`): an instance has one only when the substitution of its use binds it.
+    body: BTreeSet<u32>,
+}
+
+impl Vars {
+    fn of(program: &Program, function: FnId) -> Vars {
+        let mut body = BTreeSet::new();
+        body_vars(program, &program.functions[function].body, &mut body);
+        Vars { props: props_vars(program, function), body }
+    }
 }
 
 /// The variables of a component's props (SPEC 6.2): those of its function type, and those of its props' types. The
@@ -893,7 +956,7 @@ pub(crate) fn ty_vars(ty: &Ty, out: &mut BTreeSet<u32>) {
 
 /// Every variable of the body `e`, and of the lambdas it creates (their bodies share the variables of the function). For an
 /// ordinary function these are variables of its type (the checker's invariant, `verify_tests`); a component's prop closure
-/// has one its props record does not show (70-D), so an instance takes these variables (`vars_of`).
+/// has one its props record does not show (70-D), so an instance takes these variables (`Vars`).
 pub(crate) fn body_vars(program: &Program, e: &Expr, out: &mut BTreeSet<u32>) {
     ty_vars(&e.ty, out);
     if let ExprKind::Lambda { func, .. } = &e.kind {
@@ -1289,140 +1352,4 @@ pub fn referenced_instances(body: &Expr) -> Vec<usize> {
     out.sort_unstable();
     out.dedup();
     out
-}
-
-/// A copy of `e` in which every instance reference (`Instance` and `LambdaInstance`) names `label(index)` instead. The JIT
-/// hashes the copies of the bodies to key the instances (ADR 0044, Part B), so the keys do not depend on the indices.
-pub fn relabel_instances(e: &Expr, label: &dyn Fn(usize) -> usize) -> Expr {
-    let mut copy = e.clone();
-    relabel_in_place(&mut copy, label);
-    copy
-}
-
-fn relabel_in_place(e: &mut Expr, label: &dyn Fn(usize) -> usize) {
-    if let ExprKind::Instance(instance) | ExprKind::LambdaInstance { instance, .. } = &mut e.kind {
-        *instance = label(*instance);
-    }
-    for_each_child_mut(e, &mut |child| relabel_in_place(child, label));
-}
-
-/// Calls `f` on each expression directly inside `e`, as `children` lists them (a lambda's body is not inside).
-fn for_each_child_mut(e: &mut Expr, f: &mut dyn FnMut(&mut Expr)) {
-    match &mut e.kind {
-        ExprKind::Str(parts) => {
-            for part in parts {
-                if let StrPart::Expr(x) = part {
-                    f(x);
-                }
-            }
-        }
-        ExprKind::InterpCall { args, .. } => {
-            for a in args {
-                f(a);
-            }
-        }
-        ExprKind::Call { callee, args, .. } => {
-            f(callee);
-            for a in args {
-                f(a);
-            }
-        }
-        ExprKind::Native { args, .. }
-        | ExprKind::Tuple(args)
-        | ExprKind::Array(args)
-        | ExprKind::Vector { args }
-        | ExprKind::Variant { args, .. } => {
-            for a in args {
-                f(a);
-            }
-        }
-        ExprKind::Index { base, index } => {
-            f(base);
-            f(index);
-        }
-        ExprKind::For { iter, body, .. } => {
-            f(iter);
-            f(body);
-        }
-        ExprKind::Record(fields) => fields.iter_mut().for_each(|(_, x)| f(x)),
-        ExprKind::RecordUpdate { base, fields } => {
-            f(base);
-            fields.iter_mut().for_each(|(_, x)| f(x));
-        }
-        ExprKind::Field { base, .. } | ExprKind::TupleItem { base, .. } => f(base),
-        ExprKind::Neg(x) | ExprKind::Not(x) => f(x),
-        ExprKind::Binary { lhs, rhs, .. } => {
-            f(lhs);
-            f(rhs);
-        }
-        ExprKind::If { cond, then, els } => {
-            f(cond);
-            f(then);
-            f(els);
-        }
-        ExprKind::While { cond, body } => {
-            f(cond);
-            f(body);
-        }
-        ExprKind::Block { stmts, tail } => {
-            for st in stmts {
-                for x in stmt_exprs_mut(st) {
-                    f(x);
-                }
-            }
-            if let Some(t) = tail {
-                f(t);
-            }
-        }
-        ExprKind::Try { operand, .. } => f(operand),
-        ExprKind::Assert { cond, .. } => f(cond),
-        ExprKind::JsonDecode { arg, .. } => f(arg),
-        ExprKind::Match { scrutinee, arms } => {
-            f(scrutinee);
-            for arm in arms {
-                if let Some(guard) = &mut arm.guard {
-                    f(guard);
-                }
-                f(&mut arm.body);
-            }
-        }
-        ExprKind::Element { props, children, .. } => {
-            props.iter_mut().for_each(|(_, x)| f(x));
-            children.iter_mut().for_each(|c| child_mut(c, f));
-        }
-        ExprKind::Children(children) => children.iter_mut().for_each(|c| child_mut(c, f)),
-        ExprKind::NewState { value, .. } => f(value),
-        ExprKind::NewDerived { thunk, .. } => f(thunk),
-        _ => {}
-    }
-}
-
-fn child_mut(c: &mut Child, f: &mut dyn FnMut(&mut Expr)) {
-    match c {
-        Child::One(e) => f(e),
-        Child::Select { select, branches } => {
-            f(select);
-            for b in branches {
-                f(b);
-            }
-        }
-        Child::Each { items, key, body, .. } => {
-            f(items);
-            f(key);
-            f(body);
-        }
-    }
-}
-
-fn stmt_exprs_mut(s: &mut Stmt) -> Vec<&mut Expr> {
-    match s {
-        Stmt::Let { value, .. }
-        | Stmt::Assign { value, .. }
-        | Stmt::WriteState { value, .. }
-        | Stmt::Update { value, .. } => {
-            vec![value]
-        }
-        Stmt::Expr(e) | Stmt::Return(e) => vec![e],
-        Stmt::Break | Stmt::Continue => Vec::new(),
-    }
 }

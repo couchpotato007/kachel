@@ -87,7 +87,7 @@ fn surface_prop() -> Json {
 }
 
 fn node_prop() -> Json {
-    prop("string", "The node path: `0` is the surface root, each further segment an index into the children (`0/2/1`).")
+    prop("string", "The node path: `0` is the surface root, each further segment an index into the children (`0/2/1`). `#ID` is the one node with this `id`.")
 }
 
 fn revision_prop() -> Json {

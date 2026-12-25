@@ -1,7 +1,7 @@
 # 0093: `std/fs`: small files, watching and listing
 
-Date: 2026-12-24 · Status: accepted (decided by the user in the M10 grilling session). The points under "Details" are proposed
-(decided by Claude, for review). Adds an exception to ADR 0008 (point 4).
+Date: 2026-12-24 · Status: accepted (decided by the user in the M10 grilling session). The points under "Details" were
+proposed by Claude and accepted by the user on 2026-12-24. Adds an exception to ADR 0008 (point 4).
 
 ## Context
 A program can touch files only through a process. Remembering a choice, reading settings and listing the pictures of a directory are
@@ -15,7 +15,7 @@ ordinary needs of a shell. With an asynchronous read alone, a shell would show w
 5. **The usual directories** of the user (state, config, cache, home) can be asked for.
 6. **Settings are not part of this.** A program combines `std/fs` and `std/json`. Settings as TOML stay in M13.
 
-## Details (proposed by Claude, for review)
+## Details (proposed by Claude, accepted by the user)
 - A direct read has a size limit (1 MiB) and is refused while a binding or `derived` value is computed; there the watch is right.
 - A write makes the missing directories, writes a file beside the target and renames it. It answers a callback with a `Result`.
 - The list has the name, the kind and the time of change of each entry, sorted by name, and follows the directory.

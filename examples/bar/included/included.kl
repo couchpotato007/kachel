@@ -1,0 +1,132 @@
+import "kachel/niri"
+import "std/array"
+import "std/fs"
+import "std/json"
+import "std/str"
+
+--- The files that the shell writes for niri (M11, ADR 0095). They are in the directory `kachel` beside niri's `config.kdl`, which
+--- includes them: the shell itself never writes `config.kdl`.
+
+--- A file that niri includes: its name, what it is for, and where in `config.kdl` its line belongs.
+pub type File = {name: string, purpose: string, place: string}
+
+--- The arrangement of the monitors. Of two blocks for a monitor niri takes the first, so this file comes first.
+pub let outputs: File = {name = "outputs.kdl", purpose = "To keep this after a restart", place = "at the top"}
+
+--- The colors of the window borders. Of two colors niri takes the last, so this file comes last.
+pub let colors: File = {name = "colors.kdl", purpose = "To give the window borders these colors", place = "at the bottom"}
+
+--- The directory of niri's configuration.
+pub let folder = "{fs.config_dir()}/niri"
+
+--- What the shell remembers about the files.
+pub type Memory = {dismissed: [string]}
+
+--- The file of the memory.
+pub let file = "{fs.state_dir()}/kachel-bar/included.json"
+
+--- The files whose hint the user does not want to see any more, by name.
+pub state dismissed = recall(fs.read(file))
+
+--- Why the last file could not be written; empty when it could.
+pub state problem = ""
+
+--- The names of the files that `config.kdl` does not include. It follows `config.kdl`.
+pub derived missing = match fs.watch("{folder}/config.kdl")
+  Ok(text) => array.filter([outputs.name, colors.name], fn(name) not includes(text, name) end)
+  Err(_) => [outputs.name, colors.name]
+end
+
+--- Whether `config.kdl` does not include the file.
+pub fn is_missing(f: File): bool
+  array.contains(missing, f.name)
+end
+
+--- Whether the user is told that `config.kdl` does not include the file.
+pub fn hinted(f: File): bool
+  is_missing(f) and not array.contains(dismissed, f.name)
+end
+
+--- The line that includes a file, for `config.kdl`.
+pub fn line(f: File): string
+  "include optional=true \"kachel/{f.name}\""
+end
+
+-- Whether a line of `text` includes the file. A line that is commented out does not begin with `include`.
+fn includes(text: string, name: string): bool
+  array.any(str.lines(text), fn(l) str.starts_with(str.trim(l), "include ") and str.contains(l, "\"kachel/{name}\"") end)
+end
+
+--- Puts the line that includes the file on the clipboard, with `wl-copy`.
+pub fn copy(f: File)
+  niri.spawn(["wl-copy", "--", line(f)])
+end
+
+--- Hides the hint for a file, also after a restart.
+pub fn dismiss(f: File)
+  dismissed = append(dismissed, f.name)
+  let memory: Memory = {dismissed = dismissed}
+  fs.write(file, json.encode(memory), fn(r)
+    match r
+      Ok(_) => ()
+      Err(why) => print("included: the hint is not remembered: {why}")
+    end
+  end)
+end
+
+fn recall(text: Result[string, string]): [string]
+  match text
+    Ok(text) => decoded(text)
+    Err(_) => []
+  end
+end
+
+fn decoded(text: string): [string]
+  let memory: Result[Memory, string] = json.decode(text)
+  match memory
+    Ok(memory) => memory.dismissed
+    Err(why) => forget(why)
+  end
+end
+
+fn forget(why: string): [string]
+  print("included: {file} is not used: {why}")
+  []
+end
+
+--- Writes a file. niri loads its configuration again when a file changes, so an equal text is not written.
+pub fn write(f: File, body: string)
+  let path = "{folder}/kachel/{f.name}"
+  let text = "// Written by the Kachel shell, and overwritten by it. Included by config.kdl, {f.place}.\n{body}"
+  problem = ""
+  if fs.read(path) != Ok(text) then
+    fs.write(path, text, fn(r)
+      match r
+        Ok(_) => ()
+        Err(why) => do problem = "{f.name} is not written: {why}" end
+      end
+    end)
+  end
+end
+
+--- A text as a KDL string.
+pub fn quoted(text: string): string
+  let escapes = [("\\", "\\\\"), ("\"", "\\\""), ("\n", "\\n"), ("\t", "\\t"), ("\u{D}", "\\r"), ("\u{8}", "\\b"), ("\u{C}", "\\f")]
+  let escaped = array.fold(escapes, text, fn(text, escape)
+    let (from, to) = escape
+    str.replace(text, from, to)
+  end)
+  "\"{escaped}\""
+end
+
+test "a KDL string escapes quotes, backslashes and line ends"
+  assert(quoted("Dell U2720Q") == "\"Dell U2720Q\"")
+  assert(quoted("a\"b\\c\nd") == "\"a\\\"b\\\\c\\nd\"")
+end
+
+test "the line of a file is found, also with spaces before it, but not in a comment"
+  assert(includes("input \{\n}\n  {line(outputs)}\n", "outputs.kdl"))
+  assert(includes("include \"kachel/outputs.kdl\"", "outputs.kdl"))
+  assert(not includes("// {line(outputs)}", "outputs.kdl"))
+  assert(not includes("include \"kachel/colors.kdl\"", "outputs.kdl"))
+end

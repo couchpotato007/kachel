@@ -551,7 +551,8 @@ impl<'a> Query<'a> {
     /// `symbols`: the top-level items and tests of every package whose import path `include` accepts, in package
     /// (by import path), file and position order. The intrinsics of a standard package come last.
     pub fn symbols(&self, include: &dyn Fn(&str) -> bool) -> Vec<Symbol> {
-        let mut packages: Vec<&CheckedPackage> = self.analysis.packages.iter().filter(|p| include(&p.name)).collect();
+        let mut packages: Vec<&CheckedPackage> =
+            self.analysis.packages.iter().map(|p| &**p).filter(|p| include(&p.name)).collect();
         packages.sort_by(|a, b| a.name.cmp(&b.name));
         let mut out = Vec::new();
         for pkg in packages {
@@ -1146,6 +1147,7 @@ pub(crate) fn prop_text(ty: PropTy) -> String {
         PropTy::Handler => "fn() -> ()".into(),
         PropTy::KeyHandler => "fn({key, text, ctrl, alt, shift, super}) -> bool".into(),
         PropTy::HoverHandler => "fn(bool) -> ()".into(),
+        PropTy::DragHandler => "fn({dx, dy, phase, x, y}) -> ()".into(),
         PropTy::LoadHandler => "fn(Result[(), string]) -> ()".into(),
         PropTy::Enum(name) => name.into(),
         PropTy::Paints => "[Paint]".into(),

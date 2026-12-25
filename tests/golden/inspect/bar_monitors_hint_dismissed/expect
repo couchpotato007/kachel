@@ -1,0 +1,2 @@
+step:open_tree #hint-outputs.kdl . = absent
+step:open_tree #turn-off children[0].props.text = "Turn off"

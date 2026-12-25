@@ -43,24 +43,30 @@ pub fn apply(ty: &Ty, s: &Subst) -> Ty {
 }
 
 /// The concrete type of `ty` under `s`: the variables that `s` does not bind become `unit` (their values are never read:
-/// the type occurs in no argument or result). An open row that stays open is closed as well.
+/// the type occurs in no argument or result). An open row that stays open is closed as well. One walk over the type:
+/// the compiler asks this for every expression (#244).
 pub fn close(ty: &Ty, s: &Subst) -> Ty {
-    match apply(ty, s) {
-        Ty::Var(_) => Ty::Unit,
-        Ty::Fn(params, ret) => {
-            Ty::Fn(params.iter().map(|p| close(p, &Subst::new())).collect(), Box::new(close(&ret, &Subst::new())))
+    // What a variable is bound to is closed on its own: `s` does not apply inside it.
+    let bound = |t: &Ty| close(t, &Subst::new());
+    let all = |items: &[Ty]| items.iter().map(|t| close(t, s)).collect();
+    match ty {
+        Ty::Var(v) => s.get(v).map_or(Ty::Unit, bound),
+        Ty::Fn(params, ret) => Ty::Fn(all(params), Box::new(close(ret, s))),
+        Ty::Tuple(items) => Ty::Tuple(all(items)),
+        Ty::Record(fields, tail) => {
+            let mut out: Vec<(String, Ty)> = fields.iter().map(|(l, t)| (l.clone(), close(t, s))).collect();
+            // A row variable is only ever bound to a record (see `matches`).
+            if let Some(Ty::Record(more, _)) = tail.and_then(|v| s.get(&v)) {
+                out.extend(more.iter().map(|(l, t)| (l.clone(), bound(t))));
+                out.sort_by(|a, b| a.0.cmp(&b.0));
+            }
+            Ty::Record(out, None)
         }
-        Ty::Tuple(items) => Ty::Tuple(items.iter().map(|t| close(t, &Subst::new())).collect()),
-        Ty::Record(fields, _) => {
-            Ty::Record(fields.iter().map(|(l, t)| (l.clone(), close(t, &Subst::new()))).collect(), None)
-        }
-        Ty::Enum { id, name, args } => {
-            Ty::Enum { id, name, args: args.iter().map(|t| close(t, &Subst::new())).collect() }
-        }
-        Ty::Alias { ty, .. } => close(&ty, &Subst::new()),
-        Ty::Array(t) => Ty::Array(Box::new(close(&t, &Subst::new()))),
-        Ty::Map(k, v) => Ty::Map(Box::new(close(&k, &Subst::new())), Box::new(close(&v, &Subst::new()))),
-        other => other,
+        Ty::Enum { id, name, args } => Ty::Enum { id: *id, name: name.clone(), args: all(args) },
+        Ty::Alias { ty, .. } => close(ty, s),
+        Ty::Array(t) => Ty::Array(Box::new(close(t, s))),
+        Ty::Map(k, v) => Ty::Map(Box::new(close(k, s)), Box::new(close(v, s))),
+        other => other.clone(),
     }
 }
 

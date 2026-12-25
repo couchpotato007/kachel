@@ -2555,3 +2555,98 @@ fn a_hot_reload_reuses_the_background_and_not_the_bar_of_its_output() {
         assert_eq!(open[1].id, bar_id, "the bar keeps its surface");
     });
 }
+
+/// A bar with a box that has an `on_drag`, and a popup that opens with the bar and has a box with an `on_drag` too.
+/// Each handler writes its phase into `log`, which the bar shows (ADR 0096).
+const DRAG_POPUP_PROGRAM: &str = r#"import "kachel/shell"
+
+component Bar({output})
+  state log = ""
+  state open = true
+  Box { width = 200px, height = 60px,
+    on_drag = fn(d) log = log .. " bar:{d.phase}" end,
+    Text { text = log },
+    if open then
+      Popup { placement = Below, offset = 4px, width = 80px, height = 40px,
+        Box { width = 80px, height = 40px,
+          on_drag = fn(d) log = log .. " pop:{d.phase}" end,
+        },
+      },
+    end,
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 60px}, Bar {output = o.name}) end)
+end
+"#;
+
+/// The text of the bar's log, the first text of the bar at `index` (the first surface).
+fn drag_log(shell: &Shell<'_, '_, Paced>) -> String {
+    let root = shell.render.open[0].view.root().expect("a frame");
+    texts(root).into_iter().next().unwrap_or_default()
+}
+
+/// Closing a popup during a started drag cancels it: the popup's `on_drag` gets `DragCancel` once, and nothing more
+/// (ADR 0096, `lose_drag`).
+#[test]
+fn closing_a_popup_during_a_started_drag_sends_cancel() {
+    let dir = std::env::temp_dir().join(format!("kachel-drag-close-{}", std::process::id()));
+    fs::create_dir_all(&dir).expect("a directory");
+    let file = dir.join("main.kl");
+    fs::write(&file, DRAG_POPUP_PROGRAM).expect("the program is written");
+    let queued = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let backend = Paced { inner: Headless::default(), queued: Rc::clone(&queued) };
+    with_program_on(std::slice::from_ref(&file), FAKE, backend, |shell| {
+        assert_eq!(shell.render.open.len(), 2, "the bar and its popup are open");
+        let popup = shell.render.open[1].id;
+        queued.borrow_mut().push(BackendEvent::Pointer {
+            surface: popup,
+            action: PointerAction::Down,
+            x: 10.0,
+            y: 10.0,
+        });
+        queued.borrow_mut().push(BackendEvent::Pointer {
+            surface: popup,
+            action: PointerAction::Move,
+            x: 30.0,
+            y: 10.0,
+        });
+        shell.handle_input();
+        assert_eq!(drag_log(shell), " pop:DragStart", "the drag of the popup has started");
+        // Closing is not an input of the backend, so the program's answer is shown by a frame that is run here.
+        shell.render.close_popup(popup);
+        shell.receive();
+        shell.tree.settle();
+        shell.frame();
+        assert_eq!(drag_log(shell), " pop:DragStart pop:DragCancel", "closing the popup cancels its drag, once");
+    });
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// A second `Down` without an `Up` cancels the drag that is started: the bar's `on_drag` gets `DragCancel` and no
+/// `DragEnd` (ADR 0096: a release that never came).
+#[test]
+fn a_second_down_without_up_cancels_the_started_drag() {
+    let dir = std::env::temp_dir().join(format!("kachel-drag-down-{}", std::process::id()));
+    fs::create_dir_all(&dir).expect("a directory");
+    let file = dir.join("main.kl");
+    fs::write(&file, DRAG_POPUP_PROGRAM).expect("the program is written");
+    let queued = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let backend = Paced { inner: Headless::default(), queued: Rc::clone(&queued) };
+    with_program_on(std::slice::from_ref(&file), FAKE, backend, |shell| {
+        let bar = shell.render.open[0].id;
+        queued.borrow_mut().push(BackendEvent::Pointer { surface: bar, action: PointerAction::Down, x: 50.0, y: 30.0 });
+        queued.borrow_mut().push(BackendEvent::Pointer { surface: bar, action: PointerAction::Move, x: 70.0, y: 30.0 });
+        shell.handle_input();
+        assert_eq!(drag_log(shell), " bar:DragStart", "the drag has started");
+        queued.borrow_mut().push(BackendEvent::Pointer { surface: bar, action: PointerAction::Down, x: 50.0, y: 30.0 });
+        shell.handle_input();
+        assert_eq!(
+            drag_log(shell),
+            " bar:DragStart bar:DragCancel",
+            "the second press cancels the drag, without an end"
+        );
+    });
+    let _ = fs::remove_dir_all(&dir);
+}

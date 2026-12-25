@@ -7,7 +7,7 @@ use crate::{
     Arm, Child, Component, ElementKind, EnumDef, Expr, ExprKind, FnId, Function, Literal, MatchPat, Native, PathStep,
     Program, Prop, Stmt,
 };
-use kachel_diag::{span_of, Span};
+use kachel_diag::{span_of, Lines, Span};
 use kachel_sema::elements;
 use kachel_sema::{Analysis, Builtin, CheckedIntrinsic, CheckedPackage, ElementRef, Model, Res, Ty};
 use kachel_syntax::ast::{
@@ -256,6 +256,7 @@ fn build_enums(analysis: &Analysis, program: &mut Program) -> EnumTable {
                 name: e.name.clone(),
                 id: e.global,
                 prelude: pkg.name == kachel_std::PRELUDE_PATH,
+                package: pkg.name.clone(),
                 params: e.params.clone(),
                 variants: e.variants.clone(),
             });
@@ -305,6 +306,7 @@ fn lower_package(
 ) {
     let mut g = pkg.item_base;
     for file in &pkg.files {
+        let lines = Lines::new(&file.text);
         for item in &file.file.items {
             // An enum has no function of its own: its constructors are made by `build_enums`. An alias has no code.
             if let Item::Enum(_) | Item::Alias(_) = item {
@@ -314,6 +316,7 @@ fn lower_package(
             let lowerer = Lowerer {
                 path: &file.path,
                 text: &file.text,
+                lines: &lines,
                 model: &pkg.model,
                 global_of,
                 enums,
@@ -339,6 +342,7 @@ fn lower_package(
                         let lowerer = Lowerer {
                             path: &file.path,
                             text: &file.text,
+                            lines: &lines,
                             model: &pkg.model,
                             global_of,
                             enums,
@@ -361,12 +365,14 @@ fn lower_package(
         program.functions[intrinsic.global] = intrinsic_function(pkg, intrinsic);
     }
     for file in &pkg.files {
+        let lines = Lines::new(&file.text);
         for test in &file.file.tests {
             let function = program.functions.len();
             program.functions.push(placeholder(&file.path));
             let lowerer = Lowerer {
                 path: &file.path,
                 text: &file.text,
+                lines: &lines,
                 model: &pkg.model,
                 global_of,
                 enums,
@@ -473,6 +479,8 @@ struct Lowerer<'a> {
     path: &'a str,
     /// The text of that file, for spans.
     text: &'a str,
+    /// The lines of `text`, for the spans.
+    lines: &'a Lines<'a>,
     /// The checked model of the item's package: types and resolutions by package-wide node id.
     model: &'a Model,
     /// The global of each top-level let, by global item id.
@@ -852,7 +860,7 @@ impl<'a> Lowerer<'a> {
     }
 
     fn span(&self, range: &Range<usize>) -> Span {
-        span_of(self.text, range.clone())
+        self.lines.span_of(range.clone())
     }
 
     fn ty(&self, id: NodeId) -> Ty {
@@ -1575,6 +1583,11 @@ impl<'a> Lowerer<'a> {
                     PropTy::Handler => Ty::Fn(Vec::new(), Box::new(Ty::Unit)),
                     PropTy::KeyHandler => Ty::Fn(vec![elements::key_record_ty()], Box::new(Ty::Bool)),
                     PropTy::HoverHandler => Ty::Fn(vec![Ty::Bool], Box::new(Ty::Unit)),
+                    PropTy::DragHandler => {
+                        let (_, global) = self.enums.prelude_enum("Drag");
+                        let phase = Ty::Enum { id: global, name: "Drag".into(), args: Vec::new() };
+                        Ty::Fn(vec![elements::drag_record_ty(phase)], Box::new(Ty::Unit))
+                    }
                     PropTy::LoadHandler => {
                         let (_, global) = self.enums.prelude_enum("Result");
                         let result = Ty::Enum { id: global, name: "Result".into(), args: vec![Ty::Unit, Ty::Str] };

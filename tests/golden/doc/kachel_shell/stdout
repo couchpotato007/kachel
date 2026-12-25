@@ -19,3 +19,9 @@ fn each_output(f: fn(niri.Output) -> ()): ()
   An action: calls `f` for every output, and again whenever an output appears. A surface opened during a call for an
   output is closed when that output disappears. Use it to show one bar per output.
 
+fn on_change(read: fn() -> a, f: fn(a) -> ()): ()
+  An action: from now on, calls `f` with the new value whenever the value of `read()` changes (ADR 0098). `read` reads sources and
+  states, as a binding does; `f` is a handler: it may write a `state` and call actions. It is not called for the value at the
+  start, and an equal value is no change. It lasts until the program ends, so call it in `main`. Not allowed in a binding or
+  `derived` value (E0510).
+

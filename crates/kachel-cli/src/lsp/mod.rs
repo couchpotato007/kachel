@@ -16,7 +16,7 @@ use project::{Key, Project};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, BufReader};
-use std::os::fd::AsRawFd;
+use std::os::fd::{AsFd, AsRawFd};
 use std::os::unix::net::UnixStream;
 use std::panic::{self, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
@@ -543,12 +543,11 @@ fn panic_text(payload: &Box<dyn std::any::Any + Send>) -> String {
 /// directory that was made, moved or removed.
 fn start_watch(key: &Key, root: &Path, sender: Sender<Input>) -> Option<Watch> {
     let mut watch = FileWatch::new(root).ok()?;
-    let fd = watch.try_clone_fd().ok()?;
     let (stop, stopped) = UnixStream::pair().ok()?;
     let key = key.clone();
     let thread = thread::spawn(move || loop {
         let wait = |fd| libc::pollfd { fd, events: libc::POLLIN, revents: 0 };
-        let mut polls = [wait(fd.as_raw_fd()), wait(stopped.as_raw_fd())];
+        let mut polls = [wait(watch.as_fd().as_raw_fd()), wait(stopped.as_raw_fd())];
         // SAFETY: two pollfds that live for the call; both descriptors are owned by this thread.
         let ready = unsafe { libc::poll(polls.as_mut_ptr(), 2, -1) };
         if ready < 0 && io::Error::last_os_error().kind() == io::ErrorKind::Interrupted {

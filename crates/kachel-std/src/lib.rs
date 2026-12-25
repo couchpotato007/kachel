@@ -4,7 +4,7 @@
 //! like an annotation). `kachel-sema` declares the items, `kachel-ir` runs the native functions.
 
 /// The native implementation of an intrinsic: each operation is named here and run by the runtime (`kachel-rt`, ADR 0036).
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, Hash)]
 pub enum Native {
     Float(FloatOp),
     Math(MathOp),
@@ -31,12 +31,14 @@ impl Native {
     }
 }
 
-/// The operations of `kachel/niri` (M2 ticket #26, SPEC 9.4, ADR 0027). The four sources are read by `*_raw` functions
-/// that the package's lets call; the two actions are public.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// The operations of `kachel/niri` (M2 ticket #26, SPEC 9.4, ADR 0027). The sources are read by `*_raw` functions
+/// that the package's lets call; the actions are public.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum NiriOp {
     /// `outputs_raw(): a`: the enabled outputs, by name.
     Outputs,
+    /// `monitors_raw(): a`: the connected monitors, also those that are off, by name (ADR 0094).
+    Monitors,
     /// `workspaces_raw(): a`: the workspaces, by output and then by index.
     Workspaces,
     /// `windows_raw(): a`: the windows, by id.
@@ -47,6 +49,9 @@ pub enum NiriOp {
     FocusWorkspace,
     /// `focus_window(id: int)`: an action that focuses the window with the id.
     FocusWindow,
+    /// `change_monitor_raw(name, changes, callback)`: an action that changes a monitor (ADR 0094). A change is a tuple of a kind,
+    /// two integers and a float; the callback gets the error, which is empty if there is none.
+    ChangeMonitor,
     /// `spawn(command: [string])`: an action that starts the program with its arguments, as a child of niri (ADR 0082).
     Spawn,
 }
@@ -54,13 +59,16 @@ pub enum NiriOp {
 impl NiriOp {
     /// Whether the operation is a source (the others are actions).
     pub fn is_source(self) -> bool {
-        matches!(self, NiriOp::Outputs | NiriOp::Workspaces | NiriOp::Windows | NiriOp::FocusedWindow)
+        matches!(
+            self,
+            NiriOp::Outputs | NiriOp::Monitors | NiriOp::Workspaces | NiriOp::Windows | NiriOp::FocusedWindow
+        )
     }
 }
 
 /// The operations of `std/time` (M2 ticket #24, ADR 0025). `now` is a source and `after` an action: the interpreter
 /// gives them their semantics (sources and the event loop).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum TimeOp {
     /// `now(interval: Duration): Time`: a source of the current time, refreshed every `interval`.
     Now,
@@ -72,7 +80,7 @@ pub enum TimeOp {
 
 /// The operations of `std/proc` (M2 ticket #25, SPEC 9.3, ADR 0026). The raw functions take the fields of
 /// `proc.Options` and the argv; the Kachel functions of `std/proc` give them their public types.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ProcOp {
     /// `run_raw(argv, stdin, env, cwd): a`: a source, `Pending` until the process exits, then `Done(result)`.
     Run,
@@ -83,7 +91,7 @@ pub enum ProcOp {
 }
 
 /// The operations of `std/fs` (ADR 0093). The Kachel functions of the package give them their public types.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum FsOp {
     /// `read_raw(path): (bool, string)`: the text of a small file now, or the error; not in a binding.
     Read,
@@ -97,18 +105,20 @@ pub enum FsOp {
     Dir,
 }
 
-/// The operations of `kachel/shell` (M2 ticket #28, SPEC 10.6, ADR 0030). Both are actions: the interpreter opens the
+/// The operations of `kachel/shell` (M2 ticket #28, SPEC 10.6, ADR 0030). All are actions: the interpreter opens the
 /// surfaces and calls the callbacks of the output watchers (`bar_raw` takes the tag of the anchor, Top 0 and Bottom 1).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ShellOp {
     /// `bar_raw(output, anchor, height, root)`: opens a bar on the output with the root element; `anchor` is its tag.
     Bar,
     /// `each_output_raw(callback)`: calls the callback for every output, and again when one appears.
     EachOutput,
+    /// `on_change_raw(read, f)`: calls `f` as a handler with each new value of `read()`.
+    OnChange,
 }
 
 /// The operations of `kachel/material` that read a picture (ADR 0092). They run as services, beside the program.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum PictureOp {
     /// `picture_raw(path): (int, string, Color)`: a source of the color of a picture.
     Color,
@@ -124,7 +134,7 @@ pub enum MaterialOp {
 }
 
 /// The operations of `std/color` (ADR 0092). A color is one word, and none of them panics.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ColorOp {
     /// `mix(a: Color, b: Color, t: float): Color`
     Mix,
@@ -139,7 +149,7 @@ pub enum ColorOp {
 }
 
 /// The operations of `std/re` (M2 ticket #23, ADR 0021). A `Regex` is compiled by `compile`; the others take one.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ReOp {
     /// `compile(pattern: string): Result[Regex, string]`
     Compile,
@@ -161,7 +171,7 @@ pub enum ReOp {
 
 /// The operations of `std/json` (M2 ticket #22). `decode` is never run as a function: the checker records the
 /// type of each call, and the call is lowered to a decoding that knows that type (ADR 0020).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum JsonOp {
     /// `encode(v: a): string where serde a`: the compact JSON text of the value.
     Encode,
@@ -171,7 +181,7 @@ pub enum JsonOp {
 
 /// The float to float operations of `std/math` (M1 ticket #13): one float argument, except `Pow` and `Atan2`, which take
 /// two (`a[0]` first). Each is the Rust method of the same meaning.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum FloatOp {
     Sqrt,
     /// `pow(x, y)`: `x.powf(y)`.
@@ -193,7 +203,7 @@ pub enum FloatOp {
 
 /// The operations of `std/math` that are not float to float (M1 ticket #13). Wrapping operations use two's
 /// complement and never panic.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum MathOp {
     /// `is_nan(x: float): bool`
     IsNan,
@@ -210,7 +220,7 @@ pub enum MathOp {
 }
 
 /// The operations of `std/str` (M1 ticket #13). Indices and lengths count Unicode scalar values.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum StrOp {
     Len,
     Contains,
@@ -238,7 +248,7 @@ pub enum StrOp {
 }
 
 /// The operations of `std/array` that call for host code (M1 ticket #13).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ArrayOp {
     /// `slice(xs, start, end): [a]`, panics (E0503) when out of range or `start > end`.
     Slice,
@@ -247,7 +257,7 @@ pub enum ArrayOp {
 }
 
 /// The operations of `Map[k, v]` (M1 ticket #11). Keys need `hash`, which the signature states.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum MapOp {
     /// `new(): Map[k, v]`
     New,
@@ -494,6 +504,14 @@ pub const INTRINSICS: &[Intrinsic] = &[
     },
     Intrinsic {
         package: "kachel/niri",
+        name: "monitors_raw",
+        signature: "fn() -> a",
+        native: Native::Niri(NiriOp::Monitors),
+        public: false,
+        doc: "The source of `monitors`: the connected monitors, also those that are off, by name.",
+    },
+    Intrinsic {
+        package: "kachel/niri",
         name: "workspaces_raw",
         signature: "fn() -> a",
         native: Native::Niri(NiriOp::Workspaces),
@@ -534,6 +552,14 @@ pub const INTRINSICS: &[Intrinsic] = &[
     },
     Intrinsic {
         package: "kachel/niri",
+        name: "change_monitor_raw",
+        signature: "fn(string, [(int, int, int, float)], fn(string) -> ()) -> ()",
+        native: Native::Niri(NiriOp::ChangeMonitor),
+        public: false,
+        doc: "The action of `change_monitor`: sends the changes in order and calls the callback with the error (empty if there is none). Not allowed in a binding or `derived` value (E0510).",
+    },
+    Intrinsic {
+        package: "kachel/niri",
         name: "spawn",
         signature: "fn([string]) -> ()",
         native: Native::Niri(NiriOp::Spawn),
@@ -555,6 +581,14 @@ pub const INTRINSICS: &[Intrinsic] = &[
         native: Native::Shell(ShellOp::EachOutput),
         public: false,
         doc: "The action of `each_output`: calls the callback for every output, and again when an output appears. Not allowed in a binding or `derived` value (E0510).",
+    },
+    Intrinsic {
+        package: "kachel/shell",
+        name: "on_change_raw",
+        signature: "fn(fn() -> a, fn(a) -> ()) -> ()",
+        native: Native::Shell(ShellOp::OnChange),
+        public: false,
+        doc: "The action of `on_change`: calls the second function with each new value of the first one. Not allowed in a binding or `derived` value (E0510).",
     },
     Intrinsic {
         package: "std/time",

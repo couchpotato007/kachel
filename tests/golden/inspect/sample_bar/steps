@@ -56,3 +56,15 @@ demo_100_tree: inspect --socket {socket} --json tree surface=bar-DP-1
 demo_400: advance 300ms
 demo_400_tree: inspect --socket {socket} --json tree surface=bar-DP-1
 demo_leave: inspect --socket {socket} pointer surface=bar-DP-1 action=leave
+# The drag demo (M11, ADR 0096): the knob is a box with `on_drag`. A press on it at its centre (278, 15), and a move of 30 px to
+# the right (308, 15), starts the drag: the way is 30 px, and the knob follows it with `translate_x` (a spring, 1000 ms).
+# The release ends the drag and the knob springs back to 0.
+drag_move: inspect --socket {socket} pointer surface=bar-DP-1 x=278 y=15 action=move
+drag_down: inspect --socket {socket} pointer surface=bar-DP-1 action=down
+drag_start: inspect --socket {socket} pointer surface=bar-DP-1 x=308 y=15 action=move
+drag_moved: advance 1000ms
+drag_moved_tree: inspect --socket {socket} --json tree surface=bar-DP-1
+drag_up: inspect --socket {socket} pointer surface=bar-DP-1 action=up
+drag_back: advance 1000ms
+drag_back_tree: inspect --socket {socket} --json tree surface=bar-DP-1
+drag_leave: inspect --socket {socket} pointer surface=bar-DP-1 action=leave

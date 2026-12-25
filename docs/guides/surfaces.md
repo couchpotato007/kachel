@@ -18,6 +18,26 @@ Bars on the outputs of a shell, and the `--headless` mode that renders them offs
   machine's GPU unless a `VK_*` driver variable is set (ADR 0066).
 - A surface is rendered only when a binding in its tree changed or it opens: an idle shell renders nothing.
 
+## Reacting to a change: `shell.on_change`
+
+An element shows a changed value by itself. When something is to be *done* at a change (write a file, call an action, set a
+`state`), use `shell.on_change(read, f)` (ADR 0098): `read` is watched like a binding, and `f` runs as a handler with each new value.
+
+```kachel check
+import "kachel/niri"
+import "kachel/shell"
+import "std/array"
+
+pub fn main()
+  shell.on_change(fn() array.map(niri.monitors, fn(m) m.name end) end, fn(names) print(names) end)
+end
+```
+
+- `f` is not called for the value at the start, and not when `read` gives an equal value again. Several changes in one turn of the
+  loop are one call, with the last value.
+- It lasts until the program ends, so call it in `main`; a component that calls it adds another one for each instance.
+- An `f` that changes what `read` reads is called again, so it has to come to rest.
+
 ## Backgrounds
 
 `shell.background({output = o.name}, Root {})` opens a surface that covers its output, behind the windows and the bars
@@ -75,6 +95,33 @@ end
   run, and the first error goes back to the client.
 - The headless inspector's `pointer` and the pointer of a Wayland bar fire the same handlers in the same order.
 
+## Dragging
+
+`on_drag` is a prop of every element: a function that follows the pointer while the left button is held (ADR 0096). It gets
+`{phase, dx, dy, x, y}`: the phase, the way since the press, and where in the element the press was.
+
+```kachel check
+component Knob()
+  state at = 0px
+  state start = 0px
+  Box {
+    id = "knob", width = 20px, height = 20px, translate_x = at,
+    on_drag = fn(d)
+      if d.phase == DragStart then start = at end
+      at = if d.phase == DragCancel then start else start + d.dx end
+    end,
+  }
+end
+```
+
+- `DragStart` comes once the pointer is 4 px away from the press, then `DragMove`, and `DragEnd` when the button is released.
+  `DragCancel` comes when the pointer or the surface is lost. Below 4 px the press is a click; a drag never clicks.
+- The nearest element with an `on_drag` under the press gets the whole drag, also outside of it and of the surface. The way
+  stays right while the element moves.
+- An element that is gone gets no call, so keep the state of a drag in its component.
+- While a handler is busy, waiting moves are joined into the newest one. Limits and snapping are program code.
+- The inspector drives a drag with `pointer`: `down`, `move`, `up`. `record do=pointer` shows what one step moves.
+
 ## While a handler is busy
 
 - Handlers run one at a time, in the order of the events.
@@ -127,7 +174,7 @@ in its parent's flow, and its own surface gets the input of the popup, not the b
 
 - Props, with their defaults: `placement` is `Below` (`Below`, `Above`, `Left`, `Right`), `align` is `Center` (`Start`,
   `Center`, `End`), `offset` is `0px` (the gap between the anchor and the popup, on the placement's axis), `on_dismiss`
-  (below), and `on_hover`, `on_key`, the padding, sizes, `radius`, `paint`, text values and modifiers of the other elements.
+  (below), and `on_hover`, `on_drag`, `on_key`, the padding, sizes, `radius`, `paint`, text values and modifiers of the other elements.
   `width` and `height` win over the size of the content. The children stack as in a `Box`.
 - The anchor is the nearest ancestor that is not a component. A `Text` has no children, so to attach a popup to a
   text, wrap both in a `Box`.
@@ -204,7 +251,7 @@ and removing it closes it. A `Panel` takes no room in its parent's flow, like a 
   them the panel is as large as its content (max-content), and at least 1 x 1 px: an empty panel is never a 0 x 0 surface. `on_dismiss` (`fn()`, optional) runs once when the panel is
   dismissed: a press on another surface of the shell, an `Escape` that no `on_key` handled, or the keyboard focus leaving
   the panel for a surface that is not the panel or one of its descendants (#125, ADR 0073). A panel without it stays open
-  until its `if` closes it. `on_hover`, `on_key`, the padding, sizes,
+  until its `if` closes it. `on_hover`, `on_drag`, `on_key`, the padding, sizes,
   `radius`, `paint`, `effect`, text values and modifiers are the props of the other elements; the children stack as in a
   `Box`. A panel's `effect` covers its whole box, and its `exiting` effect keeps the surface open until it has run (#181).
 - Per output: a panel belongs to the surface that holds it. A shell with one bar per output gets one panel per output,

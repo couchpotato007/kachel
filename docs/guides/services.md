@@ -194,17 +194,45 @@ Reference: `kachel doc std/fs`.
 `import "kachel/niri"` is the niri compositor (SPEC 9.4, ADR 0027). Types follow niri's IPC; outputs are in their logical
 layout; disabled outputs are not listed.
 
+`niri.monitors` lists the connected monitors, also those that are off (ADR 0094): make, model, serial number, the modes
+they report and the current one, VRR, and as `output` the area they show, or `None` when they are off. Bars go on
+`niri.outputs` (`shell.each_output`); a program that arranges monitors reads `niri.monitors`. niri has no event for
+monitors, so they are read again when the workspaces change, when niri loaded its configuration, and when Wayland reports
+a change of an output.
+
 Without `--fake niri=FILE` the state comes from the niri socket `$NIRI_SOCKET` (ADR 0029): its event stream, and actions
 on a connection of their own. Without the variable there is no backend (`W0002`): the sources are empty and actions do
 nothing. A lost connection is reported once (`W0004`) and retried after 1s, doubling to 30s; a refused action is
 `W0005`; an unusable line is skipped with `W0006`.
 
+`niri.change_monitor(NAME, CHANGES, callback)` changes a monitor at runtime (ADR 0094). The changes are the enum `Change`:
+`TurnOn`, `TurnOff`, `SetMode` (one of the monitor's `modes`), `SetScale`, `SetTransform`, `MoveTo`, `SetVrr`, and `AutoMode`,
+`AutoScale`, `AutoPosition` to let niri choose. They are applied in order, the first refusal ends the list, and what was
+applied before it stays. `Ok` means niri accepted them; `niri.monitors` shows the result a moment later. niri forgets the
+change when it ends.
+
+```kachel check
+import "kachel/niri"
+
+fn rotate(name: string)
+  niri.change_monitor(name, [niri.SetTransform(niri.Rotated90), niri.AutoPosition], fn(r)
+    match r
+      Ok(_) => print("done")
+      Err(e) => print(e)
+    end
+  end)
+end
+```
+
 `niri.spawn(["firefox", "--new-window"])` starts a program as a child of niri, so it outlives the shell (ADR 0082).
 A menu starts its programs this way; `std/proc.spawn` is killed with the shell, so it is not used for that.
 
 `--fake niri=FILE` (for `run` and `render`) gives the state of a file in niri's JSON shapes: `outputs`, `workspaces`,
-`windows`, and `events` as `{"after_ms": N, "event": ...}` on the loop's clock (an unknown id is `W0003`). Actions are
-recorded with `--fake-log FILE`, one JSON line each, such as `{"FocusWorkspace":{"reference":{"Id":3}}}`.
+`windows`, and `events` as `{"after_ms": N, "event": ...}` on the loop's clock (an unknown id is `W0003`). An
+entry with `"plug": OUTPUT` or `"unplug": "DP-2"` in place of `event` connects or disconnects a monitor. Actions are
+recorded with `--fake-log FILE`, one JSON line each, such as `{"FocusWorkspace":{"reference":{"Id":3}}}`. A change of a monitor is
+one line per change, `{"Output":{"output":"DP-1","action":{"Scale":{"scale":{"Specific":1.5}}}}}`; the fake applies it and
+places the monitors as niri does. `"refuse": {"DP-2": "no"}` in the file makes it refuse each change of that monitor, with that reason.
 `kachel render --advance MS` runs the loop for MS ms before the snapshot.
 
 ```json fake=niri

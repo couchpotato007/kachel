@@ -1,0 +1,74 @@
+# At rest: DP-1 is 1920x1080 at 0,0 (scale 1, normal, no VRR); DP-2 is 2560x1440 at 1920,0 (scale 1, VRR supported, off).
+# The bar of DP-1 is 420 px tall and as wide as the output: 1920 logical px. The bar of DP-2 is 2560 wide.
+step:start #m-DP-1 props.text = "DP-1 mode 1920x1080@60.0 area 0,0 1920x1080 scale 1.0 normal vrr false false"
+step:start #m-DP-2 props.text = "DP-2 mode 2560x1440@60.0 area 1920,0 2560x1440 scale 1.0 normal vrr true false"
+step:start #result props.text = "result none"
+step:start . surfaces.bar-DP-1.size = {"w": 1920, "h": 420}
+step:start . surfaces.bar-DP-2.size = {"w": 2560, "h": 30}
+
+# a1: DP-1 goes to the mode 1280x720 (the second of its modes); the area is 1280x720 at 0,0, the answer is `ok`, and the bar
+# is 1280 wide. DP-2 is not changed.
+step:tree_a1 #m-DP-1 props.text = "DP-1 mode 1280x720@60.0 area 0,0 1280x720 scale 1.0 normal vrr false false"
+step:tree_a1 #m-DP-2 props.text = "DP-2 mode 2560x1440@60.0 area 1920,0 2560x1440 scale 1.0 normal vrr true false"
+step:tree_a1 #result props.text = "result ok"
+step:tree_a1 . surfaces.bar-DP-1.size = {"w": 1280, "h": 420}
+
+# a2: AutoMode gives the choice back to niri: the preferred mode 1920x1080 at 0,0, so the bar is 1920 wide again.
+step:tree_a2 #m-DP-1 props.text = "DP-1 mode 1920x1080@60.0 area 0,0 1920x1080 scale 1.0 normal vrr false false"
+step:tree_a2 #result props.text = "result ok"
+step:tree_a2 . surfaces.bar-DP-1.size = {"w": 1920, "h": 420}
+
+# b1: DP-2 is turned by Rotated90 and scaled by 1.25: its size is 2560 x 1440 turned to 1440 x 2560, divided by 1.25, so
+# 1440 / 1.25 = 1152 wide and 2560 / 1.25 = 2048 high. It stays at 1920,0, which DP-1 does not reach (0 + 1920 = 1920).
+step:tree_b1 #m-DP-2 props.text = "DP-2 mode 2560x1440@60.0 area 1920,0 1152x2048 scale 1.25 90 vrr true false"
+step:tree_b1 #result props.text = "result ok"
+
+# b2: DP-1 is scaled by 1.5: 1920 / 1.5 = 1280 and 1080 / 1.5 = 720. It reaches x 1280, so DP-2 at 1920 does not overlap.
+step:tree_b2 #m-DP-1 props.text = "DP-1 mode 1920x1080@60.0 area 0,0 1280x720 scale 1.5 normal vrr false false"
+step:tree_b2 #m-DP-2 props.text = "DP-2 mode 2560x1440@60.0 area 1920,0 1152x2048 scale 1.25 90 vrr true false"
+step:tree_b2 . surfaces.bar-DP-1.size = {"w": 1280, "h": 420}
+
+# c1: MoveTo(100, 0) would overlap DP-1 (x 0 to 1280, y 0 to 720), so DP-2 goes to the right of DP-1 at y 0: x 1280.
+step:tree_c1 #m-DP-2 props.text = "DP-2 mode 2560x1440@60.0 area 1280,0 1152x2048 scale 1.25 90 vrr true false"
+step:tree_c1 #result props.text = "result ok"
+
+# c2: AutoPosition places DP-2 after the placed monitors, at the right of DP-1: x 1280 again.
+step:tree_c2 #m-DP-2 props.text = "DP-2 mode 2560x1440@60.0 area 1280,0 1152x2048 scale 1.25 90 vrr true false"
+step:tree_c2 #result props.text = "result ok"
+
+# c3: MoveTo(-3000, 0) overlaps nothing (-3000 + 1152 is still left of 0): DP-2 is at -3000,0.
+step:tree_c3 #m-DP-2 props.text = "DP-2 mode 2560x1440@60.0 area -3000,0 1152x2048 scale 1.25 90 vrr true false"
+step:tree_c3 #result props.text = "result ok"
+
+# d1: SetVrr(true) on DP-2, which supports it: VRR is on.
+step:tree_d1 #m-DP-2 props.text = "DP-2 mode 2560x1440@60.0 area -3000,0 1152x2048 scale 1.25 90 vrr true true"
+step:tree_d1 #result props.text = "result ok"
+
+# d2: DP-1 has no VRR: the call is refused with the error, and DP-1 keeps its VRR off.
+step:tree_d2 #m-DP-1 props.text = "DP-1 mode 1920x1080@60.0 area 0,0 1280x720 scale 1.5 normal vrr false false"
+step:tree_d2 #result props.text = "result niri: `DP-1` has no variable refresh rate"
+
+# e1: TurnOff: DP-2 has no mode and no area, its VRR is off, and its bar is gone (the bar of DP-2 is not listed).
+step:tree_e1 #m-DP-2 props.text = "DP-2 mode - area off vrr true false"
+step:tree_e1 #result props.text = "result ok"
+step:tree_e1 . surfaces.bar-DP-2 = absent
+
+# e2: TurnOn: DP-2 comes back with its mode, its place at -3000,0, its scale and transform, and its VRR; its bar is 1152
+# wide (the logical width of DP-2).
+step:tree_e2 #m-DP-2 props.text = "DP-2 mode 2560x1440@60.0 area -3000,0 1152x2048 scale 1.25 90 vrr true true"
+step:tree_e2 #result props.text = "result ok"
+step:tree_e2 . surfaces.bar-DP-2.size = {"w": 1152, "h": 30}
+
+# f: SetScale(2.0) is applied: DP-1 is 1920 / 2 = 960 by 1080 / 2 = 540. SetScale(20.0) is refused (the scale is not between
+# 0.1 and 10), so MoveTo(5000, 0) is not applied and DP-1 stays at 0,0.
+step:tree_f #m-DP-1 props.text = "DP-1 mode 1920x1080@60.0 area 0,0 960x540 scale 2.0 normal vrr false false"
+step:tree_f #result props.text = "result niri: the scale 20 is not between 0.1 and 10"
+step:tree_f . surfaces.bar-DP-1.size = {"w": 960, "h": 420}
+
+# g1: a monitor that is not connected is refused, and nothing changes.
+step:tree_g1 #m-DP-1 props.text = "DP-1 mode 1920x1080@60.0 area 0,0 960x540 scale 2.0 normal vrr false false"
+step:tree_g1 #result props.text = "result niri: no monitor `NOPE` is connected"
+
+# g2: a mode that DP-1 does not report is refused: 800x600 at 60 Hz.
+step:tree_g2 #m-DP-1 props.text = "DP-1 mode 1920x1080@60.0 area 0,0 960x540 scale 2.0 normal vrr false false"
+step:tree_g2 #result props.text = "result niri: `DP-1` reports no mode 800x600 at 60 Hz"

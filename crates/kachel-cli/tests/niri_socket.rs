@@ -63,18 +63,35 @@ struct Mock {
     thread: Option<JoinHandle<()>>,
 }
 
+/// The `Outputs` answers of a mock, and how many were given: each request gets the next one, and the last one repeats.
+type Answers = Mutex<(Vec<String>, usize)>;
+
 impl Mock {
     fn start(socket: &Path, stream_lines: Vec<String>) -> Mock {
+        Mock::with_outputs(socket, stream_lines, Vec::new())
+    }
+
+    /// A mock whose `Outputs` requests get `outputs` in turn (each one a JSON map of the outputs); with none, they get
+    /// the empty map.
+    fn with_outputs(socket: &Path, stream_lines: Vec<String>, outputs: Vec<String>) -> Mock {
+        Mock::with_replies(socket, stream_lines, outputs, Vec::new())
+    }
+
+    /// A mock whose `Outputs` requests get `outputs` in turn, and whose `Output` requests (the changes of a monitor)
+    /// get `replies` in turn, each one a whole reply line; with none, a change is applied.
+    fn with_replies(socket: &Path, stream_lines: Vec<String>, outputs: Vec<String>, replies: Vec<String>) -> Mock {
         let listener = UnixListener::bind(socket).expect("the mock binds its socket");
         listener.set_nonblocking(true).expect("the mock listens without blocking");
         let stop = Arc::new(AtomicBool::new(false));
         let requests = Arc::new(Mutex::new(Vec::new()));
+        let answers = Arc::new(Mutex::new((outputs, 0)));
+        let changes = Arc::new(Mutex::new((replies, 0)));
         let (stop_thread, requests_thread) = (Arc::clone(&stop), Arc::clone(&requests));
         let thread = thread::spawn(move || {
             let deadline = Instant::now() + RUN_LIMIT;
             while !stop_thread.load(Ordering::SeqCst) && Instant::now() < deadline {
                 match listener.accept() {
-                    Ok((stream, _)) => serve(stream, &stream_lines, &requests_thread),
+                    Ok((stream, _)) => serve(stream, &stream_lines, &requests_thread, &answers, &changes),
                     Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => thread::sleep(Duration::from_millis(5)),
                     Err(e) => panic!("the mock cannot accept: {e}"),
                 }
@@ -99,7 +116,13 @@ impl Drop for Mock {
 }
 
 /// Answers one connection: one request line, then the reply (and the script, for an event stream).
-fn serve(mut stream: UnixStream, stream_lines: &[String], requests: &Mutex<Vec<String>>) {
+fn serve(
+    mut stream: UnixStream,
+    stream_lines: &[String],
+    requests: &Mutex<Vec<String>>,
+    answers: &Answers,
+    changes: &Answers,
+) {
     stream.set_nonblocking(false).expect("a blocking connection");
     stream.set_read_timeout(Some(Duration::from_secs(5))).expect("a read timeout");
     let mut line = String::new();
@@ -119,7 +142,8 @@ fn serve(mut stream: UnixStream, stream_lines: &[String], requests: &Mutex<Vec<S
                 reply.push('\n');
             }
         }
-        Request::Outputs => reply.push_str("{\"Ok\": {\"Outputs\": {}}}\n"),
+        Request::Outputs => reply.push_str(&format!("{{\"Ok\": {{\"Outputs\": {}}}}}\n", next_answer(answers, "{}"))),
+        Request::Output { .. } => reply.push_str(&format!("{}\n", next_answer(changes, APPLIED))),
         Request::Action(_) => reply.push_str("{\"Ok\": \"Handled\"}\n"),
         _ => reply.push_str("{\"Err\": \"not part of this mock\"}\n"),
     }
@@ -129,6 +153,34 @@ fn serve(mut stream: UnixStream, stream_lines: &[String], requests: &Mutex<Vec<S
 /// The initial state of the mock: the two workspaces and no windows.
 fn initial_state() -> Vec<String> {
     vec![WORKSPACES.replace('\n', " "), WINDOWS.to_string()]
+}
+
+/// The reply of niri to a change that is applied, and to one for a monitor it does not have.
+const APPLIED: &str = r#"{"Ok": {"OutputConfigChanged": "Applied"}}"#;
+const OUTPUT_MISSING: &str = r#"{"Ok": {"OutputConfigChanged": "OutputWasMissing"}}"#;
+
+/// The next answer of the mock: the last one repeats, and `default` is given when there is none.
+fn next_answer(answers: &Answers, default: &str) -> String {
+    let mut guard = answers.lock().expect("the answers are not poisoned");
+    let (list, given) = &mut *guard;
+    let answer = if list.is_empty() { default.to_string() } else { list[(*given).min(list.len() - 1)].clone() };
+    *given += 1;
+    answer
+}
+
+/// The outputs of niri with DP-1 on (a logical size) or off (no logical size, as niri reports a monitor that is off).
+fn dp1_outputs(on: bool) -> String {
+    let logical = if on {
+        r#"{"x": 0, "y": 0, "width": 1920, "height": 1080, "scale": 1.0, "transform": "Normal"}"#
+    } else {
+        "null"
+    };
+    let fields = concat!(
+        r#""name": "DP-1", "make": "Acme", "model": "One", "#,
+        r#""modes": [], "current_mode": null, "is_custom_mode": false, "#,
+        r#""vrr_supported": false, "vrr_enabled": false"#,
+    );
+    format!(r#"{{"DP-1": {{{fields}, "logical": {logical}}}}}"#)
 }
 
 /// The fake file with the same two workspaces, and `events` as its script.
@@ -387,5 +439,402 @@ fn the_workspaces_component_renders_the_same_from_the_socket_as_from_the_fake() 
         assert!(fake.status.success(), "{backend}: the fake render succeeds: {}", fake.stderr);
         assert_eq!(real_scene, fake_scene, "{backend}: the scenes are the same");
         assert!(real_scene.contains("\"on_click\""), "{backend}: the buttons are in the scene: {real_scene}");
+    }
+}
+
+/// Prints the monitors and the outputs now, and again after a second: `on` or `off` for the first monitor, then the
+/// number of monitors and the number of outputs (`niri.outputs` lists the monitors that are on).
+const MONITORS_PROGRAM: &str = r#"import "kachel/niri"
+import "std/option"
+import "std/time"
+
+fn describe(): string
+  let on = if option.is_some(niri.monitors[0].output) then "on" else "off" end
+  "{on}/{len(niri.monitors)}/{len(niri.outputs)}"
+end
+
+pub fn main()
+  print(describe())
+  time.after(1s, fn() print(describe()) end)
+end
+"#;
+
+/// The `Outputs` requests of the first connection. The mock ends its event stream after the script, so the backend
+/// loses the connection, connects again and asks for the outputs again: those requests are not counted.
+fn outputs_requests(mock: &Mock) -> usize {
+    let mut streams = 0;
+    let mut outputs = 0;
+    for line in mock.requests() {
+        if line.contains("EventStream") {
+            streams += 1;
+            if streams == 2 {
+                break;
+            }
+        } else if line.contains("Outputs") {
+            outputs += 1;
+        }
+    }
+    outputs
+}
+
+#[test]
+fn a_loaded_configuration_asks_niri_for_the_outputs_again() {
+    for backend in BACKENDS {
+        let dir = test_dir("loaded", backend);
+        let flag = flag(backend);
+        fs::write(dir.join("main.kl"), MONITORS_PROGRAM).expect("the program is written");
+        // DP-1 is on when the program starts; the configuration loads after that, and by then DP-1 is off.
+        let mut stream = initial_state();
+        stream.push(r#"{"ConfigLoaded": {"failed": false}}"#.to_string());
+        let mock = Mock::with_outputs(&dir.join("s.sock"), stream, vec![dp1_outputs(true), dp1_outputs(false)]);
+
+        let result = kachel(&dir, &["run", &flag, "--fake", "time=clock.json", "main.kl"], Some("s.sock"));
+        let requests = outputs_requests(&mock);
+        drop(mock);
+
+        assert!(result.status.success(), "{backend}: the run succeeds: {}", result.stderr);
+        assert_eq!(requests, 2, "{backend}: one request at the start and one for the loaded configuration");
+        assert_eq!(result.stdout, "on/1/1\noff/1/0\n", "{backend}: the monitors before and after the change");
+    }
+}
+
+#[test]
+fn a_configuration_that_failed_to_load_asks_for_nothing() {
+    for backend in BACKENDS {
+        let dir = test_dir("failed", backend);
+        let flag = flag(backend);
+        fs::write(dir.join("main.kl"), MONITORS_PROGRAM).expect("the program is written");
+        let mut stream = initial_state();
+        stream.push(r#"{"ConfigLoaded": {"failed": true}}"#.to_string());
+        let mock = Mock::with_outputs(&dir.join("s.sock"), stream, vec![dp1_outputs(true), dp1_outputs(false)]);
+
+        let result = kachel(&dir, &["run", &flag, "--fake", "time=clock.json", "main.kl"], Some("s.sock"));
+        let requests = outputs_requests(&mock);
+        drop(mock);
+
+        assert!(result.status.success(), "{backend}: the run succeeds: {}", result.stderr);
+        assert_eq!(requests, 1, "{backend}: only the request at the start is sent");
+    }
+}
+
+#[test]
+fn several_changes_in_a_row_end_with_the_last_answer() {
+    for backend in BACKENDS {
+        let dir = test_dir("changes", backend);
+        let flag = flag(backend);
+        fs::write(dir.join("main.kl"), MONITORS_PROGRAM).expect("the program is written");
+        // Three workspace changes: each one may ask niri again, but the requests do not run at the same time, so at
+        // most three follow the request at the start. Every answer after the first is DP-1 off.
+        let mut stream = initial_state();
+        stream.push(WORKSPACES.replace('\n', " "));
+        stream.push(WORKSPACES.replace('\n', " "));
+        let mock = Mock::with_outputs(&dir.join("s.sock"), stream, vec![dp1_outputs(true), dp1_outputs(false)]);
+
+        let result = kachel(&dir, &["run", &flag, "--fake", "time=clock.json", "main.kl"], Some("s.sock"));
+        let requests = outputs_requests(&mock);
+        drop(mock);
+
+        assert!(result.status.success(), "{backend}: the run succeeds: {}", result.stderr);
+        assert!((1..=4).contains(&requests), "{backend}: the start and at most three changes ask: {requests} requests");
+        assert!(
+            result.stdout.ends_with("off/1/0\n"),
+            "{backend}: the last answer is what the end sees: {}",
+            result.stdout
+        );
+    }
+}
+
+/// DP-1 on at 0,0 with the modes 1920x1080 (preferred) and 1280x720, and VRR: what the changes below need.
+fn dp1_capable() -> String {
+    concat!(
+        r#"{"DP-1": {"name": "DP-1", "make": "Acme", "model": "One", "serial": null, "physical_size": null, "#,
+        r#""modes": [{"width": 1920, "height": 1080, "refresh_rate": 60000, "is_preferred": true}, "#,
+        r#"{"width": 1280, "height": 720, "refresh_rate": 60000, "is_preferred": false}], "#,
+        r#""current_mode": 0, "is_custom_mode": false, "vrr_supported": true, "vrr_enabled": false, "#,
+        r#""logical": {"x": 0, "y": 0, "width": 1920, "height": 1080, "scale": 1.0, "transform": "Normal"}}}"#,
+    )
+    .to_string()
+}
+
+/// One call of `change_monitor` on DP-1 with the list `CHANGES`; its callback prints `change: ` and the answer.
+const CHANGE_PROGRAM: &str = r#"import "kachel/niri"
+
+fn told(label: string): fn(Result[(), string]) -> ()
+  fn(r: Result[(), string])
+    match r
+      Ok(_) => print("{label}: ok")
+      Err(e) => print("{label}: {e}")
+    end
+  end
+end
+
+pub fn main()
+  niri.change_monitor("DP-1", CHANGES, told("change"))
+end
+"#;
+
+/// The changes of a run that reached niri: the requests for a change of a monitor, in the order they were sent.
+fn change_requests(mock: &Mock) -> Vec<String> {
+    mock.requests().into_iter().filter(|line| line.starts_with("{\"Output\":")).collect()
+}
+
+/// Asserts that `actual` is the JSON of `expected`, however its keys are ordered.
+fn same_json(actual: &str, expected: &str, what: &str) {
+    let actual: serde_json::Value = serde_json::from_str(actual).expect("the request is JSON");
+    let expected: serde_json::Value = serde_json::from_str(expected).expect("the expectation is JSON");
+    assert_eq!(actual, expected, "{what}");
+}
+
+#[test]
+fn a_list_of_four_changes_is_sent_in_order_as_niri_json() {
+    for backend in BACKENDS {
+        let dir = test_dir("four", backend);
+        let flag = flag(backend);
+        let changes = "[niri.SetMode({width = 1280, height = 720, refresh = 60.0, preferred = false}), \
+             niri.SetScale(1.5), niri.MoveTo(10, 20), niri.SetVrr(true)]";
+        fs::write(dir.join("main.kl"), CHANGE_PROGRAM.replace("CHANGES", changes)).expect("the program is written");
+        let mock = Mock::with_outputs(&dir.join("s.sock"), initial_state(), vec![dp1_capable()]);
+
+        let result = kachel(&dir, &["run", &flag, "--fake", "time=clock.json", "main.kl"], Some("s.sock"));
+        let requests = change_requests(&mock);
+        drop(mock);
+
+        assert!(result.status.success(), "{backend}: the run succeeds: {}", result.stderr);
+        assert_eq!(result.stdout, "change: ok\n", "{backend}: the callback prints ok");
+        let expected = [
+            concat!(
+                r#"{"Output": {"output": "DP-1", "action": {"Mode": {"mode": {"Specific": "#,
+                r#"{"width": 1280, "height": 720, "refresh": 60.0}}}}}}"#,
+            ),
+            r#"{"Output": {"output": "DP-1", "action": {"Scale": {"scale": {"Specific": 1.5}}}}}"#,
+            r#"{"Output": {"output": "DP-1", "action": {"Position": {"position": {"Specific": {"x": 10, "y": 20}}}}}}"#,
+            r#"{"Output": {"output": "DP-1", "action": {"Vrr": {"vrr": {"vrr": true, "on_demand": false}}}}}"#,
+        ];
+        assert_eq!(requests.len(), expected.len(), "{backend}: four requests: {requests:?}");
+        for (actual, expected) in requests.iter().zip(expected) {
+            same_json(actual, expected, &format!("{backend}: the request is niri's JSON"));
+        }
+    }
+}
+
+#[test]
+fn a_refused_change_ends_the_list_and_the_callback_gets_the_error() {
+    for backend in BACKENDS {
+        let dir = test_dir("refused", backend);
+        let flag = flag(backend);
+        fs::write(
+            dir.join("main.kl"),
+            CHANGE_PROGRAM.replace("CHANGES", "[niri.SetScale(1.5), niri.SetScale(2.0), niri.SetScale(3.0)]"),
+        )
+        .expect("the program is written");
+        // The second change is refused by niri, so the third one is not sent.
+        let replies = vec![APPLIED.to_string(), r#"{"Err": "no"}"#.to_string()];
+        let mock = Mock::with_replies(&dir.join("s.sock"), initial_state(), vec![dp1_capable()], replies);
+
+        let result = kachel(&dir, &["run", &flag, "--fake", "time=clock.json", "main.kl"], Some("s.sock"));
+        let requests = change_requests(&mock);
+        drop(mock);
+
+        assert!(result.status.success(), "{backend}: the run succeeds: {}", result.stderr);
+        assert_eq!(requests.len(), 2, "{backend}: the third change is not sent: {requests:?}");
+        assert_eq!(
+            result.stdout, "change: niri: the change was refused: no\n",
+            "{backend}: the callback gets niri's refusal"
+        );
+    }
+}
+
+#[test]
+fn a_monitor_that_niri_reports_as_missing_gives_an_error_and_no_panic() {
+    for backend in BACKENDS {
+        let dir = test_dir("missing_reply", backend);
+        let flag = flag(backend);
+        fs::write(dir.join("main.kl"), CHANGE_PROGRAM.replace("CHANGES", "[niri.SetScale(1.5)]"))
+            .expect("the program is written");
+        let mock = Mock::with_replies(
+            &dir.join("s.sock"),
+            initial_state(),
+            vec![dp1_capable()],
+            vec![OUTPUT_MISSING.to_string()],
+        );
+
+        let result = kachel(&dir, &["run", &flag, "--fake", "time=clock.json", "main.kl"], Some("s.sock"));
+        drop(mock);
+
+        assert_eq!(result.status.code(), Some(0), "{backend}: the run ends with 0: {}", result.stderr);
+        assert_eq!(
+            result.stdout, "change: niri: no monitor `DP-1` is connected\n",
+            "{backend}: the callback gets the missing monitor"
+        );
+        assert!(!result.stderr.contains("panicked"), "{backend}: no panic: {}", result.stderr);
+    }
+}
+
+#[test]
+fn a_monitor_that_is_not_listed_by_niri_is_not_sent_at_all() {
+    for backend in BACKENDS {
+        let dir = test_dir("unlisted", backend);
+        let flag = flag(backend);
+        fs::write(dir.join("main.kl"), CHANGE_PROGRAM.replace("CHANGES", "[niri.SetScale(1.5)]"))
+            .expect("the program is written");
+        // The outputs are the empty map: DP-1 is not connected, and niri is not asked for the change.
+        let mock = Mock::start(&dir.join("s.sock"), initial_state());
+
+        let result = kachel(&dir, &["run", &flag, "--fake", "time=clock.json", "main.kl"], Some("s.sock"));
+        let requests = change_requests(&mock);
+        drop(mock);
+
+        assert_eq!(result.status.code(), Some(0), "{backend}: the run ends with 0: {}", result.stderr);
+        assert!(requests.is_empty(), "{backend}: no change is sent: {requests:?}");
+        assert_eq!(
+            result.stdout, "change: niri: no monitor `DP-1` is connected\n",
+            "{backend}: the callback gets the missing monitor"
+        );
+    }
+}
+
+#[test]
+fn without_a_socket_the_callback_gets_an_error_and_the_run_ends_with_0() {
+    for backend in BACKENDS {
+        let dir = test_dir("nosocket", backend);
+        let flag = flag(backend);
+        fs::write(dir.join("main.kl"), CHANGE_PROGRAM.replace("CHANGES", "[niri.SetScale(1.5)]"))
+            .expect("the program is written");
+
+        let result = kachel(&dir, &["run", &flag, "--fake", "time=clock.json", "main.kl"], None);
+
+        assert_eq!(result.status.code(), Some(0), "{backend}: the run ends with 0: {}", result.stderr);
+        assert_eq!(
+            result.stdout, "change: niri: `NIRI_SOCKET` is not set\n",
+            "{backend}: the callback gets the missing socket"
+        );
+    }
+}
+
+#[test]
+fn after_a_change_the_program_sees_a_later_answer_of_the_outputs() {
+    for backend in BACKENDS {
+        let dir = test_dir("after", backend);
+        let flag = flag(backend);
+        fs::write(
+            dir.join("main.kl"),
+            r#"import "kachel/niri"
+import "std/option"
+import "std/time"
+
+fn describe(): string
+  let on = if option.is_some(niri.monitors[0].output) then "on" else "off" end
+  "{on}/{len(niri.monitors)}/{len(niri.outputs)}"
+end
+
+pub fn main()
+  print(describe())
+  niri.change_monitor("DP-1", [niri.SetScale(1.5)], fn(r: Result[(), string]) print("answered") end)
+  time.after(2s, fn() print(describe()) end)
+end
+"#,
+        )
+        .expect("the program is written");
+        // DP-1 is on at the start; the answer after the change says it is off, and that is what the program sees.
+        let mock =
+            Mock::with_outputs(&dir.join("s.sock"), initial_state(), vec![dp1_outputs(true), dp1_outputs(false)]);
+
+        let result = kachel(&dir, &["run", &flag, "--fake", "time=clock.json", "main.kl"], Some("s.sock"));
+        drop(mock);
+
+        assert!(result.status.success(), "{backend}: the run succeeds: {}", result.stderr);
+        assert_eq!(result.stdout, "on/1/1\nanswered\noff/1/0\n", "{backend}: the monitors before and after the change");
+    }
+}
+
+#[test]
+fn two_calls_in_a_row_send_the_changes_of_the_second_after_all_of_the_first() {
+    for backend in BACKENDS {
+        let dir = test_dir("two_calls", backend);
+        let flag = flag(backend);
+        fs::write(
+            dir.join("main.kl"),
+            r#"import "kachel/niri"
+
+fn told(label: string): fn(Result[(), string]) -> ()
+  fn(r: Result[(), string])
+    match r
+      Ok(_) => print("{label}: ok")
+      Err(e) => print("{label}: {e}")
+    end
+  end
+end
+
+pub fn main()
+  niri.change_monitor("DP-1", [niri.SetScale(1.5), niri.SetScale(2.0)], told("first"))
+  niri.change_monitor("DP-1", [niri.SetScale(1.25), niri.SetScale(3.0)], told("second"))
+end
+"#,
+        )
+        .expect("the program is written");
+        let mock = Mock::with_outputs(&dir.join("s.sock"), initial_state(), vec![dp1_capable()]);
+
+        let result = kachel(&dir, &["run", &flag, "--fake", "time=clock.json", "main.kl"], Some("s.sock"));
+        let requests = change_requests(&mock);
+        drop(mock);
+
+        assert!(result.status.success(), "{backend}: the run succeeds: {}", result.stderr);
+        assert_eq!(result.stdout, "first: ok\nsecond: ok\n", "{backend}: both callbacks get ok");
+        let scales = [1.5, 2.0, 1.25, 3.0];
+        assert_eq!(requests.len(), scales.len(), "{backend}: four requests: {requests:?}");
+        for (actual, scale) in requests.iter().zip(scales) {
+            let prefix = format!(
+                "{{\"Output\": {{\"output\": \"DP-1\", \"action\": {{\"Scale\": {{\"scale\": {{\"Specific\": {scale:?}"
+            );
+            let expected = prefix + "}}}}}";
+            same_json(actual, &expected, &format!("{backend}: the scales come in the order of the calls"));
+        }
+    }
+}
+
+/// The package `monitors` of `examples/bar`: Keep is chosen before niri refuses the change. Nothing goes back then, and the
+/// editor shows and writes what niri has, not the arrangement that was wanted.
+#[test]
+fn a_refusal_after_keep_leaves_the_arrangement_that_niri_has() {
+    let bar = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/bar");
+    for backend in BACKENDS {
+        let dir = test_dir("keep", backend);
+        let flag = flag(backend);
+        for package in ["monitors", "included"] {
+            fs::create_dir(dir.join(package)).expect("a directory");
+            for file in fs::read_dir(bar.join(package)).expect("the package of the example") {
+                let file = file.expect("an entry").path();
+                fs::copy(&file, dir.join(package).join(file.file_name().expect("a name"))).expect("the file is copied");
+            }
+        }
+        fs::create_dir(dir.join("disk")).expect("the fake disk");
+        fs::write(
+            dir.join("main.kl"),
+            r#"import "kachel/niri"
+import "monitors"
+import "std/time"
+
+pub fn main()
+  monitors.start()
+  monitors.set_scale(niri.monitors[0], 2.0)
+  print("wanted {monitors.shown[0].width}")
+  monitors.confirm()
+  time.after(3s, fn() print("shown {monitors.shown[0].width}, {monitors.problem}") end)
+end
+"#,
+        )
+        .expect("the program is written");
+        let replies = vec![r#"{"Err": "no"}"#.to_string()];
+        let mock = Mock::with_replies(&dir.join("s.sock"), initial_state(), vec![dp1_capable()], replies);
+
+        let args = ["run", &flag, "--fake", "time=clock.json", "--fake", "fs=disk", "main.kl"];
+        let result = kachel(&dir, &args, Some("s.sock"));
+        let requests = change_requests(&mock);
+        drop(mock);
+
+        assert!(result.status.success(), "{backend}: the run succeeds: {}", result.stderr);
+        assert_eq!(requests.len(), 1, "{backend}: nothing is set back: {requests:?}");
+        let expected = "wanted 960\nshown 1920, niri: the change was refused: no\n";
+        assert_eq!(result.stdout, expected, "{backend}: the real width is back: {}", result.stderr);
     }
 }

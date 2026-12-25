@@ -1,0 +1,58 @@
+# Band 0: the way is 4 px at the start (3 px is nothing), and the moves carry the way from the press (50, 30). The box moved by
+# its way (`painted.x` is 20 after the settle): the way of `DragMove` is 20 px although the box has moved.
+step:a_3 . dragged = absent
+step:a_4 . dragged = {"node": "0/0/0/0", "phase": "DragStart"}
+step:a_record . course[0].id = "moving"
+step:a_record . course[0].from = 0
+step:a_same . dragged = absent
+step:a_up . dragged = {"node": "0/0/0/0", "phase": "DragEnd"}
+step:a_up . clicked = null
+step:a_tree #moving painted.x = 20
+step:a_tree #moving bounds.x = 0
+
+# Band 1: a way of 3 px is a click: `clicked` names the box, and no drag comes.
+step:b_3 . dragged = absent
+step:b_up . clicked = "0/0/1/0"
+step:b_up . dragged = absent
+
+# Band 2: 50 px away with no move: the start and the end of the drag come, and no click.
+step:c_up . dragged = {"node": "0/0/2/0", "phase": "DragEnd"}
+step:c_up . clicked = null
+
+# Band 3: the button is clicked by a way below 4 px; by 10 px the row is dragged; the inner box gets its own drag and the row none.
+step:d1_up . clicked = "0/0/3/0"
+step:d1_up . dragged = absent
+step:d2_10 . dragged = {"node": "0/0/3", "phase": "DragStart"}
+step:d2_up . dragged = {"node": "0/0/3", "phase": "DragEnd"}
+step:d2_up . clicked = null
+step:d3_10 . dragged = {"node": "0/0/3/1", "phase": "DragStart"}
+step:d3_up . dragged = {"node": "0/0/3/1", "phase": "DragEnd"}
+step:d3_up . clicked = null
+
+# Band 4: the drag goes on outside the box and the surface; the way at the cancel is the way of the last move, and no call comes after it.
+step:e_30 . dragged = {"node": "0/0/4/0", "phase": "DragStart"}
+step:e_neg . dragged = {"node": "0/0/4/0", "phase": "DragMove"}
+step:e_leave . dragged = {"node": "0/0/4/0", "phase": "DragCancel"}
+step:e_after . dragged = absent
+
+# Band 5: the box removes itself at 20 px; after that its drag gets no call, and the release neither clicks nor ends a drag.
+step:f_20 . dragged = {"node": "0/0/5/0", "phase": "DragStart"}
+step:f_later . dragged = absent
+step:f_up . dragged = absent
+step:f_up . clicked = null
+
+# The popup is gone after 100 ms, and its box gets no call after the start, neither an end nor a cancel.
+step:g_10 . dragged = {"node": "0/0", "phase": "DragStart"}
+step:g_up . dragged = absent
+step:g_up . clicked = null
+step:log . surfaces.popup-1 = absent
+
+# The panel keeps its drag while it moves. The way is measured on its surface: 45 - 20 = 25, so the margin is 10 + 25 = 35, and its
+# place is 1920 - 100 - 35 = 1785 and 1080 - 40 - 35 = 1005.
+step:h_10 . dragged = {"node": "0/0", "phase": "DragStart"}
+step:h_25 . dragged = {"node": "0/0", "phase": "DragMove"}
+step:h_up . dragged = {"node": "0/0", "phase": "DragEnd"}
+step:log . surfaces.panel-3.position = {"x": 1785, "y": 1005}
+
+# The log of all the handlers, in their order: each call once, with its phase, its way and its press place.
+step:log . surfaces.bar-HEADLESS-1.root.state.log = " a DragStart 4px,0px 50px,30px a DragMove 20px,0px 50px,30px a DragEnd 20px,0px 50px,30px click-b c DragStart 50px,0px 50px,30px c DragEnd 50px,0px 50px,30px click-d outer DragStart 0px,10px 40px,30px outer DragEnd 0px,10px 40px,30px inner DragStart 0px,10px 40px,30px inner DragEnd 0px,10px 40px,30px e DragStart 0px,30px 50px,30px e DragMove 0px,-290px 50px,30px e DragCancel 0px,-290px 50px,30px f DragStart 20px,0px 50px,30px g DragStart 10px,0px h DragStart 10px,0px h DragMove 25px,0px h DragEnd 25px,0px"

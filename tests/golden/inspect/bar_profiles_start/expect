@@ -1,0 +1,15 @@
+# Each gets the settings of its connector: DP-2 at 0 with 1920 / 1.25 = 1536, DP-1 behind it.
+step:niri . [0].Output = {"output": "DP-1", "action": "On"}
+step:niri . [1].Output = {"output": "DP-1", "action": {"Mode": {"mode": {"Specific": {"width": 1920, "height": 1080, "refresh": 60.0}}}}}
+step:niri . [2].Output = {"output": "DP-1", "action": {"Scale": {"scale": {"Specific": 1.5}}}}
+step:niri . [3].Output = {"output": "DP-1", "action": {"Transform": {"transform": "Normal"}}}
+step:niri . [4].Output = {"output": "DP-1", "action": {"Position": {"position": {"Specific": {"x": 1536, "y": 0}}}}}
+step:niri . [5].Output = {"output": "DP-2", "action": "On"}
+step:niri . [6].Output = {"output": "DP-2", "action": {"Mode": {"mode": {"Specific": {"width": 1920, "height": 1080, "refresh": 60.0}}}}}
+step:niri . [7].Output = {"output": "DP-2", "action": {"Scale": {"scale": {"Specific": 1.25}}}}
+step:niri . [8].Output = {"output": "DP-2", "action": {"Transform": {"transform": "Normal"}}}
+step:niri . [9].Output = {"output": "DP-2", "action": {"Position": {"position": {"Specific": {"x": 0, "y": 0}}}}}
+step:niri . [10] = absent
+step:files . [0].WriteFile.path = "/home/user/.config/niri/kachel/outputs.kdl"
+step:files . [0].WriteFile.text = "// Written by the Kachel shell, and overwritten by it. Included by config.kdl, at the top.\noutput \"DP-1\" {\n    mode \"1920x1080@60.0\"\n    scale 1.5\n    transform \"normal\"\n    position x=1536 y=0\n}\n\noutput \"DP-2\" {\n    mode \"1920x1080@60.0\"\n    scale 1.25\n    transform \"normal\"\n    position x=0 y=0\n}\n"
+step:files . [1] = absent

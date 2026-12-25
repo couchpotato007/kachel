@@ -93,7 +93,7 @@ impl<B: SurfaceBackend> RenderSide<B> {
         let Some(path) = node else {
             return Ok(frame);
         };
-        let b = path_in(open.view.root().ok_or_else(no_frame)?, path).map_err(AskError::Invalid)?.painted;
+        let b = path_in(open.view.root().ok_or_else(no_frame)?, path).map_err(AskError::Invalid)?.1.painted;
         let scale = open.desc.scale;
         let pixel = |v: f32| (v * scale).round().max(0.0) as u32;
         crop(&frame, pixel(b.x), pixel(b.y), pixel(b.w), pixel(b.h))

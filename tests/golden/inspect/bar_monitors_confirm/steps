@@ -1,0 +1,65 @@
+# The editor opens on DP-1 as in `bar_monitors` (a). The countdown (`monitors.kl`, patience 15 s) runs on the fake clock.
+open: inspect --socket {socket} click surface=bar-DP-1 node=0/0/0/0/3
+open_settle: settle
+# b: DP-2 is dragged as in `bar_monitors` (b): the release sets three monitors, and the question starts at 15 s.
+b_move: inspect --socket {socket} pointer surface=panel-1 x=470 y=200 action=move
+b_down: inspect --socket {socket} pointer surface=panel-1 action=down
+b_start: inspect --socket {socket} pointer surface=panel-1 x=400 y=201 action=move
+b_drag: inspect --socket {socket} pointer surface=panel-1 x=163 y=203 action=move
+b_up: inspect --socket {socket} pointer surface=panel-1 x=163 y=203 action=up
+b_arranged: inspect --socket {socket} --json tree surface=panel-1
+b_14: advance 14000ms
+b_question: inspect --socket {socket} --json tree surface=panel-1
+b_15: advance 1000ms
+b_tree: inspect --socket {socket} --json tree surface=panel-1
+b_log: inspect --socket {socket} --json fake.log service=niri
+# d: the drag of b, and 10 s later one of DP-2 to below the others: the question starts again at 15 s, so after another 10 s it says
+# 5 s, and its end sets the arrangement before the first drag.
+d_move: inspect --socket {socket} pointer surface=panel-1 x=470 y=200 action=move
+d_down: inspect --socket {socket} pointer surface=panel-1 action=down
+d_drag: inspect --socket {socket} pointer surface=panel-1 x=163 y=203 action=move
+d_up: inspect --socket {socket} pointer surface=panel-1 x=163 y=203 action=up
+d_10: advance 10000ms
+d_again: inspect --socket {socket} pointer surface=panel-1 x=236 y=200 action=move
+d_down2: inspect --socket {socket} pointer surface=panel-1 action=down
+d_drag2: inspect --socket {socket} pointer surface=panel-1 x=330 y=330 action=move
+d_up2: inspect --socket {socket} pointer surface=panel-1 x=330 y=330 action=up
+d_second: inspect --socket {socket} --json tree surface=panel-1
+d_20: advance 10000ms
+d_question: inspect --socket {socket} --json tree surface=panel-1
+d_25: advance 5000ms
+d_tree: inspect --socket {socket} --json tree surface=panel-1
+# e: a drag, then `Go back` is clicked: the settings before the drag are set at once, and the question is gone.
+e_move: inspect --socket {socket} pointer surface=panel-1 x=470 y=200 action=move
+e_down: inspect --socket {socket} pointer surface=panel-1 action=down
+e_start: inspect --socket {socket} pointer surface=panel-1 x=400 y=201 action=move
+e_drag: inspect --socket {socket} pointer surface=panel-1 x=163 y=203 action=move
+e_up: inspect --socket {socket} pointer surface=panel-1 x=163 y=203 action=up
+e_arranged: inspect --socket {socket} --json tree surface=panel-1
+e_back: inspect --socket {socket} click surface=panel-1 node=#go-back
+e_tree: inspect --socket {socket} --json tree surface=panel-1
+# c: a drag, then Escape: the change goes back at once and the editor stays open; a second Escape closes it.
+c_move: inspect --socket {socket} pointer surface=panel-1 x=470 y=200 action=move
+c_down: inspect --socket {socket} pointer surface=panel-1 action=down
+c_start: inspect --socket {socket} pointer surface=panel-1 x=400 y=201 action=move
+c_drag: inspect --socket {socket} pointer surface=panel-1 x=163 y=203 action=move
+c_up: inspect --socket {socket} pointer surface=panel-1 x=163 y=203 action=up
+c_arranged: inspect --socket {socket} --json tree surface=panel-1
+c_escape: inspect --socket {socket} key surface=panel-1 key=Escape
+c_tree: inspect --socket {socket} --json tree surface=panel-1
+c_escape2: inspect --socket {socket} key surface=panel-1 key=Escape
+c_settle: settle
+c_closed: inspect --socket {socket} --json tree
+# a: the editor is opened again (its surface is `panel-2` now). A drag, then `Keep` is clicked: after 20 s nothing went back.
+a_open: inspect --socket {socket} click surface=bar-DP-1 node=0/0/0/0/3
+a_settle: settle
+a_move: inspect --socket {socket} pointer surface=panel-2 x=470 y=200 action=move
+a_down: inspect --socket {socket} pointer surface=panel-2 action=down
+a_start: inspect --socket {socket} pointer surface=panel-2 x=400 y=201 action=move
+a_drag: inspect --socket {socket} pointer surface=panel-2 x=163 y=203 action=move
+a_up: inspect --socket {socket} pointer surface=panel-2 x=163 y=203 action=up
+a_arranged: inspect --socket {socket} --json tree surface=panel-2
+a_keep: inspect --socket {socket} click surface=panel-2 node=#keep
+a_kept: inspect --socket {socket} --json tree surface=panel-2
+a_20: advance 20000ms
+a_tree: inspect --socket {socket} --json tree surface=panel-2

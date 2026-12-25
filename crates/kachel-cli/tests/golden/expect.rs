@@ -84,7 +84,8 @@ fn parse_target(word: &str, line: usize) -> Result<Target, String> {
     Ok(Target::File(word.to_string()))
 }
 
-/// `a.b[0][1].c`: each part is a key, optionally followed by one or more `[n]`.
+/// `a.b[0][1].c`: each part is a key, optionally followed by one or more `[n]`. In a document that is an array the path begins
+/// with its `[n]`.
 fn parse_path(text: &str, line: usize) -> Result<Vec<Seg>, String> {
     let bad = || format!("expect line {line}: bad path `{text}`");
     let mut out = Vec::new();
@@ -92,13 +93,14 @@ fn parse_path(text: &str, line: usize) -> Result<Vec<Seg>, String> {
     if text == "." {
         return Ok(out);
     }
-    for part in text.split('.') {
+    for (at, part) in text.split('.').enumerate() {
         let key_end = part.find('[').unwrap_or(part.len());
         let key = &part[..key_end];
-        if key.is_empty() {
+        if !key.is_empty() {
+            out.push(Seg::Key(key.to_string()));
+        } else if at > 0 || part.is_empty() {
             return Err(bad());
         }
-        out.push(Seg::Key(key.to_string()));
         let mut rest = &part[key_end..];
         while !rest.is_empty() {
             let inner = rest.strip_prefix('[').ok_or_else(bad)?;
@@ -111,7 +113,8 @@ fn parse_path(text: &str, line: usize) -> Result<Vec<Seg>, String> {
     Ok(out)
 }
 
-/// The node of `doc` whose `id` is `id`: exactly one object anywhere in the document.
+/// The node of `doc` whose `id` is `id`: exactly one object anywhere in the document. The `props` of a node are no node: a
+/// component that hands its prop `id` to its element has the id there too.
 pub fn find_node<'a>(doc: &'a Value, id: &str) -> Result<&'a Value, String> {
     fn collect<'a>(value: &'a Value, id: &str, found: &mut Vec<&'a Value>) {
         match value {
@@ -119,7 +122,7 @@ pub fn find_node<'a>(doc: &'a Value, id: &str) -> Result<&'a Value, String> {
                 if map.get("id").and_then(Value::as_str) == Some(id) {
                     found.push(value);
                 }
-                map.values().for_each(|child| collect(child, id, found));
+                map.iter().filter(|(key, _)| *key != "props").for_each(|(_, child)| collect(child, id, found));
             }
             Value::Array(items) => items.iter().for_each(|child| collect(child, id, found)),
             _ => {}
@@ -221,6 +224,20 @@ mod tests {
         assert_eq!(e.path, vec![Seg::Key("painted".into()), Seg::Key("x".into())]);
         assert_eq!(e.value, Some(json!(164)));
         assert_eq!(e.text, "step:half #moved painted.x = 164");
+    }
+
+    #[test]
+    fn the_prop_of_a_component_is_no_node() {
+        let tree = json!({"props": {"id": "a", "on": true}, "children": [{"id": "a", "bounds": 1}]});
+        assert_eq!(find_node(&tree, "a").unwrap()["bounds"], json!(1));
+    }
+
+    #[test]
+    fn a_path_into_an_array_document_begins_with_an_index() {
+        let parsed = parse("step:log . [1].a[0] = 2\n").unwrap();
+        assert_eq!(parsed[0].path, vec![Seg::Index(1), Seg::Key("a".into()), Seg::Index(0)]);
+        assert_eq!(at_path(&json!([0, {"a": [2]}]), &parsed[0].path), Ok(&json!(2)));
+        assert!(parse("step:log . a.[1] = 2\n").is_err());
     }
 
     #[test]

@@ -1,7 +1,7 @@
 # 0092: `kachel/material` and `std/color`
 
-Date: 2026-12-24 · Status: accepted (decided by the user in the M10 grilling session). The points under "Details" are proposed
-(decided by Claude, for review).
+Date: 2026-12-24 · Status: accepted (decided by the user in the M10 grilling session). The points under "Details" were
+proposed by Claude and accepted by the user on 2026-12-24.
 
 ## Context
 Colors that fit a wallpaper need a quantizer over all its pixels and the HCT color space of Material 3. That is no work for program
@@ -15,7 +15,7 @@ code. The standard library also has no function to change a `Color`.
 5. **`std/color`** has few functions: mix, set the opacity, lighter, darker, and read a color from a text.
 6. **No theme is bundled.** Catppuccin is an example, written as an ordinary package.
 
-## Details (proposed by Claude, for review)
+## Details (proposed by Claude, accepted by the user)
 - The picture has the two forms of ADR 0008: a source (`Async`) and an action with a callback. With the action a program changes the
   wallpaper and the colors in one handler.
 - A missing or broken picture is an `Err`; the program decides what stays. The path rules are those of a computed `Image` path.

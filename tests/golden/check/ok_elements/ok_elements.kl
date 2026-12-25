@@ -102,3 +102,25 @@ end
 component TildePaintArgs({open})
   Box { width = 100px, paint = [Fill(#000000ff ~ Smooth), BorderLeft(2px ~ Bouncy, #ffffffff ~ Ease(100ms))] ~ Ease(200ms) }
 end
+
+-- Section on_drag: a drag handler on each element kind that takes handlers (ADR 0096).
+component DragOk()
+  Column {
+    on_drag = fn(d) print(d.phase) end,
+    Row {
+      on_drag = fn(d) print(d.dx) end,
+      Box {
+        on_drag = fn(d) print(d.dy) end,
+        Text { text = "x", on_drag = fn(d) print(d.x) end },
+      },
+    },
+    Panel {
+      on_drag = fn(d) print(d.y) end,
+      Text { text = "panel" },
+    },
+    Popup {
+      on_drag = fn(d) print(d.dx) end,
+      Text { text = "popup" },
+    },
+  }
+end

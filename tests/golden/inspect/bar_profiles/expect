@@ -1,0 +1,39 @@
+# a: only the click changed something: the scale, and the places of both. A change of settings alone applies no profile. The file for niri
+# and the profile are written: 2560 x 1440 at scale 2 is still at 1280, behind eDP-1.
+step:a_niri . [2].Output.output = "eDP-1"
+step:a_niri . [3] = absent
+step:a_files . [1].WriteFile.path = "/home/user/.local/state/kachel-bar/monitors.json"
+step:a_files . [1].WriteFile.text = "{\"profiles\":[[{\"make\":\"Acme\",\"model\":\"One\",\"serial\":\"A1\",\"setup\":{\"mode\":{\"height\":1440,\"preferred\":true,\"refresh\":60.0,\"width\":2560},\"name\":\"DP-1\",\"on\":true,\"scale\":2.0,\"transform\":\"Normal\",\"x\":1280,\"y\":0}},{\"make\":\"Acme\",\"model\":\"Two\",\"setup\":{\"mode\":{\"height\":720,\"preferred\":true,\"refresh\":60.0,\"width\":1280},\"name\":\"eDP-1\",\"on\":true,\"scale\":1.0,\"transform\":\"Normal\",\"x\":0,\"y\":0}}]]}"
+step:a_files . [0].WriteFile.path = "/home/user/.config/niri/kachel/outputs.kdl"
+step:a_files . [0].WriteFile.text = "// Written by the Kachel shell, and overwritten by it. Included by config.kdl, at the top.\noutput \"Acme One A1\" {\n    mode \"2560x1440@60.0\"\n    scale 2.0\n    transform \"normal\"\n    position x=1280 y=0\n}\n\noutput \"eDP-1\" {\n    mode \"1280x720@60.0\"\n    scale 1.0\n    transform \"normal\"\n    position x=0 y=0\n}\n"
+step:a_files . [2] = absent
+# b: eDP-1 alone is on and has no profile: nothing to do.
+step:b_niri . [3] = absent
+# c: all settings of the set are sent. d: once more, for DP-3 now: it is recognised by make, model and serial number.
+step:c_niri . [13] = absent
+step:d_niri . [0].Output = {"output": "DP-1", "action": {"Scale": {"scale": {"Specific": 2.0}}}}
+step:d_niri . [1].Output = {"output": "DP-1", "action": {"Position": {"position": {"Specific": {"x": 1280, "y": 0}}}}}
+step:d_niri . [2].Output = {"output": "eDP-1", "action": {"Position": {"position": {"Specific": {"x": 0, "y": 0}}}}}
+step:d_niri . [3].Output = {"output": "DP-1", "action": "On"}
+step:d_niri . [4].Output = {"output": "DP-1", "action": {"Mode": {"mode": {"Specific": {"width": 2560, "height": 1440, "refresh": 60.0}}}}}
+step:d_niri . [5].Output = {"output": "DP-1", "action": {"Scale": {"scale": {"Specific": 2.0}}}}
+step:d_niri . [6].Output = {"output": "DP-1", "action": {"Transform": {"transform": "Normal"}}}
+step:d_niri . [7].Output = {"output": "DP-1", "action": {"Position": {"position": {"Specific": {"x": 1280, "y": 0}}}}}
+step:d_niri . [8].Output = {"output": "eDP-1", "action": "On"}
+step:d_niri . [9].Output = {"output": "eDP-1", "action": {"Mode": {"mode": {"Specific": {"width": 1280, "height": 720, "refresh": 60.0}}}}}
+step:d_niri . [10].Output = {"output": "eDP-1", "action": {"Scale": {"scale": {"Specific": 1.0}}}}
+step:d_niri . [11].Output = {"output": "eDP-1", "action": {"Transform": {"transform": "Normal"}}}
+step:d_niri . [12].Output = {"output": "eDP-1", "action": {"Position": {"position": {"Specific": {"x": 0, "y": 0}}}}}
+step:d_niri . [13].Output = {"output": "eDP-1", "action": "On"}
+step:d_niri . [14].Output = {"output": "eDP-1", "action": {"Mode": {"mode": {"Specific": {"width": 1280, "height": 720, "refresh": 60.0}}}}}
+step:d_niri . [15].Output = {"output": "eDP-1", "action": {"Scale": {"scale": {"Specific": 1.0}}}}
+step:d_niri . [16].Output = {"output": "eDP-1", "action": {"Transform": {"transform": "Normal"}}}
+step:d_niri . [17].Output = {"output": "eDP-1", "action": {"Position": {"position": {"Specific": {"x": 0, "y": 0}}}}}
+step:d_niri . [18].Output = {"output": "DP-3", "action": "On"}
+step:d_niri . [19].Output = {"output": "DP-3", "action": {"Mode": {"mode": {"Specific": {"width": 2560, "height": 1440, "refresh": 60.0}}}}}
+step:d_niri . [20].Output = {"output": "DP-3", "action": {"Scale": {"scale": {"Specific": 2.0}}}}
+step:d_niri . [21].Output = {"output": "DP-3", "action": {"Transform": {"transform": "Normal"}}}
+step:d_niri . [22].Output = {"output": "DP-3", "action": {"Position": {"position": {"Specific": {"x": 1280, "y": 0}}}}}
+step:d_niri . [23] = absent
+# The file names DP-1 by its serial number, so its text is the same and nothing is written again.
+step:d_files . [2] = absent

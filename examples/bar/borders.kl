@@ -1,0 +1,31 @@
+import "included"
+import "kachel/shell"
+import "std/array"
+import "theme"
+
+-- The colors of niri's window borders follow the theme (M11, ADR 0095).
+
+-- Has to run once, in `main`. The file is written when the theme changes, and at the start and when the user adds the line, so that
+-- it exists where it is included.
+fn follow_theme()
+  shell.on_change(fn()(theme.colors, included.is_missing(included.colors)) end, fn(_) write_colors() end)
+  if not included.is_missing(included.colors) then write_colors() end
+end
+
+fn write_colors()
+  included.write(included.colors, border_kdl(theme.colors))
+end
+
+-- Only the colors: whether niri draws a border or a focus ring stays the choice of the user.
+fn border_kdl(colors: theme.Colors): string
+  let block = fn(name: string)
+    "    {name} \{\n        active-color \"{colors.accent}\"\n        inactive-color \"{colors.button}\"\n    }\n"
+  end
+  "layout \{\n{block("border")}{block("focus-ring")}}\n"
+end
+
+test "the file sets colors only"
+  let colors = {theme.colors with accent = #cba6f7, button = #313244}
+  let block = "        active-color \"#cba6f7\"\n        inactive-color \"#313244\"\n    }\n"
+  assert(border_kdl(colors) == "layout \{\n    border \{\n{block}    focus-ring \{\n{block}}\n")
+end

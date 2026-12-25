@@ -3,6 +3,7 @@
 mod event;
 mod follow;
 mod fs;
+mod hash;
 mod interp;
 pub use interp::{shorten_overflow, MAX_DEPTH};
 mod json;
@@ -11,6 +12,7 @@ mod lower;
 mod memory;
 mod mono;
 mod niri;
+mod niri_change;
 mod niri_socket;
 pub mod nodes;
 mod picture;
@@ -37,6 +39,7 @@ use std::rc::Rc;
 
 pub use event::{parse_fake_time, run_program, Clock, DetachedSession, Fake, Runtime, ServiceFakes};
 pub use fs::FakeFs;
+pub use hash::hash_function;
 pub use interp::{
     call_from_compiled, run, Declared, ElementValue, Evaluator, Frame, Panic, Region, Session, SessionState, ROOT_OWNER,
 };
@@ -47,20 +50,19 @@ pub use kachel_std::Native;
 pub use kachel_syntax::ast::BinOp;
 pub use lower::lower;
 pub use memory::release_startup_memory;
-pub use mono::{
-    body_lines, body_lines_with, monomorphize, referenced_instances, relabel_instances, Instance, MonoProgram,
-    RefusalKind,
-};
-pub use niri::{parse_fake_niri, FakeFile, FakeNiri, Scripted};
+pub use mono::{body_lines, body_lines_with, monomorphize, referenced_instances, Instance, MonoProgram, RefusalKind};
+pub use niri::{parse_fake_niri, FakeFile, FakeNiri, Happening, Scripted};
 pub use shell::{Anchor, SurfaceEvent, SurfaceRequest};
 pub use signal::NodeId;
 pub use signature::{builtin_signature, native_type_args, native_type_tys, runs_on_words};
 pub use watch::FileWatch;
-pub use wgsl::{attach_shader_functions, generate as generate_wgsl, lower_with_shaders, Refusal, ShaderFunction};
+pub use wgsl::{
+    attach_shader_functions, generate as generate_wgsl, lower_with_shaders, CheckedShaders, Refusal, ShaderFunction,
+};
 pub use words::install_enum_defs;
 pub use words::{
-    element_or_region, function_of, load_argument, owned_bool, owned_int, owned_record, owned_signal, owned_str,
-    owned_unit, signal_of, text_of, ElementOrRegion,
+    drag_argument, element_or_region, function_of, load_argument, owned_bool, owned_int, owned_record, owned_signal,
+    owned_str, owned_unit, signal_of, text_of, ElementOrRegion,
 };
 
 use kachel_diag::Span;
@@ -137,7 +139,7 @@ pub struct Prop {
 }
 
 /// What an element builds (SPEC 10.1): a built-in, or a component by its function.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ElementKind {
     Text,
     Row,
@@ -149,8 +151,8 @@ pub enum ElementKind {
     Panel,
     Component(FnId),
     /// A component element of a monomorphized program (70-D): the instance (`MonoProgram::instances`) that the use
-    /// site's
-    /// props select, with the component's function. The interpreter's IR never has one; the session calls the instance.
+    /// site's props select, with the component's function. The interpreter's IR never has one, but the elements it
+    /// makes of a generic component do; the session calls the instance.
     ComponentInstance {
         function: FnId,
         instance: usize,
@@ -197,6 +199,8 @@ pub struct EnumDef {
     pub id: usize,
     /// Whether the enum is declared by the prelude (`Option`, `Result`): `json` treats `Option` specially.
     pub prelude: bool,
+    /// The import path of the package that declares it (`kachel/niri`), or `""` for a root package.
+    pub package: String,
     /// The type variables of the enum's parameters, in declaration order. The payload types are in these variables.
     pub params: Vec<u32>,
     pub variants: Vec<(String, Vec<Ty>)>,
@@ -414,7 +418,7 @@ pub struct Arm {
 }
 
 /// A pattern at run time. Bindings store the matched value in a slot of the frame.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Hash)]
 pub enum MatchPat {
     Wild,
     Bind(usize),
@@ -431,7 +435,7 @@ pub enum MatchPat {
 }
 
 /// A literal constant of a pattern. The interpreter turns it into words when it matches.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Hash)]
 pub enum Literal {
     Int(i64),
     Str(Rc<str>),
@@ -446,7 +450,7 @@ pub enum StrPart {
 }
 
 /// One step of a place below a variable: a field, or an element whose index is in a slot.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Hash)]
 pub enum PathStep {
     Field(Rc<str>),
     Index(usize),

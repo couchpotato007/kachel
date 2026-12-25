@@ -28,7 +28,8 @@ use kachel_std::NiriOp;
 use crate::follow::{Follow, What};
 use crate::fs::{FakeFs, Files};
 use crate::interp::{shorten_overflow, Evaluator, Machine, Panic, Session, SessionState, ROOT_OWNER};
-use crate::niri::{Answer, Backend, FakeNiri, Niri, Scripted};
+use crate::niri::{Answer, Backend, FakeNiri, Happening, Niri, Scripted};
+use crate::niri_change::Changes;
 use crate::picture::{Outcome as PictureOutcome, Pictures, Waiting};
 use crate::proc::{self as process, Credits, Event as ProcEvent, Running, Spec};
 use crate::services;
@@ -108,6 +109,12 @@ pub(crate) enum Action {
     /// An event of the niri service: a scripted one of the fake, or one that an action makes niri report (ADR 0027), or
     /// one read from the niri socket (ADR 0029).
     Niri(niri_ipc::Event),
+    /// A scripted monitor of the fake niri is plugged in or out (ADR 0094).
+    NiriPlug(Happening),
+    /// A change set the monitors of the fake niri: the sources that read them are written again (ADR 0094).
+    NiriMonitors,
+    /// The outputs of niri may have changed a moment ago: asks for them (ADR 0094).
+    NiriAsk,
     /// The socket backend of niri retries its connection after its backoff (ADR 0029).
     NiriRetry,
     /// The event stream of the socket backend ended (ADR 0029).
@@ -210,6 +217,9 @@ pub(crate) struct Sched {
     niri_started: bool,
     /// The requests to niri whose answer has not come yet (ADR 0029). The loop waits for them.
     pub(crate) niri_inflight: usize,
+    /// The callbacks of the calls of `change_monitor` that wait for their answer, and where each was called.
+    niri_callbacks: BTreeMap<u64, (Owned, Span)>,
+    next_niri_callback: u64,
     /// The channel the worker threads of niri post their answers to.
     pub(crate) reply: Sender<Answer>,
     /// Whether a connected niri and followed files keep the loop waiting, as a running child does (`kachel run`, not `render
@@ -292,6 +302,8 @@ impl Sched {
             niri_backend: None,
             niri_started: false,
             niri_inflight: 0,
+            niri_callbacks: BTreeMap::new(),
+            next_niri_callback: 0,
             reply,
             keep_sources: false,
             inspector: false,
@@ -309,7 +321,11 @@ impl Sched {
     /// Schedules a scripted event of the fake niri, and remembers its due time (see `scripted_due`).
     fn schedule_scripted(&mut self, event: Scripted) {
         let due = self.now_ms().saturating_add(event.after_ms.max(0));
-        let id = self.schedule(event.after_ms, Action::Niri(event.event));
+        let action = match event.what {
+            Happening::Event(event) => Action::Niri(event),
+            plug => Action::NiriPlug(plug),
+        };
+        let id = self.schedule(event.after_ms, action);
         self.scripted_due.insert(id, due);
     }
 
@@ -332,14 +348,39 @@ impl Sched {
 
     /// The words of a niri source now (ADR 0027, ADR 0036 "Services (M3-06)").
     pub(crate) fn niri_value(&mut self, program: &Program, op: NiriOp) -> Owned {
+        let started = self.niri_started;
         self.niri_start();
+        if op == NiriOp::Monitors && !self.niri.monitors_read {
+            self.niri.monitors_read = true;
+            // Nobody asked for the monitors since the service started, so they may be old.
+            if started && self.surfaces.external_outputs {
+                self.ask_outputs();
+            }
+        }
         self.niri.value(program, op)
+    }
+
+    /// The outputs may have changed: asks niri for them (ADR 0094), if the service runs and something needs the answer. Where
+    /// another backend knows the outputs (ADR 0032), only `niri.monitors` does.
+    fn ask_outputs(&mut self) {
+        if self.niri_started && (!self.surfaces.external_outputs || self.niri.monitors_read) {
+            self.with_backend(|backend, sched| backend.outputs_changed(sched));
+        }
     }
 
     /// Makes a niri action. The events that the fake reports for it come back; the socket reports none (ADR 0029).
     pub(crate) fn niri_act(&mut self, action: niri_ipc::Action) -> Vec<niri_ipc::Event> {
         self.niri_start();
         self.with_backend(|backend, sched| backend.act(sched, action))
+    }
+
+    /// Changes the monitor `name` (ADR 0094). `callback` gets the error, or an empty string, as a handler.
+    pub(crate) fn change_monitor(&mut self, name: &str, changes: Changes, callback: Owned, span: Span) {
+        self.niri_start();
+        let id = self.next_niri_callback;
+        self.next_niri_callback += 1;
+        self.niri_callbacks.insert(id, (callback, span));
+        self.with_backend(|backend, sched| backend.change_monitor(sched, id, name.to_string(), changes));
     }
 
     /// Whether the niri backend has an open connection.
@@ -371,6 +412,22 @@ impl Sched {
         match &self.fake {
             Some(fake) => fake.zone,
             None => time::zone_from_env(),
+        }
+    }
+
+    /// Takes the bindings of `shell.on_change` out of `changed` and queues their callbacks with the values that `value` gives, in
+    /// the order of the calls. A panic of a binding is reported instead.
+    pub(crate) fn queue_changes(&mut self, changed: &mut Vec<NodeId>, value: impl Fn(NodeId) -> Result<Owned, Panic>) {
+        for change in &self.surfaces.changes {
+            let Some(at) = changed.iter().position(|id| *id == change.id) else {
+                continue;
+            };
+            changed.remove(at);
+            let (callback, span) = (change.callback.clone(), change.span);
+            match value(change.id) {
+                Ok(value) => self.queue.borrow_mut().push_back((None, Action::Answer { callback, value, span })),
+                Err(panic) => self.panics.push(panic),
+            }
         }
     }
 
@@ -619,7 +676,7 @@ impl DetachedSession {
         sched.niri = niri;
         sched.niri_backend = Some(backend);
         for event in scripted {
-            sched.schedule(event.after_ms, Action::Niri(event.event));
+            sched.schedule_scripted(event);
         }
         DetachedSession { _events: events, state: SessionState::new(Rc::new(RefCell::new(sched))) }
     }
@@ -913,11 +970,11 @@ impl<'a> Runtime<'a> {
                 .iter()
                 .filter(|(id, _)| sched.pending.contains_key(id))
                 .filter_map(|(id, due)| match &sched.pending[id].action {
-                    Action::Niri(event) => {
-                        Some((*due, Scripted { after_ms: (due - now).max(0), event: event.clone() }))
-                    }
+                    Action::Niri(event) => Some((*due, Happening::Event(event.clone()))),
+                    Action::NiriPlug(plug) => Some((*due, plug.clone())),
                     _ => None,
                 })
+                .map(|(due, what)| (due, Scripted { after_ms: (due - now).max(0), what }))
                 .collect();
             waiting.sort_by_key(|(due, _)| *due);
             let events = waiting.into_iter().map(|(_, scripted)| scripted).collect();
@@ -954,8 +1011,7 @@ impl<'a> Runtime<'a> {
         on_files: Rc<dyn Fn(Vec<FileEvent>)>,
     ) -> std::io::Result<()> {
         let watch = FileWatch::new(root)?;
-        // The source waits on a duplicate of the descriptor; the events are read through the watch itself.
-        let ready = watch.try_clone_fd()?;
+        let ready = watch.fd();
         let watch = Rc::new(RefCell::new(watch));
         self.sched.borrow_mut().watch = Some(Rc::clone(&watch));
         // Weak: the loop holds this callback, so a strong reference would keep the scheduler, and with it the sources
@@ -1054,6 +1110,7 @@ impl<'a> Runtime<'a> {
             let mut sched = self.sched.borrow_mut();
             sched.niri.set_outputs(outputs);
             sched.surfaces.external_outputs = true;
+            sched.ask_outputs();
         }
         self.session.refresh_niri();
         self.session.check_outputs();
@@ -1129,6 +1186,12 @@ impl<'a> Runtime<'a> {
                 Action::Proc { proc, event } => self.proc_event(proc, event),
                 Action::Picture { id, outcome } => self.picture_event(id, outcome),
                 Action::Niri(event) => self.niri_event(event),
+                Action::NiriPlug(plug) => self.niri_plug(plug),
+                Action::NiriMonitors => {
+                    let monitors = self.sched.borrow().niri.monitors().clone();
+                    self.niri_monitors(monitors);
+                }
+                Action::NiriAsk => self.sched.borrow_mut().ask_outputs(),
                 Action::NiriRetry => {
                     self.sched.borrow_mut().with_backend(|backend, sched| backend.retry(sched));
                     self.session.refresh_niri();
@@ -1143,18 +1206,62 @@ impl<'a> Runtime<'a> {
     }
 
     /// An event of the niri service (ADR 0027): applied to its state, and the sources that read it are written again. The
-    /// workspaces changing means the outputs may have too, so the socket asks for them (ADR 0029).
+    /// workspaces changing, or a configuration that niri loaded, means the outputs may have changed too, so the socket asks
+    /// for them (ADR 0029, ADR 0094).
     fn niri_event(&mut self, event: niri_ipc::Event) {
         let mut sched = self.sched.borrow_mut();
         if !sched.niri.apply(event.clone()) {
             sched.with_backend(|backend, _| backend.warn_ignored(&event));
             return;
         }
-        if matches!(event, niri_ipc::Event::WorkspacesChanged { .. }) && !sched.surfaces.external_outputs {
-            sched.with_backend(|backend, sched| backend.outputs_changed(sched));
+        match event {
+            niri_ipc::Event::WorkspacesChanged { .. } => sched.ask_outputs(),
+            // niri sends this before its own list of the outputs is new.
+            niri_ipc::Event::ConfigLoaded { failed: false } => {
+                sched.schedule(100, Action::NiriAsk);
+            }
+            _ => {}
         }
         drop(sched);
         self.session.refresh_niri();
+    }
+
+    /// A monitor of the fake niri is plugged in or out: the outputs follow, as they do on niri.
+    fn niri_plug(&mut self, plug: Happening) {
+        let mut monitors = self.sched.borrow().niri.monitors().clone();
+        if let Happening::Plug(output) = &plug {
+            self.sched.borrow_mut().with_backend(|backend, _| backend.plugged(&output.name));
+        }
+        match plug {
+            Happening::Plug(output) => {
+                monitors.insert(output.name.clone(), *output);
+            }
+            Happening::Unplug(name) => {
+                if monitors.remove(&name).is_none() {
+                    crate::logged_eprintln!(
+                        "warning[W0003]: the fake niri cannot unplug `{name}`: it is not connected"
+                    );
+                }
+            }
+            Happening::Event(_) => unreachable!("an event is not a plug"),
+        }
+        self.niri_monitors(monitors);
+    }
+
+    /// niri's outputs are now `monitors`. Those of a backend that knows them (ADR 0032) are not replaced by niri's.
+    fn niri_monitors(&mut self, monitors: BTreeMap<String, niri_ipc::Output>) {
+        let external = {
+            let mut sched = self.sched.borrow_mut();
+            sched.niri.set_monitors(monitors.clone());
+            if !sched.surfaces.external_outputs {
+                sched.niri.set_outputs(monitors);
+            }
+            sched.surfaces.external_outputs
+        };
+        self.session.refresh_niri();
+        if !external {
+            self.session.check_outputs();
+        }
     }
 
     /// The answer of a request to niri (ADR 0029): the outputs are kept, and a failed action is reported (W0004, W0005).
@@ -1162,16 +1269,24 @@ impl<'a> Runtime<'a> {
         {
             let mut sched = self.sched.borrow_mut();
             sched.niri_inflight = sched.niri_inflight.saturating_sub(1);
+            match &answer {
+                Answer::Outputs(_) => sched.with_backend(|backend, sched| backend.outputs_answered(sched)),
+                Answer::Changed { .. } => sched.with_backend(|backend, sched| backend.change_answered(sched)),
+                Answer::Action(_) => {}
+            }
         }
         match answer {
-            // The outputs of a backend that knows them (ADR 0032) are not replaced by niri's.
-            Answer::Outputs(Ok(_)) if self.sched.borrow().surfaces.external_outputs => {}
-            Answer::Outputs(Ok(outputs)) => {
-                self.sched.borrow_mut().niri.set_outputs(outputs);
-                self.session.refresh_niri();
-                self.session.check_outputs();
-            }
+            Answer::Outputs(Ok(outputs)) => self.niri_monitors(outputs),
             Answer::Outputs(Err(message)) => crate::logged_eprintln!("warning[W0004]: niri: {message}"),
+            Answer::Changed { id, result } => {
+                let called = self.sched.borrow_mut().niri_callbacks.remove(&id);
+                let (callback, span) = called.expect("a call of change_monitor is answered once");
+                let error = kachel_rt::str_new(&result.err().unwrap_or_default());
+                let error = Owned::new(vec![error], kachel_rt::type_info(&kachel_sema::Ty::Str));
+                if let Err(panic) = self.session.call_closure(ROOT_OWNER, &callback, vec![error], span) {
+                    self.sched.borrow_mut().panics.push(panic);
+                }
+            }
             Answer::Action(Ok(())) => {}
             Answer::Action(Err(message)) => crate::logged_eprintln!("warning[W0005]: niri: {message}"),
         }

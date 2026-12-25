@@ -118,11 +118,55 @@ pub(crate) enum Action {
     Click(NodeRef),
     /// `on_hover` of the node: the pointer entered it, or left it.
     Hover { node: NodeRef, entered: bool },
+    /// `on_drag` of the node (ADR 0096): the way since the press, and where in the node the press was.
+    Drag { node: NodeRef, phase: DragPhase, way: (f32, f32), at: (f32, f32) },
     /// `on_key` of the `nodes`, from the focus to the root, until one returns `true`. When none does and the press dismisses
     /// the surface (an `Escape`), `on_dismiss` of the node `dismiss`.
     Key { press: KeyPress, nodes: Vec<NodeRef>, dismiss: Option<NodeRef> },
     /// `on_dismiss` of the node, the root of a popup or a panel.
     Dismiss(NodeRef),
+}
+
+/// What a drag does (ADR 0096), as the prelude enum `Drag` names it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DragPhase {
+    Start,
+    Move,
+    End,
+    Cancel,
+}
+
+impl DragPhase {
+    /// The variant of the prelude enum `Drag`.
+    pub(crate) fn variant(self) -> &'static str {
+        match self {
+            DragPhase::Start => "DragStart",
+            DragPhase::Move => "DragMove",
+            DragPhase::End => "DragEnd",
+            DragPhase::Cancel => "DragCancel",
+        }
+    }
+}
+
+/// Drops each move of a drag that another move of the same drag follows: a program that was busy gets the newest one (ADR 0096).
+/// The way counts from the press, so nothing is lost. Everything else stays, in its order.
+pub(crate) fn join_moves(messages: &mut Vec<ToProgram>) {
+    let mut newest: Vec<(BarId, Birth)> = Vec::new();
+    let mut at = messages.len();
+    while at > 0 {
+        at -= 1;
+        let ToProgram::Event(Event { bar, action: Action::Drag { node, phase, .. }, .. }) = &messages[at] else {
+            continue;
+        };
+        let drag = (*bar, node.birth);
+        if *phase != DragPhase::Move {
+            newest.retain(|known| *known != drag);
+        } else if newest.contains(&drag) {
+            messages.remove(at);
+        } else {
+            newest.push(drag);
+        }
+    }
 }
 
 /// A node as an event names it: its identity and its birth, and its path in the tree that was shown (what the inspector answers).
@@ -223,6 +267,8 @@ pub(crate) struct InputDone {
     pub(crate) hovered: Vec<String>,
     pub(crate) pressed: Option<String>,
     pub(crate) clicked: Option<String>,
+    /// The path of the node whose drag went on, and how it did last (ADR 0096).
+    pub(crate) dragged: Option<(String, DragPhase)>,
     pub(crate) focused: Option<String>,
     /// The names of the popups and panels that a press outside dismissed.
     pub(crate) dismissed: Vec<String>,
@@ -237,3 +283,123 @@ const _: () = {
     crosses::<ToRender>();
     crosses::<ToProgram>();
 };
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A drag event of the node `ident` on the bar `bar`, numbered `number`: its move or its phase. The way is
+    /// `number` in x, so each event is told apart.
+    fn drag(number: u64, bar: BarId, ident: &str, phase: DragPhase) -> ToProgram {
+        let node = NodeRef { ident: Arc::from(ident), birth: Birth::default(), path: "0/0".to_string() };
+        let way = (number as f32, 0.0);
+        ToProgram::Event(Event { number, bar, action: Action::Drag { node, phase, way, at: (0.0, 0.0) } })
+    }
+
+    /// A click event, numbered `number`, of the node `ident` on the bar `bar`.
+    fn click(number: u64, bar: BarId, ident: &str) -> ToProgram {
+        let node = NodeRef { ident: Arc::from(ident), birth: Birth::default(), path: "0/0".to_string() };
+        ToProgram::Event(Event { number, bar, action: Action::Click(node) })
+    }
+
+    /// The numbers of the events that are left, in their order.
+    fn numbers(messages: &[ToProgram]) -> Vec<u64> {
+        messages
+            .iter()
+            .map(|message| match message {
+                ToProgram::Event(event) => event.number,
+                _ => panic!("only events are joined"),
+            })
+            .collect()
+    }
+
+    /// The phases of the drag events that are left, in their order, with the number of each.
+    fn phases(messages: &[ToProgram]) -> Vec<(u64, DragPhase)> {
+        messages
+            .iter()
+            .filter_map(|message| match message {
+                ToProgram::Event(Event { number, action: Action::Drag { phase, .. }, .. }) => Some((*number, *phase)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Three moves of one drag: only the newest is kept, so a busy program gets the last way and no more.
+    #[test]
+    fn join_moves_keeps_only_the_last_of_several_moves() {
+        let mut messages = vec![
+            drag(1, 7, "knob", DragPhase::Move),
+            drag(2, 7, "knob", DragPhase::Move),
+            drag(3, 7, "knob", DragPhase::Move),
+        ];
+        join_moves(&mut messages);
+        assert_eq!(numbers(&messages), vec![3], "the newest move is the one left");
+    }
+
+    /// A start, two moves and an end: the phases stay, and of the moves only the last one.
+    #[test]
+    fn join_moves_keeps_start_and_end_around_the_last_move() {
+        let mut messages = vec![
+            drag(1, 7, "knob", DragPhase::Start),
+            drag(2, 7, "knob", DragPhase::Move),
+            drag(3, 7, "knob", DragPhase::Move),
+            drag(4, 7, "knob", DragPhase::End),
+        ];
+        join_moves(&mut messages);
+        assert_eq!(
+            phases(&messages),
+            vec![(1, DragPhase::Start), (3, DragPhase::Move), (4, DragPhase::End)],
+            "start, the last move and end, in this order"
+        );
+    }
+
+    /// Moves of drags on two bars stay apart: a move of one bar does not join a move of the other. The birth of a node
+    /// cannot be made here, so the drags differ by their bar.
+    #[test]
+    fn join_moves_keeps_the_moves_of_two_drags_apart() {
+        let mut messages = vec![
+            drag(1, 7, "knob", DragPhase::Move),
+            drag(2, 8, "knob", DragPhase::Move),
+            drag(3, 7, "knob", DragPhase::Move),
+            drag(4, 8, "knob", DragPhase::Move),
+        ];
+        join_moves(&mut messages);
+        assert_eq!(numbers(&messages), vec![3, 4], "the last move of each drag is left");
+    }
+
+    /// A click between two moves stays, and the earlier move goes: the click is not a move of the drag.
+    #[test]
+    fn join_moves_keeps_a_click_between_two_moves_and_drops_the_earlier_move() {
+        let mut messages =
+            vec![drag(1, 7, "knob", DragPhase::Move), click(2, 7, "knob"), drag(3, 7, "knob", DragPhase::Move)];
+        join_moves(&mut messages);
+        assert_eq!(numbers(&messages), vec![2, 3], "the click stays, the move before it goes");
+    }
+
+    /// Two drags of one node, one after another, lose nothing: the end of the first and the start of the second keep
+    /// the moves of each apart, so the last move of each is left.
+    #[test]
+    fn join_moves_loses_nothing_of_two_drags_one_after_another() {
+        let mut messages = vec![
+            drag(1, 7, "knob", DragPhase::Start),
+            drag(2, 7, "knob", DragPhase::Move),
+            drag(3, 7, "knob", DragPhase::End),
+            drag(4, 7, "knob", DragPhase::Start),
+            drag(5, 7, "knob", DragPhase::Move),
+            drag(6, 7, "knob", DragPhase::End),
+        ];
+        join_moves(&mut messages);
+        assert_eq!(
+            phases(&messages),
+            vec![
+                (1, DragPhase::Start),
+                (2, DragPhase::Move),
+                (3, DragPhase::End),
+                (4, DragPhase::Start),
+                (5, DragPhase::Move),
+                (6, DragPhase::End),
+            ],
+            "every phase of both drags stays"
+        );
+    }
+}

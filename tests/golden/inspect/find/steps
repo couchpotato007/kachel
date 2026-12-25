@@ -13,3 +13,5 @@ dup_find: inspect --socket {socket} --json find id=row
 dup_tree: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
 # The scene shows an id on the node that has one; the text without an id shows none.
 scene: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+# `#ID` names the one node with this id wherever a request takes a node; an id that two nodes have, or none, is an error.
+by_hash: inspect --socket {socket} --json pointer surface=bar-HEADLESS-1 node=#clock action=move
