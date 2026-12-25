@@ -126,7 +126,8 @@ pub enum Kind {
     /// that its box holds; the offset is kept by the render tree (`Node::scroll`).
     Scroll { horizontal: bool },
     /// `TextField` (ADR 0101, #254): one line of the program's `text`; `placeholder` shows while the text is empty.
-    TextField { text: String, placeholder: String },
+    /// With `autofocus` a new field takes the keyboard focus.
+    TextField { text: String, placeholder: String, autofocus: bool },
     /// `Popup` (#118): anchored to its parent element, with its children as its content. `offset` is in logical pixels.
     Popup { placement: Placement, align: Align, offset: f32 },
     /// `Panel` (#120): a surface of its own, placed on its output. `margin` is the gap to the anchored edges and
@@ -412,9 +413,11 @@ const DEFAULT_APP_ID: &str = "kachel";
 fn builtin_kind(kind: ElementKind, props: &[(Rc<str>, Owned)]) -> Kind {
     match kind {
         ElementKind::Text => Kind::Text { text: text_prop(props, "text") },
-        ElementKind::TextField => {
-            Kind::TextField { text: text_prop(props, "text"), placeholder: text_prop(props, "placeholder") }
-        }
+        ElementKind::TextField => Kind::TextField {
+            text: text_prop(props, "text"),
+            placeholder: text_prop(props, "placeholder"),
+            autofocus: bool_prop(props, "autofocus"),
+        },
         ElementKind::Row => Kind::Row,
         ElementKind::Column => Kind::Column,
         ElementKind::Box => Kind::Box,
@@ -1246,7 +1249,7 @@ mod field_state_tests {
         let data = |kind| NodeData { kind, look: Look::default(), id: None, handlers: Handlers::default() };
         let field = Node::new(
             Arc::from("0"),
-            Arc::new(data(Kind::TextField { text: String::new(), placeholder: String::new() })),
+            Arc::new(data(Kind::TextField { text: String::new(), placeholder: String::new(), autofocus: false })),
             Vec::new(),
         );
         assert_eq!(field.field, Some(Field::of("")));

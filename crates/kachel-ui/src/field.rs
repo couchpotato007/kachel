@@ -210,18 +210,55 @@ fn word_right(text: &str, at: usize) -> usize {
     text.unicode_word_indices().map(|(start, word)| start + word.len()).find(|&end| end > at).unwrap_or(text.len())
 }
 
+/// The caret stops of the text `text` of `node`, shaped in the face of the node (`shifted`, `cursor_at`).
+fn stops_of(node: &Node, text: &str, fonts: &mut FontSystem) -> Vec<(usize, f32)> {
+    let c = computed(node);
+    let face = node.data.look.fonts.face(c.font, c.font_weight);
+    let system = node.data.look.fonts.system();
+    caret_stops_in(fonts, face, system, text, c.text_size, c.font_weight)
+}
+
+/// The cursor of `node`'s field for a press at `x` on the surface (ADR 0101, point 3, #254): the cluster boundary nearest
+/// to the place of `x` in the shown text. The place is `x` less the box's place, divided by the scale of the node, less
+/// the left padding, plus the offset of the text. 0 for a node without a state or an empty text.
+pub(crate) fn cursor_at(node: &Node, x: f32, fonts: &mut FontSystem) -> usize {
+    let Some(field) = node.field.as_ref().filter(|field| !field.text.is_empty()) else {
+        return 0;
+    };
+    let c = computed(node);
+    let scale = if node.bounds.w > 0.0 { node.painted.w / node.bounds.w } else { 1.0 };
+    let in_text = (x - node.painted.x) / scale - c.padding[3] + field.offset;
+    nearest(&stops_of(node, &field.text, fonts), in_text)
+}
+
+/// The byte place of the stop nearest to `x`; the first of two equally near. 0 when there is no stop.
+fn nearest(stops: &[(usize, f32)], x: f32) -> usize {
+    let mut best: Option<(usize, f32)> = None;
+    for &(byte, at) in stops {
+        let distance = (at - x).abs();
+        match best {
+            Some((_, nearest)) if distance >= nearest => {}
+            _ => best = Some((byte, distance)),
+        }
+    }
+    best.map_or(0, |(byte, _)| byte)
+}
+
 /// Places the state of every `TextField` of `node` after its layout (ADR 0101, points 3 and 4): the state the render
 /// side kept for its identity, else a new one. It takes the program's text, and its offset is what `field_offset`
-/// computes for the cursor.
-pub(crate) fn place(node: &mut Node, fields: &Fields, fonts: &mut FontSystem) {
+/// computes for the cursor. The cursor of the field `autofocus`, which takes the focus with this frame, goes to the end.
+pub(crate) fn place(node: &mut Node, fields: &Fields, autofocus: Option<&str>, fonts: &mut FontSystem) {
     if let Kind::TextField { text, .. } = &node.data.kind {
         let mut field = fields.get(&node.ident).cloned().unwrap_or_else(|| Field::of(text));
         field.follow(text);
+        if autofocus == Some(&*node.ident) {
+            field.move_to_end();
+        }
         let placed = shifted(node, field, fonts);
         node.field = Some(placed);
     }
     for child in &mut node.children {
-        place(child, fields, fonts);
+        place(child, fields, autofocus, fonts);
     }
 }
 
@@ -233,9 +270,7 @@ fn shifted(node: &Node, mut field: Field, fonts: &mut FontSystem) -> Field {
     let (at, width) = if field.text.is_empty() {
         (0.0, 0.0)
     } else {
-        let face = node.data.look.fonts.face(c.font, c.font_weight);
-        let system = node.data.look.fonts.system();
-        let stops = caret_stops_in(fonts, face, system, &field.text, c.text_size, c.font_weight);
+        let stops = stops_of(node, &field.text, fonts);
         let at = stops.iter().find(|(byte, _)| *byte == field.cursor).or(stops.last()).map_or(0.0, |&(_, x)| x);
         (at, stops.last().map_or(0.0, |&(_, x)| x))
     };
@@ -256,6 +291,9 @@ pub(crate) fn field_offset(offset: f32, cursor: f32, text_w: f32, visible: f32) 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::look::Look;
+    use crate::style;
+    use crate::{Bounds, Handlers, NodeData};
 
     /// A text and its cursor that fit the box: nothing moves, and a text that fits is shown from its start (ADR 0101,
     /// point 3, #254).
@@ -552,5 +590,67 @@ mod tests {
         let mut field = at("abc", 0);
         field.move_to_end();
         assert_eq!(field.cursor, 3);
+    }
+
+    /// A `TextField` node of `text` in the box `painted` (of `bounds` wide), with a left padding of 4 px and the text
+    /// offset `offset` (ADR 0101, point 3): the shown text and offset as `place` leaves them.
+    fn field_node(text: &str, offset: f32, bounds: Bounds, painted: Bounds) -> Node {
+        let data = Arc::new(NodeData {
+            kind: Kind::TextField { text: text.to_string(), placeholder: String::new(), autofocus: false },
+            look: Look::default(),
+            id: None,
+            handlers: Handlers::default(),
+        });
+        let mut node = Node::new(Arc::from("f"), data, Vec::new());
+        let c = style::Computed { text_size: 16.0, font_weight: 400, padding: [0.0, 0.0, 0.0, 4.0], ..style::NONE };
+        node.folded = Some(style::Folded { computed: c, inherited: Vec::new(), inherit: style::Inherit::default() });
+        node.bounds = bounds;
+        node.painted = painted;
+        node.field = Some(Field { text: Arc::from(text), cursor: 0, offset, pending: false });
+        node
+    }
+
+    /// A press places the cursor at the nearest cluster boundary of the text (ADR 0101, point 3): in the left half of a
+    /// cluster the cursor goes before it, in the right half after it, before the start the start and behind the end the
+    /// end; an empty text gives 0. The text is the `a`, the family emoji, the `e` with its mark and an `x`, at a scale of
+    /// 2 and an offset of 5 px, which the points take into account.
+    #[test]
+    fn a_press_puts_the_cursor_at_the_nearest_cluster_boundary() {
+        let text = "a\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}e\u{301}x";
+        let mut fonts = kachel_render::font_system();
+        let bounds = Bounds { x: 0.0, y: 0.0, w: 200.0, h: 30.0 };
+        let painted = Bounds { x: 10.0, y: 20.0, w: 400.0, h: 60.0 };
+        let node = field_node(text, 5.0, bounds, painted);
+        let stops = stops_of(&node, text, &mut fonts);
+        // A surface x of the text x, under the scale, the padding and the offset.
+        let on_surface = |x_text: f32| painted.x + (x_text + 4.0 - 5.0) * 2.0;
+        for pair in stops.windows(2) {
+            let ((start, x0), (end, x1)) = (pair[0], pair[1]);
+            let quarter = x0 + (x1 - x0) / 4.0;
+            let three_quarters = x0 + 3.0 * (x1 - x0) / 4.0;
+            assert_eq!(
+                cursor_at(&node, on_surface(quarter), &mut fonts),
+                start,
+                "the left half of the cluster at {start}"
+            );
+            assert_eq!(cursor_at(&node, on_surface(three_quarters), &mut fonts), end, "the right half at {end}");
+        }
+        assert_eq!(cursor_at(&node, painted.x - 50.0, &mut fonts), 0, "before the start is the start");
+        assert_eq!(cursor_at(&node, painted.x + 10_000.0, &mut fonts), text.len(), "behind the end is the end");
+        let empty = field_node("", 0.0, bounds, painted);
+        assert_eq!(cursor_at(&empty, painted.x + 40.0, &mut fonts), 0, "an empty text gives 0");
+    }
+
+    /// The point is taken without the scale and the offset when both are 1 and 0: the place in the box is the place in
+    /// the text plus the left padding (ADR 0101, point 3).
+    #[test]
+    fn a_press_without_scale_or_offset_maps_the_box_to_the_text() {
+        let mut fonts = kachel_render::font_system();
+        let bounds = Bounds { x: 0.0, y: 0.0, w: 200.0, h: 30.0 };
+        let node = field_node("abc", 0.0, bounds, bounds);
+        let stops = stops_of(&node, "abc", &mut fonts);
+        let (_, x_end) = stops[stops.len() - 1];
+        assert_eq!(cursor_at(&node, x_end + 4.0 - 0.5, &mut fonts), 3, "the end of the text is found at its place");
+        assert_eq!(cursor_at(&node, 4.0 + stops[2].1 + 0.5, &mut fonts), 2, "the boundary after 'b' is at its place");
     }
 }

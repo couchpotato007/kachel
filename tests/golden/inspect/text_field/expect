@@ -53,3 +53,16 @@ step:click_set . clicked = "0/0/0/0/6"
 step:after_set #first field.text = "zzxa"
 step:after_set #first field.cursor = 3
 step:after_set #changes props.text = "changes: 6"
+# A click on `first` at the centre of its box puts the cursor behind the short text, and the field takes the next key.
+step:click_first . clicked = null
+step:type_y . handled_by = "0/0/0/0/0"
+step:first_clicked_tree #first field.text = "zzxay"
+step:first_clicked_tree #first field.cursor = 5
+step:first_clicked_tree #changes props.text = "changes: 7"
+# A click on `fixed` focuses it although it is no stop of Tab: the next key goes to it, and to no other field.
+step:click_fixed . clicked = null
+step:type_x . handled_by = "0/0/0/0/1"
+# A click on `opener` shows `late`, a field with `autofocus`: it takes the focus at once, so the next key goes to it.
+step:click_opener . clicked = "0/0/0/0/7"
+step:type_q_late . handled_by = "0/0/0/0/8"
+step:late_tree #late field.text = "q"

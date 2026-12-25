@@ -755,7 +755,7 @@ mod tests {
             let padding = [3.0, 4.0, 3.0, 4.0];
             let mut field = boxed(Bounds::default(), Computed { text_size: 16.0, padding, ..style::NONE });
             Arc::make_mut(&mut field.data).kind =
-                Kind::TextField { text: text.to_string(), placeholder: placeholder.to_string() };
+                Kind::TextField { text: text.to_string(), placeholder: placeholder.to_string(), autofocus: false };
             field.field = Some(Field::default());
             row.children = vec![field];
             lay_out(

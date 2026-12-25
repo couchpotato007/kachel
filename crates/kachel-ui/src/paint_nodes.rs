@@ -549,7 +549,7 @@ mod tests {
     fn a_focused_text_field_draws_its_caret_at_the_cursor() {
         let field = |focused: bool| {
             let data = Arc::new(NodeData {
-                kind: Kind::TextField { text: "ab".into(), placeholder: String::new() },
+                kind: Kind::TextField { text: "ab".into(), placeholder: String::new(), autofocus: false },
                 look: Look::default(),
                 id: None,
                 handlers: Handlers::default(),
@@ -582,7 +582,7 @@ mod tests {
     #[test]
     fn a_text_field_paints_the_text_its_state_shows() {
         let data = Arc::new(NodeData {
-            kind: Kind::TextField { text: "ab".into(), placeholder: String::new() },
+            kind: Kind::TextField { text: "ab".into(), placeholder: String::new(), autofocus: false },
             look: Look::default(),
             id: None,
             handlers: Handlers::default(),

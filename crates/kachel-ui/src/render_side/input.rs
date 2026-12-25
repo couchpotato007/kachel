@@ -6,11 +6,11 @@ use std::sync::Arc;
 
 use super::{DefaultKey, Open, PendingKey, RenderSide, SurfaceKind};
 use crate::backend::{PointerAction, SurfaceBackend, SurfaceId};
-use crate::field::{field_key, FieldKey};
+use crate::field::{self, field_key, FieldKey};
 use crate::message::{Action, BarId, DragPhase, Event, Input, InputDone, KeyPress, NodeRef, Point, ToProgram};
 use crate::render_tree::{
-    chain, contains, cut_off_on_way, focus_at, focus_from, has, hit, next_stop, node_at, path_of_ident, pointed_at,
-    pressed_at, restyles, root_element, scroll_key, thumb_at, Pointer, ScrollKey,
+    chain, contains, cut_off_on_way, field_at, focus_at, focus_from, has, hit, next_stop, node_at, path_of_ident,
+    pointed_at, pressed_at, restyles, root_element, scroll_key, thumb_at, Pointer, ScrollKey,
 };
 use crate::tree::Birth;
 use crate::{bar_offset, node_id, Kind, Node};
@@ -36,10 +36,12 @@ pub(super) struct Drag {
 impl Drag {
     /// The press at (x, y): on the topmost node there, or its nearest ancestor, that has an `on_drag`.
     fn press(root: &Node, (x, y): (f32, f32)) -> Option<Drag> {
+        // A field takes the press, so no node above it gets a drag (ADR 0101, #254).
         let node = pointed_at(root, x, y)
             .iter()
             .rev()
             .filter_map(|path| node_at(root, path))
+            .take_while(|node| !matches!(node.data.kind, Kind::TextField { .. }))
             .find(|node| !node.exiting && node.data.handlers.drag)?;
         Some(Drag {
             ident: Arc::clone(&node.ident),
@@ -345,6 +347,11 @@ impl<B: SurfaceBackend> RenderSide<B> {
             }
             _ => {}
         }
+        // A press on a field focuses it and places its cursor at the press, before the release (ADR 0101, #254).
+        let field_press = match (action, pointer.at) {
+            (PointerAction::Down, Some((x, y))) if open.bar_drag.is_none() => field_at(root, x, y, &mut self.fonts),
+            _ => None,
+        };
         let restyle = restyles(root, "0", &before, &pointer);
         // The hovers come before the drag or the click that the same action makes.
         let mut actions = hovers(root, &before.hovered, &pointer.hovered);
@@ -358,6 +365,10 @@ impl<B: SurfaceBackend> RenderSide<B> {
         let bar = open.bar;
         if let Some(focus) = focus {
             self.set_focus(index, focus);
+        }
+        if let Some((ident, cursor)) = field_press {
+            self.set_focus(index, Some(Arc::clone(&ident)));
+            self.open[index].view.set_field_cursor(&ident, cursor);
         }
         let view = &mut self.open[index].view;
         // A move of the pointer draws a shader that reads it again, without the program (M7-07, ADR 0079).
@@ -463,24 +474,35 @@ impl<B: SurfaceBackend> RenderSide<B> {
         }
         let open = &self.open[index];
         let root = open.view.root().ok_or(NO_FRAME)?;
-        let (path, focus) = match point {
+        // On a field the click places its cursor where a press there would (ADR 0101, #254): at the centre of the box for
+        // a node, at the point for a point.
+        let (path, focus, placed) = match point {
             Point::Node(path) => {
                 let path = path_in(root, &path)?.0;
                 let focus = focus_from(root, &path);
-                (Some(path), focus)
+                let placed =
+                    node_at(root, &path).filter(|node| matches!(node.data.kind, Kind::TextField { .. })).map(|node| {
+                        let b = node.painted;
+                        (Arc::clone(&node.ident), field::cursor_at(node, b.x + b.w / 2.0, &mut self.fonts))
+                    });
+                (Some(path), focus, placed)
             }
             Point::At(x, y) => {
                 let mut found = None;
                 hit(root, "0", x, y, &mut found);
-                (found, focus_at(root, x, y))
+                (found, focus_at(root, x, y), field_at(root, x, y, &mut self.fonts))
             }
-            Point::Last => (None, None),
+            Point::Last => (None, None, None),
         };
         let node = path.and_then(|path| {
             node_at(root, &path).filter(|node| node.data.handlers.click).map(|node| named(node, &path))
         });
         let bar = open.bar;
         self.set_focus(index, focus);
+        if let Some((ident, cursor)) = placed {
+            self.set_focus(index, Some(Arc::clone(&ident)));
+            self.open[index].view.set_field_cursor(&ident, cursor);
+        }
         self.set_focus_shown(index, false);
         let clicked = node.as_ref().map(|node| node.path.clone());
         if let Some(node) = node {

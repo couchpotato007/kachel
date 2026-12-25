@@ -9,6 +9,8 @@ component Bar({output})
   state submitted = ""
   state keys = ""
   state changes = 0
+  state open = false
+  state late = ""
   Column { padding = 4px, gap = 4px,
     Box { id = "outer", padding = 4px,
       on_key = fn(k)
@@ -31,6 +33,10 @@ component Bar({output})
         Text { id = "submitted", text = "submitted: {submitted}" },
         Text { id = "changes", text = "changes: {changes}" },
         Text { id = "setter", text = "set", on_click = fn() first = "zz{first}" end },
+        Text { id = "opener", text = "open", on_click = fn() open = true end },
+        if open then
+          TextField { id = "late", text = late, width = 200px, autofocus = true, on_change = fn(t) late = t end },
+        end,
       },
     },
   }

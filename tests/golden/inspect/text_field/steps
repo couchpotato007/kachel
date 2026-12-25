@@ -37,3 +37,14 @@ left_before_set: inspect --socket {socket} --json key surface=bar-HEADLESS-1 key
 before_set: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
 click_set: inspect --socket {socket} --json click surface=bar-HEADLESS-1 node=#setter
 after_set: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+# A click on `first` at the centre of its box puts the cursor behind the short text, and the field takes the next key.
+click_first: inspect --socket {socket} --json click surface=bar-HEADLESS-1 node=#first
+type_y: inspect --socket {socket} --json key surface=bar-HEADLESS-1 key=y text=y
+first_clicked_tree: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+# A click on `fixed` focuses it although it is no stop of Tab: the next key goes to it, and to no other field.
+click_fixed: inspect --socket {socket} --json click surface=bar-HEADLESS-1 node=#fixed
+type_x: inspect --socket {socket} --json key surface=bar-HEADLESS-1 key=x text=x
+# A click on `opener` shows `late`, a field with `autofocus`: it takes the focus at once, so the next key goes to it.
+click_opener: inspect --socket {socket} --json click surface=bar-HEADLESS-1 node=#opener
+type_q_late: inspect --socket {socket} --json key surface=bar-HEADLESS-1 key=q text=q
+late_tree: inspect --socket {socket} --json tree surface=bar-HEADLESS-1

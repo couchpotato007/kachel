@@ -340,7 +340,31 @@ impl RenderTree {
             Some(last) => follow(&self.pointer, last, node),
             None => self.pointer.clone(),
         };
-        mark(node, "0", &pointer, self.focus.as_deref(), self.focus_shown);
+        let taken = self.autofocus(node);
+        mark(node, "0", &pointer, taken.as_ref().or(self.focus.as_ref()).map(|ident| &**ident), self.focus_shown);
+    }
+
+    /// The `TextField` of `node`, the tree of the next frame, that takes the focus because it is new and has `autofocus`
+    /// (ADR 0101, point 8): the first in tree order that is not leaving. New is a field without a state, or one that was
+    /// leaving in the tree drawn last. The answer holds until `show`, which sets the focus: a frame that is not shown
+    /// leaves the focus alone, and the next one finds the same field.
+    fn autofocus(&self, node: &Node) -> Option<Arc<str>> {
+        fn first(tree: &RenderTree, node: &Node) -> Option<Arc<str>> {
+            if node.exiting {
+                return None;
+            }
+            if matches!(node.data.kind, Kind::TextField { autofocus: true, .. }) && tree.is_new_field(&node.ident) {
+                return Some(Arc::clone(&node.ident));
+            }
+            node.children.iter().filter(|child| !child.data.kind.is_own_surface()).find_map(|child| first(tree, child))
+        }
+        first(self, node)
+    }
+
+    /// Whether the `TextField` `ident` of the next frame is new on the surface (`autofocus`).
+    fn is_new_field(&self, ident: &str) -> bool {
+        !self.fields.contains_key(ident)
+            || self.root.as_ref().is_some_and(|root| path_of_ident(root, "0", ident).is_none())
     }
 
     /// Takes a tree the program committed: the shape of `handed`, with the data it hands over and the data of the old
@@ -530,6 +554,9 @@ impl RenderTree {
         };
         let (pass, laid) = lay_out(&mut node, size, fonts, measure, &self.laid, &self.offsets);
         self.place_fields(&mut node, laid.as_ref(), fonts);
+        if let Some(taken) = self.autofocus(&node) {
+            self.focus = Some(taken);
+        }
         self.root = Some(node);
         self.pass = pass;
         if let Some(laid) = laid {
@@ -703,6 +730,17 @@ impl RenderTree {
         }
     }
 
+    /// Places the cursor of the `TextField` `ident` at `cursor`, a byte place on a cluster boundary of its text (a press
+    /// places it, ADR 0101, #254). The surface is drawn again when the cursor moved.
+    pub(crate) fn set_field_cursor(&mut self, ident: &str, cursor: usize) {
+        if let Some(field) = self.fields.get_mut(ident) {
+            if field.cursor != cursor {
+                field.cursor = cursor;
+                self.mark_stale();
+            }
+        }
+    }
+
     /// The program answered the last edit of the `TextField` `ident`: its text is the one of the newest tree (ADR 0101,
     /// point 5). The newest tree is the one committed and not drawn yet, else the one not shown, else the one drawn.
     pub(crate) fn answer_field(&mut self, ident: &str) {
@@ -721,7 +759,8 @@ impl RenderTree {
         if self.fields.is_empty() && !laid.unwrap_or(&self.laid).has_field() {
             return;
         }
-        field::place(node, &self.fields, fonts);
+        let taken = self.autofocus(node);
+        field::place(node, &self.fields, taken.as_deref(), fonts);
     }
 
     /// Rebuilds the state of the `TextField`s from the shown tree (ADR 0101, point 4): each field that is there, the
@@ -885,6 +924,10 @@ impl RenderTree {
     pub(crate) fn show(&mut self, drawn: Drawn) {
         if let Some(last) = &self.root {
             self.pointer = follow(&self.pointer, last, &drawn.node);
+        }
+        // Asked before the tree and the states are replaced: they tell which field is new.
+        if let Some(taken) = self.autofocus(&drawn.node) {
+            self.focus = Some(taken);
         }
         self.root = Some(drawn.node);
         self.unshown = None;
@@ -1198,6 +1241,10 @@ pub(crate) fn hit(node: &Node, path: &str, x: f32, y: f32, found: &mut Option<St
     if node.data.handlers.click && contains(node.painted, x, y) {
         *found = Some(path.to_string());
     }
+    // A field covers what is under it: no `on_click` of a node below it takes the point (ADR 0101, #254).
+    if matches!(node.data.kind, Kind::TextField { .. }) && contains(node.painted, x, y) {
+        *found = None;
+    }
     if cut_off(node, x, y) {
         return;
     }
@@ -1283,10 +1330,28 @@ pub(crate) fn pointed_at(root: &Node, x: f32, y: f32) -> Vec<String> {
 pub(crate) fn pressed_at(root: &Node, x: f32, y: f32) -> Option<String> {
     let mut found = None;
     topmost(root, "0", x, y, &mut found);
-    chain(&found?).into_iter().rev().find(|path| {
-        node_at(root, path)
-            .is_some_and(|node| style::node_has_modifier(node, Some(ModifierKind::Pressed)) || node.data.handlers.click)
-    })
+    // A field takes the press: it is pressed when it has a pressed block, and no node above it is (ADR 0101, #254).
+    for path in chain(&found?).into_iter().rev() {
+        let node = node_at(root, &path)?;
+        let pressed = style::node_has_modifier(node, Some(ModifierKind::Pressed));
+        if matches!(node.data.kind, Kind::TextField { .. }) {
+            return pressed.then_some(path);
+        }
+        if pressed || node.data.handlers.click {
+            return Some(path);
+        }
+    }
+    None
+}
+
+/// The `TextField` the point (x, y) is on, the topmost node there: its identity and the cursor a press there places
+/// (ADR 0101, #254). None when the topmost node is no field or is leaving.
+pub(crate) fn field_at(root: &Node, x: f32, y: f32, fonts: &mut FontSystem) -> Option<(Arc<str>, usize)> {
+    let mut found = None;
+    topmost(root, "0", x, y, &mut found);
+    let node = node_at(root, &found?)?;
+    matches!(node.data.kind, Kind::TextField { .. })
+        .then(|| (Arc::clone(&node.ident), field::cursor_at(node, x, fonts)))
 }
 
 pub(crate) fn has(paths: &[String], path: &str) -> bool {
@@ -1394,7 +1459,12 @@ pub(crate) fn next_stop(root: &Node, focus: Option<&str>, back: bool) -> Option<
 pub(crate) fn focus_from(root: &Node, path: &str) -> Option<Arc<str>> {
     chain(path).into_iter().rev().find_map(|p| {
         node_at(root, &p)
-            .filter(|node| !node.exiting && (node.data.handlers.key || node.data.handlers.stop))
+            .filter(|node| {
+                !node.exiting
+                    && (node.data.handlers.key
+                        || node.data.handlers.stop
+                        || matches!(node.data.kind, Kind::TextField { .. }))
+            })
             .map(|node| node.ident.clone())
     })
 }
@@ -1641,7 +1711,7 @@ mod text_field_state_tests {
 
     /// A `TextField` with the identity `ident` that shows `text` and is 200 px wide (the layout gives it).
     fn text_field(ident: &str, text: &str) -> Node {
-        let kind = Kind::TextField { text: text.to_string(), placeholder: String::new() };
+        let kind = Kind::TextField { text: text.to_string(), placeholder: String::new(), autofocus: false };
         let data = Arc::new(NodeData { kind, look: Look::default(), id: None, handlers: Handlers::default() });
         let mut node = Node::new(Arc::from(ident), data, Vec::new());
         let c = style::Computed { text_size: SIZE, font_weight: 400, ..style::NONE };
@@ -1774,7 +1844,7 @@ mod text_field_state_tests {
             ident: Arc::from("f"),
             birth: Birth::default(),
             data: Some(Arc::new(NodeData {
-                kind: Kind::TextField { text: "abc".into(), placeholder: String::new() },
+                kind: Kind::TextField { text: "abc".into(), placeholder: String::new(), autofocus: false },
                 look: Look::default(),
                 id: None,
                 handlers: Handlers::default(),
