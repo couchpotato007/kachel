@@ -58,6 +58,12 @@ pub fn to_json(ty: &Ty, words: &[u64]) -> Json {
                 .collect(),
         ),
         Ty::Unit => Json::Null,
+        // A `Bytes` has no JSON form: the scene shows its length (ADR 0106). `std/json` refuses it at check time.
+        Ty::Bytes => {
+            // SAFETY: a `Bytes` word of a value the caller holds is a live bytes object.
+            let len = unsafe { crate::bytes_get(words[0]) }.len();
+            Json::String(format!("bytes({len})"))
+        }
         // SAFETY: a string word of a value the caller holds is a live string object.
         Ty::Str => Json::String(unsafe { str_get(words[0]) }.to_string()),
         Ty::Tuple(items) => {

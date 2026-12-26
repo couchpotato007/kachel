@@ -1990,6 +1990,7 @@ on_both_backends!(
     a_font_file_change_reloads_when_the_program_uses_font,
     a_font_file_change_is_no_reload_without_font,
     a_call_open_at_a_reload_is_never_answered_by_the_old_generation,
+    a_picture_of_pixels_is_ready_in_the_first_frame_after_a_reload,
     a_broken_fixed_picture_keeps_the_old_look_and_the_good_one_is_taken,
     a_changed_computed_picture_is_read_again_without_a_reload,
     a_changed_computed_picture_outside_the_project_is_read_again,
@@ -2011,6 +2012,84 @@ on_both_backends!(
     a_running_shell_prints_its_lines_at_once,
     a_renamed_field_of_an_imported_type_is_refused_like_check_and_then_reloads,
 );
+
+/// A bar whose `load` box asks the fake D-Bus for `Rgb` pixels (ADR 0106): the answer is kept in the state `data`, and the
+/// picture of it is shown by `icons.pixels`. `label` is the text of the bar, so that an edit changes the program.
+fn pixel_bar(label: &str) -> String {
+    const PROGRAM: &str = r#"import "kachel/shell"
+import "kachel/dbus"
+import "kachel/icons"
+
+fn target(): dbus.Target
+  {bus = dbus.Session, service = "org.example.Pixels", path = "/org/example/Pixels", interface = "org.example.Pixels"}
+end
+
+fn answer(r: Result[[dbus.Value], dbus.Error]): Option[Bytes]
+  match r
+    Ok(values) => dbus.as_bytes(values[0])
+    Err(_) => None
+  end
+end
+
+fn picture(data: Option[Bytes]): Paint
+  match data
+    Some(d) => Image(icons.pixels(d, 2, 2, 8, icons.Rgb, 16))
+    None => Fill(#00000000)
+  end
+end
+
+component Bar()
+  state data: Option[Bytes] = None
+  Column { align = Stretch,
+    Box {
+      id = "load", width = 40px, height = 40px, paint = [Fill(#334155ff)],
+      on_click = fn() dbus.call(target(), "Rgb", [], fn(r) data = answer(r) end) end,
+    },
+    Box { id = "picture", width = 40px, height = 40px, paint = [picture(data)] },
+    Text { text = "LABEL" },
+  }
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 120px}, Bar {})
+end
+"#;
+    PROGRAM.replace("LABEL", label)
+}
+
+/// Pixels of a picture (ADR 0106) are ready in the first tree after a reload, and their state is kept: the same key, the
+/// picture at once, the bytes in the state (`bytes(N)`). A value that is not changed by an edit is not read again.
+fn a_picture_of_pixels_is_ready_in_the_first_frame_after_a_reload(backend: &str) {
+    let dir = scratch("pixels_reload", backend);
+    let fake = r#"{"services": {"org.example.Pixels": {"objects": {"/org/example/Pixels": {"org.example.Pixels": {"methods": {
+        "Rgb": {"answer": [{"Bytes": "AQIDBAUG7u4HCAkKCww="}]}}}}}}}}"#;
+    fs::write(dir.join("dbus.json"), fake).expect("the fake is written");
+    let shell = Shell::start_with(&dir, &pixel_bar("first"), backend, &["--fake", "dbus=dbus.json"]);
+    let click = || {
+        for action in ["move", "down", "up"] {
+            let args = ["pointer", "surface=bar-HEADLESS-1", "x=20", "y=20", &format!("action={action}")];
+            let output = inspect_cli(&shell.socket, &args);
+            assert!(output.status.success(), "{backend}: the pointer: {}", stderr_of(&output));
+        }
+    };
+    click();
+    shell.call("clock.advance", json!({"by": 50}));
+    shell.wait_for(|| shell.picture().is_some_and(|(state, _)| state == "ready"), "the picture of pixels is ready");
+    let before = shell.images();
+    assert_eq!(before.len(), 1, "{backend}: one picture");
+    assert!(before[0].get("file").is_none(), "{backend}: a picture of pixels has no file: {}", before[0]);
+    let key = before[0]["pixels"].clone();
+    assert!(key.as_str().is_some_and(|key| key.len() == 16), "{backend}: a key of 16 hex digits: {key}");
+
+    shell.reload_after(&pixel_bar("second"));
+
+    assert_eq!(shell.texts(), vec!["second".to_string()], "{backend}: the edit is shown");
+    let after = shell.images();
+    assert_eq!(after.len(), 1, "{backend}: the picture is still shown");
+    assert_eq!(after[0]["state"], json!("ready"), "{backend}: ready in the first tree after the reload");
+    assert_eq!(after[0]["pixels"], key, "{backend}: the same content key");
+    assert!(shell.state("Bar", "data").to_string().contains("bytes(14)"), "{backend}: the state holds the bytes");
+}
 
 /// The program of the `std/fs` sources on the real files of the home directory (ADR 0093): the text of `~/note` and the
 /// entries of `~/inbox`, each in one text of the bar.

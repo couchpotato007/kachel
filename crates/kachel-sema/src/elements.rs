@@ -536,6 +536,14 @@ pub static OPTIONS: &[(&str, &str, &[(&str, OptionDefault)])] = &[
             ("fit", OptionDefault::Variant { enum_name: "Fit", variant: "Stretch" }),
         ],
     ),
+    (
+        "Paint",
+        "Pixels",
+        &[
+            ("slice", OptionDefault::Length(0.0)),
+            ("fit", OptionDefault::Variant { enum_name: "Fit", variant: "Stretch" }),
+        ],
+    ),
 ];
 
 /// The options of the variant `variant` of the prelude enum `enum_name`, in table order, if it takes options (M6, ADR

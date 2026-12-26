@@ -938,7 +938,7 @@ fn named_values(values: &[(Rc<str>, Owned)]) -> Json {
 }
 
 /// A prop as the scene shows it: its std/json value, or `true` for a function (an `on_click` that is set, ADR 0023).
-fn scene_value(value: &Owned, images: &[(String, kachel_image::State)]) -> Json {
+fn scene_value(value: &Owned, images: &[paint::Shown]) -> Json {
     if matches!(value.info().ty(), Ty::Fn(..)) {
         return Json::Bool(true);
     }
@@ -966,14 +966,11 @@ fn contains_paint(ty: &Ty) -> bool {
 
 /// A value that holds paints, encoded as the scene shows it (ADR 0079): a `Shader` paint in its scene form, the other
 /// paints and the rest of the value as `to_json_value` encodes them.
-fn paint_scene_value(value: &Owned, images: &[(String, kachel_image::State)]) -> Json {
+fn paint_scene_value(value: &Owned, images: &[paint::Shown]) -> Json {
     match value.info().ty() {
-        Ty::Enum { name, .. } if name == "Paint" => {
-            let state = |path: &str| images.iter().find(|(p, _)| p == path).map(|(_, s)| s.clone());
-            paint::shader_scene(value)
-                .or_else(|| paint::image_scene(value, &state))
-                .unwrap_or_else(|| to_json_value(value))
-        }
+        Ty::Enum { name, .. } if name == "Paint" => paint::shader_scene(value)
+            .or_else(|| paint::image_scene(value, images))
+            .unwrap_or_else(|| to_json_value(value)),
         Ty::Array(_) => Json::Array((0..value.array_len()).map(|i| scene_value(&value.element(i), images)).collect()),
         Ty::Record(fields, _) => Json::Object(
             fields.iter().map(|(label, _)| (label.clone(), scene_value(&value.field(label), images))).collect(),

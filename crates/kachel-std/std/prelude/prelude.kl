@@ -92,7 +92,8 @@ end
 --- through evenly spaced colors, a border on all sides or one side, a shadow outside the box, a shader that is a Kachel
 --- function (`Shader(NAME, PARAMS)`, ADR 0083) or a WGSL file (`Shader(PATH, PARAMS)`, M7, ADR 0079), and a picture
 --- from a PNG, JPEG, WebP or SVG file: `Image(PATH)` or `Image(PATH, {slice = 6px, fit = Contain})` (ADR 0079, 0091),
---- `slice` keeps the corners as nine slices and `fit` places the picture in the box. Paints take no room in the layout.
+--- or from the pixels of a `Bytes` that `icons.pixels` made (`Image(BYTES)`, ADR 0106, held as `Pixels`). `slice` keeps the
+--- corners as nine slices and `fit` places the picture in the box. Paints take no room in the layout.
 --- The order of the variants is fixed: the UI reads them by tag.
 pub enum Paint
   Fill(Color)
@@ -105,6 +106,7 @@ pub enum Paint
   Shadow({x: Length, y: Length, blur: Length, spread: Length, color: Color})
   Shader(string, [ShaderArg])
   Image(string, {slice: Length, fit: Fit})
+  Pixels(Bytes, {slice: Length, fit: Fit})
 end
 
 --- The input of a shader function (ADR 0083): the fields a paint gets. A shader function may take it as an annotation.

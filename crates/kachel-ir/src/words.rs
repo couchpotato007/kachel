@@ -184,6 +184,15 @@ pub fn text_of(owned: &Owned) -> Option<&str> {
     }
 }
 
+/// The bytes of a `Bytes` value, if `owned` is one: the payload of the object the value holds.
+pub fn bytes_of(owned: &Owned) -> Option<&[u8]> {
+    match owned.info().ty() {
+        // SAFETY: a `Bytes` word is a live bytes object that `owned` keeps alive, and the borrow lasts as long as `owned`.
+        Ty::Bytes => Some(unsafe { rt::bytes_get(owned.words()[0]) }),
+        _ => None,
+    }
+}
+
 /// The function of a function value (a closure or a function of the program), if `owned` is one. A built-in has none.
 pub fn function_of(owned: &Owned) -> Option<usize> {
     if !matches!(owned.info().ty(), Ty::Fn(..)) {

@@ -1,0 +1,87 @@
+-- Pictures made of pixels (M13, ADR 0106): the pixels that a fake service sends become the value of an `Image` with
+-- `icons.pixels`, and a `Bytes` that `icons.pixels` did not make is a broken picture. A click on `load` asks the service;
+-- `toggle` takes the `again` picture away and back again.
+import "kachel/shell"
+import "kachel/dbus"
+import "kachel/icons"
+
+let target = {bus = dbus.Session, service = "org.example.Pixels", path = "/org/example/Pixels",
+  interface = "org.example.Pixels"}
+
+fn pixels_of(r: Result[[dbus.Value], dbus.Error]): Option[Bytes]
+  match r
+    Ok(values) => dbus.as_bytes(values[0])
+    Err(_) => None
+  end
+end
+
+-- The bytes that an answer holds, kept in a record of an array: the scene shows them by their length.
+fn keep(name: string, r: Result[[dbus.Value], dbus.Error]): [{name: string, data: Bytes}]
+  match pixels_of(r)
+    Some(d) => [{name = name, data = d}]
+    None => []
+  end
+end
+
+-- The picture of the pixels, once the service has answered; a clear fill before that.
+fn shown(data: Option[Bytes], make: fn(Bytes) -> Paint): Paint
+  match data
+    Some(d) => make(d)
+    None => Fill(#00000000)
+  end
+end
+
+component Bar({output})
+  state rgb: Option[Bytes] = None
+  state rgba: Option[Bytes] = None
+  state argb: Option[Bytes] = None
+  state scaled: Option[Bytes] = None
+  state broken: Option[Bytes] = None
+  state foreign: Option[Bytes] = None
+  state again: bool = true
+  state kept: [{name: string, data: Bytes}] = []
+  Column { align = Stretch,
+    Row { height = 40px,
+      Box { id = "load", width = 80px, height = 40px, paint = [Fill(#334155ff)],
+        Text { id = "load_label", text = "load" },
+        on_click = fn()
+          dbus.call({bus = dbus.Session, service = "org.example.Pixels", path = "/org/example/Pixels", interface = "org.example.Pixels"}, "Rgb", [], fn(r)
+            rgb = pixels_of(r)
+            kept = keep("rgb", r)
+          end)
+          dbus.call({bus = dbus.Session, service = "org.example.Pixels", path = "/org/example/Pixels", interface = "org.example.Pixels"}, "Rgba", [], fn(r) rgba = pixels_of(r) end)
+          dbus.call({bus = dbus.Session, service = "org.example.Pixels", path = "/org/example/Pixels", interface = "org.example.Pixels"}, "Argb", [], fn(r) argb = pixels_of(r) end)
+          dbus.call({bus = dbus.Session, service = "org.example.Pixels", path = "/org/example/Pixels", interface = "org.example.Pixels"}, "Scaled", [], fn(r) scaled = pixels_of(r) end)
+          dbus.call({bus = dbus.Session, service = "org.example.Pixels", path = "/org/example/Pixels", interface = "org.example.Pixels"}, "Broken", [], fn(r) broken = pixels_of(r) end)
+          dbus.call({bus = dbus.Session, service = "org.example.Pixels", path = "/org/example/Pixels", interface = "org.example.Pixels"}, "Foreign", [], fn(r) foreign = pixels_of(r) end)
+        end },
+      Box { id = "away", width = 80px, height = 40px, paint = [Fill(#334155ff)],
+        Text { id = "away_label", text = "away" },
+        on_click = fn() again = false end },
+      Box { id = "back", width = 80px, height = 40px, paint = [Fill(#334155ff)],
+        Text { id = "back_label", text = "back" },
+        on_click = fn() again = true end },
+    },
+    Row { height = 60px,
+      Box { id = "rgb", width = 40px, height = 40px,
+        paint = [shown(rgb, fn(d) Image(icons.pixels(d, 2, 2, 8, icons.Rgb, 16)) end)] },
+      Box { id = "rgba", width = 40px, height = 40px,
+        paint = [shown(rgba, fn(d) Image(icons.pixels(d, 1, 1, 4, icons.Rgba, 16), {fit = Contain}) end)] },
+      Box { id = "argb", width = 40px, height = 40px,
+        paint = [shown(argb, fn(d) Image(icons.pixels(d, 2, 1, 8, icons.Argb, 16), {fit = Cover}) end)] },
+      Box { id = "scaled", width = 40px, height = 40px,
+        paint = [shown(scaled, fn(d) Image(icons.pixels(d, 4, 2, 12, icons.Rgb, 2)) end)] },
+      Box { id = "broken", width = 40px, height = 40px,
+        paint = [shown(broken, fn(d) Image(icons.pixels(d, 2, 2, 8, icons.Rgb, 16)) end)] },
+      Box { id = "foreign", width = 40px, height = 40px,
+        paint = [shown(foreign, fn(d: Bytes) Image(d) end)] },
+      Box { id = "again", width = 40px, height = 40px,
+        paint = [if again then shown(rgba, fn(d) Image(icons.pixels(d, 1, 1, 4, icons.Rgba, 16), {fit = Contain}) end)
+          else Fill(#ff0000ff) end] },
+    },
+  }
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 120px}, Bar {output = "HEADLESS-1"})
+end

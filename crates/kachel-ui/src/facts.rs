@@ -19,7 +19,7 @@ pub struct Fact {
     /// The scope of a component node, `None` for every other node.
     pub scope: Option<Scope>,
     /// The pictures of the `Image` paints in the props, by path, as the loader gave them (#175): the scene shows them.
-    pub images: Vec<(String, kachel_image::State)>,
+    pub images: Vec<crate::paint::Shown>,
 }
 
 /// The facts of the nodes of a surface and of its popups and panels, by identity.
@@ -59,7 +59,7 @@ impl Facts {
 
     /// The pictures that the nodes show, by path and state, in no order (the tests of the loader read them).
     #[cfg(test)]
-    pub(crate) fn pictures(&self) -> Vec<(String, kachel_image::State)> {
+    pub(crate) fn pictures(&self) -> Vec<crate::paint::Shown> {
         self.nodes.values().flat_map(|(_, fact)| fact.images.clone()).collect()
     }
 

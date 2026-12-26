@@ -1453,7 +1453,8 @@ interpolation that names a WGSL file. It takes an optional record literal of par
 `Shader(gloss)`, `Shader(gloss, {...})`, `Shader(\"file.wgsl\")` or `Shader(\"file.wgsl\", {...})`. A variable or a
 computed string as the first argument, a parameter that is not a record literal, the wrong number of arguments and a
 bare `Shader` are refused. `Image` is called the same way, with a path of any kind and an options record literal:
-`Image(PATH)` or `Image(PATH, {slice = 6px, fit = Cover})` (#175).
+`Image(PATH)` or `Image(PATH, {slice = 6px, fit = Cover})` (#175). Its first argument may also be the `Bytes` that
+`icons.pixels` made (ADR 0106). The variant `Pixels` is never written: `Pixels(...)`, or a bare `Pixels`, is E0339 too.
 
 Wrong: the function is held in a variable, and `Shader` takes it from there.
 
@@ -3552,6 +3553,10 @@ thread when the program first asks for it, so the program does not wait for the 
 be read, is broken, is an animated WebP, or is none of a PNG, JPEG, WebP or SVG gives this warning on stderr, with the
 path and the reason: once for the path, and once more when its file is written again. The element draws nothing in its
 box, and the scene shows the picture as `failed`. The run goes on.
+
+A picture of pixels (`Image(BYTES)` with the `Bytes` that `icons.pixels` made, ADR 0106) that is broken, or that is not a
+value of `icons.pixels` at all, gives the same warning once per value, with the reason and no path: `cannot show a picture
+from pixels: the data has 13 bytes, 14 are needed`. It is failed in the scene too.
 
 Wrong: `let name = \"gone.png\"` and `Image(name)`, when the project has no `gone.png`.
 

@@ -128,7 +128,8 @@ pub struct Reach {
     pub closure: bool,
     /// An `Element` or a `Signal`: a handle to the runtime, which a reload never keeps.
     pub element: bool,
-    /// A `Regex` or `Bytes`: an opaque object holding a Rust value, which has no JSON form.
+    /// A `Regex`: an opaque object holding a Rust value, which has no JSON form. A `Bytes` is not one: the scene shows its
+    /// length (ADR 0106).
     pub opaque: bool,
 }
 
@@ -143,7 +144,7 @@ fn visit(ty: &Ty, out: &mut Reach) {
     match ty {
         Ty::Fn(..) => out.closure = true,
         Ty::Element | Ty::Signal => out.element = true,
-        Ty::Regex | Ty::Bytes => out.opaque = true,
+        Ty::Regex => out.opaque = true,
         Ty::Tuple(items) => items.iter().for_each(|t| visit(t, out)),
         Ty::Record(fields, _) => fields.iter().for_each(|(_, t)| visit(t, out)),
         Ty::Array(item) => visit(item, out),

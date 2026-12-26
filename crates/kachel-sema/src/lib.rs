@@ -218,6 +218,9 @@ pub struct Model {
     /// The valid `Image(PATH)` and `Image(PATH, OPTIONS)` calls, by node id (M7, ADR 0079, #175). Their value is the
     /// `Paint` variant `Image` with the path and the record of its options, defaults filled in.
     pub image_calls: std::collections::HashSet<NodeId>,
+    /// The `Image(BYTES, OPTIONS)` calls among them: the pixels of a `Bytes` that `icons.pixels` made, held as the variant
+    /// `Pixels` (M13, ADR 0106).
+    pub pixel_calls: std::collections::HashSet<NodeId>,
     /// Every name of an enum or an alias written in a type, by its file and the start of the name (the queries).
     pub type_uses: BTreeMap<(usize, usize), TypeUse>,
 }

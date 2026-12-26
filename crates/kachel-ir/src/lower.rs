@@ -1739,6 +1739,13 @@ impl<'a> Lowerer<'a> {
                 }
                 // `Image(PATH, OPTIONS)` builds the paint with its options record, defaults filled in (#175).
                 Some(Res::Variant { enum_id, tag }) if self.model.image_calls.contains(&e.id) => {
+                    // The pixels of a `Bytes` are the variant `Pixels` (ADR 0106), a path the variant `Image`.
+                    let tag = if self.model.pixel_calls.contains(&e.id) {
+                        let names = &self.enums.names[self.enums.index[&enum_id]];
+                        names.iter().position(|n| n == "Pixels").expect("the prelude's Paint has Pixels")
+                    } else {
+                        tag
+                    };
                     self.image_paint(e, args, enum_id, tag)
                 }
                 // A call of a variant builds the value directly.

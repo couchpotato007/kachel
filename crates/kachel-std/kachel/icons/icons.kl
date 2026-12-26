@@ -74,7 +74,8 @@ end
 --- `height` pixels of `width` pixels; a row starts `stride` bytes after the one before, and the last row may lack its
 --- padding. A picture whose longest side is over `side` is scaled down once to `side` with its proportions kept; `side`
 --- under 1 counts as 1. Data that does not fit its size, and a size over 4096 pixels a side, make a broken picture, not
---- an error of the program. The value is a `Bytes`; `Image` does not take it yet.
+--- an error of the program. The value is a `Bytes`: `Image(value)` shows it as a picture, and a broken one is failed with
+--- its reason (W0017), as a file that cannot be read is.
 pub fn pixels(data: Bytes, width: int, height: int, stride: int, layout: PixelLayout, side: int): Bytes
   pixels_raw(data, width, height, stride, layout_tag(layout), side)
 end
