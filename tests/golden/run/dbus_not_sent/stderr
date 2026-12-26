@@ -1,1 +1,6 @@
 warning[W0023]: dbus: `Changed` at `/org/example/Notes` (`org.example.Notes`) is not sent: no object is served at `/org/example/Notes`
+warning[W0023]: dbus: `Changed` at `/org/example/Serve` (`org.example.Serve`) is not sent: the signal `Changed`: the arguments are `s`, the signal has `i`
+warning[W0023]: dbus: `Other` at `/org/example/Serve` (`org.example.Serve`) is not sent: `org.example.Serve` has no signal `Other`
+warning[W0023]: dbus: `Title` at `/org/example/Serve` (`org.example.Serve`) is not sent: the property `Title` has the type `s`, not `i`
+warning[W0023]: dbus: `Nope` at `/org/example/Serve` (`org.example.Serve`) is not sent: `org.example.Serve` has no property `Nope`
+warning[W0023]: dbus: the answer of `Two` at `/org/example/Serve` (`org.example.Serve`) is not sent: the answer is ``, the method gives `s`

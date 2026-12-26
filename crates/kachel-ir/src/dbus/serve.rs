@@ -167,6 +167,7 @@ impl<H: Clone> Served<H> {
         if slot.1 == value {
             return Ok(Change::Same);
         }
+        fits_as_sent(name, &value)?;
         slot.1 = value;
         Ok(Change::Changed)
     }
@@ -214,7 +215,9 @@ impl<H: Clone> Served<H> {
         Route::Handle { handler: method.handler.clone(), call, gives }
     }
 
-    /// The introspection document of `path`, or None when the path is neither served nor above a served path.
+    /// The introspection document of `path`, or None when the path is neither served nor above a served path. The loop
+    /// answers `Introspect` through `route`; the tests look at the document itself.
+    #[cfg(test)]
     pub fn introspect(&self, path: &str) -> Option<String> {
         self.known(path).then(|| self.document(path))
     }
@@ -388,10 +391,13 @@ fn check_interface<H>(interface: &Interface<H>) -> Result<(), String> {
             check_arg_name(name)?;
             value::check_type(sig)?;
         }
+        check_list(&method.takes, &format!("the arguments of `{}`", method.name))?;
+        check_list(&method.gives, &format!("the answer of `{}`", method.name))?;
     }
     for (name, value) in &interface.properties {
         value::check_member_name(name, "property")?;
         value::signature_of(value).map_err(|why| format!("the property `{name}`: {why}"))?;
+        fits_as_sent(name, value)?;
     }
     for signal in &interface.signals {
         value::check_member_name(&signal.name, "signal")?;
@@ -399,10 +405,28 @@ fn check_interface<H>(interface: &Interface<H>) -> Result<(), String> {
             check_arg_name(name)?;
             value::check_type(sig)?;
         }
+        check_list(&signal.args, &format!("the arguments of the signal `{}`", signal.name))?;
     }
     check_unique(interface.methods.iter().map(|m| m.name.as_str()), "method")?;
     check_unique(interface.properties.iter().map(|(n, _)| n.as_str()), "property")?;
     check_unique(interface.signals.iter().map(|s| s.name.as_str()), "signal")
+}
+
+/// The signatures of a list of (name, signature) together are one signature: at most 255 bytes, and the nesting of the
+/// whole is checked (`what` names the list in the message).
+fn check_list(list: &[(String, String)], what: &str) -> Result<(), String> {
+    value::check_signature(&concat(list)).map_err(|why| format!("{what}: {why}"))
+}
+
+/// A property's value must fit as it is sent: in the `a{sv}` of `GetAll` and of `PropertiesChanged`, where the dict and
+/// the variant are containers around it (they count for the nesting limit).
+fn fits_as_sent(name: &str, value: &Value) -> Result<(), String> {
+    let entry = Value::Dict(
+        "s".to_string(),
+        "v".to_string(),
+        vec![(Value::Str(name.to_string()), Value::Variant(Box::new(value.clone())))],
+    );
+    value::signature_of(&entry).map(|_| ()).map_err(|why| format!("the property `{name}`: {why}"))
 }
 
 /// The names of the members of one kind must be unique within an interface: `GetAll` would send a key twice.
@@ -725,5 +749,42 @@ mod tests {
         assert!(answer_fits(&[Value::Int32(1)], &["s".to_string()]).is_err());
         assert!(answer_fits(&[s("x")], &[]).is_err());
         assert_eq!(answer_fits(&[], &[]), Ok(()));
+    }
+
+    /// `n` nested one-field structs around an `i`: a value whose signature is `((...(i)...))`.
+    fn nested_structs(n: usize) -> Value {
+        let mut value = Value::Int32(1);
+        for _ in 0..n {
+            value = Value::Struct(vec![value]);
+        }
+        value
+    }
+
+    #[test]
+    fn a_signature_longer_than_255_bytes_is_refused_in_all_three_lists() {
+        let many = |sig: &str| vec![pair("x", sig); 256];
+        let mut takes = iface(IFACE, 1);
+        takes.methods[0].takes = many("s");
+        assert!(Served::<u32>::new(MACHINE).serve("/a", takes).is_err(), "256 arguments of `s` take 256 bytes");
+        let mut gives = iface(IFACE, 1);
+        gives.methods[0].gives = many("s");
+        assert!(Served::<u32>::new(MACHINE).serve("/a", gives).is_err(), "the answer is longer than 255 bytes");
+        let mut args = iface(IFACE, 1);
+        args.signals[0].args = many("s");
+        assert!(Served::<u32>::new(MACHINE).serve("/a", args).is_err(), "the signal arguments are too long");
+        let mut exact = iface(IFACE, 1);
+        exact.methods[0].takes = vec![pair("x", "s"); 255];
+        assert!(Served::<u32>::new(MACHINE).serve("/a", exact).is_ok(), "255 bytes is the longest allowed");
+    }
+
+    #[test]
+    fn a_nested_property_value_is_refused_when_it_does_not_fit_as_it_is_sent() {
+        let mut served: Served<u32> = Served::new(MACHINE);
+        let mut deep = iface(IFACE, 1);
+        deep.properties = vec![("deep".to_string(), nested_structs(40))];
+        assert!(served.serve("/a", deep).is_err(), "40 structs are more than a variant holds");
+        let mut shallow = iface(IFACE, 1);
+        shallow.properties = vec![("deep".to_string(), nested_structs(2))];
+        assert!(served.serve("/a", shallow).is_ok(), "two structs are fine");
     }
 }

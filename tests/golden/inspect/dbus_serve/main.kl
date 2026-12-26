@@ -1,0 +1,82 @@
+-- A served object (ADR 0102, #265): other programs call it through the fake (`call` events of its file). Every answer
+-- and error is a line of the fake log, with its sender, object, interface and method. The handlers print what they do.
+-- The standard answers are the shell's own: `Introspect` of the object and of the path above it, `Get`, `GetAll` and a
+-- `Set` that is refused. A handler writes state that the next one reads, and a handler calls another service. The name
+-- that another program owns is waited for (W0022); the shell takes it over when that program stops.
+import "kachel/dbus"
+import "kachel/shell"
+
+state count = 0
+
+derived owned = dbus.owns("org.example.Taken")
+derived bus_names = dbus.names(dbus.Session)
+
+-- Answers the sum of the integer and one more, and the text with an exclamation mark.
+fn mix(call: dbus.Call): Result[[dbus.Value], dbus.Error]
+  match dbus.as_int(call.args[0])
+    Some(x) => match dbus.as_string(call.args[1])
+      Some(y) => Ok([dbus.Int32(x + 1), dbus.Str("{y}!")])
+      None => Err({name = "org.example.Notes.Error.Text", message = "no text"})
+    end
+    None => Err({name = "org.example.Notes.Error.Number", message = "no number"})
+  end
+end
+
+-- Fails with a name of its own and a message.
+fn fail(call: dbus.Call): Result[[dbus.Value], dbus.Error]
+  Err({name = "org.example.Notes.Error.Busy", message = "try later"})
+end
+
+-- Counts the calls: the state that one call writes is read by the next.
+fn tick(call: dbus.Call): Result[[dbus.Value], dbus.Error]
+  count = count + 1
+  print("count {count}")
+  Ok([dbus.Int32(count)])
+end
+
+-- Calls another service and answers at once; the answer of that call is printed by its callback.
+fn relay(call: dbus.Call): Result[[dbus.Value], dbus.Error]
+  dbus.call({bus = dbus.Session, service = "org.example.Peer", path = "/p", interface = "org.example.P"}, "Echo",
+    [dbus.Str("hi")], fn(r) inner(r) end)
+  Ok([dbus.Str("relayed")])
+end
+
+fn inner(r: Result[[dbus.Value], dbus.Error])
+  match r
+    Ok(values) => print("inner ok {len(values)}")
+    Err(e) => print("inner {e.name}")
+  end
+end
+
+-- Prints whether the shell owns the name that another program owns, and the names on the session bus.
+fn status(call: dbus.Call): Result[[dbus.Value], dbus.Error]
+  print("status owned {owned}")
+  show_names(bus_names, 0)
+  Ok([])
+end
+
+fn show_names(names: [string], i: int)
+  if i < len(names) then
+    print("name {names[i]}")
+    show_names(names, i + 1)
+  end
+end
+
+pub fn main()
+  dbus.own("org.example.Notes")
+  dbus.own("org.example.Taken")
+  dbus.serve("/org/example/Notes", {name = "org.example.Notes", methods = [
+      {name = "Mix", takes = [("x", "i"), ("y", "s")], gives = [("sum", "i"), ("text", "s")], handle = mix},
+      {name = "Fail", takes = [], gives = [], handle = fail},
+      {name = "Count", takes = [], gives = [("n", "i")], handle = tick},
+      {name = "Relay", takes = [], gives = [("answer", "s")], handle = relay},
+      {name = "Status", takes = [], gives = [], handle = status}],
+    properties = [{name = "Version", value = dbus.Str("1")}],
+    signals = [{name = "Changed", args = [("value", "i")]}]})
+  -- The second set changes nothing: the value is the one held already.
+  dbus.set_property("/org/example/Notes", "org.example.Notes", "Version", dbus.Str("2"))
+  dbus.set_property("/org/example/Notes", "org.example.Notes", "Version", dbus.Str("2"))
+  dbus.emit("/org/example/Notes", "org.example.Notes", "Changed", [dbus.Int32(5)])
+  -- A bar keeps the headless run alive for the inspector; its text is not part of the log.
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 30px}, Column {Text {id = "bar", text = "bar"}})
+end

@@ -267,6 +267,10 @@ pub(crate) struct Sched {
     pub(crate) dbus_names: BTreeSet<String>,
     /// The object that `serve` is building, between its natives (#265).
     pub(crate) dbus_draft: Option<DbusDraft>,
+    /// Whether main has returned (`start_main`): the calls of other programs go to their handlers only from then on.
+    pub(crate) dbus_ready: bool,
+    /// The calls of other programs that came before main returned, in order: they go on when it has (#265).
+    pub(crate) dbus_held: VecDeque<Action>,
     /// The watches of `kachel/dbus` that are open: the sources' cells and the handlers of `on_signal` (#263).
     pub(crate) dbus_watches: crate::dbus::watch::Watches,
     /// The channel the worker threads of niri post their answers to.
@@ -378,6 +382,8 @@ impl Sched {
             served: crate::dbus::serve::Served::new(&machine_id(false)),
             dbus_names: BTreeSet::new(),
             dbus_draft: None,
+            dbus_ready: false,
+            dbus_held: VecDeque::new(),
             reply,
             keep_sources: false,
             inspector: false,
@@ -902,7 +908,7 @@ impl<'a> Runtime<'a> {
         let (niri, scripted, backend) = Niri::new(fakes.niri);
         sched.niri = niri;
         let mut dbus_fake = fakes.dbus;
-        sched.served = crate::dbus::serve::Served::new(&machine_id(dbus_fake.is_some()));
+        sched.served = crate::dbus::serve::Served::new(&machine_id(dbus_fake.is_none() && fakes.real_dbus));
         let dbus_events = dbus_fake.as_mut().map(|fake| std::mem::take(&mut fake.file.events)).unwrap_or_default();
         let dbus: Box<dyn crate::dbus::Backend> = match (dbus_fake, fakes.real_dbus) {
             (Some(fake), _) => Box::new(crate::dbus::FakeBus::new(fake)),
@@ -972,7 +978,15 @@ impl<'a> Runtime<'a> {
         self.session.call(ROOT_OWNER, main, Vec::new()).map_err(shorten_overflow)?;
         let mut sched = self.sched.borrow_mut();
         sched.keep_sources = true;
-        sched.dbus.ready();
+        let updates = sched.dbus.ready();
+        sched.dbus_ready = true;
+        let held: Vec<Action> = sched.dbus_held.drain(..).collect();
+        for (id, update) in updates {
+            sched.queue.borrow_mut().push_back((None, Action::DbusUpdate { id, update }));
+        }
+        for action in held {
+            sched.queue.borrow_mut().push_back((None, action));
+        }
         Ok(())
     }
 
@@ -1364,11 +1378,11 @@ impl<'a> Runtime<'a> {
         true
     }
 
-    /// Delivers an update of the watch `id`: the cell of a source is written, or the handler of `on_signal` is
-    /// scheduled (#263). An update of a watch that is not open is dropped. A method call of another program (#265):
-    /// routed to the answer the shell gives itself, or to its handler. The handler runs with no borrow of the scheduler
-    /// held, and the call gets exactly one reply, also after a panic.
+    /// Answers a method call of another program (#265): routed to the answer the shell gives itself, or to its handler.
+    /// The handler runs with no borrow of the scheduler held, and the call gets exactly one reply, also after a panic.
     fn dbus_called(&mut self, token: u64, call: crate::dbus::serve::Call) {
+        let (sender, path, interface, member) =
+            (call.sender.clone(), call.path.clone(), call.interface.clone(), call.member.clone());
         let route = self.sched.borrow().served.route(call);
         let reply = match route {
             crate::dbus::serve::Route::Answer(reply) => reply,
@@ -1386,9 +1400,43 @@ impl<'a> Runtime<'a> {
                 }
             }
         };
-        self.sched.borrow_mut().dbus.reply(token, reply);
+        let mut sched = self.sched.borrow_mut();
+        sched.dbus.record_line(&crate::dbus::fake::reply_line(&sender, &path, &interface, &member, &reply));
+        sched.dbus.reply(token, reply);
     }
 
+    /// A scripted event of the fake D-Bus happens (#263, #265). A call of another program is answered `ServiceUnknown`
+    /// when the shell does not own its name; else it goes to its handler, held until main has returned. Another event
+    /// causes the updates of the watches it changes.
+    fn dbus_fake(&mut self, event: crate::dbus::FakeEvent) {
+        if let crate::dbus::fake::FakeWhat::Call { service, path, interface, method, args, sender } = event.what {
+            let mut sched = self.sched.borrow_mut();
+            if !sched.dbus.owns_name(&service) {
+                let reply = crate::dbus::Reply::error(
+                    crate::dbus::SERVICE_UNKNOWN,
+                    &format!("the name `{service}` has no owner"),
+                );
+                sched.dbus.record_line(&crate::dbus::fake::reply_line(&sender, &path, &interface, &method, &reply));
+                return;
+            }
+            let call = crate::dbus::serve::Call { sender, path, interface, member: method, args };
+            let action = Action::DbusCalled { token: crate::dbus::Calls::next_id(), call };
+            if sched.dbus_ready {
+                sched.queue.borrow_mut().push_back((None, action));
+            } else {
+                sched.dbus_held.push_back(action);
+            }
+            return;
+        }
+        let mut sched = self.sched.borrow_mut();
+        let updates = sched.dbus.happen(&event);
+        for (id, update) in updates {
+            sched.queue.borrow_mut().push_back((None, Action::DbusUpdate { id, update }));
+        }
+    }
+
+    /// Delivers an update of the watch `id`: the cell of a source is written, or the handler of `on_signal` is
+    /// scheduled (#263). An update of a watch that is not open is dropped.
     fn dbus_update(&mut self, id: u64, update: crate::dbus::Update) {
         let delivery = self.sched.borrow_mut().dbus_watches.deliver(id, update);
         match delivery {
@@ -1435,13 +1483,7 @@ impl<'a> Runtime<'a> {
                     }
                 }
                 Action::DbusAnswer { id, reply } => self.sched.borrow_mut().dbus_answer(id, reply),
-                Action::DbusFake { event } => {
-                    let mut sched = self.sched.borrow_mut();
-                    let updates = sched.dbus.happen(&event);
-                    for (id, update) in updates {
-                        sched.queue.borrow_mut().push_back((None, Action::DbusUpdate { id, update }));
-                    }
-                }
+                Action::DbusFake { event } => self.dbus_fake(event),
                 Action::DbusUpdate { id, update } => self.dbus_update(id, update),
                 Action::DbusCalled { token, call } => self.dbus_called(token, call),
                 Action::DbusUnreachable { bus, message } => {
@@ -1668,13 +1710,26 @@ impl Drop for Runtime<'_> {
 /// The standard error of a handler that panics, or whose error name is not an interface-like name (#265).
 const HANDLER_FAILED: &str = "org.freedesktop.DBus.Error.Failed";
 
-/// The machine id that `GetMachineId` answers: `/etc/machine-id`, or 32 zeros for the fake and when the file is missing.
-fn machine_id(fake: bool) -> String {
+/// The machine id that `GetMachineId` answers: `/etc/machine-id`, read once per process and only when the run has the
+/// real bus. Every other run answers 32 zeros, so a program without D-Bus does not read the file.
+fn machine_id(real: bool) -> String {
+    static ID: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     let zeros = "0".repeat(32);
-    if fake {
+    if !real {
         return zeros;
     }
-    std::fs::read_to_string("/etc/machine-id").map(|id| id.trim().to_string()).unwrap_or(zeros)
+    ID.get_or_init(|| std::fs::read_to_string("/etc/machine-id").map(|id| id.trim().to_string()).unwrap_or(zeros))
+        .clone()
+}
+
+#[cfg(test)]
+mod machine_id_tests {
+    use super::machine_id;
+
+    #[test]
+    fn a_run_without_the_real_bus_answers_zeros_and_reads_no_file() {
+        assert_eq!(machine_id(false), "0".repeat(32));
+    }
 }
 
 /// The reply that a handler's answer `result` gives: a D-Bus error (a name that is not interface-like becomes `Failed`
@@ -1987,8 +2042,9 @@ end
             self.replies.borrow_mut().push((token, reply));
         }
 
-        fn ready(&mut self) {
+        fn ready(&mut self) -> Vec<(u64, crate::dbus::Update)> {
             self.ready.set(self.ready.get() + 1);
+            Vec::new()
         }
     }
 
@@ -2197,7 +2253,7 @@ end
         let file = crate::dbus::fake::parse_fake_dbus(text).expect("a valid script");
         let program = empty_program();
         let mut out = Vec::new();
-        let dbus = FakeDbus { file, log: None, recorded: Vec::new() };
+        let dbus = FakeDbus { file, log: None, recorded: Vec::new(), names: Default::default() };
         let fakes = ServiceFakes { dbus: Some(dbus), ..ServiceFakes::default() };
         let mut runtime = Runtime::with_niri(&program, &mut out, fake(0, 60_000), fakes).expect("a runtime");
         runtime.advance(150).expect("a fake clock");
@@ -2214,5 +2270,75 @@ end
             "the state the set made goes on"
         );
         assert!(dbus.file.services["org.example.A"].running, "the service is still on the bus until the stop");
+    }
+
+    /// The fake of D-Bus with `org.example.B` running (waited for by the shell), `org.example.C` and `org.example.D`
+    /// not running (owned by it), and `org.example.C` called once, at 200 ms.
+    const RELOAD_FILE: &str = r#"{"services": {
+            "org.example.B": {"objects": {"/a": {"org.example.Iface": {"methods": {"Echo": {"answer": []}}}}}},
+            "org.example.C": {"running": false, "objects": {}},
+            "org.example.D": {"running": false, "objects": {}}
+        },
+        "events": [{"after_ms": 200, "call": {"service": "org.example.C", "path": "/a",
+            "interface": "org.example.Iface", "method": "Ok"}}]}"#;
+
+    #[test]
+    fn over_a_reload_the_names_are_carried_a_name_not_asked_for_is_released_and_a_call_is_answered_once() {
+        let program = compile_served("reload", SERVED_SRC);
+        let file = crate::dbus::fake::parse_fake_dbus(RELOAD_FILE).expect("a valid script");
+        let mut out = Vec::new();
+        let dbus = FakeDbus { file, log: None, recorded: Vec::new(), names: Default::default() };
+        let fakes = ServiceFakes { dbus: Some(dbus), ..ServiceFakes::default() };
+        let mut first = Runtime::with_niri(&program, &mut out, fake(0, 60_000), fakes).expect("a runtime");
+        {
+            let mut sched = first.sched.borrow_mut();
+            sched.dbus.own("org.example.B");
+            sched.dbus.own("org.example.C");
+            sched.dbus.own("org.example.D");
+        }
+        first.advance(150).expect("a fake clock");
+        let (clock, services) = first.take_fakes();
+        let mut out = Vec::new();
+        let mut second = Runtime::with_niri(&program, &mut out, clock, services).expect("the next generation");
+        serve_test_object(&mut second, &program);
+        {
+            let mut sched = second.sched.borrow_mut();
+            sched.dbus.own("org.example.B");
+            sched.dbus.own("org.example.C");
+        }
+        second.start_main(program.main.expect("main")).expect("main returns");
+        second.advance(100).expect("a fake clock");
+        let log = second.sched.borrow().dbus.fake_log().expect("the fake has a log");
+        let count = |line: &str| log.iter().filter(|l| l.as_str() == line).count();
+        assert_eq!(count(r#"{"DbusRelease":{"name":"org.example.D"}}"#), 1, "D is not owned again: released");
+        assert!(!log.iter().any(|l| l.contains("DbusRelease") && l.contains("org.example.B")), "B is asked for again");
+        assert!(second.sched.borrow().dbus.owns_name("org.example.C"), "C stays owned over the reload");
+        assert!(!second.sched.borrow().dbus.owns_name("org.example.B"), "B is still waited for");
+        let replies: Vec<&String> = log.iter().filter(|l| l.starts_with(r#"{"DbusReply""#)).collect();
+        assert_eq!(replies.len(), 1, "the call is answered once, by the next generation: {log:?}");
+        assert!(replies[0].contains(r#""method":"Ok""#) && replies[0].contains(r#""values":[]"#), "{}", replies[0]);
+    }
+
+    #[test]
+    fn a_call_of_another_program_that_is_due_before_main_returns_waits_for_it() {
+        let program = compile_served("held", SERVED_SRC);
+        let text = r#"{"services": {}, "events": [{"after_ms": 10, "call": {"service": "org.example.A",
+            "path": "/a", "interface": "org.example.Iface", "method": "Ok"}}]}"#;
+        let file = crate::dbus::fake::parse_fake_dbus(text).expect("a valid script");
+        let mut out = Vec::new();
+        let dbus = FakeDbus { file, log: None, recorded: Vec::new(), names: Default::default() };
+        let fakes = ServiceFakes { dbus: Some(dbus), ..ServiceFakes::default() };
+        let mut runtime = Runtime::with_niri(&program, &mut out, fake(0, 60_000), fakes).expect("a runtime");
+        runtime.sched.borrow_mut().dbus.own("org.example.A");
+        serve_test_object(&mut runtime, &program);
+        let replies = |runtime: &Runtime| {
+            let log = runtime.sched.borrow().dbus.fake_log().expect("the fake has a log");
+            log.iter().filter(|l| l.starts_with(r#"{"DbusReply""#)).count()
+        };
+        runtime.advance(10).expect("a fake clock");
+        assert_eq!(replies(&runtime), 0, "the call is due, and nothing is answered before main has returned");
+        runtime.start_main(program.main.expect("main")).expect("main returns");
+        runtime.run_pending();
+        assert_eq!(replies(&runtime), 1, "the held call is answered once main has returned");
     }
 }

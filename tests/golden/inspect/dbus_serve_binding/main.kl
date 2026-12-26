@@ -1,0 +1,22 @@
+-- A binding shows a state that a handler writes (#265): the call of another program runs the handler, which writes the
+-- state, and the text of the component is the state after the call.
+import "kachel/dbus"
+import "kachel/shell"
+
+state shown = "none"
+
+fn tick(call: dbus.Call): Result[[dbus.Value], dbus.Error]
+  shown = "called"
+  Ok([])
+end
+
+component Label({})
+  Text {id = "label", text = shown}
+end
+
+pub fn main()
+  dbus.own("org.example.Notes")
+  dbus.serve("/org/example/Notes", {name = "org.example.Notes",
+    methods = [{name = "Tick", takes = [], gives = [], handle = tick}], properties = [], signals = []})
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 30px}, Column {Label {}})
+end

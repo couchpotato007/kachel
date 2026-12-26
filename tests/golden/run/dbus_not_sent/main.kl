@@ -1,8 +1,24 @@
--- A value that the shell would send is not sent, and a warning says why (W0023): `emit` at an object that is not
--- served. The run goes on; the object is not created, and nothing is sent.
+-- A value that the shell would send is not sent, and a warning says why (W0023): an `emit` at an object that is not
+-- served; an `emit` or a `set_property` that does not fit its declaration, or that names an undeclared signal or
+-- property; and the answer of a handler that does not fit its `gives` (when the call comes). The run goes on, and none
+-- of these is sent.
 import "kachel/dbus"
+
+-- Gives a string and answers none: its answer does not fit.
+fn two(call: dbus.Call): Result[[dbus.Value], dbus.Error]
+  Ok([])
+end
 
 pub fn main()
   dbus.emit("/org/example/Notes", "org.example.Notes", "Changed", [dbus.Str("x")])
+  dbus.own("org.example.S")
+  dbus.serve("/org/example/Serve", {name = "org.example.Serve", methods = [
+      {name = "Two", takes = [], gives = [("answer", "s")], handle = two}],
+    properties = [{name = "Title", value = dbus.Str("t")}],
+    signals = [{name = "Changed", args = [("value", "i")]}]})
+  dbus.emit("/org/example/Serve", "org.example.Serve", "Changed", [dbus.Str("x")])
+  dbus.emit("/org/example/Serve", "org.example.Serve", "Other", [])
+  dbus.set_property("/org/example/Serve", "org.example.Serve", "Title", dbus.Int32(3))
+  dbus.set_property("/org/example/Serve", "org.example.Serve", "Nope", dbus.Str("x"))
   print("done")
 end

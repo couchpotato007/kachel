@@ -9,5 +9,8 @@ Wrong: a second `kachel` run asks for the name that a first one owns.
 
     dbus.own("org.example.Notes")
 
-Corrected: the first run owns the name, and the second one serves the same object only when it is free, or asks for a
-name of its own.
+Corrected: the second run asks for a name of its own, so both runs own a name.
+
+    dbus.own("org.example.Notes2")
+
+Waiting is fine too when that is meant: the second run then serves the object only when the name is free.

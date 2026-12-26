@@ -415,7 +415,10 @@ pub fn dbus_op<H: ServiceHost>(
                 sched.dbus.warn_no_bus(0);
             } else {
                 sched.dbus_names.insert(name.clone());
-                sched.dbus.own(&name);
+                let updates = sched.dbus.own(&name);
+                for (id, update) in updates {
+                    sched.queue.borrow_mut().push_back((None, crate::event::Action::DbusUpdate { id, update }));
+                }
             }
             Ok(words::owned_unit())
         }
@@ -486,8 +489,14 @@ pub fn dbus_op<H: ServiceHost>(
             };
             if !sched.dbus.connected() {
                 sched.dbus.warn_no_bus(0);
-            } else if let Err(why) = draft.error.map_or_else(|| sched.served.serve(&draft.path, draft.interface), Err) {
-                crate::logged_eprintln!("warning[W0021]: dbus: the object `{}` is not served: {why}", draft.path);
+            } else {
+                let (path, interface) = (draft.path.clone(), draft.interface.name.clone());
+                match draft.error.map_or_else(|| sched.served.serve(&draft.path, draft.interface), Err) {
+                    Ok(()) => sched.dbus.record_line(&dbus::fake::serve_line(&path, &interface)),
+                    Err(why) => {
+                        crate::logged_eprintln!("warning[W0021]: dbus: the object `{path}` is not served: {why}")
+                    }
+                }
             }
             Ok(words::owned_unit())
         }
