@@ -181,8 +181,8 @@ fn receive(options: Options, app: string, replaces: int, app_icon: string, summa
     has_default = has_default_key(list), progress = progress_of(hints), time = time.current()}
   let rule = options.rule
   match rule(n, wanted)
-    Show(t) => place(n, true, t, hints)
-    Keep => place(n, false, wanted, hints)
+    Show(t) => place(n, fresh, true, t, hints)
+    Keep => place(n, fresh, false, wanted, hints)
     Drop => drop(id)
   end
   id
@@ -190,20 +190,24 @@ end
 
 --- Stores the notification `n` and starts its time. A critical one is shown in "do not disturb" too; any other one
 --- goes to the history only then. A shown notification that is replaced keeps its place; any other one is stored anew
---- at the end.
-fn place(n: Notification, wanted: bool, t: Duration, hints: dbus.Value): ()
+--- at the end. A `fresh` id is in no record (`free_id`), so none is looked for: a long history is not walked for it.
+fn place(n: Notification, fresh: bool, wanted: bool, t: Duration, hints: dbus.Value): ()
   let shows = wanted and (dnd == false or is_critical(n.urgency))
+  let number = new_number()
+  let until = if t == 0ms then None else Some(time.plus(time.current(), t)) end
   let r = {n = n, shown = shows, open = true, held = false, transient = option.unwrap_or(hint_bool(hints, "transient"), false),
-    resident = option.unwrap_or(hint_bool(hints, "resident"), false), until = None, left = 0ms, timer = 0}
-  if is_shown(n.id) then
+    resident = option.unwrap_or(hint_bool(hints, "resident"), false), until = until, left = t, timer = number}
+  if fresh then
+    records = array.concat(records, [r])
+  elseif is_shown(n.id) then
     update(n.id, fn(old) r end)
   else
     remove(n.id)
     records = array.concat(records, [r])
   end
-  if t == 0ms then stay(n.id) else arm(n.id, t) end
+  if t != 0ms then time.after(t, fn() on_timer(n.id, number) end) end
   trim()
-  trim_shown()
+  if shows then trim_shown() end
 end
 
 --- The rule dropped the notification: nothing is kept, and the sender is told that it closed. The signal goes out after
@@ -219,12 +223,6 @@ fn arm(id: int, delay: Duration): ()
   let number = new_number()
   update(id, fn(r) {r with held = false, until = Some(time.plus(time.current(), delay)), left = delay, timer = number} end)
   time.after(delay, fn() on_timer(id, number) end)
-end
-
---- Notification `id` stays: no timer, no end.
-fn stay(id: int): ()
-  let number = new_number()
-  update(id, fn(r) {r with held = false, until = None, left = 0ms, timer = number} end)
 end
 
 --- Holds the time of a record that runs: what is left is kept, and the timer of it does nothing from now on.

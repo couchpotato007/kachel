@@ -38,35 +38,59 @@ fn pieces(text: &str) -> Vec<std::ops::Range<usize>> {
     out
 }
 
-/// The debug text of a tree without its string literals: a program may name something `Error`, as `dbus.Error`.
-fn without_strings(tree: &str) -> String {
-    let mut out = String::with_capacity(tree.len());
-    let (mut inside, mut escaped) = (false, false);
-    for c in tree.chars() {
-        match c {
-            _ if escaped => escaped = false,
-            '\\' if inside => escaped = true,
-            '"' => inside = !inside,
-            _ if !inside => out.push(c),
-            _ => {}
+/// Looks for `Error` in the debug text of a tree while it is written, so the text of a large tree is never stored. String
+/// literals are left out: a program may name something `Error`, as `dbus.Error`.
+#[derive(Default)]
+struct ErrorNode {
+    inside: bool,
+    escaped: bool,
+    /// How many bytes of `Error` the text ends with.
+    matched: usize,
+    found: bool,
+}
+
+impl std::fmt::Write for ErrorNode {
+    fn write_str(&mut self, text: &str) -> std::fmt::Result {
+        const NAME: &[u8] = b"Error";
+        for &b in text.as_bytes() {
+            match b {
+                _ if self.escaped => self.escaped = false,
+                b'\\' if self.inside => self.escaped = true,
+                b'"' => self.inside = !self.inside,
+                _ if self.inside => {}
+                _ => {
+                    // `E` is only the first byte of the name, so a failed match starts again at this byte.
+                    self.matched = if b == NAME[self.matched] { self.matched + 1 } else { usize::from(b == NAME[0]) };
+                    if self.matched == NAME.len() {
+                        self.found = true;
+                        self.matched = 0;
+                    }
+                }
+            }
         }
+        Ok(())
     }
-    out
+}
+
+fn has_error_node(tree: &impl std::fmt::Debug) -> bool {
+    use std::fmt::Write;
+    let mut search = ErrorNode::default();
+    write!(search, "{tree:?}").unwrap();
+    search.found
 }
 
 #[test]
 fn a_name_is_not_an_error_node_but_an_error_node_is_found() {
-    let named = format!("{:?}", parse("fn f(e: dbus.Error)\nend\n").0);
-    assert!(named.contains("Error") && !without_strings(&named).contains("Error"), "{named}");
-    let broken = format!("{:?}", parse("fn f(e: )\nend\n").0);
-    assert!(without_strings(&broken).contains("Error"), "{broken}");
+    let named = parse("fn f(e: dbus.Error)\nend\n").0;
+    assert!(format!("{named:?}").contains("Error") && !has_error_node(&named), "{named:?}");
+    let broken = parse("fn f(e: )\nend\n").0;
+    assert!(has_error_node(&broken), "{broken:?}");
 }
 
 fn check(text: &str, what: &str) {
     let (file, errors, _) = parse(text);
     if errors.is_empty() {
-        let tree = without_strings(&format!("{file:?}"));
-        assert!(!tree.contains("Error"), "{what}: an error node without a syntax error in\n{text}");
+        assert!(!has_error_node(&file), "{what}: an error node without a syntax error in\n{text}");
         assert!(file.skipped.is_empty(), "{what}: skipped names without a syntax error in\n{text}");
     }
 }
