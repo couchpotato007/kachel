@@ -235,9 +235,11 @@ fn calls_of(log: &Path, method: &str) -> Vec<String> {
         .collect()
 }
 
-/// A directory of a test, with its program and the log of the service.
+/// A directory of a test, with its program and the log of the service. It has the number of the process in its name:
+/// two copies of this binary may run the same test at once (the final run of #265 does), and they must not share a
+/// program.
 fn scratch(name: &str, program: &str) -> PathBuf {
-    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("dbus_{name}"));
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("dbus_{name}_{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).expect("the directory is made");
     fs::write(dir.join("main.kl"), program).expect("the program is written");
@@ -707,11 +709,25 @@ end
     let (mut child, lines) = run_streaming(&dir, &bus.address, &[]);
     let fd = line_starting(&lines, "fd ");
     let number = fd.trim_start_matches("fd ");
-    // The program is still running: the number of the descriptor is not a descriptor of the process any more, or it is
-    // a descriptor of something else. The file the service sent is not open in the process.
-    let link = fs::read_link(format!("/proc/{}/fd/{number}", child.id())).ok();
-    let open_file = link.map(|path| path.display().to_string()).unwrap_or_default();
-    assert!(!open_file.contains("kd-fd-"), "the descriptor {number} is still open: {open_file}");
+    // The program is still running. The bus thread closes the descriptor when its message is dropped, and that can be
+    // after the callback has printed the number: the message is also in the unfiltered stream of the connection (zbus's
+    // reader broadcasts every reply to it, `socket_reader.rs`), which the thread drops when it next polls the stream.
+    // So the file is waited for, bounded; a descriptor that stays open is failed with the descriptors of the process.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let open_file = || {
+        fs::read_link(format!("/proc/{}/fd/{number}", child.id())).map(|p| p.display().to_string()).unwrap_or_default()
+    };
+    while open_file().contains("kd-fd-") && Instant::now() < deadline {
+        thread::sleep(Duration::from_millis(10));
+    }
+    let open_now = open_file();
+    let descriptors: Vec<String> = fs::read_dir(format!("/proc/{}/fd", child.id()))
+        .map(|dir| dir.flatten().map(|e| format!("{:?}", fs::read_link(e.path()).ok())).collect())
+        .unwrap_or_default();
+    assert!(
+        !open_now.contains("kd-fd-"),
+        "the descriptor {number} is still open after 5 s: {open_now}; all: {descriptors:?}"
+    );
     assert_eq!(line_starting(&lines, "end"), "end");
     let status = child.wait().expect("kachel ends");
     assert!(status.success());
@@ -1393,7 +1409,7 @@ fn kachel_dbus_gives_e0045_when_there_is_no_description() {
 
 /// The log of a test's service: a file of its own in the test's target directory.
 fn scratch_log(name: &str) -> PathBuf {
-    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("dbus_{name}"));
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("dbus_{name}_{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).expect("the directory is made");
     dir.join("calls.log")
@@ -1654,10 +1670,19 @@ fn a_signal_and_a_changed_property_reach_a_client_in_that_order() {
             .await
             .expect("the match is added");
     });
+    // A stream drops the signals that come while no one polls it (zbus broadcasts to the active receivers only), so the
+    // thread polls it once, and the test calls `Fire` after that.
+    let (ready, started) = mpsc::channel();
     let (heard, signals) = mpsc::channel();
     thread::spawn(move || {
         zbus::block_on(async {
             let mut stream = MessageStream::from(&listener);
+            poll_fn(|cx| {
+                let _ = Pin::new(&mut stream).poll_next(cx);
+                std::task::Poll::Ready(())
+            })
+            .await;
+            let _ = ready.send(());
             while let Some(Ok(message)) = poll_fn(|cx| Pin::new(&mut stream).poll_next(cx)).await {
                 let header = message.header();
                 let member = header.member().map(|m| m.to_string()).unwrap_or_default();
@@ -1666,11 +1691,116 @@ fn a_signal_and_a_changed_property_reach_a_client_in_that_order() {
             }
         });
     });
+    started.recv_timeout(Duration::from_secs(10)).expect("the listener is active within 10 s");
     ask(&client, SERVED_PATH, SERVED_IFACE, "Fire", &()).expect("Fire answers");
     let first = signals.recv_timeout(Duration::from_secs(2)).expect("the signal arrives");
     let second = signals.recv_timeout(Duration::from_secs(2)).expect("the changed property arrives");
     assert_eq!(first, format!("{SERVED_IFACE} Changed"));
     assert_eq!(second, "org.freedesktop.DBus.Properties PropertiesChanged");
+}
+
+/// The signals of a burst, and the length of each one's text: together they are far more than a socket takes at once.
+const BURST_SIGNALS: usize = 40;
+const BURST_TEXT: usize = 200_000;
+
+/// A program that serves `Burst`. The method emits `BURST_SIGNALS` signals `Chunk`, each with an index and a long text,
+/// and then answers `done`.
+fn burst_program() -> String {
+    let text = "x".repeat(BURST_TEXT);
+    let source = r#"import "kachel/dbus"
+
+fn burst(call: dbus.Call): Result[[dbus.Value], dbus.Error]
+  for i in range(0, BURST_SIGNALS) do
+    dbus.emit("/org/example/Notes", "org.example.Notes", "Chunk", [dbus.Int32(i), dbus.Str("TEXT")])
+  end
+  Ok([dbus.Str("done")])
+end
+
+pub fn main()
+  dbus.own("org.example.Notes")
+  dbus.serve("/org/example/Notes", {name = "org.example.Notes", methods = [
+      {name = "Burst", takes = [], gives = [("answer", "s")], handle = burst}],
+    properties = [], signals = [{name = "Chunk", args = [("index", "i"), ("text", "s")]}]})
+end
+"#;
+    source.replace("BURST_SIGNALS", &BURST_SIGNALS.to_string()).replace("TEXT", &text)
+}
+
+#[test]
+fn a_burst_of_signals_is_read_in_order_and_the_reply_comes_after_them() {
+    let bus = PrivateBus::start();
+    let client = bus_client(&bus.address);
+    let dir = scratch("serve_burst", &burst_program());
+    let (_program, _lines) = run_streaming(&dir, &bus.address, &[]);
+    wait_until(|| owner_of(&client, SERVED).is_some(), "the program owns its name");
+    // One connection reads the signals and sends the call: there is no order between two connections, so the reply
+    // can only come after the signals when both are read from the same connection, in the order the bus gave them.
+    let rule = format!("type='signal',path='{SERVED_PATH}',interface='{SERVED_IFACE}'");
+    zbus::block_on(client.call_method(
+        Some("org.freedesktop.DBus"),
+        "/org/freedesktop/DBus",
+        Some("org.freedesktop.DBus"),
+        "AddMatch",
+        &rule.as_str(),
+    ))
+    .expect("the match is added");
+    let mut stream = MessageStream::from(&client);
+    stream.set_max_queued(std::num::NonZeroUsize::new(256).expect("the capacity is not zero"));
+    // A thread polls the stream once, which makes it active, and tells the test; then it waits 500 ms before it reads
+    // again, so that the burst is sent while nobody reads. Then it hands each message over.
+    let (ready, started) = mpsc::channel();
+    let (handed, messages) = mpsc::channel();
+    thread::spawn(move || {
+        zbus::block_on(async move {
+            poll_fn(|cx| {
+                let _ = Pin::new(&mut stream).poll_next(cx);
+                std::task::Poll::Ready(())
+            })
+            .await;
+            let _ = ready.send(());
+            thread::sleep(Duration::from_millis(500));
+            loop {
+                match poll_fn(|cx| Pin::new(&mut stream).poll_next(cx)).await {
+                    Some(Ok(message)) => {
+                        if handed.send(message).is_err() {
+                            return;
+                        }
+                    }
+                    _ => return,
+                }
+            }
+        });
+    });
+    started.recv_timeout(Duration::from_secs(10)).expect("the stream is active within 10 s");
+    let call = zbus::Message::method_call(SERVED_PATH, "Burst")
+        .destination(SERVED)
+        .interface(SERVED_IFACE)
+        .build(&())
+        .expect("the call is built");
+    let serial = call.primary_header().serial_num();
+    zbus::block_on(client.send(&call)).expect("the call is sent");
+    // Each message of the connection is read in order, until the reply with the serial of the call. The signals before
+    // it are the burst, in the order they were sent, and none of them comes after the reply.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut indexes = Vec::new();
+    let reply = loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        let message = messages.recv_timeout(left).expect("the reply comes within 10 s");
+        let header = message.header();
+        if header.reply_serial() == Some(serial) {
+            break message;
+        }
+        let is_chunk = header.member().is_some_and(|m| m.as_str() == "Chunk")
+            && header.interface().is_some_and(|i| i.as_str() == SERVED_IFACE);
+        if is_chunk {
+            let (index, text): (i32, String) = message.body().deserialize().expect("the arguments of the signal");
+            assert_eq!(text.len(), BURST_TEXT, "the text of signal {index} is whole");
+            indexes.push(index);
+        }
+    };
+    let text: String = reply.body().deserialize().expect("the answer is text");
+    assert_eq!(text, "done", "the reply is the answer of Burst");
+    assert_eq!(indexes, (0..BURST_SIGNALS as i32).collect::<Vec<_>>(), "all signals, in the order they were sent");
 }
 
 #[test]
@@ -1699,9 +1829,68 @@ fn properties_and_introspection_are_answered_on_the_real_bus() {
     let xml = ask(&client, SERVED_PATH, "org.freedesktop.DBus.Introspectable", "Introspect", &()).expect("Introspect");
     let text: String = xml.body().deserialize().expect("the XML is text");
     assert!(text.starts_with("<!DOCTYPE node"), "the document type comes first");
-    for part in [r#"<method name="Mix">"#, r#"<property name="Version""#, r#"<signal name="Changed">"#] {
-        assert!(text.contains(part), "the description has {part}: {text}");
+    let options = roxmltree::ParsingOptions { allow_dtd: true, ..Default::default() };
+    let doc = roxmltree::Document::parse_with_options(&text, options).expect("the description is well formed XML");
+    assert_eq!(doc.root_element().tag_name().name(), "node");
+    assert_eq!(describe(&doc, SERVED_IFACE), expected_notes_interface(), "the served interface, as parsed");
+}
+
+/// The members of the interface `name` of an introspection document, one line each: a method or a signal or a property
+/// with its name, then its arguments (`in`, `out` or `-` for a signal, the name and the type).
+fn describe(doc: &roxmltree::Document, name: &str) -> Vec<String> {
+    let interface = doc
+        .root_element()
+        .children()
+        .find(|n| n.has_tag_name("interface") && n.attribute("name") == Some(name))
+        .unwrap_or_else(|| panic!("the description has no interface {name}"));
+    let mut lines = Vec::new();
+    for member in interface.children().filter(|n| n.is_element()) {
+        let member_name = member.attribute("name").unwrap_or_default();
+        match member.tag_name().name() {
+            "property" => lines.push(format!(
+                "property {member_name} {} {}",
+                member.attribute("type").unwrap_or_default(),
+                member.attribute("access").unwrap_or_default()
+            )),
+            kind => {
+                lines.push(format!("{kind} {member_name}"));
+                for arg in member.children().filter(|n| n.has_tag_name("arg")) {
+                    lines.push(format!(
+                        "  {} {} {}",
+                        arg.attribute("direction").unwrap_or("-"),
+                        arg.attribute("name").unwrap_or_default(),
+                        arg.attribute("type").unwrap_or_default()
+                    ));
+                }
+            }
+        }
     }
+    lines
+}
+
+/// The members of the served interface of `NOTES`, as `describe` gives them.
+fn expected_notes_interface() -> Vec<String> {
+    let mut lines = vec![
+        "method Mix".to_string(),
+        "  in x i".to_string(),
+        "  in y s".to_string(),
+        "  out sum i".to_string(),
+        "  out text s".to_string(),
+        "method Fail".to_string(),
+        "method Boom".to_string(),
+        "method Echo".to_string(),
+    ];
+    for (i, sig) in EIGHTEEN.iter().enumerate() {
+        lines.push(format!("  in v{i} {sig}"));
+    }
+    for (i, sig) in EIGHTEEN.iter().enumerate() {
+        lines.push(format!("  out v{i} {sig}"));
+    }
+    lines.extend(
+        ["method Relay", "  out answer s", "method Fire", "property Version s read", "signal Changed", "  - value i"]
+            .map(String::from),
+    );
+    lines
 }
 
 /// A program that waits for `SERVED` (or `name`) and says nothing else: it keeps the run alive by its name.

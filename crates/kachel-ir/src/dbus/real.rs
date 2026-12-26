@@ -265,6 +265,19 @@ enum Inbound {
 /// The inbox of a thread, filled by its futures and emptied by the thread.
 type Inbox = Rc<RefCell<VecDeque<Inbound>>>;
 
+/// A queue of sends that go out one after another, in the order they were made. The thread has two of them: `outbox`
+/// (replies and signals, which do not wait for each other's answers) and `names` (the `RequestName` and `ReleaseName`
+/// calls, each waiting for the bus's answer before the next one goes out, so that a release is never overtaken by a
+/// later request of the same name). zbus does not keep the order of sends that wait together: a send that is polled
+/// later can take the connection's lock first. `running` is set while the future that works the queue is in `open`.
+#[derive(Default)]
+struct OutboxState {
+    queue: VecDeque<Pin<Box<dyn Future<Output = ()>>>>,
+    running: bool,
+}
+
+type Outbox = Rc<RefCell<OutboxState>>;
+
 /// A connection and its message stream: the connection of a generation. A generation is lost as one.
 struct Link {
     generation: u64,
@@ -286,6 +299,12 @@ struct Serve {
     links: u64,
     /// The open requests, polled in the order they were made: each sends its request on its first poll.
     open: Vec<Pin<Box<dyn Future<Output = ()>>>>,
+    /// The replies and signals, sent one after another in the order the thread made them (`in_order`). A reply or a
+    /// signal never waits for an answer of the bus, nor for a name: `names` is a queue of its own.
+    outbox: Outbox,
+    /// The `RequestName` and `ReleaseName` calls, sent one after another, each after the answer of the one before (so
+    /// the order of requests and releases of one name holds). They do not hold up `outbox`.
+    names: Outbox,
     inbox: Inbox,
     news: BTreeMap<u64, Sender<News>>,
     /// The news channel of each attached generation.
@@ -314,6 +333,8 @@ async fn serve(bus: usize) {
         link: None,
         links: 0,
         open: Vec::new(),
+        outbox: Outbox::default(),
+        names: Outbox::default(),
         inbox: Inbox::default(),
         news: BTreeMap::new(),
         generations: BTreeMap::new(),
@@ -548,16 +569,47 @@ impl Serve {
             return;
         };
         let connection = link.connection.clone();
-        self.open.push(Box::pin(async move {
-            let header = message.header();
-            let _ = if !reply.name.is_empty() {
-                connection.reply_error(&header, reply.name.as_str(), &reply.message.as_str()).await
-            } else if reply.values.is_empty() {
-                connection.reply(&header, &()).await
-            } else {
-                connection.reply(&header, &Args(&reply.values)).await
-            };
-        }));
+        self.in_order(
+            Rc::clone(&self.outbox),
+            Box::pin(async move {
+                let header = message.header();
+                let _ = if !reply.name.is_empty() {
+                    connection.reply_error(&header, reply.name.as_str(), &reply.message.as_str()).await
+                } else if reply.values.is_empty() {
+                    connection.reply(&header, &()).await
+                } else {
+                    connection.reply(&header, &Args(&reply.values)).await
+                };
+            }),
+        );
+    }
+
+    /// Queues `send` on `outbox` behind the sends made before it: they go out one after another, as the thread made
+    /// them. The queue is worked by one request in `open`, which is started when the queue was empty.
+    fn in_order(&mut self, outbox: Outbox, send: Pin<Box<dyn Future<Output = ()>>>) {
+        let start = {
+            let mut state = outbox.borrow_mut();
+            state.queue.push_back(send);
+            !std::mem::replace(&mut state.running, true)
+        };
+        if start {
+            self.open.push(Box::pin(async move {
+                loop {
+                    let next = {
+                        let mut state = outbox.borrow_mut();
+                        let next = state.queue.pop_front();
+                        if next.is_none() {
+                            state.running = false;
+                        }
+                        next
+                    };
+                    match next {
+                        Some(send) => send.await,
+                        None => break,
+                    }
+                }
+            }));
+        }
     }
 
     /// Sends the signal `name` of `path` and `interface` on the connection, after the signals and replies made before.
@@ -567,15 +619,18 @@ impl Serve {
         };
         let connection = link.connection.clone();
         let (path, interface, name, args) = (path.to_string(), interface.to_string(), name.to_string(), args.to_vec());
-        self.open.push(Box::pin(async move {
-            let _ = if args.is_empty() {
-                connection.emit_signal(None::<&str>, path.as_str(), interface.as_str(), name.as_str(), &()).await
-            } else {
-                connection
-                    .emit_signal(None::<&str>, path.as_str(), interface.as_str(), name.as_str(), &Args(&args))
-                    .await
-            };
-        }));
+        self.in_order(
+            Rc::clone(&self.outbox),
+            Box::pin(async move {
+                let _ = if args.is_empty() {
+                    connection.emit_signal(None::<&str>, path.as_str(), interface.as_str(), name.as_str(), &()).await
+                } else {
+                    connection
+                        .emit_signal(None::<&str>, path.as_str(), interface.as_str(), name.as_str(), &Args(&args))
+                        .await
+                };
+            }),
+        );
     }
 
     /// Asks the bus for the name `name` without flags: the bus answers 1 (owned), 2 (queued) or 4 (already owned), and
@@ -586,28 +641,31 @@ impl Serve {
         };
         let (connection, generation) = (link.connection.clone(), link.generation);
         let inbox = Rc::clone(&self.inbox);
-        self.open.push(Box::pin(async move {
-            match call_bus(&connection, "RequestName", &(name.as_str(), 0u32)).await {
-                Ok(message) => {
-                    let code = match values_of(&message) {
-                        Ok(values) => match values.first() {
-                            Some(Value::UInt32(n)) => {
-                                u32::try_from(*n).map_err(|_| "the bus answered a number too large".to_string())
-                            }
-                            _ => Err("the bus answered no number".to_string()),
-                        },
-                        Err(why) => Err(why),
-                    };
-                    inbox.borrow_mut().push_back(Inbound::Name { generation, name, code });
+        self.in_order(
+            Rc::clone(&self.names),
+            Box::pin(async move {
+                match call_bus(&connection, "RequestName", &(name.as_str(), 0u32)).await {
+                    Ok(message) => {
+                        let code = match values_of(&message) {
+                            Ok(values) => match values.first() {
+                                Some(Value::UInt32(n)) => {
+                                    u32::try_from(*n).map_err(|_| "the bus answered a number too large".to_string())
+                                }
+                                _ => Err("the bus answered no number".to_string()),
+                            },
+                            Err(why) => Err(why),
+                        };
+                        inbox.borrow_mut().push_back(Inbound::Name { generation, name, code });
+                    }
+                    Err(error) if is_transport(&error) => inbox.borrow_mut().push_back(Inbound::Lost(generation)),
+                    Err(error) => {
+                        let reply = error_reply(error);
+                        let code = Err(format!("{}: {}", reply.name, reply.message));
+                        inbox.borrow_mut().push_back(Inbound::Name { generation, name, code });
+                    }
                 }
-                Err(error) if is_transport(&error) => inbox.borrow_mut().push_back(Inbound::Lost(generation)),
-                Err(error) => {
-                    let reply = error_reply(error);
-                    let code = Err(format!("{}: {}", reply.name, reply.message));
-                    inbox.borrow_mut().push_back(Inbound::Name { generation, name, code });
-                }
-            }
-        }));
+            }),
+        );
     }
 
     /// Gives the name `name` back to the bus (`ReleaseName`), or takes back its request while it is queued.
@@ -616,10 +674,13 @@ impl Serve {
             return;
         };
         let connection = link.connection.clone();
-        self.open.push(Box::pin(async move {
-            let body = name.as_str();
-            let _ = call_bus(&connection, "ReleaseName", &body).await;
-        }));
+        self.in_order(
+            Rc::clone(&self.names),
+            Box::pin(async move {
+                let body = name.as_str();
+                let _ = call_bus(&connection, "ReleaseName", &body).await;
+            }),
+        );
     }
 
     /// Does what the state of the bus asks: the calls go to the loop of their generation, the names are asked for and

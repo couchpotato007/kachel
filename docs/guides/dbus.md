@@ -2,7 +2,7 @@
 
 `kachel/dbus` calls methods of services on the session bus and the system bus, reads their properties and names as sources,
 and calls handlers for their signals (ADR 0102). A call is asynchronous: its callback runs later, as a handler, exactly once.
-Serving methods and sending signals come with the services of M13 that need them.
+The shell can also own a name and serve objects itself, so that other programs call it (see "Serving").
 
 ## Calling a method
 
@@ -115,6 +115,121 @@ allowed there (E0510).
 
 A source ends with the component or the `derived` value that reads it: when the last reader is gone, its match on the bus
 ends too.
+
+## Serving
+
+`dbus.own(name)` asks the session bus for a well-known name, and `dbus.serve(path, interface)` serves an interface at an
+object path, so that other programs can call its methods, read its properties and receive its signals. The handler of a
+method is a handler of the program: it runs in the order the calls arrive, and it may write state and make actions. Both
+are actions, called in `main`. `dbus.owns(name)` tells whether the shell owns the name now.
+
+```kachel check
+import "kachel/dbus"
+
+state count = 0
+
+-- Counts the calls. Each call sets the property `Count` and emits `Ticked`, then answers the new count.
+fn tick(call: dbus.Call): Result[[dbus.Value], dbus.Error]
+  count = count + 1
+  dbus.set_property("/org/example/Counter", "org.example.Counter", "Count", dbus.Int32(count))
+  dbus.emit("/org/example/Counter", "org.example.Counter", "Ticked", [dbus.Int32(count)])
+  print("count {count}")
+  Ok([dbus.Int32(count)])
+end
+
+pub fn main()
+  dbus.own("org.example.Counter")
+  dbus.serve("/org/example/Counter", {name = "org.example.Counter",
+    methods = [{name = "Tick", takes = [], gives = [("count", "i")], handle = tick}],
+    properties = [{name = "Count", value = dbus.Int32(0)}],
+    signals = [{name = "Ticked", args = [("count", "i")]}]})
+end
+```
+
+The example runs with the fake D-Bus. The clock ends the run after two seconds, and the fake makes the calls of other
+programs, here two `Tick` calls, a read and a `Set` of the property, and a call of a name that the shell does not own:
+
+```sh
+kachel run counter.kl --fake time=clock.json --fake dbus=dbus.json --fake-log log.txt
+```
+
+```json
+{"start": "2026-12-19T10:00:00Z", "until": "2026-12-19T10:00:02Z"}
+```
+
+```json
+{"services": {},
+ "events": [
+  {"after_ms": 100, "call": {"service": "org.example.Counter", "path": "/org/example/Counter", "interface": "org.example.Counter", "method": "Tick"}},
+  {"after_ms": 200, "call": {"service": "org.example.Counter", "path": "/org/example/Counter", "interface": "org.example.Counter", "method": "Tick"}},
+  {"after_ms": 300, "call": {"service": "org.example.Counter", "path": "/org/example/Counter", "interface": "org.freedesktop.DBus.Properties", "method": "Get", "args": [{"Str": "org.example.Counter"}, {"Str": "Count"}]}},
+  {"after_ms": 400, "call": {"service": "org.example.Counter", "path": "/org/example/Counter", "interface": "org.freedesktop.DBus.Properties", "method": "Set", "args": [{"Str": "org.example.Counter"}, {"Str": "Count"}, {"Variant": {"Int32": 9}}]}},
+  {"after_ms": 500, "call": {"service": "org.example.Counter", "path": "/org/example/Counter", "interface": "org.example.Counter", "method": "Nope"}},
+  {"after_ms": 600, "call": {"service": "org.example.Gone", "path": "/org/example/Counter", "interface": "org.example.Counter", "method": "Tick"}}
+ ]}
+```
+
+Its output and its fake log (`--fake-log`, one line for each thing the shell sends, in order):
+
+```output
+count 1
+count 2
+```
+
+```text
+{"DbusOwn":{"name":"org.example.Counter","state":"owned"}}
+{"DbusServe":{"path":"/org/example/Counter","interface":"org.example.Counter"}}
+{"DbusEmit":{"path":"/org/example/Counter","interface":"org.freedesktop.DBus.Properties","name":"PropertiesChanged","args":[{"Str":"org.example.Counter"},{"Dict":["s","v",[[{"Str":"Count"},{"Variant":{"Int32":1}}]]]},{"Array":["s",[]]}]}}
+{"DbusEmit":{"path":"/org/example/Counter","interface":"org.example.Counter","name":"Ticked","args":[{"Int32":1}]}}
+{"DbusReply":{"sender":":1.100","path":"/org/example/Counter","interface":"org.example.Counter","method":"Tick","values":[{"Int32":1}]}}
+{"DbusEmit":{"path":"/org/example/Counter","interface":"org.freedesktop.DBus.Properties","name":"PropertiesChanged","args":[{"Str":"org.example.Counter"},{"Dict":["s","v",[[{"Str":"Count"},{"Variant":{"Int32":2}}]]]},{"Array":["s",[]]}]}}
+{"DbusEmit":{"path":"/org/example/Counter","interface":"org.example.Counter","name":"Ticked","args":[{"Int32":2}]}}
+{"DbusReply":{"sender":":1.100","path":"/org/example/Counter","interface":"org.example.Counter","method":"Tick","values":[{"Int32":2}]}}
+{"DbusReply":{"sender":":1.100","path":"/org/example/Counter","interface":"org.freedesktop.DBus.Properties","method":"Get","values":[{"Variant":{"Int32":2}}]}}
+{"DbusReply":{"sender":":1.100","path":"/org/example/Counter","interface":"org.freedesktop.DBus.Properties","method":"Set","error":{"name":"org.freedesktop.DBus.Error.PropertyReadOnly","message":"the property `Count` of `org.example.Counter` is read-only"}}}
+{"DbusReply":{"sender":":1.100","path":"/org/example/Counter","interface":"org.example.Counter","method":"Nope","error":{"name":"org.freedesktop.DBus.Error.UnknownMethod","message":"`org.example.Counter` has no method `Nope`"}}}
+{"DbusReply":{"sender":":1.100","path":"/org/example/Counter","interface":"org.example.Counter","method":"Tick","error":{"name":"org.freedesktop.DBus.Error.ServiceUnknown","message":"the name `org.example.Gone` has no owner"}}}
+```
+
+The answer of a method is the return value of its handler: `Ok(values)` is the reply, with one value for each `gives`
+entry, and `Err({name, message})` is a D-Bus error with that name. An error without a name is
+`org.freedesktop.DBus.Error.Failed`. The caller gets the standard errors itself, without a handler: `UnknownObject` (no
+served object at the path), `UnknownInterface`, `UnknownMethod`, `InvalidArgs` (the arguments do not have the signature
+of `takes`; the message names both), `UnknownProperty`, `PropertyReadOnly` (any `Set`), and `InconsistentMessage` when
+the handler's values do not fit `gives`. A call without an interface finds the method by its name in the interfaces of
+the path, in the order they were served.
+
+A handler that panics is reported on stderr, its caller gets `Failed`, and the shell goes on with the next call. The run
+exits with 101 at its end, as after any panic.
+
+Other programs cannot set a property: the program sets it with `set_property`, and an equal value changes nothing. A new
+value is kept and `PropertiesChanged` is sent. `emit` sends a signal that the served interface declares, with arguments
+of the declared types. A `set_property` or an `emit` that does not fit, names what is not declared, or is at an object
+that is not served, is not sent and gives W0023, which names the path, the interface, the member and the reason.
+
+`serve` is all or nothing. A name, a path or a type that is not valid, or two methods with one name, gives W0021, and
+then the object is not served and what was served before at that path stays. W0021 also says when the name cannot be
+owned, and when there is no session bus. `own` of a name that another program owns is not refused: the shell waits in
+the queue of the bus and takes the name over when the other program lets go (W0022, once for each wait; `owns` is false
+until then). In the fake, `stop` of that program's service is the hand-over. A name that is wanted by a second run of
+the program waits in the same way: give the second run a name of its own, or wait on purpose.
+
+Without any code of the program, the shell answers `org.freedesktop.DBus.Introspectable.Introspect` (the XML of the
+served interfaces and of the standard ones, and of the objects below the path's parents),
+`org.freedesktop.DBus.Peer.Ping` and `GetMachineId`, and `org.freedesktop.DBus.Properties` `Get` and `GetAll`. Serving
+works on the session bus only.
+
+On a hot reload the names that the new program owns again are kept, and the others are released. A call that arrives
+during the reload is held and answered once, by the new program. The fake logs the names with `DbusOwn` (`owned` or
+`waiting`, again when a name is handed over), each served interface with `DbusServe` (once it is accepted), each answer
+with `DbusReply` (its sender, path, interface, method, and its values or its `error`), each signal and property change
+with `DbusEmit` (`PropertiesChanged` too), and each name that is released with `DbusRelease`.
+
+The fake's `"call"` event is a call of another program to the shell: `{"after_ms": N, "call": {service, path, method,
+...}}`, with `interface` and `args` optional and `sender` `:1.100` by default. The shell answers it when it owns
+`service`, and otherwise with `org.freedesktop.DBus.Error.ServiceUnknown`.
+
+<!-- C2: --serve -->
 
 ## Fakes and the real bus
 
