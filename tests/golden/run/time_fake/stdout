@@ -2,9 +2,15 @@ show: 2026-12-19T12:34:00Z
 format with names and zone: Saturday 19.12.2026 13:34:00 CET
 unknown format: <invalid format>
 format with milliseconds: 2026-12-19T13:34:00.000
+current: 2026-12-19T12:34:00Z
+plus: 13:34:01.500
+between: 1500ms
+between back: -1500ms
+plus in a binding: 13:34:01
 before the timer
 start: 13:34:00
 the 200 ms timer fired
+half a second: 500ms
 1: 13:34:01
 2: 13:34:02
 3: 13:34:03

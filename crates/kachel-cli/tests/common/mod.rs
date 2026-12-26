@@ -4,6 +4,9 @@
 /// The sway and nested-niri helpers (ADR 0032, #260).
 pub mod wayland;
 
+/// The private `dbus-daemon` of a test and the helpers beside it (ADR 0102, point 7).
+pub mod bus;
+
 /// The backends of the integration tests: the interpreter and the JIT (`--backend=NAME`).
 #[allow(dead_code)]
 pub const BACKENDS: [&str; 2] = ["interp", "jit"];

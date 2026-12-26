@@ -42,3 +42,35 @@ protocol that every shell would write again.
 - **The request.** It carries the seat and the serial of the last left press or key, and the surface of that press or key while a bar
   of the shell still has it. Headless answers `headless-token`. Each answer is one line of `--fake-log`, `{"ActivationToken":{"token":...}}`
   (`null` for none), in order, next to the actions of niri (ADR 0027).
+
+## Built (#267)
+- **The package** is `crates/kachel-std/kachel/notifications/notifications.kl` (about 600 lines, in Kachel on `kachel/dbus`, no native
+  code): `start`, `defaults`, the sources `shown`, `history` and `do_not_disturb`, and the actions `set_do_not_disturb`, `hold`,
+  `release`, `dismiss`, `dismiss_all` and `invoke`; `Verdict` (`Show`, `Keep`, `Drop`) is what a rule returns. The served interface
+  is the one of the specification 1.2, the same as `tests/golden/run/dbus_generated/xml/notifications.xml`. The version that
+  `GetServerInformation` gives is a constant (`0.1.0`): the package cannot read the version of the binary.
+- **Decisions of the design, as built.** The records are one list in a `state` (a notification, its flags, its time and its timer
+  number); no function is in the state. The handlers that `start` serves capture the options. A timer is `time.after` with the number
+  of its record: a timer that fires with another number does nothing. The history keeps the newest first; a shown notification is
+  never trimmed out of it, and at most 100 are shown.
+- **Tests.** The goldens `tests/golden/run/notifications_*` (contents, time, history, limit, rules, many actions, invoke) on both
+  backends, with the fake D-Bus and the fake clock; the signals and their order are read from the fake log. `tests/notifications.rs`
+  runs the package on a private bus with the real `notify-send` (fifteen tests: a plain, an action, a replaced, a critical, an
+  expiring, a held, a closed one, a dropped one, the introspection, hostile input, a thousand, 100,000 strings, two reloads). The
+  private bus helpers are shared through `tests/common/bus.rs` with `tests/dbus.rs`.
+- **Measured** (the real bus, the JIT, one run): a text of 1 MB, one call, 18 ms; a thousand notifications in a row, 0.69 s in all, the
+  slowest call 4 ms; 100,000 strings of actions in one call, 0.29 s.
+- **What could not be written well in Kachel.**
+  - `kachel/dbus` read a long list in quadratic time; `dbus.as_list` is the fix for the reading of a list of strings (the action list
+    of 100,000 strings is answered in 0.29 s now).
+  - A history of 10,000 costs quadratic time on arrival: 35 s for 10,000 arrivals in the JIT, the default is 100. `place` and `trim`
+    scan the whole list on each arrival. The default of 100 does not show it; no fix is made here.
+  - `key` and `end` are reserved words, so the action field is `name`, not `key`.
+  - Timers cannot be cancelled, so each one carries a number and does nothing when its number is no longer the record's.
+  - A loop that passes its array to a function copies the array on each call.
+- **Not done (open).** Pictures (`image-data`, `icon_data`) are ignored until #268. The activation token is not seen on the real bus:
+  the tests run without a compositor, so the action goes out without one; the token and its order (`ActivationToken` before
+  `ActionInvoked`) are proven in the headless golden only (`inspect/notifications_invoke`, the answer `headless-token`). A reload
+  whose time passes during the reload is not proven on the real bus (no test can hold the reload that long), and no golden
+  covers it either. The reasons of the signals (1, 2, 3) are read from the fake log, not from `notify-send`, which
+  shows only the action key and the end of its wait.

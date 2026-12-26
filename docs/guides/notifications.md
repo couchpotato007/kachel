@@ -1,0 +1,122 @@
+# Notifications
+
+`kachel/notifications` is the notification service of the shell. It owns `org.freedesktop.Notifications`, keeps the
+notifications on the screen and in the history, lets them expire, and tells the sender when one closes and which action
+the user chose (ADR 0103). It draws nothing: a toast is program code that reads `shown()` and draws it.
+
+## Starting the service
+
+`start(options)` is an action: call it in `main`. It owns the name, serves the interface, and runs again on a hot
+reload, keeping the notifications. `defaults()` gives the options that most programs want:
+
+- `time`: the time of a notification that asks for none (5 s);
+- `critical_time`: the time of a critical one (0 ms, which means it stays until it is closed);
+- `history`: how many notifications the history keeps (100); a shown one is always in it;
+- `rule`: a function of the notification and the time it asked for. It returns a `Verdict`: `Show(time)` shows it for
+  that time (`Show(0ms)` keeps it on the screen), `Keep` puts it in the history only, `Drop` leaves it nowhere and tells
+  the sender that it closed.
+
+A rule may change the options of one notification: `Show(1s)` gives it one second whatever it asked for.
+
+## A list of toasts
+
+This program shows the notifications of every app on one window, and keeps the messages of the mail app in the history
+only. Hovering a toast holds its time, a click on it chooses its default action, and its close text dismisses it.
+
+```kachel check
+import "kachel/notifications"
+import "kachel/shell"
+
+-- The mail app keeps its messages in the history; every other notification is shown for the time it asked for.
+fn rule(n: notifications.Notification, asked: Duration): notifications.Verdict
+  if n.app == "mail" then notifications.Keep else notifications.Show(asked) end
+end
+
+-- One toast: its title and text, a text for each action, and one that closes it. Hovering holds its time; leaving releases it.
+fn toast(n: notifications.Notification): Element
+  Column { gap = 4px, padding = 8px, paint = [Fill(#1e293bf0)],
+    on_hover = fn(h) if h then notifications.hold(n.id) else notifications.release(n.id) end end,
+    on_click = fn() if n.has_default then notifications.invoke(n.id, "default") end end,
+    Text { text = n.title },
+    Text { text = n.text },
+    Row { gap = 4px,
+      for a in n.actions key a.name do
+        Text { text = a.label, on_click = fn() notifications.invoke(n.id, a.name) end },
+      end,
+      Text { text = "close", on_click = fn() notifications.dismiss(n.id) end },
+    },
+  }
+end
+
+component Toasts()
+  Column { gap = 6px,
+    for n in notifications.shown() key n.id do
+      toast(n),
+    end,
+  }
+end
+
+pub fn main()
+  notifications.start({time = 5s, critical_time = 0ms, history = 100, rule = rule})
+  shell.window(Toasts {})
+end
+```
+
+The list of toasts is the program's own drawing: `shown()` gives the notifications on the screen, oldest first. The key
+`n.id` keeps the toast of a notification when another one comes or goes.
+
+## Actions, the default and the activation token
+
+A notification's actions are in `n.actions`, each with the `name` the program sends and the `label` of its button. The
+default action, the click on the toast itself, is not in that list: `n.has_default` says that there is one, and it is
+chosen with the name `default`.
+
+`invoke(id, name)` is the user's choice. The service asks the compositor for an activation token first (ADR 0103,
+point 5), and then sends the sender the token and the action, in this order. A notification that is not `resident` is
+closed after it, as `dismiss` closes it. A name that the notification does not have does nothing.
+
+## Holding and releasing
+
+`hold(id)` stops the time of a notification: it stays on the screen until `release(id)`, which gives it the time that
+was left. Holding one that stays forever does nothing. A held notification stays held across a hot reload, and its time
+goes on after the reload with what was left.
+
+## Closing
+
+- `dismiss(id)`: the user closes it. It leaves the screen and the history, and the sender is told (reason 2).
+- `dismiss_all()`: the same for every notification on the screen and in the history.
+- A notification whose time is over leaves the screen and stays in the history, and the sender is told (reason 1).
+  A transient one (hint `transient`) leaves the history too.
+- The sender may close its own notification with `CloseNotification`: it leaves the screen and the history, and the
+  sender is told (reason 3). This is the only way a notification leaves the history by the sender's hand.
+
+## Do not disturb
+
+`set_do_not_disturb(on)` sends the new notifications that the rule would show to the history only, except critical
+ones. Turning it on does not take away what is shown, and turning it off shows nothing old. `do_not_disturb()` tells the
+state.
+
+## What the service receives
+
+The contents are cut to these lengths, in characters, before anything else is done: the app name 200, the title 500,
+the text 4000, the icon name or path 4096, an action label 200 and an action name 1000. There are at most 20 actions, and
+a list of actions reads at most 200 strings. The names of
+the actions are unique: a name that comes twice counts once. Line breaks in the title, the app name and the labels become spaces.
+
+The text may carry the markup of the specification: `b`, `i`, `u`, `a`, `img`, `span` and `br` are removed (`br` becomes a
+line break), and the four entities `&lt; &gt; &quot; &apos;` and `&#39; &#34;` are decoded, `&amp;` last. Any other `<`
+stays as it is. The title has no markup by the specification. Pictures (`image-data`) are not read yet (ADR 0106, #268);
+the icon is the hint `image-path` or `image_path`, else the program's icon name. A hint of the wrong type is as if it
+were not there.
+
+## What is broadcast
+
+The service's answers reach the sender, but its signals are sent on the session bus: `NotificationClosed`,
+`ActivationToken` and `ActionInvoked` go to every program that listens on the bus, not only to the sender. The
+activation token is among them, so any program on the session can read it and ask the compositor to raise a window with
+it. The token of a notification comes before its `ActionInvoked`. The signals carry the ids, the reasons, the action keys
+and the token, but not the title, the text or the icon of a notification.
+
+## What is not in it yet
+
+No answer field, no sounds, and no pictures from pixels (#268). The history is kept in memory only; a restart forgets it.

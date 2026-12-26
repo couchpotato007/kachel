@@ -1,0 +1,30 @@
+$ advance 1000ms
+advanced 1000
+$ inspect --socket {socket} pointer surface=bar-HEADLESS-1 x=40 y=30 action=move
+{"hovered":["0","0/0","0/0/0","0/0/0/0"],"pressed":null,"clicked":null}
+$ inspect --socket {socket} pointer surface=bar-HEADLESS-1 action=down
+{"hovered":["0","0/0","0/0/0","0/0/0/0"],"pressed":"0/0/0/0","clicked":null}
+$ inspect --socket {socket} pointer surface=bar-HEADLESS-1 action=up
+{"hovered":["0","0/0","0/0/0","0/0/0/0"],"pressed":null,"clicked":"0/0/0/0"}
+$ advance 0ms
+advanced 0
+$ inspect --socket {socket} pointer surface=bar-HEADLESS-1 x=40 y=90 action=move
+{"hovered":["0","0/0","0/0/1","0/0/1/0"],"pressed":null,"clicked":null}
+$ inspect --socket {socket} pointer surface=bar-HEADLESS-1 action=down
+{"hovered":["0","0/0","0/0/1","0/0/1/0"],"pressed":"0/0/1/0","clicked":null}
+$ inspect --socket {socket} pointer surface=bar-HEADLESS-1 action=up
+{"hovered":["0","0/0","0/0/1","0/0/1/0"],"pressed":null,"clicked":"0/0/1/0"}
+$ advance 0ms
+advanced 0
+$ inspect --socket {socket} pointer surface=bar-HEADLESS-1 x=40 y=150 action=move
+{"hovered":["0","0/0","0/0/2","0/0/2/0","0/0/2/0/0"],"pressed":null,"clicked":null}
+$ inspect --socket {socket} pointer surface=bar-HEADLESS-1 action=down
+{"hovered":["0","0/0","0/0/2","0/0/2/0","0/0/2/0/0"],"pressed":"0/0/2/0","clicked":null}
+$ inspect --socket {socket} pointer surface=bar-HEADLESS-1 action=up
+{"hovered":["0","0/0","0/0/2","0/0/2/0","0/0/2/0/0"],"pressed":null,"clicked":"0/0/2/0"}
+$ advance 0ms
+advanced 0
+$ inspect --socket {socket} --json fake.log service=dbus
+[{"DbusOwn":{"name":"org.freedesktop.Notifications","state":"owned"}},{"DbusServe":{"path":"/org/freedesktop/Notifications","interface":"org.freedesktop.Notifications"}},{"DbusReply":{"sender":":1.100","path":"/org/freedesktop/Notifications","interface":"org.freedesktop.Notifications","method":"Notify","values":[{"UInt32":1}]}},{"DbusReply":{"sender":":1.100","path":"/org/freedesktop/Notifications","interface":"org.freedesktop.Notifications","method":"Notify","values":[{"UInt32":2}]}},{"DbusReply":{"sender":":1.100","path":"/org/freedesktop/Notifications","interface":"org.freedesktop.Notifications","method":"Notify","values":[{"UInt32":3}]}},{"DbusEmit":{"path":"/org/freedesktop/Notifications","interface":"org.freedesktop.Notifications","name":"NotificationClosed","args":[{"UInt32":3},{"UInt32":1}]}},{"DbusEmit":{"path":"/org/freedesktop/Notifications","interface":"org.freedesktop.Notifications","name":"ActivationToken","args":[{"UInt32":1},{"Str":"headless-token"}]}},{"DbusEmit":{"path":"/org/freedesktop/Notifications","interface":"org.freedesktop.Notifications","name":"ActionInvoked","args":[{"UInt32":1},{"Str":"reply"}]}},{"DbusEmit":{"path":"/org/freedesktop/Notifications","interface":"org.freedesktop.Notifications","name":"NotificationClosed","args":[{"UInt32":1},{"UInt32":2}]}},{"DbusEmit":{"path":"/org/freedesktop/Notifications","interface":"org.freedesktop.Notifications","name":"ActivationToken","args":[{"UInt32":2},{"Str":"headless-token"}]}},{"DbusEmit":{"path":"/org/freedesktop/Notifications","interface":"org.freedesktop.Notifications","name":"ActionInvoked","args":[{"UInt32":2},{"Str":"reply"}]}},{"DbusEmit":{"path":"/org/freedesktop/Notifications","interface":"org.freedesktop.Notifications","name":"ActivationToken","args":[{"UInt32":3},{"Str":"headless-token"}]}},{"DbusEmit":{"path":"/org/freedesktop/Notifications","interface":"org.freedesktop.Notifications","name":"ActionInvoked","args":[{"UInt32":3},{"Str":"reply"}]}}]
+$ inspect --socket {socket} --json fake.log service=niri
+[{"ActivationToken":{"token":"headless-token"}},{"ActivationToken":{"token":"headless-token"}},{"ActivationToken":{"token":"headless-token"}}]

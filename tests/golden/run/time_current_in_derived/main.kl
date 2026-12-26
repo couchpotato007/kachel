@@ -1,0 +1,13 @@
+-- A `derived` value cannot read the clock of an action: `time.current` is refused at run time (E0510). The trace names
+-- the function and the derived value; the time is not read.
+import "std/time"
+
+derived started = stamp()
+
+fn stamp(): string
+  show(time.current())
+end
+
+pub fn main()
+  print(started)
+end

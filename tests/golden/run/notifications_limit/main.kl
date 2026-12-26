@@ -1,0 +1,32 @@
+-- The limit of the history (#267, rule 8), transient notifications (rule 5), closing by the program and by the user
+-- (rule 6): with a history of two, a notification that is shown is kept, an expired one is removed when the history
+-- is over its limit. The output shows what is shown and kept at each dump; the signals are in the fake log.
+import "kachel/notifications"
+import "kachel/shell"
+import "std/array"
+import "std/str"
+import "std/time"
+
+fn ids(list: [notifications.Notification]): string
+  str.join(array.map(list, fn(n) "{n.id}" end), ",")
+end
+
+fn dump(label: string)
+  print("t={label} shown: {ids(notifications.shown())}")
+  print("t={label} history: {ids(notifications.history())}")
+end
+
+pub fn main()
+  -- A bar keeps the headless run alive for the inspector; its text is not part of the log.
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 30px}, Column {Text {id = "bar", text = "bar"}})
+  notifications.start({time = 5s, critical_time = 0ms, history = 2, rule = fn(n, t) notifications.Show(t) end})
+  time.after(350ms, fn() dump("350") end)
+  time.after(1000ms, fn() dump("1000") end)
+  time.after(1700ms, fn() dump("1700") end)
+  time.after(2000ms, fn() notifications.dismiss(1) end)
+  time.after(2050ms, fn() dump("2050") end)
+  time.after(2250ms, fn() dump("2250") end)
+  time.after(2800ms, fn() dump("2800") end)
+  time.after(3000ms, fn() notifications.dismiss_all() end)
+  time.after(3500ms, fn() dump("3500") end)
+end

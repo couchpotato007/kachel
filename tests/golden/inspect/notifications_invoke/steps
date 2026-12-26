@@ -1,0 +1,17 @@
+# Advance: the notifications come in, and `three` (500 ms) has expired at 800 ms. Then each box is clicked (move, down,
+# up), and the answers of the compositor and the signals are read from the fake logs.
+advance: advance 1000ms
+one_move: inspect --socket {socket} pointer surface=bar-HEADLESS-1 x=40 y=30 action=move
+one_down: inspect --socket {socket} pointer surface=bar-HEADLESS-1 action=down
+one_up: inspect --socket {socket} pointer surface=bar-HEADLESS-1 action=up
+one_settle: advance 0ms
+two_move: inspect --socket {socket} pointer surface=bar-HEADLESS-1 x=40 y=90 action=move
+two_down: inspect --socket {socket} pointer surface=bar-HEADLESS-1 action=down
+two_up: inspect --socket {socket} pointer surface=bar-HEADLESS-1 action=up
+two_settle: advance 0ms
+three_move: inspect --socket {socket} pointer surface=bar-HEADLESS-1 x=40 y=150 action=move
+three_down: inspect --socket {socket} pointer surface=bar-HEADLESS-1 action=down
+three_up: inspect --socket {socket} pointer surface=bar-HEADLESS-1 action=up
+three_settle: advance 0ms
+log: inspect --socket {socket} --json fake.log service=dbus
+tokens: inspect --socket {socket} --json fake.log service=niri

@@ -571,6 +571,8 @@ ADR 0102 to 0106, with the details in each; spec issue #259.
   dbus --serve`, which makes the serving side of a package (ADR 0102, "Built (#265)").
 - **Notifications (ADR 0103).** `kachel/notifications` does the protocol, expiry, history and "do not disturb". A click hands an activation
   token to the program; `shell.activation_token` gives that token to a click's handler, and niri 26.04 accepts it (ADR 0103, "The check").
+  Built in #267: `kachel/notifications` serves the interface, keeps the notifications and the history, and sends the signals; its
+  goldens, the tests on a private bus with `notify-send` and the guide `notifications` are in place (ADR 0103, "Built (#267)").
 - **Media (ADR 0104).** `kachel/media` lists the players and names the current one, with values, actions and the cover.
 - **Tray (ADR 0105).** `kachel/tray` gives the items and their menus as data.
 - **Icons (ADR 0106).** `kachel/icons` finds the file of an icon name by the freedesktop rules, in the theme of the GTK

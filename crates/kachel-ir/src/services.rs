@@ -62,8 +62,8 @@ pub(crate) struct Source {
     pub(crate) niri: Option<NiriOp>,
 }
 
-/// The operations of `std/time` (ADR 0025). `now` is a source: reading it is a tracked read of its cell. `after` is an
-/// action, which a binding may not run (E0510).
+/// The operations of `std/time` (ADR 0025, ADR 0107). `now` is a source: reading it is a tracked read of its
+/// cell. `after` is an action, and `current` a clock of actions; a binding may run neither (E0510).
 pub fn time_op<H: ServiceHost>(
     h: &mut H,
     caller: Caller<'_>,
@@ -73,6 +73,14 @@ pub fn time_op<H: ServiceHost>(
 ) -> Result<Owned, Panic> {
     match op {
         TimeOp::Format => unreachable!("kachel-rt runs time.format"),
+        TimeOp::Between | TimeOp::Plus => unreachable!("kachel-rt runs time.between and time.plus"),
+        TimeOp::Current => {
+            if let Some(panic) = action_in_computation(caller, "time.current", span) {
+                return Err(panic);
+            }
+            let now = h.state().sched.borrow().now_ms();
+            Ok(word_of(Ty::Time, now as u64))
+        }
         TimeOp::Now => {
             let interval = args[0].words()[0] as i64;
             if interval <= 0 {

@@ -1,0 +1,5 @@
+# The clock runs to its end; then the fake log of the D-Bus fake (the calls, their answers and the signals), and the
+# output of the shell, its dumps as entries.
+advance: advance 5s
+log: inspect --socket {socket} --json fake.log service=dbus
+shell_logs: inspect --socket {socket} --json logs

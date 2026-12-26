@@ -1,0 +1,25 @@
+-- A history of 0 (#267, rule 8 and the order of the signals): a notification that is kept is not in the history, so it
+-- is removed at once, and the sender is told that it closed only after its `Notify` is answered. The same for a dropped
+-- one. A shown one stays on the screen, whatever the history. The fake log shows the order of the answers and signals.
+import "kachel/notifications"
+import "kachel/shell"
+import "std/time"
+
+pub fn main()
+  -- A bar keeps the headless run alive for the inspector; its text is not part of the log.
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 30px}, Column {Text {id = "bar", text = "bar"}})
+  notifications.start({time = 5s, critical_time = 0ms, history = 0, rule = decide})
+  time.after(1000ms, fn()
+    print("shown {len(notifications.shown())} history {len(notifications.history())}")
+  end)
+end
+
+fn decide(n: notifications.Notification, asked: Duration): notifications.Verdict
+  if n.title == "keep" then
+    notifications.Keep
+  elseif n.title == "drop" then
+    notifications.Drop
+  else
+    notifications.Show(asked)
+  end
+end

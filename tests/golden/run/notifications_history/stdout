@@ -1,0 +1,4 @@
+$ advance 3s
+advanced 3000
+$ inspect --socket {socket} --json logs
+{"entries":[{"seq":1,"time":1797674402000,"stream":"out","text":"before: shown 0 history 1000"},{"seq":2,"time":1797674402000,"stream":"out","text":"after: shown 0 history 0"}],"next":2}

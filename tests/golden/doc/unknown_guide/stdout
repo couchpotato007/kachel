@@ -1,2 +1,2 @@
 motions:1:1: error[E0031]: no such guide for kachel doc
-  note: the guides are: styles, theming, monitors, motion, surfaces, services, dbus, icons, inspector, tools, vectors, editor
+  note: the guides are: styles, theming, monitors, motion, surfaces, services, dbus, icons, notifications, inspector, tools, vectors, editor
