@@ -104,6 +104,6 @@ size.
 - An entry costs about 0.05 MB.
 
 Proposal: M12 stays with building all children. The lists of M12 (pictures, settings) have far fewer entries. When a
-list of many hundred entries comes (the launcher of M13), first profile the frame that only scrolls and make its cost
+list of many hundred entries comes (the launcher of M14), first profile the frame that only scrolls and make its cost
 follow the visible part; that needs no change of the language. Building only the visible children comes after that, and
 only if building or memory is then the problem.

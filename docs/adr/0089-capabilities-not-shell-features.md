@@ -1,6 +1,7 @@
 # 0089: Kachel ships capabilities, not finished shell features
 
-Date: 2026-12-24 · Status: accepted (decided by the user in the M10 grilling session)
+Date: 2026-12-24 · Status: accepted (decided by the user in the M10 grilling session). Amended on 2026-12-26 by
+the user in the M13 grilling session ("Amended for M13"): point 1 was too strict.
 
 ## Context
 M10 was planned as "Theming": palettes from the wallpaper as a reactive source, and theme templates. The first draft had a theme
@@ -12,6 +13,17 @@ cross-fade: Quickshell and AGS do not ship such things either, and what matters 
 2. **Where a program cannot write it, the missing capability is added in its general form**, not as the feature that needed it.
 3. **Built in is what the language cannot reach or do well:** connections to the system (ADR 0008), decoding, GPU work, heavy computation.
 4. **The examples are the proof.** A milestone's demo is written in Kachel alone; what it had to work around is a finding.
+
+## Amended for M13
+Kachel comes with sane defaults, as Odin does with its `core` and `vendor` packages. That a program *could* write something in Kachel is
+no longer a reason to leave it out. The line is now:
+- **Built in is what almost every shell needs and almost every shell does the same way:** connections, protocols and their logic, with
+  defaults that a program can change. Examples: `kachel/notifications`, `kachel/media`, `kachel/tray`, `kachel/icons`. They are written in
+  Kachel where that is possible, so that they can be read and copied.
+- **Not built in is what is seen or is a matter of taste:** finished toasts, a tray widget, themes, animations, layouts. The examples show
+  them.
+
+Points 2 to 4 stay as they are.
 
 ## Consequences
 - The theme service became package state (ADR 0090), the remembered choice became `std/fs` (ADR 0093).

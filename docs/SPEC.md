@@ -558,6 +558,21 @@ ADR 0099 to 0101, with the details in each; spec issue #246.
   and replies `clicked` when Enter or Space clicked; the scene lists `focused` under `modifiers`.
 - Every part works headless and through the inspector.
 
+### 10.13 D-Bus and the services on it (normative for M13)
+ADR 0102 to 0106, with the details in each; spec issue #259.
+
+- **D-Bus (ADR 0102).** `kachel/dbus` calls methods, reads properties and signals as sources, owns names, answers methods and sends signals.
+  A command makes a `.kl` file from introspection XML. A served method returns its answer. Open types are the enum `dbus.Value`. The system
+  bus is for clients only. A taken name is waited for, not taken away.
+- **Notifications (ADR 0103).** `kachel/notifications` does the protocol, expiry, history and "do not disturb". A click hands an activation
+  token to the program.
+- **Media (ADR 0104).** `kachel/media` lists the players and names the current one, with values, actions and the cover.
+- **Tray (ADR 0105).** `kachel/tray` gives the items and their menus as data.
+- **Icons (ADR 0106).** `kachel/icons` finds the file of an icon name; `Image` also takes pixels that a service received.
+- The services are written in Kachel where possible and contain nothing that is seen (ADR 0089). `examples/bar` shows it.
+- **Acceptance.** Tickets are accepted in the container: by goldens with fakes, against a private bus, and in a niri that runs nested in a
+  headless sway. The user checks once, at the end, what needs a real GPU and real programs.
+
 ## 11. Tooling and agent interfaces
 
 ADR 0010. Every command writes JSON to stdout with `--json` and human-readable text otherwise.
@@ -756,8 +771,9 @@ stale tree is refused (ideas from the rune framework, `.scratch/recherche.md`). 
 | M10 | Theming | package state (ADR 0090), background surfaces, JPEG and WebP (ADR 0091), `kachel/material` and `std/color` (ADR 0092), `std/fs` (ADR 0093); in `examples/bar` the user picks a wallpaper or Catppuccin and light or dark, the shell glides to the new colors and remembers the choice, all in Kachel code |
 | M11 | Monitor management | `niri.monitors` and its action (ADR 0094), files that niri includes (ADR 0095), `on_drag` (ADR 0096), a reload of `examples/bar` under 100 ms (#233); in `examples/bar` the user arranges monitors with the mouse, an unconfirmed change goes back, a known set of monitors gets its arrangement back, and niri's border colors follow the theme, all in Kachel code |
 | M12 | Windows | ordinary windows (ADR 0099), `Scroll` (ADR 0100), `TextField`, focus by Tab and the text clipboard (ADR 0101); in `examples/bar` the monitor editor is a window that outlives an unplugged monitor, and the wallpaper picker is a window with a search field and a scrolling list; with its windows closed the bar costs no more than before |
-| M13 | Daily shell | notifications, launcher, OSD, audio and media, tray, clipboard history, D-Bus generation |
-| M14 | Complete shell | lock screen, settings UI, control center (network, bluetooth, power), plugins |
+| M13 | D-Bus | `kachel/dbus` as client and server with generated types (ADR 0102), notifications (ADR 0103), media players (ADR 0104), the tray with menus (ADR 0105), icon names and pictures from pixels (ADR 0106); in `examples/bar` toasts, a history, the tray and the current title; accepted in the container against a real bus and a nested niri, then once by the user |
+| M14 | Launcher and audio | launcher with `.desktop` files, PipeWire, OSD, clipboard history |
+| M15 | Complete shell | lock screen, settings UI, control center (network, bluetooth, power), plugins |
 
 The order was reviewed with the user after M2 (2026-12-19); M4 of the first plan was split into M4 and M5. Before M5
 (2026-12-21) `serve`, the LSP and theming from the wallpaper moved out of M5 into a new M6; later milestones moved by one.
@@ -767,6 +783,7 @@ later milestones moved by one. Before M9 (2026-12-23) "Editor and theming" was s
 `kachel serve` was dropped (ADR 0086). In the M10 session (2026-12-24) the theme templates were dropped (ADR 0089).
 In the M12 session (2026-12-25) "Windows" became M12, and "Daily shell" and "Complete shell" moved by one; isolated parts left the plan
 (ADR 0099, section 14).
+In the M13 session (2026-12-26) "Daily shell" was split into M13 "D-Bus" and M14 "Launcher and audio"; "Complete shell" became M15.
 
 ## 14. Open questions
 - A built-in display that was turned off at the dock stays dark when the dock is taken away while the shell does not run (M11, ADR 0095).

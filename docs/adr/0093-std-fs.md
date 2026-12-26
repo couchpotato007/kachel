@@ -13,7 +13,7 @@ ordinary needs of a shell. With an asynchronous read alone, a shell would show w
 3. **Write** a text file: an action that never leaves half a file.
 4. **List** a directory: a source.
 5. **The usual directories** of the user (state, config, cache, home) can be asked for.
-6. **Settings are not part of this.** A program combines `std/fs` and `std/json`. Settings as TOML stay in M13.
+6. **Settings are not part of this.** A program combines `std/fs` and `std/json`. Settings as TOML stay in "Complete shell" (M15 since 2026-12-26).
 
 ## Details (proposed by Claude, accepted by the user)
 - A direct read has a size limit (1 MiB) and is refused while a binding or `derived` value is computed; there the watch is right.

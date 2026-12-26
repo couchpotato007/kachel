@@ -1,6 +1,6 @@
 # Status
 
-Last update: 2026-12-25
+Last update: 2026-12-26
 
 ## Where we are
 M1 to M6 are done and merged into `main` (M6 "Look and motion", #130, PR #148). The test overhaul (#150, tickets
@@ -220,7 +220,17 @@ Rust tests `the_picker_follows_its_directory`, `the_picker_without_a_background_
 "Measured in #257"): with the windows closed the runtime needs what it needed at the end of M11; a usual reload of `examples/bar` takes 74 to 78 ms.
 Fixed: a paste ends after 10,000 characters, a bar of a `Scroll` that is dragged while its box is empty, outdated explain
 texts and guides. M12 was
-accepted by the user on niri on 2026-12-25. Next: M13 "Daily shell" (SPEC 13), not specified yet.
+accepted by the user on niri on 2026-12-25. Next: M13 "D-Bus".
+
+## M13 specified
+M13 "D-Bus" was settled with the user in a grilling session (2026-12-26), spec issue #259. "Daily shell" was split: M13 has D-Bus,
+notifications, media players and the tray; M14 "Launcher and audio" has the launcher, PipeWire, the OSD and the clipboard history; "Complete
+shell" is now M15 (SPEC 13). Decisions: D-Bus as client and server in the language (ADR 0102), notifications (ADR 0103), media (ADR 0104),
+the tray with menus (ADR 0105), icon names and pictures from pixels (ADR 0106), and a wider line for what is built in (ADR 0089 "Amended for
+M13"). The "Details" of ADR 0102 to 0106 are proposed by Claude, for review. The tickets are accepted in the container, without the user's
+machine; the user checks once at the end. Tried on 2026-12-26: niri 26.04 runs in the container, nested in a headless sway with Mesa's
+software EGL, and answers `niri msg` and `grim`; Kachel, input and other programs in it are not tried yet. Tickets #260-#275
+(M13-01 to M13-16, milestone M13, native "blocked by" dependencies), integration branch `m13-d-bus`, strictly one after another. Next: #260.
 
 ## M1 and M2 done
 M2 "First bar" (spec issue #16, tickets #17–#32) is done and merged into `main` (PR #33, integration branch `m2-first-bar`;

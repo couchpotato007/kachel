@@ -42,6 +42,8 @@
 - **Motion**: how a shown value glides to a new target, a spring or a curve with a duration, written after the value with `~`.
 - **Nine slices**: stretching an image so that its corners keep their size, its edges stretch along one axis and its middle along
   both; asked for with `slice`.
+- **Notification**: a message that another program hands to the shell, with a title and possibly a text, a picture, an urgency and
+  actions. Not a *toast*, which is how a shell shows one for a short time.
 - **Oracle**: the interpreter in its role as the reference that the JIT's results are compared against.
 - **Output**: the area of the desktop that an active monitor shows, with a position, a size and a scale; bars and backgrounds belong to one.
   A monitor that is turned off has no output.
@@ -88,6 +90,9 @@
   fake, recordable.
 - **State**: a reactive mutable cell owned by a scope.
 - **Surface**: a Wayland surface of the shell (layer-shell bar or panel, popup, window, session-lock surface).
+- **Toast**: the short-lived display of a *notification* on the screen. When it goes, the notification may stay in the history.
+- **Tray**: the icons that running programs offer to the shell, each with its clicks, its tooltip and often a menu. Not the part of a bar
+  that shows them.
 - **TextField**: one line of text the user edits. Its text is the program's (`text`, `on_change`); its cursor and offset are the render side's (ADR 0101).
 - **Theme**: the colors a shell shows at a time, named by their use; written by the program, not a part of Kachel. Not a "palette", which
   is a collection of colors without a use.
