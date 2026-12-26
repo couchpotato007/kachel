@@ -1,6 +1,9 @@
 //! What the integration tests share: the backends a test runs on (ADR 0049). Every test that runs a shell or a session runs
 //! on each of them, and both must give the same result.
 
+/// The sway and nested-niri helpers (ADR 0032, #260).
+pub mod wayland;
+
 /// The backends of the integration tests: the interpreter and the JIT (`--backend=NAME`).
 #[allow(dead_code)]
 pub const BACKENDS: [&str; 2] = ["interp", "jit"];

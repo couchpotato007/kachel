@@ -753,14 +753,17 @@ impl RenderTree {
         }
     }
 
-    /// The program answered the last edit of the `TextField` `ident`: its text is the one of the newest tree (ADR 0101,
-    /// point 5). The newest tree is the one committed and not drawn yet, else the one not shown, else the one drawn.
-    pub(crate) fn answer_field(&mut self, ident: &str) {
+    /// The text that the program gave the `TextField` `ident` in the newest tree (ADR 0101, point 5): the tree
+    /// committed and not drawn yet, else the one not shown, else the one drawn. None when no such tree holds the field.
+    pub(crate) fn program_text(&self, ident: &str) -> Option<String> {
         let newest = self.received.as_ref().or(self.unshown.as_ref()).or(self.root.as_ref());
-        let Some(text) = newest.and_then(|node| text_of(node, ident)) else {
-            return;
-        };
-        if self.fields.get_mut(ident).map(|field| field.answer(&text)).is_some() {
+        newest.and_then(|node| text_of(node, ident))
+    }
+
+    /// The program answered the last edit of the `TextField` `ident` with `text` (ADR 0101, point 5): the field shows
+    /// that text, whatever the program did with the edit.
+    pub(crate) fn answer_field(&mut self, ident: &str, text: &str) {
+        if self.fields.get_mut(ident).map(|field| field.answer(text)).is_some() {
             self.mark_stale();
         }
     }
@@ -1867,7 +1870,8 @@ mod text_field_state_tests {
             children: Vec::new(),
         };
         tree.receive(handed);
-        tree.answer_field("f");
+        let text = tree.program_text("f").expect("the newest tree holds the field");
+        tree.answer_field("f", &text);
         let kept = tree.field("f").expect("the field");
         assert_eq!((&*kept.text, kept.cursor, kept.pending), ("abc", 3, false));
     }

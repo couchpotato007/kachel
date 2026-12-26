@@ -609,7 +609,7 @@ impl<B: SurfaceBackend> RenderSide<B> {
             };
             match key.default {
                 // Whatever the program did with the edit, the field now shows the program's text (ADR 0101, point 5).
-                DefaultKey::Field(ident) => self.open[index].view.answer_field(&ident),
+                DefaultKey::Field(ident) => self.answer_field(index, &ident),
                 _ if !commit.untaken.contains(&key.number) => {}
                 DefaultKey::Tab { back } => {
                     self.step_focus(index, back);
@@ -622,6 +622,21 @@ impl<B: SurfaceBackend> RenderSide<B> {
                 }
             }
             self.replay_waiting(index);
+        }
+    }
+
+    /// Shows the text that the program gave the `TextField` `ident` of the open surface at `index` (ADR 0101, point 5,
+    /// #260). The text comes from the newest tree of the host of the surface: the open surface of the same bar that is
+    /// no child. A child (window, panel, popup) gets its nodes later than its host, in `sync_popups`, so its own tree
+    /// may be stale. A field that the host's tree does not hold is looked up in the tree of the surface itself.
+    fn answer_field(&mut self, index: usize, ident: &str) {
+        let bar = self.open[index].bar;
+        let host = self.open.iter().position(|open| open.bar == bar && open.kind.child().is_none());
+        let text = host
+            .and_then(|host| self.open[host].view.program_text(ident))
+            .or_else(|| self.open[index].view.program_text(ident));
+        if let Some(text) = text {
+            self.open[index].view.answer_field(ident, &text);
         }
     }
 

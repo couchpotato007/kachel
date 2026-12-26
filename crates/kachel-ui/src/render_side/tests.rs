@@ -2849,7 +2849,12 @@ fn turn<B: SurfaceBackend>(shell: &mut Shell<'_, '_, B>) {
 
 /// A key press of the keyboard focus of the first surface of the shell, through the render side (`key_event`).
 fn press_key(shell: &mut Shell<'_, '_, Headless>, name: &str) {
-    let id = shell.render.open[0].id;
+    press_key_on(shell, 0, name);
+}
+
+/// A key press of the keyboard focus of the surface `at` of the shell, through the render side (`key_event`).
+fn press_key_on(shell: &mut Shell<'_, '_, Headless>, at: usize, name: &str) {
+    let id = shell.render.open[at].id;
     shell.render.key_event(id, KeyPress { name: name.to_string(), ..KeyPress::default() });
 }
 
@@ -4395,18 +4400,11 @@ fn node_with_ident<'n>(node: &'n Node, id: &str) -> Option<&'n Node> {
     node.children.iter().find_map(|child| node_with_ident(child, id))
 }
 
-/// A `TextField` of the test programs (ADR 0101, #254): `on_change` appends the text it gets to `log` and runs
-/// `change`, `on_submit` appends the submitted text to `log` and empties `seen`. `seen` and `log` are the two Texts of
-/// the bar, in that order.
-fn field_program(change: &str) -> String {
-    r#"import "kachel/shell"
-import "std/str"
-
-component Bar({output})
-  state seen = ""
-  state log = ""
-  Column {
-    TextField { id = "field", text = seen,
+/// The `TextField` of the test programs (ADR 0101, #254) and its two Texts, `seen` and `log`, for the children of a
+/// container. `on_change` appends the text it gets to `log` and runs `change`; `on_submit` appends the submitted text
+/// to `log` and empties `seen`.
+fn field_nodes(change: &str) -> String {
+    r#"TextField { id = "field", text = seen,
       on_change = fn(t)
         log = "{log}{t}|"
         @CHANGE@
@@ -4416,7 +4414,20 @@ component Bar({output})
         seen = ""
       end },
     Text { text = seen },
-    Text { text = log },
+    Text { text = log },"#
+        .replace("@CHANGE@", change)
+}
+
+/// A bar with the field of `field_nodes` in a Column. `seen` and `log` are the two Texts of the bar, in that order.
+fn field_program(change: &str) -> String {
+    r#"import "kachel/shell"
+import "std/str"
+
+component Bar({output})
+  state seen = ""
+  state log = ""
+  Column {
+    @NODES@
   }
 end
 
@@ -4424,7 +4435,82 @@ pub fn main()
   shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 60px}, Bar {output = o.name}) end)
 end
 "#
-    .replace("@CHANGE@", change)
+    .replace("@NODES@", &field_nodes(change))
+}
+
+/// The field of `field_nodes` in a window that the shell opens (#260). The state is in the component of the window.
+const WINDOW_FIELD: &str = r#"import "kachel/shell"
+import "std/str"
+
+component Bar({output})
+  Row { Text { text = "bar" } }
+end
+
+component Editor()
+  state seen = ""
+  state log = ""
+  Window { title = "Editor", width = 300px, height = 200px, on_close = fn() end,
+    @NODES@
+  }
+end
+
+pub fn main()
+  shell.window(Editor {})
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 60px}, Bar {output = o.name}) end)
+end
+"#;
+
+/// The field of `field_nodes` in a panel of the bar, which takes the keys on demand (#260).
+const PANEL_FIELD: &str = r#"import "kachel/shell"
+import "std/str"
+
+component Bar({output})
+  state seen = ""
+  state log = ""
+  Row {
+    Panel { position = TopRight, keyboard = OnDemand, width = 300px, height = 200px,
+      @NODES@
+    },
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 60px}, Bar {output = o.name}) end)
+end
+"#;
+
+/// The field of `field_nodes` in a popup of the bar, which is open from the start (#260).
+const POPUP_FIELD: &str = r#"import "kachel/shell"
+import "std/str"
+
+component Bar({output})
+  state seen = ""
+  state log = ""
+  Row {
+    Popup { placement = Below, width = 300px, height = 200px,
+      @NODES@
+    },
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 60px}, Bar {output = o.name}) end)
+end
+"#;
+
+/// `field_program` with its field in a child surface: `kind` is `Window`, `Panel` or `Popup` (#260).
+fn child_field_program(kind: &str, change: &str) -> String {
+    let program = match kind {
+        "Window" => WINDOW_FIELD,
+        "Panel" => PANEL_FIELD,
+        _ => POPUP_FIELD,
+    };
+    program.replace("@NODES@", &field_nodes(change))
+}
+
+/// The index of the first child surface (window, panel or popup) of the shell (#260).
+fn child_at(shell: &Shell<'_, '_, Headless>) -> usize {
+    shell.render.open.iter().position(|open| open.kind.child().is_some()).expect("a child surface is open")
 }
 
 /// The upper-casing program: each edit is answered with its upper case.
@@ -4432,30 +4518,30 @@ fn upper_program() -> String {
     field_program("seen = str.upper(t)")
 }
 
-/// The text of the focused `TextField` of the first surface as the render side shows it.
-fn field_text(shell: &Shell<'_, '_, Headless>) -> String {
-    let view = &shell.render.open[0].view;
+/// The text of the focused `TextField` of the surface `at` as the render side shows it.
+fn field_text(shell: &Shell<'_, '_, Headless>, at: usize) -> String {
+    let view = &shell.render.open[at].view;
     let ident = view.focus().expect("a field has the focus");
     view.field(ident).expect("the focused field has a state").text.to_string()
 }
 
-/// The two Texts of the bar: what the program shows as `seen`, and the `log` of what its handlers got.
-fn seen_and_log(shell: &Shell<'_, '_, Headless>) -> (String, String) {
-    let texts = texts(shell.render.open[0].view.root().expect("a frame"));
+/// The two Texts of the surface `at`: what the program shows as `seen`, and the `log` of what its handlers got.
+fn seen_and_log(shell: &Shell<'_, '_, Headless>, at: usize) -> (String, String) {
+    let texts = texts(shell.render.open[at].view.root().expect("a frame"));
     (texts[0].clone(), texts[1].clone())
 }
 
-/// The focus goes to the field: a Tab that no `on_key` takes moves it to the first stop, the field.
-fn focus_field(shell: &mut Shell<'_, '_, Headless>) {
+/// The focus goes to the field of the surface `at`: a Tab that no `on_key` takes moves it to the first stop, the field.
+fn focus_field(shell: &mut Shell<'_, '_, Headless>, at: usize) {
     turn(shell);
-    press_key(shell, "Tab");
+    press_key_on(shell, at, "Tab");
     turn(shell);
-    assert!(shell.render.open[0].view.focus().is_some(), "the Tab focused the field");
+    assert!(shell.render.open[at].view.focus().is_some(), "the Tab focused the field");
 }
 
-/// A letter typed into the focused field: the key carries its text, as the keyboard gives it.
-fn type_letter(shell: &mut Shell<'_, '_, Headless>, letter: &str) {
-    let id = shell.render.open[0].id;
+/// A letter typed into the focused field of the surface `at`: the key carries its text, as the keyboard gives it.
+fn type_letter(shell: &mut Shell<'_, '_, Headless>, at: usize, letter: &str) {
+    let id = shell.render.open[at].id;
     shell.render.key_event(id, KeyPress { name: letter.to_string(), text: letter.to_string(), ..KeyPress::default() });
 }
 
@@ -4464,32 +4550,147 @@ fn type_letter(shell: &mut Shell<'_, '_, Headless>, letter: &str) {
 #[test]
 fn letters_pressed_in_a_row_each_go_to_the_text_the_program_made_of_the_one_before() {
     with_tab_program(&upper_program(), |shell| {
-        focus_field(shell);
-        type_letter(shell, "a");
-        type_letter(shell, "b");
-        type_letter(shell, "c");
-        assert_eq!(field_text(shell), "a", "the edited text is shown before the answer; the letters behind wait");
+        focus_field(shell, 0);
+        type_letter(shell, 0, "a");
+        type_letter(shell, 0, "b");
+        type_letter(shell, 0, "c");
+        assert_eq!(field_text(shell, 0), "a", "the edited text is shown before the answer; the letters behind wait");
         for _ in 0..6 {
             turn(shell);
         }
-        assert_eq!(field_text(shell), "ABC", "the program's text is shown after the answers");
-        assert_eq!(seen_and_log(shell), ("ABC".into(), "a|Ab|ABc|".into()), "each text went to on_change, in order");
+        assert_eq!(field_text(shell, 0), "ABC", "the program's text is shown after the answers");
+        assert_eq!(seen_and_log(shell, 0), ("ABC".into(), "a|Ab|ABc|".into()), "each text went to on_change, in order");
     });
+}
+
+/// A letter or a key of a child surface in a row: a single character is typed, another name is pressed (#260).
+fn press_in_field(shell: &mut Shell<'_, '_, Headless>, at: usize, key: &str) {
+    if key.chars().count() == 1 {
+        type_letter(shell, at, key);
+    } else {
+        press_key_on(shell, at, key);
+    }
+}
+
+/// Letters pressed without a turn between them in a window, a panel and a popup: each edit goes to the text the program
+/// made of the one before, as in the bar. The child surface shows the newest tree of its bar, not its last frame
+/// (#260).
+#[test]
+fn letters_in_a_child_surface_go_to_the_text_the_program_made_of_the_one_before() {
+    for kind in ["Window", "Panel", "Popup"] {
+        with_tab_program(&child_field_program(kind, "seen = str.upper(t)"), |shell| {
+            let at = child_at(shell);
+            focus_field(shell, at);
+            type_letter(shell, at, "a");
+            type_letter(shell, at, "b");
+            type_letter(shell, at, "c");
+            for _ in 0..6 {
+                turn(shell);
+            }
+            assert_eq!(field_text(shell, at), "ABC", "{kind}: the program's text is shown after the answers");
+            assert_eq!(
+                seen_and_log(shell, at),
+                ("ABC".into(), "a|Ab|ABc|".into()),
+                "{kind}: each text went to on_change"
+            );
+        });
+    }
+}
+
+/// A program that limits the text to two letters, in a window: the third letter is refused, and the field shows the
+/// text of the program (#260).
+#[test]
+fn a_limited_text_in_a_window_is_shown_as_the_program_has_it() {
+    with_tab_program(&child_field_program("Window", "if str.len(t) <= 2 then seen = t end"), |shell| {
+        let at = child_at(shell);
+        focus_field(shell, at);
+        type_letter(shell, at, "a");
+        type_letter(shell, at, "b");
+        type_letter(shell, at, "c");
+        for _ in 0..6 {
+            turn(shell);
+        }
+        assert_eq!(field_text(shell, at), "ab", "the refused letter is gone from the field");
+        assert_eq!(seen_and_log(shell, at), ("ab".into(), "a|ab|abc|".into()));
+    });
+}
+
+/// A program in a window that ignores the change: its text stays empty, so the second letter goes to an empty text and
+/// the field shows the empty text of the program (#260).
+#[test]
+fn a_change_the_program_ignores_in_a_window_leaves_the_field_with_the_program_text() {
+    with_tab_program(&child_field_program("Window", ""), |shell| {
+        let at = child_at(shell);
+        focus_field(shell, at);
+        type_letter(shell, at, "a");
+        type_letter(shell, at, "b");
+        for _ in 0..6 {
+            turn(shell);
+        }
+        assert_eq!(field_text(shell, at), "");
+        assert_eq!(seen_and_log(shell, at), (String::new(), "a|b|".into()));
+    });
+}
+
+/// A program in a window that sets another text for every change: each letter goes to the text the program set before
+/// it, and the field shows the program's text (#260).
+#[test]
+fn a_program_text_other_than_the_typed_one_in_a_window_is_the_one_shown() {
+    with_tab_program(&child_field_program("Window", "seen = \"x\""), |shell| {
+        let at = child_at(shell);
+        focus_field(shell, at);
+        type_letter(shell, at, "a");
+        type_letter(shell, at, "b");
+        type_letter(shell, at, "c");
+        for _ in 0..6 {
+            turn(shell);
+        }
+        assert_eq!(field_text(shell, at), "x", "the program's text is shown");
+        assert_eq!(seen_and_log(shell, at), ("x".into(), "a|xb|xc|".into()), "b and c go to the text of the program");
+    });
+}
+
+/// Letters mixed with BackSpace and Left in a row, in a window, give the same text and log as the same keys with a turn
+/// between each (#260, ADR 0101, point 5).
+#[test]
+fn letters_mixed_with_backspace_and_left_in_a_window_match_the_same_keys_with_turns() {
+    let keys = ["a", "b", "BackSpace", "c", "Left", "d"];
+    let mut results = Vec::new();
+    for with_turns in [false, true] {
+        with_tab_program(&child_field_program("Window", "seen = str.upper(t)"), |shell| {
+            let at = child_at(shell);
+            focus_field(shell, at);
+            for key in keys {
+                if with_turns {
+                    turn(shell);
+                }
+                press_in_field(shell, at, key);
+            }
+            for _ in 0..8 {
+                turn(shell);
+            }
+            results.push((field_text(shell, at), seen_and_log(shell, at)));
+        });
+    }
+    // a: "A"; b: "AB"; BackSpace: "A"; c: "AC"; Left moves the cursor before the C; d: "ADC".
+    let expected = ("ADC".to_string(), ("ADC".to_string(), "a|Ab|A|Ac|AdC|".to_string()));
+    assert_eq!(results[0], expected, "without turns");
+    assert_eq!(results[1], expected, "with turns");
 }
 
 /// A program that limits the text to two letters: the third letter is refused, and the field shows the program's text.
 #[test]
 fn a_limited_text_is_shown_as_the_program_has_it() {
     with_tab_program(&field_program("if str.len(t) <= 2 then seen = t end"), |shell| {
-        focus_field(shell);
-        type_letter(shell, "a");
-        type_letter(shell, "b");
-        type_letter(shell, "c");
+        focus_field(shell, 0);
+        type_letter(shell, 0, "a");
+        type_letter(shell, 0, "b");
+        type_letter(shell, 0, "c");
         for _ in 0..6 {
             turn(shell);
         }
-        assert_eq!(field_text(shell), "ab", "the refused letter is gone from the field");
-        assert_eq!(seen_and_log(shell), ("ab".into(), "a|ab|abc|".into()));
+        assert_eq!(field_text(shell, 0), "ab", "the refused letter is gone from the field");
+        assert_eq!(seen_and_log(shell, 0), ("ab".into(), "a|ab|abc|".into()));
     });
 }
 
@@ -4497,15 +4698,15 @@ fn a_limited_text_is_shown_as_the_program_has_it() {
 #[test]
 fn a_change_the_program_ignores_leaves_the_field_with_the_program_text() {
     with_tab_program(&field_program(""), |shell| {
-        focus_field(shell);
-        type_letter(shell, "a");
-        type_letter(shell, "b");
+        focus_field(shell, 0);
+        type_letter(shell, 0, "a");
+        type_letter(shell, 0, "b");
         for _ in 0..6 {
             turn(shell);
         }
-        assert_eq!(field_text(shell), "");
+        assert_eq!(field_text(shell, 0), "");
         assert_eq!(
-            seen_and_log(shell),
+            seen_and_log(shell, 0),
             (String::new(), "a|b|".into()),
             "the second letter goes to the program's empty text"
         );
@@ -4516,14 +4717,14 @@ fn a_change_the_program_ignores_leaves_the_field_with_the_program_text() {
 #[test]
 fn backspace_behind_a_pending_letter_removes_it_from_the_answered_text() {
     with_tab_program(&upper_program(), |shell| {
-        focus_field(shell);
-        type_letter(shell, "a");
+        focus_field(shell, 0);
+        type_letter(shell, 0, "a");
         press_key(shell, "BackSpace");
         for _ in 0..6 {
             turn(shell);
         }
-        assert_eq!(field_text(shell), "");
-        assert_eq!(seen_and_log(shell), (String::new(), "a||".into()));
+        assert_eq!(field_text(shell, 0), "");
+        assert_eq!(seen_and_log(shell, 0), (String::new(), "a||".into()));
     });
 }
 
@@ -4532,15 +4733,15 @@ fn backspace_behind_a_pending_letter_removes_it_from_the_answered_text() {
 #[test]
 fn return_behind_a_letter_submits_it_and_the_next_letter_starts_again() {
     with_tab_program(&upper_program(), |shell| {
-        focus_field(shell);
-        type_letter(shell, "a");
+        focus_field(shell, 0);
+        type_letter(shell, 0, "a");
         press_key(shell, "Return");
-        type_letter(shell, "b");
+        type_letter(shell, 0, "b");
         for _ in 0..8 {
             turn(shell);
         }
-        assert_eq!(field_text(shell), "B");
-        assert_eq!(seen_and_log(shell), ("B".into(), "a|submit:A|b|".into()));
+        assert_eq!(field_text(shell, 0), "B");
+        assert_eq!(seen_and_log(shell, 0), ("B".into(), "a|submit:A|b|".into()));
     });
 }
 
@@ -4548,18 +4749,18 @@ fn return_behind_a_letter_submits_it_and_the_next_letter_starts_again() {
 #[test]
 fn a_repeat_is_dropped_while_an_edit_is_pending_and_a_press_is_not() {
     with_tab_program(&upper_program(), |shell| {
-        focus_field(shell);
-        type_letter(shell, "a");
+        focus_field(shell, 0);
+        type_letter(shell, 0, "a");
         press_repeat(shell, "BackSpace");
         for _ in 0..6 {
             turn(shell);
         }
-        assert_eq!(seen_and_log(shell), ("A".into(), "a|".into()), "the repeat did nothing");
+        assert_eq!(seen_and_log(shell, 0), ("A".into(), "a|".into()), "the repeat did nothing");
         press_key(shell, "BackSpace");
         for _ in 0..6 {
             turn(shell);
         }
-        assert_eq!(seen_and_log(shell), (String::new(), "a||".into()), "the press removed the letter");
+        assert_eq!(seen_and_log(shell, 0), (String::new(), "a||".into()), "the press removed the letter");
     });
 }
 
@@ -4567,18 +4768,18 @@ fn a_repeat_is_dropped_while_an_edit_is_pending_and_a_press_is_not() {
 #[test]
 fn a_panic_in_on_change_is_an_answer_and_the_next_key_works() {
     with_tab_program(&field_program("if t == \"a\" then panic(\"boom\") end"), |shell| {
-        focus_field(shell);
-        type_letter(shell, "a");
+        focus_field(shell, 0);
+        type_letter(shell, 0, "a");
         for _ in 0..4 {
             turn(shell);
         }
-        assert_eq!(field_text(shell), "", "the panic left the program's text");
-        type_letter(shell, "b");
+        assert_eq!(field_text(shell, 0), "", "the panic left the program's text");
+        type_letter(shell, 0, "b");
         for _ in 0..4 {
             turn(shell);
         }
-        assert_eq!(field_text(shell), "");
-        assert_eq!(seen_and_log(shell).1, "b|", "the key after the panic reached on_change");
+        assert_eq!(field_text(shell, 0), "");
+        assert_eq!(seen_and_log(shell, 0).1, "b|", "the key after the panic reached on_change");
     });
 }
 
@@ -4587,15 +4788,15 @@ fn a_panic_in_on_change_is_an_answer_and_the_next_key_works() {
 #[test]
 fn a_space_is_typed_into_the_field_and_is_not_a_click() {
     with_tab_program(&upper_program(), |shell| {
-        focus_field(shell);
-        type_letter(shell, "a");
+        focus_field(shell, 0);
+        type_letter(shell, 0, "a");
         let id = shell.render.open[0].id;
         shell.render.key_event(id, KeyPress { name: "space".into(), text: " ".into(), ..KeyPress::default() });
         for _ in 0..6 {
             turn(shell);
         }
-        assert_eq!(field_text(shell), "A ");
-        assert_eq!(seen_and_log(shell), ("A ".into(), "a|A |".into()));
+        assert_eq!(field_text(shell, 0), "A ");
+        assert_eq!(seen_and_log(shell, 0), ("A ".into(), "a|A |".into()));
     });
 }
 
@@ -4604,24 +4805,24 @@ fn a_space_is_typed_into_the_field_and_is_not_a_click() {
 #[test]
 fn a_letter_typed_over_a_selection_replaces_it_in_one_change() {
     with_tab_program(&upper_program(), |shell| {
-        focus_field(shell);
-        type_letter(shell, "a");
-        type_letter(shell, "b");
+        focus_field(shell, 0);
+        type_letter(shell, 0, "a");
+        type_letter(shell, 0, "b");
         for _ in 0..6 {
             turn(shell);
         }
-        assert_eq!(field_text(shell), "AB");
+        assert_eq!(field_text(shell, 0), "AB");
         let id = shell.render.open[0].id;
         shell.render.key_event(id, KeyPress { name: "a".into(), text: "a".into(), ctrl: true, ..KeyPress::default() });
         turn(shell);
         assert_eq!(focused_selection(shell), Some(0..2), "Ctrl+A selects the whole text");
-        type_letter(shell, "c");
+        type_letter(shell, 0, "c");
         for _ in 0..6 {
             turn(shell);
         }
-        assert_eq!(field_text(shell), "C", "the letter replaces the selection");
+        assert_eq!(field_text(shell, 0), "C", "the letter replaces the selection");
         assert_eq!(focused_selection(shell), None, "nothing is selected after the letter");
-        assert_eq!(seen_and_log(shell), ("C".into(), "a|Ab|c|".into()), "one change, of the whole new text");
+        assert_eq!(seen_and_log(shell, 0), ("C".into(), "a|Ab|c|".into()), "one change, of the whole new text");
     });
 }
 
@@ -4678,13 +4879,13 @@ fn a_press_focuses_the_field_and_places_the_cursor_before_the_release() {
         assert_eq!(focused_cursor(shell), 0, "the press at the start puts the cursor there, before the release");
         pointer_on_first(shell, PointerAction::Up, x, y);
         assert_eq!(focused_id(shell).as_deref(), Some("field"), "the release where the press was keeps the focus");
-        type_letter(shell, "a");
-        type_letter(shell, "b");
+        type_letter(shell, 0, "a");
+        type_letter(shell, 0, "b");
         for _ in 0..6 {
             turn(shell);
         }
-        assert_eq!(field_text(shell), "AB", "the letters go in at the cursor, which the press placed");
-        assert_eq!(seen_and_log(shell), ("AB".into(), "a|Ab|".into()), "each text went to on_change, in order");
+        assert_eq!(field_text(shell, 0), "AB", "the letters go in at the cursor, which the press placed");
+        assert_eq!(seen_and_log(shell, 0), ("AB".into(), "a|Ab|".into()), "each text went to on_change, in order");
     });
 }
 
@@ -4918,11 +5119,11 @@ fn a_drag_right_after_an_edit_stays_inside_the_new_text() {
         for _ in 0..6 {
             turn(shell);
         }
-        type_letter(shell, "x");
+        type_letter(shell, 0, "x");
         for _ in 0..6 {
             turn(shell);
         }
-        assert_eq!(field_text(shell), "x");
+        assert_eq!(field_text(shell, 0), "x");
     });
 }
 
@@ -5002,10 +5203,10 @@ fn a_letter_typed_after_a_drag_replaces_the_selection_with_one_change() {
         pointer_on_first(shell, PointerAction::Move, right, y);
         pointer_on_first(shell, PointerAction::Up, right, y);
         let (_, cursor, _) = field_state(shell);
-        type_letter(shell, "Z");
+        type_letter(shell, 0, "Z");
         turn(shell);
         turn(shell);
-        let seen = field_text(shell);
+        let seen = field_text(shell, 0);
         let text = "one two three four five six seven";
         assert_eq!(seen, format!("Z{}", &text[cursor..]), "the letter replaced the selected {cursor} bytes");
         let root = shell.render.open[0].view.root().expect("a frame");
@@ -5144,7 +5345,7 @@ pub fn main()
 end
 "#;
     with_tab_program(program, |shell| {
-        focus_field(shell);
+        focus_field(shell, 0);
         assert_eq!(focused_id(shell).as_deref(), Some("one"));
         let toggle = painted_of(shell, "toggle");
         pointer_on_first(shell, PointerAction::Down, toggle.x + 1.0, toggle.y + 1.0);
