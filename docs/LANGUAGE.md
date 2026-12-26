@@ -17,7 +17,7 @@ Each takes `--json`. The guides explain concepts across packages:
 - `styles`: the properties, paints and modifiers of the elements. `theming`: a theme package. `monitors`: arranging them, files for niri.
 - `motion`: values that glide (`~`), the frame clock and stepping through animations.
 - `surfaces`: bars and backgrounds on the outputs of a shell, and `--headless`.
-- `services`: `std/json`, `std/re`, `std/time`, `std/proc`, `std/fs` and `kachel/niri`. `dbus`: calls, properties, names, signals and served objects of `kachel/dbus` (`own`, `serve`, `owns`), and `kachel dbus`, which makes a package from an interface, the client side or with `--serve` the serving side.
+- `services`: `std/json`, `std/re`, `std/time`, `std/proc`, `std/fs` and `kachel/niri`. `dbus`: calls, properties, names, signals and served objects of `kachel/dbus` (`own`, `serve`, `owns`), and `kachel dbus`, which makes a package from an interface, the client side or with `--serve` the serving side. `icons`: `kachel/icons` finds the file of an icon name (`kachel doc guide icons`).
 - `inspector`: `kachel inspect`, the requests of a running shell.
 - `tools`: `kachel render`, `kachel dump`, `kachel query`, `kachel bench` and hot reload.
 - `vectors`: `Vec2`, `Vec3` and `Vec4`: making, components, swizzles and operators.
@@ -674,7 +674,7 @@ bounds or `start > end`; `unwrap` of `None` or `Err` (E0505); `abs` of the small
 never panic.
 
 `sort(xs: [a]): [a] where ord a` and `min(a, b)`, `max(a, b): a where ord a` are built-ins; with vectors they work per component (`kachel doc guide vectors`).
-Reference: `kachel doc std/str`, `std/math`, `std/array`, `std/map`, `std/option`, `std/result`, `std/color` and `kachel/material`. `kachel/shell`'s `activation_token(f)` (ADR 0103) is an action: `f` gets `Some(token)` or `None` later, as a handler; only a click, key, drag, edit or submit handler gets a token.
+Reference: `kachel doc std/str`, `std/math`, `std/array`, `std/map`, `std/option`, `std/result`, `std/color` and `kachel/material`, and `kachel/icons` (ADR 0106): `find(name, size, scale)` is the file of an icon, `set_theme` an action (E0510 in a binding). `kachel/shell`'s `activation_token(f)` (ADR 0103) is an action: `f` gets `Some(token)` or `None` later, as a handler; only a click, key, drag, edit or submit handler gets a token.
 
 ## Components, elements and kachel render
 

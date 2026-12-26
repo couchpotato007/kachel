@@ -1004,7 +1004,7 @@ mod tests {
         let mut icons = Icons::new(vec![]);
         let first_200 = timed(&mut icons, &names);
         let second_200 = timed(&mut icons, &names);
-        eprintln!(
+        println!(
             "icons cost, test profile: one name found first {one_found:?}, one name missing first {one_missing:?}, \
              50 names first {first_50:?}, 200 names first {first_200:?}, 200 again {second_200:?}"
         );

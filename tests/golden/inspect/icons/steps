@@ -1,0 +1,7 @@
+rest: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+write: inspect --socket {socket} click surface=bar-HEADLESS-1 node=#write
+written: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+pick: inspect --socket {socket} click surface=bar-HEADLESS-1 node=#pick
+picked: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+back: inspect --socket {socket} click surface=bar-HEADLESS-1 node=#back
+backed: inspect --socket {socket} --json tree surface=bar-HEADLESS-1

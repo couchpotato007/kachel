@@ -1,3 +1,4 @@
+import "kachel/icons"
 import "kachel/niri"
 import "std/array"
 import "std/color"
@@ -5,6 +6,11 @@ import "std/math"
 import "std/option"
 import "std/time"
 import "theme"
+
+-- The file of the icon `firefox` at 22 px, or "" when the theme has none.
+fn firefox_file(): string
+  option.unwrap_or(icons.find("firefox", 22, 1.0), "")
+end
 
 -- The button of one workspace: a click focuses it. The focused one is painted in the accent color with a small shadow, and it
 -- springs wider (`~ Bouncy`, ADR 0077): 32px against 20px, so a click shows the spring. The unfocused one has the same shadow
@@ -113,6 +119,11 @@ component Workspaces({output})
     -- the start; with a computed path the fade would wait until the photo is loaded (#224).
     Box { id = "photo-demo", width = 33px, height = 22px, radius = 6px, paint = [Image("photo.jpg", {fit = Cover})],
       opacity = 1.0 ~ Ease(600ms), starting = { opacity = 0.0 } },
+    -- An icon by its name (#266, ADR 0106): the picture of `firefox` in the theme of the settings, when that theme has
+    -- it. Where it is not found (a headless run has no icon directories) nothing is drawn, so the bar keeps its look.
+    if firefox_file() != "" then
+      Box { id = "icon-demo", width = 22px, height = 22px, paint = [Image(firefox_file())] },
+    end,
     -- The connected monitors (M11, ADR 0094): the name of one that is off is faint. A click opens the editor.
     for m in niri.monitors key m.name do
       Text { id = "monitor-{m.name}", text = m.name, size = 12px, color = theme.colors.text ~ theme.glide,

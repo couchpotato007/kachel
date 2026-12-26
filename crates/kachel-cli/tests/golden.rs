@@ -195,6 +195,7 @@ fn case_command(dir: &Path, args: &[String]) -> Command {
         .env_remove("NIRI_SOCKET")
         .env_remove("WAYLAND_DISPLAY")
         .env_remove("KACHEL_FONT_DIRS")
+        .env_remove("KACHEL_ICON_DIRS")
         .env("VK_ICD_FILENAMES", lavapipe_icd())
         // No case reaches a D-Bus bus of the machine: both addresses are paths that do not exist (ADR 0102, point 7).
         .env("DBUS_SESSION_BUS_ADDRESS", common::NO_BUS)

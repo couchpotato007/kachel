@@ -1,0 +1,1 @@
+tree: inspect --socket {socket} --json tree surface=bar-HEADLESS-1

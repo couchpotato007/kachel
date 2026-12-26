@@ -10,9 +10,10 @@ import "std/str"
 --- theme that the GTK settings of the user name (`gtk-4.0/settings.ini`, else `gtk-3.0/settings.ini`, in the config
 --- directory), else `hicolor`. A change of the settings reaches every call. A theme set with `set_theme` replaces that
 --- of the settings. The lookup reads the directories of the user and the system (freedesktop base directories), or
---- `KACHEL_ICON_DIRS` when it is set. Installed icons are seen within five seconds (the directories are checked then,
---- and not again before). A theme that is set only with `gsettings` is not seen: write `gtk-4.0/settings.ini`, or call
---- `set_theme`.
+--- `KACHEL_ICON_DIRS` when it is set. A binding that calls `find` again (its theme or its inputs changed) sees an icon
+--- that was installed since: the directories are checked at the first such call that is at least five seconds after the
+--- last check, and not before. A binding that is not evaluated again keeps its answer. A theme that is set only with
+--- `gsettings` is not seen: write `gtk-4.0/settings.ini`, or call `set_theme`.
 
 --- The settings of GTK 4 and GTK 3 of the user: `gtk-icon-theme-name` in `[Settings]`.
 let gtk4_file = "{fs.config_dir()}/gtk-4.0/settings.ini"
