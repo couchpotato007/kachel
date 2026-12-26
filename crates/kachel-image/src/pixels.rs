@@ -64,9 +64,18 @@ pub fn pixels(data: &[u8], width: i64, height: i64, stride: i64, layout: Layout,
     }
 }
 
+/// The longest reason of a broken picture, in bytes; a longer one is cut at a character before this limit, so a value
+/// stays small whatever the program writes as its reason.
+pub const REASON_LIMIT: usize = 200;
+
 /// The value of a broken picture with `reason`, as `pixels` makes it for a call it cannot answer (a layout tag that is
-/// not one).
+/// not one), and as `icons.broken` makes it for a program's own reason. The reason is cut to `REASON_LIMIT` bytes.
 pub fn broken(reason: &str) -> Vec<u8> {
+    let mut end = reason.len().min(REASON_LIMIT);
+    while !reason.is_char_boundary(end) {
+        end -= 1;
+    }
+    let reason = &reason[..end];
     let mut body = (reason.len() as u32).to_le_bytes().to_vec();
     body.extend_from_slice(reason.as_bytes());
     seal(BROKEN, &body)
@@ -430,5 +439,18 @@ mod tests {
         assert_eq!(Layout::from_tag(2), Some(Layout::Argb));
         assert_eq!(Layout::from_tag(3), None);
         assert_eq!(Layout::from_tag(i64::MIN), None);
+    }
+
+    #[test]
+    fn a_long_reason_of_a_broken_picture_is_cut_at_a_character_before_the_limit() {
+        // "a" then 150 two-byte letters: 301 bytes, and byte 200 is inside a letter, so the cut is at 199.
+        let long = format!("a{}", "é".repeat(150));
+        let value = broken(&long);
+        let reason = match decode(&value) {
+            Err(reason) => reason,
+            Ok(_) => panic!("a broken value is not a picture"),
+        };
+        assert_eq!(reason.len(), 199, "cut before the limit, at the start of a letter");
+        assert!(long.starts_with(&reason), "the cut reason is a prefix of the reason");
     }
 }

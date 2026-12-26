@@ -511,6 +511,13 @@ picture that is shown larger is read again, and the old one stays until the new 
 whole, so many photos belong in computed paths. The scene shows the file's size as `size`, and `decoded` only when the
 picture is kept smaller.
 
+A picture can also be the `Bytes` that `icons.pixels` made from raw pixels, for example the pixels that a notification
+sends (`Image(icons.pixels(data, width, height, stride, icons.Rgba, 128))`, ADR 0106, #268). `Image` takes a `Bytes`
+or a path, as the first argument decides. The pixels are read at once, so the first frame shows them: the same pixels
+share one picture. A broken picture (sizes that do not fit the data, or a side over 4096) is failed with its reason
+(W0017, once per picture), and a `Bytes` that `icons.pixels` did not make is failed too. `fit` and `slice` are the same
+as for a file. The scene shows such a picture as `pixels`, its `size` and no file.
+
 ```kachel check
 component Pictures()
   Row {

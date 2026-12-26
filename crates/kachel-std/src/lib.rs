@@ -152,6 +152,8 @@ pub enum IconsOp {
     /// `pixels_raw(data, width, height, stride, layout, side): Bytes`: the value of a picture made of the pixels `data`
     /// (ADR 0106, M13); `layout` is the tag of `PixelLayout`, 0 `Rgb`, 1 `Rgba`, 2 `Argb`.
     Pixels,
+    /// `broken_raw(reason): Bytes`: a broken picture with the reason of the program (ADR 0106, #268); the reason is cut.
+    Broken,
 }
 
 /// The operations of `std/fs` (ADR 0093). The Kachel functions of the package give them their public types.
@@ -525,6 +527,14 @@ pub const INTRINSICS: &[Intrinsic] = &[
         native: Native::Icons(IconsOp::Pixels),
         public: false,
         doc: "The value of a picture made of the pixels `data`, as `pixels` takes them; `layout` is 0 `Rgb`, 1 `Rgba`, 2 `Argb`.",
+    },
+    Intrinsic {
+        package: "kachel/icons",
+        name: "broken_raw",
+        signature: "fn(string) -> Bytes",
+        native: Native::Icons(IconsOp::Broken),
+        public: false,
+        doc: "The value of a broken picture with the reason `reason`, which is shown as failed (W0017).",
     },
     Intrinsic {
         package: "kachel/dbus",

@@ -33,10 +33,15 @@ fn rule(n: notifications.Notification, asked: Duration): notifications.Verdict
 end
 
 -- One toast: its title and text, a text for each action, and one that closes it. Hovering holds its time; leaving releases it.
-fn toast(n: notifications.Notification): Element
+component Toast({n}: {n: notifications.Notification})
   Column { gap = 4px, padding = 8px, paint = [Fill(#1e293bf0)],
     on_hover = fn(h) if h then notifications.hold(n.id) else notifications.release(n.id) end end,
     on_click = fn() if n.has_default then notifications.invoke(n.id, "default") end end,
+    -- The picture that the program sent, else its icon as a text. A broken picture is shown as failed (W0017).
+    match n.picture
+      Some(p) => Box { width = 48px, height = 48px, paint = [Image(p, {fit = Contain})] }
+      None => Text { text = n.icon }
+    end,
     Text { text = n.title },
     Text { text = n.text },
     Row { gap = 4px,
@@ -51,7 +56,7 @@ end
 component Toasts()
   Column { gap = 6px,
     for n in notifications.shown() key n.id do
-      toast(n),
+      Toast { n = n },
     end,
   }
 end
@@ -63,7 +68,8 @@ end
 ```
 
 The list of toasts is the program's own drawing: `shown()` gives the notifications on the screen, oldest first. The key
-`n.id` keeps the toast of a notification when another one comes or goes.
+`n.id` keeps the toast of a notification when another one comes or goes. A program may replace a notification under the
+same id: the toast is a component, so it stays and shows the new title and picture.
 
 ## Actions, the default and the activation token
 
@@ -105,9 +111,17 @@ the actions are unique: a name that comes twice counts once. Line breaks in the 
 
 The text may carry the markup of the specification: `b`, `i`, `u`, `a`, `img`, `span` and `br` are removed (`br` becomes a
 line break), and the four entities `&lt; &gt; &quot; &apos;` and `&#39; &#34;` are decoded, `&amp;` last. Any other `<`
-stays as it is. The title has no markup by the specification. Pictures (`image-data`) are not read yet (ADR 0106, #268);
-the icon is the hint `image-path` or `image_path`, else the program's icon name. A hint of the wrong type is as if it
+stays as it is. The title has no markup by the specification. The icon is the hint `image-path` or `image_path`, else the program's icon name. A hint of the wrong type is as if it
 were not there.
+
+## Pictures and icons
+
+`n.picture` is `Option[Bytes]`. The picture is the hint `image-data`, else `image_data`: a struct `(iiibiiay)` of width,
+height, rowstride, alpha, bits per sample (8), channels (4 with alpha, else 3) and the bytes. The hint `icon_data`
+is read only when the hints and the program name no icon. A picture is made by `icons.pixels` and scaled down to 128
+pixels on its longest side. A picture of wrong sizes or of too few bytes is `Some` and shown as failed (W0017), not
+dropped. `None` means no picture: draw `n.icon`, which is a name or a path. A replacement has the picture of its new call
+only, and a dismissed notification frees its picture. The toast above shows the picture, else the icon.
 
 ## What is broadcast
 
@@ -119,4 +133,4 @@ and the token, but not the title, the text or the icon of a notification.
 
 ## What is not in it yet
 
-No answer field, no sounds, and no pictures from pixels (#268). The history is kept in memory only; a restart forgets it.
+No answer field and no sounds. The history is kept in memory only; a restart forgets it.

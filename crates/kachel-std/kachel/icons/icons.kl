@@ -80,6 +80,12 @@ pub fn pixels(data: Bytes, width: int, height: int, stride: int, layout: PixelLa
   pixels_raw(data, width, height, stride, layout_tag(layout), side)
 end
 
+--- A broken picture with the reason `reason`, for a program that finds its pixels wrong: it is shown as failed with that
+--- reason (W0017), as pixels with a wrong size are. A reason over 200 bytes is cut.
+pub fn broken(reason: string): Bytes
+  broken_raw(reason)
+end
+
 --- The tag of a layout, as the native lookup reads it.
 fn layout_tag(layout: PixelLayout): int
   match layout

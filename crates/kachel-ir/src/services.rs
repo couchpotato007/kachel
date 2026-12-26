@@ -313,6 +313,10 @@ pub fn icons_op(op: IconsOp, args: &[Owned]) -> Owned {
             };
             Owned::new(vec![rt::bytes_new(&form)], rt::type_info(&Ty::Bytes))
         }
+        IconsOp::Broken => {
+            let form = kachel_image::pixels::broken(&text(&args[0]));
+            Owned::new(vec![rt::bytes_new(&form)], rt::type_info(&Ty::Bytes))
+        }
     }
 }
 

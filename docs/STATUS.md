@@ -253,8 +253,8 @@ runs; the goldens `inspect/icons` and `inspect/icons_set_theme_binding`; the gui
 measured there). Open: pixels as `Image` input (ADR 0106, decision 4).
 #267 built (`kachel/notifications`: the service of `org.freedesktop.Notifications` in Kachel, the history, expiry, hold, do not
 disturb, the rules and the signals; goldens `run/notifications_*`; `tests/notifications.rs` on a private bus with `notify-send`;
-guide `notifications`; ADR 0103, "Built (#267)"; ADR 0107: `time.current`, `time.between` and `time.plus`). Open: pictures from pixels
-(#268). Next: #268.
+guide `notifications`; ADR 0103, "Built (#267)"; ADR 0107: `time.current`, `time.between` and `time.plus`). Pictures from pixels are built in
+#268 (ADR 0106, "Built (#268)"). Next: #269.
 
 ## M1 and M2 done
 M2 "First bar" (spec issue #16, tickets #17–#32) is done and merged into `main` (PR #33, integration branch `m2-first-bar`;

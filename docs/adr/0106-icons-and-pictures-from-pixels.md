@@ -48,3 +48,55 @@ icon names as well.
   the `find_in` directory, names with `..`), `inspect/icons_set_theme_binding` (E0510 for `set_theme` in a prop),
   `inspect/icons_headless_none` (no variable: no directory, no settings), and the unit tests of `icons.rs`. An absolute
   path that is an image file is tested by the unit test only: a golden cannot name the absolute path of its own directory.
+
+## Built (#268)
+- **Built**: `icons.pixels` (`pixels.rs` in `kachel-image`, pure, with unit tests), `icons.broken(reason)` for a program's
+  own reason, `Image(Bytes)` as `Paint.Pixels`, the picture of a notification (`Notification.picture`), and the guides
+  `styles`, `icons` and `notifications`. The value is a `Bytes` with its own form: the magic `KPIX`, the version 1, the tag
+  (picture or broken), a number (the hash of the tag and the body, the key), then the sizes and the premultiplied RGBA8
+  pixels, or the reason. No new type: `Bytes` already exists, and the scene shows a `Bytes` as `bytes(N)` (the trap of
+  `Reach.opaque`, which made every paint opaque, is gone).
+- **Key**: `pixels:<16 hex>`, the number of the value, read by `stored_key` without decoding; two elements with the same
+  pixels share one picture; `release` frees it with the last element that shows it. A key never reaches the file system.
+- **Limits**: a side up to 4096 pixels; the data must hold `(height - 1) * stride + width * channels` bytes; the stride is
+  at least `width * channels`. A notification keeps 8 bits a sample and 4 channels with alpha, else 3; another number of
+  bits, or channels that do not match the alpha, is a broken picture with its own reason (`icons.broken`), for example
+  "the picture has 16 bits per sample, only 8 are supported". A notification scales its picture to 128 pixels on the
+  longest side. A reason is cut at `REASON_LIMIT` = 200 bytes, at a character. A broken picture is `Some` (not dropped)
+  and shown as failed (W0017, once per key).
+- **Order of the hints** (`kachel/notifications`, the specification 1.2): `image-data`, else `image_data`; `icon_data`
+  only when neither those nor an icon name is sent. A hint of another type is as if it were not there.
+- **Measured** (`scripts/notification-memory.sh`, 100 notifications with 256 x 256 RGBA pictures that all differ, through
+  `--fake dbus`, `kachel run --headless --no-reload`; values in kB of VmRSS). Build profile: `cargo build -p kachel-cli
+  --bin kachel` with the `dev` profile of `Cargo.toml` (the crate at opt-level 1, the dependencies at opt-level 2, debug
+  line tables), in the devshell, on the 2-core container. The expected kept data is 100 x 128 x 128 x 4 = 6.55 MB.
+
+  | run | backend | mode | before | all kept (history) | all shown | after `dismiss_all` |
+  | --- | --- | --- | --- | --- | --- | --- |
+  | 1 | interp | keep | 64,080 | 78,900 | | 77,464 |
+  | 1 | interp | show | 62,612 | | 69,612 | 76,896 |
+  | 1 | jit | keep | 61,156 | 66,880 | | 67,288 |
+  | 1 | jit | show | 59,244 | | 64,848 | 67,192 |
+  | 2 | interp | keep | 59,880 | 68,552 | | 75,840 |
+  | 2 | interp | show | 65,668 | | 82,592 | 76,716 |
+  | 2 | jit | keep | 68,600 | 55,984 | | 69,652 |
+  | 2 | jit | show | 67,160 | | 78,616 | 71,812 |
+
+  The timeline: a baseline at 0.8 s, the calls at 1.0 to 2.0 s, the value at 2.5 s, `dismiss_all` at 3.0 s, the value at
+  4.0 s. The run takes about 17 s. The spread between two runs is about 10 MB, more than the 6.55 MB expected, so these
+  numbers do not give a cost of one picture. That memory does not come down after `dismiss_all` is no leak: in five waves
+  of 100 new pictures (128 x 128, each wave dismissed before the next one) the value stands still from the second wave on
+  (interp keep 94,728 in waves 2 to 5; interp show 99,472 to 99,568; jit keep 83,780 to 83,820; jit show 88,528 to
+  88,688). The freed pages stay with the process and are used again.
+- **Found while testing, a defect of the language**: an element is live only where it is written as a child. The element
+  that a plain function returns (`face(n)`), and an `if` or `match` that is the body of a component, are made once and do
+  not follow their state, with no message. The guide `notifications` had both; it and the golden now write the `match`
+  as a child. The defect has its own issue, to be fixed before the toasts (#269).
+- **Not done**: the toasts that draw a picture in a shell are #269.
+- **Tests**: unit tests of `pixels.rs` (the cut reason among them); `inspect/notifications_pictures` (the hint order with
+  `image-data` and `image_data` in one call, padding, RGBA, a picture over 128, the four broken kinds with their reasons in
+  `stderr`, a replacement, a shared key, a dismissal); `tests/notifications.rs`
+  (`pixels_as_rex_rune_sends_them_are_answered_and_the_shell_lives`, `a_reload_keeps_a_shown_notification_with_a_picture`,
+  the length of the picture before and after the reload); the golden `run/icons_pixels` and `inspect/pixels` unchanged. The
+  "no longer held" of a dismissed picture is the loader's test `a_pixel_picture_that_is_no_longer_shown_is_freed`
+  (`kachel-image`): the inspector shows no held pictures.

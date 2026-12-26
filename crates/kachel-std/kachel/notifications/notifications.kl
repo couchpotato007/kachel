@@ -6,6 +6,7 @@
 --- screen and in the history, and reports closing and chosen actions.
 
 import "kachel/dbus"
+import "kachel/icons"
 import "kachel/shell"
 import "std/array"
 import "std/option"
@@ -25,9 +26,10 @@ pub type Action = {name: string, label: string}
 
 --- A notification, on the screen or in the history. `progress` is the hint `value`, clamped to 0..100. `has_default`
 --- is set by the name `default`, which is the action of the toast itself and is not in `actions`. `time` is the time
---- the notification came in.
+--- the notification came in. `picture` is the picture the program sent as pixels (see `picture_of`); `icon` is the
+--- icon, which a toast shows when there is no picture.
 pub type Notification = {id: int, app: string, desktop_entry: string, title: string, text: string, icon: string,
-  urgency: Urgency, actions: [Action], has_default: bool, progress: Option[int], time: Time}
+  picture: Option[Bytes], urgency: Urgency, actions: [Action], has_default: bool, progress: Option[int], time: Time}
 
 --- What a rule does with a notification: show it for a time (`Show(0ms)` stays), keep it in the history only, or
 --- drop it (it is nowhere, and the sender is told that it closed).
@@ -78,6 +80,10 @@ let app_limit = 200
 let title_limit = 500
 let text_limit = 4000
 let icon_limit = 4096
+
+--- The longest side of a picture that a notification sends, in pixels; a larger picture is scaled down to it, its
+--- proportions kept (ADR 0106). The picture is kept as it is scaled: its raw pixels are not.
+let picture_side = 128
 let label_limit = 200
 let name_limit = 1000
 
@@ -177,7 +183,8 @@ fn receive(options: Options, app: string, replaces: int, app_icon: string, summa
   let wanted = asked_time(options, expire, critical)
   let n = {id = id, app = clip_line(app, app_limit), desktop_entry = option.unwrap_or(hint_string(hints, "desktop-entry"), ""),
     title = clip_line(summary, title_limit), text = unescape(strip_markup(clip(body, text_limit))),
-    icon = icon_of(hints, app_icon), urgency = hint_urgency(hints), actions = actions_of(list),
+    icon = icon_of(hints, app_icon), picture = picture_of(hints, app_icon), urgency = hint_urgency(hints),
+    actions = actions_of(list),
     has_default = has_default_key(list), progress = progress_of(hints), time = time.current()}
   let rule = options.rule
   match rule(n, wanted)
@@ -445,6 +452,65 @@ end
 fn icon_of(hints: dbus.Value, app_icon: string): string
   let sent = option.or_else(hint_string(hints, "image-path"), fn() hint_string(hints, "image_path") end)
   clip(option.unwrap_or(sent, app_icon), icon_limit)
+end
+
+--- The picture of the hints, in the order of the specification: `image-data`, else `image_data`; else, when neither
+--- the hints nor the program name an icon, `icon_data`. `None` when there is none, and then the icon is shown. The
+--- pixels are made by `icons.pixels`, so a broken one is a picture too, shown as failed. A hint of another type is as
+--- if it were not there.
+fn picture_of(hints: dbus.Value, app_icon: string): Option[Bytes]
+  let sent = option.or_else(picture_hint(hints, "image-data"), fn() picture_hint(hints, "image_data") end)
+  if option.is_some(sent) or icon_sent(hints, app_icon) then sent else picture_hint(hints, "icon_data") end
+end
+
+--- Whether the program names an icon: `app_icon`, `image-path` or `image_path`, one that is not empty.
+fn icon_sent(hints: dbus.Value, app_icon: string): bool
+  app_icon != "" or option.unwrap_or(hint_string(hints, "image-path"), "") != ""
+    or option.unwrap_or(hint_string(hints, "image_path"), "") != ""
+end
+
+--- The picture of the hint `name`, a `(iiibiiay)` struct; `None` for a hint that is missing or of another type.
+fn picture_hint(hints: dbus.Value, name: string): Option[Bytes]
+  match option.and_then(dbus.get(hints, name), dbus.as_fields)
+    Some(fields) => picture_fields(fields)
+    None => None
+  end
+end
+
+--- The fields of `(iiibiiay)`: width, height, rowstride, has_alpha, bits per sample, channels, data. Fields of other
+--- types make no picture.
+fn picture_fields(f: [dbus.Value]): Option[Bytes]
+  if len(f) == 7 and is_ints(f) and option.is_some(dbus.as_bool(f[3])) then
+    option.map(dbus.as_bytes(f[6]), fn(data) made(f, data) end)
+  else
+    None
+  end
+end
+
+fn is_ints(f: [dbus.Value]): bool
+  array.all([0, 1, 2, 4, 5], fn(i) option.is_some(dbus.as_int(f[i])) end)
+end
+
+fn int_at(f: [dbus.Value], i: int): int
+  option.unwrap_or(dbus.as_int(f[i]), 0)
+end
+
+--- The picture of the fields and the data. The pixels are RGBA (alpha last) with alpha, else RGB, of 8 bits a sample.
+--- Another number of bits, or channels that do not match the alpha, is a broken picture with its reason.
+fn made(f: [dbus.Value], data: Bytes): Bytes
+  let alpha = option.unwrap_or(dbus.as_bool(f[3]), false)
+  let layout = if alpha then icons.Rgba else icons.Rgb end
+  let channels = if alpha then 4 else 3 end
+  let word = if alpha then "with" else "without" end
+  let bits = int_at(f, 4)
+  let found = int_at(f, 5)
+  if bits != 8 then
+    icons.broken("the picture has {bits} bits per sample, only 8 are supported")
+  elseif found != channels then
+    icons.broken("the picture has {found} channels, {channels} are needed {word} alpha")
+  else
+    icons.pixels(data, int_at(f, 0), int_at(f, 1), int_at(f, 2), layout, picture_side)
+  end
 end
 
 --- The progress of the hint `value`, clamped to 0..100; `None` without a hint of an integer type.

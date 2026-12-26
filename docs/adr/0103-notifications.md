@@ -68,7 +68,7 @@ protocol that every shell would write again.
   - `key` and `end` are reserved words, so the action field is `name`, not `key`.
   - Timers cannot be cancelled, so each one carries a number and does nothing when its number is no longer the record's.
   - A loop that passes its array to a function copies the array on each call.
-- **Not done (open).** Pictures (`image-data`, `icon_data`) are ignored until #268. The activation token is not seen on the real bus:
+- **Not done (open).** Pictures are read since #268 (`image-data`, `image_data`, `icon_data`; ADR 0106, "Built (#268)"). The activation token is not seen on the real bus:
   the tests run without a compositor, so the action goes out without one; the token and its order (`ActivationToken` before
   `ActionInvoked`) are proven in the headless golden only (`inspect/notifications_invoke`, the answer `headless-token`). A reload
   whose time passes during the reload is not proven on the real bus (no test can hold the reload that long), and no golden

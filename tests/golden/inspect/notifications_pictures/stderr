@@ -1,0 +1,4 @@
+warning[W0017]: cannot show a picture from pixels: the picture has 16 bits per sample, only 8 are supported
+warning[W0017]: cannot show a picture from pixels: the data has 5 bytes, 14 are needed
+warning[W0017]: cannot show a picture from pixels: the size -1 x 2 is not between 1 and 4096 pixels a side
+warning[W0017]: cannot show a picture from pixels: the picture has 3 channels, 4 are needed with alpha
