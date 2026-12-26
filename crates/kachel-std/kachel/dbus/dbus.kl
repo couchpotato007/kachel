@@ -1,0 +1,144 @@
+-- kachel/dbus (ADR 0102, #262): D-Bus as a client. The calls are native (`kachel-ir/src/dbus`); the values are plain
+-- enums.
+
+--- Methods of D-Bus services on the session bus and the system bus: the values of D-Bus, and the calls with their
+--- answers.
+
+--- The bus a call goes to: the session bus of the user, or the system bus.
+pub enum Bus
+  Session
+  System
+end
+
+--- A value of D-Bus. The variants are the D-Bus types: `Array` and `Dict` carry the signature of their elements, since
+--- an empty one needs it; `Bytes` is `ay` and never an `Array`. An integer that does not fit its D-Bus type is an error
+--- of the call. `Value` has no `==` (it holds `Bytes`): read it with `get`, `unwrap` and the `as_*` functions.
+pub enum Value
+  Bool(bool)
+  Byte(int)
+  Int16(int)
+  UInt16(int)
+  Int32(int)
+  UInt32(int)
+  Int64(int)
+  UInt64(int)
+  Double(float)
+  Str(string)
+  Path(string)
+  Signature(string)
+  Array(string, [Value])
+  Bytes(Bytes)
+  Dict(string, string, [(Value, Value)])
+  Struct([Value])
+  Variant(Value)
+  Fd(int)
+end
+
+--- An error of a call: the name, such as `org.freedesktop.DBus.Error.NoReply`, and the message.
+pub type Error = {name: string, message: string}
+
+--- The object of a call: the bus, the service name, the object path and the interface.
+pub type Target = {bus: Bus, service: string, path: string, interface: string}
+
+--- An action: calls `method` of the target with `args` and calls `callback` later as a handler, exactly once, with the
+--- values of the answer or the error. The limit is 10 s. Not allowed in a binding or `derived` value (E0510).
+pub fn call(target: Target, method: string, args: [Value], callback: fn(Result[[Value], Error]) -> ()): ()
+  call_within(target, method, args, 10s, callback)
+end
+
+--- As `call`, with the limit `limit` instead of 10 s.
+pub fn call_within(target: Target, method: string, args: [Value], limit: Duration,
+                   callback: fn(Result[[Value], Error]) -> ()): ()
+  let answer = fn(name: string, message: string, values: [Value])
+    callback(if name == "" then Ok(values) else Err({name, message}) end)
+  end
+  call_raw(bus_tag(target.bus), target.service, target.path, target.interface, method, args, limit, answer)
+end
+
+fn bus_tag(bus: Bus): int
+  match bus
+    Session => 0
+    System => 1
+  end
+end
+
+--- The value without the `Variant`s around it: `unwrap(Variant(Int32(1)))` is `Int32(1)`.
+pub fn unwrap(value: Value): Value
+  match value
+    Variant(inner) => unwrap(inner)
+    other => other
+  end
+end
+
+--- The value of the entry with the string key `wanted` of a dict, without the `Variant`s around it. The dict may be
+--- inside `Variant`s. `None` for anything that is not a dict, and for a key that the dict does not have.
+pub fn get(value: Value, wanted: string): Option[Value]
+  match unwrap(value)
+    Dict(_, _, entries) => entry_of(entries, wanted, 0)
+    other => None
+  end
+end
+
+fn entry_of(entries: [(Value, Value)], wanted: string, i: int): Option[Value]
+  if i >= len(entries) then
+    None
+  else
+    let (k, v) = entries[i]
+    if is_key(k, wanted) then Some(unwrap(v)) else entry_of(entries, wanted, i + 1) end
+  end
+end
+
+fn is_key(k: Value, wanted: string): bool
+  match unwrap(k)
+    Str(s) => s == wanted
+    other => false
+  end
+end
+
+--- The text of a string, a path or a signature, without the `Variant`s around it; `None` for any other value.
+pub fn as_string(value: Value): Option[string]
+  match unwrap(value)
+    Str(s) => Some(s)
+    Path(s) => Some(s)
+    Signature(s) => Some(s)
+    other => None
+  end
+end
+
+--- The integer of any integer type or a byte, without the `Variant`s around it; `None` for any other value.
+pub fn as_int(value: Value): Option[int]
+  match unwrap(value)
+    Byte(n) => Some(n)
+    Int16(n) => Some(n)
+    UInt16(n) => Some(n)
+    Int32(n) => Some(n)
+    UInt32(n) => Some(n)
+    Int64(n) => Some(n)
+    UInt64(n) => Some(n)
+    other => None
+  end
+end
+
+--- The boolean, without the `Variant`s around it; `None` for any other value.
+pub fn as_bool(value: Value): Option[bool]
+  match unwrap(value)
+    Bool(b) => Some(b)
+    other => None
+  end
+end
+
+--- The float of a `double`, without the `Variant`s around it; `None` for any other value.
+pub fn as_float(value: Value): Option[float]
+  match unwrap(value)
+    Double(d) => Some(d)
+    other => None
+  end
+end
+
+--- The bytes of a `Bytes` value, without the `Variant`s around it; `None` for any other value.
+pub fn as_bytes(value: Value): Option[Bytes]
+  match unwrap(value)
+    Bytes(b) => Some(b)
+    other => None
+  end
+end

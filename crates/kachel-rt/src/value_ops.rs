@@ -173,6 +173,9 @@ fn write_show(out: &mut String, ty: &Ty, words: &[u64], top: bool) {
             }
         }
         Ty::Regex => out.push_str(&format!("re({})", quote(&regex_pattern(words[0])))),
+        // The payload is never shown as text (it is not UTF-8 in general): its length only (#262, part A).
+        // SAFETY: a bytes word is a live bytes object of the value whose words are borrowed.
+        Ty::Bytes => out.push_str(&format!("bytes({})", unsafe { crate::bytes_get(words[0]) }.len())),
         Ty::Fn(..) => out.push_str("<fn>"),
         Ty::Array(elem) => {
             let items: Vec<Child> = elements(elem, words[0]).into_iter().map(|w| ((**elem).clone(), w)).collect();
@@ -254,6 +257,8 @@ pub fn eq(ty: &Ty, a: &[u64], b: &[u64]) -> bool {
             unsafe { str_get(a[0]) == str_get(b[0]) }
         }
         Ty::Regex => regex_pattern(a[0]) == regex_pattern(b[0]),
+        // SAFETY: both are bytes words of live bytes objects.
+        Ty::Bytes => unsafe { crate::bytes_get(a[0]) == crate::bytes_get(b[0]) },
         // Closures are equal only to themselves.
         Ty::Fn(..) => a[0] == b[0],
         Ty::Array(elem) => {

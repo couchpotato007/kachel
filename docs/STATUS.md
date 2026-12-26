@@ -237,7 +237,8 @@ The fix of a lost letter in a window, panel or popup: the answer of a field take
 0101, point 5; #260).
 #261 done: `shell.activation_token(f)` gives a click's handler an `xdg_activation_v1` token, which niri 26.04 accepts from a bar
 (ADR 0103, point 5 and "Details"; `tests/nested_niri.rs`).
-Next: #262.
+#262 built (calls of `kachel/dbus` on the session and system buses, the values, errors and limits, `--fake dbus` and `--real dbus`;
+ADR 0102, "Built (#262)"; `tests/dbus.rs` on a private bus; guide `dbus`). Next: #263.
 
 ## M1 and M2 done
 M2 "First bar" (spec issue #16, tickets #17–#32) is done and merged into `main` (PR #33, integration branch `m2-first-bar`;

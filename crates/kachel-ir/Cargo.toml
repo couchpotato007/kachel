@@ -19,5 +19,7 @@ regex = { workspace = true }
 chrono = { workspace = true }
 chrono-tz = { workspace = true }
 calloop = "0.14"
+# The real D-Bus (ADR 0102, point 7): zbus 6 with its own runtime, no tokio; default features off.
+zbus = { version = "6.9", default-features = false, features = ["default-rt"] }
 libc = "0.2"
 serde_json = { version = "1", features = ["preserve_order"] }

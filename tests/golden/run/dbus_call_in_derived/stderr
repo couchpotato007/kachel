@@ -1,0 +1,5 @@
+panic[E0510]: `dbus.call` is called in a binding or derived value, computed at 5:1
+  at kachel/dbus.call_within (kachel/dbus/dbus.kl:55:3)
+  at peeked (main.kl:8:3)
+  at <closure> (main.kl:5:16)
+  at peek (main.kl:5:1)

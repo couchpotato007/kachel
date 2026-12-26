@@ -57,7 +57,7 @@ fn ptrs_of(ty: &Ty, decls: &dyn Decls) -> Vec<bool> {
         Ty::Range => vec![false, false],
         // A vector is one plain word per component (ADR 0084): f64 values, never a pointer.
         Ty::Vec(n) => vec![false; usize::from(*n)],
-        Ty::Str | Ty::Array(_) | Ty::Map(..) | Ty::Regex | Ty::Fn(..) => vec![true],
+        Ty::Str | Ty::Array(_) | Ty::Map(..) | Ty::Regex | Ty::Bytes | Ty::Fn(..) => vec![true],
         Ty::Enum { id, .. } => vec![decls.has_payload(*id)],
         Ty::Tuple(items) => aggregate(items.iter(), decls),
         Ty::Record(fields, None) => aggregate(fields.iter().map(|(_, t)| t), decls),

@@ -1,5 +1,6 @@
 //! The typed IR: lowering from the checked model (`lower`) and a tree-walking interpreter (`run`).
 
+pub(crate) mod dbus;
 mod event;
 mod follow;
 mod fs;
@@ -37,6 +38,7 @@ mod verify_tests;
 
 use std::rc::Rc;
 
+pub use dbus::fake::{parse_fake_dbus, FakeDbus};
 pub use event::{parse_fake_time, run_program, Clock, DetachedSession, Fake, Runtime, ServiceFakes};
 pub use fs::FakeFs;
 pub use hash::hash_function;

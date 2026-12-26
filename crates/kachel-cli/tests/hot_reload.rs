@@ -1415,6 +1415,98 @@ fn a_font_file_change_is_no_reload_without_font(backend: &str) {
     assert_eq!(status["generation"], 1, "{backend}: no reload ran: {status}");
 }
 
+/// A bar with two buttons that call the fake D-Bus of `dbus.json` (ADR 0102): `hang` calls `Hang` with a limit of 3 s
+/// and writes its answer to `label` after `hang_label`; `quick` calls `Quick` and writes its answer after `quick_label`.
+/// The label shows `text` and then the answer.
+fn dbus_bar(text: &str, hang_label: &str, quick_label: &str) -> String {
+    const PROGRAM: &str = r#"import "kachel/shell"
+import "kachel/dbus"
+
+fn text_of(t: Option[string]): string
+  match t
+    Some(s) => s
+    None => "none"
+  end
+end
+
+fn show(r: Result[[dbus.Value], dbus.Error]): string
+  match r
+    Ok(values) => text_of(dbus.as_string(values[0]))
+    Err(error) => error.name
+  end
+end
+
+fn target(): dbus.Target
+  {bus = dbus.Session, service = "org.example.A", path = "/org/example/A", interface = "org.example.Iface"}
+end
+
+component Bar()
+  state label = "TEXT"
+  Column { align = Stretch,
+    Row { height = 60px,
+      Box {
+        id = "hang", width = 300px, height = 40px, padding = 8px, paint = [Fill(#334155ff)],
+        on_click = fn()
+          dbus.call_within(target(), "Hang", [], 3s, fn(r) label = "HANG {show(r)}" end)
+        end,
+        Text { text = "hang" },
+      },
+    },
+    Row { height = 60px,
+      Box {
+        id = "quick", width = 300px, height = 40px, padding = 8px, paint = [Fill(#334155ff)],
+        on_click = fn()
+          dbus.call(target(), "Quick", [], fn(r) label = "QUICK {show(r)}" end)
+        end,
+        Text { text = "quick" },
+      },
+    },
+    Text { text = label },
+  }
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 240px}, Bar {})
+end
+"#;
+    PROGRAM.replace("TEXT", text).replace("HANG", hang_label).replace("QUICK", quick_label)
+}
+
+/// A call open at a reload is never answered by the old generation (ADR 0053, ADR 0102, point 3 of the work order): the
+/// hang of the old program would write `old` when its limit passes, but the reload ends its call. A call of the new
+/// program gets its own answer.
+fn a_call_open_at_a_reload_is_never_answered_by_the_old_generation(backend: &str) {
+    let dir = scratch("dbus_reload", backend);
+    let fake = r#"{"services": {"org.example.A": {"objects": {"/org/example/A": {"org.example.Iface": {"methods": {
+        "Hang": {"hangs": true}, "Quick": {"answer": [{"Str": "Quick"}]}}}}}}}}"#;
+    fs::write(dir.join("dbus.json"), fake).expect("the fake is written");
+    let shell = Shell::start_with(&dir, &dbus_bar("first", "old", "first"), backend, &["--fake", "dbus=dbus.json"]);
+    let click = |x: &str, y: &str| {
+        for action in ["move", "down", "up"] {
+            let at = format!("x={x}");
+            let y = format!("y={y}");
+            let args = ["pointer", "surface=bar-HEADLESS-1", &at, &y, &format!("action={action}")];
+            let output = inspect_cli(&shell.socket, &args);
+            assert!(output.status.success(), "{backend}: the pointer: {}", stderr_of(&output));
+        }
+    };
+    click("40", "30");
+    shell.call("clock.advance", json!({"by": 0}));
+    // The second generation: the same state, its own callbacks. The hang of the first is still open.
+    shell.reload_after(&dbus_bar("second", "new-hang", "new"));
+    click("40", "90");
+    shell.call("clock.advance", json!({"by": 0}));
+    assert!(
+        shell.texts().contains(&"new Quick".to_string()),
+        "{backend}: the new call is answered: {:?}",
+        shell.texts()
+    );
+    // Past the limit of the first call (3 s): its callback must not run.
+    shell.call("clock.advance", json!({"by": 5000}));
+    let texts = shell.texts();
+    assert!(texts.iter().all(|t| !t.starts_with("old")), "{backend}: the old callback ran: {texts:?}");
+}
+
 /// Each test runs on both backends (ADR 0049), as `interp::NAME` and `jit::NAME`.
 macro_rules! on_both_backends {
     ($($test:ident),* $(,)?) => {
@@ -1862,6 +1954,7 @@ on_both_backends!(
     a_fixed_picture_edit_reloads_and_keeps_the_state,
     a_font_file_change_reloads_when_the_program_uses_font,
     a_font_file_change_is_no_reload_without_font,
+    a_call_open_at_a_reload_is_never_answered_by_the_old_generation,
     a_broken_fixed_picture_keeps_the_old_look_and_the_good_one_is_taken,
     a_changed_computed_picture_is_read_again_without_a_reload,
     a_changed_computed_picture_outside_the_project_is_read_again,

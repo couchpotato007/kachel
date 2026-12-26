@@ -82,3 +82,25 @@ fn regex_eq()
   -- E0310: a regex has no `eq`, so `==` is not defined on it
   print(a == re.compile("a"))
 end
+
+-- Section E0310, Bytes: a payload has no constraint at all, as a regex has none (ADR 0021, #262 part A).
+fn bytes_encode(b: Bytes)
+  -- E0310: bytes are not a JSON value
+  print(json.encode(b))
+end
+
+fn bytes_eq(a: Bytes, b: Bytes)
+  -- E0310: bytes have no `eq`, so `==` is not defined on them
+  print(a == b)
+end
+
+fn bytes_compare(a: Bytes, b: Bytes)
+  -- E0310: bytes have no `ord`, so `<` is not defined on them
+  print(a < b)
+end
+
+fn bytes_map_key(b: Bytes)
+  -- E0310: bytes have no `hash`, so they cannot be a map key
+  let m = map.insert(map.new(), b, "a")
+  print("done")
+end

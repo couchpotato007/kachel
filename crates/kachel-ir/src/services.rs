@@ -3,6 +3,7 @@
 //! the frame that runs (`Caller`) and the evaluator that runs the closures and thunks (`ServiceHost`), so the semantics live
 //! here once.
 
+use crate::dbus;
 use crate::event::{Action, ProcKind};
 use crate::follow::What;
 use crate::fs::UserDir;
@@ -14,7 +15,7 @@ use crate::words;
 use crate::{nodes, proc as process, FnId, Panic, Program, Ty};
 use kachel_diag::Span;
 use kachel_rt::{self as rt, Owned};
-use kachel_std::{FsOp, NiriOp, PictureOp, ProcOp, ShellOp, TimeOp};
+use kachel_std::{DbusOp, FsOp, NiriOp, PictureOp, ProcOp, ShellOp, TimeOp};
 use niri_ipc::{Action as NiriAction, WorkspaceReferenceArg};
 
 /// What a service needs from the evaluator that runs it (ADR 0049): the state of the session, the closures it calls, and
@@ -334,6 +335,70 @@ pub fn fs_op<H: ServiceHost>(
             let dir = UserDir::from_tag(args[0].words()[0] as i64);
             let path = h.state().sched.borrow().files.dir(dir);
             Ok(string(&path))
+        }
+    }
+}
+
+/// The operations of `kachel/dbus` (ADR 0102, #262). `bytes_len` reads a value; `call_raw` is an action whose answer comes
+/// later as a handler. The values of the answer have the type `[Value]` of the enum `kachel/dbus` declares.
+pub fn dbus_op<H: ServiceHost>(
+    h: &mut H,
+    caller: Caller<'_>,
+    op: DbusOp,
+    mut args: Vec<Owned>,
+    span: Span,
+) -> Result<Owned, Panic> {
+    match op {
+        DbusOp::BytesLen => {
+            // SAFETY: the word is the argument of type `Bytes`, a live object while `args` lives.
+            let len = unsafe { rt::bytes_get(args[0].words()[0]) }.len();
+            Ok(Owned::new(vec![len as u64], rt::type_info(&Ty::Int)))
+        }
+        DbusOp::Call => {
+            if let Some(panic) = action_in_computation(caller, "dbus.call", span) {
+                return Err(panic);
+            }
+            let callback = args.pop().expect("eight arguments");
+            let limit = args.pop().expect("seven arguments").words()[0] as i64;
+            let values = args.pop().expect("six arguments");
+            let method = text(&args.pop().expect("five arguments")).to_string();
+            let interface = text(&args.pop().expect("four arguments")).to_string();
+            let path = text(&args.pop().expect("three arguments")).to_string();
+            let service = text(&args.pop().expect("two arguments")).to_string();
+            let bus = args.pop().expect("one argument").words()[0];
+            let def = caller
+                .program
+                .enums
+                .iter()
+                .find(|def| def.package == "kachel/dbus" && def.name == "Value")
+                .expect("kachel/dbus declares Value when it is imported");
+            let parsed = dbus::value::read_array(&values, def);
+            let mut sched = h.state().sched.borrow_mut();
+            let refused = if limit <= 0 {
+                Some(format!("the limit of a call is positive, found {limit} ms"))
+            } else {
+                match &parsed {
+                    Ok(args) => dbus::value::check_call(&service, &path, &interface, &method, args).err(),
+                    Err(why) => Some(why.clone()),
+                }
+            };
+            if let Some(why) = refused {
+                let id = sched.dbus.open(callback, span, def);
+                sched.dbus_answer(id, dbus::Reply::error(dbus::INVALID_ARGS, &why));
+                return Ok(words::owned_unit());
+            }
+            let args = parsed.unwrap_or_default();
+            let request = dbus::Request { bus, service, path, interface, method, args };
+            let id = sched.dbus.open(callback, span, def);
+            sched.schedule(limit, Action::DbusLimit { id });
+            match sched.dbus.send(id, &request) {
+                dbus::Outcome::Now(reply) => sched.dbus_answer(id, reply),
+                dbus::Outcome::After(ms, reply) => {
+                    sched.schedule(ms, Action::DbusAnswer { id, reply });
+                }
+                dbus::Outcome::Later => {}
+            }
+            Ok(words::owned_unit())
         }
     }
 }

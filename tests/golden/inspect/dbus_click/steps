@@ -1,0 +1,13 @@
+# The first button: a click calls `Quick`, whose answer comes at once; the label shows the answer.
+quick_move: inspect --socket {socket} pointer surface=bar-HEADLESS-1 x=40 y=30 action=move
+quick_down: inspect --socket {socket} pointer surface=bar-HEADLESS-1 action=down
+quick_up: inspect --socket {socket} pointer surface=bar-HEADLESS-1 action=up
+quick_settle: advance 0ms
+quick_tree: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+# The second button: `Fail` answers with its error, which the label shows by its name.
+fail_move: inspect --socket {socket} pointer surface=bar-HEADLESS-1 x=40 y=90 action=move
+fail_down: inspect --socket {socket} pointer surface=bar-HEADLESS-1 action=down
+fail_up: inspect --socket {socket} pointer surface=bar-HEADLESS-1 action=up
+fail_settle: advance 0ms
+fail_tree: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+log: inspect --socket {socket} --json fake.log service=dbus

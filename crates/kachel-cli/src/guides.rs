@@ -10,6 +10,7 @@ pub const GUIDES: &[(&str, &str)] = &[
     ("motion", include_str!("../../../docs/guides/motion.md")),
     ("surfaces", include_str!("../../../docs/guides/surfaces.md")),
     ("services", include_str!("../../../docs/guides/services.md")),
+    ("dbus", include_str!("../../../docs/guides/dbus.md")),
     ("inspector", include_str!("../../../docs/guides/inspector.md")),
     ("tools", include_str!("../../../docs/guides/tools.md")),
     ("vectors", include_str!("../../../docs/guides/vectors.md")),

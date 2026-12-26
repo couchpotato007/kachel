@@ -1,0 +1,115 @@
+-- `kachel/dbus` (ADR 0102, #262), part B1: values that the program makes are read back with `get`, `unwrap` and the `as_*`
+-- functions. A call whose arguments or names are refused is `InvalidArgs`, named with the argument it is about, and sent to
+-- nothing. A call that passes its checks has no bus here: `Disconnected`. The answers come later as handlers, in the order of
+-- the calls.
+import "kachel/dbus"
+
+fn text_of(value: Option[dbus.Value]): string
+  match value
+    Some(v) => dbus.as_string(v) |> show_text
+    None => "none"
+  end
+end
+
+fn show_text(text: Option[string]): string
+  match text
+    Some(s) => s
+    None => "none"
+  end
+end
+
+fn int_of(value: Option[dbus.Value]): string
+  match value
+    Some(v) => show_int(dbus.as_int(v))
+    None => "none"
+  end
+end
+
+fn show_int(n: Option[int]): string
+  match n
+    Some(i) => "{i}"
+    None => "none"
+  end
+end
+
+-- A struct nested `n` times around `v`: the signature of the nesting is checked when the call is made.
+fn wrapped(n: int, v: dbus.Value): dbus.Value
+  if n == 0 then v else wrapped(n - 1, dbus.Struct([v])) end
+end
+
+fn show(label: string, result: Result[[dbus.Value], dbus.Error])
+  match result
+    Ok(values) => print("{label} ok {len(values)}")
+    Err(error) => print("{label} {error.name}: {error.message}")
+  end
+end
+
+fn entry_kind(value: Option[dbus.Value]): string
+  match value
+    Some(dbus.Int32(n)) => "int32 {n}"
+    Some(dbus.Str(s)) => "str {s}"
+    Some(other) => "other"
+    None => "none"
+  end
+end
+
+-- A `Variant` nested `n` times around `v`: each one is a container of the value.
+fn nested(n: int, v: dbus.Value): dbus.Value
+  if n == 0 then v else nested(n - 1, dbus.Variant(v)) end
+end
+
+pub fn main()
+  -- Values that the program makes, read back: each kind through the accessor of its type.
+  let song = dbus.Dict("s", "v", [(dbus.Str("title"), dbus.Variant(dbus.Str("song"))), (dbus.Str("count"), dbus.Variant(dbus.Int32(4)))])
+  print("title {text_of(dbus.get(song, "title"))}")
+  print("count {int_of(dbus.get(song, "count"))}")
+  print("missing {text_of(dbus.get(song, "nope"))}")
+  -- The dict may be inside a Variant, and a key on anything else is None.
+  print("inside {int_of(dbus.get(dbus.Variant(song), "count"))}")
+  print("not a dict {text_of(dbus.get(dbus.Str("x"), "title"))}")
+  print("string as int {int_of(Some(dbus.Str("7")))}")
+  print("byte {int_of(Some(dbus.Byte(255)))} uint64 {int_of(Some(dbus.Variant(dbus.UInt64(9))))}")
+  print("path {text_of(Some(dbus.Path("/a/b")))} signature {text_of(Some(dbus.Variant(dbus.Signature("as"))))}")
+  print("bool {dbus.as_bool(dbus.unwrap(dbus.Variant(dbus.Variant(dbus.Bool(true)))))}")
+  print("double {dbus.as_float(dbus.Double(1.5))} not a double {dbus.as_float(dbus.Int32(1))}")
+
+  -- A target of the call, and the answers: a call that passes its checks has no bus.
+  let target = {bus = dbus.Session, service = "org.example.A", path = "/org/example/A", interface = "org.example.Iface"}
+  dbus.call(target, "Echo", [dbus.Str("x"), dbus.Int32(1)], fn(r) show("valid", r) end)
+  -- Two calls are open at once: each is answered once, in the order of the calls. The first one calls again, from its handler.
+  dbus.call(target, "Echo", [], fn(r)
+    show("first", r)
+    dbus.call(target, "Nested", [dbus.Bool(true)], fn(r2) show("nested", r2) end)
+  end)
+  dbus.call(target, "Echo", [], fn(r) show("second", r) end)
+
+  -- Values that cannot be sent: each is named with its argument.
+  dbus.call(target, "Byte", [dbus.Byte(256)], fn(r) show("byte", r) end)
+  dbus.call(target, "Int32", [dbus.Int32(2147483648)], fn(r) show("int32", r) end)
+  dbus.call(target, "UInt64", [dbus.UInt64(-1)], fn(r) show("uint64", r) end)
+  dbus.call(target, "UInt16", [dbus.Str("ok"), dbus.UInt16(65536)], fn(r) show("second argument", r) end)
+  dbus.call(target, "Path", [dbus.Path("x")], fn(r) show("path", r) end)
+  dbus.call(target, "Signature", [dbus.Signature("a")], fn(r) show("signature", r) end)
+  dbus.call(target, "Array", [dbus.Array("i", [dbus.Str("x")])], fn(r) show("array", r) end)
+  dbus.call(target, "Dict", [dbus.Dict("s", "i", [(dbus.Int32(1), dbus.Int32(2))])], fn(r) show("dict", r) end)
+  dbus.call(target, "Struct", [dbus.Struct([])], fn(r) show("struct", r) end)
+  dbus.call(target, "Fd", [dbus.Fd(3)], fn(r) show("fd", r) end)
+  dbus.call(target, "Deep", [wrapped(33, dbus.Int32(1))], fn(r) show("deep", r) end)
+  dbus.call(target, "Deep", [wrapped(31, dbus.Int32(1))], fn(r) show("deep 31", r) end)
+
+  -- Names that are not valid: the service, the path, the interface and the method.
+  dbus.call({bus = dbus.Session, service = "example", path = "/a", interface = "org.example.Iface"}, "Echo", [], fn(r) show("service", r) end)
+  dbus.call({bus = dbus.System, service = "org.example.A", path = "org/a", interface = "org.example.Iface"}, "Echo", [], fn(r) show("path name", r) end)
+  dbus.call({bus = dbus.Session, service = "org.example.A", path = "/a", interface = "Iface"}, "Echo", [], fn(r) show("interface", r) end)
+  dbus.call(target, "1Echo", [], fn(r) show("method", r) end)
+  -- A limit that is not positive.
+  dbus.call_within(target, "Echo", [], 0ms, fn(r) show("limit", r) end)
+  -- `get` gives the entry without the `Variant`s around it: the kind of the entry is the kind of its value (fix 1).
+  print("entry {entry_kind(dbus.get(song, "count"))} {entry_kind(dbus.get(dbus.Variant(song), "title"))}")
+  -- Values nested in `Variant`s: 64 levels are read, 65 are `InvalidArgs`, and 100,000 do not overflow the stack (fix
+  -- 2).
+  dbus.call(target, "Echo", [nested(64, dbus.Int32(1))], fn(r) show("variant 64", r) end)
+  dbus.call(target, "Echo", [nested(65, dbus.Int32(1))], fn(r) show("variant 65", r) end)
+  dbus.call(target, "Echo", [nested(100000, dbus.Int32(1))], fn(r) show("variant 100000", r) end)
+  print("sent")
+end

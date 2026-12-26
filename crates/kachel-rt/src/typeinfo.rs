@@ -120,14 +120,16 @@ impl Decls for Installed {
 }
 
 /// What a type reaches (ADR 0053, points 3 and 4): the ids of the enums it names, through its arguments and through the
-/// payloads of those enums, and whether it reaches a closure, an element or a signal, or a regex. Uses the installed enums.
+/// payloads of those enums, and whether it reaches a closure, an element or a signal, or an opaque object (a regex or
+/// bytes). Uses the installed enums.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Reach {
     pub enums: Vec<usize>,
     pub closure: bool,
     /// An `Element` or a `Signal`: a handle to the runtime, which a reload never keeps.
     pub element: bool,
-    pub regex: bool,
+    /// A `Regex` or `Bytes`: an opaque object holding a Rust value, which has no JSON form.
+    pub opaque: bool,
 }
 
 /// What `ty` reaches (see `Reach`).
@@ -141,7 +143,7 @@ fn visit(ty: &Ty, out: &mut Reach) {
     match ty {
         Ty::Fn(..) => out.closure = true,
         Ty::Element | Ty::Signal => out.element = true,
-        Ty::Regex => out.regex = true,
+        Ty::Regex | Ty::Bytes => out.opaque = true,
         Ty::Tuple(items) => items.iter().for_each(|t| visit(t, out)),
         Ty::Record(fields, _) => fields.iter().for_each(|(_, t)| visit(t, out)),
         Ty::Array(item) => visit(item, out),

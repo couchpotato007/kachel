@@ -4,6 +4,8 @@
 - **Background**: the surface behind all windows of an output. The wallpaper is a picture that may be shown there.
 - **Binding**: a property expression in an element that reads state, a derived value or a source; re-evaluated when
   a dependency changes. Only this meaning: the connection to a system component is a *service*, not a binding.
+- **Bytes**: the opaque type of a payload that is an array of bytes from a service (`ay` on the bus), with its length and no text
+  reading: not `Array[int]` and not a string. Only services make one; `Regex` is the same kind of type.
 - **Component**: a named, reusable piece of UI that takes props and produces an element tree, with its own scope.
 - **Computed values**: the values an element shows after its properties, its active modifiers, its inherited values and its
   running motions are combined; what layout and paint read, and what the scene JSON shows under `computed`.
