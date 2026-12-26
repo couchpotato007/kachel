@@ -1,7 +1,8 @@
 # D-Bus
 
-`kachel/dbus` calls methods of services on the session bus and the system bus (ADR 0102). A call is asynchronous: its
-callback runs later, as a handler, exactly once. Serving methods and signals come with the services of M13 that need them.
+`kachel/dbus` calls methods of services on the session bus and the system bus, reads their properties and names as sources,
+and calls handlers for their signals (ADR 0102). A call is asynchronous: its callback runs later, as a handler, exactly once.
+Serving methods and sending signals come with the services of M13 that need them.
 
 ## Calling a method
 
@@ -63,6 +64,58 @@ A call that fails gives `Err` with the name and a message, never a panic:
 - `NoReply` when the time limit passes, and an answer that comes later is dropped;
 - `ServiceUnknown` when no service owns the name, and `Disconnected` when there is no bus or the connection is lost.
 
+A property, a name or a signal match that cannot be made (its names are not valid, or the run has no bus) is not sent: the
+warning `W0021` says why, and the program gets none, an empty list, or no call.
+
+## Properties, names and signals
+
+`dbus.property(target, name)` is a source of a property: `Some(value)` with the value of the property, without the `Variant`
+around it, or `None` while it is not read yet, the service is not on the bus, or the object has no such property. The source
+follows the service. A change that comes with the value shows it; a change that comes without one is read again. When the
+service goes, the value is `None`, and when it returns it is read again. Reading a property never starts a service. Two reads
+with the same arguments in one owner share one source.
+
+`dbus.names(bus)` is a source of the well-known names on a bus, sorted, without the unique names such as `:1.5`. Empty when
+there is no bus.
+
+`dbus.on_signal(match, f)` is an action: from now on `f` is called as a handler with a `Signal` for each signal that matches.
+The match names the bus, the service, the object path, the interface and the signal name; an empty string matches anything.
+A `Signal` has the unique name of its sender, the path, the interface, the name and its arguments. The action lasts until the
+program ends, so call it in `main`. Handlers of one signal run in the order of the calls; signals run in the order they arrive.
+
+```kachel check
+import "kachel/dbus"
+
+fn target(): dbus.Target
+  {bus = dbus.Session, service = "org.example.A", path = "/org/example/A", interface = "org.example.Iface"}
+end
+
+fn title(): string
+  match dbus.property(target(), "Title")
+    Some(v) => match dbus.as_string(v)
+      Some(s) => s
+      None => "not text"
+    end
+    None => "none"
+  end
+end
+
+-- A property is a source: read in a `derived` value, it follows its service.
+derived shown = title()
+
+pub fn main()
+  dbus.on_signal({bus = dbus.Session, service = "org.example.A", path = "", interface = "", name = "Changed"},
+    fn(s) print("changed by {s.sender}") end)
+  print("{shown} {len(dbus.names(dbus.Session))}")
+end
+```
+
+A property and a name are sources, so they may be read in a binding or a `derived` value; `on_signal` is an action and is not
+allowed there (E0510).
+
+A source ends with the component or the `derived` value that reads it: when the last reader is gone, its match on the bus
+ends too.
+
 ## Fakes and the real bus
 
 A run connects to the bus at its first call: the session bus from `DBUS_SESSION_BUS_ADDRESS` (else `$XDG_RUNTIME_DIR/bus`),
@@ -70,5 +123,15 @@ the system bus from `DBUS_SYSTEM_BUS_ADDRESS` (else its socket). Nothing is star
 a run with any `--fake` do not connect: they need `--real dbus`, and without it a call is `Disconnected`.
 
 `--fake dbus=FILE` answers the calls from a file of services, objects, interfaces and methods, each answering with values,
-an error or nothing (it hangs until its limit). `--fake-log FILE` records each call as a line, in order, with its arguments.
+an error or nothing (it hangs until its limit). A service may have `"running": false` (it is not on the bus at the start), and
+an interface may have `"properties": {"Title": {"Str": "x"}}`. The file's `"events"` happen on the loop's clock, each at its
+`after_ms` from the start of the run, with exactly one of: `"signal": {service, path, interface, name, args}`, `"set":
+{service, path, interface, name, value}` (the property changes and the change is announced), `"start": "SERVICE"` and
+`"stop": "SERVICE"`. A signal or a set of a service that is not running does nothing; a stopped service keeps its property
+values for its return. A signal is sent by the unique name `:1.N`, where N is the place of its service among the services of
+the file, sorted by name, from 1. `--fake-log FILE` records each call as a line, in order, with its arguments, and each watch
+that begins (`DbusWatch`) and ends (`DbusUnwatch`) with its kind and names.
+
+Sources and matches are not connected to the real bus yet (part B of #263): a run that uses the real bus, by default or with
+`--real dbus`, gives none, and `W0021` says there is no bus.
 `kachel render` and `kachel test` never connect unless they get `--real dbus`.

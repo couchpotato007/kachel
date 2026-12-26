@@ -49,6 +49,20 @@ A notification service and a tray host must also *answer* calls. Finished servic
 - **Tests:** `crates/kachel-cli/tests/dbus.rs` runs a private `dbus-daemon` with a service of the test, and the golden cases never
   reach a bus (both addresses are a path that does not exist in every test process).
 
+## Built (#263), part A
+- **Properties, names and signals** are `property`, `names` and `on_signal` of `kachel/dbus`: sources and a handler, with the
+  types of the guide `dbus`. A watch is kept by `dbus/watch.rs`: a source's cell or a handler, and the last value it sent, so
+  that an equal value is no change. A value that is not well formed is none (a signal is dropped).
+- **The backend says the value a watch knows at once** (`Backend::watch`) and its later updates come through the loop
+  (`Action::DbusUpdate`). A source of a watch that is released ends its match (`Backend::unwatch`); the fake counts the users of
+  each match and logs `DbusWatch` and `DbusUnwatch` at the first and the last one.
+- **The fake** has `running`, the properties of interfaces, and `events` on the loop's clock (signal, set, start, stop). Its
+  state and its waiting events are carried over a hot reload as those of the fake niri are.
+- **A name that is not valid, or no bus**, gives the warning W0021 (`explain` in the registry); the no-bus warning is once per
+  bus of a run.
+- **Not yet (part B):** the real bus does not answer the watches. The matches, `Get`, the owner of a name and the reconnect
+  are part B of #263; with `--real dbus` a source is none.
+
 ## Alternatives
 - Rust services for the two servers and a general client: the way back if serving turns out too large.
 - The compiler reads the XML at an `import`: a second kind of package, and code that nobody can read.

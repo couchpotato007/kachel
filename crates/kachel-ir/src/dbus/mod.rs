@@ -6,6 +6,7 @@
 pub mod fake;
 pub mod real;
 pub mod value;
+pub mod watch;
 
 use crate::dbus::value::Value;
 use crate::event::Action;
@@ -13,10 +14,12 @@ use crate::EnumDef;
 use kachel_diag::Span;
 use kachel_rt::Owned;
 use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-pub use fake::{FakeBus, FakeDbus};
+pub use fake::{FakeBus, FakeDbus, FakeEvent};
 pub use real::RealBus;
+pub use watch::{Update, Watch};
 
 /// The standard D-Bus names of the errors that the shell makes itself (ADR 0102).
 pub const INVALID_ARGS: &str = "org.freedesktop.DBus.Error.InvalidArgs";
@@ -83,9 +86,24 @@ pub trait Backend {
     fn fake_parts(&self) -> Option<FakeDbus> {
         None
     }
+    /// Whether the backend is connected to a bus (or is a fake): without one, the sources and matches are not made.
+    fn connected(&self) -> bool {
+        false
+    }
+    /// Starts the watch `id`, and returns the update the backend knows at once (a property's value, the names). The
+    /// backend sends later updates through the loop (`Action::DbusUpdate`); a fake sends them as `happen` returns them.
+    fn watch(&mut self, _id: u64, _watch: &Watch) -> Option<Update> {
+        None
+    }
+    /// Ends the watch `id`: the match it made ends with the last watch that uses it.
+    fn unwatch(&mut self, _id: u64) {}
+    /// A scripted event of the fake has come (`--fake dbus=FILE`, `events`): the updates it causes, by watch id.
+    fn happen(&mut self, _event: &FakeEvent) -> Vec<(u64, Update)> {
+        Vec::new()
+    }
 }
 
-/// The backend of a run without a bus: every call is `Disconnected` (ADR 0102, point 6).
+/// The backend of a run without a bus: every call is `Disconnected` (ADR 0102, point 6), and no watch is made.
 pub struct NoBus;
 
 impl Backend for NoBus {
@@ -109,18 +127,53 @@ static NEXT_CALL: AtomicU64 = AtomicU64::new(0);
 pub struct Calls {
     open: BTreeMap<u64, Open>,
     backend: Box<dyn Backend>,
+    /// The buses whose "no bus" warning is written already (once per run and bus).
+    no_bus_warned: BTreeSet<u64>,
 }
 
 impl Calls {
     /// No open call, and `backend` to send the calls to.
     pub fn new(backend: Box<dyn Backend>) -> Calls {
-        Calls { open: BTreeMap::new(), backend }
+        Calls { open: BTreeMap::new(), backend, no_bus_warned: BTreeSet::new() }
+    }
+
+    /// The number of the next call or watch: one for the whole process, so an answer or update of an earlier generation of
+    /// a reloaded run finds nothing.
+    pub fn next_id() -> u64 {
+        NEXT_CALL.fetch_add(1, Ordering::Relaxed)
+    }
+
+    /// Whether the backend is connected to a bus (see `Backend::connected`).
+    pub fn connected(&self) -> bool {
+        self.backend.connected()
+    }
+
+    /// Writes the warning that no bus is there, once per bus of the run, and says so when it does (W0021).
+    pub fn warn_no_bus(&mut self, bus: u64) {
+        if self.no_bus_warned.insert(bus) {
+            crate::logged_eprintln!("warning[W0021]: dbus: {NO_BUS}");
+        }
+    }
+
+    /// Starts the watch `id` on the backend (see `Backend::watch`).
+    pub fn watch(&mut self, id: u64, watch: &Watch) -> Option<Update> {
+        self.backend.watch(id, watch)
+    }
+
+    /// Ends the watch `id` on the backend (see `Backend::unwatch`).
+    pub fn unwatch(&mut self, id: u64) {
+        self.backend.unwatch(id);
+    }
+
+    /// The updates that a scripted event of the fake causes (see `Backend::happen`).
+    pub fn happen(&mut self, event: &FakeEvent) -> Vec<(u64, Update)> {
+        self.backend.happen(event)
     }
 
     /// Opens a call with its callback, and returns its number. Its limit is a timer that answers `NoReply`
     /// (`Action::DbusLimit`).
     pub fn open(&mut self, callback: Owned, span: Span, value: &EnumDef) -> u64 {
-        let id = NEXT_CALL.fetch_add(1, Ordering::Relaxed);
+        let id = Calls::next_id();
         self.open.insert(id, Open { callback, span, value: value.clone() });
         id
     }

@@ -3,7 +3,7 @@
 //! the frame that runs (`Caller`) and the evaluator that runs the closures and thunks (`ServiceHost`), so the semantics live
 //! here once.
 
-use crate::dbus;
+use crate::dbus::{self, watch::Target, watch::Watched};
 use crate::event::{Action, ProcKind};
 use crate::follow::What;
 use crate::fs::UserDir;
@@ -12,7 +12,7 @@ use crate::picture::{Outcome, Waiting};
 use crate::shell::{Anchor, Change, Watcher};
 use crate::signal::{self, Host, NodeId};
 use crate::words;
-use crate::{nodes, proc as process, FnId, Panic, Program, Ty};
+use crate::{nodes, proc as process, EnumDef, FnId, Panic, Program, Ty};
 use kachel_diag::Span;
 use kachel_rt::{self as rt, Owned};
 use kachel_std::{DbusOp, FsOp, NiriOp, PictureOp, ProcOp, ShellOp, TimeOp};
@@ -354,6 +354,54 @@ pub fn dbus_op<H: ServiceHost>(
             let len = unsafe { rt::bytes_get(args[0].words()[0]) }.len();
             Ok(Owned::new(vec![len as u64], rt::type_info(&Ty::Int)))
         }
+        DbusOp::Property => {
+            let cell = match open_source(h, caller, &args, span) {
+                Some(cell) => cell,
+                None => {
+                    let watch = dbus::Watch::Property {
+                        bus: args[0].words()[0],
+                        service: text(&args[1]).to_string(),
+                        path: text(&args[2]).to_string(),
+                        interface: text(&args[3]).to_string(),
+                        name: text(&args[4]).to_string(),
+                    };
+                    let name = format!("source dbus.property({})", watch_text(&watch));
+                    open_dbus_source(h, caller, watch, name, args, span, "the source is none")
+                }
+            };
+            read_source(h, cell)
+        }
+        DbusOp::Names => {
+            let cell = match open_source(h, caller, &args, span) {
+                Some(cell) => cell,
+                None => {
+                    let watch = dbus::Watch::Names { bus: args[0].words()[0] };
+                    let name = format!("source dbus.names({})", watch.bus());
+                    open_dbus_source(h, caller, watch, name, args, span, "the source is none")
+                }
+            };
+            read_source(h, cell)
+        }
+        DbusOp::OnSignal => {
+            if let Some(panic) = action_in_computation(caller, "dbus.on_signal", span) {
+                return Err(panic);
+            }
+            let callback = args.pop().expect("six arguments");
+            let watch = dbus::Watch::Signal {
+                bus: args[0].words()[0],
+                service: text(&args[1]).to_string(),
+                path: text(&args[2]).to_string(),
+                interface: text(&args[3]).to_string(),
+                name: text(&args[4]).to_string(),
+            };
+            let id = dbus::Calls::next_id();
+            if begin_watch(h, id, &watch, "the handler is not called").is_some() {
+                let def = dbus_value_def(caller).clone();
+                let target = Target::Callback { callback, span };
+                h.state().sched.borrow_mut().dbus_watches.insert(id, Watched::new(watch, target, &def, None));
+            }
+            Ok(words::owned_unit())
+        }
         DbusOp::Call => {
             if let Some(panic) = action_in_computation(caller, "dbus.call", span) {
                 return Err(panic);
@@ -366,12 +414,7 @@ pub fn dbus_op<H: ServiceHost>(
             let path = text(&args.pop().expect("three arguments")).to_string();
             let service = text(&args.pop().expect("two arguments")).to_string();
             let bus = args.pop().expect("one argument").words()[0];
-            let def = caller
-                .program
-                .enums
-                .iter()
-                .find(|def| def.package == "kachel/dbus" && def.name == "Value")
-                .expect("kachel/dbus declares Value when it is imported");
+            let def = dbus_value_def(caller);
             let parsed = dbus::value::read_array(&values, def);
             let mut sched = h.state().sched.borrow_mut();
             let refused = if limit <= 0 {
@@ -400,6 +443,67 @@ pub fn dbus_op<H: ServiceHost>(
             }
             Ok(words::owned_unit())
         }
+    }
+}
+
+/// The declaration of `dbus.Value`, which the values of `kachel/dbus` have (the package is imported when a service is used).
+fn dbus_value_def(caller: Caller<'_>) -> &EnumDef {
+    caller
+        .program
+        .enums
+        .iter()
+        .find(|def| def.package == "kachel/dbus" && def.name == "Value")
+        .expect("kachel/dbus declares Value when it is imported")
+}
+
+/// Starts the watch `id` of `kachel/dbus` (#263) and returns the update the backend knows at once. None when the watch is
+/// not sent: its names are not valid, or there is no bus. Then a warning says why (W0021), and `consequence` what the
+/// program gets instead.
+fn begin_watch<H: ServiceHost>(h: &H, id: u64, watch: &dbus::Watch, consequence: &str) -> Option<Option<dbus::Update>> {
+    if let Err(why) = dbus::watch::check(watch) {
+        crate::logged_eprintln!("warning[W0021]: dbus: {why}; {consequence}");
+        return None;
+    }
+    let mut sched = h.state().sched.borrow_mut();
+    if !sched.dbus.connected() {
+        sched.dbus.warn_no_bus(watch.bus());
+        return None;
+    }
+    Some(sched.dbus.watch(id, watch))
+}
+
+/// Opens the source of a watch of `kachel/dbus` (#263): its cell holds the value the backend knows at once, or none. The
+/// source is recorded with its arguments, as the other sources are, so a read with the same arguments shares it.
+#[allow(clippy::too_many_arguments)]
+fn open_dbus_source<H: ServiceHost>(
+    h: &mut H,
+    caller: Caller<'_>,
+    watch: dbus::Watch,
+    name: String,
+    args: Vec<Owned>,
+    span: Span,
+    consequence: &str,
+) -> NodeId {
+    let def = dbus_value_def(caller).clone();
+    let id = dbus::Calls::next_id();
+    let started = begin_watch(h, id, &watch, consequence);
+    let last = dbus::watch::last_of(started.clone().flatten());
+    let cell = h.state().signals.clone().cell(dbus::watch::initial(last.as_ref(), &def));
+    if started.is_some() {
+        let target = Target::Cell(cell);
+        h.state().sched.borrow_mut().dbus_watches.insert(id, Watched::new(watch, target, &def, last));
+    }
+    record_source(h, caller, args, span, name, cell);
+    cell
+}
+
+/// The text of a watch for the name of its source: its bus and its names.
+fn watch_text(watch: &dbus::Watch) -> String {
+    match watch {
+        dbus::Watch::Property { bus, service, path, interface, name } => {
+            format!("{bus}, \"{service}\", \"{path}\", \"{interface}\", \"{name}\"")
+        }
+        other => format!("{}", other.bus()),
     }
 }
 

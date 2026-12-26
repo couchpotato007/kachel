@@ -142,3 +142,31 @@ pub fn as_bytes(value: Value): Option[Bytes]
     other => None
   end
 end
+
+--- A source of a property: the value, or `None` while it is not read yet, the service is not on the bus, or it has no such
+--- property. The source follows the service: when the service goes the value is `None`, and when it returns it is read
+--- again. Reading it does not start a service, and it may be read in a binding or a `derived` value.
+pub fn property(target: Target, name: string): Option[Value]
+  let values = property_raw(bus_tag(target.bus), target.service, target.path, target.interface, name)
+  if len(values) == 0 then None else Some(values[0]) end
+end
+
+--- A source of the well-known names on the bus, sorted, without the unique names (`:1.5`). Empty without a bus.
+pub fn names(bus: Bus): [string]
+  names_raw(bus_tag(bus))
+end
+
+--- An action: from now on calls `f` as a handler for each signal that matches; lasts until the program ends, so call it
+--- in main. Not allowed in a binding or `derived` value (E0510).
+pub fn on_signal(wanted: SignalMatch, f: fn(Signal) -> ()): ()
+  let handler = fn(sender: string, path: string, interface: string, name: string, args: [Value])
+    f({sender, path, interface, name, args})
+  end
+  on_signal_raw(bus_tag(wanted.bus), wanted.service, wanted.path, wanted.interface, wanted.name, handler)
+end
+
+--- What `on_signal` listens to: the bus, and the service, object path, interface and name. An empty string matches anything.
+pub type SignalMatch = {bus: Bus, service: string, path: string, interface: string, name: string}
+
+--- A signal: who sent it (the unique name, such as `:1.5`), from which object, and its arguments.
+pub type Signal = {sender: string, path: string, interface: string, name: string, args: [Value]}

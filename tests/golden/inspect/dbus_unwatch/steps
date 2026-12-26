@@ -1,0 +1,5 @@
+# The title is read while its component is there; the state goes false after 500 ms (the fake clock).
+before: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+gone_settle: advance 1s
+after: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+log: inspect --socket {socket} --json fake.log service=dbus

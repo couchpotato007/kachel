@@ -3561,6 +3561,25 @@ Corrected: one background, whose root holds both.
     shell.background({output = \"DP-1\"}, Column { Photo {}, Clock {} })
 ",
     },
+    CodeInfo {
+        code: "W0021",
+        title: "a D-Bus source or handler that is not made",
+        explain: "\
+W0021: a D-Bus source or handler that is not made
+
+A `property`, `names` or `on_signal` of `kachel/dbus` is not sent to the bus in two cases, and the warning says which. Its
+names are not valid (a bus name, object path, interface or member), so nothing can match them: a source is None, and a handler
+is never called. Or the run has no bus: it runs without `--real dbus` and without `--fake dbus=FILE`, so there is nothing to
+watch. The warning is written once per source or call, and once per bus for the second case. The run goes on, and the exit code
+is not changed.
+
+Wrong: a property name with a dash, which is not a D-Bus member.
+
+    dbus.property({bus = dbus.Session, service = \"org.example.A\", path = \"/a\", interface = \"org.example.Iface\"}, \"Ti-tle\")
+
+Corrected: the name of the property as the service declares it, such as `Title`.
+",
+    },
 ];
 
 /// The registry entry for `code`, if the code is defined.

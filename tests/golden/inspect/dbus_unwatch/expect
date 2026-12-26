@@ -1,0 +1,6 @@
+# The title is read while its component is there.
+step:before #title props.text = "x"
+# The branch is taken away: the label of the other branch shows, and the component is gone.
+step:after #gone props.text = "gone"
+# The match begins with the component and ends with it: one DbusWatch, then one DbusUnwatch for the same property.
+step:log . . = [{"DbusWatch":{"kind":"property","bus":"session","service":"org.example.A","path":"/a","interface":"org.example.Iface","name":"Title"}},{"DbusUnwatch":{"kind":"property","bus":"session","service":"org.example.A","path":"/a","interface":"org.example.Iface","name":"Title"}}]
