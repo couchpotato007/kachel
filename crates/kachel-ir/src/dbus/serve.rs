@@ -787,4 +787,20 @@ mod tests {
         shallow.properties = vec![("deep".to_string(), nested_structs(2))];
         assert!(served.serve("/a", shallow).is_ok(), "two structs are fine");
     }
+
+    #[test]
+    fn a_variant_property_keeps_its_type_at_any_depth_and_a_too_deep_value_is_refused() {
+        // The type of the property is `v` whatever is inside, so the type check passes; only the nesting refuses it.
+        let mut served = Served::new(MACHINE);
+        let mut held = iface(IFACE, 1);
+        held.properties = vec![("any".to_string(), Value::Variant(Box::new(Value::Int32(1))))];
+        served.serve("/a", held).expect("a variant of an int is served");
+        let deep = Value::Variant(Box::new(nested_structs(40)));
+        let refused = served.set_property("/a", IFACE, "any", deep);
+        assert!(refused.is_err(), "a variant of 40 structs does not fit as it is sent");
+        let get = answered(served.route(call("/a", PROPERTIES, "Get", vec![s(IFACE), s("any")])));
+        assert_eq!(get.values, vec![Value::Variant(Box::new(Value::Variant(Box::new(Value::Int32(1)))))]);
+        let fine = Value::Variant(Box::new(nested_structs(2)));
+        assert_eq!(served.set_property("/a", IFACE, "any", fine), Ok(Change::Changed));
+    }
 }

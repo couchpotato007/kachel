@@ -7,6 +7,7 @@ pub mod fake;
 pub mod follow;
 pub mod real;
 pub mod serve;
+pub mod state;
 pub mod value;
 pub mod watch;
 

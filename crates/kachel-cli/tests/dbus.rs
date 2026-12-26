@@ -1398,3 +1398,506 @@ fn scratch_log(name: &str) -> PathBuf {
     fs::create_dir_all(&dir).expect("the directory is made");
     dir.join("calls.log")
 }
+
+// Serving on the real bus (ADR 0102, #265, part B): a program owns a name and serves an object on the private bus. The
+// clients are the test's own connection, and other `kachel` programs.
+
+/// The name, path and interface of the object that the programs of the serving tests serve.
+const SERVED: &str = "org.example.Notes";
+const SERVED_PATH: &str = "/org/example/Notes";
+const SERVED_IFACE: &str = "org.example.Notes";
+
+/// The eighteen values of the every-type test, as a caller sends them: their D-Bus signatures, in order.
+const EIGHTEEN: [&str; 18] =
+    ["b", "y", "n", "q", "i", "u", "x", "t", "d", "s", "o", "g", "ai", "as", "a{sv}", "a{sv}", "(i(s))", "v"];
+
+/// The served object of the serving tests: `Mix` (an int and a text, and their answer), `Fail` (a named error), `Boom`
+/// (a handler that panics), `Echo` (the eighteen values, there and back), `Relay` (a call of its own name), `Fire` (a
+/// signal and a changed property), and the property `Version` with the signal `Changed`. The program owns `SERVED`.
+const NOTES: &str = r#"import "kachel/dbus"
+
+fn mix(call: dbus.Call): Result[[dbus.Value], dbus.Error]
+  match dbus.as_int(call.args[0])
+    Some(x) => match dbus.as_string(call.args[1])
+      Some(y) => Ok([dbus.Int32(x + 1), dbus.Str("{y}!")])
+      None => Err({name = "org.example.Notes.Error.Text", message = "no text"})
+    end
+    None => Err({name = "org.example.Notes.Error.Number", message = "no number"})
+  end
+end
+
+fn fail(call: dbus.Call): Result[[dbus.Value], dbus.Error]
+  Err({name = "org.example.Notes.Error.Busy", message = "try later"})
+end
+
+fn boom(call: dbus.Call): Result[[dbus.Value], dbus.Error]
+  panic("the handler of Boom")
+end
+
+fn echo(call: dbus.Call): Result[[dbus.Value], dbus.Error]
+  Ok(call.args)
+end
+
+fn show(r: Result[[dbus.Value], dbus.Error])
+  match r
+    Ok(values) => print("inner ok {len(values)}")
+    Err(e) => print("inner {e.name}")
+  end
+end
+
+fn relay(call: dbus.Call): Result[[dbus.Value], dbus.Error]
+  dbus.call({bus = dbus.Session, service = "org.example.Notes", path = "/org/example/Notes",
+    interface = "org.example.Notes"}, "Mix", [dbus.Int32(1), dbus.Str("inner")], fn(r) show(r) end)
+  Ok([dbus.Str("relayed")])
+end
+
+fn fire(call: dbus.Call): Result[[dbus.Value], dbus.Error]
+  dbus.emit("/org/example/Notes", "org.example.Notes", "Changed", [dbus.Int32(5)])
+  dbus.set_property("/org/example/Notes", "org.example.Notes", "Version", dbus.Str("2"))
+  Ok([])
+end
+
+pub fn main()
+  dbus.own("org.example.Notes")
+  dbus.serve("/org/example/Notes", {name = "org.example.Notes", methods = [
+      {name = "Mix", takes = [("x", "i"), ("y", "s")], gives = [("sum", "i"), ("text", "s")], handle = mix},
+      {name = "Fail", takes = [], gives = [], handle = fail},
+      {name = "Boom", takes = [], gives = [], handle = boom},
+      {name = "Echo", takes = ECHO, gives = ECHO, handle = echo},
+      {name = "Relay", takes = [], gives = [("answer", "s")], handle = relay},
+      {name = "Fire", takes = [], gives = [], handle = fire}],
+    properties = [{name = "Version", value = dbus.Str("1")}],
+    signals = [{name = "Changed", args = [("value", "i")]}]})
+end
+"#;
+
+/// The program of the serving tests, with its `Echo` declared for the eighteen values.
+fn notes_program() -> String {
+    // A `{` in a kachel string starts an interpolation, so the signatures with braces are escaped.
+    let pairs: Vec<String> =
+        EIGHTEEN.iter().enumerate().map(|(i, sig)| format!("(\"v{i}\", \"{}\")", sig.replace('{', "\\{"))).collect();
+    NOTES.replace("ECHO", &format!("[{}]", pairs.join(", ")))
+}
+
+/// A program that takes `SERVED` (or, for `edition` 3, another name that keeps it alive) and serves `Hello`, which
+/// answers the edition. Its bar keeps the shell alive, so the edits of its file reload it.
+fn edition_program(edition: u32) -> String {
+    let name = if edition == 3 { "org.example.Other" } else { SERVED };
+    format!(
+        r#"-- edition {edition}
+import "kachel/dbus"
+import "kachel/shell"
+
+fn hello(call: dbus.Call): Result[[dbus.Value], dbus.Error]
+  Ok([dbus.Int32({edition})])
+end
+
+component Bar()
+  Text {{ text = "bar" }}
+end
+
+pub fn main()
+  print("edition {edition}")
+  dbus.own("{name}")
+  dbus.serve("/org/example/Notes", {{name = "org.example.Notes", methods = [
+      {{name = "Hello", takes = [], gives = [("edition", "i")], handle = hello}}],
+    properties = [], signals = []}})
+  shell.bar({{output = "HEADLESS-1", anchor = Top, height = 40px}}, Bar {{}})
+end
+"#
+    )
+}
+
+/// The unique name that owns `name` on the bus of `client`, if one does.
+fn owner_of(client: &Connection, name: &str) -> Option<String> {
+    zbus::block_on(async {
+        let reply = client
+            .call_method(
+                Some("org.freedesktop.DBus"),
+                "/org/freedesktop/DBus",
+                Some("org.freedesktop.DBus"),
+                "GetNameOwner",
+                &name,
+            )
+            .await
+            .ok()?;
+        reply.body().deserialize::<String>().ok()
+    })
+}
+
+/// Asks the bus for `name` without flags (`RequestName`): 1 is the owner, 2 the queue, 4 the owner already.
+fn request_name(client: &Connection, name: &str) -> u32 {
+    zbus::block_on(async {
+        let reply = client
+            .call_method(
+                Some("org.freedesktop.DBus"),
+                "/org/freedesktop/DBus",
+                Some("org.freedesktop.DBus"),
+                "RequestName",
+                &(name, 0u32),
+            )
+            .await
+            .expect("the name is requested");
+        reply.body().deserialize::<u32>().expect("the answer is a number")
+    })
+}
+
+/// Gives `name` back to the bus (`ReleaseName`).
+fn release_name(client: &Connection, name: &str) {
+    zbus::block_on(async {
+        client
+            .call_method(
+                Some("org.freedesktop.DBus"),
+                "/org/freedesktop/DBus",
+                Some("org.freedesktop.DBus"),
+                "ReleaseName",
+                &name,
+            )
+            .await
+            .expect("the name is released");
+    });
+}
+
+/// The error name of a failed call: the name of its error, or the standard one.
+fn error_name(error: zbus::Error) -> String {
+    use zbus::DBusError as _;
+    match error {
+        zbus::Error::MethodError(name, _, _) => name.to_string(),
+        zbus::Error::FDO(error) => error.name().to_string(),
+        other => format!("{other}"),
+    }
+}
+
+/// Calls `member` of the served object with `body` from the test's connection.
+fn ask<B: serde::Serialize + zbus::DynamicType>(
+    client: &Connection,
+    path: &str,
+    interface: &str,
+    member: &str,
+    body: &B,
+) -> zbus::Result<zbus::Message> {
+    zbus::block_on(client.call_method(Some(SERVED), path, Some(interface), member, body))
+}
+
+#[test]
+fn a_served_method_is_answered_on_the_real_bus_and_its_errors_are_named() {
+    let bus = PrivateBus::start();
+    let client = bus_client(&bus.address);
+    let dir = scratch("serve_answers", &notes_program());
+    let (_program, _lines) = run_streaming(&dir, &bus.address, &[]);
+    wait_until(|| owner_of(&client, SERVED).is_some(), "the program owns its name");
+    let answer = ask(&client, SERVED_PATH, SERVED_IFACE, "Mix", &(4i32, "hi")).expect("Mix answers");
+    let (sum, text): (i32, String) = answer.body().deserialize().expect("the answer is read");
+    assert_eq!((sum, text.as_str()), (5, "hi!"));
+    let failed = ask(&client, SERVED_PATH, SERVED_IFACE, "Fail", &()).expect_err("Fail is an error");
+    assert_eq!(error_name(failed), "org.example.Notes.Error.Busy");
+    let wrong = ask(&client, SERVED_PATH, SERVED_IFACE, "Mix", &"not a number").expect_err("the arguments are wrong");
+    assert_eq!(error_name(wrong), "org.freedesktop.DBus.Error.InvalidArgs");
+    let unknown = ask(&client, SERVED_PATH, SERVED_IFACE, "Nope", &()).expect_err("there is no such method");
+    assert_eq!(error_name(unknown), "org.freedesktop.DBus.Error.UnknownMethod");
+    let object = zbus::block_on(client.call_method(Some(SERVED), "/nope", Some(SERVED_IFACE), "Mix", &(1i32, "x")));
+    assert_eq!(error_name(object.expect_err("there is no such object")), "org.freedesktop.DBus.Error.UnknownObject");
+    let boom = ask(&client, SERVED_PATH, SERVED_IFACE, "Boom", &()).expect_err("the handler panics");
+    assert_eq!(error_name(boom), "org.freedesktop.DBus.Error.Failed", "a panic is answered, not silent");
+    let again = ask(&client, SERVED_PATH, SERVED_IFACE, "Mix", &(9i32, "after")).expect("the next call is answered");
+    let (sum, text): (i32, String) = again.body().deserialize().expect("the answer is read");
+    assert_eq!((sum, text.as_str()), (10, "after!"), "the shell goes on after the panic");
+}
+
+#[test]
+fn every_d_bus_type_goes_to_the_served_method_and_back() {
+    let bus = PrivateBus::start();
+    let client = bus_client(&bus.address);
+    let dir = scratch("serve_every_type", &notes_program());
+    let (_program, _lines) = run_streaming(&dir, &bus.address, &[]);
+    wait_until(|| owner_of(&client, SERVED).is_some(), "the program owns its name");
+    let caller = format!(
+        r#"{SHOW}
+pub fn main()
+  dbus.call({{bus = dbus.Session, service = "{SERVED}", path = "{SERVED_PATH}", interface = "{SERVED_IFACE}"}}, "Echo",
+    [dbus.Bool(true), dbus.Byte(7), dbus.Int16(-300), dbus.UInt16(65000),
+    dbus.Int32(-5), dbus.UInt32(4000000000), dbus.Int64(-9000000000), dbus.UInt64(9000000000), dbus.Double(1.5),
+    dbus.Str("héllo"), dbus.Path("/a/b"), dbus.Signature("a\{{sv}}"), dbus.Array("i", [dbus.Int32(1), dbus.Int32(2)]),
+    dbus.Array("s", []), dbus.Dict("s", "v", []), dbus.Dict("s", "v", [(dbus.Str("k"), dbus.Variant(dbus.Int32(4)))]),
+    dbus.Struct([dbus.Int32(1), dbus.Struct([dbus.Str("n")])]), dbus.Variant(dbus.Variant(dbus.Int32(9)))],
+    fn(r) show_result(r) end)
+end
+"#
+    );
+    let caller_dir = scratch("serve_every_type_caller", &caller);
+    let output = run_on(&caller_dir, "interp", &bus.address, &["--real", "dbus"]);
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let expected = "bool true\nbyte 7\nint16 -300\nuint16 65000\nint32 -5\nuint32 4000000000\nint64 -9000000000\n\
+        uint64 9000000000\ndouble 1.5\nstr héllo\npath /a/b\nsignature a{sv}\narray i 2\n  int32 1\n  int32 2\n\
+        array s 0\ndict s v 0\ndict s v 1\n  str k\n  variant\n    int32 4\n\
+        struct 2\n  int32 1\n  struct 1\n    str n\nvariant\n  variant\n    int32 9\n";
+    assert_eq!(String::from_utf8_lossy(&output.stdout), expected, "each value comes back as it went");
+}
+
+#[test]
+fn a_signal_and_a_changed_property_reach_a_client_in_that_order() {
+    let bus = PrivateBus::start();
+    let client = bus_client(&bus.address);
+    let dir = scratch("serve_signal", &notes_program());
+    let (_program, _lines) = run_streaming(&dir, &bus.address, &[]);
+    wait_until(|| owner_of(&client, SERVED).is_some(), "the program owns its name");
+    let listener = bus_client(&bus.address);
+    zbus::block_on(async {
+        listener
+            .call_method(
+                Some("org.freedesktop.DBus"),
+                "/org/freedesktop/DBus",
+                Some("org.freedesktop.DBus"),
+                "AddMatch",
+                &format!("type='signal',path='{SERVED_PATH}'").as_str(),
+            )
+            .await
+            .expect("the match is added");
+    });
+    let (heard, signals) = mpsc::channel();
+    thread::spawn(move || {
+        zbus::block_on(async {
+            let mut stream = MessageStream::from(&listener);
+            while let Some(Ok(message)) = poll_fn(|cx| Pin::new(&mut stream).poll_next(cx)).await {
+                let header = message.header();
+                let member = header.member().map(|m| m.to_string()).unwrap_or_default();
+                let interface = header.interface().map(|i| i.to_string()).unwrap_or_default();
+                let _ = heard.send(format!("{interface} {member}"));
+            }
+        });
+    });
+    ask(&client, SERVED_PATH, SERVED_IFACE, "Fire", &()).expect("Fire answers");
+    let first = signals.recv_timeout(Duration::from_secs(2)).expect("the signal arrives");
+    let second = signals.recv_timeout(Duration::from_secs(2)).expect("the changed property arrives");
+    assert_eq!(first, format!("{SERVED_IFACE} Changed"));
+    assert_eq!(second, "org.freedesktop.DBus.Properties PropertiesChanged");
+}
+
+#[test]
+fn properties_and_introspection_are_answered_on_the_real_bus() {
+    let bus = PrivateBus::start();
+    let client = bus_client(&bus.address);
+    let dir = scratch("serve_properties", &notes_program());
+    let (_program, _lines) = run_streaming(&dir, &bus.address, &[]);
+    wait_until(|| owner_of(&client, SERVED).is_some(), "the program owns its name");
+    let props = "org.freedesktop.DBus.Properties";
+    let version = ask(&client, SERVED_PATH, props, "Get", &(SERVED_IFACE, "Version")).expect("Get answers");
+    let body = version.body();
+    let value: zbus::wire::Variant = body.deserialize().expect("the value is a variant");
+    assert!(format!("{value:?}").contains("\"1\""), "Version is 1: {value:?}");
+    let all = ask(&client, SERVED_PATH, props, "GetAll", &(SERVED_IFACE,)).expect("GetAll answers");
+    let body = all.body();
+    let props_of: std::collections::HashMap<String, zbus::wire::Variant> =
+        body.deserialize().expect("GetAll answers a dict of variants");
+    assert!(props_of.contains_key("Version"), "GetAll lists the property");
+    let read_only =
+        ask(&client, SERVED_PATH, props, "Set", &(SERVED_IFACE, "Version", zbus::wire::Variant::Str("2".into())));
+    assert_eq!(
+        error_name(read_only.expect_err("a property is read-only")),
+        "org.freedesktop.DBus.Error.PropertyReadOnly"
+    );
+    let xml = ask(&client, SERVED_PATH, "org.freedesktop.DBus.Introspectable", "Introspect", &()).expect("Introspect");
+    let text: String = xml.body().deserialize().expect("the XML is text");
+    assert!(text.starts_with("<!DOCTYPE node"), "the document type comes first");
+    for part in [r#"<method name="Mix">"#, r#"<property name="Version""#, r#"<signal name="Changed">"#] {
+        assert!(text.contains(part), "the description has {part}: {text}");
+    }
+}
+
+/// A program that waits for `SERVED` (or `name`) and says nothing else: it keeps the run alive by its name.
+fn waiting_program(name: &str) -> String {
+    format!(
+        r#"import "kachel/dbus"
+
+pub fn main()
+  dbus.own("{name}")
+end
+"#
+    )
+}
+
+#[test]
+fn a_taken_name_is_waited_for_with_a_warning_and_taken_over_when_it_is_free() {
+    let bus = PrivateBus::start();
+    let client = bus_client(&bus.address);
+    // The test's own connection owns the name first, as another program does.
+    assert_eq!(request_name(&client, "org.example.Taken"), 1, "the test owns the name first");
+    let dir = scratch("serve_taken", &waiting_program("org.example.Taken"));
+    let (_program, _lines) = run_streaming(&dir, &bus.address, &[]);
+    let stderr = dir.join("stderr.txt");
+    wait_until(
+        || fs::read_to_string(&stderr).unwrap_or_default().contains("warning[W0022]"),
+        "the program warns that the name is taken",
+    );
+    let text = fs::read_to_string(&stderr).expect("the stderr is read");
+    assert!(
+        text.contains(
+            "the name `org.example.Taken` belongs to another program; the shell takes it over when it is free"
+        ),
+        "{text}"
+    );
+    let owner_before = owner_of(&client, "org.example.Taken");
+    assert_eq!(owner_before, owner_of(&client, "org.example.Taken"), "the other program keeps the name meanwhile");
+    release_name(&client, "org.example.Taken");
+    wait_until(
+        || owner_of(&client, "org.example.Taken").is_some_and(|owner| Some(owner) != owner_before),
+        "the program takes the name over",
+    );
+    assert_eq!(
+        fs::read_to_string(&stderr).unwrap_or_default().matches("W0022").count(),
+        1,
+        "the wait is announced once"
+    );
+}
+
+#[test]
+fn a_second_program_does_not_take_a_name_from_the_first() {
+    let bus = PrivateBus::start();
+    let client = bus_client(&bus.address);
+    let first_dir = scratch("serve_first", &notes_program());
+    let (_first, _first_lines) = run_streaming(&first_dir, &bus.address, &[]);
+    wait_until(|| owner_of(&client, SERVED).is_some(), "the first program owns its name");
+    let first_owner = owner_of(&client, SERVED);
+    let second_dir = scratch("serve_second", &waiting_program(SERVED));
+    let (_second, _second_lines) = run_streaming(&second_dir, &bus.address, &[]);
+    let stderr = second_dir.join("stderr.txt");
+    wait_until(
+        || fs::read_to_string(&stderr).unwrap_or_default().contains("warning[W0022]"),
+        "the second program warns that the name is taken",
+    );
+    assert_eq!(owner_of(&client, SERVED), first_owner, "the first program keeps its name");
+    let answer = ask(&client, SERVED_PATH, SERVED_IFACE, "Mix", &(1i32, "still")).expect("the first program answers");
+    let (sum, text): (i32, String) = answer.body().deserialize().expect("the answer is read");
+    assert_eq!((sum, text.as_str()), (2, "still!"));
+}
+
+#[test]
+fn a_program_that_calls_its_own_name_gets_the_answer_of_that_call() {
+    let bus = PrivateBus::start();
+    let client = bus_client(&bus.address);
+    let dir = scratch("serve_relay", &notes_program());
+    let (_program, lines) = run_streaming(&dir, &bus.address, &[]);
+    wait_until(|| owner_of(&client, SERVED).is_some(), "the program owns its name");
+    let answer = ask(&client, SERVED_PATH, SERVED_IFACE, "Relay", &()).expect("Relay answers at once");
+    let text: String = answer.body().deserialize().expect("the answer is read");
+    assert_eq!(text, "relayed");
+    assert_eq!(line_starting(&lines, "inner ok 2"), "inner ok 2", "the handler's call of its own name is answered");
+}
+
+/// Writes `text` to the program of `dir` until `done` holds. A shell watches its project from its first frame, which the
+/// test cannot see: an edit that comes before it is missed. So the edit is written again, with a number that changes its
+/// text, every 300 ms, until its reload shows (or 5 s pass).
+fn edit_until(dir: &Path, text: &str, done: impl Fn() -> bool, what: &str) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    for attempt in 1.. {
+        fs::write(dir.join("main.kl"), format!("{text}-- edit {attempt}\n")).expect("the edit is written");
+        let until = Instant::now() + Duration::from_millis(300);
+        while Instant::now() < until {
+            if done() {
+                return;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert!(Instant::now() < deadline, "{what} did not happen within 5 s");
+    }
+}
+
+/// Calls `Hello` of the served object until `stop`, from a connection of its own, and returns the answers in order.
+fn hello_loop(
+    address: String,
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    answers: std::sync::Arc<std::sync::Mutex<Vec<Result<i32, String>>>>,
+) -> thread::JoinHandle<()> {
+    thread::spawn(move || {
+        let client = bus_client(&address);
+        while !stop.load(Ordering::Relaxed) {
+            let reply = zbus::block_on(client.call_method(Some(SERVED), SERVED_PATH, Some(SERVED_IFACE), "Hello", &()));
+            let answer = match reply {
+                Ok(message) => message.body().deserialize::<i32>().map_err(|e| e.to_string()),
+                Err(error) => Err(error_name(error)),
+            };
+            answers.lock().expect("the answers are not poisoned").push(answer);
+            thread::sleep(Duration::from_millis(2));
+        }
+    })
+}
+
+#[test]
+fn a_call_during_a_reload_is_answered_and_the_name_stays_owned_until_an_edit_drops_it() {
+    let bus = PrivateBus::start();
+    let client = bus_client(&bus.address);
+    let dir = scratch("serve_reload", &edition_program(1));
+    let (mut program, lines) = run_streaming(&dir, &bus.address, &["--headless"]);
+    assert_eq!(line_starting(&lines, "edition 1"), "edition 1");
+    wait_until(|| owner_of(&client, SERVED).is_some(), "the program owns its name");
+    // From here on, a change of the owner of the name is news; there is none in the reloads that keep the name.
+    let listener = bus_client(&bus.address);
+    zbus::block_on(async {
+        listener
+            .call_method(
+                Some("org.freedesktop.DBus"),
+                "/org/freedesktop/DBus",
+                Some("org.freedesktop.DBus"),
+                "AddMatch",
+                &format!("type='signal',sender='org.freedesktop.DBus',member='NameOwnerChanged',arg0='{SERVED}'")
+                    .as_str(),
+            )
+            .await
+            .expect("the match is added");
+    });
+    let (changed, owner_changes) = mpsc::channel();
+    thread::spawn(move || {
+        zbus::block_on(async {
+            let mut stream = MessageStream::from(&listener);
+            while let Some(Ok(message)) = poll_fn(|cx| Pin::new(&mut stream).poll_next(cx)).await {
+                let _ = changed.send(format!("{:?}", message.body()));
+            }
+        });
+    });
+    let owner = owner_of(&client, SERVED);
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let answers = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let calls = hello_loop(bus.address.clone(), std::sync::Arc::clone(&stop), std::sync::Arc::clone(&answers));
+    let seen = |value: i32| answers.lock().expect("not poisoned").contains(&Ok(value));
+    wait_until(|| seen(1), "the first edition answers");
+    edit_until(&dir, &edition_program(2), || seen(2), "the second edition answers");
+    assert_eq!(line_starting(&lines, "edition 2"), "edition 2");
+    stop.store(true, Ordering::Relaxed);
+    calls.join().expect("the calls end");
+    let answers = answers.lock().expect("not poisoned").clone();
+    let errors: Vec<&Result<i32, String>> = answers.iter().filter(|a| a.is_err()).collect();
+    assert!(errors.is_empty(), "every call is answered without an error: {errors:?}");
+    let first_two = answers.iter().position(|a| *a == Ok(2)).expect("the second edition answered");
+    assert!(answers[..first_two].iter().all(|a| *a == Ok(1) || *a == Ok(2)));
+    assert!(answers[first_two..].iter().all(|a| *a == Ok(2)), "after the reload only the new edition answers");
+    assert_eq!(owner_of(&client, SERVED), owner, "the owner of the name never changes");
+    assert!(owner_changes.try_iter().next().is_none(), "no owner change of the name is seen during the reloads");
+    // The third edition does not own the name: the bus takes it away, and it is free for another program.
+    edit_until(&dir, &edition_program(3), || owner_of(&client, SERVED).is_none(), "the edit drops the name");
+    assert_eq!(line_starting(&lines, "edition 3"), "edition 3");
+    // The name is free once the edit has dropped it: asking for it then does not queue this connection behind an owner.
+    assert_eq!(request_name(&client, SERVED), 1, "the name is free for another program");
+    release_name(&client, SERVED);
+    let _ = program.kill();
+    let _ = program.wait();
+}
+
+#[test]
+fn a_reload_that_does_not_compile_keeps_the_old_program_answering() {
+    let bus = PrivateBus::start();
+    let client = bus_client(&bus.address);
+    let dir = scratch("serve_broken_reload", &edition_program(1));
+    let (_program, lines) = run_streaming(&dir, &bus.address, &["--headless"]);
+    assert_eq!(line_starting(&lines, "edition 1"), "edition 1");
+    wait_until(|| owner_of(&client, SERVED).is_some(), "the program owns its name");
+    let stderr = dir.join("stderr.txt");
+    let broken = "pub fn main()\n  let x = \n";
+    edit_until(
+        &dir,
+        broken,
+        || fs::read_to_string(&stderr).unwrap_or_default().contains("error["),
+        "the failed check is reported",
+    );
+    let answer = ask(&client, SERVED_PATH, SERVED_IFACE, "Hello", &()).expect("the old program answers");
+    assert_eq!(answer.body().deserialize::<i32>().expect("the answer is a number"), 1, "the first edition still runs");
+}

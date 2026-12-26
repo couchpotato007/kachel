@@ -348,6 +348,16 @@ impl Sched {
                         crate::dbus::real::News::Unreachable { bus, message } => {
                             Action::DbusUnreachable { bus, message }
                         }
+                        crate::dbus::real::News::Called { token, call } => Action::DbusCalled { token, call },
+                        crate::dbus::real::News::Warn { code, message } => {
+                            // Each code is written in full, so that every message of stderr is found by its code.
+                            if code == "W0022" {
+                                crate::logged_eprintln!("warning[W0022]: dbus: {message}");
+                            } else {
+                                crate::logged_eprintln!("warning[W0021]: dbus: {message}");
+                            }
+                            return;
+                        }
                     };
                     posted.borrow_mut().push_back((None, action));
                 }
