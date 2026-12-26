@@ -6,6 +6,8 @@
 pub mod fake;
 pub mod follow;
 pub mod real;
+#[allow(dead_code)] // used by the loop from A2 on (#265)
+pub mod serve;
 pub mod value;
 pub mod watch;
 
