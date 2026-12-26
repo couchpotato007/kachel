@@ -45,15 +45,15 @@ component Bar({output})
       Box { id = "load", width = 80px, height = 40px, paint = [Fill(#334155ff)],
         Text { id = "load_label", text = "load" },
         on_click = fn()
-          dbus.call({bus = dbus.Session, service = "org.example.Pixels", path = "/org/example/Pixels", interface = "org.example.Pixels"}, "Rgb", [], fn(r)
+          dbus.call(target, "Rgb", [], fn(r)
             rgb = pixels_of(r)
             kept = keep("rgb", r)
           end)
-          dbus.call({bus = dbus.Session, service = "org.example.Pixels", path = "/org/example/Pixels", interface = "org.example.Pixels"}, "Rgba", [], fn(r) rgba = pixels_of(r) end)
-          dbus.call({bus = dbus.Session, service = "org.example.Pixels", path = "/org/example/Pixels", interface = "org.example.Pixels"}, "Argb", [], fn(r) argb = pixels_of(r) end)
-          dbus.call({bus = dbus.Session, service = "org.example.Pixels", path = "/org/example/Pixels", interface = "org.example.Pixels"}, "Scaled", [], fn(r) scaled = pixels_of(r) end)
-          dbus.call({bus = dbus.Session, service = "org.example.Pixels", path = "/org/example/Pixels", interface = "org.example.Pixels"}, "Broken", [], fn(r) broken = pixels_of(r) end)
-          dbus.call({bus = dbus.Session, service = "org.example.Pixels", path = "/org/example/Pixels", interface = "org.example.Pixels"}, "Foreign", [], fn(r) foreign = pixels_of(r) end)
+          dbus.call(target, "Rgba", [], fn(r) rgba = pixels_of(r) end)
+          dbus.call(target, "Argb", [], fn(r) argb = pixels_of(r) end)
+          dbus.call(target, "Scaled", [], fn(r) scaled = pixels_of(r) end)
+          dbus.call(target, "Broken", [], fn(r) broken = pixels_of(r) end)
+          dbus.call(target, "Foreign", [], fn(r) foreign = pixels_of(r) end)
         end },
       Box { id = "away", width = 80px, height = 40px, paint = [Fill(#334155ff)],
         Text { id = "away_label", text = "away" },

@@ -13,8 +13,11 @@ pub const MAX_SIDE: i64 = 4096;
 
 const PICTURE: u8 = 0;
 const BROKEN: u8 = 1;
-/// The bytes before the body: the magic, the version and the tag.
-const HEADER: usize = 6;
+/// The bytes before the number of a value: the magic, the version and the tag.
+const PREFIX: usize = 6;
+/// The bytes before the body: the prefix and the number of the value, a `u64` little endian, which is the hash of the
+/// tag and the body (`number`). `content_key` takes it as the key of the value, so no pixels are hashed for a key.
+const HEADER: usize = PREFIX + 8;
 /// The bytes of a picture's size: the original and the kept width and height, as `u32`.
 const SIZES: usize = 16;
 
@@ -64,20 +67,34 @@ pub fn pixels(data: &[u8], width: i64, height: i64, stride: i64, layout: Layout,
 /// The value of a broken picture with `reason`, as `pixels` makes it for a call it cannot answer (a layout tag that is
 /// not one).
 pub fn broken(reason: &str) -> Vec<u8> {
-    let mut out = header(BROKEN);
-    out.extend_from_slice(&(reason.len() as u32).to_le_bytes());
-    out.extend_from_slice(reason.as_bytes());
-    out
+    let mut body = (reason.len() as u32).to_le_bytes().to_vec();
+    body.extend_from_slice(reason.as_bytes());
+    seal(BROKEN, &body)
+}
+
+/// The number that a value of `icons.pixels` stores after its tag, if `bytes` has the magic, the version and that
+/// number; `None` for any other bytes. `content_key` is this number, so a held key gives its held picture whatever
+/// the bytes are: a forged value with a held number is not checked again, and one with a number not held is refused by
+/// `decode`.
+pub fn stored_key(bytes: &[u8]) -> Option<u64> {
+    if bytes.len() < HEADER || &bytes[..4] != MAGIC || bytes[4] != VERSION {
+        return None;
+    }
+    Some(u64::from_le_bytes([bytes[6], bytes[7], bytes[8], bytes[9], bytes[10], bytes[11], bytes[12], bytes[13]]))
 }
 
 /// The picture of a value that `pixels` made, its original size and its pixels; or the reason that it is broken. A
-/// value that `pixels` did not make is an error that says so.
+/// value that `pixels` did not make is an error that says so, and so is one whose number does not match its tag and
+/// body.
 pub fn decode(bytes: &[u8]) -> Result<Picture, String> {
     let foreign = || "the bytes were not made by `icons.pixels`".to_string();
     if bytes.len() < HEADER || &bytes[..4] != MAGIC || bytes[4] != VERSION {
         return Err(foreign());
     }
     let body = &bytes[HEADER..];
+    if stored_key(bytes) != Some(number(bytes[5], body)) {
+        return Err(foreign());
+    }
     match bytes[5] {
         PICTURE => {
             if body.len() < SIZES {
@@ -109,20 +126,28 @@ pub fn decode(bytes: &[u8]) -> Result<Picture, String> {
     }
 }
 
-fn header(tag: u8) -> Vec<u8> {
+/// The value with `tag` and `body`: the magic, the version, the tag, the number of the value and the body.
+fn seal(tag: u8, body: &[u8]) -> Vec<u8> {
     let mut out = MAGIC.to_vec();
     out.push(VERSION);
     out.push(tag);
+    out.extend_from_slice(&number(tag, body).to_le_bytes());
+    out.extend_from_slice(body);
     out
 }
 
+/// The number of a value with `tag` and `body`: the hash of the tag and the body, the key that `stored_key` reads.
+fn number(tag: u8, body: &[u8]) -> u64 {
+    hash_of(&(tag, body))
+}
+
 fn encode(picture: &Picture) -> Vec<u8> {
-    let mut out = header(PICTURE);
+    let mut body = Vec::with_capacity(SIZES + picture.pixels.len());
     for n in [picture.full.0, picture.full.1, picture.width, picture.height] {
-        out.extend_from_slice(&n.to_le_bytes());
+        body.extend_from_slice(&n.to_le_bytes());
     }
-    out.extend_from_slice(&picture.pixels);
-    out
+    body.extend_from_slice(&picture.pixels);
+    seal(PICTURE, &body)
 }
 
 /// The picture that the data makes, or the reason it is broken.
@@ -310,9 +335,38 @@ mod tests {
     fn the_form_is_the_header_the_sizes_and_the_pixels() {
         let bytes = pixels(&[1, 2, 3, 4, 5, 6], 2, 1, 6, Layout::Rgb, 16);
         assert_eq!(&bytes[..6], b"KPIX\x01\x00");
-        assert_eq!(bytes.len(), 6 + 16 + 2 * 4);
-        assert_eq!(&bytes[6..10], &2u32.to_le_bytes());
-        assert_eq!(&bytes[10..14], &1u32.to_le_bytes());
+        assert_eq!(bytes.len(), 14 + 16 + 2 * 4);
+        assert_eq!(&bytes[14..18], &2u32.to_le_bytes());
+        assert_eq!(&bytes[18..22], &1u32.to_le_bytes());
+    }
+
+    #[test]
+    fn the_key_of_a_value_is_the_number_it_stores() {
+        let value = pixels(&[1, 2, 3, 4, 5, 6], 2, 1, 6, Layout::Rgb, 16);
+        let number = u64::from_le_bytes(value[6..14].try_into().expect("eight bytes"));
+        assert_eq!(crate::content_key(&value), number);
+        assert_eq!(stored_key(&value), Some(number));
+        let other = broken("the layout is not one");
+        assert_eq!(crate::content_key(&other), stored_key(&other).expect("a stored number"));
+    }
+
+    #[test]
+    fn a_flipped_pixel_byte_keeps_the_old_number_and_is_refused() {
+        let value = pixels(&[1, 2, 3, 4, 5, 6], 2, 1, 6, Layout::Rgb, 16);
+        let mut flipped = value.clone();
+        *flipped.last_mut().expect("a byte") ^= 1;
+        assert_eq!(crate::content_key(&flipped), crate::content_key(&value));
+        let reason = decode(&flipped).unwrap_err();
+        assert!(reason.contains("not made by `icons.pixels`"), "{reason}");
+    }
+
+    #[test]
+    fn a_foreign_value_or_one_shorter_than_the_header_is_hashed_whole() {
+        let foreign = b"hello".to_vec();
+        assert_eq!(crate::content_key(&foreign), hash_of(&foreign[..]));
+        let short = b"KPIX\x01\x00\x01\x02\x03\x04\x05\x06\x07".to_vec();
+        assert_eq!(crate::content_key(&short), hash_of(&short[..]));
+        assert_eq!(stored_key(&short), None);
     }
 
     #[test]

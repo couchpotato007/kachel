@@ -2038,12 +2038,23 @@ fn picture(data: Option[Bytes]): Paint
   end
 end
 
+fn keep(r: Result[[dbus.Value], dbus.Error]): [{name: string, data: Bytes}]
+  match answer(r)
+    Some(d) => [{name = "rgb", data = d}]
+    None => []
+  end
+end
+
 component Bar()
   state data: Option[Bytes] = None
+  state kept: [{name: string, data: Bytes}] = []
   Column { align = Stretch,
     Box {
       id = "load", width = 40px, height = 40px, paint = [Fill(#334155ff)],
-      on_click = fn() dbus.call(target(), "Rgb", [], fn(r) data = answer(r) end) end,
+      on_click = fn() dbus.call(target(), "Rgb", [], fn(r)
+        data = answer(r)
+        kept = keep(r)
+      end) end,
     },
     Box { id = "picture", width = 40px, height = 40px, paint = [picture(data)] },
     Text { text = "LABEL" },
@@ -2058,7 +2069,8 @@ end
 }
 
 /// Pixels of a picture (ADR 0106) are ready in the first tree after a reload, and their state is kept: the same key, the
-/// picture at once, the bytes in the state (`bytes(N)`). A value that is not changed by an edit is not read again.
+/// picture at once, the bytes in the state and in a record of an array (`bytes(N)`). A value that is not changed by an
+/// edit is not read again.
 fn a_picture_of_pixels_is_ready_in_the_first_frame_after_a_reload(backend: &str) {
     let dir = scratch("pixels_reload", backend);
     let fake = r#"{"services": {"org.example.Pixels": {"objects": {"/org/example/Pixels": {"org.example.Pixels": {"methods": {
@@ -2089,6 +2101,8 @@ fn a_picture_of_pixels_is_ready_in_the_first_frame_after_a_reload(backend: &str)
     assert_eq!(after[0]["state"], json!("ready"), "{backend}: ready in the first tree after the reload");
     assert_eq!(after[0]["pixels"], key, "{backend}: the same content key");
     assert!(shell.state("Bar", "data").to_string().contains("bytes(14)"), "{backend}: the state holds the bytes");
+    let kept = shell.state("Bar", "kept").to_string();
+    assert!(kept.contains("bytes(14)"), "{backend}: a record in an array holds the bytes after the reload: {kept}");
 }
 
 /// The program of the `std/fs` sources on the real files of the home directory (ADR 0093): the text of `~/note` and the

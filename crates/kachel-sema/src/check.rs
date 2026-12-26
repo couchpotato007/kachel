@@ -5092,11 +5092,7 @@ impl<'a> Checker<'a> {
         if pixels {
             self.pixel_calls.insert(e.id);
         } else {
-            let reason = Reason {
-                span: path_arg.span.clone(),
-                origin: None,
-                desc: "this path (a `string`, or `Bytes` from `icons.pixels`: annotate a parameter `Bytes`)",
-            };
+            let reason = Reason { span: path_arg.span.clone(), origin: None, desc: "this path" };
             self.unify(&Ty::Str, &path_ty, &reason);
         }
         let fixed = match &path_arg.kind {

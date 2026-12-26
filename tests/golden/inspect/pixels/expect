@@ -3,12 +3,12 @@
 step:loaded #rgb props.paint[0].Image.state = "ready"
 step:loaded #rgb props.paint[0].Image.size = [2, 2]
 step:loaded #rgb props.paint[0].Image.fit = "Stretch"
-step:loaded #rgb props.paint[0].Image.pixels = "027b8e326a1daaa8"
+step:loaded #rgb props.paint[0].Image.pixels = "7688c3a66c23ba7c"
 # `rgba` is one pixel with alpha, shown with `Contain`.
 step:loaded #rgba props.paint[0].Image.state = "ready"
 step:loaded #rgba props.paint[0].Image.size = [1, 1]
 step:loaded #rgba props.paint[0].Image.fit = "Contain"
-step:loaded #rgba props.paint[0].Image.pixels = "d6a85630a9d4bff5"
+step:loaded #rgba props.paint[0].Image.pixels = "a46568477d0d0018"
 # `argb` is 2 x 1 pixels with the alpha first, shown with `Cover`.
 step:loaded #argb props.paint[0].Image.state = "ready"
 step:loaded #argb props.paint[0].Image.size = [2, 1]
@@ -23,10 +23,10 @@ step:loaded #broken props.paint[0].Image.size = absent
 step:loaded #foreign props.paint[0].Image.state = "failed"
 step:loaded #foreign props.paint[0].Image.size = absent
 # `again` shows the same pixels as `rgba`: the same key, so one picture for both.
-step:loaded #again props.paint[0].Image.pixels = "d6a85630a9d4bff5"
+step:loaded #again props.paint[0].Image.pixels = "a46568477d0d0018"
 # Taken away, the element shows its fill; brought back, it shows the picture again, ready at once.
 step:away #again props.paint[0].Fill = "#ff0000ff"
 step:returned #again props.paint[0].Image.state = "ready"
-step:returned #again props.paint[0].Image.pixels = "d6a85630a9d4bff5"
+step:returned #again props.paint[0].Image.pixels = "a46568477d0d0018"
 # The state `kept` holds the bytes of the Rgb answer in a record of an array: the scene shows them by their length.
 step:loaded . surfaces.bar-HEADLESS-1.root.state.kept[0].data = "bytes(14)"

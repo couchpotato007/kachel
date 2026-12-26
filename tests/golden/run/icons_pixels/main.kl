@@ -1,7 +1,8 @@
 -- `icons.pixels` (M13, ADR 0106): the pixels that a service sent become the value of a picture. The fake D-Bus gives
--- the bytes. Each value is named by its length, which follows from its form: a header of 6 bytes, 16 bytes of sizes and
--- 4 bytes a pixel of the kept size; a broken picture is a value of 6 + 4 bytes and its reason. Rows may have padding, a
--- picture over its side is scaled, and a picture whose data or size does not fit is broken, not a panic.
+-- the bytes. Each value is named by its length, which follows from its form: a header of 14 bytes (the magic, the
+-- version, the tag and the number of the value), 16 bytes of sizes and 4 bytes a pixel of the kept size; a broken
+-- picture is a value of 14 + 4 bytes and its reason. Rows may have padding, a picture over its side is scaled, and a
+-- picture whose data or size does not fit is broken, not a panic.
 import "kachel/dbus"
 import "kachel/icons"
 

@@ -335,10 +335,12 @@ pub enum Key {
     Pixels(u64),
 }
 
-/// The content key of a `Bytes` value: the hash of the whole value, a broken one and a foreign one too. Equal values have
-/// equal keys, and a picture of pixels is held by it.
+/// The content key of a `Bytes` value: the number that `icons.pixels` stores in its value (`pixels::stored_key`), so no
+/// pixels are hashed for it; any other `Bytes`, a foreign or a short one, is hashed whole. A picture of pixels is held
+/// by its key. A forged value with a number that is held gives the held picture, whatever its bytes are; one whose
+/// number is not held yet is refused by `decode`.
 pub fn content_key(bytes: &[u8]) -> u64 {
-    hash_of(bytes)
+    pixels::stored_key(bytes).unwrap_or_else(|| hash_of(bytes))
 }
 
 /// A picture that the worker read for a program (`Images::take_loaded`), or that became broken in a texture size that is
@@ -1509,15 +1511,17 @@ mod pixel_tests {
         }
     }
 
-    /// The key is a hash of the whole value: equal bytes have equal keys, other bytes other keys, and a broken value has
-    /// one too.
+    /// The key of a value of `icons.pixels` is the number it stores, so equal values have equal keys and no pixels are
+    /// hashed. A flipped byte keeps the number, and `decode` refuses it when the number is not held yet. Other bytes
+    /// are hashed whole, so they have other keys.
     #[test]
-    fn the_key_is_the_hash_of_the_whole_value() {
+    fn the_key_is_the_number_a_value_stores_and_other_bytes_are_hashed_whole() {
         let bytes = two_pixels();
         assert_eq!(content_key(&bytes), content_key(&bytes.clone()));
         let mut other = bytes.clone();
         *other.last_mut().expect("a byte") ^= 1;
-        assert_ne!(content_key(&bytes), content_key(&other));
+        assert_eq!(content_key(&bytes), content_key(&other));
+        assert!(pixels::decode(&other).is_err(), "a flipped value is refused");
         assert_ne!(content_key(b"KPIX\x01\x01"), content_key(b"KPIX\x01\x01\x00"));
     }
 
