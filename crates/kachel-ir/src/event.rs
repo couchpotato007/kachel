@@ -230,8 +230,10 @@ pub(crate) struct Sched {
     next_niri_callback: u64,
     /// The open calls of `kachel/dbus` (ADR 0102): each is answered once, by its answer or by its limit.
     pub(crate) dbus: crate::dbus::Calls,
-    /// Whether `--real dbus` was given: the calls then go to the real bus, which this build does not have yet.
+    /// Whether the calls go to the real bus (ADR 0102, point 6): `--real dbus`, or a run that connects by default.
     real_dbus: bool,
+    /// The channel the threads of the real bus post their replies to, tagged with the number of their call.
+    dbus_answers: Sender<(u64, crate::dbus::Reply)>,
     /// The channel the worker threads of niri post their answers to.
     pub(crate) reply: Sender<Answer>,
     /// Whether a connected niri and followed files keep the loop waiting, as a running child does (`kachel run`, not `render
@@ -296,6 +298,15 @@ impl Sched {
                 }
             })
             .expect("the event loop accepts the channel of niri");
+        let (dbus_answers, answered) = channel::channel::<(u64, crate::dbus::Reply)>();
+        let posted = Rc::clone(&queue);
+        handle
+            .insert_source(answered, move |event, _, _| {
+                if let channel::Event::Msg((id, reply)) = event {
+                    posted.borrow_mut().push_back((None, Action::DbusAnswer { id, reply }));
+                }
+            })
+            .expect("the event loop accepts the channel of D-Bus");
         Sched {
             fake,
             now,
@@ -320,6 +331,7 @@ impl Sched {
             next_niri_callback: 0,
             dbus: crate::dbus::Calls::new(Box::new(crate::dbus::NoBus)),
             real_dbus: false,
+            dbus_answers,
             reply,
             keep_sources: false,
             inspector: false,
@@ -827,7 +839,7 @@ impl<'a> Runtime<'a> {
         sched.niri = niri;
         let dbus: Box<dyn crate::dbus::Backend> = match (fakes.dbus, fakes.real_dbus) {
             (Some(fake), _) => Box::new(crate::dbus::FakeBus::new(fake)),
-            (None, true) => Box::new(crate::dbus::NotConnected),
+            (None, true) => Box::new(crate::dbus::RealBus::new(sched.dbus_answers.clone())),
             (None, false) => Box::new(crate::dbus::NoBus),
         };
         sched.dbus = crate::dbus::Calls::new(dbus);

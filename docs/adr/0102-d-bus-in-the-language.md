@@ -30,6 +30,25 @@ A notification service and a tray host must also *answer* calls. Finished servic
 - `--fake dbus=FILE` gives services, properties and scripted events, and calls that programs make to the shell. What the shell calls,
   answers and sends goes to `--fake-log`. A headless run never connects to the real bus of the user unless it is told to.
 
+## Built (#262)
+- **The library** is zbus 6.9.0 with default features off and `default-rt` (its own runtime, `zruntime`; no tokio). The flake's
+  rustc builds it (`rust-version` 1.89). It adds 17 crates to `Cargo.lock`. The body is written from `Value` by serde, with the
+  `v` wrapper of a variant as zbus writes it, and read back through `Structure`: every D-Bus type goes through `check_call` and
+  `answer_check` on the way in and out.
+- **The real bus** (point 7) is one thread per bus, which starts and connects at the first call to it: the session bus from
+  `DBUS_SESSION_BUS_ADDRESS` (else `$XDG_RUNTIME_DIR/bus`), the system bus from `DBUS_SYSTEM_BUS_ADDRESS` (else its socket). It sends
+  the calls in the order the program made them and waits for all answers together, so "set A, set B" arrives as written and a silent
+  service holds no thread. The connection is kept for the process and taken out when a call finds it lost. The call numbers are the
+  process's, so a reply of an earlier generation finds no call of a later one.
+- **A run connects by itself** at its first call unless it is headless, writes a snapshot or has any fake; the others connect with
+  `--real dbus`. A call that cannot connect is `Disconnected` with the address it tried.
+- **An incoming `UInt64` above the largest `int`** is the largest `int`: `int` is 64 bits signed, and the saturation is documented
+  in the guide `dbus`.
+- **Cost, measured on the release binary (stripped):** m13-d-bus 33.52 MiB, this build 34.92 MiB, +1.40 MiB. A run's VmRSS is about
+  6.9 MB before its first call and 8.9 MB after it, +2.0 MB (three runs); a run that never calls stays at 6.2 MB.
+- **Tests:** `crates/kachel-cli/tests/dbus.rs` runs a private `dbus-daemon` with a service of the test, and the golden cases never
+  reach a bus (both addresses are a path that does not exist in every test process).
+
 ## Alternatives
 - Rust services for the two servers and a general client: the way back if serving turns out too large.
 - The compiler reads the XML at an `import`: a second kind of package, and code that nobody can read.

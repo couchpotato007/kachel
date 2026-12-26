@@ -1,1 +1,1 @@
-org.freedesktop.DBus.Error.Disconnected: `--real dbus` has no connection to the D-Bus bus in this build
+org.freedesktop.DBus.Error.Disconnected: cannot connect to the session bus at `unix:path=/nonexistent/kachel-test-no-bus`: failed to connect to `unix:path=/nonexistent/kachel-test-no-bus`: No such file or directory (os error 2)

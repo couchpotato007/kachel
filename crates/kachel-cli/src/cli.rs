@@ -94,8 +94,7 @@ pub struct RunArgs {
     /// Writes the calls of the fakes to FILE.
     #[arg(long, value_name = "FILE", value_hint = ValueHint::FilePath)]
     pub fake_log: Option<String>,
-    /// Connects the service SERVICE to the real one (repeatable; `dbus` is the only one, and this build does not
-    /// connect it yet).
+    /// Connects the service SERVICE to the real one (repeatable; `dbus` is the only one: the session and system buses).
     #[arg(long = "real", value_name = "SERVICE")]
     pub real: Vec<String>,
     /// The program to run.
@@ -139,8 +138,7 @@ pub struct RenderArgs {
     /// Writes the calls of the fakes to FILE.
     #[arg(long, value_name = "FILE", value_hint = ValueHint::FilePath)]
     pub fake_log: Option<String>,
-    /// Connects the service SERVICE to the real one (repeatable; `dbus` is the only one, and this build does not
-    /// connect it yet).
+    /// Connects the service SERVICE to the real one (repeatable; `dbus` is the only one: the session and system buses).
     #[arg(long = "real", value_name = "SERVICE")]
     pub real: Vec<String>,
     /// Advances the fake clock by MS milliseconds before the picture.

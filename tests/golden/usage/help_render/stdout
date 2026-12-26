@@ -17,7 +17,7 @@ Options:
       --background <COLOR>      The background colour, as #RRGGBB or #RRGGBBAA
       --fake <SERVICE=FILE>     Answers the service SERVICE with the fake of FILE, or `fs` with DIR (repeatable)
       --fake-log <FILE>         Writes the calls of the fakes to FILE
-      --real <SERVICE>          Connects the service SERVICE to the real one (repeatable; `dbus` is the only one, and this build does not connect it yet)
+      --real <SERVICE>          Connects the service SERVICE to the real one (repeatable; `dbus` is the only one: the session and system buses)
       --advance <MS>            Advances the fake clock by MS milliseconds before the picture
       --at <DURATION>           Advances the fake clock to DURATION before the picture, such as `150ms` or `2s`
       --settle                  Lets the animations settle before the picture

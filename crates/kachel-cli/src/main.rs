@@ -810,6 +810,11 @@ fn fakes_of(run: &ShellRun) -> Result<Fakes, Box<Diagnostic>> {
     if run.headless && fakes.services.niri.is_none() && std::env::var_os("NIRI_SOCKET").is_none() {
         fakes.services.niri = Some(headless_outputs());
     }
+    // A run connects to the real bus at its first call (ADR 0102, point 6), unless it is headless, writes a snapshot or
+    // has a fake: such a run connects only with `--real dbus`.
+    if !run.headless && matches!(run.snapshot, Snapshot::None) && run.fake_args.is_empty() {
+        fakes.services.real_dbus = true;
+    }
     Ok(fakes)
 }
 
@@ -1140,9 +1145,9 @@ struct Fakes {
 /// The fakes of the `--fake SERVICE=FILE` options, with `--fake-log FILE` (the actions of the fake niri, the calls of
 /// the fake D-Bus, and the answers of the activation tokens, ADR 0103) and `--advance MS` (the run ends MS after the
 /// start of the clock; without a `time` fake the clock starts at 0). `--real SERVICE` connects a service to the real
-/// one: only `dbus` for now, which this build does not connect yet (ADR 0102, point 6). A `time` file that cannot be
-/// read or parsed is E0009; a niri or D-Bus file is E0513. A service with no fake, a malformed option, a log without a
-/// fake, and `--real dbus` with `--fake dbus=FILE` are E0010.
+/// one: only `dbus` for now (ADR 0102, point 6). A `time` file that cannot be read or parsed is E0009; a niri or D-Bus
+/// file is E0513. A service with no fake, a malformed option, a log without a fake, and `--real dbus` with `--fake
+/// dbus=FILE` are E0010.
 fn fake_options(
     fakes: &[String],
     real: &[String],

@@ -38,6 +38,11 @@ pub fn own_directories(command: &mut std::process::Command) -> &mut std::process
     command
 }
 
+/// The address of both buses in the tests that run `kachel` without a bus of their own: a path that does not exist, so
+/// a call that connects fails and never reaches the bus of the machine (ADR 0102, point 7).
+#[allow(dead_code)]
+pub const NO_BUS: &str = "unix:path=/nonexistent/kachel-test-no-bus";
+
 /// A `kachel` command that never reaches the developer's desktop: the niri socket and the Wayland display of the
 /// session running the tests are removed, as the golden harness does. Without this, a test run inside niri or another
 /// Wayland compositor talks to it, and a program waiting on its event stream never ends. It has its own
@@ -45,7 +50,11 @@ pub fn own_directories(command: &mut std::process::Command) -> &mut std::process
 #[allow(dead_code)]
 pub fn kachel() -> std::process::Command {
     let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_kachel"));
-    command.env_remove("NIRI_SOCKET").env_remove("WAYLAND_DISPLAY");
+    command
+        .env_remove("NIRI_SOCKET")
+        .env_remove("WAYLAND_DISPLAY")
+        .env("DBUS_SESSION_BUS_ADDRESS", NO_BUS)
+        .env("DBUS_SYSTEM_BUS_ADDRESS", NO_BUS);
     command.env("VK_ICD_FILENAMES", lavapipe_icd());
     own_directories(&mut command);
     command

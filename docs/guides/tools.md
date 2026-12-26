@@ -56,6 +56,9 @@ running look stays (ADR 0079).
   (`reload.status` `"compiled"`).
 - The fake clock and the fake niri (`--fake`) go on across a reload: the virtual time and the scripted events continue.
 - The fake files (`--fake fs=DIR`) go on across a reload too: a write before the reload is read after it.
+- The connection to the D-Bus bus (`kachel/dbus`) goes on across a reload, and a call of the old program is never answered
+  to the new one. A fake D-Bus (`--fake dbus=FILE`) goes on too, with its log; see `kachel doc guide dbus`. A run without a flag
+  connects to the bus by itself; `--real dbus` gives the bus to a headless run, `render` and `test`.
 - The pictures that are read or failed are kept across a reload; a picture being read is read again.
 - `kachel inspect ... reload.status` gives `{"generation", "pending", "ok", "diagnostics", "ms", "compiled"}`: `ms` is
   the time of the last reload (from the debounce to the start of the new `main`), `compiled` the instances it compiled

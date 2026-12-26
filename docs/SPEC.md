@@ -563,7 +563,8 @@ ADR 0102 to 0106, with the details in each; spec issue #259.
 
 - **D-Bus (ADR 0102).** `kachel/dbus` calls methods, reads properties and signals as sources, owns names, answers methods and sends signals.
   A command makes a `.kl` file from introspection XML. A served method returns its answer. Open types are the enum `dbus.Value`. The system
-  bus is for clients only. A taken name is waited for, not taken away.
+  bus is for clients only. A taken name is waited for, not taken away. Built in #262: the calls with their values, errors and time
+  limits, `--fake dbus` and the real bus (ADR 0102, "Built (#262)"); serving, properties and signals come later.
 - **Notifications (ADR 0103).** `kachel/notifications` does the protocol, expiry, history and "do not disturb". A click hands an activation
   token to the program; `shell.activation_token` gives that token to a click's handler, and niri 26.04 accepts it (ADR 0103, "The check").
 - **Media (ADR 0104).** `kachel/media` lists the players and names the current one, with values, actions and the cover.

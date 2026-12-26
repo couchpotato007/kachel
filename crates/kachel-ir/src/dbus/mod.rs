@@ -4,6 +4,7 @@
 //! a later answer is dropped.
 
 pub mod fake;
+pub mod real;
 pub mod value;
 
 use crate::dbus::value::Value;
@@ -12,8 +13,10 @@ use crate::EnumDef;
 use kachel_diag::Span;
 use kachel_rt::Owned;
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 pub use fake::{FakeBus, FakeDbus};
+pub use real::RealBus;
 
 /// The standard D-Bus names of the errors that the shell makes itself (ADR 0102).
 pub const INVALID_ARGS: &str = "org.freedesktop.DBus.Error.InvalidArgs";
@@ -28,8 +31,6 @@ pub const UNKNOWN_METHOD: &str = "org.freedesktop.DBus.Error.UnknownMethod";
 
 /// The message of a call that has no bus: both options that give one are named.
 pub const NO_BUS: &str = "no D-Bus connection: run with `--real dbus` or with `--fake dbus=FILE`";
-/// The message of a call under `--real dbus`: the option is checked, but this build has no connection to the bus yet.
-pub const NOT_CONNECTED: &str = "`--real dbus` has no connection to the D-Bus bus in this build";
 
 /// A call that passed its checks, as a backend sends it.
 #[derive(Debug, Clone, PartialEq)]
@@ -93,15 +94,6 @@ impl Backend for NoBus {
     }
 }
 
-/// The backend of `--real dbus` in this build: every call is `Disconnected`, with the message that says so.
-pub struct NotConnected;
-
-impl Backend for NotConnected {
-    fn call(&mut self, _id: u64, _request: &Request) -> Outcome {
-        Outcome::Now(Reply::error(DISCONNECTED, NOT_CONNECTED))
-    }
-}
-
 /// An open call: its callback, where it was called, and the declaration of `dbus.Value` its answer is built with.
 struct Open {
     callback: Owned,
@@ -109,9 +101,12 @@ struct Open {
     value: EnumDef,
 }
 
+/// The numbers of the calls, for the whole process: a number is never given twice, so an answer of an earlier
+/// generation of a reloaded run cannot reach a call of a later one.
+static NEXT_CALL: AtomicU64 = AtomicU64::new(0);
+
 /// The open calls of a session, by number, with their backend.
 pub struct Calls {
-    next: u64,
     open: BTreeMap<u64, Open>,
     backend: Box<dyn Backend>,
 }
@@ -119,14 +114,13 @@ pub struct Calls {
 impl Calls {
     /// No open call, and `backend` to send the calls to.
     pub fn new(backend: Box<dyn Backend>) -> Calls {
-        Calls { next: 0, open: BTreeMap::new(), backend }
+        Calls { open: BTreeMap::new(), backend }
     }
 
     /// Opens a call with its callback, and returns its number. Its limit is a timer that answers `NoReply`
     /// (`Action::DbusLimit`).
     pub fn open(&mut self, callback: Owned, span: Span, value: &EnumDef) -> u64 {
-        let id = self.next;
-        self.next += 1;
+        let id = NEXT_CALL.fetch_add(1, Ordering::Relaxed);
         self.open.insert(id, Open { callback, span, value: value.clone() });
         id
     }

@@ -38,10 +38,34 @@ fn pieces(text: &str) -> Vec<std::ops::Range<usize>> {
     out
 }
 
+/// The debug text of a tree without its string literals: a program may name something `Error`, as `dbus.Error`.
+fn without_strings(tree: &str) -> String {
+    let mut out = String::with_capacity(tree.len());
+    let (mut inside, mut escaped) = (false, false);
+    for c in tree.chars() {
+        match c {
+            _ if escaped => escaped = false,
+            '\\' if inside => escaped = true,
+            '"' => inside = !inside,
+            _ if !inside => out.push(c),
+            _ => {}
+        }
+    }
+    out
+}
+
+#[test]
+fn a_name_is_not_an_error_node_but_an_error_node_is_found() {
+    let named = format!("{:?}", parse("fn f(e: dbus.Error)\nend\n").0);
+    assert!(named.contains("Error") && !without_strings(&named).contains("Error"), "{named}");
+    let broken = format!("{:?}", parse("fn f(e: )\nend\n").0);
+    assert!(without_strings(&broken).contains("Error"), "{broken}");
+}
+
 fn check(text: &str, what: &str) {
     let (file, errors, _) = parse(text);
     if errors.is_empty() {
-        let tree = format!("{file:?}");
+        let tree = without_strings(&format!("{file:?}"));
         assert!(!tree.contains("Error"), "{what}: an error node without a syntax error in\n{text}");
         assert!(file.skipped.is_empty(), "{what}: skipped names without a syntax error in\n{text}");
     }
