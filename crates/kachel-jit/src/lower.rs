@@ -4402,6 +4402,7 @@ fn is_structural(ty: &Ty) -> bool {
             | Ty::Map(..)
             | Ty::Range
             | Ty::Regex
+            | Ty::Bytes
     )
 }
 
@@ -4436,7 +4437,7 @@ fn unaliased(ty: &Ty) -> &Ty {
 /// Whether a value of the type is a reference-counted object, which the code retains and releases: a string, or a
 /// function value (a closure object, ADR 0036). Behind any aliases.
 fn counted(ty: &Ty) -> bool {
-    matches!(unaliased(ty), Ty::Str | Ty::Regex | Ty::Fn(..) | Ty::Array(_) | Ty::Map(..) | Ty::Element)
+    matches!(unaliased(ty), Ty::Str | Ty::Regex | Ty::Bytes | Ty::Fn(..) | Ty::Array(_) | Ty::Map(..) | Ty::Element)
 }
 
 /// The parameter and result types of a function type (a closure's or a function item's), behind any aliases.
@@ -4454,6 +4455,8 @@ fn machine_repr(ty: &Ty) -> Option<Option<types::Type>> {
         Ty::Int | Ty::Duration | Ty::Time | Ty::Color | Ty::Str => Some(Some(types::I64)),
         // A regular expression is one counted pointer to its object (ADR 0036, the layout of `Regex`).
         Ty::Regex => Some(Some(types::I64)),
+        // A payload of bytes is one counted pointer to its object, as a regex is (#262, part A).
+        Ty::Bytes => Some(Some(types::I64)),
         // A signal is its handle: one word, not counted (ADR 0036, "Signals and UI").
         Ty::Signal => Some(Some(types::I64)),
         // An element or a region is one counted pointer to its object (`nodes::element_words`).

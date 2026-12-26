@@ -4,6 +4,7 @@
 //! IR: the caller installs the enums it needs (`install_enums`), and an `Owned` pairs the words with their `TypeInfo`.
 
 pub mod build;
+mod bytes;
 mod ctx;
 mod heap;
 mod layout;
@@ -16,6 +17,7 @@ pub mod typeinfo;
 pub mod uniform;
 pub mod value_ops;
 
+pub use bytes::{bytes_get, bytes_new};
 pub use ctx::{call_closure, CallHook, NativeFn, RtCtx, RtPanic, OK, PANIC};
 pub use heap::{
     allocations, array_copy, array_len, array_new, array_push, array_words, boxed_new, boxed_new_at, boxed_set,
@@ -35,6 +37,8 @@ pub use typeinfo::{
 
 #[cfg(test)]
 mod build_tests;
+#[cfg(test)]
+mod bytes_tests;
 #[cfg(test)]
 mod heap_tests;
 #[cfg(test)]

@@ -39,8 +39,8 @@ impl Completion {
 /// The built-in elements (SPEC 10.1).
 const ELEMENTS: [&str; 9] = ["Text", "TextField", "Row", "Column", "Box", "Scroll", "Popup", "Panel", "Window"];
 /// The built-in types.
-const TYPES: [&str; 15] = [
-    "int", "float", "bool", "string", "Length", "Duration", "Color", "Vec2", "Vec3", "Vec4", "Regex", "Time",
+const TYPES: [&str; 16] = [
+    "int", "float", "bool", "string", "Length", "Duration", "Color", "Vec2", "Vec3", "Vec4", "Regex", "Bytes", "Time",
     "Element", "Map", "Range",
 ];
 /// The parts of a file that limit where a local name is seen, besides its block: the arms of the `match`es, and the

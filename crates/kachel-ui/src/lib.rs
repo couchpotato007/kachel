@@ -942,10 +942,10 @@ fn scene_value(value: &Owned, images: &[(String, kachel_image::State)]) -> Json 
     if matches!(value.info().ty(), Ty::Fn(..)) {
         return Json::Bool(true);
     }
-    // A value that reaches a closure or a regex has no JSON form: it is shown by its type, not encoded (the encoder
-    // would stop the shell).
+    // A value that reaches a closure or an opaque object (a regex, bytes) has no JSON form: it is shown by its type,
+    // not encoded (the encoder would stop the shell).
     let reach = kachel_ir::reach(value.info().ty());
-    if reach.closure || reach.regex {
+    if reach.closure || reach.opaque {
         return Json::String(format!("<{}>", value.info().ty()));
     }
     if contains_paint(value.info().ty()) {

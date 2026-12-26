@@ -486,6 +486,7 @@ pub(crate) fn ty_of(t: &TypeExpr) -> Ty {
         TypeKind::Color => Ty::Color,
         TypeKind::Vec(n) => Ty::Vec(*n),
         TypeKind::Regex => Ty::Regex,
+        TypeKind::Bytes => Ty::Bytes,
         TypeKind::Time => Ty::Time,
         TypeKind::Element => Ty::Element,
         TypeKind::Bool => Ty::Bool,
@@ -587,6 +588,7 @@ fn has_var(t: &Ty) -> bool {
         | Ty::Color
         | Ty::Vec(_)
         | Ty::Regex
+        | Ty::Bytes
         | Ty::Time
         | Ty::Element
         | Ty::Bool
@@ -4479,6 +4481,7 @@ impl<'a> Checker<'a> {
             Ty::Color => "Color".into(),
             Ty::Vec(n) => format!("Vec{n}"),
             Ty::Regex => "Regex".into(),
+            Ty::Bytes => "Bytes".into(),
             Ty::Time => "Time".into(),
             Ty::Element => "Element".into(),
             Ty::Str => "string".into(),
@@ -7194,6 +7197,7 @@ impl<'a> Checker<'a> {
             | (Ty::Duration, Ty::Duration)
             | (Ty::Color, Ty::Color)
             | (Ty::Regex, Ty::Regex)
+            | (Ty::Bytes, Ty::Bytes)
             | (Ty::Time, Ty::Time)
             | (Ty::Element, Ty::Element)
             | (Ty::Str, Ty::Str)
@@ -7370,7 +7374,7 @@ impl<'a> Checker<'a> {
             Ty::Fn(..) if need.constraint == Constraint::Serde => Err(Clash::Unsatisfied(need.clone(), t.clone())),
             Ty::Fn(..) => Err(Clash::Function(need.clone(), src.clone())),
             // A regex has no constraint at all (ADR 0021): it is neither equal, ordered, hashed, numeric nor data.
-            Ty::Regex | Ty::Element | Ty::Signal => Err(Clash::Unsatisfied(need.clone(), t.clone())),
+            Ty::Regex | Ty::Bytes | Ty::Element | Ty::Signal => Err(Clash::Unsatisfied(need.clone(), t.clone())),
             Ty::Int
             | Ty::Float
             | Ty::Length
@@ -7647,8 +7651,8 @@ impl<'a> Checker<'a> {
             }
             // Such a program does not run, so the shape is never used (ADR 0087).
             Ty::Error => JsonShape::Unit,
-            Ty::Fn(..) | Ty::Range | Ty::Regex | Ty::Element | Ty::Signal | Ty::Var(_) => {
-                unreachable!("serde rejects functions, ranges, regexes, elements, signals and variables")
+            Ty::Fn(..) | Ty::Range | Ty::Regex | Ty::Bytes | Ty::Element | Ty::Signal | Ty::Var(_) => {
+                unreachable!("serde rejects functions, ranges, regexes, bytes, elements, signals and variables")
             }
         }
     }
@@ -7962,6 +7966,7 @@ impl<'a> Checker<'a> {
             Ty::Color => "Color".into(),
             Ty::Vec(n) => format!("Vec{n}"),
             Ty::Regex => "Regex".into(),
+            Ty::Bytes => "Bytes".into(),
             Ty::Time => "Time".into(),
             Ty::Element => "Element".into(),
             Ty::Str => "string".into(),

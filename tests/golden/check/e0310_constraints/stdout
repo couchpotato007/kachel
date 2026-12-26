@@ -24,3 +24,10 @@ constraints.kl:76:9: error[E0310]: () does not support <
   label at 76:12: ord required by this <
 constraints.kl:83:9: error[E0310]: Regex does not support ==
   label at 83:11: eq required by this ==
+constraints.kl:89:21: error[E0310]: Bytes does not support serde
+  note: a JSON value cannot hold a function, a range, a regex or a map whose keys are not strings
+constraints.kl:94:9: error[E0310]: Bytes does not support ==
+  label at 94:11: eq required by this ==
+constraints.kl:99:9: error[E0310]: Bytes does not support <
+  label at 99:11: ord required by this <
+constraints.kl:104:33: error[E0310]: Bytes does not support hash

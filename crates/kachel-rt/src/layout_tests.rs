@@ -55,7 +55,7 @@ fn heap_types_are_one_pointer_word() {
     let array = Ty::Array(Box::new(Ty::Int));
     let map = Ty::Map(Box::new(Ty::Str), Box::new(Ty::Int));
     let func = Ty::Fn(vec![Ty::Int], Box::new(Ty::Int));
-    for ty in [Ty::Str, array, map, Ty::Regex, func] {
+    for ty in [Ty::Str, array, map, Ty::Regex, Ty::Bytes, func] {
         assert_eq!(ptrs(&ty), vec![true], "{ty}");
     }
 }
