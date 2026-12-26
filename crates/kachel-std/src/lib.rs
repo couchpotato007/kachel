@@ -149,6 +149,9 @@ pub enum IconsOp {
     /// `may_read_settings_raw(): bool`: whether the settings of the user may be read: not in a headless run unless
     /// `KACHEL_ICON_DIRS` is set.
     MaySettings,
+    /// `pixels_raw(data, width, height, stride, layout, side): Bytes`: the value of a picture made of the pixels `data`
+    /// (ADR 0106, M13); `layout` is the tag of `PixelLayout`, 0 `Rgb`, 1 `Rgba`, 2 `Argb`.
+    Pixels,
 }
 
 /// The operations of `std/fs` (ADR 0093). The Kachel functions of the package give them their public types.
@@ -514,6 +517,14 @@ pub const INTRINSICS: &[Intrinsic] = &[
         native: Native::Icons(IconsOp::MaySettings),
         public: false,
         doc: "Whether the settings of the user may be read: not in a headless run without `KACHEL_ICON_DIRS`.",
+    },
+    Intrinsic {
+        package: "kachel/icons",
+        name: "pixels_raw",
+        signature: "fn(Bytes, int, int, int, int, int) -> Bytes",
+        native: Native::Icons(IconsOp::Pixels),
+        public: false,
+        doc: "The value of a picture made of the pixels `data`, as `pixels` takes them; `layout` is 0 `Rgb`, 1 `Rgba`, 2 `Argb`.",
     },
     Intrinsic {
         package: "kachel/dbus",

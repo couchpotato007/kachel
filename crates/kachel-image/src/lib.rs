@@ -10,6 +10,7 @@ use std::sync::atomic::AtomicUsize;
 use std::sync::Arc;
 
 mod formats;
+pub mod pixels;
 mod rasterizer;
 mod worker;
 pub use rasterizer::{RasterTask, Rastered};
@@ -244,7 +245,7 @@ fn halved(w: u32, h: u32, src: &[u8]) -> (u32, u32, Vec<u8>) {
     (nw, nh, out)
 }
 
-fn hash_of<T: Hash + ?Sized>(value: &T) -> u64 {
+pub(crate) fn hash_of<T: Hash + ?Sized>(value: &T) -> u64 {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     value.hash(&mut hasher);
     hasher.finish()
@@ -648,7 +649,7 @@ fn over_limit(source: &Source, limit: u32) -> Option<String> {
 }
 
 /// One straight pixel as premultiplied RGBA8, rounded to the nearest value.
-fn premultiply(r: u8, g: u8, b: u8, a: u8) -> [u8; 4] {
+pub(crate) fn premultiply(r: u8, g: u8, b: u8, a: u8) -> [u8; 4] {
     let mul = |c: u8| ((c as u32 * a as u32 + 127) / 255) as u8;
     [mul(r), mul(g), mul(b), a]
 }

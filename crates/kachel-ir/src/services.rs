@@ -303,6 +303,16 @@ pub fn icons_op(op: IconsOp, args: &[Owned]) -> Owned {
             Owned::new(vec![ok, rt::str_new(&path)], rt::type_info(&Ty::Tuple(vec![Ty::Bool, Ty::Str])))
         }
         IconsOp::MaySettings => words::owned_bool(icons::may_read_settings()),
+        IconsOp::Pixels => {
+            // SAFETY: the word is the argument of type `Bytes`, a live object while `args` lives.
+            let data = unsafe { rt::bytes_get(args[0].words()[0]) };
+            let number = |i: usize| args[i].words()[0] as i64;
+            let form = match kachel_image::pixels::Layout::from_tag(number(4)) {
+                Some(layout) => kachel_image::pixels::pixels(data, number(1), number(2), number(3), layout, number(5)),
+                None => kachel_image::pixels::broken("the layout is not one of Rgb, Rgba and Argb"),
+            };
+            Owned::new(vec![rt::bytes_new(&form)], rt::type_info(&Ty::Bytes))
+        }
     }
 }
 

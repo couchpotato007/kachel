@@ -1,0 +1,49 @@
+{
+ "services": {
+  "org.example.Pixels": {
+   "objects": {
+    "/org/example/Pixels": {
+     "org.example.Pixels": {
+      "methods": {
+       "Rgb": {
+        "answer": [
+         {
+          "Bytes": "AQIDBAUG7u4HCAkKCww="
+         }
+        ]
+       },
+       "Rgba": {
+        "answer": [
+         {
+          "Bytes": "yGQAgA=="
+         }
+        ]
+       },
+       "Argb": {
+        "answer": [
+         {
+          "Bytes": "/woUHgAAAAA="
+         }
+        ]
+       },
+       "Scaled": {
+        "answer": [
+         {
+          "Bytes": "AAAAKCgoUFBQeHh4oKCgyMjI8PDw////"
+         }
+        ]
+       },
+       "Broken": {
+        "answer": [
+         {
+          "Bytes": "AAAAAAAAAAAAAAAAAA=="
+         }
+        ]
+       }
+      }
+     }
+    }
+   }
+  }
+ }
+}
