@@ -25,9 +25,27 @@ pub fn lavapipe_icd() -> String {
         .expect("KACHEL_LAVAPIPE_ICD is not set: run the suite with `nix develop -c cargo test`")
 }
 
+/// The directories that `own_directories` made on this thread. Each test runs on a thread of its own, and the golden
+/// workers run their cases on threads too: when the thread ends, its directories are removed, so no run leaves them
+/// behind in the temporary directory. Errors are ignored; a process that still runs in them is not waited for.
+struct OwnDirectories(std::cell::RefCell<Vec<std::path::PathBuf>>);
+
+impl Drop for OwnDirectories {
+    fn drop(&mut self) {
+        for dir in self.0.get_mut().iter() {
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
+}
+
+thread_local! {
+    static MADE: OwnDirectories = const { OwnDirectories(std::cell::RefCell::new(Vec::new())) };
+}
+
 /// Gives a run of a `kachel` process its own, empty `XDG_STATE_HOME` and `XDG_CONFIG_HOME` below the temporary directory. The example bar
 /// keeps the choices of its user in the one and writes files for niri into the other (ADR 0095): no test reads or writes the files of
-/// the person who runs the tests. Every call makes directories of its own.
+/// the person who runs the tests. Every call makes directories of its own. They are removed when the thread that made
+/// them ends (`OwnDirectories`), so a command must run on the thread that made it, or before that thread ends.
 #[allow(dead_code)]
 pub fn own_directories(command: &mut std::process::Command) -> &mut std::process::Command {
     static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
@@ -38,6 +56,7 @@ pub fn own_directories(command: &mut std::process::Command) -> &mut std::process
         std::fs::create_dir_all(dir.join(sub)).expect("the directory is created");
         command.env(name, dir.join(sub));
     }
+    MADE.with(|made| made.0.borrow_mut().push(dir));
     command
 }
 

@@ -557,6 +557,43 @@ fn a_backend_key_goes_to_the_grabbing_popup_of_its_surface() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+/// A repeat of Escape neither dismisses the open popup nor reaches its `on_dismiss` (#251): the repeat is dropped, and
+/// the first Escape that is not a repeat dismisses it.
+#[test]
+fn a_repeat_of_escape_does_not_dismiss_a_popup() {
+    let dir = std::env::temp_dir().join(format!("kachel-escape-{}", std::process::id()));
+    fs::create_dir_all(&dir).expect("a directory");
+    let file = dir.join("main.kl");
+    fs::write(&file, POPUP_PROGRAM).expect("the program is written");
+    let queued = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let opened = Rc::new(Cell::new(0));
+    let backend = Scripted { inner: Headless::default(), queued: Rc::clone(&queued), opened: Rc::clone(&opened) };
+    with_program_on(std::slice::from_ref(&file), FAKE, backend, |shell| {
+        let bar = shell.render.open[0].id;
+        let escape = |repeat| BackendEvent::Key {
+            surface: bar,
+            name: "Escape".to_string(),
+            text: String::new(),
+            ctrl: false,
+            alt: false,
+            shift: false,
+            super_: false,
+            repeat,
+        };
+        queued.borrow_mut().push(escape(true));
+        shell.handle_input();
+        let root = shell.render.open[0].view.root().expect("a frame");
+        assert_eq!(texts(root), vec!["0".to_string()], "a repeat of Escape runs no on_dismiss");
+        assert_eq!(shell.render.open.len(), 2, "the popup stays open");
+        queued.borrow_mut().push(escape(false));
+        shell.handle_input();
+        let root = shell.render.open[0].view.root().expect("a frame");
+        assert_eq!(texts(root), vec!["1".to_string()], "the Escape that is not a repeat dismisses the popup");
+        assert_eq!(shell.render.open.len(), 1, "the popup is closed");
+    });
+    let _ = fs::remove_dir_all(&dir);
+}
+
 /// A backend that gives the events the test queues, and counts the surfaces it opens (#119).
 struct Scripted {
     inner: Headless,
@@ -616,6 +653,52 @@ fn a_popup_placed_by_the_compositor_keeps_its_surface_and_reports_its_position()
     let _ = fs::remove_dir_all(&dir);
 }
 
+/// A bar with a popup, and a popup in that popup (#119): the compositor places both, the inner one in the coordinates
+/// of the outer one.
+const NESTED_POPUP_PROGRAM: &str = r#"import "kachel/shell"
+
+component Bar({output})
+  state open = true
+  Box {
+    if open then
+      Popup { placement = Below, offset = 4px, width = 120px, height = 80px,
+        Popup { placement = Below, width = 80px, height = 40px, Text { text = "inner" } },
+      },
+    end,
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 30px}, Bar {output = o.name}) end)
+end
+"#;
+
+/// The origin of a popup in a popup is the origin of the popup it is in plus the position the compositor gave it
+/// (#119): with the outer popup at (30, 20), the inner one at (5, -44) has the origin (35, -24).
+#[test]
+fn a_popup_in_a_popup_has_its_origin_in_the_origin_of_its_parent() {
+    let dir = std::env::temp_dir().join(format!("kachel-nested-{}", std::process::id()));
+    fs::create_dir_all(&dir).expect("a directory");
+    let file = dir.join("main.kl");
+    fs::write(&file, NESTED_POPUP_PROGRAM).expect("the program is written");
+    let queued = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let opened = Rc::new(Cell::new(0));
+    let backend = Scripted { inner: Headless::default(), queued: Rc::clone(&queued), opened: Rc::clone(&opened) };
+    with_program_on(std::slice::from_ref(&file), FAKE, backend, |shell| {
+        assert_eq!(shell.render.open.len(), 3, "the bar, the popup and the popup in it are open");
+        let outer = shell.render.open[1].id;
+        let inner = shell.render.open[2].id;
+        queued.borrow_mut().push(BackendEvent::PopupPlaced { surface: outer, x: 30.0, y: 20.0 });
+        shell.handle_input();
+        queued.borrow_mut().push(BackendEvent::PopupPlaced { surface: inner, x: 5.0, y: -44.0 });
+        shell.handle_input();
+        let origin_of = |id| shell.render.open.iter().find(|open| open.id == id).map(|open| open.origin);
+        assert_eq!(origin_of(outer), Some((30.0, 20.0)), "the outer popup is at the place the compositor gave it");
+        assert_eq!(origin_of(inner), Some((35.0, -24.0)), "the inner origin is the outer origin plus its position");
+    });
+    let _ = fs::remove_dir_all(&dir);
+}
+
 /// `PopupDone` runs the `on_dismiss` of the popup once, and closes the popup, whose node is gone then. A second
 /// `PopupDone` for the closed popup does nothing (#119, ADR 0072 point 9).
 #[test]
@@ -638,6 +721,47 @@ fn a_popup_done_runs_its_on_dismiss_once_and_a_closed_popup_does_nothing() {
         shell.handle_input();
         let root = shell.render.open[0].view.root().expect("a frame");
         assert_eq!(texts(root), vec!["1".to_string()], "a closed popup runs nothing");
+    });
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// A popup that the compositor dismissed and whose node is still there after the program handled that is closed and
+/// opened again (#119, ADR 0072 point 9): its `on_dismiss` keeps it, so it is opened a second time.
+#[test]
+fn a_popup_the_compositor_dismissed_and_the_program_kept_is_opened_again() {
+    const KEEPING: &str = r#"import "kachel/shell"
+
+component Bar({output})
+  state dismissed = 0
+  Box {
+    Text { text = "{dismissed}" },
+    Popup { placement = Below, offset = 4px,
+      on_dismiss = fn() dismissed = dismissed + 1 end,
+      width = 80px, height = 40px },
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 30px}, Bar {output = o.name}) end)
+end
+"#;
+    let dir = std::env::temp_dir().join(format!("kachel-reopen-{}", std::process::id()));
+    fs::create_dir_all(&dir).expect("a directory");
+    let file = dir.join("main.kl");
+    fs::write(&file, KEEPING).expect("the program is written");
+    let queued = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let opened = Rc::new(Cell::new(0));
+    let backend = Scripted { inner: Headless::default(), queued: Rc::clone(&queued), opened: Rc::clone(&opened) };
+    with_program_on(std::slice::from_ref(&file), FAKE, backend, |shell| {
+        let popup = shell.render.open[1].id;
+        let opens = opened.get();
+        queued.borrow_mut().push(BackendEvent::PopupDone(popup));
+        shell.handle_input();
+        turn(shell);
+        let root = shell.render.open[0].view.root().expect("a frame");
+        assert_eq!(texts(root), vec!["1".to_string()], "on_dismiss ran once");
+        assert_eq!(opened.get(), opens + 1, "the popup that the program kept is opened again");
+        assert_eq!(shell.render.open.len(), 2, "the popup is open again");
     });
     let _ = fs::remove_dir_all(&dir);
 }
@@ -842,10 +966,16 @@ struct Movable {
     inner: Headless,
     /// It takes no frame, as a surface whose last frame was not answered yet (#169).
     busy: bool,
+    /// How often the shell asked to free the layer textures (M7-05).
+    freed: usize,
     queued: Rc<std::cell::RefCell<Vec<BackendEvent>>>,
 }
 
 impl SurfaceBackend for Movable {
+    fn free_layers(&mut self) {
+        self.freed += 1;
+    }
+
     fn open(&mut self, desc: &SurfaceDesc) -> Result<SurfaceId, String> {
         self.inner.open(desc)
     }
@@ -883,7 +1013,7 @@ fn with_movable(
     let file = dir.join("main.kl");
     fs::write(&file, program).expect("the program is written");
     let queued = Rc::new(std::cell::RefCell::new(Vec::new()));
-    let backend = Movable { inner: Headless::default(), busy: false, queued: Rc::clone(&queued) };
+    let backend = Movable { inner: Headless::default(), busy: false, freed: 0, queued: Rc::clone(&queued) };
     with_program_on(std::slice::from_ref(&file), FAKE, backend, |shell| check(shell, &queued));
     let _ = fs::remove_dir_all(&dir);
 }
@@ -1613,6 +1743,32 @@ fn a_sliding_panel_is_drawn_once_as_a_texture_and_then_moved() {
     });
 }
 
+/// The layer textures are not freed while the panel is drawn with one, and they are freed once the first frame without
+/// one was shown (M7-05).
+#[test]
+fn the_texture_of_a_slide_is_freed_after_the_motion_and_not_before() {
+    with_movable("texture-free", SLIDE_PROGRAM, |shell, queued| {
+        let bar = shell.render.open[0].id;
+        let at = first_button(shell.render.open[0].view.root().expect("a frame")).expect("a button");
+        click_centre(shell, queued, bar, at);
+        let panel = shell.render.open[1].id;
+        let mut moved = 0;
+        let freed = shell.backend().freed;
+        for _ in 0..200 {
+            shell.tree.runtime().advance(16).expect("a fake clock");
+            shell.frame();
+            let open = shell.render.open.iter().find(|open| open.id == panel).expect("the panel is open");
+            if open.view.texture() == TextureUse::None {
+                break;
+            }
+            moved += 1;
+            assert_eq!(shell.backend().freed, freed, "nothing is freed while the texture is in use");
+        }
+        assert!(moved > 1, "the panel moved as a texture");
+        assert!(shell.backend().freed > freed, "the texture is freed after the motion");
+    });
+}
+
 /// The layer of the panel `open`, as its last frame shows it (M7-05).
 fn layer_of(open: &Open) -> std::sync::Arc<kachel_render::paint::Layer> {
     open.view
@@ -2083,7 +2239,7 @@ fn a_moving_panel_gives_its_shader_the_pointer_less_the_slide() {
     let file = dir.join("main.kl");
     fs::write(&file, MOVING_PANEL_PROGRAM).expect("the program is written");
     let queued = Rc::new(std::cell::RefCell::new(Vec::new()));
-    let backend = Movable { inner: Headless::default(), busy: false, queued: Rc::clone(&queued) };
+    let backend = Movable { inner: Headless::default(), busy: false, freed: 0, queued: Rc::clone(&queued) };
     with_program_on(std::slice::from_ref(&file), FAKE, backend, |shell| {
         let bar = shell.render.open[0].id;
         let at = first_button(shell.render.open[0].view.root().expect("a frame")).expect("a toggle");
@@ -2347,7 +2503,7 @@ fn an_effect_in_a_resting_panel_is_drawn_on_the_panel_surface() {
     let file = dir.join("main.kl");
     fs::write(&file, EFFECT_PANEL_PROGRAM).expect("the program is written");
     let queued = Rc::new(std::cell::RefCell::new(Vec::new()));
-    let backend = Movable { inner: Headless::default(), busy: false, queued: Rc::clone(&queued) };
+    let backend = Movable { inner: Headless::default(), busy: false, freed: 0, queued: Rc::clone(&queued) };
     with_program_on(std::slice::from_ref(&file), FAKE, backend, |shell| {
         let bar = shell.render.open[0].id;
         let at = first_button(shell.render.open[0].view.root().expect("a frame")).expect("a toggle");
@@ -2373,7 +2529,7 @@ fn an_effect_in_a_moving_panel_is_in_its_texture() {
     let file = dir.join("main.kl");
     fs::write(&file, EFFECT_PANEL_PROGRAM).expect("the program is written");
     let queued = Rc::new(std::cell::RefCell::new(Vec::new()));
-    let backend = Movable { inner: Headless::default(), busy: false, queued: Rc::clone(&queued) };
+    let backend = Movable { inner: Headless::default(), busy: false, freed: 0, queued: Rc::clone(&queued) };
     with_program_on(std::slice::from_ref(&file), FAKE, backend, |shell| {
         let bar = shell.render.open[0].id;
         let at = first_button(shell.render.open[0].view.root().expect("a frame")).expect("a toggle");

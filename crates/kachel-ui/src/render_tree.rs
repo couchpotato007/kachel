@@ -2063,6 +2063,18 @@ mod focus_order_tests {
         assert_eq!(inside.as_deref(), Some("0/0/1"), "a point inside the scroll still finds its child");
     }
 
+    /// A point that the scroll cuts off finds no child of it with `hit` (ADR 0100, point 5): a click on the part of a
+    /// child below the box of the scroll is no click of that child.
+    #[test]
+    fn a_point_that_the_scroll_cuts_off_clicks_no_child() {
+        let mut tree = RenderTree::new(false);
+        let root = laid_out(&mut tree, scroll(vec![clicked("s/0", 100.0, 30.0), clicked("s/1", 100.0, 30.0)]));
+        // The second child is at 30 to 60 and the box of the scroll ends at 50: at 55 only the child is there.
+        let mut clicked_at = None;
+        hit(&root, "0", 5.0, 55.0, &mut clicked_at);
+        assert_eq!(clicked_at, None, "the child that the scroll cuts off takes no click");
+    }
+
     /// The offset survives a new tree of the program, and is limited again for good when the content gets shorter
     /// (ADR 0100, point 2): the offset kept is the limited one.
     #[test]
@@ -2079,6 +2091,28 @@ mod focus_order_tests {
         let root = laid_out(&mut tree, scroll(shorter));
         assert_eq!(root.scroll.expect("an extent").offset, 10.0);
         assert_eq!(tree.offsets.get("s").copied(), Some(10.0), "the offset kept is the limited one");
+    }
+
+    /// The offsets are kept from the frame that is shown too (ADR 0100, point 2): a frame whose content got shorter
+    /// limits the offset, and a longer content that comes later does not start from the offset from before.
+    #[test]
+    fn a_shown_frame_limits_the_offset_for_the_content_after_it() {
+        let mut tree = RenderTree::new(false);
+        // The offset of 30 px is kept before any layout; the tree that is drawn is laid out fresh, two boxes of 60 px.
+        tree.set_offset(&Arc::from("s"), 30.0);
+        let shorter = (0..2).map(|i| clicked(&format!("s/{i}"), 100.0, 30.0)).collect();
+        let mut fonts = kachel_render::font_system();
+        let mut node = scroll(shorter);
+        let (pass, laid) =
+            lay_out(&mut node, (200.0, 100.0, 1.0), &mut fonts, &mut Measure::default(), &tree.laid, &tree.offsets);
+        assert_eq!(node.scroll.as_ref().map(|s| s.offset), Some(10.0), "the frame is laid out at the limit");
+        let list = Painter::new(&mut fonts, 200, 100, 1.0, [0; 4]).expect("a painter").finish();
+        let drawn = Drawn { node, list, laid, pass, size: (200.0, 100.0, 1.0), layer: None, texture: TextureUse::None };
+        tree.show(drawn);
+        assert_eq!(tree.offsets.get("s").copied(), Some(10.0), "the shown frame keeps the limited offset");
+        let children = (0..3).map(|i| clicked(&format!("s/{i}"), 100.0, 30.0)).collect();
+        let root = laid_out(&mut tree, scroll(children));
+        assert_eq!(root.scroll.expect("an extent").offset, 10.0, "a longer content starts at the offset kept");
     }
 
     /// A scroll that is gone drops its offset: when it comes back, it starts at 0.
