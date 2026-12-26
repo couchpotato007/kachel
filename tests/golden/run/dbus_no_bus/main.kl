@@ -1,5 +1,6 @@
 -- A run without a bus (no `--fake dbus` and no `--real dbus`): a property is none, the names are empty, and no handler
--- is ever called. The warning W0021 is written once per bus: the second read of the session bus writes none.
+-- is ever called. The warning W0021 is written once per bus: the second read of the session bus writes none, and so do
+-- `own` and `serve`, which are the first to ask for it here (they are not made: the same warning, once).
 import "kachel/dbus"
 
 fn text_of(value: Option[dbus.Value]): string
@@ -10,6 +11,8 @@ fn text_of(value: Option[dbus.Value]): string
 end
 
 pub fn main()
+  dbus.own("org.example.A")
+  dbus.serve("/a", {name = "org.example.A", methods = [], properties = [], signals = []})
   let target = {bus = dbus.Session, service = "org.example.A", path = "/a", interface = "org.example.Iface"}
   print("property {text_of(dbus.property(target, "Title"))}")
   print("names {len(dbus.names(dbus.Session))}")

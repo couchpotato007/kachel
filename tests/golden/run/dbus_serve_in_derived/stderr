@@ -1,0 +1,5 @@
+panic[E0510]: `dbus.serve` is called in a binding or derived value, computed at 5:1
+  at kachel/dbus.serve (kachel/dbus/dbus.kl:244:3)
+  at armed (main.kl:8:3)
+  at <closure> (main.kl:5:16)
+  at peek (main.kl:5:1)

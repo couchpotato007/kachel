@@ -1,0 +1,110 @@
+-- Made by `kachel dbus` from the interface org.kde.StatusNotifierWatcher. Make it again instead of editing it.
+
+import "kachel/dbus"
+
+--- The interface org.kde.StatusNotifierWatcher of D-Bus services.
+
+--- An object that has the interface: its bus, service and path.
+pub type Object = {bus: dbus.Bus, service: string, path: string}
+
+--- An action: calls `RegisterStatusNotifierItem` and calls `callback` with the answer. Not allowed in a binding or
+--- `derived` value (E0510).
+pub fn register_status_notifier_item(object: Object, service: string, callback: fn(Result[(), dbus.Error]) -> ()): ()
+  dbus.call(target(object), "RegisterStatusNotifierItem", [dbus.Str(service)],
+    fn(r) callback(answer(r, read_out_none)) end)
+end
+
+--- An action: calls `RegisterStatusNotifierHost` and calls `callback` with the answer. Not allowed in a binding or
+--- `derived` value (E0510).
+pub fn register_status_notifier_host(object: Object, service: string, callback: fn(Result[(), dbus.Error]) -> ()): ()
+  dbus.call(target(object), "RegisterStatusNotifierHost", [dbus.Str(service)],
+    fn(r) callback(answer(r, read_out_none)) end)
+end
+
+--- A source of the property `RegisteredStatusNotifierItems` (`as`); None while there is none.
+pub fn registered_status_notifier_items(object: Object): Option[[string]]
+  property_read(dbus.property(target(object), "RegisteredStatusNotifierItems"), read_as)
+end
+
+--- A source of the property `IsStatusNotifierHostRegistered` (`b`); None while there is none.
+pub fn is_status_notifier_host_registered(object: Object): Option[bool]
+  property_read(dbus.property(target(object), "IsStatusNotifierHostRegistered"), dbus.as_bool)
+end
+
+--- A source of the property `ProtocolVersion` (`i`); None while there is none.
+pub fn protocol_version(object: Object): Option[int]
+  property_read(dbus.property(target(object), "ProtocolVersion"), dbus.as_int)
+end
+
+--- An action: calls `f` as a handler for each signal `StatusNotifierItemRegistered` of the object; lasts until the
+--- program ends, so call it in main.
+pub fn on_status_notifier_item_registered(object: Object, f: fn(string) -> ()): ()
+  dbus.on_signal({bus = object.bus, service = object.service, path = object.path,
+    interface = "org.kde.StatusNotifierWatcher", name = "StatusNotifierItemRegistered"}, fn(s) signal_args(s,
+      read_out_s, f) end)
+end
+
+--- An action: calls `f` as a handler for each signal `StatusNotifierItemUnregistered` of the object; lasts until the
+--- program ends, so call it in main.
+pub fn on_status_notifier_item_unregistered(object: Object, f: fn(string) -> ()): ()
+  dbus.on_signal({bus = object.bus, service = object.service, path = object.path,
+    interface = "org.kde.StatusNotifierWatcher", name = "StatusNotifierItemUnregistered"}, fn(s) signal_args(s,
+      read_out_s, f) end)
+end
+
+--- An action: calls `f` as a handler for each signal `StatusNotifierHostRegistered` of the object; lasts until the
+--- program ends, so call it in main. It gets no argument.
+pub fn on_status_notifier_host_registered(object: Object, f: fn() -> ()): ()
+  dbus.on_signal({bus = object.bus, service = object.service, path = object.path,
+    interface = "org.kde.StatusNotifierWatcher", name = "StatusNotifierHostRegistered"}, fn(s) signal_args(s,
+      read_out_none, fn(x) f() end) end)
+end
+
+fn target(object: Object): dbus.Target
+  { bus = object.bus, service = object.service, path = object.path, interface = "org.kde.StatusNotifierWatcher" }
+end
+
+fn inconsistent(): dbus.Error
+  { name = "org.freedesktop.DBus.Error.InconsistentMessage", message = "the answer does not have the described types" }
+end
+
+fn answer(result: Result[[dbus.Value], dbus.Error], read: fn([dbus.Value]) -> Option[a]): Result[a, dbus.Error]
+  match result
+    Ok(values) => match read(values)
+      Some(x) => Ok(x)
+      None => Err(inconsistent())
+    end
+    Err(error) => Err(error)
+  end
+end
+
+fn property_read(value: Option[dbus.Value], read: fn(dbus.Value) -> Option[a]): Option[a]
+  match value
+    Some(v) => read(v)
+    None => None
+  end
+end
+
+fn signal_args(s: dbus.Signal, read: fn([dbus.Value]) -> Option[a], f: fn(a) -> ()): ()
+  match read(s.args)
+    Some(x) => f(x)
+    None => ()
+  end
+end
+
+fn read_as(value: dbus.Value): Option[[string]]
+  dbus.as_list(value, dbus.as_string)
+end
+
+fn read_out_none(values: [dbus.Value]): Option[()]
+  if len(values) == 0 then Some(()) else None end
+end
+
+fn read_out_s(values: [dbus.Value]): Option[string]
+  if len(values) != 1 then
+    None
+  else
+    let v0 = try dbus.as_string(values[0])
+    Some(v0)
+  end
+end

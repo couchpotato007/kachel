@@ -236,6 +236,20 @@ impl FileWatch {
     }
 }
 
+/// The files of a program that differ from the texts it was compiled from, as file events: a file whose text is not the
+/// one it was compiled from was written, and one that cannot be read any more is gone (#265). A watch that starts after
+/// the compile does not see the saves made before it, so these are the changes it starts with.
+pub(crate) fn changed_since(compiled: &[(PathBuf, String)]) -> Vec<FileEvent> {
+    compiled
+        .iter()
+        .filter_map(|(path, text)| match fs::read_to_string(path) {
+            Ok(now) if now == *text => None,
+            Ok(_) => Some(FileEvent { path: path.clone(), mask: libc::IN_CLOSE_WRITE }),
+            Err(_) => Some(FileEvent { path: path.clone(), mask: libc::IN_DELETE }),
+        })
+        .collect()
+}
+
 /// Whether the inotify records in `bytes` are a change: a `.kl` or `.wgsl` file, a directory made or removed, or an
 /// overflow of the queue (events were lost, so the project is checked again).
 fn is_change(bytes: &[u8]) -> bool {

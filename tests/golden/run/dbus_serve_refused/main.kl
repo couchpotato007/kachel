@@ -1,0 +1,21 @@
+-- What the shell refuses is a warning that says why (W0021), and the run goes on: a name that is not valid is not owned,
+-- an object whose path is not valid is not served, and an object with two methods of one name is not served (#265).
+-- The object that was served before stays, and answers the call.
+import "kachel/dbus"
+
+fn echo(call: dbus.Call): Result[[dbus.Value], dbus.Error]
+  print("echo answered")
+  Ok([dbus.Str("echo")])
+end
+
+pub fn main()
+  dbus.own("not a name")
+  dbus.own("org.example.X")
+  dbus.serve("/x/", {name = "org.example.X", methods = [
+      {name = "Echo", takes = [], gives = [("answer", "s")], handle = echo}], properties = [], signals = []})
+  dbus.serve("/x", {name = "org.example.X", methods = [
+      {name = "Echo", takes = [], gives = [("answer", "s")], handle = echo}], properties = [], signals = []})
+  dbus.serve("/x", {name = "org.example.X", methods = [
+      {name = "Echo", takes = [], gives = [("answer", "s")], handle = echo},
+      {name = "Echo", takes = [], gives = [("answer", "s")], handle = echo}], properties = [], signals = []})
+end

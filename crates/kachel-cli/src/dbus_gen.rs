@@ -696,10 +696,16 @@ fn tuple_type(types: &[String]) -> String {
 
 /// The text of one doc comment: `--- ` lines that wrap at 120 columns.
 fn doc_comment(text: &str) -> String {
+    doc_comment_within(text, 0)
+}
+
+/// As `doc_comment`, indented by `indent` spaces (a doc comment of a record's field); the lines wrap at 120 columns in all.
+fn doc_comment_within(text: &str, indent: usize) -> String {
+    let width = 120 - indent;
     let mut lines: Vec<String> = Vec::new();
     let mut line = String::from("---");
     for word in text.split_whitespace() {
-        if line.len() + 1 + word.len() > 120 && line != "---" {
+        if line.len() + 1 + word.len() > width && line != "---" {
             lines.push(line);
             line = String::from("---");
         }
@@ -707,12 +713,17 @@ fn doc_comment(text: &str) -> String {
         line.push_str(word);
     }
     lines.push(line);
-    lines.join("\n")
+    lines.iter().map(|l| format!("{}{l}", " ".repeat(indent))).collect::<Vec<_>>().join("\n")
 }
 
 /// The doc comment of a member: the XML's text first, then the generator's sentences, then the deprecation and the
 /// announcements.
 fn member_doc(xml: &str, sentences: &[String], deprecated: bool, extra: &[&str]) -> String {
+    member_doc_within(xml, sentences, deprecated, extra, 0)
+}
+
+/// As `member_doc`, indented by `indent` spaces.
+fn member_doc_within(xml: &str, sentences: &[String], deprecated: bool, extra: &[&str], indent: usize) -> String {
     let mut parts: Vec<String> = Vec::new();
     if !xml.is_empty() {
         parts.push(xml.to_string());
@@ -722,13 +733,17 @@ fn member_doc(xml: &str, sentences: &[String], deprecated: bool, extra: &[&str])
         parts.push("Deprecated.".into());
     }
     parts.extend(extra.iter().map(|s| s.to_string()));
-    doc_comment(&parts.join(" "))
+    doc_comment_within(&parts.join(" "), indent)
 }
 
 /// Wraps a line of code that is longer than 120 columns: after a `, ` that is between the arguments of its call or its
 /// parameters (bracket depth 1) if there is one, else after any `, ` inside its brackets. The rest goes on the next line,
 /// indented by four more.
 fn wrap_code(line: &str) -> String {
+    // A comment is wrapped by `doc_comment` already; a break inside one would leave its next line without `---`.
+    if line.trim_start().starts_with("--") {
+        return line.to_string();
+    }
     let indent = line.len() - line.trim_start().len();
     let mut out = Vec::new();
     let mut rest = line.to_string();
@@ -750,20 +765,25 @@ fn wrap_point(text: &str, base: i32) -> Option<usize> {
     let mut depth = base;
     let mut outer = None;
     let mut inner = None;
-    for i in 0..bytes.len() {
+    // Inside a string literal nothing counts: neither its brackets nor its commas.
+    let mut quoted = false;
+    let mut i = 0;
+    while i < bytes.len() {
         match bytes[i] {
+            b'"' => quoted = !quoted,
+            b'\\' if quoted => i += 1,
+            _ if quoted => {}
             b'(' | b'[' | b'{' => depth += 1,
             b')' | b']' | b'}' => depth -= 1,
             b',' if bytes.get(i + 1) == Some(&b' ') && i > 0 => {
                 if depth == 1 {
                     outer = Some(i);
                 }
-                if depth >= 1 {
-                    inner = Some(i);
-                }
+                inner = Some(i);
             }
             _ => {}
         }
+        i += 1;
     }
     outer.or(inner)
 }
@@ -1053,12 +1073,303 @@ fn items(interface: &Interface) -> Vec<String> {
 /// Generates the package of one interface: the same interface gives the same text, and nothing of the time, the path or
 /// the machine goes into it. The text is formatted by `kachel_syntax::format`; a text it cannot format is a bug.
 pub fn generate(interface: &Interface) -> String {
-    let parts: Vec<String> = items(interface).iter().map(|item| item.trim_end_matches('\n').to_string()).collect();
-    let text = parts.join("\n\n") + "\n";
-    match kachel_syntax::format::format(&text) {
+    format_items(&items(interface))
+}
+
+/// The items joined with a blank line, and formatted.
+fn format_items(items: &[String]) -> String {
+    let parts: Vec<String> = items.iter().map(|item| item.trim_end_matches('\n').to_string()).collect();
+    format_text(&(parts.join("\n\n") + "\n"))
+}
+
+/// The text formatted by `kachel_syntax::format`.
+fn format_text(text: &str) -> String {
+    match kachel_syntax::format::format(text) {
         Ok(formatted) => formatted,
         Err(errors) => panic!("the generated package does not parse: {errors:?}\n{text}"),
     }
+}
+
+/// Generates the serving side of one interface (`kachel dbus --serve`, #265): the types of its handlers and of its
+/// readable properties, `serve`, `set_NAME` for each readable property and `emit_NAME` for each signal. The same rules
+/// as `generate`: the same description gives the same bytes.
+pub fn generate_serving(interface: &Interface) -> String {
+    // The formatter reflows some lines of records and calls, so a line that is still too long after it is broken, and
+    // the text is formatted once more; the formatter does not break a long signature, which stays long.
+    let formatted = format_items(&serving_items(interface));
+    let wrapped: Vec<String> = formatted.lines().map(wrap_code).collect();
+    format_text(&(wrapped.join("\n") + "\n"))
+}
+
+/// A name for a record field or a public function: `base`, or `base_suffix` (and a number from 2) when `used` has it.
+/// The name is added to `used`.
+fn take_name(used: &mut HashSet<String>, base: &str, suffix: &str) -> String {
+    let mut name = base.to_string();
+    if used.contains(&name) {
+        name = format!("{base}_{suffix}");
+    }
+    let mut n = 1;
+    while used.contains(&name) {
+        n += 1;
+        name = format!("{base}_{suffix}{n}");
+    }
+    used.insert(name.clone());
+    name
+}
+
+/// The names of the fields of one record of the serving side: the snake name of each D-Bus name, numbered when they clash,
+/// and kept apart from the words of the language.
+fn field_names<'a>(dbus_names: impl Iterator<Item = &'a str>) -> Vec<String> {
+    let mut used: HashSet<String> = RESERVED.iter().map(|s| s.to_string()).collect();
+    dbus_names.map(|name| take_name(&mut used, &snake(name), "field")).collect()
+}
+
+/// A list literal of the items, one to a line, or `[]`.
+fn list_text(items: &[String], indent: usize) -> String {
+    if items.is_empty() {
+        return "[]".to_string();
+    }
+    let pad = " ".repeat(indent + 2);
+    format!("[\n{pad}{}\n{}]", items.join(&format!(",\n{pad}")), " ".repeat(indent))
+}
+
+/// A string literal of the code: the text in quotes, with `\`, `"` and `{` escaped (a `{` starts an interpolation).
+fn string_literal(text: &str) -> String {
+    format!("\"{}\"", text.replace('\\', "\\\\").replace('"', "\\\"").replace('{', "\\{"))
+}
+
+/// The names and types of the arguments of a member as a list literal: `[("flag", "b"), ("", "s")]`.
+fn pairs_text(args: &[&Arg]) -> String {
+    let pairs: Vec<String> = args
+        .iter()
+        .map(|a| format!("({}, {})", string_literal(a.name.as_deref().unwrap_or("")), string_literal(&a.sig)))
+        .collect();
+    format!("[{}]", pairs.join(", "))
+}
+
+/// The words of the arguments of a member, for a doc comment: `` `flag` (`b`) and an unnamed `s` ``. The caller
+/// says what an empty list is.
+fn describe_args(args: &[&Arg]) -> String {
+    let parts: Vec<String> = args
+        .iter()
+        .map(|a| match &a.name {
+            Some(name) => format!("`{name}` (`{}`)", a.sig),
+            None => format!("an unnamed `{}`", a.sig),
+        })
+        .collect();
+    match parts.split_last() {
+        None => String::new(),
+        Some((last, [])) => last.clone(),
+        Some((last, rest)) => format!("{} and {last}", rest.join(", ")),
+    }
+}
+
+/// The record field of one method, and its `dbus.Method` literal: the handler reads the arguments of the call, runs the
+/// handler of the program with the sender first, and makes the values of the answer. The helper that does it is a
+/// function of the file.
+fn served_method(gen: &mut Gen, method: &Method, field: &str) -> (String, String) {
+    let ins: Vec<&Arg> = method.args.iter().filter(|a| !a.out).collect();
+    let outs: Vec<&Arg> = method.args.iter().filter(|a| a.out).collect();
+    let in_sigs: Vec<String> = ins.iter().map(|a| a.sig.clone()).collect();
+    let out_sigs: Vec<String> = outs.iter().map(|a| a.sig.clone()).collect();
+    let mut handler_params = vec!["string".to_string()];
+    handler_params.extend(in_sigs.iter().map(|s| kachel_type(s)));
+    let out_types: Vec<String> = out_sigs.iter().map(|s| kachel_type(s)).collect();
+    let handler_type = format!("fn({}) -> Result[{}, dbus.Error]", handler_params.join(", "), tuple_type(&out_types));
+    let doc = member_doc_within(
+        &method.doc,
+        &[format!(
+            "The method `{}` takes {} and answers with {}. The handler gets the sender of the call first.",
+            method.name,
+            if ins.is_empty() { "no arguments".to_string() } else { describe_args(&ins) },
+            if outs.is_empty() { "no value".to_string() } else { describe_args(&outs) }
+        )],
+        method.deprecated,
+        &[],
+        2,
+    );
+    let line = format!("{doc}\n  {field}: {handler_type}");
+
+    let reader = gen.out_reader(&in_sigs);
+    let pattern = if in_sigs.is_empty() { "_".to_string() } else { tuple_value(in_sigs.len(), "a") };
+    let mut call_args = vec!["c.sender".to_string()];
+    call_args.extend((0..in_sigs.len()).map(|i| format!("a{i}")));
+    let (ok_pattern, values) = if out_sigs.is_empty() {
+        ("_".to_string(), String::new())
+    } else {
+        let values: Vec<String> = out_sigs.iter().enumerate().map(|(i, s)| gen.argument(s, &format!("o{i}"))).collect();
+        (tuple_value(out_sigs.len(), "o"), values.join(", "))
+    };
+    let helper = gen.alloc(&format!("handle_{}", snake(&method.name)));
+    let text = format!(
+        "fn {helper}(handler: {handler_type}, c: dbus.Call): Result[[dbus.Value], dbus.Error]\n  match {reader}(c.args)\n    \
+         Some({pattern}) => match handler({})\n      Ok({ok_pattern}) => Ok([{values}])\n      Err(e) => Err(e)\n    end\n    \
+         None => Err({{name = \"org.freedesktop.DBus.Error.InvalidArgs\", message = \"the arguments do not have the types \
+         of the description\"}})\n  end\nend\n",
+        call_args.join(", ")
+    );
+    gen.defs.insert(helper.clone(), text);
+    let literal = format!(
+        "{{name = {}, takes = {}, gives = {}, handle = fn(c) {helper}(handlers.{field}, c) end}}",
+        string_literal(&method.name),
+        pairs_text(&ins),
+        pairs_text(&outs)
+    );
+    (line, literal)
+}
+
+/// The items of the serving side of one interface, before the formatter.
+fn serving_items(interface: &Interface) -> Vec<String> {
+    let iface = interface.name.as_str();
+    let readable: Vec<&Property> = interface.properties.iter().filter(|p| p.read).collect();
+    // The public names: `serve`, `set_NAME` for each readable property, `emit_NAME` for each signal.
+    let mut used: HashSet<String> = RESERVED.iter().map(|s| s.to_string()).collect();
+    used.insert("serve".to_string());
+    let setters: Vec<String> =
+        readable.iter().map(|p| take_name(&mut used, &format!("set_{}", snake(&p.name)), "setter")).collect();
+    let emits: Vec<String> =
+        interface.signals.iter().map(|s| take_name(&mut used, &format!("emit_{}", snake(&s.name)), "signal")).collect();
+    let mut gen = Gen::new(used);
+
+    let has_methods = !interface.methods.is_empty();
+    let has_properties = !readable.is_empty();
+    let mut handler_lines = Vec::new();
+    let mut method_literals = Vec::new();
+    let method_fields = field_names(interface.methods.iter().map(|m| m.name.as_str()));
+    for (method, field) in interface.methods.iter().zip(&method_fields) {
+        let (line, literal) = served_method(&mut gen, method, field);
+        handler_lines.push(line);
+        method_literals.push(literal);
+    }
+
+    let property_fields = field_names(readable.iter().map(|p| p.name.as_str()));
+    let mut property_lines = Vec::new();
+    let mut property_literals = Vec::new();
+    let mut setter_fns = Vec::new();
+    for ((property, field), setter) in readable.iter().zip(&property_fields).zip(&setters) {
+        let doc = member_doc_within(
+            &property.doc,
+            &[format!(
+                "The value of the property `{}` (`{}`) that the object serves first.",
+                property.name, property.sig
+            )],
+            property.deprecated,
+            &[],
+            2,
+        );
+        property_lines.push(format!("{doc}\n  {field}: {}", kachel_type(&property.sig)));
+        let value = gen.argument(&property.sig, &format!("properties.{field}"));
+        property_literals.push(format!("{{name = {}, value = {value}}}", string_literal(&property.name)));
+        let doc = member_doc(
+            &property.doc,
+            &[format!(
+                "An action: sets the property `{}` (`{}`) of the object at `path`; a new value is sent as \
+                 `PropertiesChanged`.",
+                property.name, property.sig
+            )],
+            property.deprecated,
+            &["Not allowed in a binding or `derived` value (E0510)."],
+        );
+        let argument = gen.argument(&property.sig, "value");
+        setter_fns.push(format!(
+            "{doc}\npub fn {setter}(path: string, value: {}): ()\n  dbus.set_property(path, {}, {}, {argument})\nend",
+            kachel_type(&property.sig),
+            string_literal(iface),
+            string_literal(&property.name)
+        ));
+    }
+
+    let mut signal_literals = Vec::new();
+    let mut emit_fns = Vec::new();
+    for (signal, name) in interface.signals.iter().zip(&emits) {
+        let args: Vec<&Arg> = signal.args.iter().collect();
+        signal_literals.push(format!("{{name = {}, args = {}}}", string_literal(&signal.name), pairs_text(&args)));
+        let mut names = vec!["path".to_string()];
+        let mut params = vec!["path: string".to_string()];
+        let mut values = Vec::new();
+        for (i, arg) in signal.args.iter().enumerate() {
+            let param = param_name(&gen, arg, i, &names);
+            params.push(format!("{param}: {}", kachel_type(&arg.sig)));
+            values.push(gen.argument(&arg.sig, &param));
+            names.push(param);
+        }
+        let doc = member_doc(
+            &signal.doc,
+            &[format!("An action: sends the signal `{}` of the object at `path`.", signal.name)],
+            signal.deprecated,
+            &["Not allowed in a binding or `derived` value (E0510)."],
+        );
+        emit_fns.push(format!(
+            "{doc}\npub fn {name}({}): ()\n  dbus.emit(path, {}, {}, [{}])\nend",
+            params.join(", "),
+            string_literal(iface),
+            string_literal(&signal.name),
+            values.join(", ")
+        ));
+    }
+
+    let mut types = Vec::new();
+    if has_methods {
+        types.push(format!(
+            "{}\npub type Handlers = {{\n{}\n}}",
+            doc_comment(&format!(
+                "The handlers of the methods of the interface {iface}: each gets the sender of the call first, then \
+                 the arguments, and returns the values of the answer, or an error."
+            )),
+            handler_lines.join(",\n")
+        ));
+    }
+    if has_properties {
+        types.push(format!(
+            "{}\npub type Properties = {{\n{}\n}}",
+            doc_comment(
+                "The first values of the readable properties of the interface; a write-only one is not served."
+            ),
+            property_lines.join(",\n")
+        ));
+    }
+    let mut params = vec!["path: string".to_string()];
+    let mut literal = vec![format!("name = {}", string_literal(iface))];
+    if has_methods {
+        params.push("handlers: Handlers".into());
+    }
+    if has_properties {
+        params.push("properties: Properties".into());
+    }
+    literal.push(format!("methods = {}", list_text(&method_literals, 4)));
+    literal.push(format!("properties = {}", list_text(&property_literals, 4)));
+    literal.push(format!("signals = {}", list_text(&signal_literals, 4)));
+    let serve_doc = doc_comment(&format!(
+        "An action: serves the interface {iface} at `path`, so that other programs can call its methods, read its \
+         properties and receive its signals. Call it in main, as `own`. Not allowed in a binding or `derived` value (E0510)."
+    ));
+    let mut serve_fn = format!("pub fn serve({}): ()\n  dbus.serve(path, {{\n", params.join(", "));
+    serve_fn += &literal.iter().map(|l| format!("    {l}")).collect::<Vec<_>>().join(",\n");
+    serve_fn += "\n  })\nend";
+    types.push(format!("{serve_doc}\n{serve_fn}"));
+    types.extend(setter_fns);
+    types.extend(emit_fns);
+    types.extend(gen.defs.values().cloned());
+    if gen.keep {
+        let name = gen.fixed("keep_value");
+        types.push(format!("fn {name}(value: dbus.Value): Option[dbus.Value]\n  Some(value)\nend\n"));
+    }
+    let mut imports = vec!["import \"kachel/dbus\"".to_string()];
+    if gen.array_map {
+        imports.push("import \"std/array\"".to_string());
+    }
+    let interface_doc = if interface.doc.is_empty() {
+        format!("The interface {iface} of D-Bus services, served by the shell.")
+    } else {
+        format!("The interface {iface} of D-Bus services, served by the shell. {}", interface.doc)
+    };
+    let mut out = vec![
+        format!("-- Made by `kachel dbus --serve` from the interface {iface}. Make it again instead of editing it."),
+        imports.join("\n"),
+        doc_comment(&interface_doc),
+    ];
+    out.extend(types);
+    out
 }
 
 /// The interface to generate: the one named `wanted`, or else the only one that is not a standard interface
@@ -1199,6 +1510,23 @@ mod tests {
         let xml = format!(r#"<node><interface name="a.B"><method name="M">{args}</method></interface></node>"#);
         let text = generate(&parse(&xml).expect("a description").interfaces[0]);
         assert!(text.contains("id: int, id_arg: int, arg3: int, arg3_arg: int"), "{text}");
+    }
+
+    #[test]
+    fn a_signature_in_a_code_string_escapes_its_brace() {
+        // `{` starts an interpolation in a string of the language, so `a{sv}` is written `a\{sv}`.
+        assert_eq!(string_literal("a{sv}"), r#""a\{sv}""#);
+        assert_eq!(string_literal(r#"x"\"#), r#""x\"\\""#);
+    }
+
+    #[test]
+    fn wrap_code_does_not_break_inside_a_string() {
+        // The comma inside "one, two" is the last one in the first 120 columns: it must not be the break, so the
+        // break is the comma after the first argument.
+        let line = format!("  call(\"{}\", \"one, two\", arg_b)", "x".repeat(100));
+        let wrapped = wrap_code(&line);
+        assert!(wrapped.contains("\"one, two\""), "{wrapped}");
+        assert!(wrapped.lines().any(|l| l.trim_start().starts_with("\"one, two\", arg_b)")), "{wrapped}");
     }
 
     #[test]

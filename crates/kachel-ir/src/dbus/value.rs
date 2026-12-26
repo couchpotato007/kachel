@@ -488,6 +488,38 @@ pub fn check_property_name(name: &str) -> Result<(), String> {
     check_member(name, "property")
 }
 
+/// The check of a member name of a served object: `what` names its kind (`method`, `signal` or `property`).
+pub fn check_member_name(name: &str, what: &str) -> Result<(), String> {
+    check_member(name, what)
+}
+
+/// The check of a well-known name that `own` asks for: a dotted name whose elements are not empty and do not start with
+/// a digit, and that is not a unique name (`:1.5`).
+pub fn check_bus_name(name: &str) -> Result<(), String> {
+    if is_dotted(name, true) && !name.starts_with(':') {
+        Ok(())
+    } else {
+        Err(format!("`{name}` is not a well-known name"))
+    }
+}
+
+/// The check of the name of an interface: a dotted name, as the interface of a call is checked.
+pub fn check_interface_name(name: &str) -> Result<(), String> {
+    if is_dotted(name, false) {
+        Ok(())
+    } else {
+        Err(format!("`{name}` is not an interface name"))
+    }
+}
+
+/// The check of the type of one argument or answer: exactly one complete type, not a dict entry.
+pub fn check_type(sig: &str) -> Result<(), String> {
+    if sig.is_empty() {
+        return Err("an argument has no type".to_string());
+    }
+    check_element(sig).map_err(|_| format!("`{sig}` is not one complete type"))
+}
+
 /// The check of a member name: of a method, a signal or a property (`what` names the kind in the message).
 fn check_member(name: &str, what: &str) -> Result<(), String> {
     let member_ok = !name.is_empty()

@@ -10,10 +10,11 @@
 //! serde, and read back from the reply's structure, so that every D-Bus type goes through the same checks as the fake.
 
 use std::cell::RefCell;
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::future::{poll_fn, Future};
 use std::pin::Pin;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::task::{Context, Poll, Waker};
 use std::thread;
@@ -26,9 +27,11 @@ use zbus::wire::{Array, Dict, Signature, Structure, Variant};
 use zbus::{Connection, DynamicType, Message, MessageStream};
 
 use super::follow::{Answer, Call, Follow, Input, Out, Signal};
+use super::serve::Call as Incoming;
+use super::state::{BusState, Step};
 use super::value::{self, Value};
 use super::watch::{Update, Watch};
-use super::{Backend, Outcome, Reply, Request, DISCONNECTED, INCONSISTENT_MESSAGE};
+use super::{Backend, Outcome, Reply, Request, DISCONNECTED, INCONSISTENT_MESSAGE, INVALID_ARGS, UNKNOWN_OBJECT};
 
 const BUS: &str = "org.freedesktop.DBus";
 const BUS_PATH: &str = "/org/freedesktop/DBus";
@@ -39,7 +42,41 @@ const PROPERTIES: &str = "org.freedesktop.DBus.Properties";
 pub enum News {
     Reply(u64, Reply),
     Update(u64, Update),
-    Unreachable { bus: u64, message: String },
+    Unreachable {
+        bus: u64,
+        message: String,
+    },
+    /// A method call of another program, under its token: the loop answers it with `Backend::reply` (#265, part B).
+    Called {
+        token: u64,
+        call: Incoming,
+    },
+    /// A warning of the bus thread, with its code: the loop writes it (W0021, W0022).
+    Warn {
+        code: &'static str,
+        message: String,
+    },
+}
+
+/// The numbers of the generations of the runs of this process: a generation is one program, as a hot reload makes it.
+static GENERATIONS: AtomicU64 = AtomicU64::new(0);
+
+/// The names that the shell owns, as the bus thread of the session bus has them. An owner watch starts with it.
+static OWNED: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+
+/// Whether the shell owns `name` now (see `OWNED`).
+fn owned_now(name: &str) -> bool {
+    OWNED.lock().expect("the names are not poisoned").contains(name)
+}
+
+/// Records that the shell owns `name` (or not), as the bus thread learns it.
+fn set_owned(name: &str, owned: bool) {
+    let mut names = OWNED.lock().expect("the names are not poisoned");
+    if owned {
+        names.insert(name.to_string());
+    } else {
+        names.remove(name);
+    }
 }
 
 /// The real backend. Its commands go to the thread of their bus, and what the thread says comes back on `news`.
@@ -47,12 +84,17 @@ pub struct RealBus {
     news: Sender<News>,
     /// The bus of each open watch: its unwatch goes to the same thread.
     buses: BTreeMap<u64, usize>,
+    /// The number of this generation: the thread gives it the calls, and takes its answers and names from it.
+    generation: u64,
 }
 
 impl RealBus {
-    /// The backend of one generation of the run: its news go to `news`, the channel of its loop.
+    /// The backend of one generation of the run: its news go to `news`, the channel of its loop. The generation is
+    /// attached to the session bus thread, which gives it the calls once its main has returned (`ready`).
     pub fn new(news: Sender<News>) -> RealBus {
-        RealBus { news, buses: BTreeMap::new() }
+        let generation = GENERATIONS.fetch_add(1, Ordering::Relaxed) + 1;
+        push_quiet(0, Command::Attach { generation, news: news.clone() });
+        RealBus { news, buses: BTreeMap::new(), generation }
     }
 }
 
@@ -68,7 +110,8 @@ impl Backend for RealBus {
         true
     }
 
-    /// The value the watch knows at once: none for a property, no names, and nothing for a signal. The rest comes later.
+    /// The value the watch knows at once: none for a property, no names, nothing for a signal, and for an owner the
+    /// name's state. The rest comes later.
     fn watch(&mut self, id: u64, watch: &Watch) -> Option<Update> {
         let bus = usize::from(watch.bus() != 0);
         self.buses.insert(id, bus);
@@ -76,8 +119,37 @@ impl Backend for RealBus {
         match watch {
             Watch::Property { .. } => Some(Update::Property(None)),
             Watch::Names { .. } => Some(Update::Names(Vec::new())),
+            Watch::Owns { name } => Some(Update::Owns(owned_now(name))),
             Watch::Signal { .. } => None,
         }
+    }
+
+    fn own(&mut self, name: &str) -> Vec<(u64, Update)> {
+        push(0, Command::Own { name: name.to_string(), news: self.news.clone() });
+        Vec::new()
+    }
+
+    fn reply(&mut self, token: u64, reply: Reply) {
+        push(0, Command::Reply { generation: self.generation, token, reply });
+    }
+
+    fn emit(&mut self, path: &str, interface: &str, name: &str, args: &[Value]) {
+        let command = Command::Emit {
+            path: path.to_string(),
+            interface: interface.to_string(),
+            name: name.to_string(),
+            args: args.to_vec(),
+        };
+        push_quiet(0, command);
+    }
+
+    fn owns_name(&self, name: &str) -> bool {
+        owned_now(name)
+    }
+
+    fn ready(&mut self) -> Vec<(u64, Update)> {
+        push_quiet(0, Command::Ready(self.generation));
+        Vec::new()
     }
 
     fn unwatch(&mut self, id: u64) {
@@ -94,6 +166,8 @@ impl Drop for RealBus {
         for (id, bus) in std::mem::take(&mut self.buses) {
             push(bus, Command::Unwatch(id));
         }
+        // The calls that this generation has no answer for are held again by the thread, for the next one.
+        push_quiet(0, Command::Detach(self.generation));
     }
 }
 
@@ -107,8 +181,39 @@ struct Job {
 /// What the loop asks of a bus thread, in the order it asked.
 enum Command {
     Call(Job),
-    Watch { id: u64, watch: Watch, news: Sender<News> },
+    Watch {
+        id: u64,
+        watch: Watch,
+        news: Sender<News>,
+    },
     Unwatch(u64),
+    /// A generation starts, with the channel of its loop.
+    Attach {
+        generation: u64,
+        news: Sender<News>,
+    },
+    /// The main of the generation has returned.
+    Ready(u64),
+    /// The generation ends (a hot reload, or the end of the run).
+    Detach(u64),
+    /// The shell asks for a name (`own`); the news of the generation that asked go with it.
+    Own {
+        name: String,
+        news: Sender<News>,
+    },
+    /// The answer of the generation to the call `token`.
+    Reply {
+        generation: u64,
+        token: u64,
+        reply: Reply,
+    },
+    /// A signal of a served object.
+    Emit {
+        path: String,
+        interface: String,
+        name: String,
+        args: Vec<Value>,
+    },
 }
 
 /// The commands of each bus that its thread has not taken yet, and the waker of the thread while it waits.
@@ -124,9 +229,19 @@ static QUEUES: [Mutex<Queue>; 2] =
 
 /// Puts `command` on the queue of `bus`, starts the thread of the bus at its first command, and wakes the thread.
 fn push(bus: usize, command: Command) {
+    enqueue(bus, command, true);
+}
+
+/// Puts `command` on the queue of `bus` without starting its thread: a run that makes no call starts no thread, so the
+/// commands of a generation (its attach, its main's return, its end) wait for the first command that does.
+fn push_quiet(bus: usize, command: Command) {
+    enqueue(bus, command, false);
+}
+
+fn enqueue(bus: usize, command: Command, start: bool) {
     let mut queue = QUEUES[bus].lock().expect("the queue is not poisoned");
     queue.commands.push(command);
-    if !queue.started {
+    if start && !queue.started {
         thread::Builder::new()
             .name(format!("kachel-dbus-{bus}"))
             .spawn(move || zbus::block_on(serve(bus)))
@@ -138,16 +253,30 @@ fn push(bus: usize, command: Command) {
     }
 }
 
-/// What the futures of a thread hand back to it: an answer of the bus, a lost connection (by its generation), or an
-/// unwatch of a watch whose news can no longer be sent.
+/// What the futures of a thread hand back to it: an answer of the bus, a lost connection (by its generation), an
+/// unwatch of a watch whose news can no longer be sent, or the answer of the bus to a `RequestName` of the shell.
 enum Inbound {
     Answer(Answer),
     Lost(u64),
     Unwatch(u64),
+    Name { generation: u64, name: String, code: Result<u32, String> },
 }
 
 /// The inbox of a thread, filled by its futures and emptied by the thread.
 type Inbox = Rc<RefCell<VecDeque<Inbound>>>;
+
+/// A queue of sends that go out one after another, in the order they were made. The thread has two of them: `outbox`
+/// (replies and signals, which do not wait for each other's answers) and `names` (the `RequestName` and `ReleaseName`
+/// calls, each waiting for the bus's answer before the next one goes out, so that a release is never overtaken by a
+/// later request of the same name). zbus does not keep the order of sends that wait together: a send that is polled
+/// later can take the connection's lock first. `running` is set while the future that works the queue is in `open`.
+#[derive(Default)]
+struct OutboxState {
+    queue: VecDeque<Pin<Box<dyn Future<Output = ()>>>>,
+    running: bool,
+}
+
+type Outbox = Rc<RefCell<OutboxState>>;
 
 /// A connection and its message stream: the connection of a generation. A generation is lost as one.
 struct Link {
@@ -156,17 +285,32 @@ struct Link {
     messages: MessageStream,
 }
 
-/// The state of a bus thread: its protocol, its connection, the requests and replies that are still open, and the news
-/// channel of each watch.
+/// The state of a bus thread: its protocol, its connection, the requests and replies that are still open, the news
+/// channel of each watch, and (on the session bus) the calls and names of the generations (`state.rs`).
 struct Serve {
     bus: usize,
     follow: Follow,
+    /// The calls and names of the shell, with the generations that they belong to (session bus only).
+    state: BusState,
+    /// The calls that have no answer yet, by token, with the message to answer and the call as the loop gets it.
+    messages: BTreeMap<u64, (Message, Incoming)>,
     link: Option<Link>,
-    generations: u64,
+    /// The number of the connections made so far by this thread.
+    links: u64,
     /// The open requests, polled in the order they were made: each sends its request on its first poll.
     open: Vec<Pin<Box<dyn Future<Output = ()>>>>,
+    /// The replies and signals, sent one after another in the order the thread made them (`in_order`). A reply or a
+    /// signal never waits for an answer of the bus, nor for a name: `names` is a queue of its own.
+    outbox: Outbox,
+    /// The `RequestName` and `ReleaseName` calls, sent one after another, each after the answer of the one before (so
+    /// the order of requests and releases of one name holds). They do not hold up `outbox`.
+    names: Outbox,
     inbox: Inbox,
     news: BTreeMap<u64, Sender<News>>,
+    /// The news channel of each attached generation.
+    generations: BTreeMap<u64, Sender<News>>,
+    /// The owner watches (`Watch::Owns`) by number, with the name each one watches.
+    owns: BTreeMap<u64, String>,
 }
 
 /// What woke the thread.
@@ -184,11 +328,17 @@ async fn serve(bus: usize) {
     let mut serve = Serve {
         bus,
         follow: Follow::new(),
+        state: BusState::new(),
+        messages: BTreeMap::new(),
         link: None,
-        generations: 0,
+        links: 0,
         open: Vec::new(),
+        outbox: Outbox::default(),
+        names: Outbox::default(),
         inbox: Inbox::default(),
         news: BTreeMap::new(),
+        generations: BTreeMap::new(),
+        owns: BTreeMap::new(),
     };
     loop {
         let event = poll_fn(|cx| serve.poll(cx)).await;
@@ -233,6 +383,7 @@ impl Serve {
                         Inbound::Answer(answer) => self.feed(Input::Answer(answer)),
                         Inbound::Lost(generation) => self.lose(generation),
                         Inbound::Unwatch(id) => self.unwatch(id),
+                        Inbound::Name { generation, name, code } => self.named(generation, &name, code),
                     }
                 }
             }
@@ -264,13 +415,58 @@ impl Serve {
                 }
             }
             Command::Watch { id, watch, news } => {
+                // An owner watch is kept here: its state is sent at once, and then at each change of the name.
+                if let Watch::Owns { name } = &watch {
+                    let _ = news.send(News::Update(id, Update::Owns(self.state.owns(name))));
+                    self.news.insert(id, news);
+                    self.owns.insert(id, name.clone());
+                    return;
+                }
                 self.news.insert(id, news.clone());
                 if let Err(message) = self.ensure().await {
                     let _ = news.send(News::Unreachable { bus: self.bus as u64, message });
                 }
                 self.feed(Input::Watch(id, watch));
             }
-            Command::Unwatch(id) => self.unwatch(id),
+            Command::Unwatch(id) => {
+                self.owns.remove(&id);
+                self.unwatch(id);
+            }
+            Command::Attach { generation, news } => {
+                if let Some(old) = self.state.current() {
+                    self.generations.remove(&old);
+                }
+                self.generations.insert(generation, news);
+                let steps = self.state.attach(generation);
+                self.apply(steps);
+            }
+            Command::Ready(generation) => {
+                let steps = self.state.ready(generation);
+                self.apply(steps);
+            }
+            Command::Detach(generation) => {
+                self.state.detach(generation);
+                self.generations.remove(&generation);
+            }
+            Command::Own { name, news } => {
+                // Requested at once when there is a connection; else when the connection is made (`ensure`).
+                let steps = self.state.own(&name);
+                self.apply(steps);
+                if let Err(message) = self.ensure().await {
+                    let _ = news.send(News::Unreachable { bus: self.bus as u64, message });
+                }
+            }
+            Command::Reply { generation, token, reply } => {
+                // A call that is given to another generation (or to none) is not answered here: it stays where it is.
+                if let Some(send) = self.state.answer(generation, token) {
+                    if let Some((message, _)) = self.messages.remove(&token) {
+                        if send {
+                            self.reply_on_link(message, reply);
+                        }
+                    }
+                }
+            }
+            Command::Emit { path, interface, name, args } => self.emit(&path, &interface, &name, &args),
         }
     }
 
@@ -280,6 +476,15 @@ impl Serve {
         self.feed(Input::Unwatch(id));
     }
 
+    /// The names of the attached generation are the bus's: a request that is answered for a connection that is gone is
+    /// no news.
+    fn named(&mut self, generation: u64, name: &str, code: Result<u32, String>) {
+        if self.link.as_ref().is_some_and(|link| link.generation == generation) {
+            let steps = self.state.request_reply(name, code);
+            self.apply(steps);
+        }
+    }
+
     /// Makes the connection of the bus if there is none. A new connection tells the protocol, which makes its matches and
     /// its reads again.
     async fn ensure(&mut self) -> Result<(), String> {
@@ -287,10 +492,12 @@ impl Serve {
             return Ok(());
         }
         let connection = connect(self.bus).await?;
-        self.generations += 1;
+        self.links += 1;
         let messages = MessageStream::from(&connection);
-        self.link = Some(Link { generation: self.generations, connection, messages });
+        self.link = Some(Link { generation: self.links, connection, messages });
         self.feed(Input::Connected);
+        let steps = self.state.connected();
+        self.apply(steps);
         Ok(())
     }
 
@@ -300,15 +507,234 @@ impl Serve {
         if self.link.as_ref().is_some_and(|link| link.generation == generation) {
             self.link = None;
             self.feed(Input::Lost);
+            // The calls that were open are dropped with the connection: their callers are gone.
+            self.messages.clear();
+            let steps = self.state.lost();
+            self.apply(steps);
         }
     }
 
-    /// A signal of the bus: a message of a signal is handed to the protocol, the other messages are not for us.
+    /// A message of the connection: a method call of another program is served (`incoming`), a signal goes to the
+    /// protocol (`signal`), and the other messages are not for us.
     fn message(&mut self, message: &Message) {
-        if message.message_type() != zbus::message::Type::Signal {
+        match message.message_type() {
+            zbus::message::Type::MethodCall => self.incoming(message),
+            zbus::message::Type::Signal => self.signal(message),
+            _ => {}
+        }
+    }
+
+    /// A method call of another program. On the system bus, or with a body that cannot be read, it is answered here; on
+    /// the session bus it gets a token and goes to the loop when a generation is ready for it (`state.rs`). A call with
+    /// `NoReplyExpected` gets no answer.
+    fn incoming(&mut self, message: &Message) {
+        let header = message.header();
+        let no_reply = header.primary().flags().contains(zbus::message::Flags::NO_REPLY_EXPECTED);
+        if self.bus != 0 {
+            if !no_reply {
+                self.reply_on_link(
+                    message.clone(),
+                    Reply::error(UNKNOWN_OBJECT, "the shell serves the session bus only"),
+                );
+            }
             return;
         }
+        let values = match values_of(message) {
+            Ok(values) => values,
+            Err(why) => {
+                if !no_reply {
+                    let reply = Reply::error(INVALID_ARGS, &format!("the arguments cannot be read: {why}"));
+                    self.reply_on_link(message.clone(), reply);
+                }
+                return;
+            }
+        };
+        let text = |field: Option<String>| field.unwrap_or_default();
+        let call = Incoming {
+            sender: text(header.sender().map(ToString::to_string)),
+            path: text(header.path().map(ToString::to_string)),
+            interface: text(header.interface().map(ToString::to_string)),
+            member: text(header.member().map(ToString::to_string)),
+            args: values,
+        };
+        let (token, steps) = self.state.arrive(!no_reply);
+        self.messages.insert(token, (message.clone(), call));
+        self.apply(steps);
+    }
+
+    /// Answers `message` on the connection with `reply`: its values, or its error. A reply that cannot be sent is a
+    /// failed connection, which the message stream reports.
+    fn reply_on_link(&mut self, message: Message, reply: Reply) {
+        let Some(link) = self.link.as_ref() else {
+            return;
+        };
+        let connection = link.connection.clone();
+        self.in_order(
+            Rc::clone(&self.outbox),
+            Box::pin(async move {
+                let header = message.header();
+                let _ = if !reply.name.is_empty() {
+                    connection.reply_error(&header, reply.name.as_str(), &reply.message.as_str()).await
+                } else if reply.values.is_empty() {
+                    connection.reply(&header, &()).await
+                } else {
+                    connection.reply(&header, &Args(&reply.values)).await
+                };
+            }),
+        );
+    }
+
+    /// Queues `send` on `outbox` behind the sends made before it: they go out one after another, as the thread made
+    /// them. The queue is worked by one request in `open`, which is started when the queue was empty.
+    fn in_order(&mut self, outbox: Outbox, send: Pin<Box<dyn Future<Output = ()>>>) {
+        let start = {
+            let mut state = outbox.borrow_mut();
+            state.queue.push_back(send);
+            !std::mem::replace(&mut state.running, true)
+        };
+        if start {
+            self.open.push(Box::pin(async move {
+                loop {
+                    let next = {
+                        let mut state = outbox.borrow_mut();
+                        let next = state.queue.pop_front();
+                        if next.is_none() {
+                            state.running = false;
+                        }
+                        next
+                    };
+                    match next {
+                        Some(send) => send.await,
+                        None => break,
+                    }
+                }
+            }));
+        }
+    }
+
+    /// Sends the signal `name` of `path` and `interface` on the connection, after the signals and replies made before.
+    fn emit(&mut self, path: &str, interface: &str, name: &str, args: &[Value]) {
+        let Some(link) = self.link.as_ref() else {
+            return;
+        };
+        let connection = link.connection.clone();
+        let (path, interface, name, args) = (path.to_string(), interface.to_string(), name.to_string(), args.to_vec());
+        self.in_order(
+            Rc::clone(&self.outbox),
+            Box::pin(async move {
+                let _ = if args.is_empty() {
+                    connection.emit_signal(None::<&str>, path.as_str(), interface.as_str(), name.as_str(), &()).await
+                } else {
+                    connection
+                        .emit_signal(None::<&str>, path.as_str(), interface.as_str(), name.as_str(), &Args(&args))
+                        .await
+                };
+            }),
+        );
+    }
+
+    /// Asks the bus for the name `name` without flags: the bus answers 1 (owned), 2 (queued) or 4 (already owned), and
+    /// the answer comes back as `Inbound::Name`.
+    fn request_name(&mut self, name: String) {
+        let Some(link) = self.link.as_ref() else {
+            return;
+        };
+        let (connection, generation) = (link.connection.clone(), link.generation);
+        let inbox = Rc::clone(&self.inbox);
+        self.in_order(
+            Rc::clone(&self.names),
+            Box::pin(async move {
+                match call_bus(&connection, "RequestName", &(name.as_str(), 0u32)).await {
+                    Ok(message) => {
+                        let code = match values_of(&message) {
+                            Ok(values) => match values.first() {
+                                Some(Value::UInt32(n)) => {
+                                    u32::try_from(*n).map_err(|_| "the bus answered a number too large".to_string())
+                                }
+                                _ => Err("the bus answered no number".to_string()),
+                            },
+                            Err(why) => Err(why),
+                        };
+                        inbox.borrow_mut().push_back(Inbound::Name { generation, name, code });
+                    }
+                    Err(error) if is_transport(&error) => inbox.borrow_mut().push_back(Inbound::Lost(generation)),
+                    Err(error) => {
+                        let reply = error_reply(error);
+                        let code = Err(format!("{}: {}", reply.name, reply.message));
+                        inbox.borrow_mut().push_back(Inbound::Name { generation, name, code });
+                    }
+                }
+            }),
+        );
+    }
+
+    /// Gives the name `name` back to the bus (`ReleaseName`), or takes back its request while it is queued.
+    fn release_name(&mut self, name: String) {
+        let Some(link) = self.link.as_ref() else {
+            return;
+        };
+        let connection = link.connection.clone();
+        self.in_order(
+            Rc::clone(&self.names),
+            Box::pin(async move {
+                let body = name.as_str();
+                let _ = call_bus(&connection, "ReleaseName", &body).await;
+            }),
+        );
+    }
+
+    /// Does what the state of the bus asks: the calls go to the loop of their generation, the names are asked for and
+    /// released, the owner watches of a name are told of its owner, and the warnings are written by the loop.
+    fn apply(&mut self, steps: Vec<Step>) {
+        for step in steps {
+            match step {
+                Step::Give { token, generation } => {
+                    let call = self.messages.get(&token).map(|(_, call)| call.clone());
+                    if let (Some(call), Some(news)) = (call, self.generations.get(&generation)) {
+                        let _ = news.send(News::Called { token, call });
+                    }
+                }
+                Step::Request(name) => self.request_name(name),
+                Step::Release(name) => self.release_name(name),
+                Step::Owned(name, owned) => {
+                    set_owned(&name, owned);
+                    for (id, watched) in &self.owns {
+                        if *watched == name {
+                            if let Some(news) = self.news.get(id) {
+                                let _ = news.send(News::Update(*id, Update::Owns(owned)));
+                            }
+                        }
+                    }
+                }
+                Step::Warn { code, message } => {
+                    if let Some(news) = self.state.current().and_then(|g| self.generations.get(&g)) {
+                        let _ = news.send(News::Warn { code, message });
+                    }
+                }
+            }
+        }
+    }
+
+    /// A signal of the bus: the names that the bus says it gave or took are the state's; a message of another signal is
+    /// handed to the protocol.
+    fn signal(&mut self, message: &Message) {
         let header = message.header();
+        // The bus tells the shell which names it owns: `NameAcquired` and `NameLost` are sent to the name's owner only.
+        let from_bus = header.sender().is_some_and(|sender| sender.to_string() == BUS);
+        if from_bus && header.interface().is_some_and(|i| i.to_string() == BUS) {
+            let member = header.member().map(|m| m.to_string()).unwrap_or_default();
+            if member == "NameAcquired" || member == "NameLost" {
+                if let Ok(name) = message.body().deserialize::<String>() {
+                    let steps = if member == "NameAcquired" {
+                        self.state.name_acquired(&name)
+                    } else {
+                        self.state.name_lost(&name)
+                    };
+                    self.apply(steps);
+                }
+                return;
+            }
+        }
         let (Some(path), Some(interface), Some(member), Some(sender)) =
             (header.path(), header.interface(), header.member(), header.sender())
         else {

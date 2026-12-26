@@ -1240,6 +1240,40 @@ fn a_write_before_a_reload_is_read_after_it(backend: &str) {
     assert_eq!(log.as_array().map(Vec::len), Some(2), "both writes are in the fake log: {log}");
 }
 
+/// A program whose `main` writes `label/label.kl` to `two` before it opens its bar. The program is compiled from the
+/// file as it was before `main` ran, and the bar starts the project watch after `main`: the write is a save the watch
+/// does not see.
+fn gap_program(dir: &Path) -> String {
+    format!(
+        r#"import "kachel/shell"
+import "std/fs"
+import "label"
+
+pub fn main()
+  fs.write("{dir}/label/label.kl", "pub fn text()\n  \"two\"\nend\n", fn(r) end)
+  shell.bar({{output = "HEADLESS-1", anchor = Top, height = 30px}}, Text {{ text = label.text() }})
+end
+"#,
+        dir = dir.display()
+    )
+}
+
+/// A save made after the compile and before the project watch starts is reloaded: the watch reports the file that
+/// differs from the text the program was compiled from (#265). Without it the shell would run the old text until the
+/// next edit.
+fn a_save_between_the_compile_and_the_watch_is_reloaded(backend: &str) {
+    let dir = scratch("gap", backend);
+    fs::create_dir_all(dir.join("label")).expect("the package directory is made");
+    fs::write(dir.join("label").join("label.kl"), "pub fn text()\n  \"one\"\nend\n").expect("the label is written");
+    let shell = Shell::start(&dir, &gap_program(&dir), backend);
+    assert_eq!(shell.texts(), vec!["one".to_string()], "the first generation runs the text it was compiled from");
+
+    // The save of `main` is seen by the watch only as the start of the reload: nothing is written by the test.
+    shell.reload();
+    assert_eq!(shell.status()["generation"], 2, "the reload ran");
+    assert_eq!(shell.texts(), vec!["two".to_string()], "the second generation runs the saved text");
+}
+
 /// A reload from a program the JIT compiles to one it refuses keeps the state: the generation runs on the interpreter, and
 /// its W0011 warning is printed (ADR 0059, point 2). The state of a generation is carried across the engine switch.
 #[test]
@@ -1941,6 +1975,7 @@ on_both_backends!(
     a_reload_of_one_file_of_the_example_bar_is_fast,
     scripted_niri_events_and_the_fake_log_go_on_across_a_reload,
     a_write_before_a_reload_is_read_after_it,
+    a_save_between_the_compile_and_the_watch_is_reloaded,
     a_reload_compiles_only_what_the_edit_changes,
     a_shader_added_by_an_edit_is_shown_after_the_reload,
     a_shader_file_edit_shows_the_new_look_and_keeps_the_state,

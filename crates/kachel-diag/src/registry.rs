@@ -2025,8 +2025,11 @@ component whose tree needed the value is replaced by an error node, and the pani
 ADR 0024).
 
 The same holds for `std/fs` (ADR 0093): `fs.write` is an action and is refused there, and `fs.read` is refused because a
-direct read in a binding or `derived` value would keep the text of the first run and not follow the file. Read the file in
-`main`, in a handler or in the initial value of a `state`.
+direct read in a binding or `derived` value would keep the text of the first run and not follow the file. Read the file
+in `main`, in a handler or in the initial value of a `state`.
+
+The same holds for the actions of `kachel/dbus` (ADR 0102): `call`, `on_signal`, `own`, `serve`, `set_property` and
+`emit` are refused there. The sources `property`, `names` and `owns` may be read there.
 
 Wrong: the `derived` value `d` writes `n` through `bump`.
 
@@ -3606,22 +3609,75 @@ Corrected: one background, whose root holds both.
     },
     CodeInfo {
         code: "W0021",
-        title: "a D-Bus source or handler that is not made",
+        title: "a D-Bus source, handler, name or object that is not made",
         explain: "\
-W0021: a D-Bus source or handler that is not made
+W0021: a D-Bus source, handler, name or object that is not made
 
-A `property`, `names` or `on_signal` of `kachel/dbus` is not sent to the bus in three cases, and the warning says which. Its
-names are not valid (a bus name, object path, interface or member), so nothing can match them: a source is None, and a handler
-is never called. Or the run has no bus: it runs without `--real dbus` and without `--fake dbus=FILE`, so there is nothing to
-watch. Or the real bus cannot be reached (no address is set, or the socket is not there): the warning gives the error of the
-connection, and the sources are None or empty until a call or a watch connects again. The warning is written once per source
-or call, and once per bus for the second and third case. The run goes on, and the exit code is not changed.
+A `property`, `names`, `on_signal`, `own` or `serve` of `kachel/dbus` is not sent to the bus in three cases, and the
+warning says which. Its names are not valid (a bus name, object path, interface or member), so nothing can match them: a
+source is None, a handler is never called, a name is not owned and an object is not served. An object is refused as well
+when one of its types is not valid, or a property holds a value that D-Bus cannot carry; then what was served before
+stays. Or the run has no bus: it runs without `--real dbus` and without `--fake dbus=FILE`, so there is nothing to
+watch, own or serve. Or the real bus cannot be reached (no address is set, or the socket is not there): the warning
+gives the error of the connection, and the sources are None or empty until a call or a watch connects again. The warning
+is written once per source, call or object, and once per bus for the no-bus and unreachable cases. The run goes on, and
+the exit code is not changed.
 
 Wrong: a property name with a dash, which is not a D-Bus member.
 
     dbus.property({bus = dbus.Session, service = \"org.example.A\", path = \"/a\", interface = \"org.example.Iface\"}, \"Ti-tle\")
 
 Corrected: the name of the property as the service declares it, such as `Title`.
+
+Wrong: an object at a path that does not start with a slash.
+
+    dbus.serve(\"a/b\", interface)
+
+Corrected: an absolute path, such as `/org/example/Notes`.
+",
+    },
+    CodeInfo {
+        code: "W0022",
+        title: "a D-Bus name that belongs to another program",
+        explain: "\
+W0022: a D-Bus name that belongs to another program
+
+`dbus.own` asks the session bus for a well-known name that another program owns. The shell does not take the name away
+from it: the shell waits in the queue of the bus, and takes the name over when the other program lets go of it. The
+warning is written once for each wait, and `dbus.owns` is false until then. The run goes on, and the exit code is not
+changed.
+
+Wrong: a second `kachel` run asks for the name that a first one owns.
+
+    dbus.own(\"org.example.Notes\")
+
+Corrected: the second run asks for a name of its own, so both runs own a name.
+
+    dbus.own(\"org.example.Notes2\")
+
+Waiting is fine too when that is meant: the second run then serves the object only when the name is free.
+",
+    },
+    CodeInfo {
+        code: "W0023",
+        title: "a D-Bus value of the shell that is not sent",
+        explain: "\
+W0023: a D-Bus value of the shell that is not sent
+
+A value that the shell sends does not fit what the program declared, so it is not sent. That is the answer of a handler
+whose values do not fit the types of its `gives`, or a value that D-Bus cannot carry. It is also an `emit` or a
+`set_property` that names a signal or a property which the served interface does not declare, or whose arguments or
+value have another type, and an `emit` or a `set_property` at an object that is not served. The warning names the path,
+the interface, the member and why. The caller of a call whose answer does not fit gets
+`org.freedesktop.DBus.Error.InconsistentMessage`. The run goes on, and the exit code is not changed.
+
+Wrong: an `emit` with an argument of another type than the signal declares.
+
+    dbus.emit(\"/org/example/Notes\", \"org.example.Notes\", \"Changed\", [dbus.Int32(1)])
+
+Corrected: an argument of the type that the signal declares, here one string.
+
+    dbus.emit(\"/org/example/Notes\", \"org.example.Notes\", \"Changed\", [dbus.Str(\"x\")])
 ",
     },
 ];

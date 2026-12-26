@@ -1,0 +1,11 @@
+{"events": [
+  {"after_ms": 100, "call": {"service": "org.freedesktop.Notifications", "path": "/org/freedesktop/Notifications", "interface": "org.freedesktop.Notifications", "method": "GetCapabilities"}},
+  {"after_ms": 200, "call": {"service": "org.freedesktop.Notifications", "path": "/org/freedesktop/Notifications", "interface": "org.freedesktop.Notifications", "method": "GetServerInformation"}},
+  {"after_ms": 300, "call": {"service": "org.freedesktop.Notifications", "path": "/org/freedesktop/Notifications", "interface": "org.freedesktop.Notifications", "method": "Notify", "args": [{"Str": "kachel"}, {"UInt32": 0}, {"Str": ""}, {"Str": "Hello"}, {"Str": "world"}, {"Array": ["s", []]}, {"Dict": ["s", "v", []]}, {"Int32": -1}]}},
+  {"after_ms": 400, "call": {"service": "org.freedesktop.Notifications", "path": "/org/freedesktop/Notifications", "interface": "org.freedesktop.Notifications", "method": "CloseNotification", "args": [{"UInt32": 0}]}},
+  {"after_ms": 500, "call": {"service": "org.freedesktop.Notifications", "path": "/org/freedesktop/Notifications", "interface": "org.freedesktop.Notifications", "method": "CloseNotification", "args": [{"UInt32": 7}]}},
+  {"after_ms": 600, "call": {"service": "org.freedesktop.Notifications", "path": "/org/freedesktop/Notifications", "interface": "org.freedesktop.Notifications", "method": "CloseNotification", "args": [{"Str": "seven"}]}},
+  {"after_ms": 700, "call": {"service": "org.kde.StatusNotifierWatcher", "path": "/StatusNotifierWatcher", "interface": "org.kde.StatusNotifierWatcher", "method": "RegisterStatusNotifierItem", "args": [{"Str": "org.kde.StatusNotifierItem-2"}]}},
+  {"after_ms": 800, "call": {"service": "org.kde.StatusNotifierWatcher", "path": "/StatusNotifierWatcher", "interface": "org.freedesktop.DBus.Properties", "method": "Get", "args": [{"Str": "org.kde.StatusNotifierWatcher"}, {"Str": "RegisteredStatusNotifierItems"}]}},
+  {"after_ms": 900, "call": {"service": "org.kde.StatusNotifierWatcher", "path": "/StatusNotifierWatcher", "interface": "org.freedesktop.DBus.Properties", "method": "Get", "args": [{"Str": "org.kde.StatusNotifierWatcher"}, {"Str": "IsStatusNotifierHostRegistered"}]}}
+]}

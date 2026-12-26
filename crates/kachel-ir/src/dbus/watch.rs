@@ -23,6 +23,8 @@ pub enum Watch {
     Names { bus: u64 },
     /// The signals that match: `on_signal`.
     Signal { bus: u64, service: String, path: String, interface: String, name: String },
+    /// Whether this shell owns the well-known name `name` on the session bus: the source `owns` (#265).
+    Owns { name: String },
 }
 
 impl Watch {
@@ -30,6 +32,7 @@ impl Watch {
     pub fn bus(&self) -> u64 {
         match self {
             Watch::Property { bus, .. } | Watch::Names { bus } | Watch::Signal { bus, .. } => *bus,
+            Watch::Owns { .. } => 0,
         }
     }
 }
@@ -40,7 +43,15 @@ impl Watch {
 pub enum Update {
     Property(Option<Value>),
     Names(Vec<String>),
-    Signal { sender: String, path: String, interface: String, name: String, args: Vec<Value> },
+    Signal {
+        sender: String,
+        path: String,
+        interface: String,
+        name: String,
+        args: Vec<Value>,
+    },
+    /// Whether this shell owns the name of a `Watch::Owns` now.
+    Owns(bool),
 }
 
 /// Where the news of a watch goes: a source's cell, or the handler of `on_signal` with the place it was called at.
@@ -154,9 +165,30 @@ impl Watches {
                 ];
                 Delivery::Call { callback: callback.clone(), args, span: *span }
             }
+            (Watch::Owns { .. }, Update::Owns(owned)) => {
+                let update = Update::Owns(owned);
+                if watched.last.as_ref() == Some(&update) {
+                    return Delivery::Nothing;
+                }
+                let Update::Owns(owned) = &update else { unreachable!("built above") };
+                let value = owns_value(*owned);
+                let cell = cell_of(watched);
+                watched.last = Some(update);
+                Delivery::Write { cell, value }
+            }
             _ => Delivery::Nothing,
         }
     }
+}
+
+/// The value of a `bool` source: the word 1 or 0.
+pub fn owns_value(owned: bool) -> Owned {
+    Owned::new(vec![u64::from(owned)], type_info(&Ty::Bool))
+}
+
+/// The value a cell of an `owns` source starts with: the last update, or false while there is none.
+pub fn owns_initial(last: Option<&Update>) -> Owned {
+    owns_value(matches!(last, Some(Update::Owns(true))))
 }
 
 /// The cell of a watch that has one. A watch of a signal has none, and its updates never reach here.
@@ -192,6 +224,7 @@ pub fn last_of(update: Option<Update>) -> Option<Update> {
             Some(Update::Property(v.filter(|v| value::answer_check(std::slice::from_ref(v)).is_ok())))
         }
         Some(Update::Names(names)) => Some(Update::Names(names)),
+        Some(Update::Owns(owned)) => Some(Update::Owns(owned)),
         _ => None,
     }
 }
@@ -206,6 +239,7 @@ pub fn check(watch: &Watch) -> Result<(), String> {
         }
         Watch::Names { .. } => Ok(()),
         Watch::Signal { service, path, interface, name, .. } => value::check_match(service, path, interface, name),
+        Watch::Owns { name } => value::check_bus_name(name),
     }
 }
 
@@ -251,6 +285,30 @@ mod tests {
 
     fn callback() -> Owned {
         Owned::new(Vec::new(), type_info(&Ty::Unit))
+    }
+
+    #[test]
+    fn an_owner_source_is_written_only_when_it_changes_and_starts_false() {
+        let owns = Watch::Owns { name: "org.example.A".into() };
+        assert_eq!(owns_initial(None).words(), &[0], "false while there is no update");
+        let mut watches = Watches::default();
+        watches.insert(1, Watched::new(owns, Target::Cell(cell(5)), &value_def(), None));
+        let Delivery::Write { cell: written, value } = watches.deliver(1, Update::Owns(true)) else {
+            panic!("the first owner is written");
+        };
+        assert_eq!((written, value.words()), (cell(5), &[1][..]));
+        assert!(matches!(watches.deliver(1, Update::Owns(true)), Delivery::Nothing), "an equal value is no change");
+        let Delivery::Write { value, .. } = watches.deliver(1, Update::Owns(false)) else {
+            panic!("the name is lost");
+        };
+        assert_eq!(value.words(), &[0]);
+    }
+
+    #[test]
+    fn a_name_that_is_asked_for_is_checked_as_a_bus_name() {
+        assert!(check(&Watch::Owns { name: "org.example.A".into() }).is_ok());
+        assert!(check(&Watch::Owns { name: "example".into() }).is_err(), "a single element");
+        assert!(check(&Watch::Owns { name: ":1.5".into() }).is_err(), "a unique name");
     }
 
     #[test]

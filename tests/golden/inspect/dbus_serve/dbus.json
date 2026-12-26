@@ -1,0 +1,25 @@
+{"services": {
+  "org.example.Peer": {"objects": {"/p": {"org.example.P": {"methods": {"Echo": {"answer": [{"Str": "hi back"}]}}}}}},
+  "org.example.Taken": {"objects": {}}
+ },
+ "events": [
+  {"after_ms": 100, "call": {"service": "org.example.Notes", "path": "/org/example/Notes", "interface": "org.example.Notes", "method": "Mix", "args": [{"Int32": 3}, {"Str": "a"}]}},
+  {"after_ms": 200, "call": {"service": "org.example.Notes", "path": "/org/example/Notes", "interface": "org.example.Notes", "method": "Mix", "args": [{"Str": "x"}, {"Str": "y"}]}},
+  {"after_ms": 300, "call": {"service": "org.example.Notes", "path": "/org/example/Notes", "interface": "org.example.Notes", "method": "Fail"}},
+  {"after_ms": 400, "call": {"service": "org.example.Notes", "path": "/org/example/Notes", "interface": "org.example.Notes", "method": "Nope"}},
+  {"after_ms": 500, "call": {"service": "org.example.Notes", "path": "/org/example/Nope", "interface": "org.example.Notes", "method": "Mix", "args": [{"Int32": 3}, {"Str": "a"}]}},
+  {"after_ms": 600, "call": {"service": "org.example.Notes", "path": "/org/example/Notes", "interface": "org.example.Other", "method": "Mix", "args": [{"Int32": 3}, {"Str": "a"}]}},
+  {"after_ms": 700, "call": {"service": "org.example.Gone", "path": "/org/example/Notes", "interface": "org.example.Notes", "method": "Mix", "args": [{"Int32": 3}, {"Str": "a"}]}},
+  {"after_ms": 800, "call": {"service": "org.example.Notes", "path": "/org/example/Notes", "interface": "org.freedesktop.DBus.Properties", "method": "Get", "args": [{"Str": "org.example.Notes"}, {"Str": "Version"}]}},
+  {"after_ms": 850, "call": {"service": "org.example.Notes", "path": "/org/example/Notes", "interface": "org.freedesktop.DBus.Properties", "method": "GetAll", "args": [{"Str": "org.example.Notes"}]}},
+  {"after_ms": 900, "call": {"service": "org.example.Notes", "path": "/org/example/Notes", "interface": "org.freedesktop.DBus.Properties", "method": "Get", "args": [{"Str": "org.example.Notes"}, {"Str": "Nope"}]}},
+  {"after_ms": 950, "call": {"service": "org.example.Notes", "path": "/org/example/Notes", "interface": "org.freedesktop.DBus.Properties", "method": "Set", "args": [{"Str": "org.example.Notes"}, {"Str": "Version"}, {"Variant": {"Str": "3"}}]}},
+  {"after_ms": 1000, "call": {"service": "org.example.Notes", "path": "/org/example/Notes", "interface": "org.freedesktop.DBus.Introspectable", "method": "Introspect"}},
+  {"after_ms": 1050, "call": {"service": "org.example.Notes", "path": "/org/example", "method": "Introspect"}},
+  {"after_ms": 1100, "call": {"service": "org.example.Notes", "path": "/org/example/Notes", "interface": "org.example.Notes", "method": "Count"}},
+  {"after_ms": 1150, "call": {"service": "org.example.Notes", "path": "/org/example/Notes", "interface": "org.example.Notes", "method": "Count"}},
+  {"after_ms": 1200, "call": {"service": "org.example.Notes", "path": "/org/example/Notes", "interface": "org.example.Notes", "method": "Relay"}},
+  {"after_ms": 1210, "call": {"service": "org.example.Notes", "path": "/org/example/Notes", "interface": "org.example.Notes", "method": "Status"}},
+  {"after_ms": 1250, "stop": "org.example.Taken"},
+  {"after_ms": 1300, "call": {"service": "org.example.Notes", "path": "/org/example/Notes", "interface": "org.example.Notes", "method": "Status"}}
+ ]}

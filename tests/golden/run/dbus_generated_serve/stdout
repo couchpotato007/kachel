@@ -1,0 +1,5 @@
+served
+capabilities
+notify kachel: Hello, expires after -1
+close 7
+item org.kde.StatusNotifierItem-2

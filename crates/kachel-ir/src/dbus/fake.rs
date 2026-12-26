@@ -13,16 +13,31 @@
 //! running does nothing. The sender of a signal is the unique name `:1.N`, N being the place of its service in the sorted
 //! services of the file, from 1. The watches of the program get their updates from here; the calls, watches and their
 //! log lines are the same as the real bus gives (`Watch`).
+//!
+//! A `"call"` event is another program's call to the shell (#265): `{service, path, interface, method, args, sender}`,
+//! with `interface` and `args` optional and `sender` `:1.100`. The shell answers it when it owns `service`, else with
+//! `ServiceUnknown`. The names the shell asks for (`own`) are owned, or waited for when a running service of the file
+//! has them; a waited name is taken when that service stops. A name carried over a reload that the new main does not
+//! own again is released (`DbusRelease`). The log lines of the shell are `DbusOwn`, `DbusServe`, `DbusReply`,
+//! `DbusEmit` and `DbusRelease`, beside the calls and watches.
 
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 use serde::Deserialize;
+use serde_json::json;
 
 use super::value::{self, Value};
 use super::watch::{Update, Watch};
 use super::{Backend, Outcome, Reply, Request, SERVICE_UNKNOWN, UNKNOWN_INTERFACE, UNKNOWN_METHOD, UNKNOWN_OBJECT};
+
+/// The state of a well-known name that the shell asked for (`own`): owned, or waited for in the queue of the bus.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NameState {
+    Owned,
+    Waiting,
+}
 
 /// The bus a service of the file is on (`bus`, `session` by default).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Deserialize)]
@@ -174,6 +189,27 @@ pub enum FakeWhat {
     Start(String),
     /// A service leaves the bus; its property values stay for its return.
     Stop(String),
+    /// Another program calls the shell: the shell answers if it owns `service`, else `ServiceUnknown` (#265).
+    Call { service: String, path: String, interface: String, method: String, args: Vec<Value>, sender: String },
+}
+
+fn default_sender() -> String {
+    ":1.100".to_string()
+}
+
+/// The entry of a call of another program in the script (#265).
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CallEntry {
+    service: String,
+    path: String,
+    #[serde(default)]
+    interface: String,
+    method: String,
+    #[serde(default)]
+    args: Vec<Value>,
+    #[serde(default = "default_sender")]
+    sender: String,
 }
 
 /// The entry of an event as the file writes it: exactly one of its four keys is given.
@@ -185,6 +221,7 @@ struct EventEntry {
     set: Option<SetEntry>,
     start: Option<String>,
     stop: Option<String>,
+    call: Option<CallEntry>,
 }
 
 #[derive(Deserialize)]
@@ -219,21 +256,31 @@ impl TryFrom<EventEntry> for FakeEvent {
     type Error = String;
 
     fn try_from(entry: EventEntry) -> Result<FakeEvent, String> {
-        let what = match (entry.signal, entry.set, entry.start, entry.stop) {
-            (Some(s), None, None, None) => FakeWhat::Signal {
+        let what = match (entry.signal, entry.set, entry.start, entry.stop, entry.call) {
+            (Some(s), None, None, None, None) => FakeWhat::Signal {
                 service: s.service,
                 path: s.path,
                 interface: s.interface,
                 name: s.name,
                 args: s.args,
             },
-            (None, Some(s), None, None) => {
+            (None, Some(s), None, None, None) => {
                 FakeWhat::Set { service: s.service, path: s.path, interface: s.interface, name: s.name, value: s.value }
             }
-            (None, None, Some(service), None) => FakeWhat::Start(service),
-            (None, None, None, Some(service)) => FakeWhat::Stop(service),
+            (None, None, Some(service), None, None) => FakeWhat::Start(service),
+            (None, None, None, Some(service), None) => FakeWhat::Stop(service),
+            (None, None, None, None, Some(c)) => FakeWhat::Call {
+                service: c.service,
+                path: c.path,
+                interface: c.interface,
+                method: c.method,
+                args: c.args,
+                sender: c.sender,
+            },
             _ => {
-                return Err("an entry of `events` needs exactly one of `signal`, `set`, `start` and `stop`".to_string())
+                return Err(
+                    "an entry of `events` needs exactly one of `signal`, `set`, `start`, `stop` and `call`".to_string()
+                )
             }
         };
         if entry.after_ms < 0 {
@@ -308,6 +355,18 @@ fn check_event(file: &FakeFile, event: &FakeEvent) -> Result<(), String> {
             }
         }
         FakeWhat::Start(service) | FakeWhat::Stop(service) => known(service),
+        FakeWhat::Call { service, path, interface, method, args, sender } => {
+            let fail = |why: String| format!("the fake D-Bus file: the call of `{method}`: {why}");
+            value::check_bus_name(service).map_err(fail)?;
+            value::check_path(path).map_err(fail)?;
+            if !interface.is_empty() {
+                value::check_interface_name(interface).map_err(fail)?;
+            }
+            value::check_member_name(method, "method").map_err(fail)?;
+            // A unique name (`:1.N`) is a bus name too: `check_names` accepts it, as it does the services of the file.
+            value::check_names(sender, "/", "org.example.Iface", method).map_err(fail)?;
+            value::answer_check(args).map_err(|why| format!("the arguments of the call of `{method}`: {why}"))
+        }
     }
 }
 
@@ -317,6 +376,8 @@ pub struct FakeDbus {
     pub file: FakeFile,
     pub log: Option<PathBuf>,
     pub recorded: Vec<String>,
+    /// The names the shell asked for in the earlier generation, with their state (#265).
+    pub names: BTreeMap<String, NameState>,
 }
 
 /// The fake backend: it answers the calls from its file, keeps the state of its services (what is on the bus, and the
@@ -329,6 +390,10 @@ pub struct FakeBus {
     /// The open watches by id, and how many of them each watch has: the match begins with the first and ends with the last.
     watches: BTreeMap<u64, Watch>,
     users: BTreeMap<Watch, usize>,
+    /// The names the shell asked for, owned or waited for (#265).
+    names: BTreeMap<String, NameState>,
+    /// The names carried over from the earlier generation that this one has not asked for yet: `ready` releases them.
+    carried: BTreeSet<String>,
 }
 
 impl FakeBus {
@@ -341,6 +406,8 @@ impl FakeBus {
             recorded: RefCell::new(fake.recorded),
             watches: BTreeMap::new(),
             users: BTreeMap::new(),
+            carried: fake.names.keys().cloned().collect(),
+            names: fake.names,
         }
     }
 }
@@ -373,7 +440,12 @@ impl Backend for FakeBus {
     }
 
     fn fake_parts(&self) -> Option<FakeDbus> {
-        Some(FakeDbus { file: self.file.clone(), log: self.log.clone(), recorded: self.recorded.borrow().clone() })
+        Some(FakeDbus {
+            file: self.file.clone(),
+            log: self.log.clone(),
+            recorded: self.recorded.borrow().clone(),
+            names: self.names.clone(),
+        })
     }
 
     fn connected(&self) -> bool {
@@ -405,6 +477,50 @@ impl Backend for FakeBus {
 
     fn happen(&mut self, event: &FakeEvent) -> Vec<(u64, Update)> {
         self.happen_now(&event.what)
+    }
+
+    fn own(&mut self, name: &str) -> Vec<(u64, Update)> {
+        if self.names.contains_key(name) {
+            self.carried.remove(name);
+            return Vec::new();
+        }
+        let waiting = self.file.services.get(name).is_some_and(|s| s.bus == Bus::Session && s.running);
+        let state = if waiting { NameState::Waiting } else { NameState::Owned };
+        self.names.insert(name.to_string(), state);
+        self.record_line(&own_line(name, state));
+        if waiting {
+            crate::logged_eprintln!(
+                "warning[W0022]: dbus: the name `{name}` belongs to another program; \
+                 the shell takes it over when it is free"
+            );
+            return Vec::new();
+        }
+        let mut updates = self.owns_updates(name);
+        updates.extend(self.names_updates());
+        updates
+    }
+
+    fn owns_name(&self, name: &str) -> bool {
+        self.names.get(name) == Some(&NameState::Owned)
+    }
+
+    fn ready(&mut self) -> Vec<(u64, Update)> {
+        let carried = std::mem::take(&mut self.carried);
+        let mut updates = Vec::new();
+        for name in carried {
+            self.names.remove(&name);
+            self.record_line(&json!({"DbusRelease": {"name": name}}).to_string());
+            updates.extend(self.owns_updates(&name));
+        }
+        if !updates.is_empty() {
+            updates.extend(self.names_updates());
+        }
+        updates
+    }
+
+    fn emit(&mut self, path: &str, interface: &str, name: &str, args: &[Value]) {
+        let line = json!({"DbusEmit": {"path": path, "interface": interface, "name": name, "args": args}});
+        self.record_line(&line.to_string());
     }
 }
 
@@ -438,10 +554,41 @@ impl FakeBus {
         format!(":1.{place}")
     }
 
-    /// The well-known names of the running services on the bus `bus`, sorted.
+    /// The well-known names on the bus `bus`, sorted: those of the running services, and on the session bus those the
+    /// shell owns (a waited name is not on the bus yet).
     fn running_names(&self, bus: u64) -> Vec<String> {
-        let bus = Bus::of(bus);
-        self.file.services.iter().filter(|(_, s)| s.bus == bus && s.running).map(|(name, _)| name.clone()).collect()
+        let kind = Bus::of(bus);
+        let mut names: BTreeSet<String> = self
+            .file
+            .services
+            .iter()
+            .filter(|(_, s)| s.bus == kind && s.running)
+            .map(|(name, _)| name.clone())
+            .collect();
+        if kind == Bus::Session {
+            names.extend(self.names.iter().filter(|(_, s)| **s == NameState::Owned).map(|(name, _)| name.clone()));
+        }
+        names.into_iter().collect()
+    }
+
+    /// The update of the watch `Owns` of `name`, whether the shell owns it now.
+    fn owns_updates(&self, name: &str) -> Vec<(u64, Update)> {
+        let owned = self.owns_name(name);
+        self.watches
+            .iter()
+            .filter(|(_, watch)| matches!(watch, Watch::Owns { name: n } if n == name))
+            .map(|(id, _)| (*id, Update::Owns(owned)))
+            .collect()
+    }
+
+    /// The update of each watch of the names of the session bus.
+    fn names_updates(&self) -> Vec<(u64, Update)> {
+        let names = self.running_names(0);
+        self.watches
+            .iter()
+            .filter(|(_, watch)| matches!(watch, Watch::Names { bus: 0 }))
+            .map(|(id, _)| (*id, Update::Names(names.clone())))
+            .collect()
     }
 
     /// The value of a property now: None if its service is not running on the bus `bus`, or it has no such property.
@@ -457,6 +604,7 @@ impl FakeBus {
                 Some(Update::Property(self.property_of(*bus, service, path, interface, name)))
             }
             Watch::Names { bus } => Some(Update::Names(self.running_names(*bus))),
+            Watch::Owns { name } => Some(Update::Owns(self.owns_name(name))),
             Watch::Signal { .. } => None,
         }
     }
@@ -471,17 +619,25 @@ impl FakeBus {
                 };
                 found.running = running;
                 let bus = found.bus.number();
+                let mut updates = Vec::new();
+                // A name the shell waits for is taken when its service leaves the bus (#265).
+                if !running && bus == 0 && self.names.get(service) == Some(&NameState::Waiting) {
+                    self.names.insert(service.clone(), NameState::Owned);
+                    self.record_line(&own_line(service, NameState::Owned));
+                    updates.extend(self.owns_updates(service));
+                }
                 let affected: Vec<(u64, Watch)> = self
                     .watches
                     .iter()
                     .filter(|(_, watch)| match watch {
                         Watch::Property { bus: b, service: s, .. } => *b == bus && s == service,
                         Watch::Names { bus: b } => *b == bus,
-                        Watch::Signal { .. } => false,
+                        Watch::Signal { .. } | Watch::Owns { .. } => false,
                     })
                     .map(|(id, watch)| (*id, watch.clone()))
                     .collect();
-                affected.into_iter().filter_map(|(id, watch)| self.current(&watch).map(|u| (id, u))).collect()
+                updates.extend(affected.into_iter().filter_map(|(id, watch)| self.current(&watch).map(|u| (id, u))));
+                updates
             }
             FakeWhat::Set { service, path, interface, name, value } => {
                 let Some(found) = self.file.services.get_mut(service).filter(|s| s.running) else {
@@ -502,6 +658,7 @@ impl FakeBus {
                     .collect();
                 affected.into_iter().filter_map(|(id, watch)| self.current(&watch).map(|u| (id, u))).collect()
             }
+            FakeWhat::Call { .. } => Vec::new(),
             FakeWhat::Signal { service, path, interface, name, args } => {
                 let Some(found) = self.file.services.get(service).filter(|s| s.running) else {
                     return Vec::new();
@@ -558,6 +715,29 @@ fn call_line(request: &Request) -> String {
     .to_string()
 }
 
+/// The line of `--fake-log` for an own of the shell: the name, and whether it is owned or waited for (#265).
+fn own_line(name: &str, state: NameState) -> String {
+    let state = if state == NameState::Owned { "owned" } else { "waiting" };
+    json!({"DbusOwn": {"name": name, "state": state}}).to_string()
+}
+
+/// The line of `--fake-log` for a served interface that was accepted (#265): `{"DbusServe": {"path", "interface"}}`.
+pub fn serve_line(path: &str, interface: &str) -> String {
+    json!({"DbusServe": {"path": path, "interface": interface}}).to_string()
+}
+
+/// The line of `--fake-log` for the reply that the shell sends to a call of another program (#265): its sender, object,
+/// interface and method, and the values of the answer or its error.
+pub fn reply_line(sender: &str, path: &str, interface: &str, method: &str, reply: &Reply) -> String {
+    let mut body = json!({"sender": sender, "path": path, "interface": interface, "method": method});
+    if reply.name.is_empty() {
+        body["values"] = json!(reply.values);
+    } else {
+        body["error"] = json!({"name": reply.name, "message": reply.message});
+    }
+    json!({"DbusReply": body}).to_string()
+}
+
 /// The line of `--fake-log` for a watch that begins (`tag` `DbusWatch`) or ends (`DbusUnwatch`): `{"DbusWatch": {"kind":
 /// "property"|"names"|"signal", "bus": .., ...}}`, with the names of the watch.
 fn watch_line(tag: &str, watch: &Watch) -> String {
@@ -571,6 +751,7 @@ fn watch_line(tag: &str, watch: &Watch) -> String {
             "name": name,
         }),
         Watch::Names { bus } => serde_json::json!({"kind": "names", "bus": Bus::of(*bus).name()}),
+        Watch::Owns { name } => serde_json::json!({"kind": "owns", "name": name}),
         Watch::Signal { bus, service, path, interface, name } => serde_json::json!({
             "kind": "signal",
             "bus": Bus::of(*bus).name(),
@@ -673,7 +854,12 @@ mod tests {
     }
 
     fn fake_of(text: &str) -> FakeBus {
-        FakeBus::new(FakeDbus { file: parse_fake_dbus(text).expect("a valid script"), log: None, recorded: Vec::new() })
+        FakeBus::new(FakeDbus {
+            file: parse_fake_dbus(text).expect("a valid script"),
+            log: None,
+            recorded: Vec::new(),
+            names: BTreeMap::new(),
+        })
     }
 
     fn property(bus: u64, service: &str, name: &str) -> Watch {
@@ -830,5 +1016,103 @@ mod tests {
         let log = bus.recorded.borrow().clone();
         assert_eq!(log.iter().filter(|l| l.starts_with(r#"{"DbusWatch""#)).count(), 1, "one match began: {log:?}");
         assert_eq!(log.iter().filter(|l| l.starts_with(r#"{"DbusUnwatch""#)).count(), 1, "one match ended: {log:?}");
+    }
+
+    /// A file with `org.example.A` running (session) and `org.example.B` not running, both with `/a` and `Echo`.
+    fn names_file() -> String {
+        r#"{"services": {
+            "org.example.A": {"objects": {"/a": {"org.example.Iface": {"methods": {"Echo": {"answer": []}}}}}},
+            "org.example.B": {"running": false,
+                "objects": {"/a": {"org.example.Iface": {"methods": {"Echo": {"answer": []}}}}}}
+        }, "events": []}"#
+            .to_string()
+    }
+
+    fn own_lines(bus: &FakeBus) -> Vec<String> {
+        bus.recorded.borrow().iter().filter(|l| l.starts_with(r#"{"DbusOwn""#)).cloned().collect()
+    }
+
+    #[test]
+    fn a_name_of_a_running_service_is_waited_for_and_a_free_one_is_owned() {
+        let mut bus = fake_of(&names_file());
+        bus.own("org.example.A");
+        bus.own("org.example.B");
+        bus.own("org.example.B");
+        assert_eq!(
+            own_lines(&bus),
+            vec![
+                r#"{"DbusOwn":{"name":"org.example.A","state":"waiting"}}"#.to_string(),
+                r#"{"DbusOwn":{"name":"org.example.B","state":"owned"}}"#.to_string(),
+            ],
+            "a name is asked for once"
+        );
+        assert!(!bus.owns_name("org.example.A"), "the first owner keeps the name");
+        assert!(bus.owns_name("org.example.B"));
+        assert_eq!(bus.watch(1, &Watch::Owns { name: "org.example.A".into() }), Some(Update::Owns(false)));
+        assert_eq!(
+            bus.watch(2, &Watch::Names { bus: 0 }),
+            Some(Update::Names(vec!["org.example.A".into(), "org.example.B".into()])),
+            "the names the shell owns are listed"
+        );
+    }
+
+    #[test]
+    fn a_waited_name_is_taken_when_its_service_stops_and_a_later_start_does_nothing() {
+        let mut bus = fake_of(&names_file());
+        bus.own("org.example.A");
+        bus.watch(1, &Watch::Owns { name: "org.example.A".into() });
+        let stop = FakeWhat::Stop("org.example.A".into());
+        assert_eq!(bus.happen_now(&stop), vec![(1, Update::Owns(true))]);
+        assert!(bus.owns_name("org.example.A"));
+        assert_eq!(
+            own_lines(&bus).last().map(String::as_str),
+            Some(r#"{"DbusOwn":{"name":"org.example.A","state":"owned"}}"#)
+        );
+        assert!(
+            bus.happen_now(&FakeWhat::Start("org.example.A".into())).is_empty(),
+            "the owner of the name is the shell now"
+        );
+        assert!(bus.owns_name("org.example.A"));
+    }
+
+    #[test]
+    fn ready_releases_the_carried_names_that_the_new_main_did_not_own_again() {
+        let names = BTreeMap::from([
+            ("org.example.A".to_string(), NameState::Waiting),
+            ("org.example.B".to_string(), NameState::Owned),
+        ]);
+        let file = parse_fake_dbus(&names_file()).expect("a valid script");
+        let mut bus = FakeBus::new(FakeDbus { file, log: None, recorded: Vec::new(), names });
+        bus.own("org.example.B");
+        bus.watch(1, &Watch::Owns { name: "org.example.A".into() });
+        let updates = bus.ready();
+        assert_eq!(updates, vec![(1, Update::Owns(false))], "A is not owned again: it is released");
+        assert!(bus.recorded.borrow().iter().any(|l| l == r#"{"DbusRelease":{"name":"org.example.A"}}"#));
+        assert!(bus.owns_name("org.example.B"), "a name owned again is kept");
+    }
+
+    #[test]
+    fn a_call_to_a_name_the_shell_does_not_own_is_refused_by_the_reply_line() {
+        let line = reply_line(":1.100", "/a", "", "Echo", &Reply::error(SERVICE_UNKNOWN, "no owner"));
+        assert_eq!(
+            line,
+            concat!(
+                r##"{"DbusReply":{"sender":":1.100","path":"/a","interface":"","method":"Echo","##,
+                r##""error":{"name":"org.freedesktop.DBus.Error.ServiceUnknown","message":"no owner"}}}"##
+            )
+        );
+    }
+
+    #[test]
+    fn a_call_event_has_the_names_it_needs_and_its_defaults() {
+        let call = r#"{"after_ms": 1, "call": {"service": "org.example.A", "path": "/a", "method": "Echo"}}"#;
+        let file = parse_fake_dbus(&script(call)).expect("the interface and the arguments may be missing");
+        let FakeWhat::Call { interface, args, sender, .. } = &file.events[0].what else { panic!("a call event") };
+        assert_eq!((interface.as_str(), args.len(), sender.as_str()), ("", 0, ":1.100"));
+        let bad = r#"{"after_ms": 1, "call": {"service": "example", "path": "/a", "method": "Echo"}}"#;
+        assert!(parse_fake_dbus(&script(bad)).is_err(), "a bus name is dotted");
+        let stray =
+            r#"{"after_ms": 1, "call": {"service": "org.example.A", "path": "/a", "method": "Echo", "extra": 1}}"#;
+        assert!(parse_fake_dbus(&script(stray)).is_err(), "an unknown key is refused");
     }
 }

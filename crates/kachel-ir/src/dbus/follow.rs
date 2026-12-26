@@ -151,6 +151,10 @@ impl Follow {
 
     /// Opens the watch `id`: its matches are counted (and sent when connected), then its reads start.
     fn begin(&mut self, id: u64, watch: Watch, out: &mut Vec<Out>) {
+        // An owner watch is kept by the bus thread itself (`real.rs`, the names of its state): it has no match here.
+        if let Watch::Owns { .. } = watch {
+            return;
+        }
         let rules = rules_of(&watch);
         for rule in &rules {
             let count = self.rules.entry(rule.clone()).or_insert(0);
@@ -163,6 +167,7 @@ impl Follow {
             Watch::Property { .. } => State::Property { read: None },
             Watch::Names { .. } => State::Names { list: None, asked: None, changes: Vec::new() },
             Watch::Signal { .. } => State::Signal,
+            Watch::Owns { .. } => unreachable!("an owner watch is returned above"),
         };
         self.watches.insert(id, Entry { watch, rules, state });
         if self.connected {
@@ -315,6 +320,7 @@ impl Follow {
                 Watch::Property { .. } => self.signal_property(id, &signal, owner_change.as_ref(), out),
                 Watch::Names { .. } => self.signal_names(id, owner_change.as_ref(), out),
                 Watch::Signal { .. } => self.signal_plain(id, &signal, out),
+                Watch::Owns { .. } => {}
             }
         }
     }
@@ -520,6 +526,8 @@ pub fn rules_of(watch: &Watch) -> Vec<String> {
         Watch::Names { .. } => {
             vec![format!("type='signal',sender='{BUS}',path='{BUS_PATH}',interface='{BUS}',member='NameOwnerChanged'")]
         }
+        // An owner watch has no match: the bus thread follows the names of its own (`state.rs`).
+        Watch::Owns { .. } => Vec::new(),
         Watch::Signal { service, path, interface, name, .. } => {
             let mut parts = vec!["type='signal'".to_string()];
             if !service.is_empty() {

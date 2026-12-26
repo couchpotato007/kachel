@@ -3,8 +3,9 @@
 //! the frame that runs (`Caller`) and the evaluator that runs the closures and thunks (`ServiceHost`), so the semantics live
 //! here once.
 
+use crate::dbus::value::Value;
 use crate::dbus::{self, watch::Target, watch::Watched};
-use crate::event::{Action, ProcKind};
+use crate::event::{Action, DbusDraft, DbusHandler, ProcKind};
 use crate::follow::What;
 use crate::fs::UserDir;
 use crate::interp::{show_nested_of, show_of, word_of, SessionState, ROOT_OWNER};
@@ -402,6 +403,150 @@ pub fn dbus_op<H: ServiceHost>(
             }
             Ok(words::owned_unit())
         }
+        DbusOp::Own => {
+            if let Some(panic) = action_in_computation(caller, "dbus.own", span) {
+                return Err(panic);
+            }
+            let name = text(&args[0]).to_string();
+            let mut sched = h.state().sched.borrow_mut();
+            if let Err(why) = dbus::value::check_bus_name(&name) {
+                crate::logged_eprintln!("warning[W0021]: dbus: {why}; the name is not owned");
+            } else if !sched.dbus.connected() {
+                sched.dbus.warn_no_bus(0);
+            } else {
+                sched.dbus_names.insert(name.clone());
+                let updates = sched.dbus.own(&name);
+                for (id, update) in updates {
+                    sched.queue.borrow_mut().push_back((None, crate::event::Action::DbusUpdate { id, update }));
+                }
+            }
+            Ok(words::owned_unit())
+        }
+        DbusOp::Owns => {
+            let cell = match open_source(h, caller, &args, span) {
+                Some(cell) => cell,
+                None => {
+                    let watch = dbus::Watch::Owns { name: text(&args[0]).to_string() };
+                    let name = format!("source dbus.owns(\"{}\")", text(&args[0]));
+                    open_dbus_source(h, caller, watch, name, args, span, "the source is false")
+                }
+            };
+            read_source(h, cell)
+        }
+        DbusOp::Serve => {
+            if let Some(panic) = action_in_computation(caller, "dbus.serve", span) {
+                return Err(panic);
+            }
+            let interface = dbus::serve::Interface {
+                name: text(&args[1]).to_string(),
+                methods: Vec::new(),
+                properties: Vec::new(),
+                signals: Vec::new(),
+            };
+            let draft = DbusDraft { path: text(&args[0]).to_string(), interface, error: None };
+            h.state().sched.borrow_mut().dbus_draft = Some(draft);
+            Ok(words::owned_unit())
+        }
+        DbusOp::ServeMethod => {
+            let handler = args.pop().expect("six arguments");
+            let name = text(&args[0]).to_string();
+            let takes = strings(&args[1]).into_iter().zip(strings(&args[2])).collect();
+            let gives = strings(&args[3]).into_iter().zip(strings(&args[4])).collect();
+            let def = dbus_value_def(caller).clone();
+            let method =
+                dbus::serve::Method { name, takes, gives, handler: DbusHandler { callback: handler, span, def } };
+            if let Some(draft) = h.state().sched.borrow_mut().dbus_draft.as_mut() {
+                draft.interface.methods.push(method);
+            }
+            Ok(words::owned_unit())
+        }
+        DbusOp::ServeProperty => {
+            let def = dbus_value_def(caller).clone();
+            let read = dbus::value::read(&args[1], &def);
+            let mut sched = h.state().sched.borrow_mut();
+            if let Some(draft) = sched.dbus_draft.as_mut() {
+                match read {
+                    Ok(value) => draft.interface.properties.push((text(&args[0]).to_string(), value)),
+                    Err(why) => draft.error = draft.error.take().or(Some(why)),
+                }
+            }
+            Ok(words::owned_unit())
+        }
+        DbusOp::ServeSignal => {
+            let names = strings(&args[1]);
+            let sigs = strings(&args[2]);
+            let signal =
+                dbus::serve::Signal { name: text(&args[0]).to_string(), args: names.into_iter().zip(sigs).collect() };
+            if let Some(draft) = h.state().sched.borrow_mut().dbus_draft.as_mut() {
+                draft.interface.signals.push(signal);
+            }
+            Ok(words::owned_unit())
+        }
+        DbusOp::ServeEnd => {
+            let mut sched = h.state().sched.borrow_mut();
+            let Some(draft) = sched.dbus_draft.take() else {
+                return Ok(words::owned_unit());
+            };
+            if !sched.dbus.connected() {
+                sched.dbus.warn_no_bus(0);
+            } else {
+                let (path, interface) = (draft.path.clone(), draft.interface.name.clone());
+                match draft.error.map_or_else(|| sched.served.serve(&draft.path, draft.interface), Err) {
+                    Ok(()) => sched.dbus.record_line(&dbus::fake::serve_line(&path, &interface)),
+                    Err(why) => {
+                        crate::logged_eprintln!("warning[W0021]: dbus: the object `{path}` is not served: {why}")
+                    }
+                }
+            }
+            Ok(words::owned_unit())
+        }
+        DbusOp::SetProperty => {
+            if let Some(panic) = action_in_computation(caller, "dbus.set_property", span) {
+                return Err(panic);
+            }
+            let (path, interface, name) = (text(&args[0]), text(&args[1]), text(&args[2]));
+            let def = dbus_value_def(caller).clone();
+            let value = match dbus::value::read(&args[3], &def) {
+                Ok(value) => value,
+                Err(why) => {
+                    warn_not_sent(path, interface, name, &why);
+                    return Ok(words::owned_unit());
+                }
+            };
+            let mut sched = h.state().sched.borrow_mut();
+            match sched.served.set_property(path, interface, name, value.clone()) {
+                Ok(dbus::serve::Change::Same) => {}
+                Ok(dbus::serve::Change::Changed) => {
+                    let entries = vec![(Value::Str(name.to_string()), Value::Variant(Box::new(value)))];
+                    let changed = Value::Dict("s".to_string(), "v".to_string(), entries);
+                    let invalidated = Value::Array("s".to_string(), Vec::new());
+                    let args = [Value::Str(interface.to_string()), changed, invalidated];
+                    sched.dbus.emit(path, dbus::serve::PROPERTIES, "PropertiesChanged", &args);
+                }
+                Err(why) => warn_not_sent(path, interface, name, &why),
+            }
+            Ok(words::owned_unit())
+        }
+        DbusOp::Emit => {
+            if let Some(panic) = action_in_computation(caller, "dbus.emit", span) {
+                return Err(panic);
+            }
+            let (path, interface, name) = (text(&args[0]), text(&args[1]), text(&args[2]));
+            let def = dbus_value_def(caller).clone();
+            let values = match dbus::value::read_array(&args[3], &def) {
+                Ok(values) => values,
+                Err(why) => {
+                    warn_not_sent(path, interface, name, &why);
+                    return Ok(words::owned_unit());
+                }
+            };
+            let mut sched = h.state().sched.borrow_mut();
+            match sched.served.check_emit(path, interface, name, &values) {
+                Ok(()) => sched.dbus.emit(path, interface, name, &values),
+                Err(why) => warn_not_sent(path, interface, name, &why),
+            }
+            Ok(words::owned_unit())
+        }
         DbusOp::Call => {
             if let Some(panic) = action_in_computation(caller, "dbus.call", span) {
                 return Err(panic);
@@ -446,6 +591,17 @@ pub fn dbus_op<H: ServiceHost>(
     }
 }
 
+/// The strings of a `[string]` argument.
+fn strings(owned: &Owned) -> Vec<String> {
+    // SAFETY: the word is the argument of type [string], a live array while `owned` lives; its items are strings.
+    unsafe { rt::array_words(owned.words()[0]).iter().map(|&s| rt::str_get(s).to_string()).collect() }
+}
+
+/// The warning of a value of the shell that is not sent (W0023): the member, the object and why.
+fn warn_not_sent(path: &str, interface: &str, member: &str, why: &str) {
+    crate::logged_eprintln!("warning[W0023]: dbus: `{member}` at `{path}` (`{interface}`) is not sent: {why}");
+}
+
 /// The declaration of `dbus.Value`, which the values of `kachel/dbus` have (the package is imported when a service is used).
 fn dbus_value_def(caller: Caller<'_>) -> &EnumDef {
     caller
@@ -488,7 +644,11 @@ fn open_dbus_source<H: ServiceHost>(
     let id = dbus::Calls::next_id();
     let started = begin_watch(h, id, &watch, consequence);
     let last = dbus::watch::last_of(started.clone().flatten());
-    let cell = h.state().signals.clone().cell(dbus::watch::initial(last.as_ref(), &def));
+    let initial = match &watch {
+        dbus::Watch::Owns { .. } => dbus::watch::owns_initial(last.as_ref()),
+        _ => dbus::watch::initial(last.as_ref(), &def),
+    };
+    let cell = h.state().signals.clone().cell(initial);
     if started.is_some() {
         let target = Target::Cell(cell);
         h.state().sched.borrow_mut().dbus_watches.insert(id, Watched::new(watch, target, &def, last));

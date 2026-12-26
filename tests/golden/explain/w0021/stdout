@@ -1,0 +1,23 @@
+W0021: a D-Bus source, handler, name or object that is not made
+
+A `property`, `names`, `on_signal`, `own` or `serve` of `kachel/dbus` is not sent to the bus in three cases, and the
+warning says which. Its names are not valid (a bus name, object path, interface or member), so nothing can match them: a
+source is None, a handler is never called, a name is not owned and an object is not served. An object is refused as well
+when one of its types is not valid, or a property holds a value that D-Bus cannot carry; then what was served before
+stays. Or the run has no bus: it runs without `--real dbus` and without `--fake dbus=FILE`, so there is nothing to
+watch, own or serve. Or the real bus cannot be reached (no address is set, or the socket is not there): the warning
+gives the error of the connection, and the sources are None or empty until a call or a watch connects again. The warning
+is written once per source, call or object, and once per bus for the no-bus and unreachable cases. The run goes on, and
+the exit code is not changed.
+
+Wrong: a property name with a dash, which is not a D-Bus member.
+
+    dbus.property({bus = dbus.Session, service = "org.example.A", path = "/a", interface = "org.example.Iface"}, "Ti-tle")
+
+Corrected: the name of the property as the service declares it, such as `Title`.
+
+Wrong: an object at a path that does not start with a slash.
+
+    dbus.serve("a/b", interface)
+
+Corrected: an absolute path, such as `/org/example/Notes`.

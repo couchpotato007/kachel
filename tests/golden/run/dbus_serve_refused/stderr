@@ -1,0 +1,3 @@
+warning[W0021]: dbus: `not a name` is not a well-known name; the name is not owned
+warning[W0021]: dbus: the object `/x/` is not served: `/x/` is not an object path
+warning[W0021]: dbus: the object `/x` is not served: two methods are named `Echo`

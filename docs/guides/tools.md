@@ -64,6 +64,15 @@ running look stays (ADR 0079).
   the time of the last reload (from the debounce to the start of the new `main`), `compiled` the instances it compiled
   on the JIT (`null` on the interpreter); both are `null` before the first reload. `--no-reload` turns the reload off.
 
+## The fake D-Bus: calls of other programs (`--fake dbus=FILE`)
+
+The fake's events are listed in `kachel doc guide dbus` ("Fakes and the real bus"). A `"call"` event is another
+program's call to the shell: `{"after_ms": N, "call": {"service", "path", "method", "interface", "args", "sender"}}`,
+with `interface` and `args` optional and `sender` `:1.100`. The shell answers when it owns `service`, else with
+`ServiceUnknown`. Its answers and its other log lines go to `--fake-log FILE`, one JSON line each: `DbusOwn` (`owned` or
+`waiting`), `DbusServe`, `DbusReply` (the sender, path, interface, method, and `values` or `error`), `DbusEmit` and
+`DbusRelease`. The guide "Serving" section has a run with its log.
+
 ## Inspecting code (`kachel dump`)
 
 `kachel dump PATH --stage=mono|low|clif|wgsl [--function NAME] [--json]` prints the program after one stage (ADR 0041, ADR 0054):
@@ -150,8 +159,10 @@ line for the `slide` frames (those that present a panel) and one for `all` frame
 
 ## Making a package from an interface (`kachel dbus`)
 
-`kachel dbus FILE.xml` (or `--service NAME --path PATH`) makes the Kachel package of a D-Bus interface, to check in; `--out FILE.kl`
-writes it. The package and its names are in `kachel doc guide dbus`.
+`kachel dbus FILE.xml` (or `--service NAME --path PATH`) makes the Kachel package of a D-Bus interface, to check in;
+`--out FILE.kl` writes it. `kachel dbus --serve` (the same inputs) makes the serving side instead: `Handlers`,
+`Properties`, `serve`, `set_NAME` and `emit_NAME`, in a file of its own. The packages and their names are in `kachel doc
+guide dbus`.
 
 ## Command line: help, version, errors, completions
 

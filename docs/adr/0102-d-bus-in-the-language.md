@@ -104,7 +104,19 @@ A notification service and a tray host must also *answer* calls. Finished servic
 - **Known limit:** items of the tray announce a change with signals of their own (`NewIcon`, `NewTitle`), not with `PropertiesChanged`,
   so the source of such a property keeps the value that was read. The tray (#271) has to read again on those signals.
 
+## Built (#265)
+- **Serving is built**: `dbus.own`, `dbus.serve` and the `dbus.owns` source, and `kachel dbus --serve`, which makes
+  the serving side of a package (the guide `dbus`, "Serving"). The way back below was not needed: the two servers are in
+  the language.
+- **Served properties cannot be written from outside**: a `Set` by another program is `PropertyReadOnly`. The program
+  sets a value with `set_property`; an equal value changes nothing, and a new one is kept and sent as
+  `PropertiesChanged`.
+- **One more native source**, `owns`: the state of the shell's names at once, then its changes (`Watch::Owns`).
+- **Replies and signals go out in the order they were made**, through the ordered queue of each bus (`dbus/real.rs`);
+  name requests and releases have an order of their own.
+- **Cost**: the size of the release binary with serving is measured in #275, not here.
+
 ## Alternatives
-- Rust services for the two servers and a general client: the way back if serving turns out too large.
+- Rust services for the two servers and a general client: the way back if serving turns out too large (not taken).
 - The compiler reads the XML at an `import`: a second kind of package, and code that nobody can read.
 - A handler that gets a `reply` function: an answer can be forgotten, and the caller then waits for its time limit.

@@ -6,6 +6,8 @@
 pub mod fake;
 pub mod follow;
 pub mod real;
+pub mod serve;
+pub mod state;
 pub mod value;
 pub mod watch;
 
@@ -102,6 +104,28 @@ pub trait Backend {
     fn happen(&mut self, _event: &FakeEvent) -> Vec<(u64, Update)> {
         Vec::new()
     }
+    /// Asks for the well-known name `name` on the session bus, for `own` (ADR 0102, #265): the backend keeps it when it
+    /// is free and waits for it otherwise. Its owner changes come as the watch `Owns`. The updates that the name causes
+    /// (its `Owns` and the names of the bus), which the loop delivers.
+    fn own(&mut self, _name: &str) -> Vec<(u64, Update)> {
+        Vec::new()
+    }
+    /// Sends the answer `reply` to the call `token` that the backend passed on as `Action::DbusCalled` (#265). Each
+    /// token is answered once.
+    fn reply(&mut self, _token: u64, _reply: Reply) {}
+    /// Sends the signal `name` of the served object `path` and `interface` with `args`, for `emit` and for the
+    /// `PropertiesChanged` of `set_property` (#265).
+    fn emit(&mut self, _path: &str, _interface: &str, _name: &str, _args: &[Value]) {}
+    /// Whether the shell owns the well-known name `name` now (#265): a call of another program to a name it does not
+    /// own is answered `ServiceUnknown` by the fake.
+    fn owns_name(&self, _name: &str) -> bool {
+        false
+    }
+    /// Main has returned without a panic: the objects and names that the program asked for may be served now. The names
+    /// that the new main did not ask for are released here; the updates that this causes come back (#265).
+    fn ready(&mut self) -> Vec<(u64, Update)> {
+        Vec::new()
+    }
 }
 
 /// The backend of a run without a bus: every call is `Disconnected` (ADR 0102, point 6), and no watch is made.
@@ -172,6 +196,30 @@ impl Calls {
     /// Ends the watch `id` on the backend (see `Backend::unwatch`).
     pub fn unwatch(&mut self, id: u64) {
         self.backend.unwatch(id);
+    }
+
+    /// Asks the backend for the name `name`; the updates it causes come back (see `Backend::own`).
+    pub fn own(&mut self, name: &str) -> Vec<(u64, Update)> {
+        self.backend.own(name)
+    }
+
+    /// Sends the answer of the call `token` (see `Backend::reply`).
+    pub fn reply(&mut self, token: u64, reply: Reply) {
+        self.backend.reply(token, reply);
+    }
+
+    /// Sends a signal of a served object (see `Backend::emit`).
+    pub fn emit(&mut self, path: &str, interface: &str, name: &str, args: &[Value]) {
+        self.backend.emit(path, interface, name, args);
+    }
+
+    /// Whether the shell owns the name `name` now (see `Backend::owns_name`).
+    pub fn owns_name(&self, name: &str) -> bool {
+        self.backend.owns_name(name)
+    }
+    /// Main has returned; the updates that it causes come back (see `Backend::ready`).
+    pub fn ready(&mut self) -> Vec<(u64, Update)> {
+        self.backend.ready()
     }
 
     /// The updates that a scripted event of the fake causes (see `Backend::happen`).

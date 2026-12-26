@@ -1189,7 +1189,7 @@ fn fake_options(
                 })?;
                 let parsed = kachel_ir::parse_fake_dbus(&text)
                     .map_err(|message| Box::new(driver_error("E0513", message, file)))?;
-                dbus = Some(FakeDbus { file: parsed, log: None, recorded: Vec::new() });
+                dbus = Some(FakeDbus { file: parsed, log: None, recorded: Vec::new(), names: Default::default() });
                 dbus_file = Some(file);
             }
             "fs" => {

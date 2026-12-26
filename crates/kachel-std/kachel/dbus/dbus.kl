@@ -199,3 +199,103 @@ pub fn as_fields(value: Value): Option[[Value]]
     other => None
   end
 end
+
+--- Serving: the shell answers the calls of other programs on the session bus, as an object with interfaces (ADR 0102,
+--- #265). A call goes to a handler of the program, which runs in the order the calls arrive.
+
+--- A call that another program makes to a served object: who sent it (the unique name, such as `:1.5`) and its
+--- arguments.
+pub type Call = {sender: string, args: [Value]}
+
+--- A method of a served interface: its name, the name and the D-Bus type of each argument (`takes`) and of each value
+--- of the answer (`gives`), and the handler. The handler gets the call, and returns the values of the answer or an
+--- `Error`; it runs as a handler of the program, so it may write state and make actions.
+pub type Method = {name: string, takes: [(string, string)], gives: [(string, string)],
+                   handle: fn(Call) -> Result[[Value], Error]}
+
+--- A property of a served interface: its name and its value. Its D-Bus type is the one of the value. Other programs
+--- read it and cannot set it (`PropertyReadOnly`); the program sets it with `set_property`.
+pub type Property = {name: string, value: Value}
+
+--- A signal of a served interface: its name and the name and the D-Bus type of each argument. `emit` sends it.
+pub type SignalKind = {name: string, args: [(string, string)]}
+
+--- A D-Bus interface that the shell serves: its name, its methods, its properties and its signals.
+pub type Interface = {name: string, methods: [Method], properties: [Property], signals: [SignalKind]}
+
+--- An action: asks the session bus for the well-known name `name`. The shell takes the name when it is free, and waits
+--- for it otherwise (a warning, W0022). A name that is not valid, or no bus, is a warning (W0021). The name is kept
+--- until the program ends, and the run stays alive while it is owned. Call it in main. Not allowed in a binding or
+--- `derived` value (E0510).
+pub fn own(name: string): ()
+  own_raw(name)
+end
+
+--- A source: whether this shell owns the well-known name `name` now. False until the name is owned.
+pub fn owns(name: string): bool
+  owns_raw(name)
+end
+
+--- An action: serves `interface` at the object `path`, so that other programs can call its methods, read its properties
+--- and receive its signals. A served interface of the same name at the path is replaced. The object is refused with a
+--- warning (W0021) when a name, the path or a type is not valid, or when there is no bus; then what was served before
+--- stays. Call it in main, as `own`. Not allowed in a binding or `derived` value (E0510).
+pub fn serve(path: string, interface: Interface): ()
+  serve_raw(path, interface.name)
+  for m in interface.methods do
+    serve_method_raw(m.name, names_of(m.takes, 0, []), sigs_of(m.takes, 0, []), names_of(m.gives, 0, []),
+                     sigs_of(m.gives, 0, []), method_handler(m.handle))
+  end
+  for p in interface.properties do
+    serve_property_raw(p.name, p.value)
+  end
+  for s in interface.signals do
+    serve_signal_raw(s.name, names_of(s.args, 0, []), sigs_of(s.args, 0, []))
+  end
+  serve_end_raw()
+end
+
+--- An action: sets the property `name` of the served interface `interface` at `path` to `value`, which has the D-Bus
+--- type of the property. An equal value changes nothing; a new one is kept, and `PropertiesChanged` is sent. Not
+--- allowed in a binding or `derived` value (E0510).
+pub fn set_property(path: string, interface: string, name: string, value: Value): ()
+  set_property_raw(path, interface, name, value)
+end
+
+--- An action: sends the signal `name` of the served interface `interface` at `path`, with the arguments `args`. The
+--- signal must be declared by the interface, and the arguments must have its D-Bus types. Not allowed in a binding or
+--- `derived` value (E0510).
+pub fn emit(path: string, interface: string, name: string, args: [Value]): ()
+  emit_raw(path, interface, name, args)
+end
+
+--- The names of a list of (name, type) pairs, from `i` on, appended to `acc`.
+fn names_of(pairs: [(string, string)], i: int, acc: [string]): [string]
+  if i >= len(pairs) then
+    acc
+  else
+    let (name, sig) = pairs[i]
+    names_of(pairs, i + 1, append(acc, name))
+  end
+end
+
+--- The D-Bus types of a list of (name, type) pairs, from `i` on, appended to `acc`.
+fn sigs_of(pairs: [(string, string)], i: int, acc: [string]): [string]
+  if i >= len(pairs) then
+    acc
+  else
+    let (name, sig) = pairs[i]
+    sigs_of(pairs, i + 1, append(acc, sig))
+  end
+end
+
+--- The handler that `serve_method_raw` calls: the call's sender and arguments go to the method, and its answer becomes
+--- the error name (empty for none), its message and its values. An error with no name is `Failed`.
+fn method_handler(handle: fn(Call) -> Result[[Value], Error]): fn(string, [Value]) -> (string, string, [Value])
+  fn(sender, args)
+    match handle({sender, args})
+      Ok(values) => ("", "", values)
+      Err(e) => (if e.name == "" then "org.freedesktop.DBus.Error.Failed" else e.name end, e.message, [])
+    end
+  end
+end
