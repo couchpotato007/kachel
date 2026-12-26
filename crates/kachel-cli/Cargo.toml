@@ -19,6 +19,8 @@ kachel-syntax = { path = "../kachel-syntax" }
 kachel-ui = { path = "../kachel-ui" }
 kachel-wayland = { path = "../kachel-wayland" }
 serde = { version = "1", features = ["derive"] }
+# The XML of `kachel dbus` (ADR 0102, #264): the description of an interface, with DTDs and nothing fetched.
+roxmltree = "0.21"
 serde_json = { version = "1", features = ["preserve_order"] }
 libc = "0.2"
 clap = { version = "4", default-features = false, features = ["std", "derive", "help", "usage", "error-context", "suggestions"] }

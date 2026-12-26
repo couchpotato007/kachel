@@ -241,7 +241,10 @@ The fix of a lost letter in a window, panel or popup: the answer of a field take
 ADR 0102, "Built (#262)"; `tests/dbus.rs` on a private bus; guide `dbus`).
 #263 done (properties, names and signals as sources and handlers, on the fake and on the real bus: the protocol in
 `dbus/follow.rs`, the I/O in `dbus/real.rs`; a run hands on its output before it waits; ADR 0102, "Built (#263)"; `tests/dbus.rs`
-on a private bus; guide `dbus`). Next: #264.
+on a private bus; guide `dbus`).
+#264 built (`kachel dbus`: a checked-in package from introspection XML, a file or a service; codes E0044 and E0045; the goldens
+`tests/golden/dbus/`, `run/dbus_generated` with MPRIS, notifications, StatusNotifierItem and dbusmenu; ADR 0102, "Built (#264)").
+Next: #265.
 
 ## M1 and M2 done
 M2 "First bar" (spec issue #16, tickets #17–#32) is done and merged into `main` (PR #33, integration branch `m2-first-bar`;

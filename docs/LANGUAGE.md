@@ -17,7 +17,7 @@ Each takes `--json`. The guides explain concepts across packages:
 - `styles`: the properties, paints and modifiers of the elements. `theming`: a theme package. `monitors`: arranging them, files for niri.
 - `motion`: values that glide (`~`), the frame clock and stepping through animations.
 - `surfaces`: bars and backgrounds on the outputs of a shell, and `--headless`.
-- `services`: `std/json`, `std/re`, `std/time`, `std/proc`, `std/fs` and `kachel/niri`. `dbus`: calls, properties, names and signals of `kachel/dbus`.
+- `services`: `std/json`, `std/re`, `std/time`, `std/proc`, `std/fs` and `kachel/niri`. `dbus`: calls, properties, names and signals of `kachel/dbus`, and `kachel dbus`, which makes a package from an interface.
 - `inspector`: `kachel inspect`, the requests of a running shell.
 - `tools`: `kachel render`, `kachel dump`, `kachel query`, `kachel bench` and hot reload.
 - `vectors`: `Vec2`, `Vec3` and `Vec4`: making, components, swizzles and operators.

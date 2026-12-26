@@ -148,3 +148,37 @@ the connection and the address it tried. The sources of that bus are `None`, or 
 
 `kachel render` and `kachel test` never connect unless they get `--real dbus`. A run that keeps a source or a match open
 waits for it, as it waits for a followed file, and its output is written before it waits.
+
+## Making a package from an interface (`kachel dbus`)
+
+`kachel dbus FILE.xml` reads the XML description of one interface (the introspection data of a service) and prints a Kachel
+package; `--out FILE.kl` writes it instead, over an old one. `kachel dbus --service NAME --path PATH` asks the service on the
+session bus for its description, and `--system` asks the system bus. A file with more than one interface needs `--interface NAME`;
+the standard `org.freedesktop.DBus.*` interfaces are left out. The package is meant to be checked in: make it again when the
+interface changes, and do not edit it.
+
+The package has `pub type Object = {bus, service, path}`, and then:
+
+- a function per method, an action: `name(object, args..., callback)`, where `callback` gets `Ok(values)` or `Err(error)`;
+- a function per readable property, a source: `name(object)` is `Option[T]`, as `property` is;
+- a setter per writable property: `set_name(object, value, callback)`;
+- a function per signal, an action that lasts until the program ends: `on_name(object, f)`, with `f` called with each signal.
+
+An empty `service` or `path` in the `Object` matches any, as in `on_signal`. `kachel check` of a project that uses the package
+needs no bus.
+
+The types are: `b` `bool`; the integer types `int`; `d` `float`; `s`, `o` and `g` `string`; `ay` `Bytes`; `aX` a list of X; a
+struct a tuple of its fields (a struct of one field is that field); `v`, `h`, a dict, and a type deeper than 8 levels `dbus.Value`.
+Several out-arguments are a tuple, none is `()`. The values go out with their exact D-Bus types.
+
+The names are snake case: `CanGoNext` is `can_go_next`, `HTTPUrl` is `http_url`. A name that is a keyword, a built-in or taken
+gets a suffix (`_method`, `_property`, `_setter`, `_signal`, or `_arg` for an argument), and then a number from 2 if that is taken
+as well. Every function has its D-Bus name in its doc comment.
+
+```
+kachel dbus org.mpris.MediaPlayer2.Player.xml --out mpris_player/mpris_player.kl
+```
+
+The errors: E0044 when the XML is not well formed, or a name or a type is not allowed (the place is given); E0010 when the
+interface is missing or there are several (the list is given); E0045 when the service gives no description (the D-Bus error is
+given).

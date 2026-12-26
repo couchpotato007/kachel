@@ -165,11 +165,32 @@ async fn serve(connection: Connection, log: PathBuf) {
                     });
                 });
             }
+            // The description of the object of the test; another object has none (an error, not a silence).
+            "Introspect" => {
+                if header.path().map(|p| p.as_str()) == Some(PATH) {
+                    connection.reply(&header, &INTROSPECTION).await.expect("the answer is sent");
+                } else {
+                    connection
+                        .reply_error(&header, "org.freedesktop.DBus.Error.UnknownMethod", &"no description here")
+                        .await
+                        .expect("the error is sent");
+                }
+            }
             // A method that never answers: the call ends at its limit, or with the bus.
             _ => {}
         }
     }
 }
+
+/// The description that the service answers to `Introspect` on its object (`kachel dbus --service`, #264).
+const INTROSPECTION: &str = r#"<node>
+  <interface name="org.example.Iface">
+    <method name="Echo">
+      <arg name="text" type="s" direction="in"/>
+      <arg type="s" direction="out"/>
+    </method>
+  </interface>
+</node>"#;
 
 /// The values the service answers to `Fixed`, typed by the service itself: each one is read back by kachel. The
 /// descriptor is a file of the test, which the bus passes on.
@@ -601,9 +622,33 @@ fn unique_names(client: &Connection) -> usize {
     })
 }
 
+/// A `kachel` that a test started. It ends with the test, also when an assertion of the test fails.
+struct Running(Child);
+
+impl std::ops::Deref for Running {
+    type Target = Child;
+
+    fn deref(&self) -> &Child {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for Running {
+    fn deref_mut(&mut self) -> &mut Child {
+        &mut self.0
+    }
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
 /// Starts `kachel run` with `args` on the program of `dir` with the stdout piped, and sends its lines to the returned
 /// channel as they come.
-fn run_streaming(dir: &Path, bus: &str, args: &[&str]) -> (Child, mpsc::Receiver<String>) {
+fn run_streaming(dir: &Path, bus: &str, args: &[&str]) -> (Running, mpsc::Receiver<String>) {
     let errors = fs::File::create(dir.join("stderr.txt")).expect("the stderr file is made");
     let mut child = common::kachel()
         .args(["run", "--real", "dbus"])
@@ -624,7 +669,7 @@ fn run_streaming(dir: &Path, bus: &str, args: &[&str]) -> (Child, mpsc::Receiver
             }
         }
     });
-    (child, lines)
+    (Running(child), lines)
 }
 
 /// The line that starts with `prefix`, from `lines`, for at most 2 s on the real clock.
@@ -1296,4 +1341,60 @@ end
         assert!(!errors.contains("panicked"), "{backend}: no panic: {errors}");
         quit(&client, SERVICE, service);
     }
+}
+
+/// `kachel dbus --service` asks the service on the bus for its description and makes the package from it (#264).
+#[test]
+fn kachel_dbus_makes_a_package_from_the_description_of_a_service() {
+    let bus = PrivateBus::start();
+    start_service(&bus, scratch_log("introspect_ok"));
+    let output = common::kachel()
+        .args(["dbus", "--service", SERVICE, "--path", PATH])
+        .env("DBUS_SESSION_BUS_ADDRESS", &bus.address)
+        .output()
+        .expect("kachel runs");
+    let text = String::from_utf8_lossy(&output.stdout).to_string();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert!(
+        text.contains("pub fn echo(object: Object, text: string, callback: fn(Result[string, dbus.Error]) -> ()): ()"),
+        "{text}"
+    );
+    assert!(text.contains("\"org.example.Iface\""), "{text}");
+}
+
+/// A service that is not on the bus, an object with no description, and no bus at all are E0045, each with the D-Bus
+/// error of its answer (#264).
+#[test]
+fn kachel_dbus_gives_e0045_when_there_is_no_description() {
+    let bus = PrivateBus::start();
+    start_service(&bus, scratch_log("introspect_none"));
+    let absent = common::kachel()
+        .args(["dbus", "--service", "org.example.Absent", "--path", PATH])
+        .env("DBUS_SESSION_BUS_ADDRESS", &bus.address)
+        .output()
+        .expect("kachel runs");
+    assert_eq!(absent.status.code(), Some(1));
+    let text = String::from_utf8_lossy(&absent.stdout).to_string();
+    assert!(text.contains("E0045") && text.contains("org.freedesktop.DBus.Error.ServiceUnknown"), "{text}");
+
+    let plain = common::kachel()
+        .args(["dbus", "--service", SERVICE, "--path", "/org/example/Plain"])
+        .env("DBUS_SESSION_BUS_ADDRESS", &bus.address)
+        .output()
+        .expect("kachel runs");
+    let text = String::from_utf8_lossy(&plain.stdout).to_string();
+    assert!(text.contains("E0045") && text.contains("UnknownMethod") && text.contains("no description here"), "{text}");
+
+    let none = common::kachel().args(["dbus", "--service", SERVICE, "--path", PATH]).output().expect("kachel runs");
+    assert_eq!(none.status.code(), Some(1));
+    let text = String::from_utf8_lossy(&none.stdout).to_string();
+    assert!(text.contains("E0045") && text.contains("org.freedesktop.DBus.Error.Disconnected"), "{text}");
+}
+
+/// The log of a test's service: a file of its own in the test's target directory.
+fn scratch_log(name: &str) -> PathBuf {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("dbus_{name}"));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).expect("the directory is made");
+    dir.join("calls.log")
 }
