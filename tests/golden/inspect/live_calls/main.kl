@@ -1,0 +1,152 @@
+import "kachel/shell"
+import "std/time"
+
+-- Live calls and component bodies (ADR 0108, #276): a call that returns an element follows the state that its arguments
+-- read, wherever it is written; an `if` or `match` that is a component's body is a region, and so is a call there. Each
+-- section is one row of `Sections`, with an id on its row, so that a check names the row it belongs to. The surface
+-- root is `Frame`, whose body is an `if` on `wide`.
+type Item = {id: int, title: string, pic: Option[string]}
+
+state items: [Item] = [{id = 1, title = "old", pic = Some("old")}]
+state one: Item = {id = 1, title = "old", pic = Some("old")}
+state flag: bool = false
+state wide: bool = false
+state picks: int = 0
+
+-- A plain function that returns an element: its element is made by the call, and reads its argument.
+fn face(i: Item): Element
+  Text { text = "face {i.title}" }
+end
+
+-- A component with its own state: its count is kept while its arguments are equal (ADR 0108, point 1).
+component Tally({label})
+  state n = 0
+  Text { id = "tally", text = "{label} {n}", on_click = fn() n += 1 end }
+end
+
+-- A plain function that makes a component with its own state from its argument.
+fn tally(label: string): Element
+  Tally { label = label }
+end
+
+component Padded({label})
+  state n = 0
+  Text { id = "pad_count", text = "{label} {n}", on_click = fn() n += 1 end }
+end
+
+-- A function that takes an element and wraps it in a padded Row.
+fn pad(e: Element): Element
+  Row { padding = 2px, e }
+end
+
+-- A function with a function literal argument: the literal runs when the text is clicked.
+fn button(label: string, on: fn() -> ()): Element
+  Text { id = "press", text = label, on_click = on }
+end
+
+-- A generic function: the argument's type is given by each use.
+fn show(v): Element
+  Text { text = "gen {v}" }
+end
+
+-- The body is an `if`: a region of the component (point 3).
+component Badge({n}: {n: Item})
+  if n.title == "old" then Text { text = "badge old" } else Text { text = "badge new" } end
+end
+
+-- The body is a `match`, and an arm is a nested `if`.
+component Pic({n}: {n: Item})
+  match n.pic
+    Some(p) => if n.title == "old" then Text { text = "pic old {p}" } else Text { text = "pic new {p}" } end
+    None => Text { text = "pic none" }
+  end
+end
+
+-- A `let` before the last expression, which is the `if`. The `let` binds a constant: a plain `let` of a prop is read
+-- once when the component is made, so the `if` reads the prop itself.
+component Stamp({n}: {n: Item})
+  let t = "let"
+  if n.title == "old" then Text { text = "{t} old" } else Text { text = "{t} new" } end
+end
+
+-- The whole body is a call.
+component Whole({n}: {n: Item})
+  face(n)
+end
+
+-- A `return` that is the last expression of a component's `if` branch gives the branch's element (ADR 0108).
+component Ret({n}: {n: Item})
+  if n.title == "old" then
+    return Text { text = "ret old" }
+  else
+    Text { text = "ret new" }
+  end
+end
+
+-- An early `return` in a branch, before the branch's last expression: the `if` is a statement, the last expression
+-- follows it.
+component Early({n}: {n: Item})
+  if n.title == "old" then
+    if n.id == 1 then return Text { text = "early old" } end
+    Text { text = "late old" }
+  else
+    Text { text = "other" }
+  end
+end
+
+component Sections()
+  Column {
+    -- A call as a child of a component.
+    Row { id = "call", face(one) },
+    -- A call in an `if` child.
+    Row { id = "call_if", if flag then face(one) else Text { text = "no" } end },
+    -- A call in a `match` child.
+    Row { id = "call_match", match one.id
+      1 => face(one)
+      _ => Text { text = "other" }
+    end },
+    -- A call in a keyed `for` child.
+    Row { id = "call_for", for n in items key n.id do face(n), end },
+    -- Component bodies: an `if`, a `match` with a nested `if`, a `let` before an `if`, and a call.
+    Row { id = "badge", Badge { n = one } },
+    Row { id = "pic", Pic { n = one } },
+    Row { id = "let", Stamp { n = one } },
+    Row { id = "whole", Whole { n = one } },
+    -- A component with own state inside a called function: kept while `one.title` is equal.
+    Row { id = "tally_row", tally(one.title) },
+    -- An element argument: its text follows, and its component keeps its state.
+    Row { id = "padded_text", pad(Text { id = "pad_text", text = "pad {one.title}" }) },
+    Row { id = "padded", pad(Padded { label = one.title }) },
+    -- A function literal argument that writes state when it is clicked.
+    Row { id = "press_row", button(one.title, fn() picks = picks + 1 end) },
+    Text { id = "picks", text = "picks {picks}" },
+    -- A `return` in a branch of a component body, and an early `return` before the last expression of one.
+    Row { id = "ret", Ret { n = one } },
+    Row { id = "ret_early", Early { n = one } },
+    -- A generic function, at two types.
+    Row { id = "generic", show(one.id), show(one.title) },
+  }
+end
+
+-- The body is an `if` on `wide`: the surface root. A branch change makes the sections anew.
+component Frame({output})
+  if wide then
+    Row { Text { id = "mode", text = "wide" }, Sections {} }
+  else
+    Row { Text { id = "mode", text = "narrow" }, Sections {} }
+  end
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 60px}, Frame {output = "HEADLESS-1"})
+  time.after(100ms, fn()
+    flag = true
+  end)
+  time.after(400ms, fn()
+    items = [{id = 1, title = "new", pic = Some("new")}]
+    one = {id = 1, title = "new", pic = Some("new")}
+  end)
+  time.after(700ms, fn()
+    wide = true
+  end)
+end

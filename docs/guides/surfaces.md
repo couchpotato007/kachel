@@ -514,3 +514,31 @@ reference; `kachel check examples/xp` is clean.
 The paper shell `examples/paper` (a strip of paper per output, a calendar and a window list as notes) is the reference for
 shaders written in Kachel: the notes are popups whose effect has a `margin`, unfold with `starting` and tear with `exiting`.
 Reference: `kachel doc kachel/shell`.
+
+## What follows its state
+
+A component is an element with its own `state`. What it shows follows what it reads, and so does control flow that is
+written where an element is (ADR 0108):
+
+- An `if` or `match` child is a region: the branch taken follows the values it reads.
+- A call of a function that returns an element is a region as well, as a child or as the body of a component. It is made
+  again when one of its arguments changes; the arguments that are elements or function literals are not compared. The
+  components in it keep their state while their arguments are equal.
+- The body of a component that is an `if` or `match` is a region, and so is the last expression of each of its branches.
+- Still made once: an element bound with `let`, and a plain `let` of a prop or of state: its value is read when the
+  component is made. Read the prop in the `if` instead, as in the example, or bind a `derived` value, which follows
+  what it reads.
+
+```lua
+fn face(i: Item): Element
+  Text { text = "face {i.title}" }
+end
+
+component Badge({n}: {n: Item})
+  if n.title == "old" then Text { text = "old" } else Text { text = "new" } end
+end
+
+component Bar()
+  Row { face(one), Badge { n = one } }
+end
+```
