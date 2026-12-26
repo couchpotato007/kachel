@@ -573,7 +573,9 @@ ADR 0102 to 0106, with the details in each; spec issue #259.
   token to the program; `shell.activation_token` gives that token to a click's handler, and niri 26.04 accepts it (ADR 0103, "The check").
 - **Media (ADR 0104).** `kachel/media` lists the players and names the current one, with values, actions and the cover.
 - **Tray (ADR 0105).** `kachel/tray` gives the items and their menus as data.
-- **Icons (ADR 0106).** `kachel/icons` finds the file of an icon name; `Image` also takes pixels that a service received.
+- **Icons (ADR 0106).** `kachel/icons` finds the file of an icon name by the freedesktop rules, in the theme of the GTK
+  settings; `set_theme` and `find_in` as the guide `icons` says. Built in #266 (ADR 0106, "Built (#266)"). `Image` also
+  takes pixels that a service received: not built yet.
 - The services are written in Kachel where possible and contain nothing that is seen (ADR 0089). `examples/bar` shows it.
 - **Acceptance.** Tickets are accepted in the container: by goldens with fakes, against a private bus, and in a niri that runs nested in a
   headless sway. The user checks once, at the end, what needs a real GPU and real programs.

@@ -22,6 +22,7 @@ pub enum Native {
     Niri(NiriOp),
     Shell(ShellOp),
     Dbus(DbusOp),
+    Icons(IconsOp),
 }
 
 impl Native {
@@ -131,6 +132,17 @@ pub enum DbusOp {
     SetProperty,
     /// `emit_raw(path, interface, name, args)`: an action that sends a signal of a served object (#265).
     Emit,
+}
+
+/// The operations of `kachel/icons` (ADR 0106). Both are plain functions: the lookup keeps its cache in the runtime.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum IconsOp {
+    /// `find_raw(dir, theme, name, size, scale): (bool, string)`: the file of the icon, if found; `dir` is searched
+    /// first when it is not empty.
+    Find,
+    /// `may_read_settings_raw(): bool`: whether the settings of the user may be read: not in a headless run unless
+    /// `KACHEL_ICON_DIRS` is set.
+    MaySettings,
 }
 
 /// The operations of `std/fs` (ADR 0093). The Kachel functions of the package give them their public types.
@@ -431,6 +443,7 @@ pub const PACKAGES: &[StdPackage] = &[
     StdPackage { path: "kachel/material", files: &[("material.kl", include_str!("../kachel/material/material.kl"))] },
     StdPackage { path: "kachel/shell", files: &[("shell.kl", include_str!("../kachel/shell/shell.kl"))] },
     StdPackage { path: "kachel/dbus", files: &[("dbus.kl", include_str!("../kachel/dbus/dbus.kl"))] },
+    StdPackage { path: "kachel/icons", files: &[("icons.kl", include_str!("../kachel/icons/icons.kl"))] },
     StdPackage { path: PALETTE_PATH, files: &[("palette.kl", include_str!("../kachel/palette/palette.kl"))] },
 ];
 
@@ -475,6 +488,22 @@ pub const INTRINSICS: &[Intrinsic] = &[
         native: Native::Fs(FsOp::Dir),
         public: false,
         doc: "A directory of the user: state 0, config 1, cache 2, home 3.",
+    },
+    Intrinsic {
+        package: "kachel/icons",
+        name: "find_raw",
+        signature: "fn(string, string, string, int, float) -> (bool, string)",
+        native: Native::Icons(IconsOp::Find),
+        public: false,
+        doc: "The file of the icon `name` at `size` pixels on an output of scale `scale` in `theme`: whether it is found, and its path or the empty text. `dir` is searched first if not empty.",
+    },
+    Intrinsic {
+        package: "kachel/icons",
+        name: "may_read_settings_raw",
+        signature: "fn() -> bool",
+        native: Native::Icons(IconsOp::MaySettings),
+        public: false,
+        doc: "Whether the settings of the user may be read: not in a headless run without `KACHEL_ICON_DIRS`.",
     },
     Intrinsic {
         package: "kachel/dbus",

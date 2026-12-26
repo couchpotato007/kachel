@@ -246,7 +246,11 @@ on a private bus; guide `dbus`).
 `tests/golden/dbus/`, `run/dbus_generated` with MPRIS, notifications, StatusNotifierItem and dbusmenu; ADR 0102, "Built (#264)").
 #265 done (served objects: `own`, `serve`, `owns`, and `kachel dbus --serve` for the serving side of a package; replies
 and signals go out in order; the goldens `tests/golden/dbus/serve_*`, `tests/dbus.rs`, `tests/dbus_generated.rs`; ADR
-0102, "Built (#265)"; guide `dbus`, "Serving"). Next: #266.
+0102, "Built (#265)"; guide `dbus`, "Serving").
+#266 built (`kachel/icons`: `find`, `find_in`, `theme` and `set_theme`; the freedesktop lookup is native in
+`kachel-ir/src/icons.rs`; the theme of `gtk-4.0/settings.ini` is read with `fs.watch`; `KACHEL_ICON_DIRS` for headless
+runs; the goldens `inspect/icons` and `inspect/icons_set_theme_binding`; the guide `icons`; ADR 0106, "Built (#266)",
+measured there). Open: pixels as `Image` input (ADR 0106, decision 4). Next: #267.
 
 ## M1 and M2 done
 M2 "First bar" (spec issue #16, tickets #17–#32) is done and merged into `main` (PR #33, integration branch `m2-first-bar`;

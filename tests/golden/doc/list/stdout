@@ -1,4 +1,5 @@
 kachel/dbus      Methods of D-Bus services on the session bus and the system bus: the values of D-Bus, and the calls with their answers.
+kachel/icons     Icons by name: the file of an icon at a size, for example `find("firefox", 24, 1.0)`.
 kachel/material  Material 3 color schemes: the colors of a shell for light and for dark, made from one color or a picture.
 kachel/niri      The niri compositor: outputs, monitors, workspaces, windows, and actions that focus, start programs and change monitors.
 kachel/palette   The Tailwind v3 palette as `Color` constants (ADR 0076).

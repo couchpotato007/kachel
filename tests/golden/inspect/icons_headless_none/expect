@@ -1,0 +1,4 @@
+# The variable is not set, so the settings are not read: the theme is `hicolor`, and no directory is searched, so the
+# icon that the other case finds is none.
+step:tree #theme props.text = "hicolor"
+step:tree #exact props.text = "none"

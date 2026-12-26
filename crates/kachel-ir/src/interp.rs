@@ -1292,6 +1292,7 @@ impl<'a> Machine<'a> {
                 Native::Niri(op) => self.niri_native(*op, words, e.span)?,
                 Native::Shell(op) => self.shell_op(*op, words, e.span)?,
                 Native::Dbus(op) => self.dbus_op(*op, words, e.span)?,
+                Native::Icons(op) => services::icons_op(*op, &words),
             };
             owned
         })

@@ -1,0 +1,8 @@
+[Icon Theme]
+Name=other
+Comment=Test theme of the golden icons case (own files, CC0)
+Directories=24x24/apps
+
+[24x24/apps]
+Size=24
+Type=Fixed

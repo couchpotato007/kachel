@@ -1,0 +1,23 @@
+-- A headless run without `KACHEL_ICON_DIRS` searches no directory and reads no settings (#266, ADR 0106): the theme is
+-- `hicolor`, and an icon that exists in the directories of the other icons case is none here.
+import "kachel/shell"
+import "kachel/icons"
+import "std/option"
+
+fn shown(found: Option[string]): string
+  match found
+    Some(path) => path
+    None => "none"
+  end
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 30px}, Panel {})
+end
+
+component Panel()
+  Column {
+    Text { id = "theme", text = icons.theme() },
+    Text { id = "exact", text = shown(icons.find("exact", 24, 1.0)) },
+  }
+end
