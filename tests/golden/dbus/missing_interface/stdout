@@ -1,0 +1,3 @@
+two.xml:1:1: error[E0010]: there is no interface `org.example.Nope` in the description; the interfaces found are:
+org.example.First
+org.example.Second

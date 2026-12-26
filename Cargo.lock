@@ -1053,6 +1053,7 @@ dependencies = [
  "libc",
  "niri-ipc",
  "png",
+ "roxmltree",
  "serde",
  "serde_json",
  "wayland-client",

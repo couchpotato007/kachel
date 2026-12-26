@@ -148,6 +148,11 @@ Every generation of a hot reload writes to the same file.
 line for the `slide` frames (those that present a panel) and one for `all` frames: count, median, p95 and max of `cpu_us` and
 `wall_us`, and the panel layouts that were `full` and `reused`. The script needs only bash, awk and sed.
 
+## Making a package from an interface (`kachel dbus`)
+
+`kachel dbus FILE.xml` (or `--service NAME --path PATH`) makes the Kachel package of a D-Bus interface, to check in; `--out FILE.kl`
+writes it. The package and its names are in `kachel doc guide dbus`.
+
 ## Command line: help, version, errors, completions
 
 `kachel --help` lists the commands, and `kachel COMMAND --help` lists the arguments of one command with a description; both

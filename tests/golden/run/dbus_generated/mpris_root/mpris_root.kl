@@ -1,0 +1,108 @@
+-- Made by `kachel dbus` from the interface org.mpris.MediaPlayer2. Make it again instead of editing it.
+
+import "kachel/dbus"
+
+--- The interface org.mpris.MediaPlayer2 of D-Bus services.
+
+--- An object that has the interface: its bus, service and path.
+pub type Object = {bus: dbus.Bus, service: string, path: string}
+
+--- An action: calls `Raise` and calls `callback` with the answer. Not allowed in a binding or `derived` value (E0510).
+pub fn raise(object: Object, callback: fn(Result[(), dbus.Error]) -> ()): ()
+  dbus.call(target(object), "Raise", [], fn(r) callback(answer(r, read_out_none)) end)
+end
+
+--- An action: calls `Quit` and calls `callback` with the answer. Not allowed in a binding or `derived` value (E0510).
+pub fn quit(object: Object, callback: fn(Result[(), dbus.Error]) -> ()): ()
+  dbus.call(target(object), "Quit", [], fn(r) callback(answer(r, read_out_none)) end)
+end
+
+--- A source of the property `CanQuit` (`b`); None while there is none.
+pub fn can_quit(object: Object): Option[bool]
+  property_read(dbus.property(target(object), "CanQuit"), dbus.as_bool)
+end
+
+--- A source of the property `Fullscreen` (`b`); None while there is none.
+pub fn fullscreen(object: Object): Option[bool]
+  property_read(dbus.property(target(object), "Fullscreen"), dbus.as_bool)
+end
+
+--- An action: sets the property `Fullscreen` (`b`) and calls `callback` with the answer. Not allowed in a binding or
+--- `derived` value (E0510).
+pub fn set_fullscreen(object: Object, value: bool, callback: fn(Result[(), dbus.Error]) -> ()): ()
+  dbus.call(properties(object), "Set",
+    [dbus.Str("org.mpris.MediaPlayer2"), dbus.Str("Fullscreen"), dbus.Variant(dbus.Bool(value))],
+    fn(r) callback(answer(r, read_out_none)) end)
+end
+
+--- A source of the property `CanSetFullscreen` (`b`); None while there is none.
+pub fn can_set_fullscreen(object: Object): Option[bool]
+  property_read(dbus.property(target(object), "CanSetFullscreen"), dbus.as_bool)
+end
+
+--- A source of the property `CanRaise` (`b`); None while there is none.
+pub fn can_raise(object: Object): Option[bool]
+  property_read(dbus.property(target(object), "CanRaise"), dbus.as_bool)
+end
+
+--- A source of the property `HasTrackList` (`b`); None while there is none.
+pub fn has_track_list(object: Object): Option[bool]
+  property_read(dbus.property(target(object), "HasTrackList"), dbus.as_bool)
+end
+
+--- A source of the property `Identity` (`s`); None while there is none.
+pub fn identity(object: Object): Option[string]
+  property_read(dbus.property(target(object), "Identity"), dbus.as_string)
+end
+
+--- A source of the property `DesktopEntry` (`s`); None while there is none.
+pub fn desktop_entry(object: Object): Option[string]
+  property_read(dbus.property(target(object), "DesktopEntry"), dbus.as_string)
+end
+
+--- A source of the property `SupportedUriSchemes` (`as`); None while there is none.
+pub fn supported_uri_schemes(object: Object): Option[[string]]
+  property_read(dbus.property(target(object), "SupportedUriSchemes"), read_as)
+end
+
+--- A source of the property `SupportedMimeTypes` (`as`); None while there is none.
+pub fn supported_mime_types(object: Object): Option[[string]]
+  property_read(dbus.property(target(object), "SupportedMimeTypes"), read_as)
+end
+
+fn target(object: Object): dbus.Target
+  { bus = object.bus, service = object.service, path = object.path, interface = "org.mpris.MediaPlayer2" }
+end
+
+fn properties(object: Object): dbus.Target
+  { bus = object.bus, service = object.service, path = object.path, interface = "org.freedesktop.DBus.Properties" }
+end
+
+fn inconsistent(): dbus.Error
+  { name = "org.freedesktop.DBus.Error.InconsistentMessage", message = "the answer does not have the described types" }
+end
+
+fn answer(result: Result[[dbus.Value], dbus.Error], read: fn([dbus.Value]) -> Option[a]): Result[a, dbus.Error]
+  match result
+    Ok(values) => match read(values)
+      Some(x) => Ok(x)
+      None => Err(inconsistent())
+    end
+    Err(error) => Err(error)
+  end
+end
+
+fn property_read(value: Option[dbus.Value], read: fn(dbus.Value) -> Option[a]): Option[a]
+  match value
+    Some(v) => read(v)
+    None => None
+  end
+end
+
+fn read_as(value: dbus.Value): Option[[string]]
+  dbus.as_list(value, dbus.as_string)
+end
+
+fn read_out_none(values: [dbus.Value]): Option[()]
+  if len(values) == 0 then Some(()) else None end
+end

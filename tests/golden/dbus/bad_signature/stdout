@@ -1,0 +1,1 @@
+signature.xml:3:5: error[E0044]: the type `a{vs}` of `Table` is not a valid signature

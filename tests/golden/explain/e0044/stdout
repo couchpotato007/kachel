@@ -1,0 +1,16 @@
+E0044: the description of a D-Bus interface is not well formed
+
+`kachel dbus` reads the XML description of one interface, from a file or from a service. The XML must be well formed,
+its root must be `node` (or a single `interface`), and every interface and member needs its name: a name D-Bus does
+not allow (a letter or `_`, then letters, digits and `_`, with dots between the parts of an interface name) is
+refused, and so is a type that is not a valid signature. The message gives the place in the XML (line and column) and
+names the member or the type. The standard `org.freedesktop.DBus.*` interfaces are read like the others; a DTD is
+allowed, and nothing is fetched.
+
+Wrong: a method named `Bad-Name`, which D-Bus does not allow.
+
+    <node><interface name="org.example.A"><method name="Bad-Name"/></interface></node>
+
+Corrected: the name uses letters, digits and `_` only.
+
+    <node><interface name="org.example.A"><method name="BadName"/></interface></node>

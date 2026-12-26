@@ -3193,6 +3193,49 @@ Corrected: run the shell headless.
 ",
     },
     CodeInfo {
+        code: "E0044",
+        title: "the description of a D-Bus interface is not well formed",
+        explain: "\
+E0044: the description of a D-Bus interface is not well formed
+
+`kachel dbus` reads the XML description of one interface, from a file or from a service. The XML must be well formed,
+its root must be `node` (or a single `interface`), and every interface and member needs its name: a name D-Bus does
+not allow (a letter or `_`, then letters, digits and `_`, with dots between the parts of an interface name) is
+refused, and so is a type that is not a valid signature. The message gives the place in the XML (line and column) and
+names the member or the type. The standard `org.freedesktop.DBus.*` interfaces are read like the others; a DTD is
+allowed, and nothing is fetched.
+
+Wrong: a method named `Bad-Name`, which D-Bus does not allow.
+
+    <node><interface name=\"org.example.A\"><method name=\"Bad-Name\"/></interface></node>
+
+Corrected: the name uses letters, digits and `_` only.
+
+    <node><interface name=\"org.example.A\"><method name=\"BadName\"/></interface></node>
+",
+    },
+    CodeInfo {
+        code: "E0045",
+        title: "no description from the service",
+        explain: "\
+E0045: no description from the service
+
+`kachel dbus --service NAME --path PATH` asks the service NAME on the session bus (or on the system bus with
+`--system`) for its introspection data, with `org.freedesktop.DBus.Introspectable.Introspect`. The command fails with
+this code when the bus cannot be reached, the service is not on the bus, the object does not exist, the service does
+not answer within 10 seconds, or it has no introspection data. The message names the D-Bus error of the answer and its
+message. The command starts a service that is activated by the bus, because it was asked to read it.
+
+Wrong: the service `org.example.Missing` is not running.
+
+    kachel dbus --service org.example.Missing --path /org/example
+
+Corrected: the name of a service on the bus, and its object path.
+
+    kachel dbus --service org.freedesktop.Notifications --path /org/freedesktop/Notifications
+",
+    },
+    CodeInfo {
         code: "W0009",
         title: "shell.bar with a height below 1px",
         explain: "\

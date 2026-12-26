@@ -1,0 +1,11 @@
+<node>
+  <interface name="org.example.First">
+    <method name="Ping"/>
+  </interface>
+  <interface name="org.example.Second">
+    <method name="Pong"/>
+  </interface>
+  <interface name="org.freedesktop.DBus.Introspectable">
+    <method name="Introspect"/>
+  </interface>
+</node>

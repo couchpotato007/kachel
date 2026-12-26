@@ -1,0 +1,15 @@
+E0045: no description from the service
+
+`kachel dbus --service NAME --path PATH` asks the service NAME on the session bus (or on the system bus with
+`--system`) for its introspection data, with `org.freedesktop.DBus.Introspectable.Introspect`. The command fails with
+this code when the bus cannot be reached, the service is not on the bus, the object does not exist, the service does
+not answer within 10 seconds, or it has no introspection data. The message names the D-Bus error of the answer and its
+message. The command starts a service that is activated by the bus, because it was asked to read it.
+
+Wrong: the service `org.example.Missing` is not running.
+
+    kachel dbus --service org.example.Missing --path /org/example
+
+Corrected: the name of a service on the bus, and its object path.
+
+    kachel dbus --service org.freedesktop.Notifications --path /org/freedesktop/Notifications

@@ -39,6 +39,7 @@ mod verify_tests;
 use std::rc::Rc;
 
 pub use dbus::fake::{parse_fake_dbus, FakeDbus};
+pub use dbus::real::introspect;
 pub use event::{parse_fake_time, run_program, Clock, DetachedSession, Fake, Runtime, ServiceFakes};
 pub use fs::FakeFs;
 pub use hash::hash_function;

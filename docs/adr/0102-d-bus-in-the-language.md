@@ -80,6 +80,30 @@ A notification service and a tray host must also *answer* calls. Finished servic
   signals by sender, path and name, a bus that ends, a bus that cannot be reached, a service that is not started by a read, a
   released source's match, a reload's matches, and a failed read. The fake has its cases in `tests/golden`.
 
+## Built (#264)
+- **The command** is `kachel dbus FILE.xml [--interface NAME] [--out FILE.kl]` and `kachel dbus --service NAME --path PATH [--system]`
+  (the guide `dbus`). The XML is read by `roxmltree` with DTDs allowed and nothing fetched; an entity bomb is refused (E0044).
+  The root is `node`, or a single `interface`, as some projects publish it.
+  Only this command connects to a bus, with its own connection and a limit of 10 s (`kachel_ir::introspect`); a service that is
+  not there, has no description or does not answer is E0045 with the D-Bus error.
+- **The package** is written by `crates/kachel-cli/src/dbus_gen.rs` as a pure function of the interface: the same XML gives the same bytes, and a
+  checked-in package is compared with the generator by a test. The helpers it needs from the library are `dbus.as_list` and
+  `dbus.as_fields`; the rest is private to the file. A type with a value of its own (`v`, `h`, a dict, a type deeper than 8) is
+  `dbus.Value`.
+- **Names.** A keyword, a built-in of the prelude or a name the file already has takes a suffix, and the private helpers take
+  `_helper` (and a number from 2) when a public name has their name; the public names are taken first, in the order methods,
+  properties and their setters, signals.
+- **Decided by Claude, for review:** a method with several out-arguments returns a tuple; a signal's handler gets its arguments as
+  one tuple when there are several; a method or setter answer is read by one private `read_out_SIG` per distinct out-list (not per
+  distinct type); the generic helpers `answer`, `property_read` and `signal_args` are private to each file.
+- **Tests:** `tests/golden/dbus/` (the generated text of a made-up interface with every type and name problem, and the errors),
+  `tests/golden/run/dbus_generated/` (MPRIS for the player and the root, notifications, StatusNotifierItem and dbusmenu, written by
+  hand; names and types were compared with the published descriptions on 2026-12-26, and packages made from those pass `check`; their packages are checked in and run against a fake), `tests/dbus_generated.rs` (the checked-in
+  packages are what the generator makes, check and format clean), and `tests/dbus.rs` (`--service` on the private bus).
+
+- **Known limit:** items of the tray announce a change with signals of their own (`NewIcon`, `NewTitle`), not with `PropertiesChanged`,
+  so the source of such a property keeps the value that was read. The tray (#271) has to read again on those signals.
+
 ## Alternatives
 - Rust services for the two servers and a general client: the way back if serving turns out too large.
 - The compiler reads the XML at an `import`: a second kind of package, and code that nobody can read.

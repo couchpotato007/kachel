@@ -170,3 +170,32 @@ pub type SignalMatch = {bus: Bus, service: string, path: string, interface: stri
 
 --- A signal: who sent it (the unique name, such as `:1.5`), from which object, and its arguments.
 pub type Signal = {sender: string, path: string, interface: string, name: string, args: [Value]}
+
+--- The items of an array, each read with `read`; None if one item cannot be read. A `Variant` around the array is looked
+--- through. `Bytes` is not an array: read it with `as_bytes`.
+pub fn as_list(value: Value, read: fn(Value) -> Option[a]): Option[[a]]
+  match unwrap(value)
+    Array(_, items) => read_items(items, read, 0, [])
+    other => None
+  end
+end
+
+fn read_items(items: [Value], read: fn(Value) -> Option[a], i: int, acc: [a]): Option[[a]]
+  if i >= len(items) then
+    Some(acc)
+  else
+    match read(items[i])
+      Some(x) => read_items(items, read, i + 1, append(acc, x))
+      None => None
+    end
+  end
+end
+
+--- The fields of a struct, without the `Variant`s around it; `None` for any other value. The fields are read one by one
+--- with the `as_*` functions.
+pub fn as_fields(value: Value): Option[[Value]]
+  match unwrap(value)
+    Struct(fields) => Some(fields)
+    other => None
+  end
+end

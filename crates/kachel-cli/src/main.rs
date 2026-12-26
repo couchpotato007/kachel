@@ -30,6 +30,8 @@ use std::time::Instant;
 
 mod bench;
 mod cli;
+mod dbus_cmd;
+mod dbus_gen;
 mod fmt;
 mod guides;
 mod inspect;
@@ -70,6 +72,7 @@ fn dispatch() -> ExitCode {
         Command::Inspect(args) => inspect::inspect_command(args),
         Command::Mcp(args) => mcp::mcp_command(args),
         Command::Lsp(_) => lsp::lsp_command(),
+        Command::Dbus(args) => dbus_cmd::dbus_command(args),
         Command::Completions(args) => cli::completions(args.shell),
     }
 }

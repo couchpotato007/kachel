@@ -1,0 +1,287 @@
+{
+ "services": {
+  "org.mpris.MediaPlayer2.kachel": {
+   "objects": {
+    "/org/mpris/MediaPlayer2": {
+     "org.mpris.MediaPlayer2": {
+      "properties": {
+       "Identity": {
+        "Str": "Kachel"
+       },
+       "SupportedUriSchemes": {
+        "Array": [
+         "s",
+         [
+          {
+           "Str": "file"
+          },
+          {
+           "Str": "https"
+          }
+         ]
+        ]
+       }
+      },
+      "methods": {
+       "Raise": {
+        "answer": []
+       }
+      }
+     },
+     "org.mpris.MediaPlayer2.Player": {
+      "properties": {
+       "PlaybackStatus": {
+        "Str": "Playing"
+       },
+       "Volume": {
+        "Double": 0.5
+       },
+       "Position": {
+        "Int64": 1000
+       },
+       "CanSeek": {
+        "Bool": true
+       },
+       "Metadata": {
+        "Dict": [
+         "s",
+         "v",
+         [
+          [
+           {
+            "Str": "xesam:title"
+           },
+           {
+            "Variant": {
+             "Str": "Song"
+            }
+           }
+          ]
+         ]
+        ]
+       }
+      },
+      "methods": {
+       "Seek": {
+        "answer": []
+       },
+       "Pause": {
+        "answer": []
+       }
+      }
+     },
+     "org.freedesktop.DBus.Properties": {
+      "methods": {
+       "Set": {
+        "answer": []
+       }
+      }
+     }
+    }
+   }
+  },
+  "org.freedesktop.Notifications": {
+   "objects": {
+    "/org/freedesktop/Notifications": {
+     "org.freedesktop.Notifications": {
+      "methods": {
+       "GetCapabilities": {
+        "answer": [
+         {
+          "Array": [
+           "s",
+           [
+            {
+             "Str": "body"
+            },
+            {
+             "Str": "actions"
+            }
+           ]
+          ]
+         }
+        ]
+       },
+       "Notify": {
+        "answer": [
+         {
+          "UInt32": 7
+         }
+        ]
+       },
+       "GetServerInformation": {
+        "answer": [
+         {
+          "Str": "kachel"
+         },
+         {
+          "Str": "kachel project"
+         },
+         {
+          "Str": "0.1"
+         },
+         {
+          "Str": "1.2"
+         }
+        ]
+       }
+      }
+     }
+    }
+   }
+  },
+  "org.kde.StatusNotifierItem.kachel": {
+   "objects": {
+    "/StatusNotifierItem": {
+     "org.kde.StatusNotifierItem": {
+      "properties": {
+       "ToolTip": {
+        "Struct": [
+         {
+          "Str": "dialog"
+         },
+         {
+          "Array": [
+           "(iiay)",
+           []
+          ]
+         },
+         {
+          "Str": "Title"
+         },
+         {
+          "Str": "Text"
+         }
+        ]
+       },
+       "IconPixmap": {
+        "Array": [
+         "(iiay)",
+         [
+          {
+           "Struct": [
+            {
+             "Int32": 16
+            },
+            {
+             "Int32": 16
+            },
+            {
+             "Bytes": "AAAA"
+            }
+           ]
+          }
+         ]
+        ]
+       }
+      },
+      "methods": {
+       "Activate": {
+        "answer": []
+       }
+      }
+     }
+    }
+   }
+  },
+  "com.canonical.dbusmenu": {
+   "objects": {
+    "/MenuBar": {
+     "com.canonical.dbusmenu": {
+      "properties": {
+       "Version": {
+        "UInt32": 3
+       }
+      },
+      "methods": {
+       "GetLayout": {
+        "answer": [
+         {
+          "UInt32": 3
+         },
+         {
+          "Struct": [
+           {
+            "Int32": 0
+           },
+           {
+            "Dict": [
+             "s",
+             "v",
+             [
+              [
+               {
+                "Str": "label"
+               },
+               {
+                "Variant": {
+                 "Str": "File"
+                }
+               }
+              ]
+             ]
+            ]
+           },
+           {
+            "Array": [
+             "v",
+             [
+              {
+               "Variant": {
+                "Int32": 1
+               }
+              }
+             ]
+            ]
+           }
+          ]
+         }
+        ]
+       },
+       "AboutToShow": {
+        "answer": [
+         {
+          "Str": "no"
+         }
+        ]
+       }
+      }
+     }
+    }
+   }
+  }
+ },
+ "events": [
+  {
+   "after_ms": 40,
+   "signal": {
+    "service": "org.mpris.MediaPlayer2.kachel",
+    "path": "/org/mpris/MediaPlayer2",
+    "interface": "org.mpris.MediaPlayer2.Player",
+    "name": "Seeked",
+    "args": [
+     {
+      "Int64": 1500
+     }
+    ]
+   }
+  },
+  {
+   "after_ms": 60,
+   "signal": {
+    "service": "org.freedesktop.Notifications",
+    "path": "/org/freedesktop/Notifications",
+    "interface": "org.freedesktop.Notifications",
+    "name": "NotificationClosed",
+    "args": [
+     {
+      "UInt32": 7
+     },
+     {
+      "UInt32": 2
+     }
+    ]
+   }
+  }
+ ]
+}

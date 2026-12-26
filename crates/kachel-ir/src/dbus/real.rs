@@ -668,6 +668,36 @@ fn dict_of(dict: &Dict<'_, '_>) -> Result<Value, String> {
     Ok(Value::Dict(key, value, entries))
 }
 
+/// Asks `service` for its introspection XML at `path` on the session bus, or on the system bus with `system`. It has its
+/// own connection and waits at most 10 s. A bus that cannot be reached is `Disconnected` with the address it tried; the
+/// service's own errors are the D-Bus errors of its answer. This is an explicit request of `kachel dbus`, so an
+/// activatable service may start.
+pub fn introspect(system: bool, service: &str, path: &str) -> Result<String, Reply> {
+    let bus = usize::from(system);
+    let (service, path) = (service.to_string(), path.to_string());
+    let (sender, receiver) = std::sync::mpsc::channel();
+    thread::spawn(move || {
+        let answer = zbus::block_on(introspect_on(bus, &service, &path));
+        let _ = sender.send(answer);
+    });
+    match receiver.recv_timeout(std::time::Duration::from_secs(10)) {
+        Ok(answer) => answer,
+        Err(_) => Err(Reply::error(super::NO_REPLY, "the service did not answer within 10 s")),
+    }
+}
+
+async fn introspect_on(bus: usize, service: &str, path: &str) -> Result<String, Reply> {
+    let connection = connect(bus).await.map_err(|message| Reply::error(DISCONNECTED, &message))?;
+    let reply = connection
+        .call_method(Some(service), path, Some("org.freedesktop.DBus.Introspectable"), "Introspect", &())
+        .await
+        .map_err(error_reply)?;
+    reply
+        .body()
+        .deserialize::<String>()
+        .map_err(|e| Reply::error(INCONSISTENT_MESSAGE, &format!("the answer is not a text: {e}")))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
