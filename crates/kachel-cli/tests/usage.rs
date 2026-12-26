@@ -66,7 +66,7 @@ const COMMANDS: &[(&str, &[&str])] = &[
     ("doc", &["--json", "guides", "guide", "NAME"]),
     ("inspect", &["--socket", "--pid", "--out", "--json", "METHOD"]),
     ("mcp", &["--attach", "--socket", "--headless", "--backend", "--fake", "--fake-log", "--no-reload"]),
-    ("dbus", &["--json", "--interface", "--service", "--path", "--system", "--out", "FILE.xml"]),
+    ("dbus", &["--json", "--interface", "--service", "--path", "--system", "--out", "--serve", "FILE.xml"]),
     ("completions", &["bash", "zsh", "fish"]),
 ];
 

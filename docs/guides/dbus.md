@@ -229,7 +229,50 @@ The fake's `"call"` event is a call of another program to the shell: `{"after_ms
 ...}}`, with `interface` and `args` optional and `sender` `:1.100` by default. The shell answers it when it owns
 `service`, and otherwise with `org.freedesktop.DBus.Error.ServiceUnknown`.
 
-<!-- C2: --serve -->
+## Serving an interface from its description (`kachel dbus --serve`)
+
+`kachel dbus --serve FILE.xml` (or `--service NAME --path PATH`, the inputs of "Making a package" below) writes the
+serving side of an interface instead of the client side. It is a file of its own that is checked in, and it has:
+
+- `pub type Handlers`: a field per method, named as the method in snake case (`HTTPUrl` is `http_url`). Each handler
+  gets the sender of the call first, then the arguments, and returns `Ok` with the values of the answer, or
+  `Err(error)`. A method without an answer returns `Ok(())`.
+- `pub type Properties`: the first value of each readable property; a write-only one is left out. It is not there when
+  the interface has no properties, and then `serve` takes no `properties` argument. `Handlers` is left out the same way.
+- `pub fn serve(path, handlers, properties)`: serves the interface at an object path. Call it in `main`, and call
+  `own` for the name yourself.
+- `pub fn set_NAME(path, value)`, per property: sends `PropertiesChanged` with the new value.
+- `pub fn emit_NAME(path, args...)`, per signal: sends the signal.
+
+The doc comment of each field names the D-Bus member and its arguments. Every function is an action, so it is not
+allowed in a binding or a `derived` value (E0510).
+
+The interface `org.example.Counter` has the method `Add` (two `int` in, the sum out), the method `Reset` (no arguments,
+no answer) and the property `Count` (`u`). The program serves it like this:
+
+```
+import "kachel/dbus"
+import "counter"
+
+-- Answers with the sum: `Ok` is the reply of the method.
+fn add(sender: string, a: int, b: int): Result[int, dbus.Error]
+  Ok(a + b)
+end
+
+-- Refuses the call: the caller gets the D-Bus error with this name and the message.
+fn reset(sender: string): Result[(), dbus.Error]
+  Err({name = "org.example.Counter.Locked", message = "reset is locked"})
+end
+
+pub fn main()
+  dbus.own("org.example.Counter")
+  counter.serve("/org/example/Counter", {add = add, reset = reset}, {count = 0})
+end
+```
+
+A caller of `Add` gets the sum; a caller of `Reset` gets `org.example.Counter.Locked`. The standard errors
+(`UnknownMethod`, `InvalidArgs`, `PropertyReadOnly` and the others above) are answered by the shell, and a handler that
+panics gives `Failed`.
 
 ## Fakes and the real bus
 

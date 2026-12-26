@@ -1,14 +1,23 @@
 //! The packages that `kachel dbus` made from the XML descriptions of `tests/golden/run/dbus_generated/xml` are checked in
 //! (#264). Each one is byte for byte what the generator makes now, passes `kachel check` without a diagnostic, and is not
-//! changed by `kachel fmt`. The same XML gives the same bytes on every run.
+//! changed by `kachel fmt`. The same XML gives the same bytes on every run. The serving packages (`--serve`, #265) are
+//! checked the same way, beside the case that serves them (`run/dbus_generated_serve`), and that case's fake log holds
+//! each answer and signal.
 
 #[path = "common/mod.rs"]
 mod common;
 
+use common::{flag, BACKENDS};
+use serde_json::{json, Value};
 use std::fs;
 use std::path::{Path, PathBuf};
 
 const CASE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/golden/run/dbus_generated");
+const SERVE_CASE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/golden/run/dbus_generated_serve");
+
+/// The serving packages: the XML of `xml/` made with `--serve`, and the package name each one is checked in under.
+const SERVING: [(&str, &str); 2] =
+    [("notifications", "notifications_server"), ("status_notifier_watcher", "status_notifier_watcher_server")];
 
 fn xml_files() -> Vec<PathBuf> {
     let mut files: Vec<PathBuf> = fs::read_dir(Path::new(CASE).join("xml"))
@@ -23,7 +32,11 @@ fn xml_files() -> Vec<PathBuf> {
 #[test]
 fn every_checked_in_package_is_what_the_generator_makes_now() {
     let files = xml_files();
-    assert_eq!(files.len(), 5, "the five interfaces: MPRIS (two), notifications, StatusNotifierItem and dbusmenu");
+    assert_eq!(
+        files.len(),
+        6,
+        "the six interfaces: MPRIS (two), notifications, StatusNotifierItem, dbusmenu and the watcher"
+    );
     for xml in files {
         let name = xml.file_stem().expect("a name").to_string_lossy().to_string();
         let output = common::kachel().arg("dbus").arg(&xml).output().expect("kachel runs");
@@ -37,13 +50,25 @@ fn every_checked_in_package_is_what_the_generator_makes_now() {
             xml.display()
         );
     }
+    for (xml, name) in SERVING {
+        let xml = Path::new(CASE).join("xml").join(format!("{xml}.xml"));
+        let output = common::kachel().arg("dbus").arg(&xml).arg("--serve").output().expect("kachel runs");
+        assert!(output.status.success(), "`kachel dbus --serve {name}`: {}", String::from_utf8_lossy(&output.stderr));
+        let package = Path::new(SERVE_CASE).join(name).join(format!("{name}.kl"));
+        let checked_in = fs::read(&package).unwrap_or_else(|e| panic!("{}: {e}", package.display()));
+        assert!(output.stdout == checked_in, "{} is not what `kachel dbus --serve` makes now", package.display());
+    }
 }
 
 #[test]
 fn every_checked_in_package_checks_without_a_diagnostic_and_is_formatted() {
-    for xml in xml_files() {
+    let client = xml_files().into_iter().map(|xml| {
         let name = xml.file_stem().expect("a name").to_string_lossy().to_string();
-        let package = Path::new(CASE).join(&name);
+        Path::new(CASE).join(&name)
+    });
+    let serving = SERVING.iter().map(|(_, name)| Path::new(SERVE_CASE).join(name));
+    for package in client.chain(serving) {
+        let name = package.file_name().expect("a name").to_string_lossy().to_string();
         let check = common::kachel().arg("check").arg(&package).output().expect("kachel runs");
         assert!(
             check.status.success() && check.stdout.is_empty(),
@@ -98,5 +123,78 @@ fn interface_chooses_one_of_several() {
         assert!(output.status.success(), "{text}");
         assert!(text.contains(&format!("from the interface {name}.")), "{text}");
         assert!(!text.contains("org.example.A"), "{text}");
+    }
+}
+
+/// The serve case: the shell owns both names and serves them, and the fake's calls get their answers, which are in the
+/// fake log: one value, several values, none, an error of a handler, a wrong argument (InvalidArgs), a property read
+/// after a change, and the signals with and without an argument. Each backend (ADR 0049).
+#[test]
+fn the_serve_case_answers_each_call_and_sends_each_signal_in_the_fake_log() {
+    for backend in BACKENDS {
+        let log = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("dbus_generated_serve_{backend}.jsonl"));
+        let _ = fs::remove_file(&log);
+        let output = common::kachel()
+            .current_dir(SERVE_CASE)
+            .arg("run")
+            .arg(flag(backend))
+            .args(["--fake", "time=clock.json", "--fake", "dbus=dbus.json", "--fake-log"])
+            .arg(&log)
+            .arg("main.kl")
+            .output()
+            .expect("kachel runs");
+        assert!(output.status.success(), "{backend}: {}", String::from_utf8_lossy(&output.stderr));
+        let lines: Vec<Value> = fs::read_to_string(&log)
+            .expect("the fake log is written")
+            .lines()
+            .map(|line| serde_json::from_str(line).expect("each line of the fake log is JSON"))
+            .collect();
+
+        let replies: Vec<&Value> = lines.iter().filter_map(|line| line.get("DbusReply")).collect();
+        let answers: Vec<String> = replies
+            .iter()
+            .map(|reply| {
+                let method = reply["method"].as_str().expect("a method");
+                match (reply.get("values"), reply.get("error")) {
+                    (Some(values), None) => format!("{method}: {} values", values.as_array().expect("a list").len()),
+                    (None, Some(error)) => format!("{method}: error {}", error["name"].as_str().expect("a name")),
+                    _ => panic!("{backend}: a reply has values or an error, not both or neither: {reply}"),
+                }
+            })
+            .collect();
+        assert_eq!(
+            answers,
+            [
+                "GetCapabilities: 1 values",
+                "GetServerInformation: 4 values",
+                "Notify: 1 values",
+                "CloseNotification: error org.freedesktop.Notifications.Error.NotFound",
+                "CloseNotification: 0 values",
+                "CloseNotification: error org.freedesktop.DBus.Error.InvalidArgs",
+                "RegisterStatusNotifierItem: 0 values",
+                "Get: 1 values",
+                "Get: 1 values",
+            ],
+            "{backend}: the answers in order"
+        );
+        // The property read after the change sees the value that the program set, and the other one its default.
+        let gets: Vec<Value> =
+            replies.iter().filter(|reply| reply["method"] == "Get").map(|reply| reply["values"][0].clone()).collect();
+        assert_eq!(
+            gets,
+            [
+                json!({"Variant": {"Array": ["s", [{"Str": "org.kde.StatusNotifierItem-1"}]]}}),
+                json!({"Variant": {"Bool": false}}),
+            ],
+            "{backend}: the values of the two reads"
+        );
+
+        let emitted: Vec<&str> =
+            lines.iter().filter_map(|line| line.get("DbusEmit")).map(|e| e["name"].as_str().expect("a name")).collect();
+        assert_eq!(
+            emitted,
+            ["PropertiesChanged", "StatusNotifierItemRegistered", "StatusNotifierHostRegistered", "NotificationClosed"],
+            "{backend}: the signals in order"
+        );
     }
 }

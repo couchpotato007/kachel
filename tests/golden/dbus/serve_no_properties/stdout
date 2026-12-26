@@ -7,11 +7,9 @@ import "kachel/dbus"
 --- The handlers of the methods of the interface org.example.NoProperties: each gets the sender of the call first, then
 --- the arguments, and returns the values of the answer, or an error.
 pub type Handlers = {
-  --- The method `Ping`: its arguments are nothing, and its answer is nothing. The handler gets the sender of the call
-  --- first.
+  --- The method `Ping` takes no arguments and answers with no value. The handler gets the sender of the call first.
   ping: fn(string) -> Result[(), dbus.Error],
-  --- The method `Name`: its arguments are nothing, and its answer is `text` (`s`). The handler gets the sender of the
-  --- call first.
+  --- The method `Name` takes no arguments and answers with `text` (`s`). The handler gets the sender of the call first.
   name: fn(string) -> Result[string, dbus.Error]
 }
 

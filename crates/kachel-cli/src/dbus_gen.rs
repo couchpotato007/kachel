@@ -1147,13 +1147,21 @@ fn pairs_text(args: &[&Arg]) -> String {
     format!("[{}]", pairs.join(", "))
 }
 
-/// The words of the arguments of a member, for a doc comment: `` `flag` (`b`), `s` ``, or `nothing`.
+/// The words of the arguments of a member, for a doc comment: `` `flag` (`b`) and an unnamed `s` ``. The caller
+/// says what an empty list is.
 fn describe_args(args: &[&Arg]) -> String {
-    if args.is_empty() {
-        return "nothing".to_string();
+    let parts: Vec<String> = args
+        .iter()
+        .map(|a| match &a.name {
+            Some(name) => format!("`{name}` (`{}`)", a.sig),
+            None => format!("an unnamed `{}`", a.sig),
+        })
+        .collect();
+    match parts.split_last() {
+        None => String::new(),
+        Some((last, [])) => last.clone(),
+        Some((last, rest)) => format!("{} and {last}", rest.join(", ")),
     }
-    let parts: Vec<String> = args.iter().map(|a| format!("`{}` (`{}`)", a.name.as_deref().unwrap_or("unnamed"), a.sig)).collect();
-    parts.join(", ")
 }
 
 /// The record field of one method, and its `dbus.Method` literal: the handler reads the arguments of the call, runs the
@@ -1171,10 +1179,10 @@ fn served_method(gen: &mut Gen, method: &Method, field: &str) -> (String, String
     let doc = member_doc_within(
         &method.doc,
         &[format!(
-            "The method `{}`: its arguments are {}, and its answer is {}. The handler gets the sender of the call first.",
+            "The method `{}` takes {} and answers with {}. The handler gets the sender of the call first.",
             method.name,
-            describe_args(&ins),
-            describe_args(&outs)
+            if ins.is_empty() { "no arguments".to_string() } else { describe_args(&ins) },
+            if outs.is_empty() { "no value".to_string() } else { describe_args(&outs) }
         )],
         method.deprecated,
         &[],
@@ -1189,8 +1197,7 @@ fn served_method(gen: &mut Gen, method: &Method, field: &str) -> (String, String
     let (ok_pattern, values) = if out_sigs.is_empty() {
         ("_".to_string(), String::new())
     } else {
-        let values: Vec<String> =
-            out_sigs.iter().enumerate().map(|(i, s)| gen.argument(s, &format!("o{i}"))).collect();
+        let values: Vec<String> = out_sigs.iter().enumerate().map(|(i, s)| gen.argument(s, &format!("o{i}"))).collect();
         (tuple_value(out_sigs.len(), "o"), values.join(", "))
     };
     let helper = gen.alloc(&format!("handle_{}", snake(&method.name)));
@@ -1242,7 +1249,10 @@ fn serving_items(interface: &Interface) -> Vec<String> {
     for ((property, field), setter) in readable.iter().zip(&property_fields).zip(&setters) {
         let doc = member_doc_within(
             &property.doc,
-            &[format!("The value of the property `{}` (`{}`) that the object serves first.", property.name, property.sig)],
+            &[format!(
+                "The value of the property `{}` (`{}`) that the object serves first.",
+                property.name, property.sig
+            )],
             property.deprecated,
             &[],
             2,
@@ -1312,7 +1322,9 @@ fn serving_items(interface: &Interface) -> Vec<String> {
     if has_properties {
         types.push(format!(
             "{}\npub type Properties = {{\n{}\n}}",
-            doc_comment("The first values of the readable properties of the interface; a write-only one is not served."),
+            doc_comment(
+                "The first values of the readable properties of the interface; a write-only one is not served."
+            ),
             property_lines.join(",\n")
         ));
     }

@@ -8,37 +8,33 @@ import "std/array"
 --- The handlers of the methods of the interface org.example.Served: each gets the sender of the call first, then the
 --- arguments, and returns the values of the answer, or an error.
 pub type Handlers = {
-  --- Takes every type. The method `Kinds`: its arguments are `flag` (`b`), `byte` (`y`), `small` (`n`), `word` (`q`),
-  --- `int` (`i`), `uint` (`u`), `big` (`x`), `ubig` (`t`), `real` (`d`), `text` (`s`), `path` (`o`), `sig` (`g`), `any`
-  --- (`v`), `fd` (`h`), `pixels` (`ay`), `rows` (`aay`), `icons` (`a(iiay)`), `record` (`(sa(iiay)ss)`), `single`
-  --- (`(s)`), `map` (`a{sv}`), `names` (`a{ss}`), `values` (`av`), `deep` (`aaaaaaaaai`), and its answer is `answer`
-  --- (`b`). The handler gets the sender of the call first.
+  --- Takes every type. The method `Kinds` takes `flag` (`b`), `byte` (`y`), `small` (`n`), `word` (`q`), `int` (`i`),
+  --- `uint` (`u`), `big` (`x`), `ubig` (`t`), `real` (`d`), `text` (`s`), `path` (`o`), `sig` (`g`), `any` (`v`), `fd`
+  --- (`h`), `pixels` (`ay`), `rows` (`aay`), `icons` (`a(iiay)`), `record` (`(sa(iiay)ss)`), `single` (`(s)`), `map`
+  --- (`a{sv}`), `names` (`a{ss}`), `values` (`av`) and `deep` (`aaaaaaaaai`) and answers with `answer` (`b`). The
+  --- handler gets the sender of the call first.
   kinds: fn(string, bool, int, int, int, int, int, int, int, float, string, string, string, dbus.Value, dbus.Value,
     Bytes, [Bytes], [(int, int, Bytes)], (string, [(int, int, Bytes)], string, string), string, dbus.Value,
     dbus.Value, [dbus.Value], dbus.Value) -> Result[bool, dbus.Error],
-  --- The method `Type`: its arguments are `in` (`i`), and its answer is `ok` (`b`). The handler gets the sender of the
-  --- call first.
+  --- The method `Type` takes `in` (`i`) and answers with `ok` (`b`). The handler gets the sender of the call first.
   type_field: fn(string, int) -> Result[bool, dbus.Error],
-  --- The method `Print`: its arguments are nothing, and its answer is nothing. The handler gets the sender of the call
-  --- first.
+  --- The method `Print` takes no arguments and answers with no value. The handler gets the sender of the call first.
   print_field: fn(string) -> Result[(), dbus.Error],
-  --- The method `Dbus`: its arguments are nothing, and its answer is nothing. The handler gets the sender of the call
-  --- first.
+  --- The method `Dbus` takes no arguments and answers with no value. The handler gets the sender of the call first.
   dbus_field: fn(string) -> Result[(), dbus.Error],
-  --- The method `Add`: its arguments are `unnamed` (`i`), `unnamed` (`i`), and its answer is `unnamed` (`i`). The
-  --- handler gets the sender of the call first.
-  add: fn(string, int, int) -> Result[int, dbus.Error],
-  --- The method `Make`: its arguments are nothing, and its answer is `text` (`s`), `count` (`u`). The handler gets the
+  --- The method `Add` takes an unnamed `i` and an unnamed `i` and answers with an unnamed `i`. The handler gets the
   --- sender of the call first.
+  add: fn(string, int, int) -> Result[int, dbus.Error],
+  --- The method `Make` takes no arguments and answers with `text` (`s`) and `count` (`u`). The handler gets the sender
+  --- of the call first.
   make: fn(string) -> Result[(string, int), dbus.Error],
-  --- The method `Count`: its arguments are nothing, and its answer is `sum` (`u`). The handler gets the sender of the
-  --- call first. Deprecated.
+  --- The method `Count` takes no arguments and answers with `sum` (`u`). The handler gets the sender of the call first.
+  --- Deprecated.
   count: fn(string) -> Result[int, dbus.Error],
-  --- Returns the URL. The method `HTTPUrl`: its arguments are nothing, and its answer is `unnamed` (`s`). The handler
-  --- gets the sender of the call first.
+  --- Returns the URL. The method `HTTPUrl` takes no arguments and answers with an unnamed `s`. The handler gets the
+  --- sender of the call first.
   http_url: fn(string) -> Result[string, dbus.Error],
-  --- The method `Reset`: its arguments are nothing, and its answer is nothing. The handler gets the sender of the call
-  --- first.
+  --- The method `Reset` takes no arguments and answers with no value. The handler gets the sender of the call first.
   reset: fn(string) -> Result[(), dbus.Error]
 }
 

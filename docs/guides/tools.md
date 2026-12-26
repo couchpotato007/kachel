@@ -159,8 +159,10 @@ line for the `slide` frames (those that present a panel) and one for `all` frame
 
 ## Making a package from an interface (`kachel dbus`)
 
-`kachel dbus FILE.xml` (or `--service NAME --path PATH`) makes the Kachel package of a D-Bus interface, to check in; `--out FILE.kl`
-writes it. The package and its names are in `kachel doc guide dbus`.
+`kachel dbus FILE.xml` (or `--service NAME --path PATH`) makes the Kachel package of a D-Bus interface, to check in;
+`--out FILE.kl` writes it. `kachel dbus --serve` (the same inputs) makes the serving side instead: `Handlers`,
+`Properties`, `serve`, `set_NAME` and `emit_NAME`, in a file of its own. The packages and their names are in `kachel doc
+guide dbus`.
 
 ## Command line: help, version, errors, completions
 

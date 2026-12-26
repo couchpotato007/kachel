@@ -244,7 +244,9 @@ ADR 0102, "Built (#262)"; `tests/dbus.rs` on a private bus; guide `dbus`).
 on a private bus; guide `dbus`).
 #264 built (`kachel dbus`: a checked-in package from introspection XML, a file or a service; codes E0044 and E0045; the goldens
 `tests/golden/dbus/`, `run/dbus_generated` with MPRIS, notifications, StatusNotifierItem and dbusmenu; ADR 0102, "Built (#264)").
-Next: #265.
+#265 done (served objects: `own`, `serve`, `owns`, and `kachel dbus --serve` for the serving side of a package; replies
+and signals go out in order; the goldens `tests/golden/dbus/serve_*`, `tests/dbus.rs`, `tests/dbus_generated.rs`; ADR
+0102, "Built (#265)"; guide `dbus`, "Serving"). Next: #266.
 
 ## M1 and M2 done
 M2 "First bar" (spec issue #16, tickets #17–#32) is done and merged into `main` (PR #33, integration branch `m2-first-bar`;
