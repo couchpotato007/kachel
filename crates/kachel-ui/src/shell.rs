@@ -596,7 +596,8 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             let (generation, number, handled) = (self.generation, self.commits, self.handled);
             self.render.apply(ToRender::Commit(Commit { generation, number, handled, bars, trees, untaken }));
         }
-        // The requests for a token go on after the commit, whether or not the turn changed a tree (ADR 0103, point 3).
+        // The requests for a token go on after the commit, whether or not the turn changed a tree (ADR 0103, point 5
+        // and its Details).
         for number in asks {
             self.render.apply(ToRender::Token { number });
         }

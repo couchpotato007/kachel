@@ -5999,8 +5999,8 @@ fn a_paste_is_dropped_when_a_press_moved_the_focus_and_the_keys_go_to_the_new_fi
     });
 }
 
-/// A backend that answers the activation token later (ADR 0103, point 3): each request gets the next number, and the
-/// test queues the `BackendEvent::Token` that answers it.
+/// A backend that answers the activation token later (ADR 0103, point 5 and its Details): each request gets the next
+/// number, and the test queues the `BackendEvent::Token` that answers it.
 struct Later {
     inner: Headless,
     queued: Rc<std::cell::RefCell<Vec<BackendEvent>>>,
@@ -6035,7 +6035,7 @@ impl SurfaceBackend for Later {
     }
 }
 
-/// A click asks for two tokens in one handler; the text shows the two answers (ADR 0103, point 2).
+/// A click asks for two tokens in one handler; the text shows the two answers (ADR 0103, point 5 and its Details).
 const TOKEN_PROGRAM: &str = r#"import "kachel/shell"
 
 fn show(t: Option[string]): string
@@ -6062,7 +6062,8 @@ pub fn main()
 end
 "#;
 
-/// A hover asks for a token: outside an input handler there is none, and the backend is not asked (ADR 0103, point 2).
+/// A hover asks for a token: outside an input handler there is none, and the backend is not asked (ADR 0103, point 5
+/// and its Details).
 const HOVER_TOKEN_PROGRAM: &str = r#"import "kachel/shell"
 
 fn show(t: Option[string]): string
@@ -6087,7 +6088,8 @@ pub fn main()
 end
 "#;
 
-/// A click whose handler panics: the panic ends the handler and nothing else (ADR 0009, ADR 0103, point 2).
+/// A click whose handler panics: the panic ends the handler and nothing else (ADR 0009, ADR 0103, point 5 and its
+/// Details).
 const PANIC_CLICK_PROGRAM: &str = r#"import "kachel/shell"
 
 component Bar({output})
@@ -6139,7 +6141,7 @@ fn click_root<B: SurfaceBackend>(shell: &mut Shell<'_, '_, B>) {
 }
 
 /// Two requests in one click reach the backend in order, and their answers come in the same order: the first request
-/// fills `first`, the second `second` (ADR 0103, point 2).
+/// fills `first`, the second `second` (ADR 0103, point 5 and its Details).
 #[test]
 fn two_token_requests_in_one_click_are_answered_in_order() {
     let queued = Rc::new(std::cell::RefCell::new(Vec::new()));
@@ -6174,8 +6176,8 @@ fn a_request_outside_an_input_handler_is_none_and_the_backend_is_not_asked() {
     });
 }
 
-/// An answer for a request that the program does not wait for calls nothing and changes nothing (ADR 0103, point 2):
-/// the request of an earlier generation is such an answer after a reload.
+/// An answer for a request that the program does not wait for calls nothing and changes nothing (ADR 0103, point 5 and
+/// its Details): the request of an earlier generation is such an answer after a reload.
 #[test]
 fn an_answer_that_no_request_waits_for_calls_nothing() {
     let queued = Rc::new(std::cell::RefCell::new(Vec::new()));
@@ -6189,8 +6191,8 @@ fn an_answer_that_no_request_waits_for_calls_nothing() {
     });
 }
 
-/// A panic in the click handler ends the handler, and the input flag is cleared with it (ADR 0103, point 2): a request
-/// that comes after it is not an input request.
+/// A panic in the click handler ends the handler, and the input flag is cleared with it (ADR 0103, point 5 and its
+/// Details): a request that comes after it is not an input request.
 #[test]
 fn a_panic_in_the_click_handler_clears_the_input_flag() {
     let queued = Rc::new(std::cell::RefCell::new(Vec::new()));
@@ -6200,4 +6202,82 @@ fn a_panic_in_the_click_handler_clears_the_input_flag() {
         click_root(shell);
         assert!(!shell.tree.runtime().input_handler_runs(), "the flag is clear after the panic");
     });
+}
+
+/// Runs `source` as one generation, calls `first` on it, then reloads it: the next generation runs the same program
+/// with the same backend, as `kachel-cli` resumes a reload (ADR 0034), and `second` is called on it.
+fn with_reload(
+    source: &str,
+    backend: Later,
+    first: impl FnOnce(&mut Shell<'_, '_, Later>),
+    second: impl FnOnce(&mut Shell<'_, '_, Later>),
+) {
+    static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!("kachel-reload-{}-{n}", std::process::id()));
+    fs::create_dir_all(&dir).expect("a directory");
+    let file = dir.join("main.kl");
+    fs::write(&file, source).expect("the program is written");
+    let args = vec![Arg { display: "main.kl".to_string(), path: file.clone() }];
+    let analysis = analyze(&args).expect("the program is read");
+    assert!(analysis.diagnostics.is_empty(), "the program checks: {:?}", analysis.diagnostics);
+    let program = lower(&analysis);
+    let main = program.main.expect("a main");
+    let clock = || Clock::Fake(Fake { start: 0, until: 1_000, zone: None });
+    let niri = || {
+        Some(FakeNiri { file: parse_fake_niri(FAKE).expect("the fake file parses"), log: None, recorded: Vec::new() })
+    };
+    let mut out1: Vec<u8> = Vec::new();
+    let mut runtime = Runtime::with_niri(&program, &mut out1, clock(), niri()).expect("a runtime");
+    let mut shell = Shell::new(&mut runtime, &program, backend);
+    let panics = shell.run(main).expect("main runs");
+    assert!(panics.is_empty(), "no panic: {panics:?}");
+    first(&mut shell);
+    let (render, mut carry) = shell.into_parts();
+    // The edits made the next generation: `Reload::run_due` counts it up before the new program runs (ADR 0034).
+    carry.generation += 1;
+    let mut out2: Vec<u8> = Vec::new();
+    let mut runtime = Runtime::with_niri(&program, &mut out2, clock(), niri()).expect("a runtime");
+    let mut shell = Shell::on(&mut runtime, &program, render);
+    shell.resume(carry);
+    let panics = shell.run(main).expect("main runs");
+    assert!(panics.is_empty(), "no panic: {panics:?}");
+    second(&mut shell);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// A hot reload between a request and its answer (ADR 0034, ADR 0103, point 5 and its Details): the answers of the old
+/// generation call nothing, even while the new generation waits for its own answers, whose numbers the program counts
+/// from the start again. Each new request gets its own answer.
+#[test]
+fn a_hot_reload_between_request_and_answer_calls_no_old_callback() {
+    let queued = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let asked = Rc::new(Cell::new(0));
+    let backend = Later { inner: Headless::default(), queued: Rc::clone(&queued), asked: Rc::clone(&asked) };
+    with_reload(
+        TOKEN_PROGRAM,
+        backend,
+        |shell| {
+            click_root(shell);
+            assert_eq!(asked.get(), 2, "the first generation asks twice and gets no answer");
+        },
+        |shell| {
+            click_root(shell);
+            assert_eq!(asked.get(), 4, "the new generation asks under the numbers that follow");
+            queued.borrow_mut().push(BackendEvent::Token { number: 0, token: Some("old-a".to_string()) });
+            queued.borrow_mut().push(BackendEvent::Token { number: 1, token: Some("old-b".to_string()) });
+            pump(shell);
+            let root = shell.render.open[0].view.root().expect("a frame");
+            assert!(texts(root).iter().any(|t| t == "- -"), "no old callback ran: {:?}", texts(root));
+            queued.borrow_mut().push(BackendEvent::Token { number: 2, token: Some("a".to_string()) });
+            queued.borrow_mut().push(BackendEvent::Token { number: 3, token: Some("b".to_string()) });
+            pump(shell);
+            let root = shell.render.open[0].view.root().expect("a frame");
+            assert!(
+                texts(root).iter().any(|t| t == "a b"),
+                "the new answers fill the new generation: {:?}",
+                texts(root)
+            );
+        },
+    );
 }

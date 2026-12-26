@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 
 mod common;
 
-use common::wayland::{pixel, read_ppm, surfaces, try_surfaces, wait_for, Process, VirtualPointer, KACHEL};
+use common::wayland::{pixel, read_ppm, surfaces, try_surfaces, wait_for, Process, Toplevels, VirtualPointer, KACHEL};
 use common::{flag, lavapipe_icd};
 use serde_json::Value as Json;
 
@@ -262,7 +262,12 @@ fn centre_of(tree: &Json, id: &str) -> Option<(u32, u32)> {
 /// Starts `kachel run` on the bar of the setup, with its inspector socket in `app`, and waits until the bar of `output`
 /// is drawn. The process ends when the returned guard is dropped.
 fn run_bar(setup: &NestedNiri, app: &Path, output: &str) -> (PathBuf, Process) {
-    copy_dir(Path::new(BAR), &app.join("bar"));
+    run_program(setup, app, Path::new(BAR), output)
+}
+
+/// Like `run_bar`, for the program in the directory `source`, which is copied to `app/bar`.
+fn run_program(setup: &NestedNiri, app: &Path, source: &Path, output: &str) -> (PathBuf, Process) {
+    copy_dir(source, &app.join("bar"));
     let socket = app.join("inspect.sock");
     let child = setup
         .command(KACHEL)
@@ -338,6 +343,142 @@ fn screenshot(setup: &NestedNiri, output: &str, file: &Path) {
         .status()
         .expect("grim runs");
     assert!(status.success(), "grim of {output} failed");
+}
+
+/// A bar with a box that asks for an activation token when it is clicked, and a text that shows the answer: `-` before
+/// the first answer, `none` when the compositor gives no token (ADR 0103, point 5 and its Details).
+const TOKEN_BAR: &str = r#"import "kachel/shell"
+
+fn show(t: Option[string]): string
+  match t
+    Some(s) => s
+    None => "none"
+  end
+end
+
+component Bar({output})
+  state token = "-"
+  Row { height = 60px,
+    Box {
+      id = "ask", width = 200px, height = 40px, padding = 8px, paint = [Fill(#334155ff)],
+      on_click = fn()
+        shell.activation_token(fn(t) token = show(t) end)
+      end,
+      Text { id = "ask-label", text = "ask" },
+    },
+    Text { id = "token", text = token },
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 60px}, Bar {output = o.name}) end)
+end
+"#;
+
+/// The app id of the focused window in niri, if one is focused.
+fn focused_app(setup: &NestedNiri) -> Option<String> {
+    let windows = setup.niri_json(&["windows"]);
+    windows.as_array()?.iter().find(|w| w["is_focused"] == true)?["app_id"].as_str().map(str::to_string)
+}
+
+/// The id in niri of the window with `app_id`, if niri lists it.
+fn window_id(setup: &NestedNiri, app_id: &str) -> Option<u64> {
+    let windows = setup.niri_json(&["windows"]);
+    windows.as_array()?.iter().find(|w| w["app_id"] == app_id)?["id"].as_u64()
+}
+
+/// The text of the node `token` of the bar, which shows the last answer of the program.
+fn token_text(socket: &Path) -> Option<String> {
+    let tree = try_surfaces(socket)?;
+    find_id(&tree, "token")?["props"]["text"].as_str().map(str::to_string)
+}
+
+/// A press and a release of the left button at the centre of the node `id` of the bar.
+fn click_node(pointer: &mut VirtualPointer, socket: &Path, id: &str) {
+    let at = centre_of(&surfaces(socket), id).expect("the node is on the bar");
+    pointer.move_to(at.0, at.1, OUTPUT_SIZE);
+    sleep(Duration::from_millis(300));
+    pointer.press();
+    pointer.release();
+}
+
+/// Waits until the bar shows a token that is not `before` (and not the start text), and returns it. A bar that shows
+/// `none` gives no token: that fails the test.
+fn wait_for_token(socket: &Path, before: Option<&str>) -> String {
+    wait_for("the click to show a token", || {
+        token_text(socket).is_some_and(|text| text != "-" && Some(text.as_str()) != before)
+    });
+    let token = token_text(socket).expect("the token is shown");
+    assert_ne!(token, "none", "the compositor gave the click no token");
+    token
+}
+
+/// A click on the box of the bar asks niri for an activation token, and the token brings a window of this test to the
+/// front (ADR 0103, point 5 and its Details). The counter-check comes first: a made-up token focuses nothing. Then the
+/// token of a click, used at once; then the token of another click, used 3 s later, which is recorded and not asserted.
+#[test]
+fn an_activation_token_from_a_click_brings_a_window_to_the_front() {
+    if !tools_present() {
+        return;
+    }
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let base = test_dir("token");
+    let setup = NestedNiri::start(&base);
+    let output = the_output(&setup);
+    let app = base.join("app");
+    let source = base.join("source");
+    fs::create_dir_all(&app).expect("the directory of the app is created");
+    fs::create_dir_all(&source).expect("the directory of the program is created");
+    fs::write(source.join("main.kl"), TOKEN_BAR).expect("the program is written");
+    let (socket, bar) = run_program(&setup, &app, &source, &output);
+
+    // Two windows of this test; the second one opened is the focused one.
+    let mut toplevels = Toplevels::connect(&setup.runtime_dir(), setup.var("WAYLAND_DISPLAY"));
+    toplevels.open("kachel.test.a");
+    toplevels.open("kachel.test.b");
+    wait_for("niri to list both windows, with b focused", || {
+        window_id(&setup, "kachel.test.a").is_some()
+            && window_id(&setup, "kachel.test.b").is_some()
+            && focused_app(&setup).as_deref() == Some("kachel.test.b")
+    });
+    let (a, b) = (window_id(&setup, "kachel.test.a").unwrap(), window_id(&setup, "kachel.test.b").unwrap());
+
+    // The counter-check: a made-up token focuses nothing. The round trip makes sure niri has read the request first.
+    toplevels.activate("made-up-token", 0);
+    toplevels.roundtrip();
+    sleep(Duration::from_millis(500));
+    eprintln!("nested niri: a made-up token: focused {:?}", focused_app(&setup));
+    assert_eq!(focused_app(&setup).as_deref(), Some("kachel.test.b"), "a made-up token does not focus a");
+
+    // The token of a click, used at once: a is focused.
+    let mut pointer = VirtualPointer::connect(&setup.runtime_dir(), setup.var("WAYLAND_DISPLAY"));
+    click_node(&mut pointer, &socket, "ask");
+    let first = wait_for_token(&socket, None);
+    toplevels.activate(&first, 0);
+    toplevels.roundtrip();
+    wait_for("niri to focus a with the token of the click", || focused_app(&setup).as_deref() == Some("kachel.test.a"));
+    eprintln!(
+        "nested niri: the token of a click, used at once ({} bytes): focused {:?}",
+        first.len(),
+        focused_app(&setup)
+    );
+
+    // The token of another click, used 3 s after it: b is focused again first.
+    setup.niri_action(&["focus-window", "--id", &b.to_string()]);
+    wait_for("niri to focus b again", || focused_app(&setup).as_deref() == Some("kachel.test.b"));
+    click_node(&mut pointer, &socket, "ask");
+    let later = wait_for_token(&socket, Some(&first));
+    sleep(Duration::from_secs(3));
+    toplevels.activate(&later, 0);
+    toplevels.roundtrip();
+    sleep(Duration::from_millis(500));
+    eprintln!("nested niri: a token used 3 s after its click (a is {a}, b is {b}): focused {:?}", focused_app(&setup));
+
+    drop(toplevels);
+    drop(pointer);
+    drop(bar);
+    drop(setup);
+    remove_test_dir(&base);
 }
 
 #[test]

@@ -1082,13 +1082,14 @@ impl<'a> Runtime<'a> {
         self.sched.borrow_mut().surfaces.enabled = true;
     }
 
-    /// A UI takes the activation requests of the shell (ADR 0103, point 2). Without it a request is answered with none,
-    /// now.
+    /// A UI takes the activation requests of the shell (ADR 0103, point 5 and its Details). Without it a request is
+    /// answered with none, now.
     pub fn enable_token_requests(&mut self) {
         self.sched.borrow_mut().tokens.taken = true;
     }
 
-    /// Whether an input handler runs now (ADR 0103, point 2). The UI sets it around the handlers of an input event.
+    /// Whether an input handler runs now (ADR 0103, point 5 and its Details). The UI sets it around the handlers of an
+    /// input event.
     pub fn set_input(&mut self, input: bool) {
         self.sched.borrow_mut().tokens.input = input;
     }
@@ -1098,12 +1099,12 @@ impl<'a> Runtime<'a> {
         self.sched.borrow().tokens.input
     }
 
-    /// The requests for a token that the UI is not told about yet, in order (ADR 0103, point 3).
+    /// The requests for a token that the UI is not told about yet, in order (ADR 0103, point 5 and its Details).
     pub fn take_unsent_tokens(&mut self) -> Vec<u64> {
         std::mem::take(&mut self.sched.borrow_mut().tokens.unsent)
     }
 
-    /// The UI's answer to the request `number` (ADR 0103, point 3): a token, or None.
+    /// The UI's answer to the request `number` (ADR 0103, point 5 and its Details): a token, or None.
     pub fn token_answered(&mut self, number: u64, token: Option<String>) {
         self.sched.borrow_mut().token_answered(number, token);
     }

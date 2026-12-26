@@ -26,3 +26,19 @@ protocol that every shell would write again.
 - Expiring takes a notification off the screen and leaves it in the history. Closing by the program that sent it removes it from both.
 - Pictures are kept scaled down, so that a full history stays small.
 - Title and text come from other programs: they are shown as text and never run.
+- **The check (#261, niri 26.04, nested in the headless sway).** `tests/nested_niri.rs`
+  (`an_activation_token_from_a_click_brings_a_window_to_the_front`) runs a bar whose box asks for a token on a click. Three runs,
+  the same each time: a made-up token leaves the focus on the window `kachel.test.b`; the token of a click, used at once, focuses
+  `kachel.test.a` (the bar has no keyboard focus; the request carries the serial of the press on the bar); the token of a second
+  click, used 3 s later, focuses `kachel.test.a` too. Niri refused none of them. If a later niri refuses a click's token, the
+  action goes out without one (point 5), and the notification has no activation. niri 26.04 has the setting
+  `debug { honor-xdg-activation-with-invalid-serial }`; the setup does not set it, and its meaning is read from the name only (not checked
+  with a niri that refuses).
+- **The interface.** `shell.activation_token(f)` is an action (E0510 in a binding or `derived`). It calls `f` later, as a handler, with
+  `Some(token)` or `None`, never during the call. It answers `None` when the call is not made while an input handler runs (click,
+  key, drag, edit, submit; not hover, dismiss, close, `time.after` or the callback itself), when the compositor has no
+  `xdg_activation_v1`, or when there is no serial. An empty token is `None`. Each call gets one answer, in order. A hot reload drops
+  the requests of the old generation, and their answers call nothing.
+- **The request.** It carries the seat and the serial of the last left press or key, and the surface of that press or key while a bar
+  of the shell still has it. Headless answers `headless-token`. Each answer is one line of `--fake-log`, `{"ActivationToken":{"token":...}}`
+  (`null` for none), in order, next to the actions of niri (ADR 0027).

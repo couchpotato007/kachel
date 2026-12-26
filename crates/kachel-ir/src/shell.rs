@@ -86,9 +86,9 @@ pub(crate) struct TokenAsk {
     pub span: Span,
 }
 
-/// The activation tokens of the runtime (ADR 0103, point 2): whether an input handler runs, whether a UI takes the
-/// requests, the numbers of the requests that the UI is not told about yet, and the requests that wait for their
-/// answer.
+/// The activation tokens of the runtime (ADR 0103, point 5 and its Details): whether an input handler runs, whether a
+/// UI takes the requests, the numbers of the requests that the UI is not told about yet, and the requests that wait for
+/// their answer.
 #[derive(Default)]
 pub(crate) struct Tokens {
     pub input: bool,

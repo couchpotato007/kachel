@@ -31,3 +31,6 @@ png = "0.18"
 # The Wayland test (tests/wayland_sway.rs) moves and clicks with a virtual pointer of sway (ADR 0032).
 wayland-client = "0.31"
 wayland-protocols-wlr = { version = "0.3", features = ["client"] }
+# The toplevels of the activation test (tests/nested_niri.rs): xdg-shell, and xdg-activation, which is staging
+# (ADR 0103, point 5 and its Details).
+wayland-protocols = { version = "0.32", features = ["client", "staging"] }

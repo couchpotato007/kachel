@@ -251,7 +251,8 @@ end
 "#;
 
 /// Outside an input handler an activation token is none, now or in a `time.after` callback, and each answer is one line
-/// of the fake log beside the actions, in order (ADR 0103, point 2). Each test runs on both backends (ADR 0049).
+/// of the fake log beside the actions, in order (ADR 0103, point 5 and its Details). Each test runs on both backends
+/// (ADR 0049).
 #[test]
 fn an_activation_token_answer_outside_input_is_a_null_line_of_the_log() {
     for backend in BACKENDS {

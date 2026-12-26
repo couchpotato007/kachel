@@ -100,8 +100,8 @@ pub enum Paste {
     Later(u64),
 }
 
-/// What an activation token (ADR 0103, point 3) is at a request: the token now, or `Later` the number under which the
-/// backend reports it as `BackendEvent::Token`. None, now, is no token.
+/// What an activation token (ADR 0103, point 5 and its Details) is at a request: the token now, or `Later` the number
+/// under which the backend reports it as `BackendEvent::Token`. None, now, is no token.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Token {
     /// The token, or None when the compositor gives none.
@@ -154,8 +154,8 @@ pub enum BackendEvent {
     /// The paste that the backend answered `Paste::Later` with `number` has its text (ADR 0101, #255, point 10): None
     /// when the clipboard holds no text.
     Pasted { number: u64, text: Option<String> },
-    /// The activation token that the backend answered `Token::Later` with `number` (ADR 0103, point 3): None when the
-    /// compositor gives none.
+    /// The activation token that the backend answered `Token::Later` with `number` (ADR 0103, point 5 and its Details):
+    /// None when the compositor gives none.
     Token { number: u64, token: Option<String> },
 }
 
@@ -234,8 +234,8 @@ pub trait SurfaceBackend {
     fn paste(&mut self) -> Paste {
         Paste::Now(None)
     }
-    /// Asks for an activation token (ADR 0103, point 3): the token now, or later. A backend without one gives none,
-    /// now.
+    /// Asks for an activation token (ADR 0103, point 5 and its Details): the token now, or later. A backend without one
+    /// gives none, now.
     fn activation_token(&mut self) -> Token {
         Token::Now(None)
     }

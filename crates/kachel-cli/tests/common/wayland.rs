@@ -2,7 +2,9 @@
 //! #260). Each test binary includes `common`, and not every test uses every item.
 #![allow(dead_code)]
 
-use std::fs;
+use std::fs::{self, File};
+use std::io::Write;
+use std::os::fd::{AsFd, FromRawFd};
 use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::process::{Child, Command};
@@ -11,8 +13,12 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value as Json;
 use wayland_client::globals::{registry_queue_init, GlobalListContents};
-use wayland_client::protocol::{wl_pointer, wl_registry};
+use wayland_client::protocol::{wl_buffer, wl_compositor, wl_pointer, wl_registry, wl_shm, wl_shm_pool, wl_surface};
 use wayland_client::{Connection, Dispatch, EventQueue, Proxy, QueueHandle};
+use wayland_protocols::xdg::activation::v1::client::xdg_activation_v1::XdgActivationV1;
+use wayland_protocols::xdg::shell::client::xdg_surface::XdgSurface;
+use wayland_protocols::xdg::shell::client::xdg_toplevel::XdgToplevel;
+use wayland_protocols::xdg::shell::client::xdg_wm_base::XdgWmBase;
 use wayland_protocols_wlr::virtual_pointer::v1::client::zwlr_virtual_pointer_manager_v1::ZwlrVirtualPointerManagerV1;
 use wayland_protocols_wlr::virtual_pointer::v1::client::zwlr_virtual_pointer_v1::ZwlrVirtualPointerV1;
 
@@ -58,7 +64,8 @@ pub fn wait_for(what: &str, mut check: impl FnMut() -> bool) {
     }
 }
 
-/// The state of the test's Wayland client: it sends requests and handles no events.
+/// The state of the test's Wayland clients: it sends requests, answers the pings and configures of the toplevels it
+/// opens, and handles no other events.
 pub struct Nothing;
 
 impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for Nothing {
@@ -90,6 +97,120 @@ impl Dispatch<ZwlrVirtualPointerV1, ()> for Nothing {
         _: &mut Self,
         _: &ZwlrVirtualPointerV1,
         _: <ZwlrVirtualPointerV1 as Proxy>::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+impl Dispatch<XdgWmBase, ()> for Nothing {
+    fn event(
+        _: &mut Self,
+        wm_base: &XdgWmBase,
+        event: <XdgWmBase as Proxy>::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let wayland_protocols::xdg::shell::client::xdg_wm_base::Event::Ping { serial } = event {
+            wm_base.pong(serial);
+        }
+    }
+}
+
+impl Dispatch<XdgSurface, ()> for Nothing {
+    fn event(
+        _: &mut Self,
+        surface: &XdgSurface,
+        event: <XdgSurface as Proxy>::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let wayland_protocols::xdg::shell::client::xdg_surface::Event::Configure { serial } = event {
+            surface.ack_configure(serial);
+        }
+    }
+}
+
+impl Dispatch<XdgToplevel, ()> for Nothing {
+    fn event(
+        _: &mut Self,
+        _: &XdgToplevel,
+        _: <XdgToplevel as Proxy>::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+impl Dispatch<XdgActivationV1, ()> for Nothing {
+    fn event(
+        _: &mut Self,
+        _: &XdgActivationV1,
+        _: <XdgActivationV1 as Proxy>::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+impl Dispatch<wl_compositor::WlCompositor, ()> for Nothing {
+    fn event(
+        _: &mut Self,
+        _: &wl_compositor::WlCompositor,
+        _: <wl_compositor::WlCompositor as Proxy>::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+impl Dispatch<wl_surface::WlSurface, ()> for Nothing {
+    fn event(
+        _: &mut Self,
+        _: &wl_surface::WlSurface,
+        _: <wl_surface::WlSurface as Proxy>::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+impl Dispatch<wl_shm::WlShm, ()> for Nothing {
+    fn event(
+        _: &mut Self,
+        _: &wl_shm::WlShm,
+        _: <wl_shm::WlShm as Proxy>::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+impl Dispatch<wl_shm_pool::WlShmPool, ()> for Nothing {
+    fn event(
+        _: &mut Self,
+        _: &wl_shm_pool::WlShmPool,
+        _: <wl_shm_pool::WlShmPool as Proxy>::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+impl Dispatch<wl_buffer::WlBuffer, ()> for Nothing {
+    fn event(
+        _: &mut Self,
+        _: &wl_buffer::WlBuffer,
+        _: <wl_buffer::WlBuffer as Proxy>::Event,
         _: &(),
         _: &Connection,
         _: &QueueHandle<Self>,
@@ -152,6 +273,97 @@ impl VirtualPointer {
         self.pointer.axis(0, wl_pointer::Axis::VerticalScroll, dy);
         self.pointer.frame();
         self.flush();
+    }
+}
+
+/// Toplevels of a test client on a compositor (xdg-shell): each has a shm buffer of its own, so that the compositor
+/// maps it, and the test can ask the compositor to activate one with a token (xdg-activation, ADR 0103, point 5 and
+/// its Details).
+pub struct Toplevels {
+    conn: Connection,
+    queue: EventQueue<Nothing>,
+    state: Nothing,
+    compositor: wl_compositor::WlCompositor,
+    shm: wl_shm::WlShm,
+    wm_base: XdgWmBase,
+    activation: XdgActivationV1,
+    /// The toplevels in the order they were opened, with the objects that must stay alive for them.
+    windows: Vec<Window>,
+}
+
+/// One toplevel of `Toplevels`: its surface, which activation names, and the objects that show it.
+struct Window {
+    surface: wl_surface::WlSurface,
+    _xdg: XdgSurface,
+    _toplevel: XdgToplevel,
+    _pool: wl_shm_pool::WlShmPool,
+    _buffer: wl_buffer::WlBuffer,
+}
+
+impl Toplevels {
+    /// A client on the display `display` in `dir`, with the globals it needs; panics when the compositor lacks one.
+    pub fn connect(dir: &Path, display: &str) -> Toplevels {
+        let stream = UnixStream::connect(dir.join(display)).expect("the display accepts the toplevels");
+        let conn = Connection::from_socket(stream).expect("the connection to the display is made");
+        let (globals, queue) = registry_queue_init::<Nothing>(&conn).expect("the globals are listed");
+        let qh = queue.handle();
+        let compositor = globals.bind(&qh, 1..=6, ()).expect("the compositor");
+        let shm = globals.bind(&qh, 1..=1, ()).expect("the shm global");
+        let wm_base = globals.bind(&qh, 1..=6, ()).expect("the xdg shell");
+        let activation = globals.bind(&qh, 1..=1, ()).expect("the xdg activation global");
+        let mut toplevels =
+            Toplevels { conn, queue, state: Nothing, compositor, shm, wm_base, activation, windows: Vec::new() };
+        toplevels.roundtrip();
+        toplevels
+    }
+
+    /// Sends the requests and handles the answers, until the compositor has answered them.
+    pub fn roundtrip(&mut self) {
+        self.conn.flush().expect("the requests are sent");
+        self.queue.roundtrip(&mut self.state).expect("the roundtrip completes");
+    }
+
+    /// Opens a toplevel with `app_id` and maps it with a buffer of 200 by 200 pixels. The compositor focuses it, as it
+    /// does any new window; the index of the toplevel is the number of toplevels opened before.
+    pub fn open(&mut self, app_id: &str) -> usize {
+        let qh = self.queue.handle();
+        let surface = self.compositor.create_surface(&qh, ());
+        let xdg = self.wm_base.get_xdg_surface(&surface, &qh, ());
+        let toplevel = xdg.get_toplevel(&qh, ());
+        toplevel.set_app_id(app_id.to_string());
+        toplevel.set_title(app_id.to_string());
+        // The first configure is answered by the handler of `Nothing`; the buffer goes on with the second commit.
+        surface.commit();
+        self.roundtrip();
+        let (pool, buffer) = self.buffer(200, 200);
+        surface.attach(Some(&buffer), 0, 0);
+        surface.damage(0, 0, 200, 200);
+        surface.commit();
+        self.roundtrip();
+        self.windows.push(Window { surface, _xdg: xdg, _toplevel: toplevel, _pool: pool, _buffer: buffer });
+        self.windows.len() - 1
+    }
+
+    /// Asks the compositor to activate the toplevel `window` with `token`, as a program does with a token it was given
+    /// (xdg-activation). The request goes out with the next `roundtrip`.
+    pub fn activate(&mut self, token: &str, window: usize) {
+        self.activation.activate(token.to_string(), &self.windows[window].surface);
+    }
+
+    /// A shm pool with one ARGB buffer of `width` by `height` pixels, filled with one colour.
+    fn buffer(&self, width: i32, height: i32) -> (wl_shm_pool::WlShmPool, wl_buffer::WlBuffer) {
+        let qh = self.queue.handle();
+        let stride = width * 4;
+        let size = stride * height;
+        let fd = unsafe { libc::memfd_create(c"kachel-test-buffer".as_ptr(), libc::MFD_CLOEXEC) };
+        assert!(fd >= 0, "a memory file is made for the buffer");
+        let mut file = unsafe { File::from_raw_fd(fd) };
+        file.set_len(size as u64).expect("the buffer has its size");
+        let pixels: Vec<u8> = [0x20u8, 0x80, 0xc0, 0xff].repeat(size as usize / 4);
+        file.write_all(&pixels).expect("the buffer is written");
+        let pool = self.shm.create_pool(file.as_fd(), size, &qh, ());
+        let buffer = pool.create_buffer(0, width, height, stride, wl_shm::Format::Argb8888, &qh, ());
+        (pool, buffer)
     }
 }
 
