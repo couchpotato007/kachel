@@ -114,7 +114,7 @@ enum Entry {
 }
 
 /// The pictures of an element with an `on_load`, and whether they can be shown.
-type Told = (Vec<String>, Result<(), String>);
+type Told = (Vec<kachel_image::Key>, Result<(), String>);
 
 /// The birth of a node (ADR 0078): the place of its entry in the arena, and a number that no other entry has or had. An identity
 /// is used again when an element comes back; its birth is not.
@@ -131,6 +131,14 @@ pub struct Handed {
     pub(crate) birth: Birth,
     pub(crate) data: Option<Arc<NodeData>>,
     pub(crate) children: Vec<Handed>,
+}
+
+/// The name of a picture in a warning: the image at its path as written, or a picture of pixels (whose path is none).
+fn picture_name(key: &kachel_image::Key) -> String {
+    match key {
+        kachel_image::Key::Path(path) => format!("the image `{path}`"),
+        kachel_image::Key::Pixels(_) => "a picture from pixels".to_string(),
+    }
 }
 
 impl Handed {
@@ -179,7 +187,7 @@ pub struct Tree<'s, 'a> {
     /// The panics that replaced a component by an error node, in the order they happened.
     pub panics: Vec<Panic>,
     /// The paths of the pictures whose failure was warned about (W0017): each is warned about once.
-    warned: BTreeSet<String>,
+    warned: BTreeSet<kachel_image::Key>,
     /// Whether a tree changed since the pictures were last released (#177): a settle walks the elements only then.
     changed: bool,
     /// Whether an element with an `on_load` was made: without one no element is walked for it (ADR 0091).
@@ -763,7 +771,7 @@ impl<'s, 'a> Tree<'s, 'a> {
     /// The file of a computed picture was written: it is read again, and the old picture stays until the new one is
     /// ready. A failure of it is warned about again (W0017, M7-12).
     pub fn reread_picture(&mut self, path: &str) {
-        self.warned.remove(path);
+        self.warned.remove(&kachel_image::Key::Path(path.to_string()));
         self.assets.images.borrow_mut().reread(path);
     }
 
@@ -781,12 +789,12 @@ impl<'s, 'a> Tree<'s, 'a> {
     }
 
     /// The computed pictures to hand on to the next generation (M7-12).
-    pub fn carry_pictures(&self) -> Vec<(String, kachel_image::State)> {
+    pub fn carry_pictures(&self) -> Vec<(kachel_image::Key, kachel_image::State)> {
         self.assets.images.borrow().carried()
     }
 
     /// Takes the pictures of the previous generation (M7-12).
-    pub fn adopt_pictures(&mut self, pictures: Vec<(String, kachel_image::State)>) {
+    pub fn adopt_pictures(&mut self, pictures: Vec<(kachel_image::Key, kachel_image::State)>) {
         self.assets.images.borrow_mut().carry(pictures);
     }
 
@@ -804,12 +812,12 @@ impl<'s, 'a> Tree<'s, 'a> {
         // A picture that cannot be read is said so once for its path (W0017, M7-12).
         for picture in loaded {
             if let Some(reason) = &picture.failed {
-                if self.warned.insert(picture.path.clone()) {
-                    kachel_ir::logged_eprintln!("warning[W0017]: cannot show the image `{}`: {reason}", picture.path);
+                if self.warned.insert(picture.key.clone()) {
+                    kachel_ir::logged_eprintln!("warning[W0017]: cannot show {}: {reason}", picture_name(&picture.key));
                 }
             }
         }
-        let paths: Vec<String> = loaded.iter().map(|picture| picture.path.clone()).collect();
+        let paths: Vec<kachel_image::Key> = loaded.iter().map(|picture| picture.key.clone()).collect();
         for surface in self.surface_roots() {
             let mut shown = false;
             for idx in self.elements_of(self.scopes[surface].root) {
@@ -851,7 +859,7 @@ impl<'s, 'a> Tree<'s, 'a> {
                 let before = before_all.remove(&birth);
                 let paths = self.shown_by(idx);
                 let images = self.assets.images.borrow();
-                let known: Option<Vec<_>> = paths.iter().map(|path| images.outcome(path)).collect();
+                let known: Option<Vec<_>> = paths.iter().map(|key| images.outcome_of(key)).collect();
                 let Some(outcomes) = known.filter(|_| !paths.is_empty()) else {
                     told.extend(before.map(|before| (birth, before)));
                     continue;
@@ -870,7 +878,11 @@ impl<'s, 'a> Tree<'s, 'a> {
 
     /// Frees the pictures that no element of the trees shows any more (#177): the paths the elements show are kept.
     fn release_pictures(&mut self) {
-        if !std::mem::take(&mut self.changed) || self.assets.images.borrow().computed_held() == 0 {
+        let held = {
+            let images = self.assets.images.borrow();
+            images.computed_held() + images.pixels_held()
+        };
+        if !std::mem::take(&mut self.changed) || held == 0 {
             return;
         }
         #[cfg(test)]
@@ -881,9 +893,11 @@ impl<'s, 'a> Tree<'s, 'a> {
         if self.root != usize::MAX {
             roots.push(self.root);
         }
-        let shown: BTreeSet<String> =
+        let shown: BTreeSet<kachel_image::Key> =
             roots.into_iter().flat_map(|root| self.elements_of(root)).flat_map(|idx| self.shown_by(idx)).collect();
-        self.assets.images.borrow_mut().release(|path| shown.contains(path));
+        let mut images = self.assets.images.borrow_mut();
+        images.release(|path| shown.contains(&kachel_image::Key::Path(path.to_string())));
+        images.release_pixels(|number| shown.contains(&kachel_image::Key::Pixels(number)));
     }
 
     /// The roots of the trees of the live surfaces: the scopes of the surfaces (a surface is its own scope, ADR 0030).
@@ -918,8 +932,10 @@ impl<'s, 'a> Tree<'s, 'a> {
         }
     }
 
-    /// The paths of the pictures that the element at `idx` shows, as its props give them.
-    fn shown_by(&self, idx: Idx) -> Vec<String> {
+    /// The pictures that the element at `idx` shows, by key, from its props as they are now. Not cached: a release reads
+    /// them before the next hand-over, and a cache would still name the picture of the last state (`on_load` would then
+    /// read the shown one again).
+    fn shown_by(&self, idx: Idx) -> Vec<kachel_image::Key> {
         let Entry::Element { props, .. } = &self.entries[idx] else {
             return Vec::new();
         };
@@ -927,7 +943,7 @@ impl<'s, 'a> Tree<'s, 'a> {
             .iter()
             .map(|(label, id)| (label.clone(), self.session_ref().peek(*id).unwrap_or_else(|_| owned_unit())))
             .collect();
-        crate::paint::shown_paths(&values)
+        crate::paint::shown_keys(&values)
     }
 
     /// How many pictures the loader holds (the tests of the freeing count them).
@@ -1417,17 +1433,17 @@ impl<'s, 'a> Tree<'s, 'a> {
                 if !all {
                     fresh.set(false);
                 }
+                let pictures = crate::paint::image_states(&values, &self.assets);
                 let data = (all || changed).then(|| {
                     Arc::new(NodeData {
                         kind: builtin_kind(*kind, &values),
-                        look: Look::of(&values, &self.assets),
+                        look: Look::of_shown(&values, &self.assets, &pictures),
                         id: id_of(&values),
                         handlers: element_handlers(*kind, &values),
                     })
                 });
                 out.push(Handed { ident: Arc::from(ident), birth, data, children: kids });
-                let images = crate::paint::image_states(&values, &self.assets);
-                facts.insert(Arc::from(ident), Fact { props: values, deps, scope: None, images });
+                facts.insert(Arc::from(ident), Fact { props: values, deps, scope: None, images: pictures });
             }
             Entry::Instance { scope } => {
                 let data = &self.scopes[*scope];
@@ -2032,13 +2048,13 @@ end
             (first, image_of(tree))
         });
         assert_eq!(first.len(), 1, "one picture");
-        assert_eq!(first[0].0, "made.png");
-        assert_eq!(first[0].1, kachel_image::State::Loading, "the first frame asks, and does not wait");
+        assert_eq!(first[0].key, kachel_image::Key::Path("made.png".into()));
+        assert_eq!(first[0].state, kachel_image::State::Loading, "the first frame asks, and does not wait");
         assert_eq!(settled.len(), 1);
         assert!(
-            matches!(&settled[0].1, kachel_image::State::Ready(_)),
+            matches!(&settled[0].state, kachel_image::State::Ready(_)),
             "the loop waited for the read: {:?}",
-            settled[0].1
+            settled[0].state
         );
     }
 
@@ -2123,8 +2139,8 @@ end
         let (_, facts) = tree.snapshot();
         let pictures = facts.pictures();
         assert_eq!(pictures.len(), 1, "one picture is shown");
-        assert_eq!(pictures[0].0, "made.png");
-        match &pictures[0].1 {
+        assert_eq!(pictures[0].key, kachel_image::Key::Path("made.png".into()));
+        match &pictures[0].state {
             kachel_image::State::Ready(_) => "Ready".to_string(),
             kachel_image::State::Loading => "Loading".to_string(),
             kachel_image::State::Failed(reason) => format!("Failed: {reason}"),

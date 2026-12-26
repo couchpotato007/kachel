@@ -419,3 +419,5 @@ M7; why M6 is higher than then is not known.
 
 `scripts/idle-memory.sh BIN 2 wayland`: 47.8 and 48.0 MB, 0.00 and 0.10 % CPU. `scripts/panel-motion.sh BIN wayland`: the
 calendar's slide takes 6.96 % CPU (M6: 6.5 to 6.7 %), median 1096 us per frame; under the budget of 7 %, over the goal of 5 %.
+
+Pictures from pixels (`Image(Bytes)`, the variant `Pixels`): ADR 0106, "Built (#268)".

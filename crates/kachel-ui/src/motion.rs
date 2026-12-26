@@ -2747,7 +2747,12 @@ mod tests {
     /// its opacity 1, and `starting` sets no opacity.
     fn waiting_box(state: kachel_image::State) -> Node {
         use crate::look::Plain;
-        let picture = PaintItem::Image { path: "held.jpg".into(), state, fit: kachel_image::Fit::Stretch, slice: 0.0 };
+        let picture = PaintItem::Image {
+            key: kachel_image::Key::Path("held.jpg".into()),
+            state,
+            fit: kachel_image::Fit::Stretch,
+            slice: 0.0,
+        };
         let props = vec![
             ("width", Plain::Length(60.0)),
             ("opacity", Plain::Float(1.0)),
@@ -3135,7 +3140,7 @@ fn effect(in: Input, p: Params) -> vec4f {
     /// A picture of `slice` logical pixels in a stack, with a path that is not read (a failed picture needs no file).
     fn picture(slice: f32) -> PaintItem {
         PaintItem::Image {
-            path: "a.png".into(),
+            key: kachel_image::Key::Path("a.png".into()),
             state: kachel_image::State::Failed("unread".into()),
             fit: kachel_image::Fit::Stretch,
             slice,

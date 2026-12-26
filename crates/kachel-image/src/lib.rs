@@ -10,6 +10,7 @@ use std::sync::atomic::AtomicUsize;
 use std::sync::Arc;
 
 mod formats;
+pub mod pixels;
 mod rasterizer;
 mod worker;
 pub use rasterizer::{RasterTask, Rastered};
@@ -244,7 +245,7 @@ fn halved(w: u32, h: u32, src: &[u8]) -> (u32, u32, Vec<u8>) {
     (nw, nh, out)
 }
 
-fn hash_of<T: Hash + ?Sized>(value: &T) -> u64 {
+pub(crate) fn hash_of<T: Hash + ?Sized>(value: &T) -> u64 {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     value.hash(&mut hasher);
     hasher.finish()
@@ -326,10 +327,27 @@ pub enum State {
     Failed(String),
 }
 
-/// A picture that the worker read for a program (`Images::take_loaded`): its path, and the reason it failed, if it did.
+/// What a picture of an `Image` is held by: the path of a file as the program writes it, or the content key of the pixels
+/// of a `Bytes` that `icons.pixels` made (M13, ADR 0106). A path is a string and a key a number, so no path is a key.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Key {
+    Path(String),
+    Pixels(u64),
+}
+
+/// The content key of a `Bytes` value: the number that `icons.pixels` stores in its value (`pixels::stored_key`), so no
+/// pixels are hashed for it; any other `Bytes`, a foreign or a short one, is hashed whole. A picture of pixels is held
+/// by its key. A forged value with a number that is held gives the held picture, whatever its bytes are; one whose
+/// number is not held yet is refused by `decode`.
+pub fn content_key(bytes: &[u8]) -> u64 {
+    pixels::stored_key(bytes).unwrap_or_else(|| hash_of(bytes))
+}
+
+/// A picture that the worker read for a program (`Images::take_loaded`), or that became broken in a texture size that is
+/// now known: its key, and the reason it failed, if it did.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Loaded {
-    pub path: String,
+    pub key: Key,
     pub failed: Option<String>,
 }
 
@@ -390,6 +408,11 @@ pub struct Images {
     asked: HashMap<String, Asked>,
     /// The number of the last read.
     reads: u64,
+    /// The pictures of the values of `icons.pixels`, by content key (`content_key`). Each is ready or failed from the
+    /// first call, as it is decoded then; a value that no element shows is freed by `release_pixels`.
+    pixel_pictures: HashMap<u64, State>,
+    /// The pictures of pixels that failed when they were made, not yet taken by `take_loaded` (so that they are said so once).
+    pixel_failures: Vec<Loaded>,
     /// Whether a first read waits for `need`. Off, a picture is read whole when it is first asked for.
     by_need: bool,
     /// How large the computed pictures are shown, by path: the most that was said while the picture is held.
@@ -412,6 +435,8 @@ impl Images {
             worker: Worker::with_threads(DECODERS.min(std::thread::available_parallelism().map_or(1, usize::from))),
             asked: HashMap::new(),
             reads: 0,
+            pixel_pictures: HashMap::new(),
+            pixel_failures: Vec::new(),
             by_need: false,
             needs: HashMap::new(),
         }
@@ -473,6 +498,50 @@ impl Images {
         State::Loading
     }
 
+    /// The picture of the pixels of a `Bytes` value with the content key `key` (`content_key`), made from `bytes`. It is
+    /// decoded at once, on the calling thread, when the key is not held yet: the state is `Ready` or `Failed` from the
+    /// first call, never `Loading`. A held key keeps its picture, whatever its bytes are, and `release_pixels` frees it.
+    /// The mip levels are made here, once, and a picture over the texture size of the device fails.
+    pub fn pixels(&mut self, key: u64, bytes: &[u8]) -> State {
+        if let Some(state) = self.pixel_pictures.get(&key) {
+            return state.clone();
+        }
+        let state = match pixels::decode(bytes) {
+            Ok(mut picture) => {
+                picture.mips = mip_levels_below(picture.width, picture.height, &picture.pixels);
+                let source = Source::Raster(Arc::new(picture));
+                match self.texture_limit.and_then(|limit| over_limit(&source, limit)) {
+                    Some(reason) => State::Failed(reason),
+                    None => State::Ready(source),
+                }
+            }
+            Err(reason) => State::Failed(reason),
+        };
+        if let State::Failed(reason) = &state {
+            self.pixel_failures.push(Loaded { key: Key::Pixels(key), failed: Some(reason.clone()) });
+        }
+        self.pixel_pictures.insert(key, state.clone());
+        state
+    }
+
+    /// Frees the pictures of pixels whose key `keep` refuses (the ones that no element shows any more).
+    pub fn release_pixels(&mut self, keep: impl Fn(u64) -> bool) {
+        self.pixel_pictures.retain(|key, _| keep(*key));
+    }
+
+    /// Whether the picture held by `key` can be shown, or why not, as `outcome` says for a path. None while a path is
+    /// not known yet, and for a pixel picture that is not made yet.
+    pub fn outcome_of(&self, key: &Key) -> Option<Result<(), String>> {
+        match key {
+            Key::Path(path) => self.outcome(path),
+            Key::Pixels(number) => match self.pixel_pictures.get(number) {
+                Some(State::Failed(reason)) => Some(Err(reason.clone())),
+                Some(_) => Some(Ok(())),
+                None => None,
+            },
+        }
+    }
+
     /// Whether the picture at `path` can be shown, or why not. None while it is not known yet; nothing is asked for.
     pub fn outcome(&self, path: &str) -> Option<Result<(), String>> {
         match self.pictures.get(path) {
@@ -513,7 +582,7 @@ impl Images {
     /// Takes the results of the worker: the pictures that were read are ready or failed now, and a read again replaces
     /// the picture it was read for. Returns them in the order the results came, with the reason of a failure.
     pub fn take_loaded(&mut self) -> Vec<Loaded> {
-        let mut loaded = Vec::new();
+        let mut loaded = std::mem::take(&mut self.pixel_failures);
         for done in self.worker.take_done() {
             if self.asked.get(&done.path).is_none_or(|asked| asked.number != done.number) {
                 continue;
@@ -536,7 +605,7 @@ impl Images {
                 Ok(source) => State::Ready(source),
                 Err(reason) => State::Failed(reason),
             };
-            loaded.push(Loaded { path: done.path, failed });
+            loaded.push(Loaded { key: Key::Path(done.path), failed });
         }
         loaded
     }
@@ -561,22 +630,30 @@ impl Images {
         self.pictures.keys().filter(|path| !self.fixed.contains_key(*path)).cloned().collect()
     }
 
-    /// The pictures of the computed paths that are read or failed, to hand on to the next generation (M7-12): a picture
-    /// that is being read is not, the next generation reads it again.
-    pub fn carried(&self) -> Vec<(String, State)> {
-        self.pictures
+    /// The pictures of the computed paths that are read or failed, and those of pixels, to hand on to the next generation
+    /// (M7-12): a picture that is being read is not, the next generation reads it again.
+    pub fn carried(&self) -> Vec<(Key, State)> {
+        let paths = self
+            .pictures
             .iter()
             .filter(|(path, state)| !self.fixed.contains_key(*path) && **state != State::Loading)
-            .map(|(path, state)| (path.clone(), state.clone()))
-            .collect()
+            .map(|(path, state)| (Key::Path(path.clone()), state.clone()));
+        let pixels = self.pixel_pictures.iter().map(|(number, state)| (Key::Pixels(*number), state.clone()));
+        paths.chain(pixels).collect()
     }
 
-    /// Takes the pictures of the previous generation for the computed paths, so that a picture that is still shown is
-    /// shown at once, without a read (M7-12). Called before the first read.
-    pub fn carry(&mut self, pictures: Vec<(String, State)>) {
-        for (path, state) in pictures {
-            if !self.fixed.contains_key(&path) {
-                self.pictures.entry(path).or_insert(state);
+    /// Takes the pictures of the previous generation, so that a picture that is still shown is shown at once, without a
+    /// read or a decode (M7-12). Called before the first read.
+    pub fn carry(&mut self, pictures: Vec<(Key, State)>) {
+        for (key, state) in pictures {
+            match key {
+                Key::Path(path) if !self.fixed.contains_key(&path) => {
+                    self.pictures.entry(path).or_insert(state);
+                }
+                Key::Path(_) => {}
+                Key::Pixels(number) => {
+                    self.pixel_pictures.entry(number).or_insert(state);
+                }
             }
         }
     }
@@ -596,15 +673,31 @@ impl Images {
             };
             if let Some(reason) = over_limit(source, limit) {
                 self.pictures.insert(path.clone(), State::Failed(reason.clone()));
-                failed.push(Loaded { path, failed: Some(reason) });
+                failed.push(Loaded { key: Key::Path(path), failed: Some(reason) });
+            }
+        }
+        let mut numbers: Vec<u64> = self.pixel_pictures.keys().copied().collect();
+        numbers.sort();
+        for number in numbers {
+            let Some(State::Ready(source)) = self.pixel_pictures.get(&number) else {
+                continue;
+            };
+            if let Some(reason) = over_limit(source, limit) {
+                self.pixel_pictures.insert(number, State::Failed(reason.clone()));
+                failed.push(Loaded { key: Key::Pixels(number), failed: Some(reason) });
             }
         }
         failed
     }
 
-    /// How many pictures are held: fixed ones and read ones, whatever their state.
+    /// How many pictures are held: fixed ones, read ones and those of pixels, whatever their state.
     pub fn held(&self) -> usize {
-        self.pictures.len()
+        self.pictures.len() + self.pixel_pictures.len()
+    }
+
+    /// How many pictures of pixels are held.
+    pub fn pixels_held(&self) -> usize {
+        self.pixel_pictures.len()
     }
 
     /// How many of the held pictures are read ones (not fixed ones).
@@ -648,7 +741,7 @@ fn over_limit(source: &Source, limit: u32) -> Option<String> {
 }
 
 /// One straight pixel as premultiplied RGBA8, rounded to the nearest value.
-fn premultiply(r: u8, g: u8, b: u8, a: u8) -> [u8; 4] {
+pub(crate) fn premultiply(r: u8, g: u8, b: u8, a: u8) -> [u8; 4] {
     let mul = |c: u8| ((c as u32 * a as u32 + 127) / 255) as u8;
     [mul(r), mul(g), mul(b), a]
 }
@@ -802,7 +895,8 @@ mod tests {
         let picture =
             Picture { width: 1, height: 1, full: (1, 1), pixels: vec![1, 2, 3, 4], hash: 7, mips: Vec::new() };
         let mut images = Images::new(PathBuf::from("/nonexistent-kachel-root"), &BTreeMap::new());
-        images.carry(vec![("shown.png".to_string(), State::Ready(Source::Raster(Arc::new(picture.clone()))))]);
+        images
+            .carry(vec![(Key::Path("shown.png".to_string()), State::Ready(Source::Raster(Arc::new(picture.clone()))))]);
         match images.get("shown.png") {
             State::Ready(Source::Raster(p)) => assert_eq!(*p, picture),
             other => panic!("the carried picture is ready at once, got {other:?}"),
@@ -811,7 +905,7 @@ mod tests {
 
         let _ = images.get("reading.png");
         assert_eq!(images.carried().len(), 1, "only the picture that is not loading is carried");
-        assert_eq!(images.carried()[0].0, "shown.png");
+        assert_eq!(images.carried()[0].0, Key::Path("shown.png".to_string()));
     }
 
     /// The state of a computed path once its read is over: asks for it, and takes the results of the worker until the
@@ -843,7 +937,7 @@ mod tests {
             loaded = images.take_loaded();
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
-        assert_eq!(loaded, [Loaded { path: "made.png".into(), failed: None }]);
+        assert_eq!(loaded, [Loaded { key: Key::Path("made.png".into()), failed: None }]);
         assert!(!images.loading());
         assert!(matches!(images.get("made.png"), State::Ready(Source::Raster(_))));
     }
@@ -859,7 +953,7 @@ mod tests {
             loaded = images.take_loaded();
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
-        assert_eq!(loaded, [Loaded { path: "gone.png".into(), failed: Some("the file is missing".into()) }]);
+        assert_eq!(loaded, [Loaded { key: Key::Path("gone.png".into()), failed: Some("the file is missing".into()) }]);
         assert!(images.take_loaded().is_empty(), "the result is taken once");
         assert_eq!(images.get("gone.png"), State::Failed("the file is missing".into()), "the failure is kept");
     }
@@ -905,7 +999,7 @@ mod tests {
             loaded.extend(images.take_loaded());
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
-        assert_eq!(loaded.iter().map(|l| l.path.as_str()).collect::<Vec<_>>(), ["gate.png"]);
+        assert_eq!(loaded.iter().map(|l| l.key.clone()).collect::<Vec<_>>(), [Key::Path("gate.png".into())]);
         std::thread::sleep(std::time::Duration::from_millis(20));
         assert!(images.take_loaded().is_empty(), "later.png was dropped from the queue, not read");
         assert_eq!(images.held(), 1, "only the gate is held");
@@ -952,7 +1046,7 @@ mod tests {
         let mut images = Images::new(dir.0.clone(), &BTreeMap::new());
         assert!(matches!(settled(&mut images, "wide.png"), State::Ready(_)), "ready before the limit is known");
         let failed = images.set_texture_limit(1);
-        assert_eq!(failed, [Loaded { path: "wide.png".into(), failed: Some(over_the_limit(2, 1)) }]);
+        assert_eq!(failed, [Loaded { key: Key::Path("wide.png".into()), failed: Some(over_the_limit(2, 1)) }]);
         assert_eq!(images.get("wide.png"), State::Failed(over_the_limit(2, 1)));
         assert!(images.set_texture_limit(1).is_empty(), "a failure is reported once");
     }
@@ -1067,7 +1161,7 @@ mod tests {
         images.reread("held.png");
         images.reread("held.png");
         assert_eq!(images.reads, 1, "a path is not read twice at a time: two readers would share the FIFO");
-        assert_eq!(images.take_loaded(), [Loaded { path: "held.png".to_string(), failed: None }]);
+        assert_eq!(images.take_loaded(), [Loaded { key: Key::Path("held.png".to_string()), failed: None }]);
         assert!(matches!(images.get("held.png"), State::Ready(_)));
         assert!(images.loading(), "the second read is still waited for");
         assert_eq!(images.reads, 2, "both changes are one read");
@@ -1265,7 +1359,7 @@ mod tests {
         images.need("big.png", Need { width: 600.0, height: 300.0 });
         assert!(images.loading());
         assert_eq!(raster_size(images.get("big.png")), (256, 256), "the held picture stays until the new one is taken");
-        assert_eq!(next_loaded(&mut images), [Loaded { path: "big.png".into(), failed: None }]);
+        assert_eq!(next_loaded(&mut images), [Loaded { key: Key::Path("big.png".into()), failed: None }]);
         assert_eq!(raster_size(images.get("big.png")), (1024, 1024));
     }
 
@@ -1350,5 +1444,195 @@ mod tests {
         assert!(kept.pixels == *expected, "the kept picture is the mip level of the whole picture");
         assert_eq!(kept.full, (1024, 1024));
         assert_eq!(kept.mips, mip_levels_below(kept.width, kept.height, &kept.pixels));
+    }
+}
+
+#[cfg(test)]
+mod pixel_tests {
+    use super::*;
+
+    /// The value of `icons.pixels` for a 2 x 1 picture of a red and a green pixel.
+    fn two_pixels() -> Vec<u8> {
+        pixels::pixels(&[255, 0, 0, 0, 255, 0], 2, 1, 6, pixels::Layout::Rgb, 16)
+    }
+
+    /// The picture of a state that is ready; another state is a failure of the test.
+    fn ready(state: State) -> Picture {
+        match state {
+            State::Ready(Source::Raster(picture)) => (*picture).clone(),
+            other => panic!("a ready picture, got {other:?}"),
+        }
+    }
+
+    /// The loader for a test: a root that holds no file, so that only the pixels can be ready.
+    fn images() -> Images {
+        Images::new(PathBuf::from("/nonexistent-kachel-root"), &BTreeMap::new())
+    }
+
+    /// A value that `icons.pixels` made is ready at once, its mip levels made by the loader, and nothing is read.
+    #[test]
+    fn pixels_are_ready_at_once_with_their_mip_levels_and_nothing_is_read() {
+        let mut images = images();
+        let bytes = two_pixels();
+        let picture = ready(images.pixels(content_key(&bytes), &bytes));
+        assert_eq!((picture.width, picture.height, picture.full), (2, 1, (2, 1)));
+        assert_eq!(picture.mips, mip_levels_below(2, 1, &picture.pixels));
+        assert!(!images.loading(), "a value is not read by a worker");
+        assert!(images.take_loaded().is_empty());
+    }
+
+    /// A key is held: a second call with the key gives the picture of the first, whatever its bytes are, so the value is
+    /// not decoded again.
+    #[test]
+    fn a_held_key_gives_its_picture_without_a_decode() {
+        let mut images = images();
+        let bytes = two_pixels();
+        let key = content_key(&bytes);
+        let first = ready(images.pixels(key, &bytes));
+        let other = pixels::pixels(&[9u8; 3], 1, 1, 3, pixels::Layout::Rgb, 16);
+        assert_eq!(ready(images.pixels(key, &other)), first);
+        assert_eq!(images.held(), 1);
+    }
+
+    /// A broken value is failed with its reason at once, and a value that `icons.pixels` did not make is failed with the
+    /// reason that says so.
+    #[test]
+    fn broken_and_foreign_values_are_failed_at_once_with_their_reason() {
+        let mut images = images();
+        let broken = pixels::pixels(&[0u8; 13], 2, 2, 8, pixels::Layout::Rgb, 16);
+        assert_eq!(
+            images.pixels(content_key(&broken), &broken),
+            State::Failed("the data has 13 bytes, 14 are needed".into())
+        );
+        let foreign = b"hello".to_vec();
+        match images.pixels(content_key(&foreign), &foreign) {
+            State::Failed(reason) => assert!(reason.contains("not made by `icons.pixels`"), "{reason}"),
+            other => panic!("a failure, got {other:?}"),
+        }
+    }
+
+    /// The key of a value of `icons.pixels` is the number it stores, so equal values have equal keys and no pixels are
+    /// hashed. A flipped byte keeps the number, and `decode` refuses it when the number is not held yet. Other bytes
+    /// are hashed whole, so they have other keys.
+    #[test]
+    fn the_key_is_the_number_a_value_stores_and_other_bytes_are_hashed_whole() {
+        let bytes = two_pixels();
+        assert_eq!(content_key(&bytes), content_key(&bytes.clone()));
+        let mut other = bytes.clone();
+        *other.last_mut().expect("a byte") ^= 1;
+        assert_eq!(content_key(&bytes), content_key(&other));
+        assert!(pixels::decode(&other).is_err(), "a flipped value is refused");
+        assert_ne!(content_key(b"KPIX\x01\x01"), content_key(b"KPIX\x01\x01\x00"));
+    }
+
+    /// A path that reads like a key is a path: it is asked of the worker and read from the disk, and it is not the
+    /// picture of the same number of pixels.
+    #[test]
+    fn a_path_that_looks_like_a_key_is_still_a_path() {
+        let mut images = images();
+        let bytes = two_pixels();
+        let number = 0x0123_4567_89ab_cdef;
+        let _ = ready(images.pixels(number, &bytes));
+        assert_eq!(images.get("pixels:0123456789abcdef"), State::Loading, "a path is read");
+        assert!(images.loading());
+        let mut loaded = Vec::new();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while loaded.is_empty() && std::time::Instant::now() < deadline {
+            loaded = images.take_loaded();
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        assert_eq!(
+            loaded,
+            [Loaded { key: Key::Path("pixels:0123456789abcdef".into()), failed: Some("the file is missing".into()) }]
+        );
+        assert_ne!(Key::Path("pixels:0123456789abcdef".into()), Key::Pixels(number));
+    }
+
+    /// A pixel picture is not a computed path: it is not listed as one, it is not loading, and no worker has a job for it.
+    #[test]
+    fn a_pixel_picture_is_not_a_computed_path() {
+        let mut images = images();
+        let bytes = two_pixels();
+        let _ = images.pixels(content_key(&bytes), &bytes);
+        assert!(images.computed_paths().is_empty());
+        assert_eq!(images.computed_held(), 0);
+        assert!(!images.loading());
+        assert!(images.take_loaded().is_empty());
+        assert_eq!(images.held(), 1, "the picture is held, though");
+    }
+
+    /// A picture that no element shows any more is freed, and a call with its key decodes the value again.
+    #[test]
+    fn a_pixel_picture_that_is_no_longer_shown_is_freed() {
+        let mut images = images();
+        let bytes = two_pixels();
+        let key = content_key(&bytes);
+        let _ = images.pixels(key, &bytes);
+        images.release_pixels(|_| false);
+        assert_eq!(images.held(), 0);
+        let other = pixels::pixels(&[9u8; 3], 1, 1, 3, pixels::Layout::Rgb, 16);
+        assert_eq!(ready(images.pixels(key, &other)).width, 1, "the value is decoded again");
+    }
+
+    /// The outcome of a key is the one of its picture: ready or failed, and none before it is asked for.
+    #[test]
+    fn the_outcome_of_a_key_is_the_outcome_of_its_picture() {
+        let mut images = images();
+        let bytes = two_pixels();
+        let key = Key::Pixels(content_key(&bytes));
+        assert_eq!(images.outcome_of(&key), None);
+        let _ = images.pixels(content_key(&bytes), &bytes);
+        assert_eq!(images.outcome_of(&key), Some(Ok(())));
+        let broken = pixels::pixels(&[0u8; 1], 1, 1, 4, pixels::Layout::Rgba, 16);
+        let _ = images.pixels(content_key(&broken), &broken);
+        assert!(matches!(images.outcome_of(&Key::Pixels(content_key(&broken))), Some(Err(_))));
+    }
+
+    /// A value that is broken when it is made is reported once by `take_loaded`, with its reason, and not again.
+    #[test]
+    fn a_broken_pixel_picture_is_reported_once_by_take_loaded() {
+        let mut images = images();
+        let broken = pixels::pixels(&[0u8; 13], 2, 2, 8, pixels::Layout::Rgb, 16);
+        let key = content_key(&broken);
+        let _ = images.pixels(key, &broken);
+        let _ = images.pixels(key, &broken);
+        assert_eq!(
+            images.take_loaded(),
+            [Loaded { key: Key::Pixels(key), failed: Some("the data has 13 bytes, 14 are needed".into()) }]
+        );
+        assert!(images.take_loaded().is_empty(), "reported once");
+    }
+
+    /// The pictures of pixels are carried to the next generation as the files are, and a carried one answers a call with
+    /// its key without a decode.
+    #[test]
+    fn pixel_pictures_are_carried_to_the_next_generation() {
+        let mut first = images();
+        let bytes = two_pixels();
+        let key = content_key(&bytes);
+        let _ = first.pixels(key, &bytes);
+        let carried = first.carried();
+        assert!(carried.iter().any(|(k, _)| *k == Key::Pixels(key)), "{carried:?}");
+        let mut second = images();
+        second.carry(carried);
+        let other = pixels::pixels(&[9u8; 3], 1, 1, 3, pixels::Layout::Rgb, 16);
+        assert_eq!(ready(second.pixels(key, &other)).width, 2, "the carried picture is kept");
+    }
+
+    /// The texture size of the device holds for pixel pictures too: one that is over it fails at once when the value is
+    /// made after the size is known, and one made before fails when the size is known, once.
+    #[test]
+    fn a_pixel_picture_over_the_texture_limit_fails() {
+        let mut images = images();
+        let bytes = two_pixels();
+        let key = content_key(&bytes);
+        assert_eq!(ready(images.pixels(key, &bytes)).width, 2);
+        let failed = images.set_texture_limit(1);
+        let reason = "the picture is 2 x 1 pixels, larger than the device's texture size";
+        assert_eq!(failed, [Loaded { key: Key::Pixels(key), failed: Some(reason.into()) }]);
+        assert_eq!(images.pixels(key, &bytes), State::Failed(reason.into()));
+        assert!(images.set_texture_limit(1).is_empty(), "a failure is reported once");
+        let other = pixels::pixels(&[9u8; 6], 2, 1, 6, pixels::Layout::Rgb, 16);
+        assert_eq!(images.pixels(content_key(&other), &other), State::Failed(reason.into()));
     }
 }

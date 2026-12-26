@@ -44,7 +44,7 @@ pub struct Carry {
     /// The revision of the tree (#121): the next generation starts one higher.
     pub revision: u64,
     /// The computed pictures that are read or failed, to be shown at once by the next generation (M7-12).
-    pub pictures: Vec<(String, kachel_image::State)>,
+    pub pictures: Vec<(kachel_image::Key, kachel_image::State)>,
 }
 
 /// The hot reload of a shell: its generation (the number of the program that runs; the first one is 1), the state of the

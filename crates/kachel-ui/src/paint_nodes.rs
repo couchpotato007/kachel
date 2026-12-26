@@ -254,7 +254,7 @@ fn want_pictures(node: &Node, device: f32, rasters: &mut Rasters) {
     let look = &node.data.look;
     let stacks = std::iter::once(&look.props).chain(look.blocks.iter().map(|(_, props)| props));
     for item in stacks.flat_map(|props| paint::paint_slice(props)) {
-        if let PaintItem::Image { path, state, slice, .. } = item {
+        if let PaintItem::Image { key: kachel_image::Key::Path(path), state, slice, .. } = item {
             let shown = kachel_image::Need { width: w * device, height: h * device };
             rasters.want(path, state, if *slice > 0.0 { kachel_image::Need::WHOLE } else { shown });
         }
@@ -471,7 +471,10 @@ mod tests {
     }
 
     fn image(state: State, fit: Fit, slice: f32) -> Props {
-        vec![("paint", Plain::Paint(vec![PaintItem::Image { path: "a.png".into(), state, fit, slice }]))]
+        vec![(
+            "paint",
+            Plain::Paint(vec![PaintItem::Image { key: kachel_image::Key::Path("a.png".into()), state, fit, slice }]),
+        )]
     }
 
     /// An `Image` paint of a ready picture is drawn in the box with its fit, its slice and its radius.

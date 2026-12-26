@@ -59,12 +59,22 @@ fn line(n: notifications.Notification): string
   "{n.id} {n.app} {urgency_name(n.urgency)} {n.title} | {t}"
 end
 
--- The first line: the edition, the shown ids and do not disturb; then the history, newest first.
+-- The length of the picture of a notification, `-` for none.
+fn picture_len(p: Option[Bytes]): string
+  match p
+    Some(b) => "{dbus.bytes_len(b)}"
+    None => "-"
+  end
+end
+
+-- The first line: the edition, the shown ids and do not disturb, and the pictures of the shown ones as `id:bytes`; then
+-- the history, newest first.
 fn describe(): string
   let shown = array.map(notifications.shown(), fn(n) "{n.id}" end)
   let joined = str.join(shown, ",")
+  let pictures = array.map(notifications.shown(), fn(n) "{n.id}:{picture_len(n.picture)}" end)
   let dnd = if notifications.do_not_disturb() then "true" else "false" end
-  let head = "edition=EDITION shown={joined} dnd={dnd}"
+  let head = "edition=EDITION shown={joined} dnd={dnd} pictures={str.join(pictures, ",")}"
   str.join(array.concat([head], array.map(notifications.history(), fn(n) line(n) end)), "\n")
 end
 
@@ -171,6 +181,12 @@ fn describe(client: &Connection) -> String {
 fn head_value<'a>(text: &'a str, key: &str) -> &'a str {
     let head = text.lines().next().unwrap_or("");
     head.split_whitespace().find_map(|token| token.strip_prefix(key)).unwrap_or("")
+}
+
+/// The length of the picture of notification `id` in the head of a `Describe` answer (`pictures=id:bytes,...`).
+fn picture_bytes(text: &str, id: u32) -> Option<usize> {
+    let prefix = format!("{id}:");
+    head_value(text, "pictures=").split(',').find_map(|entry| entry.strip_prefix(&prefix)?.parse().ok())
 }
 
 /// The ids on the screen, in the head of a `Describe` answer.
@@ -496,6 +512,45 @@ fn hostile_input_is_answered_and_the_shell_lives() {
     println!("worst single call: {worst:?}");
 }
 
+/// The hint `image-data` of rex-rune: a `(iiibiiay)` struct of the width, height, rowstride, alpha, 8 bits a sample,
+/// 4 channels and the bytes. The rowstride is what the sender computes; the numbers may be hostile.
+fn image_data(width: i32, height: i32, data: Vec<u8>) -> Value<'static> {
+    Value::new((width, height, width.saturating_mul(4), true, 8i32, 4i32, data))
+}
+
+#[test]
+fn pixels_as_rex_rune_sends_them_are_answered_and_the_shell_lives() {
+    let bus = PrivateBus::start();
+    let (_program, client, _dir) = service(&bus, "pixels", LONG, 1, false);
+    // A 256 x 256 RGBA picture, urgency critical, a `default` action: the first call.
+    let actions = vec!["default".to_string(), "Open".to_string()];
+    let mut hints = HashMap::new();
+    hints.insert("image-data", image_data(256, 256, vec![7u8; 256 * 256 * 4]));
+    hints.insert("urgency", Value::from(2u8));
+    let id = notify(&client, "rex-rune", 0, "pixels", "a picture", &actions, hints, -1);
+    // The same id again, with a picture of its own: the id is kept.
+    let mut again = HashMap::new();
+    again.insert("image-data", image_data(256, 256, vec![9u8; 256 * 256 * 4]));
+    let replaced = notify(&client, "rex-rune", id, "pixels again", "", &[], again, -1);
+    assert_eq!(replaced, id, "a replacement keeps the id");
+    assert!(describe(&client).contains("pixels again"), "the replacement is shown");
+    // The sender closes it.
+    close_notification(&client, id);
+    assert!(!shown_ids(&describe(&client)).contains(&id), "a closed notification is not shown");
+    // Hostile sizes: negative, the largest i32, and no data at all. Each is answered, and the shell lives.
+    for (width, height, data) in [(-5, 256, vec![0u8; 16]), (i32::MAX, i32::MAX, Vec::new()), (256, 256, Vec::new())] {
+        let mut hostile = HashMap::new();
+        hostile.insert("image-data", image_data(width, height, data));
+        let label = format!("pixels {width} x {height}");
+        let start = Instant::now();
+        notify(&client, "rex-rune", 0, &label, "", &[], hostile, -1);
+        assert!(start.elapsed() < LIMIT, "{label} took {:?}", start.elapsed());
+    }
+    let text = describe(&client);
+    assert!(text.starts_with("edition=1"), "the shell answers after the hostile sizes: {text}");
+    assert_eq!(ids_titled(&text, "pixels 2147483647 x 2147483647").len(), 1, "{text}");
+}
+
 #[test]
 fn a_thousand_notifications_in_a_row_keep_both_limits() {
     let bus = PrivateBus::start();
@@ -551,6 +606,28 @@ fn a_reload_keeps_the_shown_and_the_kept_ones_and_a_held_one_goes_on() {
     // Its held time was given back: with what was left (3 s), it ends after the reload.
     wait_within("the held one ends with the time that was left", || shown_ids(&describe(&client)).is_empty());
     assert_eq!(ids_titled(&describe(&client), "held"), vec![held], "an ended one stays in the history");
+}
+
+#[test]
+fn a_reload_keeps_a_shown_notification_with_a_picture() {
+    let bus = PrivateBus::start();
+    let options = "{time = 3s, critical_time = 0ms, history = 100, rule = decide}";
+    let (_program, client, dir) = service(&bus, "reload_picture", options, 1, true);
+    // A critical notification with a picture is shown: its picture is pixels, a `Bytes` in the record.
+    let mut hints = HashMap::new();
+    hints.insert("image-data", image_data(4, 4, vec![5u8; 64]));
+    hints.insert("urgency", Value::from(2u8));
+    let id = notify(&client, "r", 0, "pictured", "", &[], hints, -1);
+    let before = describe(&client);
+    assert_eq!(shown_ids(&before), vec![id], "{before}");
+    let bytes = picture_bytes(&before, id);
+    assert!(bytes.is_some_and(|n| n > 0), "the picture is kept before the reload: {before}");
+    fs::write(dir.join("main.kl"), program(options, 2, true)).expect("the edit is written");
+    wait_within("the reload runs the second edition", || head_value(&describe(&client), "edition=") == "2");
+    let after = describe(&client);
+    assert_eq!(shown_ids(&after), vec![id], "the shown picture survives the reload: {after}");
+    assert_eq!(ids_titled(&after, "pictured"), vec![id], "{after}");
+    assert_eq!(picture_bytes(&after, id), bytes, "the picture has the same length after the reload: {after}");
 }
 
 #[test]

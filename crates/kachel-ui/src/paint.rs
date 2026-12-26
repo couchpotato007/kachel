@@ -10,8 +10,8 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use kachel_image::{Fit, Images, State};
-use kachel_ir::{text_of, Owned, Program, Ty};
+use kachel_image::{Fit, Images, Key, State};
+use kachel_ir::{bytes_of, text_of, Owned, Program, Ty};
 use kachel_render::paint::ShaderValue;
 use kachel_shader::Compiled;
 use serde_json::{json, Value as Json};
@@ -35,9 +35,19 @@ pub enum PaintItem {
     /// `Shader(PATH, PARAMS)` (M7, ADR 0079): the compiled file `shader` of the path `file`, drawn with `args`, the
     /// values of its parameters by name.
     Shader { file: String, shader: Arc<Compiled>, args: Vec<(String, ShaderValue)> },
-    /// `Image(PATH, {slice, fit})` (M7, ADR 0079, #175): the picture of `path` in its `state`, drawn in the box with `fit`
-    /// and with `slice` as the size of its corners, in logical pixels.
-    Image { path: String, state: State, fit: Fit, slice: f32 },
+    /// `Image(PATH, {slice, fit})` (M7, ADR 0079, #175) and `Image(BYTES, {slice, fit})` (`Pixels`, M13, ADR 0106): the
+    /// picture held by `key` in its `state`, drawn in the box with `fit` and with `slice` as the size of its corners, in
+    /// logical pixels.
+    Image { key: Key, state: State, fit: Fit, slice: f32 },
+}
+
+/// A picture that the paints of a node show, as the loader holds it (read once per node pass, see `image_states`). `word`
+/// is the heap word of the `Bytes` of a picture of pixels, which identifies the paint in the props (0 for a file).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Shown {
+    pub word: u64,
+    pub key: Key,
+    pub state: State,
 }
 
 /// The compiled shader files of a program, by the path as written in `Shader(PATH)` and the use (ADR 0079, #174).
@@ -172,7 +182,7 @@ pub fn same_shape(a: &[PaintItem], b: &[PaintItem]) -> bool {
             | (PaintItem::Shadow { .. }, PaintItem::Shadow { .. }) => true,
             (PaintItem::Gradient { stops: s, .. }, PaintItem::Gradient { stops: t, .. }) => s.len() == t.len(),
             // Two pictures of one path glide (#175); another path is another picture.
-            (PaintItem::Image { path: p, .. }, PaintItem::Image { path: q, .. }) => p == q,
+            (PaintItem::Image { key: p, .. }, PaintItem::Image { key: q, .. }) => p == q,
             // Two shader paints of one version of a file (the same hash) have the same parameters in the same kinds
             // (M7-07, ADR 0079).
             (PaintItem::Shader { file: f, shader: s, args: a }, PaintItem::Shader { file: g, shader: t, args: b }) => {
@@ -222,8 +232,8 @@ pub fn glide(a: &[PaintItem], b: &[PaintItem], t: f64) -> Vec<PaintItem> {
                 args: s.iter().zip(u).map(|((name, p), (_, q))| (name.clone(), glide_value(p, q, t))).collect(),
             },
             // The same path: the slice glides, the fit is the one of `b` (#175).
-            (PaintItem::Image { slice: s, .. }, PaintItem::Image { path, state, fit, slice: u }) => {
-                PaintItem::Image { path: path.clone(), state: state.clone(), fit: *fit, slice: lerp(*s, *u) }
+            (PaintItem::Image { slice: s, .. }, PaintItem::Image { key, state, fit, slice: u }) => {
+                PaintItem::Image { key: key.clone(), state: state.clone(), fit: *fit, slice: lerp(*s, *u) }
             }
             (_, b) => b.clone(),
         })
@@ -260,14 +270,15 @@ pub fn layer_json(item: &PaintItem) -> Json {
             json!({"Shadow": {"x": x, "y": y, "blur": blur, "spread": spread, "color": hex(*color)}})
         }
         PaintItem::Shader { file, args, .. } => shader_json(file, args),
-        PaintItem::Image { path, state, fit, slice } => image_json(path, state, *fit, *slice),
+        PaintItem::Image { key, state, fit, slice } => image_json(key, state, *fit, *slice),
     }
 }
 
-/// The scene form of an image paint (#175): `{"Image": {"file", "fit", "slice", "size", "state"}}`, `size` being the
-/// picture's own size in pixels once it is known (a ready picture), and `state` `ready`, `loading` or `failed`. A picture that
-/// is kept smaller than its file also has `decoded`, the size in pixels it is kept in (ADR 0091).
-pub fn image_json(path: &str, state: &State, fit: Fit, slice: f32) -> Json {
+/// The scene form of an image paint (#175): `{"Image": {"file", "fit", "slice", "size", "state"}}` for a file, and
+/// `{"Image": {"pixels", ...}}` for a picture of pixels (M13), the key as 16 hex digits. `size` is the picture's own size in
+/// pixels once it is known (a ready picture), and `state` `ready`, `loading` or `failed`. A picture that is kept smaller than
+/// its file also has `decoded`, the size in pixels it is kept in (ADR 0091).
+pub fn image_json(key: &Key, state: &State, fit: Fit, slice: f32) -> Json {
     let decoded = match state {
         State::Ready(kachel_image::Source::Raster(p)) if p.full != (p.width, p.height) => Some((p.width, p.height)),
         _ => None,
@@ -278,7 +289,11 @@ pub fn image_json(path: &str, state: &State, fit: Fit, slice: f32) -> Json {
         State::Loading => (None, "loading"),
         State::Failed(_) => (None, "failed"),
     };
-    let mut image = json!({"file": path, "fit": fit.name(), "slice": slice, "state": state});
+    let mut image = json!({"fit": fit.name(), "slice": slice, "state": state});
+    match key {
+        Key::Path(path) => image["file"] = json!(path),
+        Key::Pixels(number) => image["pixels"] = json!(format!("{number:016x}")),
+    }
     if let Some(size) = size {
         image["size"] = size;
     }
@@ -297,56 +312,102 @@ pub fn shader_json(file: &str, args: &[(String, ShaderValue)]) -> Json {
     json!({"Shader": {key: source, "params": params, "state": "ready"}})
 }
 
-/// The scene form of a `Paint` value that is an `Image` (tag 9, as `paint_one` reads it): its state is the one the
-/// loader gave it, `states` (the facts of the tree hold them), `None` for another paint or a picture not loaded.
-pub(crate) fn image_scene(value: &Owned, states: &dyn Fn(&str) -> Option<State>) -> Option<Json> {
-    if value.tag() != 9 {
+/// The scene form of a `Paint` value that is an `Image` (tag 9, a path, or tag 10, pixels, as `paint_one` reads it): its
+/// state is the one the loader gave it, in `shown` (the facts of the tree hold them); `None` for another paint.
+pub(crate) fn image_scene(value: &Owned, shown: &[Shown]) -> Option<Json> {
+    if value.tag() != 9 && value.tag() != 10 {
         return None;
     }
     let payload = value.payload();
-    let path = text_of(payload.first()?)?.to_string();
     let options = payload.get(1)?;
     let slice = length(&options.field("slice")).max(0.0);
     let fit = Fit::from_tag(options.field("fit").tag());
-    let state = states(&path)?;
-    Some(image_json(&path, &state, fit, slice))
+    let found = shown_of(value, shown)?;
+    Some(image_json(&found.key, &found.state, fit, slice))
 }
 
-/// The pictures of the `Image` paints in the values of a node's props, by path, as the loader gives them (#175). A
-/// picture that several paints show is read once.
-pub(crate) fn image_states(props: &[(Rc<str>, Owned)], assets: &Assets) -> Vec<(String, State)> {
-    shown_paths(props)
-        .into_iter()
-        .map(|path| {
-            let state = assets.images.borrow_mut().get(&path);
-            (path, state)
-        })
-        .collect()
-}
-
-/// The paths of the `Image` paints in a node's props, each once, without reading any picture (#177).
-pub(crate) fn shown_paths(props: &[(Rc<str>, Owned)]) -> Vec<String> {
-    let mut paths = Vec::new();
-    for (_, value) in props {
-        image_paths(value, &mut paths);
+/// The picture of an `Image` paint among those read for the node: by path for tag 9, by the word of its `Bytes` for tag 10.
+fn shown_of<'a>(value: &Owned, shown: &'a [Shown]) -> Option<&'a Shown> {
+    let payload = value.payload();
+    match value.tag() {
+        9 => {
+            let path = text_of(payload.first()?)?;
+            shown.iter().find(|s| s.key == Key::Path(path.to_string()))
+        }
+        10 => {
+            let word = payload.first()?.words()[0];
+            shown.iter().find(|s| s.word == word)
+        }
+        _ => None,
     }
-    paths
 }
 
-/// The paths of the `Image` paints in a value: the paint itself, or those in an array or a record (see `image_states`).
-fn image_paths(value: &Owned, out: &mut Vec<String>) {
+/// The pictures of the `Image` paints in the values of a node's props, as the loader gives them (#175, M13). A picture that
+/// several paints show is read once, and the pixels of a `Bytes` are hashed and decoded here, once per node pass: the paints
+/// keep the result (`paint_one`). Nothing is read for a value that is not an `Image`.
+pub(crate) fn image_states(props: &[(Rc<str>, Owned)], assets: &Assets) -> Vec<Shown> {
+    let mut out = Vec::new();
+    for (_, value) in props {
+        image_paints(value, assets, &mut out);
+    }
+    out
+}
+
+/// The pictures of the `Image` paints in a value: the paint itself, or those in an array or a record (see `image_states`).
+fn image_paints(value: &Owned, assets: &Assets, out: &mut Vec<Shown>) {
     match value.info().ty() {
-        Ty::Enum { name, .. } if name == "Paint" => {
-            if value.tag() == 9 {
-                if let Some(path) = value.payload().first().and_then(text_of) {
-                    if !out.iter().any(|p| p == path) {
-                        out.push(path.to_string());
-                    }
+        Ty::Enum { name, .. } if name == "Paint" => match value.tag() {
+            9 => {
+                let payload = value.payload();
+                let Some(path) = payload.first().and_then(text_of) else { return };
+                let key = Key::Path(path.to_string());
+                if !out.iter().any(|s| s.key == key) {
+                    let state = assets.images.borrow_mut().get(path);
+                    out.push(Shown { word: 0, key, state });
                 }
             }
+            10 => {
+                let payload = value.payload();
+                let Some(bytes) = payload.first().and_then(bytes_of) else { return };
+                let word = payload[0].words()[0];
+                if !out.iter().any(|s| s.word == word) {
+                    let hash = kachel_image::content_key(bytes);
+                    let state = assets.images.borrow_mut().pixels(hash, bytes);
+                    out.push(Shown { word, key: Key::Pixels(hash), state });
+                }
+            }
+            _ => {}
+        },
+        Ty::Array(_) => (0..value.array_len()).for_each(|i| image_paints(&value.element(i), assets, out)),
+        Ty::Record(fields, _) => fields.iter().for_each(|(label, _)| image_paints(&value.field(label), assets, out)),
+        _ => {}
+    }
+}
+
+/// The keys of the pictures that props show, as `image_states` finds them, but with no read and no decode: a value of
+/// pixels is hashed, and nothing else is done with it (the release of pictures reads them, M13).
+pub(crate) fn shown_keys(props: &[(Rc<str>, Owned)]) -> Vec<Key> {
+    let mut out = Vec::new();
+    for (_, value) in props {
+        key_paints(value, &mut out);
+    }
+    out
+}
+
+fn key_paints(value: &Owned, out: &mut Vec<Key>) {
+    match value.info().ty() {
+        Ty::Enum { name, .. } if name == "Paint" => {
+            let payload = value.payload();
+            match value.tag() {
+                9 => out.extend(payload.first().and_then(text_of).map(|path| Key::Path(path.to_string()))),
+                10 => out.extend(
+                    payload.first().and_then(bytes_of).map(|bytes| Key::Pixels(kachel_image::content_key(bytes))),
+                ),
+                _ => {}
+            }
         }
-        Ty::Array(_) => (0..value.array_len()).for_each(|i| image_paths(&value.element(i), out)),
-        Ty::Record(fields, _) => fields.iter().for_each(|(label, _)| image_paths(&value.field(label), out)),
+        Ty::Array(_) => (0..value.array_len()).for_each(|i| key_paints(&value.element(i), out)),
+        Ty::Record(fields, _) => fields.iter().for_each(|(label, _)| key_paints(&value.field(label), out)),
         _ => {}
     }
 }
@@ -377,8 +438,8 @@ fn value_json(value: &ShaderValue) -> Json {
 }
 
 /// The paints of a `[Paint]` value, in order. A value that is not a `Paint` is left out.
-pub(crate) fn paints(list: &Owned, assets: &Assets) -> Vec<PaintItem> {
-    (0..list.array_len()).filter_map(|i| paint_one(&list.element(i), assets)).collect()
+pub(crate) fn paints(list: &Owned, assets: &Assets, shown: &[Shown]) -> Vec<PaintItem> {
+    (0..list.array_len()).filter_map(|i| paint_one(&list.element(i), assets, shown)).collect()
 }
 
 /// One `ShaderArg` value (M7, ADR 0079): its name and its value, read by its tag (the order of `ShaderArg`).
@@ -419,7 +480,7 @@ fn color(value: &Owned) -> [u8; 4] {
 /// One `Paint` value, read by its tag. The payloads are read as the other prelude values are: a `Length` is its float
 /// bits, a
 /// `Color` its word, a `Direction` its tag, a list its elements, a record its fields.
-fn paint_one(value: &Owned, assets: &Assets) -> Option<PaintItem> {
+fn paint_one(value: &Owned, assets: &Assets, shown: &[Shown]) -> Option<PaintItem> {
     let payload = value.payload();
     match value.tag() {
         0 => Some(PaintItem::Fill(color(payload.first()?))),
@@ -458,13 +519,12 @@ fn paint_one(value: &Owned, assets: &Assets) -> Option<PaintItem> {
             let args = (0..list.array_len()).filter_map(|i| shader_arg(&list.element(i))).collect();
             Some(PaintItem::Shader { file, shader, args })
         }
-        9 => {
-            let path = text_of(payload.first()?)?.to_string();
+        9 | 10 => {
+            let found = shown_of(value, shown)?;
             let options = payload.get(1)?;
             let slice = length(&options.field("slice")).max(0.0);
             let fit = Fit::from_tag(options.field("fit").tag());
-            let state = assets.images.borrow_mut().get(&path);
-            Some(PaintItem::Image { path, state, fit, slice })
+            Some(PaintItem::Image { key: found.key.clone(), state: found.state.clone(), fit, slice })
         }
         _ => None,
     }
@@ -506,7 +566,8 @@ mod tests {
                 "BorderLeft",
                 "Shadow",
                 "Shader",
-                "Image"
+                "Image",
+                "Pixels"
             ],
             "the paint arms of `paint_one` must match the variants of `Paint`"
         );
@@ -551,7 +612,7 @@ mod tests {
         use super::{glide, same_shape, PaintItem};
         use kachel_image::{Fit, State};
         let image = |path: &str, fit, slice| PaintItem::Image {
-            path: path.into(),
+            key: kachel_image::Key::Path(path.into()),
             state: State::Failed("test".into()),
             fit,
             slice,
@@ -569,17 +630,48 @@ mod tests {
         }
     }
 
+    /// Two pictures of pixels with one content key glide their slice; another key cross-fades, as another path does (M13).
+    #[test]
+    fn pictures_of_pixels_glide_by_their_key() {
+        use super::{glide, same_shape, PaintItem};
+        use kachel_image::{Fit, Key, State};
+        let pixels = |number: u64, slice| PaintItem::Image {
+            key: Key::Pixels(number),
+            state: State::Failed("test".into()),
+            fit: Fit::Cover,
+            slice,
+        };
+        let a = [pixels(7, 0.0)];
+        assert!(same_shape(&a, &[pixels(7, 6.0)]), "the same pixels glide");
+        assert!(!same_shape(&a, &[pixels(8, 0.0)]), "other pixels cross-fade");
+        let path = [PaintItem::Image {
+            key: Key::Path("7".into()),
+            state: State::Failed("test".into()),
+            fit: Fit::Cover,
+            slice: 0.0,
+        }];
+        assert!(!same_shape(&a, &path), "a path that looks like a key is another picture");
+        match &glide(&a, &[pixels(7, 6.0)], 0.5)[0] {
+            PaintItem::Image { key, slice, .. } => {
+                assert_eq!(*key, Key::Pixels(7));
+                assert_eq!(*slice, 3.0);
+            }
+            other => panic!("an image, got {other:?}"),
+        }
+    }
+
     /// The scene form of a picture: its size once it is ready, and `failed` without one (#175).
     #[test]
     fn image_json_shows_the_size_only_of_a_ready_picture() {
         use super::image_json;
-        use kachel_image::{Fit, State};
+        use kachel_image::{Fit, Key, State};
         let ready = State::Ready(kachel_image::decode(&tiny_png()).expect("a picture"));
-        let shown = image_json("ok.png", &ready, Fit::Contain, 2.0);
+        let shown = image_json(&Key::Path("ok.png".into()), &ready, Fit::Contain, 2.0);
         assert_eq!(shown["Image"]["size"], serde_json::json!([1, 1]));
         assert_eq!(shown["Image"]["fit"], "Contain");
         assert_eq!(shown["Image"]["state"], "ready");
-        let failed = image_json("gone.png", &State::Failed("the file is missing".into()), Fit::Stretch, 0.0);
+        let failed =
+            image_json(&Key::Path("gone.png".into()), &State::Failed("the file is missing".into()), Fit::Stretch, 0.0);
         assert!(failed["Image"].get("size").is_none());
         assert_eq!(failed["Image"]["state"], "failed");
     }

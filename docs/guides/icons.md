@@ -66,6 +66,16 @@ it every icon is `None`, so that the pictures of a test do not depend on the mac
   `pixmaps`.
 - SVG and PNG files only. No XPM, no `.svgz`.
 
+## Pictures from pixels
+
+`pixels(data, width, height, stride, layout, side): Bytes` makes a picture from raw pixels that a service sent, without a
+file. `data` holds the rows of `width` by `height` pixels; `stride` is the bytes from one row to the next, and the last row
+may lack its padding. `layout` is `Rgb` (3 bytes a pixel), `Rgba` (4 bytes, alpha last) or `Argb` (4 bytes, alpha first,
+the tray's order). A picture whose longest side is over `side` is scaled down once, its proportions kept; `side` under 1
+counts as 1. Data that does not fit its size, or a side over 4096 pixels, gives a broken picture, which `Image` shows as
+failed with its reason. `pixels` does not read a file and has no action. Its value is shown with `Image(value)`
+(the guide `styles`, "Images").
+
 ## Changes and cost
 
 The lookup keeps its answers. Installed icons are seen when a binding that calls `find` is evaluated again: the

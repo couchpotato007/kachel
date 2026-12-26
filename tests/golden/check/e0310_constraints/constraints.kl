@@ -104,3 +104,9 @@ fn bytes_map_key(b: Bytes)
   let m = map.insert(map.new(), b, "a")
   print("done")
 end
+
+-- Section E0310, Bytes in a record: a record that holds bytes is not a JSON value either (ADR 0021).
+fn record_bytes_encode(b: Bytes)
+  -- E0310: the record holds bytes, which are not a JSON value
+  print(json.encode({name = "x", data = b}))
+end
