@@ -1,0 +1,16 @@
+W0023: a D-Bus value of the shell that is not sent
+
+A value that the shell sends does not fit what the program declared, so it is not sent. That is the answer of a handler
+whose values do not fit the types of its `gives`, or a value that D-Bus cannot carry. It is also an `emit` or a
+`set_property` that names a signal or a property which the served interface does not declare, or whose arguments or
+value have another type, and an `emit` or a `set_property` at an object that is not served. The warning names the path,
+the interface, the member and why. The caller of a call whose answer does not fit gets
+`org.freedesktop.DBus.Error.InconsistentMessage`. The run goes on, and the exit code is not changed.
+
+Wrong: an `emit` with an argument of another type than the signal declares.
+
+    dbus.emit("/org/example/Notes", "org.example.Notes", "Changed", [dbus.Int32(1)])
+
+Corrected: an argument of the type that the signal declares, here one string.
+
+    dbus.emit("/org/example/Notes", "org.example.Notes", "Changed", [dbus.Str("x")])

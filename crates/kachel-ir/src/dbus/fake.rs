@@ -457,7 +457,7 @@ impl FakeBus {
                 Some(Update::Property(self.property_of(*bus, service, path, interface, name)))
             }
             Watch::Names { bus } => Some(Update::Names(self.running_names(*bus))),
-            Watch::Signal { .. } => None,
+            Watch::Signal { .. } | Watch::Owns { .. } => None,
         }
     }
 
@@ -477,7 +477,7 @@ impl FakeBus {
                     .filter(|(_, watch)| match watch {
                         Watch::Property { bus: b, service: s, .. } => *b == bus && s == service,
                         Watch::Names { bus: b } => *b == bus,
-                        Watch::Signal { .. } => false,
+                        Watch::Signal { .. } | Watch::Owns { .. } => false,
                     })
                     .map(|(id, watch)| (*id, watch.clone()))
                     .collect();
@@ -571,6 +571,7 @@ fn watch_line(tag: &str, watch: &Watch) -> String {
             "name": name,
         }),
         Watch::Names { bus } => serde_json::json!({"kind": "names", "bus": Bus::of(*bus).name()}),
+        Watch::Owns { name } => serde_json::json!({"kind": "owns", "name": name}),
         Watch::Signal { bus, service, path, interface, name } => serde_json::json!({
             "kind": "signal",
             "bus": Bus::of(*bus).name(),

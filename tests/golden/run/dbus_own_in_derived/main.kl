@@ -1,0 +1,14 @@
+-- `dbus.own` asks for a name, which is an action: it is refused in a `derived` value (E0510). The trace names the
+-- function and the derived value; no name is asked for.
+import "kachel/dbus"
+
+derived peek = armed()
+
+fn armed(): int
+  dbus.own("org.example.Notes")
+  1
+end
+
+pub fn main()
+  print("{peek}")
+end

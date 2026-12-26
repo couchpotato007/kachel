@@ -1,0 +1,13 @@
+W0022: a D-Bus name that belongs to another program
+
+`dbus.own` asks the session bus for a well-known name that another program owns. The shell does not take the name away
+from it: the shell waits in the queue of the bus, and takes the name over when the other program lets go of it. The
+warning is written once for each wait, and `dbus.owns` is false until then. The run goes on, and the exit code is not
+changed.
+
+Wrong: a second `kachel` run asks for the name that a first one owns.
+
+    dbus.own("org.example.Notes")
+
+Corrected: the first run owns the name, and the second one serves the same object only when it is free, or asks for a
+name of its own.

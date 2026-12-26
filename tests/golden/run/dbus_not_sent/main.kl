@@ -1,0 +1,8 @@
+-- A value that the shell would send is not sent, and a warning says why (W0023): `emit` at an object that is not
+-- served. The run goes on; the object is not created, and nothing is sent.
+import "kachel/dbus"
+
+pub fn main()
+  dbus.emit("/org/example/Notes", "org.example.Notes", "Changed", [dbus.Str("x")])
+  print("done")
+end

@@ -6,7 +6,6 @@
 pub mod fake;
 pub mod follow;
 pub mod real;
-#[allow(dead_code)] // used by the loop from A2 on (#265)
 pub mod serve;
 pub mod value;
 pub mod watch;
@@ -104,6 +103,17 @@ pub trait Backend {
     fn happen(&mut self, _event: &FakeEvent) -> Vec<(u64, Update)> {
         Vec::new()
     }
+    /// Asks for the well-known name `name` on the session bus, for `own` (ADR 0102, #265): the backend keeps it when it
+    /// is free and waits for it otherwise. Its owner changes come as the watch `Owns`.
+    fn own(&mut self, _name: &str) {}
+    /// Sends the answer `reply` to the call `token` that the backend passed on as `Action::DbusCalled` (#265). Each
+    /// token is answered once.
+    fn reply(&mut self, _token: u64, _reply: Reply) {}
+    /// Sends the signal `name` of the served object `path` and `interface` with `args`, for `emit` and for the
+    /// `PropertiesChanged` of `set_property` (#265).
+    fn emit(&mut self, _path: &str, _interface: &str, _name: &str, _args: &[Value]) {}
+    /// Main has returned without a panic: the objects and names that the program asked for may be served now (#265).
+    fn ready(&mut self) {}
 }
 
 /// The backend of a run without a bus: every call is `Disconnected` (ADR 0102, point 6), and no watch is made.
@@ -174,6 +184,26 @@ impl Calls {
     /// Ends the watch `id` on the backend (see `Backend::unwatch`).
     pub fn unwatch(&mut self, id: u64) {
         self.backend.unwatch(id);
+    }
+
+    /// Asks the backend for the name `name` (see `Backend::own`).
+    pub fn own(&mut self, name: &str) {
+        self.backend.own(name);
+    }
+
+    /// Sends the answer of the call `token` (see `Backend::reply`).
+    pub fn reply(&mut self, token: u64, reply: Reply) {
+        self.backend.reply(token, reply);
+    }
+
+    /// Sends a signal of a served object (see `Backend::emit`).
+    pub fn emit(&mut self, path: &str, interface: &str, name: &str, args: &[Value]) {
+        self.backend.emit(path, interface, name, args);
+    }
+
+    /// Main has returned (see `Backend::ready`).
+    pub fn ready(&mut self) {
+        self.backend.ready();
     }
 
     /// The updates that a scripted event of the fake causes (see `Backend::happen`).

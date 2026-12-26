@@ -163,6 +163,8 @@ impl Follow {
             Watch::Property { .. } => State::Property { read: None },
             Watch::Names { .. } => State::Names { list: None, asked: None, changes: Vec::new() },
             Watch::Signal { .. } => State::Signal,
+            // The real bus does not send `owns` watches before part B of #265: `real.rs` answers them itself.
+            Watch::Owns { .. } => unreachable!("the real bus does not follow owners yet (#265, part B)"),
         };
         self.watches.insert(id, Entry { watch, rules, state });
         if self.connected {
@@ -315,6 +317,7 @@ impl Follow {
                 Watch::Property { .. } => self.signal_property(id, &signal, owner_change.as_ref(), out),
                 Watch::Names { .. } => self.signal_names(id, owner_change.as_ref(), out),
                 Watch::Signal { .. } => self.signal_plain(id, &signal, out),
+                Watch::Owns { .. } => {}
             }
         }
     }
@@ -520,6 +523,8 @@ pub fn rules_of(watch: &Watch) -> Vec<String> {
         Watch::Names { .. } => {
             vec![format!("type='signal',sender='{BUS}',path='{BUS_PATH}',interface='{BUS}',member='NameOwnerChanged'")]
         }
+        // The real bus does not match the owner of a name before part B of #265.
+        Watch::Owns { .. } => Vec::new(),
         Watch::Signal { service, path, interface, name, .. } => {
             let mut parts = vec!["type='signal'".to_string()];
             if !service.is_empty() {

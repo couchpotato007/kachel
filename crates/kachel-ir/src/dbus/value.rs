@@ -493,6 +493,16 @@ pub fn check_member_name(name: &str, what: &str) -> Result<(), String> {
     check_member(name, what)
 }
 
+/// The check of a well-known name that `own` asks for: a dotted name whose elements are not empty and do not start with
+/// a digit, and that is not a unique name (`:1.5`).
+pub fn check_bus_name(name: &str) -> Result<(), String> {
+    if is_dotted(name, true) && !name.starts_with(':') {
+        Ok(())
+    } else {
+        Err(format!("`{name}` is not a well-known name"))
+    }
+}
+
 /// The check of the name of an interface: a dotted name, as the interface of a call is checked.
 pub fn check_interface_name(name: &str) -> Result<(), String> {
     if is_dotted(name, false) {

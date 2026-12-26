@@ -8,7 +8,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::cmp::Reverse;
-use std::collections::{BTreeMap, BinaryHeap, HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, BinaryHeap, HashMap, VecDeque};
 use std::io::Write;
 use std::path::Path;
 use std::rc::Rc;
@@ -37,7 +37,7 @@ use crate::services;
 use crate::shell::{SurfaceEvent, Surfaces, TokenAsk, Tokens};
 use crate::signal::NodeId;
 use crate::watch::{FileEvent, FileWatch};
-use crate::{FnId, Program};
+use crate::{EnumDef, FnId, Program};
 use kachel_rt::{array_new, str_new, time, type_info, Owned};
 use kachel_sema::Ty;
 
@@ -89,6 +89,23 @@ pub fn parse_fake_time(text: &str) -> Result<Clock, String> {
     Ok(Clock::Fake(Fake { start, until, zone }))
 }
 
+/// The handler of a method that the shell serves (#265), as the loop keeps it: the closure of the program, where it was
+/// served, and the declaration of `dbus.Value` that its values are built and read with.
+#[derive(Clone)]
+pub(crate) struct DbusHandler {
+    pub(crate) callback: Owned,
+    pub(crate) span: Span,
+    pub(crate) def: EnumDef,
+}
+
+/// The object that `serve` is putting in place (#265): the path, the interface built so far, and the first error of the
+/// values it has (a property whose value does not read). `serve_end_raw` checks it and serves it, or refuses it.
+pub(crate) struct DbusDraft {
+    pub(crate) path: String,
+    pub(crate) interface: crate::dbus::serve::Interface<DbusHandler>,
+    pub(crate) error: Option<String>,
+}
+
 /// What a timer does when it is due.
 #[derive(Clone)]
 pub(crate) enum Action {
@@ -113,6 +130,9 @@ pub(crate) enum Action {
     DbusUpdate { id: u64, update: crate::dbus::Update },
     /// The real bus `bus` cannot be reached, for the watch that asked (W0021, #263): the warning, once per bus of the run.
     DbusUnreachable { bus: u64, message: String },
+    /// A method call arrives at a served object (ADR 0102, #265): it is routed, its handler runs as a handler, and its
+    /// answer goes back to the backend as the reply of the call `token`. It is not a timer.
+    DbusCalled { token: u64, call: crate::dbus::serve::Call },
     /// The files that the sources of `std/fs` follow may have changed (ADR 0093). It is not a timer.
     Files,
     /// A `lines` source whose process exited waits for its backoff, then starts the process again (SPEC 9.3).
@@ -241,6 +261,12 @@ pub(crate) struct Sched {
     real_dbus: bool,
     /// The channel the threads of the real bus post their news to: the replies of calls and the updates of watches.
     dbus_answers: Sender<crate::dbus::real::News>,
+    /// The objects that this run serves on the bus (#265), with their handlers.
+    pub(crate) served: crate::dbus::serve::Served<DbusHandler>,
+    /// The well-known names that the program asked this run to own (`own`, #265).
+    pub(crate) dbus_names: BTreeSet<String>,
+    /// The object that `serve` is building, between its natives (#265).
+    pub(crate) dbus_draft: Option<DbusDraft>,
     /// The watches of `kachel/dbus` that are open: the sources' cells and the handlers of `on_signal` (#263).
     pub(crate) dbus_watches: crate::dbus::watch::Watches,
     /// The channel the worker threads of niri post their answers to.
@@ -349,6 +375,9 @@ impl Sched {
             real_dbus: false,
             dbus_answers,
             dbus_watches: Default::default(),
+            served: crate::dbus::serve::Served::new(&machine_id(false)),
+            dbus_names: BTreeSet::new(),
+            dbus_draft: None,
             reply,
             keep_sources: false,
             inspector: false,
@@ -596,8 +625,14 @@ impl Sched {
             && !self.surfaces.has_open()
             && !(self.keep_sources && self.follow.waits())
             && !(self.keep_sources && !self.dbus_watches.is_empty())
+            && !(self.keep_sources && self.keeps_dbus_objects())
             && !self.inspector
             && !self.connected
+    }
+
+    /// Whether the run owns a name or serves an object on the bus: it stays alive as long as it does (#265).
+    fn keeps_dbus_objects(&self) -> bool {
+        !self.dbus_names.is_empty() || !self.served.is_empty()
     }
 
     /// Whether a child is running, the color of a picture is still to come, or a request to niri is unanswered: their
@@ -867,6 +902,7 @@ impl<'a> Runtime<'a> {
         let (niri, scripted, backend) = Niri::new(fakes.niri);
         sched.niri = niri;
         let mut dbus_fake = fakes.dbus;
+        sched.served = crate::dbus::serve::Served::new(&machine_id(dbus_fake.is_some()));
         let dbus_events = dbus_fake.as_mut().map(|fake| std::mem::take(&mut fake.file.events)).unwrap_or_default();
         let dbus: Box<dyn crate::dbus::Backend> = match (dbus_fake, fakes.real_dbus) {
             (Some(fake), _) => Box::new(crate::dbus::FakeBus::new(fake)),
@@ -934,7 +970,9 @@ impl<'a> Runtime<'a> {
     /// shell is kept alive by its sources (ADR 0029). The UI runs the loop with `step`, so that it can build the surfaces.
     pub fn start_main(&mut self, main: FnId) -> Result<(), Panic> {
         self.session.call(ROOT_OWNER, main, Vec::new()).map_err(shorten_overflow)?;
-        self.sched.borrow_mut().keep_sources = true;
+        let mut sched = self.sched.borrow_mut();
+        sched.keep_sources = true;
+        sched.dbus.ready();
         Ok(())
     }
 
@@ -1326,8 +1364,31 @@ impl<'a> Runtime<'a> {
         true
     }
 
-    /// Delivers an update of the watch `id`: the cell of a source is written, or the handler of `on_signal` is scheduled
-    /// (#263). An update of a watch that is not open is dropped.
+    /// Delivers an update of the watch `id`: the cell of a source is written, or the handler of `on_signal` is
+    /// scheduled (#263). An update of a watch that is not open is dropped. A method call of another program (#265):
+    /// routed to the answer the shell gives itself, or to its handler. The handler runs with no borrow of the scheduler
+    /// held, and the call gets exactly one reply, also after a panic.
+    fn dbus_called(&mut self, token: u64, call: crate::dbus::serve::Call) {
+        let route = self.sched.borrow().served.route(call);
+        let reply = match route {
+            crate::dbus::serve::Route::Answer(reply) => reply,
+            crate::dbus::serve::Route::Handle { handler, call, gives } => {
+                let args = vec![
+                    Owned::new(vec![str_new(&call.sender)], type_info(&Ty::Str)),
+                    crate::dbus::value::array(&call.args, &handler.def),
+                ];
+                match self.session.call_closure(ROOT_OWNER, &handler.callback, args, handler.span) {
+                    Ok(result) => handler_reply(&result, &gives, &handler.def, &call),
+                    Err(panic) => {
+                        self.sched.borrow_mut().panics.push(panic);
+                        crate::dbus::Reply::error(HANDLER_FAILED, "the handler panicked")
+                    }
+                }
+            }
+        };
+        self.sched.borrow_mut().dbus.reply(token, reply);
+    }
+
     fn dbus_update(&mut self, id: u64, update: crate::dbus::Update) {
         let delivery = self.sched.borrow_mut().dbus_watches.deliver(id, update);
         match delivery {
@@ -1382,6 +1443,7 @@ impl<'a> Runtime<'a> {
                     }
                 }
                 Action::DbusUpdate { id, update } => self.dbus_update(id, update),
+                Action::DbusCalled { token, call } => self.dbus_called(token, call),
                 Action::DbusUnreachable { bus, message } => {
                     self.sched.borrow_mut().dbus.warn_unreachable(bus, &message);
                 }
@@ -1600,6 +1662,52 @@ impl Drop for Runtime<'_> {
     /// The children still running at the end of the run are killed (SPEC 9.3).
     fn drop(&mut self) {
         self.sched.borrow().kill_all();
+    }
+}
+
+/// The standard error of a handler that panics, or whose error name is not an interface-like name (#265).
+const HANDLER_FAILED: &str = "org.freedesktop.DBus.Error.Failed";
+
+/// The machine id that `GetMachineId` answers: `/etc/machine-id`, or 32 zeros for the fake and when the file is missing.
+fn machine_id(fake: bool) -> String {
+    let zeros = "0".repeat(32);
+    if fake {
+        return zeros;
+    }
+    std::fs::read_to_string("/etc/machine-id").map(|id| id.trim().to_string()).unwrap_or(zeros)
+}
+
+/// The reply that a handler's answer `result` gives: a D-Bus error (a name that is not interface-like becomes `Failed`
+/// with the same message), or its values, which must fit `gives`. An answer that does not fit is an error of the call
+/// (`InconsistentMessage`) and a warning (W0023), which names the member.
+fn handler_reply(
+    result: &Owned,
+    gives: &[String],
+    def: &EnumDef,
+    call: &crate::dbus::serve::Call,
+) -> crate::dbus::Reply {
+    let name = crate::words::text_of(&result.item(0)).unwrap_or_default().to_string();
+    let message = crate::words::text_of(&result.item(1)).unwrap_or_default().to_string();
+    if !name.is_empty() {
+        let name = if crate::dbus::value::check_interface_name(&name).is_ok() { name } else { HANDLER_FAILED.into() };
+        return crate::dbus::Reply { name, message, values: Vec::new() };
+    }
+    let checked = crate::dbus::value::read_array(&result.item(2), def).and_then(|values| {
+        crate::dbus::serve::answer_fits(&values, gives)?;
+        crate::dbus::value::answer_check(&values)?;
+        Ok(values)
+    });
+    match checked {
+        Ok(values) => crate::dbus::Reply { name: String::new(), message: String::new(), values },
+        Err(why) => {
+            crate::logged_eprintln!(
+                "warning[W0023]: dbus: the answer of `{}` at `{}` (`{}`) is not sent: {why}",
+                call.member,
+                call.path,
+                call.interface
+            );
+            crate::dbus::Reply::error(crate::dbus::INCONSISTENT_MESSAGE, &format!("the answer does not fit: {why}"))
+        }
     }
 }
 
@@ -1837,6 +1945,242 @@ mod tests {
         assert!(parse_fake_time(r#"{"start": "nope"}"#).is_err());
         assert!(parse_fake_time(r#"{"start": "2026-12-19T12:34:00Z", "tz": "Mars/Base"}"#).is_err());
         assert!(parse_fake_time(r#"{"start": "2026-12-19T12:34:00Z", "speed": 2}"#).is_err());
+    }
+
+    /// A program for the served methods: each `make_*` returns a handler, a closure of the program that the loop calls.
+    /// The answers are `("", "", [])` (a success), an error with a valid name, one with a name that is not valid, and
+    /// a panic (the empty argument list has no first element).
+    const SERVED_SRC: &str = r#"
+pub fn main()
+end
+
+pub fn make_ok(): fn(string, [int]) -> (string, string, [int])
+  fn(sender, args) ("", "", []) end
+end
+
+pub fn make_err(): fn(string, [int]) -> (string, string, [int])
+  fn(sender, args) ("org.example.Err", "boom", []) end
+end
+
+pub fn make_bad_name(): fn(string, [int]) -> (string, string, [int])
+  fn(sender, args) ("not a name", "boom", []) end
+end
+
+pub fn make_panic(): fn(string, [int]) -> (string, string, [int])
+  fn(sender, args) ("", "", [args[0]]) end
+end
+"#;
+
+    /// A backend that records the replies it is sent, by token, and counts the calls of `ready`.
+    #[derive(Default)]
+    struct Recorder {
+        replies: Rc<RefCell<Vec<(u64, crate::dbus::Reply)>>>,
+        ready: Rc<Cell<u32>>,
+    }
+
+    impl crate::dbus::Backend for Recorder {
+        fn call(&mut self, _id: u64, _request: &crate::dbus::Request) -> crate::dbus::Outcome {
+            crate::dbus::Outcome::Later
+        }
+
+        fn reply(&mut self, token: u64, reply: crate::dbus::Reply) {
+            self.replies.borrow_mut().push((token, reply));
+        }
+
+        fn ready(&mut self) {
+            self.ready.set(self.ready.get() + 1);
+        }
+    }
+
+    /// The declaration of `dbus.Value` with no variants: the served values here are empty, so it is never read.
+    fn value_def() -> EnumDef {
+        EnumDef {
+            name: "Value".to_string(),
+            id: 7072,
+            prelude: false,
+            package: "kachel/dbus".to_string(),
+            params: Vec::new(),
+            variants: Vec::new(),
+        }
+    }
+
+    fn compile_served(tag: &str, src: &str) -> Program {
+        let dir = std::env::temp_dir().join(format!("kachel-event-{}-{tag}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("a directory");
+        let file = dir.join("main.kl");
+        std::fs::write(&file, src).expect("the program is written");
+        let analysis = kachel_sema::analyze(&[kachel_sema::Arg { display: "main.kl".into(), path: file }])
+            .expect("the program is read");
+        assert!(analysis.diagnostics.is_empty(), "the program checks: {:?}", analysis.diagnostics);
+        crate::lower(&analysis)
+    }
+
+    /// The handler `name` of the program, as a closure made by running its function.
+    fn handler(runtime: &mut Runtime, program: &Program, name: &str) -> Owned {
+        let func = program.functions.iter().position(|f| f.name == name).expect("the program has the function");
+        runtime.session().call(ROOT_OWNER, func, Vec::new()).expect("the handler is made")
+    }
+
+    fn served_method(name: &str, gives: &[&str], handler: DbusHandler) -> crate::dbus::serve::Method<DbusHandler> {
+        crate::dbus::serve::Method {
+            name: name.to_string(),
+            takes: Vec::new(),
+            gives: gives.iter().map(|sig| (String::new(), sig.to_string())).collect(),
+            handler,
+        }
+    }
+
+    fn dbus_handler(runtime: &mut Runtime, program: &Program, name: &str) -> DbusHandler {
+        let span = kachel_diag::Span {
+            start: kachel_diag::Pos { line: 1, col: 1 },
+            end: kachel_diag::Pos { line: 1, col: 1 },
+        };
+        DbusHandler { callback: handler(runtime, program, name), span, def: value_def() }
+    }
+
+    /// Serves `/a` with the interface `org.example.Iface`: `Ok` (no values), `Err`, `Bad` (an error of a name that is
+    /// not valid), `Panic`, and `Two` (gives a string, but its handler answers none).
+    fn serve_test_object(runtime: &mut Runtime, program: &Program) {
+        let methods = vec![
+            served_method("Ok", &[], dbus_handler(runtime, program, "make_ok")),
+            served_method("Err", &[], dbus_handler(runtime, program, "make_err")),
+            served_method("Bad", &[], dbus_handler(runtime, program, "make_bad_name")),
+            served_method("Panic", &[], dbus_handler(runtime, program, "make_panic")),
+            served_method("Two", &["s"], dbus_handler(runtime, program, "make_ok")),
+        ];
+        let interface = crate::dbus::serve::Interface {
+            name: "org.example.Iface".to_string(),
+            methods,
+            properties: Vec::new(),
+            signals: Vec::new(),
+        };
+        runtime.sched.borrow_mut().served.serve("/a", interface).expect("the interface is served");
+    }
+
+    fn call_method(token: u64, member: &str) -> Action {
+        let call = crate::dbus::serve::Call {
+            sender: ":1.5".to_string(),
+            path: "/a".to_string(),
+            interface: "org.example.Iface".to_string(),
+            member: member.to_string(),
+            args: Vec::new(),
+        };
+        Action::DbusCalled { token, call }
+    }
+
+    /// Queues one call `(token, member)` for each pair, as a served call of another program does.
+    fn queue_calls(runtime: &mut Runtime, calls: &[(u64, &str)]) {
+        let sched = runtime.sched.borrow();
+        for (token, member) in calls {
+            sched.queue.borrow_mut().push_back((None, call_method(*token, member)));
+        }
+    }
+
+    /// A runtime of `program` with the recording backend: the replies it is sent are in the returned list.
+    fn recording_runtime<'a>(
+        program: &'a Program,
+        out: &'a mut Vec<u8>,
+    ) -> (Runtime<'a>, Rc<RefCell<Vec<(u64, crate::dbus::Reply)>>>) {
+        let runtime = Runtime::new(program, out, fake(0, 60_000)).expect("a runtime");
+        let recorder = Recorder::default();
+        let replies = recorder.replies.clone();
+        runtime.sched.borrow_mut().dbus = crate::dbus::Calls::new(Box::new(recorder));
+        (runtime, replies)
+    }
+
+    #[test]
+    fn a_call_is_answered_once_by_its_handler_or_by_the_route() {
+        let program = compile_served("once", SERVED_SRC);
+        let mut out = Vec::new();
+        let (mut runtime, replies) = recording_runtime(&program, &mut out);
+        serve_test_object(&mut runtime, &program);
+        queue_calls(&mut runtime, &[(1, "Ok"), (2, "Missing")]);
+        runtime.handle_ready();
+        let replies = replies.borrow();
+        assert_eq!(replies.len(), 2, "each call is answered once");
+        assert_eq!(
+            replies[0],
+            (1, crate::dbus::Reply { name: String::new(), message: String::new(), values: Vec::new() })
+        );
+        assert_eq!(replies[1].0, 2);
+        assert_eq!(replies[1].1.name, crate::dbus::UNKNOWN_METHOD, "the route answers a method that is not served");
+    }
+
+    #[test]
+    fn an_error_keeps_its_valid_name_and_one_that_is_not_valid_becomes_failed() {
+        let program = compile_served("errors", SERVED_SRC);
+        let mut out = Vec::new();
+        let (mut runtime, replies) = recording_runtime(&program, &mut out);
+        serve_test_object(&mut runtime, &program);
+        queue_calls(&mut runtime, &[(1, "Err"), (2, "Bad")]);
+        runtime.handle_ready();
+        let replies = replies.borrow();
+        assert_eq!(replies[0].1.name, "org.example.Err");
+        assert_eq!(replies[0].1.message, "boom");
+        assert_eq!(replies[1].1.name, HANDLER_FAILED);
+        assert_eq!(replies[1].1.message, "boom", "the message is the same");
+    }
+
+    #[test]
+    fn a_panic_is_answered_and_the_next_call_is_answered_too() {
+        let program = compile_served("panic", SERVED_SRC);
+        let mut out = Vec::new();
+        let (mut runtime, replies) = recording_runtime(&program, &mut out);
+        serve_test_object(&mut runtime, &program);
+        queue_calls(&mut runtime, &[(1, "Panic"), (2, "Ok")]);
+        runtime.handle_ready();
+        let panics = runtime.take_panics();
+        let replies = replies.borrow();
+        assert_eq!(panics.len(), 1, "the panic is kept for the report");
+        assert_eq!((replies[0].0, replies[0].1.name.as_str()), (1, HANDLER_FAILED));
+        assert_eq!((replies[1].0, replies[1].1.name.as_str()), (2, ""), "the shell goes on");
+    }
+
+    #[test]
+    fn an_answer_that_does_not_fit_its_declaration_is_an_inconsistent_message() {
+        let program = compile_served("fit", SERVED_SRC);
+        let mut out = Vec::new();
+        let (mut runtime, replies) = recording_runtime(&program, &mut out);
+        serve_test_object(&mut runtime, &program);
+        queue_calls(&mut runtime, &[(1, "Two")]);
+        runtime.handle_ready();
+        let replies = replies.borrow();
+        assert_eq!(replies.len(), 1, "one reply, also when the answer is refused");
+        assert_eq!(replies[0].1.name, crate::dbus::INCONSISTENT_MESSAGE);
+    }
+
+    #[test]
+    fn main_having_returned_makes_the_backend_ready_and_a_panic_of_main_does_not() {
+        let ready_program = compile_served("ready", SERVED_SRC);
+        let ready = Rc::new(Cell::new(0));
+        let mut out = Vec::new();
+        let mut runtime = Runtime::new(&ready_program, &mut out, fake(0, 60_000)).expect("a runtime");
+        let recorder = Recorder { ready: ready.clone(), ..Recorder::default() };
+        runtime.sched.borrow_mut().dbus = crate::dbus::Calls::new(Box::new(recorder));
+        runtime.start_main(ready_program.main.expect("main")).expect("main returns");
+        assert_eq!(ready.get(), 1, "ready once main has returned");
+        let panicking = compile_served("main_panics", "pub fn main()\n  let xs: [int] = []\n  print(xs[0])\nend\n");
+        let ready = Rc::new(Cell::new(0));
+        let mut out = Vec::new();
+        let mut runtime = Runtime::new(&panicking, &mut out, fake(0, 60_000)).expect("a runtime");
+        let recorder = Recorder { ready: ready.clone(), ..Recorder::default() };
+        runtime.sched.borrow_mut().dbus = crate::dbus::Calls::new(Box::new(recorder));
+        assert!(runtime.start_main(panicking.main.expect("main")).is_err(), "main panics");
+        assert_eq!(ready.get(), 0, "a main that panics makes nothing ready");
+    }
+
+    #[test]
+    fn a_run_that_owns_a_name_or_serves_an_object_stays_alive() {
+        let program = compile_served("alive", SERVED_SRC);
+        let mut out = Vec::new();
+        let (mut runtime, _) = recording_runtime(&program, &mut out);
+        runtime.sched.borrow_mut().keep_sources = true;
+        assert!(runtime.sched.borrow().idle(), "nothing is owned or served");
+        runtime.sched.borrow_mut().dbus_names.insert("org.example.A".to_string());
+        assert!(!runtime.sched.borrow().idle(), "an owned name keeps the run alive");
+        runtime.sched.borrow_mut().dbus_names.clear();
+        serve_test_object(&mut runtime, &program);
+        assert!(!runtime.sched.borrow().idle(), "a served object keeps the run alive");
     }
 
     #[test]

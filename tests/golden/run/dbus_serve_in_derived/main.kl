@@ -1,0 +1,14 @@
+-- `dbus.serve` puts an object in place, which is an action: it is refused in a `derived` value (E0510). The trace
+-- names the function and the derived value; no object is served.
+import "kachel/dbus"
+
+derived peek = armed()
+
+fn armed(): int
+  dbus.serve("/org/example/Notes", {name = "org.example.Notes", methods = [], properties = [], signals = []})
+  1
+end
+
+pub fn main()
+  print("{peek}")
+end

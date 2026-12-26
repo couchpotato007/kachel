@@ -17,7 +17,7 @@ const INVALID_ARGS: &str = "org.freedesktop.DBus.Error.InvalidArgs";
 
 const INTROSPECTABLE: &str = "org.freedesktop.DBus.Introspectable";
 const PEER: &str = "org.freedesktop.DBus.Peer";
-const PROPERTIES: &str = "org.freedesktop.DBus.Properties";
+pub const PROPERTIES: &str = "org.freedesktop.DBus.Properties";
 
 /// The standard interfaces that every served object has, in the order of its introspection.
 const STANDARD_INTERFACES: [&str; 3] = [INTROSPECTABLE, PEER, PROPERTIES];
@@ -134,6 +134,11 @@ impl<H: Clone> Served<H> {
         Served { machine_id: machine_id.to_string(), objects: BTreeMap::new() }
     }
 
+    /// Whether no object is served.
+    pub fn is_empty(&self) -> bool {
+        self.objects.is_empty()
+    }
+
     /// Serves `interface` at `path`. An interface of the same name that the path serves already is replaced, in its
     /// place. An error, and nothing is served, when a name, a type or the path is not valid, or when the interface is
     /// one of the standard ones of D-Bus.
@@ -173,7 +178,7 @@ impl<H: Clone> Served<H> {
         let Some(signal) = iface.signals.iter().find(|s| s.name == name) else {
             return Err(format!("`{interface}` has no signal `{name}`"));
         };
-        check_args(args, &concat(&signal.args)).map_err(|why| format!("the signal `{name}`: {why}"))
+        check_args(args, &concat(&signal.args), "signal has").map_err(|why| format!("the signal `{name}`: {why}"))
     }
 
     /// Routes a call to the method it names, or answers it. Each object answers its interfaces, and the standard ones
@@ -202,7 +207,7 @@ impl<H: Clone> Served<H> {
         let Some(method) = found else {
             return self.standard(call);
         };
-        if let Err(why) = check_args(&call.args, &concat(&method.takes)) {
+        if let Err(why) = check_args(&call.args, &concat(&method.takes), "method takes") {
             return error(INVALID_ARGS, why);
         }
         let gives = method.gives.iter().map(|(_, sig)| sig.clone()).collect();
@@ -243,7 +248,7 @@ impl<H: Clone> Served<H> {
             let on = if call.interface.is_empty() { "any interface" } else { call.interface.as_str() };
             return error(UNKNOWN_METHOD, format!("`{on}` has no method `{}`", call.member));
         };
-        if let Err(why) = check_args(&call.args, takes) {
+        if let Err(why) = check_args(&call.args, takes, "method takes") {
             return error(INVALID_ARGS, why);
         }
         match (iface, name) {
@@ -343,8 +348,9 @@ fn concat(list: &[(String, String)]) -> String {
     list.iter().map(|(_, sig)| sig.as_str()).collect()
 }
 
-/// Checks that `args` have the signature `want`; the message names both.
-fn check_args(args: &[Value], want: &str) -> Result<(), String> {
+/// Checks that `args` have the signature `want`; the message names both. `verb` tells what the owner does with them:
+/// "takes" for a method, "has" for a signal.
+fn check_args(args: &[Value], want: &str, verb: &str) -> Result<(), String> {
     let mut got = String::new();
     for (i, arg) in args.iter().enumerate() {
         got += &value::signature_of(arg).map_err(|why| format!("argument {}: {why}", i + 1))?;
@@ -352,7 +358,7 @@ fn check_args(args: &[Value], want: &str) -> Result<(), String> {
     if got == want {
         Ok(())
     } else {
-        Err(format!("the arguments are `{got}`, the method takes `{want}`"))
+        Err(format!("the arguments are `{got}`, the {verb} `{want}`"))
     }
 }
 
@@ -378,7 +384,8 @@ fn check_interface<H>(interface: &Interface<H>) -> Result<(), String> {
     }
     for method in &interface.methods {
         value::check_member_name(&method.name, "method")?;
-        for (_, sig) in method.takes.iter().chain(&method.gives) {
+        for (name, sig) in method.takes.iter().chain(&method.gives) {
+            check_arg_name(name)?;
             value::check_type(sig)?;
         }
     }
@@ -388,11 +395,34 @@ fn check_interface<H>(interface: &Interface<H>) -> Result<(), String> {
     }
     for signal in &interface.signals {
         value::check_member_name(&signal.name, "signal")?;
-        for (_, sig) in &signal.args {
+        for (name, sig) in &signal.args {
+            check_arg_name(name)?;
             value::check_type(sig)?;
         }
     }
+    check_unique(interface.methods.iter().map(|m| m.name.as_str()), "method")?;
+    check_unique(interface.properties.iter().map(|(n, _)| n.as_str()), "property")?;
+    check_unique(interface.signals.iter().map(|s| s.name.as_str()), "signal")
+}
+
+/// The names of the members of one kind must be unique within an interface: `GetAll` would send a key twice.
+fn check_unique<'a>(names: impl Iterator<Item = &'a str>, kind: &str) -> Result<(), String> {
+    let mut seen = BTreeSet::new();
+    for name in names {
+        if !seen.insert(name) {
+            return Err(format!("two {kind}s are named `{name}`"));
+        }
+    }
     Ok(())
+}
+
+/// An argument name goes into the introspection document, so it may not hold a control character (the XML would not
+/// be well formed). An empty name stays allowed.
+fn check_arg_name(name: &str) -> Result<(), String> {
+    match name.chars().find(|c| c.is_control()) {
+        Some(c) => Err(format!("the argument name `{}` holds a control character ({:?})", name.escape_debug(), c)),
+        None => Ok(()),
+    }
 }
 
 /// The introspection element of a served interface: its methods, properties and signals.
@@ -647,6 +677,46 @@ mod tests {
         two.methods[0].takes = vec![pair("x", "ss")];
         assert!(served.serve("/a", two).is_err(), "an argument is one complete type");
         assert_eq!(served.introspect("/a"), None, "nothing is served");
+    }
+
+    #[test]
+    fn two_members_of_one_name_are_refused() {
+        let mut served: Served<u32> = Served::new(MACHINE);
+        let mut methods = iface(IFACE, 1);
+        let again = methods.methods[0].clone();
+        methods.methods.push(again);
+        assert!(served.serve("/a", methods).is_err(), "two methods `Echo`");
+        let mut props = iface(IFACE, 1);
+        props.properties.push(("version".to_string(), s("2")));
+        assert!(served.serve("/a", props).is_err(), "two properties `version`");
+        let mut signals = iface(IFACE, 1);
+        let again = signals.signals[0].clone();
+        signals.signals.push(again);
+        assert!(served.serve("/a", signals).is_err(), "two signals `Changed`");
+        assert_eq!(served.introspect("/a"), None, "nothing of them is served");
+    }
+
+    #[test]
+    fn an_argument_name_with_a_control_character_is_refused_but_an_empty_one_is_allowed() {
+        let mut served: Served<u32> = Served::new(MACHINE);
+        let mut bad = iface(IFACE, 1);
+        bad.methods[0].takes = vec![pair("te\nxt", "s")];
+        assert!(served.serve("/a", bad).is_err(), "a newline in an argument name");
+        let mut bad_signal = iface(IFACE, 1);
+        bad_signal.signals[0].args = vec![pair("va\tlue", "s")];
+        assert!(served.serve("/a", bad_signal).is_err(), "a tab in a signal argument name");
+        let mut empty = iface(IFACE, 1);
+        empty.methods[0].takes = vec![pair("", "s")];
+        assert!(served.serve("/a", empty).is_ok(), "an empty argument name stays allowed");
+    }
+
+    #[test]
+    fn an_emit_with_the_wrong_arguments_names_the_signal_not_a_method() {
+        let served = served();
+        let why = served.check_emit("/a/b", IFACE, "Changed", &[Value::Int32(1)]).unwrap_err();
+        assert!(why.contains("the signal `Changed`"), "names the signal: {why}");
+        assert!(why.contains("the arguments are `i`, the signal has `s`"), "{why}");
+        assert!(!why.contains("the method takes"), "{why}");
     }
 
     #[test]

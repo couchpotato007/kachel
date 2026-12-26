@@ -70,13 +70,17 @@ impl Backend for RealBus {
 
     /// The value the watch knows at once: none for a property, no names, and nothing for a signal. The rest comes later.
     fn watch(&mut self, id: u64, watch: &Watch) -> Option<Update> {
+        // `owns` is answered here until the real bus follows the owners of names (#265, part B): false, no match.
+        if let Watch::Owns { .. } = watch {
+            return Some(Update::Owns(false));
+        }
         let bus = usize::from(watch.bus() != 0);
         self.buses.insert(id, bus);
         push(bus, Command::Watch { id, watch: watch.clone(), news: self.news.clone() });
         match watch {
             Watch::Property { .. } => Some(Update::Property(None)),
             Watch::Names { .. } => Some(Update::Names(Vec::new())),
-            Watch::Signal { .. } => None,
+            Watch::Signal { .. } | Watch::Owns { .. } => None,
         }
     }
 
