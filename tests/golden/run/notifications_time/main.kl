@@ -1,0 +1,53 @@
+-- The times of notifications (#267, rules 2 to 4 and 6): the default time of 2 s and the critical one of 3 s, a time
+-- that a program asks for, 0 (it stays), a rule that keeps, drops or shows for another time, holding and releasing
+-- a time, "do not disturb", the end of a kept notification, and closing by the program. The output shows what is
+-- shown and kept at each dump; the signals are in the fake log (`--fake-log`).
+import "kachel/notifications"
+import "kachel/shell"
+import "std/array"
+import "std/str"
+import "std/time"
+
+-- The rule: "drop me" is dropped, "keep me" is kept, "one second" is shown for one second, and the others keep
+-- the time that was asked.
+fn decide(n: notifications.Notification, asked: Duration): notifications.Verdict
+  if n.title == "drop me" then
+    notifications.Drop
+  elseif n.title == "keep me" then
+    notifications.Keep
+  elseif n.title == "one second" then
+    notifications.Show(1s)
+  else
+    notifications.Show(asked)
+  end
+end
+
+fn ids(list: [notifications.Notification]): string
+  str.join(array.map(list, fn(n) "{n.id}" end), ",")
+end
+
+fn dump(label: string)
+  print("t={label} shown: {ids(notifications.shown())}")
+  print("t={label} history: {ids(notifications.history())}")
+end
+
+pub fn main()
+  -- A bar keeps the headless run alive for the inspector; its text is not part of the log.
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 30px}, Column {Text {id = "bar", text = "bar"}})
+  notifications.start({time = 2s, critical_time = 3s, history = 100, rule = decide})
+  time.after(500ms, fn() dump("500") end)
+  -- Notification 1 is held at 1000 ms, with 1100 ms left; released at 1500 ms, it ends at 2600 ms.
+  time.after(1000ms, fn()
+    dump("1000")
+    notifications.hold(1)
+  end)
+  time.after(1400ms, fn() dump("1400") end)
+  time.after(1200ms, fn() notifications.set_do_not_disturb(true) end)
+  time.after(1500ms, fn() notifications.release(1) end)
+  time.after(1750ms, fn() dump("1750") end)
+  time.after(1850ms, fn() notifications.dismiss(3) end)
+  time.after(1900ms, fn() dump("1900") end)
+  time.after(2200ms, fn() dump("2200") end)
+  time.after(3000ms, fn() dump("3000") end)
+  time.after(4500ms, fn() dump("4500") end)
+end

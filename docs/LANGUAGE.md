@@ -674,7 +674,7 @@ bounds or `start > end`; `unwrap` of `None` or `Err` (E0505); `abs` of the small
 never panic.
 
 `sort(xs: [a]): [a] where ord a` and `min(a, b)`, `max(a, b): a where ord a` are built-ins; with vectors they work per component (`kachel doc guide vectors`).
-Reference: `kachel doc std/str`, `std/math`, `std/array`, `std/map`, `std/option`, `std/result`, `std/color` and `kachel/material`, and `kachel/icons` (ADR 0106): `find(name, size, scale)` is the file of an icon, `set_theme` an action (E0510 in a binding). `kachel/shell`'s `activation_token(f)` (ADR 0103) is an action: `f` gets `Some(token)` or `None` later, as a handler; only a click, key, drag, edit or submit handler gets a token.
+Reference: `kachel doc std/str`, `std/math`, `std/array`, `std/map`, `std/option`, `std/result`, `std/color` and `kachel/material`, `std/time`'s `current()`, `between(a, b)` and `plus(t, d)` (ADR 0107), and `kachel/icons` (ADR 0106): `find(name, size, scale)` is the file of an icon, `set_theme` an action (E0510 in a binding). `kachel/shell`'s `activation_token(f)` (ADR 0103) is an action: `f` gets `Some(token)` or `None` later, as a handler; only a click, key, drag, edit or submit handler gets a token.
 
 ## Components, elements and kachel render
 

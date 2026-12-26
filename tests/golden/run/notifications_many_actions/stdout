@@ -1,0 +1,4 @@
+$ advance 2s
+advanced 2000
+$ inspect --socket {socket} --json logs
+{"entries":[{"seq":1,"time":1797674401000,"stream":"out","text":"shown: 1"},{"seq":2,"time":1797674401000,"stream":"out","text":"1 actions=20 k0:L1,k2:L3,k4:L5,k6:L7,k8:L9,k10:L11,k12:L13,k14:L15,k16:L17,k18:L19,k20:L21,k22:L23,k24:L25,k26:L27,k28:L29,k30:L31,k32:L33,k34:L35,k36:L37,k38:L39"}],"next":2}

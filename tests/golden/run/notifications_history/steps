@@ -1,0 +1,3 @@
+# The clock runs to its end; then the output of the shell, its dumps as entries (`logs`).
+advance: advance 3s
+shell_logs: inspect --socket {socket} --json logs

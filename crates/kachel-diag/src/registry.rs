@@ -2031,6 +2031,9 @@ in `main`, in a handler or in the initial value of a `state`.
 The same holds for the actions of `kachel/dbus` (ADR 0102): `call`, `on_signal`, `own`, `serve`, `set_property` and
 `emit` are refused there. The sources `property`, `names` and `owns` may be read there.
 
+The clock of actions is refused there too: `time.current` (ADR 0107) would go stale in a binding. A binding
+that needs the time reads `time.now(interval)` instead.
+
 Wrong: the `derived` value `d` writes `n` through `bump`.
 
     component Bad()

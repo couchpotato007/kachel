@@ -78,6 +78,12 @@ pub enum TimeOp {
     Format,
     /// `after(d: Duration, callback: fn() -> ()): ()`: an action that runs `callback` once, after `d`.
     After,
+    /// `current(): Time`: the time now, for an action or a handler (ADR 0107). A service: it is an error in a binding.
+    Current,
+    /// `between(start: Time, end: Time): Duration`: `end - start`, negative when `end` is earlier (ADR 0107).
+    Between,
+    /// `plus(t: Time, d: Duration): Time`: the time `d` after `t` (ADR 0107).
+    Plus,
 }
 
 /// The operations of `std/proc` (M2 ticket #25, SPEC 9.3, ADR 0026). The raw functions take the fields of
@@ -444,6 +450,10 @@ pub const PACKAGES: &[StdPackage] = &[
     StdPackage { path: "kachel/shell", files: &[("shell.kl", include_str!("../kachel/shell/shell.kl"))] },
     StdPackage { path: "kachel/dbus", files: &[("dbus.kl", include_str!("../kachel/dbus/dbus.kl"))] },
     StdPackage { path: "kachel/icons", files: &[("icons.kl", include_str!("../kachel/icons/icons.kl"))] },
+    StdPackage {
+        path: "kachel/notifications",
+        files: &[("notifications.kl", include_str!("../kachel/notifications/notifications.kl"))],
+    },
     StdPackage { path: PALETTE_PATH, files: &[("palette.kl", include_str!("../kachel/palette/palette.kl"))] },
 ];
 
@@ -808,6 +818,30 @@ pub const INTRINSICS: &[Intrinsic] = &[
         native: Native::Time(TimeOp::After),
         public: true,
         doc: "Runs the callback once, after the duration, as an event handler. The program keeps running until it has run. A negative duration is zero. Not allowed in a binding or `derived` value (E0510).",
+    },
+    Intrinsic {
+        package: "std/time",
+        name: "current",
+        signature: "fn() -> Time",
+        native: Native::Time(TimeOp::Current),
+        public: true,
+        doc: "The time now, for an action, a handler or `main` (ADR 0107). It opens no source and no timer, and a fake clock gives its virtual time. Not allowed in a binding or `derived` value (E0510): a binding reads `now` of a source instead.",
+    },
+    Intrinsic {
+        package: "std/time",
+        name: "between",
+        signature: "fn(Time, Time) -> Duration",
+        native: Native::Time(TimeOp::Between),
+        public: true,
+        doc: "The distance `end - start` of two times: negative when `end` is earlier. It panics (E0501) when the result does not fit, as an int does (ADR 0107).",
+    },
+    Intrinsic {
+        package: "std/time",
+        name: "plus",
+        signature: "fn(Time, Duration) -> Time",
+        native: Native::Time(TimeOp::Plus),
+        public: true,
+        doc: "The time `d` after `t`, and before it for a negative duration. It panics (E0501) when the result does not fit, as an int does (ADR 0107).",
     },
     Intrinsic {
         package: "std/proc",

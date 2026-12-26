@@ -15,8 +15,9 @@
 //! (`mcp`) use it for their requests; an `mcp --headless` case with a `stdin` file takes part in the interpreter pass too.
 //!
 //! A case may have an `expect` file (ADR 0080): targeted expectations on a JSON file the command writes, on its stdout or on
-//! one step's stdout. A targeted JSON file is deleted after the check and is not an artifact (nor the PNG `render` writes
-//! beside it); a case with a stdout or step target keeps no `stdout` file. Blessing never writes `expect`.
+//! one step's stdout. A targeted JSON file is deleted after the check and is not an artifact (nor the PNG `render`
+//! writes beside it); a `stdout` file that exists is compared whole unless an expectation names `stdout`.
+//! Blessing never writes `expect`.
 //!
 //! A line of a `steps` file is `COMMAND`, `! COMMAND` (it must fail) or either with a name before it (`NAME: ! COMMAND`), which
 //! an expectation addresses as `step:NAME`.
@@ -238,7 +239,8 @@ fn case_socket() -> PathBuf {
 
 /// An `inspect` case (`steps` file, ADR 0031). `cmd` starts a shell with `{socket}` for its socket, in the background. The
 /// steps (one `kachel` argument line each, `{socket}` replaced) run in order; their transcript is the stdout. The stderr of
-/// the shell is the stderr. The shell is killed at the end, also on failure.
+/// the shell is the stderr. The shell is killed at the end, also on failure. What the shell prints is not in the
+/// transcript: its timers print at no fixed point between the steps, so the output is read by a `logs` step (ADR 0031).
 fn run_steps(dir: &Path, cmd: &str, steps: &str) -> Actual {
     let socket = case_socket();
     let scratch = socket.parent().expect("the socket has a directory").to_path_buf();
@@ -378,9 +380,11 @@ fn remove_targets(case: &Path, expectations: &[Expectation], artifacts: &[(Strin
     }
 }
 
-/// Whether the expectations check the stdout of the command or of a step: then the stdout is not compared whole.
-fn stdout_is_targeted(expectations: &[Expectation]) -> bool {
-    expectations.iter().any(|e| matches!(e.target, Target::Stdout | Target::Step(_)))
+/// Whether the stdout of the command is not compared whole: an expectation names `stdout`, or the case has step
+/// expectations and no `stdout` file (a kept file is always compared, so a stale one fails; ADR 0080).
+fn stdout_is_targeted(expectations: &[Expectation], case: &Path) -> bool {
+    let steps = expectations.iter().any(|e| matches!(e.target, Target::Step(_)));
+    expectations.iter().any(|e| matches!(e.target, Target::Stdout)) || (steps && !case.join("stdout").exists())
 }
 
 /// The guard of ADR 0080: a case keeps a whole scene only when its name ends in `_format`. Looked at is what the case keeps:
@@ -570,6 +574,19 @@ mod tests {
         }
     }
 
+    /// A stepped case with an expectation on a step and a kept `stdout` file compares the file whole: a stale one fails
+    /// (ADR 0080). Without the file the step expectation alone decides.
+    #[test]
+    fn a_kept_stdout_of_a_stepped_case_is_compared_whole() {
+        let logs = ("steps", "said: inspect --socket {socket} --json logs\n");
+        let jit_value = ("expect", "step:said . entries[0].text = \"2\"\n");
+        let stale =
+            check_case(&case_dir("stale", &[SHELL, PRINTS, logs, jit_value, ("stdout", "stale\n")]), "stale", false);
+        assert!(!stale.is_empty() && stale.iter().all(|f| f.contains("stdout")), "{stale:?}");
+        let alone = check_case(&case_dir("alone", &[SHELL, PRINTS, logs, jit_value]), "alone", false);
+        assert!(alone.is_empty(), "{alone:?}");
+    }
+
     /// The guard (ADR 0080) refuses a whole scene in each of the three places and names the case, the place and the rule; a
     /// `*_format` case may keep it.
     #[test]
@@ -741,7 +758,7 @@ fn check_case(case: &Path, name: &str, update: bool) -> Vec<String> {
     // The expected artifacts are read before the command, which overwrites them.
     let artifacts = read_artifacts(case);
     let expectations = read_expectations(case);
-    let targeted = stdout_is_targeted(&expectations);
+    let targeted = stdout_is_targeted(&expectations, case);
     let actual = run_case(case, None);
     if update {
         // Blessing takes the output of the default backend; the interpreter pass below never writes.

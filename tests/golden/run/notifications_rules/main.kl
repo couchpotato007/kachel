@@ -1,0 +1,41 @@
+-- The rules of the service that are not in the other cases (#267, rules 2, 3, 4 and 8): a transient notification that
+-- comes under "do not disturb" is gone at its end; turning "do not disturb" off shows nothing old, and the next one is
+-- shown; 101 shown at once: the oldest ends with reason 1 and stays in the history, and a held one that is pushed out
+-- does not come back on `release`. The notifications are sent by the program itself, through the served interface.
+-- The notifications come from the script (`dbus.json`): the program's calls to its own served name are not routed.
+-- The output shows what is shown and kept at each dump; the signals and the answers are in the fake log.
+import "kachel/notifications"
+import "kachel/shell"
+import "std/array"
+import "std/str"
+import "std/time"
+
+fn ids(list: [notifications.Notification]): string
+  str.join(array.map(list, fn(n) "{n.id}" end), ",")
+end
+
+fn dump(label: string)
+  print("t={label} shown: {ids(notifications.shown())}")
+  print("t={label} history: {ids(notifications.history())}")
+end
+
+pub fn main()
+  -- A bar keeps the headless run alive for the inspector; its text is not part of the log.
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 30px}, Column {Text {id = "bar", text = "bar"}})
+  -- The history holds the shown ones and the kept ones: 200, so that nothing is trimmed in this run.
+  notifications.start({time = 5s, critical_time = 0ms, history = 200, rule = fn(n, t) notifications.Show(t) end})
+  notifications.set_do_not_disturb(true)
+  -- Rule 2: 1 is transient and comes under "do not disturb": not shown, and gone at its end (2100 ms).
+  -- 2 is kept under "do not disturb" for 3 s: in the history, not on the screen; it ends at 3200 ms.
+  time.after(2500ms, fn() dump("2500") end)
+  -- Rule 3: "do not disturb" goes off at 3000 ms. Nothing old is shown (2 is not), and the next one is shown (3).
+  time.after(3000ms, fn() notifications.set_do_not_disturb(false) end)
+  time.after(3100ms, fn() dump("3100") end)
+  time.after(3400ms, fn() dump("3400") end)
+  -- Rule 8: 3 is held at 3500 ms; then 101 more arrive from the script at 4000 ms (4 to 104): 102 shown, so the oldest shown ones go: 3 (held),
+  -- which does not come back on `release`, and 4. The shown count stays at 100.
+  time.after(3500ms, fn() notifications.hold(3) end)
+  time.after(4500ms, fn() dump("4500") end)
+  time.after(4600ms, fn() notifications.release(3) end)
+  time.after(4700ms, fn() dump("4700") end)
+end

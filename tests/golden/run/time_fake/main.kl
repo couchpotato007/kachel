@@ -15,6 +15,9 @@ fn tick(n: int)
   end
 end
 
+-- plus is pure, so a binding may use it: the time now moved by 1.5 s, at each change of the clock (ADR 0107).
+derived shifted = time.format(time.plus(time.now(1s), 1500ms), "%H:%M:%S")
+
 pub fn main()
   -- show and format of a time: the ISO form, the names and the zone, and a format that does not exist.
   let now = time.now(1s)
@@ -23,9 +26,21 @@ pub fn main()
   print("unknown format: {time.format(now, "%Q")}")
   print("format with milliseconds: {time.format(now, "%Y-%m-%dT%H:%M:%S%.3f")}")
 
+  -- time.current is the clock now; between and plus do the arithmetic of two times in ms, negative when the end is
+  -- earlier (ADR 0107).
+  let start = time.current()
+  let later = time.plus(start, 1500ms)
+  print("current: {show(start)}")
+  print("plus: {time.format(later, "%H:%M:%S%.3f")}")
+  print("between: {time.between(start, later)}")
+  print("between back: {time.between(later, start)}")
+  print("plus in a binding: {shifted}")
+
   -- A timer of 200 ms and a chain of timers of 1 s.
   print("before the timer")
   time.after(200ms, fn() print("the 200 ms timer fired") end)
+  -- A handler reads the clock: it is 500 ms after the start of main, the time that the timer waits.
+  time.after(500ms, fn() print("half a second: {time.between(start, time.current())}") end)
   print("start: {now_text()}")
   time.after(1s, fn() tick(1) end)
 end

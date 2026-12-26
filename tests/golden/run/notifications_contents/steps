@@ -1,0 +1,6 @@
+# The clock runs to its end; then the fake log of the D-Bus fake and the token answers of the niri fake, and last the output
+# of the shell, its dumps as entries (`logs`).
+advance: advance 8s
+log: inspect --socket {socket} --json fake.log service=dbus
+tokens: inspect --socket {socket} --json fake.log service=niri
+shell_logs: inspect --socket {socket} --json logs

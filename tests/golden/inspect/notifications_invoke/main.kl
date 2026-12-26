@@ -1,0 +1,36 @@
+-- Real clicks on the notifications (#267, rule 7): a click on a box calls `invoke`, which asks the compositor for its
+-- token, sends `ActivationToken`, then `ActionInvoked`, then closes the notification unless it is resident. The
+-- notification `three` has expired before the click: the action is still sent, and nothing is closed a second time.
+import "kachel/notifications"
+import "kachel/shell"
+
+component Bar({output})
+  Column { align = Stretch,
+    Row { height = 60px,
+      Box {
+        id = "one", width = 300px, height = 40px, padding = 8px, paint = [Fill(#334155ff)],
+        on_click = fn() notifications.invoke(1, "reply") end,
+        Text { id = "one_label", text = "one" },
+      },
+    },
+    Row { height = 60px,
+      Box {
+        id = "two", width = 300px, height = 40px, padding = 8px, paint = [Fill(#334155ff)],
+        on_click = fn() notifications.invoke(2, "reply") end,
+        Text { id = "two_label", text = "two" },
+      },
+    },
+    Row { height = 60px,
+      Box {
+        id = "three", width = 300px, height = 40px, padding = 8px, paint = [Fill(#334155ff)],
+        on_click = fn() notifications.invoke(3, "reply") end,
+        Text { id = "three_label", text = "three" },
+      },
+    },
+  }
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 240px}, Bar {output = "HEADLESS-1"})
+  notifications.start(notifications.defaults())
+end

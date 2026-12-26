@@ -1,0 +1,688 @@
+{
+ "events": [
+  {
+   "after_ms": 100,
+   "call": {
+    "service": "org.freedesktop.Notifications",
+    "path": "/org/freedesktop/Notifications",
+    "interface": "org.freedesktop.Notifications",
+    "method": "Notify",
+    "args": [
+     {
+      "Str": "mail"
+     },
+     {
+      "UInt32": 0
+     },
+     {
+      "Str": ""
+     },
+     {
+      "Str": "New mail"
+     },
+     {
+      "Str": "<b>Hi</b> &amp; <i>bye</i>"
+     },
+     {
+      "Array": [
+       "s",
+       [
+        {
+         "Str": "default"
+        },
+        {
+         "Str": "Open"
+        },
+        {
+         "Str": "reply"
+        },
+        {
+         "Str": "Reply"
+        }
+       ]
+      ]
+     },
+     {
+      "Dict": [
+       "s",
+       "v",
+       []
+      ]
+     },
+     {
+      "Int32": -1
+     }
+    ]
+   }
+  },
+  {
+   "after_ms": 200,
+   "call": {
+    "service": "org.freedesktop.Notifications",
+    "path": "/org/freedesktop/Notifications",
+    "interface": "org.freedesktop.Notifications",
+    "method": "Notify",
+    "args": [
+     {
+      "Str": "chat"
+     },
+     {
+      "UInt32": 0
+     },
+     {
+      "Str": "fallback"
+     },
+     {
+      "Str": "Anna"
+     },
+     {
+      "Str": ""
+     },
+     {
+      "Array": [
+       "s",
+       []
+      ]
+     },
+     {
+      "Dict": [
+       "s",
+       "v",
+       [
+        [
+         {
+          "Str": "image-path"
+         },
+         {
+          "Variant": {
+           "Str": "/tmp/a.png"
+          }
+         }
+        ],
+        [
+         {
+          "Str": "urgency"
+         },
+         {
+          "Variant": {
+           "Byte": 2
+          }
+         }
+        ]
+       ]
+      ]
+     },
+     {
+      "Int32": -1
+     }
+    ]
+   }
+  },
+  {
+   "after_ms": 300,
+   "call": {
+    "service": "org.freedesktop.Notifications",
+    "path": "/org/freedesktop/Notifications",
+    "interface": "org.freedesktop.Notifications",
+    "method": "Notify",
+    "args": [
+     {
+      "Str": "mail"
+     },
+     {
+      "UInt32": 1
+     },
+     {
+      "Str": ""
+     },
+     {
+      "Str": "New mail 2"
+     },
+     {
+      "Str": ""
+     },
+     {
+      "Array": [
+       "s",
+       [
+        {
+         "Str": "reply"
+        },
+        {
+         "Str": "Reply"
+        }
+       ]
+      ]
+     },
+     {
+      "Dict": [
+       "s",
+       "v",
+       [
+        [
+         {
+          "Str": "value"
+         },
+         {
+          "Variant": {
+           "Int32": 250
+          }
+         }
+        ]
+       ]
+      ]
+     },
+     {
+      "Int32": 2000
+     }
+    ]
+   }
+  },
+  {
+   "after_ms": 400,
+   "call": {
+    "service": "org.freedesktop.Notifications",
+    "path": "/org/freedesktop/Notifications",
+    "interface": "org.freedesktop.Notifications",
+    "method": "Notify",
+    "args": [
+     {
+      "Str": "x"
+     },
+     {
+      "UInt32": 0
+     },
+     {
+      "Str": ""
+     },
+     {
+      "Str": "wrong"
+     },
+     {
+      "Str": ""
+     },
+     {
+      "Array": [
+       "s",
+       []
+      ]
+     },
+     {
+      "Dict": [
+       "s",
+       "v",
+       [
+        [
+         {
+          "Str": "urgency"
+         },
+         {
+          "Variant": {
+           "Str": "high"
+          }
+         }
+        ],
+        [
+         {
+          "Str": "value"
+         },
+         {
+          "Variant": {
+           "Str": "x"
+          }
+         }
+        ],
+        [
+         {
+          "Str": "image-path"
+         },
+         {
+          "Variant": {
+           "Int32": 3
+          }
+         }
+        ]
+       ]
+      ]
+     },
+     {
+      "Int32": -1
+     }
+    ]
+   }
+  },
+  {
+   "after_ms": 500,
+   "call": {
+    "service": "org.freedesktop.Notifications",
+    "path": "/org/freedesktop/Notifications",
+    "interface": "org.freedesktop.Notifications",
+    "method": "Notify",
+    "args": [
+     {
+      "Str": "markup"
+     },
+     {
+      "UInt32": 0
+     },
+     {
+      "Str": ""
+     },
+     {
+      "Str": "a < b > c &lt;tag&gt;"
+     },
+     {
+      "Str": "a < b > c <br>line2<img src=\"x\"/> &lt;i&gt; &#39;q&#39; &#34;d&#34; &apos;a&apos; &amp;amp;"
+     },
+     {
+      "Array": [
+       "s",
+       []
+      ]
+     },
+     {
+      "Dict": [
+       "s",
+       "v",
+       []
+      ]
+     },
+     {
+      "Int32": 0
+     }
+    ]
+   }
+  },
+  {
+   "after_ms": 600,
+   "call": {
+    "service": "org.freedesktop.Notifications",
+    "path": "/org/freedesktop/Notifications",
+    "interface": "org.freedesktop.Notifications",
+    "method": "Notify",
+    "args": [
+     {
+      "Str": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+     },
+     {
+      "UInt32": 0
+     },
+     {
+      "Str": ""
+     },
+     {
+      "Str": "TTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT"
+     },
+     {
+      "Str": "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"
+     },
+     {
+      "Array": [
+       "s",
+       [
+        {
+         "Str": "k0"
+        },
+        {
+         "Str": "L0"
+        },
+        {
+         "Str": "k1"
+        },
+        {
+         "Str": "L1"
+        },
+        {
+         "Str": "k2"
+        },
+        {
+         "Str": "L2"
+        },
+        {
+         "Str": "k3"
+        },
+        {
+         "Str": "L3"
+        },
+        {
+         "Str": "k4"
+        },
+        {
+         "Str": "L4"
+        },
+        {
+         "Str": "k5"
+        },
+        {
+         "Str": "L5"
+        },
+        {
+         "Str": "k6"
+        },
+        {
+         "Str": "L6"
+        },
+        {
+         "Str": "k7"
+        },
+        {
+         "Str": "L7"
+        },
+        {
+         "Str": "k8"
+        },
+        {
+         "Str": "L8"
+        },
+        {
+         "Str": "k9"
+        },
+        {
+         "Str": "L9"
+        },
+        {
+         "Str": "k10"
+        },
+        {
+         "Str": "L10"
+        },
+        {
+         "Str": "k11"
+        },
+        {
+         "Str": "L11"
+        },
+        {
+         "Str": "k12"
+        },
+        {
+         "Str": "L12"
+        },
+        {
+         "Str": "k13"
+        },
+        {
+         "Str": "L13"
+        },
+        {
+         "Str": "k14"
+        },
+        {
+         "Str": "L14"
+        },
+        {
+         "Str": "k15"
+        },
+        {
+         "Str": "L15"
+        },
+        {
+         "Str": "k16"
+        },
+        {
+         "Str": "L16"
+        },
+        {
+         "Str": "k17"
+        },
+        {
+         "Str": "L17"
+        },
+        {
+         "Str": "k18"
+        },
+        {
+         "Str": "L18"
+        },
+        {
+         "Str": "k19"
+        },
+        {
+         "Str": "L19"
+        },
+        {
+         "Str": "k20"
+        },
+        {
+         "Str": "L20"
+        },
+        {
+         "Str": "k21"
+        },
+        {
+         "Str": "L21"
+        },
+        {
+         "Str": "k22"
+        },
+        {
+         "Str": "L22"
+        },
+        {
+         "Str": "k23"
+        },
+        {
+         "Str": "L23"
+        },
+        {
+         "Str": "k24"
+        },
+        {
+         "Str": "L24"
+        },
+        {
+         "Str": "orphan"
+        }
+       ]
+      ]
+     },
+     {
+      "Dict": [
+       "s",
+       "v",
+       []
+      ]
+     },
+     {
+      "Int32": -1
+     }
+    ]
+   }
+  },
+  {
+   "after_ms": 700,
+   "call": {
+    "service": "org.freedesktop.Notifications",
+    "path": "/org/freedesktop/Notifications",
+    "interface": "org.freedesktop.Notifications",
+    "method": "Notify",
+    "args": [
+     {
+      "Str": "g"
+     },
+     {
+      "UInt32": 0
+     },
+     {
+      "Str": ""
+     },
+     {
+      "Str": "odd"
+     },
+     {
+      "Str": ""
+     },
+     {
+      "Array": [
+       "s",
+       [
+        {
+         "Str": "KKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKK"
+        },
+        {
+         "Str": "Long"
+        },
+        {
+         "Str": "orphan"
+        }
+       ]
+      ]
+     },
+     {
+      "Dict": [
+       "s",
+       "v",
+       []
+      ]
+     },
+     {
+      "Int32": -1
+     }
+    ]
+   }
+  },
+  {
+   "after_ms": 1300,
+   "call": {
+    "service": "org.freedesktop.Notifications",
+    "path": "/org/freedesktop/Notifications",
+    "interface": "org.freedesktop.Notifications",
+    "method": "CloseNotification",
+    "args": [
+     {
+      "UInt32": 3
+     }
+    ]
+   }
+  },
+  {
+   "after_ms": 1400,
+   "call": {
+    "service": "org.freedesktop.Notifications",
+    "path": "/org/freedesktop/Notifications",
+    "interface": "org.freedesktop.Notifications",
+    "method": "CloseNotification",
+    "args": [
+     {
+      "UInt32": 99
+     }
+    ]
+   }
+  },
+  {
+   "after_ms": 1500,
+   "call": {
+    "service": "org.freedesktop.Notifications",
+    "path": "/org/freedesktop/Notifications",
+    "interface": "org.freedesktop.Notifications",
+    "method": "Notify",
+    "args": [
+     {
+      "Str": "lab"
+     },
+     {
+      "UInt32": 0
+     },
+     {
+      "Str": ""
+     },
+     {
+      "Str": "labels"
+     },
+     {
+      "Str": "&amp;lt;b&amp;gt; <B class=\"x\">Bold</B> <br/>c"
+     },
+     {
+      "Array": [
+       "s",
+       [
+        {
+         "Str": "default"
+        },
+        {
+         "Str": "Open"
+        },
+        {
+         "Str": "long"
+        },
+        {
+         "Str": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\nBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"
+        }
+       ]
+      ]
+     },
+     {
+      "Dict": [
+       "s",
+       "v",
+       []
+      ]
+     },
+     {
+      "Int32": -1
+     }
+    ]
+   }
+  },
+  {
+   "after_ms": 1700,
+   "call": {
+    "service": "org.freedesktop.Notifications",
+    "path": "/org/freedesktop/Notifications",
+    "interface": "org.freedesktop.Notifications",
+    "method": "Notify",
+    "args": [
+     {
+      "Str": "again"
+     },
+     {
+      "UInt32": 1
+     },
+     {
+      "Str": ""
+     },
+     {
+      "Str": "back"
+     },
+     {
+      "Str": ""
+     },
+     {
+      "Array": [
+       "s",
+       []
+      ]
+     },
+     {
+      "Dict": [
+       "s",
+       "v",
+       []
+      ]
+     },
+     {
+      "Int32": -1
+     }
+    ]
+   }
+  },
+  {
+   "after_ms": 1900,
+   "call": {
+    "service": "org.freedesktop.Notifications",
+    "path": "/org/freedesktop/Notifications",
+    "interface": "org.freedesktop.Notifications",
+    "method": "GetCapabilities"
+   }
+  },
+  {
+   "after_ms": 1950,
+   "call": {
+    "service": "org.freedesktop.Notifications",
+    "path": "/org/freedesktop/Notifications",
+    "interface": "org.freedesktop.Notifications",
+    "method": "GetServerInformation"
+   }
+  }
+ ]
+}

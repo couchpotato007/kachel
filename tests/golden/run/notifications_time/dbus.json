@@ -1,0 +1,432 @@
+{
+ "events": [
+  {
+   "after_ms": 100,
+   "call": {
+    "service": "org.freedesktop.Notifications",
+    "path": "/org/freedesktop/Notifications",
+    "interface": "org.freedesktop.Notifications",
+    "method": "Notify",
+    "args": [
+     {
+      "Str": "a"
+     },
+     {
+      "UInt32": 0
+     },
+     {
+      "Str": ""
+     },
+     {
+      "Str": "plain"
+     },
+     {
+      "Str": ""
+     },
+     {
+      "Array": [
+       "s",
+       []
+      ]
+     },
+     {
+      "Dict": [
+       "s",
+       "v",
+       []
+      ]
+     },
+     {
+      "Int32": -1
+     }
+    ]
+   }
+  },
+  {
+   "after_ms": 150,
+   "call": {
+    "service": "org.freedesktop.Notifications",
+    "path": "/org/freedesktop/Notifications",
+    "interface": "org.freedesktop.Notifications",
+    "method": "Notify",
+    "args": [
+     {
+      "Str": "b"
+     },
+     {
+      "UInt32": 0
+     },
+     {
+      "Str": ""
+     },
+     {
+      "Str": "keep me"
+     },
+     {
+      "Str": ""
+     },
+     {
+      "Array": [
+       "s",
+       []
+      ]
+     },
+     {
+      "Dict": [
+       "s",
+       "v",
+       []
+      ]
+     },
+     {
+      "Int32": -1
+     }
+    ]
+   }
+  },
+  {
+   "after_ms": 200,
+   "call": {
+    "service": "org.freedesktop.Notifications",
+    "path": "/org/freedesktop/Notifications",
+    "interface": "org.freedesktop.Notifications",
+    "method": "Notify",
+    "args": [
+     {
+      "Str": "c"
+     },
+     {
+      "UInt32": 0
+     },
+     {
+      "Str": ""
+     },
+     {
+      "Str": "crit"
+     },
+     {
+      "Str": ""
+     },
+     {
+      "Array": [
+       "s",
+       []
+      ]
+     },
+     {
+      "Dict": [
+       "s",
+       "v",
+       [
+        [
+         {
+          "Str": "urgency"
+         },
+         {
+          "Variant": {
+           "Byte": 2
+          }
+         }
+        ]
+       ]
+      ]
+     },
+     {
+      "Int32": -1
+     }
+    ]
+   }
+  },
+  {
+   "after_ms": 300,
+   "call": {
+    "service": "org.freedesktop.Notifications",
+    "path": "/org/freedesktop/Notifications",
+    "interface": "org.freedesktop.Notifications",
+    "method": "Notify",
+    "args": [
+     {
+      "Str": "d"
+     },
+     {
+      "UInt32": 0
+     },
+     {
+      "Str": ""
+     },
+     {
+      "Str": "asked"
+     },
+     {
+      "Str": ""
+     },
+     {
+      "Array": [
+       "s",
+       []
+      ]
+     },
+     {
+      "Dict": [
+       "s",
+       "v",
+       []
+      ]
+     },
+     {
+      "Int32": 500
+     }
+    ]
+   }
+  },
+  {
+   "after_ms": 400,
+   "call": {
+    "service": "org.freedesktop.Notifications",
+    "path": "/org/freedesktop/Notifications",
+    "interface": "org.freedesktop.Notifications",
+    "method": "Notify",
+    "args": [
+     {
+      "Str": "e"
+     },
+     {
+      "UInt32": 0
+     },
+     {
+      "Str": ""
+     },
+     {
+      "Str": "zero"
+     },
+     {
+      "Str": ""
+     },
+     {
+      "Array": [
+       "s",
+       []
+      ]
+     },
+     {
+      "Dict": [
+       "s",
+       "v",
+       []
+      ]
+     },
+     {
+      "Int32": 0
+     }
+    ]
+   }
+  },
+  {
+   "after_ms": 600,
+   "call": {
+    "service": "org.freedesktop.Notifications",
+    "path": "/org/freedesktop/Notifications",
+    "interface": "org.freedesktop.Notifications",
+    "method": "Notify",
+    "args": [
+     {
+      "Str": "f"
+     },
+     {
+      "UInt32": 0
+     },
+     {
+      "Str": ""
+     },
+     {
+      "Str": "drop me"
+     },
+     {
+      "Str": ""
+     },
+     {
+      "Array": [
+       "s",
+       []
+      ]
+     },
+     {
+      "Dict": [
+       "s",
+       "v",
+       []
+      ]
+     },
+     {
+      "Int32": -1
+     }
+    ]
+   }
+  },
+  {
+   "after_ms": 700,
+   "call": {
+    "service": "org.freedesktop.Notifications",
+    "path": "/org/freedesktop/Notifications",
+    "interface": "org.freedesktop.Notifications",
+    "method": "Notify",
+    "args": [
+     {
+      "Str": "g"
+     },
+     {
+      "UInt32": 0
+     },
+     {
+      "Str": ""
+     },
+     {
+      "Str": "one second"
+     },
+     {
+      "Str": ""
+     },
+     {
+      "Array": [
+       "s",
+       []
+      ]
+     },
+     {
+      "Dict": [
+       "s",
+       "v",
+       []
+      ]
+     },
+     {
+      "Int32": -1
+     }
+    ]
+   }
+  },
+  {
+   "after_ms": 1250,
+   "call": {
+    "service": "org.freedesktop.Notifications",
+    "path": "/org/freedesktop/Notifications",
+    "interface": "org.freedesktop.Notifications",
+    "method": "Notify",
+    "args": [
+     {
+      "Str": "h"
+     },
+     {
+      "UInt32": 0
+     },
+     {
+      "Str": ""
+     },
+     {
+      "Str": "alarm"
+     },
+     {
+      "Str": ""
+     },
+     {
+      "Array": [
+       "s",
+       []
+      ]
+     },
+     {
+      "Dict": [
+       "s",
+       "v",
+       [
+        [
+         {
+          "Str": "urgency"
+         },
+         {
+          "Variant": {
+           "Byte": 2
+          }
+         }
+        ]
+       ]
+      ]
+     },
+     {
+      "Int32": -1
+     }
+    ]
+   }
+  },
+  {
+   "after_ms": 1300,
+   "call": {
+    "service": "org.freedesktop.Notifications",
+    "path": "/org/freedesktop/Notifications",
+    "interface": "org.freedesktop.Notifications",
+    "method": "Notify",
+    "args": [
+     {
+      "Str": "i"
+     },
+     {
+      "UInt32": 0
+     },
+     {
+      "Str": ""
+     },
+     {
+      "Str": "quiet"
+     },
+     {
+      "Str": ""
+     },
+     {
+      "Array": [
+       "s",
+       []
+      ]
+     },
+     {
+      "Dict": [
+       "s",
+       "v",
+       []
+      ]
+     },
+     {
+      "Int32": 500
+     }
+    ]
+   }
+  },
+  {
+   "after_ms": 2000,
+   "call": {
+    "service": "org.freedesktop.Notifications",
+    "path": "/org/freedesktop/Notifications",
+    "interface": "org.freedesktop.Notifications",
+    "method": "CloseNotification",
+    "args": [
+     {
+      "UInt32": 9
+     }
+    ]
+   }
+  },
+  {
+   "after_ms": 2050,
+   "call": {
+    "service": "org.freedesktop.Notifications",
+    "path": "/org/freedesktop/Notifications",
+    "interface": "org.freedesktop.Notifications",
+    "method": "CloseNotification",
+    "args": [
+     {
+      "UInt32": 5
+     }
+    ]
+   }
+  }
+ ]
+}

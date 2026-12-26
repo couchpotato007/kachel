@@ -1,0 +1,600 @@
+-- kachel/notifications (#267, ADR 0103): the notification service of the shell, in Kachel on `kachel/dbus`. It owns
+-- `org.freedesktop.Notifications`, serves the interface of the specification, keeps the notifications on the screen and
+-- in the history, and reports closing and chosen actions. Toasts are program code (ADR 0089): this package draws nothing.
+
+--- The notification service of the shell: it owns `org.freedesktop.Notifications`, keeps the notifications on the
+--- screen and in the history, and reports closing and chosen actions.
+
+import "kachel/dbus"
+import "kachel/shell"
+import "std/array"
+import "std/option"
+import "std/str"
+import "std/time"
+
+--- The urgency of a notification: the hint `urgency`, 0, 1 or 2; anything else is `Normal`.
+pub enum Urgency
+  Low
+  Normal
+  Critical
+end
+
+--- An action of a notification: `name` is the action key of the notification specification, which the program gets back
+--- (`default` is the click on the notification itself and is not listed); `label` is the text of its button.
+pub type Action = {name: string, label: string}
+
+--- A notification, on the screen or in the history. `progress` is the hint `value`, clamped to 0..100. `has_default`
+--- is set by the name `default`, which is the action of the toast itself and is not in `actions`. `time` is the time
+--- the notification came in.
+pub type Notification = {id: int, app: string, desktop_entry: string, title: string, text: string, icon: string,
+  urgency: Urgency, actions: [Action], has_default: bool, progress: Option[int], time: Time}
+
+--- What a rule does with a notification: show it for a time (`Show(0ms)` stays), keep it in the history only, or
+--- drop it (it is nowhere, and the sender is told that it closed).
+pub enum Verdict
+  Show(Duration)
+  Keep
+  Drop
+end
+
+--- The options of the service: the time of a notification that asks for none, the time of a critical one (0 stays),
+--- the length of the history, and the rule, which gets the notification and the time it asked for.
+pub type Options = {time: Duration, critical_time: Duration, history: int,
+  rule: fn(Notification, Duration) -> Verdict}
+
+--- The options of the defaults: 5 s, a critical notification stays, 100 notifications in the history, and every one
+--- is shown for the time it asked for.
+pub fn defaults(): Options
+  {time = 5s, critical_time = 0ms, history = 100, rule = fn(n, asked) Show(asked) end}
+end
+
+--- A notification with its state. `shown`: on the screen. `open`: the sender has not been told that it closed. `held`:
+--- its time stands still. `until`: when its time ends, `None` when it stays or is held. `left`: the time it was given, or
+--- the rest of it while held. `timer`: the number of the timer that may end it; any other timer does nothing.
+type Record = {n: Notification, shown: bool, open: bool, held: bool, transient: bool, resident: bool,
+  until: Option[Time], left: Duration, timer: int}
+
+--- The records, oldest first. A shown notification that is replaced keeps its place; any other one moves to the end.
+state records: [Record] = []
+
+--- The next id to try, the history limit (the `history` of the options), the last timer number and do not disturb.
+state next_id: int = 1
+state limit: int = 100
+state serial: int = 0
+state dnd: bool = false
+
+--- The path and the interface of the specification.
+let path = "/org/freedesktop/Notifications"
+let iface = "org.freedesktop.Notifications"
+
+--- The version the server reports. The package cannot read the version of the binary, so it is written here.
+let version = "0.1.0"
+
+--- At most this many notifications are on the screen; over it the oldest one expires.
+let shown_limit = 100
+
+--- The longest app name, title, text, icon and action label, in characters; an action name may be 1000.
+let app_limit = 200
+let title_limit = 500
+let text_limit = 4000
+let icon_limit = 4096
+let label_limit = 200
+let name_limit = 1000
+
+--- At most this many strings of an action list are read: the first 200 (100 actions).
+let list_limit = 200
+
+--- The most actions a notification keeps.
+let actions_limit = 20
+
+--- The tags of the text that are removed (`br` becomes a line break); any other `<` stays.
+let tags = ["b", "i", "u", "a", "img", "span", "br"]
+
+--- The highest id; after it the ids start from 1 again.
+let max_id = 4294967295
+
+--- The shown notifications, oldest first.
+pub fn shown(): [Notification]
+  array.map(array.filter(records, fn(r) r.shown end), fn(r) r.n end)
+end
+
+--- All kept notifications, those on the screen included, newest first.
+pub fn history(): [Notification]
+  array.reverse(array.map(records, fn(r) r.n end))
+end
+
+--- Whether "do not disturb" is on.
+pub fn do_not_disturb(): bool
+  dnd
+end
+
+--- An action: turns "do not disturb" on or off. Turning it on does not take away what is shown; turning it off shows
+--- nothing old, and the next notification is shown again.
+pub fn set_do_not_disturb(on: bool): ()
+  dnd = on
+end
+
+--- An action: starts the service. `options` are its times, history and rule. It owns the name, serves the interface,
+--- and runs again on a hot reload: then it keeps the records, gives every hold back, makes the timers of the shown
+--- ones again (what is past goes at once), and applies the history limit of the new options. Call it in `main`.
+pub fn start(options: Options): ()
+  limit = options.history
+  dbus.own("org.freedesktop.Notifications")
+  dbus.serve(path, served(options))
+  rearm_all()
+  trim()
+end
+
+--- An action: the time of notification `id` stands still until `release`. Nothing happens to one that stays.
+pub fn hold(id: int): ()
+  match find(id)
+    Some(r) => match r.until
+      Some(stop) => hold_record(r, stop)
+      None => ()
+    end
+    None => ()
+  end
+end
+
+--- An action: the time of notification `id` goes on with what was left when it was held.
+pub fn release(id: int): ()
+  match find(id)
+    Some(r) => if r.held and r.open then arm(id, r.left) end
+    None => ()
+  end
+end
+
+--- An action: the user closes notification `id`. It leaves the screen and the history; the sender is told (reason 2).
+pub fn dismiss(id: int): ()
+  close(id, 2)
+end
+
+--- An action: the user closes all notifications, as `dismiss` does for each.
+pub fn dismiss_all(): ()
+  for r in records do
+    if r.open then emit_closed(r.n.id, 2) end
+  end
+  records = []
+end
+
+--- An action: the user chose the action `name` of notification `id`. `default` is the action of the toast itself. A
+--- name that the notification does not have does nothing. The shell asks for an activation token first: the sender gets
+--- it (`ActivationToken`) before `ActionInvoked`, and the notification is closed as by `dismiss` unless it is resident.
+pub fn invoke(id: int, name: string): ()
+  match find(id)
+    Some(r) => if has_name(r.n, name) then shell.activation_token(fn(token) answer(id, name, token) end) end
+    None => ()
+  end
+end
+
+--- A notification with the id `replaces` when it is not 0, else the next free id. Returns that id.
+fn receive(options: Options, app: string, replaces: int, app_icon: string, summary: string, body: string,
+    list: [string], hints: dbus.Value, expire: int): int
+  let fresh = replaces == 0
+  let id = if fresh then free_id(next_id) else replaces end
+  if fresh then next_id = wrap(id + 1) end
+  let critical = is_critical(hint_urgency(hints))
+  let wanted = asked_time(options, expire, critical)
+  let n = {id = id, app = clip_line(app, app_limit), desktop_entry = option.unwrap_or(hint_string(hints, "desktop-entry"), ""),
+    title = clip_line(summary, title_limit), text = unescape(strip_markup(clip(body, text_limit))),
+    icon = icon_of(hints, app_icon), urgency = hint_urgency(hints), actions = actions_of(list),
+    has_default = has_default_key(list), progress = progress_of(hints), time = time.current()}
+  let rule = options.rule
+  match rule(n, wanted)
+    Show(t) => place(n, true, t, hints)
+    Keep => place(n, false, wanted, hints)
+    Drop => drop(id)
+  end
+  id
+end
+
+--- Stores the notification `n` and starts its time. A critical one is shown in "do not disturb" too; any other one
+--- goes to the history only then. A shown notification that is replaced keeps its place; any other one is stored anew
+--- at the end.
+fn place(n: Notification, wanted: bool, t: Duration, hints: dbus.Value): ()
+  let shows = wanted and (dnd == false or is_critical(n.urgency))
+  let r = {n = n, shown = shows, open = true, held = false, transient = option.unwrap_or(hint_bool(hints, "transient"), false),
+    resident = option.unwrap_or(hint_bool(hints, "resident"), false), until = None, left = 0ms, timer = 0}
+  if is_shown(n.id) then
+    update(n.id, fn(old) r end)
+  else
+    remove(n.id)
+    records = array.concat(records, [r])
+  end
+  if t == 0ms then stay(n.id) else arm(n.id, t) end
+  trim()
+  trim_shown()
+end
+
+--- The rule dropped the notification: nothing is kept, and the sender is told that it closed. The signal goes out after
+--- the answer of `Notify`, so the sender knows the id first.
+fn drop(id: int): ()
+  remove(id)
+  emit_closed_later(id, 1)
+end
+
+--- Starts the timer of notification `id` for `delay`: it ends the notification when the timer fires, unless the record
+--- has another number by then.
+fn arm(id: int, delay: Duration): ()
+  let number = new_number()
+  update(id, fn(r) {r with held = false, until = Some(time.plus(time.current(), delay)), left = delay, timer = number} end)
+  time.after(delay, fn() on_timer(id, number) end)
+end
+
+--- Notification `id` stays: no timer, no end.
+fn stay(id: int): ()
+  let number = new_number()
+  update(id, fn(r) {r with held = false, until = None, left = 0ms, timer = number} end)
+end
+
+--- Holds the time of a record that runs: what is left is kept, and the timer of it does nothing from now on.
+fn hold_record(r: Record, stop: Time): ()
+  let number = new_number()
+  update(r.n.id, fn(x) {x with held = true, until = None, left = clamp_time(stop, r.left), timer = number} end)
+end
+
+--- The timer `number` of notification `id` fired: the notification ends, unless it has another timer by now.
+fn on_timer(id: int, number: int): ()
+  match find(id)
+    Some(r) => if r.timer == number and r.open then expire(id) end
+    None => ()
+  end
+end
+
+--- The time of notification `id` is over: it leaves the screen, the sender is told (reason 1), and a transient one is
+--- removed. A notification that is kept in the history stays there.
+fn expire(id: int): ()
+  match find(id)
+    Some(r) => do_expire(r)
+    None => ()
+  end
+end
+
+fn do_expire(r: Record): ()
+  emit_closed(r.n.id, 1)
+  if r.transient then
+    remove(r.n.id)
+  else
+    update(r.n.id, fn(x) {x with shown = false, open = false, held = false, until = None} end)
+  end
+  trim()
+end
+
+--- Withdraws notification `id` by the user (reason 2) or by the program (reason 3): it leaves the screen and the history,
+--- and the sender is told only if it was still open.
+fn close(id: int, reason: int): ()
+  match find(id)
+    Some(r) => do_close(r, reason)
+    None => ()
+  end
+end
+
+fn do_close(r: Record, reason: int): ()
+  if r.open then emit_closed(r.n.id, reason) end
+  remove(r.n.id)
+end
+
+--- Over the history limit the oldest notification that is not shown is removed; it is told that it closed when it was
+--- still open. Shown ones are never removed here.
+fn trim(): ()
+  while len(records) > limit and array.any(records, fn(r) r.shown == false end) do
+    match array.find(records, fn(r) r.shown == false end)
+      Some(r) => drop_kept(r)
+      None => ()
+    end
+  end
+end
+
+fn drop_kept(r: Record): ()
+  if r.open then emit_closed_later(r.n.id, 1) end
+  remove(r.n.id)
+end
+
+--- Over the limit of shown notifications the oldest shown one expires.
+fn trim_shown(): ()
+  while len(array.filter(records, fn(r) r.shown end)) > shown_limit do
+    match array.find(records, fn(r) r.shown end)
+      Some(r) => expire(r.n.id)
+      None => ()
+    end
+  end
+end
+
+--- The action of `invoke` once the shell has answered with the token `token` (`None` when there is none).
+fn answer(id: int, name: string, token: Option[string]): ()
+  match find(id)
+    Some(r) => do_answer(r, name, token)
+    None => ()
+  end
+end
+
+fn do_answer(r: Record, name: string, token: Option[string]): ()
+  match token
+    Some(t) => emit_token(r.n.id, t)
+    None => ()
+  end
+  emit_action(r.n.id, name)
+  if r.resident == false then close(r.n.id, 2) end
+end
+
+--- The rest of a timed record that is held or restarted: its time, clamped to what it was given.
+fn clamp_time(stop: Time, given: Duration): Duration
+  clamp_to(time.between(time.current(), stop), given)
+end
+
+fn clamp_to(rest: Duration, given: Duration): Duration
+  if rest < 0ms then 0ms elseif rest > given then given else rest end
+end
+
+--- Starts the timers of the open records again. A held one gets its left time back; a timed one gets what is left of its
+--- time, and one whose time is past goes at once.
+fn rearm_all(): ()
+  var i = 0
+  while i < len(records) do
+    rearm_one(records[i])
+    i += 1
+  end
+end
+
+fn rearm_one(r: Record): ()
+  if r.open then
+    if r.held then
+      arm(r.n.id, r.left)
+    else
+      rearm_timed(r)
+    end
+  end
+end
+
+fn rearm_timed(r: Record): ()
+  match r.until
+    Some(stop) => arm(r.n.id, clamp_time(stop, r.left))
+    None => ()
+  end
+end
+
+--- A new number for a timer.
+fn new_number(): int
+  serial = serial + 1
+  serial
+end
+
+fn find(id: int): Option[Record]
+  array.find(records, fn(r) r.n.id == id end)
+end
+
+fn is_shown(id: int): bool
+  array.any(records, fn(r) r.n.id == id and r.shown end)
+end
+
+fn taken(id: int): bool
+  array.any(records, fn(r) r.n.id == id end)
+end
+
+fn remove(id: int): ()
+  records = array.filter(records, fn(r) r.n.id != id end)
+end
+
+fn update(id: int, f: fn(Record) -> Record): ()
+  records = array.map(records, fn(r) if r.n.id == id then f(r) else r end end)
+end
+
+--- The next id that no notification has, from `from` on; after the highest one, from 1 again.
+fn free_id(from: int): int
+  var id = from
+  while taken(id) do
+    id = wrap(id + 1)
+  end
+  id
+end
+
+fn wrap(id: int): int
+  if id > max_id then 1 else id end
+end
+
+fn emit_closed(id: int, reason: int): ()
+  dbus.emit(path, iface, "NotificationClosed", [dbus.UInt32(id), dbus.UInt32(reason)])
+end
+
+--- The same signal, sent by a timer of no delay: it goes out after the handler that asked for it has answered.
+fn emit_closed_later(id: int, reason: int): ()
+  time.after(0ms, fn() emit_closed(id, reason) end)
+end
+
+fn emit_token(id: int, token: string): ()
+  dbus.emit(path, iface, "ActivationToken", [dbus.UInt32(id), dbus.Str(token)])
+end
+
+fn emit_action(id: int, name: string): ()
+  dbus.emit(path, iface, "ActionInvoked", [dbus.UInt32(id), dbus.Str(name)])
+end
+
+fn is_critical(u: Urgency): bool
+  match u
+    Critical => true
+    _ => false
+  end
+end
+
+--- The time asked for: without a time in the call (-1), that of the options (the critical one for a critical
+--- notification); 0 stays; else the milliseconds.
+fn asked_time(options: Options, expire: int, critical: bool): Duration
+  if expire < 0 then
+    if critical then options.critical_time else options.time end
+  elseif expire == 0 then 0ms
+  else ms(expire) end
+end
+
+--- The urgency of the hint `urgency`: 0 low, 1 normal, 2 critical; anything else, or a hint of another type, normal.
+fn hint_urgency(hints: dbus.Value): Urgency
+  let u = option.unwrap_or(hint_int(hints, "urgency"), 1)
+  if u == 0 then Low elseif u == 2 then Critical else Normal end
+end
+
+fn hint_string(hints: dbus.Value, name: string): Option[string]
+  option.and_then(dbus.get(hints, name), dbus.as_string)
+end
+
+fn hint_int(hints: dbus.Value, name: string): Option[int]
+  option.and_then(dbus.get(hints, name), dbus.as_int)
+end
+
+fn hint_bool(hints: dbus.Value, name: string): Option[bool]
+  option.and_then(dbus.get(hints, name), dbus.as_bool)
+end
+
+--- The icon: the hint `image-path`, else `image_path`, else the icon the program sent; a name, a path or a `file://` URL.
+fn icon_of(hints: dbus.Value, app_icon: string): string
+  let sent = option.or_else(hint_string(hints, "image-path"), fn() hint_string(hints, "image_path") end)
+  clip(option.unwrap_or(sent, app_icon), icon_limit)
+end
+
+--- The progress of the hint `value`, clamped to 0..100; `None` without a hint of an integer type.
+fn progress_of(hints: dbus.Value): Option[int]
+  option.map(hint_int(hints, "value"), fn(p) clamp_percent(p) end)
+end
+
+fn clamp_percent(p: int): int
+  if p < 0 then 0 elseif p > 100 then 100 else p end
+end
+
+--- The first `n` characters of `s`.
+fn clip(s: string, n: int): string
+  if str.len(s) > n then str.slice(s, 0, n) else s end
+end
+
+--- A line of text that is shown in one line: its line breaks become spaces.
+fn clip_line(s: string, n: int): string
+  str.replace(str.replace(clip(s, n), "\n", " "), "\u{d}", " ")
+end
+
+--- The actions of the list `[name, label, name, label, ...]`: the valid pairs without `default`, at most 20. A name that
+--- is over 1000 characters, or an odd item at the end, is left out.
+fn actions_of(list: [string]): [Action]
+  let valid = array.filter(pairs(list), fn(p) valid_pair(p) and is_default(p) == false end)
+  array.take(array.map(valid, to_action), actions_limit)
+end
+
+fn has_default_key(list: [string]): bool
+  array.any(pairs(list), fn(p) is_default(p) and valid_pair(p) end)
+end
+
+fn has_name(n: Notification, name: string): bool
+  if name == "default" then n.has_default else array.any(n.actions, fn(a) a.name == name end) end
+end
+
+--- The pairs of the first `list_limit` strings, an odd item at the end left out.
+fn pairs(list: [string]): [(string, string)]
+  var out: [(string, string)] = []
+  var i = 0
+  while i + 1 < len(list) and i + 1 < list_limit do
+    out = append(out, (list[i], list[i + 1]))
+    i += 2
+  end
+  out
+end
+
+fn valid_pair(p: (string, string)): bool
+  let (name, _) = p
+  str.len(name) <= name_limit and str.len(name) > 0
+end
+
+fn is_default(p: (string, string)): bool
+  let (name, _) = p
+  name == "default"
+end
+
+fn to_action(p: (string, string)): Action
+  let (name, label) = p
+  {name = name, label = clip_line(label, label_limit)}
+end
+
+--- The text without the tags of the list `tags` (`br` as a line break); the tags of the text are cut before this, and
+--- the entities are decoded after it, so that `&lt;b&gt;` stays as text.
+fn strip_markup(text: string): string
+  let parts = str.split(text, "<")
+  array.fold(array.drop(parts, 1), option.unwrap_or(array.first(parts), ""), fn(acc, part) acc .. convert(part) end)
+end
+
+--- The text after a `<`: a known tag becomes what the tag leaves, any other `<` is kept.
+fn convert(part: string): string
+  match tag_of(part)
+    Some(t) => match str.find(part, ">")
+      Some(i) => (if t == "br" then "\n" else "" end) .. str.slice(part, i + 1, str.len(part))
+      None => "<" .. part
+    end
+    None => "<" .. part
+  end
+end
+
+--- The known tag that the text after a `<` opens or closes, written without `/` and in lower case.
+fn tag_of(part: string): Option[string]
+  let body = if str.starts_with(part, "/") then str.slice(part, 1, str.len(part)) else part end
+  let low = str.lower(body)
+  array.find(tags, fn(t) tag_here(low, t) end)
+end
+
+fn tag_here(low: string, t: string): bool
+  if str.starts_with(low, t) then
+    let rest = str.slice(low, str.len(t), str.len(low))
+    str.starts_with(rest, ">") or str.starts_with(rest, " ") or str.starts_with(rest, "/")
+  else false end
+end
+
+--- The four entities of the text, and `&amp;` last, so that `&amp;lt;` is the text `&lt;`.
+fn unescape(text: string): string
+  let a = str.replace(text, "&lt;", "<")
+  let b = str.replace(a, "&gt;", ">")
+  let c = str.replace(b, "&quot;", "\"")
+  let d = str.replace(c, "&apos;", "'")
+  let e = str.replace(d, "&#39;", "'")
+  let f = str.replace(e, "&#34;", "\"")
+  str.replace(f, "&amp;", "&")
+end
+
+--- The interface of the specification, with the handlers of its methods.
+fn served(options: Options): dbus.Interface
+  {name = iface,
+    methods = [
+      {name = "GetCapabilities", takes = [], gives = [("capabilities", "as")],
+        handle = fn(c) Ok([dbus.Array("s", [dbus.Str("body"), dbus.Str("actions"), dbus.Str("persistence")])]) end},
+      {name = "Notify",
+        takes = [("app_name", "s"), ("replaces_id", "u"), ("app_icon", "s"), ("summary", "s"), ("body", "s"),
+          ("actions", "as"), ("hints", "a\{sv}"), ("expire_timeout", "i")],
+        gives = [("id", "u")], handle = fn(c) notify_call(options, c.args) end},
+      {name = "CloseNotification", takes = [("id", "u")], gives = [],
+        handle = fn(c) close_call(c.args) end},
+      {name = "GetServerInformation", takes = [],
+        gives = [("name", "s"), ("vendor", "s"), ("version", "s"), ("spec_version", "s")],
+        handle = fn(c) Ok([dbus.Str("kachel"), dbus.Str("kachel"), dbus.Str(version), dbus.Str("1.2")]) end}
+    ],
+    properties = [],
+    signals = [
+      {name = "NotificationClosed", args = [("id", "u"), ("reason", "u")]},
+      {name = "ActionInvoked", args = [("id", "u"), ("action_key", "s")]},
+      {name = "ActivationToken", args = [("id", "u"), ("activation_token", "s")]}
+    ]}
+end
+
+fn notify_call(options: Options, args: [dbus.Value]): Result[[dbus.Value], dbus.Error]
+  let id = receive(options, text_arg(args[0]), int_arg(args[1]), text_arg(args[2]), text_arg(args[3]), text_arg(args[4]),
+    strings_arg(args[5]), args[6], int_arg(args[7]))
+  Ok([dbus.UInt32(id)])
+end
+
+fn close_call(args: [dbus.Value]): Result[[dbus.Value], dbus.Error]
+  close(int_arg(args[0]), 3)
+  Ok([])
+end
+
+fn text_arg(v: dbus.Value): string
+  option.unwrap_or(dbus.as_string(v), "")
+end
+
+fn int_arg(v: dbus.Value): int
+  option.unwrap_or(dbus.as_int(v), 0)
+end
+
+fn strings_arg(v: dbus.Value): [string]
+  option.unwrap_or(dbus.as_list(v, dbus.as_string), [])
+end

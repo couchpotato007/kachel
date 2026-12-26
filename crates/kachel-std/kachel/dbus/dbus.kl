@@ -4,6 +4,9 @@
 --- Methods of D-Bus services on the session bus and the system bus: the values of D-Bus, and the calls with their
 --- answers.
 
+import "std/array"
+import "std/option"
+
 --- The bus a call goes to: the session bus of the user, or the system bus.
 pub enum Bus
   Session
@@ -175,19 +178,19 @@ pub type Signal = {sender: string, path: string, interface: string, name: string
 --- through. `Bytes` is not an array: read it with `as_bytes`.
 pub fn as_list(value: Value, read: fn(Value) -> Option[a]): Option[[a]]
   match unwrap(value)
-    Array(_, items) => read_items(items, read, 0, [])
+    Array(_, items) => read_items(items, read)
     other => None
   end
 end
 
-fn read_items(items: [Value], read: fn(Value) -> Option[a], i: int, acc: [a]): Option[[a]]
-  if i >= len(items) then
-    Some(acc)
+-- The items read by `read`, all of them or none. `array.map` builds in place, so a long answer costs what its length
+-- costs; a loop that passes its array to a function copies it at each step.
+fn read_items(items: [Value], read: fn(Value) -> Option[a]): Option[[a]]
+  let reads = array.map(items, read)
+  if array.all(reads, fn(r) option.is_some(r) end) then
+    Some(array.map(reads, fn(r) option.unwrap(r) end))
   else
-    match read(items[i])
-      Some(x) => read_items(items, read, i + 1, append(acc, x))
-      None => None
-    end
+    None
   end
 end
 
