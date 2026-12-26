@@ -79,6 +79,10 @@ pub struct DbusArgs {
     /// Writes the package to FILE, over an old one; without it the package is printed.
     #[arg(long, value_name = "FILE.kl", value_hint = ValueHint::FilePath)]
     pub out: Option<String>,
+    /// Makes the serving side of the interface instead of the client side: the handlers of its methods, its properties
+    /// and its signals, for `dbus.serve`.
+    #[arg(long)]
+    pub serve: bool,
     /// The XML description of the interface (introspection data).
     #[arg(value_name = "FILE.xml", value_hint = ValueHint::FilePath, conflicts_with = "service")]
     pub file: Option<String>,

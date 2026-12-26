@@ -1,6 +1,6 @@
 //! `kachel dbus` (ADR 0102, point 2, #264): makes a Kachel package from the description of a D-Bus interface. The
 //! description is an XML file, or the answer of a service on the bus (`--service`, the only part that connects to a bus).
-//! The package goes to stdout, or to a file with `--out`. The generator is in `dbus_gen`.
+//! The package goes to stdout, or to a file with `--out`. The generator is in `dbus_gen`; `--serve` makes the serving side.
 
 use crate::cli::DbusArgs;
 use crate::{file_not_found, print_report, query_error};
@@ -88,7 +88,7 @@ fn generate_from(args: &DbusArgs, source: Source, report: &mut Report) -> Option
             return None;
         }
     };
-    Some(crate::dbus_gen::generate(interface))
+    Some(if args.serve { crate::dbus_gen::generate_serving(interface) } else { crate::dbus_gen::generate(interface) })
 }
 
 /// Writes the package to `out`, over an old one. Its directory must exist; nothing is printed.

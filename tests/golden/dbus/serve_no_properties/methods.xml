@@ -1,0 +1,13 @@
+<!-- Made by hand for this case: an interface without properties, with a method that has no argument and one that has
+     only an answer, and a signal. -->
+<node>
+  <interface name="org.example.NoProperties">
+    <method name="Ping"/>
+    <method name="Name">
+      <arg name="text" type="s" direction="out"/>
+    </method>
+    <signal name="Tick">
+      <arg name="count" type="t"/>
+    </signal>
+  </interface>
+</node>

@@ -1,0 +1,379 @@
+-- Made by `kachel dbus --serve` from the interface org.example.Served. Make it again instead of editing it.
+
+import "kachel/dbus"
+import "std/array"
+
+--- The interface org.example.Served of D-Bus services, served by the shell. Every type of D-Bus, served.
+
+--- The handlers of the methods of the interface org.example.Served: each gets the sender of the call first, then the
+--- arguments, and returns the values of the answer, or an error.
+pub type Handlers = {
+  --- Takes every type. The method `Kinds`: its arguments are `flag` (`b`), `byte` (`y`), `small` (`n`), `word` (`q`),
+  --- `int` (`i`), `uint` (`u`), `big` (`x`), `ubig` (`t`), `real` (`d`), `text` (`s`), `path` (`o`), `sig` (`g`), `any`
+  --- (`v`), `fd` (`h`), `pixels` (`ay`), `rows` (`aay`), `icons` (`a(iiay)`), `record` (`(sa(iiay)ss)`), `single`
+  --- (`(s)`), `map` (`a{sv}`), `names` (`a{ss}`), `values` (`av`), `deep` (`aaaaaaaaai`), and its answer is `answer`
+  --- (`b`). The handler gets the sender of the call first.
+  kinds: fn(string, bool, int, int, int, int, int, int, int, float, string, string, string, dbus.Value, dbus.Value,
+    Bytes, [Bytes], [(int, int, Bytes)], (string, [(int, int, Bytes)], string, string), string, dbus.Value,
+    dbus.Value, [dbus.Value], dbus.Value) -> Result[bool, dbus.Error],
+  --- The method `Type`: its arguments are `in` (`i`), and its answer is `ok` (`b`). The handler gets the sender of the
+  --- call first.
+  type_field: fn(string, int) -> Result[bool, dbus.Error],
+  --- The method `Print`: its arguments are nothing, and its answer is nothing. The handler gets the sender of the call
+  --- first.
+  print_field: fn(string) -> Result[(), dbus.Error],
+  --- The method `Dbus`: its arguments are nothing, and its answer is nothing. The handler gets the sender of the call
+  --- first.
+  dbus_field: fn(string) -> Result[(), dbus.Error],
+  --- The method `Add`: its arguments are `unnamed` (`i`), `unnamed` (`i`), and its answer is `unnamed` (`i`). The
+  --- handler gets the sender of the call first.
+  add: fn(string, int, int) -> Result[int, dbus.Error],
+  --- The method `Make`: its arguments are nothing, and its answer is `text` (`s`), `count` (`u`). The handler gets the
+  --- sender of the call first.
+  make: fn(string) -> Result[(string, int), dbus.Error],
+  --- The method `Count`: its arguments are nothing, and its answer is `sum` (`u`). The handler gets the sender of the
+  --- call first. Deprecated.
+  count: fn(string) -> Result[int, dbus.Error],
+  --- Returns the URL. The method `HTTPUrl`: its arguments are nothing, and its answer is `unnamed` (`s`). The handler
+  --- gets the sender of the call first.
+  http_url: fn(string) -> Result[string, dbus.Error],
+  --- The method `Reset`: its arguments are nothing, and its answer is nothing. The handler gets the sender of the call
+  --- first.
+  reset: fn(string) -> Result[(), dbus.Error]
+}
+
+--- The first values of the readable properties of the interface; a write-only one is not served.
+pub type Properties = {
+  --- The value of the property `Count` (`u`) that the object serves first.
+  count: int,
+  --- The value of the property `Items` (`a(iiay)`) that the object serves first.
+  items: [(int, int, Bytes)],
+  --- The value of the property `Table` (`a{sv}`) that the object serves first.
+  table: dbus.Value,
+  --- The value of the property `Flags` (`v`) that the object serves first.
+  flags: dbus.Value,
+  --- The label. The value of the property `XAyatanaLabel` (`s`) that the object serves first.
+  x_ayatana_label: string
+}
+
+--- An action: serves the interface org.example.Served at `path`, so that other programs can call its methods, read its
+--- properties and receive its signals. Call it in main, as `own`. Not allowed in a binding or `derived` value (E0510).
+pub fn serve(path: string, handlers: Handlers, properties: Properties): ()
+  dbus.serve(path, {
+    name = "org.example.Served",
+    methods = [
+      {name = "Kinds",
+        takes = [("flag", "b"), ("byte", "y"), ("small", "n"), ("word", "q"), ("int", "i"), ("uint", "u"), ("big",
+          "x"), ("ubig", "t"), ("real", "d"), ("text", "s"), ("path", "o"), ("sig", "g"), ("any", "v"), ("fd",
+            "h"), ("pixels", "ay"), ("rows", "aay"), ("icons", "a(iiay)"), ("record", "(sa(iiay)ss)"), ("single",
+              "(s)"), ("map", "a\{sv}"), ("names", "a\{ss}"), ("values", "av"), ("deep",
+                "aaaaaaaaai")], gives = [("answer", "b")], handle = fn(c) handle_kinds(handlers.kinds, c) end},
+      {name = "Type", takes = [("in", "i")], gives = [("ok", "b")],
+        handle = fn(c) handle_type(handlers.type_field, c) end},
+      {name = "Print", takes = [], gives = [], handle = fn(c) handle_print(handlers.print_field, c) end},
+      {name = "Dbus", takes = [], gives = [], handle = fn(c) handle_dbus(handlers.dbus_field, c) end},
+      {name = "Add", takes = [("", "i"), ("", "i")], gives = [("", "i")],
+        handle = fn(c) handle_add(handlers.add, c) end},
+      {name = "Make", takes = [], gives = [("text", "s"), ("count", "u")],
+        handle = fn(c) handle_make(handlers.make, c) end},
+      {name = "Count", takes = [], gives = [("sum", "u")], handle = fn(c) handle_count(handlers.count, c) end},
+      {name = "HTTPUrl", takes = [], gives = [("", "s")], handle = fn(c) handle_http_url(handlers.http_url, c) end},
+      {name = "Reset", takes = [], gives = [], handle = fn(c) handle_reset(handlers.reset, c) end}
+    ],
+    properties = [
+      {name = "Count", value = dbus.UInt32(properties.count)},
+      {name = "Items", value = write_a_tiiay_e(properties.items)},
+      {name = "Table", value = properties.table},
+      {name = "Flags", value = dbus.Variant(properties.flags)},
+      {name = "XAyatanaLabel", value = dbus.Str(properties.x_ayatana_label)}
+    ],
+    signals = [
+      {name = "Changed", args = [("value", "u")]},
+      {name = "Ready", args = []},
+      {name = "Pair", args = [("title", "s"), ("", "a\{sv}")]}
+    ]
+  })
+end
+
+--- An action: sets the property `Count` (`u`) of the object at `path`; a new value is sent as `PropertiesChanged`. Not
+--- allowed in a binding or `derived` value (E0510).
+pub fn set_count(path: string, value: int): ()
+  dbus.set_property(path, "org.example.Served", "Count", dbus.UInt32(value))
+end
+
+--- An action: sets the property `Items` (`a(iiay)`) of the object at `path`; a new value is sent as
+--- `PropertiesChanged`. Not allowed in a binding or `derived` value (E0510).
+pub fn set_items(path: string, value: [(int, int, Bytes)]): ()
+  dbus.set_property(path, "org.example.Served", "Items", write_a_tiiay_e(value))
+end
+
+--- An action: sets the property `Table` (`a{sv}`) of the object at `path`; a new value is sent as `PropertiesChanged`.
+--- Not allowed in a binding or `derived` value (E0510).
+pub fn set_table(path: string, value: dbus.Value): ()
+  dbus.set_property(path, "org.example.Served", "Table", value)
+end
+
+--- An action: sets the property `Flags` (`v`) of the object at `path`; a new value is sent as `PropertiesChanged`. Not
+--- allowed in a binding or `derived` value (E0510).
+pub fn set_flags(path: string, value: dbus.Value): ()
+  dbus.set_property(path, "org.example.Served", "Flags", dbus.Variant(value))
+end
+
+--- The label. An action: sets the property `XAyatanaLabel` (`s`) of the object at `path`; a new value is sent as
+--- `PropertiesChanged`. Not allowed in a binding or `derived` value (E0510).
+pub fn set_x_ayatana_label(path: string, value: string): ()
+  dbus.set_property(path, "org.example.Served", "XAyatanaLabel", dbus.Str(value))
+end
+
+--- An action: sends the signal `Changed` of the object at `path`. Not allowed in a binding or `derived` value (E0510).
+pub fn emit_changed(path: string, value_arg: int): ()
+  dbus.emit(path, "org.example.Served", "Changed", [dbus.UInt32(value_arg)])
+end
+
+--- An action: sends the signal `Ready` of the object at `path`. Not allowed in a binding or `derived` value (E0510).
+pub fn emit_ready(path: string): ()
+  dbus.emit(path, "org.example.Served", "Ready", [])
+end
+
+--- An action: sends the signal `Pair` of the object at `path`. Not allowed in a binding or `derived` value (E0510).
+pub fn emit_pair(path: string, title: string, arg2: dbus.Value): ()
+  dbus.emit(path, "org.example.Served", "Pair", [dbus.Str(title), arg2])
+end
+
+fn handle_add(handler: fn(string, int, int) -> Result[int, dbus.Error], c: dbus.Call): Result[[dbus.Value], dbus.Error]
+  match read_out_ii(c.args)
+    Some((a0, a1)) => match handler(c.sender, a0, a1)
+      Ok(o0) => Ok([dbus.Int32(o0)])
+      Err(e) => Err(e)
+    end
+    None => Err({name = "org.freedesktop.DBus.Error.InvalidArgs",
+      message = "the arguments do not have the types of the description"})
+  end
+end
+
+fn handle_count(handler: fn(string) -> Result[int, dbus.Error], c: dbus.Call): Result[[dbus.Value], dbus.Error]
+  match read_out_none(c.args)
+    Some(_) => match handler(c.sender)
+      Ok(o0) => Ok([dbus.UInt32(o0)])
+      Err(e) => Err(e)
+    end
+    None => Err({name = "org.freedesktop.DBus.Error.InvalidArgs",
+      message = "the arguments do not have the types of the description"})
+  end
+end
+
+fn handle_dbus(handler: fn(string) -> Result[(), dbus.Error], c: dbus.Call): Result[[dbus.Value], dbus.Error]
+  match read_out_none(c.args)
+    Some(_) => match handler(c.sender)
+      Ok(_) => Ok([])
+      Err(e) => Err(e)
+    end
+    None => Err({name = "org.freedesktop.DBus.Error.InvalidArgs",
+      message = "the arguments do not have the types of the description"})
+  end
+end
+
+fn handle_http_url(handler: fn(string) -> Result[string, dbus.Error], c: dbus.Call): Result[[dbus.Value], dbus.Error]
+  match read_out_none(c.args)
+    Some(_) => match handler(c.sender)
+      Ok(o0) => Ok([dbus.Str(o0)])
+      Err(e) => Err(e)
+    end
+    None => Err({name = "org.freedesktop.DBus.Error.InvalidArgs",
+      message = "the arguments do not have the types of the description"})
+  end
+end
+
+fn handle_kinds(handler: fn(string, bool, int, int, int, int, int, int, int, float, string, string, string, dbus.Value,
+  dbus.Value, Bytes, [Bytes], [(int, int, Bytes)], (string, [(int, int, Bytes)], string, string), string, dbus.Value,
+  dbus.Value, [dbus.Value], dbus.Value) -> Result[bool, dbus.Error], c: dbus.Call): Result[[dbus.Value], dbus.Error]
+  match read_out_bynqiuxtdsogvhayaaya_tiiay_e_tsa_tiiay_ess_e_ts_ea_dsv_fa_dss_favaaaaaaaaai(c.args)
+    Some((a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14, a15, a16, a17, a18, a19, a20, a21,
+      a22)) => match handler(c.sender, a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14, a15, a16,
+        a17, a18, a19, a20, a21, a22)
+        Ok(o0) => Ok([dbus.Bool(o0)])
+        Err(e) => Err(e)
+      end
+    None => Err({name = "org.freedesktop.DBus.Error.InvalidArgs",
+      message = "the arguments do not have the types of the description"})
+  end
+end
+
+fn handle_make(handler: fn(string) -> Result[(string, int), dbus.Error], c: dbus.Call): Result[[dbus.Value], dbus.Error]
+  match read_out_none(c.args)
+    Some(_) => match handler(c.sender)
+      Ok((o0, o1)) => Ok([dbus.Str(o0), dbus.UInt32(o1)])
+      Err(e) => Err(e)
+    end
+    None => Err({name = "org.freedesktop.DBus.Error.InvalidArgs",
+      message = "the arguments do not have the types of the description"})
+  end
+end
+
+fn handle_print(handler: fn(string) -> Result[(), dbus.Error], c: dbus.Call): Result[[dbus.Value], dbus.Error]
+  match read_out_none(c.args)
+    Some(_) => match handler(c.sender)
+      Ok(_) => Ok([])
+      Err(e) => Err(e)
+    end
+    None => Err({name = "org.freedesktop.DBus.Error.InvalidArgs",
+      message = "the arguments do not have the types of the description"})
+  end
+end
+
+fn handle_reset(handler: fn(string) -> Result[(), dbus.Error], c: dbus.Call): Result[[dbus.Value], dbus.Error]
+  match read_out_none(c.args)
+    Some(_) => match handler(c.sender)
+      Ok(_) => Ok([])
+      Err(e) => Err(e)
+    end
+    None => Err({name = "org.freedesktop.DBus.Error.InvalidArgs",
+      message = "the arguments do not have the types of the description"})
+  end
+end
+
+fn handle_type(handler: fn(string, int) -> Result[bool, dbus.Error], c: dbus.Call): Result[[dbus.Value], dbus.Error]
+  match read_out_i(c.args)
+    Some(a0) => match handler(c.sender, a0)
+      Ok(o0) => Ok([dbus.Bool(o0)])
+      Err(e) => Err(e)
+    end
+    None => Err({name = "org.freedesktop.DBus.Error.InvalidArgs",
+      message = "the arguments do not have the types of the description"})
+  end
+end
+
+fn read__tiiay_e(value: dbus.Value): Option[(int, int, Bytes)]
+  let f = try dbus.as_fields(value)
+  if len(f) != 3 then
+    None
+  else
+    let f0 = try dbus.as_int(f[0])
+    let f1 = try dbus.as_int(f[1])
+    let f2 = try dbus.as_bytes(f[2])
+    Some((f0, f1, f2))
+  end
+end
+
+fn read__ts_e(value: dbus.Value): Option[string]
+  let f = try dbus.as_fields(value)
+  if len(f) != 1 then
+    None
+  else
+    let f0 = try dbus.as_string(f[0])
+    Some(f0)
+  end
+end
+
+fn read__tsa_tiiay_ess_e(value: dbus.Value): Option[(string, [(int, int, Bytes)], string, string)]
+  let f = try dbus.as_fields(value)
+  if len(f) != 4 then
+    None
+  else
+    let f0 = try dbus.as_string(f[0])
+    let f1 = try read_a_tiiay_e(f[1])
+    let f2 = try dbus.as_string(f[2])
+    let f3 = try dbus.as_string(f[3])
+    Some((f0, f1, f2, f3))
+  end
+end
+
+fn read_a_dss_f(value: dbus.Value): Option[dbus.Value]
+  match dbus.unwrap(value)
+    dbus.Dict(_, _, _) => Some(value)
+    other => None
+  end
+end
+
+fn read_a_dsv_f(value: dbus.Value): Option[dbus.Value]
+  match dbus.unwrap(value)
+    dbus.Dict(_, _, _) => Some(value)
+    other => None
+  end
+end
+
+fn read_a_tiiay_e(value: dbus.Value): Option[[(int, int, Bytes)]]
+  dbus.as_list(value, read__tiiay_e)
+end
+
+fn read_aay(value: dbus.Value): Option[[Bytes]]
+  dbus.as_list(value, dbus.as_bytes)
+end
+
+fn read_av(value: dbus.Value): Option[[dbus.Value]]
+  dbus.as_list(value, keep_value)
+end
+
+fn read_h(value: dbus.Value): Option[dbus.Value]
+  match dbus.unwrap(value)
+    dbus.Fd(_) => Some(value)
+    other => None
+  end
+end
+
+fn read_out_bynqiuxtdsogvhayaaya_tiiay_e_tsa_tiiay_ess_e_ts_ea_dsv_fa_dss_favaaaaaaaaai(values: [dbus.Value]): Option[(bool, int, int, int, int, int, int, int, float, string, string, string, dbus.Value, dbus.Value, Bytes, [Bytes], [(int, int, Bytes)], (string, [(int, int, Bytes)], string, string), string, dbus.Value, dbus.Value, [dbus.Value], dbus.Value)]
+  if len(values) != 23 then
+    None
+  else
+    let v0 = try dbus.as_bool(values[0])
+    let v1 = try dbus.as_int(values[1])
+    let v2 = try dbus.as_int(values[2])
+    let v3 = try dbus.as_int(values[3])
+    let v4 = try dbus.as_int(values[4])
+    let v5 = try dbus.as_int(values[5])
+    let v6 = try dbus.as_int(values[6])
+    let v7 = try dbus.as_int(values[7])
+    let v8 = try dbus.as_float(values[8])
+    let v9 = try dbus.as_string(values[9])
+    let v10 = try dbus.as_string(values[10])
+    let v11 = try dbus.as_string(values[11])
+    let v12 = try keep_value(values[12])
+    let v13 = try read_h(values[13])
+    let v14 = try dbus.as_bytes(values[14])
+    let v15 = try read_aay(values[15])
+    let v16 = try read_a_tiiay_e(values[16])
+    let v17 = try read__tsa_tiiay_ess_e(values[17])
+    let v18 = try read__ts_e(values[18])
+    let v19 = try read_a_dsv_f(values[19])
+    let v20 = try read_a_dss_f(values[20])
+    let v21 = try read_av(values[21])
+    let v22 = try keep_value(values[22])
+    Some((v0, v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, v16, v17, v18, v19, v20, v21, v22))
+  end
+end
+
+fn read_out_i(values: [dbus.Value]): Option[int]
+  if len(values) != 1 then
+    None
+  else
+    let v0 = try dbus.as_int(values[0])
+    Some(v0)
+  end
+end
+
+fn read_out_ii(values: [dbus.Value]): Option[(int, int)]
+  if len(values) != 2 then
+    None
+  else
+    let v0 = try dbus.as_int(values[0])
+    let v1 = try dbus.as_int(values[1])
+    Some((v0, v1))
+  end
+end
+
+fn read_out_none(values: [dbus.Value]): Option[()]
+  if len(values) == 0 then Some(()) else None end
+end
+
+fn write__tiiay_e(x: (int, int, Bytes)): dbus.Value
+  let (f0, f1, f2) = x
+  dbus.Struct([dbus.Int32(f0), dbus.Int32(f1), dbus.Bytes(f2)])
+end
+
+fn write_a_tiiay_e(xs: [(int, int, Bytes)]): dbus.Value
+  dbus.Array("(iiay)", array.map(xs, write__tiiay_e))
+end
+
+fn keep_value(value: dbus.Value): Option[dbus.Value]
+  Some(value)
+end
