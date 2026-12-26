@@ -8,15 +8,16 @@ mod common;
 
 use std::fs;
 use std::future::poll_fn;
-use std::io::{BufRead, BufReader, Write};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
-use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::process::Stdio;
+use std::sync::atomic::Ordering;
 use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
+use common::bus::{line_starting, run_streaming, wait_until, PrivateBus};
 use common::{flag, NO_BUS};
 use zbus::export::futures_core::Stream;
 use zbus::wire::{Array, Dict, Signature, Structure, Variant};
@@ -26,82 +27,6 @@ use zbus::{Connection, MessageStream};
 const SERVICE: &str = "org.example.A";
 const TARGET: &str =
     r#"{bus = dbus.Session, service = "org.example.A", path = "/org/example/A", interface = "org.example.Iface"}"#;
-
-/// The directories of the buses of this process: each test has one of its own.
-static NEXT_BUS: AtomicUsize = AtomicUsize::new(0);
-
-/// A `dbus-daemon` of the test, with its own configuration and socket. The daemon ends with the guard; `stop` ends it
-/// before that (a bus that ends).
-struct PrivateBus {
-    dir: PathBuf,
-    address: String,
-    daemon: Option<Child>,
-}
-
-impl PrivateBus {
-    fn start() -> PrivateBus {
-        let n = NEXT_BUS.fetch_add(1, Ordering::Relaxed);
-        // The socket's path is short: a path longer than 108 bytes is no socket.
-        let dir = std::env::temp_dir().join(format!("kd-{}-{n}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).expect("the directory is made");
-        let socket = dir.join("bus");
-        let address = format!("unix:path={}", socket.display());
-        let config = dir.join("bus.conf");
-        // The services that the bus may start are the files of `services` (none, unless a test writes one).
-        let services = dir.join("services");
-        fs::create_dir_all(&services).expect("the services directory is made");
-        let text = format!(
-            "<!DOCTYPE busconfig PUBLIC \"-//freedesktop//DTD D-BUS Bus Configuration 1.0//EN\"\n \
-             \"http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd\">\n<busconfig>\n  <type>session</type>\n  \
-             <listen>{address}</listen>\n  <servicedir>{}</servicedir>\n  <auth>EXTERNAL</auth>\n  \
-             <policy context=\"default\">\n    \
-             <allow send_destination=\"*\" eavesdrop=\"true\"/>\n    <allow eavesdrop=\"true\"/>\n    \
-             <allow own=\"*\"/>\n  </policy>\n</busconfig>\n",
-            services.display()
-        );
-        fs::write(&config, text).expect("the configuration is written");
-        let daemon = Command::new("dbus-daemon")
-            .arg("--nofork")
-            .arg(format!("--config-file={}", config.display()))
-            .env_remove("DBUS_SESSION_BUS_ADDRESS")
-            .env("DBUS_SYSTEM_BUS_ADDRESS", NO_BUS)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .expect("dbus-daemon of the devshell starts");
-        let mut bus = PrivateBus { dir, address, daemon: Some(daemon) };
-        // The file of the socket exists before the daemon listens on it: the bus is up when a connection is accepted.
-        wait_until(|| std::os::unix::net::UnixStream::connect(&socket).is_ok(), "the private bus listens");
-        bus.daemon.as_mut().expect("the daemon runs");
-        bus
-    }
-
-    /// Ends the daemon: the connections of the bus end, and the bus is not there any more.
-    fn stop(&mut self) {
-        if let Some(mut daemon) = self.daemon.take() {
-            let _ = daemon.kill();
-            let _ = daemon.wait();
-        }
-    }
-}
-
-impl Drop for PrivateBus {
-    fn drop(&mut self) {
-        self.stop();
-        let _ = fs::remove_dir_all(&self.dir);
-    }
-}
-
-/// Waits until `condition` holds, for at most 2 s on the real clock. Panics with `what` when the time is up.
-fn wait_until(condition: impl Fn() -> bool, what: &str) {
-    let deadline = Instant::now() + Duration::from_secs(2);
-    while !condition() {
-        assert!(Instant::now() < deadline, "{what} did not happen within 2 s");
-        thread::sleep(Duration::from_millis(10));
-    }
-}
 
 /// The service of the test on `bus`: it owns `org.example.A` and answers the methods of the test. It is ready when this
 /// returns. Each call is written to `log` as `METHOD SENDER`, when it arrives.
@@ -622,72 +547,6 @@ fn unique_names(client: &Connection) -> usize {
         let names: Vec<String> = message.body().deserialize().expect("the names are read");
         names.iter().filter(|name| name.starts_with(':')).count()
     })
-}
-
-/// A `kachel` that a test started. It ends with the test, also when an assertion of the test fails.
-struct Running(Child);
-
-impl std::ops::Deref for Running {
-    type Target = Child;
-
-    fn deref(&self) -> &Child {
-        &self.0
-    }
-}
-
-impl std::ops::DerefMut for Running {
-    fn deref_mut(&mut self) -> &mut Child {
-        &mut self.0
-    }
-}
-
-impl Drop for Running {
-    fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
-    }
-}
-
-/// Starts `kachel run` with `args` on the program of `dir` with the stdout piped, and sends its lines to the returned
-/// channel as they come.
-fn run_streaming(dir: &Path, bus: &str, args: &[&str]) -> (Running, mpsc::Receiver<String>) {
-    let errors = fs::File::create(dir.join("stderr.txt")).expect("the stderr file is made");
-    let mut child = common::kachel()
-        .args(["run", "--real", "dbus"])
-        .args(args)
-        .arg("main.kl")
-        .env("DBUS_SESSION_BUS_ADDRESS", bus)
-        .current_dir(dir)
-        .stdout(Stdio::piped())
-        .stderr(errors)
-        .spawn()
-        .expect("kachel runs");
-    let stdout = child.stdout.take().expect("the stdout is piped");
-    let (lines_tx, lines) = mpsc::channel();
-    thread::spawn(move || {
-        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-            if lines_tx.send(line).is_err() {
-                return;
-            }
-        }
-    });
-    (Running(child), lines)
-}
-
-/// The line that starts with `prefix`, from `lines`, for at most 2 s on the real clock.
-fn line_starting(lines: &mpsc::Receiver<String>, prefix: &str) -> String {
-    let deadline = Instant::now() + Duration::from_secs(2);
-    let mut seen = Vec::new();
-    loop {
-        let left = deadline.saturating_duration_since(Instant::now());
-        let Ok(line) = lines.recv_timeout(left) else {
-            panic!("no line `{prefix}` within 2 s; the lines were {seen:?}");
-        };
-        if line.starts_with(prefix) {
-            return line;
-        }
-        seen.push(line);
-    }
 }
 
 #[test]

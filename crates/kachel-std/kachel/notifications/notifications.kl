@@ -469,10 +469,16 @@ fn clip_line(s: string, n: int): string
 end
 
 --- The actions of the list `[name, label, name, label, ...]`: the valid pairs without `default`, at most 20. A name that
---- is over 1000 characters, or an odd item at the end, is left out.
+--- is over 1000 characters, a name that came before (a toast may use the name as the key of a `for`), or an odd item at
+--- the end, is left out.
 fn actions_of(list: [string]): [Action]
-  let valid = array.filter(pairs(list), fn(p) valid_pair(p) and is_default(p) == false end)
-  array.take(array.map(valid, to_action), actions_limit)
+  var out: [Action] = []
+  for p in pairs(list) do
+    let a = to_action(p)
+    let known = is_default(p) or array.any(out, fn(b) b.name == a.name end)
+    if valid_pair(p) and known == false and len(out) < actions_limit then out = append(out, a) end
+  end
+  out
 end
 
 fn has_default_key(list: [string]): bool

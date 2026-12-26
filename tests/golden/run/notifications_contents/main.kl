@@ -1,5 +1,5 @@
 -- The contents of the notifications that programs send (#267, rules 9 and 10): title, text with markup and entities, icon,
--- urgency, progress, actions, and the limits of the contents. Replacement by id, the answer of `Notify` and the signals
+-- urgency, progress, actions (7 sends the name `long` twice: the first one counts), and the limits of the contents. Replacement by id, the answer of `Notify` and the signals
 -- go to the fake log (`--fake-log`), which the test reads; the output shows what is shown and kept at each dump.
 import "kachel/notifications"
 import "kachel/shell"
