@@ -1784,21 +1784,15 @@ fn a_program_that_calls_its_own_name_gets_the_answer_of_that_call() {
     assert_eq!(line_starting(&lines, "inner ok 2"), "inner ok 2", "the handler's call of its own name is answered");
 }
 
-/// Writes `text` to the program of `dir` until `done` holds. A shell watches its project from its first frame, which the
-/// test cannot see: an edit that comes before it is missed. So the edit is written again, with a number that changes its
-/// text, every 300 ms, until its reload shows (or 5 s pass).
+/// Writes `text` to the program of `dir` once, and waits until `done` holds (or 5 s pass). The callers wait for the
+/// program to answer first, so it was compiled from the text before the edit. A save between that compile and the start
+/// of the project watch is checked when the watch starts (#265), so the edit is not lost and needs no second write.
 fn edit_until(dir: &Path, text: &str, done: impl Fn() -> bool, what: &str) {
+    fs::write(dir.join("main.kl"), text).expect("the edit is written");
     let deadline = Instant::now() + Duration::from_secs(5);
-    for attempt in 1.. {
-        fs::write(dir.join("main.kl"), format!("{text}-- edit {attempt}\n")).expect("the edit is written");
-        let until = Instant::now() + Duration::from_millis(300);
-        while Instant::now() < until {
-            if done() {
-                return;
-            }
-            thread::sleep(Duration::from_millis(10));
-        }
+    while !done() {
         assert!(Instant::now() < deadline, "{what} did not happen within 5 s");
+        thread::sleep(Duration::from_millis(10));
     }
 }
 

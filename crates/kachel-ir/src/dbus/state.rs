@@ -259,12 +259,12 @@ impl BusState {
         steps
     }
 
-    /// The bus says that the shell lost `name` (`NameLost`): it is not owned, and not queued either.
+    /// The bus says that the shell lost `name` (`NameLost`). Nobody takes a name from us (we never allow replacement),
+    /// so this only follows our own release: the name is not owned any more, and a request that is on the bus stays.
     pub fn name_lost(&mut self, name: &str) -> Vec<Step> {
         let mut steps = Vec::new();
         if let Some(held) = self.names.get_mut(name) {
-            let was_owned = std::mem::replace(held, Name { owned: false, requested: false, waiting: false }).owned;
-            if was_owned {
+            if std::mem::replace(&mut held.owned, false) {
                 steps.push(Step::Owned(name.to_string(), false));
             }
         }
@@ -486,11 +486,20 @@ mod tests {
 
     #[test]
     fn a_name_that_is_lost_is_not_owned_and_a_late_answer_for_it_is_no_news() {
+        let name = "org.example.A";
         let mut state = ready_state();
-        state.own("org.example.A");
-        state.request_reply("org.example.A", Ok(1));
-        assert_eq!(state.name_lost("org.example.A"), vec![Step::Owned("org.example.A".to_string(), false)]);
-        assert!(state.request_reply("org.example.A", Ok(1)).is_empty(), "the name is not wanted any more");
+        state.own(name);
+        state.request_reply(name, Ok(1));
+        state.detach(1);
+        state.attach(2);
+        let steps = state.ready(2);
+        assert_eq!(
+            steps,
+            vec![Step::Owned(name.to_string(), false), Step::Release(name.to_string())],
+            "generation 2 does not ask for the name: it is released once, and the loss is reported with it"
+        );
+        assert!(state.name_lost(name).is_empty(), "the loss was reported already");
+        assert!(state.request_reply(name, Ok(1)).is_empty(), "the name is not wanted any more");
     }
 
     #[test]
@@ -504,5 +513,54 @@ mod tests {
         assert!(steps.is_empty(), "no generation writes it now");
         let steps = state.attach(2);
         assert!(matches!(&steps[0], Step::Warn { code: "W0022", .. }), "{steps:?}");
+    }
+
+    /// Generation 1 owns `org.example.A`; generation 2 does not ask for it, so its release is sent; generation 3 asks
+    /// for it again before the bus's `NameLost` for that release is read. Then the reply `reply` to the new request
+    /// comes, and generation 4 does not ask for the name either. Returns the steps of the last `ready`.
+    fn released_and_wanted_again(reply: Result<u32, String>) -> (BusState, Vec<Step>, Vec<Step>) {
+        let name = "org.example.A";
+        let mut state = ready_state();
+        state.own(name);
+        state.request_reply(name, Ok(1));
+        state.detach(1);
+        state.attach(2);
+        let released = state.ready(2);
+        assert!(released.contains(&Step::Release(name.to_string())), "generation 2 drops the name: {released:?}");
+        state.detach(2);
+        state.attach(3);
+        assert_eq!(state.own(name), vec![Step::Request(name.to_string())], "generation 3 asks again");
+        state.ready(3);
+        state.name_lost(name);
+        let answered = state.request_reply(name, reply);
+        state.detach(3);
+        state.attach(4);
+        let dropped = state.ready(4);
+        (state, answered, dropped)
+    }
+
+    #[test]
+    fn a_name_lost_for_an_earlier_release_keeps_the_request_made_after_it() {
+        let name = "org.example.A";
+        let (_, answered, dropped) = released_and_wanted_again(Ok(1));
+        assert_eq!(answered, vec![Step::Owned(name.to_string(), true)], "the reply to the new request is taken");
+        assert!(
+            dropped.contains(&Step::Owned(name.to_string(), false)),
+            "generation 4 drops the owned name: {dropped:?}"
+        );
+        let releases = dropped.iter().filter(|s| matches!(s, Step::Release(n) if n == name)).count();
+        assert_eq!(releases, 1, "the name the shell kept is released exactly once: {dropped:?}");
+    }
+
+    #[test]
+    fn a_name_lost_for_an_earlier_release_keeps_a_queued_request_and_its_wait_is_announced() {
+        let name = "org.example.A";
+        let (_, answered, dropped) = released_and_wanted_again(Ok(2));
+        assert!(
+            matches!(&answered[..], [Step::Warn { code: "W0022", .. }]),
+            "the queued request is answered with the wait warning: {answered:?}"
+        );
+        let releases = dropped.iter().filter(|s| matches!(s, Step::Release(n) if n == name)).count();
+        assert_eq!(releases, 1, "the queued request is taken back once: {dropped:?}");
     }
 }

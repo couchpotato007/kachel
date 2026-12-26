@@ -1223,6 +1223,14 @@ impl<'a> Runtime<'a> {
         let ready = watch.fd();
         let watch = Rc::new(RefCell::new(watch));
         self.sched.borrow_mut().watch = Some(Rc::clone(&watch));
+        // The watch is set up after the compile: a file saved in between is not seen by it, so what differs now is
+        // reported as a change of its own, through the same callbacks and the same debounce (#265).
+        let stale = crate::watch::changed_since(&self.program.compiled_files);
+        if !stale.is_empty() {
+            on_change();
+            self.sched.borrow_mut().debounce("watch.quiet", quiet_ms, Rc::clone(&on_quiet));
+            on_files(stale);
+        }
         // Weak: the loop holds this callback, so a strong reference would keep the scheduler, and with it the sources
         // of the loop, alive after the runtime is dropped (a reload drops it, ADR 0034).
         let sched = Rc::downgrade(&self.sched);
@@ -1792,6 +1800,9 @@ pub fn run_program(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
+    use std::path::{Path, PathBuf};
+
     fn time(ms: i64) -> Owned {
         Owned::new(vec![ms as u64], type_info(&Ty::Time))
     }
@@ -1815,6 +1826,7 @@ mod tests {
             tests: Vec::new(),
             components: Vec::new(),
             sources: Vec::new(),
+            compiled_files: Vec::new(),
             shaders: Default::default(),
             images: Default::default(),
             root_dir: Default::default(),
@@ -1823,6 +1835,79 @@ mod tests {
 
     fn fake(start: i64, until: i64) -> Clock {
         Clock::Fake(Fake { start, until, zone: None })
+    }
+
+    /// Sets up the project watch of a runtime of `program` (compiled from `compiled`) on `dir`, and returns how many
+    /// times it asked for a reload and the files it reported.
+    fn watch_started_over(
+        program: &mut Program,
+        dir: &Path,
+        compiled: Vec<(PathBuf, String)>,
+    ) -> (u32, Vec<FileEvent>) {
+        program.compiled_files = compiled;
+        let mut out = Vec::new();
+        let mut runtime = Runtime::new(program, &mut out, fake(0, 60_000)).expect("a runtime");
+        let asked = Rc::new(Cell::new(0));
+        let counter = Rc::clone(&asked);
+        let reported = Rc::new(RefCell::new(Vec::new()));
+        let sink = Rc::clone(&reported);
+        runtime
+            .watch_files(
+                dir,
+                100,
+                Rc::new(move || counter.set(counter.get() + 1)),
+                Rc::new(|| {}),
+                Rc::new(move |events| sink.borrow_mut().extend(events)),
+            )
+            .expect("the project is watched");
+        let files = reported.borrow().clone();
+        (asked.get(), files)
+    }
+
+    /// A project directory with `main.kl` holding `text`, for a test of the watch that starts after the compile (#265).
+    fn project_with(name: &str, text: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("kachel-start-{}-{name}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("a project directory");
+        fs::write(dir.join("main.kl"), text).expect("the program file");
+        dir
+    }
+
+    #[test]
+    fn a_file_saved_after_the_compile_asks_for_a_reload_when_the_watch_starts() {
+        let dir = project_with("changed", "new text");
+        let path = dir.join("main.kl");
+        let mut program = empty_program();
+        let (asked, files) = watch_started_over(&mut program, &dir, vec![(path.clone(), "old text".to_string())]);
+        assert_eq!(asked, 1, "the text on disk is not the one the program was compiled from");
+        assert_eq!(files.len(), 1, "the file is reported like a normal event: {files:?}");
+        assert_eq!(files[0].path, path);
+        assert!(files[0].written());
+        fs::remove_dir_all(&dir).expect("the test directory is removed");
+    }
+
+    #[test]
+    fn a_file_unchanged_after_the_compile_asks_for_no_reload_when_the_watch_starts() {
+        let dir = project_with("same", "same text");
+        let mut program = empty_program();
+        let compiled = vec![(dir.join("main.kl"), "same text".to_string())];
+        let (asked, files) = watch_started_over(&mut program, &dir, compiled);
+        assert_eq!(asked, 0, "the text on disk is the one the program was compiled from");
+        assert!(files.is_empty());
+        fs::remove_dir_all(&dir).expect("the test directory is removed");
+    }
+
+    #[test]
+    fn a_file_gone_after_the_compile_asks_for_a_reload_when_the_watch_starts() {
+        let dir = project_with("gone", "text");
+        let path = dir.join("extra.kl");
+        let mut program = empty_program();
+        let (asked, files) = watch_started_over(&mut program, &dir, vec![(path.clone(), "text".to_string())]);
+        assert_eq!(asked, 1, "a file the program was compiled from is gone");
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].path, path);
+        assert!(!files[0].written(), "a deleted file is not written");
+        fs::remove_dir_all(&dir).expect("the test directory is removed");
     }
 
     #[test]

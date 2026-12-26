@@ -42,6 +42,13 @@ pub fn lower(analysis: &Analysis) -> Program {
         tests: Vec::new(),
         components: Vec::new(),
         sources: Vec::new(),
+        compiled_files: analysis
+            .packages
+            .iter()
+            .flat_map(|pkg| pkg.files.iter())
+            .filter(|file| !file.disk_path.as_os_str().is_empty())
+            .map(|file| (file.disk_path.clone(), file.text.clone()))
+            .collect(),
         shaders: analysis.shaders.clone(),
         shader_functions: Vec::new(),
         images: analysis.images.clone(),
