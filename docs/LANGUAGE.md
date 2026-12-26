@@ -692,9 +692,9 @@ component Greeting({name = "world"})
 end
 ```
 
-Children may be control flow: `if` gives the children of the branch taken, `match` those of the arm taken (arms are not
-comma-separated), and `for ... key k` one set of children per item. The key is required (`E0112`), must be `eq` and
-`hash`, and must differ between items (`E0508` at run time). A property inside control flow is `E0113`.
+Children may be control flow: `if`, `match` (no commas between arms), `for ... key k`. A call giving an element is made
+again when an argument changes; a component body that is an `if` or `match` follows its state (ADR 0108). The key is
+required (`E0112`), `eq` and `hash`, and unique (`E0508` at run time). A property inside control flow is `E0113`.
 
 A `for` pattern that destructures the item binds each name as a derived value, as in `for (i, w) in rows key i` and
 `for {id, name} in rows key id` (the key closure gets the whole item). A kept item keeps its instances and `state` when

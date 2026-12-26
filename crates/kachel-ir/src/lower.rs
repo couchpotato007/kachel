@@ -477,6 +477,9 @@ struct FrameCtx {
     next_slot: usize,
     /// The bindings of enclosing frames this frame captures: (binding, slot in this frame).
     captures: Vec<(NodeId, usize)>,
+    /// How a `return` of this frame lowers its value (ADR 0108): as the last expression of the frame's body, or as the
+    /// children of the branch that is this frame.
+    last: Last,
 }
 
 struct Lowerer<'a> {
@@ -535,7 +538,13 @@ impl<'a> Lowerer<'a> {
                 self.signal_ids.extend(record_binds(pattern));
             }
         }
-        let body = self.block(&f.body, true);
+        // The body of a component is a region when it is an `if`, a `match` or a call that returns an element
+        // (ADR 0108).
+        let body = if f.component.is_some() {
+            self.with_last(Last::Element, |lw| lw.block_with(&f.body, Last::Element))
+        } else {
+            self.block(&f.body, true)
+        };
         let ctx = self.ctxs.pop().expect("one frame per item");
         Function {
             name: f.name.name.clone(),
@@ -1009,7 +1018,32 @@ impl<'a> Lowerer<'a> {
     /// tail
     /// position too. The statements are never in tail position, except the operand of `return`.
     fn block(&mut self, b: &Block, in_tail: bool) -> Expr {
-        let ty = self.ty(b.id);
+        self.block_with(b, Last::Value { tail: in_tail })
+    }
+
+    /// Runs `f` in the frame, with `last` as the way its `return`s lower their values; the frame's way is restored
+    /// after.
+    fn with_last<T>(&mut self, last: Last, f: impl FnOnce(&mut Self) -> T) -> T {
+        let old = std::mem::replace(&mut self.ctxs.last_mut().expect("a frame is open").last, last);
+        let out = f(self);
+        self.ctxs.last_mut().expect("a frame is open").last = old;
+        out
+    }
+
+    /// The block `b`, with its last expression lowered as `last` says (ADR 0108). A branch sets its frame to `Kids`, so
+    /// a `return` in it gives the children of the branch.
+    fn block_with(&mut self, b: &Block, last: Last) -> Expr {
+        if matches!(last, Last::Kids) {
+            return self.with_last(Last::Kids, |lw| lw.lower_block(b, last));
+        }
+        self.lower_block(b, last)
+    }
+
+    fn lower_block(&mut self, b: &Block, last: Last) -> Expr {
+        let ty = match last {
+            Last::Kids => Ty::Array(Box::new(Ty::Element)),
+            Last::Value { .. } | Last::Element => self.ty(b.id),
+        };
         let span = self.span(&b.span);
         let mut stmts = Vec::new();
         let mut tail = None;
@@ -1037,23 +1071,199 @@ impl<'a> Lowerer<'a> {
                 AStmt::Break { .. } => stmts.push(Stmt::Break),
                 AStmt::Continue { .. } => stmts.push(Stmt::Continue),
                 AStmt::Return { value, span } => {
-                    let v = match value {
-                        Some(x) => self.expr_in(x, true),
-                        None => Expr { ty: Ty::Unit, span: self.span(span), kind: ExprKind::Unit },
+                    // The value is lowered as the last expression of the frame's body or branch (ADR 0108).
+                    let last = self.ctxs.last().expect("a frame is open").last;
+                    let v = match (value, last) {
+                        (Some(x), Last::Value { .. }) => self.expr_in(x, true),
+                        (Some(x), Last::Element) => self.element_tail(x),
+                        (Some(x), Last::Kids) => self.kids_of(x),
+                        (None, Last::Kids) => {
+                            let span = self.span(span);
+                            self.empty_kids(span)
+                        }
+                        (None, _) => Expr { ty: Ty::Unit, span: self.span(span), kind: ExprKind::Unit },
                     };
                     stmts.push(Stmt::Return(v));
                 }
                 AStmt::Expr(x) => {
-                    let v = self.expr_in(x, in_tail && i + 1 == n);
-                    if i + 1 == n {
-                        tail = Some(Box::new(v));
-                    } else {
-                        stmts.push(Stmt::Expr(v));
+                    if i + 1 != n {
+                        stmts.push(Stmt::Expr(self.expr_in(x, false)));
+                        continue;
                     }
+                    let v = match last {
+                        Last::Value { tail: in_tail } => self.expr_in(x, in_tail),
+                        Last::Element => self.element_tail(x),
+                        Last::Kids => self.kids_of(x),
+                    };
+                    tail = Some(Box::new(v));
                 }
             }
         }
+        // A branch of a region that ends without an expression gives no children.
+        if matches!(last, Last::Kids) && tail.is_none() {
+            tail = Some(Box::new(self.empty_kids(span)));
+        }
         Expr { ty, span, kind: ExprKind::Block { stmts, tail } }
+    }
+
+    /// The last expression of a component's body (ADR 0108, point 3): an `if`, a `match` or a call that returns an
+    /// element is a region, and its element is the first child of the region; any other expression is lowered as
+    /// before.
+    fn element_tail(&mut self, x: &AExpr) -> Expr {
+        if !self.is_region(x) {
+            return self.expr_in(x, true);
+        }
+        let span = self.span(&x.span);
+        let child = self.region_child(x);
+        let kids = Expr { ty: Ty::Array(Box::new(Ty::Element)), span, kind: ExprKind::Children(vec![child]) };
+        let index = Expr { ty: Ty::Int, span, kind: ExprKind::Int(0) };
+        Expr { ty: Ty::Element, span, kind: ExprKind::Index { base: Box::new(kids), index: Box::new(index) } }
+    }
+
+    /// The children of a branch that is an expression: a block, or one child (ADR 0108).
+    fn kids_of(&mut self, x: &AExpr) -> Expr {
+        self.with_last(Last::Kids, |lw| {
+            if let AKind::Block(b) = &x.kind {
+                return lw.block_with(b, Last::Kids);
+            }
+            let span = lw.span(&x.span);
+            let child = lw.region_child(x);
+            Expr { ty: Ty::Array(Box::new(Ty::Element)), span, kind: ExprKind::Children(vec![child]) }
+        })
+    }
+
+    /// The children of nothing, as the last branch of a region that has no `else`.
+    fn empty_kids(&self, span: Span) -> Expr {
+        Expr { ty: Ty::Array(Box::new(Ty::Element)), span, kind: ExprKind::Children(Vec::new()) }
+    }
+
+    /// Whether an expression is a region when it is a component's body or a branch of one (ADR 0108): an `if`, a
+    /// `match`, or a call that returns an element.
+    fn is_region(&self, x: &AExpr) -> bool {
+        matches!(self.ty(x.id), Ty::Element) && matches!(x.kind, AKind::If { .. } | AKind::Match { .. })
+            || self.is_element_call(x)
+    }
+
+    /// A call of a function or a value that returns an element. A builtin and a variant are not one.
+    fn is_element_call(&self, x: &AExpr) -> bool {
+        let AKind::Call { callee, .. } = &x.kind else { return false };
+        matches!(self.ty(x.id), Ty::Element)
+            && !matches!(self.model.res[callee.id.0 as usize], Some(Res::Builtin(_) | Res::Variant { .. }))
+    }
+
+    /// The child of an expression that is a region (ADR 0108): an `if`, a `match` or a call that returns an element
+    /// is one region, any other expression is one child.
+    fn region_child(&mut self, x: &AExpr) -> Child {
+        match &x.kind {
+            AKind::If { .. } => self.if_region(x),
+            AKind::Match { scrutinee, arms } => {
+                let span = self.span(&scrutinee.span);
+                let pats: Vec<(&Pattern, Option<&AExpr>)> =
+                    arms.iter().map(|a| (&a.pattern, a.guard.as_ref())).collect();
+                let select = self.match_select(scrutinee, &pats, span);
+                let value_ty = selector_value_ty(&select.ty);
+                let mut bodies = Vec::with_capacity(arms.len() + 1);
+                for arm in arms {
+                    bodies.push(self.closure_of(vec![value_ty.clone()], span, |lw| {
+                        let pat = lw.match_pat(&arm.pattern);
+                        let kids = lw.kids_of(&arm.body);
+                        lw.match_one(pat, kids, value_ty.clone(), span)
+                    }));
+                }
+                bodies.push(self.closure_of(vec![value_ty.clone()], span, |lw| lw.empty_kids(span)));
+                Child::Select { select: Box::new(select), branches: bodies }
+            }
+            AKind::Call { .. } if self.is_element_call(x) => self.call_region(x),
+            _ => Child::One(Box::new(self.expr(x))),
+        }
+    }
+
+    /// The region of an `if` expression: the branch whose condition holds, its children from `kids_of`.
+    fn if_region(&mut self, x: &AExpr) -> Child {
+        let span = self.span(&x.span);
+        let mut branches: Vec<(&AExpr, &Block)> = Vec::new();
+        let mut rest: Option<&AExpr> = Some(x);
+        let mut otherwise: Option<&AExpr> = None;
+        while let Some(e) = rest {
+            match &e.kind {
+                AKind::If { cond, then, els, .. } => {
+                    branches.push((cond, then));
+                    rest = els.as_deref();
+                }
+                _ => {
+                    otherwise = Some(e);
+                    rest = None;
+                }
+            }
+        }
+        let conds: Vec<&AExpr> = branches.iter().map(|(c, _)| *c).collect();
+        let select = self.if_select(&conds, span);
+        let mut bodies: Vec<Expr> =
+            branches.iter().map(|(_, b)| self.closure(1, span, |lw| lw.block_with(b, Last::Kids))).collect();
+        bodies.push(self.closure(1, span, |lw| match otherwise {
+            Some(e) => lw.kids_of(e),
+            None => lw.empty_kids(span),
+        }));
+        Child::Select { select: Box::new(select), branches: bodies }
+    }
+
+    /// The region of a call that returns an element (ADR 0108, point 2). The selector gives the values of the compared
+    /// arguments (those that are not elements and not function literals); the branch makes the call with them, and
+    /// evaluates the other arguments in place. With nothing compared, or only literals, the call is one child.
+    fn call_region(&mut self, x: &AExpr) -> Child {
+        let AKind::Call { callee, args } = &x.kind else { unreachable!("a call region is a call") };
+        let span = self.span(&x.span);
+        let compared: Vec<usize> = (0..args.len())
+            .filter(|&i| !matches!(args[i].kind, AKind::Lambda { .. }) && !has_element(&self.ty(args[i].id)))
+            .collect();
+        if compared.iter().all(|&i| is_literal(&args[i])) {
+            return Child::One(Box::new(self.expr(x)));
+        }
+        let select = self.closure(0, span, |lw| {
+            let mut values: Vec<Expr> = compared.iter().map(|&i| lw.expr(&args[i])).collect();
+            let value = if values.len() == 1 {
+                values.remove(0)
+            } else {
+                let ty = Ty::Tuple(values.iter().map(|v| v.ty.clone()).collect());
+                Expr { ty, span, kind: ExprKind::Tuple(values) }
+            };
+            let pair = Ty::Tuple(vec![Ty::Int, value.ty.clone()]);
+            let index = Expr { ty: Ty::Int, span, kind: ExprKind::Int(0) };
+            Expr { ty: pair, span, kind: ExprKind::Tuple(vec![index, value]) }
+        });
+        let value_ty = selector_value_ty(&select.ty);
+        let parts: Vec<Ty> = match &value_ty {
+            Ty::Tuple(ts) if compared.len() > 1 => ts.clone(),
+            _ => vec![value_ty.clone()],
+        };
+        let ret = self.ty(x.id);
+        let branch = self.closure_of(vec![value_ty.clone()], span, |lw| {
+            let read = |k: usize| {
+                let local = Expr { ty: value_ty.clone(), span, kind: ExprKind::Local(0) };
+                if compared.len() == 1 {
+                    return local;
+                }
+                Expr { ty: parts[k].clone(), span, kind: ExprKind::TupleItem { base: Box::new(local), index: k } }
+            };
+            let call_args: Vec<Expr> = (0..args.len())
+                .map(|i| match compared.iter().position(|&c| c == i) {
+                    Some(k) => read(k),
+                    None => lw.expr(&args[i]),
+                })
+                .collect();
+            let callee = lw.expr(callee);
+            let call = Expr {
+                ty: ret.clone(),
+                span,
+                kind: ExprKind::Call { callee: Box::new(callee), args: call_args, tail: false },
+            };
+            Expr {
+                ty: Ty::Array(Box::new(Ty::Element)),
+                span,
+                kind: ExprKind::Children(vec![Child::One(Box::new(call))]),
+            }
+        });
+        Child::Select { select: Box::new(select), branches: vec![branch] }
     }
 
     /// Lowers a lambda to a function of its own, and returns the expression that creates the closure.
@@ -1475,24 +1685,11 @@ impl<'a> Lowerer<'a> {
     fn child(&mut self, entry: &ElementEntry) -> Child {
         match entry {
             ElementEntry::Prop(_) => unreachable!("a property is given to its element, not a child"),
-            ElementEntry::Bare(x) | ElementEntry::Child(x) => Child::One(Box::new(self.expr(x))),
+            ElementEntry::Bare(x) | ElementEntry::Child(x) => self.region_child(x),
             ElementEntry::If { branches, otherwise } => {
                 let span = self.span(&branches[0].0.span);
-                let n = branches.len();
-                // The index of the first branch whose condition holds, else `n`; conditions are tried in order.
-                let select = self.closure(0, span, |lw| {
-                    let conds: Vec<Expr> = branches.iter().map(|(c, _)| lw.expr(c)).collect();
-                    let mut acc = lw.branch_pair(n, ExprKind::Unit, Ty::Unit, span);
-                    for (i, cond) in conds.into_iter().enumerate().rev() {
-                        let then = lw.branch_pair(i, ExprKind::Unit, Ty::Unit, span);
-                        acc = Expr {
-                            ty: Ty::Tuple(vec![Ty::Int, Ty::Unit]),
-                            span,
-                            kind: ExprKind::If { cond: Box::new(cond), then: Box::new(then), els: Box::new(acc) },
-                        };
-                    }
-                    acc
-                });
+                let conds: Vec<&AExpr> = branches.iter().map(|(c, _)| c).collect();
+                let select = self.if_select(&conds, span);
                 let mut bodies: Vec<Expr> =
                     branches.iter().map(|(_, body)| self.closure(1, span, |lw| lw.children_expr(body, span))).collect();
                 let rest: &[ElementEntry] = otherwise.as_deref().unwrap_or(&[]);
@@ -1525,40 +1722,12 @@ impl<'a> Lowerer<'a> {
             }
             ElementEntry::Match { scrutinee, arms } => {
                 let span = self.span(&scrutinee.span);
-                let n = arms.len();
-                // The selector stores the scrutinee in a slot, and gives the index of the first arm that matches with
-                // it.
-                let select = self.closure(0, span, |lw| {
-                    let slot = lw.new_slot();
-                    let value = lw.expr(scrutinee);
-                    let value_ty = value.ty.clone();
-                    let mut matched = Vec::with_capacity(n + 1);
-                    for (i, arm) in arms.iter().enumerate() {
-                        let pat = lw.match_pat(&arm.pattern);
-                        let guard = arm.guard.as_ref().map(|g| lw.expr(g));
-                        let body = lw.branch_pair(i, ExprKind::Local(slot), value_ty.clone(), span);
-                        matched.push(Arm { pat, guard, body });
-                    }
-                    let fallback = lw.branch_pair(n, ExprKind::Local(slot), value_ty.clone(), span);
-                    matched.push(Arm { pat: MatchPat::Wild, guard: None, body: fallback });
-                    let pair = Ty::Tuple(vec![Ty::Int, value_ty.clone()]);
-                    let test = Expr {
-                        ty: pair.clone(),
-                        span,
-                        kind: ExprKind::Match {
-                            scrutinee: Box::new(Expr { ty: value_ty.clone(), span, kind: ExprKind::Local(slot) }),
-                            arms: matched,
-                        },
-                    };
-                    Expr {
-                        ty: pair,
-                        span,
-                        kind: ExprKind::Block { stmts: vec![Stmt::Let { slot, value }], tail: Some(Box::new(test)) },
-                    }
-                });
+                let pats: Vec<(&Pattern, Option<&AExpr>)> =
+                    arms.iter().map(|a| (&a.pattern, a.guard.as_ref())).collect();
+                let select = self.match_select(scrutinee, &pats, span);
                 // Each branch takes the value that the selector gives with its index: the scrutinee.
                 let value_ty = selector_value_ty(&select.ty);
-                let mut bodies = Vec::with_capacity(n + 1);
+                let mut bodies = Vec::with_capacity(arms.len() + 1);
                 for arm in arms {
                     bodies.push(self.closure_of(vec![value_ty.clone()], span, |lw| {
                         let pat = lw.match_pat(&arm.pattern);
@@ -1570,6 +1739,60 @@ impl<'a> Lowerer<'a> {
                 Child::Select { select: Box::new(select), branches: bodies }
             }
         }
+    }
+
+    /// The selector of a `match` region: the index of the first arm whose pattern and guard hold (the number of arms
+    /// when none does), with the scrutinee as the value.
+    fn match_select(&mut self, scrutinee: &AExpr, arms: &[(&Pattern, Option<&AExpr>)], span: Span) -> Expr {
+        let n = arms.len();
+        // The selector stores the scrutinee in a slot, and gives the index of the first arm that matches with it.
+        self.closure(0, span, |lw| {
+            let slot = lw.new_slot();
+            let value = lw.expr(scrutinee);
+            let value_ty = value.ty.clone();
+            let mut matched = Vec::with_capacity(n + 1);
+            for (i, (pattern, guard)) in arms.iter().enumerate() {
+                let pat = lw.match_pat(pattern);
+                let guard = guard.map(|g| lw.expr(g));
+                let body = lw.branch_pair(i, ExprKind::Local(slot), value_ty.clone(), span);
+                matched.push(Arm { pat, guard, body });
+            }
+            let fallback = lw.branch_pair(n, ExprKind::Local(slot), value_ty.clone(), span);
+            matched.push(Arm { pat: MatchPat::Wild, guard: None, body: fallback });
+            let pair = Ty::Tuple(vec![Ty::Int, value_ty.clone()]);
+            let test = Expr {
+                ty: pair.clone(),
+                span,
+                kind: ExprKind::Match {
+                    scrutinee: Box::new(Expr { ty: value_ty.clone(), span, kind: ExprKind::Local(slot) }),
+                    arms: matched,
+                },
+            };
+            Expr {
+                ty: pair,
+                span,
+                kind: ExprKind::Block { stmts: vec![Stmt::Let { slot, value }], tail: Some(Box::new(test)) },
+            }
+        })
+    }
+
+    /// The selector of an `if` region: the index of the first branch whose condition holds, else the number of
+    /// conditions; conditions are tried in order.
+    fn if_select(&mut self, conds: &[&AExpr], span: Span) -> Expr {
+        let n = conds.len();
+        self.closure(0, span, |lw| {
+            let conds: Vec<Expr> = conds.iter().map(|c| lw.expr(c)).collect();
+            let mut acc = lw.branch_pair(n, ExprKind::Unit, Ty::Unit, span);
+            for (i, cond) in conds.into_iter().enumerate().rev() {
+                let then = lw.branch_pair(i, ExprKind::Unit, Ty::Unit, span);
+                acc = Expr {
+                    ty: Ty::Tuple(vec![Ty::Int, Ty::Unit]),
+                    span,
+                    kind: ExprKind::If { cond: Box::new(cond), then: Box::new(then), els: Box::new(acc) },
+                };
+            }
+            acc
+        })
     }
 
     /// The props of a built-in element (SPEC 10.1), in declaration order: its type and how each is filled in.
@@ -1818,6 +2041,47 @@ impl<'a> Lowerer<'a> {
             AKind::Block(b) => return self.block(b, tail),
         };
         Expr { ty, span, kind }
+    }
+}
+
+/// How the last expression of a block is lowered (ADR 0108): as a value, as the element of a component's body, or as
+/// the children of a branch of a region.
+#[derive(Clone, Copy)]
+enum Last {
+    Value { tail: bool },
+    Element,
+    Kids,
+}
+
+impl Default for Last {
+    fn default() -> Self {
+        Last::Value { tail: true }
+    }
+}
+
+/// Whether a type has an element in it: such an argument of a call is not compared (ADR 0108, point 2).
+fn has_element(ty: &Ty) -> bool {
+    match ty {
+        Ty::Element => true,
+        Ty::Array(t) => has_element(t),
+        Ty::Map(k, v) => has_element(k) || has_element(v),
+        Ty::Tuple(ts) => ts.iter().any(has_element),
+        Ty::Record(fields, _) => fields.iter().any(|(_, t)| has_element(t)),
+        Ty::Enum { args, .. } => args.iter().any(has_element),
+        Ty::Alias { ty, .. } => has_element(ty),
+        Ty::Fn(params, ret) => params.iter().any(has_element) || has_element(ret),
+        _ => false,
+    }
+}
+
+/// A literal argument: its value is the same at every change of the scene, so a call with only these is made once.
+fn is_literal(x: &AExpr) -> bool {
+    match &x.kind {
+        AKind::Int(_) | AKind::Float(_) | AKind::Length(_) | AKind::Duration(_) | AKind::Color(_) | AKind::Bool(_) => {
+            true
+        }
+        AKind::Str(parts) => parts.iter().all(|p| matches!(p, StrPart::Text(_))),
+        _ => false,
     }
 }
 

@@ -415,6 +415,13 @@ end
 - **No effect system.** A binding or `derived` value that writes `state` or calls an action panics with `E0510`, with
   the location of the write and of the binding.
 - A value glides to each new value with `~` (section 10.7).
+- A call of a function that returns an `Element`, written as a child, is a region (ADR 0108): its arguments that are
+  not elements and not function literals are compared, and the call is made again only when one of them changed; the
+  instances and state in it stay otherwise. A call with no argument to compare, or only literals, is made once.
+- The body of a component that is an `if`, a `match` or such a call is a region, and so is the last expression of each
+  of its branches, so a nested `if` follows too (ADR 0108).
+- What is still made once: an element bound with `let` (ADR 0108); a `let` binds its value when the component is made,
+  so the `if` reads the prop itself; and a plain function reads its state only through its arguments.
 
 ### 10.3 Units and colors
 `px` (`Length`), `ms` and `s` (`Duration`) and `#rrggbb[aa]` (`Color`) are literals of distinct types; `8px + 200ms`

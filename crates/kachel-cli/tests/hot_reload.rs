@@ -894,6 +894,30 @@ fn a_state_survives_an_edit_elsewhere(backend: &str) {
     assert_eq!(shell.state("Bar/Counter", "count"), json!(2), "the state is kept");
 }
 
+/// A component below a region keeps its state across an edit elsewhere (ADR 0108, point 4): the body of `Bar` is an
+/// `if`, and `Counter` is in its branch, so the reload makes the region again with the same state.
+fn a_component_below_a_component_body_if_keeps_its_state_across_an_edit(backend: &str) {
+    let dir = scratch("region_state", backend);
+    let program = |label: &str| {
+        bar(
+            &format!(
+                "component Counter()\n  state count = 0\n  Text {{ text = \"counter\" }}\nend\n\n\
+                 component Bar()\n  if true then\n    Row {{ Counter {{}}, Text {{ text = \"{label}\" }} }}\n  \
+                 else\n    \
+                 Text {{ text = \"off\" }}\n  end\nend\n"
+            ),
+            "Bar {}",
+        )
+    };
+    let shell = Shell::start(&dir, &program("one"), backend);
+    shell.call("state.set", json!({"path": "Bar/Counter", "name": "count", "value": 2}));
+
+    shell.reload_after(&program("two"));
+
+    assert_eq!(shell.texts(), vec!["counter".to_string(), "two".to_string()], "the edit is shown");
+    assert_eq!(shell.state("Bar/Counter", "count"), json!(2), "the state is kept");
+}
+
 fn a_state_is_reset_when_its_type_changes(backend: &str) {
     let dir = scratch("state_resets", backend);
     let shell = Shell::start(&dir, &counter_bar("one", "state count = 0"), backend);
@@ -1962,6 +1986,7 @@ on_both_backends!(
     a_clipboard_is_kept_across_a_reload,
     a_window_keeps_its_surface_its_size_and_its_state_across_a_reload,
     a_state_survives_an_edit_elsewhere,
+    a_component_below_a_component_body_if_keeps_its_state_across_an_edit,
     a_state_is_reset_when_its_type_changes,
     a_vector_state_survives_an_edit_elsewhere,
     a_vector_state_is_reset_when_its_type_changes,
