@@ -157,6 +157,14 @@ pub fn array(values: &[Value], def: &EnumDef) -> Owned {
     Owned::new(vec![array_of(&ty, words)], type_info(&Ty::Array(Box::new(ty))))
 }
 
+/// The `[string]` of `values`.
+pub fn string_array(values: &[String]) -> Owned {
+    let words: Vec<u64> = values.iter().map(|s| str_new(s)).collect();
+    let mask = type_info(&Ty::Str).layout().ptrs().to_vec();
+    let array = array_new(Ty::Str, mask, values.len(), words);
+    Owned::new(vec![array], type_info(&Ty::Array(Box::new(Ty::Str))))
+}
+
 /// The `[Value]` `owned`, which has the array type of `def`'s enum. A value that cannot be read is the error of its
 /// argument.
 pub fn read_array(owned: &Owned, def: &EnumDef) -> Result<Vec<Value>, String> {
@@ -454,16 +462,41 @@ pub fn check_names(service: &str, path: &str, interface: &str, method: &str) -> 
     if !is_dotted(interface, false) {
         return Err(format!("`{interface}` is not an interface name"));
     }
-    let method_ok = !method.is_empty()
-        && method.len() <= 255
-        && method
-            .bytes()
-            .enumerate()
-            .all(|(i, b)| b.is_ascii_alphabetic() || b == b'_' || (i > 0 && b.is_ascii_digit()));
-    if method_ok {
+    check_member(method, "method")
+}
+
+/// The check of the names of a match (`on_signal`, ADR 0102): each name that is not empty is checked, and an empty one
+/// matches anything.
+pub fn check_match(service: &str, path: &str, interface: &str, name: &str) -> Result<(), String> {
+    if !service.is_empty() && !is_bus_name(service) {
+        return Err(format!("`{service}` is not a bus name"));
+    }
+    if !path.is_empty() {
+        check_path(path)?;
+    }
+    if !interface.is_empty() && !is_dotted(interface, false) {
+        return Err(format!("`{interface}` is not an interface name"));
+    }
+    if !name.is_empty() {
+        check_member(name, "member")?;
+    }
+    Ok(())
+}
+
+/// The check of the name of a property: a member name, as a method's is.
+pub fn check_property_name(name: &str) -> Result<(), String> {
+    check_member(name, "property")
+}
+
+/// The check of a member name: of a method, a signal or a property (`what` names the kind in the message).
+fn check_member(name: &str, what: &str) -> Result<(), String> {
+    let member_ok = !name.is_empty()
+        && name.len() <= 255
+        && name.bytes().enumerate().all(|(i, b)| b.is_ascii_alphabetic() || b == b'_' || (i > 0 && b.is_ascii_digit()));
+    if member_ok {
         Ok(())
     } else {
-        Err(format!("`{method}` is not a method name"))
+        Err(format!("`{name}` is not a {what} name"))
     }
 }
 
@@ -566,7 +599,7 @@ mod base64 {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::words;
 
@@ -608,7 +641,7 @@ mod tests {
     }
 
     /// Installs the enum for this thread, as the runtime does for a program, and returns its declaration.
-    fn installed() -> EnumDef {
+    pub(crate) fn installed() -> EnumDef {
         let def = value_def();
         words::install_enum_defs(std::slice::from_ref(&def));
         def

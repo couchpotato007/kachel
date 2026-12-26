@@ -369,6 +369,8 @@ pub trait Evaluator: ServiceHost {
     /// Calls the component instance `instance` (a monomorphized program's, `ElementKind::ComponentInstance`) with `args`.
     /// The interpreter makes one only for a generic component, whose instance is that of `kachel_rt::subst`.
     fn call_instance(&mut self, instance: usize, args: Vec<Owned>) -> Result<Owned, Panic>;
+    /// Hands on what the program printed so far, if its output is buffered.
+    fn flush_output(&mut self);
     /// The program function of a function value (a closure object or a function of the program), `None` for a built-in.
     /// The interpreter reads it from the closure object; the JIT keeps its own function words (ADR 0049).
     fn function_of(&self, f: &Owned) -> Option<FnId> {
@@ -421,6 +423,10 @@ impl<'a> Evaluator for Machine<'a> {
     fn call_instance(&mut self, instance: usize, args: Vec<Owned>) -> Result<Owned, Panic> {
         let (func, subst) = subst::instance_of(instance as u32);
         self.invoke(func, args, subst, &[], None).map_err(into_panic)
+    }
+
+    fn flush_output(&mut self) {
+        let _ = self.out.flush();
     }
 }
 
@@ -479,6 +485,11 @@ pub struct Session<'a> {
 }
 
 impl<'a> Session<'a> {
+    /// Hands on what the program printed so far (see `Evaluator::flush_output`).
+    pub fn flush_output(&mut self) {
+        self.evaluator.flush_output();
+    }
+
     /// A session whose top-level lets are set by `evaluator` (ADR 0049).
     pub fn with_evaluator(program: &'a Program, mut evaluator: Box<dyn Evaluator + 'a>) -> Result<Session<'a>, Panic> {
         evaluator.run_initializers()?;

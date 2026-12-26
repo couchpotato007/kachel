@@ -91,8 +91,9 @@ pub enum ProcOp {
     Spawn,
 }
 
-/// The operations of `kachel/dbus` (ADR 0102, #262). `call_raw` is an action that calls a method and answers later as a
-/// handler; `bytes_len` reads the length of a `Bytes` value.
+/// The operations of `kachel/dbus` (ADR 0102, #262, #263). `call_raw` is an action that calls a method and answers later as
+/// a handler; `bytes_len` reads the length of a `Bytes` value. The sources are `property_raw` and `names_raw`, and
+/// `on_signal_raw` is an action whose handler gets each signal that matches.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum DbusOp {
     /// `call_raw(bus, service, path, interface, method, args, limit, callback)`: calls the method, and calls `callback` with
@@ -100,6 +101,14 @@ pub enum DbusOp {
     Call,
     /// `bytes_len(b: Bytes): int`: the number of bytes of the payload.
     BytesLen,
+    /// `property_raw(bus, service, path, interface, name): [a]`: a source, with the value of the property as zero or one
+    /// element (#263).
+    Property,
+    /// `names_raw(bus): [string]`: a source, the well-known names on the bus, sorted (#263).
+    Names,
+    /// `on_signal_raw(bus, service, path, interface, name, callback)`: an action; the callback runs as a handler with the
+    /// sender, the path, the interface, the name and the arguments of each signal that matches (#263).
+    OnSignal,
 }
 
 /// The operations of `std/fs` (ADR 0093). The Kachel functions of the package give them their public types.
@@ -452,6 +461,30 @@ pub const INTRINSICS: &[Intrinsic] = &[
         native: Native::Dbus(DbusOp::Call),
         public: false,
         doc: "The action of `call`: calls the method and calls the last function later as a handler with the error name (empty if none), its message and the values of the answer. Not allowed in a binding or `derived` value (E0510).",
+    },
+    Intrinsic {
+        package: "kachel/dbus",
+        name: "property_raw",
+        signature: "fn(int, string, string, string, string) -> [a]",
+        native: Native::Dbus(DbusOp::Property),
+        public: false,
+        doc: "The source of `property`: the value of the property as zero or one element, or none when there is none.",
+    },
+    Intrinsic {
+        package: "kachel/dbus",
+        name: "names_raw",
+        signature: "fn(int) -> [string]",
+        native: Native::Dbus(DbusOp::Names),
+        public: false,
+        doc: "The source of `names`: the well-known names on the bus, sorted, without the unique names.",
+    },
+    Intrinsic {
+        package: "kachel/dbus",
+        name: "on_signal_raw",
+        signature: "fn(int, string, string, string, string, fn(string, string, string, string, [a]) -> ()) -> ()",
+        native: Native::Dbus(DbusOp::OnSignal),
+        public: false,
+        doc: "The action of `on_signal`: the last function is called as a handler with the sender, path, interface, name and arguments of each matching signal. Not allowed in a binding or `derived` value (E0510).",
     },
     Intrinsic {
         package: "kachel/dbus",

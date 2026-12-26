@@ -1,0 +1,2 @@
+warning[W0021]: dbus: no D-Bus connection: run with `--real dbus` or with `--fake dbus=FILE`
+warning[W0021]: dbus: no D-Bus connection: run with `--real dbus` or with `--fake dbus=FILE`

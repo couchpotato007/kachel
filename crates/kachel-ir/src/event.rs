@@ -106,6 +106,13 @@ pub(crate) enum Action {
     /// The answer of the open call `id` of `kachel/dbus` comes now: a fake's `after_ms` (ADR 0102, point 4). A late
     /// one, after the limit, calls nothing.
     DbusAnswer { id: u64, reply: crate::dbus::Reply },
+    /// A scripted event of the fake D-Bus happens (`events` of its file, #263): the updates it causes are queued.
+    DbusFake { event: crate::dbus::FakeEvent },
+    /// An update of the watch `id` of `kachel/dbus` (#263): a source's cell is written, or the handler of `on_signal` is
+    /// called. It is not a timer.
+    DbusUpdate { id: u64, update: crate::dbus::Update },
+    /// The real bus `bus` cannot be reached, for the watch that asked (W0021, #263): the warning, once per bus of the run.
+    DbusUnreachable { bus: u64, message: String },
     /// The files that the sources of `std/fs` follow may have changed (ADR 0093). It is not a timer.
     Files,
     /// A `lines` source whose process exited waits for its backoff, then starts the process again (SPEC 9.3).
@@ -232,8 +239,10 @@ pub(crate) struct Sched {
     pub(crate) dbus: crate::dbus::Calls,
     /// Whether the calls go to the real bus (ADR 0102, point 6): `--real dbus`, or a run that connects by default.
     real_dbus: bool,
-    /// The channel the threads of the real bus post their replies to, tagged with the number of their call.
-    dbus_answers: Sender<(u64, crate::dbus::Reply)>,
+    /// The channel the threads of the real bus post their news to: the replies of calls and the updates of watches.
+    dbus_answers: Sender<crate::dbus::real::News>,
+    /// The watches of `kachel/dbus` that are open: the sources' cells and the handlers of `on_signal` (#263).
+    pub(crate) dbus_watches: crate::dbus::watch::Watches,
     /// The channel the worker threads of niri post their answers to.
     pub(crate) reply: Sender<Answer>,
     /// Whether a connected niri and followed files keep the loop waiting, as a running child does (`kachel run`, not `render
@@ -298,12 +307,19 @@ impl Sched {
                 }
             })
             .expect("the event loop accepts the channel of niri");
-        let (dbus_answers, answered) = channel::channel::<(u64, crate::dbus::Reply)>();
+        let (dbus_answers, answered) = channel::channel::<crate::dbus::real::News>();
         let posted = Rc::clone(&queue);
         handle
             .insert_source(answered, move |event, _, _| {
-                if let channel::Event::Msg((id, reply)) = event {
-                    posted.borrow_mut().push_back((None, Action::DbusAnswer { id, reply }));
+                if let channel::Event::Msg(news) = event {
+                    let action = match news {
+                        crate::dbus::real::News::Reply(id, reply) => Action::DbusAnswer { id, reply },
+                        crate::dbus::real::News::Update(id, update) => Action::DbusUpdate { id, update },
+                        crate::dbus::real::News::Unreachable { bus, message } => {
+                            Action::DbusUnreachable { bus, message }
+                        }
+                    };
+                    posted.borrow_mut().push_back((None, action));
                 }
             })
             .expect("the event loop accepts the channel of D-Bus");
@@ -332,6 +348,7 @@ impl Sched {
             dbus: crate::dbus::Calls::new(Box::new(crate::dbus::NoBus)),
             real_dbus: false,
             dbus_answers,
+            dbus_watches: Default::default(),
             reply,
             keep_sources: false,
             inspector: false,
@@ -345,6 +362,14 @@ impl Sched {
             scripted_due: BTreeMap::new(),
             started: Instant::now(),
         }
+    }
+
+    /// Schedules a scripted event of the fake D-Bus, and remembers its due time (see `scripted_due`).
+    pub(crate) fn schedule_dbus(&mut self, event: crate::dbus::FakeEvent) {
+        let due = self.now_ms().saturating_add(event.after_ms.max(0));
+        let delay = event.after_ms;
+        let id = self.schedule(delay, Action::DbusFake { event });
+        self.scripted_due.insert(id, due);
     }
 
     /// Schedules a scripted event of the fake niri, and remembers its due time (see `scripted_due`).
@@ -570,6 +595,7 @@ impl Sched {
             && !self.busy()
             && !self.surfaces.has_open()
             && !(self.keep_sources && self.follow.waits())
+            && !(self.keep_sources && !self.dbus_watches.is_empty())
             && !self.inspector
             && !self.connected
     }
@@ -661,6 +687,9 @@ impl Sched {
 
     /// Destroys the sources of `cells` (SPEC 9.1): their timers are cancelled, and their processes killed (SPEC 9.3).
     pub(crate) fn release_cells(&mut self, cells: &[NodeId]) {
+        for id in self.dbus_watches.release_cells(cells) {
+            self.dbus.unwatch(id);
+        }
         self.pictures.release(cells);
         if self.follow.release(cells, &self.files) {
             if let Some(token) = self.follow_token.take() {
@@ -837,7 +866,9 @@ impl<'a> Runtime<'a> {
         sched.files = Files::new(fakes.fs);
         let (niri, scripted, backend) = Niri::new(fakes.niri);
         sched.niri = niri;
-        let dbus: Box<dyn crate::dbus::Backend> = match (fakes.dbus, fakes.real_dbus) {
+        let mut dbus_fake = fakes.dbus;
+        let dbus_events = dbus_fake.as_mut().map(|fake| std::mem::take(&mut fake.file.events)).unwrap_or_default();
+        let dbus: Box<dyn crate::dbus::Backend> = match (dbus_fake, fakes.real_dbus) {
             (Some(fake), _) => Box::new(crate::dbus::FakeBus::new(fake)),
             (None, true) => Box::new(crate::dbus::RealBus::new(sched.dbus_answers.clone())),
             (None, false) => Box::new(crate::dbus::NoBus),
@@ -847,6 +878,9 @@ impl<'a> Runtime<'a> {
         sched.niri_backend = Some(backend);
         for event in scripted {
             sched.schedule_scripted(event);
+        }
+        for event in dbus_events {
+            sched.schedule_dbus(event);
         }
         crate::log::set_time(sched.now_ms());
         let sched = Rc::new(RefCell::new(sched));
@@ -1071,7 +1105,27 @@ impl<'a> Runtime<'a> {
             let events = waiting.into_iter().map(|(_, scripted)| scripted).collect();
             FakeNiri { file: sched.niri.as_file(events), log, recorded }
         });
-        let dbus = sched.dbus.fake_parts();
+        let mut waiting: Vec<(i64, crate::dbus::FakeEvent)> = sched
+            .scripted_due
+            .iter()
+            .filter(|(id, _)| sched.pending.contains_key(id))
+            .filter_map(|(id, due)| match &sched.pending[id].action {
+                Action::DbusFake { event } => Some((*due, event.clone())),
+                _ => None,
+            })
+            .collect();
+        waiting.sort_by_key(|(due, _)| *due);
+        let events = waiting
+            .into_iter()
+            .map(|(due, mut event)| {
+                event.after_ms = (due - now).max(0);
+                event
+            })
+            .collect();
+        let mut dbus = sched.dbus.fake_parts();
+        if let Some(fake) = dbus.as_mut() {
+            fake.file.events = events;
+        }
         (clock, ServiceFakes { niri, fs: sched.files.fake().cloned(), dbus, real_dbus: sched.real_dbus })
     }
 
@@ -1245,6 +1299,9 @@ impl<'a> Runtime<'a> {
     ///
     /// A fake clock does not move while a child runs: the loop waits for the child's events first, so that the output of
     /// a run does not depend on the speed of the process (ADR 0026).
+    ///
+    /// What the program printed is handed on before the loop waits: a run that waits for its sources may end by a signal,
+    /// and a reader of its output sees each line when it is printed.
     fn wait(&mut self) -> bool {
         if !self.sched.borrow().queue.borrow().is_empty() {
             return true;
@@ -1255,6 +1312,7 @@ impl<'a> Runtime<'a> {
         };
         if fake {
             if busy || hold {
+                self.session.flush_output();
                 self.events.dispatch(None, &mut ()).expect("the event loop dispatches");
                 return true;
             }
@@ -1263,8 +1321,22 @@ impl<'a> Runtime<'a> {
         if self.sched.borrow().idle() {
             return false;
         }
+        self.session.flush_output();
         self.events.dispatch(None, &mut ()).expect("the event loop dispatches");
         true
+    }
+
+    /// Delivers an update of the watch `id`: the cell of a source is written, or the handler of `on_signal` is scheduled
+    /// (#263). An update of a watch that is not open is dropped.
+    fn dbus_update(&mut self, id: u64, update: crate::dbus::Update) {
+        let delivery = self.sched.borrow_mut().dbus_watches.deliver(id, update);
+        match delivery {
+            crate::dbus::watch::Delivery::Write { cell, value } => self.session.write(cell, value),
+            crate::dbus::watch::Delivery::Call { callback, args, span } => {
+                self.sched.borrow_mut().schedule(0, Action::Reply { callback, args, span });
+            }
+            crate::dbus::watch::Delivery::Nothing => {}
+        }
     }
 
     /// Handles the due events in order. A handler may schedule more timers; they are handled in the next iteration.
@@ -1302,6 +1374,17 @@ impl<'a> Runtime<'a> {
                     }
                 }
                 Action::DbusAnswer { id, reply } => self.sched.borrow_mut().dbus_answer(id, reply),
+                Action::DbusFake { event } => {
+                    let mut sched = self.sched.borrow_mut();
+                    let updates = sched.dbus.happen(&event);
+                    for (id, update) in updates {
+                        sched.queue.borrow_mut().push_back((None, Action::DbusUpdate { id, update }));
+                    }
+                }
+                Action::DbusUpdate { id, update } => self.dbus_update(id, update),
+                Action::DbusUnreachable { bus, message } => {
+                    self.sched.borrow_mut().dbus.warn_unreachable(bus, &message);
+                }
                 Action::DbusLimit { id } => {
                     let reply =
                         crate::dbus::Reply::error(crate::dbus::NO_REPLY, "the call did not answer within its limit");
@@ -1754,5 +1837,38 @@ mod tests {
         assert!(parse_fake_time(r#"{"start": "nope"}"#).is_err());
         assert!(parse_fake_time(r#"{"start": "2026-12-19T12:34:00Z", "tz": "Mars/Base"}"#).is_err());
         assert!(parse_fake_time(r#"{"start": "2026-12-19T12:34:00Z", "speed": 2}"#).is_err());
+    }
+
+    #[test]
+    fn a_dbus_script_keeps_its_state_and_its_waiting_events_over_a_reload() {
+        // The set at 100 ms happens before the reload at 150 ms and its state goes on; the stop at 300 ms waits, and is due
+        // 150 ms after the start of the next generation (ADR 0053, point 1).
+        let text = r#"{"services": {"org.example.A": {"objects": {"/a": {"org.example.Iface": {"properties": {
+                "Title": {"Str": "x"}}}}}}},
+            "events": [
+                {"after_ms": 100, "set": {"service": "org.example.A", "path": "/a", "interface": "org.example.Iface",
+                    "name": "Title", "value": {"Str": "y"}}},
+                {"after_ms": 300, "stop": "org.example.A"}
+            ]}"#;
+        let file = crate::dbus::fake::parse_fake_dbus(text).expect("a valid script");
+        let program = empty_program();
+        let mut out = Vec::new();
+        let dbus = FakeDbus { file, log: None, recorded: Vec::new() };
+        let fakes = ServiceFakes { dbus: Some(dbus), ..ServiceFakes::default() };
+        let mut runtime = Runtime::with_niri(&program, &mut out, fake(0, 60_000), fakes).expect("a runtime");
+        runtime.advance(150).expect("a fake clock");
+        let (clock, services) = runtime.take_fakes();
+        assert!(matches!(clock, Clock::Fake(Fake { start: 150, .. })), "the clock starts where the run got to");
+        let dbus = services.dbus.expect("the fake of D-Bus comes back");
+        assert_eq!(dbus.file.events.len(), 1, "the set has happened, the stop is still to come");
+        assert_eq!(dbus.file.events[0].after_ms, 150, "the stop is due 150 ms after the start of the reload");
+        assert!(matches!(dbus.file.events[0].what, crate::dbus::fake::FakeWhat::Stop(_)));
+        let body = &dbus.file.services["org.example.A"].objects["/a"]["org.example.Iface"];
+        assert_eq!(
+            body.properties["Title"],
+            crate::dbus::value::Value::Str("y".into()),
+            "the state the set made goes on"
+        );
+        assert!(dbus.file.services["org.example.A"].running, "the service is still on the bus until the stop");
     }
 }
