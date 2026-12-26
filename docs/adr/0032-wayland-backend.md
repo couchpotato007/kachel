@@ -135,11 +135,10 @@ devshell has them, with libnotify and util-linux, and `KACHEL_MESA_EGL` (the EGL
 niri: its winit output is named `winit` and is 1280 by 800; a configuration it cannot read is not fatal (it runs with its
 defaults), so the script checks the file with `niri validate` first; the virtual pointer of niri clicks.
 Keys: `wtype` sends the keys in order, each with the keymap in effect (`WAYLAND_DEBUG` shows the keymap event before the
-first press, and every press and release arrives). The lost letter is a defect of Kachel, not of wtype or niri: the answer
-of an earlier edit of a `TextField` (`answer_field`, `crates/kachel-ui/src/render_tree.rs`, called from
-`crates/kachel-ui/src/render_side.rs`, the answered-keys loop) takes the text of a tree that does not yet hold that edit,
-and it overwrites the local text, which a later key already edited (`Ada` gave `Aa`, `d` lost). Until that is fixed the
-test types with `wtype -d 150`, which hides the defect; it is not a fix.
+first press, and every press and release arrives). The lost letter was a defect of Kachel, not of wtype or niri: the
+answer of an earlier edit of a `TextField` in a window, a panel or a popup took the text of the child's own last frame,
+not of the newest tree of its bar, and overwrote the local text that a later key had edited (`Ada` gave `Aa`, `d` lost).
+Fixed in #260 (ADR 0101, point 5); the test types without a delay.
 Not tried: Xwayland (`xwayland-satellite` is off) and hardware EGL. Tests: `crates/kachel-cli/tests/nested_niri.rs` (the bar,
 the click, the keys, the workspaces, the screenshot with the focused fill and the focus that moves to ws-2; the end of the
 setup on SIGTERM and SIGKILL; a command's exit code and SIGTERM during it; a directory of more than 70 bytes; a

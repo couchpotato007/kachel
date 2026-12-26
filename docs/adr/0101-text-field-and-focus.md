@@ -67,6 +67,9 @@ A search field, settings and the launcher of M14 need them.
    a cluster boundary. A panic in the handler counts as an answer. An edit that changes
    nothing calls nothing. A program that sets another text without an edit gets the same cursor rule, and `on_change` is
    not called.
+   Amendment (#260): the text of the answer is the one of the newest tree of the surface's host, the open surface of the
+   same bar that is no child (its bar or its host window), also for a window, panel or popup; a field that the host's
+   tree does not hold takes the text of the surface's own newest tree.
 6. Keys the field takes before any `on_key`, its own too: a text without control characters and without Ctrl, Alt or
    Super (Space too: it does not click); BackSpace and Delete (a cluster; with Ctrl a word); Left and Right (a cluster;
    with Ctrl a word); Home and End, and their KP_ variants; Return and KP_Enter when there is an `on_submit`. These are

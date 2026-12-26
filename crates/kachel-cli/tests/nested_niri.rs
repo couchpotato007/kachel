@@ -321,9 +321,9 @@ fn focused_workspace(setup: &NestedNiri, output: &str) -> Option<u64> {
         .as_u64()
 }
 
-/// Types `text` into the focused window with `wtype`, on the nested niri.
+/// Types `text` into the focused window with `wtype`, on the nested niri, as fast as `wtype` sends it.
 fn type_text(setup: &NestedNiri, text: &str) {
-    let out: Output = setup.command("wtype").args(["-d", "150"]).arg(text).output().expect("wtype runs");
+    let out: Output = setup.command("wtype").arg(text).output().expect("wtype runs");
     assert!(out.status.success(), "wtype failed: {}", String::from_utf8_lossy(&out.stderr));
 }
 
@@ -384,10 +384,13 @@ fn the_sample_bar_runs_on_a_nested_niri() {
             .as_array()
             .is_some_and(|ws| ws.iter().any(|w| w["app_id"] == "kachel.demo" && w["is_focused"] == true))
     });
-    type_text(&setup, "Ada");
+    // The name goes in fast, without a delay between the letters: a letter that a fast sequence loses is a defect
+    // (#260).
+    type_text(&setup, "Ada Lovelace");
     wait_for("the greeting to show the typed name", || {
-        try_surfaces(&socket)
-            .is_some_and(|s| find_id(&s, "demo-greeting").is_some_and(|node| node["props"]["text"] == "Hello, Ada!"))
+        try_surfaces(&socket).is_some_and(|s| {
+            find_id(&s, "demo-greeting").is_some_and(|node| node["props"]["text"] == "Hello, Ada Lovelace!")
+        })
     });
 
     // The workspaces follow niri once more: the list changes when the window is on the first one, and the focus moves.

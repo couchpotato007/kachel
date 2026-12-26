@@ -30,8 +30,8 @@ The output of niri is `winit`; the bar is `bar-winit` in the inspector (`kachel 
 
 - Screenshot: `grim -o winit -t png FILE` (with the variables of `env`).
 - Click and type: the test `tests/nested_niri.rs` uses the virtual pointer of niri (`zwlr_virtual_pointer_manager_v1`) on
-  `WAYLAND_DISPLAY` of `env`, and `wtype -d 150 TEXT` for the keys. The delay hides a defect of Kachel (see ADR 0032, #260): without it a letter
-  of a fast sequence can be lost (`Ada` arrived as `Aa`).
+  `WAYLAND_DISPLAY` of `env`, and `wtype TEXT` for the keys, without a delay between them: a letter of a fast sequence
+  must not be lost (fixed in #260, see ADR 0032).
 - Keys go to the focused window: wait until `niri msg -j windows` reports `is_focused` for the window.
 
 ## The bus

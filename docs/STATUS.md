@@ -233,6 +233,8 @@ software EGL, and answers `niri msg` and `grim`. Since #260 the bar, clicks and 
 (M13-01 to M13-16, milestone M13, native "blocked by" dependencies), integration branch `m13-d-bus`, strictly one after another. #260 done:
 niri runs nested in a headless sway with its own bus, started by `scripts/nested-niri.sh` (ADR 0032 "The nested niri (#260)", proposed by
 Claude). Tests `tests/nested_niri.rs` (the bar, click, keys, workspaces, screenshot, the end of the setup, a command, a broken configuration, the directory length), about 10 s.
+The fix of a lost letter in a window, panel or popup: the answer of a field takes the text of its bar's newest tree (ADR
+0101, point 5; #260).
 Next: #261.
 
 ## M1 and M2 done
