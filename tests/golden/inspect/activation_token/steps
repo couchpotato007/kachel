@@ -1,0 +1,18 @@
+# Band 1: the pointer enters the hover box, whose `on_hover` asks outside an input handler: None, so the label says none. The
+# answer is a timer of the fake clock, which `advance 0ms` runs.
+hover_move: inspect --socket {socket} pointer surface=bar-HEADLESS-1 x=40 y=90 action=move
+hover_settle: advance 0ms
+hover_tree: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+# Band 0: a click asks twice in its handler: both answers come, in order, and the headless compositor gives its token.
+asker_move: inspect --socket {socket} pointer surface=bar-HEADLESS-1 x=40 y=30 action=move
+asker_down: inspect --socket {socket} pointer surface=bar-HEADLESS-1 action=down
+asker_up: inspect --socket {socket} pointer surface=bar-HEADLESS-1 action=up
+asker_settle: advance 0ms
+asker_tree: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+# Band 2: a click starts `time.after`, which asks after 100 ms: not in an input handler, so None.
+later_move: inspect --socket {socket} pointer surface=bar-HEADLESS-1 x=40 y=150 action=move
+later_down: inspect --socket {socket} pointer surface=bar-HEADLESS-1 action=down
+later_up: inspect --socket {socket} pointer surface=bar-HEADLESS-1 action=up
+later_settle: advance 100ms
+later_tree: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+log: inspect --socket {socket} --json fake.log service=niri

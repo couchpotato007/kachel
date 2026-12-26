@@ -30,6 +30,9 @@ pub(crate) enum ToRender {
     Commit(Commit),
     /// A question of the inspector, which gets one `Answer`.
     Ask(Question),
+    /// A request for an activation token (ADR 0103, point 5 and its Details): the backend answers it, now or later,
+    /// with `ToProgram::Token`.
+    Token { number: u64 },
 }
 
 /// Everything that one turn of the program changed. Commits are applied in order, and none is left out: a node without data
@@ -93,6 +96,9 @@ pub(crate) enum ToProgram {
     NextFrame,
     /// The answer to `ToRender::Ask`.
     Answer(Answer),
+    /// The activation token that the request `number` waits for (ADR 0103, point 5 and its Details): None when there is
+    /// none.
+    Token { number: u64, token: Option<String> },
     /// The computed pictures that a frame shows and that are not read yet, or were kept too small for it, with how large they
     /// are shown (ADR 0091).
     Pictures(Vec<(String, kachel_image::Need)>),

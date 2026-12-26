@@ -100,6 +100,16 @@ pub enum Paste {
     Later(u64),
 }
 
+/// What an activation token (ADR 0103, point 5 and its Details) is at a request: the token now, or `Later` the number
+/// under which the backend reports it as `BackendEvent::Token`. None, now, is no token.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Token {
+    /// The token, or None when the compositor gives none.
+    Now(Option<String>),
+    /// The token comes later, as `BackendEvent::Token` with this number.
+    Later(u64),
+}
+
 /// What a backend reports between two iterations of the loop, in order (ADR 0032). The shell applies it.
 #[derive(Debug)]
 pub enum BackendEvent {
@@ -144,6 +154,9 @@ pub enum BackendEvent {
     /// The paste that the backend answered `Paste::Later` with `number` has its text (ADR 0101, #255, point 10): None
     /// when the clipboard holds no text.
     Pasted { number: u64, text: Option<String> },
+    /// The activation token that the backend answered `Token::Later` with `number` (ADR 0103, point 5 and its Details):
+    /// None when the compositor gives none.
+    Token { number: u64, token: Option<String> },
 }
 
 /// Where the surfaces are presented (SPEC 10.4, ADR 0030): offscreen for `kachel run --headless`; the Wayland backend
@@ -220,6 +233,11 @@ pub trait SurfaceBackend {
     /// Gives the clipboard's text, now or later (ADR 0101, #255, point 10). Without a clipboard: no text, now.
     fn paste(&mut self) -> Paste {
         Paste::Now(None)
+    }
+    /// Asks for an activation token (ADR 0103, point 5 and its Details): the token now, or later. A backend without one
+    /// gives none, now.
+    fn activation_token(&mut self) -> Token {
+        Token::Now(None)
     }
     /// The clipboard of the run, which the inspector reads and sets (ADR 0101, #255, point 13). None where the
     /// clipboard belongs to the user, as on a display; `Headless` keeps one for its run.
@@ -339,6 +357,10 @@ impl SurfaceBackend for Headless {
 
     fn paste(&mut self) -> Paste {
         Paste::Now(self.clipboard.clone())
+    }
+
+    fn activation_token(&mut self) -> Token {
+        Token::Now(Some("headless-token".to_string()))
     }
 
     fn clipboard(&mut self) -> Option<&mut Option<String>> {

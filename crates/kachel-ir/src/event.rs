@@ -33,7 +33,7 @@ use crate::niri_change::Changes;
 use crate::picture::{Outcome as PictureOutcome, Pictures, Waiting};
 use crate::proc::{self as process, Credits, Event as ProcEvent, Running, Spec};
 use crate::services;
-use crate::shell::{SurfaceEvent, Surfaces};
+use crate::shell::{SurfaceEvent, Surfaces, TokenAsk, Tokens};
 use crate::signal::NodeId;
 use crate::watch::{FileEvent, FileWatch};
 use crate::{FnId, Program};
@@ -237,6 +237,8 @@ pub(crate) struct Sched {
     watch: Option<Rc<RefCell<FileWatch>>>,
     /// The surfaces of a shell and the `each_output` watchers (ADR 0030).
     pub(crate) surfaces: Surfaces,
+    /// The activation tokens: whether an input handler runs, and the requests that wait for their answer (ADR 0103).
+    pub(crate) tokens: Tokens,
     /// The panics of the callbacks of `time.after`, `proc.spawn` and `shell.each_output`: each aborts its callback only
     /// (ADR 0009), and is reported by the caller.
     pub(crate) panics: Vec<Panic>,
@@ -310,6 +312,7 @@ impl Sched {
             connected: false,
             hold_clock: false,
             surfaces: Surfaces::default(),
+            tokens: Tokens::default(),
             background: None,
             watch: None,
             panics: Vec::new(),
@@ -413,6 +416,41 @@ impl Sched {
             Some(fake) => fake.zone,
             None => time::zone_from_env(),
         }
+    }
+
+    /// `shell.activation_token` (ADR 0103, point 5): asks for a token. In an input handler, when a UI takes the
+    /// requests, the request waits for the UI, which answers it with `token_answered`. Otherwise the answer is none,
+    /// now.
+    pub(crate) fn ask_token(&mut self, callback: Owned, span: Span) {
+        if self.tokens.input && self.tokens.taken {
+            let number = self.tokens.next;
+            self.tokens.next += 1;
+            self.tokens.unsent.push(number);
+            self.tokens.open.push(TokenAsk { number, callback, span });
+        } else {
+            self.answer_token(callback, span, None);
+        }
+    }
+
+    /// The UI's answer to the request `number`: a token, or None. The answer of a request that does not wait (one of an
+    /// earlier generation, say) calls nothing.
+    pub(crate) fn token_answered(&mut self, number: u64, token: Option<String>) {
+        if let Some(at) = self.tokens.open.iter().position(|ask| ask.number == number) {
+            let ask = self.tokens.open.remove(at);
+            self.answer_token(ask.callback, ask.span, token);
+        }
+    }
+
+    /// Schedules the callback of a request with the token, or "" for none, and logs the answer as a line of the niri
+    /// fake's log, next to its actions (ADR 0027).
+    fn answer_token(&mut self, callback: Owned, span: Span, token: Option<String>) {
+        let token = token.filter(|token| !token.is_empty());
+        let line = serde_json::json!({"ActivationToken": {"token": token}}).to_string();
+        if let Some(backend) = &self.niri_backend {
+            backend.record_line(&line);
+        }
+        let value = Owned::new(vec![str_new(token.as_deref().unwrap_or(""))], type_info(&Ty::Str));
+        self.schedule(0, Action::Answer { callback, value, span });
     }
 
     /// Takes the bindings of `shell.on_change` out of `changed` and queues their callbacks with the values that `value` gives, in
@@ -1042,6 +1080,33 @@ impl<'a> Runtime<'a> {
     /// A UI takes the surfaces of the shell: `shell.bar` opens one (ADR 0030). Without it a bar gives W0008.
     pub fn enable_surfaces(&mut self) {
         self.sched.borrow_mut().surfaces.enabled = true;
+    }
+
+    /// A UI takes the activation requests of the shell (ADR 0103, point 5 and its Details). Without it a request is
+    /// answered with none, now.
+    pub fn enable_token_requests(&mut self) {
+        self.sched.borrow_mut().tokens.taken = true;
+    }
+
+    /// Whether an input handler runs now (ADR 0103, point 5 and its Details). The UI sets it around the handlers of an
+    /// input event.
+    pub fn set_input(&mut self, input: bool) {
+        self.sched.borrow_mut().tokens.input = input;
+    }
+
+    /// Whether an input handler runs now.
+    pub fn input_handler_runs(&self) -> bool {
+        self.sched.borrow().tokens.input
+    }
+
+    /// The requests for a token that the UI is not told about yet, in order (ADR 0103, point 5 and its Details).
+    pub fn take_unsent_tokens(&mut self) -> Vec<u64> {
+        std::mem::take(&mut self.sched.borrow_mut().tokens.unsent)
+    }
+
+    /// The UI's answer to the request `number` (ADR 0103, point 5 and its Details): a token, or None.
+    pub fn token_answered(&mut self, number: u64, token: Option<String>) {
+        self.sched.borrow_mut().token_answered(number, token);
     }
 
     /// The surface events since the last call, in order: the UI opens and closes its surfaces with them.

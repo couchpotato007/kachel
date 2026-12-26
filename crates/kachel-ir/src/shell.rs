@@ -78,6 +78,26 @@ pub(crate) struct Change {
     pub span: Span,
 }
 
+/// A call of `shell.activation_token` (ADR 0103, point 5) that waits for its answer: its number, its callback, and the
+/// span of the call (for panics).
+pub(crate) struct TokenAsk {
+    pub number: u64,
+    pub callback: Owned,
+    pub span: Span,
+}
+
+/// The activation tokens of the runtime (ADR 0103, point 5 and its Details): whether an input handler runs, whether a
+/// UI takes the requests, the numbers of the requests that the UI is not told about yet, and the requests that wait for
+/// their answer.
+#[derive(Default)]
+pub(crate) struct Tokens {
+    pub input: bool,
+    pub taken: bool,
+    pub next: u64,
+    pub unsent: Vec<u64>,
+    pub open: Vec<TokenAsk>,
+}
+
 /// An open surface: its output, the `each_output` call that opened it by its output (`group`), if one did, and its size
 /// and the scale of its output.
 pub(crate) struct OpenSurface {

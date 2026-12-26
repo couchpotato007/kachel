@@ -18,10 +18,12 @@ use app::{anchor_rect, positioner_params, App, Bar, GpuSurface, Role};
 use kachel_ir::Anchor;
 use kachel_render::{with_gpu, DrawList, FontSystem, Gpu, RenderError};
 use kachel_ui::{
-    BackendEvent, Display, Keyboard, Paste, PopupDesc, Position, SurfaceBackend, SurfaceDesc, SurfaceId, WindowDesc,
+    BackendEvent, Display, Keyboard, Paste, PopupDesc, Position, SurfaceBackend, SurfaceDesc, SurfaceId, Token,
+    WindowDesc,
 };
 use niri_ipc::Output;
 use repeat::Repeat;
+use smithay_client_toolkit::activation::ActivationState;
 use smithay_client_toolkit::compositor::{CompositorState, FrameCallbackData, Region};
 use smithay_client_toolkit::data_device_manager::DataDeviceManagerState;
 use smithay_client_toolkit::output::OutputState;
@@ -211,6 +213,7 @@ impl WaylandBackend {
             xdg_shell: XdgShell::bind(&globals, &qh).ok(),
             seat: None,
             input_serial: None,
+            input_surface: None,
             pointer: None,
             keyboard: None,
             focus: None,
@@ -225,6 +228,9 @@ impl WaylandBackend {
             copy_source: None,
             clipboard: None,
             next_paste: 0,
+            // No xdg-activation global is no activation token, not a failed start (ADR 0103, point 5 and its Details).
+            activation: ActivationState::bind(&globals, &qh).ok(),
+            next_token: 0,
         };
         // The first roundtrip gets the outputs and seats; the second gets the names and sizes that xdg-output sends after them.
         for _ in 0..2 {
@@ -404,6 +410,13 @@ impl SurfaceBackend for WaylandBackend {
         let paste = self.client.app.paste();
         self.client.flush();
         paste
+    }
+
+    fn activation_token(&mut self) -> Token {
+        let qh = self.client.queue.handle();
+        let token = self.client.app.activation_token(&qh);
+        self.client.flush();
+        token
     }
 
     fn paces_frames(&self) -> bool {

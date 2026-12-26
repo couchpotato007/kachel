@@ -53,3 +53,13 @@ end
 pub fn on_change(read: fn() -> a, f: fn(a) -> ()): ()
   on_change_raw(read, f)
 end
+
+--- An action: asks the compositor for an activation token, which another program uses to bring its window to the front
+--- (ADR 0103). `f` is called later as a handler with the token, or with None when there is none: outside a click, key,
+--- drag, edit or submit, when the compositor does not support it, or when it gives an empty token. Each call gets one
+--- answer, in order. Not allowed in a binding or `derived` value (E0510).
+pub fn activation_token(f: fn(Option[string]) -> ()): ()
+  activation_token_raw(fn(t)
+    f(if t == "" then None else Some(t) end)
+  end)
+end

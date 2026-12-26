@@ -12,7 +12,9 @@ use std::time::Instant;
 use kachel_ir::Anchor;
 use kachel_render::{font_system, DrawList, FontSystem, Frame, Measure, RenderError};
 
-use crate::backend::{BackendEvent, Display, PanelDesc, PopupDesc, SurfaceBackend, SurfaceDesc, SurfaceId, WindowDesc};
+use crate::backend::{
+    BackendEvent, Display, PanelDesc, PopupDesc, SurfaceBackend, SurfaceDesc, SurfaceId, Token, WindowDesc,
+};
 use crate::field::Fields;
 use crate::frame_log::{thread_cpu_us, FrameLog};
 use crate::layout::Offsets;
@@ -353,6 +355,9 @@ pub struct RenderSide<B: SurfaceBackend> {
     outputs: BTreeMap<String, (f32, f32)>,
     /// The number of the last event sent.
     events: u64,
+    /// The activation requests that the backend answers later: its number, and the number of the request (ADR 0103,
+    /// point 3).
+    tokens: BTreeMap<u64, u64>,
     /// The generation of the program and the number of the commit that was applied last.
     generation: u64,
     committed: u64,
@@ -423,6 +428,7 @@ impl<B: SurfaceBackend> RenderSide<B> {
             open: Vec::new(),
             out: Vec::new(),
             limit_told: false,
+            tokens: BTreeMap::new(),
             tick: None,
             started: Instant::now(),
             outputs: BTreeMap::new(),
@@ -481,6 +487,8 @@ impl<B: SurfaceBackend> RenderSide<B> {
             CarriedSurface { id: open.id, desc: open.desc, frames: open.frames, time_origin, window, offsets, fields }
         }));
         self.out.retain(ToProgram::outlives_generation);
+        // The answers of the old generation's requests do not come to the program of this one (ADR 0053).
+        self.tokens.clear();
         self.measure = Measure::default();
         kachel_render::forget_typefaces(&mut self.fonts);
         self.due.clear();
@@ -541,6 +549,12 @@ impl<B: SurfaceBackend> RenderSide<B> {
                 let answer = self.answer(question);
                 self.out.push(ToProgram::Answer(answer));
             }
+            ToRender::Token { number } => match self.backend.activation_token() {
+                Token::Now(token) => self.out.push(ToProgram::Token { number, token }),
+                Token::Later(backend) => {
+                    self.tokens.insert(backend, number);
+                }
+            },
         }
     }
 
@@ -815,6 +829,11 @@ impl<B: SurfaceBackend> RenderSide<B> {
                 }
                 BackendEvent::Resized(surface) => self.resized(surface),
                 BackendEvent::Pasted { number, text } => self.pasted(number, text),
+                BackendEvent::Token { number, token } => {
+                    if let Some(request) = self.tokens.remove(&number) {
+                        self.out.push(ToProgram::Token { number: request, token });
+                    }
+                }
             }
         }
         true

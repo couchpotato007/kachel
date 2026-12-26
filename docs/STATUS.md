@@ -235,7 +235,9 @@ niri runs nested in a headless sway with its own bus, started by `scripts/nested
 Claude). Tests `tests/nested_niri.rs` (the bar, click, keys, workspaces, screenshot, the end of the setup, a command, a broken configuration, the directory length), about 10 s.
 The fix of a lost letter in a window, panel or popup: the answer of a field takes the text of its bar's newest tree (ADR
 0101, point 5; #260).
-Next: #261.
+#261 done: `shell.activation_token(f)` gives a click's handler an `xdg_activation_v1` token, which niri 26.04 accepts from a bar
+(ADR 0103, point 5 and "Details"; `tests/nested_niri.rs`).
+Next: #262.
 
 ## M1 and M2 done
 M2 "First bar" (spec issue #16, tickets #17–#32) is done and merged into `main` (PR #33, integration branch `m2-first-bar`;

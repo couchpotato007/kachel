@@ -1,0 +1,8 @@
+# The hover asked outside an input handler: no token, and the label says so.
+step:hover_tree #hover_label props.text = "hover none"
+# The click asked twice: the headless compositor answers each request with its token, in order.
+step:asker_tree #asker_label props.text = "first headless-token second headless-token"
+# The time.after asked outside an input handler: no token.
+step:later_tree #later_label props.text = "later none"
+# The log has one line per answer, in order: the hover, the two answers of the click, the time.after.
+step:log . . = [{"ActivationToken":{"token":null}},{"ActivationToken":{"token":"headless-token"}},{"ActivationToken":{"token":"headless-token"}},{"ActivationToken":{"token":null}}]

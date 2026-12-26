@@ -1123,10 +1123,10 @@ struct Fakes {
     services: ServiceFakes,
 }
 
-/// The fakes of the `--fake SERVICE=FILE` options, with `--fake-log FILE` (the actions of the fake niri) and `--advance MS`
-/// (the run ends MS after the start of the clock; without a `time` fake the clock starts at 0). A `time` file that cannot be
-/// read or parsed is E0009, a niri file is E0513; a service with no fake, a malformed option, or a log without a niri fake
-/// is E0010.
+/// The fakes of the `--fake SERVICE=FILE` options, with `--fake-log FILE` (the actions of the fake niri and the answers
+/// of the activation tokens, ADR 0103) and `--advance MS` (the run ends MS after the start of the clock; without a
+/// `time` fake the clock starts at 0). A `time` file that cannot be read or parsed is E0009, a niri file is E0513; a
+/// service with no fake, a malformed option, or a log without a niri fake is E0010.
 fn fake_options(fakes: &[String], log: Option<&str>, advance: Option<i64>) -> Result<Fakes, Box<Diagnostic>> {
     let mut clock = Clock::Real;
     let mut niri = None;

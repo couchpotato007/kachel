@@ -4,8 +4,9 @@
 
 use crate::repeat::Repeat;
 use crate::transfer::Transfers;
-use kachel_ui::{Align, BackendEvent, Paste, Placement, PointerAction, PopupDesc, SurfaceId};
+use kachel_ui::{Align, BackendEvent, Paste, Placement, PointerAction, PopupDesc, SurfaceId, Token};
 use niri_ipc::{LogicalOutput, Output};
+use smithay_client_toolkit::activation::{ActivationHandler, ActivationState, RequestData};
 use smithay_client_toolkit::compositor::{CompositorHandler, CompositorState};
 use smithay_client_toolkit::data_device_manager::data_device::{DataDevice, DataDeviceHandler};
 use smithay_client_toolkit::data_device_manager::data_offer::{DataOfferHandler, DragOffer};
@@ -129,6 +130,9 @@ pub(crate) struct App {
     pub(crate) seat: Option<wl_seat::WlSeat>,
     /// The serial of the last left-button press or key press: a popup takes its grab with it (#119).
     pub(crate) input_serial: Option<u32>,
+    /// The surface of the last left-button press or key press, the surface an activation token is asked for (ADR 0103,
+    /// point 5). It is used only while a bar of the shell has it.
+    pub(crate) input_surface: Option<wl_surface::WlSurface>,
     pub(crate) pointer: Option<wl_pointer::WlPointer>,
     /// The keyboard of the seat, with the keymap the compositor sends (ADR 0071, #116).
     pub(crate) keyboard: Option<wl_keyboard::WlKeyboard>,
@@ -153,6 +157,11 @@ pub(crate) struct App {
     pub(crate) clipboard: Option<Arc<str>>,
     /// The number of the next paste that comes later (ADR 0101, #255, point 10).
     pub(crate) next_paste: u64,
+    /// The `xdg_activation_v1` of the compositor, if it has one: without it there are no activation tokens (ADR 0103,
+    /// point 5). An absent global is no failed start.
+    pub(crate) activation: Option<ActivationState>,
+    /// The number of the next activation token that comes later (ADR 0103, point 5 and its Details).
+    pub(crate) next_token: u64,
 }
 
 impl Bar {
@@ -449,6 +458,7 @@ impl PointerHandler for App {
             if let PointerEventKind::Press { button, serial, .. } = &event.kind {
                 if *button == BTN_LEFT {
                     self.input_serial = Some(*serial);
+                    self.input_surface = Some(event.surface.clone());
                 }
             }
             let action = match &event.kind {
@@ -510,6 +520,29 @@ impl App {
             }
             Err(_) => Paste::Now(None),
         }
+    }
+
+    /// An activation token for the program that the user's input is for (ADR 0103, point 5 and its Details). The
+    /// request carries the seat and the serial of the last press or key, and the surface of that press or key while a
+    /// bar of the shell has it: an empty token of the compositor is None. Without the global or a serial nothing is
+    /// asked, and the answer is None now. The token comes later as `ActivationHandler::new_token`, with the number the
+    /// request was given.
+    pub(crate) fn activation_token(&mut self, qh: &QueueHandle<Self>) -> Token {
+        let (Some(serial), Some(seat)) = (self.input_serial, self.seat.clone()) else {
+            return Token::Now(None);
+        };
+        let surface =
+            self.input_surface.clone().filter(|surface| self.bars.iter().any(|bar| bar.wl_surface() == surface));
+        let Some(activation) = self.activation.as_ref() else {
+            return Token::Now(None);
+        };
+        let number = self.next_token;
+        self.next_token += 1;
+        activation.request_token(
+            qh,
+            RequestData { app_id: None, seat_and_serial: Some((seat, serial)), surface, udata: number },
+        );
+        Token::Later(number)
     }
 
     /// The shell id of the bar whose layer surface is `surface`, if it is one.
@@ -588,6 +621,7 @@ impl KeyboardHandler for App {
         let Some(surface) = self.focus else {
             return;
         };
+        self.input_surface = self.bars.iter().find(|bar| bar.id == surface).map(|bar| bar.wl_surface().clone());
         let name = xkb::keysym_get_name(event.keysym);
         let text = event.utf8.unwrap_or_default();
         self.repeat.press(event.raw_code, event.keysym.is_modifier_key(), &name, &text, Instant::now());
@@ -829,6 +863,18 @@ pub(crate) fn anchor_rect(popup: &PopupDesc) -> (i32, i32, i32, i32) {
         Placement::Left | Placement::Right => (x - o, y, w + 2 * o, h),
     };
     (x, y, w.max(1), h.max(1))
+}
+
+impl ActivationHandler for App {
+    /// The number of the request, which the token answers (ADR 0103, point 5 and its Details).
+    type RequestUdata = u64;
+
+    /// The compositor issued the token of request `data.udata`. An empty token is none (ADR 0103, point 5 and its
+    /// Details).
+    fn new_token(&mut self, token: String, data: &RequestData<u64>) {
+        let token = (!token.is_empty()).then_some(token);
+        self.events.push(BackendEvent::Token { number: data.udata, token });
+    }
 }
 
 impl ProvidesRegistryState for App {

@@ -115,6 +115,8 @@ pub enum ShellOp {
     EachOutput,
     /// `on_change_raw(read, f)`: calls `f` as a handler with each new value of `read()`.
     OnChange,
+    /// `activation_token_raw(f)`: calls `f` later as a handler with the token, or "" for none (ADR 0103, point 5).
+    ActivationToken,
 }
 
 /// The operations of `kachel/material` that read a picture (ADR 0092). They run as services, beside the program.
@@ -589,6 +591,14 @@ pub const INTRINSICS: &[Intrinsic] = &[
         native: Native::Shell(ShellOp::OnChange),
         public: false,
         doc: "The action of `on_change`: calls the second function with each new value of the first one. Not allowed in a binding or `derived` value (E0510).",
+    },
+    Intrinsic {
+        package: "kachel/shell",
+        name: "activation_token_raw",
+        signature: "fn(fn(string) -> ()) -> ()",
+        native: Native::Shell(ShellOp::ActivationToken),
+        public: false,
+        doc: "The action of `activation_token`: calls the callback later as a handler with the token, or \"\" when there is none. Not allowed in a binding or `derived` value (E0510).",
     },
     Intrinsic {
         package: "std/time",

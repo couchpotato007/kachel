@@ -266,6 +266,14 @@ pub fn shell_op<H: ServiceHost>(
             h.state().sched.borrow_mut().surfaces.changes.push(Change { id, callback, span });
             Ok(words::owned_unit())
         }
+        ShellOp::ActivationToken => {
+            if let Some(panic) = action_in_computation(caller, "shell.activation_token", span) {
+                return Err(panic);
+            }
+            let callback = args.pop().expect("one argument");
+            h.state().sched.borrow_mut().ask_token(callback, span);
+            Ok(words::owned_unit())
+        }
     }
 }
 
