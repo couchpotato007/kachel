@@ -126,3 +126,23 @@ Keys: sway gives a popup of a layer surface no keyboard focus, so a backend key 
 grabbing popup (its descendants included) instead. The inspector's `key` is not routed. The sway test of the popups checks the
 flip, the keys through a panel with an exclusive keyboard, and both dismissals. Measured on sway: the flipped popup's gap holds
 with the rectangle, and with an offset it did not.
+
+## Amendment: the nested niri (#260, M13-01)
+Status: proposed (decided by Claude, for review).
+Point 12 is settled: niri runs nested in the headless sway, and `scripts/nested-niri.sh DIR` starts the setup (sway, niri
+and a session bus of its own, `docs/agents/nested-niri.md`). niri 26.04 and dbus 1.16.4 come from the binary cache; the
+devshell has them, with libnotify and util-linux, and `KACHEL_MESA_EGL` (the EGL vendors of Mesa, for niri only). Found on
+niri: its winit output is named `winit` and is 1280 by 800; a configuration it cannot read is not fatal (it runs with its
+defaults), so the script checks the file with `niri validate` first; the virtual pointer of niri clicks.
+Keys: `wtype` sends the keys in order, each with the keymap in effect (`WAYLAND_DEBUG` shows the keymap event before the
+first press, and every press and release arrives). The lost letter is a defect of Kachel, not of wtype or niri: the answer
+of an earlier edit of a `TextField` (`answer_field`, `crates/kachel-ui/src/render_tree.rs`, called from
+`crates/kachel-ui/src/render_side.rs`, the answered-keys loop) takes the text of a tree that does not yet hold that edit,
+and it overwrites the local text, which a later key already edited (`Ada` gave `Aa`, `d` lost). Until that is fixed the
+test types with `wtype -d 150`, which hides the defect; it is not a fix.
+Not tried: Xwayland (`xwayland-satellite` is off) and hardware EGL. Tests: `crates/kachel-cli/tests/nested_niri.rs` (the bar,
+the click, the keys, the workspaces, the screenshot with the focused fill and the focus that moves to ws-2; the end of the
+setup on SIGTERM and SIGKILL; a command's exit code and SIGTERM during it; a directory of more than 70 bytes; a
+configuration that does not start). Measured in the container: the bar is drawn 1.2 s after `kachel run` starts; the
+proportional memory (Pss) of sway, niri, the bus and kachel is about 225 MB; the bar test alone takes about 4 s, the
+five tests about 10 s.

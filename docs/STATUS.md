@@ -229,8 +229,11 @@ shell" is now M15 (SPEC 13). Decisions: D-Bus as client and server in the langua
 the tray with menus (ADR 0105), icon names and pictures from pixels (ADR 0106), and a wider line for what is built in (ADR 0089 "Amended for
 M13"). The "Details" of ADR 0102 to 0106 are proposed by Claude, for review. The tickets are accepted in the container, without the user's
 machine; the user checks once at the end. Tried on 2026-12-26: niri 26.04 runs in the container, nested in a headless sway with Mesa's
-software EGL, and answers `niri msg` and `grim`; Kachel, input and other programs in it are not tried yet. Tickets #260-#275
-(M13-01 to M13-16, milestone M13, native "blocked by" dependencies), integration branch `m13-d-bus`, strictly one after another. Next: #260.
+software EGL, and answers `niri msg` and `grim`. Since #260 the bar, clicks and keys run in it too; other programs are not tried yet. Tickets #260-#275
+(M13-01 to M13-16, milestone M13, native "blocked by" dependencies), integration branch `m13-d-bus`, strictly one after another. #260 done:
+niri runs nested in a headless sway with its own bus, started by `scripts/nested-niri.sh` (ADR 0032 "The nested niri (#260)", proposed by
+Claude). Tests `tests/nested_niri.rs` (the bar, click, keys, workspaces, screenshot, the end of the setup, a command, a broken configuration, the directory length), about 10 s.
+Next: #261.
 
 ## M1 and M2 done
 M2 "First bar" (spec issue #16, tickets #17–#32) is done and merged into `main` (PR #33, integration branch `m2-first-bar`;
