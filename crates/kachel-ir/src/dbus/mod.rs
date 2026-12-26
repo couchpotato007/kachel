@@ -4,6 +4,7 @@
 //! a later answer is dropped.
 
 pub mod fake;
+pub mod follow;
 pub mod real;
 pub mod value;
 pub mod watch;
@@ -152,6 +153,14 @@ impl Calls {
     pub fn warn_no_bus(&mut self, bus: u64) {
         if self.no_bus_warned.insert(bus) {
             crate::logged_eprintln!("warning[W0021]: dbus: {NO_BUS}");
+        }
+    }
+
+    /// Writes the warning that the real bus `bus` cannot be reached, once per bus of the run, with the error of its
+    /// connection (W0021).
+    pub fn warn_unreachable(&mut self, bus: u64, message: &str) {
+        if self.no_bus_warned.insert(bus) {
+            crate::logged_eprintln!("warning[W0021]: dbus: {message}");
         }
     }
 

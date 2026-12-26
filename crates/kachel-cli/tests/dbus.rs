@@ -48,12 +48,17 @@ impl PrivateBus {
         let socket = dir.join("bus");
         let address = format!("unix:path={}", socket.display());
         let config = dir.join("bus.conf");
+        // The services that the bus may start are the files of `services` (none, unless a test writes one).
+        let services = dir.join("services");
+        fs::create_dir_all(&services).expect("the services directory is made");
         let text = format!(
             "<!DOCTYPE busconfig PUBLIC \"-//freedesktop//DTD D-BUS Bus Configuration 1.0//EN\"\n \
              \"http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd\">\n<busconfig>\n  <type>session</type>\n  \
-             <listen>{address}</listen>\n  <auth>EXTERNAL</auth>\n  <policy context=\"default\">\n    \
+             <listen>{address}</listen>\n  <servicedir>{}</servicedir>\n  <auth>EXTERNAL</auth>\n  \
+             <policy context=\"default\">\n    \
              <allow send_destination=\"*\" eavesdrop=\"true\"/>\n    <allow eavesdrop=\"true\"/>\n    \
-             <allow own=\"*\"/>\n  </policy>\n</busconfig>\n"
+             <allow own=\"*\"/>\n  </policy>\n</busconfig>\n",
+            services.display()
         );
         fs::write(&config, text).expect("the configuration is written");
         let daemon = Command::new("dbus-daemon")
@@ -738,4 +743,369 @@ end
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     assert_eq!(String::from_utf8_lossy(&output.stdout), "str x\n");
     assert_eq!(calls_of(&log, "Echo").len(), 1, "the service got the call");
+}
+
+/// The object and the interfaces of the services that change a property (`start_props`).
+const PATH: &str = "/org/example/A";
+const OTHER_PATH: &str = "/org/example/B";
+const IFACE: &str = "org.example.Iface";
+const PROPERTIES_IFACE: &str = "org.freedesktop.DBus.Properties";
+/// The second service of the signal tests: it owns `org.example.B`.
+const SERVICE_B: &str = "org.example.B";
+
+/// A service of the test that owns `name` and has the property `Title` on `PATH`, which starts as `title`. Its methods
+/// take one string: `Set` changes the title and announces it, `Invalidate` changes it and announces only its name,
+/// `Ping` emits the signal `Ping` on `PATH` and `PingOther` on `OTHER_PATH`, and `Quit` answers and ends the service
+/// (its connection closes, so its name is free). It is ready when this returns; join the handle to wait for its end.
+fn start_props(bus: &PrivateBus, name: &'static str, title: &'static str) -> thread::JoinHandle<()> {
+    let address = bus.address.clone();
+    let (ready, started) = mpsc::channel();
+    let handle = thread::spawn(move || {
+        zbus::block_on(async move {
+            let connection =
+                zbus::connection::Builder::address(address.as_str()).build().await.expect("the service connects");
+            let owned: (String, u32) = (name.to_string(), 0);
+            connection
+                .call_method(
+                    Some("org.freedesktop.DBus"),
+                    "/org/freedesktop/DBus",
+                    Some("org.freedesktop.DBus"),
+                    "RequestName",
+                    &owned,
+                )
+                .await
+                .expect("the service owns its name");
+            ready.send(()).expect("the test waits for the service");
+            props_loop(connection, title.to_string()).await;
+        });
+    });
+    started.recv_timeout(Duration::from_secs(2)).expect("the service is ready within 2 s");
+    handle
+}
+
+/// Answers the methods of a props service until `Quit`, or until its bus ends.
+async fn props_loop(connection: Connection, mut title: String) {
+    let mut stream = MessageStream::from(&connection);
+    while let Some(message) = poll_fn(|cx| Pin::new(&mut stream).poll_next(cx)).await {
+        let Ok(message) = message else { return };
+        if message.message_type() != zbus::message::Type::MethodCall {
+            continue;
+        }
+        let header = message.header();
+        let member = header.member().map(|m| m.to_string()).unwrap_or_default();
+        match member.as_str() {
+            "Get" => {
+                let (_, property): (String, String) = message.body().deserialize().expect("the arguments are read");
+                if property == "Title" {
+                    let mut answer = Structure::builder();
+                    // `Get` answers a variant (`v`), not the bare value.
+                    answer.push_value(Variant::Variant(Box::new(Variant::Str(title.as_str().into()))));
+                    let answer = answer.build().expect("the answer is built");
+                    connection.reply(&header, &answer).await.expect("the answer is sent");
+                } else {
+                    let error = "org.freedesktop.DBus.Error.UnknownProperty";
+                    connection.reply_error(&header, error, &"no such property").await.expect("the error is sent");
+                }
+            }
+            "Set" | "Invalidate" => {
+                let text: String = message.body().deserialize().expect("the argument is read");
+                title = text.clone();
+                let value = if member == "Set" { Some(text.as_str()) } else { None };
+                announce(&connection, value).await;
+                connection.reply(&header, &()).await.expect("the answer is sent");
+            }
+            "Ping" | "PingOther" => {
+                let text: String = message.body().deserialize().expect("the argument is read");
+                let path = if member == "Ping" { PATH } else { OTHER_PATH };
+                let mut body = Structure::builder();
+                body.push_value(Variant::Str(text.as_str().into()));
+                let body = body.build().expect("the signal is built");
+                connection.emit_signal(None::<&str>, path, IFACE, "Ping", &body).await.expect("the signal is sent");
+                connection.reply(&header, &()).await.expect("the answer is sent");
+            }
+            "Quit" => {
+                connection.reply(&header, &()).await.expect("the answer is sent");
+                return;
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Sends `PropertiesChanged` for `Title` of `PATH`: with its value, or with the name only (invalidated).
+async fn announce(connection: &Connection, value: Option<&str>) {
+    let mut changed = Dict::new(&Signature::Str, &Signature::Variant);
+    let mut invalidated = Array::new(&Signature::Str);
+    match value {
+        Some(text) => changed.add("Title", Variant::Str(text.into())).expect("an entry"),
+        None => invalidated.append(Variant::Str("Title".into())).expect("a name"),
+    }
+    let mut body = Structure::builder();
+    body.push_value(Variant::Str(IFACE.into()));
+    body.push_value(Variant::Dict(changed));
+    body.push_value(Variant::Array(invalidated));
+    let body = body.build().expect("the change is built");
+    connection
+        .emit_signal(None::<&str>, PATH, PROPERTIES_IFACE, "PropertiesChanged", &body)
+        .await
+        .expect("the change is sent");
+}
+
+/// Calls `member` with `text` on `service` of the bus of `client` (the test is the caller), and waits for the answer.
+fn call_service(client: &Connection, service: &str, path: &str, member: &str, text: &str) {
+    zbus::block_on(async {
+        client.call_method(Some(service), path, Some(IFACE), member, &text).await.expect("the service answers");
+    });
+}
+
+/// Ends the props service `service`, and waits until its thread has ended.
+fn quit(client: &Connection, service: &str, handle: thread::JoinHandle<()>) {
+    call_service(client, service, PATH, "Quit", "");
+    handle.join().expect("the service ends");
+}
+
+/// The lines of `lines` up to and including the first one that starts with `prefix`, for at most 2 s on the real clock.
+/// A test compares them as a whole, so a line that comes too many is seen.
+fn lines_until(lines: &mpsc::Receiver<String>, prefix: &str) -> Vec<String> {
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let mut got = Vec::new();
+    loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        let Ok(line) = lines.recv_timeout(left) else {
+            panic!("no line `{prefix}` within 2 s; the lines were {got:?}");
+        };
+        let done = line.starts_with(prefix);
+        got.push(line);
+        if done {
+            return got;
+        }
+    }
+}
+
+/// The helpers of the programs that read a property: `text_of` shows a value as text, or `none`.
+const TEXT: &str = r#"import "kachel/dbus"
+import "kachel/shell"
+
+fn text_of(value: Option[dbus.Value]): string
+  match value
+    Some(v) => show_text(dbus.as_string(v))
+    None => "none"
+  end
+end
+
+fn show_text(text: Option[string]): string
+  match text
+    Some(s) => s
+    None => "not text"
+  end
+end
+"#;
+
+/// A program that prints each change of the title of `PATH` on the session bus.
+fn title_program() -> String {
+    format!(
+        r#"{TEXT}
+pub fn main()
+  shell.on_change(fn() text_of(dbus.property({TARGET}, "Title")) end, fn(t) print("title {{t}}") end)
+end
+"#
+    )
+}
+
+/// A program that prints each change of the number of names on the session bus.
+fn names_program() -> String {
+    format!(
+        r#"{TEXT}
+pub fn main()
+  shell.on_change(fn() len(dbus.names(dbus.Session)) end, fn(n) print("names {{n}}") end)
+end
+"#
+    )
+}
+
+#[test]
+fn a_property_follows_its_changes_on_the_real_bus() {
+    for backend in common::BACKENDS {
+        let bus = PrivateBus::start();
+        let client = bus_client(&bus.address);
+        let service = start_props(&bus, SERVICE, "one");
+        let dir = scratch(&format!("property_{backend}"), &title_program());
+        let (mut child, lines) = run_streaming(&dir, &bus.address, &[flag(backend).as_str()]);
+        assert_eq!(lines_until(&lines, "title one"), vec!["title one"], "{backend}: the first read");
+        call_service(&client, SERVICE, PATH, "Set", "x");
+        assert_eq!(lines_until(&lines, "title x"), vec!["title x"], "{backend}: a change with its value");
+        call_service(&client, SERVICE, PATH, "Set", "x");
+        call_service(&client, SERVICE, PATH, "Invalidate", "z");
+        assert_eq!(
+            lines_until(&lines, "title z"),
+            vec!["title z"],
+            "{backend}: an equal value is no change, and an invalidated name is read again"
+        );
+        child.kill().expect("kachel is stopped");
+        child.wait().expect("kachel ends");
+        quit(&client, SERVICE, service);
+    }
+}
+
+#[test]
+fn a_service_that_goes_leaves_no_value_and_its_return_is_read_again() {
+    for backend in common::BACKENDS {
+        let bus = PrivateBus::start();
+        let client = bus_client(&bus.address);
+        let first = start_props(&bus, SERVICE, "one");
+        let dir = scratch(&format!("goes_{backend}"), &title_program());
+        let (mut child, lines) = run_streaming(&dir, &bus.address, &[flag(backend).as_str()]);
+        assert_eq!(lines_until(&lines, "title one"), vec!["title one"], "{backend}: the first read");
+        quit(&client, SERVICE, first);
+        assert_eq!(lines_until(&lines, "title none"), vec!["title none"], "{backend}: the service went");
+        let second = start_props(&bus, SERVICE, "two");
+        assert_eq!(lines_until(&lines, "title two"), vec!["title two"], "{backend}: the service came back");
+        child.kill().expect("kachel is stopped");
+        child.wait().expect("kachel ends");
+        quit(&client, SERVICE, second);
+    }
+}
+
+#[test]
+fn names_follow_the_bus_and_a_service_that_comes_and_goes_changes_them() {
+    for backend in common::BACKENDS {
+        let bus = PrivateBus::start();
+        let client = bus_client(&bus.address);
+        let dir = scratch(&format!("names_{backend}"), &names_program());
+        let (mut child, lines) = run_streaming(&dir, &bus.address, &[flag(backend).as_str()]);
+        // The bus itself is a well-known name: one name at the start.
+        assert_eq!(lines_until(&lines, "names 1"), vec!["names 1"], "{backend}: the bus lists its own name");
+        let service = start_props(&bus, SERVICE, "one");
+        assert_eq!(lines_until(&lines, "names 2"), vec!["names 2"], "{backend}: the service is a name");
+        quit(&client, SERVICE, service);
+        assert_eq!(lines_until(&lines, "names 1"), vec!["names 1"], "{backend}: the name is gone");
+        child.kill().expect("kachel is stopped");
+        child.wait().expect("kachel ends");
+    }
+}
+
+#[test]
+fn a_signal_reaches_each_handler_that_matches_it_once() {
+    for backend in common::BACKENDS {
+        let bus = PrivateBus::start();
+        let client = bus_client(&bus.address);
+        let service_a = start_props(&bus, SERVICE, "one");
+        let service_b = start_props(&bus, SERVICE_B, "two");
+        let program = format!(
+            r#"{TEXT}
+pub fn main()
+  dbus.on_signal({{bus = dbus.Session, service = "org.example.A", path = "/org/example/A",
+    interface = "org.example.Iface", name = "Ping"}}, fn(s) print("a {{s.path}} {{s.name}} {{len(s.args)}}") end)
+  dbus.on_signal({{bus = dbus.Session, service = "org.example.B", path = "", interface = "", name = ""}},
+    fn(s) print("b {{s.name}}") end)
+  dbus.on_signal({{bus = dbus.Session, service = "", path = "", interface = "", name = "Ping"}},
+    fn(s) print("any {{s.path}}") end)
+end
+"#
+        );
+        let dir = scratch(&format!("signals_{backend}"), &program);
+        let (mut child, lines) = run_streaming(&dir, &bus.address, &[flag(backend).as_str()]);
+        // Let the program start its matches before the first signal: its first handler's line is the signal's first.
+        thread::sleep(Duration::from_millis(300));
+        call_service(&client, SERVICE, PATH, "Ping", "x");
+        assert_eq!(
+            lines_until(&lines, "any /org/example/A"),
+            vec!["a /org/example/A Ping 1", "any /org/example/A"],
+            "{backend}: the sender and the path are matched, each handler once"
+        );
+        call_service(&client, SERVICE_B, PATH, "Ping", "y");
+        assert_eq!(
+            lines_until(&lines, "any /org/example/A"),
+            vec!["b Ping", "any /org/example/A"],
+            "{backend}: a signal of B reaches only the handlers that match B"
+        );
+        call_service(&client, SERVICE, PATH, "PingOther", "z");
+        assert_eq!(
+            lines_until(&lines, "any /org/example/B"),
+            vec!["any /org/example/B"],
+            "{backend}: another path is matched by no handler of a path"
+        );
+        child.kill().expect("kachel is stopped");
+        child.wait().expect("kachel ends");
+        quit(&client, SERVICE, service_a);
+        quit(&client, SERVICE_B, service_b);
+    }
+}
+
+#[test]
+fn a_bus_that_ends_leaves_the_values_absent_and_the_program_waits_for_its_sources() {
+    for backend in common::BACKENDS {
+        let mut bus = PrivateBus::start();
+        let service = start_props(&bus, SERVICE, "one");
+        let dir = scratch(&format!("bus_ends_{backend}"), &title_program());
+        let (mut child, lines) = run_streaming(&dir, &bus.address, &[flag(backend).as_str()]);
+        assert_eq!(lines_until(&lines, "title one"), vec!["title one"], "{backend}: the first read");
+        bus.stop();
+        assert_eq!(lines_until(&lines, "title none"), vec!["title none"], "{backend}: the bus is gone");
+        thread::sleep(Duration::from_millis(200));
+        assert!(child.try_wait().expect("the child is asked").is_none(), "{backend}: the open source keeps the run");
+        child.kill().expect("kachel is stopped");
+        child.wait().expect("kachel ends");
+        let _ = service.join();
+    }
+}
+
+#[test]
+fn a_bus_that_cannot_be_reached_warns_once_with_its_address_and_the_values_are_none() {
+    for backend in common::BACKENDS {
+        let missing = "unix:path=/nonexistent-kachel-bus/bus";
+        let program = format!(
+            r#"{TEXT}
+pub fn main()
+  shell.on_change(fn() text_of(dbus.property({TARGET}, "Title")) end, fn(t) print("title {{t}}") end)
+  shell.on_change(fn() len(dbus.names(dbus.Session)) end, fn(n) print("names {{n}}") end)
+end
+"#
+        );
+        let dir = scratch(&format!("unreachable_{backend}"), &program);
+        let (mut child, lines) = run_streaming(&dir, missing, &[flag(backend).as_str()]);
+        let errors = dir.join("stderr.txt");
+        wait_until(
+            || fs::read_to_string(&errors).unwrap_or_default().contains("warning[W0021]"),
+            "the warning is written",
+        );
+        thread::sleep(Duration::from_millis(200));
+        child.kill().expect("kachel is stopped");
+        child.wait().expect("kachel ends");
+        let text = fs::read_to_string(&errors).unwrap_or_default();
+        assert_eq!(text.matches("warning[W0021]").count(), 1, "{backend}: once per bus: {text}");
+        assert!(
+            text.contains("cannot connect to the session bus at `unix:path=/nonexistent-kachel-bus/bus`"),
+            "{backend}: the warning gives the address: {text}"
+        );
+        assert!(lines.try_iter().next().is_none(), "{backend}: no value is printed");
+    }
+}
+
+#[test]
+fn a_service_that_is_not_on_the_bus_is_not_started_by_a_read() {
+    for backend in common::BACKENDS {
+        let bus = PrivateBus::start();
+        let marker = bus.dir.join("started");
+        let activatable =
+            format!("[D-BUS Service]\nName=org.example.Lazy\nExec=/bin/sh -c \"touch {}\"\n", marker.display());
+        fs::write(bus.dir.join("services").join("org.example.Lazy.service"), activatable).expect("the file is written");
+        let program = format!(
+            r#"{TEXT}
+pub fn main()
+  shell.on_change(fn() text_of(dbus.property({{bus = dbus.Session, service = "org.example.Lazy",
+    path = "/org/example/A", interface = "org.example.Iface"}}, "Title")) end, fn(t) print("lazy {{t}}") end)
+  shell.on_change(fn() len(dbus.names(dbus.Session)) end, fn(n) print("names {{n}}") end)
+end
+"#
+        );
+        let dir = scratch(&format!("lazy_{backend}"), &program);
+        let (mut child, lines) = run_streaming(&dir, &bus.address, &[flag(backend).as_str()]);
+        assert_eq!(lines_until(&lines, "names 1"), vec!["names 1"], "{backend}: the names are read");
+        thread::sleep(Duration::from_millis(300));
+        child.kill().expect("kachel is stopped");
+        child.wait().expect("kachel ends");
+        assert!(!marker.exists(), "{backend}: the read did not start the service");
+        assert!(lines.try_iter().next().is_none(), "{backend}: a service that is not there has no value");
+    }
 }

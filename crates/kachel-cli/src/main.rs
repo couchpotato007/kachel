@@ -290,7 +290,8 @@ fn run_command(args: RunArgs) -> ExitCode {
         }
         let stdout = std::io::stdout();
         // A shell runs until it is stopped, often by a signal: its output is written line by line, or `print` would be seen
-        // late or never (#230). Any other program ends by itself and may print a lot: its output is buffered.
+        // late or never (#230). Any other program may print a lot: its output is buffered, and written when the program
+        // waits for an event and at its end.
         let mut out: Box<dyn Write> = if program.components.is_empty() {
             Box::new(BufWriter::new(stdout.lock()))
         } else {

@@ -111,6 +111,8 @@ pub(crate) enum Action {
     /// An update of the watch `id` of `kachel/dbus` (#263): a source's cell is written, or the handler of `on_signal` is
     /// called. It is not a timer.
     DbusUpdate { id: u64, update: crate::dbus::Update },
+    /// The real bus `bus` cannot be reached, for the watch that asked (W0021, #263): the warning, once per bus of the run.
+    DbusUnreachable { bus: u64, message: String },
     /// The files that the sources of `std/fs` follow may have changed (ADR 0093). It is not a timer.
     Files,
     /// A `lines` source whose process exited waits for its backoff, then starts the process again (SPEC 9.3).
@@ -237,8 +239,8 @@ pub(crate) struct Sched {
     pub(crate) dbus: crate::dbus::Calls,
     /// Whether the calls go to the real bus (ADR 0102, point 6): `--real dbus`, or a run that connects by default.
     real_dbus: bool,
-    /// The channel the threads of the real bus post their replies to, tagged with the number of their call.
-    dbus_answers: Sender<(u64, crate::dbus::Reply)>,
+    /// The channel the threads of the real bus post their news to: the replies of calls and the updates of watches.
+    dbus_answers: Sender<crate::dbus::real::News>,
     /// The watches of `kachel/dbus` that are open: the sources' cells and the handlers of `on_signal` (#263).
     pub(crate) dbus_watches: crate::dbus::watch::Watches,
     /// The channel the worker threads of niri post their answers to.
@@ -305,12 +307,19 @@ impl Sched {
                 }
             })
             .expect("the event loop accepts the channel of niri");
-        let (dbus_answers, answered) = channel::channel::<(u64, crate::dbus::Reply)>();
+        let (dbus_answers, answered) = channel::channel::<crate::dbus::real::News>();
         let posted = Rc::clone(&queue);
         handle
             .insert_source(answered, move |event, _, _| {
-                if let channel::Event::Msg((id, reply)) = event {
-                    posted.borrow_mut().push_back((None, Action::DbusAnswer { id, reply }));
+                if let channel::Event::Msg(news) = event {
+                    let action = match news {
+                        crate::dbus::real::News::Reply(id, reply) => Action::DbusAnswer { id, reply },
+                        crate::dbus::real::News::Update(id, update) => Action::DbusUpdate { id, update },
+                        crate::dbus::real::News::Unreachable { bus, message } => {
+                            Action::DbusUnreachable { bus, message }
+                        }
+                    };
+                    posted.borrow_mut().push_back((None, action));
                 }
             })
             .expect("the event loop accepts the channel of D-Bus");
@@ -1290,6 +1299,9 @@ impl<'a> Runtime<'a> {
     ///
     /// A fake clock does not move while a child runs: the loop waits for the child's events first, so that the output of
     /// a run does not depend on the speed of the process (ADR 0026).
+    ///
+    /// What the program printed is handed on before the loop waits: a run that waits for its sources may end by a signal,
+    /// and a reader of its output sees each line when it is printed.
     fn wait(&mut self) -> bool {
         if !self.sched.borrow().queue.borrow().is_empty() {
             return true;
@@ -1300,6 +1312,7 @@ impl<'a> Runtime<'a> {
         };
         if fake {
             if busy || hold {
+                self.session.flush_output();
                 self.events.dispatch(None, &mut ()).expect("the event loop dispatches");
                 return true;
             }
@@ -1308,6 +1321,7 @@ impl<'a> Runtime<'a> {
         if self.sched.borrow().idle() {
             return false;
         }
+        self.session.flush_output();
         self.events.dispatch(None, &mut ()).expect("the event loop dispatches");
         true
     }
@@ -1368,6 +1382,9 @@ impl<'a> Runtime<'a> {
                     }
                 }
                 Action::DbusUpdate { id, update } => self.dbus_update(id, update),
+                Action::DbusUnreachable { bus, message } => {
+                    self.sched.borrow_mut().dbus.warn_unreachable(bus, &message);
+                }
                 Action::DbusLimit { id } => {
                     let reply =
                         crate::dbus::Reply::error(crate::dbus::NO_REPLY, "the call did not answer within its limit");

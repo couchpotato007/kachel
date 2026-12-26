@@ -1,60 +1,99 @@
-//! The real bus of `--real dbus` and of a `kachel run` that calls D-Bus (ADR 0102, point 7). Each bus has one thread,
-//! which starts at the first call to it and lives as long as the process. It connects, sends the calls in the order they
-//! were made, waits for all their answers together, and posts each `Reply` to the loop by a channel
-//! (`Sched::dbus_answer`). The loop is never blocked by it, and the thread never touches the words of the runtime: it
-//! takes a `Request` and gives a `Reply`. The limit of a call is not the library's: the loop answers `NoReply` when it
-//! has passed (`Calls::open`).
+//! The real bus of `--real dbus` and of a `kachel run` that calls D-Bus or watches it (ADR 0102, point 7, #263). Each bus
+//! has one thread, which starts at the first command to it and lives as long as the process. The thread takes the
+//! commands of its queue in order: a call is sent and its reply is posted to the loop (`News::Reply`); a watch or an
+//! unwatch goes to the protocol (`follow.rs`), which says what to send and which update to post (`News::Update`). The
+//! thread also reads the messages of the connection, and it is the only one that touches the connection. The loop is
+//! never blocked by it, and it never touches the words of the runtime. The limit of a call is not the library's: the
+//! loop answers `NoReply` when it has passed (`Calls::open`).
 //!
 //! The library is zbus 6 with its own runtime and no tokio (`default-rt`). Its body is written here from `Value` by
 //! serde, and read back from the reply's structure, so that every D-Bus type goes through the same checks as the fake.
 
 use std::cell::RefCell;
+use std::collections::{BTreeMap, VecDeque};
 use std::future::{poll_fn, Future};
 use std::pin::Pin;
 use std::rc::Rc;
 use std::sync::Mutex;
-use std::task::{Poll, Waker};
+use std::task::{Context, Poll, Waker};
 use std::thread;
 
 use calloop::channel::Sender;
 use serde::ser::{Error as _, SerializeMap, SerializeSeq, SerializeStruct, SerializeTuple};
 use serde::{Serialize, Serializer};
+use zbus::export::futures_core::Stream;
 use zbus::wire::{Array, Dict, Signature, Structure, Variant};
-use zbus::{Connection, DynamicType, Message};
+use zbus::{Connection, DynamicType, Message, MessageStream};
 
+use super::follow::{Answer, Call, Follow, Input, Out, Signal};
 use super::value::{self, Value};
+use super::watch::{Update, Watch};
 use super::{Backend, Outcome, Reply, Request, DISCONNECTED, INCONSISTENT_MESSAGE};
 
-/// The real backend: a call goes to the thread of its bus, and its reply comes back on `answers`, tagged with the
-/// call's number.
+const BUS: &str = "org.freedesktop.DBus";
+const BUS_PATH: &str = "/org/freedesktop/DBus";
+const PROPERTIES: &str = "org.freedesktop.DBus.Properties";
+
+/// What a bus thread tells the loop: the reply of a call, the update of a watch, or that a bus cannot be reached (W0021,
+/// once per run and bus, with the error of the connection).
+pub enum News {
+    Reply(u64, Reply),
+    Update(u64, Update),
+    Unreachable { bus: u64, message: String },
+}
+
+/// The real backend. Its commands go to the thread of their bus, and what the thread says comes back on `news`.
 pub struct RealBus {
-    answers: Sender<(u64, Reply)>,
+    news: Sender<News>,
+    /// The bus of each open watch: its unwatch goes to the same thread.
+    buses: BTreeMap<u64, usize>,
 }
 
 impl RealBus {
-    /// The backend of one generation of the run: its replies go to `answers`, the channel of its loop.
-    pub fn new(answers: Sender<(u64, Reply)>) -> RealBus {
-        RealBus { answers }
+    /// The backend of one generation of the run: its news go to `news`, the channel of its loop.
+    pub fn new(news: Sender<News>) -> RealBus {
+        RealBus { news, buses: BTreeMap::new() }
     }
 }
 
 impl Backend for RealBus {
     fn call(&mut self, id: u64, request: &Request) -> Outcome {
         let bus = usize::from(request.bus != 0);
-        let job = Job { id, request: request.clone(), answers: self.answers.clone() };
-        let mut queue = QUEUES[bus].lock().expect("the queue is not poisoned");
-        queue.jobs.push(job);
-        if !queue.started {
-            thread::Builder::new()
-                .name(format!("kachel-dbus-{bus}"))
-                .spawn(move || zbus::block_on(serve(bus)))
-                .expect("the thread of the bus starts");
-            queue.started = true;
-        }
-        if let Some(waker) = queue.waker.take() {
-            waker.wake();
-        }
+        let job = Job { id, request: request.clone(), news: self.news.clone() };
+        push(bus, Command::Call(job));
         Outcome::Later
+    }
+
+    fn connected(&self) -> bool {
+        true
+    }
+
+    /// The value the watch knows at once: none for a property, no names, and nothing for a signal. The rest comes later.
+    fn watch(&mut self, id: u64, watch: &Watch) -> Option<Update> {
+        let bus = usize::from(watch.bus() != 0);
+        self.buses.insert(id, bus);
+        push(bus, Command::Watch { id, watch: watch.clone(), news: self.news.clone() });
+        match watch {
+            Watch::Property { .. } => Some(Update::Property(None)),
+            Watch::Names { .. } => Some(Update::Names(Vec::new())),
+            Watch::Signal { .. } => None,
+        }
+    }
+
+    fn unwatch(&mut self, id: u64) {
+        if let Some(bus) = self.buses.remove(&id) {
+            push(bus, Command::Unwatch(id));
+        }
+    }
+}
+
+/// The end of a generation (a hot reload, the end of the run) ends its watches, so that their matches do not stay on the
+/// connection, which goes on.
+impl Drop for RealBus {
+    fn drop(&mut self) {
+        for (id, bus) in std::mem::take(&mut self.buses) {
+            push(bus, Command::Unwatch(id));
+        }
     }
 }
 
@@ -62,60 +101,350 @@ impl Backend for RealBus {
 struct Job {
     id: u64,
     request: Request,
-    answers: Sender<(u64, Reply)>,
+    news: Sender<News>,
 }
 
-/// The calls the thread of a bus has not taken yet, in the order they were made, and the waker of the thread while it
-/// waits.
+/// What the loop asks of a bus thread, in the order it asked.
+enum Command {
+    Call(Job),
+    Watch { id: u64, watch: Watch, news: Sender<News> },
+    Unwatch(u64),
+}
+
+/// The commands of each bus that its thread has not taken yet, and the waker of the thread while it waits.
 struct Queue {
-    jobs: Vec<Job>,
+    commands: Vec<Command>,
     waker: Option<Waker>,
     started: bool,
 }
 
 /// The queue of each bus: 0 is the session bus, 1 the system bus.
-static QUEUES: [Mutex<Queue>; 2] = [const { Mutex::new(Queue { jobs: Vec::new(), waker: None, started: false }) }; 2];
+static QUEUES: [Mutex<Queue>; 2] =
+    [const { Mutex::new(Queue { commands: Vec::new(), waker: None, started: false }) }; 2];
 
-/// The connection of a bus, once a call has made it. A lost connection is taken out, so the next call connects again
-/// (ADR 0102, point 7).
-type Kept = Rc<RefCell<Option<Connection>>>;
+/// Puts `command` on the queue of `bus`, starts the thread of the bus at its first command, and wakes the thread.
+fn push(bus: usize, command: Command) {
+    let mut queue = QUEUES[bus].lock().expect("the queue is not poisoned");
+    queue.commands.push(command);
+    if !queue.started {
+        thread::Builder::new()
+            .name(format!("kachel-dbus-{bus}"))
+            .spawn(move || zbus::block_on(serve(bus)))
+            .expect("the thread of the bus starts");
+        queue.started = true;
+    }
+    if let Some(waker) = queue.waker.take() {
+        waker.wake();
+    }
+}
 
-/// The thread of `bus`: takes the calls from its queue and answers each one. The open calls are polled in the order
-/// they were made, so they are sent in that order.
+/// What the futures of a thread hand back to it: an answer of the bus, a lost connection (by its generation), or an
+/// unwatch of a watch whose news can no longer be sent.
+enum Inbound {
+    Answer(Answer),
+    Lost(u64),
+    Unwatch(u64),
+}
+
+/// The inbox of a thread, filled by its futures and emptied by the thread.
+type Inbox = Rc<RefCell<VecDeque<Inbound>>>;
+
+/// A connection and its message stream: the connection of a generation. A generation is lost as one.
+struct Link {
+    generation: u64,
+    connection: Connection,
+    messages: MessageStream,
+}
+
+/// The state of a bus thread: its protocol, its connection, the requests and replies that are still open, and the news
+/// channel of each watch.
+struct Serve {
+    bus: usize,
+    follow: Follow,
+    link: Option<Link>,
+    generations: u64,
+    /// The open requests, polled in the order they were made: each sends its request on its first poll.
+    open: Vec<Pin<Box<dyn Future<Output = ()>>>>,
+    inbox: Inbox,
+    news: BTreeMap<u64, Sender<News>>,
+}
+
+/// What woke the thread.
+enum Event {
+    Commands(Vec<Command>),
+    Inbox,
+    Message(Message),
+    Lost(u64),
+}
+
+/// The thread of `bus`. An open request is polled before the queue, the inbox and the messages are looked at, so each
+/// round sees the answers that came. The messages are read in every round: while they are not read, the connection
+/// stops reading the bus, and no answer comes.
 async fn serve(bus: usize) {
-    let kept = Kept::default();
-    let mut open: Vec<Pin<Box<dyn Future<Output = ()>>>> = Vec::new();
+    let mut serve = Serve {
+        bus,
+        follow: Follow::new(),
+        link: None,
+        generations: 0,
+        open: Vec::new(),
+        inbox: Inbox::default(),
+        news: BTreeMap::new(),
+    };
     loop {
-        let jobs = poll_fn(|cx| {
-            open.retain_mut(|call| call.as_mut().poll(cx).is_pending());
-            let mut queue = QUEUES[bus].lock().expect("the queue is not poisoned");
-            if queue.jobs.is_empty() {
-                queue.waker = Some(cx.waker().clone());
-                return Poll::Pending;
+        let event = poll_fn(|cx| serve.poll(cx)).await;
+        serve.handle(event).await;
+    }
+}
+
+impl Serve {
+    fn poll(&mut self, cx: &mut Context<'_>) -> Poll<Event> {
+        self.open.retain_mut(|call| call.as_mut().poll(cx).is_pending());
+        {
+            let mut queue = QUEUES[self.bus].lock().expect("the queue is not poisoned");
+            if !queue.commands.is_empty() {
+                return Poll::Ready(Event::Commands(std::mem::take(&mut queue.commands)));
             }
-            Poll::Ready(std::mem::take(&mut queue.jobs))
-        })
-        .await;
-        for Job { id, request, answers } in jobs {
-            // A reply to a loop that has ended (a hot reload, the end of the run) has no one to go to.
-            match connection(bus, &kept).await {
-                Ok(connection) => {
-                    let kept = Rc::clone(&kept);
-                    open.push(Box::pin(async move {
-                        let _ = answers.send((id, perform(&connection, &kept, &request).await));
-                    }));
+            queue.waker = Some(cx.waker().clone());
+        }
+        if !self.inbox.borrow().is_empty() {
+            return Poll::Ready(Event::Inbox);
+        }
+        if let Some(link) = self.link.as_mut() {
+            match Pin::new(&mut link.messages).poll_next(cx) {
+                Poll::Ready(Some(Ok(message))) => return Poll::Ready(Event::Message(message)),
+                Poll::Ready(_) => return Poll::Ready(Event::Lost(link.generation)),
+                Poll::Pending => {}
+            }
+        }
+        Poll::Pending
+    }
+
+    async fn handle(&mut self, event: Event) {
+        match event {
+            Event::Commands(commands) => {
+                for command in commands {
+                    self.command(command).await;
                 }
-                Err(message) => {
-                    let _ = answers.send((id, Reply::error(DISCONNECTED, &message)));
+            }
+            Event::Inbox => {
+                let inbound: Vec<Inbound> = self.inbox.borrow_mut().drain(..).collect();
+                for item in inbound {
+                    match item {
+                        Inbound::Answer(answer) => self.feed(Input::Answer(answer)),
+                        Inbound::Lost(generation) => self.lose(generation),
+                        Inbound::Unwatch(id) => self.unwatch(id),
+                    }
+                }
+            }
+            Event::Message(message) => self.message(&message),
+            Event::Lost(generation) => self.lose(generation),
+        }
+    }
+
+    async fn command(&mut self, command: Command) {
+        match command {
+            Command::Call(job) => {
+                let Job { id, request, news } = job;
+                match self.ensure().await {
+                    Ok(()) => {
+                        let link = self.link.as_ref().expect("a connection is made");
+                        let (connection, generation) = (link.connection.clone(), link.generation);
+                        let inbox = Rc::clone(&self.inbox);
+                        self.open.push(Box::pin(async move {
+                            let (reply, transport) = perform(&connection, &request).await;
+                            if transport {
+                                inbox.borrow_mut().push_back(Inbound::Lost(generation));
+                            }
+                            let _ = news.send(News::Reply(id, reply));
+                        }));
+                    }
+                    Err(message) => {
+                        let _ = news.send(News::Reply(id, Reply::error(DISCONNECTED, &message)));
+                    }
+                }
+            }
+            Command::Watch { id, watch, news } => {
+                self.news.insert(id, news.clone());
+                if let Err(message) = self.ensure().await {
+                    let _ = news.send(News::Unreachable { bus: self.bus as u64, message });
+                }
+                self.feed(Input::Watch(id, watch));
+            }
+            Command::Unwatch(id) => self.unwatch(id),
+        }
+    }
+
+    /// Ends the watch `id` in the protocol and forgets its news channel.
+    fn unwatch(&mut self, id: u64) {
+        self.news.remove(&id);
+        self.feed(Input::Unwatch(id));
+    }
+
+    /// Makes the connection of the bus if there is none. A new connection tells the protocol, which makes its matches and
+    /// its reads again.
+    async fn ensure(&mut self) -> Result<(), String> {
+        if self.link.is_some() {
+            return Ok(());
+        }
+        let connection = connect(self.bus).await?;
+        self.generations += 1;
+        let messages = MessageStream::from(&connection);
+        self.link = Some(Link { generation: self.generations, connection, messages });
+        self.feed(Input::Connected);
+        Ok(())
+    }
+
+    /// The connection of `generation` is lost, if it is still the one of the thread: the values are absent. A lost
+    /// connection of an earlier generation is no news.
+    fn lose(&mut self, generation: u64) {
+        if self.link.as_ref().is_some_and(|link| link.generation == generation) {
+            self.link = None;
+            self.feed(Input::Lost);
+        }
+    }
+
+    /// A signal of the bus: a message of a signal is handed to the protocol, the other messages are not for us.
+    fn message(&mut self, message: &Message) {
+        if message.message_type() != zbus::message::Type::Signal {
+            return;
+        }
+        let header = message.header();
+        let (Some(path), Some(interface), Some(member), Some(sender)) =
+            (header.path(), header.interface(), header.member(), header.sender())
+        else {
+            return;
+        };
+        let Ok(args) = values_of(message) else {
+            return;
+        };
+        let signal = Signal {
+            sender: sender.to_string(),
+            path: path.to_string(),
+            interface: interface.to_string(),
+            name: member.to_string(),
+            args,
+        };
+        self.feed(Input::Signal(signal));
+    }
+
+    /// Gives one input to the protocol and does what it asks.
+    fn feed(&mut self, input: Input) {
+        let outs = self.follow.step(input);
+        for out in outs {
+            match out {
+                Out::Send(call) => {
+                    let Some(link) = self.link.as_ref() else {
+                        continue;
+                    };
+                    let (connection, generation) = (link.connection.clone(), link.generation);
+                    let inbox = Rc::clone(&self.inbox);
+                    self.open.push(Box::pin(follow_send(connection, call, inbox, generation)));
+                }
+                Out::Emit(id, update) => {
+                    let delivered = self.news.get(&id).is_some_and(|news| news.send(News::Update(id, update)).is_ok());
+                    if !delivered {
+                        self.inbox.borrow_mut().push_back(Inbound::Unwatch(id));
+                    }
                 }
             }
         }
     }
 }
 
-/// Makes the call of `request` on `connection` and returns its reply: the values of the answer, or the error of the
-/// call. A connection that turns out to be lost is no longer `kept`.
-async fn perform(connection: &Connection, kept: &Kept, request: &Request) -> Reply {
+/// Makes the connection of `bus`: the session bus or the system bus, at its address (see `address`).
+async fn connect(bus: usize) -> Result<Connection, String> {
+    let name = if bus == 0 { "session" } else { "system" };
+    let address = address(bus)?;
+    zbus::connection::Builder::address(address.as_str())
+        .build()
+        .await
+        .map_err(|e| format!("cannot connect to the {name} bus at `{address}`: {e}"))
+}
+
+/// Makes the request of the protocol `call` and puts its answer in the inbox of the thread. A request whose connection is
+/// lost puts the loss there, for the generation it was sent on.
+async fn follow_send(connection: Connection, call: Call, inbox: Inbox, generation: u64) {
+    let result = match call {
+        Call::AddMatch(rule) => settle(call_bus(&connection, "AddMatch", &rule).await).map(|_| None),
+        Call::RemoveMatch(rule) => settle(call_bus(&connection, "RemoveMatch", &rule).await).map(|_| None),
+        Call::GetNameOwner { service, gen } => {
+            let reply = call_bus(&connection, "GetNameOwner", &service).await;
+            settle(reply).map(|message| {
+                let owner = message.and_then(|m| owner_of(&m));
+                Some(Answer::Owner { service, gen, owner })
+            })
+        }
+        Call::Get { watch, num, owner, path, interface, name } => {
+            let body = (interface.as_str(), name.as_str());
+            let reply =
+                connection.call_method(Some(owner.as_str()), path.as_str(), Some(PROPERTIES), "Get", &body).await;
+            settle(reply).map(|message| {
+                let value = message.and_then(|m| variant_of(&m));
+                Some(Answer::Property { watch, num, value })
+            })
+        }
+        Call::ListNames { watch, num } => {
+            let reply = call_bus(&connection, "ListNames", &()).await;
+            settle(reply).map(|message| {
+                let names = message.map(|m| names_of(&m)).unwrap_or_default();
+                Some(Answer::Names { watch, num, names })
+            })
+        }
+    };
+    match result {
+        Ok(Some(answer)) => inbox.borrow_mut().push_back(Inbound::Answer(answer)),
+        Ok(None) => {}
+        Err(_) => inbox.borrow_mut().push_back(Inbound::Lost(generation)),
+    }
+}
+
+/// A method call on the bus itself.
+async fn call_bus<B: Serialize + DynamicType>(
+    connection: &Connection,
+    member: &str,
+    body: &B,
+) -> zbus::Result<Message> {
+    connection.call_method(Some(BUS), BUS_PATH, Some(BUS), member, body).await
+}
+
+/// A reply, or the error of a call: a failure of the connection is an `Err`, any other failure is `Ok(None)`.
+fn settle(reply: zbus::Result<Message>) -> zbus::Result<Option<Message>> {
+    match reply {
+        Ok(message) => Ok(Some(message)),
+        Err(error) if is_transport(&error) => Err(error),
+        Err(_) => Ok(None),
+    }
+}
+
+/// The unique name that a `GetNameOwner` reply names, if there is one.
+fn owner_of(message: &Message) -> Option<String> {
+    match values_of(message).ok()?.into_iter().next() {
+        Some(Value::Str(owner)) if !owner.is_empty() => Some(owner),
+        _ => None,
+    }
+}
+
+/// The value that a `Get` reply holds: its variant, taken off.
+fn variant_of(message: &Message) -> Option<Value> {
+    match values_of(message).ok()?.into_iter().next() {
+        Some(Value::Variant(inner)) => Some(*inner),
+        _ => None,
+    }
+}
+
+/// The strings of a `ListNames` reply.
+fn names_of(message: &Message) -> Vec<String> {
+    match values_of(message).ok().and_then(|values| values.into_iter().next()) {
+        Some(Value::Array(_, items)) => {
+            items.into_iter().filter_map(|item| if let Value::Str(name) = item { Some(name) } else { None }).collect()
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// Makes the call of `request` and returns its reply, and whether the connection is lost by it: the values of the answer,
+/// or the error of the call. The body is written from the arguments.
+async fn perform(connection: &Connection, request: &Request) -> (Reply, bool) {
     let sent = if request.args.is_empty() {
         send(connection, request, &()).await
     } else {
@@ -123,31 +452,14 @@ async fn perform(connection: &Connection, kept: &Kept, request: &Request) -> Rep
     };
     match sent {
         Ok(message) => match values_of(&message) {
-            Ok(values) => Reply { name: String::new(), message: String::new(), values },
-            Err(why) => Reply::error(INCONSISTENT_MESSAGE, &format!("the answer is not well formed: {why}")),
+            Ok(values) => (Reply { name: String::new(), message: String::new(), values }, false),
+            Err(why) => (Reply::error(INCONSISTENT_MESSAGE, &format!("the answer is not well formed: {why}")), false),
         },
         Err(error) => {
-            if is_transport(&error) {
-                kept.borrow_mut().take();
-            }
-            error_reply(error)
+            let transport = is_transport(&error);
+            (error_reply(error), transport)
         }
     }
-}
-
-/// The connection of `bus`, which is made if none is `kept`.
-async fn connection(bus: usize, kept: &Kept) -> Result<Connection, String> {
-    if let Some(connection) = kept.borrow().clone() {
-        return Ok(connection);
-    }
-    let name = if bus == 0 { "session" } else { "system" };
-    let address = address(bus)?;
-    let connection = zbus::connection::Builder::address(address.as_str())
-        .build()
-        .await
-        .map_err(|e| format!("cannot connect to the {name} bus at `{address}`: {e}"))?;
-    *kept.borrow_mut() = Some(connection.clone());
-    Ok(connection)
 }
 
 /// The address of the bus: the session bus from `DBUS_SESSION_BUS_ADDRESS`, else `$XDG_RUNTIME_DIR/bus`; the system bus
