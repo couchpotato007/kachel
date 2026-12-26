@@ -8,6 +8,7 @@ use crate::dbus::{self, watch::Target, watch::Watched};
 use crate::event::{Action, DbusDraft, DbusHandler, ProcKind};
 use crate::follow::What;
 use crate::fs::UserDir;
+use crate::icons;
 use crate::interp::{show_nested_of, show_of, word_of, SessionState, ROOT_OWNER};
 use crate::picture::{Outcome, Waiting};
 use crate::shell::{Anchor, Change, Watcher};
@@ -16,7 +17,7 @@ use crate::words;
 use crate::{nodes, proc as process, EnumDef, FnId, Panic, Program, Ty};
 use kachel_diag::Span;
 use kachel_rt::{self as rt, Owned};
-use kachel_std::{DbusOp, FsOp, NiriOp, PictureOp, ProcOp, ShellOp, TimeOp};
+use kachel_std::{DbusOp, FsOp, IconsOp, NiriOp, PictureOp, ProcOp, ShellOp, TimeOp};
 use niri_ipc::{Action as NiriAction, WorkspaceReferenceArg};
 
 /// What a service needs from the evaluator that runs it (ADR 0049): the state of the session, the closures it calls, and
@@ -276,6 +277,24 @@ pub fn shell_op<H: ServiceHost>(
             h.state().sched.borrow_mut().ask_token(callback, span);
             Ok(words::owned_unit())
         }
+    }
+}
+
+/// The operations of `kachel/icons` (ADR 0106). Both are functions of their arguments and of the files that the lookup
+/// of the run finds; neither is a source nor an action, so neither is refused in a binding.
+pub fn icons_op(op: IconsOp, args: &[Owned]) -> Owned {
+    match op {
+        IconsOp::Find => {
+            let size = (args[3].words()[0] as i64).clamp(0, i64::from(u32::MAX)) as u32;
+            let scale = f64::from_bits(args[4].words()[0]);
+            let found = icons::find(text(&args[0]), text(&args[1]), text(&args[2]), size, scale);
+            let (ok, path) = match found {
+                Some(path) => (1u64, path.to_string_lossy().into_owned()),
+                None => (0, String::new()),
+            };
+            Owned::new(vec![ok, rt::str_new(&path)], rt::type_info(&Ty::Tuple(vec![Ty::Bool, Ty::Str])))
+        }
+        IconsOp::MaySettings => words::owned_bool(icons::may_read_settings()),
     }
 }
 

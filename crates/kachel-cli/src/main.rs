@@ -93,6 +93,8 @@ fn arguments(paths: &[&str], report: &mut Report) -> Vec<Arg> {
 
 /// Which system fonts a run looks at (M7-14): a headless run, a fake clock or a snapshot has `KACHEL_FONT_DIRS` only.
 fn font_policy(headless: bool, snapshot: bool, fakes: bool) -> Policy {
+    // The icons of a headless run come from `KACHEL_ICON_DIRS` only (ADR 0106), as its fonts do.
+    kachel_ir::set_icons_headless(headless || snapshot || fakes);
     if headless || snapshot || fakes {
         Policy::Headless
     } else {

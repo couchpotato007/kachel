@@ -1,0 +1,114 @@
+-- kachel/icons (#266, ADR 0106): the file of an icon by its name, by the freedesktop icon theme rules. The lookup is
+-- native (`kachel-ir/src/icons.rs`); the theme is that of the GTK settings of the user, which is read as it changes.
+
+import "std/array"
+import "std/fs"
+import "std/option"
+import "std/str"
+
+--- Icons by name: the file of an icon at a size, for example `find("firefox", 24, 1.0)`. Icons are looked up in the
+--- theme that the GTK settings of the user name (`gtk-4.0/settings.ini`, else `gtk-3.0/settings.ini`, in the config
+--- directory), else `hicolor`. A change of the settings reaches every call. A theme set with `set_theme` replaces that
+--- of the settings. The lookup reads the directories of the user and the system (freedesktop base directories), or
+--- `KACHEL_ICON_DIRS` when it is set. Installed icons are seen within five seconds (the directories are checked then,
+--- and not again before). A theme that is set only with `gsettings` is not seen: write `gtk-4.0/settings.ini`, or call
+--- `set_theme`.
+
+--- The settings of GTK 4 and GTK 3 of the user: `gtk-icon-theme-name` in `[Settings]`.
+let gtk4_file = "{fs.config_dir()}/gtk-4.0/settings.ini"
+let gtk3_file = "{fs.config_dir()}/gtk-3.0/settings.ini"
+
+--- The theme that is used when the settings name none, or none can be read: the standard theme of the freedesktop.
+let fallback_theme = "hicolor"
+
+--- The theme that `set_theme` chose; `""` for the theme of the settings.
+state chosen: string = ""
+
+--- The theme of the settings, read again when the settings file changes. A missing file is no error.
+derived from_settings: string =
+  if may_read_settings_raw() then
+    settings_theme(fs.watch(gtk4_file), fs.watch(gtk3_file))
+  else
+    fallback_theme
+  end
+
+--- The theme that is searched: the one that `set_theme` chose, else that of the settings.
+derived current: string = if chosen == "" then from_settings else chosen end
+
+--- The theme that is searched now. It is a source: read in a binding, it follows a change of the settings or of
+--- `set_theme`.
+pub fn theme(): string
+  current
+end
+
+--- An action: searches the icons in the theme `name` from now on; `""` goes back to the theme of the settings. Not
+--- allowed in a binding or `derived` value (E0510).
+pub fn set_theme(name: string): ()
+  chosen = name
+end
+
+--- The file of the icon `name` at `size` logical pixels on an output of scale `scale`, in the theme (see the package).
+--- `None` when the icon is not found: the program decides what to show. The name is a name in the theme, an absolute
+--- path, or a `file://` URL to an SVG or PNG file.
+pub fn find(name: string, size: int, scale: float): Option[string]
+  find_in("", name, size, scale)
+end
+
+--- As `find`, but the directory `dir` of the program is searched first: its themes, then its files. An empty `dir` is
+--- none.
+pub fn find_in(dir: string, name: string, size: int, scale: float): Option[string]
+  let (ok, path) = find_raw(dir, current, name, size, scale)
+  if ok then Some(path) else None end
+end
+
+--- The theme of the settings: `gtk-4.0` first, then `gtk-3.0`, then `hicolor`.
+fn settings_theme(gtk4: Result[string, string], gtk3: Result[string, string]): string
+  let name = option.or_else(from_file(gtk4), fn() from_file(gtk3) end)
+  option.unwrap_or(name, fallback_theme)
+end
+
+--- The theme named in a settings file that can be read.
+fn from_file(file: Result[string, string]): Option[string]
+  match file
+    Ok(text) => theme_in(text)
+    Err(_) => None
+  end
+end
+
+--- The theme named by `gtk-icon-theme-name` in the `[Settings]` section of the text, if there is one.
+fn theme_in(text: string): Option[string]
+  let lines = str.lines(text) |> array.map(str.trim)
+  let (_, name) = array.fold(lines, (false, None), scan)
+  name
+end
+
+--- One line of a settings file: whether `[Settings]` is open, and the theme found so far.
+fn scan(acc: (bool, Option[string]), line: string): (bool, Option[string])
+  let (in_settings, found) = acc
+  if line == "[Settings]" then
+    (true, found)
+  elseif str.starts_with(line, "[") then
+    (false, found)
+  elseif in_settings and option.is_none(found) then
+    (in_settings, setting(line))
+  else
+    (in_settings, found)
+  end
+end
+
+--- The theme of a `key = value` line that is `gtk-icon-theme-name`; quotes and spaces around the value are trimmed.
+fn setting(line: string): Option[string]
+  let parts = str.split(line, "=")
+  let head = array.first(parts) |> option.unwrap_or("") |> str.trim
+  if head == "gtk-icon-theme-name" then
+    name_of(array.drop(parts, 1) |> str.join("="))
+  else
+    None
+  end
+end
+
+--- The value without its quotes; an empty one is no theme.
+fn name_of(value: string): Option[string]
+  let name = value |> str.trim |> str.replace("\"", "") |> str.replace("'", "") |> str.trim
+  if name == "" then None else Some(name) end
+end
