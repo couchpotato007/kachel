@@ -1,0 +1,53 @@
+-- A click or a hover asks the compositor for an activation token (ADR 0103, point 5). Each asker writes the answer as text.
+-- Band 0: a click asks twice in one handler: two answers, in order. Band 1: `on_hover` asks when the pointer enters, which
+-- is no input, so it gets no token. Band 2: a click starts `time.after`, which asks: no input either, so no token.
+import "kachel/shell"
+import "std/time"
+
+fn show(t: Option[string]): string
+  match t
+    Some(s) => s
+    None => "none"
+  end
+end
+
+component Bar({output})
+  state first = "-"
+  state second = "-"
+  state hover = "-"
+  state later = "-"
+  Column { align = Stretch,
+    Row { height = 60px,
+      Box {
+        id = "asker", width = 300px, height = 40px, padding = 8px, paint = [Fill(#334155ff)],
+        on_click = fn()
+          shell.activation_token(fn(t) first = show(t) end)
+          shell.activation_token(fn(t) second = show(t) end)
+        end,
+        Text { id = "asker_label", text = "first {first} second {second}" },
+      },
+    },
+    Row { height = 60px,
+      Box {
+        id = "hover_box", width = 300px, height = 40px, padding = 8px, paint = [Fill(#334155ff)],
+        on_hover = fn(h)
+          if h then shell.activation_token(fn(t) hover = show(t) end) end
+        end,
+        Text { id = "hover_label", text = "hover {hover}" },
+      },
+    },
+    Row { height = 60px,
+      Box {
+        id = "later", width = 300px, height = 40px, padding = 8px, paint = [Fill(#334155ff)],
+        on_click = fn()
+          time.after(100ms, fn() shell.activation_token(fn(t) later = show(t) end) end)
+        end,
+        Text { id = "later_label", text = "later {later}" },
+      },
+    },
+  }
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 240px}, Bar {output = "HEADLESS-1"})
+end

@@ -5998,3 +5998,206 @@ fn a_paste_is_dropped_when_a_press_moved_the_focus_and_the_keys_go_to_the_new_fi
         assert_eq!(texts[1], "x", "the letter went into the field that has the focus");
     });
 }
+
+/// A backend that answers the activation token later (ADR 0103, point 3): each request gets the next number, and the
+/// test queues the `BackendEvent::Token` that answers it.
+struct Later {
+    inner: Headless,
+    queued: Rc<std::cell::RefCell<Vec<BackendEvent>>>,
+    asked: Rc<Cell<u64>>,
+}
+
+impl SurfaceBackend for Later {
+    fn open(&mut self, desc: &SurfaceDesc) -> Result<SurfaceId, String> {
+        self.inner.open(desc)
+    }
+
+    fn close(&mut self, id: SurfaceId) {
+        self.inner.close(id);
+    }
+
+    fn ready(&self, id: SurfaceId) -> Option<(f32, f32)> {
+        self.inner.ready(id)
+    }
+
+    fn present(&mut self, id: SurfaceId, list: &DrawList, fonts: &mut FontSystem) -> Result<bool, RenderError> {
+        self.inner.present(id, list, fonts)
+    }
+
+    fn take_events(&mut self) -> Vec<BackendEvent> {
+        std::mem::take(&mut self.queued.borrow_mut())
+    }
+
+    fn activation_token(&mut self) -> Token {
+        let number = self.asked.get();
+        self.asked.set(number + 1);
+        Token::Later(number)
+    }
+}
+
+/// A click asks for two tokens in one handler; the text shows the two answers (ADR 0103, point 2).
+const TOKEN_PROGRAM: &str = r#"import "kachel/shell"
+
+fn show(t: Option[string]): string
+  match t
+    Some(s) => s
+    None => "none"
+  end
+end
+
+component Bar({output})
+  state first = "-"
+  state second = "-"
+  Box { width = 200px, height = 60px,
+    on_click = fn()
+      shell.activation_token(fn(t) first = show(t) end)
+      shell.activation_token(fn(t) second = show(t) end)
+    end,
+    Text { text = "{first} {second}" },
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 60px}, Bar {output = o.name}) end)
+end
+"#;
+
+/// A hover asks for a token: outside an input handler there is none, and the backend is not asked (ADR 0103, point 2).
+const HOVER_TOKEN_PROGRAM: &str = r#"import "kachel/shell"
+
+fn show(t: Option[string]): string
+  match t
+    Some(s) => s
+    None => "none"
+  end
+end
+
+component Bar({output})
+  state hover = "-"
+  Box { width = 200px, height = 60px,
+    on_hover = fn(h)
+      if h then shell.activation_token(fn(t) hover = show(t) end) end
+    end,
+    Text { text = "{hover}" },
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 60px}, Bar {output = o.name}) end)
+end
+"#;
+
+/// A click whose handler panics: the panic ends the handler and nothing else (ADR 0009, ADR 0103, point 2).
+const PANIC_CLICK_PROGRAM: &str = r#"import "kachel/shell"
+
+component Bar({output})
+  state n = 0
+  Box { width = 200px, height = 60px,
+    on_click = fn()
+      n = 10 / n
+    end,
+    Text { text = "{n}" },
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 60px}, Bar {output = o.name}) end)
+end
+"#;
+
+/// Runs the one-bar program `source` on a shell whose backend answers tokens later, then calls `check` (ADR 0103).
+fn with_token_program(source: &str, backend: Later, check: impl FnOnce(&mut Shell<'_, '_, Later>)) {
+    static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!("kachel-token-{}-{n}", std::process::id()));
+    fs::create_dir_all(&dir).expect("a directory");
+    let file = dir.join("main.kl");
+    fs::write(&file, source).expect("the program is written");
+    with_program_on(std::slice::from_ref(&file), FAKE, backend, check);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// Lets the loop handle what is waiting: the events, the answers of the program, and the frames, a few times over.
+fn pump<B: SurfaceBackend>(shell: &mut Shell<'_, '_, B>) {
+    for _ in 0..4 {
+        shell.handle_input();
+        shell.tree.settle();
+        shell.frame();
+        let _ = shell.tree.runtime().step();
+    }
+}
+
+/// A press and a release at the centre of the root of the bar's first surface.
+fn click_root<B: SurfaceBackend>(shell: &mut Shell<'_, '_, B>) {
+    let id = shell.render.open[0].id;
+    let b = shell.render.open[0].view.root().expect("a frame").bounds;
+    let (x, y) = (b.x + b.w / 2.0, b.y + b.h / 2.0);
+    pointer_event(shell, id, PointerAction::Move, x, y);
+    pointer_event(shell, id, PointerAction::Down, x, y);
+    pointer_event(shell, id, PointerAction::Up, x, y);
+    pump(shell);
+}
+
+/// Two requests in one click reach the backend in order, and their answers come in the same order: the first request
+/// fills `first`, the second `second` (ADR 0103, point 2).
+#[test]
+fn two_token_requests_in_one_click_are_answered_in_order() {
+    let queued = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let asked = Rc::new(Cell::new(0));
+    let backend = Later { inner: Headless::default(), queued: Rc::clone(&queued), asked: Rc::clone(&asked) };
+    with_token_program(TOKEN_PROGRAM, backend, |shell| {
+        click_root(shell);
+        assert_eq!(asked.get(), 2, "the backend is asked once per request, in the click");
+        queued.borrow_mut().push(BackendEvent::Token { number: 0, token: Some("a".to_string()) });
+        queued.borrow_mut().push(BackendEvent::Token { number: 1, token: Some("b".to_string()) });
+        pump(shell);
+        let root = shell.render.open[0].view.root().expect("a frame");
+        assert!(texts(root).iter().any(|t| t == "a b"), "the first answer is first: {:?}", texts(root));
+    });
+}
+
+/// A hover asks outside an input handler: the answer is none at once, and the backend is never asked (ADR 0103, point
+/// 2).
+#[test]
+fn a_request_outside_an_input_handler_is_none_and_the_backend_is_not_asked() {
+    let queued = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let asked = Rc::new(Cell::new(0));
+    let backend = Later { inner: Headless::default(), queued: Rc::clone(&queued), asked: Rc::clone(&asked) };
+    with_token_program(HOVER_TOKEN_PROGRAM, backend, |shell| {
+        let id = shell.render.open[0].id;
+        let b = shell.render.open[0].view.root().expect("a frame").bounds;
+        pointer_event(shell, id, PointerAction::Move, b.x + b.w / 2.0, b.y + b.h / 2.0);
+        pump(shell);
+        assert_eq!(asked.get(), 0, "no input handler runs, so the backend is not asked");
+        let root = shell.render.open[0].view.root().expect("a frame");
+        assert!(texts(root).iter().any(|t| t == "none"), "the answer is none: {:?}", texts(root));
+    });
+}
+
+/// An answer for a request that the program does not wait for calls nothing and changes nothing (ADR 0103, point 2):
+/// the request of an earlier generation is such an answer after a reload.
+#[test]
+fn an_answer_that_no_request_waits_for_calls_nothing() {
+    let queued = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let asked = Rc::new(Cell::new(0));
+    let backend = Later { inner: Headless::default(), queued: Rc::clone(&queued), asked: Rc::clone(&asked) };
+    with_token_program(TOKEN_PROGRAM, backend, |shell| {
+        queued.borrow_mut().push(BackendEvent::Token { number: 42, token: Some("late".to_string()) });
+        pump(shell);
+        let root = shell.render.open[0].view.root().expect("a frame");
+        assert!(texts(root).iter().any(|t| t == "- -"), "no handler ran: {:?}", texts(root));
+    });
+}
+
+/// A panic in the click handler ends the handler, and the input flag is cleared with it (ADR 0103, point 2): a request
+/// that comes after it is not an input request.
+#[test]
+fn a_panic_in_the_click_handler_clears_the_input_flag() {
+    let queued = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let asked = Rc::new(Cell::new(0));
+    let backend = Later { inner: Headless::default(), queued: Rc::clone(&queued), asked: Rc::clone(&asked) };
+    with_token_program(PANIC_CLICK_PROGRAM, backend, |shell| {
+        click_root(shell);
+        assert!(!shell.tree.runtime().input_handler_runs(), "the flag is clear after the panic");
+    });
+}

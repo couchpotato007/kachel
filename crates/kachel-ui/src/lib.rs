@@ -18,7 +18,7 @@ use taffy::Position as TaffyPosition;
 
 pub use backend::{
     BackendEvent, Display, Headless, NoDisplay, Paste, PointerAction, PopupDesc, SurfaceBackend, SurfaceDesc,
-    SurfaceId, WindowDesc,
+    SurfaceId, Token, WindowDesc,
 };
 pub use inspect::{base64, default_socket, socket_dir, unbase64, Inspector};
 pub use link::{Render, RenderSettings};

@@ -135,6 +135,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
     /// A shell of `program` on `runtime`, shown by `render`. The runtime takes the surfaces of `shell.bar` from now on.
     pub fn on(runtime: &'s mut Runtime<'a>, program: &'a Program, render: Render<B>) -> Self {
         runtime.enable_surfaces();
+        runtime.enable_token_requests();
         let tree = Tree::new(runtime, program);
         tree.read_pictures_by_need();
         Shell {
@@ -583,18 +584,22 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         }
         let bars = std::mem::take(&mut self.changes);
         let untaken = std::mem::take(&mut self.untaken);
-        if self.commits > 0
-            && bars.is_empty()
-            && trees.is_empty()
-            && untaken.is_empty()
-            && self.handled == self.acknowledged
+        let asks = self.tree.runtime().take_unsent_tokens();
+        if self.commits == 0
+            || !bars.is_empty()
+            || !trees.is_empty()
+            || !untaken.is_empty()
+            || self.handled != self.acknowledged
         {
-            return;
+            self.commits += 1;
+            self.acknowledged = self.handled;
+            let (generation, number, handled) = (self.generation, self.commits, self.handled);
+            self.render.apply(ToRender::Commit(Commit { generation, number, handled, bars, trees, untaken }));
         }
-        self.commits += 1;
-        self.acknowledged = self.handled;
-        let (generation, number, handled) = (self.generation, self.commits, self.handled);
-        self.render.apply(ToRender::Commit(Commit { generation, number, handled, bars, trees, untaken }));
+        // The requests for a token go on after the commit, whether or not the turn changed a tree (ADR 0103, point 3).
+        for number in asks {
+            self.render.apply(ToRender::Token { number });
+        }
     }
 
     /// Handles the messages of the render side, in order.
@@ -633,6 +638,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
                 self.tree.runtime().request_frame(FRAME_MS, Rc::new(move || due.set(true)));
             }
             ToProgram::Answer(_) => unreachable!("an answer is taken by the question that asked for it"),
+            ToProgram::Token { number, token } => self.tree.runtime().token_answered(number, token),
         }
     }
 
@@ -672,6 +678,20 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
     pub(crate) fn deliver(&mut self, event: Event) -> Result<Delivered, Panic> {
         // The handlers of an event see everything that happened before it, and a node that is gone by now gets no event.
         self.settle_and_commit();
+        // An input handler (a click, a key, a drag, an edit or a submit) may ask for an activation token (ADR 0103,
+        // point 2). The flag is cleared on every way out, a panic included.
+        let input = matches!(
+            event.action,
+            Action::Click(_) | Action::Key { .. } | Action::Drag { .. } | Action::Edit { .. } | Action::Submit { .. }
+        );
+        self.tree.runtime().set_input(input);
+        let result = self.deliver_action(event);
+        self.tree.runtime().set_input(false);
+        result
+    }
+
+    /// The handlers of one event, as `deliver` runs them.
+    fn deliver_action(&mut self, event: Event) -> Result<Delivered, Panic> {
         let Event { number, bar, action } = event;
         self.handled = number;
         let mut delivered = Delivered::default();

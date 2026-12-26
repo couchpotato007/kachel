@@ -30,3 +30,9 @@ fn on_change(read: fn() -> a, f: fn(a) -> ()): ()
   start, and an equal value is no change. It lasts until the program ends, so call it in `main`. Not allowed in a binding or
   `derived` value (E0510).
 
+fn activation_token(f: fn(Option[string]) -> ()): ()
+  An action: asks the compositor for an activation token, which another program uses to bring its window to the front
+  (ADR 0103). `f` is called later as a handler with the token, or with None when there is none: outside a click, key,
+  drag, edit or submit, when the compositor does not support it, or when it gives an empty token. Each call gets one
+  answer, in order. Not allowed in a binding or `derived` value (E0510).
+
