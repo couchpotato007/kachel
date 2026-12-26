@@ -70,9 +70,8 @@ pub fn unwrap(value: Value): Value
   end
 end
 
---- The value of the entry of a dict with the string wanted `wanted`, as the dict holds it (a `Variant` around it
---- stays). The dict may be inside `Variant`s. `None` for anything that is not a dict, and for a wanted that the dict
---- does not have.
+--- The value of the entry with the string key `wanted` of a dict, without the `Variant`s around it. The dict may be
+--- inside `Variant`s. `None` for anything that is not a dict, and for a key that the dict does not have.
 pub fn get(value: Value, wanted: string): Option[Value]
   match unwrap(value)
     Dict(_, _, entries) => entry_of(entries, wanted, 0)
@@ -85,7 +84,7 @@ fn entry_of(entries: [(Value, Value)], wanted: string, i: int): Option[Value]
     None
   else
     let (k, v) = entries[i]
-    if is_key(k, wanted) then Some(v) else entry_of(entries, wanted, i + 1) end
+    if is_key(k, wanted) then Some(unwrap(v)) else entry_of(entries, wanted, i + 1) end
   end
 end
 

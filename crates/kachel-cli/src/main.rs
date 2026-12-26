@@ -11,7 +11,7 @@ use kachel_diag::{
     report_to_json, report_to_text, span_of, to_json_line, Diagnostic, Edit, Label, Pos, Report, Severity, Span,
 };
 use kachel_ir::{
-    lower, parse_fake_niri, run, Clock, Fake, FakeFs, FakeNiri, FnId, Panic, Program, Runtime, ServiceFakes,
+    lower, parse_fake_niri, run, Clock, Fake, FakeDbus, FakeFs, FakeNiri, FnId, Panic, Program, Runtime, ServiceFakes,
 };
 use kachel_sema::complete::Completion;
 use kachel_sema::query::{self, Definition, FileRef, Query, Reference, Symbol, TypeAt};
@@ -186,7 +186,17 @@ fn check(args: CheckArgs) -> ExitCode {
 /// surfaces of the shell offscreen (ADR 0030); `--snapshot DIR` writes them when the run ends.
 fn run_command(args: RunArgs) -> ExitCode {
     let RunArgs {
-        json, backend, headless, snapshot, inspect_socket, no_reload, fake: fake_args, fake_log, path, ..
+        json,
+        backend,
+        headless,
+        snapshot,
+        inspect_socket,
+        no_reload,
+        fake: fake_args,
+        fake_log,
+        real,
+        path,
+        ..
     } = args;
     let reload = !no_reload;
     let path = path.as_str();
@@ -241,6 +251,7 @@ fn run_command(args: RunArgs) -> ExitCode {
         fallback,
         fake_args,
         fake_log,
+        real,
         headless,
         snapshot: match (headless, snapshot) {
             (true, Some(dir)) => Snapshot::Dir(dir),
@@ -269,7 +280,7 @@ fn run_command(args: RunArgs) -> ExitCode {
         let main = program.main?;
         if backend == Backend::Both {
             if !program.components.is_empty() {
-                return Some(run_shell_both(&run.project, &run.fake_args, run.json));
+                return Some(run_shell_both(&run.project, &run.fake_args, &run.real, run.json));
             }
             if shell_flags {
                 let message = "`--backend=both` runs a program without a shell alone: `--headless`, `--snapshot` and `--fake` need a shell".to_string();
@@ -637,12 +648,12 @@ struct Side {
 /// own session and event loop: headless, with no inspector and no reload. The JIT goes first, so a construct it refuses
 /// (E0017) is reported before the interpreter runs anything. The runs are compared: stdout, stderr, exit code, then the
 /// snapshot files, which the caller writes only when the backends agree.
-fn run_shell_both(path: &str, fake_args: &[String], json: bool) -> RunEnd {
-    let jit = match shell_side(path, fake_args, json, Backend::Jit) {
+fn run_shell_both(path: &str, fake_args: &[String], real: &[String], json: bool) -> RunEnd {
+    let jit = match shell_side(path, fake_args, real, json, Backend::Jit) {
         Ok(side) => side,
         Err(end) => return end,
     };
-    let interp = match shell_side(path, fake_args, json, Backend::Interp) {
+    let interp = match shell_side(path, fake_args, real, json, Backend::Interp) {
         Ok(side) => side,
         Err(end) => return end,
     };
@@ -656,11 +667,12 @@ fn run_shell_both(path: &str, fake_args: &[String], json: bool) -> RunEnd {
 
 /// One backend's run of a shell program for `run_shell_both`. A run that does not end with a result of the program (a driver
 /// error such as E0017) is `Err` with that outcome, which is reported as it is.
-fn shell_side(path: &str, fake_args: &[String], json: bool, backend: Backend) -> Result<Side, RunEnd> {
+fn shell_side(path: &str, fake_args: &[String], real: &[String], json: bool, backend: Backend) -> Result<Side, RunEnd> {
     let run = ShellRun {
         fallback: false,
         fake_args: fake_args.to_vec(),
         fake_log: None,
+        real: real.to_vec(),
         headless: true,
         snapshot: Snapshot::Memory(RefCell::new(Vec::new())),
         inspect: None,
@@ -758,6 +770,8 @@ fn keep_panics(panics: Vec<Panic>, end: RunEnd) -> RunEnd {
 struct ShellRun {
     fake_args: Vec<String>,
     fake_log: Option<String>,
+    /// The services connected to the real ones (`--real`).
+    real: Vec<String>,
     headless: bool,
     snapshot: Snapshot,
     /// The socket of the inspector, and whether it was asked for with `--inspect-socket` (which holds the fake clock).
@@ -792,7 +806,7 @@ impl ShellRun {
 /// The fakes of a run: its clock (ADR 0025) and its fake niri service (ADR 0027). A headless run without niri has one
 /// output of its own (ADR 0030), unless `NIRI_SOCKET` names a real niri.
 fn fakes_of(run: &ShellRun) -> Result<Fakes, Box<Diagnostic>> {
-    let mut fakes = fake_options(&run.fake_args, run.fake_log.as_deref(), None)?;
+    let mut fakes = fake_options(&run.fake_args, &run.real, run.fake_log.as_deref(), None)?;
     if run.headless && fakes.services.niri.is_none() && std::env::var_os("NIRI_SOCKET").is_none() {
         fakes.services.niri = Some(headless_outputs());
     }
@@ -1123,14 +1137,23 @@ struct Fakes {
     services: ServiceFakes,
 }
 
-/// The fakes of the `--fake SERVICE=FILE` options, with `--fake-log FILE` (the actions of the fake niri and the answers
-/// of the activation tokens, ADR 0103) and `--advance MS` (the run ends MS after the start of the clock; without a
-/// `time` fake the clock starts at 0). A `time` file that cannot be read or parsed is E0009, a niri file is E0513; a
-/// service with no fake, a malformed option, or a log without a niri fake is E0010.
-fn fake_options(fakes: &[String], log: Option<&str>, advance: Option<i64>) -> Result<Fakes, Box<Diagnostic>> {
+/// The fakes of the `--fake SERVICE=FILE` options, with `--fake-log FILE` (the actions of the fake niri, the calls of
+/// the fake D-Bus, and the answers of the activation tokens, ADR 0103) and `--advance MS` (the run ends MS after the
+/// start of the clock; without a `time` fake the clock starts at 0). `--real SERVICE` connects a service to the real
+/// one: only `dbus` for now, which this build does not connect yet (ADR 0102, point 6). A `time` file that cannot be
+/// read or parsed is E0009; a niri or D-Bus file is E0513. A service with no fake, a malformed option, a log without a
+/// fake, and `--real dbus` with `--fake dbus=FILE` are E0010.
+fn fake_options(
+    fakes: &[String],
+    real: &[String],
+    log: Option<&str>,
+    advance: Option<i64>,
+) -> Result<Fakes, Box<Diagnostic>> {
     let mut clock = Clock::Real;
     let mut niri = None;
     let mut fs = None;
+    let mut dbus = None;
+    let mut dbus_file = None;
     for fake in fakes {
         let Some((service, file)) = fake.split_once('=') else {
             return Err(Box::new(driver_error("E0010", format!("`--fake` takes SERVICE=FILE, found `{fake}`"), fake)));
@@ -1151,6 +1174,15 @@ fn fake_options(fakes: &[String], log: Option<&str>, advance: Option<i64>) -> Re
                     .map_err(|message| Box::new(driver_error("E0513", message, file)))?;
                 niri = Some(FakeNiri { file: parsed, log: None, recorded: Vec::new() });
             }
+            "dbus" => {
+                let text = std::fs::read_to_string(file).map_err(|e| {
+                    Box::new(driver_error("E0513", format!("cannot read the fake D-Bus file: {e}"), file))
+                })?;
+                let parsed = kachel_ir::parse_fake_dbus(&text)
+                    .map_err(|message| Box::new(driver_error("E0513", message, file)))?;
+                dbus = Some(FakeDbus { file: parsed, log: None, recorded: Vec::new() });
+                dbus_file = Some(file);
+            }
             "fs" => {
                 let dir = PathBuf::from(file);
                 if !dir.is_dir() {
@@ -1168,15 +1200,32 @@ fn fake_options(fakes: &[String], log: Option<&str>, advance: Option<i64>) -> Re
             }
         }
     }
+    let mut real_dbus = false;
+    for service in real {
+        match service.as_str() {
+            "dbus" => real_dbus = true,
+            other => {
+                let message = format!("there is no real service `{other}`: `--real` takes `dbus`");
+                return Err(Box::new(driver_error("E0010", message, other)));
+            }
+        }
+    }
+    if let (true, Some(file)) = (real_dbus, dbus_file) {
+        let message = "`--real dbus` and `--fake dbus=FILE` cannot be given together".to_string();
+        return Err(Box::new(driver_error("E0010", message, file)));
+    }
     if let Some(log) = log {
-        if niri.is_none() && fs.is_none() {
-            let message = "`--fake-log` needs `--fake niri=FILE` or `--fake fs=DIR`".into();
+        if niri.is_none() && fs.is_none() && dbus.is_none() {
+            let message = "`--fake-log` needs `--fake niri=FILE`, `--fake fs=DIR` or `--fake dbus=FILE`".into();
             return Err(Box::new(driver_error("E0010", message, log)));
         }
         if let Some(fake) = &mut niri {
             fake.log = Some(PathBuf::from(log));
         }
         if let Some(fake) = &mut fs {
+            fake.log = Some(PathBuf::from(log));
+        }
+        if let Some(fake) = &mut dbus {
             fake.log = Some(PathBuf::from(log));
         }
     }
@@ -1186,7 +1235,7 @@ fn fake_options(fakes: &[String], log: Option<&str>, advance: Option<i64>) -> Re
             Clock::Real => Clock::Fake(Fake { start: 0, until: ms, zone: None }),
         };
     }
-    Ok(Fakes { clock, services: ServiceFakes { niri, fs } })
+    Ok(Fakes { clock, services: ServiceFakes { niri, fs, dbus, real_dbus } })
 }
 
 /// `kachel render PATH --component Name [--backend=jit|interp|both] [--props JSON] [--state PATH.NAME=JSON]... --size WxH
@@ -1217,6 +1266,7 @@ fn render_command(args: RenderArgs) -> ExitCode {
     let out = args.out;
     let fakes = args.fake;
     let fake_log = args.fake_log;
+    let real = args.real;
     let settle = args.settle;
     let path = args.path;
 
@@ -1255,6 +1305,7 @@ fn render_command(args: RenderArgs) -> ExitCode {
         background,
         fakes,
         fake_log,
+        real,
         advance,
         at,
         settle,
@@ -1284,6 +1335,8 @@ struct RenderRequest {
     background: [u8; 4],
     fakes: Vec<String>,
     fake_log: Option<String>,
+    /// The services connected to the real ones (`--real`).
+    real: Vec<String>,
     /// The fake clock's start is 0 and it stops at this time when given (`--advance`, `--at`, `--settle`).
     advance: Option<i64>,
     /// The time the frame is rendered at, after the start (`--at`, `--advance`).
@@ -1324,7 +1377,7 @@ fn component_entries(program: &Program) -> Vec<FnId> {
 
 /// The errors that stop a render before any backend runs: the fake options, the size, the component and the props.
 fn prepare(analysis: &Analysis, program: &Program, request: &RenderRequest) -> Result<(), Box<Diagnostic>> {
-    fake_options(&request.fakes, request.fake_log.as_deref(), request.advance)?;
+    fake_options(&request.fakes, &request.real, request.fake_log.as_deref(), request.advance)?;
     if request.size.0 == 0 || request.size.1 == 0 {
         let message = format!("`--size` needs two positive numbers, found {}x{}", request.size.0, request.size.1);
         return Err(Box::new(driver_error("E0010", message, &request.path)));
@@ -1476,7 +1529,7 @@ fn render_once(
         Ok(given) => given,
         Err(message) => return RenderOutcome::Driver(vec![driver_error("E0006", message, &request.path)]),
     };
-    let fakes = match fake_options(&request.fakes, request.fake_log.as_deref(), request.advance) {
+    let fakes = match fake_options(&request.fakes, &request.real, request.fake_log.as_deref(), request.advance) {
         Ok(fakes) => fakes,
         Err(diagnostic) => return RenderOutcome::Driver(vec![*diagnostic]),
     };

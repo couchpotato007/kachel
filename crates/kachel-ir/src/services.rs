@@ -372,28 +372,31 @@ pub fn dbus_op<H: ServiceHost>(
                 .iter()
                 .find(|def| def.package == "kachel/dbus" && def.name == "Value")
                 .expect("kachel/dbus declares Value when it is imported");
-            let args = dbus::value::read_array(&values, def);
+            let parsed = dbus::value::read_array(&values, def);
             let mut sched = h.state().sched.borrow_mut();
             let refused = if limit <= 0 {
                 Some(format!("the limit of a call is positive, found {limit} ms"))
             } else {
-                dbus::value::check_call(&service, &path, &interface, &method, &args).err()
+                match &parsed {
+                    Ok(args) => dbus::value::check_call(&service, &path, &interface, &method, args).err(),
+                    Err(why) => Some(why.clone()),
+                }
             };
             if let Some(why) = refused {
-                let reply = dbus::Reply::error(dbus::INVALID_ARGS, &why);
                 let id = sched.dbus.open(callback, span, def);
-                if let Some(answer) = sched.dbus.answer(id, reply) {
-                    sched.schedule(0, answer);
-                }
+                sched.dbus_answer(id, dbus::Reply::error(dbus::INVALID_ARGS, &why));
                 return Ok(words::owned_unit());
             }
+            let args = parsed.unwrap_or_default();
             let request = dbus::Request { bus, service, path, interface, method, args };
             let id = sched.dbus.open(callback, span, def);
             sched.schedule(limit, Action::DbusLimit { id });
-            if let Some(reply) = sched.dbus.send(id, &request) {
-                if let Some(answer) = sched.dbus.answer(id, reply) {
-                    sched.schedule(0, answer);
+            match sched.dbus.send(id, &request) {
+                dbus::Outcome::Now(reply) => sched.dbus_answer(id, reply),
+                dbus::Outcome::After(ms, reply) => {
+                    sched.schedule(ms, Action::DbusAnswer { id, reply });
                 }
+                dbus::Outcome::Later => {}
             }
             Ok(words::owned_unit())
         }

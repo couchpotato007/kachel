@@ -188,15 +188,16 @@ Corrected: write the time as RFC 3339, with a zone.
         code: "E0010",
         title: "no fake for the service, or a malformed --fake",
         explain: "\
-E0010: there is no fake for the service `dbus`
+E0010: there is no fake for the service `pipewire`
 
 `--fake SERVICE=FILE` gives the fake of a built-in service, which runs from a file instead of the real system
-(ADR 0025, ADR 0027). The fakes are `time`, `niri` and `fs` (ADR 0093), where `fs=DIR` names a directory that stands for
-`/`. The option must have the form SERVICE=FILE, and `--fake-log` needs `--fake niri=FILE` or `--fake fs=DIR`.
+(ADR 0025, ADR 0027). The fakes are `time`, `niri`, `fs` (ADR 0093), where `fs=DIR` names a directory that stands for
+`/`, and `dbus` (ADR 0102). The option must have the form SERVICE=FILE, and `--fake-log` needs `--fake niri=FILE`,
+`--fake fs=DIR` or `--fake dbus=FILE`.
 
-Wrong: `dbus` has no fake.
+Wrong: `pipewire` has no fake.
 
-    kachel run --fake dbus=state.json main.kl
+    kachel run --fake pipewire=state.json main.kl
 
 Corrected: give the fake clock.
 

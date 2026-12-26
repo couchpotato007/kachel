@@ -8,6 +8,7 @@ byte 255 uint64 9
 path /a/b signature as
 bool Some(true)
 double Some(1.5) not a double None
+entry int32 4 str song
 sent
 valid org.freedesktop.DBus.Error.Disconnected: no D-Bus connection: run with `--real dbus` or with `--fake dbus=FILE`
 first org.freedesktop.DBus.Error.Disconnected: no D-Bus connection: run with `--real dbus` or with `--fake dbus=FILE`
@@ -29,4 +30,7 @@ path name org.freedesktop.DBus.Error.InvalidArgs: `org/a` is not an object path
 interface org.freedesktop.DBus.Error.InvalidArgs: `Iface` is not an interface name
 method org.freedesktop.DBus.Error.InvalidArgs: `1Echo` is not a method name
 limit org.freedesktop.DBus.Error.InvalidArgs: the limit of a call is positive, found 0 ms
+variant 64 org.freedesktop.DBus.Error.Disconnected: no D-Bus connection: run with `--real dbus` or with `--fake dbus=FILE`
+variant 65 org.freedesktop.DBus.Error.InvalidArgs: argument 1: the value nests deeper than 64 levels
+variant 100000 org.freedesktop.DBus.Error.InvalidArgs: argument 1: the value nests deeper than 64 levels
 nested org.freedesktop.DBus.Error.Disconnected: no D-Bus connection: run with `--real dbus` or with `--fake dbus=FILE`

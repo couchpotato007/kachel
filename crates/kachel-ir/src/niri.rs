@@ -135,6 +135,10 @@ pub(crate) trait Backend {
     fn recorded(&self) -> Option<Vec<String>> {
         None
     }
+    /// Whether this backend is the fake (`--fake niri=FILE`).
+    fn is_fake(&self) -> bool {
+        false
+    }
     /// Records a line that is not an action, such as an answer to a request for an activation token (ADR 0103): the
     /// fake puts it in its log beside the actions. The socket records nothing.
     fn record_line(&self, _line: &str) {}
@@ -162,6 +166,10 @@ pub(crate) struct FakeBackend {
 impl Backend for FakeBackend {
     fn recorded(&self) -> Option<Vec<String>> {
         Some(self.recorded.borrow().clone())
+    }
+
+    fn is_fake(&self) -> bool {
+        true
     }
 
     fn record_line(&self, line: &str) {

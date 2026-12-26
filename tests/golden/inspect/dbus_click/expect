@@ -1,0 +1,5 @@
+# The answer of `Quick` is the text of its first value; the error of `Fail` is its name.
+step:quick_tree #quick_label props.text = "quick quick"
+step:fail_tree #fail_label props.text = "fail org.example.Error.Busy"
+# The log has one line per call, in order, with its arguments.
+step:log . . = [{"DbusCall":{"bus":"session","service":"org.example.A","path":"/org/example/A","interface":"org.example.Iface","method":"Quick","args":[]}},{"DbusCall":{"bus":"session","service":"org.example.A","path":"/org/example/A","interface":"org.example.Iface","method":"Fail","args":[]}}]

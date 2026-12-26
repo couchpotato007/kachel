@@ -25,6 +25,7 @@ use kachel_diag::Span;
 
 use kachel_std::NiriOp;
 
+use crate::dbus::FakeDbus;
 use crate::follow::{Follow, What};
 use crate::fs::{FakeFs, Files};
 use crate::interp::{shorten_overflow, Evaluator, Machine, Panic, Session, SessionState, ROOT_OWNER};
@@ -102,6 +103,9 @@ pub(crate) enum Action {
     Reply { callback: Owned, args: Vec<Owned>, span: Span },
     /// The limit of the open call `id` of `kachel/dbus` has passed: it is answered `NoReply`, unless it was answered already.
     DbusLimit { id: u64 },
+    /// The answer of the open call `id` of `kachel/dbus` comes now: a fake's `after_ms` (ADR 0102, point 4). A late
+    /// one, after the limit, calls nothing.
+    DbusAnswer { id: u64, reply: crate::dbus::Reply },
     /// The files that the sources of `std/fs` follow may have changed (ADR 0093). It is not a timer.
     Files,
     /// A `lines` source whose process exited waits for its backoff, then starts the process again (SPEC 9.3).
@@ -226,6 +230,8 @@ pub(crate) struct Sched {
     next_niri_callback: u64,
     /// The open calls of `kachel/dbus` (ADR 0102): each is answered once, by its answer or by its limit.
     pub(crate) dbus: crate::dbus::Calls,
+    /// Whether `--real dbus` was given: the calls then go to the real bus, which this build does not have yet.
+    real_dbus: bool,
     /// The channel the worker threads of niri post their answers to.
     pub(crate) reply: Sender<Answer>,
     /// Whether a connected niri and followed files keep the loop waiting, as a running child does (`kachel run`, not `render
@@ -313,6 +319,7 @@ impl Sched {
             niri_callbacks: BTreeMap::new(),
             next_niri_callback: 0,
             dbus: crate::dbus::Calls::new(Box::new(crate::dbus::NoBus)),
+            real_dbus: false,
             reply,
             keep_sources: false,
             inspector: false,
@@ -448,14 +455,21 @@ impl Sched {
         }
     }
 
-    /// Schedules the callback of a request with the token, or "" for none, and logs the answer as a line of the niri
-    /// fake's log, next to its actions (ADR 0027).
+    /// Records a line beside the calls of the fakes: in the niri fake's log when niri is faked, else in the D-Bus
+    /// fake's (ADR 0027, ADR 0102), so that the log of `--fake-log` keeps the lines in order.
+    fn record_fake_line(&self, line: &str) {
+        match &self.niri_backend {
+            Some(backend) if backend.is_fake() => backend.record_line(line),
+            _ => self.dbus.record_line(line),
+        }
+    }
+
+    /// Schedules the callback of a request with the token, or "" for none, and logs the answer as a line of the fakes'
+    /// log, next to their calls (ADR 0027).
     fn answer_token(&mut self, callback: Owned, span: Span, token: Option<String>) {
         let token = token.filter(|token| !token.is_empty());
         let line = serde_json::json!({"ActivationToken": {"token": token}}).to_string();
-        if let Some(backend) = &self.niri_backend {
-            backend.record_line(&line);
-        }
+        self.record_fake_line(&line);
         let value = Owned::new(vec![str_new(token.as_deref().unwrap_or(""))], type_info(&Ty::Str));
         self.schedule(0, Action::Answer { callback, value, span });
     }
@@ -507,6 +521,16 @@ impl Sched {
     pub(crate) fn debounce(&mut self, name: &'static str, delay: i64, callback: Rc<dyn Fn()>) {
         self.cancel_where(|action| matches!(action, Action::Host { name: n, .. } if *n == name));
         self.schedule(delay, Action::Host { name, callback });
+    }
+
+    /// Answers the open call `id` of `kachel/dbus` with `reply`: its callback is scheduled now, and its limit ends with
+    /// it, so that a run whose calls are answered does not wait for the limits (ADR 0102, point 3). A call that is not
+    /// open (answered, or past its limit) is not answered again.
+    pub(crate) fn dbus_answer(&mut self, id: u64, reply: crate::dbus::Reply) {
+        if let Some(answer) = self.dbus.answer(id, reply) {
+            self.cancel_where(|action| matches!(action, Action::DbusLimit { id: limit } if *limit == id));
+            self.schedule(0, answer);
+        }
     }
 
     /// Cancels the timers whose action `matches`. A cancelled timer is never handled.
@@ -737,11 +761,14 @@ impl DetachedSession {
 pub struct ServiceFakes {
     pub niri: Option<FakeNiri>,
     pub fs: Option<FakeFs>,
+    pub dbus: Option<FakeDbus>,
+    /// `--real dbus`: the calls go to the real bus (ADR 0102, point 6).
+    pub real_dbus: bool,
 }
 
 impl From<Option<FakeNiri>> for ServiceFakes {
     fn from(niri: Option<FakeNiri>) -> ServiceFakes {
-        ServiceFakes { niri, fs: None }
+        ServiceFakes { niri, ..ServiceFakes::default() }
     }
 }
 
@@ -798,6 +825,13 @@ impl<'a> Runtime<'a> {
         sched.files = Files::new(fakes.fs);
         let (niri, scripted, backend) = Niri::new(fakes.niri);
         sched.niri = niri;
+        let dbus: Box<dyn crate::dbus::Backend> = match (fakes.dbus, fakes.real_dbus) {
+            (Some(fake), _) => Box::new(crate::dbus::FakeBus::new(fake)),
+            (None, true) => Box::new(crate::dbus::NotConnected),
+            (None, false) => Box::new(crate::dbus::NoBus),
+        };
+        sched.dbus = crate::dbus::Calls::new(dbus);
+        sched.real_dbus = fakes.real_dbus;
         sched.niri_backend = Some(backend);
         for event in scripted {
             sched.schedule_scripted(event);
@@ -1025,7 +1059,8 @@ impl<'a> Runtime<'a> {
             let events = waiting.into_iter().map(|(_, scripted)| scripted).collect();
             FakeNiri { file: sched.niri.as_file(events), log, recorded }
         });
-        (clock, ServiceFakes { niri, fs: sched.files.fake().cloned() })
+        let dbus = sched.dbus.fake_parts();
+        (clock, ServiceFakes { niri, fs: sched.files.fake().cloned(), dbus, real_dbus: sched.real_dbus })
     }
 
     /// The actions that the fake of `service` recorded so far, as JSON lines (`fake.log`, ADR 0031). None for a service
@@ -1035,6 +1070,7 @@ impl<'a> Runtime<'a> {
         match service {
             "niri" => sched.niri_backend.as_ref()?.recorded(),
             "fs" => Some(sched.files.fake()?.recorded.clone()),
+            "dbus" => sched.dbus.fake_log(),
             _ => None,
         }
     }
@@ -1253,6 +1289,7 @@ impl<'a> Runtime<'a> {
                         self.sched.borrow_mut().panics.push(panic);
                     }
                 }
+                Action::DbusAnswer { id, reply } => self.sched.borrow_mut().dbus_answer(id, reply),
                 Action::DbusLimit { id } => {
                     let reply =
                         crate::dbus::Reply::error(crate::dbus::NO_REPLY, "the call did not answer within its limit");

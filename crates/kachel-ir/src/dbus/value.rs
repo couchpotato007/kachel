@@ -11,7 +11,7 @@ use kachel_sema::Ty;
 /// A value of D-Bus, as the program makes it. Integers are Kachel's `int` (64 bits): an integer that does not fit its
 /// D-Bus type is refused when it is checked, not when it is made. `Array` and `Dict` carry the signatures of their
 /// elements, and `Bytes` is `ay` and never an `Array`. A received descriptor is `Fd(0)`: the number means nothing.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum Value {
     Bool(bool),
     Byte(i64),
@@ -26,7 +26,7 @@ pub enum Value {
     Path(String),
     Signature(String),
     Array(String, Vec<Value>),
-    Bytes(Vec<u8>),
+    Bytes(#[serde(with = "base64")] Vec<u8>),
     Dict(String, String, Vec<(Value, Value)>),
     Struct(Vec<Value>),
     Variant(Box<Value>),
@@ -43,9 +43,18 @@ fn part(ty: &Ty) -> Part {
     (ty.clone(), type_info(ty).layout().ptrs().to_vec())
 }
 
+/// The message of a value that nests deeper than `MAX_CONTAINERS` containers (arrays, dicts, structs and variants).
+const TOO_DEEP: &str = "the value nests deeper than 64 levels";
+
 /// The value of the words `owned`, which have the type `dbus.Value` declared by `def`. The variant is read by its name
-/// in the declaration, never by a fixed tag.
-pub fn read(owned: &Owned, def: &EnumDef) -> Value {
+/// in the declaration, never by a fixed tag. A value nested deeper than 64 containers is refused: the read stops there,
+/// so a program's deep value cannot overflow the stack (ADR 0102, point 4).
+pub fn read(owned: &Owned, def: &EnumDef) -> Result<Value, String> {
+    read_at(owned, def, 0)
+}
+
+/// `read` of a value with `depth` containers around it.
+fn read_at(owned: &Owned, def: &EnumDef, depth: u32) -> Result<Value, String> {
     let name = def.variants[owned.tag() as usize].0.as_str();
     let payload = owned.payload();
     let word = |i: usize| payload[i].words()[0];
@@ -53,8 +62,15 @@ pub fn read(owned: &Owned, def: &EnumDef) -> Value {
         // SAFETY: the word is a live string object that `payload[i]` keeps alive while this closure runs.
         unsafe { str_get(word(i)) }.to_string()
     };
-    let items = |i: usize| payload[i].elements().iter().map(|v| read(v, def)).collect::<Vec<Value>>();
-    match name {
+    let container = matches!(name, "Array" | "Dict" | "Struct" | "Variant");
+    if container && depth >= MAX_CONTAINERS {
+        return Err(TOO_DEEP.to_string());
+    }
+    let inner = depth + 1;
+    let items = |i: usize| -> Result<Vec<Value>, String> {
+        payload[i].elements().iter().map(|v| read_at(v, def, inner)).collect()
+    };
+    Ok(match name {
         "Bool" => Value::Bool(word(0) != 0),
         "Byte" => Value::Byte(word(0) as i64),
         "Int16" => Value::Int16(word(0) as i64),
@@ -67,24 +83,23 @@ pub fn read(owned: &Owned, def: &EnumDef) -> Value {
         "Str" => Value::Str(text(0)),
         "Path" => Value::Path(text(0)),
         "Signature" => Value::Signature(text(0)),
-        "Array" => Value::Array(text(0), items(1)),
+        "Array" => Value::Array(text(0), items(1)?),
         "Bytes" => {
             // SAFETY: the word is a live bytes object that `payload[0]` keeps alive while the copy is made.
             Value::Bytes(unsafe { bytes_get(word(0)) }.to_vec())
         }
         "Dict" => {
-            let entries = payload[2]
-                .elements()
-                .iter()
-                .map(|entry| (read(&entry.item(0), def), read(&entry.item(1), def)))
-                .collect();
+            let mut entries = Vec::new();
+            for entry in payload[2].elements() {
+                entries.push((read_at(&entry.item(0), def, inner)?, read_at(&entry.item(1), def, inner)?));
+            }
             Value::Dict(text(0), text(1), entries)
         }
-        "Struct" => Value::Struct(items(0)),
-        "Variant" => Value::Variant(Box::new(read(&payload[0], def))),
+        "Struct" => Value::Struct(items(0)?),
+        "Variant" => Value::Variant(Box::new(read_at(&payload[0], def, inner)?)),
         "Fd" => Value::Fd(word(0) as i64),
         other => panic!("kachel-ir: dbus.Value has no variant `{other}`"),
-    }
+    })
 }
 
 /// The words of `value` as a `dbus.Value` declared by `def` (an answer of a call, or a value the tests make).
@@ -142,9 +157,15 @@ pub fn array(values: &[Value], def: &EnumDef) -> Owned {
     Owned::new(vec![array_of(&ty, words)], type_info(&Ty::Array(Box::new(ty))))
 }
 
-/// The values of the `[Value]` `owned`, which has the array type of `def`'s enum.
-pub fn read_array(owned: &Owned, def: &EnumDef) -> Vec<Value> {
-    owned.elements().iter().map(|element| read(element, def)).collect()
+/// The `[Value]` `owned`, which has the array type of `def`'s enum. A value that cannot be read is the error of its
+/// argument.
+pub fn read_array(owned: &Owned, def: &EnumDef) -> Result<Vec<Value>, String> {
+    owned
+        .elements()
+        .iter()
+        .enumerate()
+        .map(|(i, element)| read(element, def).map_err(|why| format!("argument {}: {why}", i + 1)))
+        .collect()
 }
 
 /// An array of `elem` with the words of its elements.
@@ -163,8 +184,20 @@ const MAX_CONTAINERS: u32 = 64;
 
 /// The D-Bus signature of `value`, or why it cannot be sent: an integer that does not fit its type, a string with a NUL
 /// byte, a broken object path or signature, an element that does not match its array's or dict's signature, an empty
-/// struct, or a descriptor. The nesting is checked on the whole signature by `check_call`.
+/// struct, or a descriptor. The nesting is checked on the whole signature by `check_call`; a value nested deeper than
+/// 64 containers is refused here, before its parts are looked at.
 pub fn signature_of(value: &Value) -> Result<String, String> {
+    sig_at(value, 0, false)
+}
+
+/// The signature of `value` with `depth` containers around it. `received` allows a descriptor (an answer carries one),
+/// so that an answer is checked with `received` set; a call's arguments are checked without it.
+fn sig_at(value: &Value, depth: u32, received: bool) -> Result<String, String> {
+    let container = matches!(value, Value::Array(..) | Value::Dict(..) | Value::Struct(_) | Value::Variant(_));
+    if container && depth >= MAX_CONTAINERS {
+        return Err(TOO_DEEP.to_string());
+    }
+    let inner = depth + 1;
     Ok(match value {
         Value::Bool(_) => "b".to_string(),
         Value::Byte(n) => {
@@ -211,7 +244,7 @@ pub fn signature_of(value: &Value) -> Result<String, String> {
             }
             check_element(sig)?;
             for (i, item) in items.iter().enumerate() {
-                let found = signature_of(item).map_err(|why| format!("element {}: {why}", i + 1))?;
+                let found = sig_at(item, inner, received).map_err(|why| format!("element {}: {why}", i + 1))?;
                 if found != *sig {
                     return Err(format!(
                         "element {} has the signature `{found}`, not `{sig}` as the array says",
@@ -228,8 +261,8 @@ pub fn signature_of(value: &Value) -> Result<String, String> {
             }
             check_element(val)?;
             for (i, (k, v)) in entries.iter().enumerate() {
-                let found_key = signature_of(k).map_err(|why| format!("entry {}: {why}", i + 1))?;
-                let found_val = signature_of(v).map_err(|why| format!("entry {}: {why}", i + 1))?;
+                let found_key = sig_at(k, inner, received).map_err(|why| format!("entry {}: {why}", i + 1))?;
+                let found_val = sig_at(v, inner, received).map_err(|why| format!("entry {}: {why}", i + 1))?;
                 if found_key != *key || found_val != *val {
                     return Err(format!(
                         "entry {} has the signature `{found_key}{found_val}`, not `{key}{val}` as the dict says",
@@ -245,17 +278,30 @@ pub fn signature_of(value: &Value) -> Result<String, String> {
             }
             let mut sig = String::from("(");
             for (i, item) in items.iter().enumerate() {
-                sig += &signature_of(item).map_err(|why| format!("field {}: {why}", i + 1))?;
+                sig += &sig_at(item, inner, received).map_err(|why| format!("field {}: {why}", i + 1))?;
             }
             sig.push(')');
             sig
         }
-        Value::Variant(inner) => {
-            signature_of(inner)?;
+        Value::Variant(content) => {
+            // The content is one complete type of its own: its length and nesting are checked as a signature.
+            let sig = sig_at(content, inner, received)?;
+            check_signature(&sig).map_err(|why| format!("the variant holds {why}"))?;
             "v".to_string()
         }
+        Value::Fd(_) if received => "h".to_string(),
         Value::Fd(_) => return Err("a file descriptor cannot be sent".to_string()),
     })
+}
+
+/// The check of the values of an answer (ADR 0102, point 4): they make one well-formed signature within the nesting. A
+/// service that answers otherwise is an error of the call, not a panic.
+pub fn answer_check(values: &[Value]) -> Result<(), String> {
+    let mut sig = String::new();
+    for (i, value) in values.iter().enumerate() {
+        sig += &sig_at(value, 0, true).map_err(|why| format!("value {}: {why}", i + 1))?;
+    }
+    check_signature(&sig).map_err(|why| format!("the values: {why}"))
 }
 
 /// The check of the whole call: the object's names, and every argument (the signature of all of them is one signature,
@@ -448,6 +494,75 @@ fn is_dotted(name: &str, bus: bool) -> bool {
 
 fn is_name_byte(b: u8) -> bool {
     b.is_ascii_alphanumeric() || b == b'_' || b == b'-'
+}
+
+/// The bytes of a `Bytes` value in JSON: standard base64 with padding, as the fake file and `--fake-log` write them.
+mod base64 {
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+    pub fn serialize<S: Serializer>(bytes: &[u8], serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&encode(bytes))
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<u8>, D::Error> {
+        let text = String::deserialize(deserializer)?;
+        decode(&text).map_err(serde::de::Error::custom)
+    }
+
+    /// The base64 text of `bytes`.
+    pub fn encode(bytes: &[u8]) -> String {
+        let mut out = String::new();
+        for chunk in bytes.chunks(3) {
+            let at = |i: usize| chunk.get(i).copied().unwrap_or(0) as u32;
+            let n = at(0) << 16 | at(1) << 8 | at(2);
+            for i in 0..4 {
+                if i <= chunk.len() {
+                    out.push(ALPHABET[((n >> (18 - 6 * i)) & 63) as usize] as char);
+                } else {
+                    out.push('=');
+                }
+            }
+        }
+        out
+    }
+
+    /// The bytes of the base64 `text`; padding only ends the text.
+    pub fn decode(text: &str) -> Result<Vec<u8>, String> {
+        let not_base64 = || format!("the bytes are not base64: `{text}`");
+        let bytes = text.as_bytes();
+        if bytes.len() % 4 != 0 {
+            return Err(not_base64());
+        }
+        let mut out = Vec::new();
+        for (i, quad) in bytes.chunks(4).enumerate() {
+            let last = (i + 1) * 4 == bytes.len();
+            let mut n = 0u32;
+            let mut pad = 0;
+            for (j, &c) in quad.iter().enumerate() {
+                let v = if c == b'=' {
+                    if !last || j < 2 {
+                        return Err(not_base64());
+                    }
+                    pad += 1;
+                    0
+                } else {
+                    value_of(c).ok_or_else(not_base64)?
+                };
+                n = n << 6 | v;
+            }
+            if quad[4 - pad..].iter().any(|&c| c != b'=') {
+                return Err(not_base64());
+            }
+            out.extend_from_slice(&n.to_be_bytes()[1..1 + 3 - pad]);
+        }
+        Ok(out)
+    }
+
+    fn value_of(c: u8) -> Option<u32> {
+        ALPHABET.iter().position(|&a| a == c).map(|p| p as u32)
+    }
 }
 
 #[cfg(test)]
@@ -689,7 +804,7 @@ mod tests {
         let def = installed();
         for value in samples() {
             let owned = build(&value, &def);
-            assert_eq!(read(&owned, &def), value, "the value {value:?} comes back as it went");
+            assert_eq!(read(&owned, &def).expect("it reads"), value, "the value {value:?} comes back as it went");
         }
     }
 
@@ -697,15 +812,88 @@ mod tests {
     fn an_empty_array_keeps_its_element_type_in_the_words() {
         let def = installed();
         let owned = build(&Value::Array(s("s"), Vec::new()), &def);
-        assert_eq!(read(&owned, &def), Value::Array(s("s"), Vec::new()));
+        assert_eq!(read(&owned, &def).expect("it reads"), Value::Array(s("s"), Vec::new()));
         let dict = build(&Value::Dict(s("s"), s("i"), Vec::new()), &def);
-        assert_eq!(read(&dict, &def), Value::Dict(s("s"), s("i"), Vec::new()));
+        assert_eq!(read(&dict, &def).expect("it reads"), Value::Dict(s("s"), s("i"), Vec::new()));
     }
 
     #[test]
     fn a_received_uint64_above_the_largest_int_is_the_largest_int() {
         // The saturating rule is in the backend's answers; a program's `UInt64` is an `int` and round-trips as it is.
         let def = installed();
-        assert_eq!(read(&build(&Value::UInt64(i64::MAX), &def), &def), Value::UInt64(i64::MAX));
+        assert_eq!(read(&build(&Value::UInt64(i64::MAX), &def), &def).expect("it reads"), Value::UInt64(i64::MAX));
+    }
+
+    /// A `Variant` nested `n` times around an `Int32`: `n` containers in all.
+    fn variants(n: usize) -> Value {
+        let mut value = Value::Int32(1);
+        for _ in 0..n {
+            value = Value::Variant(Box::new(value));
+        }
+        value
+    }
+
+    #[test]
+    fn a_value_reads_at_most_64_containers_deep() {
+        let def = installed();
+        let ok = build(&variants(64), &def);
+        assert_eq!(read(&ok, &def).expect("64 containers are read"), variants(64));
+        let deep = build(&variants(65), &def);
+        assert_eq!(read(&deep, &def).expect_err("65 containers are refused"), "the value nests deeper than 64 levels");
+    }
+
+    #[test]
+    fn a_value_is_refused_as_a_signature_at_65_containers() {
+        assert!(signature_of(&variants(64)).is_ok());
+        assert!(signature_of(&variants(65)).unwrap_err().contains("64 levels"));
+    }
+
+    #[test]
+    fn the_content_of_a_variant_is_checked_as_a_signature() {
+        // 33 structs in a variant: the content's signature nests 33 structs, which D-Bus does not allow.
+        let mut content = Value::Int32(1);
+        for _ in 0..33 {
+            content = Value::Struct(vec![content]);
+        }
+        let why = signature_of(&Value::Variant(Box::new(content))).unwrap_err();
+        assert!(why.contains("nest too deep"), "{why}");
+    }
+
+    #[test]
+    fn bytes_are_base64_with_padding_in_json() {
+        for (plain, text) in [
+            ("", ""),
+            ("f", "Zg=="),
+            ("fo", "Zm8="),
+            ("foo", "Zm9v"),
+            ("foob", "Zm9vYg=="),
+            ("fooba", "Zm9vYmE="),
+            ("foobar", "Zm9vYmFy"),
+        ] {
+            assert_eq!(base64::encode(plain.as_bytes()), text);
+            assert_eq!(base64::decode(text).expect("valid base64"), plain.as_bytes());
+        }
+        assert!(base64::decode("Zg=").is_err());
+        assert!(base64::decode("Z===").is_err());
+        assert!(base64::decode("Zm=v").is_err());
+        assert!(base64::decode("Zm9!").is_err());
+    }
+
+    #[test]
+    fn a_value_reads_from_json_as_the_fake_file_writes_it() {
+        let text = r#"{"Dict": ["s", "v", [[{"Str": "k"}, {"Variant": {"Int32": 1}}]]]}"#;
+        let value: Value = serde_json::from_str(text).expect("the value is read");
+        let entry = (Value::Str(s("k")), Value::Variant(Box::new(Value::Int32(1))));
+        assert_eq!(value, Value::Dict(s("s"), s("v"), vec![entry]));
+        assert_eq!(serde_json::to_string(&value).expect("it is written"), text.replace(' ', ""));
+        let bytes: Value = serde_json::from_str(r#"{"Bytes": "AP8H"}"#).expect("the bytes are read");
+        assert_eq!(bytes, Value::Bytes(vec![0, 255, 7]));
+    }
+
+    #[test]
+    fn an_answer_is_checked_as_a_whole_and_may_carry_a_descriptor() {
+        assert!(answer_check(&[Value::Int32(1), Value::Fd(0)]).is_ok());
+        assert!(answer_check(&[Value::Array(s("i"), vec![Value::Str(s("x"))])]).unwrap_err().contains("element 1"));
+        assert!(answer_check(&[variants(65)]).unwrap_err().contains("64 levels"));
     }
 }

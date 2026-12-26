@@ -1,0 +1,49 @@
+-- A click on a button calls the fake D-Bus (ADR 0102, part B2): the answer comes as a handler, and the label shows it.
+-- The first button gets the answer of `Quick`, the second the error of `Fail`. The fake log has both calls, in order.
+import "kachel/shell"
+import "kachel/dbus"
+
+fn text_of(t: Option[string]): string
+  match t
+    Some(s) => s
+    None => "none"
+  end
+end
+
+fn show(r: Result[[dbus.Value], dbus.Error]): string
+  match r
+    Ok(values) => text_of(dbus.as_string(values[0]))
+    Err(error) => error.name
+  end
+end
+
+component Bar({output})
+  state quick = "-"
+  state fail = "-"
+  Column { align = Stretch,
+    Row { height = 60px,
+      Box {
+        id = "quick_box", width = 300px, height = 40px, padding = 8px, paint = [Fill(#334155ff)],
+        on_click = fn()
+          dbus.call({bus = dbus.Session, service = "org.example.A", path = "/org/example/A", interface = "org.example.Iface"},
+            "Quick", [], fn(r) quick = show(r) end)
+        end,
+        Text { id = "quick_label", text = "quick {quick}" },
+      },
+    },
+    Row { height = 60px,
+      Box {
+        id = "fail_box", width = 300px, height = 40px, padding = 8px, paint = [Fill(#334155ff)],
+        on_click = fn()
+          dbus.call({bus = dbus.Session, service = "org.example.A", path = "/org/example/A", interface = "org.example.Iface"},
+            "Fail", [], fn(r) fail = show(r) end)
+        end,
+        Text { id = "fail_label", text = "fail {fail}" },
+      },
+    },
+  }
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 240px}, Bar {output = "HEADLESS-1"})
+end

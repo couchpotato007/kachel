@@ -44,6 +44,20 @@ fn show(label: string, result: Result[[dbus.Value], dbus.Error])
   end
 end
 
+fn entry_kind(value: Option[dbus.Value]): string
+  match value
+    Some(dbus.Int32(n)) => "int32 {n}"
+    Some(dbus.Str(s)) => "str {s}"
+    Some(other) => "other"
+    None => "none"
+  end
+end
+
+-- A `Variant` nested `n` times around `v`: each one is a container of the value.
+fn nested(n: int, v: dbus.Value): dbus.Value
+  if n == 0 then v else nested(n - 1, dbus.Variant(v)) end
+end
+
 pub fn main()
   -- Values that the program makes, read back: each kind through the accessor of its type.
   let song = dbus.Dict("s", "v", [(dbus.Str("title"), dbus.Variant(dbus.Str("song"))), (dbus.Str("count"), dbus.Variant(dbus.Int32(4)))])
@@ -90,5 +104,12 @@ pub fn main()
   dbus.call(target, "1Echo", [], fn(r) show("method", r) end)
   -- A limit that is not positive.
   dbus.call_within(target, "Echo", [], 0ms, fn(r) show("limit", r) end)
+  -- `get` gives the entry without the `Variant`s around it: the kind of the entry is the kind of its value (fix 1).
+  print("entry {entry_kind(dbus.get(song, "count"))} {entry_kind(dbus.get(dbus.Variant(song), "title"))}")
+  -- Values nested in `Variant`s: 64 levels are read, 65 are `InvalidArgs`, and 100,000 do not overflow the stack (fix
+  -- 2).
+  dbus.call(target, "Echo", [nested(64, dbus.Int32(1))], fn(r) show("variant 64", r) end)
+  dbus.call(target, "Echo", [nested(65, dbus.Int32(1))], fn(r) show("variant 65", r) end)
+  dbus.call(target, "Echo", [nested(100000, dbus.Int32(1))], fn(r) show("variant 100000", r) end)
   print("sent")
 end

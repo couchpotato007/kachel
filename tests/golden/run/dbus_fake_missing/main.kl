@@ -1,0 +1,12 @@
+import "kachel/dbus"
+
+fn show(result: Result[[dbus.Value], dbus.Error])
+  match result
+    Ok(values) => print("ok {len(values)}")
+    Err(error) => print("{error.name}: {error.message}")
+  end
+end
+
+pub fn main()
+  dbus.call({bus = dbus.Session, service = "org.example.A", path = "/a", interface = "org.example.Iface"}, "Echo", [], fn(r) show(r) end)
+end
