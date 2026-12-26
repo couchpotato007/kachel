@@ -132,6 +132,19 @@ values for its return. A signal is sent by the unique name `:1.N`, where N is th
 the file, sorted by name, from 1. `--fake-log FILE` records each call as a line, in order, with its arguments, and each watch
 that begins (`DbusWatch`) and ends (`DbusUnwatch`) with its kind and names.
 
-Sources and matches are not connected to the real bus yet (part B of #263): a run that uses the real bus, by default or with
-`--real dbus`, gives none, and `W0021` says there is no bus.
-`kachel render` and `kachel test` never connect unless they get `--real dbus`.
+The real bus answers the sources too. A property is read when its service is on the bus: its `Get` goes to the unique name that
+owns the service, and a service that is not on the bus is never started by a read. A property that its service changes with a
+value shows that value; one that is announced without it (invalidated) is read again. A property whose service does not
+announce its changes keeps the value it was read with until the next change, the next read, or the service's end. A read
+that fails (no such property, or an error of the service) is `None`, and the run goes on. Each source makes its matches on
+the bus once, however many readers it has; when the last reader is gone, the matches end (`RemoveMatch`).
+
+A connection that is lost (the bus ends, or the daemon restarts) gives `None` to every property and empty names. It stays
+lost until the next call or watch makes a new connection; then every open source makes its matches and reads again. Nothing
+reconnects by a timer.
+
+A bus that cannot be reached (no address is set, or its socket is not there) gives `W0021` once per bus, with the error of
+the connection and the address it tried. The sources of that bus are `None`, or empty for the names, and the run goes on.
+
+`kachel render` and `kachel test` never connect unless they get `--real dbus`. A run that keeps a source or a match open
+waits for it, as it waits for a followed file, and its output is written before it waits.

@@ -49,19 +49,36 @@ A notification service and a tray host must also *answer* calls. Finished servic
 - **Tests:** `crates/kachel-cli/tests/dbus.rs` runs a private `dbus-daemon` with a service of the test, and the golden cases never
   reach a bus (both addresses are a path that does not exist in every test process).
 
-## Built (#263), part A
+## Built (#263)
 - **Properties, names and signals** are `property`, `names` and `on_signal` of `kachel/dbus`: sources and a handler, with the
   types of the guide `dbus`. A watch is kept by `dbus/watch.rs`: a source's cell or a handler, and the last value it sent, so
   that an equal value is no change. A value that is not well formed is none (a signal is dropped).
-- **The backend says the value a watch knows at once** (`Backend::watch`) and its later updates come through the loop
-  (`Action::DbusUpdate`). A source of a watch that is released ends its match (`Backend::unwatch`); the fake counts the users of
-  each match and logs `DbusWatch` and `DbusUnwatch` at the first and the last one.
+- **The protocol of the real bus is a state machine without I/O** (`dbus/follow.rs`): it counts the matches by their rule
+  text (a match is sent at its first watch and removed at its last), asks the owner of a name (`GetNameOwner`) and reads a
+  property at the owner's unique name (`Get`), never at a name that is not on the bus; it lists the names (`ListNames`). Each
+  request has a number and each owner a generation, so an answer that is no longer wanted finds nothing. A signal that comes
+  before its service's owner is known waits for it. `dbus/real.rs` only does the I/O: one thread per bus, which takes its
+  commands in order and polls the open requests and the messages in one loop.
+- **Matches and values of the real bus:** `PropertiesChanged` and `NameOwnerChanged` are matched by rule. A change with a value
+  is the value; an invalidated name is read again; a read in flight is dropped by a newer change, an owner change or a lost
+  connection. A service that goes gives `None` (and its name's change of owner, `NameOwnerChanged`, is the news); its return
+  is read again. A property whose service does not announce its changes keeps the value it was read with.
+- **Lost connections:** a lost connection gives `None` to every property and empty names, and it stays lost until the next call
+  or watch makes a new connection (no timer); then every open watch makes its matches and reads again. An error answer to a
+  match (`AddMatch`, `RemoveMatch`) is not a lost connection. Dropping the backend ends the watches of its generation.
+- **The backend says the value a watch knows at once** (`Backend::watch`): none for a property, no names. Its later updates
+  come through the loop (`News::Update`, `Action::DbusUpdate`). A source that is released ends its match (`Backend::unwatch`).
 - **The fake** has `running`, the properties of interfaces, and `events` on the loop's clock (signal, set, start, stop). Its
-  state and its waiting events are carried over a hot reload as those of the fake niri are.
-- **A name that is not valid, or no bus**, gives the warning W0021 (`explain` in the registry); the no-bus warning is once per
-  bus of a run.
-- **Not yet (part B):** the real bus does not answer the watches. The matches, `Get`, the owner of a name and the reconnect
-  are part B of #263; with `--real dbus` a source is none.
+  state and its waiting events are carried over a hot reload as those of the fake niri are. It counts the users of each match
+  and logs `DbusWatch` and `DbusUnwatch` at the first and the last one; the real bus has the same matches (checked with the
+  daemon's `Debug.Stats.GetAllMatchRules`).
+- **Warnings:** a name that is not valid, or no bus, gives W0021 (`explain` in the registry); the no-bus warning and the
+  warning of a bus that cannot be reached (with the error of its connection and its address) are once per bus of a run.
+- **Output:** a run without components buffers its output, and hands it on before it waits for an event (`Evaluator::flush_output`
+  at the wait), so that a program that keeps a source open shows its lines while it runs.
+- **Tests:** `tests/dbus.rs` covers the real bus on a private daemon: values and changes, a service that goes and returns, names,
+  signals by sender, path and name, a bus that ends, a bus that cannot be reached, a service that is not started by a read, a
+  released source's match, a reload's matches, and a failed read. The fake has its cases in `tests/golden`.
 
 ## Alternatives
 - Rust services for the two servers and a general client: the way back if serving turns out too large.
