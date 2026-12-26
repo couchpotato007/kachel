@@ -1,5 +1,6 @@
 //! The typed IR: lowering from the checked model (`lower`) and a tree-walking interpreter (`run`).
 
+pub(crate) mod dbus;
 mod event;
 mod follow;
 mod fs;

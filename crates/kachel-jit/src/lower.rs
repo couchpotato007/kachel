@@ -4508,7 +4508,9 @@ fn is_service(native: Native) -> bool {
     match native {
         // `time.format` is a native of kachel-rt (`natives::time_fn`); `time.now` and `time.after` are services.
         Native::Time(_) => kachel_rt::natives::native_fn(native).is_none(),
-        Native::Proc(_) | Native::Fs(_) | Native::Picture(_) | Native::Niri(_) | Native::Shell(_) => true,
+        Native::Proc(_) | Native::Fs(_) | Native::Picture(_) | Native::Niri(_) | Native::Shell(_) | Native::Dbus(_) => {
+            true
+        }
         _ => false,
     }
 }

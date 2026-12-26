@@ -21,6 +21,7 @@ pub enum Native {
     Fs(FsOp),
     Niri(NiriOp),
     Shell(ShellOp),
+    Dbus(DbusOp),
 }
 
 impl Native {
@@ -88,6 +89,17 @@ pub enum ProcOp {
     Lines,
     /// `spawn_raw(argv, stdin, env, cwd, callback)`: an action; the callback runs as a handler when the process exits.
     Spawn,
+}
+
+/// The operations of `kachel/dbus` (ADR 0102, #262). `call_raw` is an action that calls a method and answers later as a
+/// handler; `bytes_len` reads the length of a `Bytes` value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum DbusOp {
+    /// `call_raw(bus, service, path, interface, method, args, limit, callback)`: calls the method, and calls `callback` with
+    /// the error name (empty if there is none), its message and the values of the answer.
+    Call,
+    /// `bytes_len(b: Bytes): int`: the number of bytes of the payload.
+    BytesLen,
 }
 
 /// The operations of `std/fs` (ADR 0093). The Kachel functions of the package give them their public types.
@@ -387,6 +399,7 @@ pub const PACKAGES: &[StdPackage] = &[
     StdPackage { path: "kachel/niri", files: &[("niri.kl", include_str!("../kachel/niri/niri.kl"))] },
     StdPackage { path: "kachel/material", files: &[("material.kl", include_str!("../kachel/material/material.kl"))] },
     StdPackage { path: "kachel/shell", files: &[("shell.kl", include_str!("../kachel/shell/shell.kl"))] },
+    StdPackage { path: "kachel/dbus", files: &[("dbus.kl", include_str!("../kachel/dbus/dbus.kl"))] },
     StdPackage { path: PALETTE_PATH, files: &[("palette.kl", include_str!("../kachel/palette/palette.kl"))] },
 ];
 
@@ -431,6 +444,22 @@ pub const INTRINSICS: &[Intrinsic] = &[
         native: Native::Fs(FsOp::Dir),
         public: false,
         doc: "A directory of the user: state 0, config 1, cache 2, home 3.",
+    },
+    Intrinsic {
+        package: "kachel/dbus",
+        name: "call_raw",
+        signature: "fn(int, string, string, string, string, [a], Duration, fn(string, string, [a]) -> ()) -> ()",
+        native: Native::Dbus(DbusOp::Call),
+        public: false,
+        doc: "The action of `call`: calls the method and calls the last function later as a handler with the error name (empty if none), its message and the values of the answer. Not allowed in a binding or `derived` value (E0510).",
+    },
+    Intrinsic {
+        package: "kachel/dbus",
+        name: "bytes_len",
+        signature: "fn(Bytes) -> int",
+        native: Native::Dbus(DbusOp::BytesLen),
+        public: true,
+        doc: "The number of bytes of a `Bytes` value.",
     },
     Intrinsic {
         package: "std/color",

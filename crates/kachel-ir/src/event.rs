@@ -98,6 +98,10 @@ pub(crate) enum Action {
     Once { callback: Owned, span: Span },
     /// The callback of a finished action of `std/fs` (ADR 0093), called at `span` with `value`.
     Answer { callback: Owned, value: Owned, span: Span },
+    /// The callback of a finished call of `kachel/dbus` (ADR 0102), called at `span` with its arguments.
+    Reply { callback: Owned, args: Vec<Owned>, span: Span },
+    /// The limit of the open call `id` of `kachel/dbus` has passed: it is answered `NoReply`, unless it was answered already.
+    DbusLimit { id: u64 },
     /// The files that the sources of `std/fs` follow may have changed (ADR 0093). It is not a timer.
     Files,
     /// A `lines` source whose process exited waits for its backoff, then starts the process again (SPEC 9.3).
@@ -220,6 +224,8 @@ pub(crate) struct Sched {
     /// The callbacks of the calls of `change_monitor` that wait for their answer, and where each was called.
     niri_callbacks: BTreeMap<u64, (Owned, Span)>,
     next_niri_callback: u64,
+    /// The open calls of `kachel/dbus` (ADR 0102): each is answered once, by its answer or by its limit.
+    pub(crate) dbus: crate::dbus::Calls,
     /// The channel the worker threads of niri post their answers to.
     pub(crate) reply: Sender<Answer>,
     /// Whether a connected niri and followed files keep the loop waiting, as a running child does (`kachel run`, not `render
@@ -306,6 +312,7 @@ impl Sched {
             niri_inflight: 0,
             niri_callbacks: BTreeMap::new(),
             next_niri_callback: 0,
+            dbus: crate::dbus::Calls::new(Box::new(crate::dbus::NoBus)),
             reply,
             keep_sources: false,
             inspector: false,
@@ -1239,6 +1246,19 @@ impl<'a> Runtime<'a> {
                 Action::Answer { callback, value, span } => {
                     if let Err(panic) = self.session.call_closure(ROOT_OWNER, &callback, vec![value], span) {
                         self.sched.borrow_mut().panics.push(panic);
+                    }
+                }
+                Action::Reply { callback, args, span } => {
+                    if let Err(panic) = self.session.call_closure(ROOT_OWNER, &callback, args, span) {
+                        self.sched.borrow_mut().panics.push(panic);
+                    }
+                }
+                Action::DbusLimit { id } => {
+                    let reply =
+                        crate::dbus::Reply::error(crate::dbus::NO_REPLY, "the call did not answer within its limit");
+                    let answer = self.sched.borrow_mut().dbus.answer(id, reply);
+                    if let Some(answer) = answer {
+                        self.sched.borrow_mut().schedule(0, answer);
                     }
                 }
                 Action::Files => {

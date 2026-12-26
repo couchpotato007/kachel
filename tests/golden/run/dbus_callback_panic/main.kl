@@ -1,0 +1,8 @@
+-- A handler of `kachel/dbus` that panics is reported, and the shell goes on: the handler of the next call still runs (ADR 0102).
+import "kachel/dbus"
+
+pub fn main()
+  let target = {bus = dbus.Session, service = "org.example.A", path = "/a", interface = "org.example.Iface"}
+  dbus.call(target, "Echo", [], fn(r) panic("the answer of Echo") end)
+  dbus.call(target, "Echo", [], fn(r) print("second answered") end)
+end
