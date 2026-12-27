@@ -7,6 +7,10 @@ pub mod wayland;
 /// The private `dbus-daemon` of a test and the helpers beside it (ADR 0102, point 7).
 pub mod bus;
 
+/// A StatusNotifierItem that a test offers on a bus (ADR 0105, #271). Not every test binary offers one.
+#[allow(dead_code)]
+pub mod item;
+
 /// The backends of the integration tests: the interpreter and the JIT (`--backend=NAME`).
 #[allow(dead_code)]
 pub const BACKENDS: [&str; 2] = ["interp", "jit"];

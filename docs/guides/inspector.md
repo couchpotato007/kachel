@@ -76,7 +76,7 @@ of `examples/bar`: its `cmd` starts the shell, its `steps` file runs one request
 - A popup with a margin (an effect with a `margin`, ADR 0083): its surface entry has `margin`, the margin on each side (absent
   without one). The `x` and `y` of `click` and `pointer`, and the `bounds` of the tree, count from the content's corner: a
   point in the margin is negative or past the content's size, and a press there dismisses the popup.
-- `fake.log service=niri`: the actions the fake niri recorded so far. `clock.advance by=N`: moves a fake clock (`E0014`
+- `fake.log service=niri`: the actions the fake niri recorded so far; `match=TEXT` keeps only those whose JSON line contains TEXT. `clock.advance by=N`: moves a fake clock (`E0014`
   with a real one). With `--inspect-socket` the fake clock moves only this way, and the run ends when killed.
 - `wait`, `logs` and `reload` are described in the next section.
 

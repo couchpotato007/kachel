@@ -26,8 +26,10 @@ use super::lavapipe_icd;
 
 pub const KACHEL: &str = env!("CARGO_BIN_EXE_kachel");
 
-/// `BTN_LEFT` of linux/input-event-codes.h.
+/// `BTN_LEFT`, `BTN_RIGHT` and `BTN_MIDDLE` of linux/input-event-codes.h.
 pub const BTN_LEFT: u32 = 0x110;
+pub const BTN_RIGHT: u32 = 0x111;
+pub const BTN_MIDDLE: u32 = 0x112;
 
 /// The longest a single wait may take.
 pub const TIMEOUT: Duration = Duration::from_secs(20);
@@ -255,14 +257,24 @@ impl VirtualPointer {
 
     /// A press of the left button.
     pub fn press(&mut self) {
-        self.pointer.button(0, BTN_LEFT, wl_pointer::ButtonState::Pressed);
-        self.pointer.frame();
-        self.flush();
+        self.press_button(BTN_LEFT);
     }
 
     /// A release of the left button.
     pub fn release(&mut self) {
-        self.pointer.button(0, BTN_LEFT, wl_pointer::ButtonState::Released);
+        self.release_button(BTN_LEFT);
+    }
+
+    /// A press of `button`, one of `BTN_LEFT`, `BTN_RIGHT` and `BTN_MIDDLE`.
+    pub fn press_button(&mut self, button: u32) {
+        self.pointer.button(0, button, wl_pointer::ButtonState::Pressed);
+        self.pointer.frame();
+        self.flush();
+    }
+
+    /// A release of `button`, as `press_button` takes it.
+    pub fn release_button(&mut self, button: u32) {
+        self.pointer.button(0, button, wl_pointer::ButtonState::Released);
         self.pointer.frame();
         self.flush();
     }

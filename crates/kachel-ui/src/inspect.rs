@@ -1692,15 +1692,26 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         Ok(json!({"entries": entries, "next": next}))
     }
 
-    /// `fake.log {service}`: the actions the fake of the service recorded so far, as an array (ADR 0031).
+    /// `fake.log {service, match?}`: the actions the fake of the service recorded so far, as an array (ADR 0031). With
+    /// `match`, only the entries whose JSON line contains that text (case-sensitive), in their order.
     fn fake_log(&mut self, params: &Json) -> Result<Json, RpcError> {
         let service = str_param(params, "service")?;
+        let filter = match params.get("match") {
+            Some(text) => Some(text.as_str().ok_or_else(|| invalid("`match` must be a string"))?),
+            None => None,
+        };
         let lines = self
             .tree
             .runtime()
             .fake_log(service)
             .ok_or_else(|| diagnostic("E0010", format!("there is no fake for the service `{service}`")))?;
-        Ok(Json::Array(lines.iter().filter_map(|line| serde_json::from_str(line).ok()).collect()))
+        Ok(Json::Array(
+            lines
+                .iter()
+                .filter(|line| filter.is_none_or(|text| line.contains(text)))
+                .filter_map(|line| serde_json::from_str(line).ok())
+                .collect(),
+        ))
     }
 }
 

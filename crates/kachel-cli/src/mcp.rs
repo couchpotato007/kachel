@@ -240,7 +240,10 @@ fn clipboard_props() -> Json {
 }
 
 fn fake_log_props() -> Json {
-    json!({"service": prop("string", "The service of the fake, such as `niri`.")})
+    json!({
+        "service": prop("string", "The service of the fake, such as `niri`."),
+        "match": prop("string", "Only the entries whose JSON line contains this text (case-sensitive); all when absent."),
+    })
 }
 
 /// The tools, in the order `tools/list` gives them.
@@ -366,7 +369,7 @@ const TOOLS: &[Tool] = &[
     },
     Tool {
         method: "fake.log",
-        description: "The actions that the fake of `service` recorded so far. E0010 when the run has no fake of that service.",
+        description: "The actions that the fake of `service` recorded so far, or with `match` those containing its text. E0010 when the run has no fake of that service.",
         properties: fake_log_props,
         required: &["service"],
     },

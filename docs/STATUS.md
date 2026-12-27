@@ -262,7 +262,11 @@ follows its state").
 golden `inspect/bar_toasts`, nested niri `the_sample_bar_shows_toasts_on_a_nested_niri`; ADR 0103, "Built (#269)").
 #270 built (`examples/bar/history.kl`: the bell with its dot, the history panel, "do not disturb"; `notifications.waiting`; after a
 focused node left, Tab goes on from its place, ADR 0101; golden `inspect/bar_history`; the same nested niri test clicks the bell, the
-switch and a waiting entry; ADR 0103, "Built (#270)"). Next: #271.
+switch and a waiting entry; ADR 0103, "Built (#270)").
+#271 built (the tray: `kachel/tray` with the items and the clicks, ADR 0105 "Built (#271)", guide `tray`; `on_right_click`,
+`on_middle_click` and `on_wheel` as props (ADR 0109); `examples/bar/tray.kl` in the sample bar with the attention dot and the
+tooltip; golden `inspect/bar_tray`; `fake.log match=TEXT`; nested niri `the_sample_bar_shows_the_tray_on_a_nested_niri`).
+Next: #272 (menus).
 
 ## M1 and M2 done
 M2 "First bar" (spec issue #16, tickets #17–#32) is done and merged into `main` (PR #33, integration branch `m2-first-bar`;

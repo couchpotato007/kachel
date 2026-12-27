@@ -11,3 +11,8 @@ fail_up: inspect --socket {socket} pointer surface=bar-HEADLESS-1 action=up
 fail_settle: advance 0ms
 fail_tree: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
 log: inspect --socket {socket} --json fake.log service=dbus
+# `match` keeps the entries whose JSON line contains the text (ADR 0031, #271): `Fail` is one call, `Nothing` none, and
+# `match` without a string is an invalid request.
+log_fail: inspect --socket {socket} --json fake.log service=dbus match=Fail
+log_none: inspect --socket {socket} --json fake.log service=dbus match=Nothing
+! inspect --socket {socket} --json fake.log service=dbus match=1

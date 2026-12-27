@@ -87,6 +87,12 @@ pub fn main()
 end
 ```
 
+## The sample bar
+
+The sample bar shows the tray: `examples/bar/tray.kl` is the component `Tray` (a button per item that is not passive,
+with its icon or its letter, the attention dot, the tooltip, and the clicks and the wheel of this guide). It is left of the
+bell and is in the row only while it has an item.
+
 ## What is not in it yet
 
 - Menus (their entries, submenus and checks) are #272: the menu of an item is only its object path for now.

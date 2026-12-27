@@ -9,13 +9,13 @@ mod common;
 
 use std::fs;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
-use std::task::Poll;
 use std::thread;
 use std::time::{Duration, Instant};
 
 use common::bus::{run_streaming, PrivateBus, Running};
+use common::item::{offer_at, Item};
 use zbus::Connection;
 
 const WATCHER: &str = "org.kde.StatusNotifierWatcher";
@@ -160,96 +160,9 @@ fn status_of(text: &str, title: &str) -> Option<String> {
         .and_then(|item| item.split('|').nth(2).map(str::to_string))
 }
 
-/// An item of the test: its title, and the calls that the program made to it, as the test records them.
-#[derive(Clone)]
-struct Item {
-    title: Arc<Mutex<String>>,
-    calls: Arc<Mutex<Vec<String>>>,
-    /// The text of the tooltip, which the item sends with its properties.
-    tooltip: Arc<Mutex<String>>,
-    /// The number of reads of the properties: each `GetAll` reads `Title` once.
-    reads: Arc<AtomicUsize>,
-    /// The first read of the properties waits until `release` is set, when `hold` is set (and then `hold` is cleared).
-    hold: Arc<AtomicBool>,
-    release: Arc<AtomicBool>,
-}
-
-impl Item {
-    fn new(title: &str) -> Item {
-        Item {
-            title: Arc::new(Mutex::new(title.to_string())),
-            calls: Arc::new(Mutex::new(Vec::new())),
-            tooltip: Arc::new(Mutex::new(String::new())),
-            reads: Arc::new(AtomicUsize::new(0)),
-            hold: Arc::new(AtomicBool::new(false)),
-            release: Arc::new(AtomicBool::new(false)),
-        }
-    }
-}
-
-/// Waits until `release` is set. The wait does not block the connection of the item: a poll that is not ready asks
-/// to be polled again after a short time.
-async fn until_released(release: Arc<AtomicBool>) {
-    std::future::poll_fn(move |cx| {
-        if release.load(Ordering::SeqCst) {
-            return Poll::Ready(());
-        }
-        let waker = cx.waker().clone();
-        thread::spawn(move || {
-            thread::sleep(Duration::from_millis(10));
-            waker.wake();
-        });
-        Poll::Pending
-    })
-    .await
-}
-
-/// The `ToolTip` of an item: its icon name, its pixmaps, its title and its text.
-type ToolTip = (String, Vec<(i32, i32, Vec<u8>)>, String, String);
-
-#[zbus::interface(name = "org.kde.StatusNotifierItem")]
-impl Item {
-    #[zbus(property)]
-    fn id(&self) -> String {
-        "tray-test".to_string()
-    }
-
-    #[zbus(property)]
-    async fn title(&self) -> zbus::fdo::Result<String> {
-        self.reads.fetch_add(1, Ordering::SeqCst);
-        if self.hold.swap(false, Ordering::SeqCst) {
-            until_released(self.release.clone()).await;
-        }
-        Ok(self.title.lock().expect("the title").clone())
-    }
-
-    #[zbus(property)]
-    fn tool_tip(&self) -> ToolTip {
-        (String::new(), Vec::new(), String::new(), self.tooltip.lock().expect("the tooltip").clone())
-    }
-
-    #[zbus(property)]
-    fn status(&self) -> String {
-        "Active".to_string()
-    }
-
-    fn activate(&self, x: i32, y: i32) {
-        self.calls.lock().expect("the calls").push(format!("Activate {x} {y}"));
-    }
-}
-
-/// An item offered on the bus: its connection (which keeps it on the bus), and its handles. `name` is a well-known name
-/// of the item, which the shell may find by its name alone.
+/// An item offered on the bus of the test (see `common::item`).
 fn offer(bus: &PrivateBus, name: Option<&str>, title: &str) -> (Connection, Item) {
-    let item = Item::new(title);
-    let client = zbus::block_on(async {
-        let mut builder = zbus::connection::Builder::address(bus.address.as_str());
-        if let Some(name) = name {
-            builder = builder.name(name);
-        }
-        builder.serve_at("/StatusNotifierItem", item.clone()).build().await.expect("the item connects")
-    });
-    (client, item)
+    offer_at(&bus.address, name, title)
 }
 
 /// Registers the item of `client` at the watcher of the bus by its path, as a program does.
