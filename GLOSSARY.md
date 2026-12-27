@@ -1,6 +1,8 @@
 # Glossary
 
 - **Action**: an operation a service offers, such as focusing a workspace or setting a volume.
+- **Activation token**: the compositor's permission for a program to take focus at a click. The shell asks for one at a click and hands
+  it to the program before the action (ADR 0103, point 5); the real bus does not show it yet.
 - **Background**: the surface behind all windows of an output. The wallpaper is a picture that may be shown there.
 - **Binding**: a property expression in an element that reads state, a derived value or a source; re-evaluated when
   a dependency changes. Only this meaning: the connection to a system component is a *service*, not a binding.
@@ -10,7 +12,12 @@
 - **Computed values**: the values an element shows after its properties, its active modifiers, its inherited values and its
   running motions are combined; what layout and paint read, and what the scene JSON shows under `computed`.
 - **Constraint**: one of the built-in, closed set `num eq ord hash show serde` on a type variable. Not user-extensible.
+- **Cover**: the picture of a media track, which its player names by an `https` address (`mpris:artUrl`); it is loaded into a cache and
+  shown in the media card (ADR 0104). Not an *icon*, which is a name in a theme.
+- **D-Bus**: the message bus of the desktop. The *session bus* is the one of the user's session, the *system bus* the one of the
+  machine; a program is a client of both and a server on the session bus only (ADR 0102).
 - **Derived value**: a named value computed from state and sources, recomputed when they change.
+- **Do not disturb**: the switch that sends new notifications to the history only; critical ones still show a toast (ADR 0103).
 - **Effect**: a shader set with the property `effect`, which changes the painted picture of an element together with its children. Not a
   side effect, and not a paint, which fills only the element's own box.
 - **Element**: a node of a UI tree, `Name { props, children }`.
@@ -30,6 +37,8 @@
 - **Grammar**: the tree-sitter description of the syntax, used by editors only. Not the *parser*, which is the compiler's.
 - **Headless**: running or rendering a shell without a compositor, a GPU or the host's services, with fake services
   and offscreen surfaces; everything an agent needs works this way.
+- **Icon theme**: the set of icon files by name and size that the freedesktop rules search, chosen by the user's GTK settings, else `hicolor`
+  (ADR 0106). Not the *theme* of the shell, which is the colors.
 - **Inherited value**: a text value (color, size, weight, `font`) that an element takes from its parent because it does not set
   it itself. Listed as `inherited` in the scene JSON.
 - **Modifier**: a block of properties that replace an element's own values while a condition of the element holds: an
@@ -37,11 +46,15 @@
   "state", which is the reactive cell, and not "variant", which means an enum variant.
 - **Language server**: `kachel lsp`, which answers an editor's questions about the code. Not the *inspector*, which answers about a
   running shell, and not a *service*.
+- **Menu** (of a tray item): the entries that a program offers for its tray icon, with submenus, checks and radio buttons; the program
+  draws it, and the service reports the chosen entry (ADR 0105).
 - **Monitor**: a connected display device with its maker, model, serial number and modes, also while it is turned off. Not an *output*,
   which is the area an active monitor shows.
 - **Monitor profile**: the arrangement (which monitors are on, their modes, scales, transforms and positions) that a shell remembers for one
   set of connected monitors. Written by the program, not a part of Kachel.
 - **Motion**: how a shown value glides to a new target, a spring or a curve with a duration, written after the value with `~`.
+- **MPRIS player**: a media program on the session bus under `org.mpris.MediaPlayer2.*`; the shell lists each one, and one of them is
+  current (ADR 0104).
 - **Nine slices**: stretching an image so that its corners keep their size, its edges stretch along one axis and its middle along
   both; asked for with `slice`.
 - **Notification**: a message that another program hands to the shell, with a title and possibly a text, a picture, an urgency and
@@ -63,6 +76,7 @@
 - **Picture**: an image read from a PNG, JPEG or WebP file and decoded for an `Image` paint, with its pixels as premultiplied
   RGBA8. Not
   "image", which is the word of the paint, and not "texture", which is the GPU's copy of a picture.
+- **Pixel picture**: a picture made from raw pixels that a service received, shown by `Image` in place of a file (ADR 0106).
 - **Popup**: a surface anchored to an element of another surface, shown while it is rendered and dismissed by a click
   outside it.
 - **Project root**: the directory a project is run or checked from; non-standard import paths are relative to it.

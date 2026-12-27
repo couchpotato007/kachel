@@ -120,3 +120,31 @@ A notification service and a tray host must also *answer* calls. Finished servic
 - Rust services for the two servers and a general client: the way back if serving turns out too large (not taken).
 - The compiler reads the XML at an `import`: a second kind of package, and code that nobody can read.
 - A handler that gets a `reply` function: an answer can be forgotten, and the caller then waits for its time limit.
+
+## Checked in #275 (proposed by Claude, for review)
+- The limit of open calls (A1): at most 1000 method calls of a bus may be open, held or given and not answered. One more is answered
+  at once with `org.freedesktop.DBus.Error.LimitsExceeded` when it wants a reply, else it is dropped. An answer frees its place.
+- The fake lists only the names of its file, on purpose.
+
+## Measured in #275 (the end of M12 against M13)
+Release binaries of `4a16adb1` (M12) and `41a074d7` (M13, before the fixes of the review), in turn on the same 2-core container; the
+bar on a headless sway with lavapipe, JIT, `--no-reload`, VmRSS after 5 s (three runs each); the reloads headless (two series of
+10 per kind of edit, the median of each series).
+
+| | M12 | M13 with the bar of M12 | M13 with its own bar |
+|---|---|---|---|
+| Binary, stripped | 35 078 456 B | 40 723 624 B | the same |
+| Bar at rest, VmRSS (median of 3) | 103.9 MB | 104.2 MB | 139.8 MB; 141.3 MB with fake players |
+| CPU at rest | 0 to 0.1 % | 0 to 0.2 % | 0 to 0.4 % |
+| Reload, a line in `bar.kl` | 75 / 76 ms | not measured | 158 / 156 ms |
+| Reload, a line in `theme.kl` | 80 / 81 ms | not measured | 164 / 163 ms |
+| Reload, a new line at the top of `bar.kl` | 126 / 127 ms | not measured | 204 / 206 ms |
+
+- **The runtime costs nothing at rest; the bar does.** With the bar of M12 both binaries use the same memory. The bar of M13 is 5126 lines
+  instead of 3726, and it loads about 2700 lines of new packages (`notifications`, `tray`, `media`, `icons`, `dbus`). It needs about
+  36 MB more. The interpreter shows the same (headless, one run: 50.6 MB to 89.2 MB), so it is not the machine code. The peak of
+  `kachel check` grows too (33 MB to 60 MB). Which data the memory holds was not looked at.
+- **The goal of ADR 0035, a reload of one changed file in under 100 ms, is missed** by the bar of M13 in this container. The extra time
+  is about 80 ms for each kind of edit, so it does not depend on how much is compiled anew (29, 1 and 259 instances).
+- With a player that plays, and the card closed, the bar takes no CPU at rest (one run, each second of 24). The 0.8 to 2.0 % that
+  the series with fake players shows are the fades of its events, which fall into the measured time.

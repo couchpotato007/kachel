@@ -17,6 +17,9 @@ pub const FALLBACK_THEME: &str = "hicolor";
 /// The least time between two checks of the directories for a change (`Icons::find`).
 pub const CHECK_EVERY: Duration = Duration::from_secs(5);
 
+/// The most answers that `Icons` keeps: at this count the caches are emptied before the next new answer is looked up.
+pub const ANSWERS_LIMIT: usize = 4096;
+
 /// The file system calls of the lookup, counted. An answer that is cached makes none. The names of the image files of
 /// the theme directories are kept here too, each directory read once (`Probe::listed`); `Icons` empties them with its
 /// other caches.
@@ -518,6 +521,9 @@ impl Icons {
         if let Some(answer) = self.answers.get(&key) {
             return answer.clone();
         }
+        if self.answers.len() >= ANSWERS_LIMIT {
+            self.clear();
+        }
         for dir in bases.iter().chain(&self.pixmaps) {
             note(&mut self.stamps, &mut self.probe, dir);
         }
@@ -538,7 +544,7 @@ impl Icons {
     }
 
     /// Looks at the noted directories when `CHECK_EVERY` has passed since the last look; a changed one empties the
-    /// caches.
+    /// caches (`clear`).
     fn check(&mut self, now: Duration) {
         if let Some(last) = self.checked {
             if now.saturating_sub(last) < CHECK_EVERY {
@@ -549,11 +555,17 @@ impl Icons {
         let probe = &mut self.probe;
         let changed = self.stamps.iter().any(|(path, at)| probe.modified(path) != *at);
         if changed {
-            self.stamps.clear();
-            self.themes.clear();
-            self.answers.clear();
-            self.probe.dirs.clear();
+            self.clear();
         }
+    }
+
+    /// Empties the caches: the answers, the indexes, the noted directories and the listings of the probe. The next
+    /// lookups look again.
+    fn clear(&mut self) {
+        self.stamps.clear();
+        self.themes.clear();
+        self.answers.clear();
+        self.probe.dirs.clear();
     }
 }
 
@@ -1013,5 +1025,21 @@ mod tests {
             "icons cost, test profile: one name found first {one_found:?}, one name missing first {one_missing:?}, \
              50 names first {first_50:?}, 200 names first {first_200:?}, 200 again {second_200:?}"
         );
+    }
+
+    #[test]
+    fn the_answers_are_emptied_at_4096_so_that_a_long_run_stays_small_and_an_icon_is_still_found() {
+        let tree = Tree::new("answers-limit");
+        let icon = tree.file("found/star.png");
+        let found = [tree.path("found")];
+        let mut icons = Icons::new(vec![]);
+        assert_eq!(icons.find(Duration::from_secs(0), &found, "t", "star", 16, 1.0), Some(icon.clone()));
+        // A different directory each time makes a new answer: 5000 of them and the first one again.
+        for n in 0..5000 {
+            let bases = [tree.path(&format!("dir{n}"))];
+            icons.find(Duration::from_secs(0), &bases, "t", "star", 16, 1.0);
+            assert!(icons.answers.len() <= ANSWERS_LIMIT, "{} answers after {n} lookups", icons.answers.len());
+        }
+        assert_eq!(icons.find(Duration::from_secs(0), &found, "t", "star", 16, 1.0), Some(icon));
     }
 }

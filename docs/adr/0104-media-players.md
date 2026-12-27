@@ -76,3 +76,8 @@ by a web address, and Kachel cannot load anything from the web.
 - **Tests**: `crates/kachel-cover/tests/load.rs` (18, a local TLS server), the unit tests of `kachel-cover` and
   `kachel-ir` (`covers`, the reload), goldens `run/media_players`, `inspect/bar_media`, `explain/w0024`, and
   `tests/media.rs` (headless, on the real bus).
+
+## Checked in #275 (proposed by Claude, for review)
+- The covers have a thread of their own, not the picture worker of ADR 0079: a slow server would otherwise hold up every other picture.
+- Two signal subscriptions per bus name stay for the run, because `on_signal` has no end. A browser takes a new name per process,
+  so the subscriptions gather slowly.

@@ -9,6 +9,9 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
+/// The most calls of a bus that are open (held or given, and not answered): one more is refused.
+pub const OPEN_CALLS: usize = 1000;
+
 /// What the thread does next, as the state decides it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Step {
@@ -22,6 +25,9 @@ pub enum Step {
     Owned(String, bool),
     /// A warning for the loop to write, with its code and the text after `dbus: `.
     Warn { code: &'static str, message: String },
+    /// The call `token` is over the limit of open calls and is not kept: it is answered with an error when `reply` is
+    /// true, and dropped otherwise.
+    Refuse { token: u64, reply: bool },
 }
 
 /// The generation that is attached, and whether its main has returned (it may get calls).
@@ -148,10 +154,14 @@ impl BusState {
     }
 
     /// A method call of another program arrives. It gets the number `token`, and it is given to the ready generation or
-    /// held. `reply` is false for a call with `NoReplyExpected`.
+    /// held. `reply` is false for a call with `NoReplyExpected`. While `OPEN_CALLS` calls are open, the call is refused
+    /// instead (`Step::Refuse`) and is not kept.
     pub fn arrive(&mut self, reply: bool) -> (u64, Vec<Step>) {
         let token = self.next_token;
         self.next_token += 1;
+        if self.held.len() + self.given.len() >= OPEN_CALLS {
+            return (token, vec![Step::Refuse { token, reply }]);
+        }
         match self.current {
             Some(current) if current.ready => {
                 self.given.insert(token, Given { generation: current.generation, reply });
@@ -396,6 +406,23 @@ mod tests {
         let (token, steps) = state.arrive(false);
         assert_eq!(steps, vec![give(token, 1)], "the call runs");
         assert_eq!(state.answer(1, token), Some(false), "it gets no reply");
+    }
+
+    #[test]
+    fn a_call_over_a_thousand_open_calls_is_refused_and_an_answer_frees_its_place() {
+        let mut state = ready_state();
+        let (first, _) = state.arrive(true);
+        for _ in 1..1000 {
+            let (_, steps) = state.arrive(true);
+            assert_eq!(steps.len(), 1, "the calls up to 1000 open ones are given");
+        }
+        let (refused, steps) = state.arrive(true);
+        assert_eq!(steps, vec![Step::Refuse { token: refused, reply: true }], "the 1001st open call is refused");
+        let (dropped, steps) = state.arrive(false);
+        assert_eq!(steps, vec![Step::Refuse { token: dropped, reply: false }], "without a reply it is dropped");
+        assert_eq!(state.answer(1, first), Some(true), "an answer closes a call");
+        let (taken, steps) = state.arrive(true);
+        assert_eq!(steps, vec![give(taken, 1)], "the answer freed a place for the next call");
     }
 
     #[test]

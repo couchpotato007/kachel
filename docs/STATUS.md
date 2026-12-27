@@ -277,7 +277,16 @@ progress line seeks nowhere: a gap for #275.
 #274 built (the covers of the media players: `crates/kachel-cover` loads `https` pictures into a cache, ADR 0104 "Built
 (#274)"; `cover(id)` in `kachel/media`; the card of the sample bar shows the cover at its left; warning W0024; guide
 `media`, "The covers"; golden `run/media_players`, `inspect/bar_media`, `explain/w0024`; `crates/kachel-cover/tests/load.rs`).
-Next: #275.
+#275: reviewed (the spec #259, ADR 0102 to 0106, each "Checked in #275" where something was decided) and measured (ADR 0102
+"Measured in #275"): the binary grows by 5.6 MB to 40.7 MB; the bar at rest needs 140 MB instead of 104 MB and a usual reload 157 ms
+instead of 76 ms, because the bar and its packages hold more Kachel code; CPU at rest stays about 0 %. The goal of ADR 0035 (a reload
+under 100 ms) is missed. Fixed: at most 1000 open calls per bus, the icon answers are emptied at 4096, a received descriptor is
+`Fd(0)`, a `%` escape with a sign, a drag on the progress line that outlives its track, a panic of `kachel dbus` on a control character
+in an argument name; the fake bus answers `Get` and `GetAll` from the declared properties. Known gaps, for later tickets: a plain click
+on the progress line of the media card does not seek, a menu of more than 18 rows does not follow the keys, `dbus.on_signal` has no end,
+50 new icon names take 6 to 7 ms in a test build (goal 5 ms).
+M13 is built, reviewed and measured; the user's acceptance on niri is open. Next: #277 (start on the interpreter and change to the JIT in
+the background, so that the first picture comes early).
 
 ## M1 and M2 done
 M2 "First bar" (spec issue #16, tickets #17–#32) is done and merged into `main` (PR #33, integration branch `m2-first-bar`;

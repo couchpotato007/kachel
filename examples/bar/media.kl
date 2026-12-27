@@ -94,6 +94,12 @@ fn media_title_of(p: media.Player): string
   if p.title != "" then p.title else media_label(p) end
 end
 
+--- What a drag belongs to: the player and its track, by its id, title and length (`media.Player` has no track id). A drag
+--- that began on another track is no drag of this one.
+fn media_track_key(p: media.Player, total: Option[int]): string
+  "{p.id}\n{p.title}\n{option.unwrap_or(total, -1)}"
+end
+
 --- The place that the progress line and the time show: the place under the pointer while a drag runs, else the place of
 --- the player (`None` when the player gives none).
 fn media_shown_place(p: media.Player, drag: Option[int]): Option[int]
@@ -173,12 +179,16 @@ end
 
 --- The card of the player, below the button: its texts, the progress line with the place and the length, the buttons,
 --- and a row for each other player. The card holds the choice of its row: `pick` says which player it shows. A button
---- whose mark is false is dimmed, does nothing, and has no hover (the package keeps the mark).
+--- whose mark is false is dimmed, does nothing, and has no hover (the package keeps the mark). A drag that began on
+--- another track does not count: it shows nothing, and its release does not seek (`drag_track`, `media_track_key`).
 component MediaCard({p, close, pick})
   derived rest = media_others(p)
   state drag: Option[int] = None
-  derived spot = media_shown_place(p, drag)
+  state drag_track: string = ""
   derived total = option.map(p.length, fn(d) int(float(d)) end)
+  derived track = media_track_key(p, total)
+  derived live = if drag_track == track then drag else None end
+  derived spot = media_shown_place(p, live)
   derived cover = media.cover(p.id)
   Popup {
     placement = Below, align = Center, on_dismiss = close,
@@ -225,12 +235,15 @@ component MediaCard({p, close, pick})
               if d.phase == DragCancel then
                 drag = None
               elseif d.phase == DragEnd then
-                match drag
-                  Some(ms_value) => media.seek(p.id, ms(ms_value))
-                  None => ()
+                if drag_track == track then
+                  match drag
+                    Some(ms_value) => media.seek(p.id, ms(ms_value))
+                    None => ()
+                  end
                 end
                 drag = None
               else
+                if option.is_none(drag) then drag_track = track else () end
                 drag = Some(media_place_at(d.x + d.dx, option.unwrap_or(total, 0)))
               end
             end

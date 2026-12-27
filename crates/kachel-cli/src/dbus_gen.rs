@@ -188,6 +188,10 @@ fn property(doc: &roxmltree::Document, node: roxmltree::Node) -> Result<Property
 fn arg_of(doc: &roxmltree::Document, node: roxmltree::Node, member: &str, out: bool) -> Result<Arg, Failure> {
     let sig = attribute(doc, node, "type")?;
     check_single(doc, node, member, sig)?;
+    // A name goes into a string literal of the generated code, which has no newline or other control character.
+    if let Some(name) = node.attribute("name").filter(|name| name.chars().any(char::is_control)) {
+        return Err(at(doc, node, &format!("`{}` is not a valid argument name", name.escape_debug())));
+    }
     Ok(Arg { name: node.attribute("name").map(str::to_string), sig: sig.to_string(), out })
 }
 
@@ -1474,6 +1478,18 @@ mod tests {
         assert!(parse(&dashed).is_err(), "`--` is not a name");
         let interface = "<node><interface name=\"org.example.A\"><method name=\"Ok\"/></interface></node>";
         assert!(parse(interface).is_ok());
+    }
+
+    #[test]
+    fn an_argument_name_with_a_control_character_is_refused_with_its_place() {
+        let newline = xml_with("<method name=\"Ask\"><arg name=\"a&#10;b\" type=\"s\" direction=\"in\"/></method>");
+        let failure = parse(&newline).expect_err("a newline is no argument name");
+        assert!(failure.message.contains("not a valid argument name"), "{}", failure.message);
+        assert_eq!(failure.line, 1);
+        let tab = xml_with("<method name=\"Ask\"><arg name=\"a&#9;b\" type=\"s\" direction=\"in\"/></method>");
+        assert!(parse(&tab).is_err(), "a tab is no argument name");
+        let plain = xml_with("<method name=\"Ask\"><arg name=\"e-mail b\" type=\"s\" direction=\"in\"/></method>");
+        assert!(parse(&plain).is_ok(), "a name with a space or a dash is a name");
     }
 
     #[test]

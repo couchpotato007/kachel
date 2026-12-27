@@ -134,3 +134,8 @@ protocol that every shell would write again.
   `ActivationToken` before `ActionInvoked` and closes the panel.
 - **The focus after Delete.** Tab goes on from the place of the entry that left (ADR 0101, point 2), so it reaches the one that moved up.
 - **Open.** The dot is global, not per output.
+
+## Checked in #275 (proposed by Claude, for review)
+- Point 4 (markup) removes markup from the text only. The specification gives markup to the body alone, so a title such as `a < b`
+  is shown as it came.
+- A timer of a notification whose entry was replaced is not cancelled: it does nothing when it ends, and ends by itself.

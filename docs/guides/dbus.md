@@ -290,6 +290,12 @@ values for its return. A signal is sent by the unique name `:1.N`, where N is th
 the file, sorted by name, from 1. `--fake-log FILE` records each call as a line, in order, with its arguments, and each watch
 that begins (`DbusWatch`) and ends (`DbusUnwatch`) with its kind and names.
 
+A real service answers `org.freedesktop.DBus.Properties.Get` and `GetAll` from its properties, and so does the fake, when the file
+does not declare these methods itself (a declared method wins): `Get` gives the value of a declared property as a variant,
+`GetAll` one dictionary of all of them, both with the values that the `set` events have given. An interface or a property that
+the object does not have is the error of a real service (`UnknownInterface`, `UnknownProperty`). A fake player keeps
+its track in such properties (the golden case `inspect/bar_media`), so a `set` of its `Metadata` is seen by the next `GetAll`.
+
 The real bus answers the sources too. A property is read when its service is on the bus: its `Get` goes to the unique name that
 owns the service, and a service that is not on the bus is never started by a read. A property that its service changes with a
 value shows that value; one that is announced without it (invalidated) is read again. A property whose service does not

@@ -304,6 +304,10 @@ fn percent_decode(text: &str) -> Option<String> {
     while i < bytes.len() {
         if bytes[i] == b'%' {
             let hex = text.get(i + 1..i + 3)?;
+            // Exactly two hex digits: `from_str_radix` also takes a sign before them.
+            if !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+                return None;
+            }
             out.push(u8::from_str_radix(hex, 16).ok()?);
             i += 3;
         } else {
@@ -363,6 +367,8 @@ mod tests {
         assert_eq!(file_path("file://localhost/x.png"), Some(PathBuf::from("/x.png")));
         assert_eq!(file_path("file://host/x.png"), None);
         assert_eq!(file_path("file:///bad%zz"), None);
+        assert_eq!(file_path("file:///a%+4"), None, "a sign is no hex digit");
+        assert_eq!(file_path("file:///a%-4"), None, "a sign is no hex digit");
         assert_eq!(file_path("https://example.org/x.png"), None);
     }
 

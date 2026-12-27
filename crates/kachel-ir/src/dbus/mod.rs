@@ -29,10 +29,13 @@ pub const INVALID_ARGS: &str = "org.freedesktop.DBus.Error.InvalidArgs";
 pub const NO_REPLY: &str = "org.freedesktop.DBus.Error.NoReply";
 pub const DISCONNECTED: &str = "org.freedesktop.DBus.Error.Disconnected";
 pub const INCONSISTENT_MESSAGE: &str = "org.freedesktop.DBus.Error.InconsistentMessage";
+/// The shell keeps at most `state::OPEN_CALLS` calls of a bus that are not answered; one more is refused with this error.
+pub const LIMITS_EXCEEDED: &str = "org.freedesktop.DBus.Error.LimitsExceeded";
 /// The errors of the fake file: a name, an object, an interface or a method that it does not have.
 pub const SERVICE_UNKNOWN: &str = "org.freedesktop.DBus.Error.ServiceUnknown";
 pub const UNKNOWN_OBJECT: &str = "org.freedesktop.DBus.Error.UnknownObject";
 pub const UNKNOWN_INTERFACE: &str = "org.freedesktop.DBus.Error.UnknownInterface";
+pub const UNKNOWN_PROPERTY: &str = "org.freedesktop.DBus.Error.UnknownProperty";
 pub const UNKNOWN_METHOD: &str = "org.freedesktop.DBus.Error.UnknownMethod";
 
 /// The message of a call that has no bus: both options that give one are named.

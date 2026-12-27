@@ -30,7 +30,10 @@ use serde_json::json;
 
 use super::value::{self, Value};
 use super::watch::{Update, Watch};
-use super::{Backend, Outcome, Reply, Request, SERVICE_UNKNOWN, UNKNOWN_INTERFACE, UNKNOWN_METHOD, UNKNOWN_OBJECT};
+use super::{
+    Backend, Outcome, Reply, Request, SERVICE_UNKNOWN, UNKNOWN_INTERFACE, UNKNOWN_METHOD, UNKNOWN_OBJECT,
+    UNKNOWN_PROPERTY,
+};
 
 /// The state of a well-known name that the shell asked for (`own`): owned, or waited for in the queue of the bus.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -468,7 +471,7 @@ impl Backend for FakeBus {
     fn call(&mut self, _id: u64, request: &Request) -> Outcome {
         self.record_line(&call_line(request));
         match self.lookup(request) {
-            Err(reply) => Outcome::Now(reply),
+            Err(reply) => Outcome::Now(self.properties_answer(request).unwrap_or(reply)),
             Ok(method) => match &method.behaviour {
                 Behaviour::Hangs => Outcome::Later,
                 Behaviour::Answer(values) => {
@@ -577,6 +580,56 @@ impl Backend for FakeBus {
 }
 
 impl FakeBus {
+    /// `Get` and `GetAll` of the properties interface, when the file does not declare them: a real service answers them
+    /// from its properties, so the fake does too, with their current values (`set` events included). None for any other
+    /// call, or when the service or its object is not on the bus.
+    fn properties_answer(&self, request: &Request) -> Option<Reply> {
+        if request.interface != "org.freedesktop.DBus.Properties" {
+            return None;
+        }
+        let bus = Bus::of(request.bus);
+        let object = self
+            .file
+            .services
+            .get(&request.service)
+            .filter(|s| s.bus == bus && s.running)?
+            .objects
+            .get(&request.path)?;
+        let no_interface = |iface: &str| {
+            let message = format!("no interface `{iface}` at `{}`", request.path);
+            Reply::error(UNKNOWN_INTERFACE, &message)
+        };
+        match (request.method.as_str(), request.args.as_slice()) {
+            ("Get", [Value::Str(iface), Value::Str(name)]) => Some(match object.get(iface) {
+                None => no_interface(iface),
+                Some(body) => match body.properties.get(name) {
+                    Some(value) => Reply {
+                        name: String::new(),
+                        message: String::new(),
+                        values: vec![Value::Variant(Box::new(value.clone()))],
+                    },
+                    None => Reply::error(UNKNOWN_PROPERTY, &format!("no property `{name}` in `{iface}`")),
+                },
+            }),
+            ("GetAll", [Value::Str(iface)]) => Some(match object.get(iface) {
+                None => no_interface(iface),
+                Some(body) => {
+                    let entries = body
+                        .properties
+                        .iter()
+                        .map(|(name, value)| (Value::Str(name.clone()), Value::Variant(Box::new(value.clone()))))
+                        .collect();
+                    Reply {
+                        name: String::new(),
+                        message: String::new(),
+                        values: vec![Value::Dict("s".into(), "v".into(), entries)],
+                    }
+                }
+            }),
+            _ => None,
+        }
+    }
+
     /// The method that the call names, or the error that the file gives for a name it does not have. A service that is not
     /// running is not on the bus: its name is unknown.
     fn lookup(&self, request: &Request) -> Result<&Method, Reply> {
@@ -1166,5 +1219,85 @@ mod tests {
         let stray =
             r#"{"after_ms": 1, "call": {"service": "org.example.A", "path": "/a", "method": "Echo", "extra": 1}}"#;
         assert!(parse_fake_dbus(&script(stray)).is_err(), "an unknown key is refused");
+    }
+
+    /// A file whose `/a` has `org.example.Iface` with the properties `Title` and `Level`, and `/b` has a `GetAll` of its own
+    /// (a declared method wins over the properties).
+    fn props_script() -> String {
+        r#"{"services": {"org.example.A": {"objects": {
+            "/a": {"org.example.Iface": {"properties": {"Title": {"Str": "x"}, "Level": {"Int32": 4}}},
+                   "org.freedesktop.DBus.Properties": {"methods": {}}},
+            "/b": {"org.example.Iface": {"properties": {"Title": {"Str": "y"}}},
+                   "org.freedesktop.DBus.Properties": {"methods": {"GetAll": {"answer": [{"Str": "own"}]}}}}
+        }}}}"#
+            .to_string()
+    }
+
+    /// A call of `method` with `args` on `path` of `org.example.A`, on the properties interface.
+    fn props_call(path: &str, method: &str, args: Vec<Value>) -> Request {
+        Request {
+            bus: 0,
+            service: "org.example.A".into(),
+            path: path.into(),
+            interface: "org.freedesktop.DBus.Properties".into(),
+            method: method.into(),
+            args,
+        }
+    }
+
+    /// The answer of a call that is answered at once.
+    fn now(bus: &mut FakeBus, request: &Request) -> Reply {
+        match bus.call(0, request) {
+            Outcome::Now(reply) => reply,
+            other => panic!("the call is answered at once: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn get_and_getall_answer_from_the_declared_properties_like_a_real_service() {
+        let mut bus = fake_of(&props_script());
+        let title = props_call("/a", "Get", vec![Value::Str("org.example.Iface".into()), Value::Str("Title".into())]);
+        assert_eq!(now(&mut bus, &title).values, vec![Value::Variant(Box::new(Value::Str("x".into())))]);
+        let all = props_call("/a", "GetAll", vec![Value::Str("org.example.Iface".into())]);
+        let dict = Value::Dict(
+            "s".into(),
+            "v".into(),
+            vec![
+                (Value::Str("Level".into()), Value::Variant(Box::new(Value::Int32(4)))),
+                (Value::Str("Title".into()), Value::Variant(Box::new(Value::Str("x".into())))),
+            ],
+        );
+        assert_eq!(now(&mut bus, &all).values, vec![dict], "GetAll is one a{{sv}}, the properties sorted by name");
+    }
+
+    #[test]
+    fn a_property_or_an_interface_that_is_not_declared_is_the_error_of_a_real_service() {
+        let mut bus = fake_of(&props_script());
+        let gone = props_call("/a", "Get", vec![Value::Str("org.example.Iface".into()), Value::Str("Gone".into())]);
+        assert_eq!(now(&mut bus, &gone).name, UNKNOWN_PROPERTY);
+        let nothing = props_call("/a", "GetAll", vec![Value::Str("org.example.Nope".into())]);
+        assert_eq!(now(&mut bus, &nothing).name, UNKNOWN_INTERFACE);
+    }
+
+    #[test]
+    fn a_declared_getall_wins_over_the_properties() {
+        let mut bus = fake_of(&props_script());
+        let all = props_call("/b", "GetAll", vec![Value::Str("org.example.Iface".into())]);
+        assert_eq!(now(&mut bus, &all).values, vec![Value::Str("own".into())]);
+    }
+
+    #[test]
+    fn a_set_is_seen_by_the_next_get_all() {
+        let mut bus = fake_of(&props_script());
+        let set = FakeWhat::Set {
+            service: "org.example.A".into(),
+            path: "/a".into(),
+            interface: "org.example.Iface".into(),
+            name: "Title".into(),
+            value: Value::Str("z".into()),
+        };
+        bus.happen_now(&set);
+        let title = props_call("/a", "Get", vec![Value::Str("org.example.Iface".into()), Value::Str("Title".into())]);
+        assert_eq!(now(&mut bus, &title).values, vec![Value::Variant(Box::new(Value::Str("z".into())))]);
     }
 }
