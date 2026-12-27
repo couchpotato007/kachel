@@ -52,6 +52,26 @@ card_closed: inspect --socket {socket} --json tree
 reopen: inspect --socket {socket} click surface=bar-DP-1 node=#media-button
 a7: inspect --socket {socket} clock.advance by=200
 card_again: inspect --socket {socket} --json tree surface=popup-6
-# Alpha stops at 4 s: no player is left, so the media is gone from the bar.
-a8: inspect --socket {socket} clock.advance by=300
+# A drag on alpha begins at 4 s: the press at 64 px of the line, the pointer moved to 192 px. The track then changes by the
+# fake (a set of its Metadata at 4.05 s, the title and the length of another track), before the release at 4.1 s. The
+# drag belongs to the track it began on: the line shows the real place, and the release does not seek.
+c_down: inspect --socket {socket} pointer surface=popup-6 x=76 y=84 action=down
+c_move: inspect --socket {socket} pointer surface=popup-6 x=204 y=84 action=move
+c_during: inspect --socket {socket} --json tree surface=popup-6
+c_wait: inspect --socket {socket} clock.advance by=100
+c_changed: inspect --socket {socket} --json tree surface=popup-6
+c_up: inspect --socket {socket} pointer surface=popup-6 x=204 y=84 action=up
+c_log: inspect --socket {socket} --json fake.log service=dbus
+# A drag of the new track seeks in it: the place is 192 px of its 180 s, which is 135 s.
+c_drag_down: inspect --socket {socket} pointer surface=popup-6 x=76 y=84 action=down
+c_drag_move: inspect --socket {socket} pointer surface=popup-6 x=204 y=84 action=move
+c_drag_up: inspect --socket {socket} pointer surface=popup-6 x=204 y=84 action=up
+c_log2: inspect --socket {socket} --json fake.log service=dbus
+# Alpha stops at 4.45 s: no player is left, so the media is gone from the bar.
+a8: inspect --socket {socket} clock.advance by=700
 gone: inspect --socket {socket} --json tree surface=bar-DP-1
+# Zeta starts after the only player has left: the media comes back as the button alone, with no card: the card that was
+# open with alpha is gone with alpha.
+a9: inspect --socket {socket} clock.advance by=300
+zeta: inspect --socket {socket} --json tree surface=bar-DP-1
+zeta_all: inspect --socket {socket} --json tree

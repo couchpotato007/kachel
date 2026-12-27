@@ -13,183 +13,6 @@
           }
          }
         ]
-       },
-       "GetAll": {
-        "answer": [
-         {
-          "Dict": [
-           "s",
-           "v",
-           [
-            [
-             {
-              "Str": "PlaybackStatus"
-             },
-             {
-              "Variant": {
-               "Str": "Playing"
-              }
-             }
-            ],
-            [
-             {
-              "Str": "Metadata"
-             },
-             {
-              "Variant": {
-               "Dict": [
-                "s",
-                "v",
-                [
-                 [
-                  {
-                   "Str": "mpris:trackid"
-                  },
-                  {
-                   "Variant": {
-                    "Path": "/org/mpris/MediaPlayer2/Track/1"
-                   }
-                  }
-                 ],
-                 [
-                  {
-                   "Str": "xesam:title"
-                  },
-                  {
-                   "Variant": {
-                    "Str": "Track One: a title of such a length that the bar has to end it in an ellipsis"
-                   }
-                  }
-                 ],
-                 [
-                  {
-                   "Str": "xesam:artist"
-                  },
-                  {
-                   "Variant": {
-                    "Array": [
-                     "s",
-                     [
-                      {
-                       "Str": "Artist A"
-                      },
-                      {
-                       "Str": "Artist B"
-                      }
-                     ]
-                    ]
-                   }
-                  }
-                 ],
-                 [
-                  {
-                   "Str": "xesam:album"
-                  },
-                  {
-                   "Variant": {
-                    "Str": "Album One"
-                   }
-                  }
-                 ],
-                 [
-                  {
-                   "Str": "mpris:length"
-                  },
-                  {
-                   "Variant": {
-                    "Int64": 200000000
-                   }
-                  }
-                 ],
-                 [
-                  {
-                   "Str": "mpris:artUrl"
-                  },
-                  {
-                   "Variant": {
-                    "Str": "https://covers.example.org/alpha.jpg"
-                   }
-                  }
-                 ]
-                ]
-               ]
-              }
-             }
-            ],
-            [
-             {
-              "Str": "Position"
-             },
-             {
-              "Variant": {
-               "Int64": 30000000
-              }
-             }
-            ],
-            [
-             {
-              "Str": "CanPlay"
-             },
-             {
-              "Variant": {
-               "Bool": true
-              }
-             }
-            ],
-            [
-             {
-              "Str": "CanPause"
-             },
-             {
-              "Variant": {
-               "Bool": true
-              }
-             }
-            ],
-            [
-             {
-              "Str": "CanGoNext"
-             },
-             {
-              "Variant": {
-               "Bool": true
-              }
-             }
-            ],
-            [
-             {
-              "Str": "CanGoPrevious"
-             },
-             {
-              "Variant": {
-               "Bool": false
-              }
-             }
-            ],
-            [
-             {
-              "Str": "CanSeek"
-             },
-             {
-              "Variant": {
-               "Bool": true
-              }
-             }
-            ],
-            [
-             {
-              "Str": "CanControl"
-             },
-             {
-              "Variant": {
-               "Bool": true
-              }
-             }
-            ]
-           ]
-          ]
-         }
-        ]
        }
       }
      },
@@ -209,6 +32,110 @@
        },
        "SetPosition": {
         "answer": []
+       }
+      },
+      "properties": {
+       "PlaybackStatus": {
+        "Str": "Playing"
+       },
+       "Metadata": {
+        "Dict": [
+         "s",
+         "v",
+         [
+          [
+           {
+            "Str": "mpris:trackid"
+           },
+           {
+            "Variant": {
+             "Path": "/org/mpris/MediaPlayer2/Track/1"
+            }
+           }
+          ],
+          [
+           {
+            "Str": "xesam:title"
+           },
+           {
+            "Variant": {
+             "Str": "Track One: a title of such a length that the bar has to end it in an ellipsis"
+            }
+           }
+          ],
+          [
+           {
+            "Str": "xesam:artist"
+           },
+           {
+            "Variant": {
+             "Array": [
+              "s",
+              [
+               {
+                "Str": "Artist A"
+               },
+               {
+                "Str": "Artist B"
+               }
+              ]
+             ]
+            }
+           }
+          ],
+          [
+           {
+            "Str": "xesam:album"
+           },
+           {
+            "Variant": {
+             "Str": "Album One"
+            }
+           }
+          ],
+          [
+           {
+            "Str": "mpris:length"
+           },
+           {
+            "Variant": {
+             "Int64": 200000000
+            }
+           }
+          ],
+          [
+           {
+            "Str": "mpris:artUrl"
+           },
+           {
+            "Variant": {
+             "Str": "https://covers.example.org/alpha.jpg"
+            }
+           }
+          ]
+         ]
+        ]
+       },
+       "Position": {
+        "Int64": 30000000
+       },
+       "CanPlay": {
+        "Bool": true
+       },
+       "CanPause": {
+        "Bool": true
+       },
+       "CanGoNext": {
+        "Bool": true
+       },
+       "CanGoPrevious": {
+        "Bool": false
+       },
+       "CanSeek": {
+        "Bool": true
+       },
+       "CanControl": {
+        "Bool": true
        }
       }
      }
@@ -610,6 +537,199 @@
      }
     }
    }
+  },
+  "org.mpris.MediaPlayer2.zeta": {
+   "running": false,
+   "objects": {
+    "/org/mpris/MediaPlayer2": {
+     "org.freedesktop.DBus.Properties": {
+      "methods": {
+       "Get": {
+        "answer": [
+         {
+          "Variant": {
+           "Str": "Zeta Player"
+          }
+         }
+        ]
+       },
+       "GetAll": {
+        "answer": [
+         {
+          "Dict": [
+           "s",
+           "v",
+           [
+            [
+             {
+              "Str": "PlaybackStatus"
+             },
+             {
+              "Variant": {
+               "Str": "Paused"
+              }
+             }
+            ],
+            [
+             {
+              "Str": "Metadata"
+             },
+             {
+              "Variant": {
+               "Dict": [
+                "s",
+                "v",
+                [
+                 [
+                  {
+                   "Str": "mpris:trackid"
+                  },
+                  {
+                   "Variant": {
+                    "Path": "/org/mpris/MediaPlayer2/Track/5"
+                   }
+                  }
+                 ],
+                 [
+                  {
+                   "Str": "xesam:title"
+                  },
+                  {
+                   "Variant": {
+                    "Str": "Zeta Track"
+                   }
+                  }
+                 ],
+                 [
+                  {
+                   "Str": "xesam:artist"
+                  },
+                  {
+                   "Variant": {
+                    "Array": [
+                     "s",
+                     [
+                      {
+                       "Str": "Artist E"
+                      }
+                     ]
+                    ]
+                   }
+                  }
+                 ],
+                 [
+                  {
+                   "Str": "xesam:album"
+                  },
+                  {
+                   "Variant": {
+                    "Str": "Album E"
+                   }
+                  }
+                 ],
+                 [
+                  {
+                   "Str": "mpris:artUrl"
+                  },
+                  {
+                   "Variant": {
+                    "Str": "https://covers.example.org/zeta.png"
+                   }
+                  }
+                 ]
+                ]
+               ]
+              }
+             }
+            ],
+            [
+             {
+              "Str": "CanPlay"
+             },
+             {
+              "Variant": {
+               "Bool": true
+              }
+             }
+            ],
+            [
+             {
+              "Str": "CanPause"
+             },
+             {
+              "Variant": {
+               "Bool": true
+              }
+             }
+            ],
+            [
+             {
+              "Str": "CanGoNext"
+             },
+             {
+              "Variant": {
+               "Bool": true
+              }
+             }
+            ],
+            [
+             {
+              "Str": "CanGoPrevious"
+             },
+             {
+              "Variant": {
+               "Bool": true
+              }
+             }
+            ],
+            [
+             {
+              "Str": "CanSeek"
+             },
+             {
+              "Variant": {
+               "Bool": true
+              }
+             }
+            ],
+            [
+             {
+              "Str": "CanControl"
+             },
+             {
+              "Variant": {
+               "Bool": true
+              }
+             }
+            ]
+           ]
+          ]
+         }
+        ]
+       }
+      }
+     },
+     "org.mpris.MediaPlayer2.Player": {
+      "methods": {
+       "PlayPause": {
+        "answer": []
+       },
+       "Next": {
+        "answer": []
+       },
+       "Previous": {
+        "answer": []
+       },
+       "Seek": {
+        "answer": []
+       },
+       "SetPosition": {
+        "answer": []
+       }
+      }
+     }
+    }
+   }
   }
  },
  "events": [
@@ -622,7 +742,7 @@
    "stop": "org.mpris.MediaPlayer2.beta"
   },
   {
-   "after_ms": 4000,
+   "after_ms": 4450,
    "stop": "org.mpris.MediaPlayer2.alpha"
   },
   {
@@ -646,6 +766,124 @@
   {
    "after_ms": 2600,
    "stop": "org.mpris.MediaPlayer2.epsilon"
+  },
+  {
+   "after_ms": 4050,
+   "set": {
+    "service": "org.mpris.MediaPlayer2.alpha",
+    "path": "/org/mpris/MediaPlayer2",
+    "interface": "org.mpris.MediaPlayer2.Player",
+    "name": "Metadata",
+    "value": {
+     "Dict": [
+      "s",
+      "v",
+      [
+       [
+        {
+         "Str": "mpris:trackid"
+        },
+        {
+         "Variant": {
+          "Path": "/org/mpris/MediaPlayer2/Track/2"
+         }
+        }
+       ],
+       [
+        {
+         "Str": "xesam:title"
+        },
+        {
+         "Variant": {
+          "Str": "Track Two: another title of such a length that the bar has to end it in an ellipsis"
+         }
+        }
+       ],
+       [
+        {
+         "Str": "xesam:artist"
+        },
+        {
+         "Variant": {
+          "Array": [
+           "s",
+           [
+            {
+             "Str": "Artist A"
+            },
+            {
+             "Str": "Artist B"
+            }
+           ]
+          ]
+         }
+        }
+       ],
+       [
+        {
+         "Str": "xesam:album"
+        },
+        {
+         "Variant": {
+          "Str": "Album One"
+         }
+        }
+       ],
+       [
+        {
+         "Str": "mpris:length"
+        },
+        {
+         "Variant": {
+          "Int64": 180000000
+         }
+        }
+       ],
+       [
+        {
+         "Str": "mpris:artUrl"
+        },
+        {
+         "Variant": {
+          "Str": "https://covers.example.org/alpha.jpg"
+         }
+        }
+       ]
+      ]
+     ]
+    }
+   }
+  },
+  {
+   "after_ms": 4060,
+   "signal": {
+    "service": "org.mpris.MediaPlayer2.alpha",
+    "path": "/org/mpris/MediaPlayer2",
+    "interface": "org.freedesktop.DBus.Properties",
+    "name": "PropertiesChanged",
+    "args": [
+     {
+      "Str": "org.mpris.MediaPlayer2.Player"
+     },
+     {
+      "Dict": [
+       "s",
+       "v",
+       []
+      ]
+     },
+     {
+      "Array": [
+       "s",
+       []
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "after_ms": 4900,
+   "start": "org.mpris.MediaPlayer2.zeta"
   }
  ],
  "covers": {

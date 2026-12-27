@@ -115,12 +115,18 @@ impl Drop for Running {
 /// Starts `kachel run` with `args` on the program of `dir` with the stdout piped, and sends its lines to the returned
 /// channel as they come.
 pub fn run_streaming(dir: &Path, bus: &str, args: &[&str]) -> (Running, mpsc::Receiver<String>) {
+    run_streaming_on(dir, bus, super::NO_BUS, args)
+}
+
+/// As `run_streaming`, with the system bus at `system` too: a program that names `dbus.System` reaches that bus.
+pub fn run_streaming_on(dir: &Path, bus: &str, system: &str, args: &[&str]) -> (Running, mpsc::Receiver<String>) {
     let errors = fs::File::create(dir.join("stderr.txt")).expect("the stderr file is made");
     let mut child = super::kachel()
         .args(["run", "--real", "dbus"])
         .args(args)
         .arg("main.kl")
         .env("DBUS_SESSION_BUS_ADDRESS", bus)
+        .env("DBUS_SYSTEM_BUS_ADDRESS", system)
         .current_dir(dir)
         .stdout(Stdio::piped())
         .stderr(errors)

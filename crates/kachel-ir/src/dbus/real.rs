@@ -28,10 +28,12 @@ use zbus::{Connection, DynamicType, Message, MessageStream};
 
 use super::follow::{Answer, Call, Follow, Input, Out, Signal};
 use super::serve::Call as Incoming;
-use super::state::{BusState, Step};
+use super::state::{BusState, Step, OPEN_CALLS};
 use super::value::{self, Value};
 use super::watch::{Update, Watch};
-use super::{Backend, Outcome, Reply, Request, DISCONNECTED, INCONSISTENT_MESSAGE, INVALID_ARGS, UNKNOWN_OBJECT};
+use super::{
+    Backend, Outcome, Reply, Request, DISCONNECTED, INCONSISTENT_MESSAGE, INVALID_ARGS, LIMITS_EXCEEDED, UNKNOWN_OBJECT,
+};
 
 const BUS: &str = "org.freedesktop.DBus";
 const BUS_PATH: &str = "/org/freedesktop/DBus";
@@ -711,6 +713,14 @@ impl Serve {
                         let _ = news.send(News::Warn { code, message });
                     }
                 }
+                Step::Refuse { token, reply } => {
+                    if let Some((message, _)) = self.messages.remove(&token) {
+                        if reply {
+                            let text = format!("the program has {OPEN_CALLS} calls without an answer");
+                            self.reply_on_link(message, Reply::error(LIMITS_EXCEEDED, &text));
+                        }
+                    }
+                }
             }
         }
     }
@@ -1060,7 +1070,8 @@ fn value_of(variant: &Variant<'_>) -> Result<Value, String> {
         Variant::Structure(structure) => {
             Value::Struct(structure.fields().iter().map(value_of).collect::<Result<_, _>>()?)
         }
-        Variant::Fd(fd) => Value::Fd(i64::from(std::os::fd::AsRawFd::as_raw_fd(fd))),
+        // The number of the descriptor means nothing in this process (`value.rs`): the program gets `Fd(0)`.
+        Variant::Fd(_) => Value::Fd(0),
         #[allow(unreachable_patterns)]
         other => return Err(format!("a value of the wire has no kachel type: {other:?}")),
     })
@@ -1144,6 +1155,13 @@ mod tests {
     fn the_system_bus_is_its_variable_or_its_socket_and_nothing_is_started() {
         assert_eq!(with(1, &[]), Ok("unix:path=/run/dbus/system_bus_socket".to_string()));
         assert_eq!(with(1, &[("DBUS_SYSTEM_BUS_ADDRESS", "unix:path=/b")]), Ok("unix:path=/b".to_string()));
+    }
+
+    #[test]
+    fn a_received_descriptor_is_fd_zero_because_its_number_means_nothing() {
+        let (end, _other) = std::os::unix::net::UnixStream::pair().unwrap();
+        let fd = Variant::Fd(zbus::Fd::from(std::os::fd::OwnedFd::from(end)));
+        assert_eq!(value_of(&fd), Ok(Value::Fd(0)), "the number of the descriptor is not sent to the program");
     }
 
     #[test]

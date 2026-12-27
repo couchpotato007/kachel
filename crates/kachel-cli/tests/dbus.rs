@@ -17,7 +17,7 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use common::bus::{line_starting, run_streaming, wait_until, PrivateBus};
+use common::bus::{line_starting, run_streaming, run_streaming_on, wait_until, PrivateBus};
 use common::{flag, NO_BUS};
 use zbus::export::futures_core::Stream;
 use zbus::wire::{Array, Dict, Signature, Structure, Variant};
@@ -1942,4 +1942,49 @@ fn a_reload_that_does_not_compile_keeps_the_old_program_answering() {
     );
     let answer = ask(&client, SERVED_PATH, SERVED_IFACE, "Hello", &()).expect("the old program answers");
     assert_eq!(answer.body().deserialize::<i32>().expect("the answer is a number"), 1, "the first edition still runs");
+}
+
+/// The target of `dbus.System`: the service of the test on the system bus.
+const SYSTEM_TARGET: &str =
+    r#"{bus = dbus.System, service = "org.example.A", path = "/org/example/A", interface = "org.example.Iface"}"#;
+
+/// A program that names the system bus: it reads the title of the service there and calls `Set` on it (`dbus.System`,
+/// ADR 0102). The answer says whether the call was answered.
+fn system_program() -> String {
+    format!(
+        r#"{TEXT}
+pub fn main()
+  shell.on_change(fn() text_of(dbus.property({SYSTEM_TARGET}, "Title")) end, fn(t) print("title {{t}}") end)
+  dbus.call({SYSTEM_TARGET}, "Set", [dbus.Str("from kachel")], fn(r) answered(r) end)
+end
+
+fn answered(result: Result[[dbus.Value], dbus.Error]): ()
+  match result
+    Ok(_) => print("answer ok")
+    Err(error) => print("answer failed {{error.name}}")
+  end
+end
+"#
+    )
+}
+
+#[test]
+fn a_program_that_names_dbus_system_calls_and_reads_the_system_bus() {
+    for backend in common::BACKENDS {
+        // The system bus is a private bus of the test with the service; the session bus is a path that does not exist,
+        // so a call or a read that goes to the session bus finds no service and fails.
+        let system = PrivateBus::start();
+        let client = bus_client(&system.address);
+        let service = start_props(&system, SERVICE, "one");
+        let dir = scratch(&format!("system_{backend}"), &system_program());
+        let (mut child, lines) = run_streaming_on(&dir, NO_BUS, &system.address, &[flag(backend).as_str()]);
+        let mut seen = lines_until(&lines, "title from kachel");
+        if !seen.iter().any(|line| line.starts_with("answer")) {
+            seen.extend(lines_until(&lines, "answer"));
+        }
+        assert!(seen.contains(&"answer ok".to_string()), "{backend}: the call reached the system bus: {seen:?}");
+        child.kill().expect("kachel is stopped");
+        child.wait().expect("kachel ends");
+        quit(&client, SERVICE, service);
+    }
 }
