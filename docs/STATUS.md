@@ -285,8 +285,17 @@ under 100 ms) is missed. Fixed: at most 1000 open calls per bus, the icon answer
 in an argument name; the fake bus answers `Get` and `GetAll` from the declared properties. Known gaps, for later tickets: a plain click
 on the progress line of the media card does not seek, a menu of more than 18 rows does not follow the keys, `dbus.on_signal` has no end,
 50 new icon names take 6 to 7 ms in a test build (goal 5 ms).
-M13 is built, reviewed and measured; the user's acceptance on niri is open. Next: #277 (start on the interpreter and change to the JIT in
-the background, so that the first picture comes early).
+M13 is built, reviewed and measured; the user's acceptance on niri is open. Next: M14, see below.
+
+## M14 specified
+M14 "Launcher and audio" was settled with the user in a grilling session (2026-12-27), spec issue #279. Decisions: the start on the
+interpreter with a change to the JIT in place (ADR 0110, #277), `kachel call` (ADR 0111), `kachel/apps` and a fuzzy search for any list (ADR
+0112), `kachel/audio` over libpipewire (ADR 0113), `kachel/brightness` and the OSD (ADR 0114), the clipboard history (ADR 0115). The
+"Details" of these ADRs are proposed by Claude, for review. The GPU check for #277 was done on the user's niri on 2026-12-27: the unknown
+cause of the slow start there is the icon lookup (ADR 0106, "Measured for M14"), and it becomes the first ticket. All further work runs
+headless on the server without a GPU; the user checks once at the end. Tickets #280 to #294 and #277 (M14-01 to M14-16, #277 is
+M14-03; milestone M14, native "blocked by" dependencies), integration branch `m14-launcher-and-audio`, strictly one after another. If the
+prototype #281 says that the change in place is not possible, #277 and #282 wait for the user and the work goes on with #283. Next: #280.
 
 ## M1 and M2 done
 M2 "First bar" (spec issue #16, tickets #17–#32) is done and merged into `main` (PR #33, integration branch `m2-first-bar`;

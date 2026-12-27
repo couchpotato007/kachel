@@ -106,3 +106,11 @@ icon names as well.
   `Image(Bytes)` draws only what `icons.pixels` made. `icons.png(data, side)` makes such a picture (`pixels.rs`, `png`).
 - The PNG's size in its header is checked before any pixel is read; a file over 4 MiB is broken, not read.
 - The pixels are those of `decode_png`, premultiplied once; the scaling is the one of `pixels`.
+
+## Measured for M14 (2026-12-27)
+On the user's NixOS machine the first lookup delays the first frame of `examples/bar`: by about 0.2 s with the 11 data directories of the session and by
+1 to 1.4 s with the 44 of the devshell (interpreter, against an empty `KACHEL_ICON_DIRS`; table in ADR 0110). A trace shows 30,970 `statx` calls on the
+program thread before the first frame, because `read_theme` asks for each directory of the theme in each base, also where the base does not have the theme.
+The list of noted paths is searched from its start each time as well. The measurement above used one base directory and could not show it.
+**Decided by the user:** fixed in the first ticket of M14: a base without the theme costs one call, a base with it is listed instead of
+probed, and a test limits the number of calls with many bases.

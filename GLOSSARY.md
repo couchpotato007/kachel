@@ -3,11 +3,15 @@
 - **Action**: an operation a service offers, such as focusing a workspace or setting a volume.
 - **Activation token**: the compositor's permission for a program to take focus at a click. The shell asks for one at a click and hands
   it to the program before the action (ADR 0103, point 5); the real bus does not show it yet.
+- **App**: an installed program as its `.desktop` file describes it, with name, icon and actions. Not a *window*, which is what a running one
+  shows.
 - **Background**: the surface behind all windows of an output. The wallpaper is a picture that may be shown there.
 - **Binding**: a property expression in an element that reads state, a derived value or a source; re-evaluated when
   a dependency changes. Only this meaning: the connection to a system component is a *service*, not a binding.
 - **Bytes**: the opaque type of a payload that is an array of bytes from a service (`ay` on the bus), with its length and no text
   reading: not `Array[int]` and not a string. Only services make one; `Regex` is the same kind of type.
+- **Clipboard history**: the texts and pictures that were on the clipboard, kept in memory while the shell runs (ADR 0115). Not the
+  *clipboard*, which is the one current content.
 - **Component**: a named, reusable piece of UI that takes props and produces an element tree, with its own scope.
 - **Computed values**: the values an element shows after its properties, its active modifiers, its inherited values and its
   running motions are combined; what layout and paint read, and what the scene JSON shows under `computed`.
@@ -60,6 +64,7 @@
 - **Notification**: a message that another program hands to the shell, with a title and possibly a text, a picture, an urgency and
   actions. Not a *toast*, which is how a shell shows one for a short time.
 - **Oracle**: the interpreter in its role as the reference that the JIT's results are compared against.
+- **OSD**: the short display of a value that has just changed, such as the volume. Not a *toast*, which shows a notification.
 - **Output**: the area of the desktop that an active monitor shows, with a position, a size and a scale; bars and backgrounds belong to one.
   A monitor that is turned off has no output.
 - **Package**: a directory of source files sharing one namespace; the unit of import.
@@ -98,6 +103,7 @@
 - **Service**: the connection to one system component (niri, PipeWire, NetworkManager, MPRIS, a CLI tool, ...). It
   offers sources and actions; some services also act as a server (notification daemon, tray host). Built in, or written
   in the language (for example as a wrapper around a CLI tool).
+- **Shell call**: running a function that a running shell offers, by `kachel call TARGET FUNCTION` (ADR 0111). Not a D-Bus call.
 - **Shader**: a program for the GPU that gives the color of each pixel of an element, used as a paint or as an effect; written as a
   shader function or as a WGSL file.
 - **Shader function**: a Kachel function that a `Shader` call names. It is an ordinary function that also stays inside the subset the
@@ -105,6 +111,7 @@
 - **Source**: a reactive value or event stream offered by a service (for example the list of niri workspaces); real or
   fake, recordable.
 - **State**: a reactive mutable cell owned by a scope.
+- **Stream**: the sound that one program plays or records, with a volume of its own. Not a *source*, which is a reactive value.
 - **Surface**: a Wayland surface of the shell (layer-shell bar or panel, popup, window, session-lock surface).
 - **Toast**: the short-lived display of a *notification* on the screen. When it goes, the notification may stay in the history.
 - **Tray**: the icons that running programs offer to the shell, each with its clicks, its tooltip and often a menu. Not the part of a bar

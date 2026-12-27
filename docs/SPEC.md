@@ -791,7 +791,7 @@ stale tree is refused (ideas from the rune framework, `.scratch/recherche.md`). 
 | M11 | Monitor management | `niri.monitors` and its action (ADR 0094), files that niri includes (ADR 0095), `on_drag` (ADR 0096), a reload of `examples/bar` under 100 ms (#233); in `examples/bar` the user arranges monitors with the mouse, an unconfirmed change goes back, a known set of monitors gets its arrangement back, and niri's border colors follow the theme, all in Kachel code |
 | M12 | Windows | ordinary windows (ADR 0099), `Scroll` (ADR 0100), `TextField`, focus by Tab and the text clipboard (ADR 0101); in `examples/bar` the monitor editor is a window that outlives an unplugged monitor, and the wallpaper picker is a window with a search field and a scrolling list; with its windows closed the bar costs no more than before |
 | M13 | D-Bus | `kachel/dbus` as client and server with generated types (ADR 0102), notifications (ADR 0103), media players (ADR 0104), the tray with menus (ADR 0105), icon names and pictures from pixels (ADR 0106); in `examples/bar` toasts, a history, the tray and the current title; accepted in the container against a real bus and a nested niri, then once by the user |
-| M14 | Launcher and audio | launcher with `.desktop` files, PipeWire, OSD, clipboard history |
+| M14 | Launcher and audio | the first frame of `examples/bar` on the interpreter with the change to the JIT in place (ADR 0110), `kachel call` (ADR 0111), `kachel/apps` and a fuzzy search for any list (ADR 0112), `kachel/audio` over PipeWire (ADR 0113), `kachel/brightness` and an OSD (ADR 0114), `kachel/clipboard` (ADR 0115); in `examples/bar` a launcher opened by a niri key, an audio panel, the OSD and the clipboard history; accepted headless on the server, then once by the user |
 | M15 | Complete shell | lock screen, settings UI, control center (network, bluetooth, power), plugins |
 
 The order was reviewed with the user after M2 (2026-12-19); M4 of the first plan was split into M4 and M5. Before M5
@@ -803,6 +803,7 @@ later milestones moved by one. Before M9 (2026-12-23) "Editor and theming" was s
 In the M12 session (2026-12-25) "Windows" became M12, and "Daily shell" and "Complete shell" moved by one; isolated parts left the plan
 (ADR 0099, section 14).
 In the M13 session (2026-12-26) "Daily shell" was split into M13 "D-Bus" and M14 "Launcher and audio"; "Complete shell" became M15.
+In the M14 session (2026-12-27) the start on the interpreter (#277) and `kachel call` joined M14.
 
 ## 14. Open questions
 - A built-in display that was turned off at the dock stays dark when the dock is taken away while the shell does not run (M11, ADR 0095).
