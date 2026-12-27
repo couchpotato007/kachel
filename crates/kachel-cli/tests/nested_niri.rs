@@ -4,18 +4,25 @@
 //! The tests run one at a time, since each has a compositor pair. Every wait has a timeout, and the setup is ended when
 //! a test fails.
 
+use std::collections::HashMap;
 use std::fs;
+use std::future::poll_fn;
+use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::pin::Pin;
 use std::process::{Child, Command, Output, Stdio};
-use std::sync::Mutex;
-use std::thread::sleep;
+use std::sync::{mpsc, Mutex};
+use std::thread::{self, sleep};
 use std::time::{Duration, Instant};
 
 mod common;
 
-use common::wayland::{pixel, read_ppm, surfaces, try_surfaces, wait_for, Process, Toplevels, VirtualPointer, KACHEL};
+use common::wayland::{
+    pixel, read_ppm, surfaces, try_surfaces, wait_for, Process, Toplevels, VirtualPointer, KACHEL, TIMEOUT,
+};
 use common::{flag, lavapipe_icd};
 use serde_json::Value as Json;
+use zbus::export::futures_core::Stream;
 
 /// The one implementation of the setup (`scripts/nested-niri.sh`); the tests start it, as an agent does by hand.
 const SCRIPT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../scripts/nested-niri.sh");
@@ -35,7 +42,7 @@ static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
 
 /// Whether every tool of the setup is on PATH; prints the first one that is not (the test is then skipped).
 fn tools_present() -> bool {
-    for tool in ["sway", "grim", "timeout", "niri", "wtype", "setpriv", "dbus-daemon", "dbus-send"] {
+    for tool in ["sway", "grim", "timeout", "niri", "wtype", "setpriv", "dbus-daemon", "dbus-send", "notify-send"] {
         if !on_path(tool) {
             eprintln!("skipped: `{tool}` is not on PATH; the nested niri runs in the devshell (`nix develop`)");
             return false;
@@ -402,6 +409,25 @@ fn click_node(pointer: &mut VirtualPointer, socket: &Path, id: &str) {
     pointer.release();
 }
 
+/// A press and a release of the left button at the centre of the node `id` of the panel of the bar. The bounds of a
+/// panel's nodes are in the panel's own surface; its `position` is in the output (the inspector's `tree`).
+fn click_panel_node(pointer: &mut VirtualPointer, socket: &Path, id: &str) {
+    let tree = surfaces(socket);
+    let surface = panels(&tree).into_iter().next().expect("a panel is open");
+    let panel = &tree[surface.as_str()];
+    let (px, py) = (panel["position"]["x"].as_f64(), panel["position"]["y"].as_f64());
+    let (px, py) = (px.expect("the panel has a position"), py.expect("the panel has a position"));
+    let b = &find_id(panel, id).expect("the node is on the panel")["bounds"];
+    let (x, y) = (b["x"].as_f64(), b["y"].as_f64());
+    let (w, h) = (b["w"].as_f64(), b["h"].as_f64());
+    let at = px + x.expect("the node has bounds") + w.expect("the node has bounds") / 2.0;
+    let down = py + y.expect("the node has bounds") + h.expect("the node has bounds") / 2.0;
+    pointer.move_to(at as u32, down as u32, OUTPUT_SIZE);
+    sleep(Duration::from_millis(300));
+    pointer.press();
+    pointer.release();
+}
+
 /// Waits until the bar shows a token that is not `before` (and not the start text), and returns it. A bar that shows
 /// `none` gives no token: that fails the test.
 fn wait_for_token(socket: &Path, before: Option<&str>) -> String {
@@ -550,6 +576,252 @@ fn the_sample_bar_runs_on_a_nested_niri() {
             && left_edge_shows(&setup, &tree, "ws-2", &output, &shot)
     });
 
+    drop(bar);
+    drop(setup);
+    remove_test_dir(&base);
+}
+
+/// The notification service of the setup's bus, as the test program calls it.
+const NOTIFICATIONS: &str = "org.freedesktop.Notifications";
+const NOTIFICATIONS_PATH: &str = "/org/freedesktop/Notifications";
+
+/// A signal of the service as the test gets it: its member, the notification id and the text (the action key or the
+/// activation token).
+type Signal = (String, u32, String);
+
+/// A connection to the session bus of the setup, for the calls of the test program.
+fn bus_of(setup: &NestedNiri) -> zbus::Connection {
+    let address = setup.var("DBUS_SESSION_BUS_ADDRESS").to_string();
+    zbus::block_on(async {
+        zbus::connection::Builder::address(address.as_str())
+            .build()
+            .await
+            .expect("the test connects to the setup's bus")
+    })
+}
+
+/// Listens on `bus` in a thread for the signals of the service with an id and a text (`ActionInvoked`,
+/// `ActivationToken`), and sends them in the order they come. Other signals do not match and are skipped.
+fn listen(bus: &zbus::Connection) -> mpsc::Receiver<Signal> {
+    let (tx, rx) = mpsc::channel();
+    let bus = bus.clone();
+    thread::spawn(move || {
+        zbus::block_on(async move {
+            let rule = zbus::MatchRule::builder()
+                .msg_type(zbus::message::Type::Signal)
+                .interface(NOTIFICATIONS)
+                .build()
+                .expect("the rule is valid");
+            let mut stream =
+                zbus::MessageStream::for_match_rule(rule, &bus, None).await.expect("the signals are listened to");
+            while let Some(Ok(message)) = poll_fn(|cx| Pin::new(&mut stream).poll_next(cx)).await {
+                let Some(member) = message.header().member().map(|m| m.to_string()) else { continue };
+                let Ok((id, text)) = message.body().deserialize::<(u32, String)>() else { continue };
+                if tx.send((member, id, text)).is_err() {
+                    return;
+                }
+            }
+        })
+    });
+    rx
+}
+
+/// The next `count` signals from `signals`, for at most `TIMEOUT`. Panics with the ones that came when the time is up.
+fn signals_within(signals: &mpsc::Receiver<Signal>, count: usize) -> Vec<Signal> {
+    let deadline = Instant::now() + TIMEOUT;
+    let mut got = Vec::new();
+    while got.len() < count {
+        match signals.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+            Ok(signal) => got.push(signal),
+            Err(_) => panic!("{count} signals did not come within {TIMEOUT:?}; the ones that came: {got:?}"),
+        }
+    }
+    got
+}
+
+/// `Notify` as the test program sends it (app `rex-rune`, no expiry); the id that the service answers. `replaces` is 0
+/// for a new notification.
+fn notify(
+    bus: &zbus::Connection,
+    replaces: u32,
+    summary: &str,
+    actions: &[&str],
+    hints: HashMap<&str, zbus::Variant<'_>>,
+) -> u32 {
+    let actions: Vec<String> = actions.iter().map(|action| action.to_string()).collect();
+    let reply = zbus::block_on(bus.call_method(
+        Some(NOTIFICATIONS),
+        NOTIFICATIONS_PATH,
+        Some(NOTIFICATIONS),
+        "Notify",
+        &("rex-rune", replaces, "", summary, "sent by the test", actions, hints, -1i32),
+    ))
+    .expect("Notify is answered");
+    reply.body().deserialize::<u32>().expect("the id is read")
+}
+
+/// The hints of a critical notification with a picture of 64 by 64 pixels (`image-data`) and urgency 2.
+fn critical_hints() -> HashMap<&'static str, zbus::Variant<'static>> {
+    let pixels = [0x30u8, 0x90, 0xd0, 0xff].repeat(64 * 64);
+    let mut hints = HashMap::new();
+    hints.insert("image-data", image_data(64, 64, pixels));
+    hints.insert("urgency", zbus::Variant::from(2u8));
+    hints
+}
+
+/// The hint `image-data`: a `(iiibiiay)` struct of the width, height, rowstride, alpha, 8 bits a sample, 4 channels and
+/// the bytes.
+fn image_data(width: i32, height: i32, data: Vec<u8>) -> zbus::Variant<'static> {
+    zbus::Variant::new((width, height, width * 4, true, 8i32, 4i32, data))
+}
+
+/// The ids of the toasts on the panels of the bar: the nodes `toast-N`, where N is a notification id. The bar's own
+/// tree holds the panel's nodes too, so only the panels are searched.
+fn toast_ids(tree: &Json) -> Vec<u32> {
+    let mut ids = Vec::new();
+    for panel in panels(tree) {
+        ids_with(&tree[panel.as_str()], "toast-", &mut ids);
+    }
+    ids.iter().filter_map(|id| id["toast-".len()..].parse().ok()).collect()
+}
+
+/// The names of the panels of the bar (`panel-N`) in the inspector.
+fn panels(tree: &Json) -> Vec<String> {
+    let Some(map) = tree.as_object() else { return Vec::new() };
+    map.keys().filter(|name| name.starts_with("panel-")).cloned().collect()
+}
+
+/// The brightest pixel (the sum of its channels) of the screenshot in `file` inside the box `(x, y, w, h)`. A toast has
+/// light text on a card that is as dark as the wallpaper, so the text is what shows it.
+fn brightest_in(file: &Path, (x, y, w, h): (f64, f64, f64, f64)) -> u32 {
+    let bytes = fs::read(file).expect("the screenshot is read");
+    let (width, height, data) = read_ppm(&bytes);
+    let (x0, y0) = (x.max(0.0) as usize, y.max(0.0) as usize);
+    let (x1, y1) = (((x + w) as usize).min(width), ((y + h) as usize).min(height));
+    let mut brightest = 0;
+    for py in y0..y1 {
+        for px in x0..x1 {
+            let [r, g, b] = pixel(data, width, px, py);
+            brightest = brightest.max(u32::from(r) + u32::from(g) + u32::from(b));
+        }
+    }
+    brightest
+}
+
+/// The sample bar on the nested niri shows the toasts of notifications (ADR 0103, #269). `notify-send` shows one with a
+/// button, and the button ends it with its key. The test program sends a critical one with a picture and a default
+/// action, replaces it, and a click on it gives the activation token before the action: the token brings its window
+/// to the front. The program withdraws a third one, and its toast goes with the panel. All of it on the bus of the
+/// setup.
+#[test]
+fn the_sample_bar_shows_toasts_on_a_nested_niri() {
+    if !tools_present() {
+        return;
+    }
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let base = test_dir("toasts");
+    let setup = NestedNiri::start(&base);
+    let output = the_output(&setup);
+    let app = base.join("app");
+    fs::create_dir_all(&app).expect("the directory of the app is created");
+    let (socket, bar) = run_bar(&setup, &app, &output);
+    let bus = bus_of(&setup);
+    let mut pointer = VirtualPointer::connect(&setup.runtime_dir(), setup.var("WAYLAND_DISPLAY"));
+    assert!(panels(&surfaces(&socket)).is_empty(), "there is no panel before a notification");
+
+    // Step 1: notify-send shows a toast with a button; the button ends notify-send with its key. The first
+    // notification of the setup's bus is id 1.
+    let before = app.join("before.ppm");
+    screenshot(&setup, &output, &before);
+    let mut command = setup.command("notify-send");
+    command
+        .args(["--action=yes=Yes", "--wait", "Build", "finished"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    let mut sent = Process(command.spawn().expect("notify-send runs"));
+    wait_for("the toast of notify-send", || {
+        try_surfaces(&socket).is_some_and(|tree| {
+            find_id(&tree, "toast-title-1").is_some_and(|node| node["props"]["text"] == "Build")
+                && find_id(&tree, "toast-action-1-yes").is_some()
+        })
+    });
+    let after = app.join("after.ppm");
+    // The panel of TopRight is at the top right of the output, below the bar. The bounds of its nodes are in the
+    // panel's own surface, so the place is the corner of the output.
+    let corner = (f64::from(OUTPUT_SIZE.0) - 420.0, 40.0, 420.0, 160.0);
+    wait_for("the toast to be drawn at its place on the screenshot", || {
+        screenshot(&setup, &output, &after);
+        brightest_in(&after, corner) > brightest_in(&before, corner) + 150
+    });
+    assert_eq!(panels(&surfaces(&socket)).len(), 1, "one panel holds the toast");
+    click_panel_node(&mut pointer, &socket, "toast-action-1-yes");
+    wait_for("notify-send to end after the button", || sent.0.try_wait().ok().flatten().is_some());
+    let mut out = String::new();
+    sent.0.stdout.take().expect("the stdout is piped").read_to_string(&mut out).expect("the stdout is read");
+    assert_eq!(out.trim(), "yes", "notify-send prints the key of the button");
+    wait_for("the toast and the panel to go after the button", || {
+        try_surfaces(&socket).is_some_and(|tree| toast_ids(&tree).is_empty() && panels(&tree).is_empty())
+    });
+
+    // Step 2: the program sends a critical notification with a picture and a default action, and replaces it. Its
+    // window is kachel.test.a; kachel.test.b has the focus.
+    let mut toplevels = Toplevels::connect(&setup.runtime_dir(), setup.var("WAYLAND_DISPLAY"));
+    toplevels.open("kachel.test.a");
+    toplevels.open("kachel.test.b");
+    wait_for("niri to focus kachel.test.b", || focused_app(&setup).as_deref() == Some("kachel.test.b"));
+    let signals = listen(&bus);
+    let id = notify(&bus, 0, "Pixels", &["default", "Open"], critical_hints());
+    wait_for("the critical toast with its picture", || {
+        try_surfaces(&socket).is_some_and(|tree| {
+            find_id(&tree, &format!("toast-title-{id}")).is_some_and(|node| node["props"]["text"] == "Pixels")
+                && find_id(&tree, &format!("toast-picture-{id}")).is_some()
+        })
+    });
+    let again = notify(&bus, id, "Pixels, replaced", &["default", "Open"], critical_hints());
+    assert_eq!(again, id, "the replacement keeps the id");
+    wait_for("the toast to show its new text", || {
+        try_surfaces(&socket).is_some_and(|tree| {
+            find_id(&tree, &format!("toast-title-{id}")).is_some_and(|node| node["props"]["text"] == "Pixels, replaced")
+        })
+    });
+    assert_eq!(toast_ids(&surfaces(&socket)), vec![id], "one toast, with the replaced id");
+
+    // A click on the toast: the token comes first, then the default action, both for the id; the program activates
+    // kachel.test.a with the token, and niri focuses it.
+    click_panel_node(&mut pointer, &socket, &format!("toast-{id}"));
+    let got = signals_within(&signals, 2);
+    assert_eq!(got[0].0, "ActivationToken", "the token comes before the action: {got:?}");
+    assert_eq!(got[1].0, "ActionInvoked", "the action comes after the token: {got:?}");
+    assert!(got.iter().all(|signal| signal.1 == id), "both signals are for the notification: {got:?}");
+    assert_eq!(got[1].2, "default", "the click chose the default action");
+    assert!(!got[0].2.is_empty(), "the token is not empty");
+    toplevels.activate(&got[0].2, 0);
+    toplevels.roundtrip();
+    wait_for("niri to focus kachel.test.a with the token", || focused_app(&setup).as_deref() == Some("kachel.test.a"));
+    wait_for("the toast to go after its action", || {
+        try_surfaces(&socket).is_some_and(|tree| toast_ids(&tree).is_empty())
+    });
+
+    // Step 3: the program withdraws a third notification with CloseNotification; its toast goes, and so does the panel.
+    let third = notify(&bus, 0, "Third", &[], HashMap::new());
+    wait_for("the third toast", || try_surfaces(&socket).is_some_and(|tree| toast_ids(&tree) == vec![third]));
+    zbus::block_on(bus.call_method(
+        Some(NOTIFICATIONS),
+        NOTIFICATIONS_PATH,
+        Some(NOTIFICATIONS),
+        "CloseNotification",
+        &(third,),
+    ))
+    .expect("CloseNotification is answered");
+    wait_for("the third toast and the panel to go", || {
+        try_surfaces(&socket).is_some_and(|tree| toast_ids(&tree).is_empty() && panels(&tree).is_empty())
+    });
+
+    drop(signals);
+    drop(toplevels);
+    drop(pointer);
+    drop(bus);
     drop(bar);
     drop(setup);
     remove_test_dir(&base);

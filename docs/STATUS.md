@@ -1,6 +1,6 @@
 # Status
 
-Last update: 2026-12-26
+Last update: 2026-12-27
 
 ## Where we are
 M1 to M6 are done and merged into `main` (M6 "Look and motion", #130, PR #148). The test overhaul (#150, tickets
@@ -257,7 +257,9 @@ guide `notifications`; ADR 0103, "Built (#267)"; ADR 0107: `time.current`, `time
 #268 (ADR 0106, "Built (#268)").
 #276 built (a call that returns an element, and a component body that is an `if`, a `match` or such a call, follow their
 state; a `return` in a branch gives the branch's element; golden `inspect/live_calls`; ADR 0108; guide `surfaces`, "What
-follows its state"). Next: #269.
+follows its state").
+#269 built (`examples/bar/toasts.kl`: the toasts of the sample bar on the focused output; headless panels are resized in place;
+golden `inspect/bar_toasts`, nested niri `the_sample_bar_shows_toasts_on_a_nested_niri`; ADR 0103, "Built (#269)"). Next: #270.
 
 ## M1 and M2 done
 M2 "First bar" (spec issue #16, tickets #17–#32) is done and merged into `main` (PR #33, integration branch `m2-first-bar`;

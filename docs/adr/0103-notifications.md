@@ -93,6 +93,9 @@ protocol that every shell would write again.
   the action). The unit tests of the package (`kachel test examples/bar`) cover the lines, the height and the order of `visible`.
   The existing bar goldens run with an empty fake D-Bus (`tests/golden/inspect/bar_no_notifications.json`), so the warning of the
   missing bus is not printed there. `kachel-ui` has a test for the in-place resize (`a_panel_that_grows_keeps_its_name_and_its_hover`).
+- **On a nested niri (#269, Part B).** `the_sample_bar_shows_toasts_on_a_nested_niri` (`tests/nested_niri.rs`) shows the toasts on the
+  setup's own bus: a `notify-send` toast whose button ends it with its key, a critical toast with a picture that is replaced and clicked
+  (the token comes before the action and focuses the window), and a withdrawn one that takes its panel with it. It passed three runs in a row.
 - **Seen in the record strips** (`kachel inspect record`, 8 frames over 400 ms, on the golden's timeline): a new toast slides in from
   the right and fades in over about 224 ms, with nothing overlapping. When a toast with another one below leaves (here `Six`, closed
   by its sender), the card below moves up with the shrinking box, in the same 200 ms. The box of the leaving toast shrinks, its

@@ -25,8 +25,13 @@ step:t2_panel #toast-2 bounds.h = 152
 step:t2_panel #toast-3 bounds.h = 80
 step:t2_panel #toast-3 bounds.y = 240
 step:t2_panel #toast-2 bounds.y = 88
+# The edge is at the side of the card and the close mark in its corner, not in the padding (the card is at x 24, y 88).
+step:t2_panel #toast-edge-2 bounds.x = 24
+step:t2_panel #toast-edge-2 bounds.y = 96
 step:t2_panel #toast-edge-2 bounds.w = 3
-step:t2_panel #toast-edge-2 bounds.h = 144
+step:t2_panel #toast-edge-2 bounds.h = 128
+step:t2_panel #toast-close-2 bounds.x = 342
+step:t2_panel #toast-close-2 bounds.y = 92
 step:t2_panel #toast-edge-2 props.paint[0].Fill = "#f38ba8ff"
 step:t2_panel #toast-app-2 props.text = "backup"
 step:t2_panel #toast-title-2 props.text = "Disk full"

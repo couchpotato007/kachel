@@ -291,15 +291,16 @@ component Toast({n, scale}: {n: notifications.Notification, scale: float})
           end,
         },
       },
-      if n.urgency == notifications.Critical then
-        Box { id = "toast-edge-{n.id}", place = TopLeft, width = 3px, height = card, paint = [Fill(theme.colors.urgent)] ~ theme.glide },
-      end,
-      Box {
-        id = "toast-close-{n.id}", place = TopRight, x = -4px, y = 4px, width = 18px, height = 18px, radius = 9px,
-        justify = Center, align = Center, hover = { paint = [Fill(theme.colors.button)] },
-        on_click = fn() notifications.dismiss(n.id) end,
-        Text { text = "×", size = 14px, color = theme.colors.quiet ~ theme.glide },
-      },
+    },
+    -- The edge and the close mark are placed on the toast, not in the padding of the card.
+    if n.urgency == notifications.Critical then
+      Box { id = "toast-edge-{n.id}", place = TopLeft, y = 8px, width = 3px, height = card - 16px, radius = 1.5px, paint = [Fill(theme.colors.urgent)] ~ theme.glide },
+    end,
+    Box {
+      id = "toast-close-{n.id}", place = TopRight, x = -4px, y = 4px, width = 18px, height = 18px, radius = 9px,
+      justify = Center, align = Center, hover = { paint = [Fill(theme.colors.button)] },
+      on_click = fn() notifications.dismiss(n.id) end,
+      Text { text = "×", size = 14px, color = theme.colors.quiet ~ theme.glide },
     },
   }
 end
