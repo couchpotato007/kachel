@@ -60,10 +60,18 @@ fn current_id(): string
   end
 end
 
+--- The cover of a player as the program sees it: "picture" or "none" (#274).
+fn cover_text(id: string): string
+  match media.cover(id)
+    Some(_) => "picture"
+    None => "none"
+  end
+end
+
 fn summary(): string
   let items = array.map(media.players(), fn(p)
     "{p.id}|{p.name}|{playback_name(p.playback)}|{p.title}|{p.artist}|{p.album}|{length_text(p)}|"
-      .. "{position_text(p.id)}|{p.can_toggle}|{p.can_next}|{p.can_previous}|{p.can_seek}"
+      .. "{position_text(p.id)}|{p.can_toggle}|{p.can_next}|{p.can_previous}|{p.can_seek}|{cover_text(p.id)}"
   end)
   "edition=EDITION current=" .. current_id() .. " players=" .. str.join(items, ";")
 end
@@ -446,4 +454,22 @@ fn a_reload_lists_each_player_once() {
     let text = describe(&client);
     assert_eq!(players_of(&text).len(), 2, "each player once: {text}");
     drop((alpha, beta));
+}
+
+#[test]
+fn a_headless_run_loads_no_cover_from_the_web_even_on_the_real_bus() {
+    // The address cannot exist: the headless run does not connect to it, so there is no warning either (#274, ADR
+    // 0104).
+    let bus = PrivateBus::start();
+    let (program, client, dir) = media(&bus, "covers", 1);
+    let mut state = State::playing("Cover Player");
+    state.art_url = Some("https://covers.invalid/a.png".to_string());
+    let player = Player::offer(&bus.address, "cover", state);
+    wait_within("the player is listed", || players_of(&describe(&client)).len() == 1);
+    thread::sleep(Duration::from_secs(1));
+    let text = describe(&client);
+    assert_eq!(field_of(&text, &id_of("cover"), 12), "none", "{text}");
+    let stderr = fs::read_to_string(dir.join("stderr.txt")).expect("the stderr file is there");
+    assert!(!stderr.contains("W0024"), "no warning for a cover of a headless run: {stderr}");
+    drop((player, program));
 }

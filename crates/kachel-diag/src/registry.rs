@@ -3688,6 +3688,30 @@ Corrected: an argument of the type that the signal declares, here one string.
     dbus.emit(\"/org/example/Notes\", \"org.example.Notes\", \"Changed\", [dbus.Str(\"x\")])
 ",
     },
+    CodeInfo {
+        code: "W0024",
+        title: "a media cover that is not shown",
+        explain: "\
+W0024: a media cover that is not shown
+
+The picture of a media player (its `mpris:artUrl`) could not be loaded, so `media.cover` answers `None` for it, and the
+program shows no cover at that place. The warning names the address and the reason: `not https` (an address that is not
+`https`, or a redirect to one that is not), `the address has a user or a password`, `redirect refused`, `too large`
+(more than 4 MiB), `too slow` (the whole load took more than 10 s), `HTTP status` (an answer other than 200), `not a
+picture` (the bytes are not a PNG or a JPEG that decodes), `cannot load` (the connection or the certificate failed) and
+`cannot cache` (the cache directory could not be written). It is shown once for each address in a run, and the run goes
+on: the exit code is not changed. A `file://` address whose file is missing gives `None` without a warning. A headless
+run loads nothing from the web, so it gives no warning either.
+
+Wrong: a player whose cover is an `http` address.
+
+    mpris:artUrl = \"http://example.org/cover.png\"
+
+Corrected: the same picture at an `https` address.
+
+    mpris:artUrl = \"https://example.org/cover.png\"
+",
+    },
 ];
 
 /// The registry entry for `code`, if the code is defined.

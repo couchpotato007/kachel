@@ -289,7 +289,7 @@ fn png_picture(data: &[u8], side: i64) -> Result<Picture, String> {
 
 /// The width and the height that the header of a PNG file says, when its first chunk is the header (`IHDR`); `None`
 /// for any other bytes, which `decode_png` then judges.
-fn png_header_size(data: &[u8]) -> Option<(i64, i64)> {
+pub(crate) fn png_header_size(data: &[u8]) -> Option<(i64, i64)> {
     let head = data.get(..24)?;
     if &head[..8] != b"\x89PNG\r\n\x1a\n" || &head[12..16] != b"IHDR" {
         return None;

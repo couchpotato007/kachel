@@ -53,3 +53,47 @@ step:gone #media . = absent
 # The middle click toggles the current player, alpha: its PlayPause is the call of the log.
 step:log1 . [21].DbusCall.service = "org.mpris.MediaPlayer2.alpha"
 step:log1 . [21].DbusCall.method = "PlayPause"
+# The cover of the track (#274): a box of 64 x 64 px at the left of the texts, with the picture in it, 64 x 64 px. The
+# picture fades in over 150 ms: 0 at the first frame, and 1 once it has been shown for 300 ms. The texts start 86 px in
+# from the card's edge (12 px of padding, the box of 64 px, a gap of 10 px) and keep 182 px of the content line, so the
+# long title ends in an ellipsis.
+step:fade_start #media-picture computed.opacity = 0.0
+step:card #media-picture computed.opacity = 1.0
+step:card #media-cover bounds.w = 64
+step:card #media-cover bounds.h = 64
+step:card #media-picture bounds.w = 64
+step:card #media-picture bounds.h = 64
+step:card #media-title bounds.w = 182
+step:card #media-title bounds.x = 86
+# Beta's cover fails ("too large"): the card shows the note in the same 64 x 64 px box, with the texts where they were.
+step:card_beta #media-picture . = absent
+step:card_beta #media-note bounds.w = 24
+step:card_beta #media-note bounds.h = 24
+step:card_beta #media-cover bounds.w = 64
+step:card_beta #media-cover bounds.h = 64
+step:card_beta #media-title bounds.x = 86
+# Beta has stopped and alpha is shown again: the picture of alpha is back, and the note is gone.
+step:card_after #media-picture bounds.w = 64
+step:card_after #media-note . = absent
+# Epsilon has a cover that comes in time (2.15 s, while its card is open): the picture is in the 64 x 64 px box, and the
+# texts keep their place and width. Before the cover came (2.1 s) the place is the same, with the note in it.
+step:eps_before #media-picture . = absent
+step:eps_before #media-note bounds.w = 24
+step:eps_before #media-title bounds.x = 86
+step:eps_before #media-title bounds.w = 104
+step:eps_before #media-title bounds.h = 18
+step:eps_card #media-title props.text = "Epsilon Track"
+step:eps_card #media-picture bounds.w = 64
+step:eps_card #media-picture bounds.h = 64
+step:eps_card #media-note . = absent
+step:eps_card #media-title bounds.x = 86
+step:eps_card #media-title bounds.w = 104
+step:eps_card #media-title bounds.h = 18
+# The card switches to beta, and the second cover of epsilon arrives late (2.5 s): it does not show on beta's card. Beta
+# has no cover: the note is drawn in its place, and the title has the bounds of its own text.
+step:beta_late #media-title props.text = "Beta Player"
+step:beta_late #media-picture . = absent
+step:beta_late #media-note bounds.w = 24
+step:beta_late #media-title bounds.x = 86
+step:beta_late #media-title bounds.w = 91
+step:beta_late #media-title bounds.h = 17

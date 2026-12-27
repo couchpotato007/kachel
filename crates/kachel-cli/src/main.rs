@@ -1189,8 +1189,12 @@ fn fake_options(
                 let text = std::fs::read_to_string(file).map_err(|e| {
                     Box::new(driver_error("E0513", format!("cannot read the fake D-Bus file: {e}"), file))
                 })?;
-                let parsed = kachel_ir::parse_fake_dbus(&text)
+                let mut parsed = kachel_ir::parse_fake_dbus(&text)
                     .map_err(|message| Box::new(driver_error("E0513", message, file)))?;
+                // The pictures of the file are full paths: the directory of the file, made absolute (#274).
+                let parent = std::path::Path::new(file).parent().filter(|p| !p.as_os_str().is_empty());
+                let dir = std::fs::canonicalize(parent.unwrap_or(std::path::Path::new("."))).unwrap_or_default();
+                kachel_ir::resolve_fake_dbus_paths(&mut parsed, &dir);
                 dbus = Some(FakeDbus { file: parsed, log: None, recorded: Vec::new(), names: Default::default() });
                 dbus_file = Some(file);
             }
@@ -1246,7 +1250,7 @@ fn fake_options(
             Clock::Real => Clock::Fake(Fake { start: 0, until: ms, zone: None }),
         };
     }
-    Ok(Fakes { clock, services: ServiceFakes { niri, fs, dbus, real_dbus } })
+    Ok(Fakes { clock, services: ServiceFakes { niri, fs, dbus, real_dbus, covers: Default::default() } })
 }
 
 /// `kachel render PATH --component Name [--backend=jit|interp|both] [--props JSON] [--state PATH.NAME=JSON]... --size WxH

@@ -51,3 +51,28 @@ by a web address, and Kachel cannot load anything from the web.
   card, rows, fade, drag and SetPosition, Escape, the reset of the choice, the player leaving);
   `crates/kachel-cli/tests/media.rs` (twelve tests on a private bus); nested niri
   `the_sample_bar_shows_media_on_a_nested_niri`.
+
+## Built (#274)
+- **Decided** (Claude, for review): `crates/kachel-cover` is a crate of its own: `load(url, &Config) -> Result<PathBuf,
+  CoverError>`, blocking, on `ureq` 3 with rustls, the bundled web roots and `ring` as the TLS provider, given in the
+  TLS config (no process-wide install). No proxy, cookies or referrer; `User-Agent: kachel`. `Config` holds the cache,
+  the limits and the roots, so the tests give their own roots.
+- **Decided**: only `https`, no user or password. Redirects are followed by our code, at most 3, each target `https`.
+  One deadline of 10 s for the whole load, redirects included; 4 MiB counted while reading; status 200.
+- **Decided**: a PNG or a JPEG that `kachel-image` decodes. The size is read from the header first
+  (`kachel_image::header_size`): a side over 4096 px is refused before any pixel is made (W0024).
+- **Decided**: the cache is `$XDG_CACHE_HOME/kachel/covers` (mode 0700), a file per address named by a 128 bit FNV-1a of
+  it; a load writes `NAME.PID.part` and renames it. At most 200 files and 64 MiB, the least recently used first, and our
+  temporary files older than an hour. A file that is not of our name pattern is never deleted.
+- **Decided**: `cover(id)` in `kachel/media` reads the native source `cover_raw`, keyed by its address, so a late answer
+  only writes the cells of its own address. `kachel-ir/src/covers.rs`: one loader thread, newest of 16 first, a failed
+  address asked again after 60 s; the thread ends with its owner, and a decoder panic is an answer.
+- **Decided**: a hot reload carries the pictures, warnings and failure times to the next generation. A failed load is
+  warning W0024, once per address and run; a headless run loads nothing from the web, also with `--real dbus`.
+- **Decided**: the sample bar's card shows the cover in a 64 px box left of the texts (gap 10 px); without one the box
+  keeps its size and shows a note drawn by a shader (`media_note_shape`), not a glyph.
+- **Size** (release `kachel`, stripped): 38 324 600 bytes before #274; 42 844 800 with aws-lc-rs (measured in #274);
+  40 723 624 with ring (+2 399 024, +6.3 % on the state before #274). ring is kept, as the smaller one.
+- **Tests**: `crates/kachel-cover/tests/load.rs` (18, a local TLS server), the unit tests of `kachel-cover` and
+  `kachel-ir` (`covers`, the reload), goldens `run/media_players`, `inspect/bar_media`, `explain/w0024`, and
+  `tests/media.rs` (headless, on the real bus).

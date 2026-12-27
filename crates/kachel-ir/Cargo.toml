@@ -12,6 +12,8 @@ kachel-shader = { path = "../kachel-shader" }
 kachel-image = { path = "../kachel-image" }
 kachel-font = { path = "../kachel-font" }
 kachel-std = { path = "../kachel-std" }
+# The covers of `kachel/media` (ADR 0104, #274): the loader of the pictures of `https` addresses.
+kachel-cover = { path = "../kachel-cover" }
 kachel-rt = { path = "../kachel-rt" }
 serde = { version = "1", features = ["derive"] }
 indexmap = { workspace = true }

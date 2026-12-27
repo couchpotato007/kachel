@@ -18,7 +18,14 @@ step:shell_logs . entries[7].text = "beta: id=org.mpris.MediaPlayer2.beta title=
 # Delta is listed from its start, with no Identity (the end of its name); its artist is missing, so it is empty.
 step:shell_logs . entries[8].text = "delta: id=org.mpris.MediaPlayer2.delta title=Delta song artist= album=Album D length=6000.0 playback=playing toggle=true next=true previous=true seek=true position=6000.0"
 step:shell_logs . entries[9].text = "current=org.mpris.MediaPlayer2.delta"
-step:shell_logs . entries[10].text = absent
+# The covers at 2.8 s (#274): alpha's `file://` address is percent-decoded, and its file exists, so its path is the
+# decoded one (the case directory is `/proc/self/cwd`). Beta's `http` address gives none, since a headless run loads
+# nothing from the web and gives no warning; delta's `data:` address gives none too (it is not a file nor a web
+# address). Gamma has left by then.
+step:shell_logs . entries[10].text = "cover Alpha Player: /proc/self/cwd/alpha cover.jpg"
+step:shell_logs . entries[11].text = "cover beta: none"
+step:shell_logs . entries[12].text = "cover delta: none"
+step:shell_logs . entries[13].text = absent
 # The actions at 1.5 s reach the player with their arguments: a toggle of alpha is PlayPause; a previous of beta is
 # Previous; a seek of alpha to 10 s is SetPosition with its track id and 10 s in µs. The toggle of gamma (not controllable),
 # the next of beta (no mark), and the toggle of an unknown id call nothing, so the log has no call after the seek.

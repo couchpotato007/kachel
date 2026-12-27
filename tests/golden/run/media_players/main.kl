@@ -48,6 +48,20 @@ fn dump(label: string): ()
   print("current={current_id()}")
 end
 
+-- The cover of each player, as a file or "none" (#274): a `file://` address gives its file, the others are none here.
+fn cover_text(id: string): string
+  match media.cover(id)
+    Some(path) => path
+    None => "none"
+  end
+end
+
+fn covers(): ()
+  for p in media.players() do
+    print("cover {p.name}: {cover_text(p.id)}")
+  end
+end
+
 -- The actions of the user: the ones that the marks allow do something, the others do nothing.
 fn actions(): ()
   media.toggle("org.mpris.MediaPlayer2.alpha")
@@ -65,4 +79,5 @@ pub fn main()
   time.after(1s, fn() dump("at 1s") end)
   time.after(1500ms, fn() actions() end)
   time.after(2700ms, fn() dump("at 2.7s") end)
+  time.after(2800ms, fn() covers() end)
 end

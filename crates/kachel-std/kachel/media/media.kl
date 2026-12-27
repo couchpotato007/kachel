@@ -1,6 +1,6 @@
 -- kachel/media (#273, ADR 0104): the media players of the session, as the MPRIS interface (`org.mpris.MediaPlayer2`)
 -- describes them, in Kachel on `kachel/dbus` and `kachel/shell`. The package draws nothing: a bar or a popup is program
--- code (ADR 0089). The covers of the players are not read here (#274).
+-- code (ADR 0089). The covers of the players are read by `cover` (#274, ADR 0104).
 
 --- The media players of the session, as MPRIS describes them: the players that are listed, their tracks and places, and
 --- the actions that go back to them.
@@ -28,7 +28,8 @@ pub type Player = {id: string, name: string, title: string, artist: string, albu
 
 --- What a player says about its track and its controls, as read at its last answer. `length_us` is 0 when there is none;
 --- `position` is its `Position` in µs, `rate` its rate (1 when it gives none, 0 or no number).
-type Props = {name: string, title: string, artist: string, album: string, playback: Playback, length_us: int,
+type Props = {name: string, title: string, artist: string, album: string, art: string, playback: Playback,
+  length_us: int,
   trackid: string, position: Option[int], rate: float, can_toggle: bool, can_next: bool, can_previous: bool,
   can_seek: bool}
 
@@ -79,6 +80,20 @@ pub fn current(): Option[Player]
     if is_listed(r) then best = better_current(best, r) end
   end
   option.map(best, fn(r) player_of(r) end)
+end
+
+--- The picture of the player `id` as a local file that `Image` takes: `None` while it loads, when it failed, and when
+--- the player has none. The address is the `mpris:artUrl` of its track: a `file://` one gives its file at once when the
+--- file exists, an `https` one is loaded and cached (the limits and the cache: docs/guides/media.md). An `http` address
+--- is refused with a warning (W0024); any other address is `None`.
+pub fn cover(id: string): Option[string]
+  match find_rec(id)
+    Some(r) => match r.props
+      Some(p) => if is_cover_address(p.art) then non_empty(cover_raw(p.art)) else None end
+      None => None
+    end
+    None => None
+  end
 end
 
 --- The position of the player `id`: the last known one, plus the time since then times the rate while it plays, kept
@@ -149,8 +164,16 @@ fn is_listed(r: Rec): bool
   option.is_some(r.props)
 end
 
+fn is_cover_address(url: string): bool
+  str.starts_with(url, "file://") or str.starts_with(url, "https://") or str.starts_with(url, "http://")
+end
+
+fn non_empty(path: string): Option[string]
+  if path == "" then None else Some(path) end
+end
+
 fn empty_props(r: Rec): Props
-  { name = end_of(r.id), title = "", artist = "", album = "", playback = Stopped, length_us = 0, trackid = "",
+  { name = end_of(r.id), title = "", artist = "", album = "", art = "", playback = Stopped, length_us = 0, trackid = "",
     position = None, rate = 1.0, can_toggle = false, can_next = false, can_previous = false, can_seek = false }
 end
 
@@ -393,7 +416,7 @@ fn props_of(d: dbus.Value): Props
   let control = option.unwrap_or(option.and_then(dbus.get(d, "CanControl"), fn(x) dbus.as_bool(x) end), true)
   let toggle_key = if is_playing_state(playback) then "CanPause" else "CanPlay" end
   {name = "", title = text_of(dbus.get(md, "xesam:title")), artist = artist_of(dbus.get(md, "xesam:artist")),
-    album = text_of(dbus.get(md, "xesam:album")), playback = playback,
+    album = text_of(dbus.get(md, "xesam:album")), art = text_of(dbus.get(md, "mpris:artUrl")), playback = playback,
     length_us = length_us_of(dbus.get(md, "mpris:length")), trackid = text_of(dbus.get(md, "mpris:trackid")),
     position = option.and_then(dbus.get(d, "Position"), fn(x) dbus.as_int(x) end),
     rate = rate_of(dbus.get(d, "Rate")),

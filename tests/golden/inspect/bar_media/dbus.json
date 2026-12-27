@@ -100,6 +100,16 @@
                     "Int64": 200000000
                    }
                   }
+                 ],
+                 [
+                  {
+                   "Str": "mpris:artUrl"
+                  },
+                  {
+                   "Variant": {
+                    "Str": "https://covers.example.org/alpha.jpg"
+                   }
+                  }
                  ]
                 ]
                ]
@@ -303,6 +313,209 @@
                     "Int64": 200000000
                    }
                   }
+                 ],
+                 [
+                  {
+                   "Str": "mpris:artUrl"
+                  },
+                  {
+                   "Variant": {
+                    "Str": "https://covers.example.org/beta.png"
+                   }
+                  }
+                 ]
+                ]
+               ]
+              }
+             }
+            ],
+            [
+             {
+              "Str": "CanPlay"
+             },
+             {
+              "Variant": {
+               "Bool": true
+              }
+             }
+            ],
+            [
+             {
+              "Str": "CanPause"
+             },
+             {
+              "Variant": {
+               "Bool": true
+              }
+             }
+            ],
+            [
+             {
+              "Str": "CanGoNext"
+             },
+             {
+              "Variant": {
+               "Bool": true
+              }
+             }
+            ],
+            [
+             {
+              "Str": "CanGoPrevious"
+             },
+             {
+              "Variant": {
+               "Bool": true
+              }
+             }
+            ],
+            [
+             {
+              "Str": "CanSeek"
+             },
+             {
+              "Variant": {
+               "Bool": true
+              }
+             }
+            ],
+            [
+             {
+              "Str": "CanControl"
+             },
+             {
+              "Variant": {
+               "Bool": true
+              }
+             }
+            ]
+           ]
+          ]
+         }
+        ]
+       }
+      }
+     },
+     "org.mpris.MediaPlayer2.Player": {
+      "methods": {
+       "PlayPause": {
+        "answer": []
+       },
+       "Next": {
+        "answer": []
+       },
+       "Previous": {
+        "answer": []
+       },
+       "Seek": {
+        "answer": []
+       },
+       "SetPosition": {
+        "answer": []
+       }
+      }
+     }
+    }
+   }
+  },
+  "org.mpris.MediaPlayer2.epsilon": {
+   "running": false,
+   "objects": {
+    "/org/mpris/MediaPlayer2": {
+     "org.freedesktop.DBus.Properties": {
+      "methods": {
+       "Get": {
+        "answer": [
+         {
+          "Variant": {
+           "Str": "Epsilon Player"
+          }
+         }
+        ]
+       },
+       "GetAll": {
+        "answer": [
+         {
+          "Dict": [
+           "s",
+           "v",
+           [
+            [
+             {
+              "Str": "PlaybackStatus"
+             },
+             {
+              "Variant": {
+               "Str": "Paused"
+              }
+             }
+            ],
+            [
+             {
+              "Str": "Metadata"
+             },
+             {
+              "Variant": {
+               "Dict": [
+                "s",
+                "v",
+                [
+                 [
+                  {
+                   "Str": "mpris:trackid"
+                  },
+                  {
+                   "Variant": {
+                    "Path": "/org/mpris/MediaPlayer2/Track/5"
+                   }
+                  }
+                 ],
+                 [
+                  {
+                   "Str": "xesam:title"
+                  },
+                  {
+                   "Variant": {
+                    "Str": "Epsilon Track"
+                   }
+                  }
+                 ],
+                 [
+                  {
+                   "Str": "xesam:artist"
+                  },
+                  {
+                   "Variant": {
+                    "Array": [
+                     "s",
+                     [
+                      {
+                       "Str": "Artist E"
+                      }
+                     ]
+                    ]
+                   }
+                  }
+                 ],
+                 [
+                  {
+                   "Str": "xesam:album"
+                  },
+                  {
+                   "Variant": {
+                    "Str": "Album E"
+                   }
+                  }
+                 ],
+                 [
+                  {
+                   "Str": "mpris:artUrl"
+                  },
+                  {
+                   "Variant": {
+                    "Str": "https://covers.example.org/epsilon.png"
+                   }
+                  }
                  ]
                 ]
                ]
@@ -411,6 +624,34 @@
   {
    "after_ms": 4000,
    "stop": "org.mpris.MediaPlayer2.alpha"
+  },
+  {
+   "after_ms": 2000,
+   "start": "org.mpris.MediaPlayer2.epsilon"
+  },
+  {
+   "after_ms": 2150,
+   "cover": {
+    "url": "https://covers.example.org/epsilon.png",
+    "file": "alpha.jpg"
+   }
+  },
+  {
+   "after_ms": 2500,
+   "cover": {
+    "url": "https://covers.example.org/epsilon.png",
+    "file": "alpha.jpg"
+   }
+  },
+  {
+   "after_ms": 2600,
+   "stop": "org.mpris.MediaPlayer2.epsilon"
   }
- ]
+ ],
+ "covers": {
+  "https://covers.example.org/alpha.jpg": "alpha.jpg",
+  "https://covers.example.org/beta.png": {
+   "fail": "too large"
+  }
+ }
 }

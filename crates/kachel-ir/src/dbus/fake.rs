@@ -84,6 +84,19 @@ pub struct FakeFile {
     /// The scripted events, each at its time on the loop's clock (#263).
     #[serde(default)]
     pub events: Vec<FakeEvent>,
+    /// The pictures of `kachel/media` by address (#274): the file, relative to the fake file, that the address answers
+    /// with at once; or `{"fail": REASON}`, a load that fails with the reason (a warning, W0024). An address that is
+    /// not here stays loading.
+    #[serde(default)]
+    pub covers: BTreeMap<String, FakeCover>,
+}
+
+/// The answer of the fake to a cover: a file, relative to the fake file, or a failure with its reason.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(untagged)]
+pub enum FakeCover {
+    File(PathBuf),
+    Fail { fail: String },
 }
 
 /// A service of the file: its bus, whether it is on the bus (`running`, yes by default), and its objects by path, each with
@@ -191,6 +204,8 @@ pub enum FakeWhat {
     Stop(String),
     /// Another program calls the shell: the shell answers if it owns `service`, else `ServiceUnknown` (#265).
     Call { service: String, path: String, interface: String, method: String, args: Vec<Value>, sender: String },
+    /// The picture of `url` arrives now, as the file `file` (#274): a cover that is late, after its title changed.
+    Cover { url: String, file: PathBuf },
 }
 
 fn default_sender() -> String {
@@ -222,6 +237,15 @@ struct EventEntry {
     start: Option<String>,
     stop: Option<String>,
     call: Option<CallEntry>,
+    cover: Option<CoverEntry>,
+}
+
+/// The entry of a late picture of `kachel/media` (#274).
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CoverEntry {
+    url: String,
+    file: PathBuf,
 }
 
 #[derive(Deserialize)]
@@ -255,7 +279,19 @@ impl<'de> Deserialize<'de> for FakeEvent {
 impl TryFrom<EventEntry> for FakeEvent {
     type Error = String;
 
-    fn try_from(entry: EventEntry) -> Result<FakeEvent, String> {
+    fn try_from(mut entry: EventEntry) -> Result<FakeEvent, String> {
+        if let Some(c) = entry.cover.take() {
+            if entry.signal.is_some() || entry.set.is_some() || entry.start.is_some() || entry.stop.is_some() {
+                return Err("an entry of `events` with `cover` has no other key".to_string());
+            }
+            if entry.call.is_some() {
+                return Err("an entry of `events` with `cover` has no other key".to_string());
+            }
+            if entry.after_ms < 0 {
+                return Err(format!("`after_ms` is {}: it is not negative", entry.after_ms));
+            }
+            return Ok(FakeEvent { after_ms: entry.after_ms, what: FakeWhat::Cover { url: c.url, file: c.file } });
+        }
         let what = match (entry.signal, entry.set, entry.start, entry.stop, entry.call) {
             (Some(s), None, None, None, None) => FakeWhat::Signal {
                 service: s.service,
@@ -278,15 +314,30 @@ impl TryFrom<EventEntry> for FakeEvent {
                 sender: c.sender,
             },
             _ => {
-                return Err(
-                    "an entry of `events` needs exactly one of `signal`, `set`, `start`, `stop` and `call`".to_string()
-                )
+                return Err("an entry of `events` needs exactly one of `signal`, `set`, `start`, `stop`, `call` and \
+                 `cover`"
+                    .to_string())
             }
         };
         if entry.after_ms < 0 {
             return Err(format!("`after_ms` is {}: it is not negative", entry.after_ms));
         }
         Ok(FakeEvent { after_ms: entry.after_ms, what })
+    }
+}
+
+/// Makes the pictures of the file (`covers`, and the late ones of `events`) full paths: they are relative to the
+/// directory of the file (#274).
+pub fn resolve_fake_dbus_paths(file: &mut FakeFile, dir: &std::path::Path) {
+    for cover in file.covers.values_mut() {
+        if let FakeCover::File(path) = cover {
+            *path = dir.join(&*path);
+        }
+    }
+    for event in &mut file.events {
+        if let FakeWhat::Cover { file: path, .. } = &mut event.what {
+            *path = dir.join(&*path);
+        }
     }
 }
 
@@ -355,6 +406,7 @@ fn check_event(file: &FakeFile, event: &FakeEvent) -> Result<(), String> {
             }
         }
         FakeWhat::Start(service) | FakeWhat::Stop(service) => known(service),
+        FakeWhat::Cover { .. } => Ok(()),
         FakeWhat::Call { service, path, interface, method, args, sender } => {
             let fail = |why: String| format!("the fake D-Bus file: the call of `{method}`: {why}");
             value::check_bus_name(service).map_err(fail)?;
@@ -658,7 +710,7 @@ impl FakeBus {
                     .collect();
                 affected.into_iter().filter_map(|(id, watch)| self.current(&watch).map(|u| (id, u))).collect()
             }
-            FakeWhat::Call { .. } => Vec::new(),
+            FakeWhat::Call { .. } | FakeWhat::Cover { .. } => Vec::new(),
             FakeWhat::Signal { service, path, interface, name, args } => {
                 let Some(found) = self.file.services.get(service).filter(|s| s.running) else {
                     return Vec::new();

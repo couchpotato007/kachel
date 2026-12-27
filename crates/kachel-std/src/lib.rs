@@ -23,6 +23,7 @@ pub enum Native {
     Shell(ShellOp),
     Dbus(DbusOp),
     Icons(IconsOp),
+    Cover(CoverOp),
 }
 
 impl Native {
@@ -96,6 +97,15 @@ pub enum ProcOp {
     Lines,
     /// `spawn_raw(argv, stdin, env, cwd, callback)`: an action; the callback runs as a handler when the process exits.
     Spawn,
+}
+
+/// The operations of `kachel/media` (ADR 0104, #274). `cover_raw` is a source: the picture of an address, as a path, or
+/// the empty string while it loads, when it failed and when there is none.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum CoverOp {
+    /// `cover_raw(url: string): string`: the local file of the picture at `url` (a `file://` address, or an `https` one
+    /// that is loaded and cached), or `""`.
+    Load,
 }
 
 /// The operations of `kachel/dbus` (ADR 0102, #262, #263). `call_raw` is an action that calls a method and answers later as
@@ -571,6 +581,14 @@ pub const INTRINSICS: &[Intrinsic] = &[
         native: Native::Dbus(DbusOp::Property),
         public: false,
         doc: "The source of `property`: the value of the property as zero or one element, or none when there is none.",
+    },
+    Intrinsic {
+        package: "kachel/media",
+        name: "cover_raw",
+        signature: "fn(string) -> string",
+        native: Native::Cover(CoverOp::Load),
+        public: false,
+        doc: "The source of `cover`: the local file of the picture at the address `url`, or the empty string while it loads, when it failed and when there is none (ADR 0104, #274).",
     },
     Intrinsic {
         package: "kachel/dbus",
