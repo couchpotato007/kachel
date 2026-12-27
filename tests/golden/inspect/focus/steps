@@ -13,8 +13,11 @@ glide_end_tree: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
 # `h` on the focused `glide` is handled by its on_key: the program hides it, so the focused node is removed.
 key_h: inspect --socket {socket} key surface=bar-HEADLESS-1 key=h
 gone_tree: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
-# The focus went for good with `glide`: Tab starts over at the first stop, `outer`.
+# The focus went for good with `glide`, but Tab goes on from its place (#270): to `reach`, which moved up.
 key_a2: inspect --socket {socket} key surface=bar-HEADLESS-1 key=Tab
+# Back over `inner` to the first stop, `outer`.
+key_a3: inspect --socket {socket} key surface=bar-HEADLESS-1 key=Tab mods=shift
+key_a4: inspect --socket {socket} key surface=bar-HEADLESS-1 key=Tab mods=shift
 # Shift+Tab from the first stop wraps to the last one, `show`.
 key_back: inspect --socket {socket} key surface=bar-HEADLESS-1 key=Tab mods=shift
 # Tab from the last stop wraps to the first one.

@@ -259,7 +259,10 @@ guide `notifications`; ADR 0103, "Built (#267)"; ADR 0107: `time.current`, `time
 state; a `return` in a branch gives the branch's element; golden `inspect/live_calls`; ADR 0108; guide `surfaces`, "What
 follows its state").
 #269 built (`examples/bar/toasts.kl`: the toasts of the sample bar on the focused output; headless panels are resized in place;
-golden `inspect/bar_toasts`, nested niri `the_sample_bar_shows_toasts_on_a_nested_niri`; ADR 0103, "Built (#269)"). Next: #270.
+golden `inspect/bar_toasts`, nested niri `the_sample_bar_shows_toasts_on_a_nested_niri`; ADR 0103, "Built (#269)").
+#270 built (`examples/bar/history.kl`: the bell with its dot, the history panel, "do not disturb"; `notifications.waiting`; after a
+focused node left, Tab goes on from its place, ADR 0101; golden `inspect/bar_history`; the same nested niri test clicks the bell, the
+switch and a waiting entry; ADR 0103, "Built (#270)"). Next: #271.
 
 ## M1 and M2 done
 M2 "First bar" (spec issue #16, tickets #17–#32) is done and merged into `main` (PR #33, integration branch `m2-first-bar`;

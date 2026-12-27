@@ -173,7 +173,7 @@ end
 ## Focus
 
 Tab and Shift+Tab move the focus from one element to the next or the previous one of the surface, in the order of the tree,
-and wrap around. They stop at every element with `on_click` and at every `TextField`; `focusable = false` takes one out, and
+and wrap around. When the focused element is gone, they go on from its place. They stop at every element with `on_click` and at every `TextField`; `focusable = false` takes one out, and
 `focusable = true` puts one without `on_click` in. A key goes to the `on_key` handlers first. When none takes it, Tab moves the focus, and Enter or
 Space clicks the focused element when it has `on_click`. The block `focused = { ... }` gives the look while the focus is shown: it is shown
 after Tab, Enter or Space, and a press with the pointer hides it.

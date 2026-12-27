@@ -114,6 +114,12 @@ pub fn do_not_disturb(): bool
   dnd
 end
 
+--- Whether the program that sent notification `id` still waits for an answer: the notification is kept, and the sender
+--- has not been told that it closed. A notification that is not kept, or whose sender was told, is not waiting.
+pub fn waiting(id: int): bool
+  array.any(records, fn(r) r.n.id == id and r.open end)
+end
+
 --- An action: turns "do not disturb" on or off. Turning it on does not take away what is shown; turning it off shows
 --- nothing old, and the next notification is shown again.
 pub fn set_do_not_disturb(on: bool): ()

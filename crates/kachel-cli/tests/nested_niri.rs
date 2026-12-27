@@ -201,7 +201,8 @@ fn copy_dir(from: &Path, to: &Path) {
 
 /// The first node with `id` in the JSON `value`, depth first.
 fn find_id<'j>(value: &'j Json, id: &str) -> Option<&'j Json> {
-    if value["id"] == id {
+    // The props of a component may have an `id` too: only a node has a type.
+    if value["id"] == id && value["type"].is_string() {
         return Some(value);
     }
     match value {
@@ -412,6 +413,15 @@ fn click_node(pointer: &mut VirtualPointer, socket: &Path, id: &str) {
 /// A press and a release of the left button at the centre of the node `id` of the panel of the bar. The bounds of a
 /// panel's nodes are in the panel's own surface; its `position` is in the output (the inspector's `tree`).
 fn click_panel_node(pointer: &mut VirtualPointer, socket: &Path, id: &str) {
+    // A panel that has just opened has its nodes before niri has given it a size and they have bounds.
+    wait_for("the node of the panel to be laid out", || {
+        try_surfaces(socket).is_some_and(|tree| {
+            panels(&tree)
+                .first()
+                .and_then(|name| find_id(&tree[name.as_str()], id))
+                .is_some_and(|n| n["bounds"].is_object())
+        })
+    });
     let tree = surfaces(socket);
     let surface = panels(&tree).into_iter().next().expect("a panel is open");
     let panel = &tree[surface.as_str()];
@@ -785,6 +795,8 @@ fn the_sample_bar_shows_toasts_on_a_nested_niri() {
             find_id(&tree, &format!("toast-title-{id}")).is_some_and(|node| node["props"]["text"] == "Pixels, replaced")
         })
     });
+    // The bar's tree has the toast before niri has configured the panel that shows it: wait for the panel too.
+    wait_for("the panel to be open", || try_surfaces(&socket).is_some_and(|tree| !panels(&tree).is_empty()));
     assert_eq!(toast_ids(&surfaces(&socket)), vec![id], "one toast, with the replaced id");
 
     // A click on the toast: the token comes first, then the default action, both for the id; the program activates
@@ -815,6 +827,40 @@ fn the_sample_bar_shows_toasts_on_a_nested_niri() {
     ))
     .expect("CloseNotification is answered");
     wait_for("the third toast and the panel to go", || {
+        try_surfaces(&socket).is_some_and(|tree| toast_ids(&tree).is_empty() && panels(&tree).is_empty())
+    });
+
+    // Step 4 (#270): the bell opens the history, which takes the place of the toasts. "Do not disturb" is switched on there,
+    // so the next notification is kept without a toast; a click on the entry that waits runs its action and closes it.
+    let waiting = notify(&bus, 0, "Waiting", &["default", "Open"], critical_hints());
+    let has = |id: &str| try_surfaces(&socket).is_some_and(|tree| find_id(&tree, id).is_some());
+    wait_for("the dot of the bell", || has("bell-dot"));
+    wait_for("the toast that waits", || {
+        try_surfaces(&socket).is_some_and(|tree| !panels(&tree).is_empty() && toast_ids(&tree) == vec![waiting])
+    });
+    click_node(&mut pointer, &socket, "bell");
+    let entry = format!("entry-{waiting}");
+    // The one panel that is open holds the history: the panel of the toasts has gone.
+    wait_for("the history to replace the toasts", || {
+        try_surfaces(&socket).is_some_and(|tree| {
+            let open = panels(&tree);
+            open.len() == 1 && find_id(&tree[open[0].as_str()], &entry).is_some() && toast_ids(&tree).is_empty()
+        })
+    });
+    assert!(!has("bell-dot"), "the history has been seen");
+    click_panel_node(&mut pointer, &socket, "history-dnd");
+    wait_for("the bell to show do not disturb", || has("bell-off"));
+    let quiet = notify(&bus, 0, "Quiet", &[], HashMap::new());
+    wait_for("the quiet notification in the history", || has(&format!("entry-{quiet}")));
+    // The new entry moves the others down: let the list come to rest before the click.
+    sleep(Duration::from_millis(400));
+    // What came for the notifications before (they closed) is not what this click sends.
+    signals.try_iter().for_each(drop);
+    click_panel_node(&mut pointer, &socket, &entry);
+    let got = signals_within(&signals, 2);
+    assert_eq!((got[0].0.as_str(), got[1].0.as_str()), ("ActivationToken", "ActionInvoked"), "{got:?}");
+    assert!(got.iter().all(|signal| signal.1 == waiting), "both signals are for the entry: {got:?}");
+    wait_for("the history to close, without a toast for the quiet one", || {
         try_surfaces(&socket).is_some_and(|tree| toast_ids(&tree).is_empty() && panels(&tree).is_empty())
     });
 

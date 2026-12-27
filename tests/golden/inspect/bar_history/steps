@@ -1,0 +1,75 @@
+# The history of the sample bar (#270, examples/bar/history.kl) on a fake bus and two outputs. The notifications come in at
+# their times (dbus.json): 1000 mail (1, 5 s), 1500 critical (2, stays), 2000 chat (3, stays, with a default action),
+# 2400 a picture (4, 5 s), 2700 to 2950 five and more (5 to 10, stay, the last one has a long text), 5200 quiet (11, while
+# "do not disturb" is on), 6000 critical (12), 6500 a long title (13, quiet). The clock moves only by `advance`.
+start: inspect --socket {socket} --json tree surface=bar-DP-1
+a1: advance 1100ms
+t1: inspect --socket {socket} --json tree surface=bar-DP-1
+t1_panel: inspect --socket {socket} --json tree surface=panel-1
+a2: advance 1000ms
+a3: advance 1000ms
+# 3100 ms: the bell of DP-1 opens the history; the toasts of DP-1 leave, and the history is panel-2.
+open1: inspect --socket {socket} click surface=bar-DP-1 node=#bell
+a4: advance 300ms
+t_open: inspect --socket {socket} --json tree surface=panel-2
+t_open_names: inspect --socket {socket} --json tree
+t_open_bar: inspect --socket {socket} --json tree surface=bar-DP-1
+t_open_hdmi: inspect --socket {socket} --json tree surface=bar-HDMI-A-1
+# A click on the entry 3 (waiting, with a default action) sends its token and the action, and closes the history.
+pick3: inspect --socket {socket} click surface=panel-2 node=#entry-3
+a5: advance 300ms
+t_inv: inspect --socket {socket} --json tree surface=panel-3
+t_inv_names: inspect --socket {socket} --json tree
+# The bell opens the history again (panel-4); the list scrolls by 200 px.
+open2: inspect --socket {socket} click surface=bar-DP-1 node=#bell
+a6: advance 300ms
+scroll1: inspect --socket {socket} scroll surface=panel-4 node=#history-list dy=200
+a7: advance 300ms
+t_scroll: inspect --socket {socket} --json tree surface=panel-4
+# The critical entry 2 is dismissed by its mark: it glides out and the ones under it move up.
+close2: inspect --socket {socket} click surface=panel-4 node=#entry-close-2
+a8: advance 100ms
+mid2: inspect --socket {socket} --json tree surface=panel-4
+a9: advance 300ms
+end2: inspect --socket {socket} --json tree surface=panel-4
+# "Do not disturb" on by its switch; the history is closed by Escape, which no handler takes.
+dnd_on: inspect --socket {socket} click surface=panel-4 node=#history-dnd
+a10: advance 300ms
+t_dnd: inspect --socket {socket} --json tree surface=bar-DP-1
+esc: inspect --socket {socket} key surface=panel-4 key=Escape
+a11: advance 1500ms
+t_esc: inspect --socket {socket} --json tree
+t_alarm: inspect --socket {socket} --json tree surface=panel-5
+t_alarm_names: inspect --socket {socket} --json tree
+a12: advance 500ms
+t_quiet: inspect --socket {socket} --json tree surface=panel-5
+# The bell opens the history again: the toasts are gone, and the ages are of the minute of the clock.
+open3: inspect --socket {socket} click surface=bar-DP-1 node=#bell
+a13: advance 300ms
+t_open3: inspect --socket {socket} --json tree surface=panel-6
+# The theme changes while the history is open: the title of an entry takes Latte's text.
+theme_set: inspect --socket {socket} --json state.set path=theme name=dark value=false
+# 7450 ms: the time of 4 ended at 7400 ms, in the open panel.
+theme_150: advance 150ms
+t_ended: inspect --socket {socket} --json tree surface=panel-6
+theme_300: advance 150ms
+theme_tree: inspect --socket {socket} --json tree surface=panel-6
+# A click on an expired entry (1) does nothing. The switch takes the focus; Tab goes to the first entry, Delete dismisses it, and the
+# next Tab goes to the entry that moved up.
+e1: inspect --socket {socket} click surface=panel-6 node=#entry-1
+dnd_off: inspect --socket {socket} click surface=panel-6 node=#history-dnd
+a14: advance 300ms
+k_tab1: inspect --socket {socket} key surface=panel-6 key=Tab
+k_del: inspect --socket {socket} key surface=panel-6 key=Delete
+a15: advance 300ms
+t_del: inspect --socket {socket} --json tree surface=panel-6
+k_tab2: inspect --socket {socket} key surface=panel-6 key=Tab
+# Time: the ages are of the minute that the clock shows; after two minutes they are minutes.
+a16: advance 120000ms
+t_ages: inspect --socket {socket} --json tree surface=panel-6
+a17: advance 60000ms
+t_ages2: inspect --socket {socket} --json tree surface=panel-6
+clearall: inspect --socket {socket} click surface=panel-6 node=#history-clear
+a18: advance 300ms
+t_clear: inspect --socket {socket} --json tree surface=panel-6
+log: inspect --socket {socket} --json fake.log service=dbus

@@ -41,6 +41,9 @@ pub(crate) struct RenderTree {
     focus: Option<Arc<str>>,
     /// The focus is shown: the keyboard moved it, and a pointer press has not taken it back (#251, ADR 0101).
     focus_shown: bool,
+    /// The path the focused node had when it left the shown tree (#270): the next Tab goes on from there, not from the
+    /// start. None as soon as a focus is set.
+    focus_left: Option<String>,
     laid: Laid,
     /// The offsets of the `Scroll`s of the shown tree, by identity (ADR 0100, point 2): kept across frames and hot
     /// reloads, and limited again by every layout. A `Scroll` that is gone is dropped at `show`.
@@ -158,6 +161,7 @@ impl RenderTree {
             pointer: Pointer::default(),
             focus: None,
             focus_shown: false,
+            focus_left: None,
             laid: Laid::default(),
             offsets: Offsets::new(),
             fields: Fields::new(),
@@ -290,6 +294,12 @@ impl RenderTree {
     /// Sets the focused node (#115).
     pub(crate) fn set_focus(&mut self, focus: Option<Arc<str>>) {
         self.focus = focus;
+        self.focus_left = None;
+    }
+
+    /// The path the focused node had when it left the shown tree, while nothing has the focus since (#270).
+    pub(crate) fn focus_left(&self) -> Option<&str> {
+        self.focus_left.as_deref()
     }
 
     /// Whether the focus is shown (#251): the `focused` look only holds then.
@@ -943,13 +953,15 @@ impl RenderTree {
         // Asked before the tree and the states are replaced: they tell which field is new.
         if let Some(taken) = self.autofocus(&drawn.node) {
             self.focus = Some(taken);
+            self.focus_left = None;
         }
-        self.root = Some(drawn.node);
+        let last = self.root.replace(drawn.node);
         self.unshown = None;
         // A focused node that is gone from the shown tree, or leaves it, loses the focus for good (#251): a node that comes
-        // back with the same identity does not get it.
+        // back with the same identity does not get it. Its place stays, for the next Tab (#270).
         if let (Some(focus), Some(root)) = (&self.focus, &self.root) {
             if path_of_ident(root, "0", focus).is_none() {
+                self.focus_left = last.as_ref().and_then(|last| path_of_ident(last, "0", focus));
                 self.focus = None;
                 self.focus_shown = false;
             }
@@ -1469,6 +1481,17 @@ pub(crate) fn next_stop(root: &Node, focus: Option<&str>, back: bool) -> Option<
     }
 }
 
+/// The stop that Tab (or Shift+Tab, `back`) moves the focus to when the focused node has left the tree from the path
+/// `left` (#270): the first stop at that place or after it, which is the one that moved up, or the last one before it when
+/// `back`. It starts over as `next_stop` does.
+pub(crate) fn next_stop_from_left(root: &Node, left: &str, back: bool) -> Option<String> {
+    if back {
+        return next_stop(root, Some(left), true);
+    }
+    let (all, at) = (stops(root), indices(left));
+    all.iter().find(|path| indices(path) >= at).or(all.first()).cloned()
+}
+
 /// The focus a click at `path` sets (#115, #251): the identity of the nearest ancestor-or-self of that node with `on_key` or
 /// that is a stop, or None (the surface root).
 pub(crate) fn focus_from(root: &Node, path: &str) -> Option<Arc<str>> {
@@ -1953,6 +1976,20 @@ mod focus_order_tests {
         let root = tree();
         assert_eq!(next_stop(&root, None, false).as_deref(), Some("0/0"));
         assert_eq!(next_stop(&root, None, true).as_deref(), Some("0/2"));
+    }
+
+    #[test]
+    fn a_focus_that_left_goes_on_from_its_place() {
+        let root = tree();
+        assert_eq!(next_stop_from_left(&root, "0/1/0", false).as_deref(), Some("0/1/0"), "the one that moved up");
+        assert_eq!(next_stop_from_left(&root, "0/1/1", false).as_deref(), Some("0/2"), "it was the last of its row");
+        assert_eq!(
+            next_stop_from_left(&root, "0/3", false).as_deref(),
+            Some("0/0"),
+            "nothing after it: from the start"
+        );
+        assert_eq!(next_stop_from_left(&root, "0/1/0", true).as_deref(), Some("0/0"));
+        assert_eq!(next_stop_from_left(&root, "0/0", true).as_deref(), Some("0/2"), "nothing before it: from the end");
     }
 
     #[test]
