@@ -162,14 +162,19 @@ fn record_props() -> Json {
     })
 }
 
+fn button_prop() -> Json {
+    json!({"type": "string", "enum": ["left", "right", "middle"], "description": "The mouse button; `left` without it."})
+}
+
 fn click_props() -> Json {
-    point_props(json!({"surface": surface_prop()}))
+    point_props(json!({"surface": surface_prop(), "button": button_prop()}))
 }
 
 fn pointer_props() -> Json {
     point_props(json!({
         "surface": surface_prop(),
         "action": {"type": "string", "enum": ["move", "down", "up", "leave"], "description": "The pointer action. `up` over the pressed node runs its handler, as `click` does."},
+        "button": button_prop(),
     }))
 }
 
@@ -281,7 +286,7 @@ const TOOLS: &[Tool] = &[
     },
     Tool {
         method: "click",
-        description: "Runs the `on_click` of the topmost node at `x`, `y`, or of `node`. Answers the clicked node path, or null.",
+        description: "Runs the `on_click` of the topmost node at `x`, `y`, or of `node`; with `button`, its `on_right_click` or `on_middle_click`. Answers the clicked node path, or null.",
         properties: click_props,
         required: &["surface"],
     },
@@ -293,7 +298,7 @@ const TOOLS: &[Tool] = &[
     },
     Tool {
         method: "scroll",
-        description: "Scrolls with the wheel at the point, by `dx` and `dy` in logical pixels, positive towards the end. The innermost `Scroll` on the way up that can still move takes all of it. Answers the path and new offset of the `Scroll` that moved, or null, and the hovered paths. Needs `dx` or `dy`.",
+        description: "Scrolls with the wheel at the point, by `dx` and `dy` in logical pixels, positive towards the end. On the way up from the point, the first `Scroll` that can still move or element with an `on_wheel` takes all of it. Answers the path and new offset of the `Scroll` that moved, or null, and the hovered paths. Needs `dx` or `dy`.",
         properties: scroll_props,
         required: &["surface"],
     },

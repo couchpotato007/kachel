@@ -122,6 +122,31 @@ end
 - While a handler is busy, waiting moves are joined into the newest one. Limits and snapping are program code.
 - The inspector drives a drag with `pointer`: `down`, `move`, `up`. `record do=pointer` shows what one step moves.
 
+## Other buttons and the wheel
+
+`on_right_click` and `on_middle_click` are props of the elements that take `on_click`; `on_wheel` is a prop of every element
+except `Scroll` and `TextField` (ADR 0109). A right or middle click is a click of its button: the press and the release must
+be on the same element, and the nearest ancestor with the prop runs. It takes no focus, no pressed look and no drag, and a
+left drag that runs goes on. `on_wheel` gets the way of the wheel in px, `{dx, dy}`, positive towards the end. A `Scroll`
+on the way up takes the wheel while it can move; otherwise the nearest element with `on_wheel` gets it.
+
+```kachel check
+component Volume()
+  state level = 50
+  Box {
+    id = "volume", width = 120px, height = 20px,
+    on_wheel = fn(w)
+      if w.dy < 0px then level = level + 5 else level = level - 5 end
+    end,
+    on_right_click = fn() level = 50 end,
+    Text { text = "volume {level}" },
+  }
+end
+```
+
+- While a handler is busy, the waiting wheels of one element are added up into one, as the moves of a drag are joined.
+- The inspector sends them with `pointer button=right|middle` and `click button=right`, and `scroll` sends a wheel.
+
 ## While a handler is busy
 
 - Handlers run one at a time, in the order of the events.

@@ -19,6 +19,8 @@ pub enum PropTy {
     HoverHandler,
     /// `fn({dx, dy, phase, x, y}) -> ()`: a drag handler (ADR 0096); the phase is the prelude enum `Drag`.
     DragHandler,
+    /// `fn({dx, dy}) -> ()`: a wheel handler, called with the way of the wheel in px (ADR 0109).
+    WheelHandler,
     /// `fn(string) -> ()`: called with the whole new text of a `TextField` after an edit (ADR 0101, #254).
     TextHandler,
     /// `fn(Result[(), string]) -> ()`: called when the pictures of the element's `paint` are ready, or one cannot be shown
@@ -71,7 +73,7 @@ pub struct PropSpec {
 /// `justify`, `align` or `wrap`, since it has no children. Every built-in element takes `id` last: an optional string
 /// that names
 /// the node for the inspector (#121); it changes neither layout nor paint.
-static TEXT_PROPS: [PropSpec; 50] = [
+static TEXT_PROPS: [PropSpec; 53] = [
     PropSpec { name: "text", ty: PropTy::Str, fill: PropFill::Required },
     PropSpec { name: "width", ty: PropTy::Length, fill: PropFill::Optional },
     PropSpec { name: "height", ty: PropTy::Length, fill: PropFill::Optional },
@@ -80,6 +82,9 @@ static TEXT_PROPS: [PropSpec; 50] = [
     PropSpec { name: "on_drag", ty: PropTy::DragHandler, fill: PropFill::Optional },
     PropSpec { name: "on_load", ty: PropTy::LoadHandler, fill: PropFill::Optional },
     PropSpec { name: "on_click", ty: PropTy::Handler, fill: PropFill::Optional },
+    PropSpec { name: "on_right_click", ty: PropTy::Handler, fill: PropFill::Optional },
+    PropSpec { name: "on_middle_click", ty: PropTy::Handler, fill: PropFill::Optional },
+    PropSpec { name: "on_wheel", ty: PropTy::WheelHandler, fill: PropFill::Optional },
     PropSpec { name: "place", ty: PropTy::Enum("Position"), fill: PropFill::Optional },
     PropSpec { name: "x", ty: PropTy::Length, fill: PropFill::Optional },
     PropSpec { name: "y", ty: PropTy::Length, fill: PropFill::Optional },
@@ -200,6 +205,9 @@ pub static PAINT_ARGS: &[(&str, &[&str])] = &[
 /// The properties a modifier block may not hold (E0334, ADR 0076).
 pub const NOT_IN_BLOCK: &[&str] = &[
     "on_click",
+    "on_right_click",
+    "on_middle_click",
+    "on_wheel",
     "on_key",
     "on_hover",
     "on_drag",
@@ -227,12 +235,15 @@ pub const NOT_IN_BLOCK: &[&str] = &[
 /// the
 /// spacing props (`padding` and its sides and axes, `margin` and its family, `gap`), the size limits, the flex props,
 /// `radius`, `paint`, and the placement `place`, `x`, `y`.
-static CONTAINER_PROPS: [PropSpec; 53] = [
+static CONTAINER_PROPS: [PropSpec; 56] = [
     PropSpec { name: "on_key", ty: PropTy::KeyHandler, fill: PropFill::Optional },
     PropSpec { name: "on_hover", ty: PropTy::HoverHandler, fill: PropFill::Optional },
     PropSpec { name: "on_drag", ty: PropTy::DragHandler, fill: PropFill::Optional },
     PropSpec { name: "on_load", ty: PropTy::LoadHandler, fill: PropFill::Optional },
     PropSpec { name: "on_click", ty: PropTy::Handler, fill: PropFill::Optional },
+    PropSpec { name: "on_right_click", ty: PropTy::Handler, fill: PropFill::Optional },
+    PropSpec { name: "on_middle_click", ty: PropTy::Handler, fill: PropFill::Optional },
+    PropSpec { name: "on_wheel", ty: PropTy::WheelHandler, fill: PropFill::Optional },
     PropSpec { name: "width", ty: PropTy::Length, fill: PropFill::Optional },
     PropSpec { name: "height", ty: PropTy::Length, fill: PropFill::Optional },
     PropSpec { name: "padding", ty: PropTy::Length, fill: PropFill::Optional },
@@ -286,7 +297,7 @@ static CONTAINER_PROPS: [PropSpec; 53] = [
 /// The props of `Scroll` (ADR 0100, #253), in declaration order: `horizontal`, `bar_width` and `bar_color`, then
 /// exactly the props of a container (`Row`, `Column`, `Box`). A unit test keeps the two tables equal, so they cannot
 /// drift apart.
-static SCROLL_PROPS: [PropSpec; 56] = [
+static SCROLL_PROPS: [PropSpec; 58] = [
     PropSpec { name: "horizontal", ty: PropTy::Bool, fill: PropFill::Optional },
     PropSpec { name: "bar_width", ty: PropTy::Length, fill: PropFill::Optional },
     PropSpec { name: "bar_color", ty: PropTy::Color, fill: PropFill::Optional },
@@ -295,6 +306,8 @@ static SCROLL_PROPS: [PropSpec; 56] = [
     PropSpec { name: "on_drag", ty: PropTy::DragHandler, fill: PropFill::Optional },
     PropSpec { name: "on_load", ty: PropTy::LoadHandler, fill: PropFill::Optional },
     PropSpec { name: "on_click", ty: PropTy::Handler, fill: PropFill::Optional },
+    PropSpec { name: "on_right_click", ty: PropTy::Handler, fill: PropFill::Optional },
+    PropSpec { name: "on_middle_click", ty: PropTy::Handler, fill: PropFill::Optional },
     PropSpec { name: "width", ty: PropTy::Length, fill: PropFill::Optional },
     PropSpec { name: "height", ty: PropTy::Length, fill: PropFill::Optional },
     PropSpec { name: "padding", ty: PropTy::Length, fill: PropFill::Optional },
@@ -350,13 +363,14 @@ static SCROLL_PROPS: [PropSpec; 56] = [
 /// (`padding` and its sides and axes, `gap`), the size limits (`min_width` and the rest), `radius` and `paint`; a popup
 /// has no
 /// margin or flex props (its `align` is the placement align), and is no flex child. Its children are its content.
-static POPUP_PROPS: [PropSpec; 40] = [
+static POPUP_PROPS: [PropSpec; 41] = [
     PropSpec { name: "placement", ty: PropTy::Enum("Placement"), fill: PropFill::Variant("Below") },
     PropSpec { name: "align", ty: PropTy::Enum("Align"), fill: PropFill::Variant("Center") },
     PropSpec { name: "offset", ty: PropTy::Length, fill: PropFill::Pixels(0.0) },
     PropSpec { name: "on_dismiss", ty: PropTy::Handler, fill: PropFill::Optional },
     PropSpec { name: "on_hover", ty: PropTy::HoverHandler, fill: PropFill::Optional },
     PropSpec { name: "on_drag", ty: PropTy::DragHandler, fill: PropFill::Optional },
+    PropSpec { name: "on_wheel", ty: PropTy::WheelHandler, fill: PropFill::Optional },
     PropSpec { name: "on_load", ty: PropTy::LoadHandler, fill: PropFill::Optional },
     PropSpec { name: "on_key", ty: PropTy::KeyHandler, fill: PropFill::Optional },
     PropSpec { name: "padding", ty: PropTy::Length, fill: PropFill::Optional },
@@ -400,7 +414,7 @@ static POPUP_PROPS: [PropSpec; 40] = [
 /// distance to the output edge, not the spacing family. Its children are its content. A panel is open while it is
 /// rendered,
 /// on the output of the surface that holds it.
-static PANEL_PROPS: [PropSpec; 41] = [
+static PANEL_PROPS: [PropSpec; 42] = [
     PropSpec { name: "position", ty: PropTy::Enum("Position"), fill: PropFill::Variant("TopCenter") },
     PropSpec { name: "margin", ty: PropTy::Length, fill: PropFill::Pixels(0.0) },
     PropSpec { name: "keyboard", ty: PropTy::Enum("Keyboard"), fill: PropFill::Variant("OnDemand") },
@@ -408,6 +422,7 @@ static PANEL_PROPS: [PropSpec; 41] = [
     PropSpec { name: "on_dismiss", ty: PropTy::Handler, fill: PropFill::Optional },
     PropSpec { name: "on_hover", ty: PropTy::HoverHandler, fill: PropFill::Optional },
     PropSpec { name: "on_drag", ty: PropTy::DragHandler, fill: PropFill::Optional },
+    PropSpec { name: "on_wheel", ty: PropTy::WheelHandler, fill: PropFill::Optional },
     PropSpec { name: "on_load", ty: PropTy::LoadHandler, fill: PropFill::Optional },
     PropSpec { name: "on_key", ty: PropTy::KeyHandler, fill: PropFill::Optional },
     PropSpec { name: "padding", ty: PropTy::Length, fill: PropFill::Optional },
@@ -447,12 +462,13 @@ static PANEL_PROPS: [PropSpec; 41] = [
 /// The props of `Window`, in declaration order (ADR 0099): its title and app id, the required `on_close`, and the props of a
 /// `Panel` that do not place it. `width` and `height` are its first size, `min_width` and `min_height` its smallest one: the
 /// compositor decides the size after that. A window is open while it is rendered.
-static WINDOW_PROPS: [PropSpec; 37] = [
+static WINDOW_PROPS: [PropSpec; 38] = [
     PropSpec { name: "title", ty: PropTy::Str, fill: PropFill::Optional },
     PropSpec { name: "app_id", ty: PropTy::Str, fill: PropFill::Optional },
     PropSpec { name: "on_close", ty: PropTy::Handler, fill: PropFill::Required },
     PropSpec { name: "on_hover", ty: PropTy::HoverHandler, fill: PropFill::Optional },
     PropSpec { name: "on_drag", ty: PropTy::DragHandler, fill: PropFill::Optional },
+    PropSpec { name: "on_wheel", ty: PropTy::WheelHandler, fill: PropFill::Optional },
     PropSpec { name: "on_load", ty: PropTy::LoadHandler, fill: PropFill::Optional },
     PropSpec { name: "on_key", ty: PropTy::KeyHandler, fill: PropFill::Optional },
     PropSpec { name: "padding", ty: PropTy::Length, fill: PropFill::Optional },
@@ -572,6 +588,11 @@ pub fn drag_record_ty(phase: Ty) -> Ty {
     Ty::Record(fields, None)
 }
 
+/// The record that `on_wheel` gets: the way of the wheel in px, `dx` and `dy` (ADR 0109).
+pub fn wheel_record_ty() -> Ty {
+    Ty::Record(["dx", "dy"].map(|label| (label.to_string(), Ty::Length)).into(), None)
+}
+
 /// The candidate closest to `name` (see `kachel_diag::similar_names`), if there is one: a typo's hint (E0306).
 pub fn closest_name<'a>(name: &str, candidates: impl IntoIterator<Item = &'a str>) -> Option<&'a str> {
     kachel_diag::similar_names(name, candidates, 1).first().copied()
@@ -585,6 +606,7 @@ mod tests {
     /// container's props must not drift apart from the rest.
     /// `TextField` takes its own props first (ADR 0101, #254, #255), then the props of `Text` except `text`, `on_click`
     /// and `on_drag`: a press belongs to the cursor, and to the selection in #255. The rest must not drift from `Text`.
+    /// The buttons and the wheel (ADR 0109) are left out too: a field takes the press and the wheel as it takes the click.
     #[test]
     fn text_field_takes_the_props_of_text_but_no_press() {
         let field = element_props(ElementRef::TextField);
@@ -604,11 +626,15 @@ mod tests {
         );
         let rest: Vec<PropSpec> = element_props(ElementRef::Text)
             .iter()
-            .filter(|s| !matches!(s.name, "text" | "on_click" | "on_drag"))
+            .filter(|s| {
+                !matches!(s.name, "text" | "on_click" | "on_drag" | "on_right_click" | "on_middle_click" | "on_wheel")
+            })
             .copied()
             .collect();
         assert_eq!(&field[8..], &rest[..]);
-        assert!(field.iter().all(|s| s.name != "on_click" && s.name != "on_drag"));
+        assert!(field
+            .iter()
+            .all(|s| !matches!(s.name, "on_click" | "on_drag" | "on_right_click" | "on_middle_click" | "on_wheel")));
     }
 
     #[test]
@@ -620,7 +646,10 @@ mod tests {
         assert_eq!(scroll[1].ty, PropTy::Length);
         assert_eq!(scroll[2].name, "bar_color");
         assert_eq!(scroll[2].ty, PropTy::Color);
-        assert_eq!(&scroll[3..], element_props(ElementRef::Column));
+        // The wheel scrolls it, so it has no `on_wheel` (ADR 0109).
+        let column: Vec<PropSpec> =
+            element_props(ElementRef::Column).iter().filter(|s| s.name != "on_wheel").copied().collect();
+        assert_eq!(&scroll[3..], &column[..]);
     }
 
     #[test]

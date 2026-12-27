@@ -8,7 +8,7 @@ use std::sync::Arc;
 use kachel_ir::Anchor;
 use kachel_render::{DrawList, Frame, RenderError};
 
-use crate::backend::{PointerAction, SurfaceDesc, SurfaceId};
+use crate::backend::{Button, PointerAction, SurfaceDesc, SurfaceId};
 use crate::layout::LayoutPass;
 use crate::render_side::SurfaceKind;
 use crate::tree::{Birth, Handed};
@@ -125,6 +125,10 @@ pub(crate) struct Event {
 pub(crate) enum Action {
     /// `on_click` of the node.
     Click(NodeRef),
+    /// `on_right_click` or `on_middle_click` of the node, by the button that was released over the pressed node (ADR 0109).
+    OtherButton { node: NodeRef, button: Button },
+    /// `on_wheel` of the node (ADR 0109): the way of the wheel in logical pixels, positive towards the end.
+    Wheel { node: NodeRef, way: (f32, f32) },
     /// `on_hover` of the node: the pointer entered it, or left it.
     Hover { node: NodeRef, entered: bool },
     /// `on_drag` of the node (ADR 0096): the way since the press, and where in the node the press was.
@@ -170,6 +174,40 @@ impl DragPhase {
 /// Drops each move of a drag that another move of the same drag follows: a program that was busy gets the newest one (ADR 0096).
 /// The way counts from the press, so nothing is lost. Everything else stays, in its order.
 pub(crate) fn join_moves(messages: &mut Vec<ToProgram>) {
+    join_drag_moves(messages);
+    join_wheels(messages);
+}
+
+/// Adds up the wheels of one element that wait while its handler is busy (ADR 0109): the newest of them gets the sum of
+/// the ways, and the others go. Any other event in between keeps the wheels apart, so nothing is added across it.
+fn join_wheels(messages: &mut Vec<ToProgram>) {
+    // The elements whose wheels are being added up, each with the index of its newest wheel, which gets the sum.
+    let mut waiting: Vec<(BarId, Birth, usize)> = Vec::new();
+    let mut gone = vec![false; messages.len()];
+    for at in (0..messages.len()).rev() {
+        let ToProgram::Event(Event { bar, action: Action::Wheel { node, way }, .. }) = &messages[at] else {
+            waiting.clear();
+            continue;
+        };
+        let (bar, birth, older) = (*bar, node.birth, *way);
+        let Some(&(_, _, newest)) = waiting.iter().find(|known| (known.0, known.1) == (bar, birth)) else {
+            waiting.push((bar, birth, at));
+            continue;
+        };
+        if let ToProgram::Event(Event { action: Action::Wheel { way, .. }, .. }) = &mut messages[newest] {
+            *way = (way.0 + older.0, way.1 + older.1);
+        }
+        gone[at] = true;
+    }
+    let mut at = 0;
+    messages.retain(|_| {
+        at += 1;
+        !gone[at - 1]
+    });
+}
+
+/// Drops each move of a drag that another move of the same drag follows (ADR 0096).
+fn join_drag_moves(messages: &mut Vec<ToProgram>) {
     let mut newest: Vec<(BarId, Birth)> = Vec::new();
     let mut at = messages.len();
     while at > 0 {
@@ -237,9 +275,10 @@ pub(crate) enum Question {
 
 /// Input of the inspector.
 pub(crate) enum Input {
-    /// A click on the topmost node with a handler at the point, or on the node at the path. Never `Point::Last`.
-    Click(Point),
-    Pointer(PointerAction, Point),
+    /// A click of `button` on the topmost node with its handler at the point, or on the node at the path. Never `Point::Last`.
+    Click(Point, Button),
+    /// A pointer action of `button` (ADR 0109; a move or a leave is the left one's) at the point.
+    Pointer(PointerAction, Button, Point),
     /// A scroll of the wheel at the point, by the way (dx, dy) in logical pixels (ADR 0100, point 6).
     Scroll(Point, (f32, f32)),
     Key(KeyPress),
@@ -316,6 +355,8 @@ pub(crate) struct InputDone {
     pub(crate) hovered: Vec<String>,
     pub(crate) pressed: Option<String>,
     pub(crate) clicked: Option<String>,
+    /// The button of the click or of the release that `clicked` names (ADR 0109): the left one unless it says otherwise.
+    pub(crate) button: Button,
     /// The path of the `Scroll` that moved and its new offset, if a scroll moved one (ADR 0100, point 9).
     pub(crate) scrolled: Option<(String, f32)>,
     /// The path of the node whose drag went on, and how it did last (ADR 0096).
@@ -459,5 +500,61 @@ mod tests {
             ],
             "every phase of both drags stays"
         );
+    }
+
+    /// A wheel event of the node `ident` on the bar `bar`, numbered `number`, by `dy` px (ADR 0109).
+    fn wheel(number: u64, bar: BarId, ident: &str, dy: f32) -> ToProgram {
+        let node = NodeRef { ident: Arc::from(ident), birth: Birth::default(), path: "0/0".to_string() };
+        ToProgram::Event(Event { number, bar, action: Action::Wheel { node, way: (0.0, dy) } })
+    }
+
+    /// The wheel events that are left, in their order, with the number and the way of each.
+    fn wheels(messages: &[ToProgram]) -> Vec<(u64, (f32, f32))> {
+        messages
+            .iter()
+            .filter_map(|message| match message {
+                ToProgram::Event(Event { number, action: Action::Wheel { way, .. }, .. }) => Some((*number, *way)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Three wheels of one element while its handler is busy: they are added up into the newest one, so the handler
+    /// gets the whole way at once (ADR 0109).
+    #[test]
+    fn join_moves_adds_up_the_waiting_wheels_of_one_element() {
+        let mut messages = vec![wheel(1, 7, "wf", 10.0), wheel(2, 7, "wf", 20.0), wheel(3, 7, "wf", 30.0)];
+        join_moves(&mut messages);
+        assert_eq!(numbers(&messages), vec![3], "only the newest wheel is left");
+        assert_eq!(wheels(&messages), vec![(3, (0.0, 60.0))], "its way is the sum of the three");
+    }
+
+    /// A click of the same element between two wheels stays where it is, so the wheels are not added up across it.
+    #[test]
+    fn join_moves_keeps_a_click_between_two_wheels_apart() {
+        let mut messages = vec![wheel(1, 7, "wf", 10.0), click(2, 7, "wf"), wheel(3, 7, "wf", 30.0)];
+        join_moves(&mut messages);
+        assert_eq!(numbers(&messages), vec![1, 2, 3], "nothing is dropped across the click");
+        assert_eq!(wheels(&messages), vec![(1, (0.0, 10.0)), (3, (0.0, 30.0))]);
+    }
+
+    /// Wheels that wait after a click are added up too, and nothing of their way is lost at the click before them.
+    #[test]
+    fn join_moves_adds_up_the_wheels_after_a_click() {
+        let mut messages =
+            vec![wheel(1, 7, "wf", 5.0), click(2, 7, "wf"), wheel(3, 7, "wf", 10.0), wheel(4, 7, "wf", 20.0)];
+        join_moves(&mut messages);
+        assert_eq!(numbers(&messages), vec![1, 2, 4]);
+        assert_eq!(wheels(&messages), vec![(1, (0.0, 5.0)), (4, (0.0, 30.0))]);
+    }
+
+    /// The wheels of two elements are added up apart: the wheel of `a` joins the next wheel of `a` only. The birth of a
+    /// node cannot be made here, so the elements differ by their bar, as the drags of `join_moves` do.
+    #[test]
+    fn join_moves_keeps_the_wheels_of_two_elements_apart() {
+        let mut messages = vec![wheel(1, 7, "a", 10.0), wheel(2, 8, "b", 20.0), wheel(3, 7, "a", 30.0)];
+        join_moves(&mut messages);
+        assert_eq!(numbers(&messages), vec![2, 3], "the first wheel of `a` is dropped into the second");
+        assert_eq!(wheels(&messages), vec![(2, (0.0, 20.0)), (3, (0.0, 40.0))]);
     }
 }

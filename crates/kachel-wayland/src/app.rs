@@ -4,7 +4,7 @@
 
 use crate::repeat::Repeat;
 use crate::transfer::Transfers;
-use kachel_ui::{Align, BackendEvent, Paste, Placement, PointerAction, PopupDesc, SurfaceId, Token};
+use kachel_ui::{Align, BackendEvent, Button, Paste, Placement, PointerAction, PopupDesc, SurfaceId, Token};
 use niri_ipc::{LogicalOutput, Output};
 use smithay_client_toolkit::activation::{ActivationHandler, ActivationState, RequestData};
 use smithay_client_toolkit::compositor::{CompositorHandler, CompositorState};
@@ -38,6 +38,19 @@ use xkbcommon::xkb;
 
 /// `BTN_LEFT` of linux/input-event-codes.h: the button that clicks (ADR 0032).
 const BTN_LEFT: u32 = 0x110;
+/// `BTN_RIGHT` and `BTN_MIDDLE` of linux/input-event-codes.h: the buttons of `on_right_click` and `on_middle_click` (ADR 0109).
+const BTN_RIGHT: u32 = 0x111;
+const BTN_MIDDLE: u32 = 0x112;
+
+/// The button of the shell that the code `code` of a press or a release is (ADR 0109). Another button is none of them.
+fn button_of(code: u32) -> Option<Button> {
+    match code {
+        BTN_LEFT => Some(Button::Left),
+        BTN_RIGHT => Some(Button::Right),
+        BTN_MIDDLE => Some(Button::Middle),
+        _ => None,
+    }
+}
 
 /// The types of a copy of ours, in the order the compositor is offered them (ADR 0101, #255, point 12).
 const COPY_TYPES: [&str; 5] = ["text/plain;charset=utf-8", "text/plain", "UTF8_STRING", "STRING", "TEXT"];
@@ -414,7 +427,7 @@ impl SeatHandler for App {
             // No leave comes from a pointer that is gone: what is hovered, pressed or dragged is let go (ADR 0096).
             for bar in &self.bars {
                 let (surface, action) = (bar.id, PointerAction::Leave);
-                self.events.push(BackendEvent::Pointer { surface, action, x: 0.0, y: 0.0 });
+                self.events.push(BackendEvent::Pointer { surface, action, button: Button::Left, x: 0.0, y: 0.0 });
             }
         }
         if capability == Capability::Keyboard {
@@ -455,17 +468,24 @@ impl PointerHandler for App {
                 }
                 continue;
             }
+            // A press of any of the three buttons sets the serial, so that its handlers may ask for a token (ADR 0109).
             if let PointerEventKind::Press { button, serial, .. } = &event.kind {
-                if *button == BTN_LEFT {
+                if button_of(*button).is_some() {
                     self.input_serial = Some(*serial);
                     self.input_surface = Some(event.surface.clone());
                 }
             }
-            let action = match &event.kind {
-                PointerEventKind::Enter { .. } | PointerEventKind::Motion { .. } => PointerAction::Move,
-                PointerEventKind::Press { button, .. } if *button == BTN_LEFT => PointerAction::Down,
-                PointerEventKind::Release { button, .. } if *button == BTN_LEFT => PointerAction::Up,
-                PointerEventKind::Leave { .. } => PointerAction::Leave,
+            let (action, button) = match &event.kind {
+                PointerEventKind::Enter { .. } | PointerEventKind::Motion { .. } => (PointerAction::Move, Button::Left),
+                PointerEventKind::Press { button, .. } => match button_of(*button) {
+                    Some(button) => (PointerAction::Down, button),
+                    None => continue,
+                },
+                PointerEventKind::Release { button, .. } => match button_of(*button) {
+                    Some(button) => (PointerAction::Up, button),
+                    None => continue,
+                },
+                PointerEventKind::Leave { .. } => (PointerAction::Leave, Button::Left),
                 _ => continue,
             };
             if let Some(bar) = self.bars.iter().find(|bar| bar.wl_surface() == &event.surface) {
@@ -473,6 +493,7 @@ impl PointerHandler for App {
                 self.events.push(BackendEvent::Pointer {
                     surface: bar.id,
                     action,
+                    button,
                     x: event.position.0 as f32 - bar.margin,
                     y: event.position.1 as f32 - bar.margin,
                 });
@@ -890,8 +911,8 @@ smithay_client_toolkit::delegate_dispatch2!(App);
 
 #[cfg(test)]
 mod tests {
-    use super::{anchor_rect, positioner_params, scroll_way, WHEEL_STEP};
-    use kachel_ui::{Align, Bounds, Placement, PopupDesc, SurfaceId};
+    use super::{anchor_rect, button_of, positioner_params, scroll_way, WHEEL_STEP};
+    use kachel_ui::{Align, Bounds, Button, Placement, PopupDesc, SurfaceId};
     use smithay_client_toolkit::reexports::protocols::xdg::shell::client::xdg_positioner::{
         Anchor, ConstraintAdjustment as C, Gravity,
     };
@@ -987,5 +1008,15 @@ mod tests {
             positioner_params(&popup(Placement::Below, Align::Stretch)),
             positioner_params(&popup(Placement::Below, Align::Start))
         );
+    }
+
+    /// The codes of linux/input-event-codes.h that the pointer maps to a button (ADR 0109): left, right and middle. A side
+    /// button is none of them, and gets no event.
+    #[test]
+    fn the_codes_of_the_buttons_map_to_them() {
+        assert_eq!(button_of(0x110), Some(Button::Left), "BTN_LEFT");
+        assert_eq!(button_of(0x111), Some(Button::Right), "BTN_RIGHT");
+        assert_eq!(button_of(0x112), Some(Button::Middle), "BTN_MIDDLE");
+        assert_eq!(button_of(0x113), None, "BTN_SIDE is no button of the shell");
     }
 }

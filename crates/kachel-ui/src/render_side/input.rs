@@ -6,12 +6,13 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use super::{DefaultKey, FieldPress, Open, PendingKey, RenderSide, SurfaceKind};
-use crate::backend::{Paste, PointerAction, SurfaceBackend, SurfaceId};
+use crate::backend::{Button, Paste, PointerAction, SurfaceBackend, SurfaceId};
 use crate::field::{self, field_key, one_line, FieldEdit, FieldKey};
 use crate::message::{Action, BarId, DragPhase, Event, Input, InputDone, KeyPress, NodeRef, Point, ToProgram};
 use crate::render_tree::{
-    chain, contains, cut_off_on_way, field_at, focus_at, focus_from, has, hit, next_stop, next_stop_from_left, node_at,
-    path_of_ident, pointed_at, pressed_at, restyles, root_element, scroll_key, thumb_at, Pointer, ScrollKey,
+    button_at, chain, contains, cut_off_on_way, field_at, focus_at, focus_from, has, hit, next_stop,
+    next_stop_from_left, node_at, path_of_ident, pointed_at, pressed_at, restyles, root_element, scroll_key,
+    takes_button, thumb_at, Pointer, ScrollKey, WheelTaker,
 };
 use crate::tree::Birth;
 use crate::{bar_offset, node_id, Kind, Node};
@@ -193,10 +194,11 @@ impl<B: SurfaceBackend> RenderSide<B> {
     }
 
     /// A pointer event of the backend on the open surface `id` (ADR 0032, SPEC 11.4): the same as a `pointer` request at that
-    /// point. A surface that has no frame yet, or is not open, does nothing.
-    pub(super) fn pointer_event(&mut self, id: SurfaceId, action: PointerAction, x: f32, y: f32) {
+    /// point, with the `button` of a press or a release (ADR 0109). A surface that has no frame yet, or is not open, does
+    /// nothing.
+    pub(super) fn pointer_event(&mut self, id: SurfaceId, action: PointerAction, button: Button, x: f32, y: f32) {
         if let Some(index) = self.open.iter().position(|open| open.id == id) {
-            let _ = self.pointer(index, action, (action != PointerAction::Leave).then_some((x, y)));
+            let _ = self.pointer(index, action, button, (action != PointerAction::Leave).then_some((x, y)));
         }
     }
 
@@ -221,8 +223,8 @@ impl<B: SurfaceBackend> RenderSide<B> {
         let index = self.open_index(surface)?;
         let sent = self.out.len();
         let done = match input {
-            Input::Click(point) => self.click(index, point),
-            Input::Pointer(action, point) => {
+            Input::Click(point, button) => self.click(index, point, button),
+            Input::Pointer(action, button, point) => {
                 let at = match point {
                     Point::At(x, y) => Some((x, y)),
                     Point::Last => None,
@@ -231,7 +233,7 @@ impl<B: SurfaceBackend> RenderSide<B> {
                         Some((b.x + b.w / 2.0, b.y + b.h / 2.0))
                     }
                 };
-                self.pointer(index, action, at)
+                self.pointer(index, action, button, at)
             }
             Input::Scroll(point, way) => {
                 let at = match point {
@@ -275,8 +277,24 @@ impl<B: SurfaceBackend> RenderSide<B> {
         if self.open[index].view.root().is_none() {
             return Err(NO_FRAME.into());
         }
-        let scrolled = self.open[index].view.scroll(at, way);
-        self.moved_by_scroll(index, scrolled)
+        match self.open[index].view.wheel(at, way) {
+            Some(WheelTaker::Handler(path)) => Ok(self.wheel_handler(index, path, way)),
+            Some(WheelTaker::Scroll(path, offset)) => self.moved_by_scroll(index, Some((path, offset))),
+            None => self.moved_by_scroll(index, None),
+        }
+    }
+
+    /// The wheel of `way` that the node at `path` with an `on_wheel` takes (ADR 0109): the node is told the way, and nothing
+    /// moves. The answer has the hovered and pressed paths as they are.
+    fn wheel_handler(&mut self, index: usize, path: String, way: (f32, f32)) -> InputDone {
+        let open = &self.open[index];
+        let pointer = open.view.pointer().clone();
+        let bar = open.bar;
+        let node = open.view.root().and_then(|root| node_at(root, &path)).map(|node| named(node, &path));
+        if let Some(node) = node {
+            self.send(bar, Action::Wheel { node, way });
+        }
+        InputDone { hovered: pointer.hovered, pressed: pointer.pressed, ..InputDone::default() }
     }
 
     /// The answer to a scroll that moved `scrolled` on the open surface at `index`: the hover is found again at the
@@ -293,7 +311,7 @@ impl<B: SurfaceBackend> RenderSide<B> {
             || self.open[index].bar_drag.is_some()
             || self.open[index].field_drag.is_some();
         if done.scrolled.is_some() && pointer.at.is_some() && !dragged {
-            let moved = self.pointer(index, PointerAction::Move, pointer.at)?;
+            let moved = self.pointer(index, PointerAction::Move, Button::Left, pointer.at)?;
             done.hovered = moved.hovered;
             done.pressed = moved.pressed;
         }
@@ -304,14 +322,28 @@ impl<B: SurfaceBackend> RenderSide<B> {
     /// pressed node follow it. `at` is the point in logical pixels of the content (ADR 0083: a point of the margin is
     /// negative or past the content), or None to keep the last one. `up` over the pressed node clicks it, so a click
     /// is a `down` and an `up`. A press in the margin is a press outside the popup (`margin_press`).
-    fn pointer(&mut self, index: usize, action: PointerAction, at: Option<(f32, f32)>) -> Result<InputDone, String> {
+    fn pointer(
+        &mut self,
+        index: usize,
+        action: PointerAction,
+        button: Button,
+        at: Option<(f32, f32)>,
+    ) -> Result<InputDone, String> {
         if self.open[index].view.root().is_none() {
             return Err(NO_FRAME.into());
+        }
+        // A leave ends the press of the other buttons too: a release after it is no click (ADR 0109).
+        if action == PointerAction::Leave {
+            self.open[index].other_press = None;
         }
         if let (PointerAction::Down, Some(point)) = (action, at) {
             if self.open[index].in_margin(point) {
                 return Ok(self.margin_press(index));
             }
+        }
+        // The right and the middle button have presses and releases of their own (ADR 0109).
+        if button != Button::Left && matches!(action, PointerAction::Down | PointerAction::Up) {
+            return self.other_button(index, action, button, at);
         }
         let before = self.open[index].view.pointer().clone();
         let now = self.now();
@@ -409,6 +441,78 @@ impl<B: SurfaceBackend> RenderSide<B> {
         }
         let Pointer { hovered, pressed, .. } = pointer;
         Ok(InputDone { hovered, pressed, clicked: clicked_path, dragged: drag, ..InputDone::default() })
+    }
+
+    /// A press or a release of the right or the middle button on the open surface at `index` (ADR 0109). A release over the
+    /// node that the press took runs its `on_right_click` or `on_middle_click`, and no other node does. The press takes no
+    /// focus, no pressed look and no drag, and a left drag that runs goes on. A press outside a grabbing popup dismisses
+    /// it, as the left button does.
+    fn other_button(
+        &mut self,
+        index: usize,
+        action: PointerAction,
+        button: Button,
+        at: Option<(f32, f32)>,
+    ) -> Result<InputDone, String> {
+        if self.open[index].view.root().is_none() {
+            return Err(NO_FRAME.into());
+        }
+        if action == PointerAction::Down {
+            let dismissed = self.dismiss_outside(index);
+            if !dismissed.is_empty() {
+                let Pointer { hovered, pressed, .. } = self.open[index].view.pointer().clone();
+                return Ok(InputDone { hovered, pressed, dismissed, ..InputDone::default() });
+            }
+        }
+        let before = self.open[index].view.pointer().clone();
+        let at = at.or(before.at);
+        let open = &self.open[index];
+        let root = open.view.root().ok_or(NO_FRAME)?;
+        let resting = open.bar_drag.is_some() || open.field_drag.is_some();
+        let mut pointer = before.clone();
+        pointer.at = at;
+        if let Some((x, y)) = at {
+            if !resting {
+                pointer.hovered = pointed_at(root, x, y);
+            }
+        }
+        let here = at.and_then(|(x, y)| button_at(root, x, y, button));
+        // The press keeps the node it took; the release clicks it when it is the node under the release.
+        let mut next_press = open.other_press.clone();
+        let mut clicked = None;
+        match action {
+            PointerAction::Down => {
+                next_press = here.and_then(|path| Some((button, Arc::clone(&node_at(root, &path)?.ident))));
+            }
+            PointerAction::Up => {
+                if let (Some((pressed, ident)), Some(path), Some((x, y))) = (next_press.take(), here, at) {
+                    let same = node_at(root, &path).is_some_and(|node| node.ident == ident);
+                    if pressed == button && same && !cut_off_on_way(root, &path, x, y) {
+                        clicked = Some(path);
+                    }
+                }
+            }
+            _ => {}
+        }
+        let event = clicked.as_ref().and_then(|path| node_at(root, path).map(|node| named(node, path)));
+        let restyle = restyles(root, "0", &before, &pointer);
+        let mut actions = hovers(root, &before.hovered, &pointer.hovered);
+        let bar = open.bar;
+        actions.extend(event.map(|node| Action::OtherButton { node, button }));
+        self.open[index].other_press = next_press;
+        let view = &mut self.open[index].view;
+        let moved = before.at != pointer.at && view.reads_pointer();
+        view.set_pointer(pointer.clone());
+        if restyle || moved {
+            view.mark_stale();
+        } else if before.hovered != pointer.hovered {
+            view.remark();
+        }
+        for action in actions {
+            self.send(bar, action);
+        }
+        let Pointer { hovered, pressed, .. } = pointer;
+        Ok(InputDone { hovered, pressed, clicked, button, ..InputDone::default() })
     }
 
     /// Follows the drag of the surface at `index` with a pointer action at the point `at` (ADR 0096): the calls it makes, and
@@ -531,7 +635,7 @@ impl<B: SurfaceBackend> RenderSide<B> {
 
     /// A click of the inspector on the surface at `index` (ADR 0031): on the topmost node with a handler at the point, or on
     /// the node at the path. The pointer does not move.
-    fn click(&mut self, index: usize, point: Point) -> Result<InputDone, String> {
+    fn click(&mut self, index: usize, point: Point, button: Button) -> Result<InputDone, String> {
         if self.open[index].view.root().is_none() {
             return Err(NO_FRAME.into());
         }
@@ -543,6 +647,9 @@ impl<B: SurfaceBackend> RenderSide<B> {
         let dismissed = self.dismiss_outside(index);
         if !dismissed.is_empty() {
             return Ok(InputDone { dismissed, ..InputDone::default() });
+        }
+        if button != Button::Left {
+            return self.click_button(index, point, button);
         }
         let open = &self.open[index];
         let root = open.view.root().ok_or(NO_FRAME)?;
@@ -581,6 +688,27 @@ impl<B: SurfaceBackend> RenderSide<B> {
             self.send(bar, Action::Click(node));
         }
         Ok(InputDone { clicked, ..InputDone::default() })
+    }
+
+    /// A click of the right or the middle button (ADR 0109): the handler of the button runs at the node of the point, or at
+    /// the node at the path. It takes no focus, and the field of the point gets no cursor.
+    fn click_button(&mut self, index: usize, point: Point, button: Button) -> Result<InputDone, String> {
+        let open = &self.open[index];
+        let root = open.view.root().ok_or(NO_FRAME)?;
+        let path = match point {
+            Point::Node(path) => {
+                let path = path_in(root, &path)?.0;
+                node_at(root, &path).filter(|node| takes_button(node, button)).map(|_| path)
+            }
+            Point::At(x, y) => button_at(root, x, y, button),
+            Point::Last => None,
+        };
+        let event = path.as_ref().and_then(|path| node_at(root, path).map(|node| named(node, path)));
+        let bar = open.bar;
+        if let Some(node) = event {
+            self.send(bar, Action::OtherButton { node, button });
+        }
+        Ok(InputDone { clicked: path, button, ..InputDone::default() })
     }
 
     /// The path of the focused node of the open surface at `index`, if it has one in the shown tree (#251).

@@ -7,6 +7,7 @@ import "kachel/shell"
 -- its content is 120 px.
 component Bar()
   state last = "none"
+  state wheels = ""
   Box { width = 400px, height = 300px,
     Scroll { id = "sv", place = TopLeft, x = 10px, y = 10px, width = 200px, height = 60px, paint = [Fill(#1e293bff)],
       Box { id = "sv_1", width = 200px, height = 90px, paint = [Fill(#38bdf8ff)],
@@ -30,6 +31,24 @@ component Bar()
       Box { id = "sg_2", width = 200px, height = 30px, paint = [Fill(#22c55eff)], on_click = fn() end },
       Box { id = "sg_3", width = 200px, height = 30px, paint = [Fill(#f59e0bff)], on_click = fn() end },
       Box { id = "sg_4", width = 200px, height = 30px, paint = [Fill(#ef4444ff)], on_click = fn() end },
+    },
+    -- Band I: a `Scroll` inside a box with `on_wheel`. The wheel moves the `Scroll` while it can move, and the box gets
+    -- the wheel once the `Scroll` is at its end (`wi` has 60 px of way: 120 px of content in 60 px).
+    Box { id = "wf", place = TopLeft, x = 220px, y = 10px, width = 160px, height = 60px, paint = [Fill(#334155ff)],
+      on_wheel = fn(w)
+        wheels = wheels .. "{w.dx},{w.dy} "
+      end,
+      Scroll { id = "wi", place = TopLeft, x = 0px, y = 0px, width = 160px, height = 60px, paint = [Fill(#1e293bff)],
+        Box { id = "wi_1", width = 160px, height = 90px, paint = [Fill(#38bdf8ff)] },
+        Box { id = "wi_2", width = 160px, height = 30px, paint = [Fill(#22c55eff)] },
+      },
+    },
+    Text { id = "wheels", place = TopLeft, x = 220px, y = 120px, text = "wheels {wheels}" },
+    -- Band J: a box with `on_wheel` and no `Scroll` under the pointer gets the wheel, in both axes.
+    Box { id = "wp", place = TopLeft, x = 220px, y = 80px, width = 160px, height = 30px, paint = [Fill(#334155ff)],
+      on_wheel = fn(w)
+        wheels = wheels .. "{w.dx},{w.dy} "
+      end,
     },
   }
 end

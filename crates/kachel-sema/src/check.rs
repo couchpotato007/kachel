@@ -3254,6 +3254,7 @@ impl<'a> Checker<'a> {
                         let phase = Ty::Enum { id: en.global, name: en.name.clone(), args: Vec::new() };
                         Ty::Fn(vec![elements::drag_record_ty(phase)], Box::new(Ty::Unit))
                     }
+                    PropTy::WheelHandler => Ty::Fn(vec![elements::wheel_record_ty()], Box::new(Ty::Unit)),
                     PropTy::LoadHandler => {
                         let en = self.prelude_enum("Result").expect("the prelude declares `Result`");
                         let result = Ty::Enum { id: en.global, name: en.name.clone(), args: vec![Ty::Unit, Ty::Str] };

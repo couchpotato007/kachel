@@ -1,16 +1,22 @@
 import "kachel/shell"
 import "kachel/palette" as p
 
--- The pointer on one bar with six bands of 60 px, top to bottom. Each band shows one behaviour: a click on a box
+-- The pointer on one bar with eight bands of 60 px, top to bottom. Each band shows one behaviour: a click on a box
 -- without a button (band 0), a click on a box placed at the bottom right (band 1), a text with hover and pressed paint
--- (band 2), the `hover` blocks of a row and a box (band 3), the `on_hover` of a row and two boxes (band 4), and a box
--- moved by `translate_x` (band 5). Each handler counts in the state of the bar.
+-- (band 2), the `hover` blocks of a row and a box (band 3), the `on_hover` of a row and two boxes (band 4), a box
+-- moved by `translate_x` (band 5), the right and middle buttons (band 6), and a press and a release on other boxes,
+-- a bubbling press and a right press during a left drag (band 7). Each handler counts in the state of the bar.
 component Bar({output})
   state clicks = 0
   state placed = 0
   state presses = 0
   state log = ""
   state moved = 0
+  state right = 0
+  state middle = 0
+  state lefts = 0
+  state dragged = ""
+  state shifted = false
   Column { align = Stretch,
     -- Band 0: a click on a box runs its handler, with no button given.
     Row { height = 60px,
@@ -89,9 +95,63 @@ component Bar({output})
         Text { id = "moved_label", text = "moved {moved}" },
       },
     },
+    -- Band 6: the right and the middle button. A box with `on_right_click` counts its right clicks, one with
+    -- `on_middle_click` its middle clicks, and a box with only `on_click` takes no right click.
+    Row { height = 60px, gap = 8px,
+      Box { id = "rc", width = 120px, height = 40px, paint = [Fill(#334155ff)],
+        on_right_click = fn()
+          right = right + 1
+        end,
+        Text { id = "rc_label", text = "right {right}" },
+      },
+      Box { id = "mc", width = 120px, height = 40px, paint = [Fill(#334155ff)],
+        on_middle_click = fn()
+          middle = middle + 1
+        end,
+        Text { id = "mc_label", text = "middle {middle}" },
+      },
+      Box { id = "lo", width = 120px, height = 40px, paint = [Fill(#334155ff)],
+        on_click = fn()
+          lefts = lefts + 1
+        end,
+        Text { id = "lo_label", text = "lo {lefts}" },
+      },
+    },
+    -- Band 7: a press on one box and a release on another clicks nothing. A press on the text of a box with
+    -- `on_middle_click` clicks that box, the nearest ancestor with the handler. A right press during a left drag (the
+    -- last box) disturbs neither the drag nor its end.
+    -- `shifted` puts a box before the others: the press stays with its element, not with its place.
+    Row { height = 60px, gap = 8px,
+      if shifted then
+        Box { id = "ab_new", width = 120px, height = 40px, on_right_click = fn() right = right + 100 end }
+      end,
+      Box { id = "ab_a", width = 120px, height = 40px, paint = [Fill(#334155ff)],
+        on_right_click = fn()
+          right = right + 1
+        end,
+      },
+      Box { id = "ab_b", width = 120px, height = 40px, paint = [Fill(#334155ff)],
+        on_right_click = fn()
+          right = right + 1
+        end,
+      },
+      Box { id = "bubble", width = 120px, height = 40px, paint = [Fill(#334155ff)],
+        on_middle_click = fn()
+          middle = middle + 1
+        end,
+        Text { id = "bubble_label", text = "bubble" },
+      },
+      Box { id = "drag", width = 80px, height = 40px, paint = [Fill(#334155ff)],
+        -- `on_click` makes the box pressed, so the press shows it; the drag of it never clicks.
+        on_click = fn() end,
+        on_drag = fn(d)
+          dragged = dragged .. "{d.phase} "
+        end,
+      },
+    },
   }
 end
 
 pub fn main()
-  shell.bar({output = "HEADLESS-1", anchor = Top, height = 360px}, Bar {output = "HEADLESS-1"})
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 480px}, Bar {output = "HEADLESS-1"})
 end

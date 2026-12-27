@@ -67,7 +67,7 @@ pub use wgsl::{
 pub use words::install_enum_defs;
 pub use words::{
     bytes_of, drag_argument, element_or_region, function_of, load_argument, owned_bool, owned_int, owned_record,
-    owned_signal, owned_str, owned_unit, signal_of, text_of, ElementOrRegion,
+    owned_signal, owned_str, owned_unit, signal_of, text_of, wheel_argument, ElementOrRegion,
 };
 
 use kachel_diag::Span;

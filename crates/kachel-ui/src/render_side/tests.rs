@@ -133,7 +133,7 @@ fn pointer_event<B: SurfaceBackend>(
     x: f32,
     y: f32,
 ) {
-    shell.render.pointer_event(id, action, x, y);
+    shell.render.pointer_event(id, action, crate::backend::Button::Left, x, y);
     shell.receive();
 }
 
@@ -894,8 +894,20 @@ fn a_press_outside_in_the_batch_of_a_focus_loss_dismisses_once() {
         shell.handle_input();
         queued.borrow_mut().extend([
             BackendEvent::Focus(None),
-            BackendEvent::Pointer { surface: bar, action: PointerAction::Down, x: 2.0, y: 2.0 },
-            BackendEvent::Pointer { surface: bar, action: PointerAction::Up, x: 2.0, y: 2.0 },
+            BackendEvent::Pointer {
+                button: crate::backend::Button::Left,
+                surface: bar,
+                action: PointerAction::Down,
+                x: 2.0,
+                y: 2.0,
+            },
+            BackendEvent::Pointer {
+                button: crate::backend::Button::Left,
+                surface: bar,
+                action: PointerAction::Up,
+                x: 2.0,
+                y: 2.0,
+            },
         ]);
         shell.handle_input();
         assert_eq!(counts(shell), ("1".to_string(), "0".to_string()), "dismissed once, and the press did not click");
@@ -1027,8 +1039,8 @@ fn click_centre<B: SurfaceBackend>(
 ) {
     let (x, y) = (at.x + at.w / 2.0, at.y + at.h / 2.0);
     queued.borrow_mut().extend([
-        BackendEvent::Pointer { surface, action: PointerAction::Down, x, y },
-        BackendEvent::Pointer { surface, action: PointerAction::Up, x, y },
+        BackendEvent::Pointer { button: crate::backend::Button::Left, surface, action: PointerAction::Down, x, y },
+        BackendEvent::Pointer { button: crate::backend::Button::Left, surface, action: PointerAction::Up, x, y },
     ]);
     shell.handle_input();
     shell.frame();
@@ -1560,7 +1572,13 @@ end
 /// The events of a click at the centre of `at` on `surface`.
 fn click_events(surface: SurfaceId, at: Bounds) -> [BackendEvent; 2] {
     let (x, y) = (at.x + at.w / 2.0, at.y + at.h / 2.0);
-    [PointerAction::Down, PointerAction::Up].map(|action| BackendEvent::Pointer { surface, action, x, y })
+    [PointerAction::Down, PointerAction::Up].map(|action| BackendEvent::Pointer {
+        button: crate::backend::Button::Left,
+        surface,
+        action,
+        x,
+        y,
+    })
 }
 
 /// Clicks that wait together (#169): the item is hidden by the first one, so the second one finds no node; an item that came
@@ -2249,6 +2267,7 @@ fn a_moving_panel_gives_its_shader_the_pointer_less_the_slide() {
         shell.frame();
         let panel = shell.render.open[1].id;
         queued.borrow_mut().push(BackendEvent::Pointer {
+            button: crate::backend::Button::Left,
             surface: panel,
             action: PointerAction::Move,
             x: 20.0,
@@ -2760,12 +2779,14 @@ fn closing_a_popup_during_a_started_drag_sends_cancel() {
         assert_eq!(shell.render.open.len(), 2, "the bar and its popup are open");
         let popup = shell.render.open[1].id;
         queued.borrow_mut().push(BackendEvent::Pointer {
+            button: crate::backend::Button::Left,
             surface: popup,
             action: PointerAction::Down,
             x: 10.0,
             y: 10.0,
         });
         queued.borrow_mut().push(BackendEvent::Pointer {
+            button: crate::backend::Button::Left,
             surface: popup,
             action: PointerAction::Move,
             x: 30.0,
@@ -2795,11 +2816,29 @@ fn a_second_down_without_up_cancels_the_started_drag() {
     let backend = Paced { inner: Headless::default(), queued: Rc::clone(&queued) };
     with_program_on(std::slice::from_ref(&file), FAKE, backend, |shell| {
         let bar = shell.render.open[0].id;
-        queued.borrow_mut().push(BackendEvent::Pointer { surface: bar, action: PointerAction::Down, x: 50.0, y: 30.0 });
-        queued.borrow_mut().push(BackendEvent::Pointer { surface: bar, action: PointerAction::Move, x: 70.0, y: 30.0 });
+        queued.borrow_mut().push(BackendEvent::Pointer {
+            button: crate::backend::Button::Left,
+            surface: bar,
+            action: PointerAction::Down,
+            x: 50.0,
+            y: 30.0,
+        });
+        queued.borrow_mut().push(BackendEvent::Pointer {
+            button: crate::backend::Button::Left,
+            surface: bar,
+            action: PointerAction::Move,
+            x: 70.0,
+            y: 30.0,
+        });
         shell.handle_input();
         assert_eq!(drag_log(shell), " bar:DragStart", "the drag has started");
-        queued.borrow_mut().push(BackendEvent::Pointer { surface: bar, action: PointerAction::Down, x: 50.0, y: 30.0 });
+        queued.borrow_mut().push(BackendEvent::Pointer {
+            button: crate::backend::Button::Left,
+            surface: bar,
+            action: PointerAction::Down,
+            x: 50.0,
+            y: 30.0,
+        });
         shell.handle_input();
         assert_eq!(
             drag_log(shell),
@@ -3244,7 +3283,13 @@ fn a_scroll_draws_a_frame_without_the_program() {
 fn a_scroll_moves_the_hover_to_the_box_that_comes_under_the_pointer() {
     with_movable("scroll-hover", SCROLL_PROGRAM, |shell, queued| {
         let bar = shell.render.open[0].id;
-        queued.borrow_mut().push(BackendEvent::Pointer { surface: bar, action: PointerAction::Move, x: 10.0, y: 35.0 });
+        queued.borrow_mut().push(BackendEvent::Pointer {
+            button: crate::backend::Button::Left,
+            surface: bar,
+            action: PointerAction::Move,
+            x: 10.0,
+            y: 35.0,
+        });
         shell.handle_input();
         shell.frame();
         assert_eq!(scroll_text(shell), "b", "the pointer is over `b`");
@@ -3265,12 +3310,30 @@ fn a_scroll_moves_the_hover_to_the_box_that_comes_under_the_pointer() {
 fn a_drag_keeps_going_while_its_area_scrolls() {
     with_movable("scroll-drag", SCROLL_PROGRAM, |shell, queued| {
         let bar = shell.render.open[0].id;
-        queued.borrow_mut().push(BackendEvent::Pointer { surface: bar, action: PointerAction::Down, x: 10.0, y: 5.0 });
-        queued.borrow_mut().push(BackendEvent::Pointer { surface: bar, action: PointerAction::Move, x: 10.0, y: 15.0 });
+        queued.borrow_mut().push(BackendEvent::Pointer {
+            button: crate::backend::Button::Left,
+            surface: bar,
+            action: PointerAction::Down,
+            x: 10.0,
+            y: 5.0,
+        });
+        queued.borrow_mut().push(BackendEvent::Pointer {
+            button: crate::backend::Button::Left,
+            surface: bar,
+            action: PointerAction::Move,
+            x: 10.0,
+            y: 15.0,
+        });
         shell.handle_input();
         assert!(scroll_text(shell).ends_with("a:DragStart"), "the drag has started: {}", scroll_text(shell));
         shell.render.scroll_event(bar, (10.0, 15.0), (0.0, 10.0));
-        queued.borrow_mut().push(BackendEvent::Pointer { surface: bar, action: PointerAction::Move, x: 10.0, y: 20.0 });
+        queued.borrow_mut().push(BackendEvent::Pointer {
+            button: crate::backend::Button::Left,
+            surface: bar,
+            action: PointerAction::Move,
+            x: 10.0,
+            y: 20.0,
+        });
         shell.handle_input();
         assert_eq!(scroll_offset(shell), 10.0, "the scroll moved while the drag went on");
         assert!(scroll_text(shell).ends_with("a:DragMove"), "the drag moves after the scroll: {}", scroll_text(shell));
@@ -3343,6 +3406,7 @@ fn a_release_in_the_part_a_scroll_cuts_off_is_no_click() {
         let bar = shell.render.open[0].id;
         let events = |y: f32| {
             [PointerAction::Down, PointerAction::Up].map(|action| BackendEvent::Pointer {
+                button: crate::backend::Button::Left,
                 surface: bar,
                 action,
                 x: 10.0,
@@ -3424,8 +3488,10 @@ fn deliver(
 /// the bar holds the pointer, not the program, so the program is asked this way while a thumb is dragged.
 fn click_at(shell: &mut Shell<'_, '_, Movable>, x: f32, y: f32) {
     let name = shell.render.open[0].name.clone();
-    let done =
-        shell.render.input(&name, crate::message::Input::Click(crate::message::Point::At(x, y))).expect("the click");
+    let done = shell
+        .render
+        .input(&name, crate::message::Input::Click(crate::message::Point::At(x, y), crate::backend::Button::Left))
+        .expect("the click");
     // The inspector hands the events of its reply to its caller; here they go to the program, as the shell sends them.
     for event in done.events {
         shell.render.out.push(crate::message::ToProgram::Event(event));
@@ -3437,7 +3503,7 @@ fn click_at(shell: &mut Shell<'_, '_, Movable>, x: f32, y: f32) {
 
 /// A pointer event of the bar `bar` at (x, y).
 fn pointer_at(bar: SurfaceId, action: PointerAction, x: f32, y: f32) -> BackendEvent {
-    BackendEvent::Pointer { surface: bar, action, x, y }
+    BackendEvent::Pointer { button: crate::backend::Button::Left, surface: bar, action, x, y }
 }
 
 /// A press on the thumb of a `Scroll` drags the bar: the thumb follows the pointer to both ends and beyond the surface,
@@ -4190,7 +4256,7 @@ fn the_hover_is_found_again_after_a_key_scrolls() {
     with_tab_program(&key_scroll_program(""), |shell| {
         turn(shell);
         let id = shell.render.open[0].id;
-        shell.render.pointer_event(id, PointerAction::Move, 100.0, 10.0);
+        shell.render.pointer_event(id, PointerAction::Move, crate::backend::Button::Left, 100.0, 10.0);
         let before = shell.render.open[0].view.pointer().hovered.clone();
         press_key(shell, "Down");
         let after = shell.render.open[0].view.pointer().hovered.clone();
@@ -4341,7 +4407,7 @@ fn a_click_that_sets_the_focus_scrolls_nothing() {
         let id = shell.render.open[0].id;
         shell.render.scroll_event(id, (100.0, 20.0), (0.0, 20.0));
         let name = shell.render.open[0].name.clone();
-        let click = crate::message::Input::Click(crate::message::Point::At(100.0, 5.0));
+        let click = crate::message::Input::Click(crate::message::Point::At(100.0, 5.0), crate::backend::Button::Left);
         shell.render.input(&name, click).expect("the click");
         assert!(shell.render.open[0].view.focus().is_some(), "the click focused the box under the pointer");
         assert_eq!(offsets_in_order(shell), vec![20.0], "the box is cut off, and the click does not scroll it");
@@ -4374,7 +4440,7 @@ fn the_hover_is_found_again_after_a_tab_scrolls() {
     with_tab_program(&four_stops(), |shell| {
         turn(shell);
         let id = shell.render.open[0].id;
-        shell.render.pointer_event(id, PointerAction::Move, 100.0, 10.0);
+        shell.render.pointer_event(id, PointerAction::Move, crate::backend::Button::Left, 100.0, 10.0);
         press_key(shell, "Tab");
         let before = shell.render.open[0].view.pointer().hovered.clone();
         press_key(shell, "Tab");
@@ -4426,9 +4492,9 @@ fn the_hover_rests_when_a_key_scrolls_during_a_drag() {
     with_tab_program(&focus_program(&scroll_of(&children)), |shell| {
         turn(shell);
         let id = shell.render.open[0].id;
-        shell.render.pointer_event(id, PointerAction::Move, 100.0, 10.0);
-        shell.render.pointer_event(id, PointerAction::Down, 100.0, 10.0);
-        shell.render.pointer_event(id, PointerAction::Move, 100.0, 20.0);
+        shell.render.pointer_event(id, PointerAction::Move, crate::backend::Button::Left, 100.0, 10.0);
+        shell.render.pointer_event(id, PointerAction::Down, crate::backend::Button::Left, 100.0, 10.0);
+        shell.render.pointer_event(id, PointerAction::Move, crate::backend::Button::Left, 100.0, 20.0);
         let before = shell.render.open[0].view.pointer().hovered.clone();
         press_key(shell, "Down");
         assert_eq!(offsets_in_order(shell), vec![48.0], "the key scrolls during the drag");
@@ -4488,7 +4554,10 @@ fn the_taker_gone_when_the_answer_comes_moves_nothing_and_the_waiting_key_runs()
     with_tab_program(&gone_taker_program(), |shell| {
         turn(shell);
         let name = shell.render.open[0].name.clone();
-        let click = crate::message::Input::Click(crate::message::Point::Node("#first".to_string()));
+        let click = crate::message::Input::Click(
+            crate::message::Point::Node("#first".to_string()),
+            crate::backend::Button::Left,
+        );
         shell.render.input(&name, click).expect("the click focuses the first box");
         press_key(shell, "Down");
         press_key(shell, "a");
@@ -5012,7 +5081,7 @@ fn painted_of(shell: &Shell<'_, '_, Headless>, id: &str) -> Bounds {
 /// A pointer action of the pointer on the first surface at (x, y), through the render side (`pointer_event`).
 fn pointer_on_first(shell: &mut Shell<'_, '_, Headless>, action: PointerAction, x: f32, y: f32) {
     let id = shell.render.open[0].id;
-    shell.render.pointer_event(id, action, x, y);
+    shell.render.pointer_event(id, action, crate::backend::Button::Left, x, y);
 }
 
 /// The cursor of the focused field of the first surface.
@@ -6141,8 +6210,8 @@ fn a_paste_is_dropped_when_a_press_moved_the_focus_and_the_keys_go_to_the_new_fi
         let other =
             node_with_ident(shell.render.open[0].view.root().expect("a frame"), "other").expect("shown").painted;
         let (x, y) = (other.x + other.w / 2.0, other.y + other.h / 2.0);
-        shell.render.pointer_event(id, PointerAction::Down, x, y);
-        shell.render.pointer_event(id, PointerAction::Up, x, y);
+        shell.render.pointer_event(id, PointerAction::Down, crate::backend::Button::Left, x, y);
+        shell.render.pointer_event(id, PointerAction::Up, crate::backend::Button::Left, x, y);
         clip_key(shell, "x", "x", false, false);
         queued.borrow_mut().push(BackendEvent::Pasted { number: 1, text: Some("P".into()) });
         shell.handle_input();

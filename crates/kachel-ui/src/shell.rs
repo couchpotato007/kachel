@@ -9,13 +9,13 @@ use std::path::{Component, Path, PathBuf};
 use std::rc::Rc;
 
 use kachel_ir::{
-    drag_argument, load_argument, owned_bool, owned_record, owned_str, FileEvent, FnId, Owned, Panic, Program, Runtime,
-    SurfaceEvent, SurfaceRequest, ROOT_OWNER,
+    drag_argument, load_argument, owned_bool, owned_record, owned_str, wheel_argument, FileEvent, FnId, Owned, Panic,
+    Program, Runtime, SurfaceEvent, SurfaceRequest, ROOT_OWNER,
 };
 use kachel_render::{Frame, RenderError};
 use serde_json::{json, Value as Json};
 
-use crate::backend::SurfaceBackend;
+use crate::backend::{Button, SurfaceBackend};
 use crate::facts::Facts;
 use crate::inspect::{CarriedWait, Inspector};
 use crate::link::{Render, RenderSettings};
@@ -680,10 +680,16 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         // The handlers of an event see everything that happened before it, and a node that is gone by now gets no event.
         self.settle_and_commit();
         // An input handler (a click, a key, a drag, an edit or a submit) may ask for an activation token (ADR 0103,
-        // point 2). The flag is cleared on every way out, a panic included.
+        // point 2). The flag is cleared on every way out, a panic included. A wheel is no input: its handler gets no
+        // activation token, since no press of it is the last one (ADR 0109).
         let input = matches!(
             event.action,
-            Action::Click(_) | Action::Key { .. } | Action::Drag { .. } | Action::Edit { .. } | Action::Submit { .. }
+            Action::Click(_)
+                | Action::OtherButton { .. }
+                | Action::Key { .. }
+                | Action::Drag { .. }
+                | Action::Edit { .. }
+                | Action::Submit { .. }
         );
         self.tree.runtime().set_input(input);
         let result = self.deliver_action(event);
@@ -698,6 +704,15 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         let mut delivered = Delivered::default();
         match action {
             Action::Click(node) => drop(self.run_prop(bar, &node, "on_click", |_| Vec::new())?),
+            Action::OtherButton { node, button } => {
+                let prop = match button {
+                    Button::Left => "on_click",
+                    Button::Right => "on_right_click",
+                    Button::Middle => "on_middle_click",
+                };
+                drop(self.run_prop(bar, &node, prop, |_| Vec::new())?);
+            }
+            Action::Wheel { node, way } => drop(self.run_prop(bar, &node, "on_wheel", |_| vec![wheel_argument(way)])?),
             Action::Hover { node, entered } => {
                 self.run_prop(bar, &node, "on_hover", |_| vec![owned_bool(entered)])?;
             }
