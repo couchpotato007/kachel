@@ -1,6 +1,7 @@
--- kachel/tray (#271, ADR 0105): the tray of the shell, in Kachel on `kachel/dbus` and `kachel/icons`. The shell is the
--- watcher of StatusNotifierItems when it can own `org.kde.StatusNotifierWatcher`, else a host of the other watcher. The
--- package draws nothing: a tray is program code (ADR 0089). Menus are not here (#272).
+-- kachel/tray (#271, #272, ADR 0105): the tray of the shell, in Kachel on `kachel/dbus` and `kachel/icons`. The
+-- shell is the watcher of StatusNotifierItems when it can own `org.kde.StatusNotifierWatcher`, else a host of the
+-- other watcher. The package draws nothing: a tray is program code (ADR 0089). The menus of the items are in
+-- `menu.kl` (#272).
 
 --- The tray of the shell: the items of running programs (StatusNotifierItems), with their icons, and the clicks and the
 --- wheel that go back to them.
@@ -112,10 +113,11 @@ pub fn file(item: Item, size: int, scale: float): Option[string]
   end
 end
 
---- An action: the left click on the item. An item that has only its menu opens the menu.
+--- An action: the left click on the item. The menu is opened instead (`open_menu`) for an item that has only its menu, and
+--- for one that answers that it has no method `Activate`.
 pub fn activate(id: string): ()
   match find_by_id(id)
-    Some(r) => if only_menu(r) then click(r.owner, r.path, "ContextMenu", false)
+    Some(r) => if only_menu(r) then open_menu(id)
       else click(r.owner, r.path, "Activate", true) end
     None => ()
   end
@@ -152,6 +154,7 @@ pub fn start(): ()
   dbus.own(watcher_name)
   dbus.own(host_name)
   dbus.serve(watcher_path, watcher_interface())
+  menu_start()
   shell.on_change(fn() dbus.owns(watcher_name) end, fn(owned) if owned then publish() end end)
   register_host()
   read_other_list()
@@ -246,6 +249,7 @@ end
 --- Removes an item, and tells the watcher's users when this shell is the watcher.
 fn drop_item(owner: string, path: string): ()
   if has_rec(owner, path) then
+    item_gone(owner, path)
     recs = array.filter(recs, fn(r) is_rec(r, owner, path) == false end)
     wheel = array.filter(wheel, fn(a) str.starts_with(a.slot, owner .. " " .. path .. " ") == false end)
     if dbus.owns(watcher_name) then
@@ -354,7 +358,7 @@ end
 --- The pixels of a property `a(iiay)`: the smallest pixmap with both sides at least 48 px, else the largest one.
 fn pixmap_of(v: Option[dbus.Value]): Option[Bytes]
   match option.and_then(v, fn(x) dbus.as_list(x, pixmap_entry) end)
-    Some(entries) => choose(entries)
+    Some(entries) => choose_pixmap(entries)
     None => None
   end
 end
@@ -371,7 +375,7 @@ fn pixmap_fields(f: [dbus.Value]): Option[Pixmap]
     fn(d) {w = w, h = h, data = d} end) end) end)
 end
 
-fn choose(entries: [Pixmap]): Option[Bytes]
+fn choose_pixmap(entries: [Pixmap]): Option[Bytes]
   let big = array.filter(entries, fn(p) p.w >= min_side and p.h >= min_side end)
   if len(big) > 0 then to_bytes(pick(big, true)) else to_bytes(pick(entries, false)) end
 end
@@ -410,9 +414,7 @@ end
 fn click_answer(owner: string, path: string, fallback: bool, res: Result[[dbus.Value], dbus.Error]): ()
   match res
     Ok(v) => ()
-    Err(e) => if fallback and e.name == unknown_method then
-        call_item(owner, path, "ContextMenu", [dbus.Int32(0), dbus.Int32(0)], fn(r) () end)
-      end
+    Err(e) => if fallback and e.name == unknown_method then open_menu(owner .. " " .. path) end
   end
 end
 

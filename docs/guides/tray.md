@@ -48,8 +48,8 @@ when there is no file.
 ## Clicks and the wheel
 
 - `activate(id)` is the left click; `secondary(id)` the middle click; `context_menu(id)` the right click. An item that
-  has only its menu opens the menu at the left click too. An item that does not answer `Activate` (its `UnknownMethod`)
-  gets `ContextMenu` instead.
+  has only its menu opens the menu at the left click too (`open_menu`, see below). An item that does not answer
+  `Activate` (its `UnknownMethod`) gets its menu opened when it has one, else `ContextMenu`.
 - `scroll(id, dx, dy)` is the wheel, with the way of `on_wheel` (positive is down and to the right, in px). A notch is
   48 px and is one `Scroll` of 120. What is not a whole notch is kept for the next wheel of the same item and direction.
 
@@ -87,15 +87,76 @@ pub fn main()
 end
 ```
 
+## Menus
+
+The menu of an item is data (ADR 0105, #272): `menu()` is the open menu, and the program draws it. Its actions are these:
+
+- `open_menu(id)` opens the menu of the item. Another open menu is closed first, and the same item while its menu is open
+  does nothing. An item without a menu gets its `ContextMenu` instead, as `context_menu` sends it.
+- `menu()` is the open `Menu`, `{item, entries}`, with the top entries, once it has at least one entry. It is `None`
+  while no menu is open, or while nothing is shown yet. `item` is the id of the item.
+- `open_submenu(entry)` asks the menu for the entries of the submenu `entry`, and `entries(entry)` gives them once they
+  are read (`[]` before, and for an entry that is no submenu). `close_submenu(entry)` closes it.
+- `choose(entry)` chooses an entry: the menu closes at once, and the item gets the entry with the activation token. Nothing
+  happens for an unknown entry, a disabled one, a separator or a submenu.
+- `close_menu()` closes the open menu, and the item is told with its `closed` event. Nothing happens when none is open.
+
+An `Entry` has `id` (what the actions take), `kind` (`Normal`, `Separator` or `Submenu`), `label` (without the mnemonic),
+`icon`, `picture` (64 px, or `None`), `enabled` and `mark` (`Unmarked`, `Check(on)` or `Radio(on)`).
+
+Only one menu is open at a time. It is closed when its item leaves the bus, when a reload runs `start()` again, and when
+its layout has no entries any more after it showed some. A menu with no entries is not shown, and it is closed 2 s after it
+opened. A menu whose layout does not come within those 2 s is closed, and an answer that comes later opens nothing. A
+change of the layout while the menu is open is read again, and changes that come during a read are read once more, as one
+read. The limits are 1000 entries in all, 8 levels, 200 characters of a label and 4096 characters of an icon name; an
+entry beyond them is left out.
+
+```kachel check
+import "kachel/shell"
+import "kachel/tray"
+import "std/option"
+
+-- The open menu as a column of its entries: a click chooses the entry, which closes the menu.
+component Entries({entries}: {entries: [tray.Entry]})
+  Column {
+    for e in entries key e.id do
+      Text {text = e.label, on_click = fn() tray.choose(e.id) end},
+    end,
+  }
+end
+
+-- A button that opens the menu of one item, and beneath it the entries of the open menu.
+component Bar()
+  Column {
+    Text {text = "Menu", on_click = fn() tray.open_menu(":1.5 /StatusNotifierItem") end},
+    Entries {entries = option.unwrap_or(option.map(tray.menu(), fn(m) m.entries end), [])},
+  }
+end
+
+pub fn main()
+  tray.start()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 30px}, Bar {})
+end
+```
+
 ## The sample bar
 
 The sample bar shows the tray: `examples/bar/tray.kl` is the component `Tray` (a button per item that is not passive,
 with its icon or its letter, the attention dot, the tooltip, and the clicks and the wheel of this guide). It is left of the
 bell and is in the row only while it has an item.
 
+A right click opens the item's menu (`tray.open_menu`), and a left click on an item that has only its menu opens it too;
+a click on an item with an `Activate` sends that call instead. The menu is a popup under its button: rows of 26 px, a
+column for check and radio marks, a separator, an arrow for a submenu, and a disabled entry at half opacity. The keys
+go to the menu while it is open: Down and Up move the selection, Right opens a submenu, Left closes one, Return or a
+click chooses an entry, and Escape closes the menu level by level. Hovering a submenu row opens it after 200 ms. One
+menu is open at a time, on one output: a menu of another output does not show, and a click elsewhere closes it.
+
+The selection is held by the entry: it stays when the item changes its layout, and nothing is selected once the entry is
+gone. A selected row that the list has scrolled out of view is not brought back, as Kachel has no scroll position to set.
+
 ## What is not in it yet
 
-- Menus (their entries, submenus and checks) are #272: the menu of an item is only its object path for now.
 - `OverlayIcon*` and `AttentionMovieName` are not read: an overlay icon is not drawn, and an attention movie is not
   played.
 - The old X11 icons (XEmbed) are not offered (ADR 0105, point 3).

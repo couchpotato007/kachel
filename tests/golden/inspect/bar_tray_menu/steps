@@ -1,0 +1,180 @@
+# The menu of the sample bar (#272, examples/bar/menu.kl) on a fake bus and two outputs. Alpha (A) has a menu of
+# entries, Only (O) has only its menu, Plain (P) has none. The clock moves only by `advance`. Popups are numbered as
+# they are made, and a tooltip counts too.
+start: advance 1000ms
+# A right click on alpha opens its menu on DP-1 (popup-4 in this run: the hover before the press made the tooltip,
+# popup-3): `AboutToShow`, `Event opened` and `GetLayout` are called in this order.
+open_a_down: inspect --socket {socket} pointer surface=bar-DP-1 node=#tray--1-1--StatusNotifierItem button=right action=down
+open_a_up: inspect --socket {socket} pointer surface=bar-DP-1 node=#tray--1-1--StatusNotifierItem button=right action=up
+a1: advance 150ms
+menu_a: inspect --socket {socket} --json tree surface=popup-4
+log_open: inspect --socket {socket} --json fake.log service=dbus match=dbusmenu
+# Keys: nothing is selected at first; Down picks the first entry that can be picked, then the next one (the separator
+# and the disabled entry are skipped); Up from the first wraps to the last; Home and End go to the ends.
+key_down1: inspect --socket {socket} key surface=popup-4 key=Down
+sel_first: inspect --socket {socket} --json tree surface=popup-4
+key_down2: inspect --socket {socket} key surface=popup-4 key=Down
+sel_check: inspect --socket {socket} --json tree surface=popup-4
+key_up: inspect --socket {socket} key surface=popup-4 key=Up
+key_up_wrap: inspect --socket {socket} key surface=popup-4 key=Up
+sel_last: inspect --socket {socket} --json tree surface=popup-4
+key_home: inspect --socket {socket} key surface=popup-4 key=Home
+sel_home: inspect --socket {socket} --json tree surface=popup-4
+key_end: inspect --socket {socket} key surface=popup-4 key=End
+sel_end: inspect --socket {socket} --json tree surface=popup-4
+key_down_wrap: inspect --socket {socket} key surface=popup-4 key=Down
+sel_wrap: inspect --socket {socket} --json tree surface=popup-4
+# The pointer over More (row 8): its submenu opens 200 ms later, beside the row, and flips to the left: the screen
+# ends at 1920 px and the card is at 1575 px (the card is 320 px wide), so the 160 px submenu would end at 2051 px.
+hover_more: inspect --socket {socket} pointer surface=popup-4 node=#menu-entry-8 action=move
+a_more1: advance 150ms
+more_early: inspect --socket {socket} --json tree
+a_more2: advance 100ms
+more_open: inspect --socket {socket} --json tree surface=popup-5
+more_open_pos: inspect --socket {socket} --json tree
+# The pointer moves to Quit's neighbour (row 12): More's submenu closes 200 ms later, not before.
+hover_12: inspect --socket {socket} pointer surface=popup-4 node=#menu-entry-12 action=move
+a_12a: advance 150ms
+more_still: inspect --socket {socket} --json tree surface=popup-5
+a_12b: advance 100ms
+more_gone: inspect --socket {socket} --json tree
+# Up from 12 picks More (8). Right opens its submenu by the keys: its first entry (81) is selected, and the keys go to
+# it.
+key_up8: inspect --socket {socket} key surface=popup-4 key=Up
+key_right: inspect --socket {socket} key surface=popup-4 key=Right
+a_kr: advance 100ms
+keyed_sub: inspect --socket {socket} --json tree surface=popup-6
+key_down_sub: inspect --socket {socket} key surface=popup-6 key=Down
+sel_sub: inspect --socket {socket} --json tree surface=popup-6
+# Return chooses the selected entry (82): the menu closes, the token goes to the item first, then the entry is clicked
+# and the menu is closed for the program.
+key_return: inspect --socket {socket} key surface=popup-6 key=Return
+a_choose: advance 100ms
+after_choose: inspect --socket {socket} --json tree
+log_choose: inspect --socket {socket} --json fake.log service=dbus match=clicked
+log_token: inspect --socket {socket} --json fake.log service=dbus match=ProvideXdgActivationToken
+# A right click on alpha again, then a pointer click on Radio on (5) chooses it.
+reopen_b_down: inspect --socket {socket} pointer surface=bar-DP-1 node=#tray--1-1--StatusNotifierItem button=right action=down
+reopen_b_up: inspect --socket {socket} pointer surface=bar-DP-1 node=#tray--1-1--StatusNotifierItem button=right action=up
+a_rb: advance 150ms
+menu_b: inspect --socket {socket} --json tree
+click_5: inspect --socket {socket} click surface=popup-7 node=#menu-entry-5
+a_click5: advance 100ms
+log_click5: inspect --socket {socket} --json fake.log service=dbus match=clicked
+# The tooltip of alpha does not show while its menu is open: the pointer is over the button, and the menu is the one
+# of DP-1, not of HDMI-A-1, whose button has no menu.
+reopen_c_down: inspect --socket {socket} pointer surface=bar-DP-1 node=#tray--1-1--StatusNotifierItem button=right action=down
+reopen_c_up: inspect --socket {socket} pointer surface=bar-DP-1 node=#tray--1-1--StatusNotifierItem button=right action=up
+a_rc: advance 150ms
+menu_c: inspect --socket {socket} --json tree
+menu_c_hdmi: inspect --socket {socket} --json tree surface=bar-HDMI-A-1
+# Hover More (8) opens its submenu 200 ms later (popup-9); Escape closes that submenu only, and the menu stays.
+hover_more_c: inspect --socket {socket} pointer surface=popup-8 node=#menu-entry-8 action=move
+a_mc: advance 250ms
+sub_c: inspect --socket {socket} --json tree surface=popup-9
+esc_sub: inspect --socket {socket} key surface=popup-9 key=Escape
+after_esc_sub: inspect --socket {socket} --json tree
+# The next Escape (on the menu) closes the menu; Escape is not taken by its entries.
+esc_menu: inspect --socket {socket} key surface=popup-8 key=Escape
+after_esc_menu: inspect --socket {socket} --json tree
+# A press on the other output (HDMI-A-1) is outside the menu: the menu closes, and the press is consumed.
+reopen_d_down: inspect --socket {socket} pointer surface=bar-DP-1 node=#tray--1-1--StatusNotifierItem button=right action=down
+reopen_d_up: inspect --socket {socket} pointer surface=bar-DP-1 node=#tray--1-1--StatusNotifierItem button=right action=up
+a_rd: advance 150ms
+menu_d: inspect --socket {socket} --json tree surface=popup-10
+press_out: inspect --socket {socket} pointer surface=bar-HDMI-A-1 x=100 y=10 action=down
+after_out: inspect --socket {socket} --json tree
+# The only-menu item (O): its left click opens its menu (popup-11) and calls no `Activate`. The menu has three
+# entries: one, an empty submenu, and a checked entry with an icon.
+click_only: inspect --socket {socket} click surface=bar-DP-1 node=#tray--1-2--Only
+a_only: advance 150ms
+only_tree: inspect --socket {socket} --json tree surface=popup-11
+log_only: inspect --socket {socket} --json fake.log service=dbus match=OnlyMenu
+log_act_only: inspect --socket {socket} --json fake.log service=dbus match=Activate
+# The menu of O is closed by a press outside it first; then the plain item (P) has no menu: its right click calls
+# `ContextMenu`.
+out_o: inspect --socket {socket} pointer surface=bar-HDMI-A-1 x=100 y=10 action=down
+after_out_o: inspect --socket {socket} --json tree
+plain_down: inspect --socket {socket} pointer surface=bar-DP-1 node=#tray--1-3--Plain button=right action=down
+plain_up: inspect --socket {socket} pointer surface=bar-DP-1 node=#tray--1-3--Plain button=right action=up
+a_plain: advance 150ms
+log_plain: inspect --socket {socket} --json fake.log service=dbus match=ContextMenu
+# Right opens a submenu by the keys: alpha's menu (popup-14), Down six times to More (8), Right opens its submenu
+# (popup-15), Down to Deeper (83), Right opens Deeper's submenu (popup-16), whose first entry (831) is selected; Left
+# closes it.
+reopen_e_down: inspect --socket {socket} pointer surface=bar-DP-1 node=#tray--1-1--StatusNotifierItem button=right action=down
+reopen_e_up: inspect --socket {socket} pointer surface=bar-DP-1 node=#tray--1-1--StatusNotifierItem button=right action=up
+a_re: advance 150ms
+e_d1: inspect --socket {socket} key surface=popup-14 key=Down
+e_d2: inspect --socket {socket} key surface=popup-14 key=Down
+e_d3: inspect --socket {socket} key surface=popup-14 key=Down
+e_d4: inspect --socket {socket} key surface=popup-14 key=Down
+e_d5: inspect --socket {socket} key surface=popup-14 key=Down
+e_d6: inspect --socket {socket} key surface=popup-14 key=Down
+e_right: inspect --socket {socket} key surface=popup-14 key=Right
+e_sub: inspect --socket {socket} --json tree surface=popup-15
+e_sd1: inspect --socket {socket} key surface=popup-15 key=Down
+e_sd2: inspect --socket {socket} key surface=popup-15 key=Down
+e_right2: inspect --socket {socket} key surface=popup-15 key=Right
+e_deep: inspect --socket {socket} --json tree surface=popup-16
+e_left: inspect --socket {socket} key surface=popup-16 key=Left
+e_after_left: inspect --socket {socket} --json tree
+e_left2: inspect --socket {socket} key surface=popup-15 key=Left
+e_after_left2: inspect --socket {socket} --json tree
+# A click on More opens its submenu at once (popup-17); a click on the disabled entry (7) does nothing.
+e_click_more: inspect --socket {socket} click surface=popup-14 node=#menu-entry-8
+e_more_now: inspect --socket {socket} --json tree surface=popup-17
+e_click_dis: inspect --socket {socket} click surface=popup-14 node=#menu-entry-7
+e_after_dis: inspect --socket {socket} --json tree surface=popup-14
+e_log_dis: inspect --socket {socket} --json fake.log service=dbus match=clicked
+# Many (13) has 25 entries, more than fit: its level is a scroll of 480 px, so its card is 488 px high (the padding of
+# 8 px). A click on it opens it at once (popup-18, the menu is still popup-14, and the More submenu was closed by the
+# click above).
+end_many: inspect --socket {socket} click surface=popup-14 node=#menu-entry-13
+end_many_tree: inspect --socket {socket} --json tree surface=popup-18
+# The corrections of #272 (D): a long row's label starts where a short row's label does, the submenus hang on their
+# rows only while the pointer stays, and an empty submenu draws no level. The menu of alpha is closed first (the press
+# is consumed).
+n_out_d: inspect --socket {socket} pointer surface=bar-HDMI-A-1 x=100 y=10 action=down
+n_out_u: inspect --socket {socket} pointer surface=bar-HDMI-A-1 x=100 y=10 action=up
+n_r_d: inspect --socket {socket} pointer surface=bar-DP-1 node=#tray--1-1--StatusNotifierItem button=right action=down
+n_r_u: inspect --socket {socket} pointer surface=bar-DP-1 node=#tray--1-1--StatusNotifierItem button=right action=up
+n_a0: advance 150ms
+n_labels: inspect --socket {socket} --json tree surface=popup-19
+# A, B, A within 150 ms: More (8) is hovered at 0 ms, Many (13) at 50 ms, More again at 100 ms. The first hover's
+# timer (at 200 ms) does not open More, because More was left in between: its submenu opens 200 ms after the last
+# hover, at 300 ms.
+b_move12: inspect --socket {socket} pointer surface=popup-19 node=#menu-entry-12 action=move
+b_a1: advance 50ms
+b_move8a: inspect --socket {socket} pointer surface=popup-19 node=#menu-entry-8 action=move
+b_a2: advance 50ms
+b_move13: inspect --socket {socket} pointer surface=popup-19 node=#menu-entry-13 action=move
+b_a3: advance 50ms
+b_move8b: inspect --socket {socket} pointer surface=popup-19 node=#menu-entry-8 action=move
+b_a4: advance 150ms
+b_none: inspect --socket {socket} --json tree
+b_a5: advance 100ms
+b_open: inspect --socket {socket} --json tree
+# More is open and selected (by its hover). The pointer goes to the neighbour row (12) and stays there 100 ms, then
+# into the submenu: 300 ms later the submenu is still open, and More is still the selected row, as the pointer left 12
+# for the submenu.
+c_move12: inspect --socket {socket} pointer surface=popup-19 node=#menu-entry-12 action=move
+c_a1: advance 100ms
+# The pointer leaves row 12 (a leave of the popup, as a compositor sends it), then enters the submenu.
+c_leave: inspect --socket {socket} pointer surface=popup-19 action=leave
+c_into: inspect --socket {socket} pointer surface=popup-20 node=#menu-entry-81 action=move
+c_a2: advance 300ms
+c_still: inspect --socket {socket} --json tree
+c_menu: inspect --socket {socket} --json tree surface=popup-19
+# A press outside closes the menu first (it is consumed); then the Only menu (O) opens. Its entry Empty (2) is a
+# submenu without entries: its click draws no level.
+n_out2_d: inspect --socket {socket} pointer surface=bar-HDMI-A-1 x=100 y=10 action=down
+n_out2_u: inspect --socket {socket} pointer surface=bar-HDMI-A-1 x=100 y=10 action=up
+a_out2: advance 150ms
+click_o: inspect --socket {socket} click surface=bar-DP-1 node=#tray--1-2--Only
+a_o: advance 150ms
+o_tree: inspect --socket {socket} --json tree
+o_row: inspect --socket {socket} --json tree surface=popup-21
+click_empty: inspect --socket {socket} click surface=popup-21 node=#menu-entry-2
+a_empty: advance 300ms
+empty_tree: inspect --socket {socket} --json tree

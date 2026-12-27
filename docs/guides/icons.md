@@ -76,6 +76,10 @@ counts as 1. Data that does not fit its size, or a side over 4096 pixels, gives 
 failed with its reason. `pixels` does not read a file and has no action. Its value is shown with `Image(value)`
 (the guide `styles`, "Images").
 
+`png(data, side): Bytes` makes a picture from a PNG file that a service sent as bytes, such as the icons of menus (#272).
+`data` is the whole file. The picture is scaled down once to `side` as `pixels` scales it. A file that is not a PNG, is
+cut short, is over 4 MiB, or has a size over 4096 pixels a side gives a broken picture with its reason, as `pixels` does.
+
 ## Changes and cost
 
 The lookup keeps its answers. Installed icons are seen when a binding that calls `find` is evaluated again: the

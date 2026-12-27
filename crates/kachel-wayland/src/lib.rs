@@ -13,8 +13,9 @@ use std::collections::BTreeMap;
 use std::ffi::c_void;
 use std::io;
 use std::os::fd::{AsFd, OwnedFd};
+use std::time::{Duration, Instant};
 
-use app::{anchor_rect, positioner_params, App, Bar, GpuSurface, Role};
+use app::{anchor_rect, positioner_params, App, Bar, GpuSurface, Keys, Role};
 use kachel_ir::Anchor;
 use kachel_render::{with_gpu, DrawList, FontSystem, Gpu, RenderError};
 use kachel_ui::{
@@ -103,6 +104,15 @@ fn layout_of(desc: &SurfaceDesc) -> Layout {
     }
 }
 
+/// How the layer surface of `desc` comes to the keyboard focus. A background is no bar: nothing is lent to it.
+fn keys_of(desc: &SurfaceDesc) -> Keys {
+    match &desc.panel {
+        Some(panel) if panel.keyboard == Keyboard::Exclusive => Keys::Exclusive,
+        None if desc.anchor != Anchor::All => Keys::Lent,
+        _ => Keys::Other,
+    }
+}
+
 /// The anchor of a panel at `position`: its edges, none for the middle (the surface is centred then).
 fn panel_anchor(position: Position) -> EdgeAnchor {
     match position {
@@ -127,6 +137,9 @@ fn apply(layer: &LayerSurface, layout: &Layout) {
     layer.set_exclusive_zone(layout.exclusive_zone);
     layer.set_keyboard_interactivity(layout.keyboard);
 }
+
+/// The longest that a popup that grabs waits for the keyboard focus of its parent: niri gives it within about 10 ms.
+const FOCUS_WAIT: Duration = Duration::from_millis(100);
 
 /// The connection, its event queue and the state of the client.
 struct Client {
@@ -155,6 +168,45 @@ impl Client {
             self.app.events.push(BackendEvent::Pasted { number, text });
         }
         self.flush();
+    }
+
+    /// Brings the keyboard focus to `parent` before a popup that grabs opens on it (ADR 0072, #272). The compositor (niri)
+    /// keeps the focus where it is while a grab lasts, so a grab that comes before the focus leaves the menu without keys.
+    /// A bar has no keyboard: it gets it lent until its last such popup closes. A compositor that gives no focus costs
+    /// `FOCUS_WAIT`, and the popup opens without keys.
+    fn focus_for_grab(&mut self, parent: SurfaceId) {
+        if self.app.focus == Some(parent) || self.app.keyboard.is_none() || self.app.input_serial.is_none() {
+            return;
+        }
+        let Some(bar) = self.app.bars.iter().find(|bar| bar.id == parent) else {
+            return;
+        };
+        match (&bar.role, bar.keys) {
+            (Role::Layer(layer), Keys::Lent) => {
+                layer.set_keyboard_interactivity(KeyboardInteractivity::Exclusive);
+                layer.commit();
+            }
+            (_, Keys::Exclusive) => {}
+            (_, _) => return,
+        }
+        self.flush();
+        let end = Instant::now() + FOCUS_WAIT;
+        while self.app.focus != Some(parent) && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(1));
+            self.pump();
+        }
+    }
+
+    /// Takes the keyboard back from the bar `id` when no popup that grabs is open on it any more (`focus_for_grab`).
+    fn end_loan(&mut self, id: SurfaceId) {
+        if self.app.bars.iter().any(|bar| bar.grab_parent() == Some(id)) {
+            return;
+        }
+        if let Some(Bar { role: Role::Layer(layer), keys: Keys::Lent, .. }) = self.app.bars.iter().find(|b| b.id == id)
+        {
+            layer.set_keyboard_interactivity(KeyboardInteractivity::None);
+            layer.commit();
+        }
     }
 
     /// Sends the requests the handlers and the transfers made.
@@ -315,6 +367,7 @@ impl SurfaceBackend for WaylandBackend {
             gpu: None,
             id,
             role: Role::Layer(layer),
+            keys: keys_of(desc),
             size: (desc.width, desc.height),
             margin: 0.0,
             windowed: false,
@@ -362,6 +415,7 @@ impl SurfaceBackend for WaylandBackend {
             bar.configured = false;
         }
         bar.asked = layout.size;
+        bar.keys = keys_of(desc);
         let _ = client.conn.flush();
         true
     }
@@ -376,7 +430,11 @@ impl SurfaceBackend for WaylandBackend {
         for bar in client.app.bars.iter_mut().filter(|bar| bar.id == id) {
             bar.gpu = None;
         }
+        let lender = client.app.bars.iter().find(|bar| bar.id == id).and_then(Bar::grab_parent);
         client.app.bars.retain(|bar| bar.id != id);
+        if let Some(lender) = lender {
+            client.end_loan(lender);
+        }
         let _ = client.conn.flush();
     }
 
@@ -509,6 +567,7 @@ impl WaylandBackend {
         app.bars.push(Bar {
             gpu: None,
             id,
+            keys: Keys::Other,
             role: Role::Window { window, own_size: size, scale: None },
             size,
             margin: 0.0,
@@ -527,6 +586,9 @@ impl WaylandBackend {
     /// press or key, when it asks for one and every popup above it is grabbed (ADR 0072 point 8). The grab is requested
     /// before the first commit. Without an `xdg_wm_base` the popup is refused.
     fn open_popup(&mut self, desc: &SurfaceDesc, popup: &PopupDesc) -> Result<SurfaceId, String> {
+        if popup.grab {
+            self.client.focus_for_grab(popup.parent);
+        }
         let Client { conn, queue, app, next } = &mut self.client;
         let qh = queue.handle();
         let Some(xdg) = app.xdg_shell.as_ref().map(XdgShell::xdg_wm_base) else {
@@ -579,7 +641,8 @@ impl WaylandBackend {
         app.bars.push(Bar {
             gpu: None,
             id,
-            role: Role::Popup { popup: made, grabbed },
+            role: Role::Popup { popup: made, grabbed, parent: popup.parent },
+            keys: Keys::Other,
             size: (desc.width, desc.height),
             margin: popup.margin,
             windowed: popup.margin > 0.0,

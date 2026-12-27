@@ -15,7 +15,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use common::bus::{run_streaming, PrivateBus, Running};
-use common::item::{offer_at, Item};
+use common::item::{offer_at, Item, MENU_PATH};
 use zbus::Connection;
 
 const WATCHER: &str = "org.kde.StatusNotifierWatcher";
@@ -64,6 +64,29 @@ fn describe_call(call: dbus.Call): Result[[dbus.Value], dbus.Error]
   Ok([dbus.Str(summary())])
 end
 
+fn number(call: dbus.Call): int
+  option.unwrap_or(option.and_then(array.first(call.args), fn(v) dbus.as_int(v) end), 0)
+end
+
+fn choose_call(call: dbus.Call): Result[[dbus.Value], dbus.Error]
+  tray.choose(number(call))
+  Ok([])
+end
+
+fn close_menu_call(call: dbus.Call): Result[[dbus.Value], dbus.Error]
+  tray.close_menu()
+  Ok([])
+end
+
+-- The open menu as the tests read it: "menu=none", or "menu=ITEM entries=N".
+fn menu_state_call(call: dbus.Call): Result[[dbus.Value], dbus.Error]
+  let text = match tray.menu()
+    Some(m) => "menu={m.item} entries={len(m.entries)}"
+    None => "menu=none"
+  end
+  Ok([dbus.Str(text)])
+end
+
 component Bar()
   Text { text = "bar" }
 end
@@ -74,7 +97,10 @@ pub fn main()
   tray.start()
   dbus.serve("/org/example/Control", {name = "org.example.TrayControl", methods = [
       {name = "Activate", takes = [("id", "s")], gives = [], handle = activate_call},
-      {name = "Describe", takes = [], gives = [("text", "s")], handle = describe_call}],
+      {name = "Describe", takes = [], gives = [("text", "s")], handle = describe_call},
+      {name = "Choose", takes = [("entry", "i")], gives = [], handle = choose_call},
+      {name = "CloseMenu", takes = [], gives = [], handle = close_menu_call},
+      {name = "MenuState", takes = [], gives = [("text", "s")], handle = menu_state_call}],
     properties = [], signals = []})
 end
 "#;
@@ -455,4 +481,458 @@ fn a_tooltip_text_is_cut_to_four_thousand_characters() {
     register(&item_client, "/StatusNotifierItem");
     wait_within("the item is listed", || has_title(&describe(&client), "Long tip"));
     assert_eq!(tip_len_of(&describe(&client), "Long tip").as_deref(), Some("4000"), "{}", describe(&client));
+}
+
+/// The menu of the items of the menu tests: a separator between two entries.
+const MENU: [(i32, Option<&str>); 3] = [(1, Some("One")), (2, None), (3, Some("Three"))];
+
+/// The id of an item of `item_client` as the program lists it.
+fn id_of(item_client: &Connection) -> String {
+    format!("{} /StatusNotifierItem", item_client.unique_name().expect("the item has a name"))
+}
+
+/// The menu state of the program: `menu=none`, or `menu=ITEM entries=N`.
+fn menu_state(client: &Connection) -> String {
+    let reply = zbus::block_on(client.call_method(Some(CONTROL), CONTROL_PATH, Some(CONTROL), "MenuState", &()))
+        .expect("MenuState is answered");
+    let (text,): (String,) = reply.body().deserialize().expect("the text of the menu state");
+    text
+}
+
+/// Whether the menu state lists `entries` entries.
+fn menu_has_entries(client: &Connection, entries: usize) -> bool {
+    menu_state(client).ends_with(&format!(" entries={entries}"))
+}
+
+/// The control's `Choose` of an entry of the open menu.
+fn choose(client: &Connection, entry: i32) {
+    zbus::block_on(client.call_method(Some(CONTROL), CONTROL_PATH, Some(CONTROL), "Choose", &(entry,)))
+        .expect("Choose is answered");
+}
+
+/// Emits `LayoutUpdated` from the menu of an item, as a program that changed its menu does.
+fn emit_layout_updated(item_client: &Connection) {
+    zbus::block_on(item_client.emit_signal(
+        Option::<&str>::None,
+        MENU_PATH,
+        "com.canonical.dbusmenu",
+        "LayoutUpdated",
+        &(1u32, 0i32),
+    ))
+    .expect("the signal is sent");
+}
+
+/// Whether the menu of the item has a call (`Event 0 opened`, and so on).
+fn has_call(item: &Item, call: &str) -> bool {
+    item.menu.calls.lock().expect("the calls").iter().any(|c| c == call)
+}
+
+/// The calls of the menu of the item, in the order the shell made them.
+fn calls_of(item: &Item) -> Vec<String> {
+    item.menu.calls.lock().expect("the calls").clone()
+}
+
+/// A left click on the item of `item_client` through the control, which opens its menu when it has only its menu.
+fn open_menu_of(client: &Connection, item_client: &Connection, item: &Item) {
+    activate(client, &id_of(item_client));
+    wait_within("the menu opens", || has_call(item, "Event 0 opened"));
+}
+
+#[test]
+fn a_menu_opens_lists_its_entries_and_a_chosen_entry_is_clicked_before_the_menu_closes() {
+    let bus = PrivateBus::start();
+    let (_tray, client, _dir) = tray(&bus, "menu_open", 1);
+    let (item_client, item) = offer(&bus, None, "Menued");
+    item.give_menu(&MENU, true);
+    register(&item_client, "/StatusNotifierItem");
+    wait_within("the item is listed", || has_title(&describe(&client), "Menued"));
+    open_menu_of(&client, &item_client, &item);
+    wait_within("the menu lists its three entries", || menu_has_entries(&client, 3));
+    choose(&client, 3);
+    wait_within("the menu closes", || has_call(&item, "Event 0 closed"));
+    let calls = calls_of(&item);
+    let clicked = calls.iter().position(|c| c == "Event 3 clicked").expect("the entry is clicked");
+    let closed = calls.iter().position(|c| c == "Event 0 closed").expect("the menu is closed");
+    assert!(clicked < closed, "the entry is clicked before the menu closes: {calls:?}");
+    assert_eq!(menu_state(&client), "menu=none");
+}
+
+#[test]
+fn a_change_of_the_layout_is_followed_while_the_menu_is_open() {
+    let bus = PrivateBus::start();
+    let (_tray, client, _dir) = tray(&bus, "menu_change", 1);
+    let (item_client, item) = offer(&bus, None, "Changing");
+    item.give_menu(&MENU, true);
+    register(&item_client, "/StatusNotifierItem");
+    wait_within("the item is listed", || has_title(&describe(&client), "Changing"));
+    open_menu_of(&client, &item_client, &item);
+    wait_within("the menu lists its three entries", || menu_has_entries(&client, 3));
+    *item.menu.entries.lock().expect("the entries") = vec![(1, Some("One".to_string())), (4, Some("Four".to_string()))];
+    emit_layout_updated(&item_client);
+    wait_within("the new layout is listed", || menu_has_entries(&client, 2));
+    assert!(!has_call(&item, "Event 0 closed"), "the menu stays open: {:?}", calls_of(&item));
+}
+
+#[test]
+fn signals_during_a_held_read_are_joined_into_one_more_read() {
+    let bus = PrivateBus::start();
+    let (_tray, client, _dir) = tray(&bus, "menu_joined", 1);
+    let (item_client, item) = offer(&bus, None, "Joined menu");
+    item.give_menu(&MENU, true);
+    item.menu.hold.store(true, Ordering::SeqCst);
+    register(&item_client, "/StatusNotifierItem");
+    wait_within("the item is listed", || has_title(&describe(&client), "Joined menu"));
+    activate(&client, &id_of(&item_client));
+    wait_within("the first read is held", || item.menu.reads.load(Ordering::SeqCst) == 1);
+    // Three changes while the read runs: they are joined into one read after it.
+    for _ in 0..3 {
+        emit_layout_updated(&item_client);
+    }
+    thread::sleep(Duration::from_millis(300));
+    item.menu.release.store(true, Ordering::SeqCst);
+    wait_within("the menu lists its three entries", || menu_has_entries(&client, 3));
+    thread::sleep(Duration::from_millis(300));
+    assert_eq!(item.menu.reads.load(Ordering::SeqCst), 2, "the first read and one more for the three changes");
+}
+
+#[test]
+fn a_later_read_that_fails_keeps_the_open_menu() {
+    let bus = PrivateBus::start();
+    let (_tray, client, _dir) = tray(&bus, "menu_fail", 1);
+    let (item_client, item) = offer(&bus, None, "Failing menu");
+    item.give_menu(&MENU, true);
+    register(&item_client, "/StatusNotifierItem");
+    wait_within("the item is listed", || has_title(&describe(&client), "Failing menu"));
+    open_menu_of(&client, &item_client, &item);
+    wait_within("the menu lists its three entries", || menu_has_entries(&client, 3));
+    item.menu.fail.store(true, Ordering::SeqCst);
+    emit_layout_updated(&item_client);
+    wait_within("the failing read is made", || item.menu.reads.load(Ordering::SeqCst) == 2);
+    thread::sleep(Duration::from_millis(300));
+    assert!(menu_has_entries(&client, 3), "the menu it showed stays: {}", menu_state(&client));
+    assert!(!has_call(&item, "Event 0 closed"), "{:?}", calls_of(&item));
+}
+
+#[test]
+fn a_later_layout_without_entries_closes_the_menu() {
+    let bus = PrivateBus::start();
+    let (_tray, client, _dir) = tray(&bus, "menu_empty", 1);
+    let (item_client, item) = offer(&bus, None, "Emptied menu");
+    item.give_menu(&MENU, true);
+    register(&item_client, "/StatusNotifierItem");
+    wait_within("the item is listed", || has_title(&describe(&client), "Emptied menu"));
+    open_menu_of(&client, &item_client, &item);
+    wait_within("the menu lists its three entries", || menu_has_entries(&client, 3));
+    let changed = Instant::now();
+    item.menu.entries.lock().expect("the entries").clear();
+    emit_layout_updated(&item_client);
+    wait_within("the menu closes", || has_call(&item, "Event 0 closed"));
+    // The two-second timer of an opening would close it too: the close must come with the layout.
+    assert!(
+        changed.elapsed() < Duration::from_secs(1),
+        "closed by the layout, not by the timer: {:?}",
+        changed.elapsed()
+    );
+    assert_eq!(menu_state(&client), "menu=none");
+}
+
+#[test]
+fn a_later_layout_of_separators_only_closes_the_menu() {
+    let bus = PrivateBus::start();
+    let (_tray, client, _dir) = tray(&bus, "menu_separators", 1);
+    let (item_client, item) = offer(&bus, None, "Separated menu");
+    item.give_menu(&MENU, true);
+    register(&item_client, "/StatusNotifierItem");
+    wait_within("the item is listed", || has_title(&describe(&client), "Separated menu"));
+    open_menu_of(&client, &item_client, &item);
+    wait_within("the menu lists its three entries", || menu_has_entries(&client, 3));
+    // Separators at the start and at the end are not shown: nothing is left.
+    let changed = Instant::now();
+    *item.menu.entries.lock().expect("the entries") = vec![(1, None), (2, None)];
+    emit_layout_updated(&item_client);
+    wait_within("the menu closes", || has_call(&item, "Event 0 closed"));
+    // The two-second timer of an opening would close it too: the close must come with the layout.
+    assert!(
+        changed.elapsed() < Duration::from_secs(1),
+        "closed by the layout, not by the timer: {:?}",
+        changed.elapsed()
+    );
+    assert_eq!(menu_state(&client), "menu=none");
+}
+
+#[test]
+fn a_menu_that_never_answers_is_closed_after_two_seconds_and_a_late_answer_opens_nothing() {
+    let bus = PrivateBus::start();
+    let (_tray, client, _dir) = tray(&bus, "menu_silent", 1);
+    let (item_client, item) = offer(&bus, None, "Silent menu");
+    item.give_menu(&MENU, true);
+    // The layout is never answered (until the test releases it).
+    item.menu.hold.store(true, Ordering::SeqCst);
+    register(&item_client, "/StatusNotifierItem");
+    wait_within("the item is listed", || has_title(&describe(&client), "Silent menu"));
+    let started = Instant::now();
+    activate(&client, &id_of(&item_client));
+    wait_within("the menu is closed", || {
+        // The shell answers its control while the menu waits.
+        assert!(describe_of(&client).is_some(), "the shell answers while the menu waits");
+        has_call(&item, "Event 0 closed")
+    });
+    let waited = started.elapsed();
+    assert!(waited >= Duration::from_millis(1500), "the menu is closed after two seconds, not at once: {waited:?}");
+    assert_eq!(menu_state(&client), "menu=none");
+    // The late answer comes: it opens nothing, the menu is not opened again.
+    item.menu.release.store(true, Ordering::SeqCst);
+    thread::sleep(Duration::from_millis(300));
+    assert_eq!(menu_state(&client), "menu=none");
+    assert_eq!(calls_of(&item).iter().filter(|c| *c == "Event 0 opened").count(), 1, "{:?}", calls_of(&item));
+}
+
+#[test]
+fn a_menu_whose_owner_leaves_the_bus_is_gone() {
+    let bus = PrivateBus::start();
+    let (_tray, client, _dir) = tray(&bus, "menu_gone", 1);
+    let (item_client, item) = offer(&bus, None, "Leaving menu");
+    item.give_menu(&MENU, true);
+    register(&item_client, "/StatusNotifierItem");
+    wait_within("the item is listed", || has_title(&describe(&client), "Leaving menu"));
+    open_menu_of(&client, &item_client, &item);
+    wait_within("the menu lists its three entries", || menu_has_entries(&client, 3));
+    // The owner goes away: its menu is gone with it, without a call to it.
+    drop(item_client);
+    wait_within("the menu is gone", || menu_state(&client) == "menu=none");
+    assert!(!has_title(&describe(&client), "Leaving menu"), "the item is gone too: {}", describe(&client));
+}
+
+#[test]
+fn a_reload_leaves_no_menu_open() {
+    let bus = PrivateBus::start();
+    let (item_client, item) = offer(&bus, None, "Reloaded menu");
+    item.give_menu(&MENU, true);
+    let (_tray, client, dir) = tray(&bus, "menu_reload", 1);
+    register(&item_client, "/StatusNotifierItem");
+    wait_within("the item is listed", || has_title(&describe(&client), "Reloaded menu"));
+    open_menu_of(&client, &item_client, &item);
+    wait_within("the menu lists its three entries", || menu_has_entries(&client, 3));
+    fs::write(dir.join("main.kl"), program(2)).expect("the edit is written");
+    wait_within("the reload runs the second edition", || describe(&client).starts_with("edition=2 "));
+    assert_eq!(menu_state(&client), "menu=none");
+}
+
+/// The sample bar (`examples/bar`) copied to `dir`, so that its `main.kl` is in the directory the program runs in.
+fn copy_sample_bar(dir: &std::path::Path) {
+    fn copy(from: &std::path::Path, to: &std::path::Path) {
+        fs::create_dir_all(to).expect("the directory is made");
+        for entry in fs::read_dir(from).expect("the sample bar is read") {
+            let entry = entry.expect("an entry of the sample bar");
+            let target = to.join(entry.file_name());
+            if entry.file_type().expect("the type of an entry").is_dir() {
+                copy(&entry.path(), &target);
+            } else {
+                fs::copy(entry.path(), &target).expect("the file is copied");
+            }
+        }
+    }
+    copy(&PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/bar"), dir);
+}
+
+/// The sample bar in `dir` run on the bus `bus`, headless, with its inspector at `socket`. The directory is the
+/// program: its modules are found beside its `main.kl`, as `run_streaming` (which names the file) would not find them.
+fn run_sample_bar(bus: &str, dir: &std::path::Path, socket: &std::path::Path) -> Running {
+    let errors = fs::File::create(dir.join("stderr.txt")).expect("the stderr file is made");
+    let child = common::kachel()
+        .args(["run", "--real", "dbus", "--headless", "--inspect-socket"])
+        .arg(socket)
+        .arg(dir)
+        .env("DBUS_SESSION_BUS_ADDRESS", bus)
+        .stdout(std::process::Stdio::null())
+        .stderr(errors)
+        .spawn()
+        .expect("kachel runs");
+    Running(child)
+}
+
+/// The node with the id `id` in a scene, depth first.
+fn node_with<'j>(value: &'j serde_json::Value, id: &str) -> Option<&'j serde_json::Value> {
+    match value {
+        serde_json::Value::Object(map) => {
+            if map.get("id").and_then(|v| v.as_str()) == Some(id) {
+                return Some(value);
+            }
+            map.values().find_map(|v| node_with(v, id))
+        }
+        serde_json::Value::Array(items) => items.iter().find_map(|v| node_with(v, id)),
+        _ => None,
+    }
+}
+
+/// The id of the first tray button on the bar: the first node whose id starts with `tray--`.
+fn button_id(tree: &serde_json::Value) -> Option<String> {
+    match tree {
+        serde_json::Value::Object(map) => {
+            if let Some(id) = map.get("id").and_then(|v| v.as_str()) {
+                if id.starts_with("tray--") {
+                    return Some(id.to_string());
+                }
+            }
+            map.values().find_map(button_id)
+        }
+        serde_json::Value::Array(items) => items.iter().find_map(button_id),
+        _ => None,
+    }
+}
+
+/// The name of the popup surface that holds the node `id`, if one does.
+fn popup_holding(tree: &serde_json::Value, id: &str) -> Option<String> {
+    tree.as_object()?
+        .iter()
+        .find(|(name, s)| name.starts_with("popup") && node_with(s, id).is_some())
+        .map(|(n, _)| n.clone())
+}
+
+/// Whether the row `id` of the popup `popup` is selected: its fill is not transparent.
+fn row_selected(tree: &serde_json::Value, popup: &str, id: &str) -> bool {
+    node_with(&tree[popup], id).is_some_and(|row| row["props"]["paint"][0]["Fill"] != "#00000000")
+}
+
+/// Sends a key to the popup `popup` through the inspector.
+fn press_key(socket: &std::path::Path, popup: &str, key: &str) {
+    let out = common::kachel()
+        .args(["inspect", "--socket"])
+        .arg(socket)
+        .args(["key", &format!("surface={popup}"), &format!("key={key}")])
+        .output()
+        .expect("kachel inspect runs");
+    assert!(out.status.success(), "the key {key} is sent to {popup}: {}", String::from_utf8_lossy(&out.stderr));
+}
+
+/// The popup that holds the node `id` once its name has stayed the same for `stable`; it panics after 20 s.
+fn stable_popup(socket: &std::path::Path, id: &str, stable: Duration) -> String {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let mut current: Option<(String, Instant)> = None;
+    loop {
+        let found = common::wayland::try_surfaces(socket).and_then(|t| popup_holding(&t, id));
+        match (found, &current) {
+            (Some(name), Some((seen, since))) if *seen == name && since.elapsed() >= stable => return name,
+            (Some(name), Some((seen, _))) if *seen == name => {}
+            (Some(name), _) => current = Some((name, Instant::now())),
+            (None, _) => current = None,
+        }
+        assert!(Instant::now() < deadline, "the popup with {id} stays on the bar within 20 s");
+        thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// Waits until the inspector gives a scene that `ready` accepts, and returns it.
+fn scene_where(socket: &std::path::Path, what: &str, ready: impl Fn(&serde_json::Value) -> bool) -> serde_json::Value {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        if let Some(tree) = common::wayland::try_surfaces(socket) {
+            if ready(&tree) {
+                return tree;
+            }
+        }
+        assert!(Instant::now() < deadline, "{what} did not happen within 20 s");
+        thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// Starts the sample bar on `bus` in `dir` and offers an item `Menued` with the menu `One`, `Two`, `More` (a submenu
+/// with `Inner`). The item is registered once the bar's watcher answers. Returns the bar, the item's connection and the
+/// item.
+fn sample_bar_with_menued(bus: &PrivateBus, dir: &std::path::Path) -> (Running, Connection, Item, PathBuf) {
+    copy_sample_bar(dir);
+    let socket = dir.join("inspect.sock");
+    let bar = run_sample_bar(&bus.address, dir, &socket);
+    let (item_client, item) = offer(bus, None, "Menued");
+    item.give_menu(&[(1, Some("One")), (2, Some("Two")), (3, Some("More"))], false);
+    item.give_submenu(3, &[(31, "Inner")]);
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !register_if_answered(&item_client, "/StatusNotifierItem") {
+        assert!(Instant::now() < deadline, "the bar's watcher answers within 20 s");
+        thread::sleep(Duration::from_millis(20));
+    }
+    let tree = scene_where(&socket, "the button of the item", |t| button_id(t).is_some());
+    let button = button_id(&tree).expect("the button of the item is on the bar");
+    for action in ["down", "up"] {
+        let answer = common::wayland::try_inspect(
+            &socket,
+            &[
+                "pointer",
+                "surface=bar-HEADLESS-1",
+                &format!("node=#{button}"),
+                "button=right",
+                &format!("action={action}"),
+            ],
+        );
+        assert!(answer.is_some(), "the pointer {action} of the button is sent");
+    }
+    (bar, item_client, item, dir.to_path_buf())
+}
+
+/// The layout of the test item with `entries` (`(id, label)`, and a separator for an empty label).
+fn set_menu(item: &Item, entries: &[(i32, &str)]) {
+    let entries: Vec<(i32, Option<&str>)> = entries.iter().map(|(id, label)| (*id, Some(*label))).collect();
+    item.give_menu(&entries, false);
+}
+
+/// An open tray menu of the sample bar follows a layout that changes while it is open (ADR 0105, #272): the selection is
+/// held by the entry, not by its position. An entry that comes before the selected one leaves it selected, and nothing
+/// is selected once it is gone. The popup is looked up by its row each time: headless, a popup whose size changed is
+/// opened again under a new name (ADR 0072), with the state of its component.
+#[test]
+fn an_open_tray_menu_follows_its_layout() {
+    let bus = PrivateBus::start();
+    let dir = scratch("menu_follows");
+    let (bar, item_client, item, _) = sample_bar_with_menued(&bus, &dir);
+    let socket = dir.join("inspect.sock");
+    let selected = |tree: &serde_json::Value, id: &str| {
+        popup_holding(tree, "menu-entry-1").is_some_and(|popup| row_selected(tree, &popup, id))
+    };
+    let popup = stable_popup(&socket, "menu-entry-1", Duration::from_millis(600));
+    press_key(&socket, &popup, "Down");
+    press_key(&socket, &popup, "Down");
+    scene_where(&socket, "entry 2 selected", |t| selected(t, "menu-entry-2"));
+
+    set_menu(&item, &[(9, "Zero"), (1, "One"), (2, "Two"), (3, "More")]);
+    emit_layout_updated(&item_client);
+    let tree = scene_where(&socket, "the entry before the selected one", |t| node_with(t, "menu-entry-9").is_some());
+    assert!(selected(&tree, "menu-entry-2"), "entry 2 stays selected when an entry comes before it");
+    assert!(!selected(&tree, "menu-entry-1"), "the entry at the old position is not selected");
+
+    set_menu(&item, &[(9, "Zero"), (1, "One"), (3, "More")]);
+    emit_layout_updated(&item_client);
+    let tree = scene_where(&socket, "the selected entry gone", |t| node_with(t, "menu-entry-2").is_none());
+    for id in ["menu-entry-9", "menu-entry-1", "menu-entry-3"] {
+        assert!(!selected(&tree, id), "{id} is not selected when the selected entry is gone");
+    }
+
+    drop(item_client);
+    drop(bar);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// An open tray menu of the sample bar stays open when its layout changes, and an open submenu goes with its entry (ADR
+/// 0105, #272): the entry More (3) has a submenu, opened by the keys; when More goes from the layout, its level goes
+/// and the menu keeps its rows.
+#[test]
+fn an_open_tray_menu_stays_when_its_layout_changes() {
+    let bus = PrivateBus::start();
+    let dir = scratch("menu_stays");
+    let (bar, item_client, item, _) = sample_bar_with_menued(&bus, &dir);
+    let socket = dir.join("inspect.sock");
+    let popup = stable_popup(&socket, "menu-entry-1", Duration::from_millis(600));
+    for _ in 0..3 {
+        press_key(&socket, &popup, "Down");
+    }
+    press_key(&socket, &popup, "Right");
+    scene_where(&socket, "the submenu of More", |t| node_with(t, "menu-level-3").is_some());
+
+    set_menu(&item, &[(1, "One"), (2, "Two")]);
+    emit_layout_updated(&item_client);
+    let tree = scene_where(&socket, "More gone with its submenu", |t| node_with(t, "menu-level-3").is_none());
+    assert!(popup_holding(&tree, "menu-entry-1").is_some(), "the menu keeps its rows when the submenu's entry goes");
+
+    drop(item_client);
+    drop(bar);
+    let _ = fs::remove_dir_all(&dir);
 }

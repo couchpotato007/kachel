@@ -12,6 +12,7 @@ state one: Item = {id = 1, title = "old", pic = Some("old")}
 state flag: bool = false
 state wide: bool = false
 state picks: int = 0
+state late: int = 0
 
 -- A plain function that returns an element: its element is made by the call, and reads its argument.
 fn face(i: Item): Element
@@ -94,6 +95,20 @@ component Early({n}: {n: Item})
   end
 end
 
+-- A timer that reads a `derived` value of its component. It runs after the component is gone, and gets the last value
+-- (ADR 0024, point 5).
+component Late()
+  state n = 1
+  derived twice = n * 2
+  Text {
+    id = "late", text = "late {late}",
+    on_click = fn()
+      n = 5
+      time.after(500ms, fn() late = twice end)
+    end,
+  }
+end
+
 component Sections()
   Column {
     -- A call as a child of a component.
@@ -120,6 +135,7 @@ component Sections()
     -- A function literal argument that writes state when it is clicked.
     Row { id = "press_row", button(one.title, fn() picks = picks + 1 end) },
     Text { id = "picks", text = "picks {picks}" },
+    Late {},
     -- A `return` in a branch of a component body, and an early `return` before the last expression of one.
     Row { id = "ret", Ret { n = one } },
     Row { id = "ret_early", Early { n = one } },

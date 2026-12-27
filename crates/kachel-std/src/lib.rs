@@ -152,6 +152,9 @@ pub enum IconsOp {
     /// `pixels_raw(data, width, height, stride, layout, side): Bytes`: the value of a picture made of the pixels `data`
     /// (ADR 0106, M13); `layout` is the tag of `PixelLayout`, 0 `Rgb`, 1 `Rgba`, 2 `Argb`.
     Pixels,
+    /// `png_raw(data, side): Bytes`: the value of a picture made of the PNG file `data`, scaled down to `side` (ADR 0106,
+    /// #272).
+    Png,
     /// `broken_raw(reason): Bytes`: a broken picture with the reason of the program (ADR 0106, #268); the reason is cut.
     Broken,
 }
@@ -459,7 +462,13 @@ pub const PACKAGES: &[StdPackage] = &[
         path: "kachel/notifications",
         files: &[("notifications.kl", include_str!("../kachel/notifications/notifications.kl"))],
     },
-    StdPackage { path: "kachel/tray", files: &[("tray.kl", include_str!("../kachel/tray/tray.kl"))] },
+    StdPackage {
+        path: "kachel/tray",
+        files: &[
+            ("tray.kl", include_str!("../kachel/tray/tray.kl")),
+            ("menu.kl", include_str!("../kachel/tray/menu.kl")),
+        ],
+    },
     StdPackage { path: "kachel/markup", files: &[("markup.kl", include_str!("../kachel/markup/markup.kl"))] },
     StdPackage { path: PALETTE_PATH, files: &[("palette.kl", include_str!("../kachel/palette/palette.kl"))] },
 ];
@@ -529,6 +538,14 @@ pub const INTRINSICS: &[Intrinsic] = &[
         native: Native::Icons(IconsOp::Pixels),
         public: false,
         doc: "The value of a picture made of the pixels `data`, as `pixels` takes them; `layout` is 0 `Rgb`, 1 `Rgba`, 2 `Argb`.",
+    },
+    Intrinsic {
+        package: "kachel/icons",
+        name: "png_raw",
+        signature: "fn(Bytes, int) -> Bytes",
+        native: Native::Icons(IconsOp::Png),
+        public: false,
+        doc: "The value of a picture made of the PNG file `data`, scaled down to `side` as `pixels` scales it.",
     },
     Intrinsic {
         package: "kachel/icons",

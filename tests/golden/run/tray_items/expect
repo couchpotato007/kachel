@@ -18,11 +18,11 @@ step:shell_logs . entries[6].text = "Dots: id=:1.6 /Dots app=dots status=Attenti
 # The second dump lists the same six items: /Bad (its reads fail) and /Gone (its service is not on the bus) are not listed.
 step:shell_logs . entries[7].text = "at 2.5s"
 step:shell_logs . entries[14].text = absent
-# The title change of Alpha at 1.2 s: its properties are read again (the fake log, entry 45).
-step:log . [45].DbusCall.service = ":1.1"
-step:log . [45].DbusCall.method = "GetAll"
-# /Gone: its reads fail with ServiceUnknown three times (entries 41, 44, 47), and then the watcher says that it is gone (entry 48).
-step:log . [41].DbusCall.service = ":1.8"
-step:log . [47].DbusCall.service = ":1.8"
-step:log . [48].DbusEmit.name = "StatusNotifierItemUnregistered"
-step:log . [48].DbusEmit.args[0].Str = ":1.8/Gone"
+# The title change of Alpha at 1.2 s: its properties are read again (the fake log, entry 46).
+step:log . [46].DbusCall.service = ":1.1"
+step:log . [46].DbusCall.method = "GetAll"
+# /Gone: its reads fail with ServiceUnknown three times (entries 42, 45, 48), and then the watcher says that it is gone (entry 49).
+step:log . [42].DbusCall.service = ":1.8"
+step:log . [48].DbusCall.service = ":1.8"
+step:log . [49].DbusEmit.name = "StatusNotifierItemUnregistered"
+step:log . [49].DbusEmit.args[0].Str = ":1.8/Gone"

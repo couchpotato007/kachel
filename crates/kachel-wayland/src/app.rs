@@ -84,14 +84,27 @@ pub(crate) struct GpuSurface {
     pub(crate) format: wgpu::TextureFormat,
 }
 
+/// How a surface comes to the keyboard focus, as far as its popups need to know (ADR 0072, #272).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Keys {
+    /// A bar: it has no keyboard, but gets it lent while a popup that grabs is open on it.
+    Lent,
+    /// A panel with `keyboard = Exclusive`: the compositor gives it the focus once it is shown.
+    Exclusive,
+    /// Any other surface: its popups change nothing and wait for nothing.
+    Other,
+}
+
 /// What a surface of the backend is (ADR 0032, ADR 0073, #119, ADR 0099): a layer surface (a bar or a panel) on an output, an
 /// `xdg_popup` of another surface, or an `xdg_toplevel`.
 pub(crate) enum Role {
     Layer(LayerSurface),
-    /// The popup, and whether it holds a grab: its parent is grabbed too, and the seat's serial was there when it opened.
+    /// The popup, whether it holds a grab (its parent is grabbed too, and the seat's serial was there when it opened), and
+    /// the surface it is a popup of.
     Popup {
         popup: Popup,
         grabbed: bool,
+        parent: SurfaceId,
     },
     /// The window, the size it takes where the compositor leaves it open (the first one, then the last it had while it was
     /// neither tiled nor maximized), and the scale the compositor wants it at, once it told one.
@@ -108,6 +121,7 @@ pub(crate) struct Bar {
     pub(crate) gpu: Option<GpuSurface>,
     pub(crate) id: SurfaceId,
     pub(crate) role: Role,
+    pub(crate) keys: Keys,
     /// The logical size of the content: the size the bar or popup was asked for. A popup's surface is larger by
     /// `margin` on each side (ADR 0083); the compositor's configure gives no size of a popup, so this stays the
     /// content's.
@@ -141,9 +155,9 @@ pub(crate) struct App {
     pub(crate) xdg_shell: Option<XdgShell>,
     /// The seat, for the grab of a popup (#119).
     pub(crate) seat: Option<wl_seat::WlSeat>,
-    /// The serial of the last left-button press or key press: a popup takes its grab with it (#119).
+    /// The serial of the last button press or key press: a popup takes its grab with it (#119).
     pub(crate) input_serial: Option<u32>,
-    /// The surface of the last left-button press or key press, the surface an activation token is asked for (ADR 0103,
+    /// The surface of the last button press or key press, the surface an activation token is asked for (ADR 0103,
     /// point 5). It is used only while a bar of the shell has it.
     pub(crate) input_surface: Option<wl_surface::WlSurface>,
     pub(crate) pointer: Option<wl_pointer::WlPointer>,
@@ -178,6 +192,14 @@ pub(crate) struct App {
 }
 
 impl Bar {
+    /// The surface that this one is a popup with a grab of, if it is one.
+    pub(crate) fn grab_parent(&self) -> Option<SurfaceId> {
+        match self.role {
+            Role::Popup { grabbed: true, parent, .. } => Some(parent),
+            _ => None,
+        }
+    }
+
     /// The `wl_surface` of the surface, whatever its role.
     pub(crate) fn wl_surface(&self) -> &wl_surface::WlSurface {
         match &self.role {
