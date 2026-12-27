@@ -3,6 +3,7 @@ load_move: inspect --socket {socket} pointer surface=bar-HEADLESS-1 x=40 y=20 ac
 load_down: inspect --socket {socket} pointer surface=bar-HEADLESS-1 action=down
 load_up: inspect --socket {socket} pointer surface=bar-HEADLESS-1 action=up
 advance 50ms
+waited: inspect --socket {socket} wait
 loaded: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
 away_move: inspect --socket {socket} pointer surface=bar-HEADLESS-1 x=120 y=20 action=move
 away_down: inspect --socket {socket} pointer surface=bar-HEADLESS-1 action=down

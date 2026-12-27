@@ -1,0 +1,30 @@
+import "std/option"
+import "std/str"
+import "std/time"
+import "kachel/shell"
+import "kachel/tray"
+
+-- A title of at most 20 characters as it is, a longer one with its first 20 characters and its length.
+fn short(s: string): string
+  if str.len(s) > 20 then "{str.slice(s, 0, 20)}...{str.len(s)}" else s end
+end
+
+-- One line per item, with every field the golden checks: its title, then the fields of the package.
+fn line(it: tray.Item): string
+  "{short(it.title)}: id={it.id} app={it.app} status={it.status} icon={it.icon} dir={it.icon_dir} picture={option.is_some(it.picture)} tooltip={it.tooltip_title} text={it.tooltip_text} menu={it.menu} only_menu={it.only_menu} file={tray.file(it, 24, 1.0)}"
+end
+
+fn dump(label: string): ()
+  print(label)
+  for it in tray.items() do
+    print(line(it))
+  end
+end
+
+pub fn main()
+  -- A bar keeps the headless run alive for the inspector; its text is not part of the log.
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 30px}, Column {Text {id = "bar", text = "bar"}})
+  tray.start()
+  time.after(1s, fn() dump("at 1s") end)
+  time.after(2500ms, fn() dump("at 2.5s") end)
+end

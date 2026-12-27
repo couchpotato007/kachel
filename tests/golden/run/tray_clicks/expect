@@ -1,0 +1,42 @@
+# The calls of the program to the items, as the D-Bus fake logs them (`step:log`, entries from 0). Each behaviour names its
+# entries. The timers of the program make the calls at 1 s to 2 s, before the click, so they have no token.
+#
+# Left click: `Activate` with the coordinates 0 and 0 (entry 22).
+step:log . [22].DbusCall.service = ":1.1"
+step:log . [22].DbusCall.method = "Activate"
+step:log . [22].DbusCall.args[0].Int32 = 0
+step:log . [22].DbusCall.args[1].Int32 = 0
+# Middle click: `SecondaryActivate` (entry 23).
+step:log . [23].DbusCall.method = "SecondaryActivate"
+# Right click: `ContextMenu` (entry 24).
+step:log . [24].DbusCall.method = "ContextMenu"
+# Left click on an item without `Activate`: its answer is UnknownMethod, so the menu opens instead (entries 25 and 26).
+step:log . [25].DbusCall.service = ":1.2"
+step:log . [25].DbusCall.method = "Activate"
+step:log . [26].DbusCall.service = ":1.2"
+step:log . [26].DbusCall.method = "ContextMenu"
+# An item that has only its menu: its left click is a `ContextMenu` (entry 27).
+step:log . [27].DbusCall.service = ":1.3"
+step:log . [27].DbusCall.method = "ContextMenu"
+# Wheel, down is positive: 30 px kept, then 30 px make a notch of 48 px, one `Scroll` of -120 (entry 28), 12 px kept. Then
+# 36 px make a notch again (entry 29).
+step:log . [28].DbusCall.method = "Scroll"
+step:log . [28].DbusCall.args[0].Int32 = -120
+step:log . [28].DbusCall.args[1].Str = "vertical"
+step:log . [29].DbusCall.args[0].Int32 = -120
+step:log . [29].DbusCall.args[1].Str = "vertical"
+# Wheel, right is positive: -48 px is a notch to the left, a `Scroll` of 120 horizontal (entry 30).
+step:log . [30].DbusCall.args[0].Int32 = 120
+step:log . [30].DbusCall.args[1].Str = "horizontal"
+# Wheel, up is positive: -96 px are two notches up, a `Scroll` of 240 vertical (entry 31). The -10 px of the other item make no
+# call at all: entry 32 is the click, which is the next call.
+step:log . [31].DbusCall.args[0].Int32 = 240
+step:log . [31].DbusCall.args[1].Str = "vertical"
+# A click on the bar's text (an input handler): the headless compositor gives its token, which the tray hands over with
+# `ProvideXdgActivationToken` before the `Activate` (entries 32 and 33). Nothing comes after the click.
+step:log . [32].DbusCall.method = "ProvideXdgActivationToken"
+step:log . [32].DbusCall.service = ":1.1"
+step:log . [32].DbusCall.args[0].Str = "headless-token"
+step:log . [33].DbusCall.method = "Activate"
+step:log . [33].DbusCall.service = ":1.1"
+step:log . [34] = absent

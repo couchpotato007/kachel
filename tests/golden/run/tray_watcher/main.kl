@@ -1,0 +1,32 @@
+import "std/time"
+import "kachel/dbus"
+import "kachel/shell"
+import "kachel/tray"
+
+-- One line per item: the id, the title and the state of the watcher name (owned here or not).
+fn line(it: tray.Item): string
+  "{it.id} | title={it.title} | icon_dir={it.icon_dir}"
+end
+
+fn dump(label: string): ()
+  print(label)
+  for it in tray.items() do
+    print(line(it))
+  end
+  print("owns={owns()}")
+end
+
+fn owns(): bool
+  dbus.owns("org.kde.StatusNotifierWatcher")
+end
+
+pub fn main()
+  -- A bar keeps the headless run alive for the inspector; its text is not part of the log.
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 30px}, Column {Text {id = "bar", text = "bar"}})
+  tray.start()
+  time.after(300ms, fn() dump("host, another watcher owns the name, at 0.3s") end)
+  time.after(550ms, fn() dump("the item of the other watcher left, 0.55s") end)
+  time.after(650ms, fn() dump("the other watcher stopped and the shell took the name, 0.65s") end)
+  time.after(750ms, fn() dump("a program registered with the shell, 0.75s") end)
+  time.after(900ms, fn() dump("the scanned item left, 0.9s") end)
+end

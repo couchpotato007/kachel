@@ -1,0 +1,28 @@
+# The items of the tray, as the shell lists them (ADR 0105). Each item is one line of the shell's logs: its title, cut to 20
+# characters (with its length when it is longer), then its fields. The dumps are at 1 s (entry 0 is its header) and 2.5 s.
+#
+# Alpha: a tooltip with markup (tags removed, the text kept); a theme icon whose directory has no file, so `file` is None.
+step:shell_logs . entries[0].text = "at 1s"
+step:shell_logs . entries[1].text = "Alpha: id=:1.1 /StatusNotifierItem app=alpha status=Active icon=alpha-icon dir=/usr/share/icons/kt picture=false tooltip=Alpha tip text=Bold text link menu=/MenuBar only_menu=false file=None"
+# Beta: its values are of the wrong types, so they are empty (the title, the tooltip, `ItemIsMenu`), and the item is listed.
+step:shell_logs . entries[2].text = ": id=:1.2 /Other app=beta status=Passive icon=beta-icon dir= picture=false tooltip= text= menu= only_menu=false file=None"
+# Pixels: with `NeedsAttention`, the attention name is the icon, and its file is found by its path.
+step:shell_logs . entries[3].text = "Pixels: id=:1.4 /Pix app=pix status=Attention icon=/pix/attention.png dir= picture=true tooltip= text= menu= only_menu=false file=Some(\"/pix/attention.png\")"
+# Small: a status that is not one of the three is `Active`; pixmaps of 2 and 3 px have no side of 48 px, so a picture is made.
+step:shell_logs . entries[4].text = "Small: id=:1.5 /Small app=small status=Active icon= dir= picture=true tooltip= text= menu= only_menu=false file=None"
+# Long: a title of 300 characters is cut to 200.
+step:shell_logs . entries[5].text = "xxxxxxxxxxxxxxxxxxxx...200: id=:1.7 /Long app=long status=Active icon= dir= picture=false tooltip= text= menu= only_menu=false file=None"
+# Dots: `NeedsAttention` without an attention name, but with an attention picture: the icon is empty, so that a program that
+# shows the file first shows the picture. The tooltip's entities are decoded after its tags are removed, and `<br>` is a line break.
+step:shell_logs . entries[6].text = "Dots: id=:1.6 /Dots app=dots status=Attention icon= dir= picture=true tooltip=Dots text=a <b> & c\nline menu= only_menu=false file=None"
+# The second dump lists the same six items: /Bad (its reads fail) and /Gone (its service is not on the bus) are not listed.
+step:shell_logs . entries[7].text = "at 2.5s"
+step:shell_logs . entries[14].text = absent
+# The title change of Alpha at 1.2 s: its properties are read again (the fake log, entry 45).
+step:log . [45].DbusCall.service = ":1.1"
+step:log . [45].DbusCall.method = "GetAll"
+# /Gone: its reads fail with ServiceUnknown three times (entries 41, 44, 47), and then the watcher says that it is gone (entry 48).
+step:log . [41].DbusCall.service = ":1.8"
+step:log . [47].DbusCall.service = ":1.8"
+step:log . [48].DbusEmit.name = "StatusNotifierItemUnregistered"
+step:log . [48].DbusEmit.args[0].Str = ":1.8/Gone"

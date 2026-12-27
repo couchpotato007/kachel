@@ -1,0 +1,609 @@
+-- kachel/tray (#271, ADR 0105): the tray of the shell, in Kachel on `kachel/dbus` and `kachel/icons`. The shell is the
+-- watcher of StatusNotifierItems when it can own `org.kde.StatusNotifierWatcher`, else a host of the other watcher. The
+-- package draws nothing: a tray is program code (ADR 0089). Menus are not here (#272).
+
+--- The tray of the shell: the items of running programs (StatusNotifierItems), with their icons, and the clicks and the
+--- wheel that go back to them.
+
+import "kachel/dbus"
+import "kachel/icons"
+import "kachel/markup"
+import "kachel/shell"
+import "std/array"
+import "std/option"
+import "std/str"
+import "std/time"
+
+--- The status of an item. `Passive` items are hidden by most trays (the program decides), `Attention` asks for the
+--- user.
+pub enum Status
+  Passive
+  Active
+  Attention
+end
+
+--- An item of the tray. `id` is `OWNER PATH`: the unique name of the owner, a space, the object path. `app` is its
+--- application id and `title` its title; `tooltip_title` and `tooltip_text` are its tooltip, the text without its
+--- markup. `icon` is a name in the theme of `icon_dir`, or a path; `picture` holds its pixels when it sends some. With
+--- `Attention` both are the attention ones when the item gives them. `menu` is the object path of its menu, and
+--- `only_menu` says that the item has only the menu: its left click opens the menu.
+pub type Item = {id: string, app: string, title: string, tooltip_title: string, tooltip_text: string, status: Status,
+  icon: string, icon_dir: string, picture: Option[Bytes], menu: string, only_menu: bool}
+
+--- What an item says about itself, as read at its last answer. `attention` and `attention_picture` are the attention
+--- icon and pixels; `picture` is the normal pixels.
+type Props = {app: string, title: string, tooltip_title: string, tooltip_text: string, status: Status, icon: string,
+  attention: string, icon_dir: string, picture: Option[Bytes], attention_picture: Option[Bytes], menu: string,
+  only_menu: bool}
+
+--- A registered item. `given` is the string that registered it. `props` is `None` until an answer came. `reading` is
+--- set while a read runs, and `again` asks for one more read after it.
+type Rec = {owner: string, path: string, given: string, props: Option[Props], reading: bool, again: bool}
+
+--- One pixmap of the `IconPixmap` list: its width, height and the ARGB32 bytes in network order.
+type Pixmap = {w: int, h: int, data: Bytes}
+
+--- The wheel that is not a whole notch yet, in px, per item and direction (the slot is `ID v` or `ID h`).
+type Acc = {slot: string, amount: float}
+
+--- The registered items, in the order they came.
+state recs: [Rec] = []
+
+--- The wheel that is not a notch yet.
+state wheel: [Acc] = []
+
+let watcher_name = "org.kde.StatusNotifierWatcher"
+let watcher_iface = "org.kde.StatusNotifierWatcher"
+let watcher_path = "/StatusNotifierWatcher"
+let host_name = "org.kde.StatusNotifierHost-kachel"
+let item_iface = "org.kde.StatusNotifierItem"
+let item_path = "/StatusNotifierItem"
+let item_prefix = "org.kde.StatusNotifierItem-"
+let dbus_name = "org.freedesktop.DBus"
+let dbus_path = "/org/freedesktop/DBus"
+let props_iface = "org.freedesktop.DBus.Properties"
+let unknown_method = "org.freedesktop.DBus.Error.UnknownMethod"
+
+--- The most items; a longer tray is not registered.
+let items_limit = 100
+let app_limit = 200
+let title_limit = 500
+let tooltip_text_limit = 4000
+let path_limit = 4096
+
+--- The sides that a pixmap must have at least for the smallest choice; the picture is scaled to `pixel_side`.
+let min_side = 48
+let pixel_side = 64
+
+--- A notch of the wheel is 48 px, and a notch is 120 units of `Scroll`.
+let notch = 48.0
+let notch_units = 120
+
+--- A read that fails is tried again after this time, at most `tries` times in all.
+let retry_delay = 500ms
+let tries = 3
+
+--- The items that have answered, in the order they came. A read that is running keeps the old values.
+pub fn items(): [Item]
+  var out: [Item] = []
+  for r in recs do
+    out = array.concat(out, item_list(r))
+  end
+  out
+end
+
+--- The item of a record, as a list of one, or none while it has no properties.
+fn item_list(r: Rec): [Item]
+  match r.props
+    Some(p) => [item_of(r, p)]
+    None => []
+  end
+end
+
+--- The file of the icon of an item at `size` px and `scale`: a path as it is, else the icon of its theme directory
+--- (`icons.find_in`). `None` when the item has no icon or the file is not found.
+pub fn file(item: Item, size: int, scale: float): Option[string]
+  if item.icon == "" then
+    None
+  elseif str.starts_with(item.icon, "/") then
+    Some(item.icon)
+  else
+    icons.find_in(item.icon_dir, item.icon, size, scale)
+  end
+end
+
+--- An action: the left click on the item. An item that has only its menu opens the menu.
+pub fn activate(id: string): ()
+  match find_by_id(id)
+    Some(r) => if only_menu(r) then click(r.owner, r.path, "ContextMenu", false)
+      else click(r.owner, r.path, "Activate", true) end
+    None => ()
+  end
+end
+
+--- An action: the middle click on the item.
+pub fn secondary(id: string): ()
+  match find_by_id(id)
+    Some(r) => click(r.owner, r.path, "SecondaryActivate", false)
+    None => ()
+  end
+end
+
+--- An action: the right click on the item, which opens its menu.
+pub fn context_menu(id: string): ()
+  match find_by_id(id)
+    Some(r) => click(r.owner, r.path, "ContextMenu", false)
+    None => ()
+  end
+end
+
+--- An action: the wheel over the item, the way of `on_wheel` (positive is down and to the right). Each notch of 48 px
+--- is one `Scroll` of 120, up and left positive; what is not a notch yet is kept for the next wheel.
+pub fn scroll(id: string, dx: Length, dy: Length): ()
+  match find_by_id(id)
+    Some(r) => scroll_rec(r.owner, r.path, id, float(dx), float(dy))
+    None => ()
+  end
+end
+
+--- An action: the program starts the service. It owns the watcher and the host names, serves the watcher interface and
+--- reads the items again on a hot reload, which keeps the items. Call it in `main`.
+pub fn start(): ()
+  dbus.own(watcher_name)
+  dbus.own(host_name)
+  dbus.serve(watcher_path, watcher_interface())
+  shell.on_change(fn() dbus.owns(watcher_name) end, fn(owned) if owned then publish() end end)
+  register_host()
+  read_other_list()
+  scan(dbus.names(dbus.Session))
+  shell.on_change(fn() dbus.names(dbus.Session) end, fn(names) scan(names) end)
+  reread_all()
+  dbus.on_signal({bus = dbus.Session, service = "", path = "", interface = item_iface, name = ""},
+    fn(sig) request_read(sig.sender, sig.path) end)
+  dbus.on_signal({bus = dbus.Session, service = "", path = watcher_path, interface = watcher_iface, name = ""},
+    fn(sig) on_watcher_signal(sig) end)
+  dbus.on_signal({bus = dbus.Session, service = dbus_name, path = dbus_path, interface = dbus_name,
+    name = "NameOwnerChanged"}, fn(sig) on_name_changed(sig) end)
+end
+
+--- The served watcher: the two methods, the three signals and the three properties of the interface.
+fn watcher_interface(): dbus.Interface
+  {name = watcher_iface,
+   methods = [
+     {name = "RegisterStatusNotifierItem", takes = [("service", "s")], gives = [], handle = register_item_call},
+     {name = "RegisterStatusNotifierHost", takes = [("service", "s")], gives = [],
+       handle = fn(c) Ok([]) end}],
+   properties = [
+     {name = "RegisteredStatusNotifierItems", value = dbus.Array("s", registered_strings())},
+     {name = "IsStatusNotifierHostRegistered", value = dbus.Bool(true)},
+     {name = "ProtocolVersion", value = dbus.Int32(0)}],
+   signals = [
+     {name = "StatusNotifierItemRegistered", args = [("service", "s")]},
+     {name = "StatusNotifierItemUnregistered", args = [("service", "s")]},
+     {name = "StatusNotifierHostRegistered", args = []}]}
+end
+
+--- The handler of `RegisterStatusNotifierItem`: the argument is a service name, a path of the sender, or both.
+fn register_item_call(c: dbus.Call): Result[[dbus.Value], dbus.Error]
+  match array.first(c.args)
+    Some(v) => match dbus.as_string(v)
+      Some(s) => register_service(c.sender, s)
+      None => ()
+    end
+    None => ()
+  end
+  Ok([])
+end
+
+--- Registers the item that `s` names. A string that starts with `/` is a path of `sender`; else `name/path`, or a name
+--- with the path `/StatusNotifierItem`. A well-known name is resolved to its owner first.
+fn register_service(sender: string, s: string): ()
+  if str.starts_with(s, "/") then
+    if sender != "" then add_item(sender, s, s) end
+  else
+    let (name, path) = split_service(s)
+    if str.starts_with(name, ":") then add_item(name, path, s) else resolve(name, path, s) end
+  end
+end
+
+--- The name and the path of a service string.
+fn split_service(s: string): (string, string)
+  match str.find(s, "/")
+    Some(i) => (str.slice(s, 0, i), str.slice(s, i, str.len(s)))
+    None => (s, item_path)
+  end
+end
+
+--- Asks the bus who owns the well-known name, and registers the item at its owner.
+fn resolve(name: string, path: string, given: string): ()
+  dbus.call(bus_target(dbus_name, dbus_path, dbus_name), "GetNameOwner", [dbus.Str(name)],
+    fn(res) answered_owner(res, path, given) end)
+end
+
+fn answered_owner(res: Result[[dbus.Value], dbus.Error], path: string, given: string): ()
+  match res
+    Ok(values) => match first_string(values)
+      Some(owner) => add_item(owner, path, given)
+      None => ()
+    end
+    Err(e) => ()
+  end
+end
+
+--- Adds an item unless its owner and path are known already, and the tray is not full.
+fn add_item(owner: string, path: string, given: string): ()
+  if has_rec(owner, path) == false and len(recs) < items_limit then
+    recs = append(recs, {owner = owner, path = clip(path, path_limit), given = clip(given, path_limit), props = None,
+      reading = false, again = false})
+    if dbus.owns(watcher_name) then
+      dbus.emit(watcher_path, watcher_iface, "StatusNotifierItemRegistered", [dbus.Str(owner .. path)])
+    end
+    publish()
+    request_read(owner, path)
+  end
+end
+
+--- Removes an item, and tells the watcher's users when this shell is the watcher.
+fn drop_item(owner: string, path: string): ()
+  if has_rec(owner, path) then
+    recs = array.filter(recs, fn(r) is_rec(r, owner, path) == false end)
+    wheel = array.filter(wheel, fn(a) str.starts_with(a.slot, owner .. " " .. path .. " ") == false end)
+    if dbus.owns(watcher_name) then
+      dbus.emit(watcher_path, watcher_iface, "StatusNotifierItemUnregistered", [dbus.Str(owner .. path)])
+    end
+    publish()
+  end
+end
+
+--- Asks for the properties of an item. While a read runs, one more is asked for after it.
+fn request_read(owner: string, path: string): ()
+  if has_rec(owner, path) then
+    if reading_now(owner, path) then
+      mark(owner, path, fn(r) {r with again = true} end)
+    else
+      mark(owner, path, fn(r) {r with reading = true, again = false} end)
+      read_item(owner, path, 1)
+    end
+  end
+end
+
+--- Reads all the properties of the item with `Properties.GetAll`.
+fn read_item(owner: string, path: string, attempt: int): ()
+  dbus.call({bus = dbus.Session, service = owner, path = path, interface = props_iface}, "GetAll",
+    [dbus.Str(item_iface)], fn(res) answered_read(owner, path, attempt, res) end)
+end
+
+fn answered_read(owner: string, path: string, attempt: int, res: Result[[dbus.Value], dbus.Error]): ()
+  match res
+    Ok(values) => finished(owner, path, Some(props_of(first_value(values))))
+    Err(e) => if attempt < tries then
+        time.after(retry_delay, fn() read_item(owner, path, attempt + 1) end)
+      elseif gone(e.name) then
+        drop_item(owner, path)
+      else
+        finished(owner, path, current_props(owner, path))
+      end
+  end
+end
+
+--- The errors that say that the owner of an item is gone: its item is taken away. Any other error keeps what it showed.
+fn gone(name: string): bool
+  name == "org.freedesktop.DBus.Error.ServiceUnknown" or name == "org.freedesktop.DBus.Error.NameHasNoOwner"
+    or name == "org.freedesktop.DBus.Error.Disconnected"
+end
+
+--- The properties that an item shows now, `None` while it has shown none.
+fn current_props(owner: string, path: string): Option[Props]
+  match array.find(recs, fn(r) is_rec(r, owner, path) end)
+    Some(r) => r.props
+    None => None
+  end
+end
+
+--- A read has ended with `props`: the item is listed while they are there. A read asked for meanwhile runs now.
+fn finished(owner: string, path: string, props: Option[Props]): ()
+  let again = array.any(recs, fn(r) is_rec(r, owner, path) and r.again end)
+  mark(owner, path, fn(r) {r with props = props, reading = false, again = false} end)
+  if again then request_read(owner, path) end
+end
+
+--- The properties of an item from its `GetAll` dictionary. A property that is missing or of another type is empty.
+fn props_of(d: dbus.Value): Props
+  let pic = pixmap_of(dbus.get(d, "IconPixmap"))
+  let attention_pic = pixmap_of(dbus.get(d, "AttentionIconPixmap"))
+  let status = status_of(dbus.get(d, "Status"))
+  let text = tooltip_fields(d)
+  {app = text_of(dbus.get(d, "Id"), app_limit), title = text_of(dbus.get(d, "Title"), app_limit),
+   tooltip_title = clip(field_text(text, 2), title_limit),
+   tooltip_text = markup.plain(clip(field_text(text, 3), tooltip_text_limit)),
+   status = status, icon = text_of(dbus.get(d, "IconName"), path_limit),
+   attention = text_of(dbus.get(d, "AttentionIconName"), path_limit),
+   icon_dir = text_of(dbus.get(d, "IconThemePath"), path_limit), picture = pic,
+   attention_picture = attention_pic, menu = text_of(dbus.get(d, "Menu"), path_limit),
+   only_menu = option.unwrap_or(option.and_then(dbus.get(d, "ItemIsMenu"), fn(x) dbus.as_bool(x) end), false)}
+end
+
+--- The status of the `Status` property: `Passive`, `NeedsAttention` or anything else as `Active`.
+fn status_of(v: Option[dbus.Value]): Status
+  let s = option.unwrap_or(option.and_then(v, fn(x) dbus.as_string(x) end), "")
+  if s == "Passive" then Passive
+  elseif s == "NeedsAttention" then Attention
+  else Active end
+end
+
+--- The fields of the `ToolTip` struct: the icon name, the pixmaps, the title and the text.
+fn tooltip_fields(d: dbus.Value): [dbus.Value]
+  option.unwrap_or(option.and_then(dbus.get(d, "ToolTip"), fn(t) dbus.as_fields(t) end), [])
+end
+
+fn field_text(fields: [dbus.Value], i: int): string
+  match array.get(fields, i)
+    Some(v) => option.unwrap_or(dbus.as_string(v), "")
+    None => ""
+  end
+end
+
+--- The text of a property, or "" when it is missing or not a text. A string is cut to `n` characters.
+fn text_of(v: Option[dbus.Value], n: int): string
+  match option.and_then(v, fn(x) dbus.as_string(x) end)
+    Some(s) => clip(s, n)
+    None => ""
+  end
+end
+
+--- The pixels of a property `a(iiay)`: the smallest pixmap with both sides at least 48 px, else the largest one.
+fn pixmap_of(v: Option[dbus.Value]): Option[Bytes]
+  match option.and_then(v, fn(x) dbus.as_list(x, pixmap_entry) end)
+    Some(entries) => choose(entries)
+    None => None
+  end
+end
+
+fn pixmap_entry(v: dbus.Value): Option[Pixmap]
+  match dbus.as_fields(v)
+    Some(f) => if len(f) == 3 then pixmap_fields(f) else None end
+    None => None
+  end
+end
+
+fn pixmap_fields(f: [dbus.Value]): Option[Pixmap]
+  option.and_then(dbus.as_int(f[0]), fn(w) option.and_then(dbus.as_int(f[1]), fn(h) option.map(dbus.as_bytes(f[2]),
+    fn(d) {w = w, h = h, data = d} end) end) end)
+end
+
+fn choose(entries: [Pixmap]): Option[Bytes]
+  let big = array.filter(entries, fn(p) p.w >= min_side and p.h >= min_side end)
+  if len(big) > 0 then to_bytes(pick(big, true)) else to_bytes(pick(entries, false)) end
+end
+
+--- The smallest (`small`) or the largest pixmap of a list.
+fn pick(xs: [Pixmap], small: bool): Option[Pixmap]
+  var best: Option[Pixmap] = None
+  for p in xs do
+    best = better(best, p, small)
+  end
+  best
+end
+
+fn better(best: Option[Pixmap], p: Pixmap, small: bool): Option[Pixmap]
+  match best
+    None => Some(p)
+    Some(b) => if (small and p.w * p.h < b.w * b.h) or (small == false and p.w * p.h > b.w * b.h) then Some(p)
+      else best end
+  end
+end
+
+--- The pixels of a pixmap as a picture of `pixel_side` (ARGB32, stride 4 * width).
+fn to_bytes(p: Option[Pixmap]): Option[Bytes]
+  option.map(p, fn(x) icons.pixels(x.data, x.w, x.h, 4 * x.w, icons.Argb, pixel_side) end)
+end
+
+--- A click: the activation token first (when the compositor gives one, it is handed over without waiting), then the
+--- call. A `fallback` call that is answered with `UnknownMethod` opens the menu instead.
+fn click(owner: string, path: string, method: string, fallback: bool): ()
+  shell.activation_token(fn(token)
+    provide(owner, path, token)
+    call_item(owner, path, method, [dbus.Int32(0), dbus.Int32(0)], fn(res) click_answer(owner, path, fallback, res) end)
+  end)
+end
+
+fn click_answer(owner: string, path: string, fallback: bool, res: Result[[dbus.Value], dbus.Error]): ()
+  match res
+    Ok(v) => ()
+    Err(e) => if fallback and e.name == unknown_method then
+        call_item(owner, path, "ContextMenu", [dbus.Int32(0), dbus.Int32(0)], fn(r) () end)
+      end
+  end
+end
+
+fn provide(owner: string, path: string, token: Option[string]): ()
+  match token
+    Some(t) => call_item(owner, path, "ProvideXdgActivationToken", [dbus.Str(t)], fn(r) () end)
+    None => ()
+  end
+end
+
+--- The wheel: the notches are counted now, and sent after the token (a wheel has none, so only the call goes out).
+fn scroll_rec(owner: string, path: string, id: string, dx_px: float, dy_px: float): ()
+  let vertical = notches(id .. " v", dy_px)
+  let horizontal = notches(id .. " h", dx_px)
+  if vertical != 0 or horizontal != 0 then
+    shell.activation_token(fn(token)
+      provide(owner, path, token)
+      if vertical != 0 then scroll_call(owner, path, vertical, "vertical") end
+      if horizontal != 0 then scroll_call(owner, path, horizontal, "horizontal") end
+    end)
+  end
+end
+
+fn scroll_call(owner: string, path: string, notch_count: int, orientation: string): ()
+  call_item(owner, path, "Scroll", [dbus.Int32(0 - notch_units * notch_count), dbus.Str(orientation)], fn(r) () end)
+end
+
+--- The whole notches in `amount` px plus what was kept for `slot`; what is left over is kept again.
+fn notches(slot: string, amount: float): int
+  let total = acc_of(slot) + amount
+  let n = int(total / notch)
+  wheel = append(array.filter(wheel, fn(a) a.slot != slot end), {slot = slot, amount = total - float(n) * notch})
+  n
+end
+
+fn acc_of(slot: string): float
+  match array.find(wheel, fn(a) a.slot == slot end)
+    Some(a) => a.amount
+    None => 0.0
+  end
+end
+
+fn call_item(owner: string, path: string, method: string, args: [dbus.Value],
+    cb: fn(Result[[dbus.Value], dbus.Error]) -> ()): ()
+  dbus.call({bus = dbus.Session, service = owner, path = path, interface = item_iface}, method, args, cb)
+end
+
+fn only_menu(r: Rec): bool
+  match r.props
+    Some(p) => p.only_menu
+    None => false
+  end
+end
+
+fn item_of(r: Rec, p: Props): Item
+  let attention = is_attention(p.status)
+  {id = r.owner .. " " .. r.path, app = p.app, title = p.title, tooltip_title = p.tooltip_title,
+   tooltip_text = p.tooltip_text, status = p.status,
+   icon = shown_icon(p, attention),
+   icon_dir = p.icon_dir,
+   picture = if attention and option.is_some(p.attention_picture) then p.attention_picture else p.picture end,
+   menu = p.menu, only_menu = p.only_menu}
+end
+
+--- The icon of an item: with `Attention`, its attention name, or none when only its attention picture is there (so that
+--- a program that shows the file first shows the picture); else its normal name.
+fn shown_icon(p: Props, attention: bool): string
+  if attention and p.attention != "" then p.attention
+  elseif attention and option.is_some(p.attention_picture) then ""
+  else p.icon end
+end
+
+fn is_attention(s: Status): bool
+  match s
+    Attention => true
+    other => false
+  end
+end
+
+--- Reads the list of the other watcher (a host reads it at start and at each of its signals). It may be this shell.
+fn read_other_list(): ()
+  dbus.call(bus_target(watcher_name, watcher_path, props_iface), "Get",
+    [dbus.Str(watcher_iface), dbus.Str("RegisteredStatusNotifierItems")], fn(res) answered_list(res) end)
+end
+
+fn answered_list(res: Result[[dbus.Value], dbus.Error]): ()
+  match res
+    Ok(values) => if dbus.owns(watcher_name) == false then
+        for s in list_strings(values) do register_service("", s) end
+      end
+    Err(e) => ()
+  end
+end
+
+fn list_strings(values: [dbus.Value]): [string]
+  option.unwrap_or(option.and_then(array.first(values), fn(v) dbus.as_list(v, fn(x) dbus.as_string(x) end) end), [])
+end
+
+--- The other watcher's signals: the list is read again, and a removed item goes.
+fn on_watcher_signal(sig: dbus.Signal): ()
+  -- The signals of this shell's own watcher come back to it: they change nothing here.
+  if dbus.owns(watcher_name) == false then
+    if sig.name == "StatusNotifierItemUnregistered" then unregister_text(arg_string(sig.args, 0)) end
+    read_other_list()
+  end
+end
+
+fn unregister_text(s: string): ()
+  for r in recs do
+    if r.given == s or (r.owner .. r.path) == s then drop_item(r.owner, r.path) end
+  end
+end
+
+--- A bus name that leaves takes its items with it (the unique name is in the signal, not in `dbus.names`).
+fn on_name_changed(sig: dbus.Signal): ()
+  if arg_string(sig.args, 2) == "" then
+    let gone = arg_string(sig.args, 0)
+    for r in recs do
+      if r.owner == gone then drop_item(r.owner, r.path) end
+    end
+  end
+end
+
+--- Takes in the well-known names of the session bus that are items (`org.kde.StatusNotifierItem-*`). It runs at the
+--- start with the names that are there, and again at each change of the names: a name that the bus gives later is a
+--- change.
+fn scan(names: [string]): ()
+  for n in names do
+    if str.starts_with(n, item_prefix) then register_service("", n) end
+  end
+end
+
+--- A reload: the reads of the old program are cut off, so none is running; every item is read again.
+fn reread_all(): ()
+  recs = array.map(recs, fn(r) {r with reading = false, again = false} end)
+  for r in recs do
+    request_read(r.owner, r.path)
+  end
+end
+
+fn register_host(): ()
+  dbus.call(bus_target(watcher_name, watcher_path, watcher_iface), "RegisterStatusNotifierHost",
+    [dbus.Str(host_name)], fn(res) () end)
+end
+
+--- Publishes the registered items as the served property and tells the bus.
+fn publish(): ()
+  dbus.set_property(watcher_path, watcher_iface, "RegisteredStatusNotifierItems", dbus.Array("s", registered_strings()))
+end
+
+fn registered_strings(): [dbus.Value]
+  array.map(recs, fn(r) dbus.Str(r.owner .. r.path) end)
+end
+
+fn bus_target(service: string, path: string, interface: string): dbus.Target
+  {bus = dbus.Session, service = service, path = path, interface = interface}
+end
+
+fn find_by_id(id: string): Option[Rec]
+  array.find(recs, fn(r) (r.owner .. " " .. r.path) == id end)
+end
+
+fn has_rec(owner: string, path: string): bool
+  array.any(recs, fn(r) is_rec(r, owner, path) end)
+end
+
+fn reading_now(owner: string, path: string): bool
+  array.any(recs, fn(r) is_rec(r, owner, path) and r.reading end)
+end
+
+fn is_rec(r: Rec, owner: string, path: string): bool
+  r.owner == owner and r.path == path
+end
+
+--- Changes the record of an item, if it is still in the tray.
+fn mark(owner: string, path: string, f: fn(Rec) -> Rec): ()
+  recs = array.map(recs, fn(r) if is_rec(r, owner, path) then f(r) else r end end)
+end
+
+fn first_string(values: [dbus.Value]): Option[string]
+  option.and_then(array.first(values), fn(v) dbus.as_string(v) end)
+end
+
+fn first_value(values: [dbus.Value]): dbus.Value
+  option.unwrap_or(array.first(values), dbus.Struct([]))
+end
+
+fn arg_string(args: [dbus.Value], i: int): string
+  option.unwrap_or(option.and_then(array.get(args, i), fn(v) dbus.as_string(v) end), "")
+end
+
+fn clip(s: string, n: int): string
+  if str.len(s) > n then str.slice(s, 0, n) else s end
+end
