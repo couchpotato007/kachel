@@ -1,9 +1,12 @@
 //! The typed IR: lowering from the checked model (`lower`) and a tree-walking interpreter (`run`).
 
+mod covers;
+pub(crate) mod dbus;
 mod event;
 mod follow;
 mod fs;
 mod hash;
+mod icons;
 mod interp;
 pub use interp::{shorten_overflow, MAX_DEPTH};
 mod json;
@@ -37,9 +40,12 @@ mod verify_tests;
 
 use std::rc::Rc;
 
+pub use dbus::fake::{parse_fake_dbus, resolve_fake_dbus_paths, FakeCover, FakeDbus};
+pub use dbus::real::introspect;
 pub use event::{parse_fake_time, run_program, Clock, DetachedSession, Fake, Runtime, ServiceFakes};
 pub use fs::FakeFs;
 pub use hash::hash_function;
+pub use icons::set_headless as set_icons_headless;
 pub use interp::{
     call_from_compiled, run, Declared, ElementValue, Evaluator, Frame, Panic, Region, Session, SessionState, ROOT_OWNER,
 };
@@ -61,8 +67,8 @@ pub use wgsl::{
 };
 pub use words::install_enum_defs;
 pub use words::{
-    drag_argument, element_or_region, function_of, load_argument, owned_bool, owned_int, owned_record, owned_signal,
-    owned_str, owned_unit, signal_of, text_of, ElementOrRegion,
+    bytes_of, drag_argument, element_or_region, function_of, load_argument, owned_bool, owned_int, owned_record,
+    owned_signal, owned_str, owned_unit, signal_of, text_of, wheel_argument, ElementOrRegion,
 };
 
 use kachel_diag::Span;
@@ -89,6 +95,10 @@ pub struct Program {
     /// The top-level lets that are sources: a global whose initializer is the native read of a zero-argument source
     /// (ADR 0027). Each read of the global is a read of the source, and its initializer never runs.
     pub sources: Vec<(usize, Native)>,
+    /// The files the program was compiled from, with the text each was checked with: the path on disk and the text (the
+    /// standard files, which have no path, are left out). A watch that starts after the compile asks for a reload when
+    /// one of them differs or is gone (#265).
+    pub compiled_files: Vec<(std::path::PathBuf, String)>,
     /// The compiled shader files of the program, by the path as written in `Shader(PATH)` (M7, ADR 0079). They are the
     /// files that were checked: a run draws them and reads no file of its own.
     pub shaders: std::collections::BTreeMap<(String, kachel_shader::Use), std::sync::Arc<kachel_shader::Compiled>>,

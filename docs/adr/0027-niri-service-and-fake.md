@@ -35,7 +35,8 @@ service layer must take the real backend (#27) and later services in the same wa
    one that names an unknown workspace or window (niri-ipc panics on those), keyboard layouts, and screencasts.
 7. **`--fake-log FILE`** (`run` and `render`, needs `--fake niri`, else E0010) appends one JSON line per action, in niri's
    `Action` JSON, for example `{"FocusWorkspace":{"reference":{"Id":3}}}`. Every action is logged, including those that
-   report nothing.
+   report nothing. Each answer of an activation token (ADR 0103) is logged too, as `{"ActivationToken":{"token":"..."}}`
+   (`null` for none), in the order of the answers, next to the actions.
 8. **`--advance MS`** (`render`). The clock ends at its start plus MS (the start of the `time` fake, or 0 without one), and
    the render runs the loop until nothing is pending before the snapshot. The tree is built first, so a scripted event
    updates the bindings through `Tree::settle`. `kachel run` has no `--advance`.

@@ -18,18 +18,23 @@ b1_open: inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/1/0/0
 b1_open_tree: inspect --socket {socket} --json tree
 b1_outside: inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/1/1
 b1_dismissed: inspect --socket {socket} --json tree
+# A right press outside dismisses it too (ADR 0109).
+b1_open_r: inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/1/0/0
+b1_right: inspect --socket {socket} pointer surface=bar-HEADLESS-1 node=0/0/1/1 action=down button=right
+b1_right_up: inspect --socket {socket} pointer surface=bar-HEADLESS-1 action=up button=right
+b1_right_tree: inspect --socket {socket} --json tree
 # The next click, with nothing open, runs `tap`.
 b1_tap: inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/1/1
 b1_tapped: inspect --socket {socket} --json tree
 # Band 2: nested popups. A click inside the outer popup on the inner text opens the inner one.
 b2_open: inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/2/0/0
-b2_inner: inspect --socket {socket} click surface=popup-4 node=0/0/0
+b2_inner: inspect --socket {socket} click surface=popup-5 node=0/0/0
 b2_inner_tree: inspect --socket {socket} --json tree
 # A click on the outer popup's box, outside the inner popup, dismisses the inner one only.
-b2_box: inspect --socket {socket} click surface=popup-4 node=0/0
+b2_box: inspect --socket {socket} click surface=popup-5 node=0/0
 b2_box_tree: inspect --socket {socket} --json tree
 # The inner one opens again, and a click on the bar dismisses both, inner first.
-b2_inner_again: inspect --socket {socket} click surface=popup-4 node=0/0/0
+b2_inner_again: inspect --socket {socket} click surface=popup-5 node=0/0/0
 b2_bar: inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/2/1
 b2_done: inspect --socket {socket} --json tree
 # Band 3: a tooltip does not grab: a click on `tap2` runs and the tooltip stays open.

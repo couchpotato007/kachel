@@ -1,1 +1,1 @@
-run --fake dbus=fake.json main.kl
+run --fake pipewire=fake.json main.kl

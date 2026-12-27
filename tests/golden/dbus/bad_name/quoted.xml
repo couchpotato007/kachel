@@ -1,0 +1,5 @@
+<node>
+  <interface name="org.example.Quoted">
+    <method name="Say&quot;Hi"/>
+  </interface>
+</node>

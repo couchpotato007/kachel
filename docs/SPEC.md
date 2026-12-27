@@ -415,6 +415,13 @@ end
 - **No effect system.** A binding or `derived` value that writes `state` or calls an action panics with `E0510`, with
   the location of the write and of the binding.
 - A value glides to each new value with `~` (section 10.7).
+- A call of a function that returns an `Element`, written as a child, is a region (ADR 0108): its arguments that are
+  not elements and not function literals are compared, and the call is made again only when one of them changed; the
+  instances and state in it stay otherwise. A call with no argument to compare, or only literals, is made once.
+- The body of a component that is an `if`, a `match` or such a call is a region, and so is the last expression of each
+  of its branches, so a nested `if` follows too (ADR 0108).
+- What is still made once: an element bound with `let` (ADR 0108); a `let` binds its value when the component is made,
+  so the `if` reads the prop itself; and a plain function reads its state only through its arguments.
 
 ### 10.3 Units and colors
 `px` (`Length`), `ms` and `s` (`Duration`) and `#rrggbb[aa]` (`Color`) are literals of distinct types; `8px + 200ms`
@@ -450,7 +457,8 @@ ADR 0076, 0077 and 0078. It replaces the style utilities, the motion package and
 (#141) removes from the code.
 
 - **Properties.** Layout, text and behaviour are named properties, in any order. Every element takes `on_click`, `on_hover`,
-  `on_drag` (ADR 0096), `on_key`, `on_load` (its pictures can be shown, or not; ADR 0091), `id`, `focusable` (ADR 0101), the modifiers, `paint`, `radius`, `opacity`, `translate_x`, `translate_y`, `scale`, sizes, spacing and the text
+  `on_drag` (ADR 0096), `on_key`, `on_right_click` and `on_middle_click` (the elements that take `on_click`, ADR 0109),
+  `on_wheel` (every element but `Scroll` and `TextField`, ADR 0109), `on_load` (its pictures can be shown, or not; ADR 0091), `id`, `focusable` (ADR 0101), the modifiers, `paint`, `radius`, `opacity`, `translate_x`, `translate_y`, `scale`, sizes, spacing and the text
   values. `Row`, `Column` and `Box` are flex containers; a child of a `Box` can be placed with `place`, `x` and `y`.
 - **Paint.** `paint: [Paint]` is painted from the first entry to the last, inside the element's box with its `radius`; a shadow
   is painted outside it. Paints take no room in the layout.
@@ -561,14 +569,25 @@ ADR 0099 to 0101, with the details in each; spec issue #246.
 ### 10.13 D-Bus and the services on it (normative for M13)
 ADR 0102 to 0106, with the details in each; spec issue #259.
 
-- **D-Bus (ADR 0102).** `kachel/dbus` calls methods, reads properties and signals as sources, owns names, answers methods and sends signals.
-  A command makes a `.kl` file from introspection XML. A served method returns its answer. Open types are the enum `dbus.Value`. The system
-  bus is for clients only. A taken name is waited for, not taken away.
+- **D-Bus (ADR 0102).** `kachel/dbus` calls methods, reads properties and signals as sources, owns names, answers
+  methods and sends signals. A command makes a `.kl` file from introspection XML. A served method returns its answer.
+  Open types are the enum `dbus.Value`. The system bus is for clients only. A taken name is waited for, not taken away.
+  Built in #262: the calls with their values, errors and time limits, `--fake dbus` and the real bus (ADR 0102, "Built
+  (#262)"). Built in #263: properties, names and signals as sources and handlers, on the fake and on the real bus (ADR
+  0102, "Built (#263)"). Built in #264: `kachel dbus` makes a checked-in `.kl` package from introspection XML, from a
+  file or from a service (ADR 0102, "Built (#264)"). Built in #265: served objects (`own`, `serve`, `owns`), and `kachel
+  dbus --serve`, which makes the serving side of a package (ADR 0102, "Built (#265)").
 - **Notifications (ADR 0103).** `kachel/notifications` does the protocol, expiry, history and "do not disturb". A click hands an activation
-  token to the program.
+  token to the program; `shell.activation_token` gives that token to a click's handler, and niri 26.04 accepts it (ADR 0103, "The check").
+  Built in #268: pictures from pixels: `icons.pixels` makes the value of a picture from raw pixels (a `Bytes` with its own form),
+  `Image` shows it, and a notification keeps its picture (`image-data`, `image_data`, `icon_data`; ADR 0106, "Built (#268)").
+  Built in #267: `kachel/notifications` serves the interface, keeps the notifications and the history, and sends the signals; its
+  goldens, the tests on a private bus with `notify-send` and the guide `notifications` are in place (ADR 0103, "Built (#267)").
 - **Media (ADR 0104).** `kachel/media` lists the players and names the current one, with values, actions and the cover.
 - **Tray (ADR 0105).** `kachel/tray` gives the items and their menus as data.
-- **Icons (ADR 0106).** `kachel/icons` finds the file of an icon name; `Image` also takes pixels that a service received.
+- **Icons (ADR 0106).** `kachel/icons` finds the file of an icon name by the freedesktop rules, in the theme of the GTK
+  settings; `set_theme` and `find_in` as the guide `icons` says. Built in #266 (ADR 0106, "Built (#266)"). `Image` also
+  takes pixels that a service received: built in #268 (ADR 0106).
 - The services are written in Kachel where possible and contain nothing that is seen (ADR 0089). `examples/bar` shows it.
 - **Acceptance.** Tickets are accepted in the container: by goldens with fakes, against a private bus, and in a niri that runs nested in a
   headless sway. The user checks once, at the end, what needs a real GPU and real programs.

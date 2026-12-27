@@ -1,0 +1,14 @@
+-- A `derived` value cannot call a method: `dbus.call` is refused at run time (E0510). The trace names the function and the
+-- derived value; nothing is sent.
+import "kachel/dbus"
+
+derived peek = peeked()
+
+fn peeked(): int
+  dbus.call({bus = dbus.Session, service = "org.example.A", path = "/a", interface = "org.example.Iface"}, "Echo", [], fn(r) print("answer") end)
+  1
+end
+
+pub fn main()
+  print("{peek}")
+end

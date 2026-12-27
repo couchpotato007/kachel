@@ -32,6 +32,21 @@ fn guarded(name: &str, decode: impl FnOnce() -> Result<Picture, String>) -> Resu
         .map_err(|reason| format!("broken {name} image: {reason}"))
 }
 
+/// The width and the height that the header of a JPEG says, read by the decoder's header pass only: no pixel is made.
+/// None when the header cannot be read (the decoder then judges the file, as `decode_jpeg` does).
+pub(crate) fn jpeg_header_size(bytes: &[u8]) -> Option<(u32, u32)> {
+    catch_unwind(AssertUnwindSafe(|| {
+        let max = usize::from(u16::MAX);
+        let options = DecoderOptions::default().set_max_width(max).set_max_height(max);
+        let mut decoder = zune_jpeg::JpegDecoder::new_with_options(ZCursor::new(bytes), options);
+        decoder.decode_headers().ok()?;
+        let (width, height) = decoder.dimensions()?;
+        Some((u32::try_from(width).ok()?, u32::try_from(height).ok()?))
+    }))
+    .ok()
+    .flatten()
+}
+
 /// Decodes a JPEG: baseline or progressive, color, grey or CMYK, set upright by the orientation in its EXIF data. Small
 /// damage is passed over, as browsers do, but a file that is cut short is broken.
 pub(crate) fn decode_jpeg(bytes: &[u8]) -> Result<Picture, String> {

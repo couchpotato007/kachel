@@ -1,0 +1,3 @@
+two.xml:1:1: error[E0010]: the description has more than one interface; name one with `--interface`. The interfaces found are:
+org.example.First
+org.example.Second

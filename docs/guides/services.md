@@ -56,7 +56,10 @@ Reference: `kachel doc std/re`.
 `Async[a]` is `Pending | Done(a)` (prelude), the value of a slow source (SPEC 9.2). A source is opened once per call
 site and owner; reading it is tracked like a `state` (ADR 0025).
 
-`Time` is a built-in type: UTC milliseconds since the epoch, shown as RFC 3339.
+`Time` is a built-in type: UTC milliseconds since the epoch, shown as RFC 3339. It compares, but has no arithmetic: `time.current()`
+is the time now, in an action or a handler (not in a binding: E0510), `time.between(start, end)` is the `Duration` from one time to
+another (negative when `end` is earlier) and `time.plus(t, d)` the time `d` after `t` (ADR 0107). The two are pure and may be
+used anywhere; an overflow panics (E0501), as an int does.
 
 ```kachel run
 import "std/time"

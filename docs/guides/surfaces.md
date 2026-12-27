@@ -122,6 +122,31 @@ end
 - While a handler is busy, waiting moves are joined into the newest one. Limits and snapping are program code.
 - The inspector drives a drag with `pointer`: `down`, `move`, `up`. `record do=pointer` shows what one step moves.
 
+## Other buttons and the wheel
+
+`on_right_click` and `on_middle_click` are props of the elements that take `on_click`; `on_wheel` is a prop of every element
+except `Scroll` and `TextField` (ADR 0109). A right or middle click is a click of its button: the press and the release must
+be on the same element, and the nearest ancestor with the prop runs. It takes no focus, no pressed look and no drag, and a
+left drag that runs goes on. `on_wheel` gets the way of the wheel in px, `{dx, dy}`, positive towards the end. A `Scroll`
+on the way up takes the wheel while it can move; otherwise the nearest element with `on_wheel` gets it.
+
+```kachel check
+component Volume()
+  state level = 50
+  Box {
+    id = "volume", width = 120px, height = 20px,
+    on_wheel = fn(w)
+      if w.dy < 0px then level = level + 5 else level = level - 5 end
+    end,
+    on_right_click = fn() level = 50 end,
+    Text { text = "volume {level}" },
+  }
+end
+```
+
+- While a handler is busy, the waiting wheels of one element are added up into one, as the moves of a drag are joined.
+- The inspector sends them with `pointer button=right|middle` and `click button=right`, and `scroll` sends a wheel.
+
 ## While a handler is busy
 
 - Handlers run one at a time, in the order of the events.
@@ -173,7 +198,7 @@ end
 ## Focus
 
 Tab and Shift+Tab move the focus from one element to the next or the previous one of the surface, in the order of the tree,
-and wrap around. They stop at every element with `on_click` and at every `TextField`; `focusable = false` takes one out, and
+and wrap around. When the focused element is gone, they go on from its place. They stop at every element with `on_click` and at every `TextField`; `focusable = false` takes one out, and
 `focusable = true` puts one without `on_click` in. A key goes to the `on_key` handlers first. When none takes it, Tab moves the focus, and Enter or
 Space clicks the focused element when it has `on_click`. The block `focused = { ... }` gives the look while the focus is shown: it is shown
 after Tab, Enter or Space, and a press with the pointer hides it.
@@ -391,8 +416,8 @@ and removing it closes it. A `Panel` takes no room in its parent's flow, like a 
 - Headless the panel is placed by the rules of `position` and `margin` in the part of its output that the bars leave free
   (a bar's height at its edge, and the zone of a panel at a centred edge or side, ADR 0073 "Changed in #181"); on Wayland
   the compositor places the layer surface with the same anchors and the same free area. A changed position, size,
-  margin, zone or keyboard mode moves the panel in place on Wayland and is drawn again headless (its surface is closed
-  and opened again there).
+  margin, zone or keyboard mode moves the panel in place on Wayland, and headless too: it keeps its surface name, its hover
+  and its drag (#269).
 - Keyboard: the mode is set on the layer surface. Keys reach a panel on Wayland once the keyboard focus is delivered (#116);
   headless, `kachel inspect key` sends them as for a bar. On Wayland the keyboard enter and leave tell the shell which
   surface has the focus (#125), which is how `on_dismiss` sees a focus loss.
@@ -514,3 +539,31 @@ reference; `kachel check examples/xp` is clean.
 The paper shell `examples/paper` (a strip of paper per output, a calendar and a window list as notes) is the reference for
 shaders written in Kachel: the notes are popups whose effect has a `margin`, unfold with `starting` and tear with `exiting`.
 Reference: `kachel doc kachel/shell`.
+
+## What follows its state
+
+A component is an element with its own `state`. What it shows follows what it reads, and so does control flow that is
+written where an element is (ADR 0108):
+
+- An `if` or `match` child is a region: the branch taken follows the values it reads.
+- A call of a function that returns an element is a region as well, as a child or as the body of a component. It is made
+  again when one of its arguments changes; the arguments that are elements or function literals are not compared. The
+  components in it keep their state while their arguments are equal.
+- The body of a component that is an `if` or `match` is a region, and so is the last expression of each of its branches.
+- Still made once: an element bound with `let`, and a plain `let` of a prop or of state: its value is read when the
+  component is made. Read the prop in the `if` instead, as in the example, or bind a `derived` value, which follows
+  what it reads.
+
+```lua
+fn face(i: Item): Element
+  Text { text = "face {i.title}" }
+end
+
+component Badge({n}: {n: Item})
+  if n.title == "old" then Text { text = "old" } else Text { text = "new" } end
+end
+
+component Bar()
+  Row { face(one), Badge { n = one } }
+end
+```

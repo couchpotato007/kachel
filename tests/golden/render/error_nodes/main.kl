@@ -1,7 +1,7 @@
 -- Errors inside components: a runtime panic in a component becomes an Error node in its place, and the siblings still lay
--- out. Each section is one placed child of the root. Four kinds of panic: a division by zero, a duplicate key of a `for`,
--- `time.after` called in a binding, and a state written in a binding.
-
+-- out. Each section is one placed child of the root. Five kinds of panic: a division by zero, a duplicate key of a `for`,
+-- `time.after` called in a binding, a state written in a binding, and `shell.activation_token` called in a binding.
+import "kachel/shell"
 import "std/time"
 
 -- A division by zero in a Text: the Text becomes an Error node, and the Texts beside it are drawn.
@@ -46,10 +46,21 @@ pub component Main()
     },
     Row { id = "dup", place = TopLeft, x = 0px, y = 40px, Dup {} },
     Row { id = "timed", place = TopLeft, x = 200px, y = 100px, Timed {} },
+    Row { id = "asks", place = TopLeft, x = 200px, y = 170px, Asks {} },
     Row { id = "writes", place = TopLeft, x = 0px, y = 150px, gap = 8px,
       Text { text = "before" },
       Writes {},
       Text { text = "after" },
     },
   }
+end
+
+-- `shell.activation_token` called inside a function that a binding uses.
+fn asks(): string
+  shell.activation_token(fn(t) () end)
+  "y"
+end
+
+component Asks()
+  Text { text = asks() }
 end

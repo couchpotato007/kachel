@@ -544,6 +544,10 @@ impl<'a> Evaluator for JitEvaluator<'a> {
         Ok(Owned::new(result, kachel_rt::type_info(&entry.ret)))
     }
 
+    fn flush_output(&mut self) {
+        let _ = self.ctx.out.flush();
+    }
+
     fn function_of(&self, f: &Owned) -> Option<FnId> {
         if !matches!(f.info().ty(), Ty::Fn(..)) {
             return None;
@@ -659,6 +663,7 @@ mod tests {
             tests: Vec::new(),
             components: Vec::new(),
             sources: Vec::new(),
+            compiled_files: Vec::new(),
             shaders: Default::default(),
             images: Default::default(),
             root_dir: Default::default(),
@@ -1064,6 +1069,7 @@ mod tests {
             tests: Vec::new(),
             components: Vec::new(),
             sources: Vec::new(),
+            compiled_files: Vec::new(),
             shaders: Default::default(),
             images: Default::default(),
             root_dir: Default::default(),
@@ -1465,6 +1471,7 @@ mod tests {
             tests: Vec::new(),
             components: Vec::new(),
             sources: Vec::new(),
+            compiled_files: Vec::new(),
             shaders: Default::default(),
             images: Default::default(),
             root_dir: Default::default(),
@@ -1906,6 +1913,7 @@ mod tests {
             tests: Vec::new(),
             components: Vec::new(),
             sources: Vec::new(),
+            compiled_files: Vec::new(),
             shaders: Default::default(),
             images: Default::default(),
             root_dir: Default::default(),
@@ -2216,6 +2224,7 @@ mod tests {
             tests: Vec::new(),
             components: Vec::new(),
             sources: Vec::new(),
+            compiled_files: Vec::new(),
             shaders: Default::default(),
             images: Default::default(),
             root_dir: Default::default(),

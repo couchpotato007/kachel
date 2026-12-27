@@ -1,6 +1,6 @@
 # Status
 
-Last update: 2026-12-26
+Last update: 2026-12-27
 
 ## Where we are
 M1 to M6 are done and merged into `main` (M6 "Look and motion", #130, PR #148). The test overhaul (#150, tickets
@@ -229,8 +229,64 @@ shell" is now M15 (SPEC 13). Decisions: D-Bus as client and server in the langua
 the tray with menus (ADR 0105), icon names and pictures from pixels (ADR 0106), and a wider line for what is built in (ADR 0089 "Amended for
 M13"). The "Details" of ADR 0102 to 0106 are proposed by Claude, for review. The tickets are accepted in the container, without the user's
 machine; the user checks once at the end. Tried on 2026-12-26: niri 26.04 runs in the container, nested in a headless sway with Mesa's
-software EGL, and answers `niri msg` and `grim`; Kachel, input and other programs in it are not tried yet. Tickets #260-#275
-(M13-01 to M13-16, milestone M13, native "blocked by" dependencies), integration branch `m13-d-bus`, strictly one after another. Next: #260.
+software EGL, and answers `niri msg` and `grim`. Since #260 the bar, clicks and keys run in it too; other programs are not tried yet. Tickets #260-#275
+(M13-01 to M13-16, milestone M13, native "blocked by" dependencies), integration branch `m13-d-bus`, strictly one after another. #260 done:
+niri runs nested in a headless sway with its own bus, started by `scripts/nested-niri.sh` (ADR 0032 "The nested niri (#260)", proposed by
+Claude). Tests `tests/nested_niri.rs` (the bar, click, keys, workspaces, screenshot, the end of the setup, a command, a broken configuration, the directory length), about 10 s.
+The fix of a lost letter in a window, panel or popup: the answer of a field takes the text of its bar's newest tree (ADR
+0101, point 5; #260).
+#261 done: `shell.activation_token(f)` gives a click's handler an `xdg_activation_v1` token, which niri 26.04 accepts from a bar
+(ADR 0103, point 5 and "Details"; `tests/nested_niri.rs`).
+#262 built (calls of `kachel/dbus` on the session and system buses, the values, errors and limits, `--fake dbus` and `--real dbus`;
+ADR 0102, "Built (#262)"; `tests/dbus.rs` on a private bus; guide `dbus`).
+#263 done (properties, names and signals as sources and handlers, on the fake and on the real bus: the protocol in
+`dbus/follow.rs`, the I/O in `dbus/real.rs`; a run hands on its output before it waits; ADR 0102, "Built (#263)"; `tests/dbus.rs`
+on a private bus; guide `dbus`).
+#264 built (`kachel dbus`: a checked-in package from introspection XML, a file or a service; codes E0044 and E0045; the goldens
+`tests/golden/dbus/`, `run/dbus_generated` with MPRIS, notifications, StatusNotifierItem and dbusmenu; ADR 0102, "Built (#264)").
+#265 done (served objects: `own`, `serve`, `owns`, and `kachel dbus --serve` for the serving side of a package; replies
+and signals go out in order; the goldens `tests/golden/dbus/serve_*`, `tests/dbus.rs`, `tests/dbus_generated.rs`; ADR
+0102, "Built (#265)"; guide `dbus`, "Serving").
+#266 built (`kachel/icons`: `find`, `find_in`, `theme` and `set_theme`; the freedesktop lookup is native in
+`kachel-ir/src/icons.rs`; the theme of `gtk-4.0/settings.ini` is read with `fs.watch`; `KACHEL_ICON_DIRS` for headless
+runs; the goldens `inspect/icons` and `inspect/icons_set_theme_binding`; the guide `icons`; ADR 0106, "Built (#266)",
+measured there). Open: pixels as `Image` input (ADR 0106, decision 4).
+#267 built (`kachel/notifications`: the service of `org.freedesktop.Notifications` in Kachel, the history, expiry, hold, do not
+disturb, the rules and the signals; goldens `run/notifications_*`; `tests/notifications.rs` on a private bus with `notify-send`;
+guide `notifications`; ADR 0103, "Built (#267)"; ADR 0107: `time.current`, `time.between` and `time.plus`). Pictures from pixels are built in
+#268 (ADR 0106, "Built (#268)").
+#276 built (a call that returns an element, and a component body that is an `if`, a `match` or such a call, follow their
+state; a `return` in a branch gives the branch's element; golden `inspect/live_calls`; ADR 0108; guide `surfaces`, "What
+follows its state").
+#269 built (`examples/bar/toasts.kl`: the toasts of the sample bar on the focused output; headless panels are resized in place;
+golden `inspect/bar_toasts`, nested niri `the_sample_bar_shows_toasts_on_a_nested_niri`; ADR 0103, "Built (#269)").
+#270 built (`examples/bar/history.kl`: the bell with its dot, the history panel, "do not disturb"; `notifications.waiting`; after a
+focused node left, Tab goes on from its place, ADR 0101; golden `inspect/bar_history`; the same nested niri test clicks the bell, the
+switch and a waiting entry; ADR 0103, "Built (#270)").
+#271 built (the tray: `kachel/tray` with the items and the clicks, ADR 0105 "Built (#271)", guide `tray`; `on_right_click`,
+`on_middle_click` and `on_wheel` as props (ADR 0109); `examples/bar/tray.kl` in the sample bar with the attention dot and the
+tooltip; golden `inspect/bar_tray`; `fake.log match=TEXT`; nested niri `the_sample_bar_shows_the_tray_on_a_nested_niri`).
+#272 built (the menus of the tray: `kachel/tray` reads `com.canonical.dbusmenu` (ADR 0105, "Built (#272)"), `icons.png`
+makes a picture of a PNG file, the sample bar draws the menus in `examples/bar/menu.kl` (ADR 0105, Part C);
+guide `tray`, "The sample bar"; golden `inspect/bar_tray_menu`; nested niri `a_tray_menu_is_used_on_a_nested_niri`).
+#273 built (the media players: `kachel/media` lists the MPRIS players with their tracks, places and actions, ADR 0104
+"Built (#273)", guide `media`; `examples/bar/media.kl` in the sample bar with the card, a progress line that is dragged
+to seek, and drawn symbols; golden `run/media_players`, `inspect/media_position`, `inspect/media_idle`,
+`inspect/bar_media`; `tests/media.rs`; nested niri `the_sample_bar_shows_media_on_a_nested_niri`). A plain click on the
+progress line seeks nowhere: a gap for #275.
+#274 built (the covers of the media players: `crates/kachel-cover` loads `https` pictures into a cache, ADR 0104 "Built
+(#274)"; `cover(id)` in `kachel/media`; the card of the sample bar shows the cover at its left; warning W0024; guide
+`media`, "The covers"; golden `run/media_players`, `inspect/bar_media`, `explain/w0024`; `crates/kachel-cover/tests/load.rs`).
+#275: reviewed (the spec #259, ADR 0102 to 0106, each "Checked in #275" where something was decided) and measured (ADR 0102
+"Measured in #275"): the binary grows by 5.6 MB to 40.7 MB; the bar at rest needs 140 MB instead of 104 MB and a usual reload 157 ms
+instead of 76 ms, because the bar and its packages hold more Kachel code; CPU at rest stays about 0 %. The goal of ADR 0035 (a reload
+under 100 ms) is missed. Fixed: at most 1000 open calls per bus, the icon answers are emptied at 4096, a received descriptor is
+`Fd(0)`, a `%` escape with a sign, a drag on the progress line that outlives its track, a panic of `kachel dbus` on a control character
+in an argument name; the fake bus answers `Get` and `GetAll` from the declared properties. Known gaps, for later tickets: a plain click
+on the progress line of the media card does not seek, a menu of more than 18 rows does not follow the keys, `dbus.on_signal` has no end,
+50 new icon names take 6 to 7 ms in a test build (goal 5 ms).
+M13 is built, reviewed and measured; the user's acceptance on niri is open. Next: #277 (start on the interpreter and change to the JIT in
+the background, so that the first picture comes early).
 
 ## M1 and M2 done
 M2 "First bar" (spec issue #16, tickets #17–#32) is done and merged into `main` (PR #33, integration branch `m2-first-bar`;

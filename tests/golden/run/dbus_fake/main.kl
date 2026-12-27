@@ -1,0 +1,85 @@
+-- `kachel/dbus` with the fake of `--fake dbus=FILE` (ADR 0102, #262, part B2). Every kind of value comes back as an
+-- answer and goes out as an argument. Bytes goes through a function, a record, an array and a match. A service error is
+-- named with and without its message. A hanging service ends at its limit under fake time, and its late answer calls
+-- nothing. Two answers come in the other order of their calls. The names that are not on the file are named by the
+-- error.
+import "kachel/dbus"
+import "std/time"
+
+fn show(label: string, result: Result[[dbus.Value], dbus.Error])
+  match result
+    Ok(values) => show_values(label, values, 0)
+    Err(error) => print("{label} {error.name}: {error.message}")
+  end
+end
+
+fn show_values(label: string, values: [dbus.Value], i: int)
+  if i < len(values) then
+    print("{label} {i + 1}: {values[i]}")
+    show_values(label, values, i + 1)
+  end
+end
+
+fn length_of(b: Bytes): int
+  dbus.bytes_len(b)
+end
+
+-- Bytes held by a record, an array and a `match` on a value; and a call that sends them on.
+fn use_bytes(b: Bytes, target: dbus.Target)
+  let holder = {payload = b, count = 2}
+  let pair = [b, b]
+  print("record {length_of(holder.payload)} count {holder.count} array {len(pair)} {dbus.bytes_len(pair[1])}")
+  match dbus.Bytes(b)
+    dbus.Bytes(inner) => print("match {dbus.bytes_len(inner)}")
+    other => print("match other")
+  end
+  dbus.call(target, "Kinds", [dbus.Bytes(b)], fn(r) show("bytes argument", r) end)
+end
+
+fn bytes_answer(target: dbus.Target, result: Result[[dbus.Value], dbus.Error])
+  match result
+    Ok(values) => match dbus.as_bytes(values[0])
+      Some(b) => use_bytes(b, target)
+      None => print("no bytes")
+    end
+    Err(error) => print("bytes {error.name}")
+  end
+end
+
+pub fn main()
+  let target = {bus = dbus.Session, service = "org.example.A", path = "/org/example/A", interface = "org.example.Iface"}
+  -- Every kind as an answer, and the empty containers keep their signatures.
+  dbus.call(target, "Kinds", [], fn(r) show("kinds", r) end)
+  dbus.call(target, "Empty", [], fn(r) show("empty", r) end)
+  dbus.call(target, "Nothing", [], fn(r) show("nothing", r) end)
+  -- Every kind as an argument (a descriptor cannot be sent, see run/dbus).
+  let song = dbus.Dict("s", "v", [(dbus.Str("k"), dbus.Variant(dbus.Int32(1)))])
+  let every = [dbus.Bool(true), dbus.Byte(1), dbus.Int16(-1), dbus.UInt16(2), dbus.Int32(3), dbus.UInt32(4),
+    dbus.Int64(5), dbus.UInt64(6), dbus.Double(0.5), dbus.Str("s"), dbus.Path("/p"), dbus.Signature("g"),
+    dbus.Array("s", [dbus.Str("a")]), dbus.Dict("s", "v", [(dbus.Str("k"), dbus.Variant(dbus.Int32(1)))]),
+    dbus.Struct([dbus.Int32(1)]), dbus.Variant(dbus.Int32(2))]
+  dbus.call(target, "Kinds", every, fn(r) show("arguments", r) end)
+  dbus.call(target, "Bytes", [], fn(r) bytes_answer(target, r) end)
+  -- Service errors: with a message, and without one.
+  dbus.call(target, "Fail", [], fn(r) show("fail", r) end)
+  dbus.call(target, "Bare", [], fn(r) show("bare", r) end)
+  -- Under fake time: a hang ends at its limit (2 s); the late answer of `Late` (5 s) comes after its limit (1 s) and
+  -- calls nothing. `Slow` answers at 200 ms, `Quick` at once: the answers come in the other order.
+  dbus.call_within(target, "Hang", [], 2s, fn(r) show("hang", r) end)
+  dbus.call_within(target, "Late", [], 1s, fn(r) show("late", r) end)
+  dbus.call(target, "Slow", [], fn(r) show("slow", r) end)
+  dbus.call(target, "Quick", [], fn(r) show("quick", r) end)
+  -- Names that the file does not have: the bus, the service, the object, the interface and the method.
+  dbus.call({bus = dbus.System, service = "org.example.A", path = "/org/example/A", interface = "org.example.Iface"},
+    "Quick", [], fn(r) show("wrong bus", r) end)
+  dbus.call({bus = dbus.Session, service = "org.example.Missing", path = "/a", interface = "org.example.Iface"},
+    "Quick", [], fn(r) show("missing service", r) end)
+  dbus.call({bus = dbus.Session, service = "org.example.A", path = "/nope", interface = "org.example.Iface"},
+    "Quick", [], fn(r) show("missing object", r) end)
+  dbus.call({bus = dbus.Session, service = "org.example.A", path = "/org/example/A", interface = "org.example.Other"},
+    "Quick", [], fn(r) show("missing interface", r) end)
+  dbus.call(target, "Missing", [], fn(r) show("missing method", r) end)
+  dbus.call({bus = dbus.System, service = "org.example.B", path = "/org/example/B", interface = "org.example.Iface"},
+    "Echo", [], fn(r) show("system", r) end)
+  print("sent")
+end

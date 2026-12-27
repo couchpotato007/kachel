@@ -1,0 +1,47 @@
+-- `kachel/dbus` (ADR 0102, #263): a property is a source that follows its service, the names of a bus are a source, and
+-- `on_signal` calls its handler for each signal that matches. The services come and go on the loop's clock (dbus.json):
+-- a stopped service has no property and no names, and a signal or a set of it does nothing. Each change prints once, in
+-- the order of the events.
+import "kachel/dbus"
+import "kachel/shell"
+
+fn target(service: string): dbus.Target
+  {bus = dbus.Session, service = service, path = "/a", interface = "org.example.Iface"}
+end
+
+fn text_of(value: Option[dbus.Value]): string
+  match value
+    Some(v) => show_text(dbus.as_string(v))
+    None => "none"
+  end
+end
+
+fn show_text(text: Option[string]): string
+  match text
+    Some(s) => s
+    None => "not text"
+  end
+end
+
+-- A derived value that reads a property: a source read in a derived value is allowed (only a call is not).
+derived title = text_of(dbus.property(target("org.example.A"), "Title"))
+
+pub fn main()
+  -- The title as a source. The value at the start is no change, so the first print is the set at 500 ms.
+  shell.on_change(fn() text_of(dbus.property(target("org.example.A"), "Title")) end, fn(t) print("title {t}") end)
+  shell.on_change(fn() title end, fn(t) print("derived {t}") end)
+  -- The names of each bus, counted: the count at the start is no change.
+  shell.on_change(fn() len(dbus.names(dbus.Session)) end, fn(n) print("session names {n}") end)
+  shell.on_change(fn() len(dbus.names(dbus.System)) end, fn(n) print("system names {n}") end)
+  -- The handlers of the signals, in the order of these calls: A's Ping on its object, every signal of the session bus,
+  -- and the signals of B on the system bus.
+  dbus.on_signal({bus = dbus.Session, service = "org.example.A", path = "/a", interface = "org.example.Iface", name = "Ping"},
+    fn(s) print("ping {s.sender} {s.path} {s.name} {len(s.args)}") end)
+  dbus.on_signal({bus = dbus.Session, service = "", path = "", interface = "", name = ""}, fn(s) print("any {s.name}") end)
+  dbus.on_signal({bus = dbus.System, service = "org.example.B", path = "", interface = "", name = ""},
+    fn(s) print("system {s.sender} {s.name}") end)
+  -- Names that are not valid: the source is none, and the handler is never called. Each one is a warning (W0021).
+  print("bad source {text_of(dbus.property(target("example"), "Title"))}")
+  print("bad member {text_of(dbus.property(target("org.example.A"), "Ti-tle"))}")
+  dbus.on_signal({bus = dbus.Session, service = "example", path = "", interface = "", name = ""}, fn(s) print("never") end)
+end

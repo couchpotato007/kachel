@@ -1,6 +1,20 @@
 //! What the integration tests share: the backends a test runs on (ADR 0049). Every test that runs a shell or a session runs
 //! on each of them, and both must give the same result.
 
+/// The sway and nested-niri helpers (ADR 0032, #260).
+pub mod wayland;
+
+/// The private `dbus-daemon` of a test and the helpers beside it (ADR 0102, point 7).
+pub mod bus;
+
+/// A StatusNotifierItem that a test offers on a bus (ADR 0105, #271). Not every test binary offers one.
+#[allow(dead_code)]
+pub mod item;
+
+/// A media player that a test offers on a bus (ADR 0104, #273). Not every test binary offers one.
+#[allow(dead_code)]
+pub mod player;
+
 /// The backends of the integration tests: the interpreter and the JIT (`--backend=NAME`).
 #[allow(dead_code)]
 pub const BACKENDS: [&str; 2] = ["interp", "jit"];
@@ -19,9 +33,27 @@ pub fn lavapipe_icd() -> String {
         .expect("KACHEL_LAVAPIPE_ICD is not set: run the suite with `nix develop -c cargo test`")
 }
 
+/// The directories that `own_directories` made on this thread. Each test runs on a thread of its own, and the golden
+/// workers run their cases on threads too: when the thread ends, its directories are removed, so no run leaves them
+/// behind in the temporary directory. Errors are ignored; a process that still runs in them is not waited for.
+struct OwnDirectories(std::cell::RefCell<Vec<std::path::PathBuf>>);
+
+impl Drop for OwnDirectories {
+    fn drop(&mut self) {
+        for dir in self.0.get_mut().iter() {
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
+}
+
+thread_local! {
+    static MADE: OwnDirectories = const { OwnDirectories(std::cell::RefCell::new(Vec::new())) };
+}
+
 /// Gives a run of a `kachel` process its own, empty `XDG_STATE_HOME` and `XDG_CONFIG_HOME` below the temporary directory. The example bar
 /// keeps the choices of its user in the one and writes files for niri into the other (ADR 0095): no test reads or writes the files of
-/// the person who runs the tests. Every call makes directories of its own.
+/// the person who runs the tests. Every call makes directories of its own. They are removed when the thread that made
+/// them ends (`OwnDirectories`), so a command must run on the thread that made it, or before that thread ends.
 #[allow(dead_code)]
 pub fn own_directories(command: &mut std::process::Command) -> &mut std::process::Command {
     static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
@@ -32,8 +64,14 @@ pub fn own_directories(command: &mut std::process::Command) -> &mut std::process
         std::fs::create_dir_all(dir.join(sub)).expect("the directory is created");
         command.env(name, dir.join(sub));
     }
+    MADE.with(|made| made.0.borrow_mut().push(dir));
     command
 }
+
+/// The address of both buses in the tests that run `kachel` without a bus of their own: a path that does not exist, so
+/// a call that connects fails and never reaches the bus of the machine (ADR 0102, point 7).
+#[allow(dead_code)]
+pub const NO_BUS: &str = "unix:path=/nonexistent/kachel-test-no-bus";
 
 /// A `kachel` command that never reaches the developer's desktop: the niri socket and the Wayland display of the
 /// session running the tests are removed, as the golden harness does. Without this, a test run inside niri or another
@@ -42,7 +80,11 @@ pub fn own_directories(command: &mut std::process::Command) -> &mut std::process
 #[allow(dead_code)]
 pub fn kachel() -> std::process::Command {
     let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_kachel"));
-    command.env_remove("NIRI_SOCKET").env_remove("WAYLAND_DISPLAY");
+    command
+        .env_remove("NIRI_SOCKET")
+        .env_remove("WAYLAND_DISPLAY")
+        .env("DBUS_SESSION_BUS_ADDRESS", NO_BUS)
+        .env("DBUS_SYSTEM_BUS_ADDRESS", NO_BUS);
     command.env("VK_ICD_FILENAMES", lavapipe_icd());
     own_directories(&mut command);
     command

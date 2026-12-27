@@ -188,15 +188,16 @@ Corrected: write the time as RFC 3339, with a zone.
         code: "E0010",
         title: "no fake for the service, or a malformed --fake",
         explain: "\
-E0010: there is no fake for the service `dbus`
+E0010: there is no fake for the service `pipewire`
 
 `--fake SERVICE=FILE` gives the fake of a built-in service, which runs from a file instead of the real system
-(ADR 0025, ADR 0027). The fakes are `time`, `niri` and `fs` (ADR 0093), where `fs=DIR` names a directory that stands for
-`/`. The option must have the form SERVICE=FILE, and `--fake-log` needs `--fake niri=FILE` or `--fake fs=DIR`.
+(ADR 0025, ADR 0027). The fakes are `time`, `niri`, `fs` (ADR 0093), where `fs=DIR` names a directory that stands for
+`/`, and `dbus` (ADR 0102). The option must have the form SERVICE=FILE, and `--fake-log` needs `--fake niri=FILE`,
+`--fake fs=DIR` or `--fake dbus=FILE`.
 
-Wrong: `dbus` has no fake.
+Wrong: `pipewire` has no fake.
 
-    kachel run --fake dbus=state.json main.kl
+    kachel run --fake pipewire=state.json main.kl
 
 Corrected: give the fake clock.
 
@@ -1316,10 +1317,10 @@ Corrected: the block written in place.
         explain: "\
 E0334: an entry cannot change in a modifier
 
-A modifier block holds look and layout properties. The handlers (`on_click`, `on_key`, `on_hover`, `on_drag`, `on_load`,
-`on_change`, `on_submit`, `on_dismiss`, `on_close`), `id`, `focusable`, `text`, `placeholder`, `autofocus`, `title`,
-`app_id`, `place` and the modifiers themselves (`hover`, `focused`, `pressed`) are not allowed in a block, and the label
-shows the name. A handler belongs on the element itself.
+A modifier block holds look and layout properties. The handlers (`on_click`, `on_right_click`, `on_middle_click`,
+`on_wheel`, `on_key`, `on_hover`, `on_drag`, `on_load`, `on_change`, `on_submit`, `on_dismiss`, `on_close`), `id`,
+`focusable`, `text`, `placeholder`, `autofocus`, `title`, `app_id`, `place` and the modifiers themselves (`hover`,
+`focused`, `pressed`) are not allowed in a block, and the label shows the name. A handler belongs on the element itself.
 
 Wrong: a handler in a block.
 
@@ -1452,7 +1453,8 @@ interpolation that names a WGSL file. It takes an optional record literal of par
 `Shader(gloss)`, `Shader(gloss, {...})`, `Shader(\"file.wgsl\")` or `Shader(\"file.wgsl\", {...})`. A variable or a
 computed string as the first argument, a parameter that is not a record literal, the wrong number of arguments and a
 bare `Shader` are refused. `Image` is called the same way, with a path of any kind and an options record literal:
-`Image(PATH)` or `Image(PATH, {slice = 6px, fit = Cover})` (#175).
+`Image(PATH)` or `Image(PATH, {slice = 6px, fit = Cover})` (#175). Its first argument may also be the `Bytes` that
+`icons.pixels` made (ADR 0106). The variant `Pixels` is never written: `Pixels(...)`, or a bare `Pixels`, is E0339 too.
 
 Wrong: the function is held in a variable, and `Shader` takes it from there.
 
@@ -2024,8 +2026,14 @@ component whose tree needed the value is replaced by an error node, and the pani
 ADR 0024).
 
 The same holds for `std/fs` (ADR 0093): `fs.write` is an action and is refused there, and `fs.read` is refused because a
-direct read in a binding or `derived` value would keep the text of the first run and not follow the file. Read the file in
-`main`, in a handler or in the initial value of a `state`.
+direct read in a binding or `derived` value would keep the text of the first run and not follow the file. Read the file
+in `main`, in a handler or in the initial value of a `state`.
+
+The same holds for the actions of `kachel/dbus` (ADR 0102): `call`, `on_signal`, `own`, `serve`, `set_property` and
+`emit` are refused there. The sources `property`, `names` and `owns` may be read there.
+
+The clock of actions is refused there too: `time.current` (ADR 0107) would go stale in a binding. A binding
+that needs the time reads `time.now(interval)` instead.
 
 Wrong: the `derived` value `d` writes `n` through `bump`.
 
@@ -3192,6 +3200,49 @@ Corrected: run the shell headless.
 ",
     },
     CodeInfo {
+        code: "E0044",
+        title: "the description of a D-Bus interface is not well formed",
+        explain: "\
+E0044: the description of a D-Bus interface is not well formed
+
+`kachel dbus` reads the XML description of one interface, from a file or from a service. The XML must be well formed,
+its root must be `node` (or a single `interface`), and every interface and member needs its name: a name D-Bus does
+not allow (a letter or `_`, then letters, digits and `_`, with dots between the parts of an interface name) is
+refused, and so is a type that is not a valid signature. The message gives the place in the XML (line and column) and
+names the member or the type. The standard `org.freedesktop.DBus.*` interfaces are read like the others; a DTD is
+allowed, and nothing is fetched.
+
+Wrong: a method named `Bad-Name`, which D-Bus does not allow.
+
+    <node><interface name=\"org.example.A\"><method name=\"Bad-Name\"/></interface></node>
+
+Corrected: the name uses letters, digits and `_` only.
+
+    <node><interface name=\"org.example.A\"><method name=\"BadName\"/></interface></node>
+",
+    },
+    CodeInfo {
+        code: "E0045",
+        title: "no description from the service",
+        explain: "\
+E0045: no description from the service
+
+`kachel dbus --service NAME --path PATH` asks the service NAME on the session bus (or on the system bus with
+`--system`) for its introspection data, with `org.freedesktop.DBus.Introspectable.Introspect`. The command fails with
+this code when the bus cannot be reached, the service is not on the bus, the object does not exist, the service does
+not answer within 10 seconds, or it has no introspection data. The message names the D-Bus error of the answer and its
+message. The command starts a service that is activated by the bus, because it was asked to read it.
+
+Wrong: the service `org.example.Missing` is not running.
+
+    kachel dbus --service org.example.Missing --path /org/example
+
+Corrected: the name of a service on the bus, and its object path.
+
+    kachel dbus --service org.freedesktop.Notifications --path /org/freedesktop/Notifications
+",
+    },
+    CodeInfo {
         code: "W0009",
         title: "shell.bar with a height below 1px",
         explain: "\
@@ -3503,6 +3554,10 @@ be read, is broken, is an animated WebP, or is none of a PNG, JPEG, WebP or SVG 
 path and the reason: once for the path, and once more when its file is written again. The element draws nothing in its
 box, and the scene shows the picture as `failed`. The run goes on.
 
+A picture of pixels (`Image(BYTES)` with the `Bytes` that `icons.pixels` made, ADR 0106) that is broken, or that is not a
+value of `icons.pixels` at all, gives the same warning once per value, with the reason and no path: `cannot show a picture
+from pixels: the data has 13 bytes, 14 are needed`. It is failed in the scene too.
+
 Wrong: `let name = \"gone.png\"` and `Image(name)`, when the project has no `gone.png`.
 
 Corrected: put the file in the project, or give the path of a file that exists. A path that is a string literal is checked when
@@ -3558,6 +3613,103 @@ Wrong: two backgrounds on the same output.
 Corrected: one background, whose root holds both.
 
     shell.background({output = \"DP-1\"}, Column { Photo {}, Clock {} })
+",
+    },
+    CodeInfo {
+        code: "W0021",
+        title: "a D-Bus source, handler, name or object that is not made",
+        explain: "\
+W0021: a D-Bus source, handler, name or object that is not made
+
+A `property`, `names`, `on_signal`, `own` or `serve` of `kachel/dbus` is not sent to the bus in three cases, and the
+warning says which. Its names are not valid (a bus name, object path, interface or member), so nothing can match them: a
+source is None, a handler is never called, a name is not owned and an object is not served. An object is refused as well
+when one of its types is not valid, or a property holds a value that D-Bus cannot carry; then what was served before
+stays. Or the run has no bus: it runs without `--real dbus` and without `--fake dbus=FILE`, so there is nothing to
+watch, own or serve. Or the real bus cannot be reached (no address is set, or the socket is not there): the warning
+gives the error of the connection, and the sources are None or empty until a call or a watch connects again. The warning
+is written once per source, call or object, and once per bus for the no-bus and unreachable cases. The run goes on, and
+the exit code is not changed.
+
+Wrong: a property name with a dash, which is not a D-Bus member.
+
+    dbus.property({bus = dbus.Session, service = \"org.example.A\", path = \"/a\", interface = \"org.example.Iface\"}, \"Ti-tle\")
+
+Corrected: the name of the property as the service declares it, such as `Title`.
+
+Wrong: an object at a path that does not start with a slash.
+
+    dbus.serve(\"a/b\", interface)
+
+Corrected: an absolute path, such as `/org/example/Notes`.
+",
+    },
+    CodeInfo {
+        code: "W0022",
+        title: "a D-Bus name that belongs to another program",
+        explain: "\
+W0022: a D-Bus name that belongs to another program
+
+`dbus.own` asks the session bus for a well-known name that another program owns. The shell does not take the name away
+from it: the shell waits in the queue of the bus, and takes the name over when the other program lets go of it. The
+warning is written once for each wait, and `dbus.owns` is false until then. The run goes on, and the exit code is not
+changed.
+
+Wrong: a second `kachel` run asks for the name that a first one owns.
+
+    dbus.own(\"org.example.Notes\")
+
+Corrected: the second run asks for a name of its own, so both runs own a name.
+
+    dbus.own(\"org.example.Notes2\")
+
+Waiting is fine too when that is meant: the second run then serves the object only when the name is free.
+",
+    },
+    CodeInfo {
+        code: "W0023",
+        title: "a D-Bus value of the shell that is not sent",
+        explain: "\
+W0023: a D-Bus value of the shell that is not sent
+
+A value that the shell sends does not fit what the program declared, so it is not sent. That is the answer of a handler
+whose values do not fit the types of its `gives`, or a value that D-Bus cannot carry. It is also an `emit` or a
+`set_property` that names a signal or a property which the served interface does not declare, or whose arguments or
+value have another type, and an `emit` or a `set_property` at an object that is not served. The warning names the path,
+the interface, the member and why. The caller of a call whose answer does not fit gets
+`org.freedesktop.DBus.Error.InconsistentMessage`. The run goes on, and the exit code is not changed.
+
+Wrong: an `emit` with an argument of another type than the signal declares.
+
+    dbus.emit(\"/org/example/Notes\", \"org.example.Notes\", \"Changed\", [dbus.Int32(1)])
+
+Corrected: an argument of the type that the signal declares, here one string.
+
+    dbus.emit(\"/org/example/Notes\", \"org.example.Notes\", \"Changed\", [dbus.Str(\"x\")])
+",
+    },
+    CodeInfo {
+        code: "W0024",
+        title: "a media cover that is not shown",
+        explain: "\
+W0024: a media cover that is not shown
+
+The picture of a media player (its `mpris:artUrl`) could not be loaded, so `media.cover` answers `None` for it, and the
+program shows no cover at that place. The warning names the address and the reason: `not https` (an address that is not
+`https`, or a redirect to one that is not), `the address has a user or a password`, `redirect refused`, `too large`
+(more than 4 MiB), `too slow` (the whole load took more than 10 s), `HTTP status` (an answer other than 200), `not a
+picture` (the bytes are not a PNG or a JPEG that decodes), `cannot load` (the connection or the certificate failed) and
+`cannot cache` (the cache directory could not be written). It is shown once for each address in a run, and the run goes
+on: the exit code is not changed. A `file://` address whose file is missing gives `None` without a warning. A headless
+run loads nothing from the web, so it gives no warning either.
+
+Wrong: a player whose cover is an `http` address.
+
+    mpris:artUrl = \"http://example.org/cover.png\"
+
+Corrected: the same picture at an `https` address.
+
+    mpris:artUrl = \"https://example.org/cover.png\"
 ",
     },
 ];

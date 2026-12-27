@@ -1,0 +1,2026 @@
+{
+ "services": {
+  ":1.1": {
+   "objects": {
+    "/StatusNotifierItem": {
+     "org.freedesktop.DBus.Properties": {
+      "methods": {
+       "GetAll": {
+        "answer": [
+         {
+          "Dict": [
+           "s",
+           "v",
+           [
+            [
+             {
+              "Str": "Id"
+             },
+             {
+              "Variant": {
+               "Str": "alpha"
+              }
+             }
+            ],
+            [
+             {
+              "Str": "Title"
+             },
+             {
+              "Variant": {
+               "Str": "Alpha"
+              }
+             }
+            ],
+            [
+             {
+              "Str": "Status"
+             },
+             {
+              "Variant": {
+               "Str": "Active"
+              }
+             }
+            ],
+            [
+             {
+              "Str": "Menu"
+             },
+             {
+              "Variant": {
+               "Path": "/Menu"
+              }
+             }
+            ]
+           ]
+          ]
+         }
+        ]
+       }
+      }
+     },
+     "org.kde.StatusNotifierItem": {
+      "methods": {
+       "Activate": {
+        "answer": []
+       },
+       "SecondaryActivate": {
+        "answer": []
+       },
+       "ContextMenu": {
+        "answer": []
+       },
+       "Scroll": {
+        "answer": []
+       },
+       "ProvideXdgActivationToken": {
+        "answer": []
+       }
+      }
+     }
+    },
+    "/Menu": {
+     "com.canonical.dbusmenu": {
+      "methods": {
+       "AboutToShow": {
+        "answer": [
+         {
+          "Bool": false
+         }
+        ]
+       },
+       "Event": {
+        "answer": []
+       },
+       "GetLayout": {
+        "answer": [
+         {
+          "UInt32": 1
+         },
+         {
+          "Struct": [
+           {
+            "Int32": 0
+           },
+           {
+            "Dict": [
+             "s",
+             "v",
+             []
+            ]
+           },
+           {
+            "Array": [
+             "v",
+             [
+              {
+               "Variant": {
+                "Struct": [
+                 {
+                  "Int32": 1
+                 },
+                 {
+                  "Dict": [
+                   "s",
+                   "v",
+                   [
+                    [
+                     {
+                      "Str": "label"
+                     },
+                     {
+                      "Variant": {
+                       "Str": "Open"
+                      }
+                     }
+                    ],
+                    [
+                     {
+                      "Str": "icon-data"
+                     },
+                     {
+                      "Variant": {
+                       "Bytes": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAIAAAB7QOjdAAAAD0lEQVR4nGNgZGJmYWUDAAA/ABYhutRUAAAAAElFTkSuQmCC"
+                      }
+                     }
+                    ]
+                   ]
+                  ]
+                 },
+                 {
+                  "Array": [
+                   "v",
+                   []
+                  ]
+                 }
+                ]
+               }
+              },
+              {
+               "Variant": {
+                "Struct": [
+                 {
+                  "Int32": 2
+                 },
+                 {
+                  "Dict": [
+                   "s",
+                   "v",
+                   [
+                    [
+                     {
+                      "Str": "type"
+                     },
+                     {
+                      "Variant": {
+                       "Str": "separator"
+                      }
+                     }
+                    ]
+                   ]
+                  ]
+                 },
+                 {
+                  "Array": [
+                   "v",
+                   []
+                  ]
+                 }
+                ]
+               }
+              },
+              {
+               "Variant": {
+                "Struct": [
+                 {
+                  "Int32": 3
+                 },
+                 {
+                  "Dict": [
+                   "s",
+                   "v",
+                   [
+                    [
+                     {
+                      "Str": "label"
+                     },
+                     {
+                      "Variant": {
+                       "Str": "Check on"
+                      }
+                     }
+                    ],
+                    [
+                     {
+                      "Str": "toggle-type"
+                     },
+                     {
+                      "Variant": {
+                       "Str": "checkmark"
+                      }
+                     }
+                    ],
+                    [
+                     {
+                      "Str": "toggle-state"
+                     },
+                     {
+                      "Variant": {
+                       "Int32": 1
+                      }
+                     }
+                    ]
+                   ]
+                  ]
+                 },
+                 {
+                  "Array": [
+                   "v",
+                   []
+                  ]
+                 }
+                ]
+               }
+              },
+              {
+               "Variant": {
+                "Struct": [
+                 {
+                  "Int32": 4
+                 },
+                 {
+                  "Dict": [
+                   "s",
+                   "v",
+                   [
+                    [
+                     {
+                      "Str": "label"
+                     },
+                     {
+                      "Variant": {
+                       "Str": "Check off"
+                      }
+                     }
+                    ],
+                    [
+                     {
+                      "Str": "toggle-type"
+                     },
+                     {
+                      "Variant": {
+                       "Str": "checkmark"
+                      }
+                     }
+                    ],
+                    [
+                     {
+                      "Str": "toggle-state"
+                     },
+                     {
+                      "Variant": {
+                       "Int32": 0
+                      }
+                     }
+                    ]
+                   ]
+                  ]
+                 },
+                 {
+                  "Array": [
+                   "v",
+                   []
+                  ]
+                 }
+                ]
+               }
+              },
+              {
+               "Variant": {
+                "Struct": [
+                 {
+                  "Int32": 5
+                 },
+                 {
+                  "Dict": [
+                   "s",
+                   "v",
+                   [
+                    [
+                     {
+                      "Str": "label"
+                     },
+                     {
+                      "Variant": {
+                       "Str": "Radio on"
+                      }
+                     }
+                    ],
+                    [
+                     {
+                      "Str": "toggle-type"
+                     },
+                     {
+                      "Variant": {
+                       "Str": "radio"
+                      }
+                     }
+                    ],
+                    [
+                     {
+                      "Str": "toggle-state"
+                     },
+                     {
+                      "Variant": {
+                       "Int32": 1
+                      }
+                     }
+                    ]
+                   ]
+                  ]
+                 },
+                 {
+                  "Array": [
+                   "v",
+                   []
+                  ]
+                 }
+                ]
+               }
+              },
+              {
+               "Variant": {
+                "Struct": [
+                 {
+                  "Int32": 6
+                 },
+                 {
+                  "Dict": [
+                   "s",
+                   "v",
+                   [
+                    [
+                     {
+                      "Str": "label"
+                     },
+                     {
+                      "Variant": {
+                       "Str": "Radio off"
+                      }
+                     }
+                    ],
+                    [
+                     {
+                      "Str": "toggle-type"
+                     },
+                     {
+                      "Variant": {
+                       "Str": "radio"
+                      }
+                     }
+                    ],
+                    [
+                     {
+                      "Str": "toggle-state"
+                     },
+                     {
+                      "Variant": {
+                       "Int32": 0
+                      }
+                     }
+                    ]
+                   ]
+                  ]
+                 },
+                 {
+                  "Array": [
+                   "v",
+                   []
+                  ]
+                 }
+                ]
+               }
+              },
+              {
+               "Variant": {
+                "Struct": [
+                 {
+                  "Int32": 7
+                 },
+                 {
+                  "Dict": [
+                   "s",
+                   "v",
+                   [
+                    [
+                     {
+                      "Str": "label"
+                     },
+                     {
+                      "Variant": {
+                       "Str": "Disabled"
+                      }
+                     }
+                    ],
+                    [
+                     {
+                      "Str": "enabled"
+                     },
+                     {
+                      "Variant": {
+                       "Bool": false
+                      }
+                     }
+                    ]
+                   ]
+                  ]
+                 },
+                 {
+                  "Array": [
+                   "v",
+                   []
+                  ]
+                 }
+                ]
+               }
+              },
+              {
+               "Variant": {
+                "Struct": [
+                 {
+                  "Int32": 8
+                 },
+                 {
+                  "Dict": [
+                   "s",
+                   "v",
+                   [
+                    [
+                     {
+                      "Str": "label"
+                     },
+                     {
+                      "Variant": {
+                       "Str": "More"
+                      }
+                     }
+                    ],
+                    [
+                     {
+                      "Str": "children-display"
+                     },
+                     {
+                      "Variant": {
+                       "Str": "submenu"
+                      }
+                     }
+                    ]
+                   ]
+                  ]
+                 },
+                 {
+                  "Array": [
+                   "v",
+                   [
+                    {
+                     "Variant": {
+                      "Struct": [
+                       {
+                        "Int32": 81
+                       },
+                       {
+                        "Dict": [
+                         "s",
+                         "v",
+                         [
+                          [
+                           {
+                            "Str": "label"
+                           },
+                           {
+                            "Variant": {
+                             "Str": "Inner one"
+                            }
+                           }
+                          ]
+                         ]
+                        ]
+                       },
+                       {
+                        "Array": [
+                         "v",
+                         []
+                        ]
+                       }
+                      ]
+                     }
+                    },
+                    {
+                     "Variant": {
+                      "Struct": [
+                       {
+                        "Int32": 82
+                       },
+                       {
+                        "Dict": [
+                         "s",
+                         "v",
+                         [
+                          [
+                           {
+                            "Str": "label"
+                           },
+                           {
+                            "Variant": {
+                             "Str": "Inner two"
+                            }
+                           }
+                          ]
+                         ]
+                        ]
+                       },
+                       {
+                        "Array": [
+                         "v",
+                         []
+                        ]
+                       }
+                      ]
+                     }
+                    },
+                    {
+                     "Variant": {
+                      "Struct": [
+                       {
+                        "Int32": 83
+                       },
+                       {
+                        "Dict": [
+                         "s",
+                         "v",
+                         [
+                          [
+                           {
+                            "Str": "label"
+                           },
+                           {
+                            "Variant": {
+                             "Str": "Deeper"
+                            }
+                           }
+                          ],
+                          [
+                           {
+                            "Str": "children-display"
+                           },
+                           {
+                            "Variant": {
+                             "Str": "submenu"
+                            }
+                           }
+                          ]
+                         ]
+                        ]
+                       },
+                       {
+                        "Array": [
+                         "v",
+                         [
+                          {
+                           "Variant": {
+                            "Struct": [
+                             {
+                              "Int32": 831
+                             },
+                             {
+                              "Dict": [
+                               "s",
+                               "v",
+                               [
+                                [
+                                 {
+                                  "Str": "label"
+                                 },
+                                 {
+                                  "Variant": {
+                                   "Str": "Deep leaf"
+                                  }
+                                 }
+                                ]
+                               ]
+                              ]
+                             },
+                             {
+                              "Array": [
+                               "v",
+                               []
+                              ]
+                             }
+                            ]
+                           }
+                          }
+                         ]
+                        ]
+                       }
+                      ]
+                     }
+                    }
+                   ]
+                  ]
+                 }
+                ]
+               }
+              },
+              {
+               "Variant": {
+                "Struct": [
+                 {
+                  "Int32": 12
+                 },
+                 {
+                  "Dict": [
+                   "s",
+                   "v",
+                   [
+                    [
+                     {
+                      "Str": "label"
+                     },
+                     {
+                      "Variant": {
+                       "Str": "A label that is much longer than the card holds, so the end of it is cut with an ellipsis"
+                      }
+                     }
+                    ]
+                   ]
+                  ]
+                 },
+                 {
+                  "Array": [
+                   "v",
+                   []
+                  ]
+                 }
+                ]
+               }
+              },
+              {
+               "Variant": {
+                "Struct": [
+                 {
+                  "Int32": 10
+                 },
+                 {
+                  "Dict": [
+                   "s",
+                   "v",
+                   [
+                    [
+                     {
+                      "Str": "label"
+                     },
+                     {
+                      "Variant": {
+                       "Str": "Hidden"
+                      }
+                     }
+                    ],
+                    [
+                     {
+                      "Str": "visible"
+                     },
+                     {
+                      "Variant": {
+                       "Bool": false
+                      }
+                     }
+                    ]
+                   ]
+                  ]
+                 },
+                 {
+                  "Array": [
+                   "v",
+                   []
+                  ]
+                 }
+                ]
+               }
+              },
+              {
+               "Variant": {
+                "Struct": [
+                 {
+                  "Int32": 13
+                 },
+                 {
+                  "Dict": [
+                   "s",
+                   "v",
+                   [
+                    [
+                     {
+                      "Str": "label"
+                     },
+                     {
+                      "Variant": {
+                       "Str": "Many"
+                      }
+                     }
+                    ],
+                    [
+                     {
+                      "Str": "children-display"
+                     },
+                     {
+                      "Variant": {
+                       "Str": "submenu"
+                      }
+                     }
+                    ]
+                   ]
+                  ]
+                 },
+                 {
+                  "Array": [
+                   "v",
+                   [
+                    {
+                     "Variant": {
+                      "Struct": [
+                       {
+                        "Int32": 1301
+                       },
+                       {
+                        "Dict": [
+                         "s",
+                         "v",
+                         [
+                          [
+                           {
+                            "Str": "label"
+                           },
+                           {
+                            "Variant": {
+                             "Str": "Entry 01"
+                            }
+                           }
+                          ]
+                         ]
+                        ]
+                       },
+                       {
+                        "Array": [
+                         "v",
+                         []
+                        ]
+                       }
+                      ]
+                     }
+                    },
+                    {
+                     "Variant": {
+                      "Struct": [
+                       {
+                        "Int32": 1302
+                       },
+                       {
+                        "Dict": [
+                         "s",
+                         "v",
+                         [
+                          [
+                           {
+                            "Str": "label"
+                           },
+                           {
+                            "Variant": {
+                             "Str": "Entry 02"
+                            }
+                           }
+                          ]
+                         ]
+                        ]
+                       },
+                       {
+                        "Array": [
+                         "v",
+                         []
+                        ]
+                       }
+                      ]
+                     }
+                    },
+                    {
+                     "Variant": {
+                      "Struct": [
+                       {
+                        "Int32": 1303
+                       },
+                       {
+                        "Dict": [
+                         "s",
+                         "v",
+                         [
+                          [
+                           {
+                            "Str": "label"
+                           },
+                           {
+                            "Variant": {
+                             "Str": "Entry 03"
+                            }
+                           }
+                          ]
+                         ]
+                        ]
+                       },
+                       {
+                        "Array": [
+                         "v",
+                         []
+                        ]
+                       }
+                      ]
+                     }
+                    },
+                    {
+                     "Variant": {
+                      "Struct": [
+                       {
+                        "Int32": 1304
+                       },
+                       {
+                        "Dict": [
+                         "s",
+                         "v",
+                         [
+                          [
+                           {
+                            "Str": "label"
+                           },
+                           {
+                            "Variant": {
+                             "Str": "Entry 04"
+                            }
+                           }
+                          ]
+                         ]
+                        ]
+                       },
+                       {
+                        "Array": [
+                         "v",
+                         []
+                        ]
+                       }
+                      ]
+                     }
+                    },
+                    {
+                     "Variant": {
+                      "Struct": [
+                       {
+                        "Int32": 1305
+                       },
+                       {
+                        "Dict": [
+                         "s",
+                         "v",
+                         [
+                          [
+                           {
+                            "Str": "label"
+                           },
+                           {
+                            "Variant": {
+                             "Str": "Entry 05"
+                            }
+                           }
+                          ]
+                         ]
+                        ]
+                       },
+                       {
+                        "Array": [
+                         "v",
+                         []
+                        ]
+                       }
+                      ]
+                     }
+                    },
+                    {
+                     "Variant": {
+                      "Struct": [
+                       {
+                        "Int32": 1306
+                       },
+                       {
+                        "Dict": [
+                         "s",
+                         "v",
+                         [
+                          [
+                           {
+                            "Str": "label"
+                           },
+                           {
+                            "Variant": {
+                             "Str": "Entry 06"
+                            }
+                           }
+                          ]
+                         ]
+                        ]
+                       },
+                       {
+                        "Array": [
+                         "v",
+                         []
+                        ]
+                       }
+                      ]
+                     }
+                    },
+                    {
+                     "Variant": {
+                      "Struct": [
+                       {
+                        "Int32": 1307
+                       },
+                       {
+                        "Dict": [
+                         "s",
+                         "v",
+                         [
+                          [
+                           {
+                            "Str": "label"
+                           },
+                           {
+                            "Variant": {
+                             "Str": "Entry 07"
+                            }
+                           }
+                          ]
+                         ]
+                        ]
+                       },
+                       {
+                        "Array": [
+                         "v",
+                         []
+                        ]
+                       }
+                      ]
+                     }
+                    },
+                    {
+                     "Variant": {
+                      "Struct": [
+                       {
+                        "Int32": 1308
+                       },
+                       {
+                        "Dict": [
+                         "s",
+                         "v",
+                         [
+                          [
+                           {
+                            "Str": "label"
+                           },
+                           {
+                            "Variant": {
+                             "Str": "Entry 08"
+                            }
+                           }
+                          ]
+                         ]
+                        ]
+                       },
+                       {
+                        "Array": [
+                         "v",
+                         []
+                        ]
+                       }
+                      ]
+                     }
+                    },
+                    {
+                     "Variant": {
+                      "Struct": [
+                       {
+                        "Int32": 1309
+                       },
+                       {
+                        "Dict": [
+                         "s",
+                         "v",
+                         [
+                          [
+                           {
+                            "Str": "label"
+                           },
+                           {
+                            "Variant": {
+                             "Str": "Entry 09"
+                            }
+                           }
+                          ]
+                         ]
+                        ]
+                       },
+                       {
+                        "Array": [
+                         "v",
+                         []
+                        ]
+                       }
+                      ]
+                     }
+                    },
+                    {
+                     "Variant": {
+                      "Struct": [
+                       {
+                        "Int32": 1310
+                       },
+                       {
+                        "Dict": [
+                         "s",
+                         "v",
+                         [
+                          [
+                           {
+                            "Str": "label"
+                           },
+                           {
+                            "Variant": {
+                             "Str": "Entry 10"
+                            }
+                           }
+                          ]
+                         ]
+                        ]
+                       },
+                       {
+                        "Array": [
+                         "v",
+                         []
+                        ]
+                       }
+                      ]
+                     }
+                    },
+                    {
+                     "Variant": {
+                      "Struct": [
+                       {
+                        "Int32": 1311
+                       },
+                       {
+                        "Dict": [
+                         "s",
+                         "v",
+                         [
+                          [
+                           {
+                            "Str": "label"
+                           },
+                           {
+                            "Variant": {
+                             "Str": "Entry 11"
+                            }
+                           }
+                          ]
+                         ]
+                        ]
+                       },
+                       {
+                        "Array": [
+                         "v",
+                         []
+                        ]
+                       }
+                      ]
+                     }
+                    },
+                    {
+                     "Variant": {
+                      "Struct": [
+                       {
+                        "Int32": 1312
+                       },
+                       {
+                        "Dict": [
+                         "s",
+                         "v",
+                         [
+                          [
+                           {
+                            "Str": "label"
+                           },
+                           {
+                            "Variant": {
+                             "Str": "Entry 12"
+                            }
+                           }
+                          ]
+                         ]
+                        ]
+                       },
+                       {
+                        "Array": [
+                         "v",
+                         []
+                        ]
+                       }
+                      ]
+                     }
+                    },
+                    {
+                     "Variant": {
+                      "Struct": [
+                       {
+                        "Int32": 1313
+                       },
+                       {
+                        "Dict": [
+                         "s",
+                         "v",
+                         [
+                          [
+                           {
+                            "Str": "label"
+                           },
+                           {
+                            "Variant": {
+                             "Str": "Entry 13"
+                            }
+                           }
+                          ]
+                         ]
+                        ]
+                       },
+                       {
+                        "Array": [
+                         "v",
+                         []
+                        ]
+                       }
+                      ]
+                     }
+                    },
+                    {
+                     "Variant": {
+                      "Struct": [
+                       {
+                        "Int32": 1314
+                       },
+                       {
+                        "Dict": [
+                         "s",
+                         "v",
+                         [
+                          [
+                           {
+                            "Str": "label"
+                           },
+                           {
+                            "Variant": {
+                             "Str": "Entry 14"
+                            }
+                           }
+                          ]
+                         ]
+                        ]
+                       },
+                       {
+                        "Array": [
+                         "v",
+                         []
+                        ]
+                       }
+                      ]
+                     }
+                    },
+                    {
+                     "Variant": {
+                      "Struct": [
+                       {
+                        "Int32": 1315
+                       },
+                       {
+                        "Dict": [
+                         "s",
+                         "v",
+                         [
+                          [
+                           {
+                            "Str": "label"
+                           },
+                           {
+                            "Variant": {
+                             "Str": "Entry 15"
+                            }
+                           }
+                          ]
+                         ]
+                        ]
+                       },
+                       {
+                        "Array": [
+                         "v",
+                         []
+                        ]
+                       }
+                      ]
+                     }
+                    },
+                    {
+                     "Variant": {
+                      "Struct": [
+                       {
+                        "Int32": 1316
+                       },
+                       {
+                        "Dict": [
+                         "s",
+                         "v",
+                         [
+                          [
+                           {
+                            "Str": "label"
+                           },
+                           {
+                            "Variant": {
+                             "Str": "Entry 16"
+                            }
+                           }
+                          ]
+                         ]
+                        ]
+                       },
+                       {
+                        "Array": [
+                         "v",
+                         []
+                        ]
+                       }
+                      ]
+                     }
+                    },
+                    {
+                     "Variant": {
+                      "Struct": [
+                       {
+                        "Int32": 1317
+                       },
+                       {
+                        "Dict": [
+                         "s",
+                         "v",
+                         [
+                          [
+                           {
+                            "Str": "label"
+                           },
+                           {
+                            "Variant": {
+                             "Str": "Entry 17"
+                            }
+                           }
+                          ]
+                         ]
+                        ]
+                       },
+                       {
+                        "Array": [
+                         "v",
+                         []
+                        ]
+                       }
+                      ]
+                     }
+                    },
+                    {
+                     "Variant": {
+                      "Struct": [
+                       {
+                        "Int32": 1318
+                       },
+                       {
+                        "Dict": [
+                         "s",
+                         "v",
+                         [
+                          [
+                           {
+                            "Str": "label"
+                           },
+                           {
+                            "Variant": {
+                             "Str": "Entry 18"
+                            }
+                           }
+                          ]
+                         ]
+                        ]
+                       },
+                       {
+                        "Array": [
+                         "v",
+                         []
+                        ]
+                       }
+                      ]
+                     }
+                    },
+                    {
+                     "Variant": {
+                      "Struct": [
+                       {
+                        "Int32": 1319
+                       },
+                       {
+                        "Dict": [
+                         "s",
+                         "v",
+                         [
+                          [
+                           {
+                            "Str": "label"
+                           },
+                           {
+                            "Variant": {
+                             "Str": "Entry 19"
+                            }
+                           }
+                          ]
+                         ]
+                        ]
+                       },
+                       {
+                        "Array": [
+                         "v",
+                         []
+                        ]
+                       }
+                      ]
+                     }
+                    },
+                    {
+                     "Variant": {
+                      "Struct": [
+                       {
+                        "Int32": 1320
+                       },
+                       {
+                        "Dict": [
+                         "s",
+                         "v",
+                         [
+                          [
+                           {
+                            "Str": "label"
+                           },
+                           {
+                            "Variant": {
+                             "Str": "Entry 20"
+                            }
+                           }
+                          ]
+                         ]
+                        ]
+                       },
+                       {
+                        "Array": [
+                         "v",
+                         []
+                        ]
+                       }
+                      ]
+                     }
+                    },
+                    {
+                     "Variant": {
+                      "Struct": [
+                       {
+                        "Int32": 1321
+                       },
+                       {
+                        "Dict": [
+                         "s",
+                         "v",
+                         [
+                          [
+                           {
+                            "Str": "label"
+                           },
+                           {
+                            "Variant": {
+                             "Str": "Entry 21"
+                            }
+                           }
+                          ]
+                         ]
+                        ]
+                       },
+                       {
+                        "Array": [
+                         "v",
+                         []
+                        ]
+                       }
+                      ]
+                     }
+                    },
+                    {
+                     "Variant": {
+                      "Struct": [
+                       {
+                        "Int32": 1322
+                       },
+                       {
+                        "Dict": [
+                         "s",
+                         "v",
+                         [
+                          [
+                           {
+                            "Str": "label"
+                           },
+                           {
+                            "Variant": {
+                             "Str": "Entry 22"
+                            }
+                           }
+                          ]
+                         ]
+                        ]
+                       },
+                       {
+                        "Array": [
+                         "v",
+                         []
+                        ]
+                       }
+                      ]
+                     }
+                    },
+                    {
+                     "Variant": {
+                      "Struct": [
+                       {
+                        "Int32": 1323
+                       },
+                       {
+                        "Dict": [
+                         "s",
+                         "v",
+                         [
+                          [
+                           {
+                            "Str": "label"
+                           },
+                           {
+                            "Variant": {
+                             "Str": "Entry 23"
+                            }
+                           }
+                          ]
+                         ]
+                        ]
+                       },
+                       {
+                        "Array": [
+                         "v",
+                         []
+                        ]
+                       }
+                      ]
+                     }
+                    },
+                    {
+                     "Variant": {
+                      "Struct": [
+                       {
+                        "Int32": 1324
+                       },
+                       {
+                        "Dict": [
+                         "s",
+                         "v",
+                         [
+                          [
+                           {
+                            "Str": "label"
+                           },
+                           {
+                            "Variant": {
+                             "Str": "Entry 24"
+                            }
+                           }
+                          ]
+                         ]
+                        ]
+                       },
+                       {
+                        "Array": [
+                         "v",
+                         []
+                        ]
+                       }
+                      ]
+                     }
+                    },
+                    {
+                     "Variant": {
+                      "Struct": [
+                       {
+                        "Int32": 1325
+                       },
+                       {
+                        "Dict": [
+                         "s",
+                         "v",
+                         [
+                          [
+                           {
+                            "Str": "label"
+                           },
+                           {
+                            "Variant": {
+                             "Str": "Entry 25"
+                            }
+                           }
+                          ]
+                         ]
+                        ]
+                       },
+                       {
+                        "Array": [
+                         "v",
+                         []
+                        ]
+                       }
+                      ]
+                     }
+                    }
+                   ]
+                  ]
+                 }
+                ]
+               }
+              },
+              {
+               "Variant": {
+                "Struct": [
+                 {
+                  "Int32": 9
+                 },
+                 {
+                  "Dict": [
+                   "s",
+                   "v",
+                   [
+                    [
+                     {
+                      "Str": "label"
+                     },
+                     {
+                      "Variant": {
+                       "Str": "Quit"
+                      }
+                     }
+                    ]
+                   ]
+                  ]
+                 },
+                 {
+                  "Array": [
+                   "v",
+                   []
+                  ]
+                 }
+                ]
+               }
+              }
+             ]
+            ]
+           }
+          ]
+         }
+        ]
+       }
+      }
+     }
+    }
+   }
+  },
+  ":1.2": {
+   "objects": {
+    "/Only": {
+     "org.freedesktop.DBus.Properties": {
+      "methods": {
+       "GetAll": {
+        "answer": [
+         {
+          "Dict": [
+           "s",
+           "v",
+           [
+            [
+             {
+              "Str": "Id"
+             },
+             {
+              "Variant": {
+               "Str": "only"
+              }
+             }
+            ],
+            [
+             {
+              "Str": "Title"
+             },
+             {
+              "Variant": {
+               "Str": "Only"
+              }
+             }
+            ],
+            [
+             {
+              "Str": "Status"
+             },
+             {
+              "Variant": {
+               "Str": "Active"
+              }
+             }
+            ],
+            [
+             {
+              "Str": "ItemIsMenu"
+             },
+             {
+              "Variant": {
+               "Bool": true
+              }
+             }
+            ],
+            [
+             {
+              "Str": "Menu"
+             },
+             {
+              "Variant": {
+               "Path": "/OnlyMenu"
+              }
+             }
+            ]
+           ]
+          ]
+         }
+        ]
+       }
+      }
+     },
+     "org.kde.StatusNotifierItem": {
+      "methods": {
+       "Activate": {
+        "answer": []
+       },
+       "SecondaryActivate": {
+        "answer": []
+       },
+       "ContextMenu": {
+        "answer": []
+       },
+       "Scroll": {
+        "answer": []
+       },
+       "ProvideXdgActivationToken": {
+        "answer": []
+       }
+      }
+     }
+    },
+    "/OnlyMenu": {
+     "com.canonical.dbusmenu": {
+      "methods": {
+       "AboutToShow": {
+        "answer": [
+         {
+          "Bool": false
+         }
+        ]
+       },
+       "Event": {
+        "answer": []
+       },
+       "GetLayout": {
+        "answer": [
+         {
+          "UInt32": 1
+         },
+         {
+          "Struct": [
+           {
+            "Int32": 0
+           },
+           {
+            "Dict": [
+             "s",
+             "v",
+             []
+            ]
+           },
+           {
+            "Array": [
+             "v",
+             [
+              {
+               "Variant": {
+                "Struct": [
+                 {
+                  "Int32": 1
+                 },
+                 {
+                  "Dict": [
+                   "s",
+                   "v",
+                   [
+                    [
+                     {
+                      "Str": "label"
+                     },
+                     {
+                      "Variant": {
+                       "Str": "Only one"
+                      }
+                     }
+                    ]
+                   ]
+                  ]
+                 },
+                 {
+                  "Array": [
+                   "v",
+                   []
+                  ]
+                 }
+                ]
+               }
+              },
+              {
+               "Variant": {
+                "Struct": [
+                 {
+                  "Int32": 2
+                 },
+                 {
+                  "Dict": [
+                   "s",
+                   "v",
+                   [
+                    [
+                     {
+                      "Str": "label"
+                     },
+                     {
+                      "Variant": {
+                       "Str": "Empty"
+                      }
+                     }
+                    ],
+                    [
+                     {
+                      "Str": "children-display"
+                     },
+                     {
+                      "Variant": {
+                       "Str": "submenu"
+                      }
+                     }
+                    ]
+                   ]
+                  ]
+                 },
+                 {
+                  "Array": [
+                   "v",
+                   []
+                  ]
+                 }
+                ]
+               }
+              },
+              {
+               "Variant": {
+                "Struct": [
+                 {
+                  "Int32": 3
+                 },
+                 {
+                  "Dict": [
+                   "s",
+                   "v",
+                   [
+                    [
+                     {
+                      "Str": "label"
+                     },
+                     {
+                      "Variant": {
+                       "Str": "Checked with icon"
+                      }
+                     }
+                    ],
+                    [
+                     {
+                      "Str": "toggle-type"
+                     },
+                     {
+                      "Variant": {
+                       "Str": "checkmark"
+                      }
+                     }
+                    ],
+                    [
+                     {
+                      "Str": "toggle-state"
+                     },
+                     {
+                      "Variant": {
+                       "Int32": 1
+                      }
+                     }
+                    ],
+                    [
+                     {
+                      "Str": "icon-data"
+                     },
+                     {
+                      "Variant": {
+                       "Bytes": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAIAAAB7QOjdAAAAD0lEQVR4nGNgZGJmYWUDAAA/ABYhutRUAAAAAElFTkSuQmCC"
+                      }
+                     }
+                    ]
+                   ]
+                  ]
+                 },
+                 {
+                  "Array": [
+                   "v",
+                   []
+                  ]
+                 }
+                ]
+               }
+              }
+             ]
+            ]
+           }
+          ]
+         }
+        ]
+       }
+      }
+     }
+    }
+   }
+  },
+  ":1.3": {
+   "objects": {
+    "/Plain": {
+     "org.freedesktop.DBus.Properties": {
+      "methods": {
+       "GetAll": {
+        "answer": [
+         {
+          "Dict": [
+           "s",
+           "v",
+           [
+            [
+             {
+              "Str": "Id"
+             },
+             {
+              "Variant": {
+               "Str": "plain"
+              }
+             }
+            ],
+            [
+             {
+              "Str": "Title"
+             },
+             {
+              "Variant": {
+               "Str": "Plain"
+              }
+             }
+            ],
+            [
+             {
+              "Str": "Status"
+             },
+             {
+              "Variant": {
+               "Str": "Active"
+              }
+             }
+            ]
+           ]
+          ]
+         }
+        ]
+       }
+      }
+     },
+     "org.kde.StatusNotifierItem": {
+      "methods": {
+       "Activate": {
+        "answer": []
+       },
+       "SecondaryActivate": {
+        "answer": []
+       },
+       "ContextMenu": {
+        "answer": []
+       },
+       "Scroll": {
+        "answer": []
+       },
+       "ProvideXdgActivationToken": {
+        "answer": []
+       }
+      }
+     }
+    }
+   }
+  },
+  "org.freedesktop.DBus": {
+   "objects": {
+    "/org/freedesktop/DBus": {
+     "org.freedesktop.DBus": {
+      "methods": {}
+     }
+    }
+   }
+  }
+ },
+ "events": [
+  {
+   "after_ms": 500,
+   "call": {
+    "service": "org.kde.StatusNotifierWatcher",
+    "path": "/StatusNotifierWatcher",
+    "interface": "org.kde.StatusNotifierWatcher",
+    "method": "RegisterStatusNotifierItem",
+    "args": [
+     {
+      "Str": "/StatusNotifierItem"
+     }
+    ],
+    "sender": ":1.1"
+   }
+  },
+  {
+   "after_ms": 700,
+   "call": {
+    "service": "org.kde.StatusNotifierWatcher",
+    "path": "/StatusNotifierWatcher",
+    "interface": "org.kde.StatusNotifierWatcher",
+    "method": "RegisterStatusNotifierItem",
+    "args": [
+     {
+      "Str": ":1.2/Only"
+     }
+    ],
+    "sender": ":1.2"
+   }
+  },
+  {
+   "after_ms": 900,
+   "call": {
+    "service": "org.kde.StatusNotifierWatcher",
+    "path": "/StatusNotifierWatcher",
+    "interface": "org.kde.StatusNotifierWatcher",
+    "method": "RegisterStatusNotifierItem",
+    "args": [
+     {
+      "Str": "/Plain"
+     }
+    ],
+    "sender": ":1.3"
+   }
+  }
+ ]
+}

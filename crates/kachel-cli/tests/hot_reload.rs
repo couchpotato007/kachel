@@ -894,6 +894,30 @@ fn a_state_survives_an_edit_elsewhere(backend: &str) {
     assert_eq!(shell.state("Bar/Counter", "count"), json!(2), "the state is kept");
 }
 
+/// A component below a region keeps its state across an edit elsewhere (ADR 0108, point 4): the body of `Bar` is an
+/// `if`, and `Counter` is in its branch, so the reload makes the region again with the same state.
+fn a_component_below_a_component_body_if_keeps_its_state_across_an_edit(backend: &str) {
+    let dir = scratch("region_state", backend);
+    let program = |label: &str| {
+        bar(
+            &format!(
+                "component Counter()\n  state count = 0\n  Text {{ text = \"counter\" }}\nend\n\n\
+                 component Bar()\n  if true then\n    Row {{ Counter {{}}, Text {{ text = \"{label}\" }} }}\n  \
+                 else\n    \
+                 Text {{ text = \"off\" }}\n  end\nend\n"
+            ),
+            "Bar {}",
+        )
+    };
+    let shell = Shell::start(&dir, &program("one"), backend);
+    shell.call("state.set", json!({"path": "Bar/Counter", "name": "count", "value": 2}));
+
+    shell.reload_after(&program("two"));
+
+    assert_eq!(shell.texts(), vec!["counter".to_string(), "two".to_string()], "the edit is shown");
+    assert_eq!(shell.state("Bar/Counter", "count"), json!(2), "the state is kept");
+}
+
 fn a_state_is_reset_when_its_type_changes(backend: &str) {
     let dir = scratch("state_resets", backend);
     let shell = Shell::start(&dir, &counter_bar("one", "state count = 0"), backend);
@@ -1240,6 +1264,40 @@ fn a_write_before_a_reload_is_read_after_it(backend: &str) {
     assert_eq!(log.as_array().map(Vec::len), Some(2), "both writes are in the fake log: {log}");
 }
 
+/// A program whose `main` writes `label/label.kl` to `two` before it opens its bar. The program is compiled from the
+/// file as it was before `main` ran, and the bar starts the project watch after `main`: the write is a save the watch
+/// does not see.
+fn gap_program(dir: &Path) -> String {
+    format!(
+        r#"import "kachel/shell"
+import "std/fs"
+import "label"
+
+pub fn main()
+  fs.write("{dir}/label/label.kl", "pub fn text()\n  \"two\"\nend\n", fn(r) end)
+  shell.bar({{output = "HEADLESS-1", anchor = Top, height = 30px}}, Text {{ text = label.text() }})
+end
+"#,
+        dir = dir.display()
+    )
+}
+
+/// A save made after the compile and before the project watch starts is reloaded: the watch reports the file that
+/// differs from the text the program was compiled from (#265). Without it the shell would run the old text until the
+/// next edit.
+fn a_save_between_the_compile_and_the_watch_is_reloaded(backend: &str) {
+    let dir = scratch("gap", backend);
+    fs::create_dir_all(dir.join("label")).expect("the package directory is made");
+    fs::write(dir.join("label").join("label.kl"), "pub fn text()\n  \"one\"\nend\n").expect("the label is written");
+    let shell = Shell::start(&dir, &gap_program(&dir), backend);
+    assert_eq!(shell.texts(), vec!["one".to_string()], "the first generation runs the text it was compiled from");
+
+    // The save of `main` is seen by the watch only as the start of the reload: nothing is written by the test.
+    shell.reload();
+    assert_eq!(shell.status()["generation"], 2, "the reload ran");
+    assert_eq!(shell.texts(), vec!["two".to_string()], "the second generation runs the saved text");
+}
+
 /// A reload from a program the JIT compiles to one it refuses keeps the state: the generation runs on the interpreter, and
 /// its W0011 warning is printed (ADR 0059, point 2). The state of a generation is carried across the engine switch.
 #[test]
@@ -1413,6 +1471,98 @@ fn a_font_file_change_is_no_reload_without_font(backend: &str) {
     let status = shell.status();
     assert_eq!(status["pending"], false, "{backend}: nothing is pending: {status}");
     assert_eq!(status["generation"], 1, "{backend}: no reload ran: {status}");
+}
+
+/// A bar with two buttons that call the fake D-Bus of `dbus.json` (ADR 0102): `hang` calls `Hang` with a limit of 3 s
+/// and writes its answer to `label` after `hang_label`; `quick` calls `Quick` and writes its answer after `quick_label`.
+/// The label shows `text` and then the answer.
+fn dbus_bar(text: &str, hang_label: &str, quick_label: &str) -> String {
+    const PROGRAM: &str = r#"import "kachel/shell"
+import "kachel/dbus"
+
+fn text_of(t: Option[string]): string
+  match t
+    Some(s) => s
+    None => "none"
+  end
+end
+
+fn show(r: Result[[dbus.Value], dbus.Error]): string
+  match r
+    Ok(values) => text_of(dbus.as_string(values[0]))
+    Err(error) => error.name
+  end
+end
+
+fn target(): dbus.Target
+  {bus = dbus.Session, service = "org.example.A", path = "/org/example/A", interface = "org.example.Iface"}
+end
+
+component Bar()
+  state label = "TEXT"
+  Column { align = Stretch,
+    Row { height = 60px,
+      Box {
+        id = "hang", width = 300px, height = 40px, padding = 8px, paint = [Fill(#334155ff)],
+        on_click = fn()
+          dbus.call_within(target(), "Hang", [], 3s, fn(r) label = "HANG {show(r)}" end)
+        end,
+        Text { text = "hang" },
+      },
+    },
+    Row { height = 60px,
+      Box {
+        id = "quick", width = 300px, height = 40px, padding = 8px, paint = [Fill(#334155ff)],
+        on_click = fn()
+          dbus.call(target(), "Quick", [], fn(r) label = "QUICK {show(r)}" end)
+        end,
+        Text { text = "quick" },
+      },
+    },
+    Text { text = label },
+  }
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 240px}, Bar {})
+end
+"#;
+    PROGRAM.replace("TEXT", text).replace("HANG", hang_label).replace("QUICK", quick_label)
+}
+
+/// A call open at a reload is never answered by the old generation (ADR 0053, ADR 0102, point 3 of the work order): the
+/// hang of the old program would write `old` when its limit passes, but the reload ends its call. A call of the new
+/// program gets its own answer.
+fn a_call_open_at_a_reload_is_never_answered_by_the_old_generation(backend: &str) {
+    let dir = scratch("dbus_reload", backend);
+    let fake = r#"{"services": {"org.example.A": {"objects": {"/org/example/A": {"org.example.Iface": {"methods": {
+        "Hang": {"hangs": true}, "Quick": {"answer": [{"Str": "Quick"}]}}}}}}}}"#;
+    fs::write(dir.join("dbus.json"), fake).expect("the fake is written");
+    let shell = Shell::start_with(&dir, &dbus_bar("first", "old", "first"), backend, &["--fake", "dbus=dbus.json"]);
+    let click = |x: &str, y: &str| {
+        for action in ["move", "down", "up"] {
+            let at = format!("x={x}");
+            let y = format!("y={y}");
+            let args = ["pointer", "surface=bar-HEADLESS-1", &at, &y, &format!("action={action}")];
+            let output = inspect_cli(&shell.socket, &args);
+            assert!(output.status.success(), "{backend}: the pointer: {}", stderr_of(&output));
+        }
+    };
+    click("40", "30");
+    shell.call("clock.advance", json!({"by": 0}));
+    // The second generation: the same state, its own callbacks. The hang of the first is still open.
+    shell.reload_after(&dbus_bar("second", "new-hang", "new"));
+    click("40", "90");
+    shell.call("clock.advance", json!({"by": 0}));
+    assert!(
+        shell.texts().contains(&"new Quick".to_string()),
+        "{backend}: the new call is answered: {:?}",
+        shell.texts()
+    );
+    // Past the limit of the first call (3 s): its callback must not run.
+    shell.call("clock.advance", json!({"by": 5000}));
+    let texts = shell.texts();
+    assert!(texts.iter().all(|t| !t.starts_with("old")), "{backend}: the old callback ran: {texts:?}");
 }
 
 /// Each test runs on both backends (ADR 0049), as `interp::NAME` and `jit::NAME`.
@@ -1836,6 +1986,7 @@ on_both_backends!(
     a_clipboard_is_kept_across_a_reload,
     a_window_keeps_its_surface_its_size_and_its_state_across_a_reload,
     a_state_survives_an_edit_elsewhere,
+    a_component_below_a_component_body_if_keeps_its_state_across_an_edit,
     a_state_is_reset_when_its_type_changes,
     a_vector_state_survives_an_edit_elsewhere,
     a_vector_state_is_reset_when_its_type_changes,
@@ -1849,6 +2000,7 @@ on_both_backends!(
     a_reload_of_one_file_of_the_example_bar_is_fast,
     scripted_niri_events_and_the_fake_log_go_on_across_a_reload,
     a_write_before_a_reload_is_read_after_it,
+    a_save_between_the_compile_and_the_watch_is_reloaded,
     a_reload_compiles_only_what_the_edit_changes,
     a_shader_added_by_an_edit_is_shown_after_the_reload,
     a_shader_file_edit_shows_the_new_look_and_keeps_the_state,
@@ -1862,6 +2014,8 @@ on_both_backends!(
     a_fixed_picture_edit_reloads_and_keeps_the_state,
     a_font_file_change_reloads_when_the_program_uses_font,
     a_font_file_change_is_no_reload_without_font,
+    a_call_open_at_a_reload_is_never_answered_by_the_old_generation,
+    a_picture_of_pixels_is_ready_in_the_first_frame_after_a_reload,
     a_broken_fixed_picture_keeps_the_old_look_and_the_good_one_is_taken,
     a_changed_computed_picture_is_read_again_without_a_reload,
     a_changed_computed_picture_outside_the_project_is_read_again,
@@ -1883,6 +2037,98 @@ on_both_backends!(
     a_running_shell_prints_its_lines_at_once,
     a_renamed_field_of_an_imported_type_is_refused_like_check_and_then_reloads,
 );
+
+/// A bar whose `load` box asks the fake D-Bus for `Rgb` pixels (ADR 0106): the answer is kept in the state `data`, and the
+/// picture of it is shown by `icons.pixels`. `label` is the text of the bar, so that an edit changes the program.
+fn pixel_bar(label: &str) -> String {
+    const PROGRAM: &str = r#"import "kachel/shell"
+import "kachel/dbus"
+import "kachel/icons"
+
+fn target(): dbus.Target
+  {bus = dbus.Session, service = "org.example.Pixels", path = "/org/example/Pixels", interface = "org.example.Pixels"}
+end
+
+fn answer(r: Result[[dbus.Value], dbus.Error]): Option[Bytes]
+  match r
+    Ok(values) => dbus.as_bytes(values[0])
+    Err(_) => None
+  end
+end
+
+fn picture(data: Option[Bytes]): Paint
+  match data
+    Some(d) => Image(icons.pixels(d, 2, 2, 8, icons.Rgb, 16))
+    None => Fill(#00000000)
+  end
+end
+
+fn keep(r: Result[[dbus.Value], dbus.Error]): [{name: string, data: Bytes}]
+  match answer(r)
+    Some(d) => [{name = "rgb", data = d}]
+    None => []
+  end
+end
+
+component Bar()
+  state data: Option[Bytes] = None
+  state kept: [{name: string, data: Bytes}] = []
+  Column { align = Stretch,
+    Box {
+      id = "load", width = 40px, height = 40px, paint = [Fill(#334155ff)],
+      on_click = fn() dbus.call(target(), "Rgb", [], fn(r)
+        data = answer(r)
+        kept = keep(r)
+      end) end,
+    },
+    Box { id = "picture", width = 40px, height = 40px, paint = [picture(data)] },
+    Text { text = "LABEL" },
+  }
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 120px}, Bar {})
+end
+"#;
+    PROGRAM.replace("LABEL", label)
+}
+
+/// Pixels of a picture (ADR 0106) are ready in the first tree after a reload, and their state is kept: the same key, the
+/// picture at once, the bytes in the state and in a record of an array (`bytes(N)`). A value that is not changed by an
+/// edit is not read again.
+fn a_picture_of_pixels_is_ready_in_the_first_frame_after_a_reload(backend: &str) {
+    let dir = scratch("pixels_reload", backend);
+    let fake = r#"{"services": {"org.example.Pixels": {"objects": {"/org/example/Pixels": {"org.example.Pixels": {"methods": {
+        "Rgb": {"answer": [{"Bytes": "AQIDBAUG7u4HCAkKCww="}]}}}}}}}}"#;
+    fs::write(dir.join("dbus.json"), fake).expect("the fake is written");
+    let shell = Shell::start_with(&dir, &pixel_bar("first"), backend, &["--fake", "dbus=dbus.json"]);
+    let click = || {
+        for action in ["move", "down", "up"] {
+            let args = ["pointer", "surface=bar-HEADLESS-1", "x=20", "y=20", &format!("action={action}")];
+            let output = inspect_cli(&shell.socket, &args);
+            assert!(output.status.success(), "{backend}: the pointer: {}", stderr_of(&output));
+        }
+    };
+    click();
+    shell.call("clock.advance", json!({"by": 50}));
+    shell.wait_for(|| shell.picture().is_some_and(|(state, _)| state == "ready"), "the picture of pixels is ready");
+    let before = shell.images();
+    assert_eq!(before.len(), 1, "{backend}: one picture");
+    assert!(before[0].get("file").is_none(), "{backend}: a picture of pixels has no file: {}", before[0]);
+    let key = before[0]["pixels"].clone();
+    assert!(key.as_str().is_some_and(|key| key.len() == 16), "{backend}: a key of 16 hex digits: {key}");
+
+    shell.reload_after(&pixel_bar("second"));
+
+    assert_eq!(shell.texts(), vec!["second".to_string()], "{backend}: the edit is shown");
+    let after = shell.images();
+    assert_eq!(after.len(), 1, "{backend}: the picture is still shown");
+    assert_eq!(after[0]["state"], json!("ready"), "{backend}: ready in the first tree after the reload");
+    assert_eq!(after[0]["pixels"], key, "{backend}: the same content key");
+    assert!(shell.state("Bar", "data").to_string().contains("bytes(14)"), "{backend}: the state holds the bytes");
+    let kept = shell.state("Bar", "kept").to_string();
+    assert!(kept.contains("bytes(14)"), "{backend}: a record in an array holds the bytes after the reload: {kept}");
+}
 
 /// The program of the `std/fs` sources on the real files of the home directory (ADR 0093): the text of `~/note` and the
 /// entries of `~/inbox`, each in one text of the bar.

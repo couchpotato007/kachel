@@ -1170,6 +1170,7 @@ impl<'a> Parser<'a> {
                     "Vec3" => Some(TypeKind::Vec(3)),
                     "Vec4" => Some(TypeKind::Vec(4)),
                     "Regex" => Some(TypeKind::Regex),
+                    "Bytes" => Some(TypeKind::Bytes),
                     "Time" => Some(TypeKind::Time),
                     "Element" => Some(TypeKind::Element),
                     _ => None,

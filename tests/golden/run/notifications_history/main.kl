@@ -1,0 +1,19 @@
+-- A history of 1,000 with `dismiss_all` (#267, rule 8 and the loops of the service): 1,000 notifications come under
+-- "do not disturb", so they are kept and not shown; `dismiss_all` takes them all out without a deep recursion. The
+-- output counts what is shown and kept before and after it. With 10,000 the run took 35 s (each arrival scans the
+-- records; the interpreter times out at 2,000), so this case uses 1,000; the time of the run is measured by hand.
+import "kachel/notifications"
+import "kachel/shell"
+import "std/time"
+
+pub fn main()
+  -- A bar keeps the headless run alive for the inspector; its text is not part of the log.
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 30px}, Column {Text {id = "bar", text = "bar"}})
+  notifications.start({time = 5s, critical_time = 0ms, history = 1000, rule = fn(n, t) notifications.Show(t) end})
+  notifications.set_do_not_disturb(true)
+  time.after(2000ms, fn()
+    print("before: shown {len(notifications.shown())} history {len(notifications.history())}")
+    notifications.dismiss_all()
+    print("after: shown {len(notifications.shown())} history {len(notifications.history())}")
+  end)
+end

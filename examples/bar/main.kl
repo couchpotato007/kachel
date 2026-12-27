@@ -1,10 +1,22 @@
+import "kachel/notifications"
 import "kachel/shell"
+import "kachel/media"
+import "kachel/tray"
 import "monitors"
+import "std/array"
 import "wallpaper"
 
 -- One bar per output, at the top edge, with the wallpaper behind it (`wallpaper.enabled`, ADR 0091).
 pub fn main()
   monitors.start()
+  notifications.start(notifications.defaults())
+  tray.start()
+  media.start()
+  -- A toast is held while the pointer is on it. The focus moving to another output, or a toast leaving the five, takes it
+  -- away without a leave, so the hold is given back here (#269).
+  shell.on_change(fn() focused end, fn(o) release_held() end)
+  shell.on_change(fn() array.map(visible(notifications.shown()), fn(n) n.id end) end,
+    fn(ids) release_if_gone(ids) end)
   follow_theme()
   shell.window(Editor {})
   shell.window(Picker {})

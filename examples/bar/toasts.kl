@@ -1,0 +1,396 @@
+import "kachel/icons"
+import "kachel/niri"
+import "kachel/notifications"
+import "kachel/shell"
+import "std/array"
+import "std/color"
+import "std/option"
+import "std/str"
+import "std/time"
+import "theme"
+
+-- The toasts of the example bar (#269, ADR 0103): the notifications on the screen, drawn as cards on the focused output.
+-- The service keeps them and times them; this file only shows them. Its sizes are in pixels, and a toast's height is
+-- computed from its content (`height`), so a toast that leaves can glide its height to nothing and the ones under it move
+-- up in step.
+
+-- The rows of a toast, in pixels: the app name, the title, one line of the text, the progress (a gap of 6 and a track of 4)
+-- and the buttons (a gap of 8 and buttons of 22). A toast is 340 px wide, its card has a padding of 12, and the space
+-- under it is 8 px, inside its box.
+let toast_w = 340
+let card_pad = 12
+let space = 8
+let app_h = 14
+let title_h = 18
+let line_h = 16
+let progress_h = 10
+let actions_h = 30
+let picture_w = 40
+let picture_gap = 10
+-- The text is cut to this many characters a line (about what fits in the text's width), at most three lines.
+let line_chars = 46
+-- Beside a picture the text column is 266 px wide, so a line holds 38 characters (#269).
+let visual_line_chars = 38
+let most_lines = 3
+-- At most this many toasts are on the panel; the rest wait (or are in the history).
+let most_toasts = 5
+
+-- A length of whole pixels.
+pub fn pix(i: int): Length
+  px(float(i))
+end
+
+-- The space that a toast takes in its panel: the card and the space under it.
+fn toast_height(n: notifications.Notification, scale: float): int
+  let text = app_h + title_h + line_h * len(lines(n.text, line_width(n, scale), most_lines))
+  let progress = if option.is_some(n.progress) then progress_h else 0 end
+  let buttons = if len(n.actions) > 0 then actions_h else 0 end
+  2 * card_pad + text + progress + buttons + space
+end
+
+-- A critical notification (urgency `Critical`), which is shown before the others.
+fn is_critical(n: notifications.Notification): bool
+  n.urgency == notifications.Critical
+end
+
+-- The toasts on the panel: at most five, the critical ones first and then the oldest, in the order of `all` (the order of
+-- the service, oldest first).
+pub fn visible(all: [notifications.Notification]): [notifications.Notification]
+  let critical = array.filter(all, is_critical)
+  let others = array.filter(all, fn(n) not is_critical(n) end)
+  let ids = array.map(array.take(array.concat(critical, others), most_toasts), fn(n) n.id end)
+  array.filter(all, fn(n) array.contains(ids, n.id) end)
+end
+
+-- The text of one paragraph in lines of at most `width` characters: it breaks at spaces, and a word longer than a line
+-- is cut into pieces of `width`.
+fn wrap(paragraph: string, width: int): [string]
+  var out: [string] = []
+  var cur = ""
+  for word in str.split(paragraph, " ") do
+    var rest = word
+    if rest != "" then
+      while str.len(rest) > width do
+        if cur != "" then
+          out = append(out, cur)
+          cur = ""
+        end
+        out = append(out, str.slice(rest, 0, width))
+        rest = str.slice(rest, width, str.len(rest))
+      end
+      if cur == "" then
+        cur = rest
+      else
+        if str.len(cur) + 1 + str.len(rest) <= width then
+          cur = cur .. " " .. rest
+        else
+          out = append(out, cur)
+          cur = rest
+        end
+      end
+    end
+  end
+  if cur != "" or len(out) == 0 then
+    out = append(out, cur)
+  end
+  out
+end
+
+-- The last line that is kept, with "…" at its end: the line is cut when it has no room for the mark.
+fn ellipsis(line: string, width: int): string
+  if str.len(line) < width then
+    str.trim_end(line) .. "…"
+  else
+    str.trim_end(str.slice(line, 0, width - 1)) .. "…"
+  end
+end
+
+-- The lines of a text: the line breaks of the text start lines, and each paragraph is wrapped to `width` characters.
+-- At most `most` lines are kept; when something is left out, the last of them ends in "…". No text has no lines.
+pub fn lines(text: string, width: int, most: int): [string]
+  if text == "" then
+    []
+  else
+    var all: [string] = []
+    for paragraph in str.lines(text) do
+      all = array.concat(all, wrap(paragraph, width))
+    end
+    if len(all) <= most then
+      all
+    else
+      array.concat(array.take(all, most - 1), [ellipsis(all[most - 1], width)])
+    end
+  end
+end
+
+-- The picture of a toast when it has one: the pixels that the program sent, else the file of its icon. An icon name is
+-- looked up in the theme, a path is the file itself, and `file://` is cut off from a path.
+fn icon_file(n: notifications.Notification, scale: float): Option[string]
+  if n.icon == "" then
+    None
+  else
+    if str.starts_with(n.icon, "file://") then
+      Some(str.slice(n.icon, 7, str.len(n.icon)))
+    else
+      if str.starts_with(n.icon, "/") then
+        Some(n.icon)
+      else
+        icons.find(n.icon, 40, scale)
+      end
+    end
+  end
+end
+
+-- The room that a picture takes beside the text: its width and the gap, or none.
+fn picture_room(n: notifications.Notification, scale: float): int
+  if has_visual(n, scale) then picture_w + picture_gap else 0 end
+end
+
+-- Whether a toast has a picture to show beside its text.
+pub fn has_visual(n: notifications.Notification, scale: float): bool
+  option.is_some(n.picture) or option.is_some(icon_file(n, scale))
+end
+
+-- The characters a line of the text holds: fewer beside a picture.
+pub fn line_width(n: notifications.Notification, scale: float): int
+  if has_visual(n, scale) then visual_line_chars else line_chars end
+end
+
+-- The paint of the picture: the pixels of the notification, else the file of its icon.
+pub fn visual(n: notifications.Notification, scale: float): Paint
+  match n.picture
+    Some(p) => Image(p, {fit = Contain})
+    None => Image(option.unwrap_or(icon_file(n, scale), ""), {fit = Contain})
+  end
+end
+
+-- The scale of an output, which an icon is looked up in.
+pub fn scale_of(output: string): float
+  option.unwrap_or(option.map(array.find(niri.outputs, fn(o) o.name == output end), fn(o) o.scale end), 1.0)
+end
+
+-- The notifications that are held by the pointer: the one whose time stands still. A toast the pointer has left gets
+-- `release_toast`; a toast that is removed under the pointer gets nothing, so `release_held` and `release_if_gone` free it.
+state held: Option[int] = None
+
+fn hold_toast(id: int)
+  held = Some(id)
+  notifications.hold(id)
+end
+
+fn release_toast(id: int)
+  held = None
+  notifications.release(id)
+end
+
+--- The held notification (if any) gets its time back: the change of focus takes its toast away without a leave.
+pub fn release_held()
+  match held
+    Some(id) => release_toast(id)
+    None => ()
+  end
+end
+
+--- The held notification gets its time back when it is no longer one of the toasts on the panel.
+pub fn release_if_gone(ids: [int])
+  match held
+    Some(id) => if not array.contains(ids, id) then release_toast(id) end
+    None => ()
+  end
+end
+
+-- The output that has the keyboard focus: the output of the workspace that is focused.
+pub derived focused: Option[string] = focused_output()
+
+fn focused_output(): Option[string]
+  option.and_then(array.find(niri.workspaces, fn(w) w.is_focused end), fn(w) w.output end)
+end
+
+-- Whether a notification is shown: a derived value, so the toasts' panel is not built again for each arrival.
+pub derived any_shown = len(notifications.shown()) > 0
+
+--- Whether the toasts show on `output`: when it is the focused one and a notification is shown, and the history is not
+--- open there (the history lists the same notifications, in the same corner).
+pub fn open_on(output: string): bool
+  option.unwrap_or(option.map(focused, fn(o) o == output end), false) and any_shown and not history_shown_on(output)
+end
+
+-- The progress of a toast: a track as wide as its text, and a filled part of the value (0 to 100) that glides in width.
+component Progress({n, track}: {n: notifications.Notification, track: int})
+  derived value = float(option.unwrap_or(n.progress, 0))
+  Box {
+    id = "toast-progress-{n.id}", width = pix(track), height = 4px, radius = 2px, paint = [Fill(theme.colors.button)] ~ theme.glide,
+    Box {
+      id = "toast-progress-fill-{n.id}", width = px(float(track) * value / 100.0) ~ Ease(300ms),
+      height = 4px, radius = 2px, paint = [Fill(theme.colors.accent)] ~ theme.glide,
+    },
+  }
+end
+
+-- A toast: its card with the picture or icon, the app name, title and text, the progress and the buttons (at most three),
+-- a close mark, and a 3 px bar in the urgent colour when it is critical. A click on it runs its default action, or closes it;
+-- a click on a button, or on the close mark, runs that one alone (the topmost node with a handler gets the click). Hovering it
+-- holds its time.
+component Toast({n, scale}: {n: notifications.Notification, scale: float})
+  derived ls = lines(n.text, line_width(n, scale), most_lines)
+  derived buttons = array.take(n.actions, 3)
+  derived card = pix(toast_height(n, scale) - space)
+  derived track = toast_w - 2 * card_pad - picture_room(n, scale)
+  Box {
+    id = "toast-{n.id}", width = pix(toast_w), height = pix(toast_height(n, scale)),
+    opacity = 1.0 ~ Ease(200ms), translate_x = 0px ~ Ease(200ms),
+    starting = { opacity = 0.0, translate_x = 48px },
+    exiting = { opacity = 0.0 ~ Linear(200ms), height = 0px ~ Linear(200ms) },
+    on_hover = fn(h) if h then hold_toast(n.id) else release_toast(n.id) end end,
+    on_click = fn()
+      if n.has_default then notifications.invoke(n.id, "default") else notifications.dismiss(n.id) end
+    end,
+    Box {
+      width = pix(toast_w), height = card, padding = pix(card_pad), radius = 8px,
+      paint = [
+        Shadow({x = 0px, y = 8px, blur = 10px, spread = -6px, color = #0000001a}),
+        Shadow({x = 0px, y = 20px, blur = 25px, spread = -5px, color = #0000001a}),
+        Gradient(Down, [theme.colors.card, theme.colors.card_end]),
+      ] ~ theme.glide,
+      Row { align_self = Stretch,
+        gap = pix(picture_gap), align = Start,
+        if has_visual(n, scale) then
+          Box { id = "toast-picture-{n.id}", width = pix(picture_w), height = pix(picture_w), shrink = 0, paint = [visual(n, scale)] },
+        end,
+        Column {
+          grow = 1, min_width = 0px, align = Stretch,
+          Box { height = pix(app_h), Text { id = "toast-app-{n.id}", text = n.app, size = 11px, color = theme.colors.quiet ~ theme.glide } },
+          Box { height = pix(title_h), padding_right = 18px,
+            Text { id = "toast-title-{n.id}", text = n.title, weight = 700, size = 14px, color = theme.colors.text ~ theme.glide,
+              min_width = 0px, shrink = 1 } },
+          for at in range(0, len(ls)) key at do
+            Box { height = pix(line_h), align = Stretch,
+              Row {
+                Text { id = "toast-text-{n.id}-{at}", text = ls[at], size = 13px, color = theme.colors.text ~ theme.glide,
+                  min_width = 0px, shrink = 1 },
+              } },
+          end,
+          if option.is_some(n.progress) then
+            Box { height = pix(progress_h), padding_top = 6px, align_self = Start,
+              Progress { n = n, track = track } },
+          end,
+          if len(buttons) > 0 then
+            Box { height = pix(actions_h), padding_top = 8px,
+              Row { gap = 6px,
+                for a in buttons key a.name do
+                  Box {
+                    id = "toast-action-{n.id}-{a.name}", height = 22px, padding_x = 6px, radius = 4px, justify = Center,
+                    align = Center, paint = [Fill(theme.colors.button)] ~ theme.glide,
+                    hover = { paint = [Fill(color.lighter(theme.colors.button, 0.12))] },
+                    on_click = fn() notifications.invoke(n.id, a.name) end,
+                    Text { id = "toast-action-label-{n.id}-{a.name}", text = a.label, size = 12px, color = theme.colors.text ~ theme.glide,
+                      min_width = 0px, shrink = 1 },
+                  },
+                end,
+              },
+            },
+          end,
+        },
+      },
+    },
+    -- The edge and the close mark are placed on the toast, not in the padding of the card.
+    if n.urgency == notifications.Critical then
+      Box { id = "toast-edge-{n.id}", place = TopLeft, y = 8px, width = 3px, height = card - 16px, radius = 1.5px, paint = [Fill(theme.colors.urgent)] ~ theme.glide },
+    end,
+    Box {
+      id = "toast-close-{n.id}", place = TopRight, x = -4px, y = 4px, width = 18px, height = 18px, radius = 9px,
+      justify = Center, align = Center, hover = { paint = [Fill(theme.colors.button)] },
+      on_click = fn() notifications.dismiss(n.id) end,
+      Text { text = "×", size = 14px, color = theme.colors.quiet ~ theme.glide },
+    },
+  }
+end
+
+--- The panel of the toasts on `output`: it shows while it is the focused output and a notification is shown. It takes no room
+--- in the bar; its surface is as large as the cards and cuts nothing, with a margin for the shadows.
+component Toasts({output})
+  derived all_shown = notifications.shown()
+  derived on_screen = visible(all_shown)
+  derived scale = scale_of(output)
+  Panel {
+    id = "toasts", position = TopRight, keyboard = Never,
+    padding_top = 8px, padding_right = 8px, padding_bottom = 24px, padding_left = 24px,
+    opacity = 1.0 ~ Ease(200ms),
+    starting = { opacity = 0.0 },
+    exiting = { opacity = 0.0 ~ Ease(200ms) },
+    Column {
+      align = Stretch,
+      for n in on_screen key n.id do
+        Toast { n = n, scale = scale },
+      end,
+      if len(all_shown) > len(on_screen) then
+        Box { height = 18px,
+          Text { id = "toasts-more", text = "+{len(all_shown) - len(on_screen)} more", size = 12px, color = theme.colors.quiet ~ theme.glide } },
+      end,
+    },
+  }
+end
+
+test "lines: a short text is one line"
+  assert(len(lines("Hello", 46, 3)) == 1)
+  assert(lines("Hello", 46, 3)[0] == "Hello")
+end
+
+test "lines: a text breaks at spaces after 46 characters, and the third line ends in an ellipsis"
+  let text = "word1 word2 word3 word4 word5 word6 word7 word8 word9 word1 word2 word3 word4 word5 word6 word7 word8 word9 word1 word2 word3 word4 word5 word6"
+  let ls = lines(text, 46, 3)
+  assert(len(ls) == 3)
+  assert(ls[0] == "word1 word2 word3 word4 word5 word6 word7")
+  assert(ls[1] == "word8 word9 word1 word2 word3 word4 word5")
+  assert(ls[2] == "word6 word7 word8 word9 word1 word2 word3…")
+end
+
+test "lines: a line break starts a new line"
+  let ls = lines("one\ntwo", 46, 3)
+  assert(len(ls) == 2)
+  assert(ls[1] == "two")
+end
+
+test "lines: a word longer than a line is cut into pieces"
+  let ls = lines("abcdefghij", 4, 3)
+  assert(len(ls) == 3)
+  assert(ls[0] == "abcd")
+  assert(ls[2] == "ij")
+end
+
+test "lines: no text has no lines"
+  assert(len(lines("", 46, 3)) == 0)
+end
+
+test "height: a toast of one line is 80 px, with its space"
+  let n = sample(1, "Hello", notifications.Normal, None, [], time.current())
+  assert(toast_height(n, 1.0) == 80)
+end
+
+test "height: three lines, a progress and a button add up to 152 px"
+  let text = "word1 word2 word3 word4 word5 word6 word7 word8 word9 word1 word2 word3 word4 word5 word6 word7 word8 word9 word1 word2 word3 word4 word5 word6"
+  let n = sample(2, text, notifications.Critical, Some(50), [{name = "retry", label = "Retry"}], time.current())
+  assert(toast_height(n, 1.0) == 152)
+end
+
+test "visible: five at most, the critical one among them, in the order of the service"
+  let all = [
+    sample(1, "a", notifications.Normal, None, [], time.current()),
+    sample(2, "b", notifications.Critical, None, [], time.current()),
+    sample(3, "c", notifications.Normal, None, [], time.current()),
+    sample(4, "d", notifications.Normal, None, [], time.current()),
+    sample(5, "e", notifications.Normal, None, [], time.current()),
+    sample(6, "f", notifications.Normal, None, [], time.current()),
+  ]
+  let ids = array.map(visible(all), fn(n) n.id end)
+  assert(len(ids) == 5)
+  assert(ids[0] == 1)
+  assert(ids[1] == 2)
+  assert(ids[4] == 5)
+end
+
+fn sample(id: int, text: string, urgency: notifications.Urgency, progress: Option[int],
+  actions: [notifications.Action], at: Time): notifications.Notification
+  { id = id, app = "app", desktop_entry = "", title = "title", text = text, icon = "", picture = None,
+    urgency = urgency, actions = actions, has_default = false, progress = progress, time = at }
+end

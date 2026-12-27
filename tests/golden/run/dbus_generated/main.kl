@@ -1,0 +1,46 @@
+-- The five packages that `kachel dbus` made from the XML of `xml/` (#264), against the fake of their services. Each call
+-- is answered by its values; a wrong answer (`AboutToShow` with a string) is an error of the call, not a panic; the
+-- signals arrive from the fake's events and the run ends with the fake clock.
+import "kachel/dbus"
+import "mpris_root"
+import "mpris_player"
+import "notifications"
+import "status_notifier_item"
+import "dbusmenu"
+
+pub fn main()
+  -- The player and its root share one object; the package's `Object` is a record, so one literal serves them all.
+  let player = {bus = dbus.Session, service = "org.mpris.MediaPlayer2.kachel", path = "/org/mpris/MediaPlayer2"}
+  -- Properties: text, numbers, a boolean, a map as a value, and a plain array.
+  print(mpris_root.identity(player))
+  print(mpris_root.supported_uri_schemes(player))
+  print(mpris_player.playback_status(player))
+  print(mpris_player.volume(player))
+  print(mpris_player.position(player))
+  print(mpris_player.can_seek(player))
+  print(mpris_player.metadata(player))
+  -- A setter and a method with no answer, then a method with an answer of its own.
+  mpris_player.set_volume(player, 0.25, fn(r) print("set volume {r}") end)
+  mpris_player.seek(player, 500, fn(r) print("seek {r}") end)
+  -- A signal of MPRIS.
+  mpris_player.on_seeked(player, fn(p) print("seeked {p}") end)
+
+  let notes = {bus = dbus.Session, service = "org.freedesktop.Notifications", path = "/org/freedesktop/Notifications"}
+  notifications.get_capabilities(notes, fn(r) print("capabilities {r}") end)
+  notifications.notify(notes, "kachel", 0, "", "Hello", "world", ["open"], dbus.Dict("s", "v", []), -1,
+    fn(r) print("notified {r}") end)
+  notifications.get_server_information(notes, fn(r) print("server {r}") end)
+  notifications.on_notification_closed(notes, fn(p) print("closed {p}") end)
+
+  -- A property with a struct, an array of icons, and a method with a struct answer.
+  let item = {bus = dbus.Session, service = "org.kde.StatusNotifierItem.kachel", path = "/StatusNotifierItem"}
+  print(status_notifier_item.tool_tip(item))
+  print(status_notifier_item.icon_pixmap(item))
+  status_notifier_item.activate(item, 10, 20, fn(r) print("activate {r}") end)
+
+  let menu = {bus = dbus.Session, service = "com.canonical.dbusmenu", path = "/MenuBar"}
+  dbusmenu.get_layout(menu, 0, -1, [], fn(r) print("layout {r}") end)
+  dbusmenu.about_to_show(menu, 1, fn(r) print("about {r}") end)
+  print(dbusmenu.version(menu))
+  print("done")
+end

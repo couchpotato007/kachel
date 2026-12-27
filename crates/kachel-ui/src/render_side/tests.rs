@@ -133,7 +133,7 @@ fn pointer_event<B: SurfaceBackend>(
     x: f32,
     y: f32,
 ) {
-    shell.render.pointer_event(id, action, x, y);
+    shell.render.pointer_event(id, action, crate::backend::Button::Left, x, y);
     shell.receive();
 }
 
@@ -557,6 +557,43 @@ fn a_backend_key_goes_to_the_grabbing_popup_of_its_surface() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+/// A repeat of Escape neither dismisses the open popup nor reaches its `on_dismiss` (#251): the repeat is dropped, and
+/// the first Escape that is not a repeat dismisses it.
+#[test]
+fn a_repeat_of_escape_does_not_dismiss_a_popup() {
+    let dir = std::env::temp_dir().join(format!("kachel-escape-{}", std::process::id()));
+    fs::create_dir_all(&dir).expect("a directory");
+    let file = dir.join("main.kl");
+    fs::write(&file, POPUP_PROGRAM).expect("the program is written");
+    let queued = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let opened = Rc::new(Cell::new(0));
+    let backend = Scripted { inner: Headless::default(), queued: Rc::clone(&queued), opened: Rc::clone(&opened) };
+    with_program_on(std::slice::from_ref(&file), FAKE, backend, |shell| {
+        let bar = shell.render.open[0].id;
+        let escape = |repeat| BackendEvent::Key {
+            surface: bar,
+            name: "Escape".to_string(),
+            text: String::new(),
+            ctrl: false,
+            alt: false,
+            shift: false,
+            super_: false,
+            repeat,
+        };
+        queued.borrow_mut().push(escape(true));
+        shell.handle_input();
+        let root = shell.render.open[0].view.root().expect("a frame");
+        assert_eq!(texts(root), vec!["0".to_string()], "a repeat of Escape runs no on_dismiss");
+        assert_eq!(shell.render.open.len(), 2, "the popup stays open");
+        queued.borrow_mut().push(escape(false));
+        shell.handle_input();
+        let root = shell.render.open[0].view.root().expect("a frame");
+        assert_eq!(texts(root), vec!["1".to_string()], "the Escape that is not a repeat dismisses the popup");
+        assert_eq!(shell.render.open.len(), 1, "the popup is closed");
+    });
+    let _ = fs::remove_dir_all(&dir);
+}
+
 /// A backend that gives the events the test queues, and counts the surfaces it opens (#119).
 struct Scripted {
     inner: Headless,
@@ -616,6 +653,52 @@ fn a_popup_placed_by_the_compositor_keeps_its_surface_and_reports_its_position()
     let _ = fs::remove_dir_all(&dir);
 }
 
+/// A bar with a popup, and a popup in that popup (#119): the compositor places both, the inner one in the coordinates
+/// of the outer one.
+const NESTED_POPUP_PROGRAM: &str = r#"import "kachel/shell"
+
+component Bar({output})
+  state open = true
+  Box {
+    if open then
+      Popup { placement = Below, offset = 4px, width = 120px, height = 80px,
+        Popup { placement = Below, width = 80px, height = 40px, Text { text = "inner" } },
+      },
+    end,
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 30px}, Bar {output = o.name}) end)
+end
+"#;
+
+/// The origin of a popup in a popup is the origin of the popup it is in plus the position the compositor gave it
+/// (#119): with the outer popup at (30, 20), the inner one at (5, -44) has the origin (35, -24).
+#[test]
+fn a_popup_in_a_popup_has_its_origin_in_the_origin_of_its_parent() {
+    let dir = std::env::temp_dir().join(format!("kachel-nested-{}", std::process::id()));
+    fs::create_dir_all(&dir).expect("a directory");
+    let file = dir.join("main.kl");
+    fs::write(&file, NESTED_POPUP_PROGRAM).expect("the program is written");
+    let queued = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let opened = Rc::new(Cell::new(0));
+    let backend = Scripted { inner: Headless::default(), queued: Rc::clone(&queued), opened: Rc::clone(&opened) };
+    with_program_on(std::slice::from_ref(&file), FAKE, backend, |shell| {
+        assert_eq!(shell.render.open.len(), 3, "the bar, the popup and the popup in it are open");
+        let outer = shell.render.open[1].id;
+        let inner = shell.render.open[2].id;
+        queued.borrow_mut().push(BackendEvent::PopupPlaced { surface: outer, x: 30.0, y: 20.0 });
+        shell.handle_input();
+        queued.borrow_mut().push(BackendEvent::PopupPlaced { surface: inner, x: 5.0, y: -44.0 });
+        shell.handle_input();
+        let origin_of = |id| shell.render.open.iter().find(|open| open.id == id).map(|open| open.origin);
+        assert_eq!(origin_of(outer), Some((30.0, 20.0)), "the outer popup is at the place the compositor gave it");
+        assert_eq!(origin_of(inner), Some((35.0, -24.0)), "the inner origin is the outer origin plus its position");
+    });
+    let _ = fs::remove_dir_all(&dir);
+}
+
 /// `PopupDone` runs the `on_dismiss` of the popup once, and closes the popup, whose node is gone then. A second
 /// `PopupDone` for the closed popup does nothing (#119, ADR 0072 point 9).
 #[test]
@@ -638,6 +721,47 @@ fn a_popup_done_runs_its_on_dismiss_once_and_a_closed_popup_does_nothing() {
         shell.handle_input();
         let root = shell.render.open[0].view.root().expect("a frame");
         assert_eq!(texts(root), vec!["1".to_string()], "a closed popup runs nothing");
+    });
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// A popup that the compositor dismissed and whose node is still there after the program handled that is closed and
+/// opened again (#119, ADR 0072 point 9): its `on_dismiss` keeps it, so it is opened a second time.
+#[test]
+fn a_popup_the_compositor_dismissed_and_the_program_kept_is_opened_again() {
+    const KEEPING: &str = r#"import "kachel/shell"
+
+component Bar({output})
+  state dismissed = 0
+  Box {
+    Text { text = "{dismissed}" },
+    Popup { placement = Below, offset = 4px,
+      on_dismiss = fn() dismissed = dismissed + 1 end,
+      width = 80px, height = 40px },
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 30px}, Bar {output = o.name}) end)
+end
+"#;
+    let dir = std::env::temp_dir().join(format!("kachel-reopen-{}", std::process::id()));
+    fs::create_dir_all(&dir).expect("a directory");
+    let file = dir.join("main.kl");
+    fs::write(&file, KEEPING).expect("the program is written");
+    let queued = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let opened = Rc::new(Cell::new(0));
+    let backend = Scripted { inner: Headless::default(), queued: Rc::clone(&queued), opened: Rc::clone(&opened) };
+    with_program_on(std::slice::from_ref(&file), FAKE, backend, |shell| {
+        let popup = shell.render.open[1].id;
+        let opens = opened.get();
+        queued.borrow_mut().push(BackendEvent::PopupDone(popup));
+        shell.handle_input();
+        turn(shell);
+        let root = shell.render.open[0].view.root().expect("a frame");
+        assert_eq!(texts(root), vec!["1".to_string()], "on_dismiss ran once");
+        assert_eq!(opened.get(), opens + 1, "the popup that the program kept is opened again");
+        assert_eq!(shell.render.open.len(), 2, "the popup is open again");
     });
     let _ = fs::remove_dir_all(&dir);
 }
@@ -770,8 +894,20 @@ fn a_press_outside_in_the_batch_of_a_focus_loss_dismisses_once() {
         shell.handle_input();
         queued.borrow_mut().extend([
             BackendEvent::Focus(None),
-            BackendEvent::Pointer { surface: bar, action: PointerAction::Down, x: 2.0, y: 2.0 },
-            BackendEvent::Pointer { surface: bar, action: PointerAction::Up, x: 2.0, y: 2.0 },
+            BackendEvent::Pointer {
+                button: crate::backend::Button::Left,
+                surface: bar,
+                action: PointerAction::Down,
+                x: 2.0,
+                y: 2.0,
+            },
+            BackendEvent::Pointer {
+                button: crate::backend::Button::Left,
+                surface: bar,
+                action: PointerAction::Up,
+                x: 2.0,
+                y: 2.0,
+            },
         ]);
         shell.handle_input();
         assert_eq!(counts(shell), ("1".to_string(), "0".to_string()), "dismissed once, and the press did not click");
@@ -842,10 +978,16 @@ struct Movable {
     inner: Headless,
     /// It takes no frame, as a surface whose last frame was not answered yet (#169).
     busy: bool,
+    /// How often the shell asked to free the layer textures (M7-05).
+    freed: usize,
     queued: Rc<std::cell::RefCell<Vec<BackendEvent>>>,
 }
 
 impl SurfaceBackend for Movable {
+    fn free_layers(&mut self) {
+        self.freed += 1;
+    }
+
     fn open(&mut self, desc: &SurfaceDesc) -> Result<SurfaceId, String> {
         self.inner.open(desc)
     }
@@ -883,7 +1025,7 @@ fn with_movable(
     let file = dir.join("main.kl");
     fs::write(&file, program).expect("the program is written");
     let queued = Rc::new(std::cell::RefCell::new(Vec::new()));
-    let backend = Movable { inner: Headless::default(), busy: false, queued: Rc::clone(&queued) };
+    let backend = Movable { inner: Headless::default(), busy: false, freed: 0, queued: Rc::clone(&queued) };
     with_program_on(std::slice::from_ref(&file), FAKE, backend, |shell| check(shell, &queued));
     let _ = fs::remove_dir_all(&dir);
 }
@@ -897,8 +1039,8 @@ fn click_centre<B: SurfaceBackend>(
 ) {
     let (x, y) = (at.x + at.w / 2.0, at.y + at.h / 2.0);
     queued.borrow_mut().extend([
-        BackendEvent::Pointer { surface, action: PointerAction::Down, x, y },
-        BackendEvent::Pointer { surface, action: PointerAction::Up, x, y },
+        BackendEvent::Pointer { button: crate::backend::Button::Left, surface, action: PointerAction::Down, x, y },
+        BackendEvent::Pointer { button: crate::backend::Button::Left, surface, action: PointerAction::Up, x, y },
     ]);
     shell.handle_input();
     shell.frame();
@@ -1430,7 +1572,13 @@ end
 /// The events of a click at the centre of `at` on `surface`.
 fn click_events(surface: SurfaceId, at: Bounds) -> [BackendEvent; 2] {
     let (x, y) = (at.x + at.w / 2.0, at.y + at.h / 2.0);
-    [PointerAction::Down, PointerAction::Up].map(|action| BackendEvent::Pointer { surface, action, x, y })
+    [PointerAction::Down, PointerAction::Up].map(|action| BackendEvent::Pointer {
+        button: crate::backend::Button::Left,
+        surface,
+        action,
+        x,
+        y,
+    })
 }
 
 /// Clicks that wait together (#169): the item is hidden by the first one, so the second one finds no node; an item that came
@@ -1610,6 +1758,32 @@ fn a_sliding_panel_is_drawn_once_as_a_texture_and_then_moved() {
         let open = shell.render.open.iter().find(|open| open.id == panel).expect("the panel is open");
         let layered = open.view.list().expect("a frame").commands.iter().any(|c| matches!(c, Command::Layer { .. }));
         assert!(!layered, "the first frame after the motion draws no layer");
+    });
+}
+
+/// The layer textures are not freed while the panel is drawn with one, and they are freed once the first frame without
+/// one was shown (M7-05).
+#[test]
+fn the_texture_of_a_slide_is_freed_after_the_motion_and_not_before() {
+    with_movable("texture-free", SLIDE_PROGRAM, |shell, queued| {
+        let bar = shell.render.open[0].id;
+        let at = first_button(shell.render.open[0].view.root().expect("a frame")).expect("a button");
+        click_centre(shell, queued, bar, at);
+        let panel = shell.render.open[1].id;
+        let mut moved = 0;
+        let freed = shell.backend().freed;
+        for _ in 0..200 {
+            shell.tree.runtime().advance(16).expect("a fake clock");
+            shell.frame();
+            let open = shell.render.open.iter().find(|open| open.id == panel).expect("the panel is open");
+            if open.view.texture() == TextureUse::None {
+                break;
+            }
+            moved += 1;
+            assert_eq!(shell.backend().freed, freed, "nothing is freed while the texture is in use");
+        }
+        assert!(moved > 1, "the panel moved as a texture");
+        assert!(shell.backend().freed > freed, "the texture is freed after the motion");
     });
 }
 
@@ -2083,7 +2257,7 @@ fn a_moving_panel_gives_its_shader_the_pointer_less_the_slide() {
     let file = dir.join("main.kl");
     fs::write(&file, MOVING_PANEL_PROGRAM).expect("the program is written");
     let queued = Rc::new(std::cell::RefCell::new(Vec::new()));
-    let backend = Movable { inner: Headless::default(), busy: false, queued: Rc::clone(&queued) };
+    let backend = Movable { inner: Headless::default(), busy: false, freed: 0, queued: Rc::clone(&queued) };
     with_program_on(std::slice::from_ref(&file), FAKE, backend, |shell| {
         let bar = shell.render.open[0].id;
         let at = first_button(shell.render.open[0].view.root().expect("a frame")).expect("a toggle");
@@ -2093,6 +2267,7 @@ fn a_moving_panel_gives_its_shader_the_pointer_less_the_slide() {
         shell.frame();
         let panel = shell.render.open[1].id;
         queued.borrow_mut().push(BackendEvent::Pointer {
+            button: crate::backend::Button::Left,
             surface: panel,
             action: PointerAction::Move,
             x: 20.0,
@@ -2347,7 +2522,7 @@ fn an_effect_in_a_resting_panel_is_drawn_on_the_panel_surface() {
     let file = dir.join("main.kl");
     fs::write(&file, EFFECT_PANEL_PROGRAM).expect("the program is written");
     let queued = Rc::new(std::cell::RefCell::new(Vec::new()));
-    let backend = Movable { inner: Headless::default(), busy: false, queued: Rc::clone(&queued) };
+    let backend = Movable { inner: Headless::default(), busy: false, freed: 0, queued: Rc::clone(&queued) };
     with_program_on(std::slice::from_ref(&file), FAKE, backend, |shell| {
         let bar = shell.render.open[0].id;
         let at = first_button(shell.render.open[0].view.root().expect("a frame")).expect("a toggle");
@@ -2373,7 +2548,7 @@ fn an_effect_in_a_moving_panel_is_in_its_texture() {
     let file = dir.join("main.kl");
     fs::write(&file, EFFECT_PANEL_PROGRAM).expect("the program is written");
     let queued = Rc::new(std::cell::RefCell::new(Vec::new()));
-    let backend = Movable { inner: Headless::default(), busy: false, queued: Rc::clone(&queued) };
+    let backend = Movable { inner: Headless::default(), busy: false, freed: 0, queued: Rc::clone(&queued) };
     with_program_on(std::slice::from_ref(&file), FAKE, backend, |shell| {
         let bar = shell.render.open[0].id;
         let at = first_button(shell.render.open[0].view.root().expect("a frame")).expect("a toggle");
@@ -2604,12 +2779,14 @@ fn closing_a_popup_during_a_started_drag_sends_cancel() {
         assert_eq!(shell.render.open.len(), 2, "the bar and its popup are open");
         let popup = shell.render.open[1].id;
         queued.borrow_mut().push(BackendEvent::Pointer {
+            button: crate::backend::Button::Left,
             surface: popup,
             action: PointerAction::Down,
             x: 10.0,
             y: 10.0,
         });
         queued.borrow_mut().push(BackendEvent::Pointer {
+            button: crate::backend::Button::Left,
             surface: popup,
             action: PointerAction::Move,
             x: 30.0,
@@ -2639,11 +2816,29 @@ fn a_second_down_without_up_cancels_the_started_drag() {
     let backend = Paced { inner: Headless::default(), queued: Rc::clone(&queued) };
     with_program_on(std::slice::from_ref(&file), FAKE, backend, |shell| {
         let bar = shell.render.open[0].id;
-        queued.borrow_mut().push(BackendEvent::Pointer { surface: bar, action: PointerAction::Down, x: 50.0, y: 30.0 });
-        queued.borrow_mut().push(BackendEvent::Pointer { surface: bar, action: PointerAction::Move, x: 70.0, y: 30.0 });
+        queued.borrow_mut().push(BackendEvent::Pointer {
+            button: crate::backend::Button::Left,
+            surface: bar,
+            action: PointerAction::Down,
+            x: 50.0,
+            y: 30.0,
+        });
+        queued.borrow_mut().push(BackendEvent::Pointer {
+            button: crate::backend::Button::Left,
+            surface: bar,
+            action: PointerAction::Move,
+            x: 70.0,
+            y: 30.0,
+        });
         shell.handle_input();
         assert_eq!(drag_log(shell), " bar:DragStart", "the drag has started");
-        queued.borrow_mut().push(BackendEvent::Pointer { surface: bar, action: PointerAction::Down, x: 50.0, y: 30.0 });
+        queued.borrow_mut().push(BackendEvent::Pointer {
+            button: crate::backend::Button::Left,
+            surface: bar,
+            action: PointerAction::Down,
+            x: 50.0,
+            y: 30.0,
+        });
         shell.handle_input();
         assert_eq!(
             drag_log(shell),
@@ -2849,7 +3044,12 @@ fn turn<B: SurfaceBackend>(shell: &mut Shell<'_, '_, B>) {
 
 /// A key press of the keyboard focus of the first surface of the shell, through the render side (`key_event`).
 fn press_key(shell: &mut Shell<'_, '_, Headless>, name: &str) {
-    let id = shell.render.open[0].id;
+    press_key_on(shell, 0, name);
+}
+
+/// A key press of the keyboard focus of the surface `at` of the shell, through the render side (`key_event`).
+fn press_key_on(shell: &mut Shell<'_, '_, Headless>, at: usize, name: &str) {
+    let id = shell.render.open[at].id;
     shell.render.key_event(id, KeyPress { name: name.to_string(), ..KeyPress::default() });
 }
 
@@ -3083,7 +3283,13 @@ fn a_scroll_draws_a_frame_without_the_program() {
 fn a_scroll_moves_the_hover_to_the_box_that_comes_under_the_pointer() {
     with_movable("scroll-hover", SCROLL_PROGRAM, |shell, queued| {
         let bar = shell.render.open[0].id;
-        queued.borrow_mut().push(BackendEvent::Pointer { surface: bar, action: PointerAction::Move, x: 10.0, y: 35.0 });
+        queued.borrow_mut().push(BackendEvent::Pointer {
+            button: crate::backend::Button::Left,
+            surface: bar,
+            action: PointerAction::Move,
+            x: 10.0,
+            y: 35.0,
+        });
         shell.handle_input();
         shell.frame();
         assert_eq!(scroll_text(shell), "b", "the pointer is over `b`");
@@ -3104,12 +3310,30 @@ fn a_scroll_moves_the_hover_to_the_box_that_comes_under_the_pointer() {
 fn a_drag_keeps_going_while_its_area_scrolls() {
     with_movable("scroll-drag", SCROLL_PROGRAM, |shell, queued| {
         let bar = shell.render.open[0].id;
-        queued.borrow_mut().push(BackendEvent::Pointer { surface: bar, action: PointerAction::Down, x: 10.0, y: 5.0 });
-        queued.borrow_mut().push(BackendEvent::Pointer { surface: bar, action: PointerAction::Move, x: 10.0, y: 15.0 });
+        queued.borrow_mut().push(BackendEvent::Pointer {
+            button: crate::backend::Button::Left,
+            surface: bar,
+            action: PointerAction::Down,
+            x: 10.0,
+            y: 5.0,
+        });
+        queued.borrow_mut().push(BackendEvent::Pointer {
+            button: crate::backend::Button::Left,
+            surface: bar,
+            action: PointerAction::Move,
+            x: 10.0,
+            y: 15.0,
+        });
         shell.handle_input();
         assert!(scroll_text(shell).ends_with("a:DragStart"), "the drag has started: {}", scroll_text(shell));
         shell.render.scroll_event(bar, (10.0, 15.0), (0.0, 10.0));
-        queued.borrow_mut().push(BackendEvent::Pointer { surface: bar, action: PointerAction::Move, x: 10.0, y: 20.0 });
+        queued.borrow_mut().push(BackendEvent::Pointer {
+            button: crate::backend::Button::Left,
+            surface: bar,
+            action: PointerAction::Move,
+            x: 10.0,
+            y: 20.0,
+        });
         shell.handle_input();
         assert_eq!(scroll_offset(shell), 10.0, "the scroll moved while the drag went on");
         assert!(scroll_text(shell).ends_with("a:DragMove"), "the drag moves after the scroll: {}", scroll_text(shell));
@@ -3182,6 +3406,7 @@ fn a_release_in_the_part_a_scroll_cuts_off_is_no_click() {
         let bar = shell.render.open[0].id;
         let events = |y: f32| {
             [PointerAction::Down, PointerAction::Up].map(|action| BackendEvent::Pointer {
+                button: crate::backend::Button::Left,
                 surface: bar,
                 action,
                 x: 10.0,
@@ -3263,8 +3488,10 @@ fn deliver(
 /// the bar holds the pointer, not the program, so the program is asked this way while a thumb is dragged.
 fn click_at(shell: &mut Shell<'_, '_, Movable>, x: f32, y: f32) {
     let name = shell.render.open[0].name.clone();
-    let done =
-        shell.render.input(&name, crate::message::Input::Click(crate::message::Point::At(x, y))).expect("the click");
+    let done = shell
+        .render
+        .input(&name, crate::message::Input::Click(crate::message::Point::At(x, y), crate::backend::Button::Left))
+        .expect("the click");
     // The inspector hands the events of its reply to its caller; here they go to the program, as the shell sends them.
     for event in done.events {
         shell.render.out.push(crate::message::ToProgram::Event(event));
@@ -3276,7 +3503,7 @@ fn click_at(shell: &mut Shell<'_, '_, Movable>, x: f32, y: f32) {
 
 /// A pointer event of the bar `bar` at (x, y).
 fn pointer_at(bar: SurfaceId, action: PointerAction, x: f32, y: f32) -> BackendEvent {
-    BackendEvent::Pointer { surface: bar, action, x, y }
+    BackendEvent::Pointer { button: crate::backend::Button::Left, surface: bar, action, x, y }
 }
 
 /// A press on the thumb of a `Scroll` drags the bar: the thumb follows the pointer to both ends and beyond the surface,
@@ -4029,7 +4256,7 @@ fn the_hover_is_found_again_after_a_key_scrolls() {
     with_tab_program(&key_scroll_program(""), |shell| {
         turn(shell);
         let id = shell.render.open[0].id;
-        shell.render.pointer_event(id, PointerAction::Move, 100.0, 10.0);
+        shell.render.pointer_event(id, PointerAction::Move, crate::backend::Button::Left, 100.0, 10.0);
         let before = shell.render.open[0].view.pointer().hovered.clone();
         press_key(shell, "Down");
         let after = shell.render.open[0].view.pointer().hovered.clone();
@@ -4180,7 +4407,7 @@ fn a_click_that_sets_the_focus_scrolls_nothing() {
         let id = shell.render.open[0].id;
         shell.render.scroll_event(id, (100.0, 20.0), (0.0, 20.0));
         let name = shell.render.open[0].name.clone();
-        let click = crate::message::Input::Click(crate::message::Point::At(100.0, 5.0));
+        let click = crate::message::Input::Click(crate::message::Point::At(100.0, 5.0), crate::backend::Button::Left);
         shell.render.input(&name, click).expect("the click");
         assert!(shell.render.open[0].view.focus().is_some(), "the click focused the box under the pointer");
         assert_eq!(offsets_in_order(shell), vec![20.0], "the box is cut off, and the click does not scroll it");
@@ -4213,7 +4440,7 @@ fn the_hover_is_found_again_after_a_tab_scrolls() {
     with_tab_program(&four_stops(), |shell| {
         turn(shell);
         let id = shell.render.open[0].id;
-        shell.render.pointer_event(id, PointerAction::Move, 100.0, 10.0);
+        shell.render.pointer_event(id, PointerAction::Move, crate::backend::Button::Left, 100.0, 10.0);
         press_key(shell, "Tab");
         let before = shell.render.open[0].view.pointer().hovered.clone();
         press_key(shell, "Tab");
@@ -4265,9 +4492,9 @@ fn the_hover_rests_when_a_key_scrolls_during_a_drag() {
     with_tab_program(&focus_program(&scroll_of(&children)), |shell| {
         turn(shell);
         let id = shell.render.open[0].id;
-        shell.render.pointer_event(id, PointerAction::Move, 100.0, 10.0);
-        shell.render.pointer_event(id, PointerAction::Down, 100.0, 10.0);
-        shell.render.pointer_event(id, PointerAction::Move, 100.0, 20.0);
+        shell.render.pointer_event(id, PointerAction::Move, crate::backend::Button::Left, 100.0, 10.0);
+        shell.render.pointer_event(id, PointerAction::Down, crate::backend::Button::Left, 100.0, 10.0);
+        shell.render.pointer_event(id, PointerAction::Move, crate::backend::Button::Left, 100.0, 20.0);
         let before = shell.render.open[0].view.pointer().hovered.clone();
         press_key(shell, "Down");
         assert_eq!(offsets_in_order(shell), vec![48.0], "the key scrolls during the drag");
@@ -4327,7 +4554,10 @@ fn the_taker_gone_when_the_answer_comes_moves_nothing_and_the_waiting_key_runs()
     with_tab_program(&gone_taker_program(), |shell| {
         turn(shell);
         let name = shell.render.open[0].name.clone();
-        let click = crate::message::Input::Click(crate::message::Point::Node("#first".to_string()));
+        let click = crate::message::Input::Click(
+            crate::message::Point::Node("#first".to_string()),
+            crate::backend::Button::Left,
+        );
         shell.render.input(&name, click).expect("the click focuses the first box");
         press_key(shell, "Down");
         press_key(shell, "a");
@@ -4395,18 +4625,11 @@ fn node_with_ident<'n>(node: &'n Node, id: &str) -> Option<&'n Node> {
     node.children.iter().find_map(|child| node_with_ident(child, id))
 }
 
-/// A `TextField` of the test programs (ADR 0101, #254): `on_change` appends the text it gets to `log` and runs
-/// `change`, `on_submit` appends the submitted text to `log` and empties `seen`. `seen` and `log` are the two Texts of
-/// the bar, in that order.
-fn field_program(change: &str) -> String {
-    r#"import "kachel/shell"
-import "std/str"
-
-component Bar({output})
-  state seen = ""
-  state log = ""
-  Column {
-    TextField { id = "field", text = seen,
+/// The `TextField` of the test programs (ADR 0101, #254) and its two Texts, `seen` and `log`, for the children of a
+/// container. `on_change` appends the text it gets to `log` and runs `change`; `on_submit` appends the submitted text
+/// to `log` and empties `seen`.
+fn field_nodes(change: &str) -> String {
+    r#"TextField { id = "field", text = seen,
       on_change = fn(t)
         log = "{log}{t}|"
         @CHANGE@
@@ -4416,7 +4639,20 @@ component Bar({output})
         seen = ""
       end },
     Text { text = seen },
-    Text { text = log },
+    Text { text = log },"#
+        .replace("@CHANGE@", change)
+}
+
+/// A bar with the field of `field_nodes` in a Column. `seen` and `log` are the two Texts of the bar, in that order.
+fn field_program(change: &str) -> String {
+    r#"import "kachel/shell"
+import "std/str"
+
+component Bar({output})
+  state seen = ""
+  state log = ""
+  Column {
+    @NODES@
   }
 end
 
@@ -4424,7 +4660,82 @@ pub fn main()
   shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 60px}, Bar {output = o.name}) end)
 end
 "#
-    .replace("@CHANGE@", change)
+    .replace("@NODES@", &field_nodes(change))
+}
+
+/// The field of `field_nodes` in a window that the shell opens (#260). The state is in the component of the window.
+const WINDOW_FIELD: &str = r#"import "kachel/shell"
+import "std/str"
+
+component Bar({output})
+  Row { Text { text = "bar" } }
+end
+
+component Editor()
+  state seen = ""
+  state log = ""
+  Window { title = "Editor", width = 300px, height = 200px, on_close = fn() end,
+    @NODES@
+  }
+end
+
+pub fn main()
+  shell.window(Editor {})
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 60px}, Bar {output = o.name}) end)
+end
+"#;
+
+/// The field of `field_nodes` in a panel of the bar, which takes the keys on demand (#260).
+const PANEL_FIELD: &str = r#"import "kachel/shell"
+import "std/str"
+
+component Bar({output})
+  state seen = ""
+  state log = ""
+  Row {
+    Panel { position = TopRight, keyboard = OnDemand, width = 300px, height = 200px,
+      @NODES@
+    },
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 60px}, Bar {output = o.name}) end)
+end
+"#;
+
+/// The field of `field_nodes` in a popup of the bar, which is open from the start (#260).
+const POPUP_FIELD: &str = r#"import "kachel/shell"
+import "std/str"
+
+component Bar({output})
+  state seen = ""
+  state log = ""
+  Row {
+    Popup { placement = Below, width = 300px, height = 200px,
+      @NODES@
+    },
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 60px}, Bar {output = o.name}) end)
+end
+"#;
+
+/// `field_program` with its field in a child surface: `kind` is `Window`, `Panel` or `Popup` (#260).
+fn child_field_program(kind: &str, change: &str) -> String {
+    let program = match kind {
+        "Window" => WINDOW_FIELD,
+        "Panel" => PANEL_FIELD,
+        _ => POPUP_FIELD,
+    };
+    program.replace("@NODES@", &field_nodes(change))
+}
+
+/// The index of the first child surface (window, panel or popup) of the shell (#260).
+fn child_at(shell: &Shell<'_, '_, Headless>) -> usize {
+    shell.render.open.iter().position(|open| open.kind.child().is_some()).expect("a child surface is open")
 }
 
 /// The upper-casing program: each edit is answered with its upper case.
@@ -4432,30 +4743,30 @@ fn upper_program() -> String {
     field_program("seen = str.upper(t)")
 }
 
-/// The text of the focused `TextField` of the first surface as the render side shows it.
-fn field_text(shell: &Shell<'_, '_, Headless>) -> String {
-    let view = &shell.render.open[0].view;
+/// The text of the focused `TextField` of the surface `at` as the render side shows it.
+fn field_text(shell: &Shell<'_, '_, Headless>, at: usize) -> String {
+    let view = &shell.render.open[at].view;
     let ident = view.focus().expect("a field has the focus");
     view.field(ident).expect("the focused field has a state").text.to_string()
 }
 
-/// The two Texts of the bar: what the program shows as `seen`, and the `log` of what its handlers got.
-fn seen_and_log(shell: &Shell<'_, '_, Headless>) -> (String, String) {
-    let texts = texts(shell.render.open[0].view.root().expect("a frame"));
+/// The two Texts of the surface `at`: what the program shows as `seen`, and the `log` of what its handlers got.
+fn seen_and_log(shell: &Shell<'_, '_, Headless>, at: usize) -> (String, String) {
+    let texts = texts(shell.render.open[at].view.root().expect("a frame"));
     (texts[0].clone(), texts[1].clone())
 }
 
-/// The focus goes to the field: a Tab that no `on_key` takes moves it to the first stop, the field.
-fn focus_field(shell: &mut Shell<'_, '_, Headless>) {
+/// The focus goes to the field of the surface `at`: a Tab that no `on_key` takes moves it to the first stop, the field.
+fn focus_field(shell: &mut Shell<'_, '_, Headless>, at: usize) {
     turn(shell);
-    press_key(shell, "Tab");
+    press_key_on(shell, at, "Tab");
     turn(shell);
-    assert!(shell.render.open[0].view.focus().is_some(), "the Tab focused the field");
+    assert!(shell.render.open[at].view.focus().is_some(), "the Tab focused the field");
 }
 
-/// A letter typed into the focused field: the key carries its text, as the keyboard gives it.
-fn type_letter(shell: &mut Shell<'_, '_, Headless>, letter: &str) {
-    let id = shell.render.open[0].id;
+/// A letter typed into the focused field of the surface `at`: the key carries its text, as the keyboard gives it.
+fn type_letter(shell: &mut Shell<'_, '_, Headless>, at: usize, letter: &str) {
+    let id = shell.render.open[at].id;
     shell.render.key_event(id, KeyPress { name: letter.to_string(), text: letter.to_string(), ..KeyPress::default() });
 }
 
@@ -4464,32 +4775,147 @@ fn type_letter(shell: &mut Shell<'_, '_, Headless>, letter: &str) {
 #[test]
 fn letters_pressed_in_a_row_each_go_to_the_text_the_program_made_of_the_one_before() {
     with_tab_program(&upper_program(), |shell| {
-        focus_field(shell);
-        type_letter(shell, "a");
-        type_letter(shell, "b");
-        type_letter(shell, "c");
-        assert_eq!(field_text(shell), "a", "the edited text is shown before the answer; the letters behind wait");
+        focus_field(shell, 0);
+        type_letter(shell, 0, "a");
+        type_letter(shell, 0, "b");
+        type_letter(shell, 0, "c");
+        assert_eq!(field_text(shell, 0), "a", "the edited text is shown before the answer; the letters behind wait");
         for _ in 0..6 {
             turn(shell);
         }
-        assert_eq!(field_text(shell), "ABC", "the program's text is shown after the answers");
-        assert_eq!(seen_and_log(shell), ("ABC".into(), "a|Ab|ABc|".into()), "each text went to on_change, in order");
+        assert_eq!(field_text(shell, 0), "ABC", "the program's text is shown after the answers");
+        assert_eq!(seen_and_log(shell, 0), ("ABC".into(), "a|Ab|ABc|".into()), "each text went to on_change, in order");
     });
+}
+
+/// A letter or a key of a child surface in a row: a single character is typed, another name is pressed (#260).
+fn press_in_field(shell: &mut Shell<'_, '_, Headless>, at: usize, key: &str) {
+    if key.chars().count() == 1 {
+        type_letter(shell, at, key);
+    } else {
+        press_key_on(shell, at, key);
+    }
+}
+
+/// Letters pressed without a turn between them in a window, a panel and a popup: each edit goes to the text the program
+/// made of the one before, as in the bar. The child surface shows the newest tree of its bar, not its last frame
+/// (#260).
+#[test]
+fn letters_in_a_child_surface_go_to_the_text_the_program_made_of_the_one_before() {
+    for kind in ["Window", "Panel", "Popup"] {
+        with_tab_program(&child_field_program(kind, "seen = str.upper(t)"), |shell| {
+            let at = child_at(shell);
+            focus_field(shell, at);
+            type_letter(shell, at, "a");
+            type_letter(shell, at, "b");
+            type_letter(shell, at, "c");
+            for _ in 0..6 {
+                turn(shell);
+            }
+            assert_eq!(field_text(shell, at), "ABC", "{kind}: the program's text is shown after the answers");
+            assert_eq!(
+                seen_and_log(shell, at),
+                ("ABC".into(), "a|Ab|ABc|".into()),
+                "{kind}: each text went to on_change"
+            );
+        });
+    }
+}
+
+/// A program that limits the text to two letters, in a window: the third letter is refused, and the field shows the
+/// text of the program (#260).
+#[test]
+fn a_limited_text_in_a_window_is_shown_as_the_program_has_it() {
+    with_tab_program(&child_field_program("Window", "if str.len(t) <= 2 then seen = t end"), |shell| {
+        let at = child_at(shell);
+        focus_field(shell, at);
+        type_letter(shell, at, "a");
+        type_letter(shell, at, "b");
+        type_letter(shell, at, "c");
+        for _ in 0..6 {
+            turn(shell);
+        }
+        assert_eq!(field_text(shell, at), "ab", "the refused letter is gone from the field");
+        assert_eq!(seen_and_log(shell, at), ("ab".into(), "a|ab|abc|".into()));
+    });
+}
+
+/// A program in a window that ignores the change: its text stays empty, so the second letter goes to an empty text and
+/// the field shows the empty text of the program (#260).
+#[test]
+fn a_change_the_program_ignores_in_a_window_leaves_the_field_with_the_program_text() {
+    with_tab_program(&child_field_program("Window", ""), |shell| {
+        let at = child_at(shell);
+        focus_field(shell, at);
+        type_letter(shell, at, "a");
+        type_letter(shell, at, "b");
+        for _ in 0..6 {
+            turn(shell);
+        }
+        assert_eq!(field_text(shell, at), "");
+        assert_eq!(seen_and_log(shell, at), (String::new(), "a|b|".into()));
+    });
+}
+
+/// A program in a window that sets another text for every change: each letter goes to the text the program set before
+/// it, and the field shows the program's text (#260).
+#[test]
+fn a_program_text_other_than_the_typed_one_in_a_window_is_the_one_shown() {
+    with_tab_program(&child_field_program("Window", "seen = \"x\""), |shell| {
+        let at = child_at(shell);
+        focus_field(shell, at);
+        type_letter(shell, at, "a");
+        type_letter(shell, at, "b");
+        type_letter(shell, at, "c");
+        for _ in 0..6 {
+            turn(shell);
+        }
+        assert_eq!(field_text(shell, at), "x", "the program's text is shown");
+        assert_eq!(seen_and_log(shell, at), ("x".into(), "a|xb|xc|".into()), "b and c go to the text of the program");
+    });
+}
+
+/// Letters mixed with BackSpace and Left in a row, in a window, give the same text and log as the same keys with a turn
+/// between each (#260, ADR 0101, point 5).
+#[test]
+fn letters_mixed_with_backspace_and_left_in_a_window_match_the_same_keys_with_turns() {
+    let keys = ["a", "b", "BackSpace", "c", "Left", "d"];
+    let mut results = Vec::new();
+    for with_turns in [false, true] {
+        with_tab_program(&child_field_program("Window", "seen = str.upper(t)"), |shell| {
+            let at = child_at(shell);
+            focus_field(shell, at);
+            for key in keys {
+                if with_turns {
+                    turn(shell);
+                }
+                press_in_field(shell, at, key);
+            }
+            for _ in 0..8 {
+                turn(shell);
+            }
+            results.push((field_text(shell, at), seen_and_log(shell, at)));
+        });
+    }
+    // a: "A"; b: "AB"; BackSpace: "A"; c: "AC"; Left moves the cursor before the C; d: "ADC".
+    let expected = ("ADC".to_string(), ("ADC".to_string(), "a|Ab|A|Ac|AdC|".to_string()));
+    assert_eq!(results[0], expected, "without turns");
+    assert_eq!(results[1], expected, "with turns");
 }
 
 /// A program that limits the text to two letters: the third letter is refused, and the field shows the program's text.
 #[test]
 fn a_limited_text_is_shown_as_the_program_has_it() {
     with_tab_program(&field_program("if str.len(t) <= 2 then seen = t end"), |shell| {
-        focus_field(shell);
-        type_letter(shell, "a");
-        type_letter(shell, "b");
-        type_letter(shell, "c");
+        focus_field(shell, 0);
+        type_letter(shell, 0, "a");
+        type_letter(shell, 0, "b");
+        type_letter(shell, 0, "c");
         for _ in 0..6 {
             turn(shell);
         }
-        assert_eq!(field_text(shell), "ab", "the refused letter is gone from the field");
-        assert_eq!(seen_and_log(shell), ("ab".into(), "a|ab|abc|".into()));
+        assert_eq!(field_text(shell, 0), "ab", "the refused letter is gone from the field");
+        assert_eq!(seen_and_log(shell, 0), ("ab".into(), "a|ab|abc|".into()));
     });
 }
 
@@ -4497,15 +4923,15 @@ fn a_limited_text_is_shown_as_the_program_has_it() {
 #[test]
 fn a_change_the_program_ignores_leaves_the_field_with_the_program_text() {
     with_tab_program(&field_program(""), |shell| {
-        focus_field(shell);
-        type_letter(shell, "a");
-        type_letter(shell, "b");
+        focus_field(shell, 0);
+        type_letter(shell, 0, "a");
+        type_letter(shell, 0, "b");
         for _ in 0..6 {
             turn(shell);
         }
-        assert_eq!(field_text(shell), "");
+        assert_eq!(field_text(shell, 0), "");
         assert_eq!(
-            seen_and_log(shell),
+            seen_and_log(shell, 0),
             (String::new(), "a|b|".into()),
             "the second letter goes to the program's empty text"
         );
@@ -4516,14 +4942,14 @@ fn a_change_the_program_ignores_leaves_the_field_with_the_program_text() {
 #[test]
 fn backspace_behind_a_pending_letter_removes_it_from_the_answered_text() {
     with_tab_program(&upper_program(), |shell| {
-        focus_field(shell);
-        type_letter(shell, "a");
+        focus_field(shell, 0);
+        type_letter(shell, 0, "a");
         press_key(shell, "BackSpace");
         for _ in 0..6 {
             turn(shell);
         }
-        assert_eq!(field_text(shell), "");
-        assert_eq!(seen_and_log(shell), (String::new(), "a||".into()));
+        assert_eq!(field_text(shell, 0), "");
+        assert_eq!(seen_and_log(shell, 0), (String::new(), "a||".into()));
     });
 }
 
@@ -4532,15 +4958,15 @@ fn backspace_behind_a_pending_letter_removes_it_from_the_answered_text() {
 #[test]
 fn return_behind_a_letter_submits_it_and_the_next_letter_starts_again() {
     with_tab_program(&upper_program(), |shell| {
-        focus_field(shell);
-        type_letter(shell, "a");
+        focus_field(shell, 0);
+        type_letter(shell, 0, "a");
         press_key(shell, "Return");
-        type_letter(shell, "b");
+        type_letter(shell, 0, "b");
         for _ in 0..8 {
             turn(shell);
         }
-        assert_eq!(field_text(shell), "B");
-        assert_eq!(seen_and_log(shell), ("B".into(), "a|submit:A|b|".into()));
+        assert_eq!(field_text(shell, 0), "B");
+        assert_eq!(seen_and_log(shell, 0), ("B".into(), "a|submit:A|b|".into()));
     });
 }
 
@@ -4548,18 +4974,18 @@ fn return_behind_a_letter_submits_it_and_the_next_letter_starts_again() {
 #[test]
 fn a_repeat_is_dropped_while_an_edit_is_pending_and_a_press_is_not() {
     with_tab_program(&upper_program(), |shell| {
-        focus_field(shell);
-        type_letter(shell, "a");
+        focus_field(shell, 0);
+        type_letter(shell, 0, "a");
         press_repeat(shell, "BackSpace");
         for _ in 0..6 {
             turn(shell);
         }
-        assert_eq!(seen_and_log(shell), ("A".into(), "a|".into()), "the repeat did nothing");
+        assert_eq!(seen_and_log(shell, 0), ("A".into(), "a|".into()), "the repeat did nothing");
         press_key(shell, "BackSpace");
         for _ in 0..6 {
             turn(shell);
         }
-        assert_eq!(seen_and_log(shell), (String::new(), "a||".into()), "the press removed the letter");
+        assert_eq!(seen_and_log(shell, 0), (String::new(), "a||".into()), "the press removed the letter");
     });
 }
 
@@ -4567,18 +4993,18 @@ fn a_repeat_is_dropped_while_an_edit_is_pending_and_a_press_is_not() {
 #[test]
 fn a_panic_in_on_change_is_an_answer_and_the_next_key_works() {
     with_tab_program(&field_program("if t == \"a\" then panic(\"boom\") end"), |shell| {
-        focus_field(shell);
-        type_letter(shell, "a");
+        focus_field(shell, 0);
+        type_letter(shell, 0, "a");
         for _ in 0..4 {
             turn(shell);
         }
-        assert_eq!(field_text(shell), "", "the panic left the program's text");
-        type_letter(shell, "b");
+        assert_eq!(field_text(shell, 0), "", "the panic left the program's text");
+        type_letter(shell, 0, "b");
         for _ in 0..4 {
             turn(shell);
         }
-        assert_eq!(field_text(shell), "");
-        assert_eq!(seen_and_log(shell).1, "b|", "the key after the panic reached on_change");
+        assert_eq!(field_text(shell, 0), "");
+        assert_eq!(seen_and_log(shell, 0).1, "b|", "the key after the panic reached on_change");
     });
 }
 
@@ -4587,15 +5013,15 @@ fn a_panic_in_on_change_is_an_answer_and_the_next_key_works() {
 #[test]
 fn a_space_is_typed_into_the_field_and_is_not_a_click() {
     with_tab_program(&upper_program(), |shell| {
-        focus_field(shell);
-        type_letter(shell, "a");
+        focus_field(shell, 0);
+        type_letter(shell, 0, "a");
         let id = shell.render.open[0].id;
         shell.render.key_event(id, KeyPress { name: "space".into(), text: " ".into(), ..KeyPress::default() });
         for _ in 0..6 {
             turn(shell);
         }
-        assert_eq!(field_text(shell), "A ");
-        assert_eq!(seen_and_log(shell), ("A ".into(), "a|A |".into()));
+        assert_eq!(field_text(shell, 0), "A ");
+        assert_eq!(seen_and_log(shell, 0), ("A ".into(), "a|A |".into()));
     });
 }
 
@@ -4604,24 +5030,24 @@ fn a_space_is_typed_into_the_field_and_is_not_a_click() {
 #[test]
 fn a_letter_typed_over_a_selection_replaces_it_in_one_change() {
     with_tab_program(&upper_program(), |shell| {
-        focus_field(shell);
-        type_letter(shell, "a");
-        type_letter(shell, "b");
+        focus_field(shell, 0);
+        type_letter(shell, 0, "a");
+        type_letter(shell, 0, "b");
         for _ in 0..6 {
             turn(shell);
         }
-        assert_eq!(field_text(shell), "AB");
+        assert_eq!(field_text(shell, 0), "AB");
         let id = shell.render.open[0].id;
         shell.render.key_event(id, KeyPress { name: "a".into(), text: "a".into(), ctrl: true, ..KeyPress::default() });
         turn(shell);
         assert_eq!(focused_selection(shell), Some(0..2), "Ctrl+A selects the whole text");
-        type_letter(shell, "c");
+        type_letter(shell, 0, "c");
         for _ in 0..6 {
             turn(shell);
         }
-        assert_eq!(field_text(shell), "C", "the letter replaces the selection");
+        assert_eq!(field_text(shell, 0), "C", "the letter replaces the selection");
         assert_eq!(focused_selection(shell), None, "nothing is selected after the letter");
-        assert_eq!(seen_and_log(shell), ("C".into(), "a|Ab|c|".into()), "one change, of the whole new text");
+        assert_eq!(seen_and_log(shell, 0), ("C".into(), "a|Ab|c|".into()), "one change, of the whole new text");
     });
 }
 
@@ -4655,7 +5081,7 @@ fn painted_of(shell: &Shell<'_, '_, Headless>, id: &str) -> Bounds {
 /// A pointer action of the pointer on the first surface at (x, y), through the render side (`pointer_event`).
 fn pointer_on_first(shell: &mut Shell<'_, '_, Headless>, action: PointerAction, x: f32, y: f32) {
     let id = shell.render.open[0].id;
-    shell.render.pointer_event(id, action, x, y);
+    shell.render.pointer_event(id, action, crate::backend::Button::Left, x, y);
 }
 
 /// The cursor of the focused field of the first surface.
@@ -4678,13 +5104,13 @@ fn a_press_focuses_the_field_and_places_the_cursor_before_the_release() {
         assert_eq!(focused_cursor(shell), 0, "the press at the start puts the cursor there, before the release");
         pointer_on_first(shell, PointerAction::Up, x, y);
         assert_eq!(focused_id(shell).as_deref(), Some("field"), "the release where the press was keeps the focus");
-        type_letter(shell, "a");
-        type_letter(shell, "b");
+        type_letter(shell, 0, "a");
+        type_letter(shell, 0, "b");
         for _ in 0..6 {
             turn(shell);
         }
-        assert_eq!(field_text(shell), "AB", "the letters go in at the cursor, which the press placed");
-        assert_eq!(seen_and_log(shell), ("AB".into(), "a|Ab|".into()), "each text went to on_change, in order");
+        assert_eq!(field_text(shell, 0), "AB", "the letters go in at the cursor, which the press placed");
+        assert_eq!(seen_and_log(shell, 0), ("AB".into(), "a|Ab|".into()), "each text went to on_change, in order");
     });
 }
 
@@ -4918,11 +5344,11 @@ fn a_drag_right_after_an_edit_stays_inside_the_new_text() {
         for _ in 0..6 {
             turn(shell);
         }
-        type_letter(shell, "x");
+        type_letter(shell, 0, "x");
         for _ in 0..6 {
             turn(shell);
         }
-        assert_eq!(field_text(shell), "x");
+        assert_eq!(field_text(shell, 0), "x");
     });
 }
 
@@ -5002,10 +5428,10 @@ fn a_letter_typed_after_a_drag_replaces_the_selection_with_one_change() {
         pointer_on_first(shell, PointerAction::Move, right, y);
         pointer_on_first(shell, PointerAction::Up, right, y);
         let (_, cursor, _) = field_state(shell);
-        type_letter(shell, "Z");
+        type_letter(shell, 0, "Z");
         turn(shell);
         turn(shell);
-        let seen = field_text(shell);
+        let seen = field_text(shell, 0);
         let text = "one two three four five six seven";
         assert_eq!(seen, format!("Z{}", &text[cursor..]), "the letter replaced the selected {cursor} bytes");
         let root = shell.render.open[0].view.root().expect("a frame");
@@ -5144,7 +5570,7 @@ pub fn main()
 end
 "#;
     with_tab_program(program, |shell| {
-        focus_field(shell);
+        focus_field(shell, 0);
         assert_eq!(focused_id(shell).as_deref(), Some("one"));
         let toggle = painted_of(shell, "toggle");
         pointer_on_first(shell, PointerAction::Down, toggle.x + 1.0, toggle.y + 1.0);
@@ -5784,8 +6210,8 @@ fn a_paste_is_dropped_when_a_press_moved_the_focus_and_the_keys_go_to_the_new_fi
         let other =
             node_with_ident(shell.render.open[0].view.root().expect("a frame"), "other").expect("shown").painted;
         let (x, y) = (other.x + other.w / 2.0, other.y + other.h / 2.0);
-        shell.render.pointer_event(id, PointerAction::Down, x, y);
-        shell.render.pointer_event(id, PointerAction::Up, x, y);
+        shell.render.pointer_event(id, PointerAction::Down, crate::backend::Button::Left, x, y);
+        shell.render.pointer_event(id, PointerAction::Up, crate::backend::Button::Left, x, y);
         clip_key(shell, "x", "x", false, false);
         queued.borrow_mut().push(BackendEvent::Pasted { number: 1, text: Some("P".into()) });
         shell.handle_input();
@@ -5795,5 +6221,358 @@ fn a_paste_is_dropped_when_a_press_moved_the_focus_and_the_keys_go_to_the_new_fi
         let texts = texts(root);
         assert_eq!(texts[0], "one two three", "the paste did not go into the field that lost the focus");
         assert_eq!(texts[1], "x", "the letter went into the field that has the focus");
+    });
+}
+
+/// A backend that answers the activation token later (ADR 0103, point 5 and its Details): each request gets the next
+/// number, and the test queues the `BackendEvent::Token` that answers it.
+struct Later {
+    inner: Headless,
+    queued: Rc<std::cell::RefCell<Vec<BackendEvent>>>,
+    asked: Rc<Cell<u64>>,
+}
+
+impl SurfaceBackend for Later {
+    fn open(&mut self, desc: &SurfaceDesc) -> Result<SurfaceId, String> {
+        self.inner.open(desc)
+    }
+
+    fn close(&mut self, id: SurfaceId) {
+        self.inner.close(id);
+    }
+
+    fn ready(&self, id: SurfaceId) -> Option<(f32, f32)> {
+        self.inner.ready(id)
+    }
+
+    fn present(&mut self, id: SurfaceId, list: &DrawList, fonts: &mut FontSystem) -> Result<bool, RenderError> {
+        self.inner.present(id, list, fonts)
+    }
+
+    fn take_events(&mut self) -> Vec<BackendEvent> {
+        std::mem::take(&mut self.queued.borrow_mut())
+    }
+
+    fn activation_token(&mut self) -> Token {
+        let number = self.asked.get();
+        self.asked.set(number + 1);
+        Token::Later(number)
+    }
+}
+
+/// A click asks for two tokens in one handler; the text shows the two answers (ADR 0103, point 5 and its Details).
+const TOKEN_PROGRAM: &str = r#"import "kachel/shell"
+
+fn show(t: Option[string]): string
+  match t
+    Some(s) => s
+    None => "none"
+  end
+end
+
+component Bar({output})
+  state first = "-"
+  state second = "-"
+  Box { width = 200px, height = 60px,
+    on_click = fn()
+      shell.activation_token(fn(t) first = show(t) end)
+      shell.activation_token(fn(t) second = show(t) end)
+    end,
+    Text { text = "{first} {second}" },
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 60px}, Bar {output = o.name}) end)
+end
+"#;
+
+/// A hover asks for a token: outside an input handler there is none, and the backend is not asked (ADR 0103, point 5
+/// and its Details).
+const HOVER_TOKEN_PROGRAM: &str = r#"import "kachel/shell"
+
+fn show(t: Option[string]): string
+  match t
+    Some(s) => s
+    None => "none"
+  end
+end
+
+component Bar({output})
+  state hover = "-"
+  Box { width = 200px, height = 60px,
+    on_hover = fn(h)
+      if h then shell.activation_token(fn(t) hover = show(t) end) end
+    end,
+    Text { text = "{hover}" },
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 60px}, Bar {output = o.name}) end)
+end
+"#;
+
+/// A click whose handler panics: the panic ends the handler and nothing else (ADR 0009, ADR 0103, point 5 and its
+/// Details).
+const PANIC_CLICK_PROGRAM: &str = r#"import "kachel/shell"
+
+component Bar({output})
+  state n = 0
+  Box { width = 200px, height = 60px,
+    on_click = fn()
+      n = 10 / n
+    end,
+    Text { text = "{n}" },
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 60px}, Bar {output = o.name}) end)
+end
+"#;
+
+/// Runs the one-bar program `source` on a shell whose backend answers tokens later, then calls `check` (ADR 0103).
+fn with_token_program(source: &str, backend: Later, check: impl FnOnce(&mut Shell<'_, '_, Later>)) {
+    static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!("kachel-token-{}-{n}", std::process::id()));
+    fs::create_dir_all(&dir).expect("a directory");
+    let file = dir.join("main.kl");
+    fs::write(&file, source).expect("the program is written");
+    with_program_on(std::slice::from_ref(&file), FAKE, backend, check);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// Lets the loop handle what is waiting: the events, the answers of the program, and the frames, a few times over.
+fn pump<B: SurfaceBackend>(shell: &mut Shell<'_, '_, B>) {
+    for _ in 0..4 {
+        shell.handle_input();
+        shell.tree.settle();
+        shell.frame();
+        let _ = shell.tree.runtime().step();
+    }
+}
+
+/// A press and a release at the centre of the root of the bar's first surface.
+fn click_root<B: SurfaceBackend>(shell: &mut Shell<'_, '_, B>) {
+    let id = shell.render.open[0].id;
+    let b = shell.render.open[0].view.root().expect("a frame").bounds;
+    let (x, y) = (b.x + b.w / 2.0, b.y + b.h / 2.0);
+    pointer_event(shell, id, PointerAction::Move, x, y);
+    pointer_event(shell, id, PointerAction::Down, x, y);
+    pointer_event(shell, id, PointerAction::Up, x, y);
+    pump(shell);
+}
+
+/// Two requests in one click reach the backend in order, and their answers come in the same order: the first request
+/// fills `first`, the second `second` (ADR 0103, point 5 and its Details).
+#[test]
+fn two_token_requests_in_one_click_are_answered_in_order() {
+    let queued = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let asked = Rc::new(Cell::new(0));
+    let backend = Later { inner: Headless::default(), queued: Rc::clone(&queued), asked: Rc::clone(&asked) };
+    with_token_program(TOKEN_PROGRAM, backend, |shell| {
+        click_root(shell);
+        assert_eq!(asked.get(), 2, "the backend is asked once per request, in the click");
+        queued.borrow_mut().push(BackendEvent::Token { number: 0, token: Some("a".to_string()) });
+        queued.borrow_mut().push(BackendEvent::Token { number: 1, token: Some("b".to_string()) });
+        pump(shell);
+        let root = shell.render.open[0].view.root().expect("a frame");
+        assert!(texts(root).iter().any(|t| t == "a b"), "the first answer is first: {:?}", texts(root));
+    });
+}
+
+/// A hover asks outside an input handler: the answer is none at once, and the backend is never asked (ADR 0103, point
+/// 2).
+#[test]
+fn a_request_outside_an_input_handler_is_none_and_the_backend_is_not_asked() {
+    let queued = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let asked = Rc::new(Cell::new(0));
+    let backend = Later { inner: Headless::default(), queued: Rc::clone(&queued), asked: Rc::clone(&asked) };
+    with_token_program(HOVER_TOKEN_PROGRAM, backend, |shell| {
+        let id = shell.render.open[0].id;
+        let b = shell.render.open[0].view.root().expect("a frame").bounds;
+        pointer_event(shell, id, PointerAction::Move, b.x + b.w / 2.0, b.y + b.h / 2.0);
+        pump(shell);
+        assert_eq!(asked.get(), 0, "no input handler runs, so the backend is not asked");
+        let root = shell.render.open[0].view.root().expect("a frame");
+        assert!(texts(root).iter().any(|t| t == "none"), "the answer is none: {:?}", texts(root));
+    });
+}
+
+/// An answer for a request that the program does not wait for calls nothing and changes nothing (ADR 0103, point 5 and
+/// its Details): the request of an earlier generation is such an answer after a reload.
+#[test]
+fn an_answer_that_no_request_waits_for_calls_nothing() {
+    let queued = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let asked = Rc::new(Cell::new(0));
+    let backend = Later { inner: Headless::default(), queued: Rc::clone(&queued), asked: Rc::clone(&asked) };
+    with_token_program(TOKEN_PROGRAM, backend, |shell| {
+        queued.borrow_mut().push(BackendEvent::Token { number: 42, token: Some("late".to_string()) });
+        pump(shell);
+        let root = shell.render.open[0].view.root().expect("a frame");
+        assert!(texts(root).iter().any(|t| t == "- -"), "no handler ran: {:?}", texts(root));
+    });
+}
+
+/// A panic in the click handler ends the handler, and the input flag is cleared with it (ADR 0103, point 5 and its
+/// Details): a request that comes after it is not an input request.
+#[test]
+fn a_panic_in_the_click_handler_clears_the_input_flag() {
+    let queued = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let asked = Rc::new(Cell::new(0));
+    let backend = Later { inner: Headless::default(), queued: Rc::clone(&queued), asked: Rc::clone(&asked) };
+    with_token_program(PANIC_CLICK_PROGRAM, backend, |shell| {
+        click_root(shell);
+        assert!(!shell.tree.runtime().input_handler_runs(), "the flag is clear after the panic");
+    });
+}
+
+/// Runs `source` as one generation, calls `first` on it, then reloads it: the next generation runs the same program
+/// with the same backend, as `kachel-cli` resumes a reload (ADR 0034), and `second` is called on it.
+fn with_reload(
+    source: &str,
+    backend: Later,
+    first: impl FnOnce(&mut Shell<'_, '_, Later>),
+    second: impl FnOnce(&mut Shell<'_, '_, Later>),
+) {
+    static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!("kachel-reload-{}-{n}", std::process::id()));
+    fs::create_dir_all(&dir).expect("a directory");
+    let file = dir.join("main.kl");
+    fs::write(&file, source).expect("the program is written");
+    let args = vec![Arg { display: "main.kl".to_string(), path: file.clone() }];
+    let analysis = analyze(&args).expect("the program is read");
+    assert!(analysis.diagnostics.is_empty(), "the program checks: {:?}", analysis.diagnostics);
+    let program = lower(&analysis);
+    let main = program.main.expect("a main");
+    let clock = || Clock::Fake(Fake { start: 0, until: 1_000, zone: None });
+    let niri = || {
+        Some(FakeNiri { file: parse_fake_niri(FAKE).expect("the fake file parses"), log: None, recorded: Vec::new() })
+    };
+    let mut out1: Vec<u8> = Vec::new();
+    let mut runtime = Runtime::with_niri(&program, &mut out1, clock(), niri()).expect("a runtime");
+    let mut shell = Shell::new(&mut runtime, &program, backend);
+    let panics = shell.run(main).expect("main runs");
+    assert!(panics.is_empty(), "no panic: {panics:?}");
+    first(&mut shell);
+    let (render, mut carry) = shell.into_parts();
+    // The edits made the next generation: `Reload::run_due` counts it up before the new program runs (ADR 0034).
+    carry.generation += 1;
+    let mut out2: Vec<u8> = Vec::new();
+    let mut runtime = Runtime::with_niri(&program, &mut out2, clock(), niri()).expect("a runtime");
+    let mut shell = Shell::on(&mut runtime, &program, render);
+    shell.resume(carry);
+    let panics = shell.run(main).expect("main runs");
+    assert!(panics.is_empty(), "no panic: {panics:?}");
+    second(&mut shell);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// A hot reload between a request and its answer (ADR 0034, ADR 0103, point 5 and its Details): the answers of the old
+/// generation call nothing, even while the new generation waits for its own answers, whose numbers the program counts
+/// from the start again. Each new request gets its own answer.
+#[test]
+fn a_hot_reload_between_request_and_answer_calls_no_old_callback() {
+    let queued = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let asked = Rc::new(Cell::new(0));
+    let backend = Later { inner: Headless::default(), queued: Rc::clone(&queued), asked: Rc::clone(&asked) };
+    with_reload(
+        TOKEN_PROGRAM,
+        backend,
+        |shell| {
+            click_root(shell);
+            assert_eq!(asked.get(), 2, "the first generation asks twice and gets no answer");
+        },
+        |shell| {
+            click_root(shell);
+            assert_eq!(asked.get(), 4, "the new generation asks under the numbers that follow");
+            queued.borrow_mut().push(BackendEvent::Token { number: 0, token: Some("old-a".to_string()) });
+            queued.borrow_mut().push(BackendEvent::Token { number: 1, token: Some("old-b".to_string()) });
+            pump(shell);
+            let root = shell.render.open[0].view.root().expect("a frame");
+            assert!(texts(root).iter().any(|t| t == "- -"), "no old callback ran: {:?}", texts(root));
+            queued.borrow_mut().push(BackendEvent::Token { number: 2, token: Some("a".to_string()) });
+            queued.borrow_mut().push(BackendEvent::Token { number: 3, token: Some("b".to_string()) });
+            pump(shell);
+            let root = shell.render.open[0].view.root().expect("a frame");
+            assert!(
+                texts(root).iter().any(|t| t == "a b"),
+                "the new answers fill the new generation: {:?}",
+                texts(root)
+            );
+        },
+    );
+}
+
+/// A bar with two buttons: the first opens a panel, the second makes the panel taller. The panel's child takes the hover
+/// and writes it into a state that its text shows (#269).
+const GROWING_PANEL_PROGRAM: &str = r#"import "kachel/shell"
+import "kachel/palette" as p
+
+component Bar({output})
+  state open = false
+  state big = false
+  state entered = false
+  Row { padding = 4px,
+    Text { id = "toggle", text = "panel", on_click = fn() open = not open end },
+    Text { id = "grow", text = "grow", on_click = fn() big = true end },
+    if open then
+      Panel { position = TopRight, width = 120px, height = if big then 90px else 40px end, keyboard = Never,
+        Box { width = 120px, height = if big then 90px else 40px end, paint = [Fill(p.slate_700)],
+          on_hover = fn(inside) entered = inside end,
+          Text { text = if entered then "in" else "out" end, padding = 8px } } },
+    end,
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 30px}, Bar {output = o.name}) end)
+end
+"#;
+
+/// A press (a move, a press and a release) on `surface` at (`x`, `y`), then a frame.
+fn press_at(shell: &mut Shell<'_, '_, Headless>, surface: SurfaceId, x: f32, y: f32) {
+    for action in [PointerAction::Move, PointerAction::Down, PointerAction::Up] {
+        pointer_event(shell, surface, action, x, y);
+    }
+    shell.tree.settle();
+    shell.frame();
+}
+
+/// A panel whose content grows keeps its surface name and its surface, takes the new size, and still gets the pointer
+/// leave, so its `on_hover(false)` runs (#269, as on Wayland, where a surface is resized and not opened again).
+#[test]
+fn a_panel_that_grows_keeps_its_name_and_its_hover() {
+    with_source(GROWING_PANEL_PROGRAM, |shell| {
+        let bar = shell.render.open[0].id;
+        let (x, y) = button_centre(shell, 0);
+        press_at(shell, bar, x, y);
+        assert_eq!(shell.render.open.len(), 2, "the panel opened");
+        let (panel, name) = (shell.render.open[1].id, shell.render.open[1].name.clone());
+        assert_eq!(name, "panel-1");
+        run_motion(shell);
+        let (x, y) = button_centre(shell, 1);
+        press_at(shell, bar, x, y);
+        assert_eq!(shell.render.open.len(), 2, "the panel is still open");
+        assert_eq!(shell.render.open[1].id, panel, "the panel is resized, not opened again");
+        assert_eq!(shell.render.open[1].name, "panel-1", "the panel keeps its name");
+        assert_eq!((shell.render.open[1].desc.width, shell.render.open[1].desc.height), (120.0, 90.0));
+        pointer_event(shell, panel, PointerAction::Move, 20.0, 10.0);
+        shell.tree.settle();
+        shell.frame();
+        assert!(
+            texts(shell.render.open[1].view.root().expect("a frame")).contains(&"in".to_string()),
+            "the hover reaches it"
+        );
+        pointer_event(shell, panel, PointerAction::Leave, 0.0, 0.0);
+        shell.tree.settle();
+        shell.frame();
+        assert!(
+            texts(shell.render.open[1].view.root().expect("a frame")).contains(&"out".to_string()),
+            "the leave after the resize runs on_hover(false)"
+        );
     });
 }

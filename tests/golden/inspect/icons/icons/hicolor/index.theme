@@ -1,0 +1,8 @@
+[Icon Theme]
+Name=hicolor
+Comment=Test theme of the golden icons case (own files, CC0)
+Directories=16x16/apps
+
+[16x16/apps]
+Size=16
+Type=Fixed

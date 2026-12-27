@@ -35,7 +35,9 @@ A search field, settings and the launcher of M14 need them.
 1. `focusable` (bool) is a prop of every built-in element. Default: an element with `on_click` is focusable. `false` takes it out,
    `true` puts an element without `on_click` in. It is not allowed in a modifier block.
 2. The order is the pre-order of the shown tree of one surface; Tab and Shift+Tab (`ISO_Left_Tab`) go to the next and the previous
-   stop and wrap. Without a focus, Tab gives the first stop and Shift+Tab the last. Ctrl, Alt or Super with Tab is no focus key.
+   stop and wrap. Without a focus, Tab gives the first stop and Shift+Tab the last. **Changed in #270 (decided by Claude, for review):** when
+   the focused node left the tree, Tab goes on from its place: to the first stop there or after it, Shift+Tab to the last one before it.
+   A press forgets the place. Deleting entries of a list by key otherwise started at the top of the panel after each one. Ctrl, Alt or Super with Tab is no focus key.
 3. A key bubbles through `on_key` first, as in ADR 0071. Only when no handler takes it: Tab moves the focus, and Enter, KP_Enter or
    Space without Ctrl, Alt or Super clicks the focused element when it is focusable and has `on_click`. Escape dismisses as before.
    Enter and Space show the focus.
@@ -67,6 +69,9 @@ A search field, settings and the launcher of M14 need them.
    a cluster boundary. A panic in the handler counts as an answer. An edit that changes
    nothing calls nothing. A program that sets another text without an edit gets the same cursor rule, and `on_change` is
    not called.
+   Amendment (#260): the text of the answer is the one of the newest tree of the surface's host, the open surface of the
+   same bar that is no child (its bar or its host window), also for a window, panel or popup; a field that the host's
+   tree does not hold takes the text of the surface's own newest tree.
 6. Keys the field takes before any `on_key`, its own too: a text without control characters and without Ctrl, Alt or
    Super (Space too: it does not click); BackSpace and Delete (a cluster; with Ctrl a word); Left and Right (a cluster;
    with Ctrl a word); Home and End, and their KP_ variants; Return and KP_Enter when there is an `on_submit`. These are

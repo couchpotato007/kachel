@@ -12,6 +12,7 @@ use std::sync::Arc;
 use kachel_render::paint::Layer;
 use kachel_render::{DrawList, FontSystem, Measure, Painter};
 
+use crate::backend::Button;
 use crate::field::{self, FieldEdit, Fields};
 use crate::layout::{computed, lay_out, resolve, set_painted, Laid, LayoutPass, Offsets};
 use crate::motion::{Animation, Field, LeavingRuns, Motion, PaintRun, Value};
@@ -41,6 +42,9 @@ pub(crate) struct RenderTree {
     focus: Option<Arc<str>>,
     /// The focus is shown: the keyboard moved it, and a pointer press has not taken it back (#251, ADR 0101).
     focus_shown: bool,
+    /// The path the focused node had when it left the shown tree (#270): the next Tab goes on from there, not from the
+    /// start. None as soon as a focus is set.
+    focus_left: Option<String>,
     laid: Laid,
     /// The offsets of the `Scroll`s of the shown tree, by identity (ADR 0100, point 2): kept across frames and hot
     /// reloads, and limited again by every layout. A `Scroll` that is gone is dropped at `show`.
@@ -158,6 +162,7 @@ impl RenderTree {
             pointer: Pointer::default(),
             focus: None,
             focus_shown: false,
+            focus_left: None,
             laid: Laid::default(),
             offsets: Offsets::new(),
             fields: Fields::new(),
@@ -290,6 +295,12 @@ impl RenderTree {
     /// Sets the focused node (#115).
     pub(crate) fn set_focus(&mut self, focus: Option<Arc<str>>) {
         self.focus = focus;
+        self.focus_left = None;
+    }
+
+    /// The path the focused node had when it left the shown tree, while nothing has the focus since (#270).
+    pub(crate) fn focus_left(&self) -> Option<&str> {
+        self.focus_left.as_deref()
     }
 
     /// Whether the focus is shown (#251): the `focused` look only holds then.
@@ -753,14 +764,17 @@ impl RenderTree {
         }
     }
 
-    /// The program answered the last edit of the `TextField` `ident`: its text is the one of the newest tree (ADR 0101,
-    /// point 5). The newest tree is the one committed and not drawn yet, else the one not shown, else the one drawn.
-    pub(crate) fn answer_field(&mut self, ident: &str) {
+    /// The text that the program gave the `TextField` `ident` in the newest tree (ADR 0101, point 5): the tree
+    /// committed and not drawn yet, else the one not shown, else the one drawn. None when no such tree holds the field.
+    pub(crate) fn program_text(&self, ident: &str) -> Option<String> {
         let newest = self.received.as_ref().or(self.unshown.as_ref()).or(self.root.as_ref());
-        let Some(text) = newest.and_then(|node| text_of(node, ident)) else {
-            return;
-        };
-        if self.fields.get_mut(ident).map(|field| field.answer(&text)).is_some() {
+        newest.and_then(|node| text_of(node, ident))
+    }
+
+    /// The program answered the last edit of the `TextField` `ident` with `text` (ADR 0101, point 5): the field shows
+    /// that text, whatever the program did with the edit.
+    pub(crate) fn answer_field(&mut self, ident: &str, text: &str) {
+        if self.fields.get_mut(ident).map(|field| field.answer(text)).is_some() {
             self.mark_stale();
         }
     }
@@ -791,9 +805,21 @@ impl RenderTree {
     /// Scrolls at the point (x, y) by the way `way` in logical pixels, positive towards the end (ADR 0100, point 6). The
     /// `Scroll`s on the way from the topmost node there up to the root are asked, innermost first: the first that can
     /// still move on its own axis in that direction takes all of it, limited to its range, and nothing goes on to the
-    /// next one. `dy` moves the vertical ones; a horizontal one takes `dy` only when `dx` is 0 and no vertical one is
-    /// under the point. A leaving `Scroll` takes nothing. Gives the path of the node that moved and its new offset.
+    /// next one. Gives the path of the node that moved and its new offset. See `wheel` for the nodes with `on_wheel`.
+    #[cfg(test)]
     pub(crate) fn scroll(&mut self, at: (f32, f32), way: (f32, f32)) -> Option<(String, f32)> {
+        match self.wheel(at, way)? {
+            WheelTaker::Scroll(path, offset) => Some((path, offset)),
+            WheelTaker::Handler(_) => None,
+        }
+    }
+
+    /// Gives the wheel of `way` at (x, y) to the first node on the way from the topmost node there up to the root that takes
+    /// it (ADR 0100, point 6; ADR 0109): a `Scroll` that can still move on its own axis, which moves, or a node with an
+    /// `on_wheel`, which is named and moves nothing. The rule for the `Scroll`s is that of `scroll`: `dy` moves the vertical
+    /// ones, and a horizontal one takes `dy` only when `dx` is 0 and no vertical one is under the point. A leaving node takes
+    /// nothing. None when no node takes the way.
+    pub(crate) fn wheel(&mut self, at: (f32, f32), way: (f32, f32)) -> Option<WheelTaker> {
         let root = self.root.as_ref()?;
         let mut found = None;
         topmost(root, "0", at.0, at.1, &mut found);
@@ -805,7 +831,7 @@ impl RenderTree {
             .any(|(_, node)| matches!(node.data.kind, Kind::Scroll { horizontal: false }) && node.scroll.is_some());
         let target = nodes.iter().rev().find_map(|(path, node)| {
             let (Kind::Scroll { horizontal }, Some(scroll)) = (&node.data.kind, node.scroll) else {
-                return None;
+                return (node.data.handlers.wheel && !node.exiting).then(|| (path.clone(), None));
             };
             if node.exiting {
                 return None;
@@ -820,10 +846,15 @@ impl RenderTree {
             let max = (scroll.content - scroll.visible).max(0.0);
             moves_along(start, max, along)
                 .then(|| (path.clone(), Arc::clone(&node.ident), (start + along).clamp(0.0, max)))
-        })?;
-        let (path, ident, offset) = target;
-        self.set_offset(&ident, offset);
-        Some((path, self.offsets.get(&ident).copied().unwrap_or(offset)))
+                .map(|(path, ident, offset)| (path, Some((ident, offset))))
+        });
+        match target? {
+            (path, Some((ident, offset))) => {
+                self.set_offset(&ident, offset);
+                Some(WheelTaker::Scroll(path, self.offsets.get(&ident).copied().unwrap_or(offset)))
+            }
+            (path, None) => Some(WheelTaker::Handler(path)),
+        }
     }
 
     /// The path of the `Scroll` that takes `key` (ADR 0100, point 6, #253): from the node at `focus` upwards, the
@@ -940,13 +971,15 @@ impl RenderTree {
         // Asked before the tree and the states are replaced: they tell which field is new.
         if let Some(taken) = self.autofocus(&drawn.node) {
             self.focus = Some(taken);
+            self.focus_left = None;
         }
-        self.root = Some(drawn.node);
+        let last = self.root.replace(drawn.node);
         self.unshown = None;
         // A focused node that is gone from the shown tree, or leaves it, loses the focus for good (#251): a node that comes
-        // back with the same identity does not get it.
+        // back with the same identity does not get it. Its place stays, for the next Tab (#270).
         if let (Some(focus), Some(root)) = (&self.focus, &self.root) {
             if path_of_ident(root, "0", focus).is_none() {
+                self.focus_left = last.as_ref().and_then(|last| path_of_ident(last, "0", focus));
                 self.focus = None;
                 self.focus_shown = false;
             }
@@ -1233,6 +1266,14 @@ pub(crate) fn node_at<'n>(root: &'n Node, path: &str) -> Option<&'n Node> {
     parts.try_fold(root, |node, part| node.children.get(part.parse::<usize>().ok()?))
 }
 
+/// The node that takes a wheel: a `Scroll` that moved, with its path and new offset, or a node with an `on_wheel`, with its
+/// path (ADR 0109).
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum WheelTaker {
+    Scroll(String, f32),
+    Handler(String),
+}
+
 /// The pointer of a surface (SPEC 11.4, ADR 0033 point 5): its last position, the paths of the hovered nodes (the
 /// topmost node under the pointer and its ancestors, from the root) and the path of the pressed node. The surface
 /// session keeps it; program code cannot read it.
@@ -1356,6 +1397,34 @@ pub(crate) fn pressed_at(root: &Node, x: f32, y: f32) -> Option<String> {
     None
 }
 
+/// Whether the node has the handler of `button`: `on_click` for the left one, `on_right_click` or `on_middle_click` (ADR 0109).
+pub(crate) fn takes_button(node: &Node, button: Button) -> bool {
+    let handlers = node.data.handlers;
+    match button {
+        Button::Left => handlers.click,
+        Button::Right => handlers.right,
+        Button::Middle => handlers.middle,
+    }
+}
+
+/// The node that a press of `button` at (x, y) takes (ADR 0109): the topmost node there, or its nearest ancestor, that has
+/// the handler of the button, as the left button's press takes its `on_click`. A field takes the press of any button, and
+/// has no such handler, so none is taken below it.
+pub(crate) fn button_at(root: &Node, x: f32, y: f32, button: Button) -> Option<String> {
+    let mut found = None;
+    topmost(root, "0", x, y, &mut found);
+    for path in chain(&found?).into_iter().rev() {
+        let node = node_at(root, &path)?;
+        if matches!(node.data.kind, Kind::TextField { .. }) {
+            return None;
+        }
+        if takes_button(node, button) {
+            return Some(path);
+        }
+    }
+    None
+}
+
 /// The `TextField` the point (x, y) is on, the topmost node there: its identity and the cursor a press there places
 /// (ADR 0101, #254). None when the topmost node is no field or is leaving.
 pub(crate) fn field_at(root: &Node, x: f32, y: f32, fonts: &mut FontSystem) -> Option<(Arc<str>, usize)> {
@@ -1464,6 +1533,17 @@ pub(crate) fn next_stop(root: &Node, focus: Option<&str>, back: bool) -> Option<
     } else {
         all.iter().find(|path| indices(path) > at).or(all.first()).cloned()
     }
+}
+
+/// The stop that Tab (or Shift+Tab, `back`) moves the focus to when the focused node has left the tree from the path
+/// `left` (#270): the first stop at that place or after it, which is the one that moved up, or the last one before it when
+/// `back`. It starts over as `next_stop` does.
+pub(crate) fn next_stop_from_left(root: &Node, left: &str, back: bool) -> Option<String> {
+    if back {
+        return next_stop(root, Some(left), true);
+    }
+    let (all, at) = (stops(root), indices(left));
+    all.iter().find(|path| indices(path) >= at).or(all.first()).cloned()
 }
 
 /// The focus a click at `path` sets (#115, #251): the identity of the nearest ancestor-or-self of that node with `on_key` or
@@ -1867,7 +1947,8 @@ mod text_field_state_tests {
             children: Vec::new(),
         };
         tree.receive(handed);
-        tree.answer_field("f");
+        let text = tree.program_text("f").expect("the newest tree holds the field");
+        tree.answer_field("f", &text);
         let kept = tree.field("f").expect("the field");
         assert_eq!((&*kept.text, kept.cursor, kept.pending), ("abc", 3, false));
     }
@@ -1949,6 +2030,20 @@ mod focus_order_tests {
         let root = tree();
         assert_eq!(next_stop(&root, None, false).as_deref(), Some("0/0"));
         assert_eq!(next_stop(&root, None, true).as_deref(), Some("0/2"));
+    }
+
+    #[test]
+    fn a_focus_that_left_goes_on_from_its_place() {
+        let root = tree();
+        assert_eq!(next_stop_from_left(&root, "0/1/0", false).as_deref(), Some("0/1/0"), "the one that moved up");
+        assert_eq!(next_stop_from_left(&root, "0/1/1", false).as_deref(), Some("0/2"), "it was the last of its row");
+        assert_eq!(
+            next_stop_from_left(&root, "0/3", false).as_deref(),
+            Some("0/0"),
+            "nothing after it: from the start"
+        );
+        assert_eq!(next_stop_from_left(&root, "0/1/0", true).as_deref(), Some("0/0"));
+        assert_eq!(next_stop_from_left(&root, "0/0", true).as_deref(), Some("0/2"), "nothing before it: from the end");
     }
 
     #[test]
@@ -2059,6 +2154,18 @@ mod focus_order_tests {
         assert_eq!(inside.as_deref(), Some("0/0/1"), "a point inside the scroll still finds its child");
     }
 
+    /// A point that the scroll cuts off finds no child of it with `hit` (ADR 0100, point 5): a click on the part of a
+    /// child below the box of the scroll is no click of that child.
+    #[test]
+    fn a_point_that_the_scroll_cuts_off_clicks_no_child() {
+        let mut tree = RenderTree::new(false);
+        let root = laid_out(&mut tree, scroll(vec![clicked("s/0", 100.0, 30.0), clicked("s/1", 100.0, 30.0)]));
+        // The second child is at 30 to 60 and the box of the scroll ends at 50: at 55 only the child is there.
+        let mut clicked_at = None;
+        hit(&root, "0", 5.0, 55.0, &mut clicked_at);
+        assert_eq!(clicked_at, None, "the child that the scroll cuts off takes no click");
+    }
+
     /// The offset survives a new tree of the program, and is limited again for good when the content gets shorter
     /// (ADR 0100, point 2): the offset kept is the limited one.
     #[test]
@@ -2075,6 +2182,28 @@ mod focus_order_tests {
         let root = laid_out(&mut tree, scroll(shorter));
         assert_eq!(root.scroll.expect("an extent").offset, 10.0);
         assert_eq!(tree.offsets.get("s").copied(), Some(10.0), "the offset kept is the limited one");
+    }
+
+    /// The offsets are kept from the frame that is shown too (ADR 0100, point 2): a frame whose content got shorter
+    /// limits the offset, and a longer content that comes later does not start from the offset from before.
+    #[test]
+    fn a_shown_frame_limits_the_offset_for_the_content_after_it() {
+        let mut tree = RenderTree::new(false);
+        // The offset of 30 px is kept before any layout; the tree that is drawn is laid out fresh, two boxes of 60 px.
+        tree.set_offset(&Arc::from("s"), 30.0);
+        let shorter = (0..2).map(|i| clicked(&format!("s/{i}"), 100.0, 30.0)).collect();
+        let mut fonts = kachel_render::font_system();
+        let mut node = scroll(shorter);
+        let (pass, laid) =
+            lay_out(&mut node, (200.0, 100.0, 1.0), &mut fonts, &mut Measure::default(), &tree.laid, &tree.offsets);
+        assert_eq!(node.scroll.as_ref().map(|s| s.offset), Some(10.0), "the frame is laid out at the limit");
+        let list = Painter::new(&mut fonts, 200, 100, 1.0, [0; 4]).expect("a painter").finish();
+        let drawn = Drawn { node, list, laid, pass, size: (200.0, 100.0, 1.0), layer: None, texture: TextureUse::None };
+        tree.show(drawn);
+        assert_eq!(tree.offsets.get("s").copied(), Some(10.0), "the shown frame keeps the limited offset");
+        let children = (0..3).map(|i| clicked(&format!("s/{i}"), 100.0, 30.0)).collect();
+        let root = laid_out(&mut tree, scroll(children));
+        assert_eq!(root.scroll.expect("an extent").offset, 10.0, "a longer content starts at the offset kept");
     }
 
     /// A scroll that is gone drops its offset: when it comes back, it starts at 0.

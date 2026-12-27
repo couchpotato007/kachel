@@ -1,7 +1,7 @@
 //! `kachel annotate` round trip (ticket M1-10): every run case of the golden corpus whose exit code is 0 is copied to
 //! `CARGO_TARGET_TMPDIR`, annotated, checked again, dry-run again (nothing left to annotate) and run again with the
-//! golden output. All failing cases are reported together. The writing mode is tested on a copy here too, since a
-//! golden case cannot show a file change.
+//! golden output (a case with a `steps` file is not run again: the golden harness drives it). All failing
+//! cases are reported together. The writing mode is tested on a copy here too, since a golden case cannot show a file change.
 
 mod common;
 
@@ -109,6 +109,11 @@ fn round_trip(case: &Path) -> Vec<String> {
     let work = copy_case(case, &name);
     let target = target_of(&work);
     let mut problems = Vec::new();
+    // A case with steps runs until the golden harness, which drives it over its socket, ends it: here only the check half.
+    if case.join("steps").is_file() {
+        annotate_and_check(&work, &target, &mut problems);
+        return problems;
+    }
     // A case with expectations has no full output (ADR 0080): there the program before `annotate` says what is expected.
     let want_out = if case.join("expect").is_file() {
         String::from_utf8_lossy(&run_case(case, &work).stdout).into_owned()

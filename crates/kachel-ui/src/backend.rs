@@ -82,12 +82,33 @@ pub struct WindowDesc {
 pub enum PointerAction {
     /// The pointer moved onto the surface or over it: the hover follows it.
     Move,
-    /// The left button was pressed: the node under the pointer becomes pressed.
+    /// The button was pressed (`Button`, ADR 0109): the node under the pointer becomes pressed, for the left one.
     Down,
-    /// The left button was released: over the pressed node, its `on_click` runs.
+    /// The button was released: over the pressed node, its `on_click` runs (`on_right_click` or `on_middle_click` for
+    /// the other buttons, ADR 0109).
     Up,
     /// The pointer left the surface: nothing is hovered or pressed.
     Leave,
+}
+
+/// The button of a press or a release (ADR 0109). A `Move` or a `Leave` has none; it is the left button.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Button {
+    #[default]
+    Left,
+    Right,
+    Middle,
+}
+
+impl Button {
+    /// The name of the button in a request and in the answer of the inspector: `left`, `right` or `middle`.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Button::Left => "left",
+            Button::Right => "right",
+            Button::Middle => "middle",
+        }
+    }
 }
 
 /// What a paste of the clipboard gives (ADR 0101, #255, point 10): the text now, or `Later` the number under which the
@@ -100,6 +121,16 @@ pub enum Paste {
     Later(u64),
 }
 
+/// What an activation token (ADR 0103, point 5 and its Details) is at a request: the token now, or `Later` the number
+/// under which the backend reports it as `BackendEvent::Token`. None, now, is no token.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Token {
+    /// The token, or None when the compositor gives none.
+    Now(Option<String>),
+    /// The token comes later, as `BackendEvent::Token` with this number.
+    Later(u64),
+}
+
 /// What a backend reports between two iterations of the loop, in order (ADR 0032). The shell applies it.
 #[derive(Debug)]
 pub enum BackendEvent {
@@ -107,7 +138,7 @@ pub enum BackendEvent {
     Outputs(BTreeMap<String, niri_ipc::Output>),
     /// The pointer did `action` at (x, y), in logical pixels of the surface (SPEC 11.4). `x` and `y` are not used by
     /// `Leave`. The shell feeds it into the same session entry points as a `pointer` request.
-    Pointer { surface: SurfaceId, action: PointerAction, x: f32, y: f32 },
+    Pointer { surface: SurfaceId, action: PointerAction, button: Button, x: f32, y: f32 },
     /// The wheel or the touchpad scrolled at (x, y) on `surface`, by (dx, dy) in logical pixels, positive towards the end
     /// (ADR 0100, point 6). The shell feeds it into the same session entry point as the `scroll` request.
     Scroll { surface: SurfaceId, x: f32, y: f32, dx: f32, dy: f32 },
@@ -144,6 +175,9 @@ pub enum BackendEvent {
     /// The paste that the backend answered `Paste::Later` with `number` has its text (ADR 0101, #255, point 10): None
     /// when the clipboard holds no text.
     Pasted { number: u64, text: Option<String> },
+    /// The activation token that the backend answered `Token::Later` with `number` (ADR 0103, point 5 and its Details):
+    /// None when the compositor gives none.
+    Token { number: u64, token: Option<String> },
 }
 
 /// Where the surfaces are presented (SPEC 10.4, ADR 0030): offscreen for `kachel run --headless`; the Wayland backend
@@ -220,6 +254,11 @@ pub trait SurfaceBackend {
     /// Gives the clipboard's text, now or later (ADR 0101, #255, point 10). Without a clipboard: no text, now.
     fn paste(&mut self) -> Paste {
         Paste::Now(None)
+    }
+    /// Asks for an activation token (ADR 0103, point 5 and its Details): the token now, or later. A backend without one
+    /// gives none, now.
+    fn activation_token(&mut self) -> Token {
+        Token::Now(None)
     }
     /// The clipboard of the run, which the inspector reads and sets (ADR 0101, #255, point 13). None where the
     /// clipboard belongs to the user, as on a display; `Headless` keeps one for its run.
@@ -307,11 +346,13 @@ impl SurfaceBackend for Headless {
     }
 
     fn resize(&mut self, id: SurfaceId, desc: &SurfaceDesc) -> bool {
-        // Popups and panels are opened again, as before; a bar or a background follows its output, and a window stays open.
-        if desc.is_bar() {
+        // A bar, a background or a panel is moved in place, as on Wayland (#269), so its name and its hover stay; a window
+        // stays open. Popups are opened again, as before.
+        let in_place = desc.is_bar() || desc.panel.is_some();
+        if in_place {
             self.sizes.insert(id, (desc.width, desc.height));
         }
-        desc.is_bar() || desc.window.is_some()
+        in_place || desc.window.is_some()
     }
 
     fn resize_window(&mut self, id: SurfaceId, size: (f32, f32)) -> bool {
@@ -339,6 +380,10 @@ impl SurfaceBackend for Headless {
 
     fn paste(&mut self) -> Paste {
         Paste::Now(self.clipboard.clone())
+    }
+
+    fn activation_token(&mut self) -> Token {
+        Token::Now(Some("headless-token".to_string()))
     }
 
     fn clipboard(&mut self) -> Option<&mut Option<String>> {

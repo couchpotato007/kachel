@@ -184,6 +184,15 @@ pub fn text_of(owned: &Owned) -> Option<&str> {
     }
 }
 
+/// The bytes of a `Bytes` value, if `owned` is one: the payload of the object the value holds.
+pub fn bytes_of(owned: &Owned) -> Option<&[u8]> {
+    match owned.info().ty() {
+        // SAFETY: a `Bytes` word is a live bytes object that `owned` keeps alive, and the borrow lasts as long as `owned`.
+        Ty::Bytes => Some(unsafe { rt::bytes_get(owned.words()[0]) }),
+        _ => None,
+    }
+}
+
 /// The function of a function value (a closure or a function of the program), if `owned` is one. A built-in has none.
 pub fn function_of(owned: &Owned) -> Option<usize> {
     if !matches!(owned.info().ty(), Ty::Fn(..)) {
@@ -210,6 +219,12 @@ pub fn drag_argument(handler: &Owned, phase: &str, way: (f32, f32), at: (f32, f3
         (Rc::from("x"), length(at.0)),
         (Rc::from("y"), length(at.1)),
     ])
+}
+
+/// The argument of the handler `on_wheel` (ADR 0109): the way of the wheel in logical pixels, `dx` and `dy`.
+pub fn wheel_argument(way: (f32, f32)) -> Owned {
+    let length = |px: f32| Owned::new(vec![f64::from(px).to_bits()], rt::type_info(&Ty::Length));
+    owned_record(vec![(Rc::from("dx"), length(way.0)), (Rc::from("dy"), length(way.1))])
 }
 
 /// The argument of the handler `on_load` (ADR 0091): the outcome as the `Result[(), string]` that it takes.

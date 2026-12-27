@@ -4,8 +4,9 @@
 
 use crate::repeat::Repeat;
 use crate::transfer::Transfers;
-use kachel_ui::{Align, BackendEvent, Paste, Placement, PointerAction, PopupDesc, SurfaceId};
+use kachel_ui::{Align, BackendEvent, Button, Paste, Placement, PointerAction, PopupDesc, SurfaceId, Token};
 use niri_ipc::{LogicalOutput, Output};
+use smithay_client_toolkit::activation::{ActivationHandler, ActivationState, RequestData};
 use smithay_client_toolkit::compositor::{CompositorHandler, CompositorState};
 use smithay_client_toolkit::data_device_manager::data_device::{DataDevice, DataDeviceHandler};
 use smithay_client_toolkit::data_device_manager::data_offer::{DataOfferHandler, DragOffer};
@@ -37,6 +38,19 @@ use xkbcommon::xkb;
 
 /// `BTN_LEFT` of linux/input-event-codes.h: the button that clicks (ADR 0032).
 const BTN_LEFT: u32 = 0x110;
+/// `BTN_RIGHT` and `BTN_MIDDLE` of linux/input-event-codes.h: the buttons of `on_right_click` and `on_middle_click` (ADR 0109).
+const BTN_RIGHT: u32 = 0x111;
+const BTN_MIDDLE: u32 = 0x112;
+
+/// The button of the shell that the code `code` of a press or a release is (ADR 0109). Another button is none of them.
+fn button_of(code: u32) -> Option<Button> {
+    match code {
+        BTN_LEFT => Some(Button::Left),
+        BTN_RIGHT => Some(Button::Right),
+        BTN_MIDDLE => Some(Button::Middle),
+        _ => None,
+    }
+}
 
 /// The types of a copy of ours, in the order the compositor is offered them (ADR 0101, #255, point 12).
 const COPY_TYPES: [&str; 5] = ["text/plain;charset=utf-8", "text/plain", "UTF8_STRING", "STRING", "TEXT"];
@@ -70,14 +84,27 @@ pub(crate) struct GpuSurface {
     pub(crate) format: wgpu::TextureFormat,
 }
 
+/// How a surface comes to the keyboard focus, as far as its popups need to know (ADR 0072, #272).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Keys {
+    /// A bar: it has no keyboard, but gets it lent while a popup that grabs is open on it.
+    Lent,
+    /// A panel with `keyboard = Exclusive`: the compositor gives it the focus once it is shown.
+    Exclusive,
+    /// Any other surface: its popups change nothing and wait for nothing.
+    Other,
+}
+
 /// What a surface of the backend is (ADR 0032, ADR 0073, #119, ADR 0099): a layer surface (a bar or a panel) on an output, an
 /// `xdg_popup` of another surface, or an `xdg_toplevel`.
 pub(crate) enum Role {
     Layer(LayerSurface),
-    /// The popup, and whether it holds a grab: its parent is grabbed too, and the seat's serial was there when it opened.
+    /// The popup, whether it holds a grab (its parent is grabbed too, and the seat's serial was there when it opened), and
+    /// the surface it is a popup of.
     Popup {
         popup: Popup,
         grabbed: bool,
+        parent: SurfaceId,
     },
     /// The window, the size it takes where the compositor leaves it open (the first one, then the last it had while it was
     /// neither tiled nor maximized), and the scale the compositor wants it at, once it told one.
@@ -94,6 +121,7 @@ pub(crate) struct Bar {
     pub(crate) gpu: Option<GpuSurface>,
     pub(crate) id: SurfaceId,
     pub(crate) role: Role,
+    pub(crate) keys: Keys,
     /// The logical size of the content: the size the bar or popup was asked for. A popup's surface is larger by
     /// `margin` on each side (ADR 0083); the compositor's configure gives no size of a popup, so this stays the
     /// content's.
@@ -127,8 +155,11 @@ pub(crate) struct App {
     pub(crate) xdg_shell: Option<XdgShell>,
     /// The seat, for the grab of a popup (#119).
     pub(crate) seat: Option<wl_seat::WlSeat>,
-    /// The serial of the last left-button press or key press: a popup takes its grab with it (#119).
+    /// The serial of the last button press or key press: a popup takes its grab with it (#119).
     pub(crate) input_serial: Option<u32>,
+    /// The surface of the last button press or key press, the surface an activation token is asked for (ADR 0103,
+    /// point 5). It is used only while a bar of the shell has it.
+    pub(crate) input_surface: Option<wl_surface::WlSurface>,
     pub(crate) pointer: Option<wl_pointer::WlPointer>,
     /// The keyboard of the seat, with the keymap the compositor sends (ADR 0071, #116).
     pub(crate) keyboard: Option<wl_keyboard::WlKeyboard>,
@@ -153,9 +184,22 @@ pub(crate) struct App {
     pub(crate) clipboard: Option<Arc<str>>,
     /// The number of the next paste that comes later (ADR 0101, #255, point 10).
     pub(crate) next_paste: u64,
+    /// The `xdg_activation_v1` of the compositor, if it has one: without it there are no activation tokens (ADR 0103,
+    /// point 5). An absent global is no failed start.
+    pub(crate) activation: Option<ActivationState>,
+    /// The number of the next activation token that comes later (ADR 0103, point 5 and its Details).
+    pub(crate) next_token: u64,
 }
 
 impl Bar {
+    /// The surface that this one is a popup with a grab of, if it is one.
+    pub(crate) fn grab_parent(&self) -> Option<SurfaceId> {
+        match self.role {
+            Role::Popup { grabbed: true, parent, .. } => Some(parent),
+            _ => None,
+        }
+    }
+
     /// The `wl_surface` of the surface, whatever its role.
     pub(crate) fn wl_surface(&self) -> &wl_surface::WlSurface {
         match &self.role {
@@ -405,7 +449,7 @@ impl SeatHandler for App {
             // No leave comes from a pointer that is gone: what is hovered, pressed or dragged is let go (ADR 0096).
             for bar in &self.bars {
                 let (surface, action) = (bar.id, PointerAction::Leave);
-                self.events.push(BackendEvent::Pointer { surface, action, x: 0.0, y: 0.0 });
+                self.events.push(BackendEvent::Pointer { surface, action, button: Button::Left, x: 0.0, y: 0.0 });
             }
         }
         if capability == Capability::Keyboard {
@@ -446,16 +490,24 @@ impl PointerHandler for App {
                 }
                 continue;
             }
+            // A press of any of the three buttons sets the serial, so that its handlers may ask for a token (ADR 0109).
             if let PointerEventKind::Press { button, serial, .. } = &event.kind {
-                if *button == BTN_LEFT {
+                if button_of(*button).is_some() {
                     self.input_serial = Some(*serial);
+                    self.input_surface = Some(event.surface.clone());
                 }
             }
-            let action = match &event.kind {
-                PointerEventKind::Enter { .. } | PointerEventKind::Motion { .. } => PointerAction::Move,
-                PointerEventKind::Press { button, .. } if *button == BTN_LEFT => PointerAction::Down,
-                PointerEventKind::Release { button, .. } if *button == BTN_LEFT => PointerAction::Up,
-                PointerEventKind::Leave { .. } => PointerAction::Leave,
+            let (action, button) = match &event.kind {
+                PointerEventKind::Enter { .. } | PointerEventKind::Motion { .. } => (PointerAction::Move, Button::Left),
+                PointerEventKind::Press { button, .. } => match button_of(*button) {
+                    Some(button) => (PointerAction::Down, button),
+                    None => continue,
+                },
+                PointerEventKind::Release { button, .. } => match button_of(*button) {
+                    Some(button) => (PointerAction::Up, button),
+                    None => continue,
+                },
+                PointerEventKind::Leave { .. } => (PointerAction::Leave, Button::Left),
                 _ => continue,
             };
             if let Some(bar) = self.bars.iter().find(|bar| bar.wl_surface() == &event.surface) {
@@ -463,6 +515,7 @@ impl PointerHandler for App {
                 self.events.push(BackendEvent::Pointer {
                     surface: bar.id,
                     action,
+                    button,
                     x: event.position.0 as f32 - bar.margin,
                     y: event.position.1 as f32 - bar.margin,
                 });
@@ -510,6 +563,29 @@ impl App {
             }
             Err(_) => Paste::Now(None),
         }
+    }
+
+    /// An activation token for the program that the user's input is for (ADR 0103, point 5 and its Details). The
+    /// request carries the seat and the serial of the last press or key, and the surface of that press or key while a
+    /// bar of the shell has it: an empty token of the compositor is None. Without the global or a serial nothing is
+    /// asked, and the answer is None now. The token comes later as `ActivationHandler::new_token`, with the number the
+    /// request was given.
+    pub(crate) fn activation_token(&mut self, qh: &QueueHandle<Self>) -> Token {
+        let (Some(serial), Some(seat)) = (self.input_serial, self.seat.clone()) else {
+            return Token::Now(None);
+        };
+        let surface =
+            self.input_surface.clone().filter(|surface| self.bars.iter().any(|bar| bar.wl_surface() == surface));
+        let Some(activation) = self.activation.as_ref() else {
+            return Token::Now(None);
+        };
+        let number = self.next_token;
+        self.next_token += 1;
+        activation.request_token(
+            qh,
+            RequestData { app_id: None, seat_and_serial: Some((seat, serial)), surface, udata: number },
+        );
+        Token::Later(number)
     }
 
     /// The shell id of the bar whose layer surface is `surface`, if it is one.
@@ -588,6 +664,7 @@ impl KeyboardHandler for App {
         let Some(surface) = self.focus else {
             return;
         };
+        self.input_surface = self.bars.iter().find(|bar| bar.id == surface).map(|bar| bar.wl_surface().clone());
         let name = xkb::keysym_get_name(event.keysym);
         let text = event.utf8.unwrap_or_default();
         self.repeat.press(event.raw_code, event.keysym.is_modifier_key(), &name, &text, Instant::now());
@@ -831,6 +908,18 @@ pub(crate) fn anchor_rect(popup: &PopupDesc) -> (i32, i32, i32, i32) {
     (x, y, w.max(1), h.max(1))
 }
 
+impl ActivationHandler for App {
+    /// The number of the request, which the token answers (ADR 0103, point 5 and its Details).
+    type RequestUdata = u64;
+
+    /// The compositor issued the token of request `data.udata`. An empty token is none (ADR 0103, point 5 and its
+    /// Details).
+    fn new_token(&mut self, token: String, data: &RequestData<u64>) {
+        let token = (!token.is_empty()).then_some(token);
+        self.events.push(BackendEvent::Token { number: data.udata, token });
+    }
+}
+
 impl ProvidesRegistryState for App {
     fn registry(&mut self) -> &mut RegistryState {
         &mut self.registry_state
@@ -844,8 +933,8 @@ smithay_client_toolkit::delegate_dispatch2!(App);
 
 #[cfg(test)]
 mod tests {
-    use super::{anchor_rect, positioner_params, scroll_way, WHEEL_STEP};
-    use kachel_ui::{Align, Bounds, Placement, PopupDesc, SurfaceId};
+    use super::{anchor_rect, button_of, positioner_params, scroll_way, WHEEL_STEP};
+    use kachel_ui::{Align, Bounds, Button, Placement, PopupDesc, SurfaceId};
     use smithay_client_toolkit::reexports::protocols::xdg::shell::client::xdg_positioner::{
         Anchor, ConstraintAdjustment as C, Gravity,
     };
@@ -941,5 +1030,15 @@ mod tests {
             positioner_params(&popup(Placement::Below, Align::Stretch)),
             positioner_params(&popup(Placement::Below, Align::Start))
         );
+    }
+
+    /// The codes of linux/input-event-codes.h that the pointer maps to a button (ADR 0109): left, right and middle. A side
+    /// button is none of them, and gets no event.
+    #[test]
+    fn the_codes_of_the_buttons_map_to_them() {
+        assert_eq!(button_of(0x110), Some(Button::Left), "BTN_LEFT");
+        assert_eq!(button_of(0x111), Some(Button::Right), "BTN_RIGHT");
+        assert_eq!(button_of(0x112), Some(Button::Middle), "BTN_MIDDLE");
+        assert_eq!(button_of(0x113), None, "BTN_SIDE is no button of the shell");
     }
 }

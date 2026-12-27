@@ -208,6 +208,8 @@ pub enum TypeKind {
     Vec(u8),
     /// `Regex`: a compiled regular expression, from `std/re` (M2 ticket #23).
     Regex,
+    /// `Bytes`: an opaque payload of any bytes, made by services only (#262, part A). No constraint holds for it.
+    Bytes,
     /// `Time`: UTC milliseconds since the epoch, from `std/time` (M2 ticket #24).
     Time,
     /// `Element`: the value of an element expression (SPEC 10.1).

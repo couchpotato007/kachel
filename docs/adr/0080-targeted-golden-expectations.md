@@ -88,3 +88,6 @@ touched 90 to 170 files. Decided with the user on 2026-12-22:
    Each format an agent reads has exactly one `*_format` case; `docs/test-overhaul/README.md` lists them.
 
 `docs/test-overhaul/` maps every case of the old suite to the case and the expectation that covers it now.
+
+A `stdout` file that exists is always compared whole, also in a case with step expectations; only an expectation on
+`stdout` itself turns that off.

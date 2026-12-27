@@ -12,6 +12,8 @@ kachel-shader = { path = "../kachel-shader" }
 kachel-image = { path = "../kachel-image" }
 kachel-font = { path = "../kachel-font" }
 kachel-std = { path = "../kachel-std" }
+# The covers of `kachel/media` (ADR 0104, #274): the loader of the pictures of `https` addresses.
+kachel-cover = { path = "../kachel-cover" }
 kachel-rt = { path = "../kachel-rt" }
 serde = { version = "1", features = ["derive"] }
 indexmap = { workspace = true }
@@ -19,5 +21,7 @@ regex = { workspace = true }
 chrono = { workspace = true }
 chrono-tz = { workspace = true }
 calloop = "0.14"
+# The real D-Bus (ADR 0102, point 7): zbus 6 with its own runtime, no tokio; default features off.
+zbus = { version = "6.9", default-features = false, features = ["default-rt"] }
 libc = "0.2"
 serde_json = { version = "1", features = ["preserve_order"] }

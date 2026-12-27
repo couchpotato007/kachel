@@ -135,6 +135,13 @@ pub(crate) trait Backend {
     fn recorded(&self) -> Option<Vec<String>> {
         None
     }
+    /// Whether this backend is the fake (`--fake niri=FILE`).
+    fn is_fake(&self) -> bool {
+        false
+    }
+    /// Records a line that is not an action, such as an answer to a request for an activation token (ADR 0103): the
+    /// fake puts it in its log beside the actions. The socket records nothing.
+    fn record_line(&self, _line: &str) {}
     /// The log of the fake (its file and the lines recorded so far), for the next generation of the run (ADR 0053). None for
     /// the socket.
     fn fake_log_parts(&self) -> Option<(Option<PathBuf>, Vec<String>)> {
@@ -159,6 +166,17 @@ pub(crate) struct FakeBackend {
 impl Backend for FakeBackend {
     fn recorded(&self) -> Option<Vec<String>> {
         Some(self.recorded.borrow().clone())
+    }
+
+    fn is_fake(&self) -> bool {
+        true
+    }
+
+    fn record_line(&self, line: &str) {
+        self.recorded.borrow_mut().push(line.to_string());
+        if let Some(path) = &self.log {
+            crate::fs::append_log(path, line);
+        }
     }
 
     fn fake_log_parts(&self) -> Option<(Option<PathBuf>, Vec<String>)> {
@@ -215,10 +233,7 @@ impl FakeBackend {
     /// Appends the action, or the request that changes a monitor, to the log of the fake, one JSON line each.
     fn record(&self, action: &impl serde::Serialize) {
         let line = serde_json::to_string(action).expect("an action is JSON");
-        self.recorded.borrow_mut().push(line.clone());
-        if let Some(path) = &self.log {
-            crate::fs::append_log(path, &line);
-        }
+        self.record_line(&line);
     }
 }
 

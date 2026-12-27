@@ -56,10 +56,22 @@ running look stays (ADR 0079).
   (`reload.status` `"compiled"`).
 - The fake clock and the fake niri (`--fake`) go on across a reload: the virtual time and the scripted events continue.
 - The fake files (`--fake fs=DIR`) go on across a reload too: a write before the reload is read after it.
+- The connection to the D-Bus bus (`kachel/dbus`) goes on across a reload, and a call of the old program is never answered
+  to the new one. A fake D-Bus (`--fake dbus=FILE`) goes on too, with its log; see `kachel doc guide dbus`. A run without a flag
+  connects to the bus by itself; `--real dbus` gives the bus to a headless run, `render` and `test`.
 - The pictures that are read or failed are kept across a reload; a picture being read is read again.
 - `kachel inspect ... reload.status` gives `{"generation", "pending", "ok", "diagnostics", "ms", "compiled"}`: `ms` is
   the time of the last reload (from the debounce to the start of the new `main`), `compiled` the instances it compiled
   on the JIT (`null` on the interpreter); both are `null` before the first reload. `--no-reload` turns the reload off.
+
+## The fake D-Bus: calls of other programs (`--fake dbus=FILE`)
+
+The fake's events are listed in `kachel doc guide dbus` ("Fakes and the real bus"). A `"call"` event is another
+program's call to the shell: `{"after_ms": N, "call": {"service", "path", "method", "interface", "args", "sender"}}`,
+with `interface` and `args` optional and `sender` `:1.100`. The shell answers when it owns `service`, else with
+`ServiceUnknown`. Its answers and its other log lines go to `--fake-log FILE`, one JSON line each: `DbusOwn` (`owned` or
+`waiting`), `DbusServe`, `DbusReply` (the sender, path, interface, method, and `values` or `error`), `DbusEmit` and
+`DbusRelease`. The guide "Serving" section has a run with its log.
 
 ## Inspecting code (`kachel dump`)
 
@@ -144,6 +156,13 @@ Every generation of a hot reload writes to the same file.
 `$WAYLAND_DISPLAY` with a real clock and also reports the shell's CPU percent. RUN_ARGS go to `kachel run`. The output has one
 line for the `slide` frames (those that present a panel) and one for `all` frames: count, median, p95 and max of `cpu_us` and
 `wall_us`, and the panel layouts that were `full` and `reused`. The script needs only bash, awk and sed.
+
+## Making a package from an interface (`kachel dbus`)
+
+`kachel dbus FILE.xml` (or `--service NAME --path PATH`) makes the Kachel package of a D-Bus interface, to check in;
+`--out FILE.kl` writes it. `kachel dbus --serve` (the same inputs) makes the serving side instead: `Handlers`,
+`Properties`, `serve`, `set_NAME` and `emit_NAME`, in a file of its own. The packages and their names are in `kachel doc
+guide dbus`.
 
 ## Command line: help, version, errors, completions
 

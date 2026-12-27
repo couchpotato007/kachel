@@ -27,7 +27,7 @@ goes on. The shell needs the time as its first source, and agents need a clock t
    calls `Session::release_owner`), which cancels its timer. A read of a source is tracked like a `state`, and the
    scene names the dependency `source time.now(1s)`.
 6. **Time.** `Time` is a built-in type: `i64` milliseconds since the epoch. It shows as RFC 3339 in UTC, compares and
-   hashes like an int, and is an integer in JSON. `time.format` uses `chrono` with `chrono-tz`: the zone is the fake
+   hashes like an int, and is an integer in JSON. Arithmetic: ADR 0107 (`time.current`, `time.between`, `time.plus`). `time.format` uses `chrono` with `chrono-tz`: the zone is the fake
    clock's (UTC if it names none) or else that of `TZ`. An invalid format gives `<invalid format>`, never a panic.
 7. **Actions.** `time.after(d, callback)` schedules the callback once as a handler, with `ROOT_OWNER`. Its panic is
    reported and aborts only that callback; the run goes on and ends with exit code 101. Calling it in a binding is E0510.

@@ -1,0 +1,3 @@
+# The whole fake log of the run, after the two seconds of the fake clock: each line is one object, in the order it was made.
+advance: advance 2s
+log: inspect --socket {socket} --json fake.log service=dbus

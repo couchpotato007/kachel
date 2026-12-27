@@ -12,7 +12,9 @@ use std::time::Instant;
 use kachel_ir::Anchor;
 use kachel_render::{font_system, DrawList, FontSystem, Frame, Measure, RenderError};
 
-use crate::backend::{BackendEvent, Display, PanelDesc, PopupDesc, SurfaceBackend, SurfaceDesc, SurfaceId, WindowDesc};
+use crate::backend::{
+    BackendEvent, Button, Display, PanelDesc, PopupDesc, SurfaceBackend, SurfaceDesc, SurfaceId, Token, WindowDesc,
+};
 use crate::field::Fields;
 use crate::frame_log::{thread_cpu_us, FrameLog};
 use crate::layout::Offsets;
@@ -260,6 +262,9 @@ pub(crate) struct Open {
     field_drag: Option<Arc<str>>,
     /// The last press on a field, for a double click (#255).
     field_press: Option<FieldPress>,
+    /// The identity of the node that a press of the right or the middle button took, with the button, until the button is
+    /// released (ADR 0109). An identity, not a path: a sibling that comes or leaves moves the path.
+    other_press: Option<(Button, Arc<str>)>,
     /// The key that an `on_key` may take, until the program has answered it (#251, #253): a Tab or a key that scrolls.
     /// While it is pending, the keys of the surface wait in `waiting`.
     pending: Option<PendingKey>,
@@ -326,6 +331,7 @@ impl Open {
             bar_drag: None,
             field_drag: None,
             field_press: None,
+            other_press: None,
             pending: None,
             answered: None,
             waiting: VecDeque::new(),
@@ -353,6 +359,9 @@ pub struct RenderSide<B: SurfaceBackend> {
     outputs: BTreeMap<String, (f32, f32)>,
     /// The number of the last event sent.
     events: u64,
+    /// The activation requests that the backend answers later: its number, and the number of the request (ADR 0103,
+    /// point 3).
+    tokens: BTreeMap<u64, u64>,
     /// The generation of the program and the number of the commit that was applied last.
     generation: u64,
     committed: u64,
@@ -423,6 +432,7 @@ impl<B: SurfaceBackend> RenderSide<B> {
             open: Vec::new(),
             out: Vec::new(),
             limit_told: false,
+            tokens: BTreeMap::new(),
             tick: None,
             started: Instant::now(),
             outputs: BTreeMap::new(),
@@ -481,6 +491,8 @@ impl<B: SurfaceBackend> RenderSide<B> {
             CarriedSurface { id: open.id, desc: open.desc, frames: open.frames, time_origin, window, offsets, fields }
         }));
         self.out.retain(ToProgram::outlives_generation);
+        // The answers of the old generation's requests do not come to the program of this one (ADR 0053).
+        self.tokens.clear();
         self.measure = Measure::default();
         kachel_render::forget_typefaces(&mut self.fonts);
         self.due.clear();
@@ -541,6 +553,12 @@ impl<B: SurfaceBackend> RenderSide<B> {
                 let answer = self.answer(question);
                 self.out.push(ToProgram::Answer(answer));
             }
+            ToRender::Token { number } => match self.backend.activation_token() {
+                Token::Now(token) => self.out.push(ToProgram::Token { number, token }),
+                Token::Later(backend) => {
+                    self.tokens.insert(backend, number);
+                }
+            },
         }
     }
 
@@ -609,7 +627,7 @@ impl<B: SurfaceBackend> RenderSide<B> {
             };
             match key.default {
                 // Whatever the program did with the edit, the field now shows the program's text (ADR 0101, point 5).
-                DefaultKey::Field(ident) => self.open[index].view.answer_field(&ident),
+                DefaultKey::Field(ident) => self.answer_field(index, &ident),
                 _ if !commit.untaken.contains(&key.number) => {}
                 DefaultKey::Tab { back } => {
                     self.step_focus(index, back);
@@ -622,6 +640,21 @@ impl<B: SurfaceBackend> RenderSide<B> {
                 }
             }
             self.replay_waiting(index);
+        }
+    }
+
+    /// Shows the text that the program gave the `TextField` `ident` of the open surface at `index` (ADR 0101, point 5,
+    /// #260). The text comes from the newest tree of the host of the surface: the open surface of the same bar that is
+    /// no child. A child (window, panel, popup) gets its nodes later than its host, in `sync_popups`, so its own tree
+    /// may be stale. A field that the host's tree does not hold is looked up in the tree of the surface itself.
+    fn answer_field(&mut self, index: usize, ident: &str) {
+        let bar = self.open[index].bar;
+        let host = self.open.iter().position(|open| open.bar == bar && open.kind.child().is_none());
+        let text = host
+            .and_then(|host| self.open[host].view.program_text(ident))
+            .or_else(|| self.open[index].view.program_text(ident));
+        if let Some(text) = text {
+            self.open[index].view.answer_field(ident, &text);
         }
     }
 
@@ -784,7 +817,9 @@ impl<B: SurfaceBackend> RenderSide<B> {
             match event {
                 BackendEvent::Focus(surface) => self.next_focus = Some(surface),
                 BackendEvent::Outputs(outputs) => self.out.push(ToProgram::Outputs(outputs)),
-                BackendEvent::Pointer { surface, action, x, y } => self.pointer_event(surface, action, x, y),
+                BackendEvent::Pointer { surface, action, button, x, y } => {
+                    self.pointer_event(surface, action, button, x, y)
+                }
                 BackendEvent::Scroll { surface, x, y, dx, dy } => self.scroll_event(surface, (x, y), (dx, dy)),
                 BackendEvent::Frame(surface) => self.frame_callback(surface),
                 BackendEvent::Key { surface, name, text, ctrl, alt, shift, super_, repeat } => {
@@ -800,6 +835,11 @@ impl<B: SurfaceBackend> RenderSide<B> {
                 }
                 BackendEvent::Resized(surface) => self.resized(surface),
                 BackendEvent::Pasted { number, text } => self.pasted(number, text),
+                BackendEvent::Token { number, token } => {
+                    if let Some(request) = self.tokens.remove(&number) {
+                        self.out.push(ToProgram::Token { number: request, token });
+                    }
+                }
             }
         }
         true

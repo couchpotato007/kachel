@@ -17,7 +17,7 @@ Each takes `--json`. The guides explain concepts across packages:
 - `styles`: the properties, paints and modifiers of the elements. `theming`: a theme package. `monitors`: arranging them, files for niri.
 - `motion`: values that glide (`~`), the frame clock and stepping through animations.
 - `surfaces`: bars and backgrounds on the outputs of a shell, and `--headless`.
-- `services`: `std/json`, `std/re`, `std/time`, `std/proc`, `std/fs` and `kachel/niri`.
+- `services`: `std/json`, `std/re`, `std/time`, `std/proc`, `std/fs` and `kachel/niri`. `dbus`: calls, properties, names, signals and served objects of `kachel/dbus` (`own`, `serve`, `owns`), and `kachel dbus`, which makes a package from an interface, the client side or with `--serve` the serving side. `icons`: `kachel/icons` finds the file of an icon name (`kachel doc guide icons`). `notifications`: `kachel/notifications`, the notification service of the shell (`kachel doc guide notifications`). `tray`: `kachel/tray`, the tray of the shell with its items, clicks and wheel (`kachel doc guide tray`); `media`: `kachel/media`, the media players of the session with their tracks, places, actions and covers (`kachel doc guide media`); `kachel/markup`, the plain text of a body with markup.
 - `inspector`: `kachel inspect`, the requests of a running shell.
 - `tools`: `kachel render`, `kachel dump`, `kachel query`, `kachel bench` and hot reload.
 - `vectors`: `Vec2`, `Vec3` and `Vec4`: making, components, swizzles and operators.
@@ -674,7 +674,7 @@ bounds or `start > end`; `unwrap` of `None` or `Err` (E0505); `abs` of the small
 never panic.
 
 `sort(xs: [a]): [a] where ord a` and `min(a, b)`, `max(a, b): a where ord a` are built-ins; with vectors they work per component (`kachel doc guide vectors`).
-Reference: `kachel doc std/str`, `std/math`, `std/array`, `std/map`, `std/option`, `std/result`, `std/color` and `kachel/material`.
+Reference: `kachel doc std/str`, `std/math`, `std/array`, `std/map`, `std/option`, `std/result`, `std/color` and `kachel/material`, `std/time`'s `current()`, `between(a, b)` and `plus(t, d)` (ADR 0107), and `kachel/icons` (ADR 0106): `find(name, size, scale)` is the file of an icon, `set_theme` an action (E0510 in a binding); `icons.pixels`, `icons.png` and `icons.broken` make pictures from raw pixels, a PNG or a reason, which `Image` takes as `Bytes` (`kachel doc guide icons`). `kachel/notifications` (ADR 0103): `start(options)` an action in `main`, `defaults()`, the sources `shown()`, `history()`, `do_not_disturb()` and `waiting(id)`, and the actions `hold`, `release`, `dismiss`, `dismiss_all`, `invoke`, `set_do_not_disturb`; `Verdict` (`Show`, `Keep`, `Drop`) is what a rule returns. `kachel/shell`'s `activation_token(f)` (ADR 0103) is an action: `f` gets `Some(token)` or `None` later, as a handler; only a click, key, drag, edit or submit handler gets a token.
 
 ## Components, elements and kachel render
 
@@ -692,9 +692,9 @@ component Greeting({name = "world"})
 end
 ```
 
-Children may be control flow: `if` gives the children of the branch taken, `match` those of the arm taken (arms are not
-comma-separated), and `for ... key k` one set of children per item. The key is required (`E0112`), must be `eq` and
-`hash`, and must differ between items (`E0508` at run time). A property inside control flow is `E0113`.
+Children may be control flow: `if`, `match` (no commas between arms), `for ... key k`. A call giving an element is made
+again when an argument changes; a component body that is an `if` or `match` follows its state (ADR 0108). The key is
+required (`E0112`), `eq` and `hash`, and unique (`E0508` at run time). A property inside control flow is `E0113`.
 
 A `for` pattern that destructures the item binds each name as a derived value, as in `for (i, w) in rows key i` and
 `for {id, name} in rows key id` (the key closure gets the whole item). A kept item keeps its instances and `state` when
@@ -726,10 +726,10 @@ end
 | `Row`, `Column` | `gap`, `justify`, `align`, `wrap` | any, in a line |
 | `Box` | as `Row` | any, in a column; `place`, `x` and `y` place one freely |
 | `Scroll` | as `Row`, `horizontal`, `bar_width`, `bar_color` | any, in a column or a row; it shows a part of them (`surfaces` guide) |
-| `TextField` | `text: string` and `on_change: fn(string)` (required), `on_submit`, `placeholder`, `autofocus`, `placeholder_color`, `cursor_color`, `selection_color`; as `Text`, without `on_click` and `on_drag` | none; one line, `on_change` gives each edit |
+| `TextField` | `text: string` and `on_change: fn(string)` (required), `on_submit`, `placeholder`, `autofocus`, `placeholder_color`, `cursor_color`, `selection_color`; as `Text`, without `on_click`, `on_drag`, `on_right_click`, `on_middle_click` and `on_wheel` | none; one line, `on_change` gives each edit |
 | `Popup`, `Panel`, `Window` | the `surfaces` guide; `Window`: `on_close: fn()` (required), `title`, `app_id` | any, a surface of its own |
 
-Every element takes these optional props (exceptions above): `on_click`, `on_hover`, `on_drag`, `on_key`, `on_load`, `id`, `focusable` (Tab
+Every element takes these optional props (exceptions above): `on_click`, `on_right_click`, `on_middle_click`, `on_wheel`, `on_hover`, `on_drag`, `on_key`, `on_load`, `id`, `focusable` (Tab
 reaches it; default: it has `on_click`); spacing, sizes, flex; the inherited `color`, `size`, `weight`, `font`; `paint`, `radius`,
 `opacity`, transforms; the blocks `hover`, `focused`, `pressed`, `starting`, `exiting`. A button is a component on `Box`. An `id`
 is unique in a surface (W0015); an unknown prop is `E0306`. Looks: `kachel doc guide styles` (`Shader`, `Image`, `effect`, `font`).

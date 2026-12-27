@@ -1,0 +1,13 @@
+# The clock runs to 5.95 s: the program's timers make their calls, and the registrations and the reads are done by 0.5 s.
+advance: advance 5950ms
+# The click on the bar's first text: its handler chooses entry 7 of menu A (radio on), and the headless compositor gives the
+# activation token, which the tray hands over first.
+click_move: inspect --socket {socket} pointer surface=bar-HEADLESS-1 x=10 y=5 action=move
+click_down: inspect --socket {socket} pointer surface=bar-HEADLESS-1 action=down
+click_up: inspect --socket {socket} pointer surface=bar-HEADLESS-1 action=up
+click_settle: advance 0ms
+# The rest of the run: the timers to 9.6 s.
+advance_end: advance 3700ms
+# The calls of the D-Bus fake, in order, and the lines of the program (its prints, in order).
+log: inspect --socket {socket} --json fake.log service=dbus
+shell_logs: inspect --socket {socket} --json logs

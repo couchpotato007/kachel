@@ -17,8 +17,8 @@ use taffy::prelude::*;
 use taffy::Position as TaffyPosition;
 
 pub use backend::{
-    BackendEvent, Display, Headless, NoDisplay, Paste, PointerAction, PopupDesc, SurfaceBackend, SurfaceDesc,
-    SurfaceId, WindowDesc,
+    BackendEvent, Button, Display, Headless, NoDisplay, Paste, PointerAction, PopupDesc, SurfaceBackend, SurfaceDesc,
+    SurfaceId, Token, WindowDesc,
 };
 pub use inspect::{base64, default_socket, socket_dir, unbase64, Inspector};
 pub use link::{Render, RenderSettings};
@@ -343,6 +343,12 @@ pub(crate) fn bar_offset(scroll: Scrolled, at: f32, way: f32) -> f32 {
 pub(crate) struct Handlers {
     /// `on_click`.
     pub(crate) click: bool,
+    /// `on_right_click` (ADR 0109).
+    pub(crate) right: bool,
+    /// `on_middle_click` (ADR 0109).
+    pub(crate) middle: bool,
+    /// `on_wheel` (ADR 0109).
+    pub(crate) wheel: bool,
     /// `on_hover`.
     pub(crate) hover: bool,
     /// `on_drag`.
@@ -366,6 +372,9 @@ pub(crate) fn handlers_of(props: &[(Rc<str>, Owned)]) -> Handlers {
     let is_function = |label: &str| prop(props, label).is_some_and(|value| matches!(value.info().ty(), Ty::Fn(..)));
     Handlers {
         click: is_function("on_click"),
+        right: is_function("on_right_click"),
+        middle: is_function("on_middle_click"),
+        wheel: is_function("on_wheel"),
         hover: is_function("on_hover"),
         drag: is_function("on_drag"),
         key: is_function("on_key"),
@@ -938,14 +947,14 @@ fn named_values(values: &[(Rc<str>, Owned)]) -> Json {
 }
 
 /// A prop as the scene shows it: its std/json value, or `true` for a function (an `on_click` that is set, ADR 0023).
-fn scene_value(value: &Owned, images: &[(String, kachel_image::State)]) -> Json {
+fn scene_value(value: &Owned, images: &[paint::Shown]) -> Json {
     if matches!(value.info().ty(), Ty::Fn(..)) {
         return Json::Bool(true);
     }
-    // A value that reaches a closure or a regex has no JSON form: it is shown by its type, not encoded (the encoder
-    // would stop the shell).
+    // A value that reaches a closure or an opaque object (a regex, bytes) has no JSON form: it is shown by its type,
+    // not encoded (the encoder would stop the shell).
     let reach = kachel_ir::reach(value.info().ty());
-    if reach.closure || reach.regex {
+    if reach.closure || reach.opaque {
         return Json::String(format!("<{}>", value.info().ty()));
     }
     if contains_paint(value.info().ty()) {
@@ -966,14 +975,11 @@ fn contains_paint(ty: &Ty) -> bool {
 
 /// A value that holds paints, encoded as the scene shows it (ADR 0079): a `Shader` paint in its scene form, the other
 /// paints and the rest of the value as `to_json_value` encodes them.
-fn paint_scene_value(value: &Owned, images: &[(String, kachel_image::State)]) -> Json {
+fn paint_scene_value(value: &Owned, images: &[paint::Shown]) -> Json {
     match value.info().ty() {
-        Ty::Enum { name, .. } if name == "Paint" => {
-            let state = |path: &str| images.iter().find(|(p, _)| p == path).map(|(_, s)| s.clone());
-            paint::shader_scene(value)
-                .or_else(|| paint::image_scene(value, &state))
-                .unwrap_or_else(|| to_json_value(value))
-        }
+        Ty::Enum { name, .. } if name == "Paint" => paint::shader_scene(value)
+            .or_else(|| paint::image_scene(value, images))
+            .unwrap_or_else(|| to_json_value(value)),
         Ty::Array(_) => Json::Array((0..value.array_len()).map(|i| scene_value(&value.element(i), images)).collect()),
         Ty::Record(fields, _) => Json::Object(
             fields.iter().map(|(label, _)| (label.clone(), scene_value(&value.field(label), images))).collect(),

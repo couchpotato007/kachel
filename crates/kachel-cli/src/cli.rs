@@ -52,8 +52,40 @@ pub enum Command {
     Mcp(McpArgs),
     /// Serves the language protocol (LSP) to an editor, on stdin and stdout (ADR 0086).
     Lsp(LspArgs),
+    /// Makes a Kachel package from the description of a D-Bus interface, from an XML file or from a service (ADR 0102).
+    Dbus(DbusArgs),
     /// Prints the shell completions of `kachel` for bash, zsh or fish.
     Completions(CompletionsArgs),
+}
+
+#[derive(clap::Args)]
+#[command(args_override_self = true)]
+pub struct DbusArgs {
+    /// Prints the diagnostics as JSON.
+    #[arg(long)]
+    pub json: bool,
+    /// The interface to make, when the description has more than one (the standard `org.freedesktop.DBus.*` are left out).
+    #[arg(long, value_name = "NAME")]
+    pub interface: Option<String>,
+    /// Asks the service NAME for its description on the session bus, instead of reading a file.
+    #[arg(long, value_name = "NAME", conflicts_with = "file")]
+    pub service: Option<String>,
+    /// The object of `--service`, such as `/org/mpris/MediaPlayer2`.
+    #[arg(long, value_name = "PATH", requires = "service")]
+    pub path: Option<String>,
+    /// With `--service`: asks the system bus instead of the session bus.
+    #[arg(long, requires = "service")]
+    pub system: bool,
+    /// Writes the package to FILE, over an old one; without it the package is printed.
+    #[arg(long, value_name = "FILE.kl", value_hint = ValueHint::FilePath)]
+    pub out: Option<String>,
+    /// Makes the serving side of the interface instead of the client side: the handlers of its methods, its properties
+    /// and its signals, for `dbus.serve`.
+    #[arg(long)]
+    pub serve: bool,
+    /// The XML description of the interface (introspection data).
+    #[arg(value_name = "FILE.xml", value_hint = ValueHint::FilePath, conflicts_with = "service")]
+    pub file: Option<String>,
 }
 
 #[derive(clap::Args)]
@@ -94,6 +126,9 @@ pub struct RunArgs {
     /// Writes the calls of the fakes to FILE.
     #[arg(long, value_name = "FILE", value_hint = ValueHint::FilePath)]
     pub fake_log: Option<String>,
+    /// Connects the service SERVICE to the real one (repeatable; `dbus` is the only one: the session and system buses).
+    #[arg(long = "real", value_name = "SERVICE")]
+    pub real: Vec<String>,
     /// The program to run.
     #[arg(value_name = "PATH", value_hint = ValueHint::FilePath)]
     pub path: String,
@@ -135,6 +170,9 @@ pub struct RenderArgs {
     /// Writes the calls of the fakes to FILE.
     #[arg(long, value_name = "FILE", value_hint = ValueHint::FilePath)]
     pub fake_log: Option<String>,
+    /// Connects the service SERVICE to the real one (repeatable; `dbus` is the only one: the session and system buses).
+    #[arg(long = "real", value_name = "SERVICE")]
+    pub real: Vec<String>,
     /// Advances the fake clock by MS milliseconds before the picture.
     #[arg(long, value_name = "MS", value_parser = milliseconds_argument)]
     pub advance: Option<i64>,

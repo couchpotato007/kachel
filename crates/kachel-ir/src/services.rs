@@ -3,18 +3,21 @@
 //! the frame that runs (`Caller`) and the evaluator that runs the closures and thunks (`ServiceHost`), so the semantics live
 //! here once.
 
-use crate::event::{Action, ProcKind};
+use crate::dbus::value::Value;
+use crate::dbus::{self, watch::Target, watch::Watched};
+use crate::event::{Action, DbusDraft, DbusHandler, ProcKind};
 use crate::follow::What;
 use crate::fs::UserDir;
+use crate::icons;
 use crate::interp::{show_nested_of, show_of, word_of, SessionState, ROOT_OWNER};
 use crate::picture::{Outcome, Waiting};
 use crate::shell::{Anchor, Change, Watcher};
 use crate::signal::{self, Host, NodeId};
 use crate::words;
-use crate::{nodes, proc as process, FnId, Panic, Program, Ty};
+use crate::{nodes, proc as process, EnumDef, FnId, Panic, Program, Ty};
 use kachel_diag::Span;
 use kachel_rt::{self as rt, Owned};
-use kachel_std::{FsOp, NiriOp, PictureOp, ProcOp, ShellOp, TimeOp};
+use kachel_std::{CoverOp, DbusOp, FsOp, IconsOp, NiriOp, PictureOp, ProcOp, ShellOp, TimeOp};
 use niri_ipc::{Action as NiriAction, WorkspaceReferenceArg};
 
 /// What a service needs from the evaluator that runs it (ADR 0049): the state of the session, the closures it calls, and
@@ -59,8 +62,8 @@ pub(crate) struct Source {
     pub(crate) niri: Option<NiriOp>,
 }
 
-/// The operations of `std/time` (ADR 0025). `now` is a source: reading it is a tracked read of its cell. `after` is an
-/// action, which a binding may not run (E0510).
+/// The operations of `std/time` (ADR 0025, ADR 0107). `now` is a source: reading it is a tracked read of its
+/// cell. `after` is an action, and `current` a clock of actions; a binding may run neither (E0510).
 pub fn time_op<H: ServiceHost>(
     h: &mut H,
     caller: Caller<'_>,
@@ -70,6 +73,14 @@ pub fn time_op<H: ServiceHost>(
 ) -> Result<Owned, Panic> {
     match op {
         TimeOp::Format => unreachable!("kachel-rt runs time.format"),
+        TimeOp::Between | TimeOp::Plus => unreachable!("kachel-rt runs time.between and time.plus"),
+        TimeOp::Current => {
+            if let Some(panic) = action_in_computation(caller, "time.current", span) {
+                return Err(panic);
+            }
+            let now = h.state().sched.borrow().now_ms();
+            Ok(word_of(Ty::Time, now as u64))
+        }
         TimeOp::Now => {
             let interval = args[0].words()[0] as i64;
             if interval <= 0 {
@@ -266,6 +277,52 @@ pub fn shell_op<H: ServiceHost>(
             h.state().sched.borrow_mut().surfaces.changes.push(Change { id, callback, span });
             Ok(words::owned_unit())
         }
+        ShellOp::ActivationToken => {
+            if let Some(panic) = action_in_computation(caller, "shell.activation_token", span) {
+                return Err(panic);
+            }
+            let callback = args.pop().expect("one argument");
+            h.state().sched.borrow_mut().ask_token(callback, span);
+            Ok(words::owned_unit())
+        }
+    }
+}
+
+/// The operations of `kachel/icons` (ADR 0106). Both are functions of their arguments and of the files that the lookup
+/// of the run finds; neither is a source nor an action, so neither is refused in a binding.
+pub fn icons_op(op: IconsOp, args: &[Owned]) -> Owned {
+    match op {
+        IconsOp::Find => {
+            let size = (args[3].words()[0] as i64).clamp(0, i64::from(u32::MAX)) as u32;
+            let scale = f64::from_bits(args[4].words()[0]);
+            let found = icons::find(text(&args[0]), text(&args[1]), text(&args[2]), size, scale);
+            let (ok, path) = match found {
+                Some(path) => (1u64, path.to_string_lossy().into_owned()),
+                None => (0, String::new()),
+            };
+            Owned::new(vec![ok, rt::str_new(&path)], rt::type_info(&Ty::Tuple(vec![Ty::Bool, Ty::Str])))
+        }
+        IconsOp::MaySettings => words::owned_bool(icons::may_read_settings()),
+        IconsOp::Pixels => {
+            // SAFETY: the word is the argument of type `Bytes`, a live object while `args` lives.
+            let data = unsafe { rt::bytes_get(args[0].words()[0]) };
+            let number = |i: usize| args[i].words()[0] as i64;
+            let form = match kachel_image::pixels::Layout::from_tag(number(4)) {
+                Some(layout) => kachel_image::pixels::pixels(data, number(1), number(2), number(3), layout, number(5)),
+                None => kachel_image::pixels::broken("the layout is not one of Rgb, Rgba and Argb"),
+            };
+            Owned::new(vec![rt::bytes_new(&form)], rt::type_info(&Ty::Bytes))
+        }
+        IconsOp::Png => {
+            // SAFETY: the word is the argument of type `Bytes`, a live object while `args` lives.
+            let data = unsafe { rt::bytes_get(args[0].words()[0]) };
+            let form = kachel_image::pixels::png(data, args[1].words()[0] as i64);
+            Owned::new(vec![rt::bytes_new(&form)], rt::type_info(&Ty::Bytes))
+        }
+        IconsOp::Broken => {
+            let form = kachel_image::pixels::broken(&text(&args[0]));
+            Owned::new(vec![rt::bytes_new(&form)], rt::type_info(&Ty::Bytes))
+        }
     }
 }
 
@@ -327,6 +384,333 @@ pub fn fs_op<H: ServiceHost>(
             let path = h.state().sched.borrow().files.dir(dir);
             Ok(string(&path))
         }
+    }
+}
+
+/// The operations of `kachel/dbus` (ADR 0102, #262). `bytes_len` reads a value; `call_raw` is an action whose answer comes
+/// later as a handler. The values of the answer have the type `[Value]` of the enum `kachel/dbus` declares.
+pub fn dbus_op<H: ServiceHost>(
+    h: &mut H,
+    caller: Caller<'_>,
+    op: DbusOp,
+    mut args: Vec<Owned>,
+    span: Span,
+) -> Result<Owned, Panic> {
+    match op {
+        DbusOp::BytesLen => {
+            // SAFETY: the word is the argument of type `Bytes`, a live object while `args` lives.
+            let len = unsafe { rt::bytes_get(args[0].words()[0]) }.len();
+            Ok(Owned::new(vec![len as u64], rt::type_info(&Ty::Int)))
+        }
+        DbusOp::Property => {
+            let cell = match open_source(h, caller, &args, span) {
+                Some(cell) => cell,
+                None => {
+                    let watch = dbus::Watch::Property {
+                        bus: args[0].words()[0],
+                        service: text(&args[1]).to_string(),
+                        path: text(&args[2]).to_string(),
+                        interface: text(&args[3]).to_string(),
+                        name: text(&args[4]).to_string(),
+                    };
+                    let name = format!("source dbus.property({})", watch_text(&watch));
+                    open_dbus_source(h, caller, watch, name, args, span, "the source is none")
+                }
+            };
+            read_source(h, cell)
+        }
+        DbusOp::Names => {
+            let cell = match open_source(h, caller, &args, span) {
+                Some(cell) => cell,
+                None => {
+                    let watch = dbus::Watch::Names { bus: args[0].words()[0] };
+                    let name = format!("source dbus.names({})", watch.bus());
+                    open_dbus_source(h, caller, watch, name, args, span, "the source is none")
+                }
+            };
+            read_source(h, cell)
+        }
+        DbusOp::OnSignal => {
+            if let Some(panic) = action_in_computation(caller, "dbus.on_signal", span) {
+                return Err(panic);
+            }
+            let callback = args.pop().expect("six arguments");
+            let watch = dbus::Watch::Signal {
+                bus: args[0].words()[0],
+                service: text(&args[1]).to_string(),
+                path: text(&args[2]).to_string(),
+                interface: text(&args[3]).to_string(),
+                name: text(&args[4]).to_string(),
+            };
+            let id = dbus::Calls::next_id();
+            if begin_watch(h, id, &watch, "the handler is not called").is_some() {
+                let def = dbus_value_def(caller).clone();
+                let target = Target::Callback { callback, span };
+                h.state().sched.borrow_mut().dbus_watches.insert(id, Watched::new(watch, target, &def, None));
+            }
+            Ok(words::owned_unit())
+        }
+        DbusOp::Own => {
+            if let Some(panic) = action_in_computation(caller, "dbus.own", span) {
+                return Err(panic);
+            }
+            let name = text(&args[0]).to_string();
+            let mut sched = h.state().sched.borrow_mut();
+            if let Err(why) = dbus::value::check_bus_name(&name) {
+                crate::logged_eprintln!("warning[W0021]: dbus: {why}; the name is not owned");
+            } else if !sched.dbus.connected() {
+                sched.dbus.warn_no_bus(0);
+            } else {
+                sched.dbus_names.insert(name.clone());
+                let updates = sched.dbus.own(&name);
+                for (id, update) in updates {
+                    sched.queue.borrow_mut().push_back((None, crate::event::Action::DbusUpdate { id, update }));
+                }
+            }
+            Ok(words::owned_unit())
+        }
+        DbusOp::Owns => {
+            let cell = match open_source(h, caller, &args, span) {
+                Some(cell) => cell,
+                None => {
+                    let watch = dbus::Watch::Owns { name: text(&args[0]).to_string() };
+                    let name = format!("source dbus.owns(\"{}\")", text(&args[0]));
+                    open_dbus_source(h, caller, watch, name, args, span, "the source is false")
+                }
+            };
+            read_source(h, cell)
+        }
+        DbusOp::Serve => {
+            if let Some(panic) = action_in_computation(caller, "dbus.serve", span) {
+                return Err(panic);
+            }
+            let interface = dbus::serve::Interface {
+                name: text(&args[1]).to_string(),
+                methods: Vec::new(),
+                properties: Vec::new(),
+                signals: Vec::new(),
+            };
+            let draft = DbusDraft { path: text(&args[0]).to_string(), interface, error: None };
+            h.state().sched.borrow_mut().dbus_draft = Some(draft);
+            Ok(words::owned_unit())
+        }
+        DbusOp::ServeMethod => {
+            let handler = args.pop().expect("six arguments");
+            let name = text(&args[0]).to_string();
+            let takes = strings(&args[1]).into_iter().zip(strings(&args[2])).collect();
+            let gives = strings(&args[3]).into_iter().zip(strings(&args[4])).collect();
+            let def = dbus_value_def(caller).clone();
+            let method =
+                dbus::serve::Method { name, takes, gives, handler: DbusHandler { callback: handler, span, def } };
+            if let Some(draft) = h.state().sched.borrow_mut().dbus_draft.as_mut() {
+                draft.interface.methods.push(method);
+            }
+            Ok(words::owned_unit())
+        }
+        DbusOp::ServeProperty => {
+            let def = dbus_value_def(caller).clone();
+            let read = dbus::value::read(&args[1], &def);
+            let mut sched = h.state().sched.borrow_mut();
+            if let Some(draft) = sched.dbus_draft.as_mut() {
+                match read {
+                    Ok(value) => draft.interface.properties.push((text(&args[0]).to_string(), value)),
+                    Err(why) => draft.error = draft.error.take().or(Some(why)),
+                }
+            }
+            Ok(words::owned_unit())
+        }
+        DbusOp::ServeSignal => {
+            let names = strings(&args[1]);
+            let sigs = strings(&args[2]);
+            let signal =
+                dbus::serve::Signal { name: text(&args[0]).to_string(), args: names.into_iter().zip(sigs).collect() };
+            if let Some(draft) = h.state().sched.borrow_mut().dbus_draft.as_mut() {
+                draft.interface.signals.push(signal);
+            }
+            Ok(words::owned_unit())
+        }
+        DbusOp::ServeEnd => {
+            let mut sched = h.state().sched.borrow_mut();
+            let Some(draft) = sched.dbus_draft.take() else {
+                return Ok(words::owned_unit());
+            };
+            if !sched.dbus.connected() {
+                sched.dbus.warn_no_bus(0);
+            } else {
+                let (path, interface) = (draft.path.clone(), draft.interface.name.clone());
+                match draft.error.map_or_else(|| sched.served.serve(&draft.path, draft.interface), Err) {
+                    Ok(()) => sched.dbus.record_line(&dbus::fake::serve_line(&path, &interface)),
+                    Err(why) => {
+                        crate::logged_eprintln!("warning[W0021]: dbus: the object `{path}` is not served: {why}")
+                    }
+                }
+            }
+            Ok(words::owned_unit())
+        }
+        DbusOp::SetProperty => {
+            if let Some(panic) = action_in_computation(caller, "dbus.set_property", span) {
+                return Err(panic);
+            }
+            let (path, interface, name) = (text(&args[0]), text(&args[1]), text(&args[2]));
+            let def = dbus_value_def(caller).clone();
+            let value = match dbus::value::read(&args[3], &def) {
+                Ok(value) => value,
+                Err(why) => {
+                    warn_not_sent(path, interface, name, &why);
+                    return Ok(words::owned_unit());
+                }
+            };
+            let mut sched = h.state().sched.borrow_mut();
+            match sched.served.set_property(path, interface, name, value.clone()) {
+                Ok(dbus::serve::Change::Same) => {}
+                Ok(dbus::serve::Change::Changed) => {
+                    let entries = vec![(Value::Str(name.to_string()), Value::Variant(Box::new(value)))];
+                    let changed = Value::Dict("s".to_string(), "v".to_string(), entries);
+                    let invalidated = Value::Array("s".to_string(), Vec::new());
+                    let args = [Value::Str(interface.to_string()), changed, invalidated];
+                    sched.dbus.emit(path, dbus::serve::PROPERTIES, "PropertiesChanged", &args);
+                }
+                Err(why) => warn_not_sent(path, interface, name, &why),
+            }
+            Ok(words::owned_unit())
+        }
+        DbusOp::Emit => {
+            if let Some(panic) = action_in_computation(caller, "dbus.emit", span) {
+                return Err(panic);
+            }
+            let (path, interface, name) = (text(&args[0]), text(&args[1]), text(&args[2]));
+            let def = dbus_value_def(caller).clone();
+            let values = match dbus::value::read_array(&args[3], &def) {
+                Ok(values) => values,
+                Err(why) => {
+                    warn_not_sent(path, interface, name, &why);
+                    return Ok(words::owned_unit());
+                }
+            };
+            let mut sched = h.state().sched.borrow_mut();
+            match sched.served.check_emit(path, interface, name, &values) {
+                Ok(()) => sched.dbus.emit(path, interface, name, &values),
+                Err(why) => warn_not_sent(path, interface, name, &why),
+            }
+            Ok(words::owned_unit())
+        }
+        DbusOp::Call => {
+            if let Some(panic) = action_in_computation(caller, "dbus.call", span) {
+                return Err(panic);
+            }
+            let callback = args.pop().expect("eight arguments");
+            let limit = args.pop().expect("seven arguments").words()[0] as i64;
+            let values = args.pop().expect("six arguments");
+            let method = text(&args.pop().expect("five arguments")).to_string();
+            let interface = text(&args.pop().expect("four arguments")).to_string();
+            let path = text(&args.pop().expect("three arguments")).to_string();
+            let service = text(&args.pop().expect("two arguments")).to_string();
+            let bus = args.pop().expect("one argument").words()[0];
+            let def = dbus_value_def(caller);
+            let parsed = dbus::value::read_array(&values, def);
+            let mut sched = h.state().sched.borrow_mut();
+            let refused = if limit <= 0 {
+                Some(format!("the limit of a call is positive, found {limit} ms"))
+            } else {
+                match &parsed {
+                    Ok(args) => dbus::value::check_call(&service, &path, &interface, &method, args).err(),
+                    Err(why) => Some(why.clone()),
+                }
+            };
+            if let Some(why) = refused {
+                let id = sched.dbus.open(callback, span, def);
+                sched.dbus_answer(id, dbus::Reply::error(dbus::INVALID_ARGS, &why));
+                return Ok(words::owned_unit());
+            }
+            let args = parsed.unwrap_or_default();
+            let request = dbus::Request { bus, service, path, interface, method, args };
+            let id = sched.dbus.open(callback, span, def);
+            sched.schedule(limit, Action::DbusLimit { id });
+            match sched.dbus.send(id, &request) {
+                dbus::Outcome::Now(reply) => sched.dbus_answer(id, reply),
+                dbus::Outcome::After(ms, reply) => {
+                    sched.schedule(ms, Action::DbusAnswer { id, reply });
+                }
+                dbus::Outcome::Later => {}
+            }
+            Ok(words::owned_unit())
+        }
+    }
+}
+
+/// The strings of a `[string]` argument.
+fn strings(owned: &Owned) -> Vec<String> {
+    // SAFETY: the word is the argument of type [string], a live array while `owned` lives; its items are strings.
+    unsafe { rt::array_words(owned.words()[0]).iter().map(|&s| rt::str_get(s).to_string()).collect() }
+}
+
+/// The warning of a value of the shell that is not sent (W0023): the member, the object and why.
+fn warn_not_sent(path: &str, interface: &str, member: &str, why: &str) {
+    crate::logged_eprintln!("warning[W0023]: dbus: `{member}` at `{path}` (`{interface}`) is not sent: {why}");
+}
+
+/// The declaration of `dbus.Value`, which the values of `kachel/dbus` have (the package is imported when a service is used).
+fn dbus_value_def(caller: Caller<'_>) -> &EnumDef {
+    caller
+        .program
+        .enums
+        .iter()
+        .find(|def| def.package == "kachel/dbus" && def.name == "Value")
+        .expect("kachel/dbus declares Value when it is imported")
+}
+
+/// Starts the watch `id` of `kachel/dbus` (#263) and returns the update the backend knows at once. None when the watch is
+/// not sent: its names are not valid, or there is no bus. Then a warning says why (W0021), and `consequence` what the
+/// program gets instead.
+fn begin_watch<H: ServiceHost>(h: &H, id: u64, watch: &dbus::Watch, consequence: &str) -> Option<Option<dbus::Update>> {
+    if let Err(why) = dbus::watch::check(watch) {
+        crate::logged_eprintln!("warning[W0021]: dbus: {why}; {consequence}");
+        return None;
+    }
+    let mut sched = h.state().sched.borrow_mut();
+    if !sched.dbus.connected() {
+        sched.dbus.warn_no_bus(watch.bus());
+        return None;
+    }
+    Some(sched.dbus.watch(id, watch))
+}
+
+/// Opens the source of a watch of `kachel/dbus` (#263): its cell holds the value the backend knows at once, or none. The
+/// source is recorded with its arguments, as the other sources are, so a read with the same arguments shares it.
+#[allow(clippy::too_many_arguments)]
+fn open_dbus_source<H: ServiceHost>(
+    h: &mut H,
+    caller: Caller<'_>,
+    watch: dbus::Watch,
+    name: String,
+    args: Vec<Owned>,
+    span: Span,
+    consequence: &str,
+) -> NodeId {
+    let def = dbus_value_def(caller).clone();
+    let id = dbus::Calls::next_id();
+    let started = begin_watch(h, id, &watch, consequence);
+    let last = dbus::watch::last_of(started.clone().flatten());
+    let initial = match &watch {
+        dbus::Watch::Owns { .. } => dbus::watch::owns_initial(last.as_ref()),
+        _ => dbus::watch::initial(last.as_ref(), &def),
+    };
+    let cell = h.state().signals.clone().cell(initial);
+    if started.is_some() {
+        let target = Target::Cell(cell);
+        h.state().sched.borrow_mut().dbus_watches.insert(id, Watched::new(watch, target, &def, last));
+    }
+    record_source(h, caller, args, span, name, cell);
+    cell
+}
+
+/// The text of a watch for the name of its source: its bus and its names.
+fn watch_text(watch: &dbus::Watch) -> String {
+    match watch {
+        dbus::Watch::Property { bus, service, path, interface, name } => {
+            format!("{bus}, \"{service}\", \"{path}\", \"{interface}\", \"{name}\"")
+        }
+        other => format!("{}", other.bus()),
     }
 }
 
@@ -395,6 +779,39 @@ pub(crate) fn picture_answer(outcome: Outcome) -> Vec<Owned> {
         Owned::new(vec![rt::str_new(&error)], rt::type_info(&Ty::Str)),
         Owned::new(vec![color], rt::type_info(&Ty::Color)),
     ]
+}
+
+/// The operations of `kachel/media` (ADR 0104, #274). `cover_raw` is a source: the file of the picture at its address,
+/// or "" while it loads, when it failed and when there is none. A cell that is new gets its value now (a file at once),
+/// and the loads of the thread answer later (`covers`).
+pub fn cover_op<H: ServiceHost>(
+    h: &mut H,
+    caller: Caller<'_>,
+    op: CoverOp,
+    args: Vec<Owned>,
+    span: Span,
+) -> Result<Owned, Panic> {
+    let CoverOp::Load = op;
+    let url = words::text_of(&args[0]).unwrap_or_default().to_string();
+    let now = std::time::Instant::now();
+    let owned_args = args.clone();
+    let cell = match open_source(h, caller, &owned_args, span) {
+        Some(cell) => {
+            let _ = h.state().sched.borrow_mut().covers.ask(&url, cell, false, now);
+            cell
+        }
+        None => {
+            let name = format!("source media.cover({})", show_nested_of(&args[0]));
+            let cell = h.state().signals.clone().cell(words::owned_str(""));
+            record_source(h, caller, owned_args, span, name, cell);
+            let value = h.state().sched.borrow_mut().covers.ask(&url, cell, true, now);
+            if !value.is_empty() {
+                h.state().signals.clone().write(cell, words::owned_str(&value));
+            }
+            cell
+        }
+    };
+    read_source(h, cell)
 }
 
 /// The operations of `std/proc` (SPEC 9.3, ADR 0026). `run_raw` and `lines_raw` are sources, identified like `time.now`;

@@ -21,6 +21,9 @@ pub enum Native {
     Fs(FsOp),
     Niri(NiriOp),
     Shell(ShellOp),
+    Dbus(DbusOp),
+    Icons(IconsOp),
+    Cover(CoverOp),
 }
 
 impl Native {
@@ -76,6 +79,12 @@ pub enum TimeOp {
     Format,
     /// `after(d: Duration, callback: fn() -> ()): ()`: an action that runs `callback` once, after `d`.
     After,
+    /// `current(): Time`: the time now, for an action or a handler (ADR 0107). A service: it is an error in a binding.
+    Current,
+    /// `between(start: Time, end: Time): Duration`: `end - start`, negative when `end` is earlier (ADR 0107).
+    Between,
+    /// `plus(t: Time, d: Duration): Time`: the time `d` after `t` (ADR 0107).
+    Plus,
 }
 
 /// The operations of `std/proc` (M2 ticket #25, SPEC 9.3, ADR 0026). The raw functions take the fields of
@@ -88,6 +97,76 @@ pub enum ProcOp {
     Lines,
     /// `spawn_raw(argv, stdin, env, cwd, callback)`: an action; the callback runs as a handler when the process exits.
     Spawn,
+}
+
+/// The operations of `kachel/media` (ADR 0104, #274). `cover_raw` is a source: the picture of an address, as a path, or
+/// the empty string while it loads, when it failed and when there is none.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum CoverOp {
+    /// `cover_raw(url: string): string`: the local file of the picture at `url` (a `file://` address, or an `https` one
+    /// that is loaded and cached), or `""`.
+    Load,
+}
+
+/// The operations of `kachel/dbus` (ADR 0102, #262, #263). `call_raw` is an action that calls a method and answers later as
+/// a handler; `bytes_len` reads the length of a `Bytes` value. The sources are `property_raw` and `names_raw`, and
+/// `on_signal_raw` is an action whose handler gets each signal that matches.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum DbusOp {
+    /// `call_raw(bus, service, path, interface, method, args, limit, callback)`: calls the method, and calls `callback` with
+    /// the error name (empty if there is none), its message and the values of the answer.
+    Call,
+    /// `bytes_len(b: Bytes): int`: the number of bytes of the payload.
+    BytesLen,
+    /// `property_raw(bus, service, path, interface, name): [a]`: a source, with the value of the property as zero or one
+    /// element (#263).
+    Property,
+    /// `names_raw(bus): [string]`: a source, the well-known names on the bus, sorted (#263).
+    Names,
+    /// `on_signal_raw(bus, service, path, interface, name, callback)`: an action; the callback runs as a handler with the
+    /// sender, the path, the interface, the name and the arguments of each signal that matches (#263).
+    OnSignal,
+    /// `own_raw(name)`: an action that asks for the well-known name `name` (#265).
+    Own,
+    /// `owns_raw(name): bool`: a source, whether this shell owns the name now (#265).
+    Owns,
+    /// `serve_raw(path, interface)`: an action that starts the object `path` with the interface `interface`; the
+    /// methods, properties and signals of the interface are added by the next natives, and `serve_end_raw` puts the
+    /// object in place (#265).
+    Serve,
+    /// `serve_method_raw(name, take_names, take_signatures, give_names, give_signatures, handler)`: adds a method to the
+    /// interface that `serve_raw` started. The handler gets the sender and the arguments, and answers the error name
+    /// (empty for none), its message and the values (#265).
+    ServeMethod,
+    /// `serve_property_raw(name, value)`: adds a property with its value (#265).
+    ServeProperty,
+    /// `serve_signal_raw(name, arg_names, arg_signatures)`: adds a signal (#265).
+    ServeSignal,
+    /// `serve_end_raw()`: puts the object that `serve_raw` started in place, or refuses it with a warning (#265).
+    ServeEnd,
+    /// `set_property_raw(path, interface, name, value)`: an action that sets a property of a served object (#265).
+    SetProperty,
+    /// `emit_raw(path, interface, name, args)`: an action that sends a signal of a served object (#265).
+    Emit,
+}
+
+/// The operations of `kachel/icons` (ADR 0106). Both are plain functions: the lookup keeps its cache in the runtime.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum IconsOp {
+    /// `find_raw(dir, theme, name, size, scale): (bool, string)`: the file of the icon, if found; `dir` is searched
+    /// first when it is not empty.
+    Find,
+    /// `may_read_settings_raw(): bool`: whether the settings of the user may be read: not in a headless run unless
+    /// `KACHEL_ICON_DIRS` is set.
+    MaySettings,
+    /// `pixels_raw(data, width, height, stride, layout, side): Bytes`: the value of a picture made of the pixels `data`
+    /// (ADR 0106, M13); `layout` is the tag of `PixelLayout`, 0 `Rgb`, 1 `Rgba`, 2 `Argb`.
+    Pixels,
+    /// `png_raw(data, side): Bytes`: the value of a picture made of the PNG file `data`, scaled down to `side` (ADR 0106,
+    /// #272).
+    Png,
+    /// `broken_raw(reason): Bytes`: a broken picture with the reason of the program (ADR 0106, #268); the reason is cut.
+    Broken,
 }
 
 /// The operations of `std/fs` (ADR 0093). The Kachel functions of the package give them their public types.
@@ -115,6 +194,8 @@ pub enum ShellOp {
     EachOutput,
     /// `on_change_raw(read, f)`: calls `f` as a handler with each new value of `read()`.
     OnChange,
+    /// `activation_token_raw(f)`: calls `f` later as a handler with the token, or "" for none (ADR 0103, point 5).
+    ActivationToken,
 }
 
 /// The operations of `kachel/material` that read a picture (ADR 0092). They run as services, beside the program.
@@ -385,6 +466,21 @@ pub const PACKAGES: &[StdPackage] = &[
     StdPackage { path: "kachel/niri", files: &[("niri.kl", include_str!("../kachel/niri/niri.kl"))] },
     StdPackage { path: "kachel/material", files: &[("material.kl", include_str!("../kachel/material/material.kl"))] },
     StdPackage { path: "kachel/shell", files: &[("shell.kl", include_str!("../kachel/shell/shell.kl"))] },
+    StdPackage { path: "kachel/dbus", files: &[("dbus.kl", include_str!("../kachel/dbus/dbus.kl"))] },
+    StdPackage { path: "kachel/icons", files: &[("icons.kl", include_str!("../kachel/icons/icons.kl"))] },
+    StdPackage {
+        path: "kachel/notifications",
+        files: &[("notifications.kl", include_str!("../kachel/notifications/notifications.kl"))],
+    },
+    StdPackage {
+        path: "kachel/tray",
+        files: &[
+            ("tray.kl", include_str!("../kachel/tray/tray.kl")),
+            ("menu.kl", include_str!("../kachel/tray/menu.kl")),
+        ],
+    },
+    StdPackage { path: "kachel/media", files: &[("media.kl", include_str!("../kachel/media/media.kl"))] },
+    StdPackage { path: "kachel/markup", files: &[("markup.kl", include_str!("../kachel/markup/markup.kl"))] },
     StdPackage { path: PALETTE_PATH, files: &[("palette.kl", include_str!("../kachel/palette/palette.kl"))] },
 ];
 
@@ -429,6 +525,166 @@ pub const INTRINSICS: &[Intrinsic] = &[
         native: Native::Fs(FsOp::Dir),
         public: false,
         doc: "A directory of the user: state 0, config 1, cache 2, home 3.",
+    },
+    Intrinsic {
+        package: "kachel/icons",
+        name: "find_raw",
+        signature: "fn(string, string, string, int, float) -> (bool, string)",
+        native: Native::Icons(IconsOp::Find),
+        public: false,
+        doc: "The file of the icon `name` at `size` pixels on an output of scale `scale` in `theme`: whether it is found, and its path or the empty text. `dir` is searched first if not empty.",
+    },
+    Intrinsic {
+        package: "kachel/icons",
+        name: "may_read_settings_raw",
+        signature: "fn() -> bool",
+        native: Native::Icons(IconsOp::MaySettings),
+        public: false,
+        doc: "Whether the settings of the user may be read: not in a headless run without `KACHEL_ICON_DIRS`.",
+    },
+    Intrinsic {
+        package: "kachel/icons",
+        name: "pixels_raw",
+        signature: "fn(Bytes, int, int, int, int, int) -> Bytes",
+        native: Native::Icons(IconsOp::Pixels),
+        public: false,
+        doc: "The value of a picture made of the pixels `data`, as `pixels` takes them; `layout` is 0 `Rgb`, 1 `Rgba`, 2 `Argb`.",
+    },
+    Intrinsic {
+        package: "kachel/icons",
+        name: "png_raw",
+        signature: "fn(Bytes, int) -> Bytes",
+        native: Native::Icons(IconsOp::Png),
+        public: false,
+        doc: "The value of a picture made of the PNG file `data`, scaled down to `side` as `pixels` scales it.",
+    },
+    Intrinsic {
+        package: "kachel/icons",
+        name: "broken_raw",
+        signature: "fn(string) -> Bytes",
+        native: Native::Icons(IconsOp::Broken),
+        public: false,
+        doc: "The value of a broken picture with the reason `reason`, which is shown as failed (W0017).",
+    },
+    Intrinsic {
+        package: "kachel/dbus",
+        name: "call_raw",
+        signature: "fn(int, string, string, string, string, [a], Duration, fn(string, string, [a]) -> ()) -> ()",
+        native: Native::Dbus(DbusOp::Call),
+        public: false,
+        doc: "The action of `call`: calls the method and calls the last function later as a handler with the error name (empty if none), its message and the values of the answer. Not allowed in a binding or `derived` value (E0510).",
+    },
+    Intrinsic {
+        package: "kachel/dbus",
+        name: "property_raw",
+        signature: "fn(int, string, string, string, string) -> [a]",
+        native: Native::Dbus(DbusOp::Property),
+        public: false,
+        doc: "The source of `property`: the value of the property as zero or one element, or none when there is none.",
+    },
+    Intrinsic {
+        package: "kachel/media",
+        name: "cover_raw",
+        signature: "fn(string) -> string",
+        native: Native::Cover(CoverOp::Load),
+        public: false,
+        doc: "The source of `cover`: the local file of the picture at the address `url`, or the empty string while it loads, when it failed and when there is none (ADR 0104, #274).",
+    },
+    Intrinsic {
+        package: "kachel/dbus",
+        name: "names_raw",
+        signature: "fn(int) -> [string]",
+        native: Native::Dbus(DbusOp::Names),
+        public: false,
+        doc: "The source of `names`: the well-known names on the bus, sorted, without the unique names.",
+    },
+    Intrinsic {
+        package: "kachel/dbus",
+        name: "on_signal_raw",
+        signature: "fn(int, string, string, string, string, fn(string, string, string, string, [a]) -> ()) -> ()",
+        native: Native::Dbus(DbusOp::OnSignal),
+        public: false,
+        doc: "The action of `on_signal`: the last function is called as a handler with the sender, path, interface, name and arguments of each matching signal. Not allowed in a binding or `derived` value (E0510).",
+    },
+    Intrinsic {
+        package: "kachel/dbus",
+        name: "own_raw",
+        signature: "fn(string) -> ()",
+        native: Native::Dbus(DbusOp::Own),
+        public: false,
+        doc: "The action of `own`: asks the session bus for the well-known name. Not allowed in a binding or `derived` value (E0510).",
+    },
+    Intrinsic {
+        package: "kachel/dbus",
+        name: "owns_raw",
+        signature: "fn(string) -> bool",
+        native: Native::Dbus(DbusOp::Owns),
+        public: false,
+        doc: "The source of `owns`: whether this shell owns the well-known name now.",
+    },
+    Intrinsic {
+        package: "kachel/dbus",
+        name: "serve_raw",
+        signature: "fn(string, string) -> ()",
+        native: Native::Dbus(DbusOp::Serve),
+        public: false,
+        doc: "The start of `serve`: the object and its interface. Not allowed in a binding or `derived` value (E0510).",
+    },
+    Intrinsic {
+        package: "kachel/dbus",
+        name: "serve_method_raw",
+        signature: "fn(string, [string], [string], [string], [string], fn(string, [a]) -> (string, string, [a])) -> ()",
+        native: Native::Dbus(DbusOp::ServeMethod),
+        public: false,
+        doc: "Adds a method to the interface that `serve_raw` started: the names and signatures of its arguments and of its answer, and the handler.",
+    },
+    Intrinsic {
+        package: "kachel/dbus",
+        name: "serve_property_raw",
+        signature: "fn(string, a) -> ()",
+        native: Native::Dbus(DbusOp::ServeProperty),
+        public: false,
+        doc: "Adds a property, with its value, to the interface that `serve_raw` started.",
+    },
+    Intrinsic {
+        package: "kachel/dbus",
+        name: "serve_signal_raw",
+        signature: "fn(string, [string], [string]) -> ()",
+        native: Native::Dbus(DbusOp::ServeSignal),
+        public: false,
+        doc: "Adds a signal, with the names and signatures of its arguments, to the interface that `serve_raw` started.",
+    },
+    Intrinsic {
+        package: "kachel/dbus",
+        name: "serve_end_raw",
+        signature: "fn() -> ()",
+        native: Native::Dbus(DbusOp::ServeEnd),
+        public: false,
+        doc: "The end of `serve`: puts the object in place, or refuses it with a warning (W0021), and keeps what was served before.",
+    },
+    Intrinsic {
+        package: "kachel/dbus",
+        name: "set_property_raw",
+        signature: "fn(string, string, string, a) -> ()",
+        native: Native::Dbus(DbusOp::SetProperty),
+        public: false,
+        doc: "The action of `set_property`. Not allowed in a binding or `derived` value (E0510).",
+    },
+    Intrinsic {
+        package: "kachel/dbus",
+        name: "emit_raw",
+        signature: "fn(string, string, string, [a]) -> ()",
+        native: Native::Dbus(DbusOp::Emit),
+        public: false,
+        doc: "The action of `emit`. Not allowed in a binding or `derived` value (E0510).",
+    },
+    Intrinsic {
+        package: "kachel/dbus",
+        name: "bytes_len",
+        signature: "fn(Bytes) -> int",
+        native: Native::Dbus(DbusOp::BytesLen),
+        public: true,
+        doc: "The number of bytes of a `Bytes` value.",
     },
     Intrinsic {
         package: "std/color",
@@ -591,6 +847,14 @@ pub const INTRINSICS: &[Intrinsic] = &[
         doc: "The action of `on_change`: calls the second function with each new value of the first one. Not allowed in a binding or `derived` value (E0510).",
     },
     Intrinsic {
+        package: "kachel/shell",
+        name: "activation_token_raw",
+        signature: "fn(fn(string) -> ()) -> ()",
+        native: Native::Shell(ShellOp::ActivationToken),
+        public: false,
+        doc: "The action of `activation_token`: calls the callback later as a handler with the token, or \"\" when there is none. Not allowed in a binding or `derived` value (E0510).",
+    },
+    Intrinsic {
         package: "std/time",
         name: "now",
         signature: "fn(Duration) -> Time",
@@ -613,6 +877,30 @@ pub const INTRINSICS: &[Intrinsic] = &[
         native: Native::Time(TimeOp::After),
         public: true,
         doc: "Runs the callback once, after the duration, as an event handler. The program keeps running until it has run. A negative duration is zero. Not allowed in a binding or `derived` value (E0510).",
+    },
+    Intrinsic {
+        package: "std/time",
+        name: "current",
+        signature: "fn() -> Time",
+        native: Native::Time(TimeOp::Current),
+        public: true,
+        doc: "The time now, for an action, a handler or `main` (ADR 0107). It opens no source and no timer, and a fake clock gives its virtual time. Not allowed in a binding or `derived` value (E0510): a binding reads `now` of a source instead.",
+    },
+    Intrinsic {
+        package: "std/time",
+        name: "between",
+        signature: "fn(Time, Time) -> Duration",
+        native: Native::Time(TimeOp::Between),
+        public: true,
+        doc: "The distance `end - start` of two times: negative when `end` is earlier. It panics (E0501) when the result does not fit, as an int does (ADR 0107).",
+    },
+    Intrinsic {
+        package: "std/time",
+        name: "plus",
+        signature: "fn(Time, Duration) -> Time",
+        native: Native::Time(TimeOp::Plus),
+        public: true,
+        doc: "The time `d` after `t`, and before it for a negative duration. It panics (E0501) when the result does not fit, as an int does (ADR 0107).",
     },
     Intrinsic {
         package: "std/proc",

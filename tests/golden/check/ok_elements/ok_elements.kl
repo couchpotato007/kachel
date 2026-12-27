@@ -124,3 +124,17 @@ component DragOk()
     },
   }
 end
+
+-- Section on_right_click, on_middle_click and on_wheel: the buttons and the wheel on the elements that take them (ADR 0109).
+component ButtonsOk()
+  Column {
+    on_right_click = fn() print("right") end,
+    on_middle_click = fn() print("middle") end,
+    on_wheel = fn(w) print(w.dy) end,
+    Box {
+      on_right_click = fn() print("right") end,
+      on_middle_click = fn() print("middle") end,
+      Text { text = "x", on_wheel = fn(w) print(w.dx) end },
+    },
+  }
+end

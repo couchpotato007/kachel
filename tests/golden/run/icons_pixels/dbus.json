@@ -1,0 +1,77 @@
+{
+ "services": {
+  "org.example.Pixels": {
+   "objects": {
+    "/org/example/Pixels": {
+     "org.example.Pixels": {
+      "methods": {
+       "Rgb": {
+        "answer": [
+         {
+          "Bytes": "AQIDBAUG7u4HCAkKCww="
+         }
+        ]
+       },
+       "Rgba": {
+        "answer": [
+         {
+          "Bytes": "yGQAgA=="
+         }
+        ]
+       },
+       "Argb": {
+        "answer": [
+         {
+          "Bytes": "/woUHgAAAAA="
+         }
+        ]
+       },
+       "Scaled": {
+        "answer": [
+         {
+          "Bytes": "AAAAKCgoUFBQeHh4oKCgyMjI8PDw////"
+         }
+        ]
+       },
+       "Png": {
+        "answer": [
+         {
+          "Bytes": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAIAAAB7QOjdAAAAD0lEQVR4nGNgZGJmYWUDAAA/ABYhutRUAAAAAElFTkSuQmCC"
+         }
+        ]
+       },
+       "PngAlpha": {
+        "answer": [
+         {
+          "Bytes": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DQAAAEgQGALFXOsAAAAABJRU5ErkJggg=="
+         }
+        ]
+       },
+       "PngScaled": {
+        "answer": [
+         {
+          "Bytes": "iVBORw0KGgoAAAANSUhEUgAAAAQAAAACCAIAAADwyuo0AAAAEElEQVR4nGPgEpGDIwZkDgAX2gHh+d/4YgAAAABJRU5ErkJggg=="
+         }
+        ]
+       },
+       "PngBroken": {
+        "answer": [
+         {
+          "Bytes": "aGVsbG8="
+         }
+        ]
+       },
+       "Broken": {
+        "answer": [
+         {
+          "Bytes": "AAAAAAAAAAAAAAAAAA=="
+         }
+        ]
+       }
+      }
+     }
+    }
+   }
+  }
+ }
+}

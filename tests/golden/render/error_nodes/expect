@@ -12,6 +12,9 @@ out.json #dup children[0].children[0].props.at = "main.kl:15:29"
 # time.after in a binding: the Error of Timed, with its code.
 out.json #timed children[0].children[0].props.code = "E0510"
 out.json #timed children[0].children[0].props.component = "Timed"
+# `shell.activation_token` in a binding (ADR 0103, point 5): the Error of Asks, with its code, as `time.after` gives.
+out.json #asks children[0].children[0].props.code = "E0510"
+out.json #asks children[0].children[0].props.component = "Asks"
 # A state written in a `derived` value: the Error of Writes, and the Texts on both sides are drawn.
 # Regression: the renderer crashed when such a component was not the root (#163). The signals of the failed component counted
 # as those of Main, so Main also listed the state `n`.

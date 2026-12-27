@@ -13,7 +13,7 @@ use crate::{
 use kachel_diag::Span;
 use kachel_rt::subst::{self, Subst};
 use kachel_rt::{self as rt, value_ops, NativeFn, OutOfBounds, Owned, RtCtx, Step, TypeInfo, OK, PANIC};
-use kachel_std::{FsOp, NiriOp, PictureOp, ProcOp, ShellOp, TimeOp};
+use kachel_std::{CoverOp, DbusOp, FsOp, NiriOp, PictureOp, ProcOp, ShellOp, TimeOp};
 use serde::Serialize;
 use std::borrow::Cow;
 use std::cell::RefCell;
@@ -369,6 +369,8 @@ pub trait Evaluator: ServiceHost {
     /// Calls the component instance `instance` (a monomorphized program's, `ElementKind::ComponentInstance`) with `args`.
     /// The interpreter makes one only for a generic component, whose instance is that of `kachel_rt::subst`.
     fn call_instance(&mut self, instance: usize, args: Vec<Owned>) -> Result<Owned, Panic>;
+    /// Hands on what the program printed so far, if its output is buffered.
+    fn flush_output(&mut self);
     /// The program function of a function value (a closure object or a function of the program), `None` for a built-in.
     /// The interpreter reads it from the closure object; the JIT keeps its own function words (ADR 0049).
     fn function_of(&self, f: &Owned) -> Option<FnId> {
@@ -421,6 +423,10 @@ impl<'a> Evaluator for Machine<'a> {
     fn call_instance(&mut self, instance: usize, args: Vec<Owned>) -> Result<Owned, Panic> {
         let (func, subst) = subst::instance_of(instance as u32);
         self.invoke(func, args, subst, &[], None).map_err(into_panic)
+    }
+
+    fn flush_output(&mut self) {
+        let _ = self.out.flush();
     }
 }
 
@@ -479,6 +485,11 @@ pub struct Session<'a> {
 }
 
 impl<'a> Session<'a> {
+    /// Hands on what the program printed so far (see `Evaluator::flush_output`).
+    pub fn flush_output(&mut self) {
+        self.evaluator.flush_output();
+    }
+
     /// A session whose top-level lets are set by `evaluator` (ADR 0049).
     pub fn with_evaluator(program: &'a Program, mut evaluator: Box<dyn Evaluator + 'a>) -> Result<Session<'a>, Panic> {
         evaluator.run_initializers()?;
@@ -1280,6 +1291,9 @@ impl<'a> Machine<'a> {
                 Native::Picture(op) => self.picture_op(*op, words, e.span)?,
                 Native::Niri(op) => self.niri_native(*op, words, e.span)?,
                 Native::Shell(op) => self.shell_op(*op, words, e.span)?,
+                Native::Dbus(op) => self.dbus_op(*op, words, e.span)?,
+                Native::Cover(op) => self.cover_op(*op, words, e.span)?,
+                Native::Icons(op) => services::icons_op(*op, &words),
             };
             owned
         })
@@ -1762,6 +1776,12 @@ impl<'a> Machine<'a> {
         services::shell_op(self, caller, op, args, span).map_err(panic_flow)
     }
 
+    /// The operations of `kachel/dbus` (ADR 0102), called by `eval_native` (`services::dbus_op`).
+    fn dbus_op(&mut self, op: DbusOp, args: Vec<Owned>, span: Span) -> Result<Owned, Flow> {
+        let caller = self.caller();
+        services::dbus_op(self, caller, op, args, span).map_err(panic_flow)
+    }
+
     /// The operations of `std/fs` (ADR 0093), called by `eval_native` (`services::fs_op`).
     fn fs_op(&mut self, op: FsOp, args: Vec<Owned>, span: Span) -> Result<Owned, Flow> {
         let caller = self.caller();
@@ -1775,6 +1795,11 @@ impl<'a> Machine<'a> {
     }
 
     /// The operations of `std/proc` (SPEC 9.3), called by `eval_native` (`services::proc_op`).
+    fn cover_op(&mut self, op: CoverOp, args: Vec<Owned>, span: Span) -> Result<Owned, Flow> {
+        let caller = self.caller();
+        services::cover_op(self, caller, op, args, span).map_err(panic_flow)
+    }
+
     fn proc_op(&mut self, op: ProcOp, args: Vec<Owned>, span: Span) -> Result<Owned, Flow> {
         let caller = self.caller();
         services::proc_op(self, caller, op, args, span).map_err(panic_flow)

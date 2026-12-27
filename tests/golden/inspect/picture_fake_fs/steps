@@ -1,1 +1,2 @@
+waited: inspect --socket {socket} wait
 rest: inspect --socket {socket} --json tree surface=bar-HEADLESS-1

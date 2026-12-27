@@ -1,0 +1,62 @@
+-- Made by `kachel dbus --serve` from the interface org.example.NoProperties. Make it again instead of editing it.
+
+import "kachel/dbus"
+
+--- The interface org.example.NoProperties of D-Bus services, served by the shell.
+
+--- The handlers of the methods of the interface org.example.NoProperties: each gets the sender of the call first, then
+--- the arguments, and returns the values of the answer, or an error.
+pub type Handlers = {
+  --- The method `Ping` takes no arguments and answers with no value. The handler gets the sender of the call first.
+  ping: fn(string) -> Result[(), dbus.Error],
+  --- The method `Name` takes no arguments and answers with `text` (`s`). The handler gets the sender of the call first.
+  name: fn(string) -> Result[string, dbus.Error]
+}
+
+--- An action: serves the interface org.example.NoProperties at `path`, so that other programs can call its methods,
+--- read its properties and receive its signals. Call it in main, as `own`. Not allowed in a binding or `derived` value
+--- (E0510).
+pub fn serve(path: string, handlers: Handlers): ()
+  dbus.serve(path, {
+    name = "org.example.NoProperties",
+    methods = [
+      {name = "Ping", takes = [], gives = [], handle = fn(c) handle_ping(handlers.ping, c) end},
+      {name = "Name", takes = [], gives = [("text", "s")], handle = fn(c) handle_name(handlers.name, c) end}
+    ],
+    properties = [],
+    signals = [
+      {name = "Tick", args = [("count", "t")]}
+    ]
+  })
+end
+
+--- An action: sends the signal `Tick` of the object at `path`. Not allowed in a binding or `derived` value (E0510).
+pub fn emit_tick(path: string, count: int): ()
+  dbus.emit(path, "org.example.NoProperties", "Tick", [dbus.UInt64(count)])
+end
+
+fn handle_name(handler: fn(string) -> Result[string, dbus.Error], c: dbus.Call): Result[[dbus.Value], dbus.Error]
+  match read_out_none(c.args)
+    Some(_) => match handler(c.sender)
+      Ok(o0) => Ok([dbus.Str(o0)])
+      Err(e) => Err(e)
+    end
+    None => Err({name = "org.freedesktop.DBus.Error.InvalidArgs",
+      message = "the arguments do not have the types of the description"})
+  end
+end
+
+fn handle_ping(handler: fn(string) -> Result[(), dbus.Error], c: dbus.Call): Result[[dbus.Value], dbus.Error]
+  match read_out_none(c.args)
+    Some(_) => match handler(c.sender)
+      Ok(_) => Ok([])
+      Err(e) => Err(e)
+    end
+    None => Err({name = "org.freedesktop.DBus.Error.InvalidArgs",
+      message = "the arguments do not have the types of the description"})
+  end
+end
+
+fn read_out_none(values: [dbus.Value]): Option[()]
+  if len(values) == 0 then Some(()) else None end
+end

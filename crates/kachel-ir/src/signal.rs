@@ -98,7 +98,8 @@ struct Node<V, E> {
     /// The dependencies read by the last run, with the version each had then.
     deps: Vec<(NodeId, u64)>,
     dependents: Vec<NodeId>,
-    /// A released cell is a tombstone (ADR 0024): it keeps its last value, its slot is not reused, and it is not live.
+    /// A released cell or memo is a tombstone (ADR 0024): it keeps its last value, its slot is not reused, and it is not
+    /// live.
     released: bool,
     kind: Kind<V, E>,
 }
@@ -495,8 +496,8 @@ impl<V: Clone + 'static, E: Clone + 'static> Signals<V, E> {
         changed
     }
 
-    /// Destroys nodes, e.g. the nodes of a scope that is gone. A released id is no longer live. A released cell becomes
-    /// a tombstone that keeps its last value, so that a late reader (a timer that writes it) does not crash (ADR 0024).
+    /// Destroys nodes, e.g. the nodes of a scope that is gone. A released id is no longer live. A released cell or
+    /// memo becomes a tombstone that keeps its last value, so that a late reader (a timer) does not crash (ADR 0024).
     pub fn release(&self, ids: &[NodeId]) {
         let mut st = self.inner.borrow_mut();
         for &id in ids {
@@ -506,8 +507,11 @@ impl<V: Clone + 'static, E: Clone + 'static> Signals<V, E> {
             if node.released {
                 continue;
             }
-            let (deps, dependents) = if matches!(node.kind, Kind::Cell) {
+            let (deps, dependents) = if !matches!(node.kind, Kind::Computed { binding: true, .. }) {
                 node.released = true;
+                // A `derived` value keeps its last outcome as a cell does: its computation is dropped, not run again.
+                node.kind = Kind::Cell;
+                node.state = State::Clean;
                 (std::mem::take(&mut node.deps), std::mem::take(&mut node.dependents))
             } else {
                 let slot = &mut st.slots[id.index as usize];
@@ -733,6 +737,23 @@ mod tests {
         assert_eq!(s.read(cx, cell), Ok(5));
         assert_eq!(s.peek(cell), Ok(5));
         assert!(s.flush(cx).is_empty());
+        assert_eq!(s.live_count(), 0);
+    }
+
+    #[test]
+    fn a_released_memo_keeps_its_last_value_and_does_not_run_again() {
+        let s: Sig = Signals::new();
+        let cx = &mut ();
+        let cell = s.cell(5);
+        let twice = s.memo(cx, span(), None, move |sig, cx| Ok(sig.read(cx, cell)? * 2));
+        let reader = s.memo(cx, span(), None, move |sig, cx| sig.read(cx, twice));
+        s.release(&[twice]);
+        assert!(!s.is_live(twice));
+        s.write(cell, 9);
+        assert!(s.flush(cx).is_empty());
+        assert_eq!(s.read(cx, twice), Ok(10));
+        assert_eq!(s.read(cx, reader), Ok(10));
+        s.release(&[twice, reader, cell]);
         assert_eq!(s.live_count(), 0);
     }
 

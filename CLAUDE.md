@@ -39,6 +39,10 @@ native "blocked by" dependencies. See `docs/agents/issue-tracker.md`.
 The five default labels (`needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`). See
 `docs/agents/triage-labels.md`.
 
+### Nested niri
+A niri inside a headless sway, with its own bus, for the tests and for agents: `scripts/nested-niri.sh`. See
+`docs/agents/nested-niri.md`.
+
 ### Domain docs
 Single-context: `GLOSSARY.md` and `docs/adr/` at the root. See `docs/agents/domain.md`.
 

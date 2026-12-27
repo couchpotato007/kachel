@@ -6,9 +6,14 @@
 mod common;
 
 use std::fs;
+use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
+use std::process::Stdio;
+use std::sync::mpsc;
+use std::thread;
+use std::time::{Duration, Instant};
 
-use common::BACKENDS;
+use common::{flag, BACKENDS};
 use kachel_ir::{Clock, Fake, FnId, Program, Runtime};
 use kachel_jit::{Compiled, JitEvaluator};
 use kachel_sema::{analyze, Arg};
@@ -189,3 +194,47 @@ pub fn main()
   fs.write(fs.state_dir() .. "/demo/choice", "real", fn(r) end)
 end
 "#;
+
+/// A program without components that prints a line and then waits for a timer of 3 s. The line is written before the run
+/// waits (the output is flushed at the wait, not at the exit), so it is read long before the timer is due.
+const FLUSHED: &str = r#"import "std/time"
+
+pub fn main()
+  print("started")
+  time.after(3s, fn() print("late") end)
+end
+"#;
+
+#[test]
+fn a_program_without_a_shell_writes_its_line_before_it_waits_for_a_timer() {
+    for backend in BACKENDS {
+        let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("event_loop_flush_{backend}"));
+        fs::create_dir_all(&dir).expect("a directory");
+        fs::write(dir.join("main.kl"), FLUSHED).expect("the program is written");
+        let mut child = common::kachel()
+            .args(["run", flag(backend).as_str(), "main.kl"])
+            .current_dir(&dir)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("kachel runs");
+        let stdout = child.stdout.take().expect("the stdout is piped");
+        let (lines_tx, lines) = mpsc::channel();
+        thread::spawn(move || {
+            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+                if lines_tx.send((Instant::now(), line)).is_err() {
+                    return;
+                }
+            }
+        });
+        let asked = Instant::now();
+        let (at, line) = lines
+            .recv_timeout(Duration::from_secs(2))
+            .unwrap_or_else(|_| panic!("{backend}: the line is written while the timer is still to come"));
+        assert_eq!(line, "started", "{backend}: the line of the program");
+        assert!(at.duration_since(asked) < Duration::from_millis(1500), "{backend}: read long before the timer");
+        child.kill().expect("kachel is stopped");
+        child.wait().expect("kachel ends");
+        assert!(lines.try_iter().all(|(_, line)| line != "late"), "{backend}: the timer did not fire yet");
+    }
+}

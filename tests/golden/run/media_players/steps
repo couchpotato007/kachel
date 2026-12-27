@@ -1,0 +1,5 @@
+# The clock runs to 3 s: the players are read by 0.5 s; delta starts at 1.2 s and gamma stops at 2 s; the dumps are at 1 s and 2.7 s. The steps read the
+# log of the D-Bus fake and the output of the shell.
+advance: advance 3s
+log: inspect --socket {socket} --json fake.log service=dbus
+shell_logs: inspect --socket {socket} --json logs

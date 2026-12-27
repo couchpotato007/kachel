@@ -486,6 +486,7 @@ pub(crate) fn ty_of(t: &TypeExpr) -> Ty {
         TypeKind::Color => Ty::Color,
         TypeKind::Vec(n) => Ty::Vec(*n),
         TypeKind::Regex => Ty::Regex,
+        TypeKind::Bytes => Ty::Bytes,
         TypeKind::Time => Ty::Time,
         TypeKind::Element => Ty::Element,
         TypeKind::Bool => Ty::Bool,
@@ -587,6 +588,7 @@ fn has_var(t: &Ty) -> bool {
         | Ty::Color
         | Ty::Vec(_)
         | Ty::Regex
+        | Ty::Bytes
         | Ty::Time
         | Ty::Element
         | Ty::Bool
@@ -828,6 +830,7 @@ pub(crate) fn check_package(input: &PackageIn) -> PackageOut {
         images: input.images,
         fonts: input.fonts,
         image_calls: HashSet::new(),
+        pixel_calls: HashSet::new(),
         type_uses: BTreeMap::new(),
         fit_values: HashSet::new(),
         shader_root: input.shader_root,
@@ -901,6 +904,7 @@ pub(crate) fn check_package(input: &PackageIn) -> PackageOut {
         }
     }
     let image_calls = std::mem::take(&mut c.image_calls);
+    let pixel_calls = std::mem::take(&mut c.pixel_calls);
     let model = Model {
         types,
         res: c.res.clone(),
@@ -913,6 +917,7 @@ pub(crate) fn check_package(input: &PackageIn) -> PackageOut {
         filled,
         shader_calls,
         image_calls,
+        pixel_calls,
         type_uses: std::mem::take(&mut c.type_uses),
     };
     PackageOut {
@@ -1359,6 +1364,8 @@ struct Checker<'a> {
     /// The `Image(...)` calls (their node ids), and the expressions that are the value of a `fit` option (M7, ADR
     /// 0079, #175): a bare variant name in them is a variant of `Fit` first.
     image_calls: HashSet<NodeId>,
+    /// The `Image` calls whose first argument is `Bytes` (M13, ADR 0106), a picture of pixels.
+    pixel_calls: HashSet<NodeId>,
     /// The names of enums and aliases in written types (`Model::type_uses`).
     type_uses: BTreeMap<(usize, usize), TypeUse>,
     fit_values: HashSet<NodeId>,
@@ -3247,6 +3254,7 @@ impl<'a> Checker<'a> {
                         let phase = Ty::Enum { id: en.global, name: en.name.clone(), args: Vec::new() };
                         Ty::Fn(vec![elements::drag_record_ty(phase)], Box::new(Ty::Unit))
                     }
+                    PropTy::WheelHandler => Ty::Fn(vec![elements::wheel_record_ty()], Box::new(Ty::Unit)),
                     PropTy::LoadHandler => {
                         let en = self.prelude_enum("Result").expect("the prelude declares `Result`");
                         let result = Ty::Enum { id: en.global, name: en.name.clone(), args: vec![Ty::Unit, Ty::Str] };
@@ -4479,6 +4487,7 @@ impl<'a> Checker<'a> {
             Ty::Color => "Color".into(),
             Ty::Vec(n) => format!("Vec{n}"),
             Ty::Regex => "Regex".into(),
+            Ty::Bytes => "Bytes".into(),
             Ty::Time => "Time".into(),
             Ty::Element => "Element".into(),
             Ty::Str => "string".into(),
@@ -5012,6 +5021,14 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// Whether the callee is the variant `Pixels`, which is never written: `Image(BYTES, OPTIONS)` makes it (M13, ADR 0106).
+    fn is_pixels_callee(&self, callee: &Expr) -> bool {
+        match self.res[callee.id.0 as usize].clone() {
+            Some(Res::Variant { enum_id, tag }) => self.paint_variant_is(enum_id, tag, "Pixels"),
+            _ => false,
+        }
+    }
+
     fn is_image_callee(&self, callee: &Expr) -> bool {
         match self.res[callee.id.0 as usize].clone() {
             Some(Res::Variant { enum_id, tag }) => self.paint_variant_is(enum_id, tag, "Image"),
@@ -5071,8 +5088,14 @@ impl<'a> Checker<'a> {
         };
         self.image_calls.insert(e.id);
         let path_ty = self.expr(path_arg);
-        let reason = Reason { span: path_arg.span.clone(), origin: None, desc: "this path" };
-        self.unify(&Ty::Str, &path_ty, &reason);
+        // The first argument decides: `Bytes` makes a picture of pixels; anything else, or a type not known yet, is a path.
+        let pixels = matches!(self.shallow(&path_ty), Ty::Bytes);
+        if pixels {
+            self.pixel_calls.insert(e.id);
+        } else {
+            let reason = Reason { span: path_arg.span.clone(), origin: None, desc: "this path" };
+            self.unify(&Ty::Str, &path_ty, &reason);
+        }
         let fixed = match &path_arg.kind {
             ExprKind::Str(parts) => match parts.as_slice() {
                 [] => Some(String::new()),
@@ -5081,7 +5104,7 @@ impl<'a> Checker<'a> {
             },
             _ => None,
         };
-        if let Some(path) = fixed {
+        if let Some(path) = fixed.filter(|_| !pixels) {
             let picture = self.images.borrow_mut().get(self.shader_root, &path);
             if let Err(why) = picture {
                 self.error("E0336", format!("the image `{path}` cannot be used: {why}"), path_arg.span.clone(), vec![]);
@@ -5132,6 +5155,15 @@ impl<'a> Checker<'a> {
             self.error(
                 "E0339",
                 "`Shader` is written as a call: `Shader(\"file.wgsl\", {...})`".into(),
+                e.span.clone(),
+                vec![],
+            );
+            return true;
+        }
+        if !called && self.paint_variant_is(enum_id, tag, "Pixels") {
+            self.error(
+                "E0339",
+                "`Pixels` is made by `Image(BYTES, {...})`, not written as a variant".into(),
                 e.span.clone(),
                 vec![],
             );
@@ -6454,6 +6486,18 @@ impl<'a> Checker<'a> {
             }
             return self.shader_call(e, paint, args, Use::Paint);
         }
+        if self.is_pixels_callee(callee) {
+            self.error(
+                "E0339",
+                "`Pixels` is made by `Image(BYTES, {...})`, not written as a variant".into(),
+                e.span.clone(),
+                vec![],
+            );
+            for a in args {
+                self.expr(a);
+            }
+            return Ty::Error;
+        }
         if self.is_image_callee(callee) {
             let paint = match self.shallow(&callee_ty) {
                 Ty::Fn(_, ret) => *ret,
@@ -7194,6 +7238,7 @@ impl<'a> Checker<'a> {
             | (Ty::Duration, Ty::Duration)
             | (Ty::Color, Ty::Color)
             | (Ty::Regex, Ty::Regex)
+            | (Ty::Bytes, Ty::Bytes)
             | (Ty::Time, Ty::Time)
             | (Ty::Element, Ty::Element)
             | (Ty::Str, Ty::Str)
@@ -7370,7 +7415,7 @@ impl<'a> Checker<'a> {
             Ty::Fn(..) if need.constraint == Constraint::Serde => Err(Clash::Unsatisfied(need.clone(), t.clone())),
             Ty::Fn(..) => Err(Clash::Function(need.clone(), src.clone())),
             // A regex has no constraint at all (ADR 0021): it is neither equal, ordered, hashed, numeric nor data.
-            Ty::Regex | Ty::Element | Ty::Signal => Err(Clash::Unsatisfied(need.clone(), t.clone())),
+            Ty::Regex | Ty::Bytes | Ty::Element | Ty::Signal => Err(Clash::Unsatisfied(need.clone(), t.clone())),
             Ty::Int
             | Ty::Float
             | Ty::Length
@@ -7647,8 +7692,8 @@ impl<'a> Checker<'a> {
             }
             // Such a program does not run, so the shape is never used (ADR 0087).
             Ty::Error => JsonShape::Unit,
-            Ty::Fn(..) | Ty::Range | Ty::Regex | Ty::Element | Ty::Signal | Ty::Var(_) => {
-                unreachable!("serde rejects functions, ranges, regexes, elements, signals and variables")
+            Ty::Fn(..) | Ty::Range | Ty::Regex | Ty::Bytes | Ty::Element | Ty::Signal | Ty::Var(_) => {
+                unreachable!("serde rejects functions, ranges, regexes, bytes, elements, signals and variables")
             }
         }
     }
@@ -7962,6 +8007,7 @@ impl<'a> Checker<'a> {
             Ty::Color => "Color".into(),
             Ty::Vec(n) => format!("Vec{n}"),
             Ty::Regex => "Regex".into(),
+            Ty::Bytes => "Bytes".into(),
             Ty::Time => "Time".into(),
             Ty::Element => "Element".into(),
             Ty::Str => "string".into(),

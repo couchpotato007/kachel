@@ -9,13 +9,13 @@ use std::path::{Component, Path, PathBuf};
 use std::rc::Rc;
 
 use kachel_ir::{
-    drag_argument, load_argument, owned_bool, owned_record, owned_str, FileEvent, FnId, Owned, Panic, Program, Runtime,
-    SurfaceEvent, SurfaceRequest, ROOT_OWNER,
+    drag_argument, load_argument, owned_bool, owned_record, owned_str, wheel_argument, FileEvent, FnId, Owned, Panic,
+    Program, Runtime, SurfaceEvent, SurfaceRequest, ROOT_OWNER,
 };
 use kachel_render::{Frame, RenderError};
 use serde_json::{json, Value as Json};
 
-use crate::backend::SurfaceBackend;
+use crate::backend::{Button, SurfaceBackend};
 use crate::facts::Facts;
 use crate::inspect::{CarriedWait, Inspector};
 use crate::link::{Render, RenderSettings};
@@ -135,6 +135,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
     /// A shell of `program` on `runtime`, shown by `render`. The runtime takes the surfaces of `shell.bar` from now on.
     pub fn on(runtime: &'s mut Runtime<'a>, program: &'a Program, render: Render<B>) -> Self {
         runtime.enable_surfaces();
+        runtime.enable_token_requests();
         let tree = Tree::new(runtime, program);
         tree.read_pictures_by_need();
         Shell {
@@ -583,18 +584,23 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         }
         let bars = std::mem::take(&mut self.changes);
         let untaken = std::mem::take(&mut self.untaken);
-        if self.commits > 0
-            && bars.is_empty()
-            && trees.is_empty()
-            && untaken.is_empty()
-            && self.handled == self.acknowledged
+        let asks = self.tree.runtime().take_unsent_tokens();
+        if self.commits == 0
+            || !bars.is_empty()
+            || !trees.is_empty()
+            || !untaken.is_empty()
+            || self.handled != self.acknowledged
         {
-            return;
+            self.commits += 1;
+            self.acknowledged = self.handled;
+            let (generation, number, handled) = (self.generation, self.commits, self.handled);
+            self.render.apply(ToRender::Commit(Commit { generation, number, handled, bars, trees, untaken }));
         }
-        self.commits += 1;
-        self.acknowledged = self.handled;
-        let (generation, number, handled) = (self.generation, self.commits, self.handled);
-        self.render.apply(ToRender::Commit(Commit { generation, number, handled, bars, trees, untaken }));
+        // The requests for a token go on after the commit, whether or not the turn changed a tree (ADR 0103, point 5
+        // and its Details).
+        for number in asks {
+            self.render.apply(ToRender::Token { number });
+        }
     }
 
     /// Handles the messages of the render side, in order.
@@ -633,6 +639,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
                 self.tree.runtime().request_frame(FRAME_MS, Rc::new(move || due.set(true)));
             }
             ToProgram::Answer(_) => unreachable!("an answer is taken by the question that asked for it"),
+            ToProgram::Token { number, token } => self.tree.runtime().token_answered(number, token),
         }
     }
 
@@ -672,11 +679,40 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
     pub(crate) fn deliver(&mut self, event: Event) -> Result<Delivered, Panic> {
         // The handlers of an event see everything that happened before it, and a node that is gone by now gets no event.
         self.settle_and_commit();
+        // An input handler (a click, a key, a drag, an edit or a submit) may ask for an activation token (ADR 0103,
+        // point 2). The flag is cleared on every way out, a panic included. A wheel is no input: its handler gets no
+        // activation token, since no press of it is the last one (ADR 0109).
+        let input = matches!(
+            event.action,
+            Action::Click(_)
+                | Action::OtherButton { .. }
+                | Action::Key { .. }
+                | Action::Drag { .. }
+                | Action::Edit { .. }
+                | Action::Submit { .. }
+        );
+        self.tree.runtime().set_input(input);
+        let result = self.deliver_action(event);
+        self.tree.runtime().set_input(false);
+        result
+    }
+
+    /// The handlers of one event, as `deliver` runs them.
+    fn deliver_action(&mut self, event: Event) -> Result<Delivered, Panic> {
         let Event { number, bar, action } = event;
         self.handled = number;
         let mut delivered = Delivered::default();
         match action {
             Action::Click(node) => drop(self.run_prop(bar, &node, "on_click", |_| Vec::new())?),
+            Action::OtherButton { node, button } => {
+                let prop = match button {
+                    Button::Left => "on_click",
+                    Button::Right => "on_right_click",
+                    Button::Middle => "on_middle_click",
+                };
+                drop(self.run_prop(bar, &node, prop, |_| Vec::new())?);
+            }
+            Action::Wheel { node, way } => drop(self.run_prop(bar, &node, "on_wheel", |_| vec![wheel_argument(way)])?),
             Action::Hover { node, entered } => {
                 self.run_prop(bar, &node, "on_hover", |_| vec![owned_bool(entered)])?;
             }
