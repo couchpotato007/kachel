@@ -83,3 +83,16 @@ Status: proposed (decided by Claude, for review).
   that moves the popup changes x or y and is applied; an anchor that moves without changing the position (the slide clamps it)
   changes nothing. This keeps the popups of the sample bar's golden unchanged; the anchor stays in the desc for the positioner.
 - Point 9: a backend key of a surface with an open grabbing popup goes to that popup (ADR 0032 amendment).
+
+## Amendment (#272): the keyboard of a popup that grabs
+
+Decided by Claude, for review. niri keeps the keyboard focus where it is while an `xdg_popup` grab lasts, and it enters no
+popup whose parent does not have the focus. So a menu on a bar got no keys at all, and one in a panel with
+`keyboard = Exclusive` that opened together with it got none in about one opening of twelve.
+
+- Before a popup that grabs opens on a layer surface, the Wayland backend brings the focus there: an exclusive panel gets it
+  from the compositor anyway, and a bar gets the keyboard lent (`Exclusive`) until its last popup with a grab closes. A
+  program does nothing for this, and a menu can hang on the button that opens it.
+- The backend waits for the focus before the grab, at most 100 ms (niri gives it within about 10 ms). A compositor that
+  gives none, or another surface that holds it, costs that time once, and the popup opens without keys.
+- Other parents (`Never`, `OnDemand`, a background, a window, a popup) change nothing.

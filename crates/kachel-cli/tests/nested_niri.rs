@@ -1149,3 +1149,150 @@ fn the_directory_of_the_setup_must_be_short() {
     assert!(err.contains("too long"), "the message says why: {err}");
     remove_test_dir(&base);
 }
+
+/// Two menus that a right click opens: `a` hangs on the bar, `b` in a panel with `keyboard = Exclusive`. `Right` opens a
+/// submenu. The text `token` lists what reached them: the keys of the outer menu, those of the inner one with `i-`, and
+/// `D1` and `D2` when the outer and the inner one are dismissed.
+const MENU_KEYS: &str = r#"import "kachel/shell"
+
+component Menu({say, close})
+  state inner = false
+  Popup { placement = Below, on_dismiss = fn() say("D1") close() end,
+    on_key = fn(k)
+      if k.name == "Escape" then false else
+        say(k.name)
+        if k.name == "Right" then inner = true end
+        true
+      end
+    end,
+    Box { id = "outer", width = 100px, height = 30px, paint = [Fill(#334155ff)],
+      if inner then
+        Popup { placement = Right, on_dismiss = fn() say("D2") inner = false end,
+          on_key = fn(k)
+            if k.name == "Escape" then false else
+              say("i-" .. k.name)
+              true
+            end
+          end,
+          Box { id = "inner", width = 100px, height = 30px, paint = [Fill(#ff4155ff)] },
+        }
+      end,
+    },
+  }
+end
+
+component Bar({output})
+  state keys = "-"
+  state a = false
+  state b = false
+  Row { height = 60px, gap = 10px,
+    Box { id = "a", width = 100px, height = 40px, paint = [Fill(#334155ff)],
+      on_right_click = fn() a = true end,
+      if a then Menu { say = fn(s) keys = keys .. s .. "," end, close = fn() a = false end } end,
+    },
+    Box { id = "b", width = 100px, height = 40px, paint = [Fill(#334155ff)],
+      on_right_click = fn() b = true end,
+      if b then
+        Panel { position = TopRight, keyboard = Exclusive, width = 200px, height = 20px,
+          Box { id = "anchor", width = 20px, height = 20px,
+            Menu { say = fn(s) keys = keys .. s .. "," end, close = fn() b = false end } },
+        }
+      end,
+    },
+    Text { id = "token", text = keys },
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 60px}, Bar {output = o.name}) end)
+end
+"#;
+
+/// The keys of a menu on the nested niri (ADR 0072, #272): a popup that grabs gets them at every opening, whether it hangs
+/// on the bar, which has no keyboard otherwise, or in an exclusive panel that opened with it, though niri keeps the focus
+/// where it is while a grab lasts. Escape closes level by level, a click on another program's window closes the menu, and
+/// then that window has the keyboard again. The menus open several times: the grab used to win the race only sometimes.
+#[test]
+fn a_menu_gets_the_keys_on_a_nested_niri() {
+    if !tools_present() {
+        return;
+    }
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let base = test_dir("menu-keys");
+    let setup = NestedNiri::start(&base);
+    let output = the_output(&setup);
+    let app = base.join("app");
+    fs::create_dir_all(app.join("bar")).expect("the program's directory is made");
+    fs::write(app.join("bar/main.kl"), MENU_KEYS).expect("the program is written");
+    let socket = app.join("inspect.sock");
+    let bar = Process(
+        setup
+            .command(KACHEL)
+            .arg("run")
+            .arg(flag("jit"))
+            .arg("--inspect-socket")
+            .arg(&socket)
+            .arg(app.join("bar"))
+            .env("VK_ICD_FILENAMES", lavapipe_icd())
+            .stdout(Stdio::null())
+            .stderr(fs::File::create(app.join("kachel.err")).expect("the log is made"))
+            .spawn()
+            .expect("kachel starts"),
+    );
+    let name = format!("bar-{output}");
+    wait_for("the bar", || {
+        try_surfaces(&socket).is_some_and(|s| s.get(&name).is_some_and(|bar| bar.get("root").is_some()))
+    });
+    let mut toplevels = Toplevels::connect(&setup.runtime_dir(), setup.var("WAYLAND_DISPLAY"));
+    toplevels.open("kachel.test.a");
+    wait_for("the window has the focus", || focused_app(&setup).as_deref() == Some("kachel.test.a"));
+    let mut pointer = VirtualPointer::connect(&setup.runtime_dir(), setup.var("WAYLAND_DISPLAY"));
+    let shown = || token_text(&socket).unwrap_or_default();
+    let popups = || {
+        let tree = surfaces(&socket);
+        tree.as_object().map_or(0, |all| all.values().filter(|s| s["kind"] == "popup").count())
+    };
+    for round in 0..6 {
+        for id in ["a", "b"] {
+            let mut expected = shown();
+            let mut key = |key: &str, says: &str| {
+                let out = setup.command("wtype").args(["-k", key]).output().expect("wtype runs");
+                assert!(out.status.success(), "wtype -k {key} works");
+                expected.push_str(says);
+                wait_for(&format!("round {round}, menu {id}, {key}: {expected}"), || shown() == expected);
+            };
+            press_button_at(&mut pointer, &socket, id, BTN_RIGHT);
+            wait_for("the menu", || popups() == 1);
+            // The popup is in the tree before niri has it: a key right now would still go to the window.
+            sleep(Duration::from_millis(300));
+            key("Down", "Down,");
+            if round % 2 == 0 {
+                key("Right", "Right,");
+                wait_for("the submenu", || popups() == 2);
+                sleep(Duration::from_millis(300));
+                key("Up", "i-Up,");
+                key("Escape", "D2,");
+                key("Escape", "D1,");
+            }
+            // niri's grab of the pointer ends with the first motion after the menu, which it does not pass on.
+            pointer.move_to(600, 500, OUTPUT_SIZE);
+            sleep(Duration::from_millis(100));
+            if round % 2 == 1 {
+                pointer.press();
+                pointer.release();
+                expected.push_str("D1,");
+                wait_for("the click outside closes the menu", || shown() == expected);
+            }
+            wait_for("the menu is gone", || popups() == 0);
+            sleep(Duration::from_millis(200));
+            type_text(&setup, "x");
+            sleep(Duration::from_millis(200));
+            assert_eq!(shown(), expected, "the window has the keyboard again after menu {id}");
+        }
+    }
+    drop(toplevels);
+    drop(pointer);
+    drop(bar);
+    drop(setup);
+    remove_test_dir(&base);
+}
