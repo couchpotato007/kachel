@@ -1,6 +1,7 @@
--- kachel/tray (#271, ADR 0105): the tray of the shell, in Kachel on `kachel/dbus` and `kachel/icons`. The shell is the
--- watcher of StatusNotifierItems when it can own `org.kde.StatusNotifierWatcher`, else a host of the other watcher. The
--- package draws nothing: a tray is program code (ADR 0089). Menus are not here (#272).
+-- kachel/tray (#271, #272, ADR 0105): the tray of the shell, in Kachel on `kachel/dbus` and `kachel/icons`. The
+-- shell is the watcher of StatusNotifierItems when it can own `org.kde.StatusNotifierWatcher`, else a host of the
+-- other watcher. The package draws nothing: a tray is program code (ADR 0089). The menus of the items are in
+-- `menu.kl` (#272).
 
 --- The tray of the shell: the items of running programs (StatusNotifierItems), with their icons, and the clicks and the
 --- wheel that go back to them.

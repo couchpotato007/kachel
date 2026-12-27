@@ -73,12 +73,15 @@ impl Item {
     }
 }
 
+/// The entries of a menu: `(id, Some(label))`, or `(id, None)` for a separator.
+pub type MenuEntries = Vec<(i32, Option<String>)>;
+
 /// The menu of an item, as dbusmenu (`com.canonical.dbusmenu`) gives it. Its root has the entries that the test sets:
 /// `(id, Some(label))`, or `(id, None)` for a separator. The calls are recorded in `calls` as `AboutToShow ID` (which
 /// answers false, so that a read is not asked for again), `Event ID EVENT` and `GetLayout`.
 #[derive(Clone)]
 pub struct Menu {
-    pub entries: Arc<Mutex<Vec<(i32, Option<String>)>>>,
+    pub entries: Arc<Mutex<MenuEntries>>,
     pub calls: Arc<Mutex<Vec<String>>>,
     /// The number of `GetLayout` calls.
     pub reads: Arc<AtomicUsize>,
