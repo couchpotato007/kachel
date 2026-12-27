@@ -3,6 +3,7 @@
 start_state: inspect --socket {socket} --json state.get path=theme
 start_wallpaper: inspect --socket {socket} --json state.get path=wallpaper
 start_tree: inspect --socket {socket} --json tree surface=bar-DP-1
+waited: inspect --socket {socket} wait
 start_bg: inspect --socket {socket} --json tree surface=background-DP-1
 # A click on `theme-dark` (light, remembered) switches to dark. The write of `theme.json` is read back by a Rust test: its text
 # is too long for an expectation.

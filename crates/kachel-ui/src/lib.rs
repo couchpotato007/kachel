@@ -17,7 +17,7 @@ use taffy::prelude::*;
 use taffy::Position as TaffyPosition;
 
 pub use backend::{
-    BackendEvent, Display, Headless, NoDisplay, Paste, PointerAction, PopupDesc, SurfaceBackend, SurfaceDesc,
+    BackendEvent, Button, Display, Headless, NoDisplay, Paste, PointerAction, PopupDesc, SurfaceBackend, SurfaceDesc,
     SurfaceId, Token, WindowDesc,
 };
 pub use inspect::{base64, default_socket, socket_dir, unbase64, Inspector};
@@ -343,6 +343,12 @@ pub(crate) fn bar_offset(scroll: Scrolled, at: f32, way: f32) -> f32 {
 pub(crate) struct Handlers {
     /// `on_click`.
     pub(crate) click: bool,
+    /// `on_right_click` (ADR 0109).
+    pub(crate) right: bool,
+    /// `on_middle_click` (ADR 0109).
+    pub(crate) middle: bool,
+    /// `on_wheel` (ADR 0109).
+    pub(crate) wheel: bool,
     /// `on_hover`.
     pub(crate) hover: bool,
     /// `on_drag`.
@@ -366,6 +372,9 @@ pub(crate) fn handlers_of(props: &[(Rc<str>, Owned)]) -> Handlers {
     let is_function = |label: &str| prop(props, label).is_some_and(|value| matches!(value.info().ty(), Ty::Fn(..)));
     Handlers {
         click: is_function("on_click"),
+        right: is_function("on_right_click"),
+        middle: is_function("on_middle_click"),
+        wheel: is_function("on_wheel"),
         hover: is_function("on_hover"),
         drag: is_function("on_drag"),
         key: is_function("on_key"),

@@ -1824,6 +1824,7 @@ impl<'a> Lowerer<'a> {
                         let phase = Ty::Enum { id: global, name: "Drag".into(), args: Vec::new() };
                         Ty::Fn(vec![elements::drag_record_ty(phase)], Box::new(Ty::Unit))
                     }
+                    PropTy::WheelHandler => Ty::Fn(vec![elements::wheel_record_ty()], Box::new(Ty::Unit)),
                     PropTy::LoadHandler => {
                         let (_, global) = self.enums.prelude_enum("Result");
                         let result = Ty::Enum { id: global, name: "Result".into(), args: vec![Ty::Unit, Ty::Str] };

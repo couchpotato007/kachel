@@ -56,3 +56,14 @@ g_tab: inspect --socket {socket} --json key surface=bar-HEADLESS-1 key=Tab
 # Tab goes to `sg_4`, which is cut off at the bottom: the Scroll moves 15 px to its end region, 60 px.
 g_tab2: inspect --socket {socket} --json key surface=bar-HEADLESS-1 key=Tab
 g_tree2: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+# Band I: the wheel over `wi`, a `Scroll` inside the box `wf` with `on_wheel`. The first wheel moves `wi` to its end, so the
+# box gets nothing; the second one moves nothing, and the box gets the wheel (its way is in px, the `dy` is 60).
+i_move: inspect --socket {socket} pointer surface=bar-HEADLESS-1 x=300 y=40 action=move
+i_wheel1: inspect --socket {socket} scroll surface=bar-HEADLESS-1 x=300 y=40 dy=60
+i_tree1: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+i_wheel2: inspect --socket {socket} scroll surface=bar-HEADLESS-1 x=300 y=40 dy=60
+i_tree2: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+# Band J: a box with `on_wheel` and no `Scroll` gets the wheel, in both axes, and nothing moves.
+j_move: inspect --socket {socket} pointer surface=bar-HEADLESS-1 x=300 y=95 action=move
+j_wheel: inspect --socket {socket} scroll surface=bar-HEADLESS-1 x=300 y=95 dx=-20
+j_tree: inspect --socket {socket} --json tree surface=bar-HEADLESS-1

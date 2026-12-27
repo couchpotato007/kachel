@@ -1149,6 +1149,7 @@ pub(crate) fn prop_text(ty: PropTy) -> String {
         PropTy::HoverHandler => "fn(bool) -> ()".into(),
         PropTy::TextHandler => "fn(string)".into(),
         PropTy::DragHandler => "fn({dx, dy, phase, x, y}) -> ()".into(),
+        PropTy::WheelHandler => "fn({dx, dy}) -> ()".into(),
         PropTy::LoadHandler => "fn(Result[(), string]) -> ()".into(),
         PropTy::Enum(name) => name.into(),
         PropTy::Paints => "[Paint]".into(),

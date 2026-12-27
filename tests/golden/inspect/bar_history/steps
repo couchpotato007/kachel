@@ -72,4 +72,5 @@ t_ages2: inspect --socket {socket} --json tree surface=panel-6
 clearall: inspect --socket {socket} click surface=panel-6 node=#history-clear
 a18: advance 300ms
 t_clear: inspect --socket {socket} --json tree surface=panel-6
-log: inspect --socket {socket} --json fake.log service=dbus
+# The notifications only: the tray (#271) logs its own calls, which the `match` leaves out.
+log: inspect --socket {socket} --json fake.log service=dbus match=org.freedesktop.Notifications

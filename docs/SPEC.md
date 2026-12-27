@@ -457,7 +457,8 @@ ADR 0076, 0077 and 0078. It replaces the style utilities, the motion package and
 (#141) removes from the code.
 
 - **Properties.** Layout, text and behaviour are named properties, in any order. Every element takes `on_click`, `on_hover`,
-  `on_drag` (ADR 0096), `on_key`, `on_load` (its pictures can be shown, or not; ADR 0091), `id`, `focusable` (ADR 0101), the modifiers, `paint`, `radius`, `opacity`, `translate_x`, `translate_y`, `scale`, sizes, spacing and the text
+  `on_drag` (ADR 0096), `on_key`, `on_right_click` and `on_middle_click` (the elements that take `on_click`, ADR 0109),
+  `on_wheel` (every element but `Scroll` and `TextField`, ADR 0109), `on_load` (its pictures can be shown, or not; ADR 0091), `id`, `focusable` (ADR 0101), the modifiers, `paint`, `radius`, `opacity`, `translate_x`, `translate_y`, `scale`, sizes, spacing and the text
   values. `Row`, `Column` and `Box` are flex containers; a child of a `Box` can be placed with `place`, `x` and `y`.
 - **Paint.** `paint: [Paint]` is painted from the first entry to the last, inside the element's box with its `radius`; a shadow
   is painted outside it. Paints take no room in the layout.

@@ -17,7 +17,7 @@ Each takes `--json`. The guides explain concepts across packages:
 - `styles`: the properties, paints and modifiers of the elements. `theming`: a theme package. `monitors`: arranging them, files for niri.
 - `motion`: values that glide (`~`), the frame clock and stepping through animations.
 - `surfaces`: bars and backgrounds on the outputs of a shell, and `--headless`.
-- `services`: `std/json`, `std/re`, `std/time`, `std/proc`, `std/fs` and `kachel/niri`. `dbus`: calls, properties, names, signals and served objects of `kachel/dbus` (`own`, `serve`, `owns`), and `kachel dbus`, which makes a package from an interface, the client side or with `--serve` the serving side. `icons`: `kachel/icons` finds the file of an icon name (`kachel doc guide icons`). `notifications`: `kachel/notifications`, the notification service of the shell (`kachel doc guide notifications`).
+- `services`: `std/json`, `std/re`, `std/time`, `std/proc`, `std/fs` and `kachel/niri`. `dbus`: calls, properties, names, signals and served objects of `kachel/dbus` (`own`, `serve`, `owns`), and `kachel dbus`, which makes a package from an interface, the client side or with `--serve` the serving side. `icons`: `kachel/icons` finds the file of an icon name (`kachel doc guide icons`). `notifications`: `kachel/notifications`, the notification service of the shell (`kachel doc guide notifications`). `tray`: `kachel/tray`, the tray of the shell with its items, clicks and wheel (`kachel doc guide tray`); `kachel/markup`, the plain text of a body with markup.
 - `inspector`: `kachel inspect`, the requests of a running shell.
 - `tools`: `kachel render`, `kachel dump`, `kachel query`, `kachel bench` and hot reload.
 - `vectors`: `Vec2`, `Vec3` and `Vec4`: making, components, swizzles and operators.
@@ -726,10 +726,10 @@ end
 | `Row`, `Column` | `gap`, `justify`, `align`, `wrap` | any, in a line |
 | `Box` | as `Row` | any, in a column; `place`, `x` and `y` place one freely |
 | `Scroll` | as `Row`, `horizontal`, `bar_width`, `bar_color` | any, in a column or a row; it shows a part of them (`surfaces` guide) |
-| `TextField` | `text: string` and `on_change: fn(string)` (required), `on_submit`, `placeholder`, `autofocus`, `placeholder_color`, `cursor_color`, `selection_color`; as `Text`, without `on_click` and `on_drag` | none; one line, `on_change` gives each edit |
+| `TextField` | `text: string` and `on_change: fn(string)` (required), `on_submit`, `placeholder`, `autofocus`, `placeholder_color`, `cursor_color`, `selection_color`; as `Text`, without `on_click`, `on_drag`, `on_right_click`, `on_middle_click` and `on_wheel` | none; one line, `on_change` gives each edit |
 | `Popup`, `Panel`, `Window` | the `surfaces` guide; `Window`: `on_close: fn()` (required), `title`, `app_id` | any, a surface of its own |
 
-Every element takes these optional props (exceptions above): `on_click`, `on_hover`, `on_drag`, `on_key`, `on_load`, `id`, `focusable` (Tab
+Every element takes these optional props (exceptions above): `on_click`, `on_right_click`, `on_middle_click`, `on_wheel`, `on_hover`, `on_drag`, `on_key`, `on_load`, `id`, `focusable` (Tab
 reaches it; default: it has `on_click`); spacing, sizes, flex; the inherited `color`, `size`, `weight`, `font`; `paint`, `radius`,
 `opacity`, transforms; the blocks `hover`, `focused`, `pressed`, `starting`, `exiting`. A button is a component on `Box`. An `id`
 is unique in a surface (W0015); an unknown prop is `E0306`. Looks: `kachel doc guide styles` (`Shader`, `Image`, `effect`, `font`).

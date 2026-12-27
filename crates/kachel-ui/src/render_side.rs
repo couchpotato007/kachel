@@ -13,7 +13,7 @@ use kachel_ir::Anchor;
 use kachel_render::{font_system, DrawList, FontSystem, Frame, Measure, RenderError};
 
 use crate::backend::{
-    BackendEvent, Display, PanelDesc, PopupDesc, SurfaceBackend, SurfaceDesc, SurfaceId, Token, WindowDesc,
+    BackendEvent, Button, Display, PanelDesc, PopupDesc, SurfaceBackend, SurfaceDesc, SurfaceId, Token, WindowDesc,
 };
 use crate::field::Fields;
 use crate::frame_log::{thread_cpu_us, FrameLog};
@@ -262,6 +262,9 @@ pub(crate) struct Open {
     field_drag: Option<Arc<str>>,
     /// The last press on a field, for a double click (#255).
     field_press: Option<FieldPress>,
+    /// The identity of the node that a press of the right or the middle button took, with the button, until the button is
+    /// released (ADR 0109). An identity, not a path: a sibling that comes or leaves moves the path.
+    other_press: Option<(Button, Arc<str>)>,
     /// The key that an `on_key` may take, until the program has answered it (#251, #253): a Tab or a key that scrolls.
     /// While it is pending, the keys of the surface wait in `waiting`.
     pending: Option<PendingKey>,
@@ -328,6 +331,7 @@ impl Open {
             bar_drag: None,
             field_drag: None,
             field_press: None,
+            other_press: None,
             pending: None,
             answered: None,
             waiting: VecDeque::new(),
@@ -813,7 +817,9 @@ impl<B: SurfaceBackend> RenderSide<B> {
             match event {
                 BackendEvent::Focus(surface) => self.next_focus = Some(surface),
                 BackendEvent::Outputs(outputs) => self.out.push(ToProgram::Outputs(outputs)),
-                BackendEvent::Pointer { surface, action, x, y } => self.pointer_event(surface, action, x, y),
+                BackendEvent::Pointer { surface, action, button, x, y } => {
+                    self.pointer_event(surface, action, button, x, y)
+                }
                 BackendEvent::Scroll { surface, x, y, dx, dy } => self.scroll_event(surface, (x, y), (dx, dy)),
                 BackendEvent::Frame(surface) => self.frame_callback(surface),
                 BackendEvent::Key { surface, name, text, ctrl, alt, shift, super_, repeat } => {

@@ -12,6 +12,7 @@ use std::sync::Arc;
 use kachel_render::paint::Layer;
 use kachel_render::{DrawList, FontSystem, Measure, Painter};
 
+use crate::backend::Button;
 use crate::field::{self, FieldEdit, Fields};
 use crate::layout::{computed, lay_out, resolve, set_painted, Laid, LayoutPass, Offsets};
 use crate::motion::{Animation, Field, LeavingRuns, Motion, PaintRun, Value};
@@ -804,9 +805,21 @@ impl RenderTree {
     /// Scrolls at the point (x, y) by the way `way` in logical pixels, positive towards the end (ADR 0100, point 6). The
     /// `Scroll`s on the way from the topmost node there up to the root are asked, innermost first: the first that can
     /// still move on its own axis in that direction takes all of it, limited to its range, and nothing goes on to the
-    /// next one. `dy` moves the vertical ones; a horizontal one takes `dy` only when `dx` is 0 and no vertical one is
-    /// under the point. A leaving `Scroll` takes nothing. Gives the path of the node that moved and its new offset.
+    /// next one. Gives the path of the node that moved and its new offset. See `wheel` for the nodes with `on_wheel`.
+    #[cfg(test)]
     pub(crate) fn scroll(&mut self, at: (f32, f32), way: (f32, f32)) -> Option<(String, f32)> {
+        match self.wheel(at, way)? {
+            WheelTaker::Scroll(path, offset) => Some((path, offset)),
+            WheelTaker::Handler(_) => None,
+        }
+    }
+
+    /// Gives the wheel of `way` at (x, y) to the first node on the way from the topmost node there up to the root that takes
+    /// it (ADR 0100, point 6; ADR 0109): a `Scroll` that can still move on its own axis, which moves, or a node with an
+    /// `on_wheel`, which is named and moves nothing. The rule for the `Scroll`s is that of `scroll`: `dy` moves the vertical
+    /// ones, and a horizontal one takes `dy` only when `dx` is 0 and no vertical one is under the point. A leaving node takes
+    /// nothing. None when no node takes the way.
+    pub(crate) fn wheel(&mut self, at: (f32, f32), way: (f32, f32)) -> Option<WheelTaker> {
         let root = self.root.as_ref()?;
         let mut found = None;
         topmost(root, "0", at.0, at.1, &mut found);
@@ -818,7 +831,7 @@ impl RenderTree {
             .any(|(_, node)| matches!(node.data.kind, Kind::Scroll { horizontal: false }) && node.scroll.is_some());
         let target = nodes.iter().rev().find_map(|(path, node)| {
             let (Kind::Scroll { horizontal }, Some(scroll)) = (&node.data.kind, node.scroll) else {
-                return None;
+                return (node.data.handlers.wheel && !node.exiting).then(|| (path.clone(), None));
             };
             if node.exiting {
                 return None;
@@ -833,10 +846,15 @@ impl RenderTree {
             let max = (scroll.content - scroll.visible).max(0.0);
             moves_along(start, max, along)
                 .then(|| (path.clone(), Arc::clone(&node.ident), (start + along).clamp(0.0, max)))
-        })?;
-        let (path, ident, offset) = target;
-        self.set_offset(&ident, offset);
-        Some((path, self.offsets.get(&ident).copied().unwrap_or(offset)))
+                .map(|(path, ident, offset)| (path, Some((ident, offset))))
+        });
+        match target? {
+            (path, Some((ident, offset))) => {
+                self.set_offset(&ident, offset);
+                Some(WheelTaker::Scroll(path, self.offsets.get(&ident).copied().unwrap_or(offset)))
+            }
+            (path, None) => Some(WheelTaker::Handler(path)),
+        }
     }
 
     /// The path of the `Scroll` that takes `key` (ADR 0100, point 6, #253): from the node at `focus` upwards, the
@@ -1248,6 +1266,14 @@ pub(crate) fn node_at<'n>(root: &'n Node, path: &str) -> Option<&'n Node> {
     parts.try_fold(root, |node, part| node.children.get(part.parse::<usize>().ok()?))
 }
 
+/// The node that takes a wheel: a `Scroll` that moved, with its path and new offset, or a node with an `on_wheel`, with its
+/// path (ADR 0109).
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum WheelTaker {
+    Scroll(String, f32),
+    Handler(String),
+}
+
 /// The pointer of a surface (SPEC 11.4, ADR 0033 point 5): its last position, the paths of the hovered nodes (the
 /// topmost node under the pointer and its ancestors, from the root) and the path of the pressed node. The surface
 /// session keeps it; program code cannot read it.
@@ -1365,6 +1391,34 @@ pub(crate) fn pressed_at(root: &Node, x: f32, y: f32) -> Option<String> {
             return pressed.then_some(path);
         }
         if pressed || node.data.handlers.click {
+            return Some(path);
+        }
+    }
+    None
+}
+
+/// Whether the node has the handler of `button`: `on_click` for the left one, `on_right_click` or `on_middle_click` (ADR 0109).
+pub(crate) fn takes_button(node: &Node, button: Button) -> bool {
+    let handlers = node.data.handlers;
+    match button {
+        Button::Left => handlers.click,
+        Button::Right => handlers.right,
+        Button::Middle => handlers.middle,
+    }
+}
+
+/// The node that a press of `button` at (x, y) takes (ADR 0109): the topmost node there, or its nearest ancestor, that has
+/// the handler of the button, as the left button's press takes its `on_click`. A field takes the press of any button, and
+/// has no such handler, so none is taken below it.
+pub(crate) fn button_at(root: &Node, x: f32, y: f32, button: Button) -> Option<String> {
+    let mut found = None;
+    topmost(root, "0", x, y, &mut found);
+    for path in chain(&found?).into_iter().rev() {
+        let node = node_at(root, &path)?;
+        if matches!(node.data.kind, Kind::TextField { .. }) {
+            return None;
+        }
+        if takes_button(node, button) {
             return Some(path);
         }
     }

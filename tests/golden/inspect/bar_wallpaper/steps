@@ -1,6 +1,7 @@
 # The picker opens on a click on the wallpaper button (`#wallpaper`) of DP-1: the window opens.
 open_click: inspect --socket {socket} click surface=bar-DP-1 node=#wallpaper
 open_settle: settle
+waited: inspect --socket {socket} wait
 open_tree: inspect --socket {socket} --json tree surface=window-1
 open_bg: inspect --socket {socket} --json tree surface=background-DP-1
 open_wallpaper: inspect --socket {socket} --json state.get path=wallpaper

@@ -1,0 +1,61 @@
+-- kachel/markup (#271, ADR 0105): the plain text of a body or a tooltip that a program sends with markup. Notifications
+-- and the tray read their text with it, so that both show the same text.
+
+--- The plain text of a body or a tooltip with markup: the known tags are removed (`br` is a line break), and the
+--- entities are decoded. A `<` that opens no known tag stays. A caller clips the text first.
+
+import "std/array"
+import "std/option"
+import "std/str"
+
+--- The plain text of a body with markup: the known tags are removed (`br` is a line break), and the four entities and
+--- `&#39;` `&#34;` are decoded (`&amp;` last). A `<` that opens no known tag stays. A caller clips the text first.
+pub fn plain(text: string): string
+  unescape(strip_markup(text))
+end
+
+--- The tags of the text that are removed (`br` becomes a line break); any other `<` stays.
+let tags = ["b", "i", "u", "a", "img", "span", "br"]
+
+--- The text without the tags of the list `tags` (`br` as a line break); the tags of the text are cut before this, and
+--- the entities are decoded after it, so that `&lt;b&gt;` stays as text.
+fn strip_markup(text: string): string
+  let parts = str.split(text, "<")
+  array.fold(array.drop(parts, 1), option.unwrap_or(array.first(parts), ""), fn(acc, part) acc .. convert(part) end)
+end
+
+--- The text after a `<`: a known tag becomes what the tag leaves, any other `<` is kept.
+fn convert(part: string): string
+  match tag_of(part)
+    Some(t) => match str.find(part, ">")
+      Some(i) => (if t == "br" then "\n" else "" end) .. str.slice(part, i + 1, str.len(part))
+      None => "<" .. part
+    end
+    None => "<" .. part
+  end
+end
+
+--- The known tag that the text after a `<` opens or closes, written without `/` and in lower case.
+fn tag_of(part: string): Option[string]
+  let body = if str.starts_with(part, "/") then str.slice(part, 1, str.len(part)) else part end
+  let low = str.lower(body)
+  array.find(tags, fn(t) tag_here(low, t) end)
+end
+
+fn tag_here(low: string, t: string): bool
+  if str.starts_with(low, t) then
+    let rest = str.slice(low, str.len(t), str.len(low))
+    str.starts_with(rest, ">") or str.starts_with(rest, " ") or str.starts_with(rest, "/")
+  else false end
+end
+
+--- The four entities of the text, and `&amp;` last, so that `&amp;lt;` is the text `&lt;`.
+fn unescape(text: string): string
+  let a = str.replace(text, "&lt;", "<")
+  let b = str.replace(a, "&gt;", ">")
+  let c = str.replace(b, "&quot;", "\"")
+  let d = str.replace(c, "&apos;", "'")
+  let e = str.replace(d, "&#39;", "'")
+  let f = str.replace(e, "&#34;", "\"")
+  str.replace(f, "&amp;", "&")
+end

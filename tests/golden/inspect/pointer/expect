@@ -73,3 +73,40 @@ step:tr_miss_tree #moved painted.x = 164
 step:tr_miss_tree #moved_label props.text = "moved 0"
 step:tr_hit_tree #moved_label props.text = "moved 1"
 step:tr_hover #moved hovered = true
+
+# Band 6: a right click runs `on_right_click` and reports its button; a middle click runs `on_middle_click`. A right click on
+# a box with only `on_click` runs nothing (`lefts` stays 0). Neither button shows a pressed look.
+step:rc_down . pressed = null
+step:rc_up . clicked = "0/0/6/0"
+step:rc_up . button = "right"
+step:rc_tree #rc_label props.text = "right 1"
+step:mc_up . clicked = "0/0/6/1"
+step:mc_up . button = "middle"
+step:mc_tree #mc_label props.text = "middle 1"
+step:lo_up . clicked = null
+step:lo_tree #lo_label props.text = "lo 0"
+
+# Band 7: a press and a release on other boxes click nothing, and the right click on `ab_b` counts once more.
+step:ab_up . clicked = null
+step:ab_tree . surfaces.bar-HEADLESS-1.root.state.right = 1
+step:ab_b_up . clicked = "0/0/7/1"
+step:ab_b_tree . surfaces.bar-HEADLESS-1.root.state.right = 2
+# The press on the text of `bubble` runs the middle handler of the box, the nearest ancestor with it.
+step:bub_up . clicked = "0/0/7/2"
+step:bub_tree . surfaces.bar-HEADLESS-1.root.state.middle = 2
+# The left drag starts, the right press and release leave it alone, and it ends with the release of the left button.
+step:drag_down . pressed = "0/0/7/3"
+step:drag_start . dragged = {"node": "0/0/7/3", "phase": "DragStart"}
+step:drag_rdown . pressed = "0/0/7/3"
+step:drag_rup . clicked = null
+step:drag_rup . dragged = absent
+step:drag_move2 . dragged = {"node": "0/0/7/3", "phase": "DragMove"}
+step:drag_up . dragged = {"node": "0/0/7/3", "phase": "DragEnd"}
+step:drag_up . clicked = null
+step:drag_tree . surfaces.bar-HEADLESS-1.root.state.dragged = "DragStart DragMove DragEnd "
+step:click_right . clicked = "0/0/7/0"
+step:click_right . button = "right"
+# A press belongs to its element, also when the element moves before the release: 2 and the `click` are 3, and `ab_a` once more.
+step:sh_up . clicked = null
+step:sh_up2 . clicked = "0/0/7/1"
+step:sh_tree . surfaces.bar-HEADLESS-1.root.state.right = 4

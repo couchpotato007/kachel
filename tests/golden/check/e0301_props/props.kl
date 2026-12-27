@@ -72,3 +72,11 @@ component DragHandler()
     on_drag = fn() end,
   }
 end
+
+-- E0301, on_wheel: the handler gets the way as {dx, dy}, and this one takes no argument.
+component WheelHandler()
+  Box {
+    -- E0301: `on_wheel` must be fn({dx, dy}) -> (), and this function is fn() -> ()
+    on_wheel = fn() end,
+  }
+end

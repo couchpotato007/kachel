@@ -1,0 +1,64 @@
+# The tray of the sample bar (#271, examples/bar/tray.kl) on a fake bus and two outputs. The items come in at their times
+# (dbus.json): alpha (A, active, 500 ms), beta (passive, 700 ms: never shown), pix (pixels, attention, 900 ms), delta (D, a
+# long tooltip, 1300 ms). At 3000 ms pix goes; at 5000 ms delta goes; at 7000 ms alpha, the last one, goes. The clock moves
+# only by `advance`. The tray is right of the theme buttons and left of the bell; the bell and the clock stay where they are.
+start: inspect --socket {socket} --json tree surface=bar-DP-1
+a1: advance 1000ms
+t1: inspect --socket {socket} --json tree surface=bar-DP-1
+# The pointer over alpha: its tooltip (its title and its text, the markup taken away) is a popup below the button.
+hover_a: inspect --socket {socket} pointer surface=bar-DP-1 node=#tray--1-1--StatusNotifierItem action=move
+a2: advance 300ms
+tip_a: inspect --socket {socket} --json tree surface=popup-4
+# A left click calls `Activate` (after its token) and closes the tooltip.
+click_a: inspect --socket {socket} click surface=bar-DP-1 node=#tray--1-1--StatusNotifierItem
+a3: advance 300ms
+tip_a_gone: inspect --socket {socket} --json tree
+t2: inspect --socket {socket} --json tree surface=bar-DP-1
+# pix has no tooltip text: its tooltip is its title only.
+hover_pix: inspect --socket {socket} pointer surface=bar-DP-1 node=#tray--1-3--Pix action=move
+a4: advance 300ms
+tip_pix: inspect --socket {socket} --json tree surface=popup-5
+# The middle button calls `SecondaryActivate`, the right one `ContextMenu`, each after its token; the wheel calls `Scroll`:
+# 120 px down are two notches of 48 px, so `Scroll` gets -240 (up and left are positive), and 48 px to the left gets 120.
+secondary_down: inspect --socket {socket} pointer surface=bar-DP-1 node=#tray--1-3--Pix button=middle action=down
+secondary_up: inspect --socket {socket} pointer surface=bar-DP-1 node=#tray--1-3--Pix button=middle action=up
+tip_pix_gone: inspect --socket {socket} --json tree
+menu_down: inspect --socket {socket} pointer surface=bar-DP-1 node=#tray--1-3--Pix button=right action=down
+menu_up: inspect --socket {socket} pointer surface=bar-DP-1 node=#tray--1-3--Pix button=right action=up
+wheel_down: inspect --socket {socket} scroll surface=bar-DP-1 node=#tray--1-3--Pix dy=120
+wheel_left: inspect --socket {socket} scroll surface=bar-DP-1 node=#tray--1-3--Pix dx=-48
+a5: advance 300ms
+# delta has a title and a long text: four lines of its text, the last one cut, and the title is the title of the item.
+hover_delta: inspect --socket {socket} pointer surface=bar-DP-1 node=#tray--1-4--Delta action=move
+a6: advance 300ms
+tip_delta: inspect --socket {socket} --json tree surface=popup-6
+click_delta: inspect --socket {socket} click surface=bar-DP-1 node=#tray--1-4--Delta
+a7: advance 300ms
+# 3000 ms: pix leaves. At 100 ms into its exit its button is half as wide, the item before it (alpha) has moved right by the
+# same, and its attention dot is still in its frozen copy; delta, after it, does not move.
+a8: advance 300ms
+mid_pix: inspect --socket {socket} --json tree surface=bar-DP-1
+a9: advance 300ms
+end_pix: inspect --socket {socket} --json tree surface=bar-DP-1
+# The theme changes while the items are there: the letters take the text colour of Latte (the theme of the bar).
+theme_set: inspect --socket {socket} --json state.set path=theme name=dark value=false
+a10: advance 400ms
+theme_tree: inspect --socket {socket} --json tree surface=bar-DP-1
+t_hdmi: inspect --socket {socket} --json tree surface=bar-HDMI-A-1
+# 5000 ms: delta leaves; 7000 ms: alpha, the last, leaves. Its row fades out (opacity) while the bar keeps its place.
+a11: advance 1200ms
+a12: advance 100ms
+mid_delta: inspect --socket {socket} --json tree surface=bar-DP-1
+a13: advance 300ms
+end_delta: inspect --socket {socket} --json tree surface=bar-DP-1
+a14: advance 1600ms
+a15: advance 100ms
+mid_last: inspect --socket {socket} --json tree surface=bar-DP-1
+a16: advance 300ms
+end_last: inspect --socket {socket} --json tree surface=bar-DP-1
+# The calls in the fake log: the token before each Activate, SecondaryActivate and ContextMenu, and the Scroll.
+# The calls in the fake log: the token before each Activate and SecondaryActivate (the filter `Activa` holds the tokens),
+# the ContextMenu of the right click, and the Scroll of the wheel.
+log_act: inspect --socket {socket} --json fake.log service=dbus match=Activa
+log_menu: inspect --socket {socket} --json fake.log service=dbus match=ContextMenu
+log_scroll: inspect --socket {socket} --json fake.log service=dbus match=Scroll

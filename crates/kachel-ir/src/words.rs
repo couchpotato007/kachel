@@ -221,6 +221,12 @@ pub fn drag_argument(handler: &Owned, phase: &str, way: (f32, f32), at: (f32, f3
     ])
 }
 
+/// The argument of the handler `on_wheel` (ADR 0109): the way of the wheel in logical pixels, `dx` and `dy`.
+pub fn wheel_argument(way: (f32, f32)) -> Owned {
+    let length = |px: f32| Owned::new(vec![f64::from(px).to_bits()], rt::type_info(&Ty::Length));
+    owned_record(vec![(Rc::from("dx"), length(way.0)), (Rc::from("dy"), length(way.1))])
+}
+
 /// The argument of the handler `on_load` (ADR 0091): the outcome as the `Result[(), string]` that it takes.
 pub fn load_argument(handler: &Owned, outcome: Result<(), String>) -> Owned {
     let Ty::Fn(params, _) = handler.info().ty() else { unreachable!("sema checks that `on_load` is a function") };

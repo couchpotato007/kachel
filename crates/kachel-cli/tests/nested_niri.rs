@@ -11,14 +11,17 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::process::{Child, Command, Output, Stdio};
+use std::sync::atomic::Ordering;
 use std::sync::{mpsc, Mutex};
 use std::thread::{self, sleep};
 use std::time::{Duration, Instant};
 
 mod common;
 
+use common::item::offer_at;
 use common::wayland::{
-    pixel, read_ppm, surfaces, try_surfaces, wait_for, Process, Toplevels, VirtualPointer, KACHEL, TIMEOUT,
+    pixel, read_ppm, surfaces, try_surfaces, wait_for, Process, Toplevels, VirtualPointer, BTN_LEFT, BTN_MIDDLE,
+    BTN_RIGHT, KACHEL, TIMEOUT,
 };
 use common::{flag, lavapipe_icd};
 use serde_json::Value as Json;
@@ -589,6 +592,134 @@ fn the_sample_bar_runs_on_a_nested_niri() {
     drop(bar);
     drop(setup);
     remove_test_dir(&base);
+}
+
+/// The id of the tray button of the bar: the first node whose id starts with `tray--`, the button of an item.
+fn tray_button(tree: &Json) -> Option<String> {
+    let mut ids = Vec::new();
+    ids_with(tree, "tray--", &mut ids);
+    ids.into_iter().next()
+}
+
+/// Whether the bar shows an attention dot of a tray button.
+fn tray_dot_shown(tree: &Json) -> bool {
+    let mut ids = Vec::new();
+    ids_with(tree, "tray-dot--", &mut ids);
+    !ids.is_empty()
+}
+
+/// Moves the pointer to the centre of the node `id` of the bar, and waits until the bar says that the node is hovered.
+fn point_at(pointer: &mut VirtualPointer, socket: &Path, id: &str) {
+    let at = centre_of(&surfaces(socket), id).expect("the node is on the bar");
+    pointer.move_to(at.0, at.1, OUTPUT_SIZE);
+    wait_for("the pointer to hover the node", || {
+        try_surfaces(socket).is_some_and(|tree| find_id(&tree, id).is_some_and(|node| node["hovered"] == true))
+    });
+}
+
+/// A press and a release of `button` on the node `id` of the bar.
+fn press_button_at(pointer: &mut VirtualPointer, socket: &Path, id: &str, button: u32) {
+    point_at(pointer, socket, id);
+    pointer.press_button(button);
+    pointer.release_button(button);
+}
+
+/// Sets the status of the test's item and sends `NewStatus` of it, as an item does when its status changes.
+fn set_status(client: &zbus::Connection, item: &common::item::Item, status: &str) {
+    *item.status.lock().expect("the status") = status.to_string();
+    zbus::block_on(client.emit_signal(
+        None::<&str>,
+        "/StatusNotifierItem",
+        "org.kde.StatusNotifierItem",
+        "NewStatus",
+        &(status,),
+    ))
+    .expect("NewStatus is sent");
+}
+
+/// The tray of the sample bar on the nested niri (ADR 0105, #271): an item that the test offers on the setup's bus is
+/// shown only when it is active, with its first letter; its attention dot comes and goes with its status; a click of
+/// each button sends its call after the token, the wheel sends `Scroll`; and the button goes when the item's connection
+/// ends. The status changes and the signal are the item's own, which a test double of the fake bus cannot make.
+#[test]
+fn the_sample_bar_shows_the_tray_on_a_nested_niri() {
+    if !tools_present() {
+        return;
+    }
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let base = test_dir("tray");
+    let setup = NestedNiri::start(&base);
+    let output = the_output(&setup);
+    let app = base.join("app");
+    fs::create_dir_all(&app).expect("the directory of the app is created");
+    let (socket, bar) = run_bar(&setup, &app, &output);
+
+    // The item is offered passive, and registered with the watcher that the bar owns (its path of the sender).
+    let address = setup.var("DBUS_SESSION_BUS_ADDRESS").to_string();
+    let (client, item) = offer_at(&address, None, "Alpha");
+    *item.status.lock().expect("the status") = "Passive".to_string();
+    zbus::block_on(client.call_method(
+        Some("org.kde.StatusNotifierWatcher"),
+        "/StatusNotifierWatcher",
+        Some("org.kde.StatusNotifierWatcher"),
+        "RegisterStatusNotifierItem",
+        &("/StatusNotifierItem",),
+    ))
+    .expect("the bar answers the registration");
+    wait_for("the bar to read the item's title", || item.reads.load(Ordering::SeqCst) > 0);
+    assert!(tray_button(&surfaces(&socket)).is_none(), "a passive item is not shown");
+
+    // Active: the button comes with the letter of its title, and its colour is on the screenshot.
+    set_status(&client, &item, "Active");
+    wait_for("the bar to show the button of the item", || tray_button(&surfaces(&socket)).is_some());
+    let button = tray_button(&surfaces(&socket)).expect("the button is shown");
+    let letter = button.replacen("tray--", "tray-letter--", 1);
+    assert_eq!(find_id(&surfaces(&socket), &letter).expect("the letter is shown")["props"]["text"], "A");
+    let shot = app.join("tray.ppm");
+    wait_for("the button to show its colour on the screenshot", || {
+        left_edge_shows(&setup, &surfaces(&socket), &button, &output, &shot)
+    });
+
+    // Attention: the dot comes, and goes when the item is active again.
+    set_status(&client, &item, "NeedsAttention");
+    wait_for("the attention dot of the button", || tray_dot_shown(&surfaces(&socket)));
+    set_status(&client, &item, "Active");
+    wait_for("the attention dot to go", || !tray_dot_shown(&surfaces(&socket)));
+
+    // The clicks: each call comes after a token that is not empty; the wheel is a `Scroll`, 120 px down are two notches
+    // of 48 px and the sign is up and left positive.
+    let mut pointer = VirtualPointer::connect(&setup.runtime_dir(), setup.var("WAYLAND_DISPLAY"));
+    press_button_at(&mut pointer, &socket, &button, BTN_LEFT);
+    wait_for("the activation of the button", || item_calls(&item).iter().any(|c| c == "Activate 0 0"));
+    press_button_at(&mut pointer, &socket, &button, BTN_MIDDLE);
+    wait_for("the secondary activation of the button", || {
+        item_calls(&item).iter().any(|c| c == "SecondaryActivate 0 0")
+    });
+    press_button_at(&mut pointer, &socket, &button, BTN_RIGHT);
+    wait_for("the menu of the button", || item_calls(&item).iter().any(|c| c == "ContextMenu 0 0"));
+    point_at(&mut pointer, &socket, &button);
+    pointer.scroll_y(120.0);
+    wait_for("the scroll of the button", || item_calls(&item).iter().any(|c| c == "Scroll -240 vertical"));
+    let calls = item_calls(&item);
+    // The wheel asks for no token: only the three clicks come after one.
+    let clicks = ["Activate ", "SecondaryActivate ", "ContextMenu "];
+    for (at, call) in calls.iter().enumerate().filter(|(_, c)| clicks.iter().any(|k| c.starts_with(k))) {
+        assert!(at > 0 && calls[at - 1].starts_with("Token "), "the token comes before `{call}`: {calls:?}");
+        assert!(calls[at - 1].len() > "Token ".len(), "the token of `{call}` is not empty: {calls:?}");
+    }
+
+    // The connection of the item ends: its button goes.
+    drop(client);
+    wait_for("the button to go with the connection", || tray_button(&surfaces(&socket)).is_none());
+
+    drop(bar);
+    drop(setup);
+    remove_test_dir(&base);
+}
+
+/// The calls that the test's item got so far.
+fn item_calls(item: &common::item::Item) -> Vec<String> {
+    item.calls.lock().expect("the calls").clone()
 }
 
 /// The notification service of the setup's bus, as the test program calls it.

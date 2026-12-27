@@ -84,5 +84,6 @@ t21: inspect --socket {socket} --json tree
 a23: advance 20000ms
 t23: inspect --socket {socket} --json tree
 t23_panel: inspect --socket {socket} --json tree surface=panel-4
-log: inspect --socket {socket} --json fake.log service=dbus
+# The notifications only: the tray (#271) logs its own calls, which the `match` leaves out.
+log: inspect --socket {socket} --json fake.log service=dbus match=org.freedesktop.Notifications
 tokens: inspect --socket {socket} --json fake.log service=niri

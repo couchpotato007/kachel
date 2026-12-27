@@ -1,10 +1,12 @@
 kachel/dbus           Methods of D-Bus services on the session bus and the system bus: the values of D-Bus, and the calls with their answers.
 kachel/icons          Icons by name: the file of an icon at a size, for example `find("firefox", 24, 1.0)`.
+kachel/markup         The plain text of a body or a tooltip with markup: the known tags are removed (`br` is a line break), and the entities are decoded.
 kachel/material       Material 3 color schemes: the colors of a shell for light and for dark, made from one color or a picture.
 kachel/niri           The niri compositor: outputs, monitors, workspaces, windows, and actions that focus, start programs and change monitors.
 kachel/notifications  The notification service of the shell: it owns `org.freedesktop.Notifications`, keeps the notifications on the screen and in the history, and reports closing and chosen actions.
 kachel/palette        The Tailwind v3 palette as `Color` constants (ADR 0076).
 kachel/shell          The surfaces of a shell: bars on the outputs, anchored to an edge, backgrounds behind the windows, and windows of its own.
+kachel/tray           The tray of the shell: the items of running programs (StatusNotifierItems), with their icons, and the clicks and the wheel that go back to them.
 std/array             Functions on arrays: lookups, transforms, folds, sorting and sums.
 std/color             Colors made from other colors: `mix`, `opacity`, `lighter`, `darker`, and `parse` for a color written as text.
 std/fs                Small text files: read one directly, write one without leaving half a file, and the usual directories of the user.

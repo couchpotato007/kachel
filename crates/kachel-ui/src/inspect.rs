@@ -19,7 +19,7 @@ use kachel_render::{DrawList, Frame, RenderError};
 use serde_json::{json, Map, Value as Json};
 use unicode_segmentation::UnicodeSegmentation;
 
-use crate::backend::{PointerAction, SurfaceBackend, SurfaceId};
+use crate::backend::{Button, PointerAction, SurfaceBackend, SurfaceId};
 use crate::facts::Facts;
 use crate::message::{Answer, AskError, FocusedField, Input, InputDone, KeyPress, Listed, Point, Question, Shown};
 use crate::motion::FRAME_MS;
@@ -369,6 +369,19 @@ fn response(id: Json, outcome: Result<Json, RpcError>) -> Json {
 
 fn str_param<'j>(params: &'j Json, key: &str) -> Result<&'j str, RpcError> {
     params.get(key).and_then(Json::as_str).ok_or_else(|| invalid(format!("`{key}` must be a string")))
+}
+
+/// The `button` of a request (ADR 0109): `left` when it is left out, else `left`, `right` or `middle`.
+fn button_param(params: &Json) -> Result<Button, RpcError> {
+    if params.get("button").is_none() {
+        return Ok(Button::Left);
+    }
+    match str_param(params, "button")? {
+        "left" => Ok(Button::Left),
+        "right" => Ok(Button::Right),
+        "middle" => Ok(Button::Middle),
+        other => Err(invalid(format!("unknown button `{other}`, want left, right or middle"))),
+    }
 }
 
 fn int_param(params: &Json, key: &str) -> Result<i64, RpcError> {
@@ -1102,8 +1115,14 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             Some(path) => Point::Node(path.as_str().ok_or_else(|| invalid("`node` must be a string"))?.to_string()),
             None => Point::At(num_param(params, "x")? as f32, num_param(params, "y")? as f32),
         };
-        let (done, _) = self.input(surface, Input::Click(point))?;
-        Ok(with_dismissed(json!({"clicked": done.clicked}), done.dismissed))
+        let button = button_param(params)?;
+        let (done, _) = self.input(surface, Input::Click(point, button))?;
+        let mut reply = json!({"clicked": done.clicked});
+        // Only a click of another button names it (ADR 0109).
+        if done.clicked.is_some() && done.button != Button::Left {
+            reply["button"] = json!(done.button.name());
+        }
+        Ok(with_dismissed(reply, done.dismissed))
     }
 
     /// `key {surface, key, text?, mods?}` (#115): delivers a key press to the surface, as the keyboard would. `key` is the xkb
@@ -1263,12 +1282,17 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             "leave" => PointerAction::Leave,
             other => return Err(invalid(format!("unknown pointer action `{other}`"))),
         };
+        let button = button_param(params)?;
         let point = match action {
             PointerAction::Leave => Point::Last,
             _ => pointer_position(params, action)?,
         };
-        let (done, _) = self.input(surface, Input::Pointer(action, point))?;
+        let (done, _) = self.input(surface, Input::Pointer(action, button, point))?;
         let mut reply = json!({"hovered": done.hovered, "pressed": done.pressed, "clicked": done.clicked});
+        // Only a release of another button names it (ADR 0109).
+        if done.clicked.is_some() && done.button != Button::Left {
+            reply["button"] = json!(done.button.name());
+        }
         // Only when the action moved a drag on (ADR 0096).
         if let Some((node, phase)) = done.dragged {
             reply["dragged"] = json!({"node": node, "phase": phase.variant()});
@@ -1668,15 +1692,26 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         Ok(json!({"entries": entries, "next": next}))
     }
 
-    /// `fake.log {service}`: the actions the fake of the service recorded so far, as an array (ADR 0031).
+    /// `fake.log {service, match?}`: the actions the fake of the service recorded so far, as an array (ADR 0031). With
+    /// `match`, only the entries whose JSON line contains that text (case-sensitive), in their order.
     fn fake_log(&mut self, params: &Json) -> Result<Json, RpcError> {
         let service = str_param(params, "service")?;
+        let filter = match params.get("match") {
+            Some(text) => Some(text.as_str().ok_or_else(|| invalid("`match` must be a string"))?),
+            None => None,
+        };
         let lines = self
             .tree
             .runtime()
             .fake_log(service)
             .ok_or_else(|| diagnostic("E0010", format!("there is no fake for the service `{service}`")))?;
-        Ok(Json::Array(lines.iter().filter_map(|line| serde_json::from_str(line).ok()).collect()))
+        Ok(Json::Array(
+            lines
+                .iter()
+                .filter(|line| filter.is_none_or(|text| line.contains(text)))
+                .filter_map(|line| serde_json::from_str(line).ok())
+                .collect(),
+        ))
     }
 }
 

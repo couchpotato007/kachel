@@ -85,3 +85,16 @@ step:g_tab2 . scrolled.node = "0/0/3"
 step:g_tab2 . scrolled.offset = 60
 step:g_tree2 #sg scroll.offset = 60
 step:g_tree2 #sg_4 painted.y = 210
+
+# Band I: `wi` moves while it can; the box `wf` with `on_wheel` gets the wheel only at the end of `wi`, and the `Scroll` takes
+# the wheel alone while it moves (one gets it, never both).
+step:i_wheel1 . scrolled.node = "0/0/4/0"
+step:i_wheel1 . scrolled.offset = 60
+step:i_tree1 . surfaces.bar-HEADLESS-1.root.state.wheels = ""
+step:i_wheel2 . scrolled = null
+step:i_tree2 . surfaces.bar-HEADLESS-1.root.state.wheels = "0px,60px "
+
+# Band J: the box with `on_wheel` gets the way in both axes, and a `Scroll` moves nothing.
+step:j_wheel . scrolled = null
+step:j_tree . surfaces.bar-HEADLESS-1.root.state.wheels = "0px,60px -20px,0px "
+step:j_tree #wheels props.text = "wheels 0px,60px -20px,0px "

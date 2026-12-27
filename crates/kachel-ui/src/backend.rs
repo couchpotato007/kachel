@@ -82,12 +82,33 @@ pub struct WindowDesc {
 pub enum PointerAction {
     /// The pointer moved onto the surface or over it: the hover follows it.
     Move,
-    /// The left button was pressed: the node under the pointer becomes pressed.
+    /// The button was pressed (`Button`, ADR 0109): the node under the pointer becomes pressed, for the left one.
     Down,
-    /// The left button was released: over the pressed node, its `on_click` runs.
+    /// The button was released: over the pressed node, its `on_click` runs (`on_right_click` or `on_middle_click` for
+    /// the other buttons, ADR 0109).
     Up,
     /// The pointer left the surface: nothing is hovered or pressed.
     Leave,
+}
+
+/// The button of a press or a release (ADR 0109). A `Move` or a `Leave` has none; it is the left button.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Button {
+    #[default]
+    Left,
+    Right,
+    Middle,
+}
+
+impl Button {
+    /// The name of the button in a request and in the answer of the inspector: `left`, `right` or `middle`.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Button::Left => "left",
+            Button::Right => "right",
+            Button::Middle => "middle",
+        }
+    }
 }
 
 /// What a paste of the clipboard gives (ADR 0101, #255, point 10): the text now, or `Later` the number under which the
@@ -117,7 +138,7 @@ pub enum BackendEvent {
     Outputs(BTreeMap<String, niri_ipc::Output>),
     /// The pointer did `action` at (x, y), in logical pixels of the surface (SPEC 11.4). `x` and `y` are not used by
     /// `Leave`. The shell feeds it into the same session entry points as a `pointer` request.
-    Pointer { surface: SurfaceId, action: PointerAction, x: f32, y: f32 },
+    Pointer { surface: SurfaceId, action: PointerAction, button: Button, x: f32, y: f32 },
     /// The wheel or the touchpad scrolled at (x, y) on `surface`, by (dx, dy) in logical pixels, positive towards the end
     /// (ADR 0100, point 6). The shell feeds it into the same session entry point as the `scroll` request.
     Scroll { surface: SurfaceId, x: f32, y: f32, dx: f32, dy: f32 },
