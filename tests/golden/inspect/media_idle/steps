@@ -1,0 +1,3 @@
+# The first frame is drawn in the first ten seconds of fake time; after it nothing moves, so `wait` answers at once.
+advance 10s
+idle: inspect --socket {socket} --json wait timeout=200

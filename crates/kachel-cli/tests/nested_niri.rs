@@ -19,6 +19,7 @@ use std::time::{Duration, Instant};
 mod common;
 
 use common::item::offer_at;
+use common::player::{Player, State};
 use common::wayland::{
     pixel, read_ppm, surfaces, try_surfaces, wait_for, Process, Toplevels, VirtualPointer, BTN_LEFT, BTN_MIDDLE,
     BTN_RIGHT, KACHEL, TIMEOUT,
@@ -1460,4 +1461,41 @@ fn a_menu_gets_the_keys_on_a_nested_niri() {
     drop(bar);
     drop(setup);
     remove_test_dir(&base);
+}
+
+/// The media of the sample bar on the nested niri (ADR 0104, #273): a player that the test offers on the setup's bus
+/// shows its button with its title; a click opens its card, whose toggle reaches the player; and the button and the
+/// card go when the player's connection ends.
+#[test]
+fn the_sample_bar_shows_media_on_a_nested_niri() {
+    if !tools_present() {
+        return;
+    }
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let base = test_dir("media");
+    let setup = NestedNiri::start(&base);
+    let output = the_output(&setup);
+    let app = base.join("app");
+    fs::create_dir_all(&app).expect("the directory of the app is created");
+    let (socket, _bar) = run_bar(&setup, &app, &output);
+
+    // The player is offered on the bus of the setup, and the bar lists it: its button shows its title.
+    let address = setup.var("DBUS_SESSION_BUS_ADDRESS").to_string();
+    let player = Player::offer(&address, "alpha", State::playing("Alpha Player"));
+    wait_for("the bar to show the media button", || find_id(&surfaces(&socket), "media-button").is_some());
+    let tree = surfaces(&socket);
+    let name = find_id(&tree, "media-name").expect("the title is shown");
+    assert_eq!(name["props"]["text"], "Song");
+
+    // A click on the button opens the card; its toggle sends `PlayPause` to the player.
+    let mut pointer = VirtualPointer::connect(&setup.runtime_dir(), setup.var("WAYLAND_DISPLAY"));
+    press_button_at(&mut pointer, &socket, "media-button", BTN_LEFT);
+    wait_for("the card of the player", || find_id(&surfaces(&socket), "media-toggle").is_some());
+    click_menu_node(&mut pointer, &socket, "media-toggle");
+    wait_for("the toggle to reach the player", || player.recorded().iter().any(|c| c == "PlayPause"));
+
+    // The player's connection ends: the button and the card go with it.
+    drop(player);
+    wait_for("the media to go from the bar", || find_id(&surfaces(&socket), "media-button").is_none());
+    assert!(find_id(&surfaces(&socket), "media-card").is_none(), "the card goes with the player");
 }

@@ -1,0 +1,20 @@
+import "std/option"
+import "kachel/shell"
+import "kachel/media"
+
+-- The position of a player as text: its place in ms, or none.
+fn pos_text(id: string): string
+  match media.position(id)
+    Some(d) => "{float(d)}"
+    None => "none"
+  end
+end
+
+pub fn main()
+  -- The bar reads both positions: alpha plays and ticks on the grid of 500 ms, beta is paused and stands.
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 30px}, Column {
+    Text { id = "alpha", text = pos_text("org.mpris.MediaPlayer2.alpha") },
+    Text { id = "beta", text = pos_text("org.mpris.MediaPlayer2.beta") },
+    Text { id = "gamma", text = pos_text("org.mpris.MediaPlayer2.gamma") } })
+  media.start()
+end

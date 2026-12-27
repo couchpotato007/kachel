@@ -1,0 +1,43 @@
+# The sample bar's media (#273) on a fake bus and two outputs. Alpha plays from the start: 30 s of a track of 3 min 20 s,
+# with a title too long for the bar. Beta is paused and starts at 1 s; it has no title and no position, so its card shows
+# its name and no time. Beta stops at 3 s, and alpha stops at 4 s. The clock moves only by `clock.advance`.
+start: inspect --socket {socket} --json tree surface=bar-DP-1
+a1: inspect --socket {socket} clock.advance by=1000
+t1: inspect --socket {socket} --json tree surface=bar-DP-1
+# The middle click toggles the current player, alpha, which plays: PlayPause. It comes before the card opens: a press
+# outside a card closes it.
+mid_down: inspect --socket {socket} pointer surface=bar-DP-1 node=#media-button button=middle action=down
+mid_up: inspect --socket {socket} pointer surface=bar-DP-1 node=#media-button button=middle action=up
+a2: inspect --socket {socket} clock.advance by=300
+log1: inspect --socket {socket} --json fake.log service=dbus
+# A click on the button opens the card below it. It fades in: its opacity is 0 at the first frame, and 1 after 100 ms.
+open: inspect --socket {socket} click surface=bar-DP-1 node=#media-button
+fade_start: inspect --socket {socket} --json tree surface=popup-1
+a3: inspect --socket {socket} clock.advance by=300
+card: inspect --socket {socket} --json tree surface=popup-1
+# The progress line (x 12 to 268, y 78 to 90 of the card, so y 84 is its middle): the press at 64 px of the line, the
+# pointer moved to 192 px. The time shows the place under the pointer while it is held; the release seeks once, to 150 s.
+drag_down: inspect --socket {socket} pointer surface=popup-1 x=76 y=84 action=down
+drag_move: inspect --socket {socket} pointer surface=popup-1 x=204 y=84 action=move
+during: inspect --socket {socket} --json tree surface=popup-1
+drag_up: inspect --socket {socket} pointer surface=popup-1 x=204 y=84 action=up
+log2: inspect --socket {socket} --json fake.log service=dbus
+# The row of beta in the card: the card shows beta, while it is listed. The button keeps the current player, alpha.
+pick: inspect --socket {socket} click surface=popup-1 node=#media-other-org-mpris-MediaPlayer2-beta
+a4: inspect --socket {socket} clock.advance by=300
+card_beta: inspect --socket {socket} --json tree surface=popup-2
+bar_beta: inspect --socket {socket} --json tree surface=bar-DP-1
+# Beta stops at 3 s: the card shows the current player again, alpha.
+a5: inspect --socket {socket} clock.advance by=1500
+card_after: inspect --socket {socket} --json tree surface=popup-3
+# Escape closes the card. A card that opens again starts from the current player: the row of beta was forgotten.
+# The card is `popup-3` while beta is gone (its height changes with the row), and the whole tree is read after it.
+esc: inspect --socket {socket} key surface=popup-3 key=Escape
+a6: inspect --socket {socket} clock.advance by=300
+card_closed: inspect --socket {socket} --json tree
+reopen: inspect --socket {socket} click surface=bar-DP-1 node=#media-button
+a7: inspect --socket {socket} clock.advance by=200
+card_again: inspect --socket {socket} --json tree surface=popup-4
+# Alpha stops at 4 s: no player is left, so the media is gone from the bar.
+a8: inspect --socket {socket} clock.advance by=300
+gone: inspect --socket {socket} --json tree surface=bar-DP-1

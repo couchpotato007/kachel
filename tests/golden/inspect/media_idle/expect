@@ -1,0 +1,2 @@
+# A playing player that nothing reads keeps no timer: the wait is answered at once, with no fake time.
+step:idle . waited = 0

@@ -269,7 +269,12 @@ tooltip; golden `inspect/bar_tray`; `fake.log match=TEXT`; nested niri `the_samp
 #272 built (the menus of the tray: `kachel/tray` reads `com.canonical.dbusmenu` (ADR 0105, "Built (#272)"), `icons.png`
 makes a picture of a PNG file, the sample bar draws the menus in `examples/bar/menu.kl` (ADR 0105, Part C);
 guide `tray`, "The sample bar"; golden `inspect/bar_tray_menu`; nested niri `a_tray_menu_is_used_on_a_nested_niri`).
-Next: #273 (media).
+#273 built (the media players: `kachel/media` lists the MPRIS players with their tracks, places and actions, ADR 0104
+"Built (#273)", guide `media`; `examples/bar/media.kl` in the sample bar with the card, a progress line that is dragged
+to seek, and drawn symbols; golden `run/media_players`, `inspect/media_position`, `inspect/media_idle`,
+`inspect/bar_media`; `tests/media.rs`; nested niri `the_sample_bar_shows_media_on_a_nested_niri`). A plain click on the
+progress line seeks nowhere: a gap for #275.
+Next: #274 (covers).
 
 ## M1 and M2 done
 M2 "First bar" (spec issue #16, tickets #17–#32) is done and merged into `main` (PR #33, integration branch `m2-first-bar`;

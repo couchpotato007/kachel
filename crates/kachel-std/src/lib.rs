@@ -469,6 +469,7 @@ pub const PACKAGES: &[StdPackage] = &[
             ("menu.kl", include_str!("../kachel/tray/menu.kl")),
         ],
     },
+    StdPackage { path: "kachel/media", files: &[("media.kl", include_str!("../kachel/media/media.kl"))] },
     StdPackage { path: "kachel/markup", files: &[("markup.kl", include_str!("../kachel/markup/markup.kl"))] },
     StdPackage { path: PALETTE_PATH, files: &[("palette.kl", include_str!("../kachel/palette/palette.kl"))] },
 ];

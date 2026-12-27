@@ -24,3 +24,30 @@ by a web address, and Kachel cannot load anything from the web.
 
 ## Alternatives
 - Local covers only: no network in the runtime, but no cover for Spotify.
+
+## Built (#273)
+- **Decided** (Claude, for review): `kachel/media` in `crates/kachel-std/kachel/media/media.kl` (no Rust in the
+  runtime): `Playback`, `Player`, `start`, `players`, `current`, `position`, `toggle`, `next`, `previous`, `seek`. A
+  player is a bus name `org.mpris.MediaPlayer2.*` except `playerctld`; a name whose first read fails is not listed until
+  its next signal; at most 32 are listed.
+- **Decided**: the position is `Position` plus the time since its read times `Rate` while the player plays, on the grid
+  of `time.now(500ms)`, kept within 0 and the length and never below the position read. An action (`seek`) counts the
+  time with `time.current()`. A paused or stopped player reads no clock. A `Seeked` without an integer is ignored.
+- **Decided**: the current player follows the order of point 1 by tick numbers. The bar's button shows it; the card
+  shows the row that was chosen while it is open, and forgets the choice when it closes.
+- **Decided**: the bar draws its symbols as shaders (play, pause, next, previous), not as text. A title is cut by `Text`
+  itself (`computed.ellipsis`), at 200 px in the bar and at the card's width. A track without a title shows the name of
+  its player; without a position there is no time line and no progress line.
+- **Decided**: the progress line is dragged with `on_drag` (the press place `x` and `dx`): the line and the time show
+  the place under the pointer, and the release calls `seek` once. A seek on a track without a usable id (none, `/`, or a text that is no path)
+  is a `Seek` by the difference to the place.
+- **Found** (the fake D-Bus): a method has one answer for all its arguments, so `GetNameOwner` cannot answer per name,
+  and `GetAll` cannot change with a `set`. The package follows each player by its bus name and reads no owner; playback
+  changes are tested on a private bus with zbus.
+- **Gap for #275**: a plain click on the progress line seeks nowhere: `on_click` gives no place of the press, so a click
+  without a drag does nothing. A press outside the card closes it, the middle click on the button included.
+- **Tests**: golden `run/media_players` (metadata, marks, current, actions), `inspect/media_position` (the place moves
+  while read, stands when paused, a read between two grid ticks), `inspect/media_idle`, `inspect/bar_media` (button,
+  card, rows, fade, drag and SetPosition, Escape, the reset of the choice, the player leaving);
+  `crates/kachel-cli/tests/media.rs` (twelve tests on a private bus); nested niri
+  `the_sample_bar_shows_media_on_a_nested_niri`.
