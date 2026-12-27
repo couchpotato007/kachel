@@ -243,5 +243,7 @@ component Bar({output})
       ThemeButton { id = "theme-dark", label = if theme.dark then "Dark" else "Light" end, on_press = theme.toggle_dark },
       Clock {},
     },
+    -- The toasts of the notifications, on the focused output only (#269); none without a notification.
+    if open_on(output) then Toasts { output = output } end,
   }
 end

@@ -52,7 +52,7 @@ step:log . surfaces.popup-1 = absent
 step:h_10 . dragged = {"node": "0/0", "phase": "DragStart"}
 step:h_25 . dragged = {"node": "0/0", "phase": "DragMove"}
 step:h_up . dragged = {"node": "0/0", "phase": "DragEnd"}
-step:log . surfaces.panel-3.position = {"x": 1785, "y": 1005}
+step:log . surfaces.panel-1.position = {"x": 1785, "y": 1005}
 
 # The log of all the handlers, in their order: each call once, with its phase, its way and its press place.
 step:log . surfaces.bar-HEADLESS-1.root.state.log = " a DragStart 4px,0px 50px,30px a DragMove 20px,0px 50px,30px a DragEnd 20px,0px 50px,30px click-b c DragStart 50px,0px 50px,30px c DragEnd 50px,0px 50px,30px click-d outer DragStart 0px,10px 40px,30px outer DragEnd 0px,10px 40px,30px inner DragStart 0px,10px 40px,30px inner DragEnd 0px,10px 40px,30px e DragStart 0px,30px 50px,30px e DragMove 0px,-290px 50px,30px e DragCancel 0px,-290px 50px,30px f DragStart 20px,0px 50px,30px g DragStart 10px,0px h DragStart 10px,0px h DragMove 25px,0px h DragEnd 25px,0px"

@@ -71,6 +71,9 @@ The list of toasts is the program's own drawing: `shown()` gives the notificatio
 `n.id` keeps the toast of a notification when another one comes or goes. A program may replace a notification under the
 same id: the toast is a component, so it stays and shows the new title and picture.
 
+The sample bar shows its toasts on the focused output, in a panel: `examples/bar/toasts.kl` (#269) has the layout, at most five
+toasts with the critical ones first, and the text cut to the picture beside it.
+
 ## Actions, the default and the activation token
 
 A notification's actions are in `n.actions`, each with the `name` the program sends and the `label` of its button. The

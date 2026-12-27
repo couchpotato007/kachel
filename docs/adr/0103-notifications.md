@@ -74,3 +74,31 @@ protocol that every shell would write again.
   whose time passes during the reload is not proven on the real bus (no test can hold the reload that long), and no golden
   covers it either. The reasons of the signals (1, 2, 3) are read from the fake log, not from `notify-send`, which
   shows only the action key and the end of its wait.
+
+## Built (#269)
+- **The toasts of the sample bar** are `examples/bar/toasts.kl`, a file of the bar's package (no import): `Toasts { output }` is a
+  `Panel` on the focused output, and the bar shows it only there and while a notification is shown (`open_on`). The panel takes no
+  room in the bar and cuts nothing: its surface is the cards with a margin for the shadows.
+- **Decisions, as built.** At most five toasts are on the panel (`most_toasts`); the critical ones come first, then the others in
+  the order `shown()` gives, and the rest are counted as "+N more" (`toasts-more`). A toast's height is computed from its content
+  (`toast_height`), so a leaving toast glides its height to nothing and the ones under it move up. A text is cut into at most three
+  lines of 46 characters, or of 38 beside a picture or icon (the text column is 266 px there), and the last line ends in "…"; a
+  line that is still too wide for its column is cut by the layout (`min_width = 0px`, `shrink = 1`, in a `Row` that takes the column's
+  width, ADR 0081). Hovering a toast holds its time (`state held`); the hold is released on leave, when the focus moves to another
+  output, and when the held toast is no longer among the five (`shell.on_change`).
+- **Headless panels move in place** (ADR 0073, *Changed in #269*): a toast that changes the height of the panel keeps the panel's
+  name, so `panel-N` changes only when the panel really closes (the last toast gone, or the focus on another output).
+- **Tests.** The golden `tests/golden/inspect/bar_toasts` (both backends; the fake D-Bus `dbus.json`, the fake clock, the focus on
+  HDMI-A-1 and back): appearing, the five at most, the hold, the leave, the close reasons and the order of the fake log (the token before
+  the action). The unit tests of the package (`kachel test examples/bar`) cover the lines, the height and the order of `visible`.
+  The existing bar goldens run with an empty fake D-Bus (`tests/golden/inspect/bar_no_notifications.json`), so the warning of the
+  missing bus is not printed there. `kachel-ui` has a test for the in-place resize (`a_panel_that_grows_keeps_its_name_and_its_hover`).
+- **Seen in the record strips** (`kachel inspect record`, 8 frames over 400 ms, on the golden's timeline): a new toast slides in from
+  the right and fades in over about 224 ms, with nothing overlapping. When a toast with another one below leaves (here `Six`, closed
+  by its sender), the card below moves up with the shrinking box, in the same 200 ms. The box of the leaving toast shrinks, its
+  card keeps its height and fades, so the card below covers the lower part of it on the way; a clip would avoid this and would
+  cut the shadows, so it stays. The last toast to leave
+  fades out with its panel (opacity 1 to 0.02 in 176 ms) and nothing moves.
+- **Not done or open.** The button labels have `min_width = 0px, shrink = 1` but sit in a box of their natural width, so a label that is
+  too wide is not cut (the buttons are short; a cut needs a width on the button). The text lines are cut to the column by the layout, not
+  by the count of characters: a wide script can still use more pixels in 38 characters than a narrow one.

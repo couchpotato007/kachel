@@ -325,11 +325,13 @@ impl SurfaceBackend for Headless {
     }
 
     fn resize(&mut self, id: SurfaceId, desc: &SurfaceDesc) -> bool {
-        // Popups and panels are opened again, as before; a bar or a background follows its output, and a window stays open.
-        if desc.is_bar() {
+        // A bar, a background or a panel is moved in place, as on Wayland (#269), so its name and its hover stay; a window
+        // stays open. Popups are opened again, as before.
+        let in_place = desc.is_bar() || desc.panel.is_some();
+        if in_place {
             self.sizes.insert(id, (desc.width, desc.height));
         }
-        desc.is_bar() || desc.window.is_some()
+        in_place || desc.window.is_some()
     }
 
     fn resize_window(&mut self, id: SurfaceId, size: (f32, f32)) -> bool {

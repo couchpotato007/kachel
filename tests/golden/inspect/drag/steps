@@ -50,10 +50,10 @@ g_down: inspect --socket {socket} pointer surface=popup-1 action=down
 g_10: inspect --socket {socket} pointer surface=popup-1 x=30 y=20 action=move
 g_close: advance 100ms
 g_up: inspect --socket {socket} pointer surface=bar-HEADLESS-1 x=40 y=390 action=up
-# The panel: its margin follows its drag, so it moves (headless it is opened again, with a new name), and the drag goes on.
+# The panel: its margin follows its drag, so it moves in place (headless too, with its name, as on Wayland; #269), and the drag goes on.
 h_move: inspect --socket {socket} pointer surface=panel-1 x=20 y=20 action=move
 h_down: inspect --socket {socket} pointer surface=panel-1 action=down
 h_10: inspect --socket {socket} pointer surface=panel-1 x=30 y=20 action=move
-h_25: inspect --socket {socket} pointer surface=panel-2 x=45 y=20 action=move
-h_up: inspect --socket {socket} pointer surface=panel-3 x=45 y=20 action=up
+h_25: inspect --socket {socket} pointer surface=panel-1 x=45 y=20 action=move
+h_up: inspect --socket {socket} pointer surface=panel-1 x=45 y=20 action=up
 log: inspect --socket {socket} --json tree

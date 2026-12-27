@@ -48,7 +48,7 @@ step:c_out #panel_c painted.y = -6.2045
 step:c_end #panel_c . = absent
 
 # Width spring (Bouncy): a change of the size is a spring run from 40 px, at progress 0.2 at 100 ms (the value of the
-# old snapshot `spring_width`), and it settles at 200 px. The panel's surface is a new one: `panel-4` (no change of id).
+# old snapshot `spring_width`), and it settles at 200 px. The panel keeps its surface `panel-1` in place (#269).
 step:d_100 #panel_d animations[0].kind = "spring"
 step:d_100 #panel_d animations[0].from = "40px"
 step:d_100 #panel_d animations[0].to = "200px"

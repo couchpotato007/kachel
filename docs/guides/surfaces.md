@@ -391,8 +391,8 @@ and removing it closes it. A `Panel` takes no room in its parent's flow, like a 
 - Headless the panel is placed by the rules of `position` and `margin` in the part of its output that the bars leave free
   (a bar's height at its edge, and the zone of a panel at a centred edge or side, ADR 0073 "Changed in #181"); on Wayland
   the compositor places the layer surface with the same anchors and the same free area. A changed position, size,
-  margin, zone or keyboard mode moves the panel in place on Wayland and is drawn again headless (its surface is closed
-  and opened again there).
+  margin, zone or keyboard mode moves the panel in place on Wayland, and headless too: it keeps its surface name, its hover
+  and its drag (#269).
 - Keyboard: the mode is set on the layer surface. Keys reach a panel on Wayland once the keyboard focus is delivered (#116);
   headless, `kachel inspect key` sends them as for a bar. On Wayland the keyboard enter and leave tell the shell which
   surface has the focus (#125), which is how `on_dismiss` sees a focus loss.

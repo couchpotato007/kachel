@@ -13,12 +13,12 @@ step:panel_colour . surfaces.panel-1.size.h = 61
 step:panel_colour . surfaces.panel-1.size.w = 200
 
 # More content and padding: the layout runs again and the panel is taller (93 px, the measured height of its rows;
-# the text rows are laid out, the height is not derived here). The panel is a new surface, `panel-2`.
-step:panel_long . surfaces.panel-2.layout = "full"
-step:panel_long . surfaces.panel-2.size.h = 93
-step:panel_long . surfaces.panel-2.size.w = 200
+# the text rows are laid out, the height is not derived here). The panel keeps its surface `panel-1` (#269).
+step:panel_long . surfaces.panel-1.layout = "full"
+step:panel_long . surfaces.panel-1.size.h = 93
+step:panel_long . surfaces.panel-1.size.w = 200
 
-# The explicit width changes: `full` again, and the panel is 300 px wide under its new surface name `panel-3`.
-step:panel_wide . surfaces.panel-3.layout = "full"
-step:panel_wide . surfaces.panel-3.size.w = 300
-step:panel_wide . surfaces.panel-3.size.h = 93
+# The explicit width changes: `full` again, and the panel is 300 px wide under the same surface name `panel-1`.
+step:panel_wide . surfaces.panel-1.layout = "full"
+step:panel_wide . surfaces.panel-1.size.w = 300
+step:panel_wide . surfaces.panel-1.size.h = 93

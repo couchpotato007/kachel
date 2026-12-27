@@ -1,0 +1,185 @@
+# The toasts (#269, examples/bar/toasts.kl). A toast is 340 px wide: its card (12 px of padding) is 24 + the rows of its text
+# (14 px app name, 18 px title, 16 px a line, 10 px progress, 30 px buttons) high, and the space under it is 8 px. The panel
+# has 8 px above and at the right, 24 px at the left and below. The toasts panel keeps its surface name `panel-1` while it is
+# shown (#269); a new name comes only after it closed (the last toast gone, or the focus on another output).
+
+step:start . surfaces.panel-1 = absent
+step:start . surfaces.bar-DP-1.root.children[0].children[2] = absent
+step:start . surfaces.bar-HDMI-A-1.root.children[0].children[2] = absent
+
+# 1000 ms: mail (1). The panel is on DP-1 (the focused output), 372 x 112 (8 + 80 + 24 in height), and not on HDMI-A-1.
+step:t1 . surfaces.panel-1.parent = "bar-DP-1"
+step:t1 . surfaces.panel-1.size = {"w": 372, "h": 112}
+step:t1 . surfaces.bar-HDMI-A-1.root.children[0].children[2] = absent
+step:t1_panel #toast-1 bounds.w = 340
+step:t1_panel #toast-1 bounds.h = 80
+step:t1_panel #toast-title-1 props.text = "Hello"
+step:t1_panel #toast-app-1 props.text = "mail"
+step:t1_panel #toast-picture-1 . = absent
+step:t1_panel #toast-edge-1 . = absent
+
+# 1500 ms: critical (2) with a long text, a progress of 50 and three actions; 1600 ms: a picture (3). Both are on the panel.
+# Boxes: 1 80 px, 2 152 px (24 + 14 + 18 + 48 + 10 + 30 + 8), 3 80 px (the picture of 40 px is beside the text).
+step:t2 . surfaces.panel-1.size = {"w": 372, "h": 344}
+step:t2_panel #toast-2 bounds.h = 152
+step:t2_panel #toast-3 bounds.h = 80
+step:t2_panel #toast-3 bounds.y = 240
+step:t2_panel #toast-2 bounds.y = 88
+step:t2_panel #toast-edge-2 bounds.w = 3
+step:t2_panel #toast-edge-2 bounds.h = 144
+step:t2_panel #toast-edge-2 props.paint[0].Fill = "#f38ba8ff"
+step:t2_panel #toast-app-2 props.text = "backup"
+step:t2_panel #toast-title-2 props.text = "Disk full"
+step:t2_panel #toast-text-2-0 props.text = "word1 word2 word3 word4 word5 word6 word7"
+step:t2_panel #toast-text-2-1 props.text = "word8 word9 word1 word2 word3 word4 word5"
+step:t2_panel #toast-text-2-2 props.text = "word6 word7 word8 word9 word1 word2 word3…"
+step:t2_panel #toast-text-2-3 . = absent
+step:t2_panel #toast-progress-2 bounds.w = 316
+step:t2_panel #toast-progress-fill-2 bounds.w = 158
+step:t2_panel #toast-action-2-retry bounds.h = 22
+step:t2_panel #toast-action-2-ignore bounds.h = 22
+step:t2_panel #toast-action-2-default . = absent
+step:t2_panel #toast-picture-2 . = absent
+step:t2_panel #toast-picture-3 bounds.w = 40
+step:t2_panel #toast-picture-3 bounds.h = 40
+
+# 3000 ms: 3 is replaced under its id: the new text shows, its node stays (opacity 1 at once), and the picture is gone with the old call.
+step:t3_panel #toast-title-3 props.text = "Photo again"
+step:t3_panel #toast-text-3-0 props.text = "New text"
+step:t3_panel #toast-3 computed.opacity = 1.0
+step:t3_panel #toast-picture-3 . = absent
+step:t3_panel #toast-3 bounds.h = 80
+
+# 3400 ms: 4 and 5; 3500 ms: 6 (stays) and 7 (waits, 2 s). Seven are shown: the five on the panel are 1 to 5 (2 is critical), and
+# "+2 more" is under them. The panel is 8 + (80 + 152 + 80 + 80 + 80) + 18 + 24 = 522 high.
+step:t4 . surfaces.panel-1.size = {"w": 372, "h": 522}
+step:t4_panel #toast-5 bounds.h = 80
+step:t4_panel #toast-6 . = absent
+step:t4_panel #toast-7 . = absent
+step:t4_panel #toasts-more props.text = "+2 more"
+
+# The pointer is on toast 1 at 4000 ms: it holds the time (5 s, expiring at 6000 ms).
+step:hover1_state . state.held = 1
+
+# 5600 ms: 7 has expired while it waited, and the line says "+1 more".
+step:t6_panel #toasts-more props.text = "+1 more"
+
+# 6100 ms: 1 is past its 5 s, but the pointer has been on it since 4000 ms: it is held and stays.
+step:t7_panel #toast-1 bounds.h = 80
+
+# 8300 ms: 3 expired at 8000 ms and is gone (its exit glide is 200 ms). Five are shown: 1, 2, 4, 5 and 6, so the panel is
+# 8 + (80 + 152 + 80 + 80 + 80) + 24 = 504 high and has no "more" line.
+step:t8 . surfaces.panel-1.size = {"w": 372, "h": 504}
+step:t8_panel #toast-3 . = absent
+step:t8_panel #toast-1 bounds.h = 80
+step:t8_panel #toasts-more . = absent
+
+# The pointer left at 8300 ms: 1 gets its time back, the two seconds that were left (until 10300 ms).
+step:leave1_state . state.held = null
+step:t9_panel #toast-1 bounds.h = 80
+
+# 10700 ms: 1 has gone (10300 ms and its glide). 8 came in at 10500 ms with 5 s: it is the fifth, at 400 px in the panel.
+step:t10_panel #toast-1 . = absent
+step:t10_panel #toast-8 bounds.h = 80
+step:t10_panel #toast-8 bounds.y = 400
+step:t10 . surfaces.panel-1.size = {"w": 372, "h": 504}
+
+# The pointer is on 8: it holds its time, 4800 ms left at 10800 ms.
+step:hover8_state . state.held = 8
+
+# The focus is on HDMI-A-1 at 10800 ms: the panel on DP-1 is gone, the one on HDMI-A-1 has 2, 4, 5 and 8 (6 is closed by its
+# sender at 11000 ms). The hovered 8 was not told that the pointer left: the change of focus gives its time back (until 15600).
+step:t12 . surfaces.panel-2.parent = "bar-HDMI-A-1"
+step:t12 . surfaces.bar-DP-1.root.children[0].children[2] = absent
+step:t12_panel #toast-8 bounds.h = 80
+step:t12_panel #toast-6 . = absent
+step:t12_state . state.held = null
+
+step:t13 . surfaces.bar-HDMI-A-1.root.children[0].children[2] = absent
+step:t13 . surfaces.panel-3.parent = "bar-DP-1"
+step:t13_panel #toast-8 bounds.h = 80
+
+# 4 is dismissed by its close mark at 11700 ms.
+step:t14_panel #toast-4 . = absent
+
+# 9 (12100 ms) and 10 (12200 ms) came in: the panel has 2, 5, 8, 9 and 10. 9 has a button, so it is 110 px high, at 320.
+step:t15_panel #toast-9 bounds.h = 110
+step:t15_panel #toast-9 bounds.y = 320
+step:t15_panel #toast-10 bounds.h = 110
+step:t15_panel #toast-action-9-reply bounds.h = 22
+step:t15_panel #toast-action-9-default . = absent
+step:t15_panel #toasts-more . = absent
+
+# The body of 9 (no button) runs its default action: 9 is closed and 10 moves up to 320.
+step:t16_panel #toast-9 . = absent
+step:t16_panel #toast-10 bounds.y = 320
+
+# The button `reply` of 10, not the body: only its action runs (the next line is checked in the log).
+step:t17_panel #toast-10 . = absent
+step:t17_panel #toast-11 bounds.h = 80
+step:t17_panel #toast-11 bounds.y = 320
+
+# The body of 11 (no default action) closes it.
+step:t18_panel #toast-11 . = absent
+step:t18_panel #toast-2 bounds.h = 152
+
+# The theme is light: 300 ms after the change the title of 2 is Latte's text (the colour of the bar's theme).
+step:theme_300_tree #toast-title-2 computed.color = "#4c4f69ff"
+
+# Closing 2 (the critical one, at the top): 5 is at 160 px before, and the toast 2 leaves in a 200 ms glide of its height.
+step:before_close #toast-5 bounds.y = 160
+# 100 ms in, half of the height of 2 is gone (76 px of 152), so 5 is at 84: higher than before.
+step:mid_tree #toast-5 bounds.y = 84
+# At the end of the glide 5 is at the top, 8 px down.
+step:end_tree #toast-5 bounds.y = 8
+
+# 8 is the only one left: it expires at 15600 ms (held from 10700 ms, with 4800 ms left at the release).
+step:t20_state . state.held = null
+step:t20_panel #toast-8 bounds.h = 80
+# Its time is over at 15600 ms: it leaves the panel, and the panel closes with it (a fading opacity of 200 ms).
+step:t21 . surfaces.bar-DP-1.root.children[0].children[2] = absent
+# 30000 ms (20 s after the last leaving): a picture (12) with a long text, which stays. Beside a picture a line holds 38 characters (the text column is 266 px:
+# the picture of 40 px and its gap of 10 px beside the card's 12 px padding), and the third line ends in "…". Its toast is 112 px
+# high (24 + 14 + 18 + 3 * 16 + 8), and the panel is 8 + 112 + 24 = 144 px high.
+step:t23 . surfaces.panel-4.size = {"w": 372, "h": 144}
+step:t23_panel #toast-12 bounds.h = 112
+step:t23_panel #toast-picture-12 bounds.w = 40
+step:t23_panel #toast-text-12-0 props.text = "word1 word2 word3 word4 word5 word6"
+step:t23_panel #toast-text-12-1 props.text = "word7 word8 word9 word1 word2 word3"
+step:t23_panel #toast-text-12-2 props.text = "word4 word5 word6 word7 word8 word9…"
+step:t23_panel #toast-text-12-0 bounds.x = 86
+step:t23_panel #toast-text-12-2 bounds.w = 266
+step:t23_panel #toast-text-12-2 computed.ellipsis = true
+
+
+# The fake log of the service, in order. 9 (its body, the default action): the token before the action, then it is closed.
+step:log . [19].DbusEmit.name = "ActivationToken"
+step:log . [19].DbusEmit.args[0].UInt32 = 9
+step:log . [20].DbusEmit.name = "ActionInvoked"
+step:log . [20].DbusEmit.args[1].Str = "default"
+step:log . [21].DbusEmit.name = "NotificationClosed"
+step:log . [21].DbusEmit.args[1].UInt32 = 2
+# 10 (the button `reply`): the token, then only `reply`; the default action of the toast does not follow it.
+step:log . [22].DbusEmit.name = "ActivationToken"
+step:log . [23].DbusEmit.name = "ActionInvoked"
+step:log . [23].DbusEmit.args[1].Str = "reply"
+step:log . [24].DbusEmit.name = "NotificationClosed"
+# 11 (its body, no default action): dismissed with no action (reason 2).
+step:log . [26].DbusEmit.name = "NotificationClosed"
+step:log . [26].DbusEmit.args[0].UInt32 = 11
+step:log . [26].DbusEmit.args[1].UInt32 = 2
+# The close reasons: 4 by its close mark (2), 6 by its sender (3), 7 while it waited and 8 at its time (1).
+step:log . [16].DbusEmit.args[0].UInt32 = 4
+step:log . [16].DbusEmit.args[1].UInt32 = 2
+step:log . [14].DbusEmit.args[0].UInt32 = 6
+step:log . [14].DbusEmit.args[1].UInt32 = 3
+step:log . [15].DbusReply.method = "CloseNotification"
+step:log . [10].DbusEmit.args[0].UInt32 = 7
+step:log . [10].DbusEmit.args[1].UInt32 = 1
+step:log . [29].DbusEmit.args[0].UInt32 = 8
+step:log . [29].DbusEmit.args[1].UInt32 = 1
+# The compositor got two focus requests (HDMI-A-1, then DP-1) and two activation tokens, one for each action.
+step:tokens . [0].FocusWorkspace.reference.Id = 3
+step:tokens . [1].FocusWorkspace.reference.Id = 1
+step:tokens . [2].ActivationToken.token = "headless-token"
+step:tokens . [3].ActivationToken.token = "headless-token"
