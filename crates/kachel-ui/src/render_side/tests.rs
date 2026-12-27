@@ -6437,3 +6437,73 @@ fn a_hot_reload_between_request_and_answer_calls_no_old_callback() {
         },
     );
 }
+
+/// A bar with two buttons: the first opens a panel, the second makes the panel taller. The panel's child takes the hover
+/// and writes it into a state that its text shows (#269).
+const GROWING_PANEL_PROGRAM: &str = r#"import "kachel/shell"
+import "kachel/palette" as p
+
+component Bar({output})
+  state open = false
+  state big = false
+  state entered = false
+  Row { padding = 4px,
+    Text { id = "toggle", text = "panel", on_click = fn() open = not open end },
+    Text { id = "grow", text = "grow", on_click = fn() big = true end },
+    if open then
+      Panel { position = TopRight, width = 120px, height = if big then 90px else 40px end, keyboard = Never,
+        Box { width = 120px, height = if big then 90px else 40px end, paint = [Fill(p.slate_700)],
+          on_hover = fn(inside) entered = inside end,
+          Text { text = if entered then "in" else "out" end, padding = 8px } } },
+    end,
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 30px}, Bar {output = o.name}) end)
+end
+"#;
+
+/// A press (a move, a press and a release) on `surface` at (`x`, `y`), then a frame.
+fn press_at(shell: &mut Shell<'_, '_, Headless>, surface: SurfaceId, x: f32, y: f32) {
+    for action in [PointerAction::Move, PointerAction::Down, PointerAction::Up] {
+        pointer_event(shell, surface, action, x, y);
+    }
+    shell.tree.settle();
+    shell.frame();
+}
+
+/// A panel whose content grows keeps its surface name and its surface, takes the new size, and still gets the pointer
+/// leave, so its `on_hover(false)` runs (#269, as on Wayland, where a surface is resized and not opened again).
+#[test]
+fn a_panel_that_grows_keeps_its_name_and_its_hover() {
+    with_source(GROWING_PANEL_PROGRAM, |shell| {
+        let bar = shell.render.open[0].id;
+        let (x, y) = button_centre(shell, 0);
+        press_at(shell, bar, x, y);
+        assert_eq!(shell.render.open.len(), 2, "the panel opened");
+        let (panel, name) = (shell.render.open[1].id, shell.render.open[1].name.clone());
+        assert_eq!(name, "panel-1");
+        run_motion(shell);
+        let (x, y) = button_centre(shell, 1);
+        press_at(shell, bar, x, y);
+        assert_eq!(shell.render.open.len(), 2, "the panel is still open");
+        assert_eq!(shell.render.open[1].id, panel, "the panel is resized, not opened again");
+        assert_eq!(shell.render.open[1].name, "panel-1", "the panel keeps its name");
+        assert_eq!((shell.render.open[1].desc.width, shell.render.open[1].desc.height), (120.0, 90.0));
+        pointer_event(shell, panel, PointerAction::Move, 20.0, 10.0);
+        shell.tree.settle();
+        shell.frame();
+        assert!(
+            texts(shell.render.open[1].view.root().expect("a frame")).contains(&"in".to_string()),
+            "the hover reaches it"
+        );
+        pointer_event(shell, panel, PointerAction::Leave, 0.0, 0.0);
+        shell.tree.settle();
+        shell.frame();
+        assert!(
+            texts(shell.render.open[1].view.root().expect("a frame")).contains(&"out".to_string()),
+            "the leave after the resize runs on_hover(false)"
+        );
+    });
+}

@@ -63,8 +63,10 @@ opens it lives in the clock's component. A panel therefore has to be an element 
 10. **Changes.** A changed panel (its position, size, margin, zone, or keyboard mode) is moved in place on Wayland: the
     backend trait gets `SurfaceBackend::resize(id, desc) -> bool`. Wayland applies the layer-shell requests and commits; the
     compositor's configure brings the size, and the panel is drawn again then. Its popups are closed with it and opened again
-    at its new origin. Headless returns false, so the shell closes the panel and opens it again, as it does for a popup
+    at its new origin. Headless returned false, so the shell closed the panel and opened it again, as it does for a popup
     (ADR 0072). A bar is never resized: its output owns it.
+    *Changed in #269 (2026-12-27, decided by Claude, for review):* headless moves a panel in place too, so its name, hover and
+    drag stay as on Wayland. A popup is still opened again, as before.
 
 11. **Names and scene.** Each open panel is a surface of its parent named `panel-N` (counted from 1 per run, so the name is
     stable in a golden). The scene of a panel has `kind` `panel`, `parent`, `output`, `position` (the top left corner on its
