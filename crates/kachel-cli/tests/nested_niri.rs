@@ -717,6 +717,171 @@ fn the_sample_bar_shows_the_tray_on_a_nested_niri() {
     remove_test_dir(&base);
 }
 
+/// The menu of the test's item: four entries, the third a submenu of two (ADR 0105, #272).
+fn give_test_menu(item: &common::item::Item) {
+    item.give_menu(&[(1, Some("Open")), (2, None), (3, Some("More")), (4, Some("Quit"))], false);
+    item.give_submenu(3, &[(31, "Inner"), (32, "Second")]);
+}
+
+/// Whether a menu of the tray is on the bar's tree: a row of a menu is in one of the popups.
+fn menu_shown(socket: &Path) -> bool {
+    try_surfaces(socket).is_some_and(|tree| {
+        let mut ids = Vec::new();
+        ids_with(&tree, "menu-entry-", &mut ids);
+        !ids.is_empty()
+    })
+}
+
+/// Whether a submenu of the tray menu is shown: a level of a submenu is in one of the popups.
+fn submenu_shown(socket: &Path) -> bool {
+    try_surfaces(socket).is_some_and(|tree| {
+        let mut ids = Vec::new();
+        ids_with(&tree, "menu-level-", &mut ids);
+        !ids.is_empty()
+    })
+}
+
+/// The popup and the node `id` of a menu, when one of the popups has that node.
+fn menu_node<'j>(tree: &'j Json, id: &str) -> Option<(&'j Json, &'j Json)> {
+    tree.as_object()?.values().filter(|s| s["kind"] == "popup").find_map(|s| find_id(s, id).map(|n| (s, n)))
+}
+
+/// Whether the row `id` of a menu is selected: the fill of the row is not transparent.
+fn row_selected(socket: &Path, id: &str) -> bool {
+    try_surfaces(socket).is_some_and(|tree| {
+        menu_node(&tree, id).is_some_and(|(_, node)| node["props"]["paint"][0]["Fill"] != "#00000000")
+    })
+}
+
+/// A key of the keyboard, as `wtype` sends it to the focused surface of the nested niri.
+fn press_key(setup: &NestedNiri, key: &str) {
+    let out = setup.command("wtype").args(["-k", key]).output().expect("wtype runs");
+    assert!(out.status.success(), "wtype -k {key} works");
+}
+
+/// A press and a release of the left button at the centre of the row `id` of a menu. The bounds of a popup's nodes are
+/// in the popup's own surface; its `position` is in the output, as the bar's is (the inspector's `tree`).
+fn click_menu_node(pointer: &mut VirtualPointer, socket: &Path, id: &str) {
+    // A popup that has just opened has its nodes before niri has given it a size and they have bounds.
+    wait_for("the row of the menu to be laid out", || {
+        try_surfaces(socket).is_some_and(|tree| menu_node(&tree, id).is_some_and(|(_, n)| n["bounds"].is_object()))
+    });
+    let tree = surfaces(socket);
+    let (surface, node) = menu_node(&tree, id).expect("the row is on a menu");
+    let (px, py) = (surface["position"]["x"].as_f64(), surface["position"]["y"].as_f64());
+    let (px, py) = (px.expect("the popup has a position"), py.expect("the popup has a position"));
+    let b = &node["bounds"];
+    let at = px + b["x"].as_f64().expect("bounds") + b["w"].as_f64().expect("bounds") / 2.0;
+    let down = py + b["y"].as_f64().expect("bounds") + b["h"].as_f64().expect("bounds") / 2.0;
+    pointer.move_to(at as u32, down as u32, OUTPUT_SIZE);
+    sleep(Duration::from_millis(300));
+    pointer.press();
+    pointer.release();
+}
+
+/// The menu calls that the test's item got so far (`Event ID EVENT`, `AboutToShow ID`, `GetLayout`).
+fn menu_calls(item: &common::item::Item) -> Vec<String> {
+    item.menu.calls.lock().expect("the menu calls").clone()
+}
+
+/// The tray menu on the nested niri (ADR 0105, #272): a right click opens the menu of the test's item on the bar, and
+/// the keys move through it (Down selects, Right opens the submenu, which gets the keys, and Return chooses its entry:
+/// the item gets a token and the entry is clicked). Then a pointer click on an entry chooses it, a press on a window
+/// outside the menu closes it, and the item's connection ending while its menu is open takes the menu away.
+#[test]
+fn a_tray_menu_is_used_on_a_nested_niri() {
+    if !tools_present() {
+        return;
+    }
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let base = test_dir("tray-menu");
+    let setup = NestedNiri::start(&base);
+    let output = the_output(&setup);
+    let app = base.join("app");
+    fs::create_dir_all(&app).expect("the directory of the app is created");
+    let (socket, bar) = run_bar(&setup, &app, &output);
+
+    // The item is offered with its menu, and registered with the watcher of the bar.
+    let address = setup.var("DBUS_SESSION_BUS_ADDRESS").to_string();
+    let (client, item) = offer_at(&address, None, "Alpha");
+    give_test_menu(&item);
+    zbus::block_on(client.call_method(
+        Some("org.kde.StatusNotifierWatcher"),
+        "/StatusNotifierWatcher",
+        Some("org.kde.StatusNotifierWatcher"),
+        "RegisterStatusNotifierItem",
+        &("/StatusNotifierItem",),
+    ))
+    .expect("the bar answers the registration");
+    set_status(&client, &item, "Active");
+    wait_for("the button of the item", || tray_button(&surfaces(&socket)).is_some());
+    let button = tray_button(&surfaces(&socket)).expect("the button is shown");
+    let mut pointer = VirtualPointer::connect(&setup.runtime_dir(), setup.var("WAYLAND_DISPLAY"));
+    // The first motion of a pointer is not passed on until the bar has it: a motion to its corner comes first.
+    pointer.move_to(5, 5, OUTPUT_SIZE);
+    sleep(Duration::from_millis(300));
+
+    // The keys: Down selects the first entry, Down the submenu entry `More`, Right opens its submenu (whose first entry
+    // is selected, as the keys opened it), Down selects `Second`, and Return chooses it.
+    press_button_at(&mut pointer, &socket, &button, BTN_RIGHT);
+    wait_for("the menu", || menu_shown(&socket));
+    // The popup is in the tree before niri has it: a key right now would still go to the window.
+    sleep(Duration::from_millis(300));
+    press_key(&setup, "Down");
+    wait_for("the first entry is selected", || row_selected(&socket, "menu-entry-1"));
+    press_key(&setup, "Down");
+    wait_for("the submenu entry is selected", || row_selected(&socket, "menu-entry-3"));
+    press_key(&setup, "Right");
+    wait_for("the submenu", || submenu_shown(&socket));
+    sleep(Duration::from_millis(300));
+    wait_for("the first entry of the submenu is selected", || row_selected(&socket, "menu-entry-31"));
+    press_key(&setup, "Down");
+    wait_for("the second entry of the submenu is selected", || row_selected(&socket, "menu-entry-32"));
+    press_key(&setup, "Return");
+    wait_for("the choice of the second entry", || menu_calls(&item).iter().any(|c| c == "Event 32 clicked"));
+    wait_for("the menu to go after the choice", || !menu_shown(&socket));
+    assert!(
+        item_calls(&item).iter().any(|c| c.starts_with("Token ") && c.len() > "Token ".len()),
+        "the item got a token before the choice: {:?}",
+        item_calls(&item)
+    );
+
+    // A pointer choice: the menu opens again, and a click on `Open` chooses it.
+    press_button_at(&mut pointer, &socket, &button, BTN_RIGHT);
+    wait_for("the menu again", || menu_shown(&socket));
+    click_menu_node(&mut pointer, &socket, "menu-entry-1");
+    wait_for("the choice of the first entry", || menu_calls(&item).iter().any(|c| c == "Event 1 clicked"));
+    wait_for("the menu to go after the click", || !menu_shown(&socket));
+
+    // A press on a window outside the menu closes it: the window is opened first, the menu is open, and then the press.
+    let mut toplevels = Toplevels::connect(&setup.runtime_dir(), setup.var("WAYLAND_DISPLAY"));
+    toplevels.open("kachel.test.a");
+    wait_for("the window has the focus", || focused_app(&setup).as_deref() == Some("kachel.test.a"));
+    press_button_at(&mut pointer, &socket, &button, BTN_RIGHT);
+    wait_for("the menu before the press outside", || menu_shown(&socket));
+    sleep(Duration::from_millis(300));
+    pointer.move_to(600, 500, OUTPUT_SIZE);
+    sleep(Duration::from_millis(100));
+    pointer.press();
+    pointer.release();
+    wait_for("the press on the window closes the menu", || !menu_shown(&socket));
+    drop(toplevels);
+
+    // The item's connection ends while its menu is open: the menu goes with it. The first motion back to the bar after
+    // the window had the pointer is not passed on, as at the start, so the bar gets a motion to its corner first.
+    pointer.move_to(5, 5, OUTPUT_SIZE);
+    sleep(Duration::from_millis(300));
+    press_button_at(&mut pointer, &socket, &button, BTN_RIGHT);
+    wait_for("the menu before the connection ends", || menu_shown(&socket));
+    drop(client);
+    wait_for("the menu to go with the connection", || !menu_shown(&socket));
+
+    drop(pointer);
+    drop(bar);
+    drop(setup);
+    remove_test_dir(&base);
+}
+
 /// The calls that the test's item got so far.
 fn item_calls(item: &common::item::Item) -> Vec<String> {
     item.calls.lock().expect("the calls").clone()

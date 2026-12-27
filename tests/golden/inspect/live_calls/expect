@@ -55,3 +55,7 @@ step:wide_tree #mode props.text = "wide"
 step:wide_tree #tally props.text = "new 0"
 step:wide_tree #pad_count props.text = "new 0"
 step:wide_tree #call children[0].props.text = "face new"
+
+# A timer that reads a `derived` value of a component that is gone gets the last value (2 * 5), and nothing aborts.
+step:wide_tree #late props.text = "late 0"
+step:late_tree #late props.text = "late 10"

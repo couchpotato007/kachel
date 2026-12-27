@@ -1,0 +1,138 @@
+# The menu of alpha (examples/bar/menu.kl, #272). Its card is 4 px of padding, 10 rows of 26 px and one separator of 9
+# px (a line of 1 px with 4 px above and below): 8 + 10 * 26 + 9 = 277 px high. Its widest label is longer than the
+# card holds, so the card is 320 px wide (its maximum) and a row is 312 px, the card less the padding. The hidden
+# entry has no row. Its ten rows are Open, Check on, Check off, Radio on, Radio off, Disabled, More, the long one,
+# Many and Quit. The right click opens the menu: AboutToShow, Event opened and GetLayout, in this order (after the
+# DbusWatch of the start).
+step:menu_a #menu--1-1--StatusNotifierItem bounds.h = 277
+step:menu_a #menu--1-1--StatusNotifierItem bounds.w = 320
+step:menu_a #menu-entry-12 bounds.w = 312
+step:menu_a #menu-entry-10 . = absent
+# A disabled entry is at half opacity.
+step:menu_a #menu-entry-7 computed.opacity = 0.5
+# The level fades in over 100 ms: 150 ms after the right click it is opaque.
+step:menu_a #menu--1-1--StatusNotifierItem computed.opacity = 1.0
+step:log_open . [1].DbusCall.method = "AboutToShow"
+step:log_open . [2].DbusCall.method = "Event"
+step:log_open . [3].DbusCall.method = "GetLayout"
+# A selected row has the button colour of the theme lightened by 12 % (`#505265ff` in Mocha); the others are
+# transparent. Nothing is selected by the pointer's arrival; Down picks the first entry (1), then the next one that
+# can be picked (3).
+step:sel_first #menu-entry-1 props.paint[0].Fill = "#505265ff"
+step:sel_first #menu-entry-3 props.paint[0].Fill = "#00000000"
+step:sel_check #menu-entry-1 props.paint[0].Fill = "#00000000"
+step:sel_check #menu-entry-3 props.paint[0].Fill = "#505265ff"
+# Up from the first picks the last one (9), as it wraps; Home and End go to the ends.
+step:sel_last #menu-entry-9 props.paint[0].Fill = "#505265ff"
+step:sel_last #menu-entry-3 props.paint[0].Fill = "#00000000"
+step:sel_home #menu-entry-1 props.paint[0].Fill = "#505265ff"
+step:sel_end #menu-entry-9 props.paint[0].Fill = "#505265ff"
+step:sel_wrap #menu-entry-1 props.paint[0].Fill = "#505265ff"
+# The pointer over More opens its submenu 200 ms later (150 ms: not yet). The submenu is 160 px wide (its labels are
+# short), 8 + 3 * 26 = 86 px high, and its rows are 152 px wide. It would end at 1575 + 316 + 160 = 2051 px, so it
+# flips to the left of its row: 160 px left of the row's left edge at 4 px in the card, x = 4 - 160 = -156, and its
+# top is the row's top (169 px in the card).
+step:more_early #menu-level-8 . = absent
+step:more_open_pos . surfaces.popup-5.position.x = -156
+step:more_open_pos . surfaces.popup-5.position.y = 169
+step:more_open #menu-level-8 bounds.w = 160
+step:more_open #menu-level-8 bounds.h = 86
+step:more_open #menu-entry-81 bounds.w = 152
+# The submenu's rows start with none selected by the pointer.
+step:more_open #menu-entry-81 props.paint[0].Fill = "#00000000"
+# Moving to another row closes the submenu 200 ms later, not before.
+step:more_still #menu-level-8 bounds.w = 160
+step:more_gone . surfaces.popup-5 = absent
+# Keys in a submenu opened by them: its first entry (81) is selected; Down moves the keys to 82, and Return chooses it
+# (the keys go to the submenu, the most recent popup). The menu closes at once; then the token goes to the item, and
+# the entry is clicked with `Event clicked` (the call of the token is before it, after 100 ms the menu is gone).
+step:keyed_sub #menu-entry-81 props.paint[0].Fill = "#505265ff"
+step:keyed_sub #menu-entry-82 props.paint[0].Fill = "#00000000"
+step:sel_sub #menu-entry-81 props.paint[0].Fill = "#00000000"
+step:sel_sub #menu-entry-82 props.paint[0].Fill = "#505265ff"
+step:after_choose . surfaces.popup-4 = absent
+step:after_choose . surfaces.popup-6 = absent
+step:log_choose . [0].DbusCall.method = "Event"
+step:log_choose . [0].DbusCall.args[0].Int32 = 82
+step:log_choose . [0].DbusCall.args[1].Str = "clicked"
+step:log_token . [0].DbusCall.method = "ProvideXdgActivationToken"
+step:log_token . [0].DbusCall.service = ":1.1"
+step:log_token . [0].DbusCall.path = "/StatusNotifierItem"
+# A pointer click on Radio on (5) chooses it: `Event clicked` for 5, the second one in the log.
+step:menu_b . surfaces.popup-7.size.h = 277
+step:log_click5 . [1].DbusCall.args[0].Int32 = 5
+# The tooltip of alpha does not show while its menu is open; the menu is on DP-1 only, not on HDMI-A-1.
+step:menu_c #tray-tip--1-1--StatusNotifierItem . = absent
+step:menu_c . surfaces.popup-8.size.h = 277
+step:menu_c_hdmi #menu--1-1--StatusNotifierItem . = absent
+step:sub_c #menu-level-8 bounds.w = 160
+step:sub_c . surfaces.popup-9.size.h = 86
+# Escape on the submenu dismisses that submenu only (the reply names it); the menu stays.
+step:esc_sub . dismissed = "popup-9"
+step:after_esc_sub . surfaces.popup-8.size.h = 277
+step:after_esc_sub . surfaces.popup-9 = absent
+# Escape on the menu dismisses the menu.
+step:esc_menu . dismissed = "popup-8"
+step:after_esc_menu . surfaces.popup-8 = absent
+# A press on the other output is outside the menu: the menu of DP-1 closes, and the press is consumed.
+step:menu_d . surfaces.popup-10.size.h = 277
+step:press_out . dismissed[0] = "popup-10"
+step:after_out . surfaces.popup-10 = absent
+# The only-menu item (O): its left click opens its menu (three entries: 8 + 3 * 26 = 86 px high, its rows 152 px
+# wide), and calls `AboutToShow` on its own menu. It calls no `Activate`.
+step:only_tree #menu--1-2--Only bounds.h = 86
+step:only_tree #menu-entry-1 bounds.w = 152
+step:log_only . [0].DbusCall.method = "AboutToShow"
+step:log_only . [0].DbusCall.path = "/OnlyMenu"
+step:log_act_only . . = []
+step:out_o . dismissed[0] = "popup-11"
+step:after_out_o . surfaces.popup-11 = absent
+# The plain item (P) has no menu: its right click calls `ContextMenu`, as before (its tooltip shows on the way there).
+step:log_plain . [0].DbusCall.method = "ContextMenu"
+step:log_plain . [0].DbusCall.service = ":1.3"
+# Right opens a submenu by the keys (below the level of the menu, popup-14), Down to More and Right to its submenu
+# (popup-15); its first entry is selected. Down to Deeper (83) and Right opens Deeper's submenu (popup-16): its first
+# entry (831) is selected, and its card is 34 px high (one entry).
+step:e_sub #menu-entry-81 props.paint[0].Fill = "#505265ff"
+step:e_sub #menu-level-8 bounds.w = 160
+step:e_deep #menu-level-83 bounds.h = 34
+step:e_deep #menu-entry-831 props.paint[0].Fill = "#505265ff"
+# Left closes the deepest submenu, then the next one; the menu stays.
+step:e_left . handled_by = "0"
+step:e_after_left . surfaces.popup-16 = absent
+step:e_after_left . surfaces.popup-15.size.h = 86
+step:e_after_left2 . surfaces.popup-15 = absent
+step:e_after_left2 . surfaces.popup-14.size.h = 277
+# A click on More opens its submenu at once (popup-17), with no entry selected by the pointer.
+step:e_more_now #menu-entry-81 props.paint[0].Fill = "#00000000"
+step:e_after_dis . surfaces.popup-14.size.h = 277
+step:e_log_dis . [1].DbusCall.args[0].Int32 = 5
+step:e_log_dis . [2] = absent
+# Many: its card is 488 px high (a scroll of 480 px and the padding), 160 px wide, and its last entry is in the
+# scroll's content.
+step:end_many_tree #menu-level-13 bounds.h = 488
+step:end_many_tree #menu-level-13 bounds.w = 160
+step:end_many_tree #menu-entry-1325 bounds.h = 26
+# The corrections of #272 (D). A long row's label (12) starts where a short row's label (9) does: the mark column and
+# the arrow do not shrink, so 4 px of padding, 8 px of the row's padding, 16 px of the column and 6 px of the gap: 34
+# px.
+step:n_labels #menu-label-12 bounds.x = 34
+step:n_labels #menu-label-9 bounds.x = 34
+# A, B, A within 150 ms: More (8) was left for Many (13), so the first hover's timer (at 200 ms) does not open More.
+# The submenu is not open 300 ms after the first hover; it opens 200 ms after the last hover, at 350 ms.
+step:b_none . surfaces.popup-20 = absent
+step:b_open . surfaces.popup-20.size.h = 86
+# More is hovered and open; the pointer leaves 12 (its leave), stays 100 ms on the way and enters the submenu's row
+# 81. 300 ms later the submenu is still open, and More is the selected row: a leave hands the selection to the open
+# submenu.
+step:c_menu #menu-entry-8 props.paint[0].Fill = "#505265ff"
+step:c_menu #menu-entry-12 props.paint[0].Fill = "#00000000"
+step:c_still . surfaces.popup-20.size.h = 86
+step:c_still . surfaces.popup-19.size.h = 277
+# An entry with a check mark and an icon shows its check mark (MarkDraw), not its icon: the column holds the mark.
+step:o_row #menu-entry-3 children[0].children[0].type = "MarkDraw"
+step:o_row #menu-entry-3 children[0].children[0].children[0].children[0].props.text = "✓"
+# An empty submenu (2) draws no level: its click leaves the Only menu alone, and no popup of its level exists.
+step:empty_tree . surfaces.popup-21.size.h = 86
+step:empty_tree . surfaces.popup-22 = absent
+step:empty_tree #menu-level-2 . = absent

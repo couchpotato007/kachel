@@ -145,6 +145,16 @@ The sample bar shows the tray: `examples/bar/tray.kl` is the component `Tray` (a
 with its icon or its letter, the attention dot, the tooltip, and the clicks and the wheel of this guide). It is left of the
 bell and is in the row only while it has an item.
 
+A right click opens the item's menu (`tray.open_menu`), and a left click on an item that has only its menu opens it too;
+a click on an item with an `Activate` sends that call instead. The menu is a popup under its button: rows of 26 px, a
+column for check and radio marks, a separator, an arrow for a submenu, and a disabled entry at half opacity. The keys
+go to the menu while it is open: Down and Up move the selection, Right opens a submenu, Left closes one, Return or a
+click chooses an entry, and Escape closes the menu level by level. Hovering a submenu row opens it after 200 ms. One
+menu is open at a time, on one output: a menu of another output does not show, and a click elsewhere closes it.
+
+The selection is held by the entry: it stays when the item changes its layout, and nothing is selected once the entry is
+gone. A selected row that the list has scrolled out of view is not brought back, as Kachel has no scroll position to set.
+
 ## What is not in it yet
 
 - `OverlayIcon*` and `AttentionMovieName` are not read: an overlay icon is not drawn, and an attention movie is not

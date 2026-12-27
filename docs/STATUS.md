@@ -266,7 +266,10 @@ switch and a waiting entry; ADR 0103, "Built (#270)").
 #271 built (the tray: `kachel/tray` with the items and the clicks, ADR 0105 "Built (#271)", guide `tray`; `on_right_click`,
 `on_middle_click` and `on_wheel` as props (ADR 0109); `examples/bar/tray.kl` in the sample bar with the attention dot and the
 tooltip; golden `inspect/bar_tray`; `fake.log match=TEXT`; nested niri `the_sample_bar_shows_the_tray_on_a_nested_niri`).
-Next: #272 (menus).
+#272 built (the menus of the tray: `kachel/tray` reads `com.canonical.dbusmenu` (ADR 0105, "Built (#272)"), `icons.png`
+makes a picture of a PNG file, the sample bar draws the menus in `examples/bar/menu.kl` (ADR 0105, Part C);
+guide `tray`, "The sample bar"; golden `inspect/bar_tray_menu`; nested niri `a_tray_menu_is_used_on_a_nested_niri`).
+Next: #273 (media).
 
 ## M1 and M2 done
 M2 "First bar" (spec issue #16, tickets #17–#32) is done and merged into `main` (PR #33, integration branch `m2-first-bar`;

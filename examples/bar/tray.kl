@@ -115,10 +115,12 @@ end
 
 --- The button of one item. A click activates it (the left), sends its secondary action (the middle), opens its menu
 --- (the right); the wheel scrolls it. The button glides in and out in width and opacity, as the workspaces do. Its
---- tooltip shows while the pointer is over it, and a click closes it.
-component TrayButton({it, scale})
+--- tooltip shows while the pointer is over it, and a click closes it. The menu hangs on the button of the output that
+--- was clicked last, and no tooltip shows while it is open (#272).
+component TrayButton({it, output, scale})
   state hovering = false
   derived node = slug(it.id)
+  derived shown = menu_shown(it, output)
   Box {
     id = "tray-{node}", width = pix(button_w) ~ Ease(150ms), height = 22px, radius = 4px, justify = Center,
     align = Center,
@@ -132,6 +134,7 @@ component TrayButton({it, scale})
     on_hover = fn(h) hovering = h end,
     on_click = fn()
       hovering = false
+      menu_output = Some(output)
       tray.activate(it.id)
     end,
     on_middle_click = fn()
@@ -140,7 +143,8 @@ component TrayButton({it, scale})
     end,
     on_right_click = fn()
       hovering = false
-      tray.context_menu(it.id)
+      menu_output = Some(output)
+      tray.open_menu(it.id)
     end,
     on_wheel = fn(w) tray.scroll(it.id, w.dx, w.dy) end,
     if has_picture(it, scale) then
@@ -152,7 +156,15 @@ component TrayButton({it, scale})
       Box { id = "tray-dot-{node}", place = TopRight, x = -3px, y = 3px, width = 6px, height = 6px, radius = 3px,
         paint = [Fill(theme.colors.accent)] ~ theme.glide },
     end,
-    if hovering and has_tip(it) then TrayTip { it = it } end,
+    if hovering and has_tip(it) and option.is_none(shown) then TrayTip { it = it } end,
+    -- The menu of the item, while it is the one of this output (#272): a popup with a grab, dismissed by a press
+    -- outside it or by Escape.
+    if option.is_some(shown) then
+      MenuLevel {
+        entries = option.unwrap_or(shown, []), node_id = "menu-{node}", first = false, sub = false,
+        side = Below, align = Center, scale = scale_of(output), dismiss = tray.close_menu,
+      },
+    end,
   }
 end
 
@@ -164,7 +176,7 @@ component Tray({output})
     -- The last item leaves with the row: it fades while the bar keeps the gap until it is gone (#271).
     exiting = { opacity = 0.0 ~ Linear(200ms) },
     for it in array.filter(tray.items(), fn(it) is_shown(it) end) key it.id do
-      TrayButton { it = it, scale = scale },
+      TrayButton { it = it, output = output, scale = scale },
     end,
   }
 end

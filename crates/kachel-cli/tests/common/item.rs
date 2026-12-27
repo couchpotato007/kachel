@@ -68,6 +68,13 @@ impl Item {
         self.item_is_menu.store(item_is_menu, Ordering::SeqCst);
     }
 
+    /// The entries of the submenu of the entry `parent` of the menu (`(id, label)`): the entry is a submenu, and its
+    /// children are these (ADR 0105, #272). The entry must be one of `give_menu`'s, with a label.
+    pub fn give_submenu(&self, parent: i32, entries: &[(i32, &str)]) {
+        let kids = entries.iter().map(|(id, label)| (*id, Some(label.to_string()))).collect();
+        self.menu.children.lock().expect("the children").push((parent, kids));
+    }
+
     fn record(&self, call: String) {
         self.calls.lock().expect("the calls").push(call);
     }
@@ -90,6 +97,8 @@ pub struct Menu {
     pub release: Arc<AtomicBool>,
     /// While set, `GetLayout` fails with `Failed`.
     pub fail: Arc<AtomicBool>,
+    /// The submenus: the entry `parent` (of the root) has these children, by `give_submenu`.
+    pub children: Arc<Mutex<Vec<(i32, MenuEntries)>>>,
 }
 
 impl Menu {
@@ -101,6 +110,7 @@ impl Menu {
             hold: Arc::new(AtomicBool::new(false)),
             release: Arc::new(AtomicBool::new(false)),
             fail: Arc::new(AtomicBool::new(false)),
+            children: Arc::new(Mutex::new(Vec::new())),
         }
     }
 
@@ -111,6 +121,18 @@ impl Menu {
 
 /// A node of a layout: its id, its properties and its children, each child a variant of a node.
 type Node = (i32, HashMap<String, OwnedVariant>, Vec<OwnedVariant>);
+
+/// The entry `id` with `label` as a submenu, whose children are `kids`.
+fn submenu_node(id: i32, label: &Option<String>, kids: &MenuEntries) -> OwnedVariant {
+    let mut props = HashMap::new();
+    if let Some(label) = label {
+        props.insert("label".to_string(), owned(Variant::from(label.clone())));
+    }
+    props.insert("children-display".to_string(), owned(Variant::from("submenu")));
+    let kids = kids.iter().map(|(id, label)| entry_node(*id, label)).collect();
+    let node: Node = (id, props, kids);
+    owned(Variant::from(node))
+}
 
 /// The entry `id` with `label` as a node: a separator when `label` is `None`.
 fn entry_node(id: i32, label: &Option<String>) -> OwnedVariant {
@@ -152,7 +174,17 @@ impl Menu {
         if self.fail.load(Ordering::SeqCst) {
             return Err(zbus::fdo::Error::Failed("the layout is not there".to_string()));
         }
-        let kids = self.entries.lock().expect("the entries").iter().map(|(id, label)| entry_node(*id, label)).collect();
+        let children = self.children.lock().expect("the children").clone();
+        let kids = self
+            .entries
+            .lock()
+            .expect("the entries")
+            .iter()
+            .map(|(id, label)| match children.iter().find(|(parent, _)| parent == id) {
+                Some((_, sub)) => submenu_node(*id, label, sub),
+                None => entry_node(*id, label),
+            })
+            .collect();
         Ok((1, (0, HashMap::new(), kids)))
     }
 

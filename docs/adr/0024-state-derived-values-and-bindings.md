@@ -27,7 +27,8 @@ to date, the rules a program must follow, and the JSON that `kachel render` show
    are unchanged keeps its instances; a new key is built; a key that is gone is destroyed. A duplicate key is E0508, as
    before. The signals a branch or item makes are released with it.
    A released cell is a tombstone: it keeps its last value, reads return it untracked, writes to it are ignored, and it
-   is not live. A timer or a prop binding may still reach it.
+   is not live. A timer or a prop binding may still reach it. A released `derived` value is a tombstone too (#272): it
+   keeps its last value and is not computed again. Before, a timer that read it after its component was gone aborted.
 6. **Failures.** A failing binding replaces the component that owns it by an error node (ADR 0023). Its cells stay
    until the component is destroyed; its bindings, memos and regions are released with its tree (ADR 0023).
 7. **JSON schema of a state.** A `state` whose type has no variable and satisfies `serde` has the JSON shape of its
