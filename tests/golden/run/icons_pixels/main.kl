@@ -65,6 +65,16 @@ fn show_broken(data: Bytes)
   print("negative {dbus.bytes_len(icons.pixels(data, -1, 2, 8, icons.Rgb, 16))}")
 end
 
+-- A PNG file of two opaque pixels, one of a half transparent pixel, and one of 4 x 2 pixels to a side of 2 (2 x 1 kept).
+-- Each is a value of 14 + 16 bytes and 4 bytes a kept pixel: 38, 34, 38. Bytes that are not a PNG are broken: 14 + 4
+-- bytes and the reason "not a PNG image", 15 bytes, which makes 33.
+fn png_of(result: Result[[dbus.Value], dbus.Error], side: int, name: string)
+  match data_of(result)
+    Some(data) => print("{name} {dbus.bytes_len(icons.png(data, side))}")
+    None => print("{name} no bytes")
+  end
+end
+
 pub fn main()
   let target = {bus = dbus.Session, service = "org.example.Pixels", path = "/org/example/Pixels",
     interface = "org.example.Pixels"}
@@ -73,5 +83,9 @@ pub fn main()
   dbus.call(target, "Argb", [], fn(r) argb(r) end)
   dbus.call(target, "Scaled", [], fn(r) scaled(r) end)
   dbus.call(target, "Broken", [], fn(r) broken(r) end)
+  dbus.call(target, "Png", [], fn(r) png_of(r, 64, "png") end)
+  dbus.call(target, "PngAlpha", [], fn(r) png_of(r, 64, "png alpha") end)
+  dbus.call(target, "PngScaled", [], fn(r) png_of(r, 2, "png scaled") end)
+  dbus.call(target, "PngBroken", [], fn(r) png_of(r, 64, "png broken") end)
   print("sent")
 end

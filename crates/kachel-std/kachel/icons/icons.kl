@@ -80,6 +80,14 @@ pub fn pixels(data: Bytes, width: int, height: int, stride: int, layout: PixelLa
   pixels_raw(data, width, height, stride, layout_tag(layout), side)
 end
 
+--- A picture made of a PNG file that a service sent as bytes (ADR 0106, #272). `data` is the whole file; a picture whose
+--- longest side is over `side` is scaled down once to `side` with its proportions kept, as `pixels` scales it. A file
+--- that is not a PNG, is cut short, is over 4 MiB, or has a size over 4096 pixels a side is a broken picture, with its
+--- reason (W0017), not an error of the program.
+pub fn png(data: Bytes, side: int): Bytes
+  png_raw(data, side)
+end
+
 --- A broken picture with the reason `reason`, for a program that finds its pixels wrong: it is shown as failed with that
 --- reason (W0017), as pixels with a wrong size are. A reason over 200 bytes is cut.
 pub fn broken(reason: string): Bytes

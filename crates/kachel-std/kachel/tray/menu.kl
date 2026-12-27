@@ -1,0 +1,492 @@
+-- kachel/tray, menus (#272, ADR 0105): the menu of an item as data, in Kachel on `kachel/dbus` (the interface
+-- `com.canonical.dbusmenu`). The program draws `menu()` for the item and `entries` for a submenu, and tells the shell
+-- what was chosen or closed. One menu is open at a time; the shell does not draw anything.
+
+import "kachel/dbus"
+import "kachel/icons"
+import "kachel/shell"
+import "std/array"
+import "std/option"
+import "std/str"
+import "std/time"
+
+--- What an entry is: a normal entry, a separator, or a submenu, whose entries are `entries(id)`.
+pub enum Kind
+  Normal
+  Separator
+  Submenu
+end
+
+--- The mark of an entry: none, a check mark with its state, or a radio with its state.
+pub enum Mark
+  Unmarked
+  Check(bool)
+  Radio(bool)
+end
+
+--- An entry of a menu. `id` is the number that `choose`, `open_submenu`, `close_submenu` and `entries` take. `label` has
+--- no mnemonic and is 200 characters at most; `icon` is a name of the theme or a path; `picture` is the entry's icon as a
+--- picture of 64 px, or None.
+pub type Entry = {id: int, kind: Kind, label: string, icon: string, picture: Option[Bytes], enabled: bool, mark: Mark}
+
+--- The menu that is open: `item` is the id of its item (`OWNER PATH`), `entries` its top entries.
+pub type Menu = {item: string, entries: [Entry]}
+
+--- The entries of one submenu of the open menu, by the entry that opens it.
+type Sub = {parent: int, entries: [Entry]}
+
+--- The open menu. `gen` numbers the opening; `id` is the item's id, `owner` and `item` (its path) name the item, and `menu`
+--- is the path of its menu. `reading` is set while a layout is read, and `again` asks for one more read after it.
+--- `answered` is set once a layout has been read, so that a failure after it keeps what is shown. `ready` is set once
+--- the menu has shown an entry: a later layout without entries then closes it, and an empty one only waits for the 2 s.
+type Open = {gen: int, id: string, owner: string, item: string, menu: string, top: [Entry], subs: [Sub],
+  reading: bool, again: bool, answered: bool, ready: bool}
+
+--- A node of a layout: its id, its properties (a dictionary) and its children.
+type Node = {nid: int, nprops: dbus.Value, nkids: [dbus.Value]}
+
+--- The menu that is open, if one is.
+state current: Option[Open] = None
+
+--- The last opening number that was given.
+state generations: int = 0
+
+let menu_iface = "com.canonical.dbusmenu"
+let unknown_object = "org.freedesktop.DBus.Error.UnknownObject"
+let unknown_iface = "org.freedesktop.DBus.Error.UnknownInterface"
+let no_menu = "/NO_DBUSMENU"
+
+--- The most entries of a menu, in all its levels; what is beyond them is dropped.
+let entry_limit = 1000
+--- The most levels of a menu: the top one is level 1, and the entries of a level deeper than this are dropped.
+let depth_limit = 8
+--- The longest label of an entry, in characters.
+let label_limit = 200
+--- The longest icon name of an entry.
+let icon_limit = 4096
+--- The side that the picture of an entry is scaled to.
+let picture_side = 64
+--- A menu without entries this long after it opened is closed.
+let empty_wait = 2s
+
+--- An action: opens the menu of the item `id`. Another open menu is closed first; the same item while it is open does
+--- nothing. An item without a menu gets its `ContextMenu` instead, as `context_menu` sends it.
+pub fn open_menu(id: string): ()
+  if is_open(id) == false then
+    match find_by_id(id)
+      Some(r) => open_rec(r)
+      None => ()
+    end
+  end
+end
+
+--- The open menu with its top entries, once it has at least one entry. `None` while no menu is open, or it has nothing to
+--- show yet.
+pub fn menu(): Option[Menu]
+  match current
+    Some(o) => if len(o.top) > 0 then Some({item = o.id, entries = o.top}) else None end
+    None => None
+  end
+end
+
+--- The entries of the submenu `parent` of the open menu, by the entry's id; `[]` without such a submenu.
+pub fn entries(parent: int): [Entry]
+  match current
+    Some(o) => option.unwrap_or(option.map(array.find(o.subs, fn(s) s.parent == parent end), fn(s) s.entries end), [])
+    None => []
+  end
+end
+
+--- An action: the program shows the submenu `entry` of the open menu; the menu is asked for its entries.
+pub fn open_submenu(entry: int): ()
+  match current
+    Some(o) => if option.is_some(find_entry(o, entry)) then
+        menu_call(o.owner, o.menu, "AboutToShow", [dbus.Int32(entry)],
+          fn(res) answered_submenu(o.gen, entry, res) end)
+        menu_call(o.owner, o.menu, "Event", opened_args(entry), fn(res) () end)
+      end
+    None => ()
+  end
+end
+
+--- An action: the program closes the submenu `entry` of the open menu.
+pub fn close_submenu(entry: int): ()
+  match current
+    Some(o) => if option.is_some(find_entry(o, entry)) then
+        menu_call(o.owner, o.menu, "Event", closed_args(entry), fn(res) () end)
+      end
+    None => ()
+  end
+end
+
+--- An action: the entry `entry` is chosen. Nothing happens for an unknown, a disabled, a separator or a submenu entry.
+--- Else the menu is closed at once, and the chosen entry is sent with the activation token.
+pub fn choose(entry: int): ()
+  match current
+    Some(o) => choose_in(o, entry)
+    None => ()
+  end
+end
+
+--- An action: closes the open menu. Nothing happens when no menu is open.
+pub fn close_menu(): ()
+  close_current()
+end
+
+--- The item that owns `owner` and `path` is gone: its open menu is closed without a call.
+fn item_gone(owner: string, path: string): ()
+  match current
+    Some(o) => if o.owner == owner and o.item == path then current = None end
+    None => ()
+  end
+end
+
+--- Starts the menus of the program: no menu is open, and the signals of the menus are followed while one is. Called by
+--- `start`.
+fn menu_start(): ()
+  current = None
+  dbus.on_signal({bus = dbus.Session, service = "", path = "", interface = menu_iface, name = ""},
+    fn(sig) on_menu_signal(sig) end)
+end
+
+fn on_menu_signal(sig: dbus.Signal): ()
+  match current
+    Some(o) => if o.owner == sig.sender and o.menu == sig.path
+        and (sig.name == "LayoutUpdated" or sig.name == "ItemsPropertiesUpdated") then
+        request_layout(o.gen)
+      end
+    None => ()
+  end
+end
+
+fn is_open(id: string): bool
+  match current
+    Some(o) => o.id == id
+    None => false
+  end
+end
+
+--- Opens the menu of an item record: its menu path is asked for, else the item gets its `ContextMenu`.
+fn open_rec(r: Rec): ()
+  match r.props
+    Some(p) => if p.menu == "" or p.menu == no_menu then context_item(r) else open_with_menu(r, p.menu) end
+    None => context_item(r)
+  end
+end
+
+--- An item without a menu: the menu that was open is closed, and the item gets its `ContextMenu`.
+fn context_item(r: Rec): ()
+  close_current()
+  click(r.owner, r.path, "ContextMenu", false)
+end
+
+--- Opens the menu at `menu_path`: `AboutToShow`, `Event opened` and the layout, sent at once, one after the other.
+fn open_with_menu(r: Rec, menu_path: string): ()
+  close_current()
+  generations = generations + 1
+  let gen = generations
+  current = Some({gen = gen, id = r.owner .. " " .. r.path, owner = r.owner, item = r.path, menu = menu_path,
+    top = [], subs = [], reading = true, again = false, answered = false, ready = false})
+  menu_call(r.owner, menu_path, "AboutToShow", [dbus.Int32(0)], fn(res) answered_show(gen, res) end)
+  menu_call(r.owner, menu_path, "Event", opened_args(0), fn(res) () end)
+  send_layout(gen, r.owner, menu_path)
+  time.after(empty_wait, fn() expire(gen) end)
+end
+
+fn answered_show(gen: int, res: Result[[dbus.Value], dbus.Error]): ()
+  if shown_true(res) then request_layout(gen) end
+end
+
+--- The answer of `AboutToShow` for a submenu: the layout is read again when it says so, or when the submenu has no entries
+--- (no `Sub` at all, or one with none).
+fn answered_submenu(gen: int, entry: int, res: Result[[dbus.Value], dbus.Error]): ()
+  match current_gen(gen)
+    Some(o) => if shown_true(res) or sub_len(o, entry) == 0 then request_layout(gen) end
+    None => ()
+  end
+end
+
+fn sub_len(o: Open, entry: int): int
+  option.unwrap_or(option.map(array.find(o.subs, fn(s) s.parent == entry end), fn(s) len(s.entries) end), 0)
+end
+
+--- The answer of `AboutToShow`: true when the menu changed and must be read again. An error is no answer.
+fn shown_true(res: Result[[dbus.Value], dbus.Error]): bool
+  match res
+    Ok(values) => option.unwrap_or(option.and_then(array.first(values), fn(v) dbus.as_bool(v) end), false)
+    Err(e) => false
+  end
+end
+
+--- Asks for the whole layout of the open menu, unless a read runs; then one more read is asked for after it.
+fn request_layout(gen: int): ()
+  match current_gen(gen)
+    Some(o) => if o.reading then
+        set_open(gen, fn(x) {x with again = true} end)
+      else
+        set_open(gen, fn(x) {x with reading = true, again = false} end)
+        send_layout(gen, o.owner, o.menu)
+      end
+    None => ()
+  end
+end
+
+fn send_layout(gen: int, owner: string, menu_path: string): ()
+  menu_call(owner, menu_path, "GetLayout", [dbus.Int32(0), dbus.Int32(-1), dbus.Array("s", [])],
+    fn(res) answered_layout(gen, res) end)
+end
+
+fn answered_layout(gen: int, res: Result[[dbus.Value], dbus.Error]): ()
+  match res
+    Ok(values) => layout_read(gen, layout_of(values))
+    Err(e) => layout_failed(gen, e.name)
+  end
+end
+
+--- A layout has been read: it replaces the entries. The entries that are built decide: a later read that gives none
+--- (all hidden, or separators only) closes a menu that has shown an entry.
+fn layout_read(gen: int, nodes: [dbus.Value]): ()
+  match current_gen(gen)
+    Some(o) => layout_built(o, gen, build_level(nodes, 1, 0, []))
+    None => ()
+  end
+end
+
+fn layout_built(o: Open, gen: int, built: (int, [Sub], [Entry])): ()
+  let (count, subs, top) = built
+  if o.ready and len(top) == 0 then
+    close_current()
+  else
+    set_open(gen, fn(x) {x with top = top, subs = subs, reading = false, answered = true,
+      ready = x.ready or len(top) > 0, again = false} end)
+    if o.again then request_layout(gen) end
+  end
+end
+
+--- A read has failed. Before any layout was answered, a failure that says the menu is not there gives the item its
+--- `ContextMenu`, and any other failure closes the menu. After an answer, a failure keeps what is shown.
+fn layout_failed(gen: int, name: string): ()
+  match current_gen(gen)
+    Some(o) => if o.answered then
+        set_open(gen, fn(x) {x with reading = false} end)
+        if o.again then request_layout(gen) end
+      elseif is_missing(name) then
+        current = None
+        click(o.owner, o.item, "ContextMenu", false)
+      else
+        close_current()
+      end
+    None => ()
+  end
+end
+
+fn is_missing(name: string): bool
+  name == unknown_method or name == unknown_object or name == unknown_iface
+end
+
+--- The menu is closed `empty_wait` after it opened, if it has no entry then.
+fn expire(gen: int): ()
+  match current_gen(gen)
+    Some(o) => if len(o.top) == 0 then close_current() end
+    None => ()
+  end
+end
+
+--- Closes the open menu: the program is told with `Event closed`, and nothing is open after it.
+fn close_current(): ()
+  match current
+    Some(o) => menu_call_closed(o)
+    None => ()
+  end
+end
+
+fn menu_call_closed(o: Open): ()
+  current = None
+  menu_call(o.owner, o.menu, "Event", closed_args(0), fn(res) () end)
+end
+
+fn choose_in(o: Open, entry: int): ()
+  match find_entry(o, entry)
+    Some(e) => if e.enabled and is_normal(e.kind) then choose_entry(o, entry) end
+    None => ()
+  end
+end
+
+--- The chosen entry: the menu is closed now; the token is asked for, then the item is given it, the entry is clicked and
+--- the menu is closed for the program. Nothing is waited for.
+fn choose_entry(o: Open, entry: int): ()
+  current = None
+  shell.activation_token(fn(token)
+    provide(o.owner, o.item, token)
+    menu_call(o.owner, o.menu, "Event", clicked_args(entry), fn(res) () end)
+    menu_call(o.owner, o.menu, "Event", closed_args(0), fn(res) () end)
+  end)
+end
+
+fn is_normal(k: Kind): bool
+  match k
+    Normal => true
+    other => false
+  end
+end
+
+fn is_separator(k: Kind): bool
+  match k
+    Separator => true
+    other => false
+  end
+end
+
+fn is_submenu(k: Kind): bool
+  match k
+    Submenu => true
+    other => false
+  end
+end
+
+fn current_gen(gen: int): Option[Open]
+  match current
+    Some(o) => if o.gen == gen then Some(o) else None end
+    None => None
+  end
+end
+
+fn set_open(gen: int, f: fn(Open) -> Open): ()
+  match current
+    Some(o) => if o.gen == gen then current = Some(f(o)) end
+    None => ()
+  end
+end
+
+fn find_entry(o: Open, id: int): Option[Entry]
+  let all = array.fold(o.subs, o.top, fn(acc, s) array.concat(acc, s.entries) end)
+  array.find(all, fn(e) e.id == id end)
+end
+
+fn menu_call(owner: string, path: string, method: string, args: [dbus.Value],
+    cb: fn(Result[[dbus.Value], dbus.Error]) -> ()): ()
+  dbus.call({bus = dbus.Session, service = owner, path = path, interface = menu_iface}, method, args, cb)
+end
+
+fn opened_args(id: int): [dbus.Value]
+  [dbus.Int32(id), dbus.Str("opened"), dbus.Variant(dbus.Int32(0)), dbus.UInt32(0)]
+end
+
+fn closed_args(id: int): [dbus.Value]
+  [dbus.Int32(id), dbus.Str("closed"), dbus.Variant(dbus.Int32(0)), dbus.UInt32(0)]
+end
+
+fn clicked_args(id: int): [dbus.Value]
+  [dbus.Int32(id), dbus.Str("clicked"), dbus.Variant(dbus.Int32(0)), dbus.UInt32(0)]
+end
+
+--- The children of the root of a layout: the answer is the revision and the root node.
+fn layout_of(values: [dbus.Value]): [dbus.Value]
+  match option.and_then(array.get(values, 1), fn(v) node_of(v) end)
+    Some(root) => root.nkids
+    None => []
+  end
+end
+
+fn node_of(v: dbus.Value): Option[Node]
+  match dbus.as_fields(v)
+    Some(f) => if len(f) == 3 then node_fields(f) else None end
+    None => None
+  end
+end
+
+fn node_fields(f: [dbus.Value]): Option[Node]
+  option.map(dbus.as_int(f[0]), fn(id) {nid = id, nprops = f[1],
+    nkids = option.unwrap_or(dbus.as_list(f[2], fn(x) Some(x) end), [])} end)
+end
+
+--- The entries of a level and of its submenus, from the nodes of the level. `count` is what was built before (the limit
+--- is over all levels), and `subs` are the submenus so far. A hidden entry and everything below it are left out.
+fn build_level(nodes: [dbus.Value], depth: int, count: int, subs: [Sub]): (int, [Sub], [Entry])
+  var n = count
+  var acc = subs
+  var out: [Entry] = []
+  for v in nodes do
+    match node_of(v)
+      Some(node) => if n < entry_limit and visible(node.nprops) then
+          n = n + 1
+          let kind = kind_of(node.nprops)
+          if is_submenu(kind) and depth < depth_limit then
+            let (n2, acc2, kids) = build_level(node.nkids, depth + 1, n, acc)
+            n = n2
+            acc = append(acc2, {parent = node.nid, entries = kids})
+          end
+          out = append(out, entry_of(node.nid, kind, node.nprops))
+        end
+      None => ()
+    end
+  end
+  (n, acc, tidy(out))
+end
+
+--- Whether an entry is shown: `visible` is true unless it says false.
+fn visible(p: dbus.Value): bool
+  bool_prop(p, "visible", true)
+end
+
+fn kind_of(p: dbus.Value): Kind
+  if text_prop(p, "type") == "separator" then Separator
+  elseif text_prop(p, "children-display") == "submenu" then Submenu
+  else Normal end
+end
+
+fn entry_of(id: int, kind: Kind, p: dbus.Value): Entry
+  {id = id, kind = kind, label = clip(strip_mnemonic(text_prop(p, "label")), label_limit),
+   icon = clip(text_prop(p, "icon-name"), icon_limit), picture = picture_of(p),
+   enabled = bool_prop(p, "enabled", true), mark = mark_of(p)}
+end
+
+--- The label without its mnemonic: `__` is one `_`, and a single `_` goes.
+fn strip_mnemonic(s: string): string
+  let doubled = str.replace(s, "__", "\u{0}")
+  str.replace(str.replace(doubled, "_", ""), "\u{0}", "_")
+end
+
+--- The mark: a check mark or a radio, with its state (1 is on; anything else is off), or none.
+fn mark_of(p: dbus.Value): Mark
+  let on = int_prop(p, "toggle-state", 0) == 1
+  let kind = text_prop(p, "toggle-type")
+  if kind == "checkmark" then Check(on)
+  elseif kind == "radio" then Radio(on)
+  else Unmarked end
+end
+
+--- The picture of the `icon-data` property (a PNG file), or None when it is missing or empty.
+fn picture_of(p: dbus.Value): Option[Bytes]
+  match option.and_then(dbus.get(p, "icon-data"), fn(x) dbus.as_bytes(x) end)
+    Some(b) => if dbus.bytes_len(b) > 0 then Some(icons.png(b, picture_side)) else None end
+    None => None
+  end
+end
+
+fn text_prop(p: dbus.Value, field: string): string
+  option.unwrap_or(option.and_then(dbus.get(p, field), fn(x) dbus.as_string(x) end), "")
+end
+
+fn int_prop(p: dbus.Value, field: string, default: int): int
+  option.unwrap_or(option.and_then(dbus.get(p, field), fn(x) dbus.as_int(x) end), default)
+end
+
+fn bool_prop(p: dbus.Value, field: string, default: bool): bool
+  option.unwrap_or(option.and_then(dbus.get(p, field), fn(x) dbus.as_bool(x) end), default)
+end
+
+--- The entries that a level keeps: a separator at the start, at the end and next to another is left out.
+fn tidy(xs: [Entry]): [Entry]
+  var out: [Entry] = []
+  for e in xs do
+    if is_separator(e.kind) == false or (len(out) > 0 and ends_in_separator(out) == false) then
+      out = append(out, e)
+    end
+  end
+  if ends_in_separator(out) then array.take(out, len(out) - 1) else out end
+end
+
+fn ends_in_separator(xs: [Entry]): bool
+  option.unwrap_or(option.map(array.last(xs), fn(e) is_separator(e.kind) end), false)
+end

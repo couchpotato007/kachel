@@ -100,3 +100,9 @@ icon names as well.
   the length of the picture before and after the reload); the golden `run/icons_pixels` and `inspect/pixels` unchanged. The
   "no longer held" of a dismissed picture is the loader's test `a_pixel_picture_that_is_no_longer_shown_is_freed`
   (`kachel-image`): the inspector shows no held pictures.
+
+## Amendment (#272, proposed, decided by Claude, for review)
+- Services send icons as PNG bytes too: the menus of `com.canonical.dbusmenu` give `icon-data` as a PNG file, and
+  `Image(Bytes)` draws only what `icons.pixels` made. `icons.png(data, side)` makes such a picture (`pixels.rs`, `png`).
+- The PNG's size in its header is checked before any pixel is read; a file over 4 MiB is broken, not read.
+- The pixels are those of `decode_png`, premultiplied once; the scaling is the one of `pixels`.

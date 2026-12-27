@@ -174,23 +174,34 @@ fn picture(data: &[u8], width: i64, height: i64, stride: i64, layout: Layout, si
         return Err(format!("the data has {} bytes, {needed} are needed", data.len()));
     }
     let (w, h) = (i128::from(width), i128::from(height));
-    let side = i128::from(side.max(1));
-    let (kept_w, kept_h) = if w.max(h) <= side {
+    let (kept_w, kept_h) = kept_size(w, h, i128::from(side.max(1)));
+    let source = premultiplied(data, width as usize, height as usize, stride as usize, layout);
+    let pixels = scaled(source, width as usize, height as usize, kept_w as usize, kept_h as usize);
+    let (kept_w, kept_h) = (kept_w as u32, kept_h as u32);
+    let hash = hash_of(&(kept_w, kept_h, &pixels));
+    Ok(Picture { width: kept_w, height: kept_h, full: (width as u32, height as u32), pixels, hash, mips: Vec::new() })
+}
+
+/// The kept size of a picture of `w` x `h` pixels: a picture whose longest side is over `side` is kept with that side
+/// as its longest one and its proportions kept (at least 1 pixel); a smaller one is kept as it is.
+fn kept_size(w: i128, h: i128, side: i128) -> (i128, i128) {
+    if w.max(h) <= side {
         (w, h)
     } else if w >= h {
         (side, ((h * side + w / 2) / w).max(1))
     } else {
         (((w * side + h / 2) / h).max(1), side)
-    };
-    let source = premultiplied(data, width as usize, height as usize, stride as usize, layout);
-    let pixels = if (kept_w, kept_h) == (w, h) {
+    }
+}
+
+/// The premultiplied RGBA8 pixels of a `width` x `height` picture, as they are when kept at the size `kept_w` x `kept_h`:
+/// unchanged when the size is the same, else averaged down once.
+fn scaled(source: Vec<u8>, width: usize, height: usize, kept_w: usize, kept_h: usize) -> Vec<u8> {
+    if (kept_w, kept_h) == (width, height) {
         source
     } else {
-        box_filter(&source, width as usize, height as usize, kept_w as usize, kept_h as usize)
-    };
-    let (kept_w, kept_h) = (kept_w as u32, kept_h as u32);
-    let hash = hash_of(&(kept_w, kept_h, &pixels));
-    Ok(Picture { width: kept_w, height: kept_h, full: (width as u32, height as u32), pixels, hash, mips: Vec::new() })
+        box_filter(&source, width, height, kept_w, kept_h)
+    }
 }
 
 /// The pixels as premultiplied RGBA8, row by row from the top left, without the padding of the rows.
@@ -240,6 +251,51 @@ fn span(i: usize, size: usize, kept: usize) -> (usize, usize) {
     let start = i * size / kept;
     let end = ((i + 1) * size / kept).max(start + 1);
     (start, end)
+}
+
+/// The largest PNG file that `png` reads, in bytes.
+const PNG_LIMIT: usize = 4 * 1024 * 1024;
+
+/// The value of a picture made of the PNG file `data`, as a service sends its icons (ADR 0106, #272). The pixels are those
+/// of `decode_png`, already premultiplied, and a picture whose longest side is over `side` is scaled down once, as `pixels`
+/// scales it (`side` under 1 counts as 1). A file over 4 MiB, a header with a size over `MAX_SIDE` (checked before any
+/// pixel is read) and any file that `decode_png` refuses are broken pictures, with their reason. Nothing here panics.
+pub fn png(data: &[u8], side: i64) -> Vec<u8> {
+    match png_picture(data, side) {
+        Ok(picture) => encode(&picture),
+        Err(reason) => broken(&reason),
+    }
+}
+
+/// The picture of a PNG file, scaled to `side`, or the reason it is broken.
+fn png_picture(data: &[u8], side: i64) -> Result<Picture, String> {
+    if data.len() > PNG_LIMIT {
+        return Err(format!("the PNG has {} bytes, over 4 MiB", data.len()));
+    }
+    if let Some((width, height)) = png_header_size(data) {
+        if !(1..=MAX_SIDE).contains(&width) || !(1..=MAX_SIDE).contains(&height) {
+            return Err(format!("the size {width} x {height} is not between 1 and {MAX_SIDE} pixels a side"));
+        }
+    }
+    let decoded = crate::decode_png(data)?;
+    let (w, h) = (i128::from(decoded.width), i128::from(decoded.height));
+    let (kept_w, kept_h) = kept_size(w, h, i128::from(side.max(1)));
+    let pixels =
+        scaled(decoded.pixels, decoded.width as usize, decoded.height as usize, kept_w as usize, kept_h as usize);
+    let (kept_w, kept_h) = (kept_w as u32, kept_h as u32);
+    let hash = hash_of(&(kept_w, kept_h, &pixels));
+    Ok(Picture { width: kept_w, height: kept_h, full: decoded.full, pixels, hash, mips: Vec::new() })
+}
+
+/// The width and the height that the header of a PNG file says, when its first chunk is the header (`IHDR`); `None`
+/// for any other bytes, which `decode_png` then judges.
+fn png_header_size(data: &[u8]) -> Option<(i64, i64)> {
+    let head = data.get(..24)?;
+    if &head[..8] != b"\x89PNG\r\n\x1a\n" || &head[12..16] != b"IHDR" {
+        return None;
+    }
+    let word = |i: usize| i64::from(u32::from_be_bytes([head[i], head[i + 1], head[i + 2], head[i + 3]]));
+    Some((word(16), word(20)))
 }
 
 #[cfg(test)]
@@ -452,5 +508,78 @@ mod tests {
         };
         assert_eq!(reason.len(), 199, "cut before the limit, at the start of a letter");
         assert!(long.starts_with(&reason), "the cut reason is a prefix of the reason");
+    }
+
+    /// A PNG of `width` x `height` pixels of `color` and 8 bits a channel, whose rows are `data`.
+    fn png_of(width: u32, height: u32, color: png::ColorType, data: &[u8]) -> Vec<u8> {
+        let mut out = Vec::new();
+        {
+            let mut encoder = png::Encoder::new(&mut out, width, height);
+            encoder.set_color(color);
+            encoder.set_depth(png::BitDepth::Eight);
+            let mut writer = encoder.write_header().expect("the header is written");
+            writer.write_image_data(data).expect("the pixels are written");
+        }
+        out
+    }
+
+    #[test]
+    fn png_keeps_the_pixels_of_an_opaque_picture() {
+        let bytes = png_of(2, 1, png::ColorType::Rgb, &[1, 2, 3, 4, 5, 6]);
+        let (full, kept, out) = read(&png(&bytes, 16));
+        assert_eq!((full, kept), ((2, 1), (2, 1)));
+        assert_eq!(out, vec![1, 2, 3, 255, 4, 5, 6, 255]);
+    }
+
+    #[test]
+    fn png_premultiplies_a_half_transparent_pixel_once() {
+        // Red at alpha 128: 255 * 128 / 255 rounds to 128 for the red channel, the others are 0 and alpha is kept.
+        let bytes = png_of(1, 1, png::ColorType::Rgba, &[255, 0, 0, 128]);
+        let (_, _, out) = read(&png(&bytes, 16));
+        assert_eq!(out, vec![128, 0, 0, 128]);
+    }
+
+    #[test]
+    fn png_is_scaled_down_once_to_the_side_with_its_proportions_kept() {
+        // A constant picture stays the same colour whatever the average, so the kept pixels are exact.
+        let data = [10, 20, 30].repeat(8);
+        let bytes = png_of(4, 2, png::ColorType::Rgb, &data);
+        let (full, kept, out) = read(&png(&bytes, 2));
+        assert_eq!((full, kept), ((4, 2), (2, 1)));
+        assert_eq!(out, vec![10, 20, 30, 255, 10, 20, 30, 255]);
+    }
+
+    #[test]
+    fn png_cut_short_is_broken_with_its_reason() {
+        let bytes = png_of(2, 2, png::ColorType::Rgb, &[7; 12]);
+        let cut = &bytes[..bytes.len() - 10];
+        let reason = decode(&png(cut, 16)).unwrap_err();
+        assert!(reason.starts_with("broken PNG image"), "{reason}");
+    }
+
+    #[test]
+    fn png_of_bytes_that_are_not_a_png_is_broken_with_its_reason() {
+        let reason = decode(&png(b"hello", 16)).unwrap_err();
+        assert_eq!(reason, "not a PNG image");
+    }
+
+    #[test]
+    fn png_with_a_header_over_the_largest_side_is_broken_before_its_pixels_are_read() {
+        // The header claims 5000 x 1000000 pixels and has no pixels at all: the size is refused, not decoded.
+        let mut bytes = vec![0x89, b'P', b'N', b'G', b'\r', b'\n', 0x1a, b'\n'];
+        bytes.extend(13u32.to_be_bytes());
+        bytes.extend(b"IHDR");
+        bytes.extend(5000u32.to_be_bytes());
+        bytes.extend(1_000_000u32.to_be_bytes());
+        bytes.extend([8, 2, 0, 0, 0, 0, 0, 0, 0]);
+        let reason = decode(&png(&bytes, 16)).unwrap_err();
+        assert_eq!(reason, "the size 5000 x 1000000 is not between 1 and 4096 pixels a side");
+    }
+
+    #[test]
+    fn png_over_four_mebibytes_is_broken_before_it_is_read() {
+        let bytes = vec![0u8; 4 * 1024 * 1024 + 1];
+        let reason = decode(&png(&bytes, 16)).unwrap_err();
+        assert_eq!(reason, "the PNG has 4194305 bytes, over 4 MiB");
     }
 }

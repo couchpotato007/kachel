@@ -313,6 +313,12 @@ pub fn icons_op(op: IconsOp, args: &[Owned]) -> Owned {
             };
             Owned::new(vec![rt::bytes_new(&form)], rt::type_info(&Ty::Bytes))
         }
+        IconsOp::Png => {
+            // SAFETY: the word is the argument of type `Bytes`, a live object while `args` lives.
+            let data = unsafe { rt::bytes_get(args[0].words()[0]) };
+            let form = kachel_image::pixels::png(data, args[1].words()[0] as i64);
+            Owned::new(vec![rt::bytes_new(&form)], rt::type_info(&Ty::Bytes))
+        }
         IconsOp::Broken => {
             let form = kachel_image::pixels::broken(&text(&args[0]));
             Owned::new(vec![rt::bytes_new(&form)], rt::type_info(&Ty::Bytes))
