@@ -10,8 +10,8 @@ use crate::backend::{Paste, PointerAction, SurfaceBackend, SurfaceId};
 use crate::field::{self, field_key, one_line, FieldEdit, FieldKey};
 use crate::message::{Action, BarId, DragPhase, Event, Input, InputDone, KeyPress, NodeRef, Point, ToProgram};
 use crate::render_tree::{
-    chain, contains, cut_off_on_way, field_at, focus_at, focus_from, has, hit, next_stop, node_at, path_of_ident,
-    pointed_at, pressed_at, restyles, root_element, scroll_key, thumb_at, Pointer, ScrollKey,
+    chain, contains, cut_off_on_way, field_at, focus_at, focus_from, has, hit, next_stop, next_stop_from_left, node_at,
+    path_of_ident, pointed_at, pressed_at, restyles, root_element, scroll_key, thumb_at, Pointer, ScrollKey,
 };
 use crate::tree::Birth;
 use crate::{bar_offset, node_id, Kind, Node};
@@ -596,8 +596,12 @@ impl<B: SurfaceBackend> RenderSide<B> {
     /// the move.
     pub(super) fn step_focus(&mut self, index: usize, back: bool) -> Option<String> {
         let focused = self.focused_path(index);
-        let root = self.open[index].view.root()?;
-        let moved = next_stop(root, focused.as_deref(), back);
+        let view = &self.open[index].view;
+        let root = view.root()?;
+        let moved = match (&focused, view.focus_left()) {
+            (None, Some(left)) => next_stop_from_left(root, left, back),
+            _ => next_stop(root, focused.as_deref(), back),
+        };
         let target = moved
             .as_ref()
             .and_then(|path| node_at(root, path))
@@ -856,8 +860,10 @@ impl<B: SurfaceBackend> RenderSide<B> {
     /// Sets the focus of the open surface at `index` (#115). A change makes the surface stale, so its next frame shows it.
     fn set_focus(&mut self, index: usize, focus: Option<Arc<str>>) {
         let view = &mut self.open[index].view;
-        if view.focus() != focus.as_ref() {
-            view.set_focus(focus);
+        let changed = view.focus() != focus.as_ref();
+        // Also without a change: a press on nothing forgets the place of a focus that left (#270).
+        view.set_focus(focus);
+        if changed {
             view.mark_stale();
         }
     }

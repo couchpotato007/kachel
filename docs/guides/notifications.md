@@ -90,6 +90,13 @@ closed after it, as `dismiss` closes it. A name that the notification does not h
 was left. Holding one that stays forever does nothing. A held notification stays held across a hot reload, and its time
 goes on after the reload with what was left.
 
+## Waiting
+
+`waiting(id)` tells whether the program that sent notification `id` still waits for an answer: the notification is kept,
+and the sender has not been told that it closed. A notification that expired, was dismissed or was closed by its sender
+is not waiting. A program asks it to decide what a click does (the sample bar's history, `examples/bar/history.kl`, runs
+the default action only while the notification waits).
+
 ## Closing
 
 - `dismiss(id)`: the user closes it. It leaves the screen and the history, and the sender is told (reason 2).

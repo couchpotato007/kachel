@@ -26,8 +26,9 @@ clicker_shown_tree: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
 click_gone: inspect --socket {socket} --json click surface=bar-HEADLESS-1 node=#gone
 key_g: inspect --socket {socket} --json key surface=bar-HEADLESS-1 key=g
 exit_tree: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
-# The next Tab starts over at the first stop, `plain`.
+# The next Tab goes on from its place (#270), while the exit plays: to `after`. One more wraps to the first stop, `plain`.
 key_tab_gone: inspect --socket {socket} --json key surface=bar-HEADLESS-1 key=Tab
+key_tab_wrap: inspect --socket {socket} --json key surface=bar-HEADLESS-1 key=Tab
 # `t` on the focused `plain` brings `gone` back with its identity: it is not focused, `plain` keeps the focus.
 key_t: inspect --socket {socket} --json key surface=bar-HEADLESS-1 key=t
 back_tree: inspect --socket {socket} --json tree surface=bar-HEADLESS-1

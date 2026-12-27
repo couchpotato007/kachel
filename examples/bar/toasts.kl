@@ -36,7 +36,7 @@ let most_lines = 3
 let most_toasts = 5
 
 -- A length of whole pixels.
-fn pix(i: int): Length
+pub fn pix(i: int): Length
   px(float(i))
 end
 
@@ -147,17 +147,17 @@ fn picture_room(n: notifications.Notification, scale: float): int
 end
 
 -- Whether a toast has a picture to show beside its text.
-fn has_visual(n: notifications.Notification, scale: float): bool
+pub fn has_visual(n: notifications.Notification, scale: float): bool
   option.is_some(n.picture) or option.is_some(icon_file(n, scale))
 end
 
 -- The characters a line of the text holds: fewer beside a picture.
-fn line_width(n: notifications.Notification, scale: float): int
+pub fn line_width(n: notifications.Notification, scale: float): int
   if has_visual(n, scale) then visual_line_chars else line_chars end
 end
 
 -- The paint of the picture: the pixels of the notification, else the file of its icon.
-fn visual(n: notifications.Notification, scale: float): Paint
+pub fn visual(n: notifications.Notification, scale: float): Paint
   match n.picture
     Some(p) => Image(p, {fit = Contain})
     None => Image(option.unwrap_or(icon_file(n, scale), ""), {fit = Contain})
@@ -165,7 +165,7 @@ fn visual(n: notifications.Notification, scale: float): Paint
 end
 
 -- The scale of an output, which an icon is looked up in.
-fn scale_of(output: string): float
+pub fn scale_of(output: string): float
   option.unwrap_or(option.map(array.find(niri.outputs, fn(o) o.name == output end), fn(o) o.scale end), 1.0)
 end
 
@@ -209,9 +209,10 @@ end
 -- Whether a notification is shown: a derived value, so the toasts' panel is not built again for each arrival.
 pub derived any_shown = len(notifications.shown()) > 0
 
---- Whether the toasts show on `output`: when it is the focused one and a notification is shown.
+--- Whether the toasts show on `output`: when it is the focused one and a notification is shown, and the history is not
+--- open there (the history lists the same notifications, in the same corner).
 pub fn open_on(output: string): bool
-  option.unwrap_or(option.map(focused, fn(o) o == output end), false) and any_shown
+  option.unwrap_or(option.map(focused, fn(o) o == output end), false) and any_shown and not history_shown_on(output)
 end
 
 -- The progress of a toast: a track as wide as its text, and a filled part of the value (0 to 100) that glides in width.

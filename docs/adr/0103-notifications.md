@@ -105,3 +105,32 @@ protocol that every shell would write again.
 - **Not done or open.** The button labels have `min_width = 0px, shrink = 1` but sit in a box of their natural width, so a label that is
   too wide is not cut (the buttons are short; a cut needs a width on the button). The text lines are cut to the column by the layout, not
   by the count of characters: a wide script can still use more pixels in 38 characters than a narrow one.
+
+## Built (#270)
+- **The history of the sample bar** is `examples/bar/history.kl`, a file of the bar's package: a `Bell` between the theme buttons and
+  the clock, and `History { output }`, a `Panel` in the corner of the toasts. The bell of an output opens its history, closes it when it
+  is open there, and only one history is open at a time (`history_on`). Opening it releases the held toast (`release_held`), and the
+  toasts of that output are not shown while it is open (`open_on`, `history_shown_on`).
+- **The news.** `news` is one flag for all outputs: an entry that came after `seen`, or any entry before the first look. Opening and
+  closing the history set `seen` to the time now, so the dot is gone on both bells when the history is open.
+- **Waiting.** `notifications.waiting(id)` (the service, one source): the record exists, is kept and the sender was not told that it
+  closed. A click on an entry runs its default action only while it waits (and has one), and closes the history; the entries that do
+  not wait have no hover look, but every entry is a stop of Tab, so that Delete reaches it.
+- **Decisions, as built.** An entry is 356 px wide with a height computed from its content (`entry_height`: 20 px of padding, the app
+  name 14, the title 16, 15 for each text line, 28 for the buttons while it waits), so an entry that leaves glides its height to nothing
+  (`exiting`), and the ones under it move up, as a toast does. The text is cut to two lines (`lines`, the same cut as a toast's); the
+  title and the lines have `max_width` of the text column (312 px, 262 px beside a picture), so a long title is cut inside the card.
+  The age is `age(from, now)`, from a clock of one minute (`time.now(60s)`) inside the panel, so nothing ticks while it is closed; it
+  therefore lags up to a minute behind the true time. The list is a `Scroll` of at most 480 px. The switch is a row whose knob glides.
+- **Tests.** The golden `tests/golden/inspect/bar_history` (both backends, two outputs, the fake D-Bus `dbus.json`): the dot, the
+  history on one output with the toasts gone, the order and the ages, the click of a waiting entry (token, action, close), the scroll,
+  the glide of a dismissal, "do not disturb" by its switch, a quiet entry without a toast, a critical one with a toast, Escape, a theme
+  change reaching the open panel, Tab and Delete, "Clear all", and the fake log. The unit tests of `examples/bar` cover `age` at the
+  borders (59 s, 60 s, 59 min, 60 min, 23 h, 24 h). `waiting` has an expectation in `tests/golden/run/notifications_time`.
+- **An entry is one element** whether it waits or not: with one element for each case, a notification whose time ended in the open
+  panel was a new element, so the old one glided out beside it and the focus went. A click on one that does not wait does nothing.
+- **On a real compositor.** `the_sample_bar_shows_toasts_on_a_nested_niri` goes on with the history: the bell opens it in place of the
+  toasts, the switch turns "do not disturb" on, a quiet notification is in the history only, and a click on a waiting entry sends
+  `ActivationToken` before `ActionInvoked` and closes the panel.
+- **The focus after Delete.** Tab goes on from the place of the entry that left (ADR 0101, point 2), so it reaches the one that moved up.
+- **Open.** The dot is global, not per output.
