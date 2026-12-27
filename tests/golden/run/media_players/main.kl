@@ -1,0 +1,68 @@
+import "std/option"
+import "std/str"
+import "std/time"
+import "kachel/shell"
+import "kachel/media"
+
+-- One line per player, with every field the golden checks; the position is read at the time of the dump.
+fn playback_name(p: media.Playback): string
+  match p
+    media.Playing => "playing"
+    media.Paused => "paused"
+    media.Stopped => "stopped"
+  end
+end
+
+fn length_text(p: media.Player): string
+  match p.length
+    Some(d) => "{float(d)}"
+    None => "none"
+  end
+end
+
+fn position_text(id: string): string
+  match media.position(id)
+    Some(d) => "{float(d)}"
+    None => "none"
+  end
+end
+
+fn line(p: media.Player): string
+  "{p.name}: id={p.id} title={p.title} artist={p.artist} album={p.album} length={length_text(p)} "
+    .. "playback={playback_name(p.playback)} toggle={p.can_toggle} next={p.can_next} previous={p.can_previous} "
+    .. "seek={p.can_seek} position={position_text(p.id)}"
+end
+
+fn current_id(): string
+  match media.current()
+    Some(p) => p.id
+    None => "none"
+  end
+end
+
+fn dump(label: string): ()
+  print(label)
+  for p in media.players() do
+    print(line(p))
+  end
+  print("current={current_id()}")
+end
+
+-- The actions of the user: the ones that the marks allow do something, the others do nothing.
+fn actions(): ()
+  media.toggle("org.mpris.MediaPlayer2.alpha")
+  media.toggle("org.mpris.MediaPlayer2.gamma")
+  media.next("org.mpris.MediaPlayer2.beta")
+  media.previous("org.mpris.MediaPlayer2.beta")
+  media.seek("org.mpris.MediaPlayer2.alpha", 10s)
+  media.toggle("org.mpris.MediaPlayer2.nobody")
+end
+
+pub fn main()
+  -- A bar keeps the headless run alive for the inspector; its text is not part of the log.
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 30px}, Column { Text { id = "bar", text = "bar" } })
+  media.start()
+  time.after(1s, fn() dump("at 1s") end)
+  time.after(1500ms, fn() actions() end)
+  time.after(2700ms, fn() dump("at 2.7s") end)
+end

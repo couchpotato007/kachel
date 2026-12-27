@@ -2,6 +2,7 @@ kachel/dbus           Methods of D-Bus services on the session bus and the syste
 kachel/icons          Icons by name: the file of an icon at a size, for example `find("firefox", 24, 1.0)`.
 kachel/markup         The plain text of a body or a tooltip with markup: the known tags are removed (`br` is a line break), and the entities are decoded.
 kachel/material       Material 3 color schemes: the colors of a shell for light and for dark, made from one color or a picture.
+kachel/media          The media players of the session, as MPRIS describes them: the players that are listed, their tracks and places, and the actions that go back to them.
 kachel/niri           The niri compositor: outputs, monitors, workspaces, windows, and actions that focus, start programs and change monitors.
 kachel/notifications  The notification service of the shell: it owns `org.freedesktop.Notifications`, keeps the notifications on the screen and in the history, and reports closing and chosen actions.
 kachel/palette        The Tailwind v3 palette as `Color` constants (ADR 0076).

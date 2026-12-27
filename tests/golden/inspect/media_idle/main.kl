@@ -1,0 +1,8 @@
+import "kachel/shell"
+import "kachel/media"
+
+pub fn main()
+  -- The bar does not read any position, so no binding ticks, and a playing player costs no wake-up.
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 30px}, Column { Text { id = "bar", text = "bar" } })
+  media.start()
+end

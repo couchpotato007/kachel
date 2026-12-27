@@ -1,0 +1,346 @@
+import "kachel/media"
+import "std/array"
+import "std/color"
+import "std/math"
+import "std/option"
+import "std/str"
+import "std/time"
+import "theme"
+
+-- The media player of the example bar (#273, ADR 0104): the current player, left of the tray. Its button shows a symbol
+-- and the title of the track; a middle click toggles the player. A click opens a card below the button with the track,
+-- the place in it, a progress line that can be dragged, the buttons, and a row for each other player. The package
+-- `kachel/media` holds the players and does the actions; this file draws them.
+
+-- The width of the card, in px; its padding is 12 px on both sides, so its content is 256 px wide.
+let media_card_w = 280
+let media_content_w = 256
+-- The progress line is 4 px high, in a hit area of 12 px.
+let media_progress_h = 4
+let media_progress_hit_h = 12
+-- The symbols are 12 px; the buttons of the card are 32 x 24 px; a row of the other players is 24 px high.
+let media_symbol_px = 12
+let media_button_w = 32
+let media_button_h = 24
+let media_row_h = 24
+-- The title in the bar stays within 200 px; a longer one ends in an ellipsis.
+let media_title_w = 200
+
+--- Whether the bar shows the media: the current player plays or pauses.
+pub fn has_media(): bool
+  match media.current()
+    Some(p) => media_is_active(p)
+    None => false
+  end
+end
+
+fn media_is_active(p: media.Player): bool
+  match p.playback
+    media.Stopped => false
+    other => true
+  end
+end
+
+fn media_is_playing(p: media.Player): bool
+  match p.playback
+    media.Playing => true
+    other => false
+  end
+end
+
+--- The player of the card: the chosen one while it is listed, else the shown one.
+fn media_card_of(chosen: Option[string], shown: Option[media.Player]): Option[media.Player]
+  match chosen
+    Some(id) => match array.find(media.players(), fn(p) p.id == id end)
+      Some(p) => Some(p)
+      None => shown
+    end
+    None => shown
+  end
+end
+
+--- The players other than `p`, in the order they came.
+fn media_others(p: media.Player): [media.Player]
+  array.filter(media.players(), fn(q) q.id != p.id end)
+end
+
+--- A time of `millis` as `m:ss`.
+fn media_clock(millis: int): string
+  let secs = millis / 1000
+  let m = secs / 60
+  let s = secs - m * 60
+  if s < 10 then "{m}:0{s}" else "{m}:{s}" end
+end
+
+--- A player with no fields, for the card when the bar shows none (the card is open only while one is shown).
+fn media_blank(): media.Player
+  { id = "", name = "", title = "", artist = "", album = "", length = None, playback = media.Stopped,
+    can_toggle = false, can_next = false, can_previous = false, can_seek = false }
+end
+
+--- The name of a player in a row, and the title when its track has none.
+fn media_label(p: media.Player): string
+  if p.name != "" then p.name else p.id end
+end
+
+--- The title of a player: the title of its track, or its name when the track has none.
+fn media_title_of(p: media.Player): string
+  if p.title != "" then p.title else media_label(p) end
+end
+
+--- The place that the progress line and the time show: the place under the pointer while a drag runs, else the place of
+--- the player (`None` when the player gives none).
+fn media_shown_place(p: media.Player, drag: Option[int]): Option[int]
+  match drag
+    Some(ms_value) => Some(ms_value)
+    None => option.map(media.position(p.id), fn(d) int(float(d)) end)
+  end
+end
+
+--- The place in ms under the pointer at `x` px of the line, held within the line.
+fn media_place_at(x: Length, total: int): int
+  let px = float(x)
+  let f = if px < 0.0 then 0.0 elseif px > float(media_content_w) then 1.0 else px / float(media_content_w) end
+  int(f * float(total))
+end
+
+--- The share of the line that is played, in px: the place as a part of the length.
+fn media_played_px(at_ms: int, total: int): int
+  if total > 0 then media_clamp_px(at_ms * media_content_w / total) else 0 end
+end
+
+fn media_clamp_px(n: int): int
+  if n < 0 then 0 elseif n > media_content_w then media_content_w else n end
+end
+
+-- The symbols are drawn with distance fields, in px around the centre of the box (ADR 0089, `vectors.md`). A triangle
+-- from the left side `x0` to the tip at `x1`, of half height `h` at the left side.
+fn media_tri_d(q: Vec2, x0: float, x1: float, h: float): float
+  let edge = math.fabs(q.y) - h * (x1 - q.x) / (x1 - x0)
+  max(max(x0 - q.x, q.x - x1), edge)
+end
+
+-- A box of the distance field, centred at `c`, with half sides `h`.
+fn media_box_d(q: Vec2, c: Vec2, h: Vec2): float
+  let e = math.abs(q - c) - h
+  math.length(max(e, vec2(0.0, 0.0))) + min(max(e.x, e.y), 0.0)
+end
+
+--- The play symbol: a triangle that points right.
+fn media_play_shape(input, p: {color: Vec4}): Vec4
+  let q = input.pos - input.size / 2.0
+  p.color * math.clamp(0.5 - media_tri_d(q, -4.5, 4.5, 6.0), 0.0, 1.0)
+end
+
+--- The pause symbol: two bars.
+fn media_pause_shape(input, p: {color: Vec4}): Vec4
+  let q = input.pos - input.size / 2.0
+  let d = min(media_box_d(q, vec2(-2.5, 0.0), vec2(1.5, 6.0)), media_box_d(q, vec2(2.5, 0.0), vec2(1.5, 6.0)))
+  p.color * math.clamp(0.5 - d, 0.0, 1.0)
+end
+
+--- The next symbol: a triangle that points right, with a bar at its right.
+fn media_next_d(q: Vec2): float
+  min(media_tri_d(q, -6.0, 1.0, 6.0), media_box_d(q, vec2(4.5, 0.0), vec2(1.2, 6.0)))
+end
+
+--- The next track symbol.
+fn media_next_shape(input, p: {color: Vec4}): Vec4
+  let q = input.pos - input.size / 2.0
+  p.color * math.clamp(0.5 - media_next_d(q), 0.0, 1.0)
+end
+
+--- The previous track symbol: the mirror of the next one.
+fn media_previous_shape(input, p: {color: Vec4}): Vec4
+  let q = input.pos - input.size / 2.0
+  p.color * math.clamp(0.5 - media_next_d(vec2(-q.x, q.y)), 0.0, 1.0)
+end
+
+--- The card of the player, below the button: its texts, the progress line with the place and the length, the buttons,
+--- and a row for each other player. The card holds the choice of its row: `pick` says which player it shows. A button
+--- whose mark is false is dimmed, does nothing, and has no hover (the package keeps the mark).
+component MediaCard({p, close, pick})
+  derived rest = media_others(p)
+  state drag: Option[int] = None
+  derived spot = media_shown_place(p, drag)
+  derived total = option.map(p.length, fn(d) int(float(d)) end)
+  Popup {
+    placement = Below, align = Center, on_dismiss = close,
+    Column {
+      id = "media-card", width = pix(media_card_w), padding = 12px, gap = 6px, radius = 8px,
+      paint = [
+        Shadow({x = 0px, y = 2px, blur = 4px, spread = -2px, color = #0000001a}),
+        Shadow({x = 0px, y = 4px, blur = 6px, spread = -1px, color = #0000001a}),
+        Fill(theme.colors.card),
+      ] ~ theme.glide,
+      opacity = 1.0 ~ Ease(100ms),
+      starting = { opacity = 0.0 },
+      Text { id = "media-title", text = media_title_of(p), size = 14px, weight = 700,
+        color = theme.colors.text ~ theme.glide, max_width = pix(media_content_w), min_width = 0px, shrink = 1 },
+      if p.artist != "" then
+        Text { id = "media-artist", text = p.artist, size = 12px,
+          color = theme.colors.text ~ theme.glide, max_width = pix(media_content_w), min_width = 0px, shrink = 1 },
+      end,
+      if p.album != "" then
+        Text { id = "media-album", text = p.album, size = 12px,
+          color = theme.colors.text ~ theme.glide, max_width = pix(media_content_w), min_width = 0px, shrink = 1 },
+      end,
+      if option.is_some(spot) and option.is_some(total) then
+        Box {
+          id = "media-progress", width = pix(media_content_w), height = pix(media_progress_hit_h), justify = Center,
+          on_drag = fn(d)
+            if p.can_seek then
+              if d.phase == DragCancel then
+                drag = None
+              elseif d.phase == DragEnd then
+                match drag
+                  Some(ms_value) => media.seek(p.id, ms(ms_value))
+                  None => ()
+                end
+                drag = None
+              else
+                drag = Some(media_place_at(d.x + d.dx, option.unwrap_or(total, 0)))
+              end
+            end
+          end,
+          Box {
+            width = pix(media_content_w), height = pix(media_progress_h), radius = 2px,
+            paint = [Fill(theme.colors.button)] ~ theme.glide,
+            Box {
+              id = "media-played", width = pix(media_played_px(option.unwrap_or(spot, 0), option.unwrap_or(total, 0))),
+              height = pix(media_progress_h), radius = 2px,
+              paint = [Fill(theme.colors.accent)] ~ theme.glide,
+            },
+          },
+        }
+      end,
+      if option.is_some(spot) then
+        Row {
+          id = "media-times", width = pix(media_content_w), justify = Between, align = Center,
+          Text { id = "media-position", text = media_clock(option.unwrap_or(spot, 0)), size = 12px,
+            color = theme.colors.text ~ theme.glide },
+          if option.is_some(total) then
+            Text { id = "media-length", text = media_clock(option.unwrap_or(total, 0)), size = 12px,
+              color = theme.colors.text ~ theme.glide }
+          end,
+        }
+      end,
+      Row {
+        id = "media-buttons", width = pix(media_content_w), gap = 12px, align = Center, justify = Center,
+        Box { id = "media-previous", width = pix(media_button_w), height = pix(media_button_h), radius = 4px,
+          justify = Center, align = Center,
+          opacity = if p.can_previous then 1.0 else 0.5 end,
+          paint = [Fill(theme.colors.button), Shader(media_previous_shape, {color = theme.colors.text})] ~ theme.glide,
+          hover = { paint = [
+            Fill(if p.can_previous then color.lighter(theme.colors.button, 0.12) else theme.colors.button end),
+            Shader(media_previous_shape, {color = theme.colors.text}),
+          ] },
+          on_click = fn() media.previous(p.id) end },
+        Box { id = "media-toggle", width = pix(media_button_w), height = pix(media_button_h), radius = 4px,
+          justify = Center, align = Center,
+          opacity = if p.can_toggle then 1.0 else 0.5 end,
+          paint = [
+            Fill(theme.colors.button),
+            if media_is_playing(p) then Shader(media_pause_shape, {color = theme.colors.text})
+            else Shader(media_play_shape, {color = theme.colors.text}) end,
+          ] ~ theme.glide,
+          hover = { paint = [
+            Fill(if p.can_toggle then color.lighter(theme.colors.button, 0.12) else theme.colors.button end),
+            if media_is_playing(p) then Shader(media_pause_shape, {color = theme.colors.text})
+            else Shader(media_play_shape, {color = theme.colors.text}) end,
+          ] },
+          on_click = fn() media.toggle(p.id) end },
+        Box { id = "media-next", width = pix(media_button_w), height = pix(media_button_h), radius = 4px,
+          justify = Center, align = Center,
+          opacity = if p.can_next then 1.0 else 0.5 end,
+          paint = [Fill(theme.colors.button), Shader(media_next_shape, {color = theme.colors.text})] ~ theme.glide,
+          hover = { paint = [
+            Fill(if p.can_next then color.lighter(theme.colors.button, 0.12) else theme.colors.button end),
+            Shader(media_next_shape, {color = theme.colors.text}),
+          ] },
+          on_click = fn() media.next(p.id) end },
+      },
+      if len(rest) > 0 then
+        Box {
+          height = pix(9), align_self = Stretch, justify = Center,
+          Box { height = 1px, align_self = Stretch, paint = [Fill(theme.colors.button)] },
+        }
+      end,
+      for q in rest key q.id do
+        Row {
+          id = "media-other-{media_slug(q.id)}", height = pix(media_row_h), align = Center, align_self = Stretch,
+          padding_x = 8px, radius = 4px,
+          hover = { paint = [Fill(color.lighter(theme.colors.button, 0.12))] },
+          on_click = fn() pick(q.id) end,
+          Text { text = media_label(q), size = 12px, color = theme.colors.text ~ theme.glide,
+            max_width = pix(media_content_w - 16), min_width = 0px, shrink = 1 },
+        }
+      end,
+    },
+  }
+end
+
+--- The characters of an id that a node may keep: a letter or a digit keeps its place, any other is a dash.
+fn media_slug(id: string): string
+  var out = ""
+  for i in range(0, str.len(id)) do
+    let c = str.slice(id, i, i + 1)
+    out = out .. (match str.find("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789", c)
+      Some(_) => c
+      None => "-"
+    end)
+  end
+  out
+end
+
+--- The media of the bar on `output`: a button with the symbol and the title of the current player. A click opens the
+--- card; a middle click toggles the current player. The row that the card chose lasts while the card is open. It comes
+--- and goes as the tray's row does.
+component Media({output})
+  state open = false
+  state chosen: Option[string] = None
+  derived shown = media.current()
+  derived has_shown = option.is_some(shown)
+  derived playing_now = option.unwrap_or(option.map(shown, fn(p) media_is_playing(p) end), false)
+  derived name_text = option.unwrap_or(option.map(shown, fn(p) media_title_of(p) end), "")
+  Row {
+    id = "media", gap = 6px, align = Center,
+    exiting = { opacity = 0.0 ~ Linear(200ms) },
+    Box {
+      id = "media-button", padding_x = 6px, height = 22px, radius = 4px, justify = Center, align = Center,
+      paint = [Fill(theme.colors.button)] ~ theme.glide,
+      hover = { paint = [Fill(color.lighter(theme.colors.button, 0.12))] },
+      on_click = fn() open = true end,
+      on_middle_click = fn() media_toggle_current() end,
+      Row { gap = 6px, align = Center, max_width = pix(media_title_w + media_symbol_px + 6),
+        if has_shown then
+          Box { id = "media-symbol", width = pix(media_symbol_px), height = pix(media_symbol_px),
+            paint = [
+              if playing_now then Shader(media_pause_shape, {color = theme.colors.text})
+              else Shader(media_play_shape, {color = theme.colors.text}) end,
+            ] }
+        end,
+        Text { id = "media-name", text = name_text, size = 12px, max_width = pix(media_title_w), min_width = 0px, shrink = 1,
+          color = theme.colors.text ~ theme.glide },
+      },
+      if open and has_shown then
+        MediaCard {
+          p = option.unwrap_or(media_card_of(chosen, shown), media_blank()),
+          close = fn()
+            open = false
+            chosen = None
+          end,
+          pick = fn(id) chosen = Some(id) end,
+        }
+      end,
+    },
+  }
+end
+
+--- A middle click: the current player plays or pauses.
+fn media_toggle_current(): ()
+  match media.current()
+    Some(p) => media.toggle(p.id)
+    None => ()
+  end
+end

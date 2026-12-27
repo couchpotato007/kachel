@@ -233,6 +233,8 @@ end
 component Bar({output})
   -- The tray is in the row only while it has an item: an empty row would still take its gap (#271).
   derived tray_on = has_items()
+  -- The media of the current player sits left of the tray, and is in the row only while a player plays (#273).
+  derived media_on = has_media()
   Row {
     padding = 4px, justify = Between, align = Center,
     paint = [Gradient(ToRight, [theme.colors.ground, theme.colors.ground_end]),
@@ -243,6 +245,7 @@ component Bar({output})
       ThemeButton { id = "wallpaper", label = "Wallpaper", on_press = fn() picking = not picking end },
       ThemeButton { id = "theme-source", label = if theme.source == theme.Catppuccin then "Catppuccin" else "Material" end, on_press = theme.next_source },
       ThemeButton { id = "theme-dark", label = if theme.dark then "Dark" else "Light" end, on_press = theme.toggle_dark },
+      if media_on then Media { output = output } end,
       if tray_on then Tray { output = output } end,
       Bell { output = output },
       Clock {},

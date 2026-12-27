@@ -1,0 +1,55 @@
+# The title is longer than the bar's 200 px: the text ends in an ellipsis, and the bar's text is 200 px wide. The button
+# shows the symbol of the current player (12 px, a pause while it plays).
+step:t1 #media-symbol bounds.w = 12
+step:t1 #media-name props.text = "Track One: a title of such a length that the bar has to end it in an ellipsis"
+step:t1 #media-name computed.ellipsis = true
+step:t1 #media-name bounds.w = 200
+# The card fades in over 100 ms: 0 at the first frame, and 1 once it has been shown for 300 ms.
+step:fade_start #media-card computed.opacity = 0.0
+step:card #media-card computed.opacity = 1.0
+# The card: 280 px wide; the title is cut by the card's 256 px line with an ellipsis; the place is 0:31 of 3:20, and the
+# played part is 40 px (31.5 s of 200 s on the grid of 500 ms).
+step:card #media-card bounds.w = 280
+step:card #media-title computed.ellipsis = true
+step:card #media-artist props.text = "Artist A, Artist B"
+step:card #media-album props.text = "Album One"
+step:card #media-position props.text = "0:31"
+step:card #media-length props.text = "3:20"
+step:card #media-progress bounds.h = 12
+step:card #media-played bounds.w = 40
+# The buttons are 32 x 24 px and centred in the 256 px line (x 80 for the first); the previous one has no mark: it is dimmed.
+step:card #media-previous bounds.x = 80
+step:card #media-previous bounds.w = 32
+step:card #media-previous bounds.h = 24
+step:card #media-previous props.opacity = 0.5
+step:card #media-toggle props.opacity = 1.0
+# A row of another player is 24 px high.
+step:card #media-other-org-mpris-MediaPlayer2-beta bounds.h = 24
+# The drag: the time and the played part show the place under the pointer (150 s, 2:30; 192 px of 256).
+step:during #media-position props.text = "2:30"
+step:during #media-played bounds.w = 192
+# The release seeks once: SetPosition on the track of alpha, with 150 s in µs.
+step:log2 . [22].DbusCall.service = "org.mpris.MediaPlayer2.alpha"
+step:log2 . [22].DbusCall.method = "SetPosition"
+step:log2 . [22].DbusCall.args[0].Path = "/org/mpris/MediaPlayer2/Track/1"
+step:log2 . [22].DbusCall.args[1].Int64 = 150000000
+# Beta has no title, so its card shows its name; it has no position, so there is no time line and no progress line.
+step:card_beta #media-title props.text = "Beta Player"
+step:card_beta #media-artist props.text = "Artist C"
+step:card_beta #media-album . = absent
+step:card_beta #media-position . = absent
+step:card_beta #media-progress . = absent
+# The button still shows the current player, alpha, while the card shows beta.
+step:bar_beta #media-name props.text = "Track One: a title of such a length that the bar has to end it in an ellipsis"
+# Beta stopped at 3 s and is not listed: the card shows the current player again, alpha, at 0:33.
+step:card_after #media-title props.text = "Track One: a title of such a length that the bar has to end it in an ellipsis"
+step:card_after #media-position props.text = "0:33"
+# Escape closes the card.
+step:card_closed #media-title . = absent
+# The card that opens again shows alpha: the row of beta was forgotten with the card.
+step:card_again #media-title props.text = "Track One: a title of such a length that the bar has to end it in an ellipsis"
+# Alpha stopped at 4 s: no player is left, and the media has gone from the bar.
+step:gone #media . = absent
+# The middle click toggles the current player, alpha: its PlayPause is the call of the log.
+step:log1 . [21].DbusCall.service = "org.mpris.MediaPlayer2.alpha"
+step:log1 . [21].DbusCall.method = "PlayPause"

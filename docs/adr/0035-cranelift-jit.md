@@ -36,6 +36,9 @@ would have to be ported, and because animations (M5) need it.
    kept when its path, name and printed type are unchanged, and initialised anew otherwise.
 11. **Goals.** fib, n-body and array loops run within 2× of C `-O2`. The sample bar compiles in under 150 ms; a hot
    reload of one changed file in under 100 ms; idle memory is not above the interpreter's (18 MB for the sample bar).
+   Amended in #273: the bar of M13 misses this goal. On two cores of an N100 a release build compiles it in 1.0 s; the
+   bar of M8 (321 lines instead of 2659, without the packages of the services) takes 60 ms with the same compiler. A release
+   build runs without Cranelift's verifier since then (1.21 to 1.02 s, medians of 10). What to do about the rest is #275.
 12. **Targets.** x86_64 and aarch64. Automated tests run on x86_64 only.
 
 ## Consequences

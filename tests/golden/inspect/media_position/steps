@@ -1,0 +1,13 @@
+# The fake clock is held by the inspector: `advance` runs it, and the sources of the bar follow it. The reads of the
+# players are answered by the first `advance 0ms`.
+settle: advance 0ms
+first: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+# Gamma starts at 0.7 s and is read there, between two ticks of the grid (0.5 s and 1 s). Its read is answered by the
+# next `advance 0ms`: its place is the 30 s it was read at, not the grid's 0.2 s less.
+start_gamma: inspect --socket {socket} clock.advance by=700
+answer_gamma: inspect --socket {socket} clock.advance by=0
+early: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+move: advance 2s
+second: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+# Alpha plays: at 0 s its position is its 60 s, and after 2.7 s it is 62.5 s on the grid of 500 ms. Beta is paused: its
+# 30 s stands after 2.7 s. Gamma plays from its 30 s at 0.7 s: 31.8 s after 2.7 s, on the same grid.

@@ -11,6 +11,10 @@ pub mod bus;
 #[allow(dead_code)]
 pub mod item;
 
+/// A media player that a test offers on a bus (ADR 0104, #273). Not every test binary offers one.
+#[allow(dead_code)]
+pub mod player;
+
 /// The backends of the integration tests: the interpreter and the JIT (`--backend=NAME`).
 #[allow(dead_code)]
 pub const BACKENDS: [&str; 2] = ["interp", "jit"];

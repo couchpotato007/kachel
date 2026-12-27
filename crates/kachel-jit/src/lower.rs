@@ -424,6 +424,11 @@ impl<'p> Unit<'p, JITModule> {
     ) -> Unit<'p, JITModule> {
         let mut flags = settings::builder();
         flags.set("opt_level", "speed").expect("`opt_level` is a setting of Cranelift");
+        // Cranelift checks the code it is given: this finds our mistakes, so tests and debug builds keep it. It is a sixth
+        // of the compile time, which a release build leaves out (ADR 0035, point 11).
+        flags
+            .set("enable_verifier", if cfg!(debug_assertions) { "true" } else { "false" })
+            .expect("a setting of Cranelift");
         // Cranelift's x86_64 tail calls rely on frame pointers (ADR 0039, point 4).
         flags.set("preserve_frame_pointers", "true").expect("`preserve_frame_pointers` is a setting of Cranelift");
         let isa = cranelift_native::builder()

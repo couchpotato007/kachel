@@ -1,0 +1,473 @@
+-- kachel/media (#273, ADR 0104): the media players of the session, as the MPRIS interface (`org.mpris.MediaPlayer2`)
+-- describes them, in Kachel on `kachel/dbus` and `kachel/shell`. The package draws nothing: a bar or a popup is program
+-- code (ADR 0089). The covers of the players are not read here (#274).
+
+--- The media players of the session, as MPRIS describes them: the players that are listed, their tracks and places, and
+--- the actions that go back to them.
+
+import "kachel/dbus"
+import "kachel/shell"
+import "std/array"
+import "std/option"
+import "std/str"
+import "std/time"
+
+--- The playback of a player.
+pub enum Playback
+  Playing
+  Paused
+  Stopped
+end
+
+--- A media player on the session bus. `id` is its bus name; `name` is its `Identity`, or the end of the bus name when it
+--- gives none. `title`, `artist` (joined with ", ") and `album` are the texts of its track, empty when they are missing.
+--- `length` is the length of the track, `None` when it is missing or 0. `can_toggle`, `can_next`, `can_previous` and
+--- `can_seek` say what the actions do: an action that its mark makes false does nothing.
+pub type Player = {id: string, name: string, title: string, artist: string, album: string, length: Option[Duration],
+  playback: Playback, can_toggle: bool, can_next: bool, can_previous: bool, can_seek: bool}
+
+--- What a player says about its track and its controls, as read at its last answer. `length_us` is 0 when there is none;
+--- `position` is its `Position` in µs, `rate` its rate (1 when it gives none, 0 or no number).
+type Props = {name: string, title: string, artist: string, album: string, playback: Playback, length_us: int,
+  trackid: string, position: Option[int], rate: float, can_toggle: bool, can_next: bool, can_previous: bool,
+  can_seek: bool}
+
+--- A listed player. `pos_us` is the last known position in µs, taken at `pos_at`, and `rate` the rate of its playback.
+--- `started` and `stopped` are the ticks of its last start and its last stop of playing (-1 when it has none), and they
+--- order the players of `current`. `props` is `None` until a read has answered. `reading` is set while a read runs, and
+--- `again` asks for one more read after it.
+type Rec = {id: string, props: Option[Props], pos_us: Option[int], pos_at: Time, rate: float,
+  started: int, stopped: int, reading: bool, again: bool}
+
+--- The ticks of the playbacks: each change to or from `Playing` takes the next one.
+state ticks: int = 0
+
+--- The players, in the order they came.
+state recs: [Rec] = []
+
+--- The players whose signals are followed: a subscription is made once for each (the bus keeps no list of them here).
+state subs: [string] = []
+
+let prefix = "org.mpris.MediaPlayer2."
+let mpris_path = "/org/mpris/MediaPlayer2"
+let root_iface = "org.mpris.MediaPlayer2"
+let player_iface = "org.mpris.MediaPlayer2.Player"
+let props_iface = "org.freedesktop.DBus.Properties"
+let skipped_name = "org.mpris.MediaPlayer2.playerctld"
+
+--- The most players that are listed.
+let players_limit = 32
+
+--- The texts of a track are cut to this many characters.
+let text_limit = 1000
+
+--- The players that are listed, in the order they came.
+pub fn players(): [Player]
+  var out: [Player] = []
+  for r in recs do
+    out = array.concat(out, listed(r))
+  end
+  out
+end
+
+--- The player that the shell shows: a playing one before any that is not; among the playing ones the one that started
+--- last; among the others the one that stopped playing last, and one that never played comes last, in the order of the
+--- list. `None` when no player is listed.
+pub fn current(): Option[Player]
+  var best: Option[Rec] = None
+  for r in recs do
+    if is_listed(r) then best = better_current(best, r) end
+  end
+  option.map(best, fn(r) player_of(r) end)
+end
+
+--- The position of the player `id`: the last known one, plus the time since then times the rate while it plays, kept
+--- between 0 and its length. `None` when the player gives no position or is not listed. A player that does not play
+--- costs nothing: its position is not read on a timer.
+pub fn position(id: string): Option[Duration]
+  match find_rec(id)
+    Some(r) => option.map(r.pos_us, fn(p) ms(held_ms(r, p, time.now(500ms))) end)
+    None => None
+  end
+end
+
+--- An action: plays or pauses the player, when `can_toggle` says so.
+pub fn toggle(id: string): ()
+  act(id, fn(p) p.can_toggle end, "PlayPause", [])
+end
+
+--- An action: the next track of the player, when `can_next` says so.
+pub fn next(id: string): ()
+  act(id, fn(p) p.can_next end, "Next", [])
+end
+
+--- An action: the previous track of the player, when `can_previous` says so.
+pub fn previous(id: string): ()
+  act(id, fn(p) p.can_previous end, "Previous", [])
+end
+
+--- An action: the player goes to the place `to` of its track, when `can_seek` says so. The place is `SetPosition` with the
+--- track id, or `Seek` with the difference to the position when the track has no usable id.
+pub fn seek(id: string, to: Duration): ()
+  match find_rec(id)
+    Some(r) => match r.props
+      Some(p) => if p.can_seek then seek_to(r, p, to) else () end
+      None => ()
+    end
+    None => ()
+  end
+end
+
+--- The start: the players on the session bus are listed, and the players that come, go or change are followed. It is
+--- called in `main`; a second call after a reload lists each player once.
+pub fn start(): ()
+  shell.on_change(fn() dbus.names(dbus.Session) end, fn(names) sync(names) end)
+  subs = []
+  for r in recs do
+    subscribe(r.id)
+  end
+  reread_all()
+  sync(dbus.names(dbus.Session))
+end
+
+--- The player of a record, as the package gives it.
+fn player_of(r: Rec): Player
+  let p = option.unwrap_or(r.props, empty_props(r))
+  {id = r.id, name = p.name, title = p.title, artist = p.artist, album = p.album,
+    length = length_of(p.length_us), playback = p.playback, can_toggle = p.can_toggle, can_next = p.can_next,
+    can_previous = p.can_previous, can_seek = p.can_seek}
+end
+
+fn listed(r: Rec): [Player]
+  match r.props
+    Some(_) => [player_of(r)]
+    None => []
+  end
+end
+
+fn is_listed(r: Rec): bool
+  option.is_some(r.props)
+end
+
+fn empty_props(r: Rec): Props
+  { name = end_of(r.id), title = "", artist = "", album = "", playback = Stopped, length_us = 0, trackid = "",
+    position = None, rate = 1.0, can_toggle = false, can_next = false, can_previous = false, can_seek = false }
+end
+
+fn length_of(us: int): Option[Duration]
+  if us > 0 then Some(ms(us / 1000)) else None end
+end
+
+--- The end of a bus name: the name without the prefix of the players.
+fn end_of(id: string): string
+  if str.starts_with(id, prefix) then str.slice(id, str.len(prefix), str.len(id)) else id end
+end
+
+--- The record that comes first in the order of `current`, out of `best` and `r`.
+fn better_current(best: Option[Rec], r: Rec): Option[Rec]
+  match best
+    None => Some(r)
+    Some(b) => better_than(b, r)
+  end
+end
+
+fn better_than(b: Rec, r: Rec): Option[Rec]
+  if is_playing(r) and is_playing(b) == false then Some(r)
+  elseif is_playing(b) and is_playing(r) == false then Some(b)
+  elseif is_playing(r) then (if r.started > b.started then Some(r) else Some(b) end)
+  elseif r.stopped > b.stopped then Some(r)
+  else Some(b) end
+end
+
+fn is_playing(r: Rec): bool
+  match r.props
+    Some(p) => is_playing_state(p.playback)
+    None => false
+  end
+end
+
+fn is_playing_state(s: Playback): bool
+  match s
+    Playing => true
+    other => false
+  end
+end
+
+--- The position in ms: the held one, plus the time since it was taken times the rate while the player plays, kept within
+--- 0 and the length.
+fn held_ms(r: Rec, p: int, now: Time): int
+  let base = float(p) / 1000.0
+  let since = float(time.between(r.pos_at, now))
+  let elapsed = if since < 0.0 then 0.0 else since end
+  let grown = if is_playing(r) then base + elapsed * r.rate else base end
+  let length = length_ms(r)
+  let low = if grown < 0.0 then 0.0 else grown end
+  let top = if length > 0.0 and low > length then length else low end
+  int(top)
+end
+
+fn length_ms(r: Rec): float
+  match r.props
+    Some(p) => float(p.length_us) / 1000.0
+    None => 0.0
+  end
+end
+
+--- Performs an action of a player whose mark allows it: `method` on the player interface, with `args`.
+fn act(id: string, allowed: fn(Props) -> bool, method: string, args: [dbus.Value]): ()
+  match find_rec(id)
+    Some(r) => match r.props
+      Some(p) => if allowed(p) then call_player(id, method, args) else () end
+      None => ()
+    end
+    None => ()
+  end
+end
+
+fn seek_to(r: Rec, p: Props, to: Duration): ()
+  let target = int(float(to)) * 1000
+  let clamped = clamp_us(target, p.length_us)
+  if usable_track(p.trackid) then
+    call_player(r.id, "SetPosition", [dbus.Path(p.trackid), dbus.Int64(clamped)])
+  else
+    let now = time.current()
+    let here = option.unwrap_or(option.map(r.pos_us, fn(q) held_ms(r, q, now) * 1000 end), 0)
+    call_player(r.id, "Seek", [dbus.Int64(clamped - here)])
+  end
+end
+
+--- The place in µs kept within 0 and the length (a length of 0 is no bound).
+fn clamp_us(us: int, length_us: int): int
+  let low = if us < 0 then 0 else us end
+  if length_us > 0 and low > length_us then length_us else low end
+end
+
+--- A track id that the player can be asked for: a path other than `/`. Some players give a text that is no path, such as
+--- `spotify:track:1`, which `SetPosition` cannot carry.
+fn usable_track(id: string): bool
+  str.starts_with(id, "/") and id != "/"
+end
+
+fn call_player(id: string, method: string, args: [dbus.Value]): ()
+  dbus.call(bus_target(id, mpris_path, player_iface), method, args, fn(res)() end)
+end
+
+fn find_rec(id: string): Option[Rec]
+  array.find(recs, fn(r) r.id == id end)
+end
+
+fn has_rec(id: string): bool
+  array.any(recs, fn(r) r.id == id end)
+end
+
+fn reading_now(id: string): bool
+  array.any(recs, fn(r) r.id == id and r.reading end)
+end
+
+--- Changes the record of a player, if it is still listed.
+fn mark(id: string, f: fn(Rec) -> Rec): ()
+  recs = array.map(recs, fn(r) if r.id == id then f(r) else r end end)
+end
+
+--- The names of the session bus are the truth: a player whose name is gone leaves the list, and the players that are on
+--- the bus and not listed yet are listed.
+fn sync(names: [string]): ()
+  recs = array.filter(recs, fn(r) array.contains(names, r.id) end)
+  scan(names)
+end
+
+--- Lists the names of the players that are not listed yet.
+fn scan(names: [string]): ()
+  for n in names do
+    if is_player_name(n) and has_rec(n) == false and len(recs) < players_limit then
+      add_record(n)
+    end
+  end
+end
+
+fn is_player_name(n: string): bool
+  str.starts_with(n, prefix) and n != skipped_name
+end
+
+fn add_record(id: string): ()
+  if has_rec(id) == false and len(recs) < players_limit then
+    recs = append(recs, {id = id, props = None, pos_us = None, pos_at = time.current(), rate = 1.0,
+      started = -1, stopped = -1, reading = false, again = false})
+    subscribe(id)
+    request_read(id)
+  end
+end
+
+--- Follows the signals of the player `id`: its properties are read again, and a seek sets its position. The signals are
+--- those of its well-known name, so a signal of another program is not one of it.
+fn subscribe(id: string): ()
+  if array.contains(subs, id) == false then
+    subs = append(subs, id)
+    dbus.on_signal({bus = dbus.Session, service = id, path = mpris_path, interface = props_iface,
+      name = "PropertiesChanged"}, fn(sig) if has_rec(id) then request_read(id) end end)
+    dbus.on_signal({bus = dbus.Session, service = id, path = mpris_path, interface = player_iface,
+      name = "Seeked"}, fn(sig) on_seeked(id, sig) end)
+  end
+end
+
+--- Asks for the properties of a player. While a read runs, one more is asked for after it.
+fn request_read(id: string): ()
+  if reading_now(id) then
+    mark(id, fn(r) {r with again = true} end)
+  else
+    mark(id, fn(r) {r with reading = true, again = false} end)
+    read_player(id)
+  end
+end
+
+--- Reads the properties of the player with `Properties.GetAll`; then its `Identity`.
+fn read_player(id: string): ()
+  dbus.call(bus_target(id, mpris_path, props_iface), "GetAll", [dbus.Str(player_iface)],
+    fn(res) answered_read(id, res) end)
+end
+
+fn answered_read(id: string, res: Result[[dbus.Value], dbus.Error]): ()
+  match res
+    Ok(values) => read_identity(id, props_of(first_value(values)))
+    Err(e) => finished(id, None)
+  end
+end
+
+fn read_identity(id: string, got: Props): ()
+  dbus.call(bus_target(id, mpris_path, props_iface), "Get", [dbus.Str(root_iface), dbus.Str("Identity")],
+    fn(res) answered_identity(id, got, res) end)
+end
+
+fn answered_identity(id: string, got: Props, res: Result[[dbus.Value], dbus.Error]): ()
+  let name = match res
+    Ok(values) => option.unwrap_or(option.and_then(array.first(values), fn(v) dbus.as_string(v) end), "")
+    Err(e) => ""
+  end
+  let shown = if name == "" then end_of(id) else clip(name, text_limit) end
+  finished(id, Some({got with name = shown}))
+end
+
+--- A read has ended. `got` are the new properties, `None` for a failed read: a player that is not listed stays so, and one
+--- that is keeps what it had. A read asked for meanwhile runs now.
+fn finished(id: string, got: Option[Props]): ()
+  let again = array.any(recs, fn(r) r.id == id and r.again end)
+  mark(id, fn(r) {r with reading = false, again = false} end)
+  match got
+    Some(p) => record_read(id, p)
+    None => ()
+  end
+  if again then request_read(id) else () end
+end
+
+fn record_read(id: string, p: Props): ()
+  note_playing(id, p.playback)
+  mark(id, fn(r) {r with props = Some(p), pos_us = p.position, pos_at = time.current(), rate = p.rate} end)
+end
+
+--- Takes the tick of a change to or from `Playing`, before the record gets the new state.
+fn note_playing(id: string, now_state: Playback): ()
+  let was = match find_rec(id)
+    Some(r) => is_playing(r)
+    None => false
+  end
+  let is_now = is_playing_state(now_state)
+  if is_now and was == false then
+    let t = next_tick()
+    mark(id, fn(r) {r with started = t} end)
+  elseif was and is_now == false then
+    let t = next_tick()
+    mark(id, fn(r) {r with stopped = t} end)
+  end
+end
+
+fn next_tick(): int
+  ticks = ticks + 1
+  ticks
+end
+
+--- The properties of a player from its `GetAll` dictionary. A property that is missing or of another type is empty, false
+--- or none. A missing `CanControl` is true; while it is false, every mark is false.
+fn props_of(d: dbus.Value): Props
+  let md = option.unwrap_or(dbus.get(d, "Metadata"), dbus.Struct([]))
+  let playback = playback_of(dbus.get(d, "PlaybackStatus"))
+  let control = option.unwrap_or(option.and_then(dbus.get(d, "CanControl"), fn(x) dbus.as_bool(x) end), true)
+  let toggle_key = if is_playing_state(playback) then "CanPause" else "CanPlay" end
+  {name = "", title = text_of(dbus.get(md, "xesam:title")), artist = artist_of(dbus.get(md, "xesam:artist")),
+    album = text_of(dbus.get(md, "xesam:album")), playback = playback,
+    length_us = length_us_of(dbus.get(md, "mpris:length")), trackid = text_of(dbus.get(md, "mpris:trackid")),
+    position = option.and_then(dbus.get(d, "Position"), fn(x) dbus.as_int(x) end),
+    rate = rate_of(dbus.get(d, "Rate")),
+    can_toggle = control and flag(d, toggle_key), can_next = control and flag(d, "CanGoNext"),
+    can_previous = control and flag(d, "CanGoPrevious"), can_seek = control and flag(d, "CanSeek")}
+end
+
+fn flag(d: dbus.Value, prop: string): bool
+  option.unwrap_or(option.and_then(dbus.get(d, prop), fn(x) dbus.as_bool(x) end), false)
+end
+
+fn text_of(v: Option[dbus.Value]): string
+  clip(option.unwrap_or(option.and_then(v, fn(x) dbus.as_string(x) end), ""), text_limit)
+end
+
+--- The artists: a list of texts joined with ", ", or a plain text.
+fn artist_of(v: Option[dbus.Value]): string
+  match v
+    Some(x) => match dbus.as_list(x, fn(y) dbus.as_string(y) end)
+      Some(names) => clip(str.join(names, ", "), text_limit)
+      None => text_of(v)
+    end
+    None => ""
+  end
+end
+
+fn playback_of(v: Option[dbus.Value]): Playback
+  let s = option.unwrap_or(option.and_then(v, fn(x) dbus.as_string(x) end), "")
+  if s == "Playing" then Playing
+  elseif s == "Paused" then Paused
+  else Stopped end
+end
+
+--- The rate of a playback: a missing rate, 0 or a rate that is not a number is 1.
+fn rate_of(v: Option[dbus.Value]): float
+  let r = option.unwrap_or(option.and_then(v, fn(x) dbus.as_float(x) end), 1.0)
+  if r == 0.0 then 1.0 else r end
+end
+
+--- The length of a track in µs, of any integer or float type; a negative one is 0.
+fn length_us_of(v: Option[dbus.Value]): int
+  let whole = option.and_then(v, fn(x) dbus.as_int(x) end)
+  let fraction = option.and_then(v, fn(x) dbus.as_float(x) end)
+  let n = match whole
+    Some(k) => k
+    None => option.unwrap_or(option.map(fraction, fn(x) int(x) end), 0)
+  end
+  if n > 0 then n else 0 end
+end
+
+fn first_value(values: [dbus.Value]): dbus.Value
+  option.unwrap_or(array.first(values), dbus.Struct([]))
+end
+
+fn bus_target(service: string, path: string, interface: string): dbus.Target
+  { bus = dbus.Session, service = service, path = path, interface = interface }
+end
+
+--- A player sought: its position is the one the signal gives, in µs.
+fn on_seeked(id: string, sig: dbus.Signal): ()
+  match option.and_then(array.first(sig.args), fn(v) dbus.as_int(v) end)
+    Some(us) => mark(id, fn(r) {r with pos_us = Some(us), pos_at = time.current()} end)
+    None => ()
+  end
+end
+
+--- A reload: the reads of the old program are cut off; every player is read again.
+fn reread_all(): ()
+  recs = array.map(recs, fn(r) {r with reading = false, again = false} end)
+  for r in recs do
+    request_read(r.id)
+  end
+end
+
+fn clip(s: string, n: int): string
+  if str.len(s) > n then str.slice(s, 0, n) else s end
+end
