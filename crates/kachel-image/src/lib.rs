@@ -114,6 +114,20 @@ const PNG_SIGNATURE: &[u8] = &[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
 /// What a file is that no decoder takes.
 const UNKNOWN_FORMAT: &str = "not a PNG, JPEG, WebP or SVG image";
 
+/// The width and the height that the header of a PNG or a JPEG file says, read before any pixel is made. None for any
+/// other file, or a header that cannot be read (then `decode` judges the file). A caller that must refuse a size does
+/// it with this, not with a decoded picture (ADR 0104: a small file can ask for a huge picture).
+pub fn header_size(bytes: &[u8]) -> Option<(u32, u32)> {
+    if bytes.starts_with(PNG_SIGNATURE) {
+        let (width, height) = pixels::png_header_size(bytes)?;
+        return Some((u32::try_from(width).ok()?, u32::try_from(height).ok()?));
+    }
+    if formats::is_jpeg(bytes) {
+        return formats::jpeg_header_size(bytes);
+    }
+    None
+}
+
 /// Decodes a file from its content: a PNG, a JPEG, a WebP, or an SVG when the text starts with `<` (after white space and
 /// a byte order mark). Anything else is `UNKNOWN_FORMAT`. The name of the file is not looked at.
 pub fn decode(bytes: &[u8]) -> Result<Source, String> {

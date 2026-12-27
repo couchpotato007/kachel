@@ -25,6 +25,7 @@ use kachel_diag::Span;
 
 use kachel_std::NiriOp;
 
+use crate::covers::{self, Covers};
 use crate::dbus::FakeDbus;
 use crate::follow::{Follow, What};
 use crate::fs::{FakeFs, Files};
@@ -141,6 +142,8 @@ pub(crate) enum Action {
     Picture { id: u64, outcome: PictureOutcome },
     /// An event of process `proc`, posted by its worker thread (SPEC 9.3). It is not a timer.
     Proc { proc: u64, event: ProcEvent },
+    /// The answer of the cover thread for one address (#274), or of a late picture of the fake file.
+    Cover(covers::Answer),
     /// An event of the niri service: a scripted one of the fake, or one that an action makes niri report (ADR 0027), or
     /// one read from the niri socket (ADR 0029).
     Niri(niri_ipc::Event),
@@ -218,6 +221,8 @@ pub(crate) const WAIT_WAKE: &str = "inspector.wait";
 /// The state of the loop that the signals of the program need: the clock, the timers, and the queue of timers that are due.
 pub(crate) struct Sched {
     fake: Option<Fake>,
+    /// The covers of `kachel/media` (#274): the thread that loads them, and the cells that wait for each address.
+    pub(crate) covers: Covers,
     /// The virtual time of a fake clock, in ms; it is the start until the clock moves.
     now: i64,
     /// When the scheduler was made: the origin of `frame_time_ms` on a real clock (ADR 0032).
@@ -337,6 +342,15 @@ impl Sched {
                 }
             })
             .expect("the event loop accepts the channel of niri");
+        let (cover_answers, answered_covers) = channel::channel::<covers::Answer>();
+        let posted = Rc::clone(&queue);
+        handle
+            .insert_source(answered_covers, move |event, _, _| {
+                if let channel::Event::Msg(answer) = event {
+                    posted.borrow_mut().push_back((None, Action::Cover(answer)));
+                }
+            })
+            .expect("the event loop accepts the channel of the covers");
         let (dbus_answers, answered) = channel::channel::<crate::dbus::real::News>();
         let posted = Rc::clone(&queue);
         handle
@@ -392,6 +406,7 @@ impl Sched {
             served: crate::dbus::serve::Served::new(&machine_id(false)),
             dbus_names: BTreeSet::new(),
             dbus_draft: None,
+            covers: Covers::new(cover_answers),
             dbus_ready: false,
             dbus_held: VecDeque::new(),
             reply,
@@ -738,6 +753,7 @@ impl Sched {
 
     /// Destroys the sources of `cells` (SPEC 9.1): their timers are cancelled, and their processes killed (SPEC 9.3).
     pub(crate) fn release_cells(&mut self, cells: &[NodeId]) {
+        self.covers.release(cells);
         for id in self.dbus_watches.release_cells(cells) {
             self.dbus.unwatch(id);
         }
@@ -856,6 +872,8 @@ pub struct ServiceFakes {
     pub dbus: Option<FakeDbus>,
     /// `--real dbus`: the calls go to the real bus (ADR 0102, point 6).
     pub real_dbus: bool,
+    /// The covers that the run before a hot reload loaded (#274b): the next generation keeps them.
+    pub covers: crate::covers::Carry,
 }
 
 impl From<Option<FakeNiri>> for ServiceFakes {
@@ -918,6 +936,19 @@ impl<'a> Runtime<'a> {
         let (niri, scripted, backend) = Niri::new(fakes.niri);
         sched.niri = niri;
         let mut dbus_fake = fakes.dbus;
+        let dbus_fake_covers = dbus_fake
+            .as_ref()
+            .map(|fake| {
+                fake.file
+                    .covers
+                    .iter()
+                    .map(|(url, cover)| match cover {
+                        crate::FakeCover::File(path) => (url.clone(), Ok(path.clone())),
+                        crate::FakeCover::Fail { fail } => (url.clone(), Err(fail.clone())),
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
         sched.served = crate::dbus::serve::Served::new(&machine_id(dbus_fake.is_none() && fakes.real_dbus));
         let dbus_events = dbus_fake.as_mut().map(|fake| std::mem::take(&mut fake.file.events)).unwrap_or_default();
         let dbus: Box<dyn crate::dbus::Backend> = match (dbus_fake, fakes.real_dbus) {
@@ -925,6 +956,8 @@ impl<'a> Runtime<'a> {
             (None, true) => Box::new(crate::dbus::RealBus::new(sched.dbus_answers.clone())),
             (None, false) => Box::new(crate::dbus::NoBus),
         };
+        sched.covers.fake = dbus_fake_covers;
+        sched.covers.carry_in(fakes.covers);
         sched.dbus = crate::dbus::Calls::new(dbus);
         sched.real_dbus = fakes.real_dbus;
         sched.niri_backend = Some(backend);
@@ -1188,7 +1221,8 @@ impl<'a> Runtime<'a> {
         if let Some(fake) = dbus.as_mut() {
             fake.file.events = events;
         }
-        (clock, ServiceFakes { niri, fs: sched.files.fake().cloned(), dbus, real_dbus: sched.real_dbus })
+        let covers = sched.covers.carry();
+        (clock, ServiceFakes { niri, fs: sched.files.fake().cloned(), dbus, real_dbus: sched.real_dbus, covers })
     }
 
     /// The actions that the fake of `service` recorded so far, as JSON lines (`fake.log`, ADR 0031). None for a service
@@ -1427,6 +1461,12 @@ impl<'a> Runtime<'a> {
     /// when the shell does not own its name; else it goes to its handler, held until main has returned. Another event
     /// causes the updates of the watches it changes.
     fn dbus_fake(&mut self, event: crate::dbus::FakeEvent) {
+        if let crate::dbus::fake::FakeWhat::Cover { url, file } = &event.what {
+            let outcome = Ok(file.to_string_lossy().into_owned());
+            let answer = covers::Answer { url: url.clone(), outcome };
+            self.sched.borrow().queue.borrow_mut().push_back((None, Action::Cover(answer)));
+            return;
+        }
         if let crate::dbus::fake::FakeWhat::Call { service, path, interface, method, args, sender } = event.what {
             let mut sched = self.sched.borrow_mut();
             if !sched.dbus.owns_name(&service) {
@@ -1523,6 +1563,7 @@ impl<'a> Runtime<'a> {
                 }
                 Action::Restart { proc } => self.sched.borrow_mut().launch(proc),
                 Action::Proc { proc, event } => self.proc_event(proc, event),
+                Action::Cover(answer) => self.cover_answer(answer),
                 Action::Picture { id, outcome } => self.picture_event(id, outcome),
                 Action::Niri(event) => self.niri_event(event),
                 Action::NiriPlug(plug) => self.niri_plug(plug),
@@ -1643,6 +1684,14 @@ impl<'a> Runtime<'a> {
                     self.sched.borrow_mut().panics.push(panic);
                 }
             }
+        }
+    }
+
+    /// The answer of the covers: the cells of its address get the file, or "" when it failed (a warning says why).
+    fn cover_answer(&mut self, answer: covers::Answer) {
+        let cells = self.sched.borrow_mut().covers.answered(answer, std::time::Instant::now());
+        for (cell, value) in cells {
+            self.session.write(cell, crate::words::owned_str(&value));
         }
     }
 
@@ -2412,6 +2461,25 @@ end
         let replies: Vec<&String> = log.iter().filter(|l| l.starts_with(r#"{"DbusReply""#)).collect();
         assert_eq!(replies.len(), 1, "the call is answered once, by the next generation: {log:?}");
         assert!(replies[0].contains(r#""method":"Ok""#) && replies[0].contains(r#""values":[]"#), "{}", replies[0]);
+    }
+
+    #[test]
+    fn over_a_reload_a_picture_that_was_loaded_keeps_its_cell_at_once() {
+        // The picture loaded before the reload is the cache's file: the next generation answers its cells at once
+        // (#274b).
+        let program = compile_served("covers", SERVED_SRC);
+        let mut out = Vec::new();
+        let mut first =
+            Runtime::with_niri(&program, &mut out, fake(0, 60_000), ServiceFakes::default()).expect("a runtime");
+        let pill = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/bar/pill.png");
+        let url = "https://covers.example.org/kept.png";
+        let answer = covers::Answer { url: url.into(), outcome: Ok(pill.into()) };
+        first.sched.borrow_mut().covers.answered(answer, std::time::Instant::now());
+        let (clock, services) = first.take_fakes();
+        let mut out = Vec::new();
+        let second = Runtime::with_niri(&program, &mut out, clock, services).expect("the next generation");
+        let at_once = second.sched.borrow().covers.at_once(url);
+        assert_eq!(at_once, Some(Ok(pill.to_string())), "the picture is carried over the reload");
     }
 
     #[test]

@@ -274,7 +274,10 @@ guide `tray`, "The sample bar"; golden `inspect/bar_tray_menu`; nested niri `a_t
 to seek, and drawn symbols; golden `run/media_players`, `inspect/media_position`, `inspect/media_idle`,
 `inspect/bar_media`; `tests/media.rs`; nested niri `the_sample_bar_shows_media_on_a_nested_niri`). A plain click on the
 progress line seeks nowhere: a gap for #275.
-Next: #274 (covers).
+#274 built (the covers of the media players: `crates/kachel-cover` loads `https` pictures into a cache, ADR 0104 "Built
+(#274)"; `cover(id)` in `kachel/media`; the card of the sample bar shows the cover at its left; warning W0024; guide
+`media`, "The covers"; golden `run/media_players`, `inspect/bar_media`, `explain/w0024`; `crates/kachel-cover/tests/load.rs`).
+Next: #275.
 
 ## M1 and M2 done
 M2 "First bar" (spec issue #16, tickets #17–#32) is done and merged into `main` (PR #33, integration branch `m2-first-bar`;

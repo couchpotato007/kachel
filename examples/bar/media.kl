@@ -25,6 +25,12 @@ let media_button_h = 24
 let media_row_h = 24
 -- The title in the bar stays within 200 px; a longer one ends in an ellipsis.
 let media_title_w = 200
+-- The cover is 64 x 64 px at the left of the texts, 10 px apart; the texts keep the rest of the content width (#274).
+let media_cover_px = 64
+let media_cover_gap = 10
+-- The side of the note that stands for a player without a cover (#274b).
+let media_note_px = 24
+let media_text_w = 182
 
 --- Whether the bar shows the media: the current player plays or pauses.
 pub fn has_media(): bool
@@ -156,6 +162,15 @@ fn media_previous_shape(input, p: {color: Vec4}): Vec4
   p.color * math.clamp(0.5 - media_next_d(vec2(-q.x, q.y)), 0.0, 1.0)
 end
 
+--- The note of a player without a cover: a head and a stem, drawn in the text color. It is drawn, not a glyph, because
+--- a glyph looks different in each font (#274b).
+fn media_note_shape(input, p: {color: Vec4}): Vec4
+  let q = input.pos - input.size / 2.0
+  let head = math.length(q - vec2(-4.0, 6.0)) - 3.5
+  let stem = media_box_d(q, vec2(-0.7, -2.0), vec2(0.8, 8.0))
+  p.color * math.clamp(0.5 - min(head, stem), 0.0, 1.0)
+end
+
 --- The card of the player, below the button: its texts, the progress line with the place and the length, the buttons,
 --- and a row for each other player. The card holds the choice of its row: `pick` says which player it shows. A button
 --- whose mark is false is dimmed, does nothing, and has no hover (the package keeps the mark).
@@ -164,6 +179,7 @@ component MediaCard({p, close, pick})
   state drag: Option[int] = None
   derived spot = media_shown_place(p, drag)
   derived total = option.map(p.length, fn(d) int(float(d)) end)
+  derived cover = media.cover(p.id)
   Popup {
     placement = Below, align = Center, on_dismiss = close,
     Column {
@@ -175,16 +191,32 @@ component MediaCard({p, close, pick})
       ] ~ theme.glide,
       opacity = 1.0 ~ Ease(100ms),
       starting = { opacity = 0.0 },
-      Text { id = "media-title", text = media_title_of(p), size = 14px, weight = 700,
-        color = theme.colors.text ~ theme.glide, max_width = pix(media_content_w), min_width = 0px, shrink = 1 },
-      if p.artist != "" then
-        Text { id = "media-artist", text = p.artist, size = 12px,
-          color = theme.colors.text ~ theme.glide, max_width = pix(media_content_w), min_width = 0px, shrink = 1 },
-      end,
-      if p.album != "" then
-        Text { id = "media-album", text = p.album, size = 12px,
-          color = theme.colors.text ~ theme.glide, max_width = pix(media_content_w), min_width = 0px, shrink = 1 },
-      end,
+      Row {
+        id = "media-head", gap = pix(media_cover_gap), align = Center,
+        Box {
+          id = "media-cover", width = pix(media_cover_px), height = pix(media_cover_px), radius = 6px,
+          justify = Center, align = Center, paint = [Fill(theme.colors.button)],
+          match cover
+            Some(path) => Box { id = "media-picture", width = pix(media_cover_px), height = pix(media_cover_px),
+              radius = 6px, paint = [Image(path, {fit = Cover})], opacity = 1.0 ~ Ease(150ms),
+              starting = { opacity = 0.0 } }
+            None => Box { id = "media-note", width = pix(media_note_px), height = pix(media_note_px),
+              paint = [Shader(media_note_shape, {color = theme.colors.text})] }
+          end,
+        },
+        Column { gap = 6px,
+          Text { id = "media-title", text = media_title_of(p), size = 14px, weight = 700,
+            color = theme.colors.text ~ theme.glide, max_width = pix(media_text_w), min_width = 0px, shrink = 1 },
+          if p.artist != "" then
+            Text { id = "media-artist", text = p.artist, size = 12px,
+              color = theme.colors.text ~ theme.glide, max_width = pix(media_text_w), min_width = 0px, shrink = 1 },
+          end,
+          if p.album != "" then
+            Text { id = "media-album", text = p.album, size = 12px,
+              color = theme.colors.text ~ theme.glide, max_width = pix(media_text_w), min_width = 0px, shrink = 1 },
+          end,
+        },
+      },
       if option.is_some(spot) and option.is_some(total) then
         Box {
           id = "media-progress", width = pix(media_content_w), height = pix(media_progress_hit_h), justify = Center,

@@ -19,6 +19,8 @@ pub struct State {
     pub title: String,
     pub artist: Vec<String>,
     pub album: String,
+    /// The address of the cover (`mpris:artUrl`), when the track has one.
+    pub art_url: Option<String>,
     /// The length of the track in µs (0 when there is none).
     pub length_us: i64,
     /// The track id: a path, or a text when it is not one, as some players give it.
@@ -42,6 +44,7 @@ impl State {
             title: "Song".to_string(),
             artist: vec!["Artist".to_string()],
             album: "Album".to_string(),
+            art_url: None,
             length_us: 240_000_000,
             track: "/org/mpris/MediaPlayer2/Track/1".to_string(),
             position_us: 0,
@@ -203,6 +206,9 @@ impl PlayerIface {
         map.insert("xesam:title".to_string(), owned(Variant::from(s.title.clone())));
         map.insert("xesam:artist".to_string(), owned(Variant::from(s.artist.clone())));
         map.insert("xesam:album".to_string(), owned(Variant::from(s.album.clone())));
+        if let Some(art) = &s.art_url {
+            map.insert("mpris:artUrl".to_string(), owned(Variant::from(art.clone())));
+        }
         map.insert("mpris:length".to_string(), owned(Variant::from(s.length_us)));
         map.insert(
             "mpris:trackid".to_string(),

@@ -569,6 +569,11 @@ pub fn set_headless(headless: bool) {
     HEADLESS.store(headless, Ordering::Relaxed);
 }
 
+/// Whether the run is headless: then `kachel/media` loads no picture from the web (#274).
+pub fn headless() -> bool {
+    HEADLESS.load(Ordering::Relaxed)
+}
+
 /// Whether the settings of the user may be read in this run (`kachel/icons`).
 pub fn may_read_settings() -> bool {
     !HEADLESS.load(Ordering::Relaxed) || std::env::var_os(ICON_DIRS_VARIABLE).is_some()

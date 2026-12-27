@@ -100,6 +100,16 @@
                     "Int64": 240000000
                    }
                   }
+                 ],
+                 [
+                  {
+                   "Str": "mpris:artUrl"
+                  },
+                  {
+                   "Variant": {
+                    "Str": "file:///proc/self/cwd/alpha%20cover.jpg"
+                   }
+                  }
                  ]
                 ]
                ]
@@ -282,6 +292,16 @@
                     "Int64": 0
                    }
                   }
+                 ],
+                 [
+                  {
+                   "Str": "mpris:artUrl"
+                  },
+                  {
+                   "Variant": {
+                    "Str": "http://covers.example.org/beta.png"
+                   }
+                  }
                  ]
                 ]
                ]
@@ -405,6 +425,16 @@
                   {
                    "Variant": {
                     "Int64": 180000000
+                   }
+                  }
+                 ],
+                 [
+                  {
+                   "Str": "mpris:artUrl"
+                  },
+                  {
+                   "Variant": {
+                    "Str": "data:image/png;base64,AAAA"
                    }
                   }
                  ]
@@ -793,6 +823,16 @@
                   {
                    "Variant": {
                     "Int64": 6000000
+                   }
+                  }
+                 ],
+                 [
+                  {
+                   "Str": "mpris:artUrl"
+                  },
+                  {
+                   "Variant": {
+                    "Str": "data:image/png;base64,AAAA"
                    }
                   }
                  ]

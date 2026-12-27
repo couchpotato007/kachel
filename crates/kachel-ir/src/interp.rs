@@ -13,7 +13,7 @@ use crate::{
 use kachel_diag::Span;
 use kachel_rt::subst::{self, Subst};
 use kachel_rt::{self as rt, value_ops, NativeFn, OutOfBounds, Owned, RtCtx, Step, TypeInfo, OK, PANIC};
-use kachel_std::{DbusOp, FsOp, NiriOp, PictureOp, ProcOp, ShellOp, TimeOp};
+use kachel_std::{CoverOp, DbusOp, FsOp, NiriOp, PictureOp, ProcOp, ShellOp, TimeOp};
 use serde::Serialize;
 use std::borrow::Cow;
 use std::cell::RefCell;
@@ -1292,6 +1292,7 @@ impl<'a> Machine<'a> {
                 Native::Niri(op) => self.niri_native(*op, words, e.span)?,
                 Native::Shell(op) => self.shell_op(*op, words, e.span)?,
                 Native::Dbus(op) => self.dbus_op(*op, words, e.span)?,
+                Native::Cover(op) => self.cover_op(*op, words, e.span)?,
                 Native::Icons(op) => services::icons_op(*op, &words),
             };
             owned
@@ -1794,6 +1795,11 @@ impl<'a> Machine<'a> {
     }
 
     /// The operations of `std/proc` (SPEC 9.3), called by `eval_native` (`services::proc_op`).
+    fn cover_op(&mut self, op: CoverOp, args: Vec<Owned>, span: Span) -> Result<Owned, Flow> {
+        let caller = self.caller();
+        services::cover_op(self, caller, op, args, span).map_err(panic_flow)
+    }
+
     fn proc_op(&mut self, op: ProcOp, args: Vec<Owned>, span: Span) -> Result<Owned, Flow> {
         let caller = self.caller();
         services::proc_op(self, caller, op, args, span).map_err(panic_flow)

@@ -17,7 +17,7 @@ use crate::words;
 use crate::{nodes, proc as process, EnumDef, FnId, Panic, Program, Ty};
 use kachel_diag::Span;
 use kachel_rt::{self as rt, Owned};
-use kachel_std::{DbusOp, FsOp, IconsOp, NiriOp, PictureOp, ProcOp, ShellOp, TimeOp};
+use kachel_std::{CoverOp, DbusOp, FsOp, IconsOp, NiriOp, PictureOp, ProcOp, ShellOp, TimeOp};
 use niri_ipc::{Action as NiriAction, WorkspaceReferenceArg};
 
 /// What a service needs from the evaluator that runs it (ADR 0049): the state of the session, the closures it calls, and
@@ -779,6 +779,39 @@ pub(crate) fn picture_answer(outcome: Outcome) -> Vec<Owned> {
         Owned::new(vec![rt::str_new(&error)], rt::type_info(&Ty::Str)),
         Owned::new(vec![color], rt::type_info(&Ty::Color)),
     ]
+}
+
+/// The operations of `kachel/media` (ADR 0104, #274). `cover_raw` is a source: the file of the picture at its address,
+/// or "" while it loads, when it failed and when there is none. A cell that is new gets its value now (a file at once),
+/// and the loads of the thread answer later (`covers`).
+pub fn cover_op<H: ServiceHost>(
+    h: &mut H,
+    caller: Caller<'_>,
+    op: CoverOp,
+    args: Vec<Owned>,
+    span: Span,
+) -> Result<Owned, Panic> {
+    let CoverOp::Load = op;
+    let url = words::text_of(&args[0]).unwrap_or_default().to_string();
+    let now = std::time::Instant::now();
+    let owned_args = args.clone();
+    let cell = match open_source(h, caller, &owned_args, span) {
+        Some(cell) => {
+            let _ = h.state().sched.borrow_mut().covers.ask(&url, cell, false, now);
+            cell
+        }
+        None => {
+            let name = format!("source media.cover({})", show_nested_of(&args[0]));
+            let cell = h.state().signals.clone().cell(words::owned_str(""));
+            record_source(h, caller, owned_args, span, name, cell);
+            let value = h.state().sched.borrow_mut().covers.ask(&url, cell, true, now);
+            if !value.is_empty() {
+                h.state().signals.clone().write(cell, words::owned_str(&value));
+            }
+            cell
+        }
+    };
+    read_source(h, cell)
 }
 
 /// The operations of `std/proc` (SPEC 9.3, ADR 0026). `run_raw` and `lines_raw` are sources, identified like `time.now`;

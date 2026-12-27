@@ -2,8 +2,8 @@
 
 `kachel/media` is the media players of the session: the programs that offer themselves on the session bus as
 `org.mpris.MediaPlayer2.*` (ADR 0104). It lists them with their track and their controls, follows the place in the
-track, and sends the actions back to the player. It draws nothing: a bar or a card is program code (ADR 0089). The
-covers of the players are not read yet (#274).
+track, sends the actions back to the player, and gives the cover of its track as a file. It draws nothing: a bar or a
+card is program code (ADR 0089).
 
 ## Starting the media
 
@@ -29,6 +29,41 @@ last, in the order of the list. When the current one pauses or stops while anoth
 `position(id)` is the place in the track, as a `Duration`, or `None` when the player gives none. While the player plays,
 the place moves on with the clock (on a grid of 500 ms); a paused or stopped player stands still. Nothing is read on a
 timer while nothing reads the place, so a bar that does not show it stays idle.
+
+## The covers
+
+`cover(id)` is the picture of the track of a player, as the path of a file that `Image` takes, or `None`. It is `None`
+while the picture loads, when its load failed, and when the player has no cover. The address is the `mpris:artUrl` of
+the track, and it is read with the other metadata. Nothing is loaded before something reads `cover`, and only the
+program that shows the cover reads it.
+
+- A `file://` address (an empty host or `localhost`, a percent-encoded path) gives its file at once, when the file
+  exists.
+- An `https` address is loaded by a thread of the program, one address after the other, the newest request first; at
+  most 16 wait. The same address is loaded once. A load that failed is tried again when a binding asks for it again,
+  but no sooner than 60 s after the failure.
+- An `http` address is refused with a warning (W0024, "not https"); any other address is `None` without a warning.
+
+The load of an `https` address follows the redirects of the server, at most 3, and each target must be `https` again. It
+takes at most 10 s for the whole load, redirects included (from the first request to the last byte), and the body is at
+most 4 MiB, counted while it is read. The answer must be 200. The bytes must be a PNG or a JPEG that the picture decoder
+reads; SVG and other formats are refused. The largest side of a picture is 4096 pixels: a header with a larger size is
+refused before any pixel is made (W0024, "the largest side is 4096"), for a fetched file and a cached one alike. The
+request has no cookies and no referrer, the user agent is `kachel`, and an address with a user or a password is refused.
+The certificates are the bundled web roots.
+
+The pictures are kept in `$XDG_CACHE_HOME/kachel/covers` (else `~/.cache/kachel/covers`), in a directory that only the
+user can read. A hit makes no connection. At most 200 files and 64 MiB are kept: the files used longest ago are deleted
+first, and a use renews a file's time. Only files whose names have the cache's pattern (32 hex digits and `.png` or
+`.jpg`) are ever deleted. A cached file that no longer decodes is loaded again. A load writes a temporary file with the
+process id in its name (`NAME.PID.part`); a temporary file of ours older than an hour is deleted, and the others are not
+touched.
+
+A warning (W0024) names the address and the reason, once for each address in a run, and the run goes on. A headless run
+(`kachel run --headless`, a fake clock) loads nothing from the web and gives no warning for the web addresses. A fake
+D-Bus file can give the pictures of its addresses: `"covers": {"https://...": "file.png"}` (relative to the file), where
+`{"fail": "too large"}` is a failed load that shows its warning, and an event `{"after_ms": 500, "cover": {"url":
+"https://...", "file": "late.png"}}` is a picture that arrives late. An address that is not in the file stays loading.
 
 ## The actions
 
