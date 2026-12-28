@@ -114,3 +114,18 @@ program thread before the first frame, because `read_theme` asks for each direct
 The list of noted paths is searched from its start each time as well. The measurement above used one base directory and could not show it.
 **Decided by the user:** fixed in the first ticket of M14: a base without the theme costs one call, a base with it is listed instead of
 probed, and a test limits the number of calls with many bases.
+
+## Built (#280)
+- **Listed, not probed**: a theme directory is listed once (`read_dir`, all entry names), a name is looked up in the
+  listing, and `is_file` runs only for a listed name. `Probe::is_dir` is gone; a directory below the theme is found by
+  walking its components through the listings of their parents.
+- **Noted**: each base, the theme directory in it, the parent of each directory asked for below it, and each full path
+  found. `Stamps` maps each path to its time; the check compares them as before.
+- **A base without the theme** costs 4 calls at the first lookup (the base, the theme directory, `hicolor`, the listing of the base);
+  a base that does not exist costs 1 call, and `Icons::find` leaves it out of the lookup. A second missing name in the same
+  bases costs no call.
+- **Links**: a symbolic link to a directory is followed; a dangling one is no directory.
+- **Measured** (server, dev profile, `examples/bar` in the nested niri, `--backend=interp`, 44 data directories, five
+  alternating runs): time to the first frame, median 3099 ms before, 539 ms after. One `strace -c` run each: `statx`
+  28473 to 896, `openat` 1842 to 2064, `getdents64` 468 to 954.
+- **Not measured**: the user's machine, a release build, a cold disk. The numbers are from this server and the dev profile.
