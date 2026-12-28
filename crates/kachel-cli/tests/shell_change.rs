@@ -703,3 +703,46 @@ fn a_shown_toast_is_the_same_across_the_change_and_leaves_at_its_time() {
     assert_eq!(with_change.last(), Some(&false), "the mail toast has left by 11000 ms: {with_change:?}");
     assert!(with_change.contains(&true), "the mail toast was shown in the steps: {with_change:?}");
 }
+
+/// (1, #282): a default shell changes to compiled code again after each of three reloads with a small edit. The timer's
+/// closure is made by `tick`, which the edit does not change, so its code comes from the cache of the reload: the change
+/// must still find that closure (ADR 0110, ADR 0053 point 5).
+#[test]
+fn the_change_is_applied_after_each_of_three_reloads_with_a_small_edit() {
+    let dir = scratch("reload_change", TICKER);
+    let live = Live::start(&dir, TICKER, None);
+    live.wait_for(|| live.change() == "done", "the shell changed to compiled code");
+    for n in 1..=3 {
+        let edited = TICKER.replace("\"tick\"", &format!("\"tick {n}\""));
+        let status = live.reload_after(&edited);
+        assert_eq!(status["generation"], n + 1, "the reload {n} ran");
+        live.wait_for(|| live.change() == "done", &format!("the change is applied after reload {n}"));
+        assert_eq!(live.change(), "done", "the change after reload {n}: {}", live.stderr());
+    }
+}
+
+/// (3, #282): several saves in a row, before the compile of the change is asked for, show the newest program on the
+/// interpreter; the change then runs the newest program, and it compiles only what the saves changed, as the cache of the
+/// first compile is still there (ADR 0110, ADR 0053 point 5).
+#[test]
+fn several_saves_before_the_change_show_the_newest_program_and_compile_little() {
+    let dir = scratch("saves_before", TICKER);
+    let live = Live::start(&dir, TICKER, Some("ask"));
+    live.call("backend.change", json!({}));
+    live.wait_for(|| live.change() == "done", "the first change is applied");
+    let whole = live.call("backend", json!({}))["instances"].as_u64().expect("the first change counts its instances");
+    for n in 1..=3 {
+        live.reload_after(&TICKER.replace("\"tick\"", &format!("\"tick {n}\"")));
+    }
+    assert_eq!(live.texts(), vec!["tick 3".to_string()], "the newest save is shown on the interpreter");
+    assert_eq!(live.change(), "none", "no compile has started before the ask");
+    live.call("backend.change", json!({}));
+    live.wait_for(|| live.change() == "done", "the change of the newest program is applied");
+    assert_eq!(live.texts(), vec!["tick 3".to_string()], "the change runs the newest program");
+    let compiled = live.call("backend", json!({}))["instances"].as_u64().expect("the change counts its instances");
+    println!("instances: the first change {whole}, the change after three saves {compiled}");
+    assert!(
+        compiled < whole,
+        "the compile after the saves makes fewer instances ({compiled}) than the first ({whole})"
+    );
+}

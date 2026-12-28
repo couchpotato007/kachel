@@ -363,7 +363,7 @@ const TOOLS: &[Tool] = &[
     },
     Tool {
         method: "reload.status",
-        description: "The reload status: the generation, whether changes wait, whether the last reload was ok, its diagnostics and its timing.",
+        description: "The reload status: the generation, whether changes wait, whether the last reload was ok, its diagnostics and its timing (`ms`, from the start of the reload to the first frame of the new program). `change` is the state of the change to compiled code, as `backend` gives it, and `compiled` the instances that change compiled (null while it runs, and before the first reload).",
         properties: no_props,
         required: &[],
     },

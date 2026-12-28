@@ -25,7 +25,9 @@ the start of the GPU took about 0.18 s in the frame log. At rest the bar needs 1
 4. **All or nothing.** When a function value cannot be matched to compiled code, the generation stays on the interpreter. State is
    never lost for it.
 5. **A file saved during the compilation** drops its result. An old program never replaces a new one.
-6. **Reloads take the same way** if the measurement shows that the user waits less. The goal is under 100 ms.
+6. **Reloads take the same way** if the measurement shows that the user waits less. The goal is under 100 ms. *Decided by the
+   measurement of #282 (see "Reloads (#282)"): a reload takes the same way, except a state that reaches a closure (rule 2 there).
+   The goal is not met: the first frame comes at 114 to 135 ms.*
 
 ## Details (proposed by Claude, for review)
 - Both backends have one value layout (ADR 0036), but a closure of the interpreter holds a function id and a compiled one a code address and
@@ -79,7 +81,8 @@ Not tested by the prototype: a reload into compiled code after the change, `fs.w
    missing, nothing is touched, the generation stays on the interpreter, and a warning with its own code names the function.
 5. **Component instances** are translated when they are called. The tree never compares them.
 6. **The list of live closures** is kept only while a change can still come.
-7. **Which runs change:** a shell started without `--backend`. A program without a shell keeps the JIT. A reload keeps today's way until #282.
+7. **Which runs change:** a shell started without `--backend`. A program without a shell keeps the JIT. A reload takes the same way
+   since #282 (see "Reloads (#282)").
 8. **A reload during the compilation** cancels it: the thread looks at a flag between two functions, and its result is dropped.
 9. **Tests hold the moment** with a switch of the environment: the change at a given turn, or when the inspector asks for it.
 
@@ -163,3 +166,54 @@ The server has no GPU: the rendering is lavapipe, and the window is winit under 
 **Unexpected, reported without a fix:** the interpreter at rest uses more memory than the JIT (157 MB against 137 MB VmRSS), the opposite
 of the 117 MB against 99 MB that ADR 0110 gives from the user's machine. It is not a case of the 10 MB rule: m14 default is 2.4 MB below
 m13. The first frame of m14 default is 21% after the interpreter's, under the 30% line.
+
+## Reloads (#282)
+Decided by Claude, for review, from the measurement of part A (the switch `KACHEL_RELOAD_INTERP`, removed again).
+
+1. **A reload of a default shell starts on the interpreter and changes in place**, as the first generation does. `--backend=jit`
+   and `--backend=interp` reload as before. The plan of a reload is chosen by `reload_plan` (`kachel-cli`) from the carried states.
+2. **A state that the reload keeps and that reaches a closure takes today's way**: the new generation starts on the JIT. The
+   interpreter cannot adopt such a state (ADR 0053, point 8), so it would start over. The test is the one `Interp::can_adopt` uses
+   (`reach(ty).closure`), applied to `Carry::states` before the plan is chosen. `examples/bar` carries no such state: every reload of
+   it changed (the probe of #282 with three edits, each `done`), so the new way is taken there. The test
+   `a_closure_in_state_is_carried_on_the_jit_only` passes unchanged; the new
+   `a_closure_made_by_compiled_code_is_kept_across_a_reload_of_the_default_shell` shows the OLD closure after the reload.
+3. **The cause of the refused change after a reload (point 1)**: `Compiled::closure_table` listed only the closures of the code that
+   one compile lowered. A reload compiles only the changed functions, so the closures made by the cached code (a timer's or a
+   handler's closure, the `monitors.kl:51` of the example bar) were missing, and the change found "a closure with no compiled
+   entry". The fix keeps the closure entries in the `JitCache`, each with a weak reference to the code unit that made it: a
+   compile lists the entries of the code the cache holds, and a new entry replaces the old one of its key. The match is not
+   loosened. Tests: `a_compile_with_cached_code_lists_the_closures_of_that_code` (`kachel-jit`, red before the fix), and
+   `the_change_is_applied_after_each_of_three_reloads_with_a_small_edit` (`shell_change`, red without the fix: "the change is
+   applied after reload 1 within 10 s").
+4. **`reload.status`** (ADR 0031): `ms` ends at the first frame of the new generation (`ToProgram::Presented`, once per generation);
+   a shell without a bar ends it at the start, as before. `change` is the state of `backend`. `compiled` is null before the first
+   reload and while a compile runs; after a reload that changed it is the number of instances its compile made.
+5. **Several saves before the compile** show the newest program on the interpreter and after the change, and the change compiles
+   only what the saves changed: `several_saves_before_the_change_show_the_newest_program_and_compile_little` (3 instances, against
+   11 for the first change). The cancelled compile keeps its cache by the unit tests `a_compile_cancelled_before_it_runs_gives_cancelled_and_the_cache_back`
+   and `a_second_compile_with_the_returned_cache_compiles_no_instance`; no switch holds a compile in flight, so the shell test does not
+   cancel one.
+
+**Numbers** (release builds, `examples/bar`, default shell, fake clock, headless, lavapipe; one reload that fills the cache, then 10
+reloads per edit, alternating the edit and the original text; medians with ranges, ms from the write of the edit; raw data and the
+script in `.agent-notes/measured-282/`, `measure-282b.py`, `raw-b-*.json`):
+
+| edit | before: first frame | after: first frame | after: reload's own `ms` | after: change applied |
+|---|---|---|---|---|
+| bar line | 229 (222 to 245) | 114 (110 to 132) | 108 (105 to 127) | 222 (218 to 244) |
+| theme line | 230 (227 to 237) | 132 (122 to 154) | 126 (116 to 148) | 237 (221 to 270) |
+| top line | 296 (282 to 307) | 135 (110 to 158) | 124 (105 to 144) | 318 (276 to 395) |
+
+"Before" is the part-A binary (`kachel-282-before`), which reloads on the JIT: its change is not applicable. VmRSS after the 10 reloads
+(and their changes): before 114, 113 and 116 MB; after 155, 155 and 142 MB. The frame log has no generation number, so the first
+frame is the first line appended after the generation was seen (polling every 2 ms); the frame is drawn at once after the new
+generation starts, so it and the generation time agree to a few ms.
+
+**Is 100 ms met?** No. The first frame is 114 to 135 ms in the median. The rest of the reload is the check and the lowering (38 and
+31 ms in part A's phase timings, which were removed with the switch: the timings were not kept), then the start of `main` and the first
+frame. The split of the last part was not measured. A change of about 220 to 320 ms follows the first frame: the compile runs beside
+the interpreter and is applied between two handlers (point 3).
+
+**Memory:** after a change both the interpreter's state and the compiled code are alive. VmRSS after 10 reloads is 26 to 41 MB above
+the JIT-only reload of the part-A binary. It was not measured at rest after the change.

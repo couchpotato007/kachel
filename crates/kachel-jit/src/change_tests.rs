@@ -633,3 +633,19 @@ fn a_change_applied_by_the_loop_keeps_a_running_timer_going() {
     }
     assert_eq!(kachel_rt::live_objects(), 0, "no live object is left after the change");
 }
+
+/// A reload compiles only what the edit changes: a compilation whose code comes from the cache still lists the closure
+/// entries of that code, so a change after the reload finds every live closure (ADR 0110, #282, point 1). Here the second
+/// compile has no instance to compile, and the lambda of `make_adder` is in its table.
+#[test]
+fn a_compile_with_cached_code_lists_the_closures_of_that_code() {
+    let program = compile("change-cached-table", SOURCE);
+    let mono = monomorphize(&program, &[index(&program, "make_adder")]);
+    let mut cache = JitCache::default();
+    Compiled::compile_session_with(&mono, &mut cache).expect("the program compiles");
+    let again = Compiled::compile_session_with_table(&mono, &mut cache).expect("the program compiles again");
+    let lambdas: Vec<_> =
+        again.closure_table().iter().filter(|e| matches!(e.key, EntryKey::Instance { lambda: true, .. })).collect();
+    assert_eq!(lambdas.len(), 1, "the lambda of make_adder has its entry although its code is cached");
+    assert_eq!(lambdas[0].env.len(), 1, "the entry has the environment of the lambda: n");
+}

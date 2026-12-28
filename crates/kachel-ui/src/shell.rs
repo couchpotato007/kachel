@@ -269,6 +269,13 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         self.release_memory = Some(Box::new(f));
     }
 
+    /// Ends the time of the reload that runs (`reload.status`, `ms`): from its start to now.
+    fn end_reload_time(&mut self) {
+        if let Some(started) = self.reload.started.take() {
+            self.reload.ms = Some(u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX));
+        }
+    }
+
     /// Runs `main` and then the loop until nothing is pending (SPEC 7): the events are handled, the trees of the surfaces are
     /// settled, and the surfaces with changes are rendered, in each iteration (SPEC 10.4). Returns the panics of the callbacks
     /// and of the components, in order. A panic of `main` ends the run, and so does the first frame the GPU cannot draw
@@ -280,8 +287,10 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         if self.reload.started.is_none() {
             self.release_memory();
         }
-        if let Some(started) = self.reload.started.take() {
-            self.reload.ms = Some(u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX));
+        // The time of a reload ends with its first frame (`Presented`, #282, point 4); a shell without a bar has no frame, and
+        // its time ends here, at the start of the generation.
+        if self.bars.is_empty() {
+            self.end_reload_time();
         }
         loop {
             self.handle_input();
@@ -642,7 +651,10 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
                 }
             }
             ToProgram::AllShown => self.all_shown = true,
-            ToProgram::Presented => self.release_memory(),
+            ToProgram::Presented => {
+                self.release_memory();
+                self.end_reload_time();
+            }
             ToProgram::Failed(error) => self.render_error = Some(error),
             ToProgram::NextFrame => {
                 let due = Rc::clone(&self.frame_due);
