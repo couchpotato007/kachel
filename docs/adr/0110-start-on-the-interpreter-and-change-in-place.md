@@ -215,5 +215,24 @@ generation starts, so it and the generation time agree to a few ms.
 frame. The split of the last part was not measured. A change of about 220 to 320 ms follows the first frame: the compile runs beside
 the interpreter and is applied between two handlers (point 3).
 
-**Memory:** after a change both the interpreter's state and the compiled code are alive. VmRSS after 10 reloads is 26 to 41 MB above
-the JIT-only reload of the part-A binary. It was not measured at rest after the change.
+**Memory over many reloads:** after 10 reloads of `examples/bar` RssAnon is 126 MB, against 111 MB of the binary of part A: a reload
+that runs both engines has a higher peak, and the allocator keeps part of it. On top of that, memory grew with every reload, and
+did so before #282: between reloads 10 and 60 by 0.44 MB per reload before #282 and by 0.72 MB after it.
+heaptrack (the allocations that 8 and 32 or 48 reloads leave, compared by call stack) named two
+causes, both fixed:
+
+- **Interned types** (225 of 240 KB per reload): `install_enums` clears the type table of the thread, and the entries are leaked by
+  design, so each generation and each compile thread made all of them again. #282 made it worse as a reload now runs two engines on
+  two threads. The entries are now kept for the whole process, by type and layout (`KEPT`, `kachel-rt/src/typeinfo.rs`). Test:
+  `a_type_is_interned_once_for_all_programs_and_threads`.
+- **Fonts of the project** (11 KB per reload, the size of the font files): `forget_typefaces` gave each face a new id, and the font
+  system never drops the font of an id. A face whose file did not change now keeps its id. Test:
+  `an_unchanged_project_face_is_the_same_over_generations`.
+
+What still grows, by design: the string literals of newly compiled code, which the JIT cache owns (6 small objects per edit of the
+measured line), and one line of the log ring, which is capped.
+
+With both fixes 4 KB per reload stay allocated (before: 240 KB), all of it these entries of the JIT cache. RssAnon still grows, by about
+0.14 MB per reload (126 MB after 10 reloads, 138 after 60, 159 after 200): that is fragmentation in the allocator, not memory that is
+held. With one arena (`MALLOC_ARENA_MAX=1`) it is 119 MB after 10 reloads and 128 MB after 100. The setting is not taken over: its
+cost for the frames is not measured (open for the review of M14, #294).

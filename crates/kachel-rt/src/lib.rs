@@ -54,4 +54,6 @@ mod pin_tests;
 #[cfg(test)]
 mod subst_tests;
 #[cfg(test)]
+mod typeinfo_tests;
+#[cfg(test)]
 mod uniform_tests;
