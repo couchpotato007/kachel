@@ -2,7 +2,7 @@
 //! function, built-in and signal words, the text of a string, the element or region of an element word, and the
 //! records and ints the interpreter builds. A word holds no type: each helper takes the type from the `Owned` it reads.
 
-use std::rc::Rc;
+use std::sync::Arc;
 
 use kachel_rt::subst::{self, Subst};
 use kachel_rt::{self as rt, Owned, Part, TypeInfo};
@@ -164,7 +164,7 @@ pub fn owned_signal(id: NodeId) -> Owned {
 }
 
 /// A record of the given fields, in any order: its labels are sorted, as the checker sorts a record type's fields.
-pub fn owned_record(mut fields: Vec<(Rc<str>, Owned)>) -> Owned {
+pub fn owned_record(mut fields: Vec<(Arc<str>, Owned)>) -> Owned {
     fields.sort_by(|a, b| a.0.cmp(&b.0));
     let ty =
         Ty::Record(fields.iter().map(|(label, value)| (label.to_string(), value.info().ty().clone())).collect(), None);
@@ -213,18 +213,18 @@ pub fn drag_argument(handler: &Owned, phase: &str, way: (f32, f32), at: (f32, f3
     let phase = Owned::new(rt::build::variant(info, rt::build::tag_of(info, phase), Vec::new(), &[]), info);
     let length = |px: f32| Owned::new(vec![f64::from(px).to_bits()], rt::type_info(&Ty::Length));
     owned_record(vec![
-        (Rc::from("dx"), length(way.0)),
-        (Rc::from("dy"), length(way.1)),
-        (Rc::from("phase"), phase),
-        (Rc::from("x"), length(at.0)),
-        (Rc::from("y"), length(at.1)),
+        (Arc::from("dx"), length(way.0)),
+        (Arc::from("dy"), length(way.1)),
+        (Arc::from("phase"), phase),
+        (Arc::from("x"), length(at.0)),
+        (Arc::from("y"), length(at.1)),
     ])
 }
 
 /// The argument of the handler `on_wheel` (ADR 0109): the way of the wheel in logical pixels, `dx` and `dy`.
 pub fn wheel_argument(way: (f32, f32)) -> Owned {
     let length = |px: f32| Owned::new(vec![f64::from(px).to_bits()], rt::type_info(&Ty::Length));
-    owned_record(vec![(Rc::from("dx"), length(way.0)), (Rc::from("dy"), length(way.1))])
+    owned_record(vec![(Arc::from("dx"), length(way.0)), (Arc::from("dy"), length(way.1))])
 }
 
 /// The argument of the handler `on_load` (ADR 0091): the outcome as the `Result[(), string]` that it takes.

@@ -2,7 +2,6 @@
 //! component, by node identity. The scene, `find` and the handlers read it. The render tree holds none of it.
 
 use std::collections::HashMap;
-use std::rc::Rc;
 use std::sync::Arc;
 
 use kachel_ir::{Owned, Ty};
@@ -13,9 +12,9 @@ use crate::Scope;
 #[derive(Debug, Clone)]
 pub struct Fact {
     /// The props of the element, by label, as program values.
-    pub props: Vec<(Rc<str>, Owned)>,
+    pub props: Vec<(Arc<str>, Owned)>,
     /// For each bound prop, the names of the signals it reads now (the bindings of the scene, ADR 0024).
-    pub deps: Vec<(Rc<str>, Vec<String>)>,
+    pub deps: Vec<(Arc<str>, Vec<String>)>,
     /// The scope of a component node, `None` for every other node.
     pub scope: Option<Scope>,
     /// The pictures of the `Image` paints in the props, by path, as the loader gave them (#175): the scene shows them.
@@ -98,7 +97,7 @@ mod tests {
     /// The fact of a node with the props `props` and no signals or scope.
     fn fact(props: Vec<(&str, Owned)>) -> Fact {
         Fact {
-            props: props.into_iter().map(|(label, value)| (Rc::from(label), value)).collect(),
+            props: props.into_iter().map(|(label, value)| (Arc::from(label), value)).collect(),
             deps: Vec::new(),
             scope: None,
             images: Vec::new(),

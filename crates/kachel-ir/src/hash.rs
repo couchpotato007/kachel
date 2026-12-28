@@ -26,7 +26,7 @@ fn option(e: Option<&Expr>, label: &dyn Fn(usize) -> u64, h: &mut impl Hasher) {
     }
 }
 
-fn fields(fields: &[(std::rc::Rc<str>, Expr)], label: &dyn Fn(usize) -> u64, h: &mut impl Hasher) {
+fn fields(fields: &[(std::sync::Arc<str>, Expr)], label: &dyn Fn(usize) -> u64, h: &mut impl Hasher) {
     fields.len().hash(h);
     for (name, e) in fields {
         name.hash(h);

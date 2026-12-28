@@ -20,6 +20,7 @@ use std::cell::RefCell;
 
 use std::io::Write;
 use std::rc::Rc;
+use std::sync::Arc;
 
 /// A control-flow region: the binding that says which branch or items are taken, and the closures that build them.
 #[derive(Debug, Clone, PartialEq)]
@@ -34,7 +35,7 @@ pub enum Region {
 /// is a `derived` value (else a `state`), and the JSON shape of a `state`'s type (what `--state` decodes into).
 #[derive(Debug, Clone)]
 pub struct Declared {
-    pub name: Rc<str>,
+    pub name: Arc<str>,
     pub derived: bool,
     pub schema: Option<crate::JsonSchema>,
     /// The type of a `state`, as the checker prints it (ADR 0034).
@@ -48,7 +49,7 @@ use crate::nodes::{self, element_words, region_words};
 pub struct ElementValue {
     pub kind: ElementKind,
     /// Each prop is a signal handle (a binding of the element).
-    pub props: Vec<(Rc<str>, Owned)>,
+    pub props: Vec<(Arc<str>, Owned)>,
     /// Each child is an element or a region, as words (see `words::element_or_region`).
     pub children: Vec<Owned>,
 }
@@ -1011,7 +1012,7 @@ impl<'a> Machine<'a> {
 
     /// The use of the generic component `function` with `props` in the current frame: the types of the props select the
     /// instance, so that its body knows the types of its values, as in a monomorphized program.
-    fn component_instance(&self, function: FnId, props: &[(Rc<str>, Expr)]) -> ElementKind {
+    fn component_instance(&self, function: FnId, props: &[(Arc<str>, Expr)]) -> ElementKind {
         let tys: Vec<Ty> = props.iter().map(|(_, x)| concrete_in(self.frame(), &x.ty)).collect();
         let labels = props.iter().map(|(label, _)| &**label);
         let mut s = crate::mono::component_subst(self.program, function, labels.zip(&tys));

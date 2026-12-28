@@ -7,6 +7,7 @@ use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Component, Path, PathBuf};
 use std::rc::Rc;
+use std::sync::Arc;
 
 use kachel_ir::{
     drag_argument, load_argument, owned_bool, owned_record, owned_str, wheel_argument, FileEvent, FnId, Owned, Panic,
@@ -114,12 +115,12 @@ pub(crate) struct Delivered {
 /// The record a key handler takes (#115): its labels are sorted, as the record type of `on_key` is.
 fn key_record(press: &KeyPress) -> Owned {
     owned_record(vec![
-        (Rc::from("alt"), owned_bool(press.alt)),
-        (Rc::from("ctrl"), owned_bool(press.ctrl)),
-        (Rc::from("name"), owned_str(&press.name)),
-        (Rc::from("shift"), owned_bool(press.shift)),
-        (Rc::from("super"), owned_bool(press.logo)),
-        (Rc::from("text"), owned_str(&press.text)),
+        (Arc::from("alt"), owned_bool(press.alt)),
+        (Arc::from("ctrl"), owned_bool(press.ctrl)),
+        (Arc::from("name"), owned_str(&press.name)),
+        (Arc::from("shift"), owned_bool(press.shift)),
+        (Arc::from("super"), owned_bool(press.logo)),
+        (Arc::from("text"), owned_str(&press.text)),
     ])
 }
 

@@ -26,7 +26,7 @@ type Idx = usize;
 /// The values of named signals (`state` or `derived`), by name.
 use crate::reload::CarriedState;
 
-pub(crate) type NamedValues = Vec<(Rc<str>, Owned)>;
+pub(crate) type NamedValues = Vec<(Arc<str>, Owned)>;
 
 /// Where the value of a binding goes when it changes (see `Tree::settle`).
 #[derive(Debug, Clone, Copy)]
@@ -59,7 +59,7 @@ enum Source {
 
 /// A `state` or `derived` declaration of a body: its name, its signal, whether it is derived, the schema of a state, and
 /// the type of a state as the checker prints it (ADR 0034).
-type Declaration = (Rc<str>, NodeId, bool, Option<JsonSchema>, Option<String>);
+type Declaration = (Arc<str>, NodeId, bool, Option<JsonSchema>, Option<String>);
 
 /// One component instance: its props and declarations, the signals it owns, and the root of its tree.
 struct ScopeData {
@@ -70,7 +70,7 @@ struct ScopeData {
     /// The element the instance returned, or its error node.
     root: Idx,
     /// The cells of the props, by label.
-    props: Vec<(Rc<str>, NodeId)>,
+    props: Vec<(Arc<str>, NodeId)>,
     /// The `state` and `derived` declarations of the body.
     declared: Vec<Declaration>,
     /// The signals the instance owns (its cells and memos, and those of its props): released with it.
@@ -104,7 +104,7 @@ enum Entry {
     Free,
     /// A built-in element: its props (their bindings) and its children. `fresh` is set when its data changed and was not
     /// handed over since (see `Handed`).
-    Element { kind: ElementKind, props: Vec<(Rc<str>, NodeId)>, children: Vec<Idx>, fresh: Cell<bool> },
+    Element { kind: ElementKind, props: Vec<(Arc<str>, NodeId)>, children: Vec<Idx>, fresh: Cell<bool> },
     /// A component instance; its tree is in its scope.
     Instance { scope: usize },
     /// A control-flow region: its groups, and its selector or items binding.
@@ -270,7 +270,7 @@ impl<'s, 'a> Tree<'s, 'a> {
     }
 
     /// Builds the tree of the root component, with the props given (`None` for a prop left out, which takes its default).
-    pub fn build_root(&mut self, component: &Component, given: Vec<(Rc<str>, Option<Owned>)>) {
+    pub fn build_root(&mut self, component: &Component, given: Vec<(Arc<str>, Option<Owned>)>) {
         self.build_root_as(component, None, given);
     }
 
@@ -280,7 +280,7 @@ impl<'s, 'a> Tree<'s, 'a> {
         &mut self,
         component: &Component,
         instance: Option<usize>,
-        given: Vec<(Rc<str>, Option<Owned>)>,
+        given: Vec<(Arc<str>, Option<Owned>)>,
     ) {
         let sources = given.into_iter().filter_map(|(name, value)| value.map(|v| (name, Source::Given(v)))).collect();
         self.root = self.instance(component, instance, sources, usize::MAX);
@@ -404,7 +404,7 @@ impl<'s, 'a> Tree<'s, 'a> {
         &mut self,
         component: &Component,
         instance: Option<usize>,
-        sources: Vec<(Rc<str>, Source)>,
+        sources: Vec<(Arc<str>, Source)>,
         surface: usize,
     ) -> Idx {
         let scope = self.scopes.len();
@@ -462,7 +462,7 @@ impl<'s, 'a> Tree<'s, 'a> {
         &mut self,
         component: &Component,
         instance: Option<usize>,
-        mut sources: Vec<(Rc<str>, Source)>,
+        mut sources: Vec<(Arc<str>, Source)>,
         scope: usize,
     ) -> Result<Idx, Panic> {
         let mut record = Vec::with_capacity(component.props.len());
@@ -939,7 +939,7 @@ impl<'s, 'a> Tree<'s, 'a> {
         let Entry::Element { props, .. } = &self.entries[idx] else {
             return Vec::new();
         };
-        let values: Vec<(Rc<str>, Owned)> = props
+        let values: Vec<(Arc<str>, Owned)> = props
             .iter()
             .map(|(label, id)| (label.clone(), self.session_ref().peek(*id).unwrap_or_else(|_| owned_unit())))
             .collect();
@@ -1420,7 +1420,7 @@ impl<'s, 'a> Tree<'s, 'a> {
         match &self.entries[idx] {
             Entry::Free => {}
             Entry::Element { kind, props, children, fresh } => {
-                let values: Vec<(Rc<str>, Owned)> = props
+                let values: Vec<(Arc<str>, Owned)> = props
                     .iter()
                     .map(|(label, id)| (label.clone(), self.session_ref().peek(*id).unwrap_or_else(|_| owned_unit())))
                     .collect();
@@ -1448,12 +1448,12 @@ impl<'s, 'a> Tree<'s, 'a> {
             Entry::Instance { scope } => {
                 let data = &self.scopes[*scope];
                 let path = paths[*scope].clone();
-                let values: Vec<(Rc<str>, Owned)> = data
+                let values: Vec<(Arc<str>, Owned)> = data
                     .props
                     .iter()
                     .map(|(label, id)| (label.clone(), self.session_ref().peek(*id).unwrap_or_else(|_| owned_unit())))
                     .collect();
-                let signals = |derived: bool| -> Vec<(Rc<str>, Owned)> {
+                let signals = |derived: bool| -> Vec<(Arc<str>, Owned)> {
                     data.declared
                         .iter()
                         .filter(|(_, _, d, _, _)| *d == derived)
@@ -1519,7 +1519,7 @@ impl<'s, 'a> Tree<'s, 'a> {
     }
 
     /// The current dependencies of each bound prop that has one, by the names of the signals they read.
-    fn deps_of(&self, props: &[(Rc<str>, NodeId)], names: &HashMap<NodeId, String>) -> Vec<(Rc<str>, Vec<String>)> {
+    fn deps_of(&self, props: &[(Arc<str>, NodeId)], names: &HashMap<NodeId, String>) -> Vec<(Arc<str>, Vec<String>)> {
         props
             .iter()
             .filter_map(|(label, id)| {

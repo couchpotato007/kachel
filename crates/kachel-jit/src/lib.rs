@@ -8,6 +8,7 @@
 
 mod keys;
 mod lower;
+pub mod pending;
 mod perf_map;
 mod rc;
 mod runtime;
@@ -31,6 +32,8 @@ use unit::CodeUnit;
 #[derive(Debug)]
 pub enum JitError {
     Panic(Panic),
+    /// The compile was cancelled before its end (see `pending::Pending::cancel`).
+    Cancelled,
     /// `what` names the construct; `file` and `span` locate it.
     Unsupported {
         what: String,
@@ -58,7 +61,7 @@ pub struct ClifFunction {
 /// initializers and the functions they reach) and returns each compiled Kachel function, in the order the JIT compiles
 /// them. The shims are not included. Nothing runs.
 pub fn dump_clif(mono: &MonoProgram) -> Result<Vec<ClifFunction>, JitError> {
-    let product = lower::compile(mono, &mut JitCache::default(), false, true)?;
+    let product = lower::compile(mono, &mut JitCache::default(), false, true, false)?;
     Ok(product.clif.into_iter().map(|(name, clif)| ClifFunction { name, clif }).collect())
 }
 
@@ -147,7 +150,28 @@ pub fn dump_low(mono: &MonoProgram) -> Vec<LowInstance> {
 }
 
 /// A compiled program: the initializers and every function reached from them and from the entries of the mono program.
+/// What a closure entry of a compilation is: a lambda or a function item of a mono instance (by its function and type
+/// arguments), or a built-in used as a value with the type it is used at, as text.
+#[derive(Clone, Debug, PartialEq)]
+pub enum EntryKey {
+    Instance { function: FnId, type_args: Vec<Ty>, lambda: bool },
+    Builtin(String),
+}
+
+/// A closure entry of a compilation, for the change of a running shell (ADR 0110, #277): the words a closure object of it has
+/// (the function word, the code and the adapter, which are addresses in the compiled code) and the parts of its environment.
+#[derive(Clone, Debug)]
+pub struct ClosureEntry {
+    pub key: EntryKey,
+    pub function_word: u64,
+    pub code: usize,
+    pub adapter: usize,
+    pub env: Vec<kachel_rt::Part>,
+}
+
 pub struct Compiled {
+    /// The closure entries of this compilation, if it asked for them (`compile_session_with_table`); empty otherwise.
+    closure_table: Vec<ClosureEntry>,
     /// The unit of this compilation, which owns its machine code. The shims below point into it, and the units it calls
     /// are kept alive by it (`CodeUnit::_deps`).
     _unit: Arc<CodeUnit>,
@@ -233,8 +257,28 @@ impl Compiled {
         Compiled::compile_in(mono, cache, false)
     }
 
+    /// Compiles `mono` for a session like `compile_session_with`, and keeps the closure entries of the compilation (see
+    /// `closure_table`): only a running shell that changes to compiled code asks for them.
+    pub fn compile_session_with_table(mono: &MonoProgram, cache: &mut JitCache) -> Result<Compiled, JitError> {
+        Compiled::compile_in_with(mono, cache, true, true)
+    }
+
+    /// The closure entries of this compilation, if it was compiled with `compile_session_with_table`; empty otherwise.
+    pub fn closure_table(&self) -> &[ClosureEntry] {
+        &self.closure_table
+    }
+
     fn compile_in(mono: &MonoProgram, cache: &mut JitCache, session: bool) -> Result<Compiled, JitError> {
-        let product = lower::compile(mono, cache, session, false)?;
+        Compiled::compile_in_with(mono, cache, session, false)
+    }
+
+    fn compile_in_with(
+        mono: &MonoProgram,
+        cache: &mut JitCache,
+        session: bool,
+        table: bool,
+    ) -> Result<Compiled, JitError> {
+        let product = lower::compile(mono, cache, session, false, table)?;
         // An interpreter call site is in the unit, or in a unit it calls (ADR 0050).
         let interp = product.interp || product.deps.iter().any(|dep| dep.interp);
         let unit = Arc::new(CodeUnit::new(
@@ -253,6 +297,7 @@ impl Compiled {
             units.push(Arc::downgrade(&unit));
         }
         Ok(Compiled {
+            closure_table: product.closure_table,
             counted_globals: product.globals.counted,
             _unit: unit,
             units: Rc::clone(&cache.units),
@@ -582,6 +627,8 @@ impl Drop for JitEvaluator<'_> {
 mod interp_call_tests;
 
 #[cfg(test)]
+mod change_tests;
+#[cfg(test)]
 mod session_tests;
 
 #[cfg(test)]
@@ -808,9 +855,9 @@ mod tests {
         let main = block(vec![Stmt::Expr(print(call(1, Ty::Int, vec![int(1)])))], None);
         let functions = vec![function("main", 0, Ty::Unit, main), function("big", 1, Ty::Int, add)];
         let mono = mono_of(&program(functions, 0));
-        let quiet = lower::compile(&mono, &mut JitCache::default(), false, false).expect("the program compiles");
+        let quiet = lower::compile(&mono, &mut JitCache::default(), false, false, false).expect("the program compiles");
         assert!(quiet.clif.is_empty(), "no CLIF text without a request: {:?}", quiet.clif);
-        let asked = lower::compile(&mono, &mut JitCache::default(), false, true).expect("the program compiles");
+        let asked = lower::compile(&mono, &mut JitCache::default(), false, true, false).expect("the program compiles");
         assert_eq!(asked.clif.len(), 2, "one text per compiled function when asked");
     }
 

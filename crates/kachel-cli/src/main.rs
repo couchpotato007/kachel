@@ -432,12 +432,27 @@ fn fallback_report(error: kachel_jit::JitError) -> Report {
             fixes: vec![],
         },
         kachel_jit::JitError::Panic(panic) => unexpected_jit_panic(panic),
+        kachel_jit::JitError::Cancelled => unexpected_jit_cancel(),
     };
     Report { diagnostics: vec![diagnostic], files_checked: 0 }
 }
 
 /// The E0026 diagnostic for a JIT panic where only a refusal was expected (ADR 0059): a bug in kachel. The location is
 /// the panic's.
+/// The diagnostic for a cancelled JIT compile. Only a running shell cancels a compile (ADR 0110), so this is an internal error.
+fn unexpected_jit_cancel() -> Diagnostic {
+    Diagnostic {
+        code: "E0026".into(),
+        severity: Severity::Error,
+        message: "internal error: the JIT compile was cancelled where no compile is cancelled".into(),
+        file: String::new(),
+        span: kachel_diag::span_of("", 0..0),
+        labels: vec![],
+        notes: vec![],
+        fixes: vec![],
+    }
+}
+
 fn unexpected_jit_panic(panic: Panic) -> Diagnostic {
     Diagnostic {
         code: "E0026".into(),
@@ -468,6 +483,7 @@ fn jit_unsupported(error: kachel_jit::JitError) -> Diagnostic {
             fixes: vec![],
         },
         kachel_jit::JitError::Panic(panic) => unexpected_jit_panic(panic),
+        kachel_jit::JitError::Cancelled => unexpected_jit_cancel(),
     }
 }
 

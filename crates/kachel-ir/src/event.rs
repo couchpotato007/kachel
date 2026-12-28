@@ -182,7 +182,7 @@ pub(crate) enum ProcKind {
     /// `proc.spawn`: the callback, as runtime words, is called with the result, at `span` (the call of `proc.spawn`).
     Spawn { callback: Owned, span: Span },
     /// `proc.lines`: the cell holds the last `keep` lines, which are kept in `lines`. `credits` limits the lines waiting in the loop.
-    Lines { cell: NodeId, keep: usize, lines: VecDeque<Rc<str>>, credits: Credits },
+    Lines { cell: NodeId, keep: usize, lines: VecDeque<Arc<str>>, credits: Credits },
 }
 
 impl ProcKind {
