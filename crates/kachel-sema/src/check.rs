@@ -11,7 +11,10 @@ use crate::load::SourceFile;
 use crate::nodes::{visit_item, visit_test, Node};
 use crate::shaders::{FileFail, ShaderFiles};
 use crate::types::Ty;
-use crate::{elements, Annotation, Builtin, ElementRef, ItemText, JsonEnum, JsonSchema, JsonShape, Model, Res, Texts};
+use crate::{
+    elements, Annotation, Builtin, ElementRef, ItemText, JsonEnum, JsonSchema, JsonShape, Model, OfferSchema, Res,
+    Texts,
+};
 use crate::{ShaderCall, TypeUse};
 use kachel_diag::{span_of, Diagnostic, Edit, Fix, Label, Severity};
 use kachel_shader::{ParamTy, Use};
@@ -81,6 +84,8 @@ pub(crate) struct IntrinsicIn {
     pub public: bool,
     /// Whether the intrinsic is `json.decode`: its calls need the type they expect (ADR 0020).
     pub decode: bool,
+    /// Whether the intrinsic is `calls.offer`: its function argument needs known types the call can carry (ADR 0111).
+    pub offer: bool,
 }
 
 /// What an importing package can see of a checked package: its files (for labels in them) and its
@@ -213,6 +218,8 @@ pub(crate) struct Named {
     pub scheme: Scheme,
     /// Whether the name is `json.decode` (see `IntrinsicIn::decode`).
     pub decode: bool,
+    /// Whether the name is `calls.offer` (see `IntrinsicIn::offer`).
+    pub offer: bool,
     /// A top-level let that the value restriction kept monomorphic: its variables are not generalised.
     /// Every importing package shares one instance of them, so one use fixes the type for all.
     pub shared: bool,
@@ -570,6 +577,16 @@ fn name_span(item: &Item) -> Range<usize> {
     }
 }
 
+/// A parameter that a call can carry: `string`, `int`, `float` or `bool` (ADR 0111).
+fn offer_param_ok(t: &Ty) -> bool {
+    matches!(t, Ty::Str | Ty::Int | Ty::Float | Ty::Bool)
+}
+
+/// A result that a call can carry without `Result`: `()` or a parameter type (ADR 0111).
+fn offer_result_ok(t: &Ty) -> bool {
+    matches!(t, Ty::Unit) || offer_param_ok(t)
+}
+
 /// Whether a type still has a variable (a type that is not known yet, or a variable of a scheme).
 fn has_var(t: &Ty) -> bool {
     match t {
@@ -852,6 +869,8 @@ pub(crate) fn check_package(input: &PackageIn) -> PackageOut {
         pat_tys: HashMap::new(),
         calling: None,
         decode_calls: Vec::new(),
+        offer_calls: Vec::new(),
+        offer_names: HashSet::new(),
     };
     let schemes: Vec<Scheme> = input.intrinsics.iter().map(|i| c.intrinsic_scheme(&i.sig, &i.wheres)).collect();
     c.intrinsic_schemes = schemes;
@@ -879,6 +898,7 @@ pub(crate) fn check_package(input: &PackageIn) -> PackageOut {
     }
     c.settle_package_state();
     let json = c.json_schemas();
+    let offers = c.offer_schemas();
     let components = c.component_schemas();
     let states = c.state_schemas();
     let state_types = c.state_types();
@@ -911,6 +931,7 @@ pub(crate) fn check_package(input: &PackageIn) -> PackageOut {
         init_order,
         texts,
         json,
+        offers,
         components,
         states,
         state_types,
@@ -1399,6 +1420,11 @@ struct Checker<'a> {
     calling: Option<(NodeId, NodeId)>,
     /// The calls of `json.decode` in this package: the call's node and its span. Checked after inference (E0323).
     decode_calls: Vec<(NodeId, Range<usize>)>,
+    /// The calls of `calls.offer` in this package: the call's node, the node of its function argument and that argument's
+    /// span. Checked after inference (E0349).
+    offer_calls: Vec<(NodeId, NodeId, Range<usize>)>,
+    /// The names that are `calls.offer`, by node: a callee of this set is the offer (of this package or of another).
+    offer_names: HashSet<NodeId>,
 }
 
 impl<'a> Checker<'a> {
@@ -3517,6 +3543,25 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// `calls.offer` was named at `e`: it must be the callee of a call (E0350). Its function's types are checked at the
+    /// end of the package (E0349).
+    fn offer_use(&mut self, e: &Expr) {
+        self.offer_names.insert(e.id);
+        if !matches!(self.calling, Some((_, callee)) if callee == e.id) {
+            self.error(
+                "E0350",
+                "calls.offer must be called".into(),
+                e.span.clone(),
+                vec![(e.span.clone(), "calls.offer is used here as a value".into())],
+            );
+        }
+    }
+
+    /// Whether `callee` names `calls.offer` (ADR 0111), once `callee` has been checked.
+    fn is_offer(&self, callee: &Expr) -> bool {
+        self.offer_names.contains(&callee.id)
+    }
+
     /// An enum of the prelude (`Option`, `Result`), by name.
     fn prelude_enum(&self, name: &str) -> Option<EnumExport> {
         self.prelude_export()?.enums.iter().find(|e| e.name == name).cloned()
@@ -4129,6 +4174,9 @@ impl<'a> Checker<'a> {
                 if self.intrinsics[k].decode {
                     self.decode_use(e);
                 }
+                if self.intrinsics[k].offer {
+                    self.offer_use(e);
+                }
                 let scheme = self.intrinsic_schemes[k].clone();
                 return self.instantiate(&scheme);
             }
@@ -4358,6 +4406,7 @@ impl<'a> Checker<'a> {
             msg: format!("`{}` is declared here", name.name),
         };
         let decode = named.decode;
+        let offer = named.offer;
         self.read_state(&format!("{base_name}.{}", name.name), reactive, &e.span, declared);
         if let Some((_, form)) = self.vector_item(global).filter(|(_, form)| form.vector_only) {
             if !matches!(self.calling, Some((_, callee)) if callee == e.id) {
@@ -4380,6 +4429,9 @@ impl<'a> Checker<'a> {
         self.res[e.id.0 as usize] = Some(Res::Item(global));
         if decode {
             self.decode_use(e);
+        }
+        if offer {
+            self.offer_use(e);
         }
         if !shared {
             return self.instantiate_foreign(&scheme);
@@ -6468,6 +6520,9 @@ impl<'a> Checker<'a> {
         let saved = self.calling.replace((e.id, callee.id));
         let callee_ty = self.expr(callee);
         self.calling = saved;
+        if args.len() == 3 && self.is_offer(callee) {
+            self.offer_calls.push((e.id, args[2].id, args[2].span.clone()));
+        }
         let unknown = *self.seen(&callee_ty) == Ty::Error;
         if unknown || args.iter().any(|a| matches!(a.kind, ExprKind::Error(_))) {
             return self.broken_call(callee, &callee_ty, args);
@@ -7562,6 +7617,109 @@ impl<'a> Checker<'a> {
         out
     }
 
+    /// The checks of `calls.offer` calls, once inference of the package is done (ADR 0111): the function's parameters
+    /// are `string`, `int`, `float` or `bool`, and its result `()`, one of those, or `Result[r, string]` with such an
+    /// `r` (E0349). A parameter or result whose type is still open is not known (E0349 as well).
+    fn offer_schemas(&mut self) -> HashMap<NodeId, OfferSchema> {
+        let mut out = HashMap::new();
+        let result_id = self.prelude_enum("Result").map(|e| e.global);
+        for (call, f, span) in std::mem::take(&mut self.offer_calls) {
+            let Some(found) = self.types[f.0 as usize].clone() else {
+                continue;
+            };
+            let found = unalias(&self.zonk(&found));
+            let (params, result) = match found {
+                Ty::Fn(params, ret) => (params, *ret),
+                Ty::Error => continue,
+                Ty::Var(_) => {
+                    self.error(
+                        "E0349",
+                        "the function given to calls.offer must be known here; annotate its parameters and result"
+                            .into(),
+                        span.clone(),
+                        vec![(span, "the type of this function is not known".into())],
+                    );
+                    continue;
+                }
+                other => {
+                    let text = self.show(&other);
+                    self.error(
+                        "E0349",
+                        format!("calls.offer takes a function, not `{text}`"),
+                        span.clone(),
+                        vec![(span, "this argument is not a function".into())],
+                    );
+                    continue;
+                }
+            };
+            let params: Vec<Ty> = params.iter().map(|p| unalias(&self.zonk(p))).collect();
+            let result = unalias(&self.zonk(&result));
+            let mut bad = false;
+            for p in &params {
+                if has_var(p) {
+                    self.error(
+                        "E0349",
+                        "a parameter of the function given to calls.offer is not known here; annotate it".into(),
+                        span.clone(),
+                        vec![(span.clone(), "the type of this parameter is not known".into())],
+                    );
+                    bad = true;
+                } else if !offer_param_ok(p) {
+                    let text = self.show(p);
+                    self.error(
+                        "E0349",
+                        format!("the parameter type `{text}` cannot be carried by a call"),
+                        span.clone(),
+                        vec![(span.clone(), "a parameter is `string`, `int`, `float` or `bool`".into())],
+                    );
+                    bad = true;
+                }
+            }
+            let result_ok = match &result {
+                Ty::Enum { id, args, .. } if Some(*id) == result_id && args.len() == 2 => {
+                    offer_result_ok(&args[0]) && args[1] == Ty::Str
+                }
+                other => offer_result_ok(other),
+            };
+            if has_var(&result) {
+                self.error(
+                    "E0349",
+                    "the result of the function given to calls.offer is not known here; annotate it".into(),
+                    span.clone(),
+                    vec![(span.clone(), "the type of this result is not known".into())],
+                );
+                bad = true;
+            } else if !result_ok {
+                let text = self.show(&result);
+                self.error(
+                    "E0349",
+                    format!("the result type `{text}` cannot be carried by a call"),
+                    span.clone(),
+                    vec![(
+                        span.clone(),
+                        "a result is `()`, `string`, `int`, `float`, `bool` or `Result[r, string]` with such an `r`"
+                            .into(),
+                    )],
+                );
+                bad = true;
+            }
+            if bad {
+                continue;
+            }
+            let mut enums = Vec::new();
+            let mut memo = Vec::new();
+            let shapes: Vec<JsonShape> = params.iter().map(|p| self.json_shape(p, &mut enums, &mut memo)).collect();
+            let root = if shapes.len() == 1 { shapes[0].clone() } else { JsonShape::Tuple(shapes) };
+            let param_texts = params.iter().map(|p| self.show(p)).collect();
+            let result_text = self.show(&result);
+            out.insert(
+                call,
+                OfferSchema { params, result, args: JsonSchema { root, enums }, param_texts, result_text },
+            );
+        }
+        out
+    }
+
     /// The type of each `state`, as the checker prints it (ADR 0034).
     fn state_types(&mut self) -> HashMap<NodeId, String> {
         let mut out = HashMap::new();
@@ -8224,6 +8382,7 @@ impl<'a> Checker<'a> {
                     item_start,
                     scheme,
                     decode: false,
+                    offer: false,
                     shared,
                     reactive: match item {
                         Item::Let(l) => l.reactive,
@@ -8243,6 +8402,7 @@ impl<'a> Checker<'a> {
                 item_start: 0,
                 scheme: self.intrinsic_schemes[k].clone(),
                 decode: intrinsic.decode,
+                offer: intrinsic.offer,
                 shared: false,
                 reactive: None,
             });

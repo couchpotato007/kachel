@@ -1387,6 +1387,7 @@ fn run_generation_in<B: SurfaceBackend>(
     }
     if let Some((path, explicit)) = run.inspect.clone() {
         shell.inspect_at(path, explicit);
+        shell.set_program(std::path::absolute(&run.project).unwrap_or_else(|_| PathBuf::from(&run.project)));
     }
     let json = run.json;
     shell.report_panics(move |panic| print_panic(panic, json));

@@ -27,3 +27,20 @@ clicked 0/0/0
 $ inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/0 revision=1
 error[E0034]: the tree changed since revision 1
 exit 1
+$ inspect --socket {socket} call target=nope name=sum args=[]
+error[E0046]: no target `nope`; the targets are `kachel`
+exit 1
+$ inspect --socket {socket} call target=kachel name=nope args=[]
+error[E0046]: no function `nope` at target `kachel`; its functions are `sum`, `check`
+exit 1
+$ inspect --socket {socket} call target=kachel name=sum args=["2"]
+error[E0047]: `kachel.sum` takes 2 arguments, 1 given; its signature is fn(int, int) -> int
+exit 1
+$ inspect --socket {socket} call target=kachel name=sum args=["2.5","3"]
+error[E0047]: argument 1 of `kachel.sum` is int, but "2.5" was given; its signature is fn(int, int) -> int
+exit 1
+$ inspect --socket {socket} call target=kachel name=check args=["-1"]
+error[E0048]: negative
+exit 1
+$ inspect --socket {socket} call target=kachel name=check args=["4"]
+{"result":4}

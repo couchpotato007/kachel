@@ -1458,6 +1458,54 @@ fn requests_behind_a_reload_are_answered_by_the_new_generation(backend: &str) {
     }
 }
 
+/// A shell that offers `bump` (ADR 0111): it adds to its count and answers the count with `label`. The count is a state of
+/// the program, so a reload that does not change its type keeps it.
+fn offer_program(label: &str) -> String {
+    let source = "import \"kachel/shell\"\nimport \"kachel/calls\"\n\nstate count = 0\n\nfn bump(): string\n  count += 1\n  \"LABEL {count}\"\nend\n\ncomponent Bar()\n  Text { id = \"count\", text = \"count {count}\" }\nend\n\npub fn main()\n  calls.offer(\"kachel\", \"bump\", bump)\n  shell.bar({output = \"HEADLESS-1\", anchor = Top, height = 40px}, Bar {})\nend\n";
+    source.replace("LABEL", label)
+}
+
+/// A request on a new connection, sent at once: the connection is returned, to read the answer from.
+fn send_request(socket: &Path, method: &str, params: Json) -> UnixStream {
+    let mut stream = UnixStream::connect(socket).expect("the socket is open");
+    stream.set_read_timeout(Some(Duration::from_secs(20))).expect("a read timeout");
+    writeln!(stream, "{}", json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}))
+        .expect("the request is sent");
+    stream
+}
+
+/// The answer that the shell sends on a connection, as JSON.
+fn answer_of(stream: UnixStream) -> Json {
+    let mut line = String::new();
+    BufReader::new(stream).read_line(&mut line).expect("the shell answers");
+    serde_json::from_str(&line).expect("the answer is JSON")
+}
+
+/// A `call` sent behind a reload is answered by the new generation, with the function of the new program (ADR 0111, #122).
+fn a_call_behind_a_reload_is_answered_by_the_new_generation(backend: &str) {
+    let dir = scratch("call-reload", backend);
+    let shell = Shell::start(&dir, &offer_program("one"), backend);
+    shell.edit(&offer_program("two"));
+    let reload = send_request(&shell.socket, "reload", json!({}));
+    let call = send_request(&shell.socket, "call", json!({"target": "kachel", "name": "bump", "args": []}));
+    assert_eq!(answer_of(reload)["result"]["generation"], 2, "{backend}");
+    let answered = answer_of(call);
+    assert_eq!(answered["result"]["result"], json!("two 1"), "{backend}: the new function answers: {answered}");
+}
+
+/// A `call` whose caller has closed its connection is not run, also when it waits behind a reload: the count of the new
+/// generation is the one of the old one (ADR 0111).
+fn a_call_whose_caller_has_closed_is_not_run_after_a_reload(backend: &str) {
+    let dir = scratch("call-closed", backend);
+    let shell = Shell::start(&dir, &offer_program("one"), backend);
+    shell.edit(&offer_program("two"));
+    let reload = send_request(&shell.socket, "reload", json!({}));
+    drop(send_request(&shell.socket, "call", json!({"target": "kachel", "name": "bump", "args": []})));
+    assert_eq!(answer_of(reload)["result"]["generation"], 2, "{backend}");
+    let found = shell.call("find", json!({"surface": "bar-HEADLESS-1", "id": "count"}));
+    assert_eq!(found["matches"][0]["text"], json!("count 0"), "{backend}: the call of a closed caller did not run");
+}
+
 /// A run that ends in the generation after a reload (its `main` panics) removes the socket file it took over (#122).
 fn the_socket_file_is_removed_when_the_run_ends_after_a_reload(backend: &str) {
     let dir = scratch("reload-end", backend);
@@ -2036,6 +2084,8 @@ on_both_backends!(
     reload_then_tree_answers_across_the_gap,
     a_parked_wait_answers_in_the_generation_after_a_reload,
     requests_behind_a_reload_are_answered_by_the_new_generation,
+    a_call_behind_a_reload_is_answered_by_the_new_generation,
+    a_call_whose_caller_has_closed_is_not_run_after_a_reload,
     the_socket_file_is_removed_when_the_run_ends_after_a_reload,
     a_reload_to_no_surface_keeps_the_socket,
     no_reload_keeps_the_running_version,

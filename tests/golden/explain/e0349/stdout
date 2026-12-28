@@ -1,0 +1,22 @@
+E0349: a function offered by calls.offer has a type that a call cannot carry
+
+`calls.offer` offers a function to other programs, which send their arguments as text and read the answer as text (ADR
+0111). So each parameter must be `string`, `int`, `float` or `bool`, and the result `()`, one of those four, or
+`Result[r, string]` with such an `r`. The type of the function must also be known at the call without an annotation
+of its own.
+
+Wrong: a parameter is a list, which a call cannot carry.
+
+    import "kachel/calls"
+
+    pub fn main()
+      calls.offer("kachel", "list", fn(xs: [int]) print(xs) end)
+    end
+
+Corrected: take the values one by one.
+
+    import "kachel/calls"
+
+    pub fn main()
+      calls.offer("kachel", "add", fn(a: int, b: int) print(a + b) end)
+    end

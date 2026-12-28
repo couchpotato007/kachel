@@ -1,0 +1,10 @@
+calls_offer.kl:20:11: error[E0350]: calls.offer must be called
+  label at 20:11: calls.offer is used here as a value
+calls_offer.kl:5:33: error[E0349]: the parameter type `[int]` cannot be carried by a call
+  label at 5:33: a parameter is `string`, `int`, `float` or `bool`
+calls_offer.kl:10:34: error[E0349]: the result type `[int]` cannot be carried by a call
+  label at 10:34: a result is `()`, `string`, `int`, `float`, `bool` or `Result[r, string]` with such an `r`
+calls_offer.kl:15:32: error[E0349]: a parameter of the function given to calls.offer is not known here; annotate it
+  label at 15:32: the type of this parameter is not known
+calls_offer.kl:26:33: error[E0349]: calls.offer takes a function, not `int`
+  label at 26:33: this argument is not a function

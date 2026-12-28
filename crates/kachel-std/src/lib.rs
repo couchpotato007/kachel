@@ -24,6 +24,7 @@ pub enum Native {
     Dbus(DbusOp),
     Icons(IconsOp),
     Cover(CoverOp),
+    Calls(CallsOp),
 }
 
 impl Native {
@@ -106,6 +107,14 @@ pub enum CoverOp {
     /// `cover_raw(url: string): string`: the local file of the picture at `url` (a `file://` address, or an `https` one
     /// that is loaded and cached), or `""`.
     Load,
+}
+
+/// The operations of `kachel/calls` (ADR 0111, #283). `offer` is checked by the checker: its function's types are
+/// recorded, and the call is lowered to the offer with an adapter that decodes the arguments and encodes the answer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum CallsOp {
+    /// `offer(target, name, f)`: the function `f` is offered under `name` at `target`, to be called from outside.
+    Offer,
 }
 
 /// The operations of `kachel/dbus` (ADR 0102, #262, #263). `call_raw` is an action that calls a method and answers later as
@@ -448,6 +457,9 @@ pub const PRELUDE_PATH: &str = "std/prelude";
 /// The import path of `kachel/palette` (M6-09, ADR 0076): the palette as `Color` constants.
 pub const PALETTE_PATH: &str = "kachel/palette";
 
+/// The import path of `kachel/calls` (ADR 0111, #283): the functions of the shell that other programs call.
+pub const CALLS_PATH: &str = "kachel/calls";
+
 /// The standard packages. The prelude is loaded with every program (see `kachel-sema`).
 pub const PACKAGES: &[StdPackage] = &[
     StdPackage { path: PRELUDE_PATH, files: &[("prelude.kl", include_str!("../std/prelude/prelude.kl"))] },
@@ -482,6 +494,7 @@ pub const PACKAGES: &[StdPackage] = &[
     StdPackage { path: "kachel/media", files: &[("media.kl", include_str!("../kachel/media/media.kl"))] },
     StdPackage { path: "kachel/markup", files: &[("markup.kl", include_str!("../kachel/markup/markup.kl"))] },
     StdPackage { path: PALETTE_PATH, files: &[("palette.kl", include_str!("../kachel/palette/palette.kl"))] },
+    StdPackage { path: CALLS_PATH, files: &[("calls.kl", include_str!("../kachel/calls/calls.kl"))] },
 ];
 
 /// The intrinsics of all standard packages.
@@ -565,6 +578,14 @@ pub const INTRINSICS: &[Intrinsic] = &[
         native: Native::Icons(IconsOp::Broken),
         public: false,
         doc: "The value of a broken picture with the reason `reason`, which is shown as failed (W0017).",
+    },
+    Intrinsic {
+        package: "kachel/calls",
+        name: "offer",
+        signature: "fn(string, string, a) -> ()",
+        native: Native::Calls(CallsOp::Offer),
+        public: true,
+        doc: "An action: offers the function `f` under `name` at `target`, so that other programs can call it through the inspector. Its parameters are string, int, float or bool; its result is (), one of those four, or `Result[r, string]`. Not allowed in a binding or `derived` value (E0510).",
     },
     Intrinsic {
         package: "kachel/dbus",

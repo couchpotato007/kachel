@@ -68,6 +68,8 @@ pub struct Shell<'s, 'a, B: SurfaceBackend> {
     facts: HashMap<BarId, Facts>,
     /// The socket the inspector opens at the first surface, until it is open, and whether it holds the fake clock (ADR 0031).
     pub(crate) inspect_path: Option<(PathBuf, bool)>,
+    /// The absolute path of the program that runs, as `kachel run` was given it: `call.list` names it (ADR 0111).
+    pub(crate) program: Option<PathBuf>,
     /// The inspector, once its socket is open.
     pub(crate) inspector: Option<Inspector>,
     /// The `wait`s of the inspector that wait for the shell to become idle, on a real clock (#122).
@@ -157,6 +159,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             outputs: BTreeMap::new(),
             facts: HashMap::new(),
             inspect_path: None,
+            program: None,
             inspector: None,
             parked: Vec::new(),
             awaits_first_frame: false,
@@ -250,6 +253,11 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
     /// The number of surfaces the backend refused to open (each was reported as E0016).
     pub fn refused(&self) -> usize {
         self.refused
+    }
+
+    /// The absolute path of the program that runs, which `call.list` names (ADR 0111).
+    pub fn set_program(&mut self, path: PathBuf) {
+        self.program = Some(path);
     }
 
     /// Opens the inspector socket at `path` when the program opens its first surface (ADR 0031). The socket is removed when

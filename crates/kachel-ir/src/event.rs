@@ -99,6 +99,32 @@ pub(crate) struct DbusHandler {
     pub(crate) def: EnumDef,
 }
 
+/// An offer of `kachel/calls` (ADR 0111, #283): the function's adapter, which the inspector calls with the text of the
+/// arguments, and the target and name it is offered under, with the types of its parameters and result as the checker
+/// prints them. It lives with the scheduler, as the served methods do, so it belongs to the generation.
+#[derive(Clone)]
+pub(crate) struct Offer {
+    pub(crate) target: String,
+    pub(crate) name: String,
+    pub(crate) params: Vec<String>,
+    /// The name of each parameter, if the function is a named function of the program; empty otherwise.
+    pub(crate) names: Vec<String>,
+    pub(crate) result: String,
+    pub(crate) adapter: Owned,
+    pub(crate) span: Span,
+}
+
+/// An offer as the runtime reports it: its target and name, the types of its parameters and of its result, and the
+/// names of its parameters (empty if the function has none of its own).
+#[derive(Debug, Clone, PartialEq)]
+pub struct OfferInfo {
+    pub target: String,
+    pub name: String,
+    pub params: Vec<String>,
+    pub names: Vec<String>,
+    pub result: String,
+}
+
 /// The object that `serve` is putting in place (#265): the path, the interface built so far, and the first error of the
 /// values it has (a property whose value does not read). `serve_end_raw` checks it and serves it, or refuses it.
 pub(crate) struct DbusDraft {
@@ -272,6 +298,8 @@ pub(crate) struct Sched {
     pub(crate) dbus_names: BTreeSet<String>,
     /// The object that `serve` is building, between its natives (#265).
     pub(crate) dbus_draft: Option<DbusDraft>,
+    /// The functions this run offers to other programs (ADR 0111, #283), in the order of the offers.
+    pub(crate) offers: Vec<Offer>,
     /// Whether main has returned (`start_main`): the calls of other programs go to their handlers only from then on.
     pub(crate) dbus_ready: bool,
     /// The calls of other programs that came before main returned, in order: they go on when it has (#265).
@@ -406,6 +434,7 @@ impl Sched {
             served: crate::dbus::serve::Served::new(&machine_id(false)),
             dbus_names: BTreeSet::new(),
             dbus_draft: None,
+            offers: Vec::new(),
             covers: Covers::new(cover_answers),
             dbus_ready: false,
             dbus_held: VecDeque::new(),
@@ -1023,6 +1052,34 @@ impl<'a> Runtime<'a> {
         self.start_main(main)?;
         self.run_loop();
         Ok(self.take_panics())
+    }
+
+    /// The offers of this run, in the order of the offers (ADR 0111, #283): what the inspector lists.
+    pub fn offers(&self) -> Vec<OfferInfo> {
+        self.sched
+            .borrow()
+            .offers
+            .iter()
+            .map(|o| OfferInfo {
+                target: o.target.clone(),
+                name: o.name.clone(),
+                params: o.params.clone(),
+                names: o.names.clone(),
+                result: o.result.clone(),
+            })
+            .collect()
+    }
+
+    /// Runs the adapter of the offer `index` on the text `arguments` (ADR 0111, #283): the text of its answer, or the
+    /// panic that its function made. `None` if no offer has that index.
+    pub fn run_offer(&mut self, index: usize, arguments: &str) -> Option<Result<String, Panic>> {
+        let (adapter, span) = {
+            let sched = self.sched.borrow();
+            let offer = sched.offers.get(index)?;
+            (offer.adapter.clone(), offer.span)
+        };
+        let answer = self.session.call_closure(ROOT_OWNER, &adapter, vec![crate::words::owned_str(arguments)], span);
+        Some(answer.map(|answer| crate::words::text_of(&answer).unwrap_or_default().to_string()))
     }
 
     /// Calls `main` without running the loop (the first half of `run_main`). A connected niri keeps the run alive, as a

@@ -16,9 +16,13 @@ call `busctl`. DankMaterialShell and Noctalia have a call of their own for this 
 4. **With one running shell, that one answers.** With several, `kachel call` refuses and lists them; `--shell PATH` chooses. It never guesses.
 
 ## Details (proposed by Claude, for review)
-- The way is a socket of the shell in the user's runtime directory, as the inspector's; other users cannot reach it.
+- A program offers a function with `calls.offer("launcher", "toggle", toggle)` from the package `kachel/calls`. The compiler reads the types from the
+  function.
+- The way is the inspector's socket (ADR 0031) with the methods `call` and `call.list`, not a second one: its directory is closed to other users, it is open
+  in every run of a shell, and a reload already carries its waiting requests to the new program.
 - Argument types are `string`, `int`, `float` and `bool`, read from the type of the function. An argument with a sign, such as `-5`, is a value and not
   an option.
+- A call whose caller has gone is not run, so a key pressed while the shell was busy does not act later.
 - The functions belong to the generation: a reload replaces them, and a call that arrives during a reload waits for the new ones.
 - A panic in a function is answered as an error, and the shell goes on. A function that takes longer than 5 s gives an error to the caller.
 - Two functions of the same target and name are a panic at the second one.

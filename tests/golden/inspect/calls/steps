@@ -1,0 +1,27 @@
+list: inspect --socket {socket} --json call.list
+sum: inspect --socket {socket} --json call target=kachel name=sum args=["2","3"]
+sum_total: inspect --socket {socket} --json find surface=bar-HEADLESS-1 id=total
+sum_json: inspect --socket {socket} --json call target=kachel name=sum args=[10,-4]
+sum_json_total: inspect --socket {socket} --json find surface=bar-HEADLESS-1 id=total
+greet: inspect --socket {socket} --json call target=kachel name=greet args=["Ana"]
+scale: inspect --socket {socket} --json call target=kachel name=scale args=["2.5","true"]
+scale_json: inspect --socket {socket} --json call target=kachel name=scale args=[4,false]
+check: inspect --socket {socket} --json call target=kachel name=check args=["5"]
+check_err: ! inspect --socket {socket} --json call target=kachel name=check args=["-1"]
+reset: inspect --socket {socket} --json call target=kachel name=reset args=[]
+reset_total: inspect --socket {socket} --json find surface=bar-HEADLESS-1 id=total
+panic: ! inspect --socket {socket} --json call target=kachel name=divide args=["0"]
+after_panic: inspect --socket {socket} --json call target=kachel name=divide args=["5"]
+made: inspect --socket {socket} --json call target=kachel name=made args=["7"]
+echo: inspect --socket {socket} --json call target=kachel name=echo args=["text"]
+no_target: ! inspect --socket {socket} --json call target=nope name=sum args=[]
+no_name: ! inspect --socket {socket} --json call target=kachel name=nope args=[]
+too_few: ! inspect --socket {socket} --json call target=kachel name=sum args=["2"]
+too_many: ! inspect --socket {socket} --json call target=kachel name=sum args=["2","3","4"]
+int_text: ! inspect --socket {socket} --json call target=kachel name=sum args=["2.5","3"]
+json_bool: ! inspect --socket {socket} --json call target=kachel name=sum args=[true,"3"]
+out_of_range: ! inspect --socket {socket} --json call target=kachel name=sum args=["9223372036854775808","1"]
+sign_only: ! inspect --socket {socket} --json call target=kachel name=sum args=["+","1"]
+inf: ! inspect --socket {socket} --json call target=kachel name=scale args=["inf","true"]
+bad_bool: ! inspect --socket {socket} --json call target=kachel name=scale args=["2.0","yes"]
+string_json: ! inspect --socket {socket} --json call target=kachel name=greet args=[1]
