@@ -17,6 +17,7 @@
 
 use std::any::Any;
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use kachel_sema::Ty;
@@ -112,6 +113,34 @@ thread_local! {
     static ALLOCATIONS: Cell<u64> = const { Cell::new(0) };
     static RETAINS: Cell<u64> = const { Cell::new(0) };
     static DESCRIPTORS: RefCell<Vec<&'static Descriptor>> = const { RefCell::new(Vec::new()) };
+    /// The live closure objects of this thread, while they are tracked (see `closures`): with the type of a built-in
+    /// closure, `None` for a closure of a program function. `None` while not tracked.
+    static CLOSURES: RefCell<Option<HashMap<u64, Option<&'static crate::typeinfo::TypeInfo>>>> = const { RefCell::new(None) };
+}
+
+/// The list of the live closures of this thread (ADR 0110, #277): a running shell that changes to compiled code matches
+/// each of them to its counterpart. It is kept only while tracking is on, so a program that never changes pays nothing.
+pub mod closures {
+    use super::*;
+
+    /// Starts (`true`) or stops the list of this thread. Stopping it empties the list.
+    pub fn track(on: bool) {
+        CLOSURES.with(|c| *c.borrow_mut() = on.then(HashMap::new));
+    }
+
+    /// The live closures listed on this thread: the object, and the type of a built-in closure (`None` for the others).
+    pub fn live() -> Vec<(u64, Option<&'static crate::typeinfo::TypeInfo>)> {
+        CLOSURES.with(|c| c.borrow().as_ref().map_or_else(Vec::new, |m| m.iter().map(|(p, t)| (*p, *t)).collect()))
+    }
+
+    /// Notes the type `info` of the built-in closure `p`, which is listed (see `words::builtin_value`).
+    pub fn note_type(p: u64, info: &'static crate::typeinfo::TypeInfo) {
+        CLOSURES.with(|c| {
+            if let Some(entry) = c.borrow_mut().as_mut().and_then(|m| m.get_mut(&p)) {
+                *entry = Some(info);
+            }
+        });
+    }
 }
 
 /// The live objects of all threads: every allocation adds one, every free takes one away.
@@ -120,6 +149,18 @@ static LIVE_TOTAL: AtomicUsize = AtomicUsize::new(0);
 /// The number of heap objects allocated and not yet freed on this thread.
 pub fn live_objects() -> usize {
     LIVE.with(|c| c.get())
+}
+
+/// Gives up the live objects counted on this thread, and returns their number. A thread that ends while it holds objects
+/// (the compile of a running shell, #277) gives them up with its result; the thread that takes the result over adds the
+/// number with `take_over_live`, so no count goes below zero.
+pub fn give_up_live() -> usize {
+    LIVE.with(|c| c.replace(0))
+}
+
+/// Adds `n` objects, given up by another thread with `give_up_live`, to the live objects of this thread.
+pub fn take_over_live(n: usize) {
+    LIVE.with(|c| c.set(c.get() + n));
 }
 
 /// The number of heap objects allocated on this thread so far (monotonic; frees do not count).
@@ -594,6 +635,13 @@ unsafe fn reuse_memory(p: u64, kind: ObjKind, desc: &'static Descriptor, words: 
 /// `p` must be a live object of this runtime whose contents are released, and nothing refers to it.
 unsafe fn free_memory(p: u64) {
     let total = object_words(p);
+    if kind_of(p) == ObjKind::Closure {
+        CLOSURES.with(|c| {
+            if let Some(m) = c.borrow_mut().as_mut() {
+                m.remove(&p);
+            }
+        });
+    }
     LIVE.with(|c| c.set(c.get() - 1));
     LIVE_TOTAL.fetch_sub(1, Ordering::SeqCst);
     drop(Box::from_raw(std::ptr::slice_from_raw_parts_mut(p as *mut u64, total)));
@@ -617,6 +665,11 @@ pub fn closure_with_instance(func: u64, instance: u64, env: Vec<Part>, words: &[
     let desc = intern(ObjKind::Closure, tys, masks);
     assert_eq!(words.len(), desc.flat().len(), "kachel-rt: environment words do not match the layout");
     let p = alloc(ObjKind::Closure, desc, CLOSURE_ENV + words.len());
+    CLOSURES.with(|c| {
+        if let Some(m) = c.borrow_mut().as_mut() {
+            m.insert(p, None);
+        }
+    });
     // SAFETY: the function and instance words are inside the object.
     unsafe {
         set_word(p, CLOSURE_FUNC, func);
@@ -760,4 +813,15 @@ mod reuse_tests {
         unsafe { release(q) };
         assert_eq!(live_objects(), start);
     }
+}
+
+/// Rewrites the code, function and instance words of the closure object `p` in place: the change of a running shell (ADR
+/// 0110, #277), for a closure whose environment has the layout the new words expect.
+///
+/// # Safety
+/// `p` must be a live closure object of this thread, and its environment must have the layout of the new code.
+pub unsafe fn closure_rewrite(p: u64, code: u64, func: u64, instance: u64) {
+    set_word(p, CLOSURE_CODE, code);
+    set_word(p, CLOSURE_FUNC, func);
+    set_word(p, CLOSURE_INSTANCE, instance);
 }

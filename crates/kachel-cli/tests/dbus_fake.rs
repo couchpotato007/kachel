@@ -8,7 +8,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use common::{flag, BACKENDS};
+use common::{WithBackend, PROGRAM_BACKENDS};
 
 /// The directory of the golden case `run/dbus`, which calls the D-Bus without a bus and answers each call at once.
 fn golden_dbus() -> PathBuf {
@@ -64,13 +64,15 @@ const FAKE: &str = r#"{"services": {"org.example.A": {"objects": {"/org/example/
 
 #[test]
 fn the_fake_answers_a_call_and_logs_it_with_its_arguments() {
-    for backend in BACKENDS {
+    for backend in PROGRAM_BACKENDS {
         let dir = scratch("answer", backend, &[("main.kl", ONE_CALL), ("fake.json", FAKE)]);
         let log = dir.join("actions.jsonl");
         // The log is appended to, so each test run starts from an empty one.
         let _ = fs::remove_file(&log);
         let output = common::kachel()
-            .args(["run", &flag(backend), "--fake", "dbus=fake.json", "--fake-log", "actions.jsonl", "main.kl"])
+            .args(["run"])
+            .with_backend(backend)
+            .args(["--fake", "dbus=fake.json", "--fake-log", "actions.jsonl", "main.kl"])
             .current_dir(&dir)
             .output()
             .expect("kachel runs");
@@ -105,12 +107,14 @@ const QUICK: &str = r#"{"services": {"org.example.A": {"objects": {"/org/example
 
 #[test]
 fn the_log_of_a_fake_dbus_holds_the_calls_and_the_tokens_in_order() {
-    for backend in BACKENDS {
+    for backend in PROGRAM_BACKENDS {
         let dir = scratch("tokens", backend, &[("main.kl", CALL_AND_TOKEN), ("fake.json", QUICK)]);
         let log = dir.join("actions.jsonl");
         let _ = fs::remove_file(&log);
         let output = common::kachel()
-            .args(["run", &flag(backend), "--fake", "dbus=fake.json", "--fake-log", "actions.jsonl", "main.kl"])
+            .args(["run"])
+            .with_backend(backend)
+            .args(["--fake", "dbus=fake.json", "--fake-log", "actions.jsonl", "main.kl"])
             .current_dir(&dir)
             .output()
             .expect("kachel runs");
@@ -141,22 +145,14 @@ end
     const NIRI: &str = r#"{"outputs": {}, "workspaces": [
   {"id": 3, "idx": 1, "name": null, "output": "DP-1", "is_urgent": false, "is_active": false, "is_focused": false, "active_window_id": null}
 ], "windows": [], "events": []}"#;
-    for backend in BACKENDS {
+    for backend in PROGRAM_BACKENDS {
         let dir = scratch("niri_and_dbus", backend, &[("main.kl", PROGRAM), ("niri.json", NIRI), ("fake.json", QUICK)]);
         let log = dir.join("actions.jsonl");
         let _ = fs::remove_file(&log);
         let output = common::kachel()
-            .args([
-                "run",
-                &flag(backend),
-                "--fake",
-                "niri=niri.json",
-                "--fake",
-                "dbus=fake.json",
-                "--fake-log",
-                "actions.jsonl",
-                "main.kl",
-            ])
+            .args(["run"])
+            .with_backend(backend)
+            .args(["--fake", "niri=niri.json", "--fake", "dbus=fake.json", "--fake-log", "actions.jsonl", "main.kl"])
             .current_dir(&dir)
             .output()
             .expect("kachel runs");

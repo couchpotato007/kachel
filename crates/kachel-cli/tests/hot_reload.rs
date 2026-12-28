@@ -16,6 +16,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Stdio};
 use std::time::{Duration, Instant};
 
+use common::WithBackend;
 use serde_json::{json, Value as Json};
 
 const CLOCK: &str = r#"{"start": "2026-12-19T10:00:00Z", "until": "2026-12-19T10:00:05Z"}"#;
@@ -151,7 +152,7 @@ impl Shell {
             command.args(["--fake", "time=clock.json"]);
         }
         if backend != "default" {
-            command.arg(common::flag(backend));
+            command.with_backend(backend);
         }
         let child = command
             .args(extra)
@@ -219,6 +220,11 @@ impl Shell {
     fn reload_after(&self, program: &str) -> Json {
         self.edit(program);
         self.reload()
+    }
+
+    /// The `change` of the `backend` answer: the state of the change to compiled code of the current generation.
+    fn backend_change(&self) -> String {
+        self.call("backend", json!({}))["change"].as_str().expect("the change is a text").to_string()
     }
 
     /// The value of the `state` `name` of the component at `path`, as JSON (`state.get`).
@@ -1023,8 +1029,13 @@ fn a_closure_in_state_is_carried_on_the_jit_only(backend: &str) {
     let dir = scratch("state_closure", backend);
     let shell = Shell::start(&dir, &closure_bar("old"), backend);
     assert_eq!(shell.texts(), vec!["old".to_string()], "the closure is the initializer");
+    // A `change` shell changes to the JIT at its second turn, which its first request has already reached: the reload then
+    // runs on the JIT, and the old generation's state is carried as the JIT carries it.
+    if backend == "change" {
+        assert_eq!(shell.backend_change(), "done", "the shell is on the JIT before the reload");
+    }
     shell.reload_after(&closure_bar("new"));
-    let expected = if backend == "jit" { "old" } else { "new" };
+    let expected = if backend == "interp" { "new" } else { "old" };
     assert_eq!(shell.texts(), vec![expected.to_string()], "the state of the old generation is kept on the JIT only");
 }
 
@@ -1565,7 +1576,7 @@ fn a_call_open_at_a_reload_is_never_answered_by_the_old_generation(backend: &str
     assert!(texts.iter().all(|t| !t.starts_with("old")), "{backend}: the old callback ran: {texts:?}");
 }
 
-/// Each test runs on both backends (ADR 0049), as `interp::NAME` and `jit::NAME`.
+/// Each test runs on every mode of `BACKENDS` (ADR 0049), as `interp::NAME`, `jit::NAME` and `change::NAME`.
 macro_rules! on_both_backends {
     ($($test:ident),* $(,)?) => {
         mod interp {
@@ -1573,6 +1584,9 @@ macro_rules! on_both_backends {
         }
         mod jit {
             $( #[test] fn $test() { super::$test("jit") } )*
+        }
+        mod change {
+            $( #[test] fn $test() { super::$test("change") } )*
         }
     };
 }
@@ -2441,7 +2455,9 @@ fn shell_with_stdout(
     command
         .envs(env.iter().copied())
         .current_dir(dir)
-        .args(["run", "--headless", "--backend", backend, "."])
+        .args(["run", "--headless"])
+        .with_backend(backend)
+        .arg(".")
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
     let mut child = command.spawn().expect("the shell starts");

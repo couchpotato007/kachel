@@ -2330,10 +2330,10 @@ pub(crate) mod test_values {
     use kachel_ir::{Owned, Ty};
     use kachel_rt::build::variant;
     use kachel_rt::typeinfo::{install_enums, type_info, EnumDecl};
-    use std::rc::Rc;
+    use std::sync::Arc;
 
-    pub(crate) fn label(name: &str) -> Rc<str> {
-        Rc::from(name)
+    pub(crate) fn label(name: &str) -> Arc<str> {
+        Arc::from(name)
     }
 
     /// A record of floats, such as `{ opacity = 0.5 }`: the value of a `starting` or `exiting` block.
@@ -2409,14 +2409,14 @@ mod tests {
     use crate::style;
     use crate::Kind;
     use kachel_ir::Owned;
-    use std::rc::Rc;
+    use std::sync::Arc;
 
     const RED: [u8; 4] = [0xff, 0, 0, 0xff];
     const BLUE: [u8; 4] = [0, 0, 0xff, 0xff];
     const GREEN: [u8; 4] = [0, 0xff, 0, 0xff];
 
     /// A box whose colour is `color`, with the props `props` (its motion), and no children.
-    fn node(color: [u8; 4], props: Vec<(Rc<str>, Owned)>) -> Node {
+    fn node(color: [u8; 4], props: Vec<(Arc<str>, Owned)>) -> Node {
         let look = Look::of(&props, &Default::default());
         let computed = Computed { color, ..style::NONE };
         let folded = style::Folded { computed, inherited: Vec::new(), inherit: style::Inherit::default() };
@@ -2520,7 +2520,7 @@ mod tests {
     }
 
     /// A box with the computed values `c` and the props `props` (its motion).
-    fn with_computed(c: Computed, props: Vec<(Rc<str>, Owned)>) -> Node {
+    fn with_computed(c: Computed, props: Vec<(Arc<str>, Owned)>) -> Node {
         let mut n = node(c.color, props);
         n.folded.as_mut().expect("a built-in node").computed = c;
         n
@@ -2801,7 +2801,7 @@ mod driver_tests {
     use super::test_values::{curve, label, spring_motion};
     use super::*;
     use kachel_ir::Owned;
-    use std::rc::Rc;
+    use std::sync::Arc;
 
     /// Reduce Motion (#124): a width driven by a spring jumps to its target, and no spring runs (the control runs one).
     #[test]
@@ -2841,7 +2841,7 @@ mod driver_tests {
     }
 
     /// A box with the props `props`, hovered and pressed as given. It has no style and no children.
-    fn boxed(props: Vec<(Rc<str>, Owned)>, hovered: bool, pressed: bool) -> Node {
+    fn boxed(props: Vec<(Arc<str>, Owned)>, hovered: bool, pressed: bool) -> Node {
         let look = Look::of(&props, &Default::default());
         let data = crate::NodeData { kind: crate::Kind::Box, look, id: None, handlers: crate::Handlers::default() };
         let mut node = Node::new(Arc::from("0"), Arc::new(data), Vec::new());

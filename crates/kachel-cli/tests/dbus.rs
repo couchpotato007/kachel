@@ -17,8 +17,8 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use common::bus::{line_starting, run_streaming, run_streaming_on, wait_until, PrivateBus};
-use common::{flag, NO_BUS};
+use common::bus::{line_starting, run_streaming, run_streaming_mode, wait_until, PrivateBus};
+use common::{WithBackend, NO_BUS};
 use zbus::export::futures_core::Stream;
 use zbus::wire::{Array, Dict, Signature, Structure, Variant};
 use zbus::{Connection, MessageStream};
@@ -174,7 +174,8 @@ fn scratch(name: &str, program: &str) -> PathBuf {
 /// Runs `kachel` with `args` in `dir` on `address` for the session bus, and returns its output.
 fn run_on(dir: &Path, backend: &str, bus: &str, args: &[&str]) -> std::process::Output {
     common::kachel()
-        .args(["run", &flag(backend)])
+        .args(["run"])
+        .with_backend(backend)
         .args(args)
         .arg("main.kl")
         .env("DBUS_SESSION_BUS_ADDRESS", bus)
@@ -242,7 +243,7 @@ end
 
 #[test]
 fn every_type_goes_to_the_service_and_back() {
-    for backend in common::BACKENDS {
+    for backend in common::PROGRAM_BACKENDS {
         let mut bus = PrivateBus::start();
         let log = bus.dir.join("calls.log");
         start_service(&bus, log.clone());
@@ -278,7 +279,7 @@ end
 
 #[test]
 fn the_service_answers_every_type_and_kachel_reads_it() {
-    for backend in common::BACKENDS {
+    for backend in common::PROGRAM_BACKENDS {
         let bus = PrivateBus::start();
         let log = bus.dir.join("calls.log");
         start_service(&bus, log.clone());
@@ -875,7 +876,7 @@ fn a_property_follows_its_changes_on_the_real_bus() {
         let client = bus_client(&bus.address);
         let service = start_props(&bus, SERVICE, "one");
         let dir = scratch(&format!("property_{backend}"), &title_program());
-        let (mut child, lines) = run_streaming(&dir, &bus.address, &[flag(backend).as_str()]);
+        let (mut child, lines) = run_streaming_mode(&dir, &bus.address, NO_BUS, backend, &[]);
         assert_eq!(lines_until(&lines, "title one"), vec!["title one"], "{backend}: the first read");
         call_service(&client, SERVICE, PATH, "Set", "x");
         assert_eq!(lines_until(&lines, "title x"), vec!["title x"], "{backend}: a change with its value");
@@ -899,7 +900,7 @@ fn a_service_that_goes_leaves_no_value_and_its_return_is_read_again() {
         let client = bus_client(&bus.address);
         let first = start_props(&bus, SERVICE, "one");
         let dir = scratch(&format!("goes_{backend}"), &title_program());
-        let (mut child, lines) = run_streaming(&dir, &bus.address, &[flag(backend).as_str()]);
+        let (mut child, lines) = run_streaming_mode(&dir, &bus.address, NO_BUS, backend, &[]);
         assert_eq!(lines_until(&lines, "title one"), vec!["title one"], "{backend}: the first read");
         quit(&client, SERVICE, first);
         assert_eq!(lines_until(&lines, "title none"), vec!["title none"], "{backend}: the service went");
@@ -917,7 +918,7 @@ fn names_follow_the_bus_and_a_service_that_comes_and_goes_changes_them() {
         let bus = PrivateBus::start();
         let client = bus_client(&bus.address);
         let dir = scratch(&format!("names_{backend}"), &names_program());
-        let (mut child, lines) = run_streaming(&dir, &bus.address, &[flag(backend).as_str()]);
+        let (mut child, lines) = run_streaming_mode(&dir, &bus.address, NO_BUS, backend, &[]);
         // The bus itself is a well-known name: one name at the start.
         assert_eq!(lines_until(&lines, "names 1"), vec!["names 1"], "{backend}: the bus lists its own name");
         let service = start_props(&bus, SERVICE, "one");
@@ -949,7 +950,7 @@ end
 "#
         );
         let dir = scratch(&format!("signals_{backend}"), &program);
-        let (mut child, lines) = run_streaming(&dir, &bus.address, &[flag(backend).as_str()]);
+        let (mut child, lines) = run_streaming_mode(&dir, &bus.address, NO_BUS, backend, &[]);
         // Let the program start its matches before the first signal: its first handler's line is the signal's first.
         thread::sleep(Duration::from_millis(300));
         call_service(&client, SERVICE, PATH, "Ping", "x");
@@ -983,7 +984,7 @@ fn a_bus_that_ends_leaves_the_values_absent_and_the_program_waits_for_its_source
         let mut bus = PrivateBus::start();
         let service = start_props(&bus, SERVICE, "one");
         let dir = scratch(&format!("bus_ends_{backend}"), &title_program());
-        let (mut child, lines) = run_streaming(&dir, &bus.address, &[flag(backend).as_str()]);
+        let (mut child, lines) = run_streaming_mode(&dir, &bus.address, NO_BUS, backend, &[]);
         assert_eq!(lines_until(&lines, "title one"), vec!["title one"], "{backend}: the first read");
         bus.stop();
         assert_eq!(lines_until(&lines, "title none"), vec!["title none"], "{backend}: the bus is gone");
@@ -1008,7 +1009,7 @@ end
 "#
         );
         let dir = scratch(&format!("unreachable_{backend}"), &program);
-        let (mut child, lines) = run_streaming(&dir, missing, &[flag(backend).as_str()]);
+        let (mut child, lines) = run_streaming_mode(&dir, missing, NO_BUS, backend, &[]);
         let errors = dir.join("stderr.txt");
         wait_until(
             || fs::read_to_string(&errors).unwrap_or_default().contains("warning[W0021]"),
@@ -1045,7 +1046,7 @@ end
 "#
         );
         let dir = scratch(&format!("lazy_{backend}"), &program);
-        let (mut child, lines) = run_streaming(&dir, &bus.address, &[flag(backend).as_str()]);
+        let (mut child, lines) = run_streaming_mode(&dir, &bus.address, NO_BUS, backend, &[]);
         assert_eq!(lines_until(&lines, "names 1"), vec!["names 1"], "{backend}: the names are read");
         thread::sleep(Duration::from_millis(300));
         child.kill().expect("kachel is stopped");
@@ -1111,7 +1112,9 @@ fn a_released_source_ends_its_match_on_the_real_bus() {
         let client = bus_client(&bus.address);
         let dir = scratch(&format!("released_{backend}"), RELEASED_SHELL);
         let mut child = common::kachel()
-            .args(["run", "--headless", "--real", "dbus", flag(backend).as_str(), "main.kl"])
+            .args(["run", "--headless", "--real", "dbus"])
+            .with_backend(backend)
+            .arg("main.kl")
             .env("DBUS_SESSION_BUS_ADDRESS", &bus.address)
             .current_dir(&dir)
             .stdout(Stdio::null())
@@ -1162,7 +1165,7 @@ fn a_reload_makes_the_matches_again_and_ends_the_old_ones_on_the_real_bus() {
         let client = bus_client(&bus.address);
         let service = start_props(&bus, SERVICE, "one");
         let dir = scratch(&format!("reload_{backend}"), &reload_program(1));
-        let (mut child, lines) = run_streaming(&dir, &bus.address, &["--headless", flag(backend).as_str()]);
+        let (mut child, lines) = run_streaming_mode(&dir, &bus.address, NO_BUS, backend, &["--headless"]);
         assert_eq!(lines_until(&lines, "title one"), vec!["title one"], "{backend}: the first read");
         assert_eq!(match_rules_naming(&client, "org.example.A"), 2, "{backend}: the reader has its two matches");
         // The watch of the project starts with the first frame of the bar: the edit comes after it.
@@ -1206,7 +1209,7 @@ end
 "#
         );
         let dir = scratch(&format!("failed_read_{backend}"), &program);
-        let (mut child, lines) = run_streaming(&dir, &bus.address, &[flag(backend).as_str()]);
+        let (mut child, lines) = run_streaming_mode(&dir, &bus.address, NO_BUS, backend, &[]);
         assert_eq!(lines_until(&lines, "pair one / none"), vec!["pair one / none"], "{backend}: a failed read is none");
         call_service(&client, SERVICE, PATH, "Set", "x");
         assert_eq!(lines_until(&lines, "pair x / none"), vec!["pair x / none"], "{backend}: the run goes on");
@@ -1977,7 +1980,7 @@ fn a_program_that_names_dbus_system_calls_and_reads_the_system_bus() {
         let client = bus_client(&system.address);
         let service = start_props(&system, SERVICE, "one");
         let dir = scratch(&format!("system_{backend}"), &system_program());
-        let (mut child, lines) = run_streaming_on(&dir, NO_BUS, &system.address, &[flag(backend).as_str()]);
+        let (mut child, lines) = run_streaming_mode(&dir, NO_BUS, &system.address, backend, &[]);
         let mut seen = lines_until(&lines, "title from kachel");
         if !seen.iter().any(|line| line.starts_with("answer")) {
             seen.extend(lines_until(&lines, "answer"));
@@ -1987,4 +1990,128 @@ fn a_program_that_names_dbus_system_calls_and_reads_the_system_bus() {
         child.wait().expect("kachel ends");
         quit(&client, SERVICE, service);
     }
+}
+
+/// The served program of the change test (ADR 0110, #277, part C2): it owns `SERVED` and serves `Hello`, which answers 1, and
+/// its bar is an element of `main`, so the shell changes to compiled code.
+const OWNED: &str = r#"import "kachel/dbus"
+import "kachel/shell"
+
+fn hello(call: dbus.Call): Result[[dbus.Value], dbus.Error]
+  Ok([dbus.Int32(1)])
+end
+
+pub fn main()
+  dbus.own("org.example.Notes")
+  dbus.serve("/org/example/Notes", {name = "org.example.Notes", methods = [
+      {name = "Hello", takes = [], gives = [("edition", "i")], handle = hello}],
+    properties = [], signals = []})
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 40px}, Text { text = "bar" })
+end
+"#;
+
+/// The `Hello` of the served object of `OWNED`, as its answer.
+fn hello_of(client: &Connection) -> i32 {
+    let reply = ask(client, SERVED_PATH, SERVED_IFACE, "Hello", &()).expect("Hello is answered");
+    reply.body().deserialize::<i32>().expect("the answer is read")
+}
+
+/// Waits, for up to 10 s, until `name` has an owner on the bus of `client`.
+fn wait_for_owner(client: &Connection, name: &str) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while owner_of(client, name).is_none() {
+        assert!(Instant::now() < deadline, "{name} is owned within 10 s");
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// (a): the name that the shell owns and the object it serves are there before and after the change, and the name is never
+/// seen without an owner while the change runs (ADR 0110, #277, part C2). A watcher asks for the owner in a loop meanwhile.
+#[test]
+fn a_name_and_the_object_it_serves_are_kept_across_the_change() {
+    let bus = PrivateBus::start();
+    let client = bus_client(&bus.address);
+    let dir = scratch("owned_change", OWNED);
+    let live = common::live::Live::start_on_bus(&dir, OWNED, Some("ask"), &bus.address);
+    wait_for_owner(&client, SERVED);
+    assert_eq!(hello_of(&client), 1, "the object answers before the change");
+    let watcher = client.clone();
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let lost = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let (stop_w, lost_w) = (stop.clone(), lost.clone());
+    let polling = thread::spawn(move || {
+        while !stop_w.load(Ordering::Relaxed) {
+            if owner_of(&watcher, SERVED).is_none() {
+                lost_w.fetch_add(1, Ordering::Relaxed);
+            }
+            thread::sleep(Duration::from_millis(2));
+        }
+    });
+    live.change_now();
+    stop.store(true, Ordering::Relaxed);
+    polling.join().expect("the watcher ends");
+    assert_eq!(lost.load(Ordering::Relaxed), 0, "the name is never without an owner while the change runs");
+    assert!(owner_of(&client, SERVED).is_some(), "the name is still owned after the change");
+    assert_eq!(hello_of(&client), 1, "the object answers after the change");
+}
+
+/// The program of (b) (ADR 0110, #277, part C2): at its start it calls `Hold` on a name that the test owns, and its callback
+/// prints the answer. Its bar is an element of `main`.
+const HELD: &str = r#"import "kachel/dbus"
+import "kachel/shell"
+
+fn answered(r: Result[[dbus.Value], dbus.Error]): ()
+  match r
+    Ok(_) => print("answer ok")
+    Err(error) => print("answer failed {error.name}")
+  end
+end
+
+pub fn main()
+  dbus.call({bus = dbus.Session, service = "org.example.Held", path = "/org/example/Held",
+    interface = "org.example.Held"}, "Hold", [], fn(r) answered(r) end)
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 40px}, Text { text = "bar" })
+end
+"#;
+
+/// (b): a call that is open at the change, and answered after it, runs its callback exactly once, with the answer (ADR 0110,
+/// #277, part C2). The test owns the name, takes the call and keeps it unanswered until the change is done.
+#[test]
+fn an_open_call_answered_after_the_change_runs_its_callback_once() {
+    let bus = PrivateBus::start();
+    let server = zbus::block_on(async {
+        zbus::connection::Builder::address(bus.address.as_str()).build().await.expect("the service connects")
+    });
+    // The stream is made before the name is asked for (as `start_props` does): the call of the shell is kept for it.
+    let mut stream = MessageStream::from(&server);
+    zbus::block_on(server.call_method(
+        Some("org.freedesktop.DBus"),
+        "/org/freedesktop/DBus",
+        Some("org.freedesktop.DBus"),
+        "RequestName",
+        &("org.example.Held", 0u32),
+    ))
+    .expect("the name is requested");
+    let dir = scratch("open_call", HELD);
+    let live = common::live::Live::start_on_bus(&dir, HELD, Some("ask"), &bus.address);
+    // The shell calls `Hold` when it starts: the test takes the call and keeps it open.
+    let call = loop {
+        let message = zbus::block_on(poll_fn(|cx| Pin::new(&mut stream).poll_next(cx)))
+            .expect("the bus keeps the stream open")
+            .expect("the message is read");
+        if message.header().member().is_some_and(|member| member.as_str() == "Hold") {
+            break message;
+        }
+    };
+    live.change_now();
+    assert!(
+        !live.lines().iter().any(|l| l.starts_with("answer")),
+        "the call is open at the change: {:?}",
+        live.lines()
+    );
+    zbus::block_on(server.reply(&call.header(), &"held")).expect("the answer is sent");
+    live.wait_for(|| live.lines().iter().any(|l| l.starts_with("answer")), "the answer is printed");
+    thread::sleep(Duration::from_millis(300));
+    let answers: Vec<String> = live.lines().into_iter().filter(|l| l.starts_with("answer")).collect();
+    assert_eq!(answers, vec!["answer ok".to_string()], "the callback runs once, with the answer");
 }

@@ -6,7 +6,6 @@
 
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
-use std::rc::Rc;
 use std::sync::Arc;
 
 use kachel_ir::{text_of, to_json_value, Component, ElementKind, Owned, Panic, Program, Runtime, Ty};
@@ -20,6 +19,7 @@ pub use backend::{
     BackendEvent, Button, Display, Headless, NoDisplay, Paste, PointerAction, PopupDesc, SurfaceBackend, SurfaceDesc,
     SurfaceId, Token, WindowDesc,
 };
+pub use engine::{Engine, EngineState};
 pub use inspect::{base64, default_socket, socket_dir, unbase64, Inspector};
 pub use link::{Render, RenderSettings};
 pub use reload::{CarriedState, Carry, Check, QUIET_MS};
@@ -27,6 +27,7 @@ pub use shell::{Shell, SurfaceView};
 pub use tree::{StateError, Tree};
 
 mod backend;
+mod engine;
 mod facts;
 mod field;
 mod fonts;
@@ -65,8 +66,8 @@ pub struct Scope {
     pub id: usize,
     pub component: String,
     pub path: String,
-    pub state: Vec<(Rc<str>, Owned)>,
-    pub derived: Vec<(Rc<str>, Owned)>,
+    pub state: Vec<(Arc<str>, Owned)>,
+    pub derived: Vec<(Arc<str>, Owned)>,
 }
 
 /// How the children of a flex container line up across its cross axis (`items`), and how
@@ -368,7 +369,7 @@ pub(crate) struct Handlers {
 }
 
 /// The handlers of an element or a component with the props `props`.
-pub(crate) fn handlers_of(props: &[(Rc<str>, Owned)]) -> Handlers {
+pub(crate) fn handlers_of(props: &[(Arc<str>, Owned)]) -> Handlers {
     let is_function = |label: &str| prop(props, label).is_some_and(|value| matches!(value.info().ty(), Ty::Fn(..)));
     Handlers {
         click: is_function("on_click"),
@@ -388,7 +389,7 @@ pub(crate) fn handlers_of(props: &[(Rc<str>, Owned)]) -> Handlers {
 /// The handlers of a built-in element of `kind` with the props `props` (#251): `stop` is `focusable` when the element
 /// sets it, else whether it has an `on_click`, or it is a `TextField`, which is a stop of Tab unless it says otherwise
 /// (ADR 0101, point 8).
-pub(crate) fn element_handlers(kind: ElementKind, props: &[(Rc<str>, Owned)]) -> Handlers {
+pub(crate) fn element_handlers(kind: ElementKind, props: &[(Arc<str>, Owned)]) -> Handlers {
     let mut handlers = handlers_of(props);
     handlers.stop = match prop(props, "focusable") {
         Some(value) => value.words()[0] != 0,
@@ -418,7 +419,7 @@ const DEFAULT_APP_ID: &str = "kachel";
 
 /// The kind of a built-in element with its props (SPEC 10.1). Sema gives every prop a value: the defaults are in the
 /// lowered element. A component is not built-in.
-fn builtin_kind(kind: ElementKind, props: &[(Rc<str>, Owned)]) -> Kind {
+fn builtin_kind(kind: ElementKind, props: &[(Arc<str>, Owned)]) -> Kind {
     match kind {
         ElementKind::Text => Kind::Text { text: text_prop(props, "text") },
         ElementKind::TextField => Kind::TextField {
@@ -455,30 +456,30 @@ fn builtin_kind(kind: ElementKind, props: &[(Rc<str>, Owned)]) -> Kind {
     }
 }
 
-pub(crate) fn prop<'v>(props: &'v [(Rc<str>, Owned)], label: &str) -> Option<&'v Owned> {
+pub(crate) fn prop<'v>(props: &'v [(Arc<str>, Owned)], label: &str) -> Option<&'v Owned> {
     props.iter().find(|(l, _)| &**l == label).map(|(_, v)| v)
 }
 
 /// A `Bool` prop; false when the element does not have it (an optional prop that was left out).
-fn bool_prop(props: &[(Rc<str>, Owned)], label: &str) -> bool {
+fn bool_prop(props: &[(Arc<str>, Owned)], label: &str) -> bool {
     prop(props, label).is_some_and(|value| value.words()[0] != 0)
 }
 
 /// A `Length` prop in logical pixels, if the element has it.
-pub(crate) fn opt_length(props: &[(Rc<str>, Owned)], label: &str) -> Option<f32> {
+pub(crate) fn opt_length(props: &[(Arc<str>, Owned)], label: &str) -> Option<f32> {
     match prop(props, label).map(|value| (value.info().ty(), value.words()[0])) {
         Some((Ty::Length, bits)) => Some(f64::from_bits(bits) as f32),
         _ => None,
     }
 }
 
-fn text_prop(props: &[(Rc<str>, Owned)], label: &str) -> String {
+fn text_prop(props: &[(Arc<str>, Owned)], label: &str) -> String {
     prop(props, label).and_then(text_of).map_or_else(String::new, str::to_string)
 }
 
 /// The `placement` prop of a `Popup`: the tag of the prelude's `Placement` (`Below` is 0). Sema gives every prop a
 /// value.
-fn placement_prop(props: &[(Rc<str>, Owned)]) -> Placement {
+fn placement_prop(props: &[(Arc<str>, Owned)]) -> Placement {
     match prop(props, "placement").map(Owned::tag) {
         Some(1) => Placement::Above,
         Some(2) => Placement::Left,
@@ -489,7 +490,7 @@ fn placement_prop(props: &[(Rc<str>, Owned)]) -> Placement {
 
 /// The `align` prop of a `Popup`: the tag of the prelude's `Align` (`Start` is 0, `Center` 1, `End` 2).
 /// `Stretch` and `Between` place a popup at the `Center`, as the default.
-fn align_prop(props: &[(Rc<str>, Owned)]) -> Align {
+fn align_prop(props: &[(Arc<str>, Owned)]) -> Align {
     match prop(props, "align").map(Owned::tag) {
         Some(0) => Align::Start,
         Some(2) => Align::End,
@@ -498,7 +499,7 @@ fn align_prop(props: &[(Rc<str>, Owned)]) -> Align {
 }
 
 /// The `position` prop of a `Panel`: the tag of the prelude's `Position` (`TopLeft` is 0, in declaration order).
-fn position_prop(props: &[(Rc<str>, Owned)]) -> Position {
+fn position_prop(props: &[(Arc<str>, Owned)]) -> Position {
     match prop(props, "position").map(Owned::tag) {
         Some(0) => Position::TopLeft,
         Some(2) => Position::TopRight,
@@ -513,7 +514,7 @@ fn position_prop(props: &[(Rc<str>, Owned)]) -> Position {
 }
 
 /// The `keyboard` prop of a `Panel`: the tag of the prelude's `Keyboard` (`Never` is 0, `OnDemand` 1, `Exclusive` 2).
-fn keyboard_prop(props: &[(Rc<str>, Owned)]) -> Keyboard {
+fn keyboard_prop(props: &[(Arc<str>, Owned)]) -> Keyboard {
     match prop(props, "keyboard").map(Owned::tag) {
         Some(0) => Keyboard::Never,
         Some(2) => Keyboard::Exclusive,
@@ -548,7 +549,7 @@ pub(crate) fn node_id(node: &Node) -> Option<String> {
 }
 
 /// The `id` of an element from its props (#121): the string the program gave it, or `None` when it has none.
-pub(crate) fn id_of(props: &[(Rc<str>, Owned)]) -> Option<String> {
+pub(crate) fn id_of(props: &[(Arc<str>, Owned)]) -> Option<String> {
     match to_json_value(prop(props, "id")?) {
         Json::String(id) => Some(id),
         _ => None,
@@ -942,7 +943,7 @@ fn items_name(items: Align) -> &'static str {
 }
 
 /// The values of named signals (`state`, `derived`) as the scene shows them.
-fn named_values(values: &[(Rc<str>, Owned)]) -> Json {
+fn named_values(values: &[(Arc<str>, Owned)]) -> Json {
     Json::Object(values.iter().map(|(name, value)| (name.to_string(), scene_value(value, &[]))).collect())
 }
 
@@ -1046,7 +1047,7 @@ pub fn render<'a>(
     program: &'a Program,
     component: &Component,
     instance: Option<usize>,
-    given: Vec<(Rc<str>, Option<Owned>)>,
+    given: Vec<(Arc<str>, Option<Owned>)>,
     states: &[StateInput],
     (width, height): (u32, u32),
     options: Options,

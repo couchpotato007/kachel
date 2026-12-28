@@ -692,6 +692,8 @@ and a golden test.
 - M5 (#114): the scene node's `computed` shows `align_self` when set, and a container shows `"wrap": true` when it wraps.
 - M5 (#127): `fake.log {service}` replies with the actions the fake of that service recorded so far (E0010 for a service
   without a fake); `reload.status` replies `{generation, pending, ok, diagnostics, ms, compiled}` for the last reload.
+- M14 (#277, ADR 0110): `backend` replies `{running, change, instances, reason}` for the engine of the shell;
+  `backend.change` asks for the change to compiled code when the run is `KACHEL_CHANGE_AT=ask`.
 
 ### 11.3 M3 (normative)
 - `--backend=jit|interp|both` on `run`, `test`, `render` and headless runs; `jit` is the default. `interp` is the

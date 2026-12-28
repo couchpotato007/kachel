@@ -1,7 +1,7 @@
 //! The look of an element as plain data (ADR 0078): the values of its look properties, its blocks and its motions, read
 //! once from the program's values. Style, motion and paint read it; nothing in it is a program value.
 
-use std::rc::Rc;
+use std::sync::Arc;
 
 use kachel_ir::{text_of, Owned, Ty};
 
@@ -158,12 +158,12 @@ impl Look {
     /// The look of an element with the props `props`, read from their program values. The motions are the `$motion:`
     /// props.
     #[cfg(test)]
-    pub fn of(props: &[(Rc<str>, Owned)], assets: &Assets) -> Look {
+    pub fn of(props: &[(Arc<str>, Owned)], assets: &Assets) -> Look {
         Look::of_shown(props, assets, &paint::image_states(props, assets))
     }
 
     /// `of` with the pictures of the props read already (`paint::image_states`), so that a hash is not made twice.
-    pub fn of_shown(props: &[(Rc<str>, Owned)], assets: &Assets, shown: &[paint::Shown]) -> Look {
+    pub fn of_shown(props: &[(Arc<str>, Owned)], assets: &Assets, shown: &[paint::Shown]) -> Look {
         let mut look = Look { motions: drivers(props), fonts: assets.fonts.clone(), ..Look::default() };
         for (name, value) in props {
             if let Some((_, kind)) = BLOCKS.iter().find(|(block, _)| **block == **name) {
@@ -190,7 +190,7 @@ impl Look {
 /// The animations of an element: each `$motion:` prop that the lowering made (ADR 0068, ADR 0077), with its site and
 /// the driver of its motion. A prop of another name is not an animation, and a motion of a name the look does not hold
 /// is left out: it drives no field.
-fn drivers(props: &[(Rc<str>, Owned)]) -> Vec<(Site, Driver)> {
+fn drivers(props: &[(Arc<str>, Owned)]) -> Vec<(Site, Driver)> {
     props
         .iter()
         .filter_map(|(label, value)| {
@@ -346,7 +346,7 @@ mod tests {
     /// listed, with no properties; a field that is no look label is left out.
     #[test]
     fn a_block_keeps_its_own_properties() {
-        let props: Vec<(Rc<str>, Owned)> =
+        let props: Vec<(Arc<str>, Owned)> =
             vec![("hover".into(), block(&[("padding", 6.0), ("nope", 1.0)])), ("pressed".into(), length(3.0))];
         let look = Look::of(&props, &Default::default());
         assert_eq!(look.blocks.len(), 2);

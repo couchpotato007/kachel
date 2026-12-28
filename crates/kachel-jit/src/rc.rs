@@ -323,7 +323,7 @@ fn subexprs(e: &Expr) -> Option<Vec<&Expr>> {
 /// Whether the fields of `{base with fields}` are evaluated before the base: when the base is a local that no field
 /// assigns, the base is read last, so its last use is that read and the fields' reads of it duplicate (ADR 0054,
 /// point 4). The lowering and the analysis both use this.
-pub(crate) fn fields_first(base: &Expr, fields: &[(std::rc::Rc<str>, Expr)]) -> bool {
+pub(crate) fn fields_first(base: &Expr, fields: &[(std::sync::Arc<str>, Expr)]) -> bool {
     matches!(base.kind, ExprKind::Local(s) if !fields.iter().any(|(_, x)| writes(x, s)))
 }
 

@@ -15,15 +15,36 @@ pub mod item;
 #[allow(dead_code)]
 pub mod player;
 
-/// The backends of the integration tests: the interpreter and the JIT (`--backend=NAME`).
+/// The modes of the integration tests: the interpreter and the JIT (`--backend=NAME`), and `change`: no `--backend` flag, and
+/// `KACHEL_CHANGE_AT=turn:2`, so that a shell that starts on the interpreter changes to compiled code at its second turn
+/// (ADR 0110). A program without a shell does not change: it runs as it runs by default.
 #[allow(dead_code)]
-pub const BACKENDS: [&str; 2] = ["interp", "jit"];
+pub const BACKENDS: [&str; 3] = ["interp", "jit", "change"];
 
-/// The `--backend` flag of `backend`.
+/// The modes of a test that runs only programs without a shell: such a program does not change, so `change` would run it
+/// exactly as `jit` does, and the test keeps the two flags.
 #[allow(dead_code)]
-pub fn flag(backend: &str) -> String {
-    format!("--backend={backend}")
+pub const PROGRAM_BACKENDS: [&str; 2] = ["interp", "jit"];
+
+/// Prepares a `kachel` command for a mode of `BACKENDS`: the `--backend` flag of the mode, or for `change` the environment
+/// variable that changes the shell at turn 2. The flag goes wherever the arguments are; the variable is set on the command.
+#[allow(dead_code)]
+pub trait WithBackend {
+    fn with_backend(&mut self, mode: &str) -> &mut Self;
 }
+
+impl WithBackend for std::process::Command {
+    fn with_backend(&mut self, mode: &str) -> &mut Self {
+        match mode {
+            "change" => self.env("KACHEL_CHANGE_AT", "turn:2"),
+            backend => self.arg(format!("--backend={backend}")),
+        }
+    }
+}
+
+/// The inspector socket that a test holds on a headless shell (ADR 0110, #277).
+#[allow(dead_code)]
+pub mod live;
 
 /// The lavapipe ICD file of the devshell (`KACHEL_LAVAPIPE_ICD`): every `kachel` child of the suite draws on it, so that
 /// the GPU is the same on every machine (ADR 0037). It panics when the variable is missing: run the suite in the devshell.
@@ -83,6 +104,7 @@ pub fn kachel() -> std::process::Command {
     command
         .env_remove("NIRI_SOCKET")
         .env_remove("WAYLAND_DISPLAY")
+        .env_remove("KACHEL_CHANGE_AT")
         .env("DBUS_SESSION_BUS_ADDRESS", NO_BUS)
         .env("DBUS_SYSTEM_BUS_ADDRESS", NO_BUS);
     command.env("VK_ICD_FILENAMES", lavapipe_icd());

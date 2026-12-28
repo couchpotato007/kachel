@@ -1,7 +1,6 @@
 //! The event loop with the sources of a shell (SPEC 9.1, ADR 0025): a source is owned by the component that opened it,
 //! and when that component is destroyed its timer is removed with it. Each test runs on both backends (ADR 0049).
 
-// The backend flag is used by the CLI tests only.
 #[allow(dead_code)]
 mod common;
 
@@ -13,7 +12,7 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use common::{flag, BACKENDS};
+use common::{WithBackend, PROGRAM_BACKENDS};
 use kachel_ir::{Clock, Fake, FnId, Program, Runtime};
 use kachel_jit::{Compiled, JitEvaluator};
 use kachel_sema::{analyze, Arg};
@@ -55,7 +54,7 @@ end
 
 #[test]
 fn a_destroyed_component_takes_its_source_and_timer_with_it() {
-    for backend in BACKENDS {
+    for backend in PROGRAM_BACKENDS {
         let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("event_loop_sources_{backend}"));
         fs::create_dir_all(&dir).expect("a directory");
         let file = dir.join("main.kl");
@@ -97,7 +96,7 @@ end
 
 #[test]
 fn a_destroyed_component_kills_the_process_of_its_lines_source() {
-    for backend in BACKENDS {
+    for backend in PROGRAM_BACKENDS {
         let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("event_loop_procs_{backend}"));
         fs::create_dir_all(&dir).expect("a directory");
         let file = dir.join("main.kl");
@@ -123,7 +122,7 @@ fn a_destroyed_component_kills_the_process_of_its_lines_source() {
 /// `XDG_STATE_HOME`, so no file of the real home is touched; the file has the text once the run has ended.
 #[test]
 fn a_write_without_a_fake_makes_the_real_file_in_the_state_directory() {
-    for backend in BACKENDS {
+    for backend in PROGRAM_BACKENDS {
         let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("event_loop_fs_real_{backend}"));
         let _ = fs::remove_dir_all(&root);
         let (home, state) = (root.join("home"), root.join("state"));
@@ -151,7 +150,7 @@ fn a_write_without_a_fake_makes_the_real_file_in_the_state_directory() {
 /// log is new for the run, so it has only this run's lines.
 #[test]
 fn a_fake_fs_writes_to_the_fake_log_and_leaves_its_directory_alone() {
-    for backend in BACKENDS {
+    for backend in PROGRAM_BACKENDS {
         let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("event_loop_fs_fake_{backend}"));
         let _ = fs::remove_dir_all(&root);
         let disk = root.join("disk");
@@ -207,12 +206,13 @@ end
 
 #[test]
 fn a_program_without_a_shell_writes_its_line_before_it_waits_for_a_timer() {
-    for backend in BACKENDS {
+    for backend in PROGRAM_BACKENDS {
         let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("event_loop_flush_{backend}"));
         fs::create_dir_all(&dir).expect("a directory");
         fs::write(dir.join("main.kl"), FLUSHED).expect("the program is written");
         let mut child = common::kachel()
-            .args(["run", flag(backend).as_str(), "main.kl"])
+            .args(["run", "main.kl"])
+            .with_backend(backend)
             .current_dir(&dir)
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())

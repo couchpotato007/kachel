@@ -16,11 +16,11 @@ use kachel_syntax::ast::{
 };
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
-use std::rc::Rc;
+use std::sync::Arc;
 
 /// The props of each component by global item id, in declaration order: the label, and the function and type of the
 /// default if the prop has one (SPEC 10.1).
-type PropTable = HashMap<usize, Vec<(Rc<str>, Option<(FnId, Ty)>)>>;
+type PropTable = HashMap<usize, Vec<(Arc<str>, Option<(FnId, Ty)>)>>;
 
 /// The global of a top-level `let`, `state` or `derived`.
 #[derive(Clone, Copy)]
@@ -196,13 +196,13 @@ fn field_type(all: &[(String, Ty)], label: &str) -> Ty {
 }
 
 /// A record label in the IR.
-fn label(name: &str) -> Rc<str> {
+fn label(name: &str) -> Arc<str> {
     name.into()
 }
 
 /// The name of the package state `name` in its signal (ADR 0090): `PACKAGE.NAME`, with `main` for the root package. The dot
 /// tells it from the state of a component.
-fn state_label(package: &str, name: &str) -> Rc<str> {
+fn state_label(package: &str, name: &str) -> Arc<str> {
     format!("{}.{name}", if package.is_empty() { "main" } else { package }).into()
 }
 
@@ -620,7 +620,7 @@ impl<'a> Lowerer<'a> {
     }
 
     /// The signal of a `state` (a cell) or a `derived` value (a memo) with the value `value`.
-    fn new_signal(&mut self, kind: ReactiveKind, name: Rc<str>, id: NodeId, value: &AExpr, at: Span) -> ExprKind {
+    fn new_signal(&mut self, kind: ReactiveKind, name: Arc<str>, id: NodeId, value: &AExpr, at: Span) -> ExprKind {
         match kind {
             ReactiveKind::State => ExprKind::NewState {
                 value: Box::new(self.expr(value)),
@@ -800,7 +800,7 @@ impl<'a> Lowerer<'a> {
             None => {
                 let defaults = elements::options_of("Paint", "Image").expect("Image has options");
                 let mut fields: Vec<(String, Ty)> = Vec::new();
-                let mut values: Vec<(Rc<str>, Expr)> = Vec::new();
+                let mut values: Vec<(Arc<str>, Expr)> = Vec::new();
                 for (name, default) in defaults {
                     let value = self.option_default(default, span.clone());
                     fields.push((name.to_string(), value.ty.clone()));
@@ -968,7 +968,7 @@ impl<'a> Lowerer<'a> {
 
     /// The state that a place below a name is in (`pos.x` of a `state pos`): its cell's slot, its type and its name.
     /// `None` for a place that is not below a state.
-    fn state_of_place(&mut self, target: &AExpr, stmts: &mut Vec<Stmt>) -> Option<(usize, Ty, Rc<str>)> {
+    fn state_of_place(&mut self, target: &AExpr, stmts: &mut Vec<Stmt>) -> Option<(usize, Ty, Arc<str>)> {
         let mut e = target;
         loop {
             match &e.kind {
@@ -1486,7 +1486,7 @@ impl<'a> Lowerer<'a> {
             }
             _ => Vec::new(),
         };
-        let mut given: Vec<(Rc<str>, Src)> = Vec::new();
+        let mut given: Vec<(Arc<str>, Src)> = Vec::new();
         let mut children = Vec::new();
         for entry in entries {
             match entry {
@@ -1560,7 +1560,7 @@ impl<'a> Lowerer<'a> {
     /// The motions of the gliding arguments of the paints of a `paint` value (M6-07c, ADR 0077): for item K of the list
     /// literal (or of its inner value under a `~`), an argument ARG that is a `~` of a call of a `Paint` variant gives
     /// `$motion:{prefix}paint[K].ARG` with its motion. `prefix` is `hover:` or `pressed:` inside a modifier block.
-    fn paint_arg_props<'e>(&self, prefix: &str, e: &'e AExpr) -> Vec<(Rc<str>, &'e AExpr)> {
+    fn paint_arg_props<'e>(&self, prefix: &str, e: &'e AExpr) -> Vec<(Arc<str>, &'e AExpr)> {
         let list = match &e.kind {
             AKind::Motion { value, .. } => &**value,
             _ => e,
@@ -1617,7 +1617,7 @@ impl<'a> Lowerer<'a> {
     /// The animation props of a built-in prop given by `e` (a `~` on the value, on a modifier block's field or on a
     /// paint's
     /// argument).
-    fn animated_props<'e>(&self, name: &str, e: &'e AExpr) -> Vec<(Rc<str>, &'e AExpr)> {
+    fn animated_props<'e>(&self, name: &str, e: &'e AExpr) -> Vec<(Arc<str>, &'e AExpr)> {
         let mut out = self.animated_prop_of(name, e);
         // A `~` on a gliding argument of a paint (M6-07c, ADR 0077): `$motion:paint[K].ARG`.
         if name == "paint" {
@@ -1632,7 +1632,7 @@ impl<'a> Lowerer<'a> {
 
     /// The `~` arguments of a `Shader(PATH, PARAMS, ...)` effect (#174): `$motion:{prefix}effect.NAME` for each
     /// parameter.
-    fn effect_arg_props<'e>(&self, prefix: &str, e: &'e AExpr) -> Vec<(Rc<str>, &'e AExpr)> {
+    fn effect_arg_props<'e>(&self, prefix: &str, e: &'e AExpr) -> Vec<(Arc<str>, &'e AExpr)> {
         if !self.model.shader_calls.contains_key(&e.id) {
             return Vec::new();
         }
@@ -1650,7 +1650,7 @@ impl<'a> Lowerer<'a> {
     }
 
     /// The motion props of `e` as the value of the prop `name`, without the paint arguments (`animated_props`).
-    fn animated_prop_of<'e>(&self, name: &str, e: &'e AExpr) -> Vec<(Rc<str>, &'e AExpr)> {
+    fn animated_prop_of<'e>(&self, name: &str, e: &'e AExpr) -> Vec<(Arc<str>, &'e AExpr)> {
         // `value ~ motion` (M6, ADR 0077): the motion is the prop `$motion:NAME`; the value is the prop itself.
         if let AKind::Motion { motion, .. } = &e.kind {
             return vec![(label(&format!("$motion:{name}")), &**motion)];
@@ -1909,7 +1909,7 @@ impl<'a> Lowerer<'a> {
             }
             AKind::Element { entries, .. } => self.element(e, entries),
             AKind::Record(fields) => {
-                let mut written: Vec<(Rc<str>, Expr)> =
+                let mut written: Vec<(Arc<str>, Expr)> =
                     fields.iter().map(|f| (label(&f.name.name), self.expr(&f.value))).collect();
                 // The options a literal leaves out take their defaults (M6, ADR 0076); the record's type has them all.
                 if let Some(filled) = self.model.filled.get(&e.id) {
@@ -2100,7 +2100,7 @@ enum Src<'b> {
     Lit(Ty, ExprKind),
 }
 
-fn take_prop<'b>(given: &mut Vec<(Rc<str>, Src<'b>)>, name: &str) -> Option<Src<'b>> {
+fn take_prop<'b>(given: &mut Vec<(Arc<str>, Src<'b>)>, name: &str) -> Option<Src<'b>> {
     let at = given.iter().position(|(label, _)| &**label == name)?;
     Some(given.remove(at).1)
 }
@@ -2119,7 +2119,7 @@ fn props_signal_ty(ty: &Ty) -> Ty {
 /// The type of each prop of a component, as its body binds it: the body's first `let` is the record of the props (SPEC
 /// 10.2),
 /// and each field's binding has the type sema gave it, with the component's type variables (70-D).
-fn prop_types(first: Option<&AStmt>, types: &[Ty]) -> Vec<(Rc<str>, Ty)> {
+fn prop_types(first: Option<&AStmt>, types: &[Ty]) -> Vec<(Arc<str>, Ty)> {
     let Some(AStmt::Let { pattern: Pattern::Record { fields, .. }, .. }) = first else {
         return Vec::new();
     };

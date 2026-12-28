@@ -98,6 +98,14 @@ of `examples/bar`: its `cmd` starts the shell, its `steps` file runs one request
   `ms` and `compiled` are null, as they are measured when the new generation has started: ask `reload.status` for them. With `--no-reload` the shell refuses it.
   The socket stays open across a reload: a request sent meanwhile is answered by the new generation, and a parked `wait`
   goes on there.
+- `backend`: the engine the code runs on (`running`: `interpreter` or `jit`) and the state of the change to compiled code
+  (`change`: `none`, `compiling`, `done`, `refused` or `failed`). `instances` is the number the change compiled, and `reason`
+  is the diagnostic of a change that was refused (W0025) or failed (W0011 for a refused construct, E0026 for a panic of the
+  compile), or null. A shell that starts on the interpreter
+  changes by itself (ADR 0110); with `KACHEL_CHANGE_AT=ask` it changes only when `backend.change` asks for it.
+- `backend.change`: asks for the change now. The loop changes at the start of its next iteration, and the answer is the
+  state as it is at once: the next request sees the result. Without `ask` there is nothing to change, and nothing happens.
+  On the command line the method is `kachel inspect backend change`.
 
 - A request waits for a running handler. An answer shows one state: the nodes, props and state of the same moment.
 - `frames` in `tree` counts the frames presented.
@@ -197,8 +205,8 @@ On a refused click (E0034), call `find` again and retry with the revision it rep
 `kachel mcp` serves the inspector to an MCP client over stdio. Each inspector method is a tool of the same name, with the
 same arguments; a `.` in a method's name is a `_` in its tool name: `state_get`, `clock_advance`, `reload_status`,
 `fake_log`. The tools are `tree`, `find`, `state_get`, `state_set`, `screenshot`, `click`, `pointer`, `window`,
-`scroll`, `key`, `type`, `clipboard_get`, `clipboard_set`, `clock_advance`, `wait`, `logs`, `reload`, `reload_status`
-and `fake_log`. A `screenshot` comes back as a PNG image.
+`scroll`, `key`, `type`, `clipboard_get`, `clipboard_set`, `clock_advance`, `wait`, `logs`, `reload`, `reload_status`,
+`fake_log`. A `screenshot` comes back as a PNG image.
 
 Two modes:
 

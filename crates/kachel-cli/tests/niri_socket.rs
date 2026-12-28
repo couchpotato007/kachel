@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use common::{flag, BACKENDS};
+use common::PROGRAM_BACKENDS;
 use niri_ipc::{Action, Request, WorkspaceReferenceArg};
 
 const RUN_LIMIT: Duration = Duration::from_secs(30);
@@ -241,9 +241,9 @@ fn kachel(dir: &Path, args: &[&str], socket: Option<&str>) -> Run {
 
 #[test]
 fn the_initial_state_and_the_events_of_the_socket_match_the_fake() {
-    for backend in BACKENDS {
+    for backend in PROGRAM_BACKENDS {
         let dir = test_dir("events", backend);
-        let flag = flag(backend);
+        let flag = format!("--backend={backend}");
         fs::write(dir.join("main.kl"), PROGRAM).expect("the program is written");
         fs::write(
             dir.join("fake.json"),
@@ -269,9 +269,9 @@ fn the_initial_state_and_the_events_of_the_socket_match_the_fake() {
 
 #[test]
 fn an_action_is_sent_to_niri_in_its_own_format() {
-    for backend in BACKENDS {
+    for backend in PROGRAM_BACKENDS {
         let dir = test_dir("action", backend);
-        let flag = flag(backend);
+        let flag = format!("--backend={backend}");
         fs::write(dir.join("main.kl"), "import \"kachel/niri\"\n\npub fn main()\n  niri.focus_workspace(3)\nend\n")
             .expect("the program is written");
         let mock = Mock::start(&dir.join("s.sock"), initial_state());
@@ -296,9 +296,9 @@ fn an_action_is_sent_to_niri_in_its_own_format() {
 
 #[test]
 fn a_spawn_is_sent_to_niri_as_a_spawn_action() {
-    for backend in BACKENDS {
+    for backend in PROGRAM_BACKENDS {
         let dir = test_dir("spawn", backend);
-        let flag = flag(backend);
+        let flag = format!("--backend={backend}");
         fs::write(
             dir.join("main.kl"),
             "import \"kachel/niri\"\n\npub fn main()\n  niri.spawn([\"foot\", \"-e\", \"htop\"])\nend\n",
@@ -326,9 +326,9 @@ fn a_spawn_is_sent_to_niri_as_a_spawn_action() {
 
 #[test]
 fn a_lost_connection_is_reported_and_retried() {
-    for backend in BACKENDS {
+    for backend in PROGRAM_BACKENDS {
         let dir = test_dir("lost", backend);
-        let flag = flag(backend);
+        let flag = format!("--backend={backend}");
         fs::write(dir.join("main.kl"), PROGRAM).expect("the program is written");
         // The mock ends every event stream after its state, so the backend sees a lost connection and retries.
         let mock = Mock::start(&dir.join("s.sock"), initial_state());
@@ -346,9 +346,9 @@ fn a_lost_connection_is_reported_and_retried() {
 
 #[test]
 fn a_missing_socket_is_reported_and_retried_without_a_panic() {
-    for backend in BACKENDS {
+    for backend in PROGRAM_BACKENDS {
         let dir = test_dir("missing", backend);
-        let flag = flag(backend);
+        let flag = format!("--backend={backend}");
         fs::write(
             dir.join("main.kl"),
             "import \"kachel/niri\"\n\npub fn main()\n  print(show(len(niri.workspaces)))\nend\n",
@@ -370,9 +370,9 @@ fn a_missing_socket_is_reported_and_retried_without_a_panic() {
 
 #[test]
 fn events_that_cannot_be_applied_are_skipped_with_a_warning() {
-    for backend in BACKENDS {
+    for backend in PROGRAM_BACKENDS {
         let dir = test_dir("skipped", backend);
-        let flag = flag(backend);
+        let flag = format!("--backend={backend}");
         fs::write(dir.join("main.kl"), PROGRAM).expect("the program is written");
         let mut stream = initial_state();
         stream.push("this is not an event".to_string());
@@ -407,9 +407,9 @@ end
 
 #[test]
 fn the_workspaces_component_renders_the_same_from_the_socket_as_from_the_fake() {
-    for backend in BACKENDS {
+    for backend in PROGRAM_BACKENDS {
         let dir = test_dir("render", backend);
-        let flag = flag(backend);
+        let flag = format!("--backend={backend}");
         fs::write(dir.join("main.kl"), COMPONENT).expect("the component is written");
         fs::write(dir.join("fake.json"), fake_file("")).expect("the fake is written");
         let mock = Mock::start(&dir.join("s.sock"), initial_state());
@@ -479,9 +479,9 @@ fn outputs_requests(mock: &Mock) -> usize {
 
 #[test]
 fn a_loaded_configuration_asks_niri_for_the_outputs_again() {
-    for backend in BACKENDS {
+    for backend in PROGRAM_BACKENDS {
         let dir = test_dir("loaded", backend);
-        let flag = flag(backend);
+        let flag = format!("--backend={backend}");
         fs::write(dir.join("main.kl"), MONITORS_PROGRAM).expect("the program is written");
         // DP-1 is on when the program starts; the configuration loads after that, and by then DP-1 is off.
         let mut stream = initial_state();
@@ -500,9 +500,9 @@ fn a_loaded_configuration_asks_niri_for_the_outputs_again() {
 
 #[test]
 fn a_configuration_that_failed_to_load_asks_for_nothing() {
-    for backend in BACKENDS {
+    for backend in PROGRAM_BACKENDS {
         let dir = test_dir("failed", backend);
-        let flag = flag(backend);
+        let flag = format!("--backend={backend}");
         fs::write(dir.join("main.kl"), MONITORS_PROGRAM).expect("the program is written");
         let mut stream = initial_state();
         stream.push(r#"{"ConfigLoaded": {"failed": true}}"#.to_string());
@@ -519,9 +519,9 @@ fn a_configuration_that_failed_to_load_asks_for_nothing() {
 
 #[test]
 fn several_changes_in_a_row_end_with_the_last_answer() {
-    for backend in BACKENDS {
+    for backend in PROGRAM_BACKENDS {
         let dir = test_dir("changes", backend);
-        let flag = flag(backend);
+        let flag = format!("--backend={backend}");
         fs::write(dir.join("main.kl"), MONITORS_PROGRAM).expect("the program is written");
         // Three workspace changes: each one may ask niri again, but the requests do not run at the same time, so at
         // most three follow the request at the start. Every answer after the first is DP-1 off.
@@ -587,9 +587,9 @@ fn same_json(actual: &str, expected: &str, what: &str) {
 
 #[test]
 fn a_list_of_four_changes_is_sent_in_order_as_niri_json() {
-    for backend in BACKENDS {
+    for backend in PROGRAM_BACKENDS {
         let dir = test_dir("four", backend);
-        let flag = flag(backend);
+        let flag = format!("--backend={backend}");
         let changes = "[niri.SetMode({width = 1280, height = 720, refresh = 60.0, preferred = false}), \
              niri.SetScale(1.5), niri.MoveTo(10, 20), niri.SetVrr(true)]";
         fs::write(dir.join("main.kl"), CHANGE_PROGRAM.replace("CHANGES", changes)).expect("the program is written");
@@ -619,9 +619,9 @@ fn a_list_of_four_changes_is_sent_in_order_as_niri_json() {
 
 #[test]
 fn a_refused_change_ends_the_list_and_the_callback_gets_the_error() {
-    for backend in BACKENDS {
+    for backend in PROGRAM_BACKENDS {
         let dir = test_dir("refused", backend);
-        let flag = flag(backend);
+        let flag = format!("--backend={backend}");
         fs::write(
             dir.join("main.kl"),
             CHANGE_PROGRAM.replace("CHANGES", "[niri.SetScale(1.5), niri.SetScale(2.0), niri.SetScale(3.0)]"),
@@ -646,9 +646,9 @@ fn a_refused_change_ends_the_list_and_the_callback_gets_the_error() {
 
 #[test]
 fn a_monitor_that_niri_reports_as_missing_gives_an_error_and_no_panic() {
-    for backend in BACKENDS {
+    for backend in PROGRAM_BACKENDS {
         let dir = test_dir("missing_reply", backend);
-        let flag = flag(backend);
+        let flag = format!("--backend={backend}");
         fs::write(dir.join("main.kl"), CHANGE_PROGRAM.replace("CHANGES", "[niri.SetScale(1.5)]"))
             .expect("the program is written");
         let mock = Mock::with_replies(
@@ -672,9 +672,9 @@ fn a_monitor_that_niri_reports_as_missing_gives_an_error_and_no_panic() {
 
 #[test]
 fn a_monitor_that_is_not_listed_by_niri_is_not_sent_at_all() {
-    for backend in BACKENDS {
+    for backend in PROGRAM_BACKENDS {
         let dir = test_dir("unlisted", backend);
-        let flag = flag(backend);
+        let flag = format!("--backend={backend}");
         fs::write(dir.join("main.kl"), CHANGE_PROGRAM.replace("CHANGES", "[niri.SetScale(1.5)]"))
             .expect("the program is written");
         // The outputs are the empty map: DP-1 is not connected, and niri is not asked for the change.
@@ -695,9 +695,9 @@ fn a_monitor_that_is_not_listed_by_niri_is_not_sent_at_all() {
 
 #[test]
 fn without_a_socket_the_callback_gets_an_error_and_the_run_ends_with_0() {
-    for backend in BACKENDS {
+    for backend in PROGRAM_BACKENDS {
         let dir = test_dir("nosocket", backend);
-        let flag = flag(backend);
+        let flag = format!("--backend={backend}");
         fs::write(dir.join("main.kl"), CHANGE_PROGRAM.replace("CHANGES", "[niri.SetScale(1.5)]"))
             .expect("the program is written");
 
@@ -713,9 +713,9 @@ fn without_a_socket_the_callback_gets_an_error_and_the_run_ends_with_0() {
 
 #[test]
 fn after_a_change_the_program_sees_a_later_answer_of_the_outputs() {
-    for backend in BACKENDS {
+    for backend in PROGRAM_BACKENDS {
         let dir = test_dir("after", backend);
-        let flag = flag(backend);
+        let flag = format!("--backend={backend}");
         fs::write(
             dir.join("main.kl"),
             r#"import "kachel/niri"
@@ -749,9 +749,9 @@ end
 
 #[test]
 fn two_calls_in_a_row_send_the_changes_of_the_second_after_all_of_the_first() {
-    for backend in BACKENDS {
+    for backend in PROGRAM_BACKENDS {
         let dir = test_dir("two_calls", backend);
-        let flag = flag(backend);
+        let flag = format!("--backend={backend}");
         fs::write(
             dir.join("main.kl"),
             r#"import "kachel/niri"
@@ -797,9 +797,9 @@ end
 #[test]
 fn a_refusal_after_keep_leaves_the_arrangement_that_niri_has() {
     let bar = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/bar");
-    for backend in BACKENDS {
+    for backend in PROGRAM_BACKENDS {
         let dir = test_dir("keep", backend);
-        let flag = flag(backend);
+        let flag = format!("--backend={backend}");
         for package in ["monitors", "included"] {
             fs::create_dir(dir.join(package)).expect("a directory");
             for file in fs::read_dir(bar.join(package)).expect("the package of the example") {

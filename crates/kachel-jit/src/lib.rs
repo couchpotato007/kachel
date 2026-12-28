@@ -6,8 +6,11 @@
 //! context and the helpers the code calls. Kachel functions use the `tail` calling convention and take the context as
 //! their first argument; Rust calls them only through the SystemV shims generated for each entry point.
 
+mod change;
 mod keys;
 mod lower;
+pub mod pending;
+pub use change::{change_session, plan_change, ChangePlan, Unmatched};
 mod perf_map;
 mod rc;
 mod runtime;
@@ -16,7 +19,7 @@ mod unit;
 use kachel_diag::Span;
 use kachel_ir::services::ServiceHost;
 use kachel_ir::signal::Host;
-use kachel_ir::{Evaluator, FnId, MonoProgram, Owned, Panic, Program, SessionState, Ty};
+use kachel_ir::{Evaluator, FnId, MonoProgram, Owned, Panic, Parts, Program, SessionState, Ty, MONO_COMPONENT_BASE};
 use keys::closure_word;
 use lower::{CachedFn, Entry};
 use runtime::{JitCtx, Tables};
@@ -31,6 +34,8 @@ use unit::CodeUnit;
 #[derive(Debug)]
 pub enum JitError {
     Panic(Panic),
+    /// The compile was cancelled before its end (see `pending::Pending::cancel`).
+    Cancelled,
     /// `what` names the construct; `file` and `span` locate it.
     Unsupported {
         what: String,
@@ -58,7 +63,7 @@ pub struct ClifFunction {
 /// initializers and the functions they reach) and returns each compiled Kachel function, in the order the JIT compiles
 /// them. The shims are not included. Nothing runs.
 pub fn dump_clif(mono: &MonoProgram) -> Result<Vec<ClifFunction>, JitError> {
-    let product = lower::compile(mono, &mut JitCache::default(), false, true)?;
+    let product = lower::compile(mono, &mut JitCache::default(), false, true, false)?;
     Ok(product.clif.into_iter().map(|(name, clif)| ClifFunction { name, clif }).collect())
 }
 
@@ -147,7 +152,30 @@ pub fn dump_low(mono: &MonoProgram) -> Vec<LowInstance> {
 }
 
 /// A compiled program: the initializers and every function reached from them and from the entries of the mono program.
+/// What a closure entry of a compilation is: a lambda or a function item of a mono instance (by its function and type
+/// arguments), or a built-in used as a value with the type it is used at, as text.
+#[derive(Clone, Debug, PartialEq)]
+pub enum EntryKey {
+    Instance { function: FnId, type_args: Vec<Ty>, lambda: bool },
+    Builtin(String),
+}
+
+/// A closure entry of a compilation, for the change of a running shell (ADR 0110, #277): the words a closure object of it has
+/// (the function word, the code and the adapter, which are addresses in the compiled code) and the parts of its environment.
+#[derive(Clone, Debug)]
+pub struct ClosureEntry {
+    pub key: EntryKey,
+    pub function_word: u64,
+    pub code: usize,
+    pub adapter: usize,
+    pub env: Vec<kachel_rt::Part>,
+}
+
 pub struct Compiled {
+    /// The closure entries of this compilation, if it asked for them (`compile_session_with_table`); empty otherwise.
+    closure_table: Vec<ClosureEntry>,
+    /// The component instances of the compilation: (function, type arguments, mono index), for the change (ADR 0110, #277).
+    component_keys: Vec<(FnId, Vec<Ty>, usize)>,
     /// The unit of this compilation, which owns its machine code. The shims below point into it, and the units it calls
     /// are kept alive by it (`CodeUnit::_deps`).
     _unit: Arc<CodeUnit>,
@@ -168,6 +196,9 @@ pub struct Compiled {
     /// The entry point of each component instance of the program, by instance (`MonoProgram::component_instances`).
     instance_shims: HashMap<usize, Entry>,
     /// The test-only fault switch of `KACHEL_JIT_FAULT=print_plus_one` (see `runtime::JitCtx::plus_one`), read at compile time.
+    /// The other test-only values of `KACHEL_JIT_FAULT` are read where they act: `panic_compile` makes the compile of a
+    /// running shell panic (E0026, `pending::compile_here`), and `unmatched_change` makes the change of a running shell refuse
+    /// with W0025 (`kachel-cli`). `KACHEL_CHANGE_AT` picks the moment of that change (`kachel-cli`, `ChangeAt`).
     plus_one: bool,
     /// The words of the globals that hold reference-counted objects: the run releases them when it ends.
     counted_globals: Vec<usize>,
@@ -197,6 +228,12 @@ pub struct JitCache {
 }
 
 impl JitCache {
+    /// Whether no `Compiled` (or other holder) shares the `Rc`s of this cache. A cache that is shared must not move to
+    /// another thread (see `pending::Pending::start`).
+    pub fn is_unshared(&self) -> bool {
+        Rc::strong_count(&self.tables) == 1 && Rc::strong_count(&self.units) == 1
+    }
+
     /// The number of code units that are still alive: those of the cache, of the compiled programs and of the pinned
     /// closures (ADR 0053, points 6 and 7).
     pub fn live_units(&self) -> usize {
@@ -233,8 +270,28 @@ impl Compiled {
         Compiled::compile_in(mono, cache, false)
     }
 
+    /// Compiles `mono` for a session like `compile_session_with`, and keeps the closure entries of the compilation (see
+    /// `closure_table`): only a running shell that changes to compiled code asks for them.
+    pub fn compile_session_with_table(mono: &MonoProgram, cache: &mut JitCache) -> Result<Compiled, JitError> {
+        Compiled::compile_in_with(mono, cache, true, true)
+    }
+
+    /// The closure entries of this compilation, if it was compiled with `compile_session_with_table`; empty otherwise.
+    pub fn closure_table(&self) -> &[ClosureEntry] {
+        &self.closure_table
+    }
+
     fn compile_in(mono: &MonoProgram, cache: &mut JitCache, session: bool) -> Result<Compiled, JitError> {
-        let product = lower::compile(mono, cache, session, false)?;
+        Compiled::compile_in_with(mono, cache, session, false)
+    }
+
+    fn compile_in_with(
+        mono: &MonoProgram,
+        cache: &mut JitCache,
+        session: bool,
+        table: bool,
+    ) -> Result<Compiled, JitError> {
+        let product = lower::compile(mono, cache, session, false, table)?;
         // An interpreter call site is in the unit, or in a unit it calls (ADR 0050).
         let interp = product.interp || product.deps.iter().any(|dep| dep.interp);
         let unit = Arc::new(CodeUnit::new(
@@ -252,7 +309,14 @@ impl Compiled {
             units.retain(|weak| weak.strong_count() > 0);
             units.push(Arc::downgrade(&unit));
         }
+        let component_keys = mono
+            .component_instances
+            .iter()
+            .filter_map(|&i| mono.instances.get(i).map(|m| (m.function, m.type_args.clone(), i)))
+            .collect();
         Ok(Compiled {
+            closure_table: product.closure_table,
+            component_keys,
             counted_globals: product.globals.counted,
             _unit: unit,
             units: Rc::clone(&cache.units),
@@ -454,6 +518,9 @@ pub struct JitEvaluator<'a> {
     compiled: Compiled,
     /// The state of the session. Boxed: the context points to it, and the box keeps it in place when the evaluator moves.
     state: Box<SessionState>,
+    /// After a change (`from_parts`): the mono index of each component instance the interpreter made, by its interned id
+    /// (below `MONO_COMPONENT_BASE`). `None` for a session that was compiled from the start: it has no interned ids.
+    instances: Option<std::collections::HashMap<usize, usize>>,
     /// The values of the top-level lets, as the words of the globals (`lower::GlobalLayout`).
     globals: Box<[i64]>,
     /// The context of the session. Boxed for the same reason as `state`.
@@ -481,7 +548,7 @@ impl<'a> JitEvaluator<'a> {
             &mut *state,
             Some(program),
         ));
-        JitEvaluator { compiled, state, globals, ctx }
+        JitEvaluator { compiled, state, globals, ctx, instances: None }
     }
 
     /// Runs `work` with the compiled program, the context and the globals. The code runs on the calling thread: the
@@ -517,7 +584,16 @@ impl<'a> ServiceHost for JitEvaluator<'a> {
     }
 }
 
-impl<'a> Evaluator for JitEvaluator<'a> {
+impl<'a> Evaluator<'a> for JitEvaluator<'a> {
+    // Until the change in place (ADR 0110, #277) is built here, a compiled session is not changed.
+    fn globals_view(&self) -> Option<&[Option<Owned>]> {
+        None
+    }
+
+    fn into_parts(self: Box<Self>) -> Result<Parts<'a>, Box<dyn Evaluator<'a> + 'a>> {
+        Err(self)
+    }
+
     fn hold_code(&self, value: &Owned) {
         self.compiled.pin_closures(value.words(), value.info());
     }
@@ -538,6 +614,17 @@ impl<'a> Evaluator for JitEvaluator<'a> {
     }
 
     fn call_instance(&mut self, instance: usize, args: Vec<Owned>) -> Result<Owned, Panic> {
+        // A compiled program names its instances by mono index plus `MONO_COMPONENT_BASE`; the interpreter's ids are below
+        // the base and are translated by the map of the change (`instances`). Neither kind is ever a mono index alone.
+        let mono = match instance.checked_sub(MONO_COMPONENT_BASE) {
+            Some(mono) if self.compiled.component_keys.iter().any(|(_, _, m)| *m == mono) => Some(mono),
+            Some(_) => None,
+            None => self.instances.as_ref().and_then(|map| map.get(&instance).copied()),
+        };
+        let Some(instance) = mono else {
+            let text = format!("component instance {instance} is not an instance of the compiled program");
+            return Err(pending::internal_panic(text));
+        };
         let entry = self.compiled.instance_entry(instance).clone();
         let words = words_of(&args);
         let result = self.with_code(|compiled, ctx, _| compiled.call_entry(ctx, &entry, &words))?;
@@ -581,6 +668,8 @@ impl Drop for JitEvaluator<'_> {
 #[cfg(test)]
 mod interp_call_tests;
 
+#[cfg(test)]
+mod change_tests;
 #[cfg(test)]
 mod session_tests;
 
@@ -808,9 +897,9 @@ mod tests {
         let main = block(vec![Stmt::Expr(print(call(1, Ty::Int, vec![int(1)])))], None);
         let functions = vec![function("main", 0, Ty::Unit, main), function("big", 1, Ty::Int, add)];
         let mono = mono_of(&program(functions, 0));
-        let quiet = lower::compile(&mono, &mut JitCache::default(), false, false).expect("the program compiles");
+        let quiet = lower::compile(&mono, &mut JitCache::default(), false, false, false).expect("the program compiles");
         assert!(quiet.clif.is_empty(), "no CLIF text without a request: {:?}", quiet.clif);
-        let asked = lower::compile(&mono, &mut JitCache::default(), false, true).expect("the program compiles");
+        let asked = lower::compile(&mono, &mut JitCache::default(), false, true, false).expect("the program compiles");
         assert_eq!(asked.clif.len(), 2, "one text per compiled function when asked");
     }
 

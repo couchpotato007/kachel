@@ -40,3 +40,7 @@ without running it.
 The line budget of `docs/LANGUAGE.md` is 1200 lines, checked by `crates/kachel-cli/tests/language_md.rs`; it was raised from about
 1000 because the M2 examples and `kachel/style` need room.
 Superseded the same day by ADR 0061: with the package reference in `kachel doc`, the budget is 1100 lines.
+
+## Amendment (#277, decided by Claude, for review): the default shell
+For a shell without a flag the default backend is the interpreter at the start, and the change to compiled code comes in place (ADR 0110).
+A construct the JIT refuses in a shell is W0011 as before, and the shell stays on the interpreter. A program that is no shell keeps point 1.

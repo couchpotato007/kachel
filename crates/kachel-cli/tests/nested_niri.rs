@@ -24,7 +24,7 @@ use common::wayland::{
     pixel, read_ppm, surfaces, try_surfaces, wait_for, Process, Toplevels, VirtualPointer, BTN_LEFT, BTN_MIDDLE,
     BTN_RIGHT, KACHEL, TIMEOUT,
 };
-use common::{flag, lavapipe_icd};
+use common::{lavapipe_icd, WithBackend};
 use serde_json::Value as Json;
 use zbus::export::futures_core::Stream;
 
@@ -284,7 +284,7 @@ fn run_program(setup: &NestedNiri, app: &Path, source: &Path, output: &str) -> (
     let child = setup
         .command(KACHEL)
         .arg("run")
-        .arg(flag("jit"))
+        .with_backend("jit")
         .arg("--inspect-socket")
         .arg(&socket)
         .arg(app.join("bar"))
@@ -1395,7 +1395,7 @@ fn a_menu_gets_the_keys_on_a_nested_niri() {
         setup
             .command(KACHEL)
             .arg("run")
-            .arg(flag("jit"))
+            .with_backend("jit")
             .arg("--inspect-socket")
             .arg(&socket)
             .arg(app.join("bar"))

@@ -1194,6 +1194,7 @@ dependencies = [
  "kachel-sema",
  "kachel-std",
  "kachel-ui",
+ "libc",
 ]
 
 [[package]]

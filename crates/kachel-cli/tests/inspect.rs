@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Output, Stdio};
 use std::time::{Duration, Instant};
 
-use common::{flag, BACKENDS};
+use common::{WithBackend, BACKENDS};
 
 /// A scratch directory of one test. Its name is short: a Unix socket path has a length limit.
 fn scratch(name: &str) -> PathBuf {
@@ -50,7 +50,7 @@ impl Shell {
             .envs(env.iter().copied())
             .args(["run", "--headless", "--inspect-socket"])
             .arg(&socket)
-            .arg(flag(backend))
+            .with_backend(backend)
             .args(extra)
             .arg("main.kl")
             .stdout(Stdio::null())

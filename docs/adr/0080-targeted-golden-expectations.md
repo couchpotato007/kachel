@@ -80,6 +80,11 @@ touched 90 to 170 files. Decided with the user on 2026-12-22:
 5. **Both execution backends.** Every case that runs a program runs on the JIT and on the interpreter, against the same
    expectations, stepped cases and cases with an `env` file included. Left out are only a case that names a backend itself
    (`--backend`) and a case with a file `interp_skip`, which holds the reason. A case never exists twice for the backends.
+   The first pass of a shell run (a `run` with `--headless`, `--snapshot` or `--inspect-socket`, or an `mcp` with
+   `--headless`) runs with `--backend=jit`, because a shell without a flag starts on the interpreter (ADR 0110). A case
+   whose subject is the default run has a file `default_backend`, which holds the reason, and runs without a flag. A third
+   pass, `golden_cases_with_a_change`, runs every stepped case with a second pass without a flag and with
+   `KACHEL_CHANGE_AT=turn:2`, against the same expectations: it never blesses and never skips.
 6. **`absent`.** The word `absent` as the value asks that there is nothing: `#box paint_run = absent` (no such field on the
    node, which must exist), `#ghost . = absent` (no node with this id).
 7. **The guard.** The harness fails when a case outside `*_format` keeps a whole scene: in an artifact, in `stdout` or in the

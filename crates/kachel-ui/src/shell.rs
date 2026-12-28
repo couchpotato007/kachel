@@ -7,6 +7,7 @@ use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Component, Path, PathBuf};
 use std::rc::Rc;
+use std::sync::Arc;
 
 use kachel_ir::{
     drag_argument, load_argument, owned_bool, owned_record, owned_str, wheel_argument, FileEvent, FnId, Owned, Panic,
@@ -16,6 +17,7 @@ use kachel_render::{Frame, RenderError};
 use serde_json::{json, Value as Json};
 
 use crate::backend::{Button, SurfaceBackend};
+use crate::engine::Engine;
 use crate::facts::Facts;
 use crate::inspect::{CarriedWait, Inspector};
 use crate::link::{Render, RenderSettings};
@@ -79,6 +81,8 @@ pub struct Shell<'s, 'a, B: SurfaceBackend> {
     refused: usize,
     /// The hot reload of the shell (ADR 0034).
     pub(crate) reload: Reload,
+    /// The engine of this generation as `backend` reports it (ADR 0110). The command that runs the shell sets it.
+    pub(crate) engine: Engine,
     /// Set by the frame clock (ADR 0067) when the frame that the render side asked for is due.
     pub(crate) frame_due: Rc<Cell<bool>>,
     /// The memory release (ADR 0058): called when `run` has started `main`, and after the first frame that is presented.
@@ -114,12 +118,12 @@ pub(crate) struct Delivered {
 /// The record a key handler takes (#115): its labels are sorted, as the record type of `on_key` is.
 fn key_record(press: &KeyPress) -> Owned {
     owned_record(vec![
-        (Rc::from("alt"), owned_bool(press.alt)),
-        (Rc::from("ctrl"), owned_bool(press.ctrl)),
-        (Rc::from("name"), owned_str(&press.name)),
-        (Rc::from("shift"), owned_bool(press.shift)),
-        (Rc::from("super"), owned_bool(press.logo)),
-        (Rc::from("text"), owned_str(&press.text)),
+        (Arc::from("alt"), owned_bool(press.alt)),
+        (Arc::from("ctrl"), owned_bool(press.ctrl)),
+        (Arc::from("name"), owned_str(&press.name)),
+        (Arc::from("shift"), owned_bool(press.shift)),
+        (Arc::from("super"), owned_bool(press.logo)),
+        (Arc::from("text"), owned_str(&press.text)),
     ])
 }
 
@@ -166,12 +170,18 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             render_error: None,
             revision: 1,
             revision_seen: None,
+            engine: Engine::default(),
         }
     }
 
     /// The first error of the renderer, if a frame could not be drawn: the surfaces then show no frame.
     pub fn render_error(&self) -> Option<&RenderError> {
         self.render_error.as_ref()
+    }
+
+    /// Sets the engine that `backend` reports for this generation (ADR 0110), filled by the command that runs the shell.
+    pub fn set_engine(&mut self, engine: Engine) {
+        self.engine = engine;
     }
 
     /// Makes the shell hot-reloadable (ADR 0034): its project directory is watched from the first surface on, and `check`
