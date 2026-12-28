@@ -209,8 +209,10 @@ fn monomorphize_all_lets_makes_an_unread_let_that_monomorphize_does_not() {
 // Step 3 (#277, A3): a running session changes to compiled code, and the program goes on with the same results.
 
 use crate::{plan_change, JitEvaluator, Unmatched};
-use kachel_ir::{ChangeError, Clock, FnId, Parts, Runtime, Session, ROOT_OWNER};
-use std::cell::RefCell;
+use kachel_ir::{ChangeError, Clock, FnId, Parts, PendingChange, Runtime, Session, ROOT_OWNER};
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 /// The change of `session` to `compiled`: the check is `plan_change` on the session's values, the build is the JIT's
 /// evaluator, which cannot fail. The compiled program waits in a slot that both closures reach, so that the build can move it
@@ -394,9 +396,19 @@ fn tree_lines(node: &Node, facts: &Facts, depth: usize, out: &mut String) {
 
 /// The tree of the component `root`, as text.
 fn tree_of<'a>(runtime: &mut Runtime<'a>, program: &'a Program, root: &str) -> String {
+    tree_with(runtime, program, root, Vec::new())
+}
+
+/// The tree of the component `root` with the props `given`, as text.
+fn tree_with<'a>(
+    runtime: &mut Runtime<'a>,
+    program: &'a Program,
+    root: &str,
+    given: Vec<(Arc<str>, Option<kachel_ir::Owned>)>,
+) -> String {
     let component = program.components.iter().find(|c| c.name == root).expect("the root component exists");
     let mut tree = Tree::new(runtime, program);
-    tree.build_root(component, Vec::new());
+    tree.build_root(component, given);
     let mut out = String::new();
     let (node, facts) = tree.snapshot();
     tree_lines(&node, &facts, 0, &mut out);
@@ -489,4 +501,158 @@ fn a_built_in_held_as_a_value_goes_on_after_the_change() {
         "let check = assert\npub fn use_check() int\n  check(true)\n  2\nend\n",
         &["use_check"],
     );
+}
+
+/// A generic component that is used as the root of the tree and has no use site.
+const GENERIC_ROOT_SOURCE: &str = "\
+component Outer({value})
+  Text { text = \"root\" }
+end
+pub fn ping()
+  1
+end
+";
+
+/// The compiled program has no instance of such a root, so its live bindings refuse the change.
+#[test]
+fn a_generic_root_component_refuses_the_change_and_goes_on() {
+    let program = Arc::new(compile("change-generic-root", GENERIC_ROOT_SOURCE));
+    kachel_rt::closures::track(true);
+    let mut out = Vec::new();
+    let mut runtime = Runtime::new(&program, &mut out, Clock::Real).expect("a runtime");
+    let tree = tree_with(&mut runtime, &program, "Outer", vec![(Arc::from("value"), Some(owned_int(7)))]);
+    assert!(tree.contains("root"), "the interpreter renders the root: {tree}");
+    let entries = vec![index(&program, "ping")];
+    let compiled =
+        match Pending::start(Arc::clone(&program), entries, JitCache::default(), Box::new(|| {})).take().outcome {
+            Outcome::Compiled(compiled) => compiled,
+            other => panic!("the program compiles, got {}", outcome_name(&other)),
+        };
+    // A generic component without a use site has no compiled instance, as with `--backend jit`; its live bindings say so.
+    match change_session(runtime.session(), compiled) {
+        Err(ChangeError::Refused(unmatched)) => {
+            assert_eq!((unmatched.file.as_str(), unmatched.line), ("main.kl", 2), "it names the place: {unmatched:?}");
+        }
+        other => panic!("the change is refused, got {other:?}"),
+    }
+    let again = tree_with(&mut runtime, &program, "Outer", vec![(Arc::from("value"), Some(owned_int(7)))]);
+    assert_eq!(again, tree, "the interpreter goes on");
+}
+
+#[test]
+fn closures_as_values_of_a_map_go_on_after_the_change() {
+    same_after_change(
+        "change-map",
+        "import \"std/map\"\nlet table = map.from([(\"b\", fn(x) x * 5 end)])\npub fn use_map() int\n  let f = map.get_or(table, \"b\", fn(x) 0 end)\n  f(4)\nend\n",
+        &["use_map"],
+    );
+}
+
+#[test]
+fn a_derived_closure_goes_on_after_the_change() {
+    same_after_change(
+        "change-derived",
+        "fn make_adder(n: int)\n  fn(x) x + n end\nend\npub state base = 3\npub derived add = make_adder(base)\npub fn bump() base = base + 1 end\npub fn use_derived() int\n  bump()\n  add(2)\nend\n",
+        &["use_derived"],
+    );
+}
+
+/// A timer started before the change fires after it, once per tick. `tick` re-arms itself every 10 ms and counts its ticks;
+/// `start` runs before the change, and the clock is fake, so the ticks are at 0 (by `start`), 10, 20, 30, ...
+#[test]
+fn a_timer_started_before_the_change_fires_once_per_tick_after_it() {
+    let source = "import \"std/time\"\npub state ticks = 0\nfn tick(n: int)\n  ticks = ticks + 1\n  time.after(10ms, fn() tick(n + 1) end)\nend\npub fn start()\n  tick(0)\nend\npub fn count() int\n  ticks\nend\n";
+    let program = Arc::new(compile("change-timer", source));
+    let (start, count, tick) = (index(&program, "start"), index(&program, "count"), index(&program, "tick"));
+    kachel_rt::closures::track(true);
+    let mut out = Vec::new();
+    {
+        let fake = Clock::Fake(kachel_ir::Fake { start: 0, until: 1_000_000, zone: None });
+        let mut runtime = Runtime::new(&program, &mut out, fake).expect("a runtime");
+        runtime.session().call(ROOT_OWNER, start, Vec::new()).expect("start runs");
+        runtime.advance(25).expect("the clock moves");
+        let read = |runtime: &mut Runtime<'_>| {
+            let value = runtime.session().call(ROOT_OWNER, count, Vec::new()).expect("count runs");
+            runtime.session().show(&value)
+        };
+        assert_eq!(read(&mut runtime), "3", "the ticks at 0, 10 and 20 ran before the change");
+        let compiled =
+            match Pending::start(Arc::clone(&program), vec![start, count, tick], JitCache::default(), Box::new(|| {}))
+                .take()
+                .outcome
+            {
+                Outcome::Compiled(compiled) => compiled,
+                other => panic!("the program compiles, got {}", outcome_name(&other)),
+            };
+        if let Err(error) = change_session(runtime.session(), compiled) {
+            panic!("the change is made: {error:?}");
+        }
+        runtime.advance(10).expect("the clock moves");
+        assert_eq!(read(&mut runtime), "4", "the tick at 30 ran once, after the change");
+        runtime.advance(20).expect("the clock moves");
+        assert_eq!(read(&mut runtime), "6", "the ticks at 40 and 50 ran once each, after the change");
+    }
+    assert_eq!(kachel_rt::live_objects(), 0, "no live object is left after the change");
+}
+
+/// The change applied by the event loop (A5): the compile runs on a thread, its wake ends the loop's wait, and the loop
+/// applies the change when the compile is ready. The ticks run before and after the change, each one once.
+#[test]
+fn a_change_applied_by_the_loop_keeps_a_running_timer_going() {
+    let source = "import \"std/time\"\npub state ticks = 0\npub state latest = 0\nfn tick(n: int)\n  ticks = ticks + 1\n  latest = n\n  time.after(10ms, fn() tick(n + 1) end)\nend\npub fn start()\n  tick(0)\nend\npub fn count() int\n  ticks\nend\npub fn last_tick() int\n  latest\nend\n";
+    let program = Arc::new(compile("change-loop", source));
+    let entries: Vec<FnId> = ["start", "count", "last_tick", "tick"].iter().map(|n| index(&program, n)).collect();
+    kachel_rt::closures::track(true);
+    let mut out = Vec::new();
+    {
+        let mut runtime = Runtime::new(&program, &mut out, Clock::Real).expect("a runtime");
+        runtime.session().call(ROOT_OWNER, index(&program, "start"), Vec::new()).expect("start runs");
+        let wake = runtime.change_waker().expect("the waker is made");
+        let slot: Rc<RefCell<Option<Pending>>> = Rc::new(RefCell::new(Some(Pending::start(
+            Arc::clone(&program),
+            entries,
+            JitCache::default(),
+            Box::new(wake),
+        ))));
+        let ready_slot = Rc::clone(&slot);
+        let apply_slot = Rc::clone(&slot);
+        let applied = Rc::new(Cell::new(false));
+        let applied_flag = Rc::clone(&applied);
+        runtime.set_change(PendingChange {
+            ready: Box::new(move || ready_slot.borrow().as_ref().is_some_and(|p| p.ready())),
+            apply: Box::new(move |session| {
+                let pending = apply_slot.borrow_mut().take().expect("the change is applied once");
+                let compiled = match pending.take().outcome {
+                    Outcome::Compiled(compiled) => compiled,
+                    other => panic!("the program compiles, got {}", outcome_name(&other)),
+                };
+                if let Err(error) = change_session(session, compiled) {
+                    panic!("the change is made: {error:?}");
+                }
+                applied_flag.set(true);
+            }),
+        });
+        let read = |runtime: &mut Runtime<'_>, name: &str| {
+            let value = runtime.session().call(ROOT_OWNER, index(&program, name), Vec::new()).expect("the read runs");
+            runtime.session().show(&value).parse::<i64>().expect("an int")
+        };
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while !applied.get() {
+            assert!(Instant::now() < deadline, "the loop applies the change");
+            assert!(runtime.step(), "the timer keeps the loop running");
+        }
+        let at_change = read(&mut runtime, "count");
+        assert!(at_change >= 1, "the ticks before the change ran in the interpreter: {at_change}");
+        while read(&mut runtime, "count") < at_change + 3 {
+            assert!(Instant::now() < deadline, "the ticks go on after the change");
+            assert!(runtime.step(), "the timer keeps the loop running");
+        }
+        let ticks = read(&mut runtime, "count");
+        assert_eq!(
+            read(&mut runtime, "last_tick"),
+            ticks - 1,
+            "each tick ran once: the last one is the count minus one"
+        );
+    }
+    assert_eq!(kachel_rt::live_objects(), 0, "no live object is left after the change");
 }

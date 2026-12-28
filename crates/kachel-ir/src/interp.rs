@@ -1108,7 +1108,7 @@ impl<'a> Machine<'a> {
         for ty in s.values_mut() {
             *ty = subst::close(ty, &Subst::new());
         }
-        ElementKind::ComponentInstance { function, instance: subst::instance(function, &s) as usize }
+        ElementKind::ComponentInstance { function, instance: subst::element_instance(function, &s) as usize }
     }
 
     /// Makes a binding of the closure `thunk`: its value is the closure's, and it is recomputed when what it read changes.

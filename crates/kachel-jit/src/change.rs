@@ -137,15 +137,16 @@ fn check_globals(compiled: &Compiled, program: &Program, globals: &[Option<Owned
 
 fn match_components(compiled: &Compiled, program: &Program) -> Result<HashMap<usize, usize>, Unmatched> {
     let mut map = HashMap::new();
-    for id in 0..subst::instance_count() {
-        let (function, s) = subst::instance_of(id as u32);
+    // Only the instances that an element names can reach `call_instance`: a component called directly is interned too.
+    for id in subst::element_instances() {
+        let (function, s) = subst::instance_of(id);
         if !program.components.iter().any(|c| c.function == function) {
             continue;
         }
         let type_args = closed_type_args(program, function, &s);
         match compiled.component_keys.iter().find(|(f, t, _)| *f == function && *t == type_args) {
             Some((_, _, mono)) => {
-                map.insert(id, *mono);
+                map.insert(id as usize, *mono);
             }
             None => {
                 return Err(unmatched(

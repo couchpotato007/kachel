@@ -5,7 +5,7 @@
 
 use kachel_sema::Ty;
 use std::cell::RefCell;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 /// Type and row variables to the concrete types they stand for. Keys are the checker's variable ids.
 pub type Subst = BTreeMap<u32, Ty>;
@@ -186,6 +186,8 @@ thread_local! {
 struct Instances {
     list: Vec<(usize, Subst)>,
     ids: HashMap<(usize, Subst), u32>,
+    /// The ids that an element names (see `element_instance`).
+    elements: BTreeSet<u32>,
 }
 
 /// The instance id of function `func` under `s`: the same pair always gets the same id (ADR 0036, M3-08).
@@ -202,12 +204,20 @@ pub fn instance(func: usize, s: &Subst) -> u32 {
     })
 }
 
-/// The function and substitution of an instance id made by `instance`.
-/// The number of instance ids made so far on this thread (the ids are `0` to the count minus one).
-pub fn instance_count() -> usize {
-    INSTANCES.with(|t| t.borrow().list.len())
+/// The instance id of `func` under `s` (see `instance`), which an element of the program names: the id is marked, so that
+/// `element_instances` lists it. A component called directly is interned by `instance` only.
+pub fn element_instance(func: usize, s: &Subst) -> u32 {
+    let id = instance(func, s);
+    INSTANCES.with(|t| t.borrow_mut().elements.insert(id));
+    id
 }
 
+/// The ids made by `element_instance` on this thread, in ascending order.
+pub fn element_instances() -> Vec<u32> {
+    INSTANCES.with(|t| t.borrow().elements.iter().copied().collect())
+}
+
+/// The function and substitution of an instance id made by `instance`.
 pub fn instance_of(id: u32) -> (usize, Subst) {
     INSTANCES.with(|t| t.borrow().list[id as usize].clone())
 }

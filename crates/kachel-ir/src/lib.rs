@@ -32,6 +32,8 @@ mod words;
 #[cfg(test)]
 mod change_tests;
 #[cfg(test)]
+mod event_change_tests;
+#[cfg(test)]
 mod leak_tests;
 #[cfg(test)]
 mod lower_tests;
@@ -46,7 +48,7 @@ use std::sync::Arc;
 
 pub use dbus::fake::{parse_fake_dbus, resolve_fake_dbus_paths, FakeCover, FakeDbus};
 pub use dbus::real::introspect;
-pub use event::{parse_fake_time, run_program, Clock, DetachedSession, Fake, Runtime, ServiceFakes};
+pub use event::{parse_fake_time, run_program, Clock, DetachedSession, Fake, PendingChange, Runtime, ServiceFakes};
 pub use fs::FakeFs;
 pub use hash::hash_function;
 pub use icons::set_headless as set_icons_headless;

@@ -882,6 +882,14 @@ impl From<Option<FakeNiri>> for ServiceFakes {
     }
 }
 
+/// A change of the session that the loop applies when it is ready (ADR 0110, #277). The loop does not know what the change
+/// does: `ready` says whether it can be applied now, and `apply` changes the session. The loop calls `apply` once, at the
+/// start of an iteration, before the events that are ready in it, and no handler is on the stack then.
+pub struct PendingChange<'a> {
+    pub ready: Box<dyn Fn() -> bool + 'a>,
+    pub apply: Box<dyn FnOnce(&mut Session<'a>) + 'a>,
+}
+
 /// The runtime of a program: its session of the interpreter and its event loop. `kachel run` and `kachel render` both use
 /// one (SPEC 7, ADR 0025).
 pub struct Runtime<'a> {
@@ -893,6 +901,8 @@ pub struct Runtime<'a> {
     /// once a UI asks for them (`keep_changes`), so that a run without a UI does not collect them.
     changed: Vec<NodeId>,
     keep_changed: bool,
+    /// The change that waits for its `ready` (see `set_change`).
+    change: Option<PendingChange<'a>>,
 }
 
 impl<'a> Runtime<'a> {
@@ -973,7 +983,7 @@ impl<'a> Runtime<'a> {
         let state = SessionState::new(Rc::clone(&sched));
         state.install_zone();
         let session = Session::with_evaluator(program, make(state))?;
-        Ok(Runtime { program, session, sched, events, changed: Vec::new(), keep_changed: false })
+        Ok(Runtime { program, session, sched, events, changed: Vec::new(), keep_changed: false, change: None })
     }
 
     /// From now on the signals that a flush of the loop changes are kept for `take_changed`. A UI calls it once.
@@ -1043,9 +1053,42 @@ impl<'a> Runtime<'a> {
         true
     }
 
-    /// The part of an iteration after the wait: the ready events are handled, then the signals are flushed.
+    /// Makes `change` the pending change of the loop, in place of an unapplied one. It is applied by the first iteration at
+    /// which its `ready` is true. A pending change alone does not keep the run alive.
+    pub fn set_change(&mut self, change: PendingChange<'a>) {
+        self.change = Some(change);
+    }
+
+    /// Drops the pending change: it is never applied.
+    pub fn cancel_change(&mut self) {
+        self.change = None;
+    }
+
+    /// A function that wakes the loop from any thread, so that a sleeping loop runs an iteration and applies a change that
+    /// became ready (`ready` must be true before the wake is called).
+    pub fn change_waker(&self) -> std::io::Result<impl Fn() + Send + 'static> {
+        let (ping, source) = make_ping()?;
+        self.loop_handle()
+            .insert_source(source, |(), (), ()| {})
+            .map_err(|e| std::io::Error::other(e.error.to_string()))?;
+        Ok(move || ping.ping())
+    }
+
+    /// Applies the pending change if it is ready, and keeps it otherwise.
+    fn apply_change(&mut self) {
+        let Some(change) = self.change.take() else { return };
+        if (change.ready)() {
+            (change.apply)(&mut self.session);
+        } else {
+            self.change = Some(change);
+        }
+    }
+
+    /// The part of an iteration after the wait: the change is applied if it is ready, the ready events are handled, then the
+    /// signals are flushed.
     fn iterate(&mut self) {
         crate::log::set_time(self.sched.borrow().now_ms());
+        self.apply_change();
         self.handle_ready();
         let changed = self.session.flush();
         if self.keep_changed {
