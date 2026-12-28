@@ -19,6 +19,7 @@ pub use backend::{
     BackendEvent, Button, Display, Headless, NoDisplay, Paste, PointerAction, PopupDesc, SurfaceBackend, SurfaceDesc,
     SurfaceId, Token, WindowDesc,
 };
+pub use engine::{Engine, EngineState};
 pub use inspect::{base64, default_socket, socket_dir, unbase64, Inspector};
 pub use link::{Render, RenderSettings};
 pub use reload::{CarriedState, Carry, Check, QUIET_MS};
@@ -26,6 +27,7 @@ pub use shell::{Shell, SurfaceView};
 pub use tree::{StateError, Tree};
 
 mod backend;
+mod engine;
 mod facts;
 mod field;
 mod fonts;

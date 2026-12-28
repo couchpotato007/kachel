@@ -130,3 +130,14 @@ pointer. Scene nodes carry `hovered` and `pressed`.
 Status: proposed (decided by Claude, for review). Wherever a request takes a node path (`click`, `pointer`, `screenshot`), `#ID` names the
 one node of the surface with this `id`. No node or several nodes with the id are an error (`E0025`); a node that plays its exit does
 not count. An index path changes with every element that is added before the node, an id does not.
+
+## Addition (2026-12-28, #277, part B2, decided by Claude, for review): the engine of a shell
+
+The inspector reports the engine of the shell (ADR 0110). `backend` answers `{running, change, instances, reason}`:
+`running` is `interpreter` or `jit`, `change` is `none` (no change made or asked for), `compiling`, `done`, `refused` or
+`failed`, `instances` is the number the change compiled, and `reason` is the W0025 or W0011 diagnostic as JSON, or null.
+`backend.change` asks for the change: the loop changes at the start of its next iteration, and the answer is the state as
+it is at once. It acts only with `KACHEL_CHANGE_AT=ask`, and only while `change` is `none`. The kachel-ui side is plain
+data (`Engine`): the command that runs the shell fills the state and reads the request. `kachel inspect backend change` is
+the CLI form. The MCP server does not have the two methods yet: its `tools/list` snapshots would change, and that needs a
+decision of the user.

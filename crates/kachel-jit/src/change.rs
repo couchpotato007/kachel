@@ -8,7 +8,7 @@
 //! translates the interpreter's ids with `ChangePlan::instances` to mono indices, and reads the base-offset ids directly.
 
 use crate::{Compiled, EntryKey, JitEvaluator};
-use kachel_ir::{builtin_of_word, closed_type_args, FnId, Owned, Parts, Program};
+use kachel_ir::{builtin_of_word, closed_type_args, ChangeError, FnId, Owned, Parts, Program, Session};
 use kachel_rt::subst;
 use std::collections::HashMap;
 
@@ -20,6 +20,29 @@ pub struct Unmatched {
     pub function: String,
     pub file: String,
     pub line: usize,
+}
+
+/// The change of `session` to `compiled` (ADR 0110, #277): the check is `plan_change` on the session's values, the build is
+/// `JitEvaluator::from_parts`, which cannot fail. The compiled program waits in a slot that both closures reach, so that the
+/// build can move it after the check has borrowed it.
+pub fn change_session(session: &mut Session<'_>, compiled: Compiled) -> Result<(), ChangeError<Unmatched>> {
+    let slot = std::cell::RefCell::new(Some(compiled));
+    session.change(
+        |program, globals| match slot.borrow().as_ref() {
+            Some(compiled) => plan_change(compiled, program, globals),
+            None => Err(Unmatched {
+                what: "the compiled program is gone".to_string(),
+                function: String::new(),
+                file: String::new(),
+                line: 0,
+            }),
+        },
+        |parts: Parts<'_>, plan| {
+            // The slot is taken once, here: `change` calls the build only after the check accepted.
+            let compiled = slot.borrow_mut().take().expect("the build takes the compiled program once");
+            Box::new(JitEvaluator::from_parts(compiled, parts, plan))
+        },
+    )
 }
 
 /// What `plan_change` found: the closure objects to rewrite, and the translation of the interpreter's component instances.

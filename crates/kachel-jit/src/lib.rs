@@ -10,7 +10,7 @@ mod change;
 mod keys;
 mod lower;
 pub mod pending;
-pub use change::{plan_change, ChangePlan, Unmatched};
+pub use change::{change_session, plan_change, ChangePlan, Unmatched};
 mod perf_map;
 mod rc;
 mod runtime;
@@ -196,6 +196,9 @@ pub struct Compiled {
     /// The entry point of each component instance of the program, by instance (`MonoProgram::component_instances`).
     instance_shims: HashMap<usize, Entry>,
     /// The test-only fault switch of `KACHEL_JIT_FAULT=print_plus_one` (see `runtime::JitCtx::plus_one`), read at compile time.
+    /// The other test-only values of `KACHEL_JIT_FAULT` are read where they act: `panic_compile` makes the compile of a
+    /// running shell panic (E0026, `pending::compile_here`), and `unmatched_change` makes the change of a running shell refuse
+    /// with W0025 (`kachel-cli`). `KACHEL_CHANGE_AT` picks the moment of that change (`kachel-cli`, `ChangeAt`).
     plus_one: bool,
     /// The words of the globals that hold reference-counted objects: the run releases them when it ends.
     counted_globals: Vec<usize>,

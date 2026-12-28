@@ -4,12 +4,20 @@
 //! with the actual output. A missing expected file means empty output (`stdout`, `stderr`) or exit
 //! code 0 (`exit`). With `UPDATE_GOLDEN=1` the expected files are rewritten instead.
 //!
-//! Every case runs on the default backend, the JIT (ADR 0059, point 1). The differential pass (M3-01) runs every case that
-//! runs a program (`run`, `test`, `render`, with or without `steps` or `env`) a second time with `--backend=interp`, the
-//! oracle, against the same expected files. Left out are a case with a `--backend` flag and a case with a file `interp_skip`,
-//! which holds the reason (ADR 0080). The expected `stderr` of such a run may hold W0011 (the JIT refused a construct
-//! and the run fell back to the interpreter, ADR 0059, point 2): the interpreter does not print it, so those lines are left
-//! out of the comparison. The interpreter pass only compares; blessing never runs it, so it never writes its output.
+//! There are three passes over a case (ADR 0080, ADR 0110). The first pass is the case's own run. It runs on the JIT
+//! (`--backend=jit`) when the case is a shell run: a `run` with `--headless`, `--snapshot` or `--inspect-socket`, or an `mcp`
+//! with `--headless`. A shell without a flag starts on the interpreter and changes to compiled code (ADR 0110), so a shell
+//! case would not test the JIT from its start. Every other case runs without a flag. A case with a file `default_backend`
+//! runs without a flag too, because its subject is the default run (its file holds the reason, like `interp_skip`).
+//! The second pass is the differential pass (M3-01): every case that runs a program (`run`, `test`, `render`, with or
+//! without `steps` or `env`) runs a second time with `--backend=interp`, the oracle, against the same expected files. Left
+//! out are a case with a `--backend` flag and a case with a file `interp_skip`, which holds the reason. The expected `stderr`
+//! of such a run may hold W0011 (the JIT refused a construct and the run fell back to the interpreter, ADR 0059, point 2):
+//! the interpreter does not print it, so those lines are left out of the comparison. The interpreter pass only compares;
+//! blessing never runs it, so it never writes its output.
+//! The third pass is `golden_cases_with_a_change`: every stepped case that has a second pass runs without a flag and with
+//! `KACHEL_CHANGE_AT=turn:2`, so that the shell changes from the interpreter to compiled code in the middle of its steps,
+//! against the same expected files. It never blesses and never skips: a case that differs is reported with its cause.
 //!
 //! A case may have a `stdin` file (ADR 0074): it is piped to the command, which then sees its end. The MCP server cases
 //! (`mcp`) use it for their requests; an `mcp --headless` case with a `stdin` file takes part in the interpreter pass too.
@@ -178,7 +186,7 @@ fn cross_checks(dir: &Path, args: &[String]) -> bool {
 }
 
 /// A `kachel` command for a case: its arguments, run in the case directory with the variables of its `env` file.
-fn case_command(dir: &Path, args: &[String]) -> Command {
+fn case_command(dir: &Path, args: &[String], change: Option<&str>) -> Command {
     // A case never reaches the niri of the developer's session: without a socket the niri service has no backend (W0002).
     // A case may name its own variables in an `env` file, one `NAME=VALUE` per line (for example a socket that does not exist).
     // `LD_LIBRARY_PATH=/nonexistent` hides libwayland and libvulkan where no system copy exists (the devshell, NixOS, the Debian
@@ -216,6 +224,10 @@ fn case_command(dir: &Path, args: &[String]) -> Command {
             command.env(name, value);
         }
     }
+    // The change of the third pass (`golden_cases_with_a_change`) is set after the case's own `env` file.
+    if let Some(at) = change {
+        command.env("KACHEL_CHANGE_AT", at);
+    }
     command
 }
 
@@ -241,7 +253,7 @@ fn case_socket() -> PathBuf {
 /// steps (one `kachel` argument line each, `{socket}` replaced) run in order; their transcript is the stdout. The stderr of
 /// the shell is the stderr. The shell is killed at the end, also on failure. What the shell prints is not in the
 /// transcript: its timers print at no fixed point between the steps, so the output is read by a `logs` step (ADR 0031).
-fn run_steps(dir: &Path, cmd: &str, steps: &str) -> Actual {
+fn run_steps(dir: &Path, cmd: &str, steps: &str, change: Option<&str>) -> Actual {
     let socket = case_socket();
     let scratch = socket.parent().expect("the socket has a directory").to_path_buf();
     let _ = fs::remove_dir_all(&scratch);
@@ -249,8 +261,11 @@ fn run_steps(dir: &Path, cmd: &str, steps: &str) -> Actual {
     let substitute = |line: &str| line.replace("{socket}", &socket.display().to_string());
     let shell_args: Vec<String> = substitute(cmd).split_whitespace().map(str::to_string).collect();
     let shell_err = fs::File::create(scratch.join("shell.err")).expect("a file for the stderr of the shell");
-    let child =
-        case_command(dir, &shell_args).stdout(Stdio::null()).stderr(shell_err).spawn().expect("the shell starts");
+    let child = case_command(dir, &shell_args, change)
+        .stdout(Stdio::null())
+        .stderr(shell_err)
+        .spawn()
+        .expect("the shell starts");
     let mut shell = Shell(child);
     // The file is there after `bind`, but a connection is refused until `listen`: only a connection shows that it is open.
     common::wait_for_connection(&socket, Duration::from_secs(30), || {
@@ -268,7 +283,7 @@ fn run_steps(dir: &Path, cmd: &str, steps: &str) -> Actual {
         }
         let run = step_command(command);
         let args: Vec<String> = substitute(&run).split_whitespace().map(str::to_string).collect();
-        let output = case_command(dir, &args).output().expect("kachel runs");
+        let output = case_command(dir, &args, change).output().expect("kachel runs");
         let stdout = String::from_utf8_lossy(&output.stdout);
         let stderr = String::from_utf8_lossy(&output.stderr);
         step_outputs.push((name.map(str::to_string), stdout.to_string()));
@@ -299,8 +314,28 @@ fn run_steps(dir: &Path, cmd: &str, steps: &str) -> Actual {
     }
 }
 
-/// Runs a case. `backend` is a flag inserted right after the subcommand (the interpreter pass passes `--backend=interp`).
-fn run_case(dir: &Path, backend: Option<&str>) -> Actual {
+/// The flag of the first pass of a case (see the module comment): `--backend=jit` for a shell run, none otherwise. A case
+/// with a `default_backend` file, or one that names its own `--backend`, gets none.
+fn first_pass_flag(dir: &Path) -> Option<&'static str> {
+    if dir.join("default_backend").exists() {
+        return None;
+    }
+    let cmd = fs::read_to_string(dir.join("cmd")).unwrap_or_default();
+    let words: Vec<&str> = cmd.split_whitespace().collect();
+    if words.iter().any(|word| word.starts_with("--backend")) {
+        return None;
+    }
+    let shell_run = match words.first() {
+        Some(&"run") => words.iter().any(|word| matches!(*word, "--headless" | "--snapshot" | "--inspect-socket")),
+        Some(&"mcp") => words.contains(&"--headless"),
+        _ => false,
+    };
+    shell_run.then_some("--backend=jit")
+}
+
+/// Runs a case. `backend` is a flag inserted right after the subcommand (the first pass passes `--backend=jit` for a shell,
+/// the interpreter pass `--backend=interp`). `change` sets `KACHEL_CHANGE_AT` (the third pass).
+fn run_case(dir: &Path, backend: Option<&str>, change: Option<&str>) -> Actual {
     let cmd =
         fs::read_to_string(dir.join("cmd")).unwrap_or_else(|e| panic!("cannot read cmd in {}: {e}", dir.display()));
     let mut args: Vec<String> = cmd.split_whitespace().map(str::to_string).collect();
@@ -308,9 +343,9 @@ fn run_case(dir: &Path, backend: Option<&str>) -> Actual {
         args.insert(1, flag.to_string());
     }
     if let Ok(steps) = fs::read_to_string(dir.join("steps")) {
-        return run_steps(dir, &args.join(" "), &steps);
+        return run_steps(dir, &args.join(" "), &steps, change);
     }
-    let mut command = case_command(dir, &args);
+    let mut command = case_command(dir, &args, change);
     if let Ok(stdin) = fs::File::open(dir.join("stdin")) {
         command.stdin(Stdio::from(stdin));
     }
@@ -487,7 +522,10 @@ fn write_expected(dir: &Path, actual: &Actual, stdout_targeted: bool) {
 
 #[cfg(test)]
 mod tests {
-    use super::{check_case, exit_file_wanted, parse_step, scene_problems, step_failed, step_mismatch, Actual, Step};
+    use super::{
+        check_case, exit_file_wanted, first_pass_flag, parse_step, scene_problems, step_failed, step_mismatch, Actual,
+        Step,
+    };
     use std::path::PathBuf;
 
     /// A `!` prefix marks a step that is expected to fail, a `NAME: ` before it names the step; the command has neither.
@@ -550,6 +588,21 @@ mod tests {
         let skip = ("interp_skip", "the fault is on the JIT only\n");
         let files = [SHELL, PRINTS, logs, jit_value, fault, skip];
         assert_eq!(check_case(&case_dir("skipped", &files), "skipped", false), Vec::<String>::new());
+    }
+
+    /// The first pass runs a shell on the JIT (`--backend=jit`), and the default run only where the case says so.
+    #[test]
+    fn the_first_pass_runs_a_shell_on_the_jit_unless_the_case_is_the_default_run() {
+        let headless = case_dir("first_headless", &[SHELL]);
+        assert_eq!(first_pass_flag(&headless), Some("--backend=jit"));
+        let mcp = case_dir("first_mcp", &[("cmd", "mcp --headless main.kl\n")]);
+        assert_eq!(first_pass_flag(&mcp), Some("--backend=jit"));
+        let plain = case_dir("first_plain", &[("cmd", "run main.kl\n")]);
+        assert_eq!(first_pass_flag(&plain), None, "a plain run is no shell run");
+        let named = case_dir("first_named", &[("cmd", "run --headless --backend=both main.kl\n")]);
+        assert_eq!(first_pass_flag(&named), None, "a case that names its backend keeps it");
+        let default = case_dir("first_default", &[SHELL, ("default_backend", "the subject is the default run\n")]);
+        assert_eq!(first_pass_flag(&default), None);
     }
 
     /// An expectation on a step that is not there and a name used twice fail the case with a message that says so.
@@ -706,15 +759,50 @@ fn differences(case: &Path, actual: &Actual, interp: bool, stdout_targeted: bool
 
 #[test]
 fn golden_cases() {
+    let update = std::env::var_os("UPDATE_GOLDEN").is_some();
+    let mut all = Vec::new();
+    collect_cases(Path::new(GOLDEN_ROOT), &mut all);
+    assert!(!all.is_empty(), "no golden cases found under {GOLDEN_ROOT}");
+    let failures = for_each_case(|_| true, |case, name| check_case(case, name, update));
+    assert!(
+        failures.is_empty(),
+        "{} golden case(s) differ (run with UPDATE_GOLDEN=1 to accept):\n\n{}",
+        failures.len(),
+        failures.join("\n\n")
+    );
+}
+
+/// The third pass (ADR 0110): every stepped case with a second pass runs without a flag and with `KACHEL_CHANGE_AT=turn:2`,
+/// so that the shell changes to compiled code in the middle of its steps. It compares with the same expected files and never
+/// blesses (blessing skips it). A case that differs is reported with its cause: it is not blessed and not skipped.
+#[test]
+fn golden_cases_with_a_change() {
+    if std::env::var_os("UPDATE_GOLDEN").is_some() {
+        return;
+    }
+    let failures = for_each_case(
+        |case| has_interp_pass(case) && case.join("steps").exists(),
+        |case, name| check_change_case(case, name),
+    );
+    assert!(
+        failures.is_empty(),
+        "{} stepped golden case(s) differ when the shell changes at turn 2:\n\n{}",
+        failures.len(),
+        failures.join("\n\n")
+    );
+}
+
+/// The cases under `tests/golden/` that `select` takes (and `GOLDEN_FILTER` allows), checked by `check` on one thread per core.
+/// The failures come in the order of the cases.
+fn for_each_case(select: impl Fn(&Path) -> bool, check: impl Fn(&Path, &str) -> Vec<String> + Sync) -> Vec<String> {
     let mut cases = Vec::new();
     collect_cases(Path::new(GOLDEN_ROOT), &mut cases);
     if let Ok(filter) = std::env::var("GOLDEN_FILTER") {
         let path = |case: &PathBuf| case.strip_prefix(GOLDEN_ROOT).unwrap_or(case).display().to_string();
         cases.retain(|case| path(case).contains(&filter));
     }
-    assert!(!cases.is_empty(), "no golden cases found under {GOLDEN_ROOT}");
+    cases.retain(|case| select(case));
 
-    let update = std::env::var_os("UPDATE_GOLDEN").is_some();
     let names: Vec<String> =
         cases.iter().map(|case| case.strip_prefix(GOLDEN_ROOT).unwrap_or(case).display().to_string()).collect();
     // The cases are independent (each writes only in its own directory and has its own socket): they run on one thread per
@@ -731,7 +819,7 @@ fn golden_cases() {
                         let at = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                         let Some(case) = cases.get(at) else { break };
                         let start = std::time::Instant::now();
-                        done.push((at, check_case(case, &names[at], update)));
+                        done.push((at, check(case, &names[at])));
                         if times {
                             eprintln!("{:6.1} s  {}", start.elapsed().as_secs_f32(), names[at]);
                         }
@@ -743,13 +831,24 @@ fn golden_cases() {
         workers.into_iter().flat_map(|worker| worker.join().expect("a golden worker")).collect()
     });
     results.sort_by_key(|(at, _)| *at);
-    let failures: Vec<String> = results.into_iter().flat_map(|(_, failures)| failures).collect();
-    assert!(
-        failures.is_empty(),
-        "{} golden case(s) differ (run with UPDATE_GOLDEN=1 to accept):\n\n{}",
-        failures.len(),
-        failures.join("\n\n")
-    );
+    results.into_iter().flat_map(|(_, failures)| failures).collect()
+}
+
+/// The third pass of one stepped case (`golden_cases_with_a_change`): its stdout, stderr, exit code and expectations, as the
+/// first pass gives them, with the shell changed at turn 2.
+fn check_change_case(case: &Path, name: &str) -> Vec<String> {
+    let expectations = read_expectations(case);
+    let targeted = stdout_is_targeted(&expectations, case);
+    let actual = run_case(case, None, Some("turn:2"));
+    let mut problems = differences(case, &actual, false, targeted);
+    problems.extend(expect_problems(case, &actual, &expectations));
+    let artifacts = read_artifacts(case);
+    remove_targets(case, &expectations, &artifacts);
+    if problems.is_empty() {
+        Vec::new()
+    } else {
+        vec![format!("case {name} when the shell changes at turn 2\n{}", problems.join("\n"))]
+    }
 }
 
 /// Runs one case (and its interpreter pass and determinism run) and returns its failures; with `update` it blesses instead.
@@ -759,7 +858,8 @@ fn check_case(case: &Path, name: &str, update: bool) -> Vec<String> {
     let artifacts = read_artifacts(case);
     let expectations = read_expectations(case);
     let targeted = stdout_is_targeted(&expectations, case);
-    let actual = run_case(case, None);
+    let flag = first_pass_flag(case);
+    let actual = run_case(case, flag, None);
     if update {
         // Blessing takes the output of the default backend; the interpreter pass below never writes.
         write_expected(case, &actual, targeted);
@@ -773,7 +873,7 @@ fn check_case(case: &Path, name: &str, update: bool) -> Vec<String> {
         let has_png = names.iter().any(|file| file.ends_with(".png"));
         if has_png && !has_interp_pass(case) && actual.exit.trim() == "0" {
             let first = artifact_bytes(case, &names);
-            run_case(case, None);
+            run_case(case, flag, None);
             if artifact_bytes(case, &names) != first {
                 problems.push("  the two runs write different artifacts (determinism, ADR 0060)".to_string());
             }
@@ -786,7 +886,7 @@ fn check_case(case: &Path, name: &str, update: bool) -> Vec<String> {
 
     // Blessing does not run the interpreter pass: its command would overwrite the artifacts that were just blessed.
     if !update && has_interp_pass(case) {
-        let interp = run_case(case, Some("--backend=interp"));
+        let interp = run_case(case, Some("--backend=interp"), None);
         // The artifacts the default run read are the expected ones: the interpreter must write the same bytes.
         let mut problems = artifact_differences(case, &artifacts);
         problems.extend(differences(case, &interp, true, targeted));

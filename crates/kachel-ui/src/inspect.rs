@@ -967,6 +967,8 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             "logs" => self.logs(params),
             "reload" => self.reload_now(),
             "reload.status" => Ok(self.reload_status()),
+            "backend" => Ok(self.engine.backend_json()),
+            "backend.change" => Ok(self.engine.request_change()),
             _ => Err(RpcError { code: METHOD_NOT_FOUND, message: format!("no method `{method}`"), data: None }),
         }
     }

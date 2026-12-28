@@ -208,34 +208,11 @@ fn monomorphize_all_lets_makes_an_unread_let_that_monomorphize_does_not() {
 
 // Step 3 (#277, A3): a running session changes to compiled code, and the program goes on with the same results.
 
-use crate::{plan_change, JitEvaluator, Unmatched};
-use kachel_ir::{ChangeError, Clock, FnId, Parts, PendingChange, Runtime, Session, ROOT_OWNER};
+use crate::change_session;
+use kachel_ir::{ChangeError, Clock, FnId, PendingChange, Runtime, ROOT_OWNER};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
-
-/// The change of `session` to `compiled`: the check is `plan_change` on the session's values, the build is the JIT's
-/// evaluator, which cannot fail. The compiled program waits in a slot that both closures reach, so that the build can move it
-/// after the check has borrowed it.
-fn change_session(session: &mut Session<'_>, compiled: Compiled) -> Result<(), ChangeError<Unmatched>> {
-    let slot = RefCell::new(Some(compiled));
-    session.change(
-        |program, globals| match slot.borrow().as_ref() {
-            Some(compiled) => plan_change(compiled, program, globals),
-            None => Err(Unmatched {
-                what: "the compiled program is gone".to_string(),
-                function: String::new(),
-                file: String::new(),
-                line: 0,
-            }),
-        },
-        |parts: Parts<'_>, plan| {
-            // The slot is taken once, here: `change` calls the build only after the check accepted.
-            let compiled = slot.borrow_mut().take().expect("the build takes the compiled program once");
-            Box::new(JitEvaluator::from_parts(compiled, parts, plan))
-        },
-    )
-}
 
 /// Runs `uses` (functions without parameters) in a session of `source`. With `change`, the session is changed to compiled
 /// code after its initializers ran: the program is compiled on a thread, with the entries `uses`, and the change takes

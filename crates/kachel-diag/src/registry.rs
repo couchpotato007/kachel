@@ -3712,6 +3712,31 @@ Corrected: the same picture at an `https` address.
     mpris:artUrl = \"https://example.org/cover.png\"
 ",
     },
+    CodeInfo {
+        code: "W0025",
+        title: "the shell stays on the interpreter: a change that the check refused",
+        explain: "\
+W0025: the shell stays on the interpreter: a change that the check refused
+
+A shell that runs without a `--backend` flag starts on the interpreter and changes to compiled code when its compile, which runs in
+the background, is ready (ADR 0110). The change matches every value of the interpreter with the compiled program: its closures,
+its globals and its component instances. A value without a compiled counterpart refuses the change. The shell then stays on the
+interpreter, and no state is lost: only speed is lost, and the output of the run is the interpreter's. The warning names the
+value, the function it belongs to, and its file and line. A compile that is cancelled, because the shell was reloaded or ended
+first, prints nothing.
+
+To see whether the JIT can run the program from the start, run it with `--backend=jit`: a construct that the JIT refuses is E0017
+there, and then the program stays on the interpreter for good.
+
+Wrong: a function value that the compiled program does not have, which the shell holds when the change comes.
+
+    // the shell holds a closure of `tick`, and the compiled program has no entry for it: W0025 at `tick`
+
+Corrected: the same program with no value that stays unmatched. Run `kachel run --backend=jit` to see the construct the JIT refuses.
+
+    kachel run --backend=jit main.kl
+",
+    },
 ];
 
 /// The registry entry for `code`, if the code is defined.

@@ -92,6 +92,11 @@ const CODED_ELSEWHERE: &[(&str, &str)] = &[
     // The inspector prints the code the server or the client gave (`failure.code`, or the code in `error.data.code`).
     ("crates/kachel-cli/src/inspect.rs", "failure.code"),
     ("crates/kachel-cli/src/inspect.rs", "error[{code}]"),
+    // A report prints the diagnostics that carry their codes: the stderr of a change (`eprint_report`).
+    ("crates/kachel-cli/src/main.rs", "logged_eprintln!(\"{}\", report_to_json(report))"),
+    ("crates/kachel-cli/src/main.rs", "logged_eprint!(\"{}\", report_to_text(report))"),
+    // The test signal of a change (`KACHEL_CHANGE_LOG` is set): not a diagnostic, printed to no one but the tests of the change.
+    ("crates/kachel-cli/src/main.rs", "logged_eprintln!(\"{CHANGED_SIGNAL}\")"),
 ];
 
 fn rust_sources(dir: &Path, out: &mut Vec<std::path::PathBuf>) {

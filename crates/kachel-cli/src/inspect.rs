@@ -42,6 +42,10 @@ pub fn inspect_command(args: InspectArgs) -> ExitCode {
                 }
                 params.insert(key.to_string(), parse_value(value));
             }
+            // `inspect backend change` is the method `backend.change` (ADR 0110).
+            None if method.as_deref() == Some("backend") && word == "change" => {
+                method = Some("backend.change".to_string())
+            }
             None if method.is_none() => method = Some(word.to_string()),
             None => {
                 let message = format!("`{word}` is a second METHOD: give one METHOD, and the parameters as key=value");
@@ -246,6 +250,7 @@ fn show(method: &str, result: &Json, out: Option<&Path>) -> Result<String, Failu
             None => "no text\n".to_string(),
         },
         "clipboard.set" => "set\n".to_string(),
+        "backend" | "backend.change" => backend_text(result),
         "fake.log" => result.as_array().into_iter().flatten().map(|action| format!("{action}\n")).collect(),
         // One line per entry: `out` or `err`, then the text (#122). `--json` also gives `seq`, `time` and `next`.
         "logs" => result["entries"]
@@ -258,6 +263,20 @@ fn show(method: &str, result: &Json, out: Option<&Path>) -> Result<String, Failu
             .collect(),
         _ => format!("{result}\n"),
     })
+}
+
+/// The text of `backend` (ADR 0110): the engine the code runs on, the state of the change, the instances it compiled, and the
+/// diagnostic of a change that was refused or failed.
+fn backend_text(result: &Json) -> String {
+    let mut line =
+        format!("{} {}", result["running"].as_str().unwrap_or("?"), result["change"].as_str().unwrap_or("?"));
+    if let Some(instances) = result["instances"].as_u64() {
+        line.push_str(&format!(", {instances} instances"));
+    }
+    if let Some(code) = result["reason"]["code"].as_str() {
+        line.push_str(&format!(" ({code}: {})", result["reason"]["message"].as_str().unwrap_or("")));
+    }
+    format!("{line}\n")
 }
 
 /// The text of a `record` (ADR 0085): the film strip is written to `out`, and one line tells its duration, frame times and

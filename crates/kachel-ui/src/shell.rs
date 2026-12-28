@@ -17,6 +17,7 @@ use kachel_render::{Frame, RenderError};
 use serde_json::{json, Value as Json};
 
 use crate::backend::{Button, SurfaceBackend};
+use crate::engine::Engine;
 use crate::facts::Facts;
 use crate::inspect::{CarriedWait, Inspector};
 use crate::link::{Render, RenderSettings};
@@ -80,6 +81,8 @@ pub struct Shell<'s, 'a, B: SurfaceBackend> {
     refused: usize,
     /// The hot reload of the shell (ADR 0034).
     pub(crate) reload: Reload,
+    /// The engine of this generation as `backend` reports it (ADR 0110). The command that runs the shell sets it.
+    pub(crate) engine: Engine,
     /// Set by the frame clock (ADR 0067) when the frame that the render side asked for is due.
     pub(crate) frame_due: Rc<Cell<bool>>,
     /// The memory release (ADR 0058): called when `run` has started `main`, and after the first frame that is presented.
@@ -167,12 +170,18 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             render_error: None,
             revision: 1,
             revision_seen: None,
+            engine: Engine::default(),
         }
     }
 
     /// The first error of the renderer, if a frame could not be drawn: the surfaces then show no frame.
     pub fn render_error(&self) -> Option<&RenderError> {
         self.render_error.as_ref()
+    }
+
+    /// Sets the engine that `backend` reports for this generation (ADR 0110), filled by the command that runs the shell.
+    pub fn set_engine(&mut self, engine: Engine) {
+        self.engine = engine;
     }
 
     /// Makes the shell hot-reloadable (ADR 0034): its project directory is watched from the first surface on, and `check`

@@ -140,6 +140,10 @@ pub(crate) fn spawn(
 
 /// The compile itself, on the thread: the initializers and the entries are compiled (see `monomorphize_all_lets`).
 fn compile_here(program: &Program, entries: &[FnId], cache: &mut JitCache) -> Outcome {
+    // The test-only fault `KACHEL_JIT_FAULT=panic_compile` (see `Compiled::compile_in`): the compile panics, as a bug would.
+    if std::env::var("KACHEL_JIT_FAULT").is_ok_and(|fault| fault == "panic_compile") {
+        panic!("KACHEL_JIT_FAULT=panic_compile: the compile panics on purpose");
+    }
     let mono = monomorphize_all_lets(program, entries);
     match Compiled::compile_session_with_table(&mono, cache) {
         Ok(compiled) => Outcome::Compiled(compiled),
