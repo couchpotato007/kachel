@@ -5,7 +5,7 @@
 
 use std::cell::{OnceCell, RefCell};
 use std::collections::{HashMap, HashSet};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::OnceLock;
@@ -20,9 +20,9 @@ pub const CHECK_EVERY: Duration = Duration::from_secs(5);
 /// The most answers that `Icons` keeps: at this count the caches are emptied before the next new answer is looked up.
 pub const ANSWERS_LIMIT: usize = 4096;
 
-/// The file system calls of the lookup, counted. An answer that is cached makes none. The names of the image files of
-/// the theme directories are kept here too, each directory read once (`Probe::listed`); `Icons` empties them with its
-/// other caches.
+/// The file system calls of the lookup, counted. An answer that is cached makes none. The names of the entries of the
+/// directories that are listed are kept here too, each directory read once (`Probe::entries`); `Icons` empties them with
+/// its other caches.
 #[derive(Debug, Default)]
 pub struct Probe {
     pub calls: u64,
@@ -30,9 +30,9 @@ pub struct Probe {
 }
 
 impl Probe {
-    /// The names of the PNG and SVG files directly in a directory. The directory is read with one call, the first time
-    /// it is asked.
-    fn listed(&mut self, dir: &Path) -> Rc<HashSet<String>> {
+    /// The names of the entries directly in a directory, of any kind. The directory is read with one call, the first time
+    /// it is asked; one that cannot be read (missing, or a dangling link) has no entries.
+    fn entries(&mut self, dir: &Path) -> Rc<HashSet<String>> {
         if let Some(names) = self.dirs.get(dir) {
             return names.clone();
         }
@@ -42,7 +42,6 @@ impl Probe {
                 entries
                     .filter_map(|entry| entry.ok())
                     .map(|entry| entry.file_name().to_string_lossy().into_owned())
-                    .filter(|name| name.ends_with(".png") || name.ends_with(".svg"))
                     .collect()
             })
             .unwrap_or_default();
@@ -54,11 +53,6 @@ impl Probe {
     fn is_file(&mut self, path: &Path) -> bool {
         self.calls += 1;
         path.is_file()
-    }
-
-    fn is_dir(&mut self, path: &Path) -> bool {
-        self.calls += 1;
-        path.is_dir()
     }
 
     fn modified(&mut self, path: &Path) -> Option<SystemTime> {
@@ -91,7 +85,7 @@ pub struct Subdir {
     pub min: u32,
     pub max: u32,
     pub threshold: u32,
-    /// The names of its image files, filled when the directory is first asked (`Probe::listed`).
+    /// The names of its entries, filled when the directory is first asked (`Probe::entries`).
     files: OnceCell<Rc<HashSet<String>>>,
 }
 
@@ -102,8 +96,8 @@ pub struct ThemeIndex {
     pub inherits: Vec<String>,
 }
 
-/// A path with the modification time it had when it was looked at; `None` for a path that is missing.
-pub type Stamp = (PathBuf, Option<SystemTime>);
+/// The paths that were looked at, each with the modification time it had then; `None` for a path that is missing.
+pub type Stamps = HashMap<PathBuf, Option<SystemTime>>;
 
 /// What a name is: a file given by its path (an absolute path or a `file://` URL), a name in the themes, or nothing.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -183,58 +177,80 @@ fn is_image(path: &Path) -> bool {
     path.extension().is_some_and(|ext| ext == "png" || ext == "svg")
 }
 
-/// The index of the theme `theme` in `bases`: the `index.theme` of the first base that has one, and the directories
-/// that exist in every base. Each directory and base that is looked at is noted with its time in `stamps`.
-pub fn read_theme(bases: &[PathBuf], theme: &str, probe: &mut Probe, stamps: &mut Vec<Stamp>) -> Option<ThemeIndex> {
-    let mut text = None;
+/// The index of the theme `theme` in `bases`: the `index.theme` of the first theme directory that has one, and the
+/// directories that exist in every base. Every path that is looked at is noted in `stamps` with its time, so that a
+/// change to any of them is seen at the check: a base, the theme directory in it, and the parent of each directory that
+/// is asked for below the theme directory (`present_below`).
+pub fn read_theme(bases: &[PathBuf], theme: &str, probe: &mut Probe, stamps: &mut Stamps) -> Option<ThemeIndex> {
+    // A base that is missing has nothing more asked of it: its creation changes its own time, which is noted.
+    let mut theme_dirs = Vec::new();
     for base in bases {
-        let dir = base.join(theme);
-        note(stamps, probe, base);
-        note(stamps, probe, &dir);
-        if text.is_none() {
-            text = probe.read(&dir.join("index.theme"));
+        if note(stamps, probe, base).is_none() {
+            continue;
+        }
+        let theme_dir = base.join(theme);
+        if note(stamps, probe, &theme_dir).is_some() {
+            theme_dirs.push(theme_dir);
         }
     }
-    let (specs, inherits) = parse_index(&text?);
+    let text = theme_dirs.iter().find_map(|dir| probe.read(&dir.join("index.theme")))?;
+    let (specs, inherits) = parse_index(&text);
     let mut subdirs = Vec::new();
     for spec in specs {
-        for base in bases {
-            let theme_dir = base.join(theme);
-            let path = theme_dir.join(&spec.name);
-            if probe.is_dir(&path) {
-                note(stamps, probe, &path);
-                subdirs.push(Subdir {
-                    path,
-                    size: spec.size,
-                    scale: spec.scale,
-                    kind: spec.kind,
-                    min: spec.min,
-                    max: spec.max,
-                    threshold: spec.threshold,
-                    files: OnceCell::new(),
-                });
-            } else if theme_exists(stamps, &theme_dir) {
-                // A directory made later inside an existing parent changes the parent: the parent is watched.
-                if let Some(parent) = path.parent() {
-                    note(stamps, probe, parent);
-                }
+        for theme_dir in &theme_dirs {
+            if !present_below(stamps, probe, theme_dir, &spec.name) {
+                continue;
             }
+            subdirs.push(Subdir {
+                path: theme_dir.join(&spec.name),
+                size: spec.size,
+                scale: spec.scale,
+                kind: spec.kind,
+                min: spec.min,
+                max: spec.max,
+                threshold: spec.threshold,
+                files: OnceCell::new(),
+            });
         }
     }
     Some(ThemeIndex { subdirs, inherits })
 }
 
-/// Whether the theme directory was noted as existing (`read_theme` notes it before the directories of the theme).
-fn theme_exists(stamps: &[Stamp], theme_dir: &Path) -> bool {
-    stamps.iter().any(|(path, at)| path == theme_dir && at.is_some())
+/// Whether `name` (one or more components, as in `index.theme`) is a directory that exists below a theme directory. Each
+/// component is looked up in the listing of its parent, so a missing one costs no call of its own, and a link to a
+/// directory is followed while a dangling one is no directory. A parent is noted before it is listed, so a change
+/// between the two is seen.
+fn present_below(stamps: &mut Stamps, probe: &mut Probe, theme_dir: &Path, name: &str) -> bool {
+    let mut current = theme_dir.to_path_buf();
+    let mut found_any = false;
+    for component in Path::new(name).components() {
+        match component {
+            Component::CurDir => continue,
+            Component::Normal(part) => {
+                note(stamps, probe, &current);
+                let names = probe.entries(&current);
+                let part = part.to_string_lossy();
+                if !names.contains(&*part) {
+                    return false;
+                }
+                current.push(&*part);
+                found_any = true;
+            }
+            _ => return false,
+        }
+    }
+    found_any && note(stamps, probe, &current).is_some()
 }
 
-/// Notes a path with its modification time, unless it is noted already.
-fn note(stamps: &mut Vec<Stamp>, probe: &mut Probe, path: &Path) {
-    if !stamps.iter().any(|(noted, _)| noted == path) {
-        let at = probe.modified(path);
-        stamps.push((path.to_path_buf(), at));
+/// Notes a path with its modification time, unless it is noted already, and gives the time back (`None` for a path that
+/// is missing).
+fn note(stamps: &mut Stamps, probe: &mut Probe, path: &Path) -> Option<SystemTime> {
+    if let Some(at) = stamps.get(path) {
+        return *at;
     }
+    let at = probe.modified(path);
+    stamps.insert(path.to_path_buf(), at);
+    at
 }
 
 /// A directory named in `index.theme`, with the values that the specification gives it.
@@ -377,7 +393,14 @@ fn collect(
 
 /// The first file of `name` in `dir` with one of the extensions, in their order.
 fn first_file(dir: &Path, name: &str, order: [&str; 2], probe: &mut Probe) -> Option<PathBuf> {
-    order.iter().map(|ext| dir.join(format!("{name}.{ext}"))).find(|path| probe.is_file(path))
+    // A name the directory does not list is no file, and costs no call: only a listed one is checked.
+    let names = probe.entries(dir);
+    order
+        .iter()
+        .map(|ext| format!("{name}.{ext}"))
+        .filter(|file| names.contains(file.as_str()))
+        .map(|file| dir.join(file))
+        .find(|path| probe.is_file(path))
 }
 
 /// The file of `name` in a directory of a theme. An SVG comes first when the scale is not 1 or the directory is
@@ -385,7 +408,7 @@ fn first_file(dir: &Path, name: &str, order: [&str; 2], probe: &mut Probe) -> Op
 fn icon_in(dir: &Subdir, names: &FileNames, scale: f64, probe: &mut Probe) -> Option<PathBuf> {
     let svg_first = scale != 1.0 || dir.kind == DirType::Scalable;
     let order = if svg_first { [&names.svg, &names.png] } else { [&names.png, &names.svg] };
-    let files = dir.files.get_or_init(|| probe.listed(&dir.path));
+    let files = dir.files.get_or_init(|| probe.entries(&dir.path));
     // A name the directory does not list is no icon, and costs no call; a listed one is checked once (a broken link is
     // no icon).
     order.into_iter().filter(|file| files.contains(*file)).map(|file| dir.path.join(file)).find(|p| probe.is_file(p))
@@ -495,7 +518,7 @@ pub struct Icons {
     pixmaps: Vec<PathBuf>,
     themes: HashMap<(Vec<PathBuf>, String), Option<Rc<ThemeIndex>>>,
     answers: HashMap<(Vec<PathBuf>, String, String, u32, u64), Option<PathBuf>>,
-    stamps: Vec<Stamp>,
+    stamps: Stamps,
     checked: Option<Duration>,
 }
 
@@ -527,6 +550,12 @@ impl Icons {
         for dir in bases.iter().chain(&self.pixmaps) {
             note(&mut self.stamps, &mut self.probe, dir);
         }
+        // A directory that is missing is not read by the lookup: its creation changes its own time, which the check sees.
+        let present = |dirs: &[PathBuf], stamps: &Stamps| -> Vec<PathBuf> {
+            dirs.iter().filter(|dir| matches!(stamps.get(dir.as_path()), Some(Some(_)))).cloned().collect()
+        };
+        let lookup_bases = present(bases, &self.stamps);
+        let lookup_pixmaps = present(&self.pixmaps, &self.stamps);
         let stamps = &mut self.stamps;
         let themes = &mut self.themes;
         let mut load = |theme_name: &str, probe: &mut Probe| {
@@ -538,7 +567,7 @@ impl Icons {
             themes.insert(key, index.clone());
             index
         };
-        let answer = lookup(bases, &self.pixmaps, theme, name, size, scale, &mut load, &mut self.probe);
+        let answer = lookup(&lookup_bases, &lookup_pixmaps, theme, name, size, scale, &mut load, &mut self.probe);
         self.answers.insert(key, answer.clone());
         answer
     }
@@ -681,7 +710,7 @@ mod tests {
 
     /// The loader of the themes of `bases`, as `Icons` makes it.
     fn loader(bases: Vec<PathBuf>) -> impl FnMut(&str, &mut Probe) -> Option<Rc<ThemeIndex>> {
-        move |theme: &str, probe: &mut Probe| read_theme(&bases, theme, probe, &mut Vec::new()).map(Rc::new)
+        move |theme: &str, probe: &mut Probe| read_theme(&bases, theme, probe, &mut Stamps::new()).map(Rc::new)
     }
 
     /// The lookup in `bases` with no pixmaps and a probe of its own.
@@ -966,8 +995,8 @@ mod tests {
         let first = icons.probe.calls;
         assert_eq!(icons.find(Duration::from_secs(0), &bases, "t", "gone2", 16, 1.0), None);
         let second = icons.probe.calls - first;
-        // What is left is the direct probes (PNG and SVG) of the base and pixmap directories.
-        assert!(second <= 2 * bases.len() as u64, "the second missing name made {second} calls");
+        // The listings of the directories are kept, so a second missing name makes no call at all.
+        assert_eq!(second, 0, "the second missing name made {second} calls");
     }
 
     #[test]
@@ -979,6 +1008,122 @@ mod tests {
         let calls = icons.probe.calls;
         assert_eq!(icons.find(Duration::from_secs(2), &bases, "t", "app", 16, 1.0), None);
         assert_eq!(icons.probe.calls, calls);
+    }
+
+    /// Writes an `index.theme` of 100 directories (`{n}x{n}/apps` for n from 16) at `rel`, and a picture in the first ten
+    /// of them, so that ten of the hundred exist.
+    fn theme_of_a_hundred(tree: &Tree, rel: &str) {
+        let dirs: Vec<String> = (0..100).map(|i| format!("{0}x{0}/apps", 16 + i)).collect();
+        let mut text = format!("[Icon Theme]\nDirectories={}\n\n", dirs.join(","));
+        for (i, dir) in dirs.iter().enumerate() {
+            text.push_str(&format!("[{dir}]\nSize={}\n\n", 16 + i));
+        }
+        tree.index(&format!("{rel}/index.theme"), &text);
+        for dir in dirs.iter().take(10) {
+            tree.file(&format!("{rel}/{dir}/other.png"));
+        }
+    }
+
+    #[test]
+    fn a_base_without_the_theme_costs_a_small_fixed_number_of_calls() {
+        let tree = Tree::new("base_cost");
+        for base in ["with0", "with1", "with2"] {
+            theme_of_a_hundred(&tree, &format!("{base}/t"));
+        }
+        let three = [tree.path("with0"), tree.path("with1"), tree.path("with2")];
+        let calls = |bases: &[PathBuf]| {
+            let mut icons = Icons::new(vec![]);
+            assert_eq!(icons.find(Duration::from_secs(0), bases, "t", "gone", 16, 1.0), None);
+            icons.probe.calls
+        };
+        let few = calls(&three);
+        // Forty bases that exist and have no theme: some before, some between and some after the three.
+        let plain: Vec<PathBuf> = (0..40).map(|n| tree.path(&format!("plain{n}"))).collect();
+        for path in &plain {
+            fs::create_dir_all(path).unwrap();
+        }
+        let mut mixed = plain[..20].to_vec();
+        mixed.push(three[0].clone());
+        mixed.extend_from_slice(&plain[20..30]);
+        mixed.push(three[1].clone());
+        mixed.extend_from_slice(&plain[30..]);
+        mixed.push(three[2].clone());
+        let many = calls(&mixed);
+        assert!(many <= few + 4 * 40, "{} calls more for 40 bases without the theme", many.saturating_sub(few));
+        // Forty bases that do not exist at all: one call each.
+        let absent: Vec<PathBuf> = (0..40).map(|n| tree.path(&format!("absent{n}"))).collect();
+        let mut all = absent[..20].to_vec();
+        all.extend(three.iter().cloned());
+        all.extend_from_slice(&absent[20..]);
+        let with_absent = calls(&all);
+        assert!(with_absent <= few + 40, "{} calls more for 40 missing bases", with_absent.saturating_sub(few));
+    }
+
+    #[test]
+    fn a_theme_is_listed_instead_of_probed() {
+        let tree = Tree::new("listed");
+        theme_of_a_hundred(&tree, "base/t");
+        let mut icons = Icons::new(vec![]);
+        assert_eq!(icons.find(Duration::from_secs(0), &[tree.path("base")], "t", "gone", 16, 1.0), None);
+        assert!(icons.probe.calls < 50, "{} calls for a theme of 100 directories", icons.probe.calls);
+    }
+
+    #[test]
+    fn a_theme_installed_later_in_a_base_without_it_is_found_at_the_check() {
+        let tree = Tree::new("installed_later");
+        fs::create_dir_all(tree.path("base")).unwrap();
+        let bases = [tree.path("base")];
+        let mut icons = Icons::new(vec![]);
+        assert_eq!(icons.find(Duration::from_secs(0), &bases, "t", "app", 16, 1.0), None);
+        tree.index("base/t/index.theme", "[Icon Theme]\nDirectories=16x16/apps\n\n[16x16/apps]\nSize=16\n");
+        let want = tree.file("base/t/16x16/apps/app.png");
+        // The base gets a time of its own, so that the change is seen whatever the clock's resolution.
+        let later = SystemTime::UNIX_EPOCH + Duration::from_secs(4_000_000_000);
+        fs::File::open(tree.path("base")).unwrap().set_modified(later).unwrap();
+        assert_eq!(icons.find(Duration::from_secs(1), &bases, "t", "app", 16, 1.0), None, "cached until the check");
+        assert_eq!(icons.find(Duration::from_secs(5), &bases, "t", "app", 16, 1.0), Some(want));
+    }
+
+    #[test]
+    fn a_base_directory_made_later_is_found_at_the_check() {
+        let tree = Tree::new("base_later");
+        let bases = [tree.path("base")];
+        let mut icons = Icons::new(vec![]);
+        assert_eq!(icons.find(Duration::from_secs(0), &bases, "t", "app", 16, 1.0), None);
+        let want = tree.file("base/t/16x16/apps/app.png");
+        tree.index("base/t/index.theme", "[Icon Theme]\nDirectories=16x16/apps\n\n[16x16/apps]\nSize=16\n");
+        assert_eq!(icons.find(Duration::from_secs(5), &bases, "t", "app", 16, 1.0), Some(want));
+    }
+
+    #[test]
+    fn a_first_level_directory_made_later_is_found_at_the_check() {
+        let tree = Tree::new("level1_later");
+        tree.index("base/t/index.theme", "[Icon Theme]\nDirectories=16x16/apps\n\n[16x16/apps]\nSize=16\n");
+        let bases = [tree.path("base")];
+        let mut icons = Icons::new(vec![]);
+        assert_eq!(icons.find(Duration::from_secs(0), &bases, "t", "app", 16, 1.0), None);
+        let want = tree.file("base/t/16x16/apps/app.png");
+        // The theme directory is the deepest parent that exists: its time is the one that changes.
+        let later = SystemTime::UNIX_EPOCH + Duration::from_secs(4_000_000_000);
+        fs::File::open(tree.path("base/t")).unwrap().set_modified(later).unwrap();
+        assert_eq!(icons.find(Duration::from_secs(1), &bases, "t", "app", 16, 1.0), None, "cached until the check");
+        assert_eq!(icons.find(Duration::from_secs(5), &bases, "t", "app", 16, 1.0), Some(want));
+    }
+
+    #[test]
+    fn linked_directories_of_a_theme_are_followed() {
+        let tree = Tree::new("linked");
+        tree.index(
+            "t/index.theme",
+            "[Icon Theme]\nDirectories=16x16/apps,24x24/apps\n\n[16x16/apps]\nSize=16\n\n[24x24/apps]\nSize=24\n",
+        );
+        tree.file("elsewhere/16x16/apps/app.png");
+        std::os::unix::fs::symlink(tree.path("elsewhere/16x16"), tree.path("t/16x16")).unwrap();
+        // A dangling link is no directory of the theme and does no harm.
+        std::os::unix::fs::symlink(tree.path("nowhere"), tree.path("t/24x24")).unwrap();
+        let want = tree.path("t/16x16/apps/app.png");
+        assert_eq!(find(&[tree.path("")], "t", "app", 16, 1.0), Some(want.clone()));
+        assert_eq!(find(&[tree.path("")], "t", "app", 24, 1.0), Some(want));
     }
 
     /// The cost of the lookup (ADR 0106): a theme of 120 directories and 3,000 names, looked up 50 and 200 names at a

@@ -295,7 +295,10 @@ interpreter with a change to the JIT in place (ADR 0110, #277), `kachel call` (A
 cause of the slow start there is the icon lookup (ADR 0106, "Measured for M14"), and it becomes the first ticket. All further work runs
 headless on the server without a GPU; the user checks once at the end. Tickets #280 to #294 and #277 (M14-01 to M14-16, #277 is
 M14-03; milestone M14, native "blocked by" dependencies), integration branch `m14-launcher-and-audio`, strictly one after another. If the
-prototype #281 says that the change in place is not possible, #277 and #282 wait for the user and the work goes on with #283. Next: #280.
+prototype #281 says that the change in place is not possible, #277 and #282 wait for the user and the work goes on with #283.
+#280 (M14-01) is built: a theme is listed instead of probed, a base without the theme costs 4 calls, and the time to the first frame of
+`examples/bar` in the nested niri went from a median of 3099 ms to 539 ms (ADR 0106, "Built (#280)"; the server and the dev profile only).
+Next: #281.
 
 ## M1 and M2 done
 M2 "First bar" (spec issue #16, tickets #17–#32) is done and merged into `main` (PR #33, integration branch `m2-first-bar`;
