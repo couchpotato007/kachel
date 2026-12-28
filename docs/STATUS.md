@@ -298,7 +298,7 @@ M14-03; milestone M14, native "blocked by" dependencies), integration branch `m1
 prototype #281 says that the change in place is not possible, #277 and #282 wait for the user and the work goes on with #283.
 #280 (M14-01) is built: a theme is listed instead of probed, a base without the theme costs 4 calls, and the time to the first frame of
 `examples/bar` in the nested niri went from a median of 3099 ms to 539 ms (ADR 0106, "Built (#280)"; the server and the dev profile only).
-Next: #281.
+#281: the prototype says yes, a running shell can change to compiled code in place (ADR 0110, "Answer of the prototype"). Next: #277.
 
 ## M1 and M2 done
 M2 "First bar" (spec issue #16, tickets #17–#32) is done and merged into `main` (PR #33, integration branch `m2-first-bar`;
