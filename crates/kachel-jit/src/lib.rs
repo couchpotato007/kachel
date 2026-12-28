@@ -6,9 +6,11 @@
 //! context and the helpers the code calls. Kachel functions use the `tail` calling convention and take the context as
 //! their first argument; Rust calls them only through the SystemV shims generated for each entry point.
 
+mod change;
 mod keys;
 mod lower;
 pub mod pending;
+pub use change::{plan_change, ChangePlan, Unmatched};
 mod perf_map;
 mod rc;
 mod runtime;
@@ -17,7 +19,7 @@ mod unit;
 use kachel_diag::Span;
 use kachel_ir::services::ServiceHost;
 use kachel_ir::signal::Host;
-use kachel_ir::{Evaluator, FnId, MonoProgram, Owned, Panic, Program, SessionState, Ty};
+use kachel_ir::{Evaluator, FnId, MonoProgram, Owned, Panic, Parts, Program, SessionState, Ty, MONO_COMPONENT_BASE};
 use keys::closure_word;
 use lower::{CachedFn, Entry};
 use runtime::{JitCtx, Tables};
@@ -172,6 +174,8 @@ pub struct ClosureEntry {
 pub struct Compiled {
     /// The closure entries of this compilation, if it asked for them (`compile_session_with_table`); empty otherwise.
     closure_table: Vec<ClosureEntry>,
+    /// The component instances of the compilation: (function, type arguments, mono index), for the change (ADR 0110, #277).
+    component_keys: Vec<(FnId, Vec<Ty>, usize)>,
     /// The unit of this compilation, which owns its machine code. The shims below point into it, and the units it calls
     /// are kept alive by it (`CodeUnit::_deps`).
     _unit: Arc<CodeUnit>,
@@ -302,8 +306,14 @@ impl Compiled {
             units.retain(|weak| weak.strong_count() > 0);
             units.push(Arc::downgrade(&unit));
         }
+        let component_keys = mono
+            .component_instances
+            .iter()
+            .filter_map(|&i| mono.instances.get(i).map(|m| (m.function, m.type_args.clone(), i)))
+            .collect();
         Ok(Compiled {
             closure_table: product.closure_table,
+            component_keys,
             counted_globals: product.globals.counted,
             _unit: unit,
             units: Rc::clone(&cache.units),
@@ -505,6 +515,9 @@ pub struct JitEvaluator<'a> {
     compiled: Compiled,
     /// The state of the session. Boxed: the context points to it, and the box keeps it in place when the evaluator moves.
     state: Box<SessionState>,
+    /// After a change (`from_parts`): the mono index of each component instance the interpreter made, by its interned id
+    /// (below `MONO_COMPONENT_BASE`). `None` for a session that was compiled from the start: it has no interned ids.
+    instances: Option<std::collections::HashMap<usize, usize>>,
     /// The values of the top-level lets, as the words of the globals (`lower::GlobalLayout`).
     globals: Box<[i64]>,
     /// The context of the session. Boxed for the same reason as `state`.
@@ -532,7 +545,7 @@ impl<'a> JitEvaluator<'a> {
             &mut *state,
             Some(program),
         ));
-        JitEvaluator { compiled, state, globals, ctx }
+        JitEvaluator { compiled, state, globals, ctx, instances: None }
     }
 
     /// Runs `work` with the compiled program, the context and the globals. The code runs on the calling thread: the
@@ -568,7 +581,16 @@ impl<'a> ServiceHost for JitEvaluator<'a> {
     }
 }
 
-impl<'a> Evaluator for JitEvaluator<'a> {
+impl<'a> Evaluator<'a> for JitEvaluator<'a> {
+    // Until the change in place (ADR 0110, #277) is built here, a compiled session is not changed.
+    fn globals_view(&self) -> Option<&[Option<Owned>]> {
+        None
+    }
+
+    fn into_parts(self: Box<Self>) -> Result<Parts<'a>, Box<dyn Evaluator<'a> + 'a>> {
+        Err(self)
+    }
+
     fn hold_code(&self, value: &Owned) {
         self.compiled.pin_closures(value.words(), value.info());
     }
@@ -589,6 +611,17 @@ impl<'a> Evaluator for JitEvaluator<'a> {
     }
 
     fn call_instance(&mut self, instance: usize, args: Vec<Owned>) -> Result<Owned, Panic> {
+        // A compiled program names its instances by mono index plus `MONO_COMPONENT_BASE`; the interpreter's ids are below
+        // the base and are translated by the map of the change (`instances`). Neither kind is ever a mono index alone.
+        let mono = match instance.checked_sub(MONO_COMPONENT_BASE) {
+            Some(mono) if self.compiled.component_keys.iter().any(|(_, _, m)| *m == mono) => Some(mono),
+            Some(_) => None,
+            None => self.instances.as_ref().and_then(|map| map.get(&instance).copied()),
+        };
+        let Some(instance) = mono else {
+            let text = format!("component instance {instance} is not an instance of the compiled program");
+            return Err(pending::internal_panic(text));
+        };
         let entry = self.compiled.instance_entry(instance).clone();
         let words = words_of(&args);
         let result = self.with_code(|compiled, ctx, _| compiled.call_entry(ctx, &entry, &words))?;

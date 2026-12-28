@@ -16,6 +16,11 @@ use crate::{Builtin, EnumDef, Program};
 /// function ids of the program are far below it.
 const BUILTIN_BASE: u64 = 1 << 40;
 
+/// The built-in of a function word that is `BUILTIN_BASE` plus its index, if the word is one.
+pub fn builtin_of_word(func: u64) -> Option<Builtin> {
+    (func >= BUILTIN_BASE).then(|| Builtin::ALL.get((func - BUILTIN_BASE) as usize).copied()).flatten()
+}
+
 /// The closure object of a built-in used as a value: its function word is `BUILTIN_BASE` plus its index, and it has no
 /// instance (`rt::NO_INSTANCE`): its types come from the call.
 fn builtin_object(b: Builtin) -> u64 {
@@ -37,7 +42,10 @@ pub fn function_value(info: &'static TypeInfo, func: u64, instance: u64, env: Ve
 
 /// The function value of a built-in, of the type `info` (see `builtin_object`).
 pub fn builtin_value(info: &'static TypeInfo, b: Builtin) -> Owned {
-    Owned::new(vec![builtin_object(b)], info)
+    let object = builtin_object(b);
+    // A change matches the built-in with its compiled counterpart by its type, so the type is noted (#277).
+    kachel_rt::closures::note_type(object, info);
+    Owned::new(vec![object], info)
 }
 
 /// What a function value names when it is called: a built-in, or a function with the substitution of its instance and

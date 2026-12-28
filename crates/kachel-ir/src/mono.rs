@@ -57,6 +57,11 @@ pub struct Instance {
     pub func: Function,
 }
 
+/// Added to the mono index of a component instance that a compiled program names in an element
+/// (`ElementKind::ComponentInstance`). The interpreter names its instances by their interned id (`kachel_rt::subst`), which
+/// is small; an index at or above this base is a compiled one, so the two never collide after a change (#277).
+pub const MONO_COMPONENT_BASE: usize = 1 << 40;
+
 /// The monomorphized program: the instances reached from the initializers and the entries given to `monomorphize`.
 #[derive(Debug, Clone)]
 pub struct MonoProgram {
@@ -115,6 +120,18 @@ pub fn monomorphize(program: &Program, entries: &[FnId]) -> MonoProgram {
 pub fn monomorphize_all_lets(program: &Program, entries: &[FnId]) -> MonoProgram {
     let typed: Vec<(FnId, Option<Ty>)> = entries.iter().map(|function| (*function, None)).collect();
     monomorphize_from(program, &typed, true, dynamic_functions(program), true)
+}
+
+/// The type arguments that mono keys the instance of `function` under the substitution `s` with (`Instance::type_args`): the
+/// same rule as the keys of `monomorphize`, the variables of the function closed, in ascending order. The JIT uses it to
+/// match an interpreter instance with a compiled one (ADR 0110, #277).
+pub fn closed_type_args(program: &Program, function: FnId, s: &Subst) -> Vec<Ty> {
+    let vars = Vars::of(program, function);
+    let own = vars.props.iter().map(|var| (*var, s.get(var)));
+    let inner = vars.body.iter().filter_map(|var| Some((*var, Some(s.get(var)?))));
+    let closed: Subst =
+        own.chain(inner).map(|(var, t)| (var, t.map_or(Ty::Unit, |t| subst::close(t, &Subst::new())))).collect();
+    closed.values().cloned().collect()
 }
 
 /// Monomorphizes what one shader function reaches, at the type `callee` of its call (its type variables are matched
@@ -728,7 +745,10 @@ impl<'p> Mono<'p> {
                 let props = self.fields(props, s);
                 let instance = self.component_instance(*function, &props, e.span);
                 ExprKind::Element {
-                    kind: ElementKind::ComponentInstance { function: *function, instance },
+                    kind: ElementKind::ComponentInstance {
+                        function: *function,
+                        instance: MONO_COMPONENT_BASE + instance,
+                    },
                     props,
                     children: children.iter().map(|c| self.child(c, s)).collect(),
                 }

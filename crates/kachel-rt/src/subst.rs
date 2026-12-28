@@ -203,6 +203,11 @@ pub fn instance(func: usize, s: &Subst) -> u32 {
 }
 
 /// The function and substitution of an instance id made by `instance`.
+/// The number of instance ids made so far on this thread (the ids are `0` to the count minus one).
+pub fn instance_count() -> usize {
+    INSTANCES.with(|t| t.borrow().list.len())
+}
+
 pub fn instance_of(id: u32) -> (usize, Subst) {
     INSTANCES.with(|t| t.borrow().list[id as usize].clone())
 }

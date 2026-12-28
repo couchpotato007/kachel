@@ -30,6 +30,8 @@ pub mod wgsl;
 mod words;
 
 #[cfg(test)]
+mod change_tests;
+#[cfg(test)]
 mod leak_tests;
 #[cfg(test)]
 mod lower_tests;
@@ -49,7 +51,8 @@ pub use fs::FakeFs;
 pub use hash::hash_function;
 pub use icons::set_headless as set_icons_headless;
 pub use interp::{
-    call_from_compiled, run, Declared, ElementValue, Evaluator, Frame, Panic, Region, Session, SessionState, ROOT_OWNER,
+    call_from_compiled, run, ChangeError, Declared, ElementValue, Evaluator, Frame, Panic, Parts, Region, Session,
+    SessionState, ROOT_OWNER,
 };
 pub use json::{decode_props, decode_value, decode_with, to_json_value, DecodeEnums};
 pub use kachel_rt::{fingerprint, reach, Owned, Reach};
@@ -59,8 +62,8 @@ pub use kachel_syntax::ast::BinOp;
 pub use lower::lower;
 pub use memory::release_startup_memory;
 pub use mono::{
-    body_lines, body_lines_with, monomorphize, monomorphize_all_lets, referenced_instances, Instance, MonoProgram,
-    RefusalKind,
+    body_lines, body_lines_with, closed_type_args, monomorphize, monomorphize_all_lets, referenced_instances, Instance,
+    MonoProgram, RefusalKind, MONO_COMPONENT_BASE,
 };
 pub use niri::{parse_fake_niri, FakeFile, FakeNiri, Happening, Scripted};
 pub use shell::{Anchor, SurfaceEvent, SurfaceRequest};
@@ -70,7 +73,7 @@ pub use watch::FileWatch;
 pub use wgsl::{
     attach_shader_functions, generate as generate_wgsl, lower_with_shaders, CheckedShaders, Refusal, ShaderFunction,
 };
-pub use words::install_enum_defs;
+pub use words::{builtin_of_word, install_enum_defs};
 pub use words::{
     bytes_of, drag_argument, element_or_region, function_of, load_argument, owned_bool, owned_int, owned_record,
     owned_signal, owned_str, owned_unit, signal_of, text_of, wheel_argument, ElementOrRegion,

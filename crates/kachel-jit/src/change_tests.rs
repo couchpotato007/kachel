@@ -151,14 +151,8 @@ fn a_thread_that_cannot_start_gives_an_error_result_at_once() {
     let program = Arc::new(compile("change-nostart", SOURCE));
     let entries = vec![index(&program, "make_adder")];
     // A stack that no mapping can hold: the thread cannot start.
-    let pending = spawn(
-        program,
-        entries,
-        JitCache::default(),
-        Box::new(|| {}),
-        Arc::new(AtomicBool::new(false)),
-        usize::MAX / 2,
-    );
+    let pending =
+        spawn(program, entries, JitCache::default(), Box::new(|| {}), Arc::new(AtomicBool::new(false)), usize::MAX / 2);
     assert!(pending.ready(), "a thread that did not start is ready at once");
     match pending.take().outcome {
         Outcome::Failed(JitError::Panic(panic)) => assert_eq!(panic.code, "E0026", "{}", panic.message),
@@ -166,16 +160,22 @@ fn a_thread_that_cannot_start_gives_an_error_result_at_once() {
     }
 }
 
-#[cfg(debug_assertions)]
 #[test]
-#[should_panic(expected = "a shared cache may not go to a compile on a thread")]
-fn a_cache_shared_with_a_compiled_program_is_refused() {
+fn a_cache_shared_with_a_compiled_program_is_refused_in_every_build() {
     let program = compile("change-shared", SOURCE);
     let entries = vec![index(&program, "make_adder")];
     let mono = monomorphize_all_lets(&program, &entries);
     let mut cache = JitCache::default();
     let _kept = Compiled::compile_session_with_table(&mono, &mut cache).expect("the program compiles");
-    let _ = Pending::start(Arc::new(program), entries, cache, Box::new(|| {}));
+    let finished = Pending::start(Arc::new(program), entries, cache, Box::new(|| {})).take();
+    match finished.outcome {
+        Outcome::Failed(JitError::Panic(panic)) => {
+            assert_eq!(panic.code, "E0026");
+            assert!(panic.message.contains("a shared cache may not go to a compile on a thread"), "{}", panic.message);
+        }
+        other => panic!("expected an error result, got {}", outcome_name(&other)),
+    }
+    assert!(!finished.cache.is_unshared() || finished.cache.live_units() == 0, "the cache comes back");
 }
 
 #[test]
@@ -204,4 +204,289 @@ fn monomorphize_all_lets_makes_an_unread_let_that_monomorphize_does_not() {
     assert!(plain.inits.is_empty(), "monomorphize makes no initializer that nothing reads");
     let all = monomorphize_all_lets(&program, &entries);
     assert_eq!(all.inits.len(), 1, "monomorphize_all_lets makes the initializer of the unread let");
+}
+
+// Step 3 (#277, A3): a running session changes to compiled code, and the program goes on with the same results.
+
+use crate::{plan_change, JitEvaluator, Unmatched};
+use kachel_ir::{ChangeError, Clock, FnId, Parts, Runtime, Session, ROOT_OWNER};
+use std::cell::RefCell;
+
+/// The change of `session` to `compiled`: the check is `plan_change` on the session's values, the build is the JIT's
+/// evaluator, which cannot fail. The compiled program waits in a slot that both closures reach, so that the build can move it
+/// after the check has borrowed it.
+fn change_session(session: &mut Session<'_>, compiled: Compiled) -> Result<(), ChangeError<Unmatched>> {
+    let slot = RefCell::new(Some(compiled));
+    session.change(
+        |program, globals| match slot.borrow().as_ref() {
+            Some(compiled) => plan_change(compiled, program, globals),
+            None => Err(Unmatched {
+                what: "the compiled program is gone".to_string(),
+                function: String::new(),
+                file: String::new(),
+                line: 0,
+            }),
+        },
+        |parts: Parts<'_>, plan| {
+            // The slot is taken once, here: `change` calls the build only after the check accepted.
+            let compiled = slot.borrow_mut().take().expect("the build takes the compiled program once");
+            Box::new(JitEvaluator::from_parts(compiled, parts, plan))
+        },
+    )
+}
+
+/// Runs `uses` (functions without parameters) in a session of `source`. With `change`, the session is changed to compiled
+/// code after its initializers ran: the program is compiled on a thread, with the entries `uses`, and the change takes
+/// place before the first use. Returns the results of the uses and the live objects of the thread at the end.
+fn run(name: &str, source: &str, uses: &[&str], change: bool) -> (Vec<String>, usize) {
+    let program = Arc::new(compile(name, source));
+    let entries: Vec<FnId> = uses.iter().map(|u| index(&program, u)).collect();
+    kachel_rt::closures::track(change);
+    let mut out = Vec::new();
+    let mut results = Vec::new();
+    {
+        let mut runtime = Runtime::new(&program, &mut out, Clock::Real).expect("a runtime");
+        if change {
+            let pending = Pending::start(Arc::clone(&program), entries, JitCache::default(), Box::new(|| {}));
+            let compiled = match pending.take().outcome {
+                Outcome::Compiled(compiled) => compiled,
+                other => panic!("the program compiles, got {}", outcome_name(&other)),
+            };
+            if let Err(error) = change_session(runtime.session(), compiled) {
+                panic!("the change is made: {error:?}");
+            }
+        }
+        for u in uses {
+            let value = runtime.session().call(ROOT_OWNER, index(&program, u), Vec::new()).expect("the use runs");
+            results.push(runtime.session().show(&value));
+        }
+        runtime.session().flush_output();
+    }
+    (results, kachel_rt::live_objects())
+}
+
+/// The uses give the same results after the change as on the interpreter alone, and no live object is left.
+fn same_after_change(name: &str, source: &str, uses: &[&str]) {
+    let (baseline, _) = run(name, source, uses, false);
+    let (changed, live) = run(name, source, uses, true);
+    assert_eq!(changed, baseline, "the uses after the change match the interpreter");
+    assert_eq!(live, 0, "no live object is left after the change");
+}
+
+#[test]
+fn a_state_with_a_closure_goes_on_after_the_change() {
+    same_after_change(
+        "change-state",
+        "fn make_adder(n: int)\n  fn(x) x + n end\nend\nlet adder = make_adder(40)\npub fn use_adder() int\n  adder(2)\nend\n",
+        &["use_adder"],
+    );
+}
+
+#[test]
+fn closures_in_an_array_and_a_record_go_on_after_the_change() {
+    same_after_change(
+        "change-array-record",
+        "let fs = [fn(x) x + 1 end, fn(x) x * 2 end]\nlet rec = {f = fn(x) x - 1 end, k = 5}\npub fn use_all() int\n  let g = fs[0]\n  g(1) + fs[1](2) + rec.f(10) + rec.k\nend\n",
+        &["use_all"],
+    );
+}
+
+#[test]
+fn closures_in_an_enum_payload_go_on_after_the_change() {
+    same_after_change(
+        "change-enum",
+        "enum Holder[a]\n  Wrap(a)\n  Nothing\nend\nlet h = Wrap(fn(x) x * 3 end)\npub fn use_holder() int\n  match h\n    Wrap(f) => f(5)\n    Nothing => 0\n  end\nend\n",
+        &["use_holder"],
+    );
+}
+
+#[test]
+fn a_closure_of_a_polymorphic_function_at_two_types_goes_on_after_the_change() {
+    same_after_change(
+        "change-poly",
+        "fn wrap(x)\n  fn() x end\nend\nlet w1 = wrap(7)\nlet w2 = wrap(\"s\")\npub fn use_wrap()\n  \"{w1()} {w2()}\"\nend\n",
+        &["use_wrap"],
+    );
+}
+
+#[test]
+fn a_refused_change_names_the_function_and_the_session_goes_on() {
+    let source = "fn make_adder(n: int)\n  fn(x) x + n end\nend\nlet adder = make_adder(40)\npub fn use_adder() int\n  adder(2)\nend\n";
+    let program = Arc::new(compile("change-refused", source));
+    let entries = vec![index(&program, "use_adder")];
+    kachel_rt::closures::track(true);
+    let mut out = Vec::new();
+    let mut runtime = Runtime::new(&program, &mut out, Clock::Real).expect("a runtime");
+    let mut compiled =
+        match Pending::start(Arc::clone(&program), entries, JitCache::default(), Box::new(|| {})).take().outcome {
+            Outcome::Compiled(compiled) => compiled,
+            other => panic!("the program compiles, got {}", outcome_name(&other)),
+        };
+    // Test-only: the table lacks the lambda of `make_adder`, so the live closure has no counterpart.
+    compiled.closure_table.retain(|e| !matches!(&e.key, EntryKey::Instance { lambda: true, .. }));
+    let refused = match change_session(runtime.session(), compiled) {
+        Err(ChangeError::Refused(unmatched)) => unmatched,
+        other => panic!("the change is refused, got {other:?}"),
+    };
+    assert_eq!(refused.function, "<lambda>", "the function of the closure is named: the lambda of make_adder");
+    assert!(refused.file.ends_with("main.kl"), "the file is named: {}", refused.file);
+    assert!(refused.line >= 1, "the line is named: {}", refused.line);
+    let value = runtime.session().call(ROOT_OWNER, index(&program, "use_adder"), Vec::new()).expect("the use runs");
+    assert_eq!(runtime.session().show(&value), "42", "the interpreter goes on");
+}
+
+#[test]
+fn a_second_compile_with_the_returned_cache_compiles_no_instance() {
+    let program = Arc::new(compile("change-second", SOURCE));
+    let entries = vec![index(&program, "make_adder")];
+    let first = Pending::start(Arc::clone(&program), entries.clone(), JitCache::default(), Box::new(|| {})).take();
+    let mut cache = first.cache;
+    let mono = monomorphize_all_lets(&program, &entries);
+    let again = Compiled::compile_session_with_table(&mono, &mut cache).expect("the program compiles again");
+    assert_eq!(again.compiled_instances(), 0, "the cache has every instance");
+}
+
+// Step 4 (#277, A4): the component instances and the closures of a change, with the interpreter as the reference.
+
+use kachel_ir::{element_or_region, owned_int, owned_record, owned_signal, ElementKind, ElementOrRegion, Program};
+use kachel_ui::{Facts, Node, Tree};
+
+/// Components that render components. `Inner` is used at two types, so two instances of it exist; `Other` is a third
+/// component, so that the instance numbers of the interpreter and of the compiled program collide.
+const NESTED_SOURCE: &str = "\
+let held = Inner { value = 1 }
+component Inner({value})
+  Text { text = \"{value}\" }
+end
+component Other({value})
+  Text { text = \"other {value}\" }
+end
+component Outer()
+  Column { gap = 4px,
+    Inner { value = 3 },
+    Inner { value = \"x\" },
+    Other { value = 3 },
+  }
+end
+pub fn get_held()
+  held
+end
+";
+
+/// The entries of a session of `NESTED_SOURCE`: the components, and the function that gives the held element.
+fn nested_entries(program: &Program) -> Vec<FnId> {
+    let mut entries: Vec<FnId> = program.components.iter().map(|c| c.function).collect();
+    entries.push(index(program, "get_held"));
+    entries
+}
+
+/// The kinds and texts of the nodes of a tree, one line each, indented by depth.
+fn tree_lines(node: &Node, facts: &Facts, depth: usize, out: &mut String) {
+    let text = facts
+        .prop(&node.ident, "text")
+        .map(|v| kachel_rt::value_ops::show(v.info().ty(), v.words()))
+        .unwrap_or_default();
+    out.push_str(&format!("{:indent$}{:?} {text}\n", "", node.data.kind, indent = depth * 2));
+    for child in &node.children {
+        tree_lines(child, facts, depth + 1, out);
+    }
+}
+
+/// The tree of the component `root`, as text.
+fn tree_of<'a>(runtime: &mut Runtime<'a>, program: &'a Program, root: &str) -> String {
+    let component = program.components.iter().find(|c| c.name == root).expect("the root component exists");
+    let mut tree = Tree::new(runtime, program);
+    tree.build_root(component, Vec::new());
+    let mut out = String::new();
+    let (node, facts) = tree.snapshot();
+    tree_lines(&node, &facts, 0, &mut out);
+    out
+}
+
+/// The tree of `Outer` (a root without props), built after the change to compiled code (or on the interpreter alone), and the live objects after it.
+fn nested_tree(change: bool) -> (String, usize) {
+    let program = Arc::new(compile("change-nested", NESTED_SOURCE));
+    kachel_rt::closures::track(change);
+    let mut out = Vec::new();
+    let text = {
+        let mut runtime = Runtime::new(&program, &mut out, Clock::Real).expect("a runtime");
+        if change {
+            let entries = nested_entries(&program);
+            let compiled = match Pending::start(Arc::clone(&program), entries, JitCache::default(), Box::new(|| {}))
+                .take()
+                .outcome
+            {
+                Outcome::Compiled(compiled) => compiled,
+                other => panic!("the program compiles, got {}", outcome_name(&other)),
+            };
+            if let Err(error) = change_session(runtime.session(), compiled) {
+                panic!("the change is made: {error:?}");
+            }
+        }
+        tree_of(&mut runtime, &program, "Outer")
+    };
+    (text, kachel_rt::live_objects())
+}
+
+#[test]
+fn a_component_that_renders_components_goes_on_after_the_change() {
+    let (baseline, _) = nested_tree(false);
+    assert!(baseline.contains("other 3") && baseline.contains("x"), "the interpreter renders the tree: {baseline}");
+    let (changed, live) = nested_tree(true);
+    assert_eq!(changed, baseline, "the tree after the change is the tree of the interpreter");
+    assert_eq!(live, 0, "no live object is left after the change");
+}
+
+#[test]
+fn an_element_made_before_the_change_is_called_after_it() {
+    let program = Arc::new(compile("change-held", NESTED_SOURCE));
+    kachel_rt::closures::track(true);
+    let mut out = Vec::new();
+    {
+        let mut runtime = Runtime::new(&program, &mut out, Clock::Real).expect("a runtime");
+        let entries = nested_entries(&program);
+        let compiled =
+            match Pending::start(Arc::clone(&program), entries, JitCache::default(), Box::new(|| {})).take().outcome {
+                Outcome::Compiled(compiled) => compiled,
+                other => panic!("the program compiles, got {}", outcome_name(&other)),
+            };
+        if let Err(error) = change_session(runtime.session(), compiled) {
+            panic!("the change is made: {error:?}");
+        }
+        // `held` was made by the interpreter, in the initializers, before the change.
+        let held = runtime.session().call(ROOT_OWNER, index(&program, "get_held"), Vec::new()).expect("get_held runs");
+        let ElementOrRegion::Element(element) = element_or_region(&held) else { panic!("held is an element") };
+        let ElementKind::ComponentInstance { function, instance } = element.kind else {
+            panic!("held is a use of a generic component, found {:?}", element.kind)
+        };
+        let cell = runtime.session().new_cell(owned_int(1));
+        let arg = owned_record(vec![(Arc::from("value"), owned_signal(cell))]);
+        let body = runtime
+            .session()
+            .call_component(ROOT_OWNER, function, Some(instance), vec![arg])
+            .expect("the held element's component runs after the change");
+        let ElementOrRegion::Element(body) = element_or_region(&body) else { panic!("the body is an element") };
+        assert!(matches!(body.kind, ElementKind::Text), "Inner renders a Text, found {:?}", body.kind);
+    }
+    assert_eq!(kachel_rt::live_objects(), 0, "no live object is left");
+}
+
+/// A top-level let that compiled code never reads has no words in the layout of the globals: the change releases its value,
+/// and this closure is the only thing that owns it (the closure is rewritten to the compiled code, then released).
+#[test]
+fn a_closure_held_only_by_a_global_that_compiled_code_drops_goes_on_after_the_change() {
+    same_after_change(
+        "change-dropped-global",
+        "fn make_adder(n: int)\n  fn(x) x + n end\nend\nlet adder = make_adder(40)\npub fn value() int\n  2\nend\n",
+        &["value"],
+    );
+}
+
+#[test]
+fn a_built_in_held_as_a_value_goes_on_after_the_change() {
+    same_after_change(
+        "change-builtin",
+        "let check = assert\npub fn use_check() int\n  check(true)\n  2\nend\n",
+        &["use_check"],
+    );
 }

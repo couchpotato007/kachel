@@ -814,3 +814,14 @@ mod reuse_tests {
         assert_eq!(live_objects(), start);
     }
 }
+
+/// Rewrites the code, function and instance words of the closure object `p` in place: the change of a running shell (ADR
+/// 0110, #277), for a closure whose environment has the layout the new words expect.
+///
+/// # Safety
+/// `p` must be a live closure object of this thread, and its environment must have the layout of the new code.
+pub unsafe fn closure_rewrite(p: u64, code: u64, func: u64, instance: u64) {
+    set_word(p, CLOSURE_CODE, code);
+    set_word(p, CLOSURE_FUNC, func);
+    set_word(p, CLOSURE_INSTANCE, instance);
+}

@@ -919,7 +919,7 @@ impl<'a> Runtime<'a> {
         program: &'a Program,
         clock: Clock,
         fakes: impl Into<ServiceFakes>,
-        make: impl FnOnce(SessionState) -> Box<dyn Evaluator + 'a>,
+        make: impl FnOnce(SessionState) -> Box<dyn Evaluator<'a> + 'a>,
     ) -> Result<Self, Panic> {
         Self::build(program, clock, fakes.into(), make)
     }
@@ -928,7 +928,7 @@ impl<'a> Runtime<'a> {
         program: &'a Program,
         clock: Clock,
         fakes: ServiceFakes,
-        make: impl FnOnce(SessionState) -> Box<dyn Evaluator + 'a>,
+        make: impl FnOnce(SessionState) -> Box<dyn Evaluator<'a> + 'a>,
     ) -> Result<Self, Panic> {
         let events = EventLoop::try_new().expect("the event loop starts");
         let mut sched = Sched::new(clock, events.handle());

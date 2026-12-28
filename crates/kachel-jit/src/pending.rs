@@ -81,7 +81,7 @@ pub struct Pending {
 /// What a `Pending` waits for: the thread, or a result that was known when it was made (the thread could not start).
 enum Work {
     Thread(JoinHandle<Carried<Finished>>),
-    Unstarted(Finished),
+    Unstarted(Box<Finished>),
 }
 
 /// Sets `done` when it is dropped, so that `ready` is true also when the thread unwinds before it set `done` itself.
@@ -130,9 +130,10 @@ pub(crate) fn spawn(
         Ok(handle) => Pending { work: Some(Work::Thread(handle)), cancel, done },
         Err(error) => {
             let text = format!("the compile of a running shell could not start its thread: {error}");
-            let finished = Finished { outcome: Outcome::Failed(internal_error(text)), cache: JitCache::default(), live: 0 };
+            let finished =
+                Finished { outcome: Outcome::Failed(internal_error(text)), cache: JitCache::default(), live: 0 };
             done.store(true, Ordering::Release);
-            Pending { work: Some(Work::Unstarted(finished)), cancel, done }
+            Pending { work: Some(Work::Unstarted(Box::new(finished))), cancel, done }
         }
     }
 }
@@ -148,14 +149,12 @@ fn compile_here(program: &Program, entries: &[FnId], cache: &mut JitCache) -> Ou
 }
 
 /// An internal error with the code E0026, as the JIT's own bugs are reported.
+pub(crate) fn internal_panic(message: String) -> Panic {
+    Panic { code: "E0026", message, file: String::new(), span: span_of("", 0..0), stack: Vec::new() }
+}
+
 fn internal_error(message: String) -> JitError {
-    JitError::Panic(Panic {
-        code: "E0026",
-        message,
-        file: String::new(),
-        span: span_of("", 0..0),
-        stack: Vec::new(),
-    })
+    JitError::Panic(internal_panic(message))
 }
 
 /// The error of a panic of the compile thread.
@@ -175,7 +174,9 @@ fn join(handle: JoinHandle<Carried<Finished>>) -> Finished {
             kachel_rt::take_over_live(finished.live);
             finished
         }
-        Err(payload) => Finished { outcome: Outcome::Failed(panic_error(payload)), cache: JitCache::default(), live: 0 },
+        Err(payload) => {
+            Finished { outcome: Outcome::Failed(panic_error(payload)), cache: JitCache::default(), live: 0 }
+        }
     }
 }
 
@@ -195,8 +196,18 @@ impl Pending {
     /// Only an unshared cache may be given: a cache of an earlier generation whose `Compiled` is still alive shares its `Rc`s
     /// with that program, and the thread would change counts that the starting thread reads. Dropping the `Compiled` first
     /// makes the cache unshared.
+    ///
+    /// A shared cache is refused at once (`Outcome::Failed`, E0026, in every build), and it comes back with the result.
     pub fn start(program: Arc<Program>, entries: Vec<FnId>, cache: JitCache, wake: Box<dyn Fn() + Send>) -> Pending {
-        debug_assert!(cache.is_unshared(), "a shared cache may not go to a compile on a thread");
+        if !cache.is_unshared() {
+            let text = "a shared cache may not go to a compile on a thread".to_string();
+            let finished = Finished { outcome: Outcome::Failed(internal_error(text)), cache, live: 0 };
+            return Pending {
+                work: Some(Work::Unstarted(Box::new(finished))),
+                cancel: Arc::new(AtomicBool::new(false)),
+                done: Arc::new(AtomicBool::new(true)),
+            };
+        }
         spawn(program, entries, cache, wake, Arc::new(AtomicBool::new(false)), crate::PROGRAM_STACK)
     }
 
@@ -214,7 +225,7 @@ impl Pending {
     pub fn take(mut self) -> Finished {
         match self.work.take() {
             Some(Work::Thread(handle)) => join(handle),
-            Some(Work::Unstarted(finished)) => finished,
+            Some(Work::Unstarted(finished)) => *finished,
             None => taken_twice(),
         }
     }
