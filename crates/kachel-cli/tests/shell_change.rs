@@ -7,16 +7,12 @@
 mod common;
 
 use std::fs;
-use std::io::{BufRead, BufReader, Write};
-use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
-use std::time::{Duration, Instant};
+use std::process::Command;
+use std::time::Duration;
 
+use common::live::{Live, CLOCK};
 use serde_json::{json, Value as Json};
-
-/// The clock of a run: five seconds of fake time, so the timer below fires fifty times.
-const CLOCK: &str = r#"{"start": "2026-12-19T10:00:00Z", "until": "2026-12-19T10:00:05Z"}"#;
 
 /// A headless shell with a state, a timer that ticks every 100 ms and a handler that prints each tick.
 const TICKER: &str = r#"import "kachel/shell"
@@ -245,152 +241,6 @@ pub fn main()
   shell.bar({output = "HEADLESS-1", anchor = Top, height = 30px}, Bar {})
 end
 "#;
-
-/// A headless shell on the inspector socket, as the hot reload tests run one, killed on drop. `change` is the value of
-/// `KACHEL_CHANGE_AT`, or None when it is unset.
-struct Live {
-    child: Child,
-    socket: PathBuf,
-    dir: PathBuf,
-}
-
-impl Live {
-    fn start(dir: &Path, program: &str, change: Option<&str>) -> Live {
-        fs::write(dir.join("main.kl"), program).expect("the program is written");
-        fs::write(dir.join("clock.json"), CLOCK).expect("the clock is written");
-        let socket = dir.join("s.sock");
-        let mut command = common::kachel();
-        command.current_dir(dir).env_remove("KACHEL_CHANGE_AT").env("KACHEL_CHANGE_LOG", "1");
-        if let Some(change) = change {
-            command.env("KACHEL_CHANGE_AT", change);
-        }
-        let child = command
-            .args(["run", "--headless", "--inspect-socket"])
-            .arg(&socket)
-            .args(["--fake", "time=clock.json", "."])
-            .stdout(Stdio::null())
-            .stderr(fs::File::create(dir.join("shell.err")).expect("the stderr file"))
-            .spawn()
-            .expect("the shell starts");
-        let mut live = Live { child, socket, dir: dir.to_path_buf() };
-        let deadline = Instant::now() + Duration::from_secs(30);
-        while rpc(&live.socket, "tree", json!({})).is_err() {
-            if let Ok(Some(status)) = live.child.try_wait() {
-                panic!("the shell exited before it answered ({status})");
-            }
-            assert!(Instant::now() < deadline, "the shell did not answer within 30 s");
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        live.dir = dir.to_path_buf();
-        live
-    }
-
-    /// The result of a request, retried for up to 20 s while the socket does not answer.
-    fn call(&self, method: &str, params: Json) -> Json {
-        let deadline = Instant::now() + Duration::from_secs(20);
-        loop {
-            match rpc(&self.socket, method, params.clone()) {
-                Ok(answer) => {
-                    assert!(answer.get("error").is_none(), "{method} failed: {answer}");
-                    return answer["result"].clone();
-                }
-                Err(e) => {
-                    assert!(Instant::now() < deadline, "{method} did not answer within 20 s: {e}");
-                    std::thread::sleep(Duration::from_millis(20));
-                }
-            }
-        }
-    }
-
-    /// Writes `program` in place, then waits for the reload and advances the clock past its debounce (as the hot reload
-    /// tests do). Returns the status of the reload.
-    fn reload_after(&self, program: &str) -> Json {
-        let before = self.call("reload.status", json!({}))["generation"].as_u64().expect("a generation");
-        fs::write(self.dir.join("main.kl"), program).expect("the edit is written");
-        self.wait_for(|| self.call("reload.status", json!({}))["pending"] == true, "the edit is seen");
-        self.call("clock.advance", json!({"by": 100}));
-        self.wait_for(
-            || self.call("reload.status", json!({}))["generation"].as_u64() != Some(before),
-            "the reload runs",
-        );
-        self.call("reload.status", json!({}))
-    }
-
-    fn wait_for(&self, condition: impl Fn() -> bool, what: &str) {
-        let deadline = Instant::now() + Duration::from_secs(10);
-        while !condition() {
-            assert!(Instant::now() < deadline, "{what} within 10 s");
-            std::thread::sleep(Duration::from_millis(20));
-        }
-    }
-
-    /// The texts of the `Text` nodes of the surfaces, in order.
-    fn texts(&self) -> Vec<String> {
-        let tree = self.call("tree", json!({}));
-        let mut texts = Vec::new();
-        for scene in tree["surfaces"].as_object().into_iter().flat_map(|s| s.values()) {
-            collect_texts(&scene["root"], &mut texts);
-        }
-        texts
-    }
-
-    fn state(&self, path: &str, name: &str) -> Json {
-        self.call("state.get", json!({"path": path}))["state"][name].clone()
-    }
-
-    fn stderr(&self) -> String {
-        fs::read_to_string(self.dir.join("shell.err")).unwrap_or_default()
-    }
-
-    /// The `change` of the `backend` answer: the state of the change to compiled code of the shell.
-    fn change(&self) -> String {
-        self.call("backend", json!({}))["change"].as_str().expect("the change is a text").to_string()
-    }
-
-    /// A click on the node `id` of the bar, as the inspector sends it (`click`).
-    fn click(&self, id: &str) {
-        self.call("click", json!({"surface": "bar-HEADLESS-1", "node": format!("#{id}")}));
-    }
-
-    /// A pointer step on the bar at `(x, y)` with `action` (`move`, `down` or `up`), as the inspector sends it (`pointer`).
-    fn pointer(&self, x: i64, y: i64, action: &str) {
-        self.call("pointer", json!({"surface": "bar-HEADLESS-1", "x": x, "y": y, "action": action}));
-    }
-
-    /// The names of the open surfaces that start with `prefix`, in the order of the tree.
-    fn surfaces_named(&self, prefix: &str) -> Vec<String> {
-        let tree = self.call("tree", json!({}));
-        let surfaces = tree["surfaces"].as_object().expect("the surfaces are an object");
-        surfaces.keys().filter(|name| name.starts_with(prefix)).cloned().collect()
-    }
-}
-
-impl Drop for Live {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-    }
-}
-
-fn collect_texts(node: &Json, out: &mut Vec<String>) {
-    if let Some(text) = node.pointer("/props/text").and_then(Json::as_str) {
-        out.push(text.to_string());
-    }
-    for child in node["children"].as_array().into_iter().flatten() {
-        collect_texts(child, out);
-    }
-}
-
-/// One request on the socket: the response, or the reason the socket did not answer.
-fn rpc(socket: &Path, method: &str, params: Json) -> Result<Json, String> {
-    let mut stream = UnixStream::connect(socket).map_err(|e| e.to_string())?;
-    stream.set_read_timeout(Some(Duration::from_secs(10))).map_err(|e| e.to_string())?;
-    let request = json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params});
-    writeln!(stream, "{request}").map_err(|e| e.to_string())?;
-    let mut line = String::new();
-    BufReader::new(&stream).read_line(&mut line).map_err(|e| e.to_string())?;
-    serde_json::from_str(&line).map_err(|e| e.to_string())
-}
 
 /// (d): a closure that a state holds goes on after the change to compiled code, and after a reload that follows the change:
 /// the state is kept, and the closure still runs (ADR 0110, "a reload AFTER the change must work").
@@ -697,4 +547,62 @@ fn an_animation_across_the_change_has_no_jump() {
     for (frame, (actual, wanted)) in got.iter().zip(&expected).enumerate() {
         assert!((actual - wanted).abs() < 0.001, "frame {frame}: {actual} is not the interpreter's {wanted}");
     }
+}
+
+/// (f): a process that is started before the change and exits after it is seen once: its exit is printed by its callback
+/// once, after the change (ADR 0110, #277, part C2). The process waits for a file that the test writes after the change.
+#[test]
+fn a_process_started_before_the_change_exits_after_it_and_its_exit_is_seen_once() {
+    let program = r#"import "kachel/shell"
+import "std/proc"
+
+pub fn main()
+  proc.spawn(["sh", "-c", "while [ ! -e go ]; do sleep 0.05; done; echo finished"], proc.defaults, fn(r)
+    match r
+      Ok(out) => print("exit {out.status}")
+      Err(e) => print("failed {e}")
+    end
+  end)
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 30px}, Text { text = "bar" })
+end
+"#;
+    let dir = scratch("process_exit", program);
+    let live = Live::start(&dir, program, Some("ask"));
+    assert_eq!(live.change(), "none", "before the ask the shell runs on the interpreter");
+    live.change_now();
+    assert!(!live.lines().iter().any(|l| l.starts_with("exit")), "the process has not exited at the change");
+    fs::write(dir.join("go"), "").expect("the file that lets the process end is written");
+    live.wait_for(|| live.lines().iter().any(|l| l.starts_with("exit")), "the exit is printed");
+    std::thread::sleep(Duration::from_millis(300));
+    let exits = live.lines().iter().filter(|l| l.starts_with("exit")).count();
+    assert_eq!(exits, 1, "the exit is seen once: {:?}", live.lines());
+}
+
+/// Asks for the change, waits until it is `failed`, and gives the answer of `backend`.
+fn ask_and_wait_failed(live: &Live) -> Json {
+    live.call("backend.change", json!({}));
+    live.wait_for(|| live.change() == "failed", "the change failed");
+    live.call("backend", json!({}))
+}
+
+/// (3): a compile that fails with a refused construct leaves the shell on the interpreter, and `backend` names the diagnostic
+/// of the failure: W0011 (ADR 0110, #277, part C2).
+#[test]
+fn a_refused_construct_fails_the_change_with_w0011_in_the_backend_answer() {
+    let dir = scratch("refused_backend", REFUSED);
+    let live = Live::start(&dir, REFUSED, Some("ask"));
+    let answer = ask_and_wait_failed(&live);
+    assert_eq!(answer["running"], "interpreter", "the shell stays on the interpreter: {answer}");
+    assert_eq!(answer["reason"]["code"], "W0011", "the reason is the refused construct: {answer}");
+}
+
+/// (3): a panic of the JIT in the compile leaves the shell on the interpreter, and `backend` names the diagnostic of the
+/// failure: E0026 (ADR 0110, #277, part C2).
+#[test]
+fn a_jit_panic_in_the_compile_fails_the_change_with_e0026_in_the_backend_answer() {
+    let dir = scratch("compile_panic_backend", TICKER);
+    let live = Live::start_with(&dir, TICKER, Some("ask"), &[("KACHEL_JIT_FAULT", "panic_compile")]);
+    let answer = ask_and_wait_failed(&live);
+    assert_eq!(answer["running"], "interpreter", "the shell stays on the interpreter: {answer}");
+    assert_eq!(answer["reason"]["code"], "E0026", "the reason is the panic of the compile: {answer}");
 }

@@ -285,7 +285,7 @@ fn run_command(args: RunArgs) -> ExitCode {
         let program = lower(&analysis);
         let main = program.main?;
         if backend == Backend::Both {
-            if !program.components.is_empty() {
+            if program.is_shell() {
                 return Some(run_shell_both(&run.project, &run.fake_args, &run.real, run.json));
             }
             if shell_flags {
@@ -298,11 +298,8 @@ fn run_command(args: RunArgs) -> ExitCode {
         // A shell runs until it is stopped, often by a signal: its output is written line by line, or `print` would be seen
         // late or never (#230). Any other program may print a lot: its output is buffered, and written when the program
         // waits for an event and at its end.
-        let mut out: Box<dyn Write> = if program.components.is_empty() {
-            Box::new(BufWriter::new(stdout.lock()))
-        } else {
-            Box::new(stdout.lock())
-        };
+        let mut out: Box<dyn Write> =
+            if !program.is_shell() { Box::new(BufWriter::new(stdout.lock())) } else { Box::new(stdout.lock()) };
         let end = if headless {
             run_shell(Arc::new(program), &mut out, &run, Render::here(Headless::default(), &render_settings()), backend)
         } else if display {
@@ -917,7 +914,7 @@ fn run_shell<B: SurfaceBackend>(
     let mut program = program;
     // The first generation of a default shell starts on the interpreter and changes to compiled code (ADR 0110).
     // A program without a shell runs as before (ADR 0110): it has no loop for the change to wait for.
-    let mut plan = if program.components.is_empty() { Plan::Regular } else { first_plan(run, engine) };
+    let mut plan = if !program.is_shell() { Plan::Regular } else { first_plan(run, engine) };
     let mut render = render;
     let mut carry = None;
     // The program of the generation before: it is freed after the first frame of the new one (#244).
@@ -1295,7 +1292,7 @@ fn run_generation_in<B: SurfaceBackend>(
         Backend::Jit if matches!(plan, Plan::Regular) => {
             let entries: Vec<FnId> = std::iter::once(main).chain(component_entries(program)).collect();
             // A default run keeps the layout of every initializer (ADR 0110, point 3): its cached code and kept closures need it.
-            let mono = if run.fallback && !program.components.is_empty() {
+            let mono = if run.fallback && program.is_shell() {
                 kachel_ir::monomorphize_all_lets(program, &entries)
             } else {
                 kachel_ir::monomorphize(program, &entries)

@@ -872,30 +872,10 @@ fn for_each_case(select: impl Fn(&Path) -> bool, check: impl Fn(&Path, &str) -> 
 
 /// The stepped cases that the third pass does not hold to a change, each with its reason. A stepped case is listed when its
 /// shell has fewer than two turns, so that the change at turn 2 never happens (the answer of `backend` is `none`), or when
-/// it ends before the change (the answer is `ended`). The entries below are a bug that is reported and not fixed: their
-/// shells answer `none` at once, because `first_plan` finds no component. Every other stepped case must answer `done`; a
-/// listed case that does change is a stale entry and fails.
-const CHANGE_EXEMPT: [(&str, &str); 19] = [
-    ("inspect/advance_needs_fake", "a bug, not a timing: the bar is an inline element of `main` (no `component`), so `first_plan` finds no shell and the first generation keeps the JIT (ADR 0110, point 7 wants a shell to change); a shell is not yet known before `main` runs"),
-    ("inspect/dbus_serve", "a bug, not a timing: the bar is an inline element of `main` (no `component`), so `first_plan` finds no shell and the first generation keeps the JIT (ADR 0110, point 7 wants a shell to change); a shell is not yet known before `main` runs"),
-    ("inspect/fs_write_in_prop", "a bug, not a timing: the bar is an inline element of `main` (no `component`), so `first_plan` finds no shell and the first generation keeps the JIT (ADR 0110, point 7 wants a shell to change); a shell is not yet known before `main` runs"),
-    ("inspect/icons_set_theme_binding", "a bug, not a timing: the bar is an inline element of `main` (no `component`), so `first_plan` finds no shell and the first generation keeps the JIT (ADR 0110, point 7 wants a shell to change); a shell is not yet known before `main` runs"),
-    ("inspect/media_idle", "a bug, not a timing: the bar is an inline element of `main` (no `component`), so `first_plan` finds no shell and the first generation keeps the JIT (ADR 0110, point 7 wants a shell to change); a shell is not yet known before `main` runs"),
-    ("inspect/media_position", "a bug, not a timing: the bar is an inline element of `main` (no `component`), so `first_plan` finds no shell and the first generation keeps the JIT (ADR 0110, point 7 wants a shell to change); a shell is not yet known before `main` runs"),
-    ("inspect/record_needs_fake", "a bug, not a timing: the bar is an inline element of `main` (no `component`), so `first_plan` finds no shell and the first generation keeps the JIT (ADR 0110, point 7 wants a shell to change); a shell is not yet known before `main` runs"),
-    ("run/media_players", "a bug, not a timing: the bar is an inline element of `main` (no `component`), so `first_plan` finds no shell and the first generation keeps the JIT (ADR 0110, point 7 wants a shell to change); a shell is not yet known before `main` runs"),
-    ("run/notifications_contents", "a bug, not a timing: the bar is an inline element of `main` (no `component`), so `first_plan` finds no shell and the first generation keeps the JIT (ADR 0110, point 7 wants a shell to change); a shell is not yet known before `main` runs"),
-    ("run/notifications_history", "a bug, not a timing: the bar is an inline element of `main` (no `component`), so `first_plan` finds no shell and the first generation keeps the JIT (ADR 0110, point 7 wants a shell to change); a shell is not yet known before `main` runs"),
-    ("run/notifications_keep", "a bug, not a timing: the bar is an inline element of `main` (no `component`), so `first_plan` finds no shell and the first generation keeps the JIT (ADR 0110, point 7 wants a shell to change); a shell is not yet known before `main` runs"),
-    ("run/notifications_limit", "a bug, not a timing: the bar is an inline element of `main` (no `component`), so `first_plan` finds no shell and the first generation keeps the JIT (ADR 0110, point 7 wants a shell to change); a shell is not yet known before `main` runs"),
-    ("run/notifications_many_actions", "a bug, not a timing: the bar is an inline element of `main` (no `component`), so `first_plan` finds no shell and the first generation keeps the JIT (ADR 0110, point 7 wants a shell to change); a shell is not yet known before `main` runs"),
-    ("run/notifications_rules", "a bug, not a timing: the bar is an inline element of `main` (no `component`), so `first_plan` finds no shell and the first generation keeps the JIT (ADR 0110, point 7 wants a shell to change); a shell is not yet known before `main` runs"),
-    ("run/notifications_time", "a bug, not a timing: the bar is an inline element of `main` (no `component`), so `first_plan` finds no shell and the first generation keeps the JIT (ADR 0110, point 7 wants a shell to change); a shell is not yet known before `main` runs"),
-    ("run/tray_clicks", "a bug, not a timing: the bar is an inline element of `main` (no `component`), so `first_plan` finds no shell and the first generation keeps the JIT (ADR 0110, point 7 wants a shell to change); a shell is not yet known before `main` runs"),
-    ("run/tray_items", "a bug, not a timing: the bar is an inline element of `main` (no `component`), so `first_plan` finds no shell and the first generation keeps the JIT (ADR 0110, point 7 wants a shell to change); a shell is not yet known before `main` runs"),
-    ("run/tray_menu", "a bug, not a timing: the bar is an inline element of `main` (no `component`), so `first_plan` finds no shell and the first generation keeps the JIT (ADR 0110, point 7 wants a shell to change); a shell is not yet known before `main` runs"),
-    ("run/tray_watcher", "a bug, not a timing: the bar is an inline element of `main` (no `component`), so `first_plan` finds no shell and the first generation keeps the JIT (ADR 0110, point 7 wants a shell to change); a shell is not yet known before `main` runs"),
-];
+/// it ends before the change (the answer is `ended`). The list is empty: a shell with an inline element counts as a shell
+/// (`Program::is_shell`, ADR 0110), so every stepped case must answer `done`. A listed case that does change is a stale
+/// entry and fails.
+const CHANGE_EXEMPT: [(&str, &str); 0] = [];
 
 /// The stepped cases of the last run of `golden_cases_with_a_change` whose shell changed (`backend` answered `done`).
 static CHANGED_CASES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);

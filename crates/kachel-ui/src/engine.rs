@@ -16,7 +16,8 @@ pub struct EngineState {
     pub change: &'static str,
     /// The instances that the change compiled, when it is `done`.
     pub instances: Option<usize>,
-    /// The diagnostic that explains a change that is `refused` (W0025) or `failed` (W0011), as JSON.
+    /// The diagnostic that explains a change that is `refused` (W0025) or `failed`: W0011 for a refused construct, E0026 for
+    /// a panic of the compile. It is JSON.
     pub reason: Option<Json>,
 }
 

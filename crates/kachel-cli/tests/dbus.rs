@@ -1991,3 +1991,127 @@ fn a_program_that_names_dbus_system_calls_and_reads_the_system_bus() {
         quit(&client, SERVICE, service);
     }
 }
+
+/// The served program of the change test (ADR 0110, #277, part C2): it owns `SERVED` and serves `Hello`, which answers 1, and
+/// its bar is an element of `main`, so the shell changes to compiled code.
+const OWNED: &str = r#"import "kachel/dbus"
+import "kachel/shell"
+
+fn hello(call: dbus.Call): Result[[dbus.Value], dbus.Error]
+  Ok([dbus.Int32(1)])
+end
+
+pub fn main()
+  dbus.own("org.example.Notes")
+  dbus.serve("/org/example/Notes", {name = "org.example.Notes", methods = [
+      {name = "Hello", takes = [], gives = [("edition", "i")], handle = hello}],
+    properties = [], signals = []})
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 40px}, Text { text = "bar" })
+end
+"#;
+
+/// The `Hello` of the served object of `OWNED`, as its answer.
+fn hello_of(client: &Connection) -> i32 {
+    let reply = ask(client, SERVED_PATH, SERVED_IFACE, "Hello", &()).expect("Hello is answered");
+    reply.body().deserialize::<i32>().expect("the answer is read")
+}
+
+/// Waits, for up to 10 s, until `name` has an owner on the bus of `client`.
+fn wait_for_owner(client: &Connection, name: &str) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while owner_of(client, name).is_none() {
+        assert!(Instant::now() < deadline, "{name} is owned within 10 s");
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// (a): the name that the shell owns and the object it serves are there before and after the change, and the name is never
+/// seen without an owner while the change runs (ADR 0110, #277, part C2). A watcher asks for the owner in a loop meanwhile.
+#[test]
+fn a_name_and_the_object_it_serves_are_kept_across_the_change() {
+    let bus = PrivateBus::start();
+    let client = bus_client(&bus.address);
+    let dir = scratch("owned_change", OWNED);
+    let live = common::live::Live::start_on_bus(&dir, OWNED, Some("ask"), &bus.address);
+    wait_for_owner(&client, SERVED);
+    assert_eq!(hello_of(&client), 1, "the object answers before the change");
+    let watcher = client.clone();
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let lost = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let (stop_w, lost_w) = (stop.clone(), lost.clone());
+    let polling = thread::spawn(move || {
+        while !stop_w.load(Ordering::Relaxed) {
+            if owner_of(&watcher, SERVED).is_none() {
+                lost_w.fetch_add(1, Ordering::Relaxed);
+            }
+            thread::sleep(Duration::from_millis(2));
+        }
+    });
+    live.change_now();
+    stop.store(true, Ordering::Relaxed);
+    polling.join().expect("the watcher ends");
+    assert_eq!(lost.load(Ordering::Relaxed), 0, "the name is never without an owner while the change runs");
+    assert!(owner_of(&client, SERVED).is_some(), "the name is still owned after the change");
+    assert_eq!(hello_of(&client), 1, "the object answers after the change");
+}
+
+/// The program of (b) (ADR 0110, #277, part C2): at its start it calls `Hold` on a name that the test owns, and its callback
+/// prints the answer. Its bar is an element of `main`.
+const HELD: &str = r#"import "kachel/dbus"
+import "kachel/shell"
+
+fn answered(r: Result[[dbus.Value], dbus.Error]): ()
+  match r
+    Ok(_) => print("answer ok")
+    Err(error) => print("answer failed {error.name}")
+  end
+end
+
+pub fn main()
+  dbus.call({bus = dbus.Session, service = "org.example.Held", path = "/org/example/Held",
+    interface = "org.example.Held"}, "Hold", [], fn(r) answered(r) end)
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 40px}, Text { text = "bar" })
+end
+"#;
+
+/// (b): a call that is open at the change, and answered after it, runs its callback exactly once, with the answer (ADR 0110,
+/// #277, part C2). The test owns the name, takes the call and keeps it unanswered until the change is done.
+#[test]
+fn an_open_call_answered_after_the_change_runs_its_callback_once() {
+    let bus = PrivateBus::start();
+    let server = zbus::block_on(async {
+        zbus::connection::Builder::address(bus.address.as_str()).build().await.expect("the service connects")
+    });
+    // The stream is made before the name is asked for (as `start_props` does): the call of the shell is kept for it.
+    let mut stream = MessageStream::from(&server);
+    zbus::block_on(server.call_method(
+        Some("org.freedesktop.DBus"),
+        "/org/freedesktop/DBus",
+        Some("org.freedesktop.DBus"),
+        "RequestName",
+        &("org.example.Held", 0u32),
+    ))
+    .expect("the name is requested");
+    let dir = scratch("open_call", HELD);
+    let live = common::live::Live::start_on_bus(&dir, HELD, Some("ask"), &bus.address);
+    // The shell calls `Hold` when it starts: the test takes the call and keeps it open.
+    let call = loop {
+        let message = zbus::block_on(poll_fn(|cx| Pin::new(&mut stream).poll_next(cx)))
+            .expect("the bus keeps the stream open")
+            .expect("the message is read");
+        if message.header().member().is_some_and(|member| member.as_str() == "Hold") {
+            break message;
+        }
+    };
+    live.change_now();
+    assert!(
+        !live.lines().iter().any(|l| l.starts_with("answer")),
+        "the call is open at the change: {:?}",
+        live.lines()
+    );
+    zbus::block_on(server.reply(&call.header(), &"held")).expect("the answer is sent");
+    live.wait_for(|| live.lines().iter().any(|l| l.starts_with("answer")), "the answer is printed");
+    thread::sleep(Duration::from_millis(300));
+    let answers: Vec<String> = live.lines().into_iter().filter(|l| l.starts_with("answer")).collect();
+    assert_eq!(answers, vec!["answer ok".to_string()], "the callback runs once, with the answer");
+}

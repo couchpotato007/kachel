@@ -42,6 +42,10 @@ impl WithBackend for std::process::Command {
     }
 }
 
+/// The inspector socket that a test holds on a headless shell (ADR 0110, #277).
+#[allow(dead_code)]
+pub mod live;
+
 /// The lavapipe ICD file of the devshell (`KACHEL_LAVAPIPE_ICD`): every `kachel` child of the suite draws on it, so that
 /// the GPU is the same on every machine (ADR 0037). It panics when the variable is missing: run the suite in the devshell.
 #[allow(dead_code)]

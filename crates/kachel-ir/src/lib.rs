@@ -40,6 +40,8 @@ mod lower_tests;
 #[cfg(test)]
 mod mono_tests;
 #[cfg(test)]
+mod shell_tests;
+#[cfg(test)]
 mod thread_tests;
 #[cfg(test)]
 mod verify_tests;
@@ -133,6 +135,34 @@ impl Program {
     /// The native read of the source that global `global` is, if it is one.
     pub fn source_of(&self, global: usize) -> Option<Native> {
         self.sources.iter().find(|(g, _)| *g == global).map(|(_, native)| *native)
+    }
+
+    /// Whether the program is a shell (ADR 0110): it has a component, or an element is built in a function that `main` or
+    /// an initializer reaches. Reached means statically: calls, function values, lambdas and interpreted calls are followed.
+    /// A plain script, with no element in the functions it reaches, is no shell.
+    pub fn is_shell(&self) -> bool {
+        if !self.components.is_empty() {
+            return true;
+        }
+        let mut seen = std::collections::BTreeSet::new();
+        let mut todo: Vec<FnId> = self.main.into_iter().chain(self.inits.iter().map(|(_, f)| *f)).collect();
+        while let Some(function) = todo.pop() {
+            if !seen.insert(function) {
+                continue;
+            }
+            let mut stack: Vec<&Expr> = vec![&self.functions[function].body];
+            while let Some(e) = stack.pop() {
+                match &e.kind {
+                    ExprKind::Element { .. } => return true,
+                    ExprKind::Function(callee)
+                    | ExprKind::Lambda { func: callee, .. }
+                    | ExprKind::InterpCall { function: callee, .. } => todo.push(*callee),
+                    _ => {}
+                }
+                stack.extend(mono::children(e));
+            }
+        }
+        false
     }
 }
 
