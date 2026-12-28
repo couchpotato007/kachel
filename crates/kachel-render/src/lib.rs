@@ -351,15 +351,18 @@ pub fn typeface(fs: &mut FontSystem, face: Option<&kachel_font::Face>, weight: u
     Some(TextFace { family, weight: face.weight_for(weight), id })
 }
 
-/// Forgets the faces that were read from project files: a new generation of the program reads them again, as they may
-/// have changed (M7-13). The faces get new ids, so the texts that were shaped in the old ones are not used again.
+/// Forgets the faces of project files that changed or are gone: a new generation of the program reads them again (M7-13).
+/// Such a face gets a new id, so the texts that were shaped in the old one are not used again. An unchanged face and a
+/// system face (mapped) keep their id: the font system never drops the font of an id it has drawn with, so a new id per
+/// reload would keep the file in memory once more each time (ADR 0110, "Reloads (#282)").
 pub fn forget_typefaces(fs: &mut FontSystem) {
-    let files: Vec<fontdb::ID> = fs
-        .db()
-        .faces()
-        .filter(|info| info.families.iter().any(|(name, _)| name.starts_with(FILE_FAMILY)))
-        .map(|info| info.id)
-        .collect();
+    let changed = |info: &fontdb::FaceInfo| {
+        let file = info.families.iter().find_map(|(name, _)| name.strip_prefix(FILE_FAMILY));
+        let (Some(file), fontdb::Source::Binary(read)) = (file, &info.source) else { return false };
+        let path = file.rsplit_once('#').map_or(file, |(path, _)| path);
+        !std::fs::read(path).is_ok_and(|now| now == (**read).as_ref())
+    };
+    let files: Vec<fontdb::ID> = fs.db().faces().filter(|info| changed(info)).map(|info| info.id).collect();
     for id in files {
         fs.db_mut().remove_face(id);
     }

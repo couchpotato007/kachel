@@ -1043,13 +1043,23 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
                     .unwrap_or_else(|| json!([]))
             },
         );
+        // The change and the instances of the engine, as `backend` answers them (#282, point 4): after a reload, `compiled` is the
+        // number of the compile that is done, null while a compile runs. The first generation is no reload: its compile is not
+        // counted here.
+        let engine = self.engine.backend_json();
+        let compiled = if self.reload.generation > 1 && engine["change"] == "done" {
+            engine["instances"].clone()
+        } else {
+            json!(self.reload.compiled)
+        };
         json!({
             "generation": self.reload.generation,
             "pending": self.reload.pending.get(),
             "ok": self.reload.failed.is_none(),
             "diagnostics": diagnostics,
             "ms": self.reload.ms,
-            "compiled": self.reload.compiled,
+            "compiled": compiled,
+            "change": engine["change"],
         })
     }
 

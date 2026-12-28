@@ -959,6 +959,7 @@ fn run_shell<B: SurfaceBackend>(
                 panics.extend(done);
                 refused += count;
                 replaced = Some(std::mem::replace(&mut program, next));
+                plan = reload_plan(&program, &next_carry, run, engine);
                 render = next_render;
                 carry = Some(*next_carry);
                 fakes = *next_fakes;
@@ -1018,6 +1019,17 @@ fn first_plan(run: &ShellRun, engine: Backend) -> Plan {
         },
         Err(_) => Plan::Change(ChangeAt::Ready),
     }
+}
+
+/// The plan of a reload (ADR 0110, #282, point 2): a default shell starts the new generation on the interpreter and changes in
+/// place, as the first generation does. A state that the reload keeps and that reaches a closure takes today's way instead,
+/// with the JIT from the start: the interpreter cannot adopt such a state (ADR 0053, point 8), so the state would be lost.
+fn reload_plan(program: &Program, carry: &Carry, run: &ShellRun, engine: Backend) -> Plan {
+    let keeps_closure = carry.states.iter().any(|state| kachel_ir::reach(state.value.info().ty()).closure);
+    if keeps_closure || !program.is_shell() {
+        return Plan::Regular;
+    }
+    first_plan(run, engine)
 }
 
 /// The stderr line of a change that was applied, printed only when `KACHEL_CHANGE_LOG` is set (a test signal).

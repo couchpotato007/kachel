@@ -1240,18 +1240,35 @@ mod face_tests {
         assert_eq!(fs.db().faces().count(), bundled_faces + 2, "only the face that was chosen (the bold one) is read");
     }
 
-    /// A new generation reads the project's faces again: after `forget_typefaces` the same face has a new id, so the
-    /// texts shaped in the old one are not used again, and the bundled faces stay (M7-13).
+    /// A new generation reads a project's face again when its file changed: the face has a new id, so the texts shaped in
+    /// the old one are not used again, and the bundled faces stay (M7-13).
     #[test]
-    fn a_new_generation_reads_the_project_faces_again() {
+    fn a_new_generation_reads_a_changed_project_face_again() {
         let mut fs = font_system();
         let bundled_faces = fs.db().faces().count();
-        let first = typeface(&mut fs, Some(&mono(400)), 400).expect("the face is read");
+        let face = copy("changed", |_| {});
+        let first = typeface(&mut fs, Some(&face), 400).expect("the face is read");
+        copy("changed", |bytes| bytes.push(0));
         forget_typefaces(&mut fs);
-        assert_eq!(fs.db().faces().count(), bundled_faces, "the project's faces are gone, the bundled ones stay");
-        let second = typeface(&mut fs, Some(&mono(400)), 400).expect("the face is read again");
+        assert_eq!(fs.db().faces().count(), bundled_faces, "the changed face is gone, the bundled ones stay");
+        let second = typeface(&mut fs, Some(&face), 400).expect("the face is read again");
         assert_ne!(first.id, second.id, "a face read again has a new id");
         assert_eq!(first.family, second.family);
+        std::fs::remove_file(&face.path).expect("the copy is removed");
+        forget_typefaces(&mut fs);
+        assert_eq!(fs.db().faces().count(), bundled_faces, "a face whose file is gone is forgotten");
+    }
+
+    /// A project's face whose file did not change keeps its id over generations: the font system never drops the font of an
+    /// id, so a new id per reload would keep the file once more in memory each time (ADR 0110, "Reloads (#282)").
+    #[test]
+    fn an_unchanged_project_face_is_the_same_over_generations() {
+        let mut fs = font_system();
+        let first = typeface(&mut fs, Some(&mono(400)), 400).expect("the face is read");
+        for _ in 0..3 {
+            forget_typefaces(&mut fs);
+            assert_eq!(typeface(&mut fs, Some(&mono(400)), 400).expect("the face is there").id, first.id);
+        }
     }
 
     /// A face whose file cannot be read is not used: the text is drawn in the bundled font.

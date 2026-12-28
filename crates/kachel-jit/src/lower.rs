@@ -232,7 +232,6 @@ pub(crate) fn compile(
     cache: &mut JitCache,
     session: bool,
     want_clif: bool,
-    table: bool,
 ) -> Result<Product, JitError> {
     // The layouts of the enums are read from the installed declarations (`leaves`), so they are installed first.
     kachel_ir::install_enum_defs(&mono.enums);
@@ -285,7 +284,7 @@ pub(crate) fn compile(
     *cache.tables.borrow_mut() = std::mem::take(&mut unit.tables);
     let (inits, shims, instance_shims, compiled) = outcome?;
     let closures = unit.closure_ids.iter().map(|id| unit.module.get_finalized_function(*id) as usize).collect();
-    let closure_table = if table { closure_table(&unit, mono, &keys) } else { Vec::new() };
+    let closure_table = closure_table(&unit, mono, &keys);
     if std::env::var_os(CROSS_CHECK).is_some() {
         if let Err(e) = cross_check(mono, &roots, &globals, session) {
             kachel_ir::logged_eprintln!("warning[W0012]: the aarch64 cross check failed: {e}");

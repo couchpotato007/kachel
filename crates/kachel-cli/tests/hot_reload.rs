@@ -1039,6 +1039,39 @@ fn a_closure_in_state_is_carried_on_the_jit_only(backend: &str) {
     assert_eq!(shell.texts(), vec![expected.to_string()], "the state of the old generation is kept on the JIT only");
 }
 
+/// A closure that a state holds, made by compiled code on the default shell (which changes to the JIT at its start), survives a
+/// reload that the state keeps: the closure after the reload is the OLD one, and the answer of `backend` is the JIT. The
+/// reload takes today's way, as the interpreter cannot adopt a state with a closure (ADR 0053, point 8; ADR 0110, #282 point 2).
+#[test]
+fn a_closure_made_by_compiled_code_is_kept_across_a_reload_of_the_default_shell() {
+    let dir = scratch("default_closure", "default");
+    let shell = Shell::start(&dir, &closure_bar("old"), "default");
+    shell.wait_for(|| shell.backend_change() == "done", "the shell changed to compiled code");
+    assert_eq!(shell.texts(), vec!["old".to_string()], "the closure is the initializer");
+    shell.reload_after(&closure_bar("new"));
+    assert_eq!(shell.texts(), vec!["old".to_string()], "the closure of the old generation is kept");
+    assert_eq!(shell.call("backend", json!({}))["running"], "jit", "the reload is on the JIT");
+}
+
+/// The status of a reload of a default shell (ADR 0031, ADR 0110 "Reloads (#282)", point 4): `change` is the state of `backend`,
+/// `ms` is set once the new generation has drawn its first frame, and `compiled` is the count of the change that the reload made.
+#[test]
+fn reload_status_gives_the_change_and_the_time_of_the_first_frame() {
+    let dir = scratch("status_change", "default");
+    let shell = Shell::start(&dir, &text_bar("one"), "default");
+    shell.wait_for(|| shell.backend_change() == "done", "the first change is applied");
+    shell.reload_after(&text_bar("two"));
+    shell.wait_for(|| shell.status()["ms"].is_u64(), "the time of the reload is set at the first frame");
+    shell.wait_for(|| shell.backend_change() == "done", "the change of the reload is applied");
+    let status = shell.status();
+    assert_eq!(status["change"], "done", "reload.status gives the change of the generation: {status}");
+    assert_eq!(
+        status["compiled"],
+        shell.call("backend", json!({}))["instances"],
+        "the count is the change's: {status}"
+    );
+}
+
 /// A closure in state still runs after a reload that changes only the text elsewhere, on both backends (ADR 0053, point 7).
 fn a_closure_in_state_runs_after_an_edit_elsewhere(backend: &str) {
     let dir = scratch("closure_elsewhere", backend);
@@ -1156,6 +1189,17 @@ fn a_reload_of_one_file_of_the_example_bar_is_fast(backend: &str) {
 /// The JIT keeps its compiled code across reloads (ADR 0053, point 5): `reload.status` gives the instances the reload
 /// compiled. An edit that changes no instance compiles none, and a one-line edit of the sample bar compiles a few. On the
 /// interpreter there is no compilation, so `compiled` stays null. The counts are printed (run with `--nocapture`).
+/// The status after a reload. A `change` shell (ADR 0110, #282) compiles in the background after its reload: its count is
+/// read once the change is applied.
+fn reloaded_status(shell: &Shell, backend: &str) -> Json {
+    let status = shell.reload();
+    if backend == "change" {
+        shell.wait_for(|| shell.backend_change() == "done", "the change of the reload is applied");
+        return shell.status();
+    }
+    status
+}
+
 fn a_reload_compiles_only_what_the_edit_changes(backend: &str) {
     let dir = scratch("compiled", backend);
     fs::write(dir.join("bar.kl"), EXAMPLE_BAR).expect("bar.kl is written");
@@ -1168,7 +1212,7 @@ fn a_reload_compiles_only_what_the_edit_changes(backend: &str) {
     assert_eq!(shell.status()["compiled"], Json::Null, "no reload has run yet");
     // A comment after the code changes no instance.
     fs::write(dir.join("bar.kl"), format!("{EXAMPLE_BAR}-- an edit\n")).expect("the edit is written");
-    let status = shell.reload();
+    let status = reloaded_status(&shell, backend);
     if backend == "interp" {
         assert_eq!(status["compiled"], Json::Null, "the interpreter compiles nothing: {status}");
         return;
@@ -1178,7 +1222,7 @@ fn a_reload_compiles_only_what_the_edit_changes(backend: &str) {
     assert_eq!(unchanged, 0, "no instance changed: {status}");
     let edited = EXAMPLE_BAR.replace("\"%H:%M\"", "\"%H:%M:%S\"");
     fs::write(dir.join("bar.kl"), edited).expect("the edit is written");
-    let status = shell.reload();
+    let status = reloaded_status(&shell, backend);
     let small = status["compiled"].as_u64().unwrap_or_else(|| panic!("the reload has a count: {status}"));
     println!("reload of examples/bar/bar.kl after a one-line edit on jit: {small} instances compiled");
     // The first compilation of the bar compiled 45 instances at the time of 71-C, and the sample bar grows with the M5 demos;
@@ -1322,6 +1366,8 @@ fn a_reload_from_the_jit_to_the_interpreter_keeps_the_state() {
 
     assert_eq!(shell.texts(), vec!["counter".to_string(), "two".to_string()], "the edit is shown");
     assert_eq!(shell.state("Bar/Counter", "count"), json!(2), "the state is kept across the switch to the interpreter");
+    // The change to the JIT is asked for in the background (ADR 0110, #282): its refusal, W0011, is printed when it fails.
+    shell.wait_for(|| shell.backend_change() == "failed", "the change of the refused generation fails");
     assert_eq!(shell.w0011_count(), 1, "the interpreter runs the refused generation");
 }
 

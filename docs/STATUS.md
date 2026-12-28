@@ -301,7 +301,11 @@ prototype #281 says that the change in place is not possible, #277 and #282 wait
 #281: the prototype says yes, a running shell can change to compiled code in place (ADR 0110, "Answer of the prototype"). Next: #277.
 #277 (M14-03) is built: a shell without `--backend` starts on the interpreter and changes to compiled code in place while it runs
 (ADR 0110, "Built (#277)"). In the nested niri, on the release builds, `examples/bar` shows its first frame after a median of 475 ms
-(the JIT alone: 1336 ms, m13: 1377 ms) and the change after 1992 ms; a reload still takes the old way until #282. Next: #282.
+(the JIT alone: 1336 ms, m13: 1377 ms) and the change after 1992 ms.
+#282 (parts A and B) is built: a reload of a default shell starts on the interpreter and changes in place, except when a kept
+state reaches a closure (ADR 0110, "Reloads (#282)"). The refused change after a reload is fixed (the cached code's closures were
+missing from the table). On release builds, `examples/bar` shows the first frame of a reload after a median of 114 to 135 ms (the
+JIT reload before: 229 to 296 ms) and the change after 222 to 318 ms; the goal of 100 ms is not met. Next: #283.
 
 ## M1 and M2 done
 M2 "First bar" (spec issue #16, tickets #17–#32) is done and merged into `main` (PR #33, integration branch `m2-first-bar`;

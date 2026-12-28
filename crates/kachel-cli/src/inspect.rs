@@ -251,6 +251,7 @@ fn show(method: &str, result: &Json, out: Option<&Path>) -> Result<String, Failu
         },
         "clipboard.set" => "set\n".to_string(),
         "backend" | "backend.change" => backend_text(result),
+        "reload" | "reload.status" => reload_text(result),
         "fake.log" => result.as_array().into_iter().flatten().map(|action| format!("{action}\n")).collect(),
         // One line per entry: `out` or `err`, then the text (#122). `--json` also gives `seq`, `time` and `next`.
         "logs" => result["entries"]
@@ -263,6 +264,28 @@ fn show(method: &str, result: &Json, out: Option<&Path>) -> Result<String, Failu
             .collect(),
         _ => format!("{result}\n"),
     })
+}
+
+/// The text of `reload.status` (ADR 0031, #282, point 4): the generation, the state of the change, the instances it compiled
+/// (`-` while none is known) and the time of the reload.
+fn reload_text(result: &Json) -> String {
+    let compiled = match &result["compiled"] {
+        Json::Null => "-".to_string(),
+        value => value.to_string(),
+    };
+    let mut line = format!(
+        "generation {}, change {}, compiled {compiled}",
+        result["generation"],
+        result["change"].as_str().unwrap_or("none")
+    );
+    if let Some(ms) = result["ms"].as_u64() {
+        line.push_str(&format!(", {ms} ms"));
+    }
+    if result["pending"] == true {
+        line.push_str(", changes wait");
+    }
+    line.push('\n');
+    line
 }
 
 /// The text of `backend` (ADR 0110): the engine the code runs on, the state of the change, the instances it compiled, and the

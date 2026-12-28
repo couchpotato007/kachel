@@ -63,7 +63,7 @@ pub struct ClifFunction {
 /// initializers and the functions they reach) and returns each compiled Kachel function, in the order the JIT compiles
 /// them. The shims are not included. Nothing runs.
 pub fn dump_clif(mono: &MonoProgram) -> Result<Vec<ClifFunction>, JitError> {
-    let product = lower::compile(mono, &mut JitCache::default(), false, true, false)?;
+    let product = lower::compile(mono, &mut JitCache::default(), false, true)?;
     Ok(product.clif.into_iter().map(|(name, clif)| ClifFunction { name, clif }).collect())
 }
 
@@ -225,6 +225,8 @@ pub struct JitCache {
     pub(crate) globals: Vec<usize>,
     /// The units the cache's compilations made (weak): a unit lives while the cache entries, a `Compiled` or a pin hold it.
     units: Rc<RefCell<Vec<Weak<CodeUnit>>>>,
+    /// The closure entries of the code the cache keeps, with the unit that owns each (ADR 0110, #282, point 1).
+    closures: Vec<(Weak<CodeUnit>, ClosureEntry)>,
 }
 
 impl JitCache {
@@ -291,7 +293,8 @@ impl Compiled {
         session: bool,
         table: bool,
     ) -> Result<Compiled, JitError> {
-        let product = lower::compile(mono, cache, session, false, table)?;
+        let product = lower::compile(mono, cache, session, false)?;
+        let fresh = product.closure_table;
         // An interpreter call site is in the unit, or in a unit it calls (ADR 0050).
         let interp = product.interp || product.deps.iter().any(|dep| dep.interp);
         let unit = Arc::new(CodeUnit::new(
@@ -304,6 +307,17 @@ impl Compiled {
         for (key, addr, signature, borrowed) in product.compiled {
             cache.code.insert(key, CachedFn { addr, signature, unit: Arc::clone(&unit), borrowed });
         }
+        // The closure entries of the code the cache keeps (ADR 0110, #282, point 1): a compile whose code comes from the cache
+        // still lists the closures of that code. An entry lives with its unit, and a new entry replaces the old one of its key.
+        let live: std::collections::HashSet<*const CodeUnit> =
+            cache.code.values().map(|c| Arc::as_ptr(&c.unit)).collect();
+        cache.closures.retain(|(owner, entry)| {
+            owner.upgrade().is_some_and(|u| live.contains(&Arc::as_ptr(&u)))
+                && !fresh.iter().any(|f| f.key == entry.key)
+        });
+        let owner = Arc::downgrade(&unit);
+        cache.closures.extend(fresh.into_iter().map(|entry| (owner.clone(), entry)));
+        let closure_table = if table { cache.closures.iter().map(|(_, e)| e.clone()).collect() } else { Vec::new() };
         {
             let mut units = cache.units.borrow_mut();
             units.retain(|weak| weak.strong_count() > 0);
@@ -315,7 +329,7 @@ impl Compiled {
             .filter_map(|&i| mono.instances.get(i).map(|m| (m.function, m.type_args.clone(), i)))
             .collect();
         Ok(Compiled {
-            closure_table: product.closure_table,
+            closure_table,
             component_keys,
             counted_globals: product.globals.counted,
             _unit: unit,
@@ -897,9 +911,9 @@ mod tests {
         let main = block(vec![Stmt::Expr(print(call(1, Ty::Int, vec![int(1)])))], None);
         let functions = vec![function("main", 0, Ty::Unit, main), function("big", 1, Ty::Int, add)];
         let mono = mono_of(&program(functions, 0));
-        let quiet = lower::compile(&mono, &mut JitCache::default(), false, false, false).expect("the program compiles");
+        let quiet = lower::compile(&mono, &mut JitCache::default(), false, false).expect("the program compiles");
         assert!(quiet.clif.is_empty(), "no CLIF text without a request: {:?}", quiet.clif);
-        let asked = lower::compile(&mono, &mut JitCache::default(), false, true, false).expect("the program compiles");
+        let asked = lower::compile(&mono, &mut JitCache::default(), false, true).expect("the program compiles");
         assert_eq!(asked.clif.len(), 2, "one text per compiled function when asked");
     }
 
