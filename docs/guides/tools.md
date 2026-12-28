@@ -29,6 +29,16 @@ W0018 on stderr once per name. A file in `fonts/` that is not a font is `warning
 fonts") is found only on the machine that runs `check`: the same program on another machine may give W0018 for it. A
 font file that changes is a reload when the program uses `font`, and `--no-reload` turns it off (`styles.md` "Fonts").
 
+## Backends (`kachel run --backend`)
+
+Without `--backend`, a shell starts on the interpreter, so its first frame does not wait for the compiler. Another thread
+compiles the program, and the running shell changes to the compiled code between two handlers; no state is lost (ADR 0110). A
+program without a surface runs on the JIT from the start. `--backend=interp` and `--backend=jit` keep one backend from the
+first frame on: use them for measurements. A shell that cannot change stays on the interpreter and warns (W0011, W0025, E0026).
+
+`kachel inspect backend` shows which backend runs and how far the change is. `KACHEL_CHANGE_AT` holds the moment in a test:
+`turn:N` changes at turn N of the event loop, `ask` when `kachel inspect backend.change` asks, `never` not at all.
+
 ## Hot reload
 
 A shell reloads when its project changes (SPEC 10.6, ADR 0034). From its first surface on, `kachel run` watches the

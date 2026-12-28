@@ -1,6 +1,6 @@
 # Status
 
-Last update: 2026-12-27
+Last update: 2026-12-28
 
 ## Where we are
 M1 to M6 are done and merged into `main` (M6 "Look and motion", #130, PR #148). The test overhaul (#150, tickets
@@ -299,6 +299,9 @@ prototype #281 says that the change in place is not possible, #277 and #282 wait
 #280 (M14-01) is built: a theme is listed instead of probed, a base without the theme costs 4 calls, and the time to the first frame of
 `examples/bar` in the nested niri went from a median of 3099 ms to 539 ms (ADR 0106, "Built (#280)"; the server and the dev profile only).
 #281: the prototype says yes, a running shell can change to compiled code in place (ADR 0110, "Answer of the prototype"). Next: #277.
+#277 (M14-03) is built: a shell without `--backend` starts on the interpreter and changes to compiled code in place while it runs
+(ADR 0110, "Built (#277)"). In the nested niri, on the release builds, `examples/bar` shows its first frame after a median of 475 ms
+(the JIT alone: 1336 ms, m13: 1377 ms) and the change after 1992 ms; a reload still takes the old way until #282. Next: #282.
 
 ## M1 and M2 done
 M2 "First bar" (spec issue #16, tickets #17–#32) is done and merged into `main` (PR #33, integration branch `m2-first-bar`;

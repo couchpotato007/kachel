@@ -82,3 +82,84 @@ Not tested by the prototype: a reload into compiled code after the change, `fs.w
 7. **Which runs change:** a shell started without `--backend`. A program without a shell keeps the JIT. A reload keeps today's way until #282.
 8. **A reload during the compilation** cancels it: the thread looks at a flag between two functions, and its result is dropped.
 9. **Tests hold the moment** with a switch of the environment: the change at a given turn, or when the inspector asks for it.
+
+## Built (#277)
+- **What is a shell.** `Program::is_shell` (`kachel-ir`): a program with a component, or with an element built in a function that
+  `main` or an initializer reaches (calls, function values, lambdas and interpreted calls are followed). A plain script is no shell.
+  Tests: `shell_tests.rs`.
+- **The compile** runs on its own thread (`kachel-jit`, `pending.rs`) with the shared `Arc<Program>`, and hands its result over by
+  ending. It runs at nice 10 (`the_compile_thread_runs_at_nice_10`). A reload cancels it between two functions and drops the result
+  (`a_reload_during_the_compile_goes_on_without_error`). Point 5 holds: a new generation never gets an old result.
+- **The change** (`kachel-cli`, `first_plan` and `set_change`): only the first generation of a shell without `--backend` changes. A
+  reload keeps today's way until #282, as point 7 says. Every live closure, global and component instance is matched first; one
+  without a counterpart leaves the generation on the interpreter (point 4).
+- **`KACHEL_CHANGE_AT`** (tests and agents): unset, or a value that is no moment (`turn:0`), changes as soon as the compile is ready;
+  `turn:N` (N at least 1) changes at the start of iteration N and waits for the compile there; `ask` changes only when
+  `backend.change` asks; `never` runs no compile (the switch of the comparisons).
+- **`KACHEL_CHANGE_LOG=1`** prints `kachel: the shell changed to compiled code` on stderr when the change is applied. It is a test
+  signal, not a diagnostic.
+- **Inspector.** `backend` answers `running` (`interpreter` or `jit`), `change` (`none`, `compiling`, `done`, `refused`, `failed`),
+  `instances` and `reason`; `backend.change` asks for the change (`kachel inspect backend.change`). Tests: `inspect.rs` and the
+  golden cases `tests/golden/inspect/backend_change` and `backend_refused`.
+- **W0025** (registry): a change that the check refused. The shell stays on the interpreter, no state is lost, and the warning names
+  the value, its function and its place. Test: `a_change_the_check_refuses_warns_w0025_and_the_shell_goes_on`.
+- **W0011** in a shell: a construct the JIT refuses keeps the shell on the interpreter, and `backend` answers `failed` with the
+  warning (`a_refused_construct_warns_once_and_the_shell_goes_on`, `a_refused_construct_fails_the_change_with_w0011_in_the_backend_answer`).
+- **E0026**: a panic of the compile thread, or a compile that cannot start, leaves the shell on the interpreter and answers `failed`
+  (`a_jit_panic_in_the_compile_is_e0026_and_the_shell_goes_on`; `kachel-jit` `change_tests.rs`: `a_panic_of_the_thread_is_an_error_result`,
+  `a_thread_that_cannot_start_gives_an_error_result_at_once`).
+- **Golden pass.** Every stepped golden case runs a third time with `KACHEL_CHANGE_AT=turn:2` and must answer `done`. `CHANGE_EXEMPT`
+  is empty (the 19 cases of the first part are fixed in part C2). Test: `golden.rs`.
+- **Shell tests across the change:** `shell_change.rs` (the default shell changes in a long run, a reload after the change keeps the
+  state, timers, subscriptions, a held drag and an animation go on).
+
+## Measured in #277
+Release builds (`cargo build --release -p kachel-cli`, same profile and flags): `kachel-m13` is ecdf6004 (main, end of M13, built
+from a detached worktree), `kachel-m14-277` is this branch at c400da6b. Nested niri (`scripts/nested-niri.sh`), `examples/bar` of this
+branch for both binaries, the devshell's `XDG_DATA_DIRS`, an empty `XDG_STATE_HOME` per run, no `KACHEL_ICON_DIRS`, runs alternating.
+The server has no GPU: the rendering is lavapipe, and the window is winit under software EGL. Raw files and the scripts:
+`.agent-notes/measured-277/`. No build ran during the measurements.
+
+1. **Time to the first frame** (ms, `KACHEL_FRAME_LOG` first line, 10 runs each):
+
+   | build | median | range |
+   |---|---|---|
+   | m13 default (JIT) | 1377 | 1226 to 1611 |
+   | m14 default | 475 | 392 to 962 |
+   | m14 `--backend=interp` | 394 | 325 to 464 |
+   | m14 `--backend=jit` | 1336 | 1238 to 1582 |
+
+   The compile that runs beside the start costs 81 ms in the median (m14 default against interp). The JIT costs 942 ms (jit against interp).
+
+2. **Time to the applied change** (m14 default, 10 runs, `KACHEL_CHANGE_LOG=1`): the first frame at 634 ms (497 to 779), the change at
+   1992 ms (1750 to 2487), both from the start of the process.
+
+3. **Memory at rest** (kB, 5 runs each; VmRSS, RssAnon and VmHWM read 15 s after the change for m14 default and after the first frame
+   for m13 and interp; CPU in the 30 s after that):
+
+   | build | VmRSS | RssAnon | VmHWM | CPU in 30 s |
+   |---|---|---|---|---|
+   | m13 default | 139840 (139000 to 142684) | 93452 (93052 to 93884) | 142092 (141988 to 142684) | 10 ms (10 to 20) |
+   | m14 default | 137424 (137292 to 141644) | 93960 (93864 to 95104) | 191508 (191300 to 192484) | 20 ms (0 to 50) |
+   | m14 interp | 157168 (153932 to 157368) | 99424 (96172 to 99612) | 157168 (153932 to 157368) | 20 ms (10 to 30) |
+
+   The high-water mark of m14 default is about 54 MB above its VmRSS at rest (the compile); VmRSS at rest is 2.4 MB below m13.
+
+4. **Frames during the compile.** A copy of `examples/bar` with one `Shader` that reads `in.time` (a measurement copy only, not in the
+   repo) draws a frame on every tick. Five runs with the change and five with `KACHEL_CHANGE_AT=never`, each 20 s after its first
+   frame. The change came at 1386 ms of the shell's clock (1055 to 1461; the shell's clock is aligned by the first frame line, with an
+   error of about 10 ms). The `never` runs use the same split point. Intervals between frames, ms:
+
+   | run | frames | median | p95 | longest | over 33 ms |
+   |---|---|---|---|---|---|
+   | default, before the change | 190 | 32.0 | 38.0 | 275 | 53 of 190 |
+   | default, after the change | 5111 | 18.0 | 30.0 | 134 | 106 of 5111 |
+   | never, before the split point | 296 | 18.0 | 31.0 | 624 | 10 of 296 |
+   | never, after the split point | 4517 | 19.0 | 35.0 | 68 | 259 of 4517 |
+
+   Before the change the frames are slower while the compile runs beside them (median 32 ms against 18 ms). After it they are as fast
+   as without the compile. On lavapipe there is no GPU and no vsync: these are software frame times, not the user's machine.
+
+**Unexpected, reported without a fix:** the interpreter at rest uses more memory than the JIT (157 MB against 137 MB VmRSS), the opposite
+of the 117 MB against 99 MB that ADR 0110 gives from the user's machine. It is not a case of the 10 MB rule: m14 default is 2.4 MB below
+m13. The first frame of m14 default is 21% after the interpreter's, under the 30% line.
