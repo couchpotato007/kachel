@@ -37,7 +37,7 @@ program without a surface runs on the JIT from the start. `--backend=interp` and
 first frame on: use them for measurements. A shell that cannot change stays on the interpreter and warns (W0011, W0025, E0026).
 
 `kachel inspect backend` shows which backend runs and how far the change is. `KACHEL_CHANGE_AT` holds the moment in a test:
-`turn:N` changes at turn N of the event loop, `ask` when `kachel inspect backend.change` asks, `never` not at all.
+`turn:N` changes at turn N of the event loop, `ask` when `kachel inspect backend change` asks, `never` not at all.
 
 ## Hot reload
 

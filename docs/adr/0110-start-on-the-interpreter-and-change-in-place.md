@@ -99,7 +99,7 @@ Not tested by the prototype: a reload into compiled code after the change, `fs.w
 - **`KACHEL_CHANGE_LOG=1`** prints `kachel: the shell changed to compiled code` on stderr when the change is applied. It is a test
   signal, not a diagnostic.
 - **Inspector.** `backend` answers `running` (`interpreter` or `jit`), `change` (`none`, `compiling`, `done`, `refused`, `failed`),
-  `instances` and `reason`; `backend.change` asks for the change (`kachel inspect backend.change`). Tests: `inspect.rs` and the
+  `instances` and `reason`; `backend.change` asks for the change (`kachel inspect backend change`). Tests: `inspect.rs` and the
   golden cases `tests/golden/inspect/backend_change` and `backend_refused`.
 - **W0025** (registry): a change that the check refused. The shell stays on the interpreter, no state is lost, and the warning names
   the value, its function and its place. Test: `a_change_the_check_refuses_warns_w0025_and_the_shell_goes_on`.
