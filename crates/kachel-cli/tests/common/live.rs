@@ -35,7 +35,28 @@ impl Live {
     pub fn start_with(dir: &Path, program: &str, change: Option<&str>, env: &[(&str, &str)]) -> Live {
         fs::write(dir.join("main.kl"), program).expect("the program is written");
         fs::write(dir.join("clock.json"), CLOCK).expect("the clock is written");
-        Live::spawn(dir, change, &["--fake", "time=clock.json"], env)
+        Live::spawn(dir, change, &["--fake", "time=clock.json"], env, ".")
+    }
+
+    /// The sample bar (`examples/bar`) with the fakes of the golden case `fixture` (`tests/golden/inspect/<fixture>`): its
+    /// `clock.json`, `niri.json` and `dbus.json` by absolute path, so no copy of the bar is needed. It is run with the
+    /// `KACHEL_CHANGE_AT` of `change` (`ask` for the tests of the change). The directory gets only the socket and the output.
+    #[allow(dead_code)]
+    pub fn start_sample_bar(dir: &Path, fixture: &str, change: Option<&str>) -> Live {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let case = root.join("tests/golden/inspect").join(fixture);
+        let fake = |service: &str, file: &str| format!("{service}={}", case.join(file).display());
+        let bar = root.join("examples/bar");
+        let args = [
+            "--fake".to_string(),
+            fake("time", "clock.json"),
+            "--fake".to_string(),
+            fake("niri", "niri.json"),
+            "--fake".to_string(),
+            fake("dbus", "dbus.json"),
+        ];
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        Live::spawn(dir, change, &args, &[], &bar.display().to_string())
     }
 
     /// A shell on the real session bus at `bus`, with no fake clock: `run --real dbus`, so that its names and calls reach
@@ -47,10 +68,11 @@ impl Live {
             change,
             &["--real", "dbus"],
             &[("DBUS_SESSION_BUS_ADDRESS", bus), ("DBUS_SYSTEM_BUS_ADDRESS", NO_BUS)],
+            ".",
         )
     }
 
-    fn spawn(dir: &Path, change: Option<&str>, run_args: &[&str], env: &[(&str, &str)]) -> Live {
+    fn spawn(dir: &Path, change: Option<&str>, run_args: &[&str], env: &[(&str, &str)], program: &str) -> Live {
         let socket = dir.join("s.sock");
         let mut command = super::kachel();
         command.current_dir(dir).env_remove("KACHEL_CHANGE_AT").env("KACHEL_CHANGE_LOG", "1");
@@ -63,7 +85,7 @@ impl Live {
             .args(run_args)
             .arg("--inspect-socket")
             .arg(&socket)
-            .arg(".")
+            .arg(program)
             .stdout(fs::File::create(dir.join("out.txt")).expect("the stdout file"))
             .stderr(fs::File::create(dir.join("shell.err")).expect("the stderr file"))
             .spawn()

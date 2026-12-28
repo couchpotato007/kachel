@@ -606,3 +606,100 @@ fn a_jit_panic_in_the_compile_fails_the_change_with_e0026_in_the_backend_answer(
     assert_eq!(answer["running"], "interpreter", "the shell stays on the interpreter: {answer}");
     assert_eq!(answer["reason"]["code"], "E0026", "the reason is the panic of the compile: {answer}");
 }
+
+/// The node `id` in a scene of the inspector (a node has an `id` and a `type`), or None.
+fn node_in<'j>(value: &'j Json, id: &str) -> Option<&'j Json> {
+    if value["id"] == id && value["type"].is_string() {
+        return Some(value);
+    }
+    match value {
+        Json::Object(map) => map.values().find_map(|child| node_in(child, id)),
+        Json::Array(list) => list.iter().find_map(|child| node_in(child, id)),
+        _ => None,
+    }
+}
+
+/// The scene of the open surface `name` (`tree {surface}`): its whole tree, with boxes, opacity and texts. The count of the
+/// frames drawn so far (`frames`) is left out: it counts the drawing, not what is painted.
+fn scene_of(live: &Live, name: &str) -> Json {
+    let mut scene = live.call("tree", json!({"surface": name}))["surfaces"][name].clone();
+    if let Json::Object(map) = &mut scene {
+        map.remove("frames");
+    }
+    scene
+}
+
+/// (a, menu): an open menu of the sample bar's tray (fixture `bar_tray_menu`) stays the same across the change to compiled
+/// code: its tree (boxes, painted boxes, opacity, texts) is equal before and after, the recorded frames over the change show no
+/// motion, the menu is still open, and a key still selects an entry (ADR 0110, #277, part C4).
+#[test]
+fn an_open_menu_is_the_same_across_the_change() {
+    let dir = scratch("menu_change", "");
+    let live = Live::start_sample_bar(&dir, "bar_tray_menu", Some("ask"));
+    live.call("clock.advance", json!({"by": 1000}));
+    live.call(
+        "pointer",
+        json!({"surface": "bar-DP-1", "node": "#tray--1-1--StatusNotifierItem", "button": "right", "action": "down"}),
+    );
+    live.call(
+        "pointer",
+        json!({"surface": "bar-DP-1", "node": "#tray--1-1--StatusNotifierItem", "button": "right", "action": "up"}),
+    );
+    live.call("clock.advance", json!({"by": 150}));
+    let menus = live.surfaces_named("popup");
+    assert_eq!(menus.len(), 1, "the menu is open: {menus:?}");
+    let menu = menus[0].clone();
+    let before = scene_of(&live, &menu);
+    assert!(node_in(&before["root"], "menu-entry-1").is_some(), "the menu has its entries");
+    assert_eq!(live.change(), "none", "before the ask the shell runs on the interpreter");
+    live.call("backend.change", json!({}));
+    let recorded = live.call("record", json!({"frames": 6, "png": false}));
+    assert_eq!(live.change(), "done", "the change happened during the recording");
+    let after = scene_of(&live, &menu);
+    assert_eq!(after, before, "the open menu is the same after the change, box for box and text for text");
+    assert_eq!(live.surfaces_named("popup"), vec![menu.clone()], "the menu is still open");
+    let moving = recorded["course"].as_array().into_iter().flatten().any(|c| c["values"] != json!({}));
+    assert!(!moving, "no frame of the menu moves over the change: {recorded}");
+    live.call("clock.advance", json!({"by": 100}));
+    live.call("key", json!({"surface": menu, "key": "Down"}));
+    let selected = scene_of(&live, &menu);
+    let fill = &node_in(&selected["root"], "menu-entry-1").expect("entry 1")["props"]["paint"][0]["Fill"];
+    assert_eq!(fill, "#505265ff", "Down still selects the first entry after the change");
+}
+
+/// (b, toast): a toast of the sample bar (fixture `bar_toasts`) that is shown and has finished its entrance stays the same across
+/// the change to compiled code, and it still leaves at its time after the change (ADR 0110, #277, part C4).
+#[test]
+fn a_shown_toast_is_the_same_across_the_change_and_leaves_at_its_time() {
+    let dir = scratch("toast_change", "");
+    let live = Live::start_sample_bar(&dir, "bar_toasts", Some("ask"));
+    live.call("clock.advance", json!({"by": 1100}));
+    // At 1100 ms the entrance of the mail toast is still running (its opacity is 0.78): it is finished at 2000 ms.
+    live.call("clock.advance", json!({"by": 900}));
+    let before = scene_of(&live, "panel-1");
+    assert!(node_in(&before["root"], "toast-1").is_some(), "the mail toast is shown at 1100 ms");
+    live.call("backend.change", json!({}));
+    let recorded = live.call("record", json!({"frames": 6, "png": false}));
+    assert_eq!(live.change(), "done", "the change happened during the recording");
+    let after = scene_of(&live, "panel-1");
+    assert_eq!(after, before, "the toast is the same after the change, box for box and text for text");
+    let moving = recorded["course"].as_array().into_iter().flatten().any(|c| c["values"] != json!({}));
+    assert!(!moving, "no frame of the toast moves over the change: {recorded}");
+    // The toast leaves at the same time as without the change: the same clock steps, with no change (`never`), show it
+    // in the same steps. (Without a hover the mail toast leaves before 9800 ms; the golden case hovers it, which holds it.)
+    let reference_dir = scratch("toast_reference", "");
+    let reference = Live::start_sample_bar(&reference_dir, "bar_toasts", Some("never"));
+    reference.call("clock.advance", json!({"by": 2000}));
+    let shown = |live: &Live| node_in(&scene_of(live, "panel-1")["root"], "toast-1").is_some();
+    let mut with_change = Vec::new();
+    let mut without = Vec::new();
+    for _ in 0..18 {
+        live.call("clock.advance", json!({"by": 500}));
+        reference.call("clock.advance", json!({"by": 500}));
+        with_change.push(shown(&live));
+        without.push(shown(&reference));
+    }
+    assert_eq!(with_change, without, "the mail toast is shown and leaves in the same steps as without the change");
+    assert_eq!(with_change.last(), Some(&false), "the mail toast has left by 11000 ms: {with_change:?}");
+    assert!(with_change.contains(&true), "the mail toast was shown in the steps: {with_change:?}");
+}
