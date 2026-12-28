@@ -12,7 +12,7 @@ use std::process::{Child, ChildStdin, ChildStdout, ExitStatus, Stdio};
 use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant};
 
-use common::{flag, BACKENDS};
+use common::{WithBackend, BACKENDS};
 use serde_json::{json, Value as Json};
 
 /// The longest any one wait may take (a request, a process to exit, a socket to appear).
@@ -60,11 +60,17 @@ struct Server {
 impl Server {
     /// `kachel mcp ARGS` in `dir`, with `XDG_RUNTIME_DIR` = `runtime`; its stderr goes to `dir/server.err`.
     fn start(dir: &Path, args: &[&str], runtime: &Path) -> Server {
+        Server::start_in_mode(dir, args, runtime, None)
+    }
+
+    /// As `start`, with the shell of `mode` (a mode of `BACKENDS`, `with_backend`) when there is one.
+    fn start_in_mode(dir: &Path, args: &[&str], runtime: &Path, mode: Option<&str>) -> Server {
         let mut command = common::kachel();
+        command.current_dir(dir).arg("mcp").args(args);
+        if let Some(mode) = mode {
+            command.with_backend(mode);
+        }
         command
-            .current_dir(dir)
-            .arg("mcp")
-            .args(args)
             .env("XDG_RUNTIME_DIR", runtime)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -187,8 +193,7 @@ fn write_program(dir: &Path) {
 /// A headless `mcp` server of the program in `dir` on `backend`, with its socket under `runtime`.
 fn headless(dir: &Path, backend: &str, runtime: &Path) -> Server {
     write_program(dir);
-    let backend = flag(backend);
-    Server::start(dir, &["--headless", "main.kl", backend.as_str()], runtime)
+    Server::start_in_mode(dir, &["--headless", "main.kl"], runtime, Some(backend))
 }
 
 /// `kachel mcp --attach PID` finds the shell by its pid, and the server without an argument finds the only shell (ADR 0074).
@@ -202,7 +207,9 @@ fn attach_finds_a_running_shell_by_pid_and_as_the_only_one() {
         let child = common::kachel()
             .current_dir(&dir)
             .env("XDG_RUNTIME_DIR", &runtime)
-            .args(["run", "--headless", flag(backend).as_str(), "main.kl"])
+            .args(["run", "--headless"])
+            .with_backend(backend)
+            .arg("main.kl")
             .stdout(Stdio::null())
             .stderr(fs::File::create(dir.join("shell.err")).expect("the stderr file"))
             .spawn()
@@ -248,7 +255,9 @@ fn the_shell_is_looked_up_at_each_call() {
         let child = common::kachel()
             .current_dir(&dir)
             .env("XDG_RUNTIME_DIR", &runtime)
-            .args(["run", "--headless", flag(backend).as_str(), "main.kl"])
+            .args(["run", "--headless"])
+            .with_backend(backend)
+            .arg("main.kl")
             .stdout(Stdio::null())
             .stderr(fs::File::create(dir.join("shell.err")).expect("the stderr file"))
             .spawn()
@@ -396,7 +405,7 @@ fn state_tools_address_package_state() {
         fs::write(dir.join("theme").join("theme.kl"), THEME).expect("the package is written");
         fs::write(dir.join("main.kl"), MAIN).expect("the program is written");
         let runtime = dir.join("runtime");
-        let mut server = Server::start(&dir, &["--headless", "main.kl", flag(backend).as_str()], &runtime);
+        let mut server = Server::start_in_mode(&dir, &["--headless", "main.kl"], &runtime, Some(backend));
 
         let (error, got) = tool_text(&server.tool(1, "state_get", json!({"path": "theme"})));
         assert!(!error, "{backend}: {got}");

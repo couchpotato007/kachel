@@ -341,6 +341,28 @@ impl Live {
     fn stderr(&self) -> String {
         fs::read_to_string(self.dir.join("shell.err")).unwrap_or_default()
     }
+
+    /// The `change` of the `backend` answer: the state of the change to compiled code of the shell.
+    fn change(&self) -> String {
+        self.call("backend", json!({}))["change"].as_str().expect("the change is a text").to_string()
+    }
+
+    /// A click on the node `id` of the bar, as the inspector sends it (`click`).
+    fn click(&self, id: &str) {
+        self.call("click", json!({"surface": "bar-HEADLESS-1", "node": format!("#{id}")}));
+    }
+
+    /// A pointer step on the bar at `(x, y)` with `action` (`move`, `down` or `up`), as the inspector sends it (`pointer`).
+    fn pointer(&self, x: i64, y: i64, action: &str) {
+        self.call("pointer", json!({"surface": "bar-HEADLESS-1", "x": x, "y": y, "action": action}));
+    }
+
+    /// The names of the open surfaces that start with `prefix`, in the order of the tree.
+    fn surfaces_named(&self, prefix: &str) -> Vec<String> {
+        let tree = self.call("tree", json!({}));
+        let surfaces = tree["surfaces"].as_object().expect("the surfaces are an object");
+        surfaces.keys().filter(|name| name.starts_with(prefix)).cloned().collect()
+    }
 }
 
 impl Drop for Live {
@@ -419,4 +441,260 @@ fn the_default_shell_changes_to_compiled_code_in_a_long_run() {
     assert_eq!(got.code, 0, "the default run exits 0: {}", got.stderr);
     assert_eq!(got.stdout, reference.stdout, "the default run prints the interpreter's ticks");
     assert!(got.stderr.contains(CHANGED), "the default shell changed to compiled code: {}", got.stderr);
+}
+
+/// A bar whose text shows the second of the time from a source that refreshes every 100 ms (`time.now`, the `every` source):
+/// the source goes on across the change, and it shows the new second after the clock moves.
+const EVERY_BAR: &str = r#"import "kachel/shell"
+import "std/time"
+
+component Bar()
+  Text { text = time.format(time.now(100ms), "%S") }
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 30px}, Bar {})
+end
+"#;
+
+/// (a, timers): an `every` source keeps refreshing across the change to compiled code (ADR 0110).
+#[test]
+fn an_every_source_goes_on_across_the_change() {
+    let dir = scratch("every", EVERY_BAR);
+    let live = Live::start(&dir, EVERY_BAR, Some("turn:2"));
+    assert_eq!(live.texts(), vec!["00".to_string()], "the source shows the start of the clock");
+    live.call("clock.advance", json!({"by": 1000}));
+    live.wait_for(|| live.texts() == vec!["01".to_string()], "the source shows the second after 1 s");
+    assert_eq!(live.change(), "done", "the shell changed to compiled code");
+}
+
+/// A bar with a text that counts its clicks in its state: each click is one step of the count.
+const CLICKS_BAR: &str = r#"import "kachel/shell"
+
+component Bar()
+  state clicks = 0
+  Text { id = "go", text = "go {clicks}", on_click = fn() clicks = clicks + 1 end }
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 30px}, Bar {})
+end
+"#;
+
+/// (c, input): a click before the change, one during it (the request that applies the change) and one after it are each
+/// handled once. The change is asked for (`ask`), so the moment is exact.
+#[test]
+fn an_input_before_during_and_after_the_change_is_handled_once() {
+    let dir = scratch("inputs", CLICKS_BAR);
+    let live = Live::start(&dir, CLICKS_BAR, Some("ask"));
+    assert_eq!(live.change(), "none", "before the ask the shell runs on the interpreter");
+    live.click("go");
+    assert_eq!(live.texts(), vec!["go 1".to_string()], "the click before the change is handled once");
+    live.call("backend.change", json!({}));
+    live.click("go");
+    live.wait_for(|| live.change() == "done", "the change is applied");
+    assert_eq!(live.texts(), vec!["go 2".to_string()], "the click during the change is handled once");
+    live.click("go");
+    assert_eq!(live.texts(), vec!["go 3".to_string()], "the click after the change is handled once");
+    assert_eq!(live.change(), "done", "the shell stays on the compiled code");
+}
+
+/// (b, fs.watch): a source of a file follows the file across the change: its new text is shown after the change.
+#[test]
+fn fs_watch_follows_the_file_across_the_change() {
+    let dir = scratch("watch", "");
+    let note = dir.join("note.txt");
+    fs::write(&note, "one").expect("the note is written");
+    let program = format!(
+        r#"import "kachel/shell"
+import "std/fs"
+
+fn text_of(value: Result[string, string]): string
+  match value
+    Ok(s) => s
+    Err(e) => "missing"
+  end
+end
+
+component Bar()
+  Text {{ id = "note", text = text_of(fs.watch("{}")) }}
+end
+
+pub fn main()
+  shell.bar({{output = "HEADLESS-1", anchor = Top, height = 30px}}, Bar {{}})
+end
+"#,
+        note.display()
+    );
+    let live = Live::start(&dir, &program, Some("turn:2"));
+    live.wait_for(|| live.texts() == vec!["one".to_string()], "the file's text is shown");
+    fs::write(&note, "two").expect("the note is written again");
+    live.wait_for(|| live.texts() == vec!["two".to_string()], "the file's new text is shown");
+    assert_eq!(live.change(), "done", "the shell changed to compiled code");
+}
+
+/// (b, a running process): the lines that a process prints after the change are read by its source, and the process goes on
+/// running (its output is not held back by the change).
+#[test]
+fn a_running_process_prints_its_lines_across_the_change() {
+    let program = r#"import "kachel/shell"
+import "std/proc"
+
+let command = ["sh", "-c", "sleep 0.3; echo one; echo two; sleep 30"]
+
+component Bar()
+  Text { text = "{len(proc.lines(command, proc.defaults, 10))}" }
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 30px}, Bar {})
+end
+"#;
+    let dir = scratch("process", program);
+    let live = Live::start(&dir, program, Some("turn:2"));
+    assert_eq!(live.texts(), vec!["0".to_string()], "no line before the process prints");
+    live.wait_for(|| live.texts() == vec!["2".to_string()], "both lines are read");
+    assert_eq!(live.change(), "done", "the shell changed to compiled code");
+}
+
+/// A bar with a box that moves with its drag (`translate_x`, as the drag demo of the surfaces guide does), and a text that
+/// names the phases the box is told, in order.
+const DRAG_BAR: &str = r#"import "kachel/shell"
+
+component Bar()
+  state at = 0px
+  state log = ""
+  Column {
+    Row { height = 60px,
+      Box { id = "moving", width = 100px, height = 60px, translate_x = at,
+        on_drag = fn(d)
+          if d.phase == DragStart then log = log .. " start"
+          elseif d.phase == DragEnd then log = log .. " end"
+          elseif d.phase == DragCancel then log = log .. " cancel"
+          else log = log .. " move"
+          end
+          at = d.dx
+        end,
+      },
+    },
+    Text { id = "log", text = log },
+  }
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 130px}, Bar {})
+end
+"#;
+
+/// (c, a held pointer): a drag that is held across the change is one drag: its start, the moves before and after the
+/// change, and its end, each told once and in order. The change is asked for between two moves (`ask`).
+#[test]
+fn a_held_drag_goes_on_across_the_change() {
+    let dir = scratch("drag", DRAG_BAR);
+    let live = Live::start(&dir, DRAG_BAR, Some("ask"));
+    live.pointer(50, 30, "move");
+    live.pointer(50, 30, "down");
+    live.pointer(54, 30, "move");
+    assert_eq!(live.texts(), vec![" start".to_string()], "the drag starts 4 px from the press");
+    live.call("backend.change", json!({}));
+    live.pointer(60, 30, "move");
+    live.wait_for(|| live.change() == "done", "the change is applied while the drag is held");
+    live.pointer(70, 30, "move");
+    live.pointer(70, 30, "up");
+    assert_eq!(live.texts(), vec![" start move move end".to_string()], "the phases of one drag, in order");
+    assert_eq!(live.change(), "done", "the shell stays on the compiled code");
+}
+
+/// A bar that opens a window with a note, and a window that the bar opens again: the note's window closes through its
+/// `on_close` (the inspector's `window` close), and opens again after the change.
+const WINDOW_BAR: &str = r#"import "kachel/shell"
+
+state open = true
+
+component Note()
+  Window { title = "Note", width = 200px, height = 100px, on_close = fn() open = false end,
+    Text { text = "note" },
+  }
+end
+
+component Bar()
+  Text { id = "toggle", text = "toggle", on_click = fn() open = true end }
+end
+
+component Notes()
+  Column {
+    if open then Note {} end,
+  }
+end
+
+pub fn main()
+  shell.window(Notes {})
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 30px}, Bar {})
+end
+"#;
+
+/// (b, a window): a window closes through its `on_close` and opens again after the change to compiled code.
+#[test]
+fn a_window_closes_and_opens_again_after_the_change() {
+    let dir = scratch("window", WINDOW_BAR);
+    let live = Live::start(&dir, WINDOW_BAR, Some("turn:2"));
+    live.wait_for(|| live.texts().contains(&"note".to_string()), "the note's window is open");
+    let window = live.surfaces_named("window-");
+    assert_eq!(window.len(), 1, "one window is open: {window:?}");
+    live.call("window", json!({"surface": window[0], "action": "close"}));
+    live.wait_for(|| !live.texts().contains(&"note".to_string()), "the window closes through on_close");
+    live.click("toggle");
+    live.wait_for(|| live.texts().contains(&"note".to_string()), "the window opens again");
+    assert_eq!(live.change(), "done", "the shell changed to compiled code");
+}
+
+/// A bar with a box that slides with `translate_x` towards a state that a click sets (a spring, `Snappy`).
+const ANIMATED_BAR: &str = r#"import "kachel/shell"
+
+component Bar()
+  state at = 0px
+  Column {
+    Box { id = "slide", width = 100px, height = 20px, translate_x = at ~ Snappy },
+    Text { id = "go", text = "go", on_click = fn() at = 200px end },
+  }
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 60px}, Bar {})
+end
+"#;
+
+/// The `x` of the box `slide` in each frame of a `record` (the course of the recorded frames, as the inspector gives it).
+fn slide_values(recorded: &Json) -> Vec<f64> {
+    recorded["course"][0]["values"]["x"]
+        .as_array()
+        .expect("the course has the values of x")
+        .iter()
+        .map(|value| value.as_f64().expect("a value of x is a number"))
+        .collect()
+}
+
+/// (d, an animation): a spring that a click starts goes on across the change to compiled code, and the painted position in
+/// each recorded frame is the interpreter's: no frame jumps. The reference is the same run with no change (`never`).
+#[test]
+fn an_animation_across_the_change_has_no_jump() {
+    let record = json!({"do": "pointer", "surface": "bar-HEADLESS-1", "x": 0, "y": 0, "action": "move", "frames": 6, "png": false});
+    let reference_dir = scratch("animation_reference", ANIMATED_BAR);
+    let reference = Live::start(&reference_dir, ANIMATED_BAR, Some("never"));
+    reference.click("go");
+    let expected = slide_values(&reference.call("record", record.clone()));
+
+    let dir = scratch("animation", ANIMATED_BAR);
+    let live = Live::start(&dir, ANIMATED_BAR, Some("ask"));
+    live.click("go");
+    let asked = live.call("backend.change", json!({}));
+    assert_eq!(asked["change"], "none", "the change is asked for and happens in the recording");
+    let got = slide_values(&live.call("record", record));
+    assert_eq!(live.change(), "done", "the change happened while the spring ran");
+    assert_eq!(expected.len(), 6, "six frames are recorded: {expected:?}");
+    assert!(expected[1] > 1.0 && expected[1] < 199.0, "the spring is in motion in the second frame: {expected:?}");
+    assert_eq!(got.len(), expected.len(), "the same frames: {got:?} against {expected:?}");
+    for (frame, (actual, wanted)) in got.iter().zip(&expected).enumerate() {
+        assert!((actual - wanted).abs() < 0.001, "frame {frame}: {actual} is not the interpreter's {wanted}");
+    }
 }

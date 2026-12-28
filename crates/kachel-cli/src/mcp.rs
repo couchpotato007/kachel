@@ -368,6 +368,18 @@ const TOOLS: &[Tool] = &[
         required: &[],
     },
     Tool {
+        method: "backend",
+        description: "The engine the code runs on (`running`: `interpreter` or `jit`) and the state of the change to compiled code (`change`: `none`, `compiling`, `done`, `refused` or `failed`). `instances` is the number the change compiled, and `reason` the diagnostic of a refused or failed change, or null.",
+        properties: no_props,
+        required: &[],
+    },
+    Tool {
+        method: "backend.change",
+        description: "Asks for the change to compiled code now, when the shell starts on the interpreter and waits for the ask (`KACHEL_CHANGE_AT=ask`). Answers the state as it is at once, as `backend` does; without `ask` nothing happens.",
+        properties: no_props,
+        required: &[],
+    },
+    Tool {
         method: "fake.log",
         description: "The actions that the fake of `service` recorded so far, or with `match` those containing its text. E0010 when the run has no fake of that service.",
         properties: fake_log_props,

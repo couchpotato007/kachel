@@ -17,7 +17,9 @@
 //! blessing never runs it, so it never writes its output.
 //! The third pass is `golden_cases_with_a_change`: every stepped case that has a second pass runs without a flag and with
 //! `KACHEL_CHANGE_AT=turn:2`, so that the shell changes from the interpreter to compiled code in the middle of its steps,
-//! against the same expected files. It never blesses and never skips: a case that differs is reported with its cause.
+//! against the same expected files. It never blesses. After the steps the shell is asked for its `backend`: the change must
+//! be `done` (asked before the first `reload` step, as a reload starts a generation on the JIT). A case is not held to it
+//! only when it is listed in `CHANGE_EXEMPT` with its reason. A case that differs is reported with its cause.
 //!
 //! A case may have a `stdin` file (ADR 0074): it is piped to the command, which then sees its end. The MCP server cases
 //! (`mcp`) use it for their requests; an `mcp --headless` case with a `stdin` file takes part in the interpreter pass too.
@@ -82,6 +84,10 @@ struct Actual {
     step_problems: Vec<String>,
     /// The name and the stdout of each step that runs, in order (for `step:` targets).
     step_outputs: Vec<(Option<String>, String)>,
+    /// The state of the change of a stepped run with a change, asked (`backend`) before the first `reload` step, or else after
+    /// the last step and before the shell is killed: `done` when the shell changed to compiled code. None for every other
+    /// run; `ended ...` when the shell did not answer.
+    change_state: Option<String>,
 }
 
 /// One line of a `steps` file: `[NAME: ][! ]COMMAND`.
@@ -276,6 +282,9 @@ fn run_steps(dir: &Path, cmd: &str, steps: &str, change: Option<&str>) -> Actual
     let mut transcript = String::new();
     let mut step_problems = Vec::new();
     let mut step_outputs: Vec<(Option<String>, String)> = Vec::new();
+    // The change of the first generation, asked before the first `reload` step: a reload starts a generation that compiles
+    // before `main` (ADR 0110), so the answer after it is the answer of that generation.
+    let mut change_before_reload: Option<String> = None;
     for line in steps.lines().filter(|line| !line.trim().is_empty() && !line.trim_start().starts_with('#')) {
         let Step { name, fails, command } = parse_step(line);
         if name.is_some_and(|name| step_outputs.iter().any(|(other, _)| other.as_deref() == Some(name))) {
@@ -283,6 +292,9 @@ fn run_steps(dir: &Path, cmd: &str, steps: &str, change: Option<&str>) -> Actual
         }
         let run = step_command(command);
         let args: Vec<String> = substitute(&run).split_whitespace().map(str::to_string).collect();
+        if change.is_some() && change_before_reload.is_none() && args.iter().any(|arg| arg == "reload") {
+            change_before_reload = Some(ask_change_state(dir, &socket));
+        }
         let output = case_command(dir, &args, change).output().expect("kachel runs");
         let stdout = String::from_utf8_lossy(&output.stdout);
         let stderr = String::from_utf8_lossy(&output.stderr);
@@ -300,6 +312,7 @@ fn run_steps(dir: &Path, cmd: &str, steps: &str, change: Option<&str>) -> Actual
             step_problems.extend(format!("{stdout}{stderr}").lines().map(|line| format!("    {line}")));
         }
     }
+    let change_state = change.map(|_| change_before_reload.unwrap_or_else(|| ask_change_state(dir, &socket)));
     shell.0.kill().expect("the shell is killed");
     shell.0.wait().expect("the shell is reaped");
     let stderr = fs::read_to_string(scratch.join("shell.err")).unwrap_or_default();
@@ -311,6 +324,24 @@ fn run_steps(dir: &Path, cmd: &str, steps: &str, change: Option<&str>) -> Actual
         exit: "0".to_string(),
         step_problems,
         step_outputs,
+        change_state,
+    }
+}
+
+/// The `change` of the shell's `backend` answer, asked over `socket` with `kachel inspect` (the same socket the steps use).
+/// Any failure to get the answer is text that starts with `ended`: the shell is not running, or does not answer.
+fn ask_change_state(dir: &Path, socket: &Path) -> String {
+    let socket = socket.display().to_string();
+    let args = ["inspect", "--socket", socket.as_str(), "--json", "backend"].map(str::to_string);
+    let output = case_command(dir, &args, None).output().expect("kachel runs");
+    if !output.status.success() {
+        return format!("ended: {}", String::from_utf8_lossy(&output.stderr).trim());
+    }
+    match serde_json::from_slice::<serde_json::Value>(&output.stdout) {
+        Ok(answer) => {
+            answer["change"].as_str().map_or_else(|| format!("ended: no `change` in {answer}"), str::to_string)
+        }
+        Err(error) => format!("ended: the answer is not JSON ({error})"),
     }
 }
 
@@ -356,6 +387,7 @@ fn run_case(dir: &Path, backend: Option<&str>, change: Option<&str>) -> Actual {
         exit: output.status.code().unwrap_or(-1).to_string(),
         step_problems: Vec::new(),
         step_outputs: Vec::new(),
+        change_state: None,
     }
 }
 
@@ -619,6 +651,7 @@ mod tests {
 
     fn printed(stdout: &str, steps: &[(Option<&str>, &str)]) -> Actual {
         Actual {
+            change_state: None,
             stdout: stdout.to_string(),
             stderr: String::new(),
             exit: "0".to_string(),
@@ -780,9 +813,12 @@ fn golden_cases_with_a_change() {
     if std::env::var_os("UPDATE_GOLDEN").is_some() {
         return;
     }
-    let failures = for_each_case(
-        |case| has_interp_pass(case) && case.join("steps").exists(),
-        |case, name| check_change_case(case, name),
+    CHANGED_CASES.store(0, std::sync::atomic::Ordering::Relaxed);
+    let failures = for_each_case(|case| has_interp_pass(case) && case.join("steps").exists(), check_change_case);
+    eprintln!(
+        "{} stepped golden case(s) changed to compiled code; {} listed in CHANGE_EXEMPT",
+        CHANGED_CASES.load(std::sync::atomic::Ordering::Relaxed),
+        CHANGE_EXEMPT.len()
     );
     assert!(
         failures.is_empty(),
@@ -834,14 +870,60 @@ fn for_each_case(select: impl Fn(&Path) -> bool, check: impl Fn(&Path, &str) -> 
     results.into_iter().flat_map(|(_, failures)| failures).collect()
 }
 
+/// The stepped cases that the third pass does not hold to a change, each with its reason. A stepped case is listed when its
+/// shell has fewer than two turns, so that the change at turn 2 never happens (the answer of `backend` is `none`), or when
+/// it ends before the change (the answer is `ended`). The entries below are a bug that is reported and not fixed: their
+/// shells answer `none` at once, because `first_plan` finds no component. Every other stepped case must answer `done`; a
+/// listed case that does change is a stale entry and fails.
+const CHANGE_EXEMPT: [(&str, &str); 19] = [
+    ("inspect/advance_needs_fake", "a bug, not a timing: the bar is an inline element of `main` (no `component`), so `first_plan` finds no shell and the first generation keeps the JIT (ADR 0110, point 7 wants a shell to change); a shell is not yet known before `main` runs"),
+    ("inspect/dbus_serve", "a bug, not a timing: the bar is an inline element of `main` (no `component`), so `first_plan` finds no shell and the first generation keeps the JIT (ADR 0110, point 7 wants a shell to change); a shell is not yet known before `main` runs"),
+    ("inspect/fs_write_in_prop", "a bug, not a timing: the bar is an inline element of `main` (no `component`), so `first_plan` finds no shell and the first generation keeps the JIT (ADR 0110, point 7 wants a shell to change); a shell is not yet known before `main` runs"),
+    ("inspect/icons_set_theme_binding", "a bug, not a timing: the bar is an inline element of `main` (no `component`), so `first_plan` finds no shell and the first generation keeps the JIT (ADR 0110, point 7 wants a shell to change); a shell is not yet known before `main` runs"),
+    ("inspect/media_idle", "a bug, not a timing: the bar is an inline element of `main` (no `component`), so `first_plan` finds no shell and the first generation keeps the JIT (ADR 0110, point 7 wants a shell to change); a shell is not yet known before `main` runs"),
+    ("inspect/media_position", "a bug, not a timing: the bar is an inline element of `main` (no `component`), so `first_plan` finds no shell and the first generation keeps the JIT (ADR 0110, point 7 wants a shell to change); a shell is not yet known before `main` runs"),
+    ("inspect/record_needs_fake", "a bug, not a timing: the bar is an inline element of `main` (no `component`), so `first_plan` finds no shell and the first generation keeps the JIT (ADR 0110, point 7 wants a shell to change); a shell is not yet known before `main` runs"),
+    ("run/media_players", "a bug, not a timing: the bar is an inline element of `main` (no `component`), so `first_plan` finds no shell and the first generation keeps the JIT (ADR 0110, point 7 wants a shell to change); a shell is not yet known before `main` runs"),
+    ("run/notifications_contents", "a bug, not a timing: the bar is an inline element of `main` (no `component`), so `first_plan` finds no shell and the first generation keeps the JIT (ADR 0110, point 7 wants a shell to change); a shell is not yet known before `main` runs"),
+    ("run/notifications_history", "a bug, not a timing: the bar is an inline element of `main` (no `component`), so `first_plan` finds no shell and the first generation keeps the JIT (ADR 0110, point 7 wants a shell to change); a shell is not yet known before `main` runs"),
+    ("run/notifications_keep", "a bug, not a timing: the bar is an inline element of `main` (no `component`), so `first_plan` finds no shell and the first generation keeps the JIT (ADR 0110, point 7 wants a shell to change); a shell is not yet known before `main` runs"),
+    ("run/notifications_limit", "a bug, not a timing: the bar is an inline element of `main` (no `component`), so `first_plan` finds no shell and the first generation keeps the JIT (ADR 0110, point 7 wants a shell to change); a shell is not yet known before `main` runs"),
+    ("run/notifications_many_actions", "a bug, not a timing: the bar is an inline element of `main` (no `component`), so `first_plan` finds no shell and the first generation keeps the JIT (ADR 0110, point 7 wants a shell to change); a shell is not yet known before `main` runs"),
+    ("run/notifications_rules", "a bug, not a timing: the bar is an inline element of `main` (no `component`), so `first_plan` finds no shell and the first generation keeps the JIT (ADR 0110, point 7 wants a shell to change); a shell is not yet known before `main` runs"),
+    ("run/notifications_time", "a bug, not a timing: the bar is an inline element of `main` (no `component`), so `first_plan` finds no shell and the first generation keeps the JIT (ADR 0110, point 7 wants a shell to change); a shell is not yet known before `main` runs"),
+    ("run/tray_clicks", "a bug, not a timing: the bar is an inline element of `main` (no `component`), so `first_plan` finds no shell and the first generation keeps the JIT (ADR 0110, point 7 wants a shell to change); a shell is not yet known before `main` runs"),
+    ("run/tray_items", "a bug, not a timing: the bar is an inline element of `main` (no `component`), so `first_plan` finds no shell and the first generation keeps the JIT (ADR 0110, point 7 wants a shell to change); a shell is not yet known before `main` runs"),
+    ("run/tray_menu", "a bug, not a timing: the bar is an inline element of `main` (no `component`), so `first_plan` finds no shell and the first generation keeps the JIT (ADR 0110, point 7 wants a shell to change); a shell is not yet known before `main` runs"),
+    ("run/tray_watcher", "a bug, not a timing: the bar is an inline element of `main` (no `component`), so `first_plan` finds no shell and the first generation keeps the JIT (ADR 0110, point 7 wants a shell to change); a shell is not yet known before `main` runs"),
+];
+
+/// The stepped cases of the last run of `golden_cases_with_a_change` whose shell changed (`backend` answered `done`).
+static CHANGED_CASES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
 /// The third pass of one stepped case (`golden_cases_with_a_change`): its stdout, stderr, exit code and expectations, as the
-/// first pass gives them, with the shell changed at turn 2.
+/// first pass gives them, with the shell changed at turn 2. Its `backend` answer must be `done`, unless the case is listed in
+/// `CHANGE_EXEMPT`.
 fn check_change_case(case: &Path, name: &str) -> Vec<String> {
     let expectations = read_expectations(case);
     let targeted = stdout_is_targeted(&expectations, case);
     let actual = run_case(case, None, Some("turn:2"));
     let mut problems = differences(case, &actual, false, targeted);
     problems.extend(expect_problems(case, &actual, &expectations));
+    if let Some(state) = actual.change_state.as_deref() {
+        let listed = CHANGE_EXEMPT.iter().any(|(listed, _)| *listed == name);
+        match (state, listed) {
+            ("done", false) => {
+                CHANGED_CASES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            }
+            ("done", true) => {
+                problems.push("  listed in CHANGE_EXEMPT but the shell changed: remove the entry".to_string())
+            }
+            (_, false) => {
+                problems.push(format!("  the shell did not change to compiled code: `backend` answers `{state}`"))
+            }
+            (_, true) => {}
+        }
+    }
     let artifacts = read_artifacts(case);
     remove_targets(case, &expectations, &artifacts);
     if problems.is_empty() {

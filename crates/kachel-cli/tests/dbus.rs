@@ -17,8 +17,8 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use common::bus::{line_starting, run_streaming, run_streaming_on, wait_until, PrivateBus};
-use common::{flag, NO_BUS};
+use common::bus::{line_starting, run_streaming, run_streaming_mode, wait_until, PrivateBus};
+use common::{WithBackend, NO_BUS};
 use zbus::export::futures_core::Stream;
 use zbus::wire::{Array, Dict, Signature, Structure, Variant};
 use zbus::{Connection, MessageStream};
@@ -174,7 +174,8 @@ fn scratch(name: &str, program: &str) -> PathBuf {
 /// Runs `kachel` with `args` in `dir` on `address` for the session bus, and returns its output.
 fn run_on(dir: &Path, backend: &str, bus: &str, args: &[&str]) -> std::process::Output {
     common::kachel()
-        .args(["run", &flag(backend)])
+        .args(["run"])
+        .with_backend(backend)
         .args(args)
         .arg("main.kl")
         .env("DBUS_SESSION_BUS_ADDRESS", bus)
@@ -242,7 +243,7 @@ end
 
 #[test]
 fn every_type_goes_to_the_service_and_back() {
-    for backend in common::BACKENDS {
+    for backend in common::PROGRAM_BACKENDS {
         let mut bus = PrivateBus::start();
         let log = bus.dir.join("calls.log");
         start_service(&bus, log.clone());
@@ -278,7 +279,7 @@ end
 
 #[test]
 fn the_service_answers_every_type_and_kachel_reads_it() {
-    for backend in common::BACKENDS {
+    for backend in common::PROGRAM_BACKENDS {
         let bus = PrivateBus::start();
         let log = bus.dir.join("calls.log");
         start_service(&bus, log.clone());
@@ -875,7 +876,7 @@ fn a_property_follows_its_changes_on_the_real_bus() {
         let client = bus_client(&bus.address);
         let service = start_props(&bus, SERVICE, "one");
         let dir = scratch(&format!("property_{backend}"), &title_program());
-        let (mut child, lines) = run_streaming(&dir, &bus.address, &[flag(backend).as_str()]);
+        let (mut child, lines) = run_streaming_mode(&dir, &bus.address, NO_BUS, backend, &[]);
         assert_eq!(lines_until(&lines, "title one"), vec!["title one"], "{backend}: the first read");
         call_service(&client, SERVICE, PATH, "Set", "x");
         assert_eq!(lines_until(&lines, "title x"), vec!["title x"], "{backend}: a change with its value");
@@ -899,7 +900,7 @@ fn a_service_that_goes_leaves_no_value_and_its_return_is_read_again() {
         let client = bus_client(&bus.address);
         let first = start_props(&bus, SERVICE, "one");
         let dir = scratch(&format!("goes_{backend}"), &title_program());
-        let (mut child, lines) = run_streaming(&dir, &bus.address, &[flag(backend).as_str()]);
+        let (mut child, lines) = run_streaming_mode(&dir, &bus.address, NO_BUS, backend, &[]);
         assert_eq!(lines_until(&lines, "title one"), vec!["title one"], "{backend}: the first read");
         quit(&client, SERVICE, first);
         assert_eq!(lines_until(&lines, "title none"), vec!["title none"], "{backend}: the service went");
@@ -917,7 +918,7 @@ fn names_follow_the_bus_and_a_service_that_comes_and_goes_changes_them() {
         let bus = PrivateBus::start();
         let client = bus_client(&bus.address);
         let dir = scratch(&format!("names_{backend}"), &names_program());
-        let (mut child, lines) = run_streaming(&dir, &bus.address, &[flag(backend).as_str()]);
+        let (mut child, lines) = run_streaming_mode(&dir, &bus.address, NO_BUS, backend, &[]);
         // The bus itself is a well-known name: one name at the start.
         assert_eq!(lines_until(&lines, "names 1"), vec!["names 1"], "{backend}: the bus lists its own name");
         let service = start_props(&bus, SERVICE, "one");
@@ -949,7 +950,7 @@ end
 "#
         );
         let dir = scratch(&format!("signals_{backend}"), &program);
-        let (mut child, lines) = run_streaming(&dir, &bus.address, &[flag(backend).as_str()]);
+        let (mut child, lines) = run_streaming_mode(&dir, &bus.address, NO_BUS, backend, &[]);
         // Let the program start its matches before the first signal: its first handler's line is the signal's first.
         thread::sleep(Duration::from_millis(300));
         call_service(&client, SERVICE, PATH, "Ping", "x");
@@ -983,7 +984,7 @@ fn a_bus_that_ends_leaves_the_values_absent_and_the_program_waits_for_its_source
         let mut bus = PrivateBus::start();
         let service = start_props(&bus, SERVICE, "one");
         let dir = scratch(&format!("bus_ends_{backend}"), &title_program());
-        let (mut child, lines) = run_streaming(&dir, &bus.address, &[flag(backend).as_str()]);
+        let (mut child, lines) = run_streaming_mode(&dir, &bus.address, NO_BUS, backend, &[]);
         assert_eq!(lines_until(&lines, "title one"), vec!["title one"], "{backend}: the first read");
         bus.stop();
         assert_eq!(lines_until(&lines, "title none"), vec!["title none"], "{backend}: the bus is gone");
@@ -1008,7 +1009,7 @@ end
 "#
         );
         let dir = scratch(&format!("unreachable_{backend}"), &program);
-        let (mut child, lines) = run_streaming(&dir, missing, &[flag(backend).as_str()]);
+        let (mut child, lines) = run_streaming_mode(&dir, missing, NO_BUS, backend, &[]);
         let errors = dir.join("stderr.txt");
         wait_until(
             || fs::read_to_string(&errors).unwrap_or_default().contains("warning[W0021]"),
@@ -1045,7 +1046,7 @@ end
 "#
         );
         let dir = scratch(&format!("lazy_{backend}"), &program);
-        let (mut child, lines) = run_streaming(&dir, &bus.address, &[flag(backend).as_str()]);
+        let (mut child, lines) = run_streaming_mode(&dir, &bus.address, NO_BUS, backend, &[]);
         assert_eq!(lines_until(&lines, "names 1"), vec!["names 1"], "{backend}: the names are read");
         thread::sleep(Duration::from_millis(300));
         child.kill().expect("kachel is stopped");
@@ -1111,7 +1112,9 @@ fn a_released_source_ends_its_match_on_the_real_bus() {
         let client = bus_client(&bus.address);
         let dir = scratch(&format!("released_{backend}"), RELEASED_SHELL);
         let mut child = common::kachel()
-            .args(["run", "--headless", "--real", "dbus", flag(backend).as_str(), "main.kl"])
+            .args(["run", "--headless", "--real", "dbus"])
+            .with_backend(backend)
+            .arg("main.kl")
             .env("DBUS_SESSION_BUS_ADDRESS", &bus.address)
             .current_dir(&dir)
             .stdout(Stdio::null())
@@ -1162,7 +1165,7 @@ fn a_reload_makes_the_matches_again_and_ends_the_old_ones_on_the_real_bus() {
         let client = bus_client(&bus.address);
         let service = start_props(&bus, SERVICE, "one");
         let dir = scratch(&format!("reload_{backend}"), &reload_program(1));
-        let (mut child, lines) = run_streaming(&dir, &bus.address, &["--headless", flag(backend).as_str()]);
+        let (mut child, lines) = run_streaming_mode(&dir, &bus.address, NO_BUS, backend, &["--headless"]);
         assert_eq!(lines_until(&lines, "title one"), vec!["title one"], "{backend}: the first read");
         assert_eq!(match_rules_naming(&client, "org.example.A"), 2, "{backend}: the reader has its two matches");
         // The watch of the project starts with the first frame of the bar: the edit comes after it.
@@ -1206,7 +1209,7 @@ end
 "#
         );
         let dir = scratch(&format!("failed_read_{backend}"), &program);
-        let (mut child, lines) = run_streaming(&dir, &bus.address, &[flag(backend).as_str()]);
+        let (mut child, lines) = run_streaming_mode(&dir, &bus.address, NO_BUS, backend, &[]);
         assert_eq!(lines_until(&lines, "pair one / none"), vec!["pair one / none"], "{backend}: a failed read is none");
         call_service(&client, SERVICE, PATH, "Set", "x");
         assert_eq!(lines_until(&lines, "pair x / none"), vec!["pair x / none"], "{backend}: the run goes on");
@@ -1977,7 +1980,7 @@ fn a_program_that_names_dbus_system_calls_and_reads_the_system_bus() {
         let client = bus_client(&system.address);
         let service = start_props(&system, SERVICE, "one");
         let dir = scratch(&format!("system_{backend}"), &system_program());
-        let (mut child, lines) = run_streaming_on(&dir, NO_BUS, &system.address, &[flag(backend).as_str()]);
+        let (mut child, lines) = run_streaming_mode(&dir, NO_BUS, &system.address, backend, &[]);
         let mut seen = lines_until(&lines, "title from kachel");
         if !seen.iter().any(|line| line.starts_with("answer")) {
             seen.extend(lines_until(&lines, "answer"));
