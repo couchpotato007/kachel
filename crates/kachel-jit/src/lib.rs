@@ -221,6 +221,12 @@ pub struct JitCache {
 }
 
 impl JitCache {
+    /// Whether no `Compiled` (or other holder) shares the `Rc`s of this cache. A cache that is shared must not move to
+    /// another thread (see `pending::Pending::start`).
+    pub fn is_unshared(&self) -> bool {
+        Rc::strong_count(&self.tables) == 1 && Rc::strong_count(&self.units) == 1
+    }
+
     /// The number of code units that are still alive: those of the cache, of the compiled programs and of the pinned
     /// closures (ADR 0053, points 6 and 7).
     pub fn live_units(&self) -> usize {

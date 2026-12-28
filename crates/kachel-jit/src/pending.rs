@@ -35,7 +35,7 @@ pub enum Outcome {
     Compiled(Compiled),
     /// The compile was cancelled, by `Pending::cancel` or by dropping the `Pending`; nothing of it is used.
     Cancelled,
-    /// The compile was refused, or its thread panicked (E0026, an internal error).
+    /// The compile was refused, or its thread panicked or could not start (E0026, an internal error).
     Failed(JitError),
 }
 
@@ -47,57 +47,94 @@ pub struct Finished {
     live: usize,
 }
 
-/// What the thread hands back to the thread that started it.
+/// A value that crosses to or from the compile thread. Only the types named by the `unsafe impl`s below cross, and each
+/// impl states why its type may.
 struct Carried<T>(T);
 
-// SAFETY: a `Carried` value is moved into the compile thread at the start, and it is used there only: the compile thread
-// is the only one that touches its contents until it ends. The starting thread gets the contents back from `join`, which
-// waits for the end of the thread, so no two threads use them at once. The contents are the `JitCache` (whose `Rc`s
-// nothing else refers to, as it is created for this compile and moved whole) and the `Finished` of the compile (whose `Rc`s
-// are clones of the cache's, and come back with it). The other values that cross are `Arc<Program>` (`Send` and `Sync`),
-// the entries (plain numbers) and the `wake` callback (`Send`). The thread-locals of the compile (the type table, the
-// instance table, the closure list) are not read by the starting thread, and a `Pending` takes no value from them.
-unsafe impl<T> Send for Carried<T> {}
+impl<T> Carried<T> {
+    /// Takes the value out. A method, not the field: edition 2021 would capture the field alone in a closure.
+    fn into_inner(self) -> T {
+        self.0
+    }
+}
+
+// SAFETY: a `JitCache` is moved into the compile thread at the start and comes back with the result; nothing else holds
+// it meanwhile. `spawn` is given only a cache that no `Compiled` shares (`start` checks it: the `Rc`s have a count of 1),
+// so no `Rc` is shared with another thread. The starting thread reads the cache only after `join`, which waits for the
+// end of the compile thread. The thread-locals of the compile (the type table, the instance table, the closure list,
+// `CANCEL`) are never read by the starting thread: what comes back is the outcome, the cache and the number `live`.
+unsafe impl Send for Carried<JitCache> {}
+
+// SAFETY: a `Finished` is made on the compile thread and moved to the starting thread by `join`, after the thread has
+// ended. Its `Compiled` and cache hold `Rc`s that were created for this compile; the thread has ended, so none is used
+// concurrently, and the `Rc` counts are changed only by the thread that owns the value at that moment.
+unsafe impl Send for Carried<Finished> {}
 
 /// A compile on a thread (ADR 0110, #277). Dropping it cancels the compile and waits for the thread.
 pub struct Pending {
-    handle: Option<JoinHandle<Carried<Finished>>>,
+    work: Option<Work>,
     cancel: Arc<AtomicBool>,
+    /// Set by the thread before it calls `wake`, and by the guard `Done` when the thread unwinds. `ready` reads it.
+    done: Arc<AtomicBool>,
 }
 
-/// `start` with the cancel flag given: a flag that is set already cancels the compile before its first function.
+/// What a `Pending` waits for: the thread, or a result that was known when it was made (the thread could not start).
+enum Work {
+    Thread(JoinHandle<Carried<Finished>>),
+    Unstarted(Finished),
+}
+
+/// Sets `done` when it is dropped, so that `ready` is true also when the thread unwinds before it set `done` itself.
+struct Done(Arc<AtomicBool>);
+
+impl Drop for Done {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Release);
+    }
+}
+
+/// `start` with the cancel flag and the stack size given: a flag that is set already cancels the compile before its first
+/// function. A thread that cannot start gives an `Outcome::Failed` result, and `ready` is true at once.
 pub(crate) fn spawn(
     program: Arc<Program>,
     entries: Vec<FnId>,
     cache: JitCache,
     wake: Box<dyn Fn() + Send>,
     cancel: Arc<AtomicBool>,
+    stack: usize,
 ) -> Pending {
     let flag = Arc::clone(&cancel);
-    let work = Carried((program, entries, cache, wake));
-    let handle = std::thread::Builder::new()
-        .stack_size(crate::PROGRAM_STACK)
-        .spawn(move || {
-            // The whole `Carried` is moved, not its fields: edition 2021 would capture the fields, which are not `Send`.
-            let work = work;
-            let Carried((program, entries, cache, wake)) = work;
-            CANCEL.with(|c| *c.borrow_mut() = Some(Arc::clone(&flag)));
-            lower_priority();
-            let mut cache = cache;
-            let outcome = match catch_unwind(AssertUnwindSafe(|| compile_here(&program, &entries, &mut cache))) {
-                Ok(outcome) => outcome,
-                Err(payload) => {
-                    cache = JitCache::default();
-                    Outcome::Failed(panic_error(payload))
-                }
-            };
-            let live = kachel_rt::give_up_live();
-            CANCEL.with(|c| *c.borrow_mut() = None);
-            wake();
-            Carried(Finished { outcome, cache, live })
-        })
-        .expect("the compile thread starts");
-    Pending { handle: Some(handle), cancel }
+    let done = Arc::new(AtomicBool::new(false));
+    let thread_done = Arc::clone(&done);
+    let work = Carried(cache);
+    let handle = std::thread::Builder::new().stack_size(stack).spawn(move || {
+        let guard = Done(thread_done);
+        let mut cache = work.into_inner();
+        CANCEL.with(|c| *c.borrow_mut() = Some(Arc::clone(&flag)));
+        lower_priority();
+        let outcome = match catch_unwind(AssertUnwindSafe(|| compile_here(&program, &entries, &mut cache))) {
+            Ok(outcome) => outcome,
+            Err(payload) => {
+                cache = JitCache::default();
+                Outcome::Failed(panic_error(payload))
+            }
+        };
+        let live = kachel_rt::give_up_live();
+        CANCEL.with(|c| *c.borrow_mut() = None);
+        // `done` is set before `wake`, so that a loop that wakes at once sees `ready`.
+        guard.0.store(true, Ordering::Release);
+        wake();
+        Carried(Finished { outcome, cache, live })
+    });
+    match handle {
+        Ok(handle) => Pending { work: Some(Work::Thread(handle)), cancel, done },
+        Err(error) => {
+            let text = format!("the compile of a running shell could not start its thread: {error}");
+            let finished = Finished { outcome: Outcome::Failed(internal_error(text)), cache: JitCache::default(), live: 0 };
+            done.store(true, Ordering::Release);
+            Pending { work: Some(Work::Unstarted(finished)), cancel, done }
+        }
+    }
 }
 
 /// The compile itself, on the thread: the initializers and the entries are compiled (see `monomorphize_all_lets`).
@@ -110,20 +147,25 @@ fn compile_here(program: &Program, entries: &[FnId], cache: &mut JitCache) -> Ou
     }
 }
 
-/// The error of a panic of the compile thread: an internal error with the code E0026, as the JIT's own bugs are reported.
+/// An internal error with the code E0026, as the JIT's own bugs are reported.
+fn internal_error(message: String) -> JitError {
+    JitError::Panic(Panic {
+        code: "E0026",
+        message,
+        file: String::new(),
+        span: span_of("", 0..0),
+        stack: Vec::new(),
+    })
+}
+
+/// The error of a panic of the compile thread.
 fn panic_error(payload: Box<dyn Any + Send>) -> JitError {
     let text = payload
         .downcast_ref::<&str>()
         .map(|s| s.to_string())
         .or_else(|| payload.downcast_ref::<String>().cloned())
         .unwrap_or_else(|| "a panic without a message".to_string());
-    JitError::Panic(Panic {
-        code: "E0026",
-        message: format!("the compile of a running shell panicked: {text}"),
-        file: String::new(),
-        span: span_of("", 0..0),
-        stack: Vec::new(),
-    })
+    internal_error(format!("the compile of a running shell panicked: {text}"))
 }
 
 /// Joins the thread and takes over the live objects it made.
@@ -133,22 +175,34 @@ fn join(handle: JoinHandle<Carried<Finished>>) -> Finished {
             kachel_rt::take_over_live(finished.live);
             finished
         }
-        Err(payload) => {
-            Finished { outcome: Outcome::Failed(panic_error(payload)), cache: JitCache::default(), live: 0 }
-        }
+        Err(payload) => Finished { outcome: Outcome::Failed(panic_error(payload)), cache: JitCache::default(), live: 0 },
+    }
+}
+
+/// The result of a `Pending` whose work was taken twice: not reachable through the API, reported as an internal error.
+fn taken_twice() -> Finished {
+    Finished {
+        outcome: Outcome::Failed(internal_error("a pending compile was taken twice".to_string())),
+        cache: JitCache::default(),
+        live: 0,
     }
 }
 
 impl Pending {
     /// Starts the compile of `entries` of `program` on a thread, with `cache`. `wake` runs on the thread when the compile is
     /// over, so that the shell's loop looks at `ready` (a thread-safe wake, e.g. the one of its workers).
+    ///
+    /// Only an unshared cache may be given: a cache of an earlier generation whose `Compiled` is still alive shares its `Rc`s
+    /// with that program, and the thread would change counts that the starting thread reads. Dropping the `Compiled` first
+    /// makes the cache unshared.
     pub fn start(program: Arc<Program>, entries: Vec<FnId>, cache: JitCache, wake: Box<dyn Fn() + Send>) -> Pending {
-        spawn(program, entries, cache, wake, Arc::new(AtomicBool::new(false)))
+        debug_assert!(cache.is_unshared(), "a shared cache may not go to a compile on a thread");
+        spawn(program, entries, cache, wake, Arc::new(AtomicBool::new(false)), crate::PROGRAM_STACK)
     }
 
-    /// Whether the compile is over: its result can be taken without waiting.
+    /// Whether the compile is over: its result can be taken without waiting. The wake runs after this is set.
     pub fn ready(&self) -> bool {
-        self.handle.as_ref().is_some_and(|handle| handle.is_finished())
+        self.done.load(Ordering::Acquire)
     }
 
     /// Asks the compile to stop before its next function. The result is then `Outcome::Cancelled`.
@@ -158,14 +212,17 @@ impl Pending {
 
     /// Waits for the compile and returns its result.
     pub fn take(mut self) -> Finished {
-        let handle = self.handle.take().expect("a pending compile has its thread until it is taken");
-        join(handle)
+        match self.work.take() {
+            Some(Work::Thread(handle)) => join(handle),
+            Some(Work::Unstarted(finished)) => finished,
+            None => taken_twice(),
+        }
     }
 }
 
 impl Drop for Pending {
     fn drop(&mut self) {
-        if let Some(handle) = self.handle.take() {
+        if let Some(Work::Thread(handle)) = self.work.take() {
             self.cancel.store(true, Ordering::SeqCst);
             drop(join(handle));
         }

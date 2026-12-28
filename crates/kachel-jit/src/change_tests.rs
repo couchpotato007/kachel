@@ -28,6 +28,7 @@ use crate::pending::{spawn, Outcome, Pending};
 use crate::JitError;
 use kachel_ir::monomorphize_all_lets;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::mpsc;
 use std::sync::Arc;
 
 fn outcome_name(outcome: &Outcome) -> &'static str {
@@ -63,6 +64,7 @@ fn a_compile_cancelled_before_it_runs_gives_cancelled_and_the_cache_back() {
         JitCache::default(),
         Box::new(|| {}),
         Arc::new(AtomicBool::new(true)),
+        crate::PROGRAM_STACK,
     );
     let mut finished = pending.take();
     assert_eq!(outcome_name(&finished.outcome), "cancelled");
@@ -123,4 +125,83 @@ fn the_compile_thread_runs_at_nice_10() {
     .join()
     .expect("the thread finishes");
     assert_eq!(nice, 10);
+}
+
+#[test]
+fn a_loop_woken_by_the_thread_sees_ready_at_once() {
+    let program = Arc::new(compile("change-wake", SOURCE));
+    for _ in 0..200 {
+        let (tx, rx) = mpsc::channel::<()>();
+        let pending = Pending::start(
+            Arc::clone(&program),
+            vec![index(&program, "make_adder")],
+            JitCache::default(),
+            Box::new(move || {
+                let _ = tx.send(());
+            }),
+        );
+        rx.recv().expect("the thread wakes the loop");
+        assert!(pending.ready(), "ready is true once the wake has run");
+        let _ = pending.take();
+    }
+}
+
+#[test]
+fn a_thread_that_cannot_start_gives_an_error_result_at_once() {
+    let program = Arc::new(compile("change-nostart", SOURCE));
+    let entries = vec![index(&program, "make_adder")];
+    // A stack that no mapping can hold: the thread cannot start.
+    let pending = spawn(
+        program,
+        entries,
+        JitCache::default(),
+        Box::new(|| {}),
+        Arc::new(AtomicBool::new(false)),
+        usize::MAX / 2,
+    );
+    assert!(pending.ready(), "a thread that did not start is ready at once");
+    match pending.take().outcome {
+        Outcome::Failed(JitError::Panic(panic)) => assert_eq!(panic.code, "E0026", "{}", panic.message),
+        other => panic!("expected an error result, got {}", outcome_name(&other)),
+    }
+}
+
+#[cfg(debug_assertions)]
+#[test]
+#[should_panic(expected = "a shared cache may not go to a compile on a thread")]
+fn a_cache_shared_with_a_compiled_program_is_refused() {
+    let program = compile("change-shared", SOURCE);
+    let entries = vec![index(&program, "make_adder")];
+    let mono = monomorphize_all_lets(&program, &entries);
+    let mut cache = JitCache::default();
+    let _kept = Compiled::compile_session_with_table(&mono, &mut cache).expect("the program compiles");
+    let _ = Pending::start(Arc::new(program), entries, cache, Box::new(|| {}));
+}
+
+#[test]
+fn a_cache_whose_compiled_program_is_gone_is_accepted() {
+    let program = Arc::new(compile("change-unshared", SOURCE));
+    let entries = vec![index(&program, "make_adder")];
+    let mut cache = JitCache::default();
+    let kept = Compiled::compile_session_with_table(&monomorphize_all_lets(&program, &entries), &mut cache)
+        .expect("the program compiles");
+    drop(kept);
+    assert!(cache.is_unshared(), "no compiled program shares the cache");
+    let _ = Pending::start(program, entries, cache, Box::new(|| {})).take();
+}
+
+#[test]
+fn monomorphize_all_lets_makes_an_unread_let_that_monomorphize_does_not() {
+    let mut program = compile(
+        "change-unread",
+        "let unused = seven()\nfn seven() 7 end\npub fn make_adder(n: int)\n  fn(x) x + n end\nend\n",
+    );
+    // The let is named as an embedded package's let (`std/...`, see `is_embedded_let`): only its name is changed.
+    let unused = index(&program, "unused");
+    program.functions[unused].name = "std/change.unused".to_string();
+    let entries = vec![index(&program, "make_adder")];
+    let plain = monomorphize(&program, &entries);
+    assert!(plain.inits.is_empty(), "monomorphize makes no initializer that nothing reads");
+    let all = monomorphize_all_lets(&program, &entries);
+    assert_eq!(all.inits.len(), 1, "monomorphize_all_lets makes the initializer of the unread let");
 }
