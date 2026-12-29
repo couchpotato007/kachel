@@ -9,7 +9,7 @@ Claude, for review).
 3. **What a password manager marks as secret is never recorded.**
 4. **Choosing an entry puts it on the clipboard.** The user pastes it. No key press is simulated.
 5. **Limits, which a program can change:** 100 entries, 32 MB in total, 8 MB for one entry. The oldest go first; a text or picture that is already there moves
-   to the top. Entries can be deleted one by one and all together.
+   to the top. Entries can be deleted one by one and all together. The previews of pictures count in the total too.
 6. **The primary selection is not recorded.**
 7. **On a real display the inspector shows an agent only the number, kind and size of the entries**, never their content. Headless it shows everything.
 

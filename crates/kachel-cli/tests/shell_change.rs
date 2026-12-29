@@ -130,6 +130,19 @@ fn the_output_is_the_same_for_every_moment_of_the_change() {
     }
 }
 
+/// `--backend=interp` keeps the interpreter from the first frame on: a change that is asked for at turn 1 does not happen,
+/// and the output is the interpreter's (ADR 0110, point 1).
+#[test]
+fn the_interpreter_never_changes_to_compiled_code() {
+    let dir = scratch("interp_never", TICKER);
+    let reference = run(&dir, Some("--backend=interp"), None, &[]);
+    assert_eq!(reference.code, 0, "the interpreter runs: {}", reference.stderr);
+    let got = run(&dir, Some("--backend=interp"), Some("turn:1"), &[]);
+    assert_eq!(got.code, 0, "the run exits 0: {}", got.stderr);
+    assert_eq!(got.stdout, reference.stdout, "the output is the interpreter's");
+    assert!(!got.stderr.contains(CHANGED), "--backend=interp never changes: {}", got.stderr);
+}
+
 /// The line that a run prints on stderr when its shell changed to compiled code, with `KACHEL_CHANGE_LOG` set (a test
 /// signal only: without that variable nothing of it is printed).
 const CHANGED: &str = "kachel: the shell changed to compiled code";

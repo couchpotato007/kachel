@@ -574,6 +574,11 @@ fn a_new_default_output_and_microphone_are_set_and_a_playing_stream_moves() {
     drop(player);
 }
 
+/// The volumes of the device `id` in the listings that a listener saw, in their order.
+fn volumes_of(seen: &[Listing], id: u32) -> Vec<f64> {
+    seen.iter().filter_map(|l| l.devices.iter().find(|d| d.id == id).map(|d| d.volume)).collect()
+}
+
 #[test]
 fn two_hundred_fast_sets_end_at_the_last_value_and_a_listener_never_goes_back() {
     let _serial = serial();
@@ -610,14 +615,15 @@ fn two_hundred_fast_sets_end_at_the_last_value_and_a_listener_never_goes_back() 
         }
         assert!(
             Instant::now() < deadline,
-            "waited 10 s for the last value {last}; the last listing was {:?}",
+            "waited 10 s for the last value {last}; wpctl says {:?}, the listener saw {:?}; the last listing was {:?}",
+            wpctl_volume(id),
+            volumes_of(&seen, id),
             audio.listing()
         );
     }
     event_loop.dispatch(Some(Duration::from_millis(20)), &mut seen).expect("the event loop runs");
 
-    let volumes: Vec<f64> =
-        seen.iter().filter_map(|l| l.devices.iter().find(|d| d.id == id).map(|d| d.volume)).collect();
+    let volumes = volumes_of(&seen, id);
     let start = volumes.iter().position(|v| close(*v, 0.2)).expect("the listener saw the first set");
     for pair in volumes[start..].windows(2) {
         assert!(pair[1] >= pair[0] - 1e-3, "a listing went back to an older value: {pair:?}");

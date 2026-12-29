@@ -45,7 +45,8 @@ pub fn clear(): ()
   clear_raw()
 end
 
---- An action: sets the limits and trims the history at once, the oldest entries first. A negative number counts as zero. Not
+--- An action: sets the limits and trims the history at once, the oldest entries first. The bytes of the previews count in the total too.
+--- A negative number counts as zero. Not
 --- allowed in a binding or `derived` value (E0510).
 pub fn set_limits(limits: Limits): ()
   set_limits_raw(limits.entries, limits.total, limits.entry)

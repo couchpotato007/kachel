@@ -1052,7 +1052,10 @@ impl Audio {
     pub fn listen(&self, sender: Sender<Listing>) {
         // The lock comes first: a change that `publish` sends after the read below reaches this listener.
         let mut listeners = self.shared.listeners.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        let _ = sender.send(self.listing());
+        let listing = self.listing();
+        // The listeners that are gone are dropped here too, as `publish` drops them. A live listener gets the same listing again.
+        listeners.retain(|listener| listener.send(listing.clone()).is_ok());
+        let _ = sender.send(listing);
         listeners.push(sender);
     }
 
@@ -1131,6 +1134,17 @@ mod tests {
         let (sender, channel) = calloop::channel::channel::<Listing>();
         audio.listen(sender);
         assert_eq!(received(channel), vec![Listing::default()]);
+    }
+
+    #[test]
+    fn a_listener_that_is_gone_is_dropped_by_the_next_listen() {
+        let audio = Audio::with_library("no-such-library-kachel").unwrap();
+        for _ in 0..3 {
+            let (sender, channel) = calloop::channel::channel::<Listing>();
+            drop(channel);
+            audio.listen(sender);
+        }
+        assert_eq!(audio.shared.listeners.lock().unwrap().len(), 1, "only the last listener is kept");
     }
 
     #[test]

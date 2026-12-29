@@ -148,11 +148,6 @@ pub fn index_of_slot(hits: [Hit], slot: string): int
   option.unwrap_or(array.index_of(array.map(hits, fn(h) h.launch.slot end), slot), 0)
 end
 
---- The index of the action called `title` (0 when there is none).
-pub fn index_of_action(actions: [Action], title: string): int
-  option.unwrap_or(array.index_of(array.map(actions, fn(a) a.title end), title), 0)
-end
-
 --- How many of `n` entries the list holds when the entry `chosen` is chosen: steps of `launch_step`, always a page ahead.
 pub fn listed(n: int, chosen: int): int
   let most = ((chosen + launch_rows) / launch_step + 1) * launch_step
@@ -331,11 +326,11 @@ component Launcher({output})
                 on_press = fn() run_at(hits, {chosen = index_of_slot(hits, h.launch.slot), action = -1, unfolded = false}) end,
               },
               if c.unfolded and h.launch.slot == hits[c.chosen].launch.slot then
-                for a in h.launch.actions key a.title do
+                for i in range(0, len(h.launch.actions)) key i do
                   Line {
-                    slot = "{h.launch.slot}/{a.title}", icon = "", under = true, title = a.title, marks = [], detail = "",
-                    chosen = c.action == index_of_action(h.launch.actions, a.title), hint = false, scale = scale,
-                    on_press = fn() run_at(hits, {chosen = index_of_slot(hits, h.launch.slot), action = index_of_action(h.launch.actions, a.title), unfolded = true}) end,
+                    slot = "{h.launch.slot}/{i}", icon = "", under = true, title = h.launch.actions[i].title, marks = [], detail = "",
+                    chosen = c.action == i, hint = false, scale = scale,
+                    on_press = fn() run_at(hits, {chosen = index_of_slot(hits, h.launch.slot), action = i, unfolded = true}) end,
                   },
                 end
               end,

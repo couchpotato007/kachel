@@ -47,7 +47,7 @@ its preview is set when it is there. A headless run waits for the previews, so a
 - `put(id)` puts the whole entry on the clipboard, in its form, and moves it to the top. An unknown id does nothing.
 - `remove(id)` deletes the entry from the history. What is on the clipboard stays.
 - `clear()` deletes every entry from the history. What is on the clipboard stays.
-- `set_limits({entries, total, entry})` sets the limits and trims the oldest entries at once.
+- `set_limits({entries, total, entry})` sets the limits and trims the oldest entries at once. The total counts the previews too.
 
 All four are actions: each is an error inside a binding or a `derived` value (E0510, with the names `clipboard.put`,
 `clipboard.remove`, `clipboard.clear` and `clipboard.set_limits`). Call them in a handler.

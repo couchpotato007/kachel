@@ -5,9 +5,14 @@
 //! every word of the query must match one of the texts of an entry, each word taking the text where it scores best;
 //! a word matches when its characters occur in order, and the best alignment counts (dynamic programming), with bonuses
 //! for word starts and runs of characters; the texts after the first score 3/4; equal alignments keep the earliest
-//! positions. Equal entry scores keep the order of the list.
+//! positions. Equal entry scores keep the order of the list. A text is searched in its first 1000 scalars (`MAX_TEXT`); a query
+//! word longer than that matches nothing.
 
 use unicode_normalization::char::{decompose_compatible, is_combining_mark};
+
+/// The number of scalars of a text that a search reads. A text is searched in its first `MAX_TEXT` scalars, in the matching
+/// and in the folding alike; a query word longer than that matches nothing. The positions are those of the whole text.
+pub const MAX_TEXT: usize = 1000;
 
 /// One entry that matches: its index in the list, its score and, per text, the scalar indices of the matched characters.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -30,6 +35,9 @@ pub fn rank(query: &str, entries: &[Vec<&str>]) -> Vec<Hit> {
         })
         .filter(|w| !w.is_empty())
         .collect();
+    if words.iter().any(|w| w.len() > MAX_TEXT) {
+        return Vec::new();
+    }
     let mut scratch = Scratch::default();
     let mut folded: Vec<Vec<Folded>> = Vec::new();
     let mut ready: Vec<bool> = Vec::new();
@@ -51,7 +59,7 @@ pub fn rank(query: &str, entries: &[Vec<&str>]) -> Vec<Hit> {
                     continue;
                 }
                 if !ready[j] {
-                    fold_into(text, &mut folded[j]);
+                    fold_into(searched(text), &mut folded[j]);
                     ready[j] = true;
                 }
                 if let Some((raw, positions)) = align(word, &folded[j], &mut scratch) {
@@ -94,11 +102,20 @@ pub fn rank(query: &str, entries: &[Vec<&str>]) -> Vec<Hit> {
 /// Whether `word` may match `text`: false only when an ASCII text does not have the characters of the word in order. A text
 /// that is not ASCII has to be folded first, so it always may.
 fn may_match(word: &[char], text: &str) -> bool {
+    let text = searched(text);
     if !text.is_ascii() {
         return true;
     }
     let mut bytes = text.bytes();
     word.iter().all(|&q| bytes.any(|b| char::from(b.to_ascii_lowercase()) == q))
+}
+
+/// The part of a text that a search reads: its first `MAX_TEXT` scalars.
+fn searched(text: &str) -> &str {
+    match text.char_indices().nth(MAX_TEXT) {
+        Some((end, _)) => &text[..end],
+        None => text,
+    }
 }
 
 /// A character of a folded text: the folded character, the scalar index of its original and whether it starts a word
@@ -482,12 +499,44 @@ mod tests {
     #[test]
     fn long_texts_and_queries_neither_overflow_nor_panic() {
         let long = "x".repeat(10_000);
-        let text = format!("a{}a", "x".repeat(9_998));
+        // The second `a` is the last scalar that a search reads (see `MAX_TEXT`); the text is still 10,000 scalars long.
+        let text = format!("a{}a{}", "x".repeat(998), "x".repeat(8_998));
         let hit = one("aa", &[text.as_str()]).unwrap();
         assert!(hit.score >= 1);
-        assert_eq!(hit.positions, vec![vec![0, 9_999]]);
+        assert_eq!(hit.positions, vec![vec![0, 999]]);
         let query = "x".repeat(100);
         assert!(one(&query, &[long.as_str()]).unwrap().score > 0);
         assert_eq!(one("x", &[long.as_str()]).unwrap().positions[0].len(), 1);
+    }
+
+    #[test]
+    fn a_match_in_the_first_thousand_scalars_is_found_and_one_past_them_is_not() {
+        let inside = format!("{}z", "a".repeat(999));
+        let hit = rank("z", &[vec![inside.as_str()]]);
+        assert_eq!(hit[0].positions, vec![vec![999]], "the scalar 999 is the last one searched");
+        let outside = format!("{}z", "a".repeat(1000));
+        assert!(rank("z", &[vec![outside.as_str()]]).is_empty(), "the scalar 1000 is not searched");
+    }
+
+    #[test]
+    fn the_limit_counts_scalars_after_an_accent_and_positions_stay_the_original_ones() {
+        let inside = format!("{}z", "\u{e9}".repeat(999));
+        assert_eq!(rank("z", &[vec![inside.as_str()]])[0].positions, vec![vec![999]]);
+        let outside = format!("{}z", "\u{e9}".repeat(1000));
+        assert!(rank("z", &[vec![outside.as_str()]]).is_empty());
+    }
+
+    #[test]
+    fn a_text_of_a_million_characters_is_searched_only_in_its_first_thousand() {
+        let big = "a".repeat(1_000_000);
+        let hits = rank(&"a".repeat(100), &[vec![big.as_str()]]);
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].positions, vec![(0..100).collect::<Vec<usize>>()]);
+    }
+
+    #[test]
+    fn a_query_word_longer_than_the_limit_matches_nothing() {
+        let long = "a".repeat(1001);
+        assert!(rank(&long, &[vec![long.as_str()]]).is_empty());
     }
 }

@@ -123,6 +123,23 @@ fn sound_wheel(dy: Length)
   end
 end
 
+--- The device or stream `id` as it is now, read at the event: its volume and mute, or None when it is gone. A slider reads this
+--- and not its props, which show the last frame: two turns in one handler step from the volume the first one left.
+fn sound_now(id: int): Option[{volume: float, muted: bool}]
+  let all = array.concat(array.map(audio.outputs(), fn(d) {id = d.id, volume = d.volume, muted = d.muted} end),
+    array.concat(array.map(audio.microphones(), fn(d) {id = d.id, volume = d.volume, muted = d.muted} end),
+      array.map(audio.streams(), fn(s) {id = s.id, volume = s.volume, muted = s.muted} end)))
+  option.map(array.find(all, fn(d) d.id == id end), fn(d) {volume = d.volume, muted = d.muted} end)
+end
+
+--- The mute of the device or stream `id` flips, from its state now.
+fn sound_flip_mute(id: int)
+  match sound_now(id)
+    Some(d) => sound_result(audio.set_muted(id, not d.muted))
+    None => ()
+  end
+end
+
 --- A middle click: the mute of the default output flips; the volume stays.
 fn sound_toggle_mute()
   match audio.output()
@@ -148,7 +165,7 @@ component SoundSlider({part, id, volume, muted})
         Shader(sound_shape, {color = theme.colors.text, waves = sound_waves(pct), crossed = if muted or pct == 0 then 1.0 else 0.0 end})] },
       focused = { paint = [Fill(theme.colors.button), Shader(sound_shape, {color = theme.colors.text,
         waves = sound_waves(pct), crossed = if muted or pct == 0 then 1.0 else 0.0 end}), Border(2px, theme.colors.text)] ~ theme.glide },
-      on_click = fn() sound_result(audio.set_muted(id, not muted)) end,
+      on_click = fn() sound_flip_mute(id) end,
     },
     Box {
       id = "sound-line-{part}", width = pix(sound_line_w), height = pix(sound_hit_h), justify = Center,
@@ -167,23 +184,29 @@ component SoundSlider({part, id, volume, muted})
         end
       end,
       on_wheel = fn(w)
-        if w.dy < 0px then sound_result(audio.set_volume(id, sound_step(volume, true)))
-        elseif w.dy > 0px then sound_result(audio.set_volume(id, sound_step(volume, false)))
-        else () end
+        match sound_now(id)
+          Some(d) => if w.dy < 0px then sound_result(audio.set_volume(id, sound_step(d.volume, true)))
+          elseif w.dy > 0px then sound_result(audio.set_volume(id, sound_step(d.volume, false)))
+          else () end
+          None => ()
+        end
       end,
       on_key = fn(k)
         let hit = k.name == "Left" or k.name == "Down" or k.name == "Right" or k.name == "Up" or k.name == "Home" or k.name == "End" or k.name == "m"
-        if k.name == "Left" or k.name == "Down" then
-          sound_result(audio.set_volume(id, sound_step(volume, false)))
-        elseif k.name == "Right" or k.name == "Up" then
-          sound_result(audio.set_volume(id, sound_step(volume, true)))
-        elseif k.name == "Home" then
-          sound_result(audio.set_volume(id, 0.0))
-        elseif k.name == "End" then
-          sound_result(audio.set_volume(id, 1.0))
-        elseif k.name == "m" then
-          sound_result(audio.set_muted(id, not muted))
-        else () end
+        match sound_now(id)
+          Some(d) => if k.name == "Left" or k.name == "Down" then
+            sound_result(audio.set_volume(id, sound_step(d.volume, false)))
+          elseif k.name == "Right" or k.name == "Up" then
+            sound_result(audio.set_volume(id, sound_step(d.volume, true)))
+          elseif k.name == "Home" then
+            sound_result(audio.set_volume(id, 0.0))
+          elseif k.name == "End" then
+            sound_result(audio.set_volume(id, 1.0))
+          elseif k.name == "m" then
+            sound_flip_mute(id)
+          else () end
+          None => ()
+        end
         hit
       end,
       Box {

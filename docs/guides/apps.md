@@ -109,8 +109,9 @@ The header of `launcher.kl` names the binding too. A third source of entries is 
 
 ## Headless runs and tests
 
-A headless run reads the directories named by `KACHEL_APP_DIRS` only, a list separated by `:`, each entry one directory of
-desktop files. Without the variable a headless run has no programs. A case of a test sets its own directory this way:
+`KACHEL_APP_DIRS` is used whenever it is set, headless or not: a list separated by `:`, each entry one directory of desktop
+files, and it replaces the user's and the system's directories. Without it a headless run has no programs, and a run that is
+not headless reads the user's directories. A case of a test sets its own directory this way:
 
 ```
 KACHEL_APP_DIRS=apps:apps2

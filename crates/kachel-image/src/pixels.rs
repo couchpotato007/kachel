@@ -626,7 +626,7 @@ fn preview_picture(data: &[u8], side: i64) -> Result<Picture, String> {
         return Err(over(width, height));
     }
     let (kept_w, kept_h) =
-        kept_size(i128::from(picture.width), i128::from(picture.height), i128::from(side.max(1).min(PREVIEW_SIDE)));
+        kept_size(i128::from(picture.width), i128::from(picture.height), i128::from(side.clamp(1, PREVIEW_SIDE)));
     let pixels =
         scaled(picture.pixels, picture.width as usize, picture.height as usize, kept_w as usize, kept_h as usize);
     Ok(Picture { width: kept_w as u32, height: kept_h as u32, full: picture.full, pixels, hash: 0, mips: Vec::new() })

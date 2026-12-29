@@ -112,7 +112,7 @@
   shader function or as a WGSL file.
 - **Shader function**: a Kachel function that a `Shader` call names. It is an ordinary function that also stays inside the subset the
   GPU can run; there is no separate kind of declaration.
-- **Sound output**: a device that plays sound, such as the speakers or an HDMI output (a PipeWire sink), with its volume, its mute and whether it is
+- **Sound output**: a device that plays sound, such as the speakers or an HDMI output (a PipeWire sink or a duplex node), with its volume, its mute and whether it is
   the default. `kachel/audio` lists them. Not an *output*, which is the area of a monitor.
 - **Source**: a reactive value or event stream offered by a service (for example the list of niri workspaces); real or
   fake, recordable.

@@ -220,7 +220,8 @@ served interfaces and of the standard ones, and of the objects below the path's 
 works on the session bus only.
 
 On a hot reload the names that the new program owns again are kept, and the others are released. A call that arrives
-during the reload is held and answered once, by the new program. The fake logs the names with `DbusOwn` (`owned` or
+during the reload is held and answered once, by the new program. The callbacks of calls that are still open at a hot reload of an
+edited source belong to the old program and are not called; a change to compiled code (ADR 0110) keeps them. The fake logs the names with `DbusOwn` (`owned` or
 `waiting`, again when a name is handed over), each served interface with `DbusServe` (once it is accepted), each answer
 with `DbusReply` (its sender, path, interface, method, and its values or its `error`), each signal and property change
 with `DbusEmit` (`PropertiesChanged` too), and each name that is released with `DbusRelease`.

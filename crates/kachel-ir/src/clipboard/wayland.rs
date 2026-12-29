@@ -158,6 +158,8 @@ struct State {
     writes: Vec<Writing>,
     sources: HashMap<ObjectId, Source>,
     markers: u64,
+    /// The reason the loop ends by a failure, reported once when the loop ends (see `record_failure`).
+    failed: Option<String>,
 }
 
 /// An offer that the compositor announced, with the types it has so far.
@@ -340,9 +342,16 @@ impl State {
         }
     }
 
-    /// The seat's device is gone: nothing more is recorded.
+    /// The seat's device is gone: nothing more is recorded, and the loop ends.
     fn finished(&mut self) {
         self.dev = None;
+        self.fail("the compositor ended the clipboard device");
+    }
+
+    /// Ends the loop because of a failure, with its reason.
+    fn fail(&mut self, reason: &str) {
+        record_failure(&mut self.failed, reason);
+        self.stop = true;
     }
 
     /// Asks the compositor for the offer's type into a new pipe, and reads the other end.
@@ -516,11 +525,11 @@ fn run(commands: channel::Channel<Command>, reports: Sender<Report>, limit: usiz
                         match guard.read() {
                             Ok(_) => {}
                             Err(WaylandError::Io(error)) if error.kind() == std::io::ErrorKind::WouldBlock => {}
-                            Err(_) => state.stop = true,
+                            Err(_) => state.fail(LOST),
                         }
                     }
                     if queue.dispatch_pending(state).is_err() {
-                        state.stop = true;
+                        state.fail(LOST);
                     }
                     let _ = state.conn.flush();
                     Ok(PostAction::Continue)
@@ -549,9 +558,37 @@ fn run(commands: channel::Channel<Command>, reports: Sender<Report>, limit: usiz
     while !state.stop {
         let timeout = state.timeout(Instant::now());
         if event_loop.dispatch(timeout, &mut state).is_err() {
+            state.fail(LOST);
             break;
         }
         state.pump(Instant::now());
+    }
+    // Only a failure is reported: a stop that the loop asked for, or closed commands, is the normal end.
+    if let Some(reason) = state.failed.take() {
+        let _ = state.reports.send(Report::Failed(reason));
+    }
+}
+
+/// The reason of a connection that ends by itself (a read or dispatch error, or the loop's own).
+const LOST: &str = "the connection to the compositor was lost";
+
+/// Keeps the first reason of a failure, so that the loop reports one failure and not the ones after it.
+fn record_failure(failed: &mut Option<String>, reason: &str) {
+    if failed.is_none() {
+        *failed = Some(reason.to_string());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_first_failure_is_the_one_reported() {
+        let mut failed = None;
+        record_failure(&mut failed, LOST);
+        record_failure(&mut failed, "the compositor ended the clipboard device");
+        assert_eq!(failed.as_deref(), Some(LOST));
     }
 }
 
@@ -605,6 +642,7 @@ fn setup(
         writes: Vec::new(),
         sources: HashMap::new(),
         markers: 0,
+        failed: None,
     };
     Ok((state, queue))
 }

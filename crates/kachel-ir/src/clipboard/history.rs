@@ -91,6 +91,11 @@ impl Item {
     }
 }
 
+/// The bytes that an entry counts: its content and its preview.
+fn weight(item: &Item) -> usize {
+    item.content.size() + item.preview.as_ref().map_or(0, |p| p.value.len())
+}
+
 /// The history: the entries, newest first, the limits, and the next id. The id goes on across a reload.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct History {
@@ -122,7 +127,7 @@ impl History {
         self.items.iter().find(|item| item.id == id)
     }
 
-    /// The bytes that the entries count together.
+    /// The bytes that the entries count together: their contents and their previews.
     pub fn total(&self) -> usize {
         self.total
     }
@@ -172,7 +177,7 @@ impl History {
         match self.items.iter().position(|item| item.id == id) {
             Some(position) => {
                 let item = self.items.remove(position).expect("the position is in the history");
-                self.total -= item.content.size();
+                self.total -= weight(&item);
                 true
             }
             None => false,
@@ -193,13 +198,14 @@ impl History {
 
     /// Sets the preview of the entry `id`. Returns false when the entry has left the history meanwhile: the preview is dropped.
     pub fn set_preview(&mut self, id: u64, preview: Preview) -> bool {
-        match self.items.iter_mut().find(|item| item.id == id) {
-            Some(item) => {
-                item.preview = Some(preview);
-                true
-            }
-            None => false,
-        }
+        let Some(position) = self.items.iter().position(|item| item.id == id) else {
+            return false;
+        };
+        let before = self.items[position].preview.as_ref().map_or(0, |p| p.value.len());
+        self.total = self.total - before + preview.value.len();
+        self.items[position].preview = Some(preview);
+        self.trim_keeping(Some(id));
+        true
     }
 
     /// A reloaded run: the limits go back to the defaults, and nothing is dropped until the next record or `set_limits`.
@@ -214,9 +220,17 @@ impl History {
 
     /// The oldest entries go until the number of entries and the bytes in all are within the limits.
     fn trim(&mut self) {
+        self.trim_keeping(None);
+    }
+
+    /// As `trim`, but the entry `keep` stays when it is the newest one: a preview that is set never drops its own entry.
+    fn trim_keeping(&mut self, keep: Option<u64>) {
         while self.items.len() > self.limits.entries || self.total > self.limits.total {
+            if self.items.len() == 1 && keep == self.items.front().map(|item| item.id) {
+                break;
+            }
             let oldest = self.items.pop_back().expect("a history over its limit has an entry");
-            self.total -= oldest.content.size();
+            self.total -= weight(&oldest);
         }
     }
 }
@@ -443,5 +457,56 @@ mod tests {
         assert_eq!(history.items().count(), 0);
         let b = history.record(text("b")).expect("recorded");
         assert!(b > a);
+    }
+
+    fn preview(bytes: usize) -> Preview {
+        Preview { value: vec![0; bytes], width: 1, height: 1 }
+    }
+
+    #[test]
+    fn a_preview_counts_its_bytes_in_the_total_and_a_replaced_one_counts_only_the_new_bytes() {
+        let mut history = History::new();
+        let id = history.record(picture(&[0; 10])).expect("recorded");
+        assert!(history.set_preview(id, preview(4)));
+        assert_eq!(history.total(), 14);
+        assert!(history.set_preview(id, preview(6)));
+        assert_eq!(history.total(), 16, "the old preview's 4 bytes are taken out");
+    }
+
+    #[test]
+    fn removing_an_entry_takes_its_preview_out_of_the_total() {
+        let mut history = History::new();
+        let id = history.record(picture(&[0; 10])).expect("recorded");
+        history.set_preview(id, preview(4));
+        assert!(history.remove(id));
+        assert_eq!(history.total(), 0);
+    }
+
+    #[test]
+    fn clear_takes_the_previews_out_of_the_total() {
+        let mut history = History::new();
+        let id = history.record(picture(&[0; 10])).expect("recorded");
+        history.set_preview(id, preview(4));
+        history.clear();
+        assert_eq!(history.total(), 0);
+    }
+
+    #[test]
+    fn a_preview_over_the_limit_drops_the_oldest_entry() {
+        let mut history = with_limits(10, 20, 100);
+        let old = history.record(text("aaaaaaaaaa")).expect("recorded");
+        let new = history.record(picture(&[1; 8])).expect("recorded");
+        assert!(history.set_preview(new, preview(5)));
+        assert!(history.item(old).is_none(), "the oldest entry goes");
+        assert!(history.item(new).is_some());
+        assert_eq!(history.total(), 13);
+    }
+
+    #[test]
+    fn a_preview_over_the_limit_keeps_its_entry_when_it_is_the_newest() {
+        let mut history = with_limits(10, 10, 100);
+        let new = history.record(picture(&[1; 8])).expect("recorded");
+        assert!(history.set_preview(new, preview(5)));
+        assert!(history.item(new).is_some(), "the newest entry is never dropped by its own preview");
     }
 }
