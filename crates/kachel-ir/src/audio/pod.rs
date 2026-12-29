@@ -6,6 +6,8 @@
 
 /// `SPA_TYPE_Bool`.
 pub const TYPE_BOOL: u32 = 2;
+/// `SPA_TYPE_Int`.
+pub const TYPE_INT: u32 = 4;
 /// `SPA_TYPE_Float`.
 pub const TYPE_FLOAT: u32 = 6;
 /// `SPA_TYPE_Array`.
@@ -14,6 +16,16 @@ pub const TYPE_ARRAY: u32 = 13;
 pub const TYPE_OBJECT: u32 = 15;
 /// `SPA_TYPE_OBJECT_Props`: the object of a node's `Props` parameter.
 pub const OBJECT_PROPS: u32 = 0x40002;
+/// `SPA_TYPE_OBJECT_ParamRoute`: the object of a device's Route parameter (`SPA_PARAM_Route`, id 13).
+pub const OBJECT_PARAM_ROUTE: u32 = 0x40009;
+/// `SPA_PARAM_ROUTE_index`: an Int, the index of the route.
+pub const ROUTE_INDEX: u32 = 1;
+/// `SPA_PARAM_ROUTE_device`: an Int, the card profile device of the route.
+pub const ROUTE_DEVICE: u32 = 3;
+/// `SPA_PARAM_ROUTE_props`: an object of the Props type.
+pub const ROUTE_PROPS: u32 = 10;
+/// `SPA_PARAM_ROUTE_save`: a Bool; WirePlumber remembers the route when it is true.
+pub const ROUTE_SAVE: u32 = 13;
 /// `SPA_PROP_volume`: a Float, the linear volume of the whole device or stream.
 pub const PROP_VOLUME: u32 = 0x10003;
 /// `SPA_PROP_mute`: a Bool.
@@ -104,9 +116,107 @@ pub fn floats(pod: Pod<'_>) -> Option<Vec<f32>> {
     Some(elements.as_chunks::<4>().0.iter().map(|chunk| f32::from_le_bytes(*chunk)).collect())
 }
 
+/// A POD of `kind` with `body`, padded to 8 bytes: the header is the body's size and the type.
+fn build_pod(kind: u32, body: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(8 + body.len() + 7);
+    out.extend_from_slice(&(body.len() as u32).to_le_bytes());
+    out.extend_from_slice(&kind.to_le_bytes());
+    out.extend_from_slice(body);
+    while out.len() % 8 != 0 {
+        out.push(0);
+    }
+    out
+}
+
+/// An Int POD.
+pub fn build_int(value: i32) -> Vec<u8> {
+    build_pod(TYPE_INT, &value.to_le_bytes())
+}
+
+/// A Bool POD.
+pub fn build_bool(value: bool) -> Vec<u8> {
+    build_pod(TYPE_BOOL, &i32::from(value).to_le_bytes())
+}
+
+/// A Float POD.
+pub fn build_float(value: f32) -> Vec<u8> {
+    build_pod(TYPE_FLOAT, &value.to_le_bytes())
+}
+
+/// An Array POD of Floats.
+pub fn build_float_array(values: &[f32]) -> Vec<u8> {
+    let mut body = Vec::with_capacity(8 + 4 * values.len());
+    body.extend_from_slice(&4u32.to_le_bytes());
+    body.extend_from_slice(&TYPE_FLOAT.to_le_bytes());
+    for value in values {
+        body.extend_from_slice(&value.to_le_bytes());
+    }
+    build_pod(TYPE_ARRAY, &body)
+}
+
+/// An object POD: its type, its id, and its properties, each a key with a POD value (a whole POD, padded).
+pub fn build_object(kind: u32, id: u32, props: &[(u32, Vec<u8>)]) -> Vec<u8> {
+    let mut body = Vec::new();
+    body.extend_from_slice(&kind.to_le_bytes());
+    body.extend_from_slice(&id.to_le_bytes());
+    for (key, value) in props {
+        body.extend_from_slice(&key.to_le_bytes());
+        body.extend_from_slice(&0u32.to_le_bytes());
+        body.extend_from_slice(value);
+    }
+    build_pod(TYPE_OBJECT, &body)
+}
+
+/// The Route parameter that sets a device's route: its index, its device, its Props (`props`, a Props object POD) and
+/// whether WirePlumber saves it (`save`), as `SPA_PARAM_Route` takes it.
+pub fn build_route(index: i32, device: i32, props: Vec<u8>, save: bool) -> Vec<u8> {
+    build_object(
+        OBJECT_PARAM_ROUTE,
+        13,
+        &[
+            (ROUTE_INDEX, build_int(index)),
+            (ROUTE_DEVICE, build_int(device)),
+            (ROUTE_PROPS, props),
+            (ROUTE_SAVE, build_bool(save)),
+        ],
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn hex(text: &str) -> Vec<u8> {
+        (0..text.len()).step_by(2).map(|i| u8::from_str_radix(&text[i..i + 2], 16).unwrap()).collect()
+    }
+
+    /// The bytes that `spa_pod_builder` makes for a Route with index 5, device 3, a Props object with channel volumes
+    /// 0.5 and 0.25, and save = true: `.agent-notes/layout/route_probe.c` (PipeWire 1.6.12 headers).
+    const ROUTE_FROM_HEADERS: &str = "880000000f000000090004000d0000000100000000000000040000000400000005000000000000000300000000000000040000000400000003000000000000000a00000000000000280000000f00000002000400020000000800010000000000100000000d00000004000000060000000000003f0000803e0d0000000000000004000000020000000100000000000000";
+
+    #[test]
+    fn a_route_param_is_built_as_spa_pod_builder_builds_it() {
+        let props = build_object(OBJECT_PROPS, 2, &[(PROP_CHANNEL_VOLUMES, build_float_array(&[0.5, 0.25]))]);
+        let bytes = build_route(5, 3, props, true);
+        assert_eq!(bytes, hex(ROUTE_FROM_HEADERS));
+        let (value, _) = split(&bytes).expect("a POD");
+        let parsed = object(value).expect("an object");
+        assert_eq!(parsed.kind, OBJECT_PARAM_ROUTE);
+        assert_eq!(
+            parsed.props.iter().map(|p| p.key).collect::<Vec<_>>(),
+            vec![ROUTE_INDEX, ROUTE_DEVICE, ROUTE_PROPS, ROUTE_SAVE]
+        );
+    }
+
+    #[test]
+    fn a_props_object_with_volume_and_mute_parses_back() {
+        let props = build_object(OBJECT_PROPS, 2, &[(PROP_VOLUME, build_float(0.75)), (PROP_MUTE, build_bool(true))]);
+        let (value, _) = split(&props).expect("a POD");
+        let parsed = object(value).expect("an object");
+        assert_eq!(parsed.kind, OBJECT_PROPS);
+        assert_eq!(float(parsed.props[0].value), Some(0.75));
+        assert_eq!(bool(parsed.props[1].value), Some(true));
+    }
 
     /// A POD with a header of `size` and `kind`, the body, and the padding to 8 bytes.
     fn pod(kind: u32, body: &[u8]) -> Vec<u8> {
