@@ -376,6 +376,11 @@ answers later (`LaterMethod`, `answer`, `later` of `serve_on`). Second answers a
 with `Failed`, a fake `call` may go to the system bus without a service. The tests run on private buses and in the fake, and
 the golden case `inspect/dbus_serve` covers the system bus, a later answer, a click and a second answer (ADR 0116, "Built (#297)").
 
+Done: #298 (branch `m15-298`): `kachel/dbus` holds a descriptor that a call answered with, and releases it (`hold`, `release`).
+A held descriptor is close-on-exec, a reload or the end of the process closes it, a change to compiled code keeps it. The fake
+gives an `Fd` of its file a fake descriptor and logs `DbusHoldFd` and `DbusReleaseFd`. The tests run a logind of their own on the
+private bus, and the golden case `inspect/dbus_click` holds, releases and logs (ADR 0116, "Built (#298)").
+
 ## M1 and M2 done
 M2 "First bar" (spec issue #16, tickets #17–#32) is done and merged into `main` (PR #33, integration branch `m2-first-bar`;
 M3 works on the integration branch `m3-speed`, based on `main`): units and colors, `std/json` with `serde`, `std/re`, components and

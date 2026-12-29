@@ -15,4 +15,18 @@ log: inspect --socket {socket} --json fake.log service=dbus
 # `match` without a string is an invalid request.
 log_fail: inspect --socket {socket} --json fake.log service=dbus match=Fail
 log_none: inspect --socket {socket} --json fake.log service=dbus match=Nothing
+# The third button holds the descriptor of its answer after the callback has ended, and the log names the hold.
+hold_move: inspect --socket {socket} pointer surface=bar-HEADLESS-1 x=40 y=150 action=move
+hold_down: inspect --socket {socket} pointer surface=bar-HEADLESS-1 action=down
+hold_up: inspect --socket {socket} pointer surface=bar-HEADLESS-1 action=up
+hold_settle: advance 0ms
+hold_tree: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+log_held: inspect --socket {socket} --json fake.log service=dbus
+# The fourth button releases it: the log names the release, and a second release writes nothing.
+release_move: inspect --socket {socket} pointer surface=bar-HEADLESS-1 x=40 y=210 action=move
+release_down: inspect --socket {socket} pointer surface=bar-HEADLESS-1 action=down
+release_up: inspect --socket {socket} pointer surface=bar-HEADLESS-1 action=up
+release_settle: advance 0ms
+release_tree: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+log_released: inspect --socket {socket} --json fake.log service=dbus
 ! inspect --socket {socket} --json fake.log service=dbus match=1

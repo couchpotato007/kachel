@@ -1,5 +1,7 @@
 -- A click on a button calls the fake D-Bus (ADR 0102, part B2): the answer comes as a handler, and the label shows it.
 -- The first button gets the answer of `Quick`, the second the error of `Fail`. The fake log has both calls, in order.
+-- The third button gets the answer `Open` (ADR 0116): its descriptor is held by the callback, and `hold` of its
+-- integer is false. The fourth releases the held descriptor (twice: the second release does nothing).
 import "kachel/shell"
 import "kachel/dbus"
 
@@ -7,6 +9,27 @@ fn text_of(t: Option[string]): string
   match t
     Some(s) => s
     None => "none"
+  end
+end
+
+-- `hold` of the descriptor of the answer, and of its integer, which is no descriptor: held and not held.
+fn held_text(values: [dbus.Value]): string
+  let first = if dbus.hold(values[0]) then "held" else "not held" end
+  let second = if dbus.hold(values[1]) then "held" else "not held" end
+  "{first} {second}"
+end
+
+fn values_or_none(r: Result[[dbus.Value], dbus.Error]): [dbus.Value]
+  match r
+    Ok(values) => values
+    Err(error) => []
+  end
+end
+
+fn hold_text(r: Result[[dbus.Value], dbus.Error]): string
+  match r
+    Ok(values) => held_text(values)
+    Err(error) => error.name
   end
 end
 
@@ -20,6 +43,9 @@ end
 component Bar({output})
   state quick = "-"
   state fail = "-"
+  state held = "-"
+  state kept: [dbus.Value] = []
+  state released = "-"
   Column { align = Stretch,
     Row { height = 60px,
       Box {
@@ -41,9 +67,34 @@ component Bar({output})
         Text { id = "fail_label", text = "fail {fail}" },
       },
     },
+    Row { height = 60px,
+      Box {
+        id = "hold_box", width = 300px, height = 40px, padding = 8px, paint = [Fill(#334155ff)],
+        on_click = fn()
+          dbus.call({bus = dbus.Session, service = "org.example.A", path = "/org/example/A", interface = "org.example.Iface"},
+            "Open", [], fn(r)
+              kept = values_or_none(r)
+              held = hold_text(r)
+            end)
+        end,
+        Text { id = "hold_label", text = "hold {held}" },
+      },
+    },
+    Row { height = 60px,
+      Box {
+        id = "release_box", width = 300px, height = 40px, padding = 8px, paint = [Fill(#334155ff)],
+        on_click = fn()
+          dbus.release(kept[0])
+          dbus.release(kept[1])
+          dbus.release(kept[0])
+          released = "done"
+        end,
+        Text { id = "release_label", text = "release {released}" },
+      },
+    },
   }
 end
 
 pub fn main()
-  shell.bar({output = "HEADLESS-1", anchor = Top, height = 240px}, Bar {output = "HEADLESS-1"})
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 240px}, Bar { output = "HEADLESS-1" })
 end

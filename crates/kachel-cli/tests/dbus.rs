@@ -8,7 +8,8 @@ mod common;
 
 use std::fs;
 use std::future::poll_fn;
-use std::io::Write;
+use std::io::{Read, Write};
+use std::os::fd::{AsRawFd, OwnedFd};
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::process::Stdio;
@@ -567,27 +568,20 @@ end
     );
     let dir = scratch("descriptor", &program);
     let (mut child, lines) = run_streaming(&dir, &bus.address, &[]);
-    let fd = line_starting(&lines, "fd ");
-    let number = fd.trim_start_matches("fd ");
+    let _ = line_starting(&lines, "fd ");
     // The program is still running. The bus thread closes the descriptor when its message is dropped, and that can be
     // after the callback has printed the number: the message is also in the unfiltered stream of the connection (zbus's
     // reader broadcasts every reply to it, `socket_reader.rs`), which the thread drops when it next polls the stream.
     // So the file is waited for, bounded; a descriptor that stays open is failed with the descriptors of the process.
+    // The number the program is given means nothing in the process (ADR 0116), so the descriptors are looked for by
+    // their file, in all of `/proc/PID/fd`.
     let deadline = Instant::now() + Duration::from_secs(5);
-    let open_file = || {
-        fs::read_link(format!("/proc/{}/fd/{number}", child.id())).map(|p| p.display().to_string()).unwrap_or_default()
-    };
-    while open_file().contains("kd-fd-") && Instant::now() < deadline {
+    let open_files = || descriptors_to(child.id(), "kd-fd-");
+    while !open_files().is_empty() && Instant::now() < deadline {
         thread::sleep(Duration::from_millis(10));
     }
-    let open_now = open_file();
-    let descriptors: Vec<String> = fs::read_dir(format!("/proc/{}/fd", child.id()))
-        .map(|dir| dir.flatten().map(|e| format!("{:?}", fs::read_link(e.path()).ok())).collect())
-        .unwrap_or_default();
-    assert!(
-        !open_now.contains("kd-fd-"),
-        "the descriptor {number} is still open after 5 s: {open_now}; all: {descriptors:?}"
-    );
+    let open_now = open_files();
+    assert!(open_now.is_empty(), "the descriptor is still open after 5 s: {open_now:?}");
     assert_eq!(line_starting(&lines, "end"), "end");
     let status = child.wait().expect("kachel ends");
     assert!(status.success());
@@ -2563,4 +2557,421 @@ fn next_quick(results: &mpsc::Receiver<(&'static str, String)>, within: Duration
             return text;
         }
     }
+}
+
+// Holding a descriptor (ADR 0116, #298). The logind of the test is a service on the private bus, which the
+// program reaches as the system bus. Its `Inhibit` answers the write end of a pipe and gives the read end to the test: a
+// program that holds the descriptor keeps the pipe open, and the test sees EOF on the read end only when every write end
+// is closed.
+
+/// The object of the logind mock: the system bus of the test is the private bus.
+const LOGIND: &str = r#"{bus = dbus.System, service = "org.freedesktop.login1", path = "/org/freedesktop/login1", interface = "org.freedesktop.login1.Manager"}"#;
+
+/// The helpers of the programs of the hold tests: `inhibit` calls logind's `Inhibit` (a pipe comes back), and `said`
+/// prints whether the first value of the answer is held.
+const HOLD_PRELUDE: &str = r#"import "kachel/dbus"
+import "std/time"
+
+fn inhibit(callback: fn(Result[[dbus.Value], dbus.Error]) -> ()): ()
+  dbus.call(LOGIND, "Inhibit", [dbus.Str("sleep"), dbus.Str("kachel"), dbus.Str("test"), dbus.Str("delay")], callback)
+end
+
+fn values_or_none(r: Result[[dbus.Value], dbus.Error]): [dbus.Value]
+  match r
+    Ok(values) => values
+    Err(e) => []
+  end
+end
+
+fn said(values: [dbus.Value]): ()
+  if dbus.hold(values[0]) then print("held") else print("not held") end
+end
+"#;
+
+/// A program of the hold tests: the helpers, then `body`.
+fn hold_test_program(body: &str) -> String {
+    format!("{}{body}", HOLD_PRELUDE.replace("LOGIND", LOGIND))
+}
+
+/// Serves `org.freedesktop.login1` on `bus`. Each `Inhibit` answers the write end of a new pipe, and sends the read end to
+/// `readers`; any other method is refused. Ready when this returns.
+fn start_logind(bus: &PrivateBus, readers: mpsc::Sender<fs::File>) {
+    let address = bus.address.clone();
+    let (ready, started) = mpsc::channel();
+    thread::spawn(move || {
+        zbus::block_on(async move {
+            let connection =
+                zbus::connection::Builder::address(address.as_str()).build().await.expect("logind connects");
+            let owned: (String, u32) = ("org.freedesktop.login1".to_string(), 0);
+            connection
+                .call_method(
+                    Some("org.freedesktop.DBus"),
+                    "/org/freedesktop/DBus",
+                    Some("org.freedesktop.DBus"),
+                    "RequestName",
+                    &owned,
+                )
+                .await
+                .expect("logind owns its name");
+            ready.send(()).expect("the test waits for logind");
+            let mut stream = MessageStream::from(&connection);
+            while let Some(message) = poll_fn(|cx| Pin::new(&mut stream).poll_next(cx)).await {
+                let Ok(message) = message else { return };
+                if message.message_type() != zbus::message::Type::MethodCall {
+                    continue;
+                }
+                let header = message.header();
+                if header.member().map(|m| m.to_string()).as_deref() != Some("Inhibit") {
+                    connection
+                        .reply_error(&header, "org.freedesktop.DBus.Error.UnknownMethod", &"no such method")
+                        .await
+                        .expect("the error is sent");
+                    continue;
+                }
+                let (read, write) = std::io::pipe().expect("the pipe is made");
+                readers.send(fs::File::from(OwnedFd::from(read))).expect("the test takes the read end");
+                connection
+                    .reply(&header, &zbus::wire::Fd::from(OwnedFd::from(write)))
+                    .await
+                    .expect("the descriptor is sent");
+            }
+        });
+    });
+    started.recv_timeout(Duration::from_secs(2)).expect("logind is ready within 2 s");
+}
+
+/// Reads `file` to its end on a thread, and reports the end: EOF comes when every write end of the pipe is closed.
+fn eof_of(file: fs::File) -> mpsc::Receiver<()> {
+    let (done, eof) = mpsc::channel();
+    thread::spawn(move || {
+        let mut file = file;
+        let _ = file.read_to_end(&mut Vec::new());
+        let _ = done.send(());
+    });
+    eof
+}
+
+/// The line that starts with `prefix`, within `within`: for a program that waits for its timers.
+fn line_within(lines: &mpsc::Receiver<String>, prefix: &str, within: Duration) -> String {
+    let deadline = Instant::now() + within;
+    let mut seen = Vec::new();
+    loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        let Ok(line) = lines.recv_timeout(left) else {
+            panic!("no line `{prefix}` within {within:?}; the lines were {seen:?}");
+        };
+        if line.starts_with(prefix) {
+            return line;
+        }
+        seen.push(line);
+    }
+}
+
+/// The links of the descriptors of the process `pid` that contain `needle` (a file's path, or `pipe:[INODE]`).
+fn descriptors_to(pid: u32, needle: &str) -> Vec<String> {
+    fs::read_dir(format!("/proc/{pid}/fd"))
+        .map(|dir| {
+            dir.flatten()
+                .filter_map(|entry| fs::read_link(entry.path()).ok())
+                .map(|link| link.display().to_string())
+                .filter(|link| link.contains(needle))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// The numbers of the descriptors of the process `pid` whose link is `link` exactly.
+fn fd_numbers_to(pid: u32, link: &str) -> Vec<String> {
+    fs::read_dir(format!("/proc/{pid}/fd"))
+        .map(|dir| {
+            dir.flatten()
+                .filter(|entry| fs::read_link(entry.path()).map(|l| l.display().to_string() == link).unwrap_or(false))
+                .map(|entry| entry.file_name().to_string_lossy().to_string())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Holds the descriptor after its callback has ended: no EOF while it is held, and `release` gives EOF while the program runs.
+#[test]
+fn a_held_descriptor_stays_open_after_its_callback_and_a_release_closes_it() {
+    let bus = PrivateBus::start();
+    let (readers, taken) = mpsc::channel();
+    start_logind(&bus, readers);
+    let program = hold_test_program(
+        r#"state kept: [dbus.Value] = []
+
+fn release_kept(): ()
+  dbus.release(kept[0])
+  print("released")
+end
+
+pub fn main()
+  inhibit(fn(r)
+    kept = values_or_none(r)
+    said(kept)
+  end)
+  time.after(500ms, fn() release_kept() end)
+  time.after(8000ms, fn() print("end") end)
+end
+"#,
+    );
+    let dir = scratch("hold_held", &program);
+    let (mut child, lines) = run_streaming_on(&dir, NO_BUS, &bus.address, &[]);
+    let reader = taken.recv_timeout(Duration::from_secs(5)).expect("logind got the call");
+    let eof = eof_of(reader);
+    assert_eq!(line_within(&lines, "held", Duration::from_secs(5)), "held");
+    assert!(eof.recv_timeout(Duration::from_millis(300)).is_err(), "no EOF while the descriptor is held");
+    assert_eq!(line_within(&lines, "released", Duration::from_secs(5)), "released");
+    eof.recv_timeout(Duration::from_secs(5)).expect("the release closes the descriptor");
+    assert!(child.try_wait().expect("the child is checked").is_none(), "the program still runs at the EOF");
+    assert_eq!(line_within(&lines, "end", Duration::from_secs(10)), "end");
+    assert!(child.wait().expect("kachel ends").success());
+}
+
+/// A descriptor that the callback does not hold is closed when the callback has ended.
+#[test]
+fn a_descriptor_that_is_not_held_is_closed_when_its_callback_has_ended() {
+    let bus = PrivateBus::start();
+    let (readers, taken) = mpsc::channel();
+    start_logind(&bus, readers);
+    let program = hold_test_program(
+        r#"pub fn main()
+  inhibit(fn(r) print("answered") end)
+  time.after(3000ms, fn() print("end") end)
+end
+"#,
+    );
+    let dir = scratch("hold_not_held", &program);
+    let (mut child, lines) = run_streaming_on(&dir, NO_BUS, &bus.address, &[]);
+    let reader = taken.recv_timeout(Duration::from_secs(5)).expect("logind got the call");
+    let eof = eof_of(reader);
+    assert_eq!(line_within(&lines, "answered", Duration::from_secs(5)), "answered");
+    eof.recv_timeout(Duration::from_secs(2)).expect("the callback's end closes the descriptor");
+    assert!(child.try_wait().expect("the child is checked").is_none(), "the program still runs at the EOF");
+    assert_eq!(line_within(&lines, "end", Duration::from_secs(10)), "end");
+    assert!(child.wait().expect("kachel ends").success());
+}
+
+/// A second release does nothing, and it does not close another held descriptor of the process.
+#[test]
+fn a_second_release_does_nothing_and_closes_no_other_descriptor() {
+    let bus = PrivateBus::start();
+    let (readers, taken) = mpsc::channel();
+    start_logind(&bus, readers);
+    let program = hold_test_program(
+        r#"state one: [dbus.Value] = []
+state two: [dbus.Value] = []
+
+fn release_one(): ()
+  dbus.release(one[0])
+  dbus.release(one[0])
+  print("released one")
+end
+
+fn release_two(): ()
+  dbus.release(two[0])
+  print("released two")
+end
+
+pub fn main()
+  inhibit(fn(r)
+    one = values_or_none(r)
+    said(one)
+  end)
+  inhibit(fn(r)
+    two = values_or_none(r)
+    said(two)
+  end)
+  time.after(500ms, fn() release_one() end)
+  time.after(2500ms, fn() release_two() end)
+  time.after(6000ms, fn() print("end") end)
+end
+"#,
+    );
+    let dir = scratch("hold_twice", &program);
+    let (mut child, lines) = run_streaming_on(&dir, NO_BUS, &bus.address, &[]);
+    let first = eof_of(taken.recv_timeout(Duration::from_secs(5)).expect("the first call"));
+    let second = eof_of(taken.recv_timeout(Duration::from_secs(5)).expect("the second call"));
+    assert_eq!(line_within(&lines, "held", Duration::from_secs(5)), "held");
+    assert_eq!(line_within(&lines, "held", Duration::from_secs(5)), "held");
+    assert_eq!(line_within(&lines, "released one", Duration::from_secs(5)), "released one");
+    first.recv_timeout(Duration::from_secs(5)).expect("the release closes the first descriptor");
+    assert!(second.recv_timeout(Duration::from_millis(800)).is_err(), "the second release is not the other's");
+    assert_eq!(line_within(&lines, "released two", Duration::from_secs(5)), "released two");
+    second.recv_timeout(Duration::from_secs(5)).expect("the release closes the second descriptor");
+    assert_eq!(line_within(&lines, "end", Duration::from_secs(10)), "end");
+    assert!(child.wait().expect("kachel ends").success());
+}
+
+/// A hot reload of the edited source closes the held descriptor; the new program runs on, and a release of the old `Fd`
+/// kept in a state does nothing (the table of the generation is gone).
+#[test]
+fn a_hot_reload_closes_the_held_descriptors_and_a_stale_release_does_nothing() {
+    let bus = PrivateBus::start();
+    let (readers, taken) = mpsc::channel();
+    start_logind(&bus, readers);
+    // The reload runs from a surface on: the bar of the program is what the shell watches (ADR 0034).
+    let bar = r#"component Bar()
+  Text { text = "bar" }
+end
+"#;
+    let shell = r#"import "kachel/shell"
+"#;
+    let first_body = r#"state kept: [dbus.Value] = []
+
+BAR
+pub fn main()
+  inhibit(fn(r)
+    kept = values_or_none(r)
+    said(kept)
+  end)
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 40px}, Bar {})
+  time.after(20000ms, fn() print("end") end)
+end
+"#
+    .replace("BAR", bar);
+    let second_body = r#"state kept: [dbus.Value] = []
+
+fn stale(): ()
+  if dbus.hold(kept[0]) then print("held after reload") else print("stale") end
+  dbus.release(kept[0])
+  print("released after reload")
+end
+
+BAR
+pub fn main()
+  time.after(300ms, fn() stale() end)
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 40px}, Bar {})
+  time.after(1500ms, fn() print("end") end)
+end
+"#
+    .replace("BAR", bar);
+    let first = format!("{shell}{}{first_body}", hold_test_program(""));
+    let second = format!("{shell}{}{second_body}", hold_test_program(""));
+    let dir = scratch("hold_reload", &first);
+    let (mut child, lines) = run_streaming_on(&dir, NO_BUS, &bus.address, &["--headless"]);
+    let reader = taken.recv_timeout(Duration::from_secs(5)).expect("logind got the call");
+    let eof = eof_of(reader);
+    assert_eq!(line_within(&lines, "held", Duration::from_secs(5)), "held");
+    // The watch of the project starts with the first frame: the edit comes after it (as the reload test does).
+    thread::sleep(Duration::from_millis(500));
+    fs::write(dir.join("main.kl"), second).expect("the edit is written");
+    assert_eq!(line_within(&lines, "stale", Duration::from_secs(5)), "stale");
+    eof.recv_timeout(Duration::from_secs(5)).expect("the reload closes the held descriptor");
+    assert_eq!(line_within(&lines, "released after reload", Duration::from_secs(5)), "released after reload");
+    assert_eq!(line_within(&lines, "end", Duration::from_secs(10)), "end");
+    // The shell with its bar runs on after its timers; the test ends it, as the reload test does.
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+/// A change to compiled code keeps the held descriptor; a release afterwards closes it (ADR 0110).
+#[test]
+fn a_change_to_compiled_code_keeps_a_held_descriptor_and_a_release_afterwards_closes_it() {
+    let bus = PrivateBus::start();
+    let (readers, taken) = mpsc::channel();
+    start_logind(&bus, readers);
+    let program = format!(
+        "import \"kachel/shell\"\n{}{}",
+        HOLD_PRELUDE.replace("LOGIND", LOGIND),
+        r#"state kept: [dbus.Value] = []
+
+fn release_kept(): ()
+  dbus.release(kept[0])
+  print("released")
+end
+
+component Bar()
+  Box {
+    id = "release", width = 100px, height = 40px, paint = [Fill(#334155ff)],
+    on_click = fn() release_kept() end,
+    Text { id = "release_label", text = "release" },
+  }
+end
+
+pub fn main()
+  inhibit(fn(r)
+    kept = values_or_none(r)
+    said(kept)
+  end)
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 40px}, Bar {})
+end
+"#
+    );
+    let dir = scratch("hold_change", &program);
+    let live = common::live::Live::start_on_buses(&dir, &program, Some("ask"), NO_BUS, &bus.address);
+    let reader = taken.recv_timeout(Duration::from_secs(5)).expect("logind got the call");
+    let eof = eof_of(reader);
+    live.wait_for(|| live.lines().iter().any(|l| l == "held"), "the callback holds the descriptor");
+    live.change_now();
+    assert!(eof.recv_timeout(Duration::from_millis(500)).is_err(), "the change to compiled code keeps the descriptor");
+    live.click("release");
+    eof.recv_timeout(Duration::from_secs(5)).expect("the release afterwards closes the descriptor");
+}
+
+/// A held descriptor ends with the process: the program's end closes it (ADR 0116).
+#[test]
+fn the_end_of_the_process_closes_a_held_descriptor() {
+    let bus = PrivateBus::start();
+    let (readers, taken) = mpsc::channel();
+    start_logind(&bus, readers);
+    let program = hold_test_program(
+        r#"state kept: [dbus.Value] = []
+
+pub fn main()
+  inhibit(fn(r)
+    kept = values_or_none(r)
+    said(kept)
+  end)
+  time.after(1000ms, fn() print("end") end)
+end
+"#,
+    );
+    let dir = scratch("hold_end", &program);
+    let (mut child, lines) = run_streaming_on(&dir, NO_BUS, &bus.address, &[]);
+    let eof = eof_of(taken.recv_timeout(Duration::from_secs(5)).expect("logind got the call"));
+    assert_eq!(line_within(&lines, "held", Duration::from_secs(5)), "held");
+    assert_eq!(line_within(&lines, "end", Duration::from_secs(10)), "end");
+    assert!(child.wait().expect("kachel ends").success());
+    eof.recv_timeout(Duration::from_secs(5)).expect("the end of the process closes the descriptor");
+}
+
+/// A held descriptor is close-on-exec, so that a child of `std/proc` does not inherit it (ADR 0116).
+#[test]
+fn a_held_descriptor_is_close_on_exec() {
+    let bus = PrivateBus::start();
+    let (readers, taken) = mpsc::channel();
+    start_logind(&bus, readers);
+    let program = hold_test_program(
+        r#"state kept: [dbus.Value] = []
+
+pub fn main()
+  inhibit(fn(r)
+    kept = values_or_none(r)
+    said(kept)
+  end)
+  time.after(3000ms, fn() print("end") end)
+end
+"#,
+    );
+    let dir = scratch("hold_cloexec", &program);
+    let (mut child, lines) = run_streaming_on(&dir, NO_BUS, &bus.address, &[]);
+    let reader = taken.recv_timeout(Duration::from_secs(5)).expect("logind got the call");
+    let link = fs::read_link(format!("/proc/self/fd/{}", reader.as_raw_fd()))
+        .expect("the read end's link")
+        .display()
+        .to_string();
+    assert_eq!(line_within(&lines, "held", Duration::from_secs(5)), "held");
+    let numbers = fd_numbers_to(child.id(), &link);
+    assert_eq!(numbers.len(), 1, "the held descriptor is in the process: {numbers:?}");
+    let info = fs::read_to_string(format!("/proc/{}/fdinfo/{}", child.id(), numbers[0])).expect("the fdinfo is read");
+    let flags = info
+        .lines()
+        .find_map(|line| line.strip_prefix("flags:"))
+        .and_then(|octal| u32::from_str_radix(octal.trim(), 8).ok())
+        .expect("the flags are read");
+    assert_ne!(flags & 0o2000000, 0, "the held descriptor has O_CLOEXEC: flags {flags:o}");
+    assert_eq!(line_within(&lines, "end", Duration::from_secs(10)), "end");
+    assert!(child.wait().expect("kachel ends").success());
 }

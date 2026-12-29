@@ -164,7 +164,8 @@ pub(crate) enum Action {
     /// The callback of a finished action of `std/fs` (ADR 0093), called at `span` with `value`.
     Answer { callback: Owned, value: Owned, span: Span },
     /// The callback of a finished call of `kachel/dbus` (ADR 0102), called at `span` with its arguments.
-    Reply { callback: Owned, args: Vec<Owned>, span: Span },
+    /// The `lent` descriptors of the answer are held by the callback or closed when it has ended (ADR 0116).
+    Reply { callback: Owned, args: Vec<Owned>, span: Span, lent: Option<crate::dbus::Lent> },
     /// The limit of the open call `id` of `kachel/dbus` has passed: it is answered `NoReply`, unless it was answered already.
     DbusLimit { id: u64 },
     /// The answer of the open call `id` of `kachel/dbus` comes now: a fake's `after_ms` (ADR 0102, point 4). A late
@@ -342,6 +343,9 @@ pub(crate) struct Sched {
     pub(crate) served: [crate::dbus::serve::Served<DbusHandler>; 2],
     /// The calls that a method answering later has not answered yet, by their number (#297). Each is answered once.
     pub(crate) dbus_open: BTreeMap<u64, DbusOpen>,
+    /// The descriptors that answers of calls brought, by their number, while their callbacks may hold them (ADR 0116).
+    /// A descriptor that is not held is closed when its callback has ended.
+    pub(crate) descriptors: BTreeMap<u64, Held>,
     /// The well-known names that the program asked this run to own (`own`, #265).
     pub(crate) dbus_names: BTreeSet<String>,
     /// The object that `serve` is building, between its natives (#265).
@@ -520,6 +524,7 @@ impl Sched {
                 crate::dbus::serve::Served::new(&machine_id(false)),
             ],
             dbus_open: BTreeMap::new(),
+            descriptors: BTreeMap::new(),
             dbus_names: BTreeSet::new(),
             dbus_draft: None,
             offers: Vec::new(),
@@ -794,6 +799,44 @@ impl Sched {
     /// Answers the open call `id` of `kachel/dbus` with `reply`: its callback is scheduled now, and its limit ends with
     /// it, so that a run whose calls are answered does not wait for the limits (ADR 0102, point 3). A call that is not
     /// open (answered, or past its limit) is not answered again.
+    /// Puts the descriptors of an answer in the table, so that its callback may hold them (ADR 0116).
+    pub(crate) fn lend(&mut self, lent: crate::dbus::Lent) {
+        for (number, descriptor) in lent.descriptors {
+            let entry = Held { call: lent.call, request: lent.request.clone(), descriptor, held: false };
+            self.descriptors.insert(number, entry);
+        }
+    }
+
+    /// Closes the descriptors of the call `call` that its callback did not hold (ADR 0116).
+    pub(crate) fn unlend(&mut self, call: u64) {
+        self.descriptors.retain(|_, entry| entry.call != call || entry.held);
+    }
+
+    /// Holds the descriptor `number` (`hold`): true when it is held now. A number that is not in the table, such as 0 or
+    /// one of a call that has ended, is not a descriptor here, and the answer is false.
+    pub(crate) fn hold_descriptor(&mut self, number: u64) -> bool {
+        let Some(entry) = self.descriptors.get_mut(&number) else {
+            return false;
+        };
+        if !entry.held {
+            entry.held = true;
+            let line = crate::dbus::fake::descriptor_line("DbusHoldFd", &entry.request);
+            self.dbus.record_line(&line);
+        }
+        true
+    }
+
+    /// Releases the descriptor `number` (`release`): a held one is closed. Any other number does nothing.
+    pub(crate) fn release_descriptor(&mut self, number: u64) {
+        if self.descriptors.get(&number).is_some_and(|entry| entry.held) {
+            if let Some(entry) = self.descriptors.remove(&number) {
+                let line = crate::dbus::fake::descriptor_line("DbusReleaseFd", &entry.request);
+                self.dbus.record_line(&line);
+                drop(entry.descriptor);
+            }
+        }
+    }
+
     pub(crate) fn dbus_answer(&mut self, id: u64, reply: crate::dbus::Reply) {
         if let Some(answer) = self.dbus.answer(id, reply) {
             self.cancel_where(|action| matches!(action, Action::DbusLimit { id: limit } if *limit == id));
@@ -1499,6 +1542,13 @@ impl<'a> Runtime<'a> {
             sched.dbus.record_line(&reply_line_for(&open, &reply));
             sched.dbus.reply(open.bus, open.token, reply);
         }
+        // The descriptors that the program holds are closed with the generation that held them: each is a release in the
+        // log (ADR 0116). A change to compiled code keeps them, and does not come here.
+        for (_, held) in std::mem::take(&mut sched.descriptors) {
+            let line = crate::dbus::fake::descriptor_line("DbusReleaseFd", &held.request);
+            sched.dbus.record_line(&line);
+            drop(held.descriptor);
+        }
         let now = sched.now_ms();
         let clock = match &sched.fake {
             Some(fake) => Clock::Fake(Fake { start: now, until: fake.until, zone: fake.zone }),
@@ -1959,7 +2009,7 @@ impl<'a> Runtime<'a> {
         match delivery {
             crate::dbus::watch::Delivery::Write { cell, value } => self.session.write(cell, value),
             crate::dbus::watch::Delivery::Call { callback, args, span } => {
-                self.sched.borrow_mut().schedule(0, Action::Reply { callback, args, span });
+                self.sched.borrow_mut().schedule(0, Action::Reply { callback, args, span, lent: None });
             }
             crate::dbus::watch::Delivery::Nothing => {}
         }
@@ -1994,8 +2044,16 @@ impl<'a> Runtime<'a> {
                         self.sched.borrow_mut().panics.push(panic);
                     }
                 }
-                Action::Reply { callback, args, span } => {
-                    if let Err(panic) = self.session.call_closure(ROOT_OWNER, &callback, args, span) {
+                Action::Reply { callback, args, span, lent } => {
+                    let call = lent.as_ref().map(|lent| lent.call);
+                    if let Some(lent) = lent {
+                        self.sched.borrow_mut().lend(lent);
+                    }
+                    let result = self.session.call_closure(ROOT_OWNER, &callback, args, span);
+                    if let Some(call) = call {
+                        self.sched.borrow_mut().unlend(call);
+                    }
+                    if let Err(panic) = result {
                         self.sched.borrow_mut().panics.push(panic);
                     }
                 }
@@ -2365,7 +2423,7 @@ fn reply_of(
 ) -> crate::dbus::Reply {
     if !name.is_empty() {
         let name = if crate::dbus::value::check_interface_name(&name).is_ok() { name } else { HANDLER_FAILED.into() };
-        return crate::dbus::Reply { name, message, values: Vec::new() };
+        return crate::dbus::Reply { name, message, values: Vec::new(), descriptors: Vec::new() };
     }
     let checked = crate::dbus::value::read_array(values, def).and_then(|values| {
         crate::dbus::serve::answer_fits(&values, gives)?;
@@ -2373,7 +2431,9 @@ fn reply_of(
         Ok(values)
     });
     match checked {
-        Ok(values) => crate::dbus::Reply { name: String::new(), message: String::new(), values },
+        Ok(values) => {
+            crate::dbus::Reply { name: String::new(), message: String::new(), values, descriptors: Vec::new() }
+        }
         Err(why) => {
             crate::logged_eprintln!(
                 "warning[W0023]: dbus: the answer of `{}` at `{}` (`{}`) is not sent: {why}",
@@ -2402,6 +2462,15 @@ fn reply_line_for(open: &DbusOpen, reply: &crate::dbus::Reply) -> String {
 /// Answers the open call `id` of a method that answers later (`answer_raw`, #297): once. A call that is not open (it was
 /// answered already, or the program was reloaded) is not answered again: a warning, and nothing is sent. The values are
 /// read with the declaration of the method, and checked as a handler's answer is (`reply_of`).
+/// A descriptor that the answer of a call brought, while its callback may hold it (ADR 0116): the call that brought
+/// it (with its request, for the log), and whether the program holds it.
+pub(crate) struct Held {
+    pub(crate) call: u64,
+    pub(crate) request: crate::dbus::Request,
+    pub(crate) descriptor: crate::dbus::Descriptor,
+    pub(crate) held: bool,
+}
+
 pub(crate) fn answer_open(sched: &mut Sched, id: u64, name: &str, message: &str, values: &Owned) {
     let Some(open) = sched.dbus_open.remove(&id) else {
         crate::logged_eprintln!("warning[W0023]: dbus: a second answer of a call is ignored");
@@ -2935,7 +3004,15 @@ end
         assert_eq!(replies.len(), 2, "each call is answered once");
         assert_eq!(
             replies[0],
-            (1, crate::dbus::Reply { name: String::new(), message: String::new(), values: Vec::new() })
+            (
+                1,
+                crate::dbus::Reply {
+                    name: String::new(),
+                    message: String::new(),
+                    values: Vec::new(),
+                    descriptors: Vec::new()
+                }
+            )
         );
         assert_eq!(replies[1].0, 2);
         assert_eq!(replies[1].1.name, crate::dbus::UNKNOWN_METHOD, "the route answers a method that is not served");
@@ -2969,6 +3046,51 @@ end
         assert_eq!(panics.len(), 1, "the panic is kept for the report");
         assert_eq!((replies[0].0, replies[0].1.name.as_str()), (1, HANDLER_FAILED));
         assert_eq!((replies[1].0, replies[1].1.name.as_str()), (2, ""), "the shell goes on");
+    }
+
+    /// A callback of an answer that panics: the descriptors that it did not hold are closed all the same (ADR 0116).
+    const LENT_SRC: &str = r#"
+pub fn main()
+end
+
+pub fn make_boom(): fn() -> ()
+  fn()
+    let xs: [int] = []
+    print(xs[0])
+  end
+end
+"#;
+
+    #[test]
+    fn the_descriptors_of_a_callback_that_panics_are_closed_unless_held() {
+        let program = compile_served("lent_panic", LENT_SRC);
+        let mut out = Vec::new();
+        let mut runtime = Runtime::new(&program, &mut out, fake(0, 60_000)).expect("a runtime");
+        let callback = handler(&mut runtime, &program, "make_boom");
+        let file = std::fs::File::open("/dev/null").expect("the null device opens");
+        let descriptor = crate::dbus::Descriptor::Real(std::sync::Arc::new(std::os::fd::OwnedFd::from(file)));
+        let weak = match &descriptor {
+            crate::dbus::Descriptor::Real(fd) => std::sync::Arc::downgrade(fd),
+            crate::dbus::Descriptor::Fake => panic!("a real descriptor"),
+        };
+        let request = crate::dbus::Request {
+            bus: 0,
+            service: "org.example".to_string(),
+            path: "/a".to_string(),
+            interface: "org.example.Iface".to_string(),
+            method: "Get".to_string(),
+            args: Vec::new(),
+        };
+        let at = kachel_diag::Pos { line: 1, col: 1 };
+        let span = kachel_diag::Span { start: at, end: at };
+        let lent = crate::dbus::Lent { call: 77, request, descriptors: vec![(9001, descriptor)] };
+        let action = Action::Reply { callback, args: Vec::new(), span, lent: Some(lent) };
+        let queued = runtime.sched.borrow().queue.clone();
+        queued.borrow_mut().push_back((None, action));
+        runtime.handle_ready();
+        assert_eq!(runtime.take_panics().len(), 1, "the panic is kept for the report");
+        assert!(runtime.sched.borrow().descriptors.is_empty(), "the table is left empty after the callback");
+        assert!(weak.upgrade().is_none(), "the descriptor that was not held is closed after the panic");
     }
 
     #[test]

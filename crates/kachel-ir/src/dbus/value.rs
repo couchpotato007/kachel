@@ -33,6 +33,21 @@ pub enum Value {
     Fd(i64),
 }
 
+/// Calls `f` with the number of each `Fd` in `value`, nested or not, in order: the descriptors of an answer are named by it
+/// (`Reply`, ADR 0116).
+pub fn each_fd(value: &mut Value, f: &mut dyn FnMut(&mut i64)) {
+    match value {
+        Value::Fd(k) => f(k),
+        Value::Array(_, items) | Value::Struct(items) => items.iter_mut().for_each(|item| each_fd(item, f)),
+        Value::Dict(_, _, pairs) => pairs.iter_mut().for_each(|(key, item)| {
+            each_fd(key, f);
+            each_fd(item, f);
+        }),
+        Value::Variant(inner) => each_fd(inner, f),
+        _ => {}
+    }
+}
+
 /// The type `dbus.Value` of the enum `def`, which the words of the values have.
 fn value_ty(def: &EnumDef) -> Ty {
     Ty::Enum { id: def.id, name: def.name.clone(), args: Vec::new() }

@@ -31,7 +31,7 @@ use serde_json::json;
 use super::value::{self, Value};
 use super::watch::{Update, Watch};
 use super::{
-    Backend, Outcome, Reply, Request, SERVICE_UNKNOWN, UNKNOWN_INTERFACE, UNKNOWN_METHOD, UNKNOWN_OBJECT,
+    Backend, Descriptor, Outcome, Reply, Request, SERVICE_UNKNOWN, UNKNOWN_INTERFACE, UNKNOWN_METHOD, UNKNOWN_OBJECT,
     UNKNOWN_PROPERTY,
 };
 
@@ -496,7 +496,8 @@ impl Backend for FakeBus {
             Ok(method) => match &method.behaviour {
                 Behaviour::Hangs => Outcome::Later,
                 Behaviour::Answer(values) => {
-                    let reply = Reply { name: String::new(), message: String::new(), values: values.clone() };
+                    let (values, descriptors) = fake_descriptors(values);
+                    let reply = Reply { name: String::new(), message: String::new(), values, descriptors };
                     answered(reply, method.after_ms)
                 }
                 Behaviour::Error { name, message } => answered(Reply::error(name, message), method.after_ms),
@@ -629,6 +630,7 @@ impl FakeBus {
                         name: String::new(),
                         message: String::new(),
                         values: vec![Value::Variant(Box::new(value.clone()))],
+                        descriptors: Vec::new(),
                     },
                     None => Reply::error(UNKNOWN_PROPERTY, &format!("no property `{name}` in `{iface}`")),
                 },
@@ -645,6 +647,7 @@ impl FakeBus {
                         name: String::new(),
                         message: String::new(),
                         values: vec![Value::Dict("s".into(), "v".into(), entries)],
+                        descriptors: Vec::new(),
                     }
                 }
             }),
@@ -816,6 +819,34 @@ impl FakeBus {
             }
         }
     }
+}
+
+/// The values of an answer of the file, and its descriptors: each `Fd` of the file is a descriptor of the fake (`Fake`), and
+/// the number in the file means nothing (ADR 0116). The value names the descriptor by its place in the answer.
+fn fake_descriptors(values: &[Value]) -> (Vec<Value>, Vec<Descriptor>) {
+    let mut values = values.to_vec();
+    let mut count: i64 = 0;
+    for value in &mut values {
+        value::each_fd(value, &mut |k| {
+            count += 1;
+            *k = count;
+        });
+    }
+    (values, vec![Descriptor::Fake; count as usize])
+}
+
+/// The line of `--fake-log` for a descriptor that a program holds (`tag` is `DbusHoldFd`) or releases (`DbusReleaseFd`): the
+/// call that brought it, with the fields of `DbusCall` and no arguments (ADR 0116).
+pub fn descriptor_line(tag: &str, call: &Request) -> String {
+    let bus = Bus::of(call.bus);
+    serde_json::json!({tag: {
+        "bus": bus.name(),
+        "service": call.service,
+        "path": call.path,
+        "interface": call.interface,
+        "method": call.method,
+    }})
+    .to_string()
 }
 
 /// The outcome of an answer that comes at once, or after `after_ms` on the loop's clock.
