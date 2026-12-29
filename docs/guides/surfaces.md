@@ -323,6 +323,22 @@ end
   it. A handler that takes the key, or panics, leaves the place as it is.
 - A focus that Tab moves is scrolled into view: each `Scroll` above it moves by the least way that shows the whole
   element, innermost first. An element longer than the visible part is shown from its start. A click does not scroll.
+- `in_view = true` does the same for an element that is new as such: it was not `in_view` in the frame before, it did not
+  exist, or its place in the content of its innermost `Scroll` or its size changed. The focus stays where it is, so a
+  launcher can keep the focus in its text field and move the chosen entry with the arrows. A `Scroll` that the user moved
+  by hand is not pulled back by a frame in which the element does not change its place. Without a `Scroll` above it, it
+  scrolls nothing.
+
+```kachel check
+component Choices()
+  state chosen = 0
+  Scroll { max_height = 120px, paint = [Fill(#1e293bff)],
+    for i in range(0, 6) key i do
+      Text { text = "item {i}", in_view = chosen == i },
+    end,
+  }
+end
+```
 
 ## Popups
 

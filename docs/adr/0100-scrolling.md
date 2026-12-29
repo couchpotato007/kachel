@@ -78,6 +78,42 @@ search results need scrolling.
 12. Keys: with a focus inside a `Scroll`, only the `Scroll`s above the focus are candidates, with no fall back to tree
    order. The taker is looked up again when the program has answered. Only a key that some `Scroll` can take waits.
 
+### Settled in #286 (proposed by Claude, for review)
+1. `in_view: bool` (default false) is a prop of every built-in element, next to `focusable`. It is not animatable and may not
+   stand in a modifier block, as `focusable` may not. A component has none.
+2. Rule: after a layout, the elements with `in_view = true` that are new as such are candidates, and the first in tree order
+   among them is scrolled into view (`show_in`, the same way as a Tab focus, point 8 of #253). An element is new when it was
+   not `in_view` in the shown tree before, when it did not exist there, or when its place in the content of its innermost
+   `Scroll` (its layout box less the origin of that `Scroll`, without the offset) or its size changed. Otherwise nothing
+   moves, so a wheel that moved a `Scroll` away is not undone by an unrelated frame, nor by the frames of a run elsewhere. A leaving element does not count, and
+   an element with no `Scroll` above it is never new.
+3. It happens in the frame that lays the tree out, before the painting, with the offsets limited by that layout. It does
+   not change the focus. The offsets are kept with the surface as for any `Scroll`; the hover is found again on `show`.
+4. Why a property and not a function call: `in_view` is a state of the tree, as `focusable` is, not an event. The program
+   needs no handle to the element, and the render side sees the change in the tree it receives, also for a hot reload
+   (which keeps an element that was in view and so does not move it).
+
+### Measured again in #286
+
+The same list (a Row with a fill, a `hover` and two texts, in a `Scroll` of 400 px), 60 wheel steps of 48 px per run, JIT,
+release build, headless. Median `cpu_us` over the scrolling frames, the middle one of 3 runs (single runs in brackets):
+
+| A frame while scrolling, CPU | 100 entries | 1000 entries |
+|---|---|---|
+| before #286 | 1.7 ms | 26.1 ms |
+| with the `in_view` step | 1.7 ms | 27.0 ms (25.9, 33.2, 27.0) |
+| with the state of nodes at rest kept | 1.0 ms (1.3, 1.0, 1.0) | 18.1 ms (18.1, 19.1, 18.0) |
+
+The phases at 1000 entries before the last row: `Motion::step` 15.8 ms, `resolve` (the styles of all nodes) 4.5 ms, `bare`
+(the copy of the tree) 1.5 ms, `paint_with` 1.3 ms, `lay_out` 1.2 ms, `mark_snapshot` 0.8 ms, the painter 0.5 ms. So the
+children outside the visible part are not what costs: painting only the visible ones would save at most 1.3 ms.
+
+`Motion::step` built the state of every field of every node again in each frame, although nothing ran. Now a node whose
+style asks for the values it has and that has no run keeps its state (`at_rest`), and the state is keyed by the shared
+identity instead of new strings. This helps every frame that restyles, not only a scrolling one. A frame that scrolls 1000
+entries is still a little late at 60 Hz (16.7 ms), one of several hundred is not. A frame that only moves the offset without
+a restyle was not made: a wheel moves entries under the pointer, so the hover changes and the styles are needed anyway.
+
 ### Measured with 1,000 entries (#253)
 
 An entry is a `Row` with a fill, a `hover` look and two texts; the `Scroll` is 400 px high. Release build, headless,

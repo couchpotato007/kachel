@@ -8,6 +8,7 @@ import "kachel/shell"
 component Bar()
   state last = "none"
   state wheels = ""
+  state chosen = 0
   Box { width = 400px, height = 300px,
     Scroll { id = "sv", place = TopLeft, x = 10px, y = 10px, width = 200px, height = 60px, paint = [Fill(#1e293bff)],
       Box { id = "sv_1", width = 200px, height = 90px, paint = [Fill(#38bdf8ff)],
@@ -44,6 +45,16 @@ component Bar()
       },
     },
     Text { id = "wheels", place = TopLeft, x = 220px, y = 120px, text = "wheels {wheels}" },
+    -- Band K: a `Scroll` (`sk`) of 60 px holds four boxes of 30 px; the box `sk_k` is `in_view` when `chosen` is k - 1. The
+    -- click on `sk_next`, a strip beside it, moves the choice on, and the `Scroll` shows the chosen box (ADR 0100, settled in #286).
+    Scroll { id = "sk", place = TopLeft, x = 220px, y = 180px, width = 160px, height = 60px, paint = [Fill(#1e293bff)],
+      Box { id = "sk_1", width = 160px, height = 30px, paint = [Fill(#38bdf8ff)], in_view = chosen == 0 },
+      Box { id = "sk_2", width = 160px, height = 30px, paint = [Fill(#22c55eff)], in_view = chosen == 1 },
+      Box { id = "sk_3", width = 160px, height = 30px, paint = [Fill(#f59e0bff)], in_view = chosen == 2 },
+      Box { id = "sk_4", width = 160px, height = 30px, paint = [Fill(#ef4444ff)], in_view = chosen == 3 },
+    },
+    Box { id = "sk_next", place = TopLeft, x = 380px, y = 180px, width = 20px, height = 60px, paint = [Fill(#ffffff40)],
+      on_click = fn() chosen = chosen + 1 end },
     -- Band J: a box with `on_wheel` and no `Scroll` under the pointer gets the wheel, in both axes.
     Box { id = "wp", place = TopLeft, x = 220px, y = 80px, width = 160px, height = 30px, paint = [Fill(#334155ff)],
       on_wheel = fn(w)

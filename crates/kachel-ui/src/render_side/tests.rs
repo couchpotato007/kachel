@@ -4265,6 +4265,212 @@ fn the_hover_is_found_again_after_a_key_scrolls() {
     });
 }
 
+/// A bar whose column takes the keys: Down moves `sel` on, Up back, Right sets `grow` (a spacer of 10 px above the
+/// content). Its `Scroll`s are the `content` (#286).
+fn in_view_program(content: &str) -> String {
+    format!(
+        r#"import "kachel/shell"
+
+component Bar({{output}})
+  state sel = 0
+  state grow = false
+  Column {{ width = 200px, height = 60px,
+    on_key = fn(k) if k.name == "Down" then sel = sel + 1 end if k.name == "Up" then sel = sel - 1 end if k.name == "Right" then grow = true end true end,
+{content}  }}
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({{output = o.name, anchor = Top, height = 60px}}, Bar {{output = o.name}}) end)
+end
+"#
+    )
+}
+
+/// A box of 200 x 30 px, `in_view` when `cond` holds (#286).
+fn view_box_when(cond: &str) -> String {
+    format!("Box {{ width = 200px, height = 30px, paint = [Fill(#38bdf8ff)], in_view = {cond} }},\n")
+}
+
+/// The identity of the first `Scroll` of the shown tree of the first bar (#286).
+fn first_scroll_ident(shell: &Shell<'_, '_, Headless>) -> std::sync::Arc<str> {
+    fn find(node: &Node) -> Option<std::sync::Arc<str>> {
+        if matches!(node.data.kind, Kind::Scroll { .. }) {
+            return Some(std::sync::Arc::clone(&node.ident));
+        }
+        node.children.iter().find_map(find)
+    }
+    find(shell.render.open[0].view.root().expect("a frame")).expect("a Scroll")
+}
+
+/// An element that becomes `in_view` is scrolled into view by the least way, going down and back up (#286, ADR 0100).
+#[test]
+fn an_element_that_becomes_in_view_is_scrolled_into_view_going_down_and_back_up() {
+    let content = scroll_of(&(0..4).map(|i| view_box_when(&format!("sel == {i}"))).collect::<String>());
+    with_tab_program(&in_view_program(&content), |shell| {
+        turn(shell);
+        assert_eq!(offsets_in_order(shell), vec![0.0], "the first box is in view at the start");
+        for expected in [20.0, 50.0, 80.0] {
+            press_key(shell, "Down");
+            turn(shell);
+            turn(shell);
+            assert_eq!(offsets_in_order(shell), vec![expected], "the box that became in view is shown");
+        }
+        press_key(shell, "Up");
+        turn(shell);
+        turn(shell);
+        assert_eq!(offsets_in_order(shell), vec![60.0], "the box starts at 60 px, above the window at 80 px: 20 px up");
+    });
+}
+
+/// A `Scroll` moved by hand is not pulled back by a frame in which the `in_view` element is still the same (#286).
+#[test]
+fn a_scroll_moved_by_hand_is_not_pulled_back_by_an_unrelated_frame() {
+    let content = scroll_of(&(0..4).map(|i| view_box_when(&format!("sel == {i}"))).collect::<String>());
+    with_tab_program(&in_view_program(&content), |shell| {
+        turn(shell);
+        press_key(shell, "Down");
+        turn(shell);
+        turn(shell);
+        assert_eq!(offsets_in_order(shell), vec![20.0], "the box became in view");
+        let ident = first_scroll_ident(shell);
+        shell.render.open[0].view.set_offset(&ident, 0.0);
+        turn(shell);
+        turn(shell);
+        assert_eq!(offsets_in_order(shell), vec![0.0], "the box is still in view: nothing moves it back");
+    });
+}
+
+/// A `Scroll` moved by hand is not pulled back by the frames of a run elsewhere in the surface, whose nodes are the shown
+/// ones moved in place (#286, ADR 0078).
+#[test]
+fn a_scroll_moved_by_hand_is_not_pulled_back_while_a_run_goes_on() {
+    let fading = "Box { width = 10px, height = 10px, opacity = (if grow then 0.5 else 1.0 end) ~ Linear(200ms) },\n";
+    let boxes = (0..4).map(|i| view_box_when(&format!("sel == {i}"))).collect::<String>();
+    with_tab_program(&in_view_program(&format!("{fading}{}", scroll_of(&boxes))), |shell| {
+        turn(shell);
+        press_key(shell, "Down");
+        turn(shell);
+        turn(shell);
+        assert_eq!(offsets_in_order(shell), vec![20.0], "the box became in view");
+        press_key(shell, "Right");
+        turn(shell);
+        turn(shell);
+        assert!(shell.render.open[0].view.is_running(), "the box fades");
+        let ident = first_scroll_ident(shell);
+        shell.render.open[0].view.set_offset(&ident, 0.0);
+        for _ in 0..3 {
+            advance_and_draw(shell, 20);
+            assert!(shell.render.open[0].view.is_running(), "the box still fades");
+            assert_eq!(offsets_in_order(shell), vec![0.0], "the box is still in view: nothing moves it back");
+        }
+    });
+}
+
+/// An `in_view` element that moves inside its `Scroll` without becoming another is shown again (#286, ADR 0100).
+#[test]
+fn an_in_view_element_that_moves_in_the_list_is_scrolled_into_view_again() {
+    let spacer = "Box { width = 200px, height = if grow then 10px else 0px end },\n";
+    let content = scroll_of(&format!(
+        "{spacer}{}{}{}{}",
+        view_box_when("sel == 0"),
+        view_box_when("sel == 1"),
+        plain_box(200, 30),
+        plain_box(200, 30)
+    ));
+    with_tab_program(&in_view_program(&content), |shell| {
+        turn(shell);
+        press_key(shell, "Down");
+        turn(shell);
+        turn(shell);
+        assert_eq!(offsets_in_order(shell), vec![20.0], "the second box is shown");
+        press_key(shell, "Right");
+        turn(shell);
+        turn(shell);
+        assert_eq!(offsets_in_order(shell), vec![30.0], "the spacer moved the box to 40 px: 10 px more");
+    });
+}
+
+/// Two `in_view` elements that become new in one frame: the first in tree order is shown, the other is not (#286).
+#[test]
+fn of_two_new_in_view_elements_the_first_in_tree_order_is_shown() {
+    let content = scroll_of(&format!(
+        "{}{}{}{}",
+        plain_box(200, 30),
+        plain_box(200, 30),
+        view_box_when("sel == 2"),
+        view_box_when("sel == 2")
+    ));
+    with_tab_program(&in_view_program(&content), |shell| {
+        turn(shell);
+        press_key(shell, "Down");
+        turn(shell);
+        turn(shell);
+        press_key(shell, "Down");
+        turn(shell);
+        turn(shell);
+        assert_eq!(offsets_in_order(shell), vec![50.0], "the box at 60 px is shown; the one at 90 px waits its turn");
+    });
+}
+
+/// An `in_view` element inside a nested `Scroll` moves both `Scroll`s, innermost first (#286, ADR 0100, point 8).
+#[test]
+fn an_in_view_element_in_a_nested_scroll_scrolls_both_scrolls() {
+    let inner = format!(
+        "Scroll {{ width = 200px, height = 40px,\n{}{}{}}},\n",
+        plain_box(200, 30),
+        view_box_when("sel == 1"),
+        plain_box(200, 30)
+    );
+    let outer = scroll_of(&format!("{}{}{}", plain_box(200, 30), inner, plain_box(200, 30)));
+    with_tab_program(&in_view_program(&outer), |shell| {
+        turn(shell);
+        press_key(shell, "Down");
+        turn(shell);
+        turn(shell);
+        assert_eq!(offsets_in_order(shell), vec![30.0, 20.0], "the inner Scroll moves 20 px, then the outer one 30 px");
+    });
+}
+
+/// An `in_view` element with no `Scroll` above it scrolls nothing (#286).
+#[test]
+fn an_in_view_element_without_a_scroll_above_scrolls_nothing() {
+    let outside = view_box_when("sel == 1");
+    let content = format!("{outside}{}", scroll_of(&plain_box(200, 30).repeat(4)));
+    with_tab_program(&in_view_program(&content), |shell| {
+        turn(shell);
+        press_key(shell, "Down");
+        turn(shell);
+        turn(shell);
+        assert_eq!(offsets_in_order(shell), vec![0.0], "the element is in no Scroll: the Scroll stays");
+    });
+}
+
+/// A `Scroll` whose content shrinks in the same frame as an `in_view` element moves keeps its offset within the new
+/// content (#286, ADR 0100, point 2).
+#[test]
+fn a_shrinking_content_limits_the_offset_of_an_in_view_move() {
+    let spacer = "Box { width = 200px, height = if grow then 0px else 30px end },\n";
+    let content =
+        scroll_of(&format!("{spacer}{}", (0..4).map(|i| view_box_when(&format!("sel == {i}"))).collect::<String>()));
+    with_tab_program(&in_view_program(&content), |shell| {
+        turn(shell);
+        for _ in 0..3 {
+            press_key(shell, "Down");
+            turn(shell);
+            turn(shell);
+        }
+        assert_eq!(offsets_in_order(shell), vec![110.0], "the last box ends at 150 px with the spacer");
+        press_key(shell, "Right");
+        turn(shell);
+        turn(shell);
+        assert_eq!(
+            offsets_in_order(shell),
+            vec![80.0],
+            "the spacer is gone: the content is 120 px, the offset is at most 80"
+        );
+    });
+}
+
 /// A box of `width` by `height` px with a focus stop (an `on_click`), in a `Scroll`'s children (#253, ADR 0100,
 /// point 8).
 fn stop_box(width: u32, height: u32) -> String {

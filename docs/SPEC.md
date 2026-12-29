@@ -552,6 +552,8 @@ ADR 0099 to 0101, with the details in each; spec issue #246.
   The arrows (48 px), Page Up and Page Down (90 % of the visible part), Home and End scroll the innermost `Scroll` of the
   focus that can still move that way, when no `on_key` took the key and no Ctrl, Alt, Super or Shift is down. The
   inspector `key` replies `scrolled` as `scroll` does. A focus that Tab moves is scrolled into view; a click is not.
+  An element with `in_view = true` that is new as such (ADR 0100, settled in #286) is scrolled into view the same way,
+  in the frame in which it became new; the focus does not move.
 - **Text (ADR 0101, #254).** `TextField` is one line of text the user edits. Its text belongs to the program: `text` is shown, and
   each edit comes out through `on_change` with the whole new text; the cursor and the offset are the render side's. A focused
   field takes its keys before any `on_key` (letters, BackSpace, Delete, the arrows, Home, End, and Return with `on_submit`). A

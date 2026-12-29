@@ -730,7 +730,7 @@ end
 | `Popup`, `Panel`, `Window` | the `surfaces` guide; `Window`: `on_close: fn()` (required), `title`, `app_id` | any, a surface of its own |
 
 Every element takes these optional props (exceptions above): `on_click`, `on_right_click`, `on_middle_click`, `on_wheel`, `on_hover`, `on_drag`, `on_key`, `on_load`, `id`, `focusable` (Tab
-reaches it; default: it has `on_click`); spacing, sizes, flex; the inherited `color`, `size`, `weight`, `font`; `paint`, `radius`,
+reaches it; default: it has `on_click`), `in_view` (ADR 0100); spacing, sizes, flex; the inherited `color`, `size`, `weight`, `font`; `paint`, `radius`,
 `opacity`, transforms; the blocks `hover`, `focused`, `pressed`, `starting`, `exiting`. A button is a component on `Box`. An `id`
 is unique in a surface (W0015); an unknown prop is `E0306`. Looks: `kachel doc guide styles` (`Shader`, `Image`, `effect`, `font`).
 A shader is a Kachel function, `Shader(gloss, {strength = 0.6})` (ADR 0083; `fn gloss(input, p)` returns a `Vec4`; E0345 and
