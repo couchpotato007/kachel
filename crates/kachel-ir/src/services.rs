@@ -20,7 +20,8 @@ use crate::{nodes, proc as process, EnumDef, FnId, Panic, Program, Ty};
 use kachel_diag::Span;
 use kachel_rt::{self as rt, Owned};
 use kachel_std::{
-    AppsOp, AudioOp, BrightnessOp, CallsOp, CoverOp, DbusOp, FsOp, IconsOp, NiriOp, PictureOp, ProcOp, ShellOp, TimeOp,
+    AppsOp, AudioOp, BrightnessOp, CallsOp, ClipboardOp, CoverOp, DbusOp, FsOp, IconsOp, NiriOp, PictureOp, ProcOp,
+    ShellOp, TimeOp,
 };
 use niri_ipc::{Action as NiriAction, WorkspaceReferenceArg};
 
@@ -1154,6 +1155,108 @@ fn write_brightness<H: ServiceHost>(h: &mut H, changed: Option<(Vec<crate::brigh
             h.state().signals.clone().write(cell, brightness_value(&listing));
         }
     }
+}
+
+/// The value of the history of `kachel/clipboard` (ADR 0115, #292): an array of tuples (id, kind, size, text, width, height,
+/// whether a preview is there, and the preview, empty when there is none), as `entries_raw` gives them.
+pub fn clipboard_value(items: &[&crate::clipboard::Item]) -> Owned {
+    let entry_ty = Ty::Tuple(vec![Ty::Int, Ty::Int, Ty::Int, Ty::Str, Ty::Int, Ty::Int, Ty::Bool, Ty::Bytes]);
+    let entries: Vec<Vec<u64>> = items
+        .iter()
+        .map(|item| {
+            let (width, height) = item.pixels();
+            let kind = match item.content.kind() {
+                crate::clipboard::Kind::Text => 0u64,
+                crate::clipboard::Kind::Picture => 1,
+            };
+            let (has, preview) = match &item.preview {
+                Some(preview) => (1u64, rt::bytes_new(&preview.value)),
+                None => (0, rt::bytes_new(&[])),
+            };
+            rt::build::tuple(
+                rt::type_info(&entry_ty),
+                vec![
+                    vec![item.id],
+                    vec![kind],
+                    vec![item.content.size() as u64],
+                    vec![rt::str_new(&item.text())],
+                    vec![u64::from(width)],
+                    vec![u64::from(height)],
+                    vec![has],
+                    vec![preview],
+                ],
+            )
+        })
+        .collect();
+    let list_ty = Ty::Array(Box::new(entry_ty));
+    let info = rt::type_info(&list_ty);
+    Owned::new(rt::build::array(info, entries), info)
+}
+
+/// Writes the history to the cells that show it (`kachel/clipboard`), each with the listing as it is now.
+pub fn write_clipboard<H: ServiceHost>(h: &mut H) {
+    let cells = h.state().sched.borrow().clipboard.cells().to_vec();
+    for cell in cells {
+        let value = {
+            let sched = h.state().sched.borrow();
+            clipboard_value(&sched.clipboard.entries())
+        };
+        h.state().signals.clone().write(cell, value);
+    }
+}
+
+/// The operations of `kachel/clipboard` (ADR 0115, #292). `Entries` is a source: the cell of the history is written when it
+/// changes, and its first value is the history as it is now. The actions check the action context (E0510) and then change
+/// the history only; a change is written to the cells at once, so a reading later in the handler sees it.
+pub fn clipboard_op<H: ServiceHost>(
+    h: &mut H,
+    caller: Caller<'_>,
+    op: ClipboardOp,
+    args: Vec<Owned>,
+    span: Span,
+) -> Result<Owned, Panic> {
+    if op == ClipboardOp::Entries {
+        let cell = match open_source(h, caller, &args, span) {
+            Some(cell) => cell,
+            None => {
+                let value = {
+                    let sched = h.state().sched.borrow();
+                    clipboard_value(&sched.clipboard.entries())
+                };
+                let cell = h.state().signals.clone().cell(value);
+                h.state().sched.borrow_mut().clipboard.subscribe(cell);
+                record_source(h, caller, args, span, "source clipboard.entries()".to_string(), cell);
+                cell
+            }
+        };
+        return read_source(h, cell);
+    }
+    let name = match op {
+        ClipboardOp::Put => "clipboard.put",
+        ClipboardOp::Remove => "clipboard.remove",
+        ClipboardOp::Clear => "clipboard.clear",
+        _ => "clipboard.set_limits",
+    };
+    if let Some(panic) = action_in_computation(caller, name, span) {
+        return Err(panic);
+    }
+    let number = |i: usize| args[i].words()[0] as i64;
+    let changed = {
+        let mut sched = h.state().sched.borrow_mut();
+        match op {
+            ClipboardOp::Put => sched.clipboard.put(number(0) as u64),
+            ClipboardOp::Remove => sched.clipboard.remove(number(0) as u64),
+            ClipboardOp::Clear => sched.clipboard.clear(),
+            _ => {
+                let limits = crate::clipboard::Limits::from_ints(number(0), number(1), number(2));
+                sched.clipboard.set_limits(limits)
+            }
+        }
+    };
+    if changed {
+        write_clipboard(h);
+    }
+    Ok(words::owned_unit())
 }
 
 /// The operations of `kachel/apps` (ADR 0112, #285). `List` is a source: the cell of the list is written when a reading

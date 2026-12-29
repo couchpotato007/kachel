@@ -1,0 +1,15 @@
+-- A fake clipboard in a run whose program does not use `kachel/clipboard` (ADR 0115, point 1): nothing is recorded, the
+-- inspector says it does not record, and the fake log is there, empty.
+import "kachel/shell"
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 40px}, Panel {})
+end
+
+component Panel()
+  Column { align = Stretch, gap = 0px,
+    Row { height = 40px,
+      Text { id = "label", text = "panel" },
+    },
+  }
+end

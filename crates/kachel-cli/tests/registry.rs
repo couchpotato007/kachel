@@ -33,6 +33,12 @@ fn every_registered_code_has_explain_text_and_a_golden_test() {
 const ENVIRONMENT_ONLY: &[(&str, &str)] = &[
     // The kernel's uevent socket cannot be opened (a container that forbids it); the sandbox of the tests has it, so no golden shows it.
     ("W0027", "crates/kachel-ir/src/brightness/service.rs"),
+    // The compositor offers no data-control protocol and no display can be opened in the golden runs; the nested niri tests of
+    // tests/clipboard.rs show the warning (KACHEL_CLIPBOARD_PROTOCOL=none) and are the covering tests.
+    ("W0028", "crates/kachel-ir/src/clipboard/service.rs"),
+    // A picture of a surface that shows the real clipboard: only a display has one. The nested niri test
+    // `the_real_clipboard_content_is_in_no_answer_of_the_inspector_but_call` (tests/clipboard.rs) shows the refusal.
+    ("E0050", "crates/kachel-ui/src/inspect.rs"),
     // inotify cannot watch a directory (watch limit, permissions); git cannot store a mode-000 directory.
     ("W0010", "crates/kachel-ir/src/watch.rs"),
     // A directory that exists but cannot be listed; git cannot store its permissions.

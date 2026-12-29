@@ -46,6 +46,10 @@ impl WithBackend for std::process::Command {
 #[allow(dead_code)]
 pub mod live;
 
+/// The setup of `scripts/nested-niri.sh` for the tests on a nested niri (ADR 0032 amendment, #260).
+#[allow(dead_code)]
+pub mod nested;
+
 /// The lavapipe ICD file of the devshell (`KACHEL_LAVAPIPE_ICD`): every `kachel` child of the suite draws on it, so that
 /// the GPU is the same on every machine (ADR 0037). It panics when the variable is missing: run the suite in the devshell.
 #[allow(dead_code)]

@@ -241,7 +241,7 @@ fn clipboard_props() -> Json {
 
 fn fake_log_props() -> Json {
     json!({
-        "service": prop("string", "The service of the fake: `niri`, `fs`, `dbus`, `audio` or `brightness`."),
+        "service": prop("string", "The service of the fake: `niri`, `fs`, `dbus`, `audio`, `brightness` or `clipboard`."),
         "match": prop("string", "Only the entries whose JSON line contains this text (case-sensitive); all when absent."),
     })
 }
@@ -332,6 +332,12 @@ const TOOLS: &[Tool] = &[
         required: &["text"],
     },
     Tool {
+        method: "clipboard.history",
+        description: "The history of `kachel/clipboard` in the run: `recording` is false when the program does not use the package or no `--fake clipboard=FILE` answers; `total` is the bytes in all; `entries` are newest first, with `id`, `kind` (`text` or `picture`), `size` in bytes, `text`, and `width` and `height` in pixels.",
+        properties: no_props,
+        required: &[],
+    },
+    Tool {
         method: "window",
         description: "Does to a `Window` what the compositor does: asks it to close, or resizes it. `asked` is false for a window that is closing already. `resize` works headless only (E0042).",
         properties: window_props,
@@ -381,7 +387,7 @@ const TOOLS: &[Tool] = &[
     },
     Tool {
         method: "fake.log",
-        description: "The actions that the fake of `service` (`niri`, `fs`, `dbus`, `audio` or `brightness`) recorded so far, or with `match` those containing its text. E0010 when the run has no fake of that service.",
+        description: "The actions that the fake of `service` (`niri`, `fs`, `dbus`, `audio`, `brightness` or `clipboard`) recorded so far, or with `match` those containing its text. E0010 when the run has no fake of that service.",
         properties: fake_log_props,
         required: &["service"],
     },

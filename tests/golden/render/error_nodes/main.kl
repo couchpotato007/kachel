@@ -4,6 +4,7 @@
 import "kachel/shell"
 import "kachel/apps"
 import "kachel/audio"
+import "kachel/clipboard"
 import "std/time"
 
 -- A division by zero in a Text: the Text becomes an Error node, and the Texts beside it are drawn.
@@ -52,6 +53,7 @@ pub component Main()
     Row { id = "starts", place = TopLeft, x = 200px, y = 130px, Starts {} },
     -- Below the picture (the canvas is 200 px high): its panic is checked, and the picture stays as it was.
     Row { id = "sets", place = TopLeft, x = 0px, y = 300px, Sets {} },
+    Row { id = "clips", place = TopLeft, x = 0px, y = 340px, Clips {} },
     Row { id = "writes", place = TopLeft, x = 0px, y = 150px, gap = 8px,
       Text { text = "before" },
       Writes {},
@@ -73,6 +75,16 @@ end
 -- `audio.set_volume` called in a binding (#288): a panic, and not a quiet `Err`, before PipeWire is asked.
 component Sets()
   Text { text = match audio.set_volume(40, 0.5) Ok(_) => "ok" Err(reason) => reason end }
+end
+
+-- `clipboard.put` called in a binding (ADR 0115, #292): a panic, before the history changes.
+component Clips()
+  Text { text = put_in_binding() }
+end
+
+fn put_in_binding(): string
+  clipboard.put(0)
+  "ok"
 end
 
 -- `apps.start` called in a binding, with an id that is not listed: a panic, and not a quiet `Err`.

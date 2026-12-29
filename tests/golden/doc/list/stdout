@@ -2,6 +2,7 @@ kachel/apps           The installed programs (ADR 0112, #285): the programs from
 kachel/audio          The sound of the session (ADR 0113, #287, #288): the outputs and the microphones of PipeWire, their defaults, the streams of the applications, and the actions that set a volume, a mute or a default.
 kachel/brightness     The backlight of the displays (ADR 0114, #291): the displays that the kernel lists as a backlight, their value, and `set`, which sets the level through logind.
 kachel/calls          The functions of this shell that other programs can call, through the inspector.
+kachel/clipboard      The history of the copies of `kachel/clipboard` (ADR 0115, #292), in memory while the shell runs.
 kachel/dbus           Methods of D-Bus services on the session bus and the system bus: the values of D-Bus, and the calls with their answers.
 kachel/icons          Icons by name: the file of an icon at a size, for example `find("firefox", 24, 1.0)`.
 kachel/markup         The plain text of a body or a tooltip with markup: the known tags are removed (`br` is a line break), and the entities are decoded.

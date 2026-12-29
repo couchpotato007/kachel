@@ -64,6 +64,15 @@ impl Ring {
         }
     }
 
+    /// Replaces each line that `hide` hides by the concealed text (see `conceal`).
+    pub fn conceal(&mut self, hide: &crate::clipboard::hide::Hide) {
+        for entry in &mut self.entries {
+            if hide.hides(&entry.text) {
+                entry.text = crate::clipboard::hide::CONCEALED.to_string();
+            }
+        }
+    }
+
     /// The entries whose sequence number is greater than `since`, in order.
     pub fn since(&self, since: u64) -> Vec<Entry> {
         self.entries.iter().filter(|entry| entry.seq > since).cloned().collect()
@@ -85,6 +94,12 @@ pub fn set_time(ms: i64) {
 fn record(stream: Stream, text: &str) {
     let time = TIME.load(Ordering::Relaxed);
     LOG.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).push(time, stream, text);
+}
+
+/// Replaces, for good, each line of the log that `hide` hides by `<clipboard content>` (ADR 0115, point 8): the lines that
+/// hold the content of an entry of the real clipboard, before that entry leaves the history.
+pub fn conceal(hide: &crate::clipboard::hide::Hide) {
+    LOG.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).conceal(hide);
 }
 
 /// The entries of the log whose sequence number is greater than `since` (all of them when it is 0).

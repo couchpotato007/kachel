@@ -1,0 +1,27 @@
+# The start: the copies of the file are listed newest first; the secret copy is not in the list, and the ids go on from 0.
+start: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+to_300: advance 350ms
+# At 300 ms a copy of `second` is on top.
+after_300: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+to_500: advance 200ms
+# At 500 ms `first` is copied again: it moves to the top with its id 0.
+after_500: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+to_700: advance 200ms
+# At 700 ms a picture that is not an image is copied: it is listed at once, broken.
+after_700: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+to_950: advance 250ms
+# At 900 ms a secret copy is made: nothing is listed for it.
+after_900: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+click_put: inspect --socket {socket} click surface=bar-HEADLESS-1 node=#put
+after_put: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+click_remove: inspect --socket {socket} click surface=bar-HEADLESS-1 node=#remove
+after_remove: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+click_unknown: inspect --socket {socket} click surface=bar-HEADLESS-1 node=#unknown
+after_unknown: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+click_limits: inspect --socket {socket} click surface=bar-HEADLESS-1 node=#limits
+after_limits: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+click_clear: inspect --socket {socket} click surface=bar-HEADLESS-1 node=#clear
+after_clear: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+history: inspect --socket {socket} --json clipboard.history
+history_text: inspect --socket {socket} clipboard.history
+log: inspect --socket {socket} --json fake.log service=clipboard

@@ -192,8 +192,8 @@ E0010: there is no fake for the service `pipewire`
 
 `--fake SERVICE=FILE` gives the fake of a built-in service, which runs from a file instead of the real system
 (ADR 0025, ADR 0027). The fakes are `time`, `niri`, `fs` (ADR 0093), where `fs=DIR` names a directory that stands for
-`/`, `dbus` (ADR 0102), `audio` (ADR 0113), and `brightness` (ADR 0114). The option must have the form SERVICE=FILE, and `--fake-log` needs
-`--fake niri=FILE`, `--fake fs=DIR`, `--fake dbus=FILE`, `--fake audio=FILE` or `--fake brightness=FILE`. `--real SERVICE` takes `dbus`,
+`/`, `dbus` (ADR 0102), `audio` (ADR 0113), `brightness` (ADR 0114), and `clipboard` (ADR 0115). The option must have the form SERVICE=FILE, and `--fake-log` needs
+`--fake niri=FILE`, `--fake fs=DIR`, `--fake dbus=FILE`, `--fake audio=FILE`, `--fake brightness=FILE` or `--fake clipboard=FILE`. `--real SERVICE` takes `dbus`,
 `audio` or `brightness`, and not together with the fake of the same service.
 
 Wrong: `pipewire` has no fake.
@@ -2988,7 +2988,7 @@ E0513: the fake niri file is not valid
 `--fake niri=FILE` runs the niri service from a JSON file (ADR 0027): `outputs` (by name), `workspaces`, `windows`, and
 `events`, a list of `{\"after_ms\": N, \"event\": ...}`. The shapes are niri's own IPC types. A file that cannot be read,
 is not JSON, or has a field that is not one of these gives this error, with the place of the first problem. The files of
-`--fake dbus=FILE` (`kachel doc guide dbus`), `--fake audio=FILE` (`kachel doc guide audio`) and `--fake brightness=FILE` (`kachel doc guide brightness`) are checked the same way.
+`--fake dbus=FILE` (`kachel doc guide dbus`), `--fake audio=FILE` (`kachel doc guide audio`), `--fake brightness=FILE` (`kachel doc guide brightness`) and `--fake clipboard=FILE` (`kachel doc guide clipboard`) are checked the same way.
 
 Wrong: the field is called `workspace`, not `workspaces`.
 
@@ -3398,6 +3398,24 @@ Corrected: resize it in the compositor, or run the shell headless.
 
     kachel run --headless --inspect-socket s.sock shell.kl
     kachel inspect --socket s.sock window surface=window-1 action=resize width=400 height=300
+",
+    },
+    CodeInfo {
+        code: "E0050",
+        title: "the picture shows content of the clipboard",
+        explain: "\
+E0050: `SURFACE` shows content of the clipboard
+
+A picture (`screenshot`, and `record` with pictures) is not made while the surface shows content of the real clipboard: a text
+of the scene that is part of an entry of `kachel/clipboard` or contains one, or an image that is a preview of an entry (ADR 0115,
+point 8). The inspector hides that content from every answer; a picture would show it. Once no entry shows on the surface, or
+the history is cleared, the picture is made again. Headless, the clipboard is the run's own and every picture is made.
+
+Wrong: take a screenshot while the list shows a copy of the user's.
+
+    kachel inspect --socket s.sock screenshot surface=window-1
+
+Corrected: clear the history (`clipboard.clear`), then take the screenshot.
 ",
     },
     CodeInfo {
@@ -3988,6 +4006,23 @@ Wrong: a sandbox that does not allow the kernel's uevent socket, and a bar that 
 key changes it.
 
 Corrected: run the shell where the uevent socket can be opened (a normal session can; a container may not allow it).
+",
+    },
+    CodeInfo {
+        code: "W0028",
+        title: "kachel/clipboard cannot record the clipboard",
+        explain: "\
+W0028: kachel/clipboard cannot record the clipboard
+
+`kachel/clipboard` records the copies of the display's clipboard (ADR 0115) through the Wayland data-control protocol that the
+compositor offers: `ext-data-control-v1`, else `wlr-data-control-unstable-v1` (niri and sway offer both). When the display cannot be
+connected, when neither protocol is offered, or when the display has no seat, the warning gives the reason, once for each start of
+the clipboard's thread. The history stays empty, the run goes on, and the exit code is not changed.
+
+Wrong: a compositor that offers no data-control protocol, or a sandbox that hides the display, and a panel that shows the clipboard
+history, which stays empty.
+
+Corrected: run the shell in a session whose compositor offers `ext-data-control-v1` or `wlr-data-control-unstable-v1`.
 ",
     },
 ];

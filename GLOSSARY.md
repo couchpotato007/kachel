@@ -12,8 +12,8 @@
   a dependency changes. Only this meaning: the connection to a system component is a *service*, not a binding.
 - **Bytes**: the opaque type of a payload that is an array of bytes from a service (`ay` on the bus), with its length and no text
   reading: not `Array[int]` and not a string. Only services make one; `Regex` is the same kind of type.
-- **Clipboard history**: the texts and pictures that were on the clipboard, kept in memory while the shell runs (ADR 0115). Not the
-  *clipboard*, which is the one current content.
+- **Clipboard history**: the texts and pictures that were on the clipboard, kept in memory while the shell runs (ADR 0115); `kachel/clipboard`
+  lists and changes it. Not the *clipboard*, which is the one current content.
 - **Component**: a named, reusable piece of UI that takes props and produces an element tree, with its own scope.
 - **Computed values**: the values an element shows after its properties, its active modifiers, its inherited values and its
   running motions are combined; what layout and paint read, and what the scene JSON shows under `computed`.

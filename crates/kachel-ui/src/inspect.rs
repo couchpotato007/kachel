@@ -15,6 +15,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use kachel_diag::report_to_json;
+use kachel_ir::clipboard::hide::{Hide, CONCEALED};
 use kachel_ir::{Panic, Runtime};
 use kachel_render::{DrawList, Frame, RenderError};
 use serde_json::{json, Map, Value as Json};
@@ -79,6 +80,8 @@ struct Criteria<'c> {
     kind: Option<&'c str>,
     text: Option<&'c str>,
     id: Option<&'c str>,
+    /// What is hidden while the real clipboard is recorded: a node whose text is hidden never matches (ADR 0115, point 8).
+    hide: Option<&'c Hide>,
 }
 
 impl Criteria<'_> {
@@ -87,7 +90,9 @@ impl Criteria<'_> {
         let (kind, _) = kind_of(node);
         let id = node_id(node);
         let text = node_text(node, facts);
-        let matches = self.kind.is_none_or(|wanted| wanted == kind)
+        let hidden = text.as_deref().is_some_and(|t| self.hide.is_some_and(|hide| hide.hides(t)));
+        let matches = !hidden
+            && self.kind.is_none_or(|wanted| wanted == kind)
             && self.text.is_none_or(|part| text.as_deref().is_some_and(|t| t.contains(part)))
             && self.id.is_none_or(|wanted| id.as_deref() == Some(wanted));
         if matches {
@@ -315,6 +320,82 @@ pub(crate) struct RpcError {
     pub(crate) code: i64,
     pub(crate) message: String,
     pub(crate) data: Option<Json>,
+}
+
+/// The keys whose string values Kachel fills from fixed words (a node's kind, a layout name, a colour): they are not
+/// compared (ADR 0115, point 8). A program's own names, under `state` and `derived`, are compared, at any depth.
+const FIXED_KEYS: &[&str] = &[
+    "code",
+    "color",
+    "bar_color",
+    "cursor_color",
+    "placeholder_color",
+    "selection_color",
+    "direction",
+    "font",
+    "font_fallback",
+    "font_weight",
+    "fit",
+    "items",
+    "justify",
+    "keyboard",
+    "kind",
+    "layout",
+    "mode",
+    "method",
+    "button",
+    "place",
+    "state",
+    "translate",
+    "type",
+    "jsonrpc",
+];
+
+/// Replaces, in an answer, each text that `hide` hides by `<clipboard content>`. `named` is set below the program's own names
+/// (its state and derived values): there no key is fixed, and the keys are compared too, as those of a map are the program's.
+/// Elsewhere the keys are Kachel's own field names and stay: a copied text with the word `children` must not break the tree.
+pub(crate) fn conceal(hide: &Hide, value: Json, named: bool) -> Json {
+    match value {
+        Json::String(text) if hide.hides(&text) => Json::String(CONCEALED.to_string()),
+        Json::Array(items) => Json::Array(items.into_iter().map(|item| conceal(hide, item, named)).collect()),
+        Json::Object(map) => Json::Object(
+            map.into_iter()
+                .map(|(key, item)| {
+                    let fixed = !named && FIXED_KEYS.contains(&key.as_str());
+                    if fixed && item.is_string() {
+                        return (key, item);
+                    }
+                    let shown_key = if named && hide.hides(&key) { CONCEALED.to_string() } else { key.clone() };
+                    let below = named || matches!(key.as_str(), "state" | "derived");
+                    (shown_key, conceal(hide, item, below))
+                })
+                .collect(),
+        ),
+        other => other,
+    }
+}
+
+/// An error with its message and its data hidden the same way (ADR 0115, point 8).
+fn conceal_error(hide: &Hide, error: RpcError) -> RpcError {
+    let message = if hide.hides(&error.message) { CONCEALED.to_string() } else { error.message };
+    RpcError { code: error.code, message, data: error.data.map(|data| conceal(hide, data, false)) }
+}
+
+/// Whether the scene of a surface shows content of the real clipboard: a text that `hide` hides, or an image whose
+/// `pixels` key is the key of a preview of an entry (ADR 0115, point 8).
+fn shows_entry(hide: &Hide, keys: &[String], scene: &Json) -> bool {
+    conceal(hide, scene.clone(), false) != *scene || has_image_key(scene, keys)
+}
+
+fn has_image_key(value: &Json, keys: &[String]) -> bool {
+    match value {
+        Json::Object(map) => map.iter().any(|(key, item)| {
+            (key == "pixels" && item.as_str().is_some_and(|wanted| keys.iter().any(|k| k == wanted)))
+                || has_image_key(item, keys)
+        }),
+        Json::Array(items) => items.iter().any(|item| has_image_key(item, keys)),
+        _ => false,
+    }
 }
 
 fn invalid(message: impl Into<String>) -> RpcError {
@@ -1043,7 +1124,21 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         Err(RpcError { code: APP_ERROR, message, data: Some(data) })
     }
 
+    /// Every method's answer and error go through the hiding of the real clipboard (ADR 0115, point 8). The answer of `call`
+    /// is not changed: the program gave it out itself. Its errors are hidden.
     pub(crate) fn call(&mut self, method: &str, params: &Json) -> Result<Json, RpcError> {
+        let answer = self.answer(method, params);
+        let Some((hide, _)) = self.tree.runtime().clipboard_guard() else {
+            return answer;
+        };
+        match answer {
+            Ok(json) if method == "call" => Ok(json),
+            Ok(json) => Ok(conceal(&hide, json, false)),
+            Err(error) => Err(conceal_error(&hide, error)),
+        }
+    }
+
+    fn answer(&mut self, method: &str, params: &Json) -> Result<Json, RpcError> {
         match method {
             "tree" => self.tree_of(params),
             "state.get" => self.state_get(params),
@@ -1055,6 +1150,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             "type" => self.type_text(params),
             "clipboard.get" => self.clipboard_get(),
             "clipboard.set" => self.clipboard_set(params),
+            "clipboard.history" => Ok(self.tree.runtime().clipboard_history()),
             "pointer" => self.pointer(params),
             "scroll" => self.scroll(params),
             "window" => self.window(params),
@@ -1216,7 +1312,8 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
                 return Err(invalid(format!("no open surface `{only}`")));
             }
         }
-        let criteria = Criteria { kind, text, id };
+        let hide = self.tree.runtime().clipboard_guard().map(|(hide, _)| hide);
+        let criteria = Criteria { kind, text, id, hide: hide.as_ref() };
         let mut matches = Vec::new();
         for surface in shown.iter().filter(|surface| only.is_none_or(|only| only == surface.name)) {
             criteria.search(&surface.root, self.facts_of(surface.bar), "0", &surface.name, &mut matches);
@@ -1276,12 +1373,36 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         Ok(json!({}))
     }
 
+    /// E0050 (ADR 0115, point 8): a picture of a surface that shows content of the real clipboard is not made.
+    fn refuse_shown(&mut self, surface: &str) -> Result<(), RpcError> {
+        let Some((hide, keys)) = self.tree.runtime().clipboard_guard() else {
+            return Ok(());
+        };
+        let scene = self.tree_of(&json!({"surface": surface}))?;
+        if shows_entry(&hide, &keys, &scene) {
+            return Err(diagnostic("E0050", format!("`{surface}` shows content of the clipboard")));
+        }
+        Ok(())
+    }
+
+    /// E0050 for any surface that is shown, as a film strip has them all.
+    fn refuse_any_shown(&mut self) -> Result<(), RpcError> {
+        if self.tree.runtime().clipboard_guard().is_none() {
+            return Ok(());
+        }
+        for surface in self.shown(false).map_err(|error| render_error(&error))? {
+            self.refuse_shown(&surface.name)?;
+        }
+        Ok(())
+    }
+
     /// `screenshot {surface, node?}`: the frame of the surface, or the part of it that the node covers (ADR 0031).
     fn screenshot(&mut self, params: &Json) -> Result<Json, RpcError> {
         if let Some(error) = self.render_error() {
             return Err(render_error(error));
         }
         let surface = str_param(params, "surface")?.to_string();
+        self.refuse_shown(&surface)?;
         let node = match params.get("node") {
             Some(path) => Some(path.as_str().ok_or_else(|| invalid("`node` must be a string"))?.to_string()),
             None => None,
@@ -1659,6 +1780,9 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         let action = record_action(params)?;
         let for_ms = record_for(params)?;
         let png = record_png(params)?;
+        if png {
+            self.refuse_any_shown()?;
+        }
         if !self.tree.runtime().is_fake() {
             return Err(diagnostic("E0036", "`record` needs a fake clock: run with `--fake time=FILE`".into()));
         }
@@ -1679,12 +1803,18 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         let time = self.tree.runtime().now_ms() - start;
         let after = self.sample(time)?;
         samples.push(after);
+        if png {
+            self.refuse_any_shown()?;
+        }
         let mut on_step = |shell: &mut Self| -> Result<(), RpcError> {
             samples.steps += 1;
             if samples.steps % samples.every == 0 {
                 let time = shell.tree.runtime().now_ms() - start;
                 let sample = shell.sample(time)?;
                 samples.push(sample);
+                if png {
+                    shell.refuse_any_shown()?;
+                }
             }
             Ok(())
         };
@@ -1699,6 +1829,9 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         if samples.kept.last().is_none_or(|last| last.time != rest) {
             let sample = self.sample(rest)?;
             samples.push(sample);
+            if png {
+                self.refuse_any_shown()?;
+            }
         }
         let times: Vec<i64> = samples.kept.iter().map(|sample| sample.time).collect();
         let chosen = strip::choose(&times, frames);
@@ -1918,6 +2051,72 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
                 .filter_map(|line| serde_json::from_str(line).ok())
                 .collect(),
         ))
+    }
+}
+
+#[cfg(test)]
+mod conceal_tests {
+    use super::*;
+
+    fn hide() -> Hide {
+        Hide::new(["the secret word"])
+    }
+
+    /// A text that is part of the entry is replaced; a key of the program's is replaced as well (ADR 0115, point 8).
+    #[test]
+    fn a_hidden_text_and_a_hidden_key_of_the_program_are_replaced() {
+        let shown = conceal(&hide(), json!({"text": "secret word", "state": {"m": {"secret word": 1}}}), false);
+        assert_eq!(shown, json!({"text": CONCEALED, "state": {"m": {CONCEALED: 1}}}));
+    }
+
+    /// A copied text that has Kachel's own field names in it (JSON, code) breaks no answer and refuses no picture.
+    #[test]
+    fn the_field_names_of_an_answer_stay() {
+        let hide = Hide::new(["children bounds text"]);
+        let scene = json!({"bounds": {"x": 1}, "children": [{"text": "other"}]});
+        assert_eq!(conceal(&hide, scene.clone(), false), scene);
+        assert!(!shows_entry(&hide, &[], &scene));
+    }
+
+    /// The keys that Kachel fills from fixed words are not compared: a node's kind is not hidden by a text of the same word.
+    #[test]
+    fn a_fixed_key_keeps_its_string() {
+        let hide = Hide::new(["window"]);
+        let shown = conceal(&hide, json!({"kind": "window", "text": "window"}), false);
+        assert_eq!(shown, json!({"kind": "window", "text": CONCEALED}));
+    }
+
+    /// The program's names under `state` and `derived` are compared, at any depth, also where a fixed key would be.
+    #[test]
+    fn the_program_names_of_a_state_are_compared() {
+        let hide = Hide::new(["window"]);
+        let value = json!({"state": {"kind": "window", "x": {"kind": "window"}}});
+        let shown = conceal(&hide, value, false);
+        assert_eq!(shown, json!({"state": {"kind": CONCEALED, "x": {"kind": CONCEALED}}}));
+    }
+
+    /// An error's message and its data are hidden the same way; a code stays.
+    #[test]
+    fn an_error_is_hidden_too() {
+        let error = RpcError {
+            code: -1,
+            message: "the secret word".into(),
+            data: Some(json!({"code": "E0001", "text": "secret word"})),
+        };
+        let shown = conceal_error(&hide(), error);
+        assert_eq!(shown.message, CONCEALED);
+        assert_eq!(shown.data, Some(json!({"code": "E0001", "text": CONCEALED})));
+    }
+
+    /// A surface shows content when a text of its scene is hidden, or an image has the key of a preview.
+    #[test]
+    fn a_scene_shows_content_by_its_text_or_its_image_key() {
+        let scene = json!({"props": {"text": "secret word"}});
+        assert!(shows_entry(&hide(), &[], &scene));
+        let picture = json!({"paint": [{"Image": {"pixels": "00000000000000ab", "state": "ready"}}]});
+        assert!(shows_entry(&hide(), &["00000000000000ab".to_string()], &picture));
+        assert!(!shows_entry(&hide(), &["00000000000000cd".to_string()], &picture));
+        assert!(!shows_entry(&hide(), &[], &json!({"props": {"text": "other"}})));
     }
 }
 

@@ -250,6 +250,7 @@ fn show(method: &str, result: &Json, out: Option<&Path>) -> Result<String, Failu
             None => "no text\n".to_string(),
         },
         "clipboard.set" => "set\n".to_string(),
+        "clipboard.history" => clipboard_text(result),
         "backend" | "backend.change" => backend_text(result),
         "reload" | "reload.status" => reload_text(result),
         "fake.log" => result.as_array().into_iter().flatten().map(|action| format!("{action}\n")).collect(),
@@ -268,6 +269,23 @@ fn show(method: &str, result: &Json, out: Option<&Path>) -> Result<String, Failu
 
 /// The text of `reload.status` (ADR 0031, #282, point 4): the generation, the state of the change, the instances it compiled
 /// (`-` while none is known) and the time of the reload.
+/// `clipboard.history` as text: one line per entry, its id, kind and size, then its text (a text, as a JSON string, so that
+/// a line stays one line) or its size in pixels (a picture). No entries give no line.
+fn clipboard_text(result: &Json) -> String {
+    result["entries"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|entry| {
+            let what = match entry["kind"].as_str() {
+                Some("text") => entry["text"].to_string(),
+                _ => format!("{}x{}", entry["width"], entry["height"]),
+            };
+            format!("{} {} {} bytes {}\n", entry["id"], entry["kind"].as_str().unwrap_or(""), entry["size"], what)
+        })
+        .collect()
+}
+
 fn reload_text(result: &Json) -> String {
     let compiled = match &result["compiled"] {
         Json::Null => "-".to_string(),
