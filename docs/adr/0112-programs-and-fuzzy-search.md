@@ -88,3 +88,34 @@ again. Before that, `fire` took 2.24 ms (p95 2.84 ms); the other queries did not
 timing before that change (`measured-284/native.txt`) the native `rank` was 1.17 ms of the 2.24 ms. The rest is the Kachel side: the texts
 of each entry, the conversion of the arrays and the records of the result, estimated as the difference. Caching the folded texts of a list
 between searches is not done.
+
+## Built (#285)
+
+Status of the points below: proposed (decided by Claude, for review).
+
+- `kachel/apps` (`apps.kl` and the native `list_raw`, `plan_raw`, `report_raw`): `list()` is a source of the programs that are
+  shown, sorted by lowercase name, then by id. `start` and `start_action` are actions (E0510 in a binding), kind 0 is an error,
+  kind 1 an argv through `niri.spawn`, kind 2 a D-Bus activation. The D-Bus object path is computed in Rust from the id
+  (`/` + id, `.` and `-` made `/` and `_`); the `Activate` and `ActivateAction` calls go to `org.freedesktop.Application`.
+- `report_raw` is an extra intrinsic: it writes a D-Bus error as warning W0021, so a failed D-Bus start is visible in the log.
+- The reading is pure Rust in `kachel-ir/src/apps`: `desktop.rs` (parse, visibility, the Exec tokenizer and field codes, the plan),
+  `mod.rs` (directories through `Disk`, shadowing, depth 8, TryExec with a cache per reading) and `thread.rs` (the thread, its
+  inotify watches via `follow.rs`, the debounce of 300 ms with a limit of 2 s).
+- The watches are set before the reading. It reads again (at most 4 times) only when it found directories that were not watched
+  before. On the way to a directory only the names that decide the way count, so other files there cause no reading. Watched
+  directories are without links in them; what is below `/nix/store` is not watched, because only the links to it change.
+- `apps.start` in a binding is a panic (E0510) also when the start would be refused, and not a quiet `Err`.
+- A thread that cannot start or that panics leaves an empty list, so a headless run does not wait for ever.
+- Measured: a headless run with 300 desktop files of 23 languages takes about 22 ms longer than one without files (debug
+  build, five runs each). The reading is on its own thread, so the event loop does not wait for it.
+- Rules: the first file of an id wins, even when it is hidden; a file without `[Desktop Entry]` is skipped and does not win; a
+  localized empty value is ignored; a file over 1 MiB, a non-UTF-8 file, a FIFO and a file behind a link that is not a file are
+  not read; an embedded `%i` or an unknown field code is an error of the start; a program with `Terminal=true` needs a terminal
+  parameter, else the start is refused with a message that names it.
+- Headless runs read only the directories of `KACHEL_APP_DIRS` (`:`-separated), and wait for the first reading, so their list is
+  stable. Outside headless runs the directories follow the XDG rules through the shared `icons::data_dirs`.
+- The list is carried across a hot reload (`ServiceFakes` carry, as for the covers); a shell's `list()` is empty until the first
+  reading ends, and a start before that is refused.
+- Tests: the parser and the reading as unit tests in `kachel-ir`; the thread with real inotify in temporary directories; the
+  goldens `inspect/apps`, `inspect/apps_start` and `inspect/icons_headless_none`; `hot_reload`, `leak_check` and the nested niri
+  test `apps_start_opens_a_window_that_outlives_the_shell_on_a_nested_niri`.

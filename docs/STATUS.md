@@ -315,7 +315,12 @@ binding of the nested niri calls a function in `tests/nested_niri.rs`.
 #284 built (`std/fuzzy`: `search(list, query, texts)` ranks any list by a fuzzy match of its texts, positions per text, the matching
 native in `kachel-rt/src/fuzzy.rs`; ADR 0112, "Built (#284)"; guide `fuzzy`; goldens `run/std_fuzzy` and `render/state`). A search of
 1,000 entries takes a median of 1.0 to 1.9 ms on the JIT (goal: under 2 ms; the p95 of `fire` is 2.3 ms).
-Next: #285.
+#285 built (`kachel/apps`: the installed programs from the desktop files, read on a thread of their own and kept up to date with
+inotify, `KACHEL_APP_DIRS` for a headless run; `list()` a source, `start` and `start_action` actions through `niri.spawn` or D-Bus;
+the reading and the Exec rules are pure in `kachel-ir/src/apps`; ADR 0112, "Built (#285)"; guide `apps`; goldens `inspect/apps`,
+`inspect/apps_start` and `inspect/icons_headless_none`; `hot_reload` `apps_follow_the_directories_and_keep_the_list_over_a_reload`; the nested niri
+`apps_start_opens_a_window_that_outlives_the_shell_on_a_nested_niri`).
+Next: #286.
 
 ## M1 and M2 done
 M2 "First bar" (spec issue #16, tickets #17–#32) is done and merged into `main` (PR #33, integration branch `m2-first-bar`;

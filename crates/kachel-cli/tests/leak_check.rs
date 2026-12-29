@@ -60,3 +60,39 @@ fn a_fuzzy_search_leaves_no_object_alive_on_either_backend() {
         assert_eq!(String::from_utf8_lossy(&output.stdout), "2\nFile Manager\n", "{backend}");
     }
 }
+
+/// The same check for `kachel/apps` (#285): the list of the programs is built from tuples, arrays and records, so each run
+/// must free them. The run is headless, so the first list is read before `main` goes on.
+#[test]
+fn a_list_of_the_programs_leaves_no_object_alive_on_either_backend() {
+    let dir = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("leak_check_apps");
+    let apps = dir.join("apps");
+    fs::create_dir_all(&apps).expect("the test directory can be created");
+    fs::write(
+        apps.join("demo.desktop"),
+        "[Desktop Entry]\nType=Application\nName=Demo\nKeywords=a;b;\nExec=demo %U\nActions=x;\n[Desktop Action x]\nName=X\nExec=demo --x\n",
+    )
+    .expect("the desktop file can be written");
+    let program = "import \"kachel/apps\"\n\npub fn main()\n  let shown = apps.list()\n  print(len(shown))\n  print(shown[0].name)\n  print(len(shown[0].actions))\nend\n";
+    fs::write(dir.join("main.kl"), program).expect("the program can be written");
+
+    for backend in ["--backend=interp", "--backend=jit"] {
+        let output = Command::new(env!("CARGO_BIN_EXE_kachel"))
+            .env("VK_ICD_FILENAMES", common::lavapipe_icd())
+            .args(["run", "--headless", backend, "main.kl"])
+            .env("KACHEL_LEAK_CHECK", "1")
+            .env("KACHEL_APP_DIRS", &apps)
+            .env_remove("NIRI_SOCKET")
+            .env_remove("WAYLAND_DISPLAY")
+            .current_dir(&dir)
+            .output()
+            .expect("kachel runs");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            output.status.success(),
+            "{backend}: kachel failed: {stderr} {}",
+            String::from_utf8_lossy(&output.stdout)
+        );
+        assert_eq!(String::from_utf8_lossy(&output.stdout), "1\nDemo\n1\n", "{backend}");
+    }
+}

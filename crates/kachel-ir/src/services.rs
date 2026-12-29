@@ -17,7 +17,7 @@ use crate::words;
 use crate::{nodes, proc as process, EnumDef, FnId, Panic, Program, Ty};
 use kachel_diag::Span;
 use kachel_rt::{self as rt, Owned};
-use kachel_std::{CallsOp, CoverOp, DbusOp, FsOp, IconsOp, NiriOp, PictureOp, ProcOp, ShellOp, TimeOp};
+use kachel_std::{AppsOp, CallsOp, CoverOp, DbusOp, FsOp, IconsOp, NiriOp, PictureOp, ProcOp, ShellOp, TimeOp};
 use niri_ipc::{Action as NiriAction, WorkspaceReferenceArg};
 
 /// What a service needs from the evaluator that runs it (ADR 0049): the state of the session, the closures it calls, and
@@ -864,6 +864,146 @@ pub fn cover_op<H: ServiceHost>(
         }
     };
     read_source(h, cell)
+}
+
+/// The value of the list of `kachel/apps`: an array of tuples, as `list_raw` gives them (ADR 0112).
+pub fn apps_value(list: &[crate::apps::Desktop]) -> Owned {
+    let strs_ty = Ty::Array(Box::new(Ty::Str));
+    let action_ty = Ty::Tuple(vec![Ty::Str, Ty::Str, Ty::Str]);
+    let actions_ty = Ty::Array(Box::new(action_ty.clone()));
+    let app_ty = Ty::Tuple(vec![
+        Ty::Str,
+        Ty::Str,
+        Ty::Str,
+        Ty::Str,
+        strs_ty.clone(),
+        strs_ty.clone(),
+        Ty::Str,
+        Ty::Bool,
+        Ty::Str,
+        actions_ty.clone(),
+    ]);
+    let strs = |items: &[String]| {
+        rt::build::array(rt::type_info(&strs_ty), items.iter().map(|s| vec![rt::str_new(s)]).collect())
+    };
+    let apps: Vec<Vec<u64>> = list
+        .iter()
+        .map(|d| {
+            let actions = d
+                .actions
+                .iter()
+                .map(|a| {
+                    rt::build::tuple(
+                        rt::type_info(&action_ty),
+                        vec![vec![rt::str_new(&a.id)], vec![rt::str_new(&a.name)], vec![rt::str_new(&a.icon)]],
+                    )
+                })
+                .collect();
+            rt::build::tuple(
+                rt::type_info(&app_ty),
+                vec![
+                    vec![rt::str_new(&d.id)],
+                    vec![rt::str_new(&d.name)],
+                    vec![rt::str_new(&d.generic_name)],
+                    vec![rt::str_new(&d.comment)],
+                    strs(&d.keywords),
+                    strs(&d.categories),
+                    vec![rt::str_new(&d.icon)],
+                    vec![u64::from(d.terminal)],
+                    vec![rt::str_new(&d.wm_class)],
+                    rt::build::array(rt::type_info(&actions_ty), actions),
+                ],
+            )
+        })
+        .collect();
+    let whole = Ty::Array(Box::new(app_ty.clone()));
+    let info = rt::type_info(&whole);
+    Owned::new(rt::build::array(info, apps), info)
+}
+
+/// The result of `plan_raw`: the kind, the text and the list (ADR 0112).
+fn plan_owned(kind: u64, text: &str, list: &[String]) -> Owned {
+    let list_ty = Ty::Array(Box::new(Ty::Str));
+    let ty = Ty::Tuple(vec![Ty::Int, Ty::Str, list_ty.clone()]);
+    let info = rt::type_info(&ty);
+    let items = list.iter().map(|s| vec![rt::str_new(s)]).collect();
+    Owned::new(
+        rt::build::tuple(
+            info,
+            vec![vec![kind], vec![rt::str_new(text)], rt::build::array(rt::type_info(&list_ty), items)],
+        ),
+        info,
+    )
+}
+
+/// The D-Bus object path of a program: its id with `/` for `.` and `_` for `-` (ADR 0112).
+fn object_path(id: &str) -> String {
+    let body: String = id
+        .chars()
+        .map(|c| match c {
+            '.' => '/',
+            '-' => '_',
+            other => other,
+        })
+        .collect();
+    format!("/{body}")
+}
+
+/// The operations of `kachel/apps` (ADR 0112, #285). `List` is a source: the cell of the list is written when a reading
+/// ends, and its first value is the list as it is now (empty until the first reading). `Plan` reads the list as it is
+/// now, and opens the source when none is open. `Report` writes its text to the program log.
+pub fn apps_op<H: ServiceHost>(
+    h: &mut H,
+    caller: Caller<'_>,
+    op: AppsOp,
+    args: Vec<Owned>,
+    span: Span,
+) -> Result<Owned, Panic> {
+    match op {
+        AppsOp::List => {
+            let cell = match open_source(h, caller, &args, span) {
+                Some(cell) => cell,
+                None => {
+                    let latest = {
+                        let mut sched = h.state().sched.borrow_mut();
+                        sched.apps.ensure_started();
+                        sched.apps.latest()
+                    };
+                    let cell = h.state().signals.clone().cell(apps_value(&latest));
+                    h.state().sched.borrow_mut().apps.subscribe(cell);
+                    record_source(h, caller, args, span, "source apps.list()".to_string(), cell);
+                    cell
+                }
+            };
+            read_source(h, cell)
+        }
+        AppsOp::Plan => {
+            // Checked here, so that a start that is refused is no quiet `Err` in a binding.
+            if let Some(panic) = action_in_computation(caller, "apps.start", span) {
+                return Err(panic);
+            }
+            let id = text(&args[0]).to_string();
+            let action = text(&args[1]).to_string();
+            let terminal = strings(&args[2]);
+            let latest = {
+                let mut sched = h.state().sched.borrow_mut();
+                sched.apps.ensure_started();
+                sched.apps.latest()
+            };
+            let is_dir = |path: &str| std::path::Path::new(path).is_dir();
+            let planned = crate::apps::plan_for(&latest, &id, &action, &terminal, &is_dir);
+            Ok(match planned {
+                Ok(crate::apps::Plan::Argv(argv)) => plan_owned(1, "", &argv),
+                Ok(crate::apps::Plan::DBus { action }) => plan_owned(2, &object_path(&id), &[id.clone(), action]),
+                Err(error) => plan_owned(0, &error, &[]),
+            })
+        }
+        AppsOp::Report => {
+            // The error of a D-Bus start of `kachel/apps` (ADR 0112): a D-Bus warning, as the other D-Bus failures are.
+            crate::logged_eprintln!("warning[W0021]: dbus: {}", text(&args[0]));
+            Ok(words::owned_unit())
+        }
+    }
 }
 
 /// The operations of `std/proc` (SPEC 9.3, ADR 0026). `run_raw` and `lines_raw` are sources, identified like `time.now`;

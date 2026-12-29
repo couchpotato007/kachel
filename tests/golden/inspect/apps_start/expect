@@ -1,0 +1,15 @@
+# The starts at the start of the shell: the spawns that niri gets, in order. The argv of a field code is the word without
+# `%f`, `%%` is a percent sign, `%c` the name, and `%i` the icon as two words; a quoted word keeps its spaces.
+step:log . . = [{"Spawn":{"command":["gnome-calc"]}},{"Spawn":{"command":["firefox","--new-window"]}},{"Spawn":{"command":["firefox","--private-window"]}},{"Spawn":{"command":["my tool","a\"b$c","lit\\eral","x y","Quoted Tool","--icon","quoted-icon","%"]}},{"Spawn":{"command":["foot","htop"]}}]
+step:rest #last props.text = "last -"
+# A terminal program without a terminal is refused: its name and the parameter are in the reason, and nothing is started.
+step:htop_tree #last props.text = "last Htop runs in a terminal: give its terminal as the parameter `terminal`, such as [\"foot\"]"
+# An id that is not listed is refused.
+step:unknown_tree #last props.text = "last no program with the id `nope` is listed"
+# An action that the program does not have is refused.
+step:bad_tree #last props.text = "last Firefox has no action nope"
+# D-Bus activation: the call is made, and the start is `ok` at once; the answer comes later and is not shown here.
+step:mail_tree #last props.text = "last ok"
+step:dbus_log . . = [{"DbusCall":{"bus":"session","service":"org.example.Mail","path":"/org/example/Mail","interface":"org.freedesktop.Application","method":"Activate","args":[{"Dict":["s","v",[]]}]}}]
+# The refused starts spawned nothing: the log of niri is the same five spawns.
+step:log_after . . = [{"Spawn":{"command":["gnome-calc"]}},{"Spawn":{"command":["firefox","--new-window"]}},{"Spawn":{"command":["firefox","--private-window"]}},{"Spawn":{"command":["my tool","a\"b$c","lit\\eral","x y","Quoted Tool","--icon","quoted-icon","%"]}},{"Spawn":{"command":["foot","htop"]}}]

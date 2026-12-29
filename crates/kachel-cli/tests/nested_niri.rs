@@ -1576,3 +1576,127 @@ fn press_escape_on_sway(setup: &NestedNiri) {
     let out = setup.command("wtype").args(keys).env("WAYLAND_DISPLAY", sway).output().expect("wtype runs");
     assert!(out.status.success(), "wtype works on sway: {}", String::from_utf8_lossy(&out.stderr));
 }
+
+/// The bar of the apps test: a button starts the program `kwin-test` of the variable's directory, and its label shows the
+/// answer of `apps.start`.
+const APPS_BAR: &str = r#"import "kachel/shell"
+import "kachel/apps"
+import "std/array"
+
+derived shown: [apps.App] = apps.list()
+
+fn show(r: Result[(), string]): string
+  match r
+    Ok(_) => "started"
+    Err(reason) => reason
+  end
+end
+
+component Bar({output})
+  state last = "-"
+  Row { height = 60px,
+    Box {
+      id = "start", width = 200px, height = 40px, padding = 8px, paint = [Fill(#334155ff)],
+      on_click = fn() last = show(apps.start("kwin-test", [])) end,
+      Text { id = "start-label", text = "start" },
+    },
+    Text { id = "last", text = last },
+    -- The list is empty until the first reading of the directories ends: a start before that is refused.
+    Text { id = "count", text = "count {array.fold(shown, 0, fn(n, a) n + 1 end)}" },
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 60px}, Bar {output = o.name}) end)
+end
+"#;
+
+/// The program that `kwin-test.desktop` starts: a window with the app id `kachel.test.apps`.
+const APPS_WINDOW: &str = r#"import "kachel/shell"
+
+component Host()
+  Column {
+    Window { title = "started", app_id = "kachel.test.apps", width = 200px, height = 100px, on_close = fn() end,
+      Text { text = "started" } },
+  }
+end
+
+pub fn main()
+  shell.window(Host {})
+end
+"#;
+
+/// A program of `kachel/apps` on a nested niri (#285, ADR 0112): `apps.start` of a program of the desktop files makes its window
+/// appear, and the window stays when the shell that started it is stopped (the program is a child of niri, ADR 0082).
+#[test]
+fn apps_start_opens_a_window_that_outlives_the_shell_on_a_nested_niri() {
+    if !tools_present() {
+        return;
+    }
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let base = test_dir("apps-start");
+    let setup = NestedNiri::start(&base);
+    let output = the_output(&setup);
+    let app = base.join("app");
+    let source = base.join("source");
+    let window = base.join("window");
+    let apps = base.join("apps");
+    for dir in [&app, &source, &window, &apps] {
+        fs::create_dir_all(dir).expect("a directory of the test is created");
+    }
+    fs::write(source.join("main.kl"), APPS_BAR).expect("the bar is written");
+    fs::write(window.join("main.kl"), APPS_WINDOW).expect("the window program is written");
+    // The program starts the window program through `env`, which sets the software Vulkan driver of the devshell.
+    fs::write(
+        apps.join("kwin-test.desktop"),
+        format!(
+            "[Desktop Entry]\nType=Application\nName=Test Window\nExec=env VK_ICD_FILENAMES={} \"{KACHEL}\" run \"{}\"\n",
+            lavapipe_icd(),
+            window.display()
+        ),
+    )
+    .expect("the desktop file is written");
+
+    copy_dir(&source, &app.join("bar"));
+    let socket = app.join("inspect.sock");
+    let child = setup
+        .command(KACHEL)
+        .arg("run")
+        .with_backend("jit")
+        .arg("--inspect-socket")
+        .arg(&socket)
+        .arg(app.join("bar"))
+        .env("VK_ICD_FILENAMES", lavapipe_icd())
+        .env("KACHEL_APP_DIRS", &apps)
+        .stdout(Stdio::null())
+        .stderr(fs::File::create(app.join("kachel.err")).expect("the stderr log is created"))
+        .spawn()
+        .expect("kachel runs");
+    let bar = Process(child);
+    let bar_name = format!("bar-{output}");
+    wait_for("the bar to be drawn on the nested niri", || {
+        try_surfaces(&socket).is_some_and(|s| s.get(&bar_name).is_some_and(|bar| bar.get("root").is_some()))
+    });
+
+    // The first reading of the directories ends on its own thread: the click waits until the list has its program.
+    wait_for("the list of the programs to have the program", || {
+        find_id(&surfaces(&socket), "count")
+            .and_then(|n| n["props"]["text"].as_str().map(str::to_string))
+            .is_some_and(|text| text == "count 1")
+    });
+    let mut pointer = VirtualPointer::connect(&setup.runtime_dir(), setup.var("WAYLAND_DISPLAY"));
+    click_node(&mut pointer, &socket, "start");
+    sleep(Duration::from_millis(500));
+    let label = find_id(&surfaces(&socket), "last").and_then(|n| n["props"]["text"].as_str().map(str::to_string));
+    assert_eq!(label.as_deref(), Some("started"), "apps.start answers ok");
+    wait_for("the window of the program to appear on niri", || window_id(&setup, "kachel.test.apps").is_some());
+
+    // The shell is stopped: the window that it started is still there.
+    drop(pointer);
+    drop(bar);
+    sleep(Duration::from_secs(2));
+    assert!(window_id(&setup, "kachel.test.apps").is_some(), "the window outlives the shell");
+
+    drop(setup);
+    remove_test_dir(&base);
+}

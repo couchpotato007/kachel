@@ -1,0 +1,17 @@
+# The list: the programs that are shown, sorted by lowercase name, then id; `Name[de]` and `Keywords[de]` of the German run.
+step:rest #ids props.text = "calc,datei,firefox,htop,mail,escaped"
+step:rest #count props.text = "count 6"
+# A program with every field: the full desktop file of `apps`, its two actions, and the icon of the action that has none.
+step:rest #firefox props.text = "firefox | Firefox | Web Browser | Browse the web | web,internet | Network,WebBrowser | firefox | app | firefox | new-window:New Window:firefox,new-private:New Private Window:private-icon"
+step:rest #datei props.text = "datei | Dateien | - | - | Ordner,Dokumente | - | - | app | - | -"
+step:rest #escaped props.text = "escaped | Notes Pad | - | - | a;b,c | - | - | app | - | -"
+step:rest #htop props.text = "htop | Htop | - | Process viewer | - | - | - | term | - | -"
+step:rest #mail props.text = "mail | Mail Client | - | - | - | - | - | app | - | -"
+step:rest #calc props.text = "calc | calc | - | - | - | - | - | app | - | -"
+# The left out programs are absent from the list.
+step:rest #hidden props.text = "absent"
+step:rest #nodisplay props.text = "absent"
+step:rest #only_kde props.text = "absent"
+step:rest #missing_try props.text = "absent"
+step:rest #broken props.text = "absent"
+step:rest #shadowed props.text = "kept"

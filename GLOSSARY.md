@@ -3,6 +3,7 @@
 - **Action**: an operation a service offers, such as focusing a workspace or setting a volume.
 - **Activation token**: the compositor's permission for a program to take focus at a click. The shell asks for one at a click and hands
   it to the program before the action (ADR 0103, point 5); the real bus does not show it yet.
+- **Desktop file id**: a desktop file's path below its `applications` directory, without `.desktop`, with `/` as `-` (`firefox`, `org.example.Mail`). It is the id of a program in `kachel/apps` and, for most windows, their app id.
 - **App**: an installed program as its `.desktop` file describes it, with name, icon and actions. Not a *window*, which is what a running one
   shows.
 - **Background**: the surface behind all windows of an output. The wallpaper is a picture that may be shown there.

@@ -1,0 +1,68 @@
+-- kachel/apps (#285, ADR 0112): the list of the installed programs, read from the desktop files of `apps` and `apps2`
+-- (`KACHEL_APP_DIRS`), in German (`LC_ALL`). Each program is one text: its fields, with `-` for an empty one. The rules
+-- that the list shows: hidden, `NoDisplay`, a failed `TryExec`, `OnlyShowIn` without the session's desktop and a broken
+-- file are left out; a program in both directories is the one of `apps`; the names are sorted, and `Name[de]` is used.
+import "kachel/shell"
+import "kachel/apps"
+import "std/array"
+import "std/option"
+
+derived shown: [apps.App] = apps.list()
+
+fn joined(xs: [string]): string
+  array.fold(xs, "", fn(acc, x) if acc == "" then x else "{acc},{x}" end end)
+end
+
+fn or_dash(s: string): string
+  if s == "" then "-" else s end
+end
+
+fn kind(terminal: bool): string
+  if terminal then "term" else "app" end
+end
+
+fn action_text(a: apps.Action): string
+  "{a.id}:{a.name}:{a.icon}"
+end
+
+fn show(a: apps.App): string
+  "{a.id} | {a.name} | {or_dash(a.generic_name)} | {or_dash(a.comment)} | {or_dash(joined(a.keywords))} | {or_dash(joined(a.categories))} | {or_dash(a.icon)} | {kind(a.terminal)} | {or_dash(a.wm_class)} | {or_dash(joined(array.map(a.actions, action_text)))}"
+end
+
+-- The program with the id `id` as `show` writes it, or "absent" when the list has none.
+fn find_app(id: string): string
+  match array.find(shown, fn(a) a.id == id end)
+    Some(a) => show(a)
+    None => "absent"
+  end
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 400px}, Panel {})
+end
+
+component Panel()
+  Column { gap = 2px,
+    Text { id = "ids", text = joined(array.map(shown, fn(a) a.id end)) },
+    -- Every field of the full program, its two actions and the icon of the second one.
+    Text { id = "firefox", text = find_app("firefox") },
+    -- The German name and the German keywords, with `Keywords[de]` taken before `Keywords`.
+    Text { id = "datei", text = find_app("datei") },
+    -- The escapes: `\s` is a space, and `\;` in a list is part of the keyword.
+    Text { id = "escaped", text = find_app("escaped") },
+    -- Terminal programs are listed with their terminal flag; a D-Bus program is listed without an Exec.
+    Text { id = "htop", text = find_app("htop") },
+    Text { id = "mail", text = find_app("mail") },
+    -- The file of `apps2` with a name that is not in `apps`.
+    Text { id = "calc", text = find_app("calc") },
+    -- Left out: hidden, NoDisplay, OnlyShowIn of another desktop, a failed TryExec, a file without a Desktop Entry group.
+    Text { id = "hidden", text = find_app("hidden") },
+    Text { id = "nodisplay", text = find_app("nodisplay") },
+    Text { id = "only_kde", text = find_app("only_kde") },
+    Text { id = "missing_try", text = find_app("missing_try") },
+    Text { id = "broken", text = find_app("broken") },
+    -- The program of `apps2` with the id of `apps` is shadowed: its name is not shown.
+    Text { id = "shadowed", text = if find_app("firefox") == "absent" then "lost" else "kept" end },
+    Text { id = "count", text = "count {array.fold(shown, 0, fn(n, a) n + 1 end)}" },
+  }
+end

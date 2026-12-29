@@ -2,6 +2,8 @@
 -- `hicolor`, and an icon that exists in the directories of the other icons case is none here.
 import "kachel/shell"
 import "kachel/icons"
+import "kachel/apps"
+import "std/array"
 import "std/option"
 
 fn shown(found: Option[string]): string
@@ -19,5 +21,7 @@ component Panel()
   Column {
     Text { id = "theme", text = icons.theme() },
     Text { id = "exact", text = shown(icons.find("exact", 24, 1.0)) },
+    -- The programs are read from `KACHEL_APP_DIRS` only: without it a headless run has none.
+    Text { id = "apps", text = "apps {array.fold(apps.list(), 0, fn(n, a) n + 1 end)}" },
   }
 end

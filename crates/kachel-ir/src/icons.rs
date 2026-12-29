@@ -110,17 +110,28 @@ pub enum Target {
 /// The directories of the base directory specification for the user: the base directories of icon themes, and the
 /// pixmap directories. `var` reads a variable (an empty or relative path is no path), `home` is the home directory.
 pub fn system_dirs(var: impl Fn(&str) -> Option<String>, home: Option<PathBuf>) -> (Vec<PathBuf>, Vec<PathBuf>) {
-    let absolute = |name: &str| var(name).filter(|value| value.starts_with('/')).map(PathBuf::from);
-    let data_home = absolute("XDG_DATA_HOME").or_else(|| home.as_ref().map(|h| h.join(".local/share")));
-    let data_dirs: Vec<PathBuf> = match var("XDG_DATA_DIRS").filter(|value| !value.is_empty()) {
-        Some(value) => value.split(':').filter(|d| d.starts_with('/')).map(PathBuf::from).collect(),
-        None => vec![PathBuf::from("/usr/local/share"), PathBuf::from("/usr/share")],
-    };
+    let (data_home, data_dirs) = data_dirs(&var, home.as_ref());
     let mut bases: Vec<PathBuf> = data_home.iter().map(|d| d.join("icons")).collect();
     bases.extend(home.iter().map(|h| h.join(".icons")));
     bases.extend(data_dirs.iter().map(|d| d.join("icons")));
     let pixmaps = data_dirs.iter().map(|d| d.join("pixmaps")).collect();
     (bases, pixmaps)
+}
+
+/// The data directories of the base directory specification (shared with `kachel/apps`, ADR 0112): `$XDG_DATA_HOME`, or
+/// `~/.local/share` when it is not an absolute path, and `$XDG_DATA_DIRS` (default `/usr/local/share:/usr/share`) with
+/// its relative entries left out. `var` reads a variable, `home` is the home directory.
+pub(crate) fn data_dirs(
+    var: &impl Fn(&str) -> Option<String>,
+    home: Option<&PathBuf>,
+) -> (Option<PathBuf>, Vec<PathBuf>) {
+    let absolute = |name: &str| var(name).filter(|value| value.starts_with('/')).map(PathBuf::from);
+    let data_home = absolute("XDG_DATA_HOME").or_else(|| home.map(|h| h.join(".local/share")));
+    let data_dirs: Vec<PathBuf> = match var("XDG_DATA_DIRS").filter(|value| !value.is_empty()) {
+        Some(value) => value.split(':').filter(|d| d.starts_with('/')).map(PathBuf::from).collect(),
+        None => vec![PathBuf::from("/usr/local/share"), PathBuf::from("/usr/share")],
+    };
+    (data_home, data_dirs)
 }
 
 /// The directories of `KACHEL_ICON_DIRS`: the list separated by `:`, empty entries left out.
