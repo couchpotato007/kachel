@@ -25,3 +25,7 @@ sign_only: ! inspect --socket {socket} --json call target=kachel name=sum args=[
 inf: ! inspect --socket {socket} --json call target=kachel name=scale args=["inf","true"]
 bad_bool: ! inspect --socket {socket} --json call target=kachel name=scale args=["2.0","yes"]
 string_json: ! inspect --socket {socket} --json call target=kachel name=greet args=[1]
+inf_text: ! inspect --socket {socket} --json call target=kachel name=scale args=["1e999","true"]
+nan: inspect --socket {socket} --json call target=kachel name=nan args=[]
+overflow: inspect --socket {socket} --json call target=kachel name=overflow args=[]
+after_inf: inspect --socket {socket} --json call target=kachel name=sum args=["1","1"]

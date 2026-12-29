@@ -36,6 +36,7 @@ const METHOD_NOT_FOUND: i64 = -32601;
 const INVALID_PARAMS: i64 = -32602;
 /// The code of an error the shell reports with a diagnostic in `data` (the state errors, a panic, E0014).
 const APP_ERROR: i64 = -32000;
+const INTERNAL_ERROR: i64 = -32603;
 /// The `timeout` of `wait` when it has none, in ms (#122).
 const WAIT_DEFAULT_MS: i64 = 5_000;
 /// The frames of `record` when it has no `frames`, and the range it takes (ADR 0085).
@@ -334,7 +335,8 @@ fn argument(arg: &Json, ty: &str) -> Option<Json> {
         (Json::String(text), "int") => text.parse::<i64>().ok().filter(|_| is_int_text(text)).map(|n| json!(n)),
         (Json::String(text), "float") => {
             if is_float_text(text) {
-                text.parse::<f64>().ok().map(|f| json!(f))
+                // Only a finite float: a text out of range (`1e999`) parses to infinity, which JSON cannot carry (E0047).
+                text.parse::<f64>().ok().filter(|f| f.is_finite()).map(|f| json!(f))
             } else {
                 None
             }
@@ -1148,7 +1150,12 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             Some(Err(panic)) => return Err(panic_error(&panic)),
             None => unreachable!("the offer was found above"),
         };
-        let value: Json = serde_json::from_str(&answer).expect("the adapter answers JSON");
+        // The adapter answers JSON; a text that is not JSON is a fault of the program, not a reason to end the shell.
+        let value: Json = serde_json::from_str(&answer).map_err(|_| RpcError {
+            code: INTERNAL_ERROR,
+            message: format!("the adapter of `{target}.{name}` answered no JSON"),
+            data: None,
+        })?;
         if offer.result.starts_with("Result[") {
             if let Some(ok) = value.get("Ok") {
                 return Ok(json!({"result": ok}));

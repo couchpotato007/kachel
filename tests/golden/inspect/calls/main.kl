@@ -40,6 +40,15 @@ fn pick()
   fn(count: int) count end
 end
 
+-- Float results that are not finite: `json.encode` writes them as null, so the caller sees a null result.
+fn not_a_number(): float
+  0.0 / 0.0
+end
+
+fn overflow(): float
+  1.0 / 0.0
+end
+
 pub fn main()
   calls.offer("kachel", "sum", sum)
   calls.offer("kachel", "greet", greet)
@@ -49,5 +58,7 @@ pub fn main()
   calls.offer("kachel", "divide", divide)
   calls.offer("kachel", "echo", fn(s: string) s end)
   calls.offer("kachel", "made", pick())
+  calls.offer("kachel", "nan", not_a_number)
+  calls.offer("kachel", "overflow", overflow)
   shell.bar({output = "HEADLESS-1", anchor = Top, height = 40px}, Bar {})
 end

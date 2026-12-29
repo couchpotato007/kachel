@@ -32,3 +32,39 @@ call `busctl`. DankMaterialShell and Noctalia have a call of their own for this 
 ## Alternatives
 - **D-Bus only:** exists, but the command in niri's configuration is long, and names, types and errors have to be served by hand.
 - **The inspector (`state.set`):** a tool for looking inside; it would bind the user's keys to the names of internal state.
+
+## Built (#283)
+Part A (`calls.offer`, the inspector's `call` and `call.list`) and part B (`kachel call`, its tests, the guide `calls`, the
+SPEC section 11.9) are built. The corrections of part A: a float text out of range (`1e999`) is refused as E0047 (it parsed
+to infinity, which JSON cannot carry, and ended the shell); a float result that is not finite is `null` on the wire
+(`json.encode` writes it so), and `kachel call` prints it as `null`; an adapter answer that is not JSON is an internal
+error to the caller, not a panic of the shell (`tests/golden/inspect/calls`).
+
+### Measured (release build, #283)
+`kachel call bar noop` on a headless copy of `examples/bar` that offers one function (`.agent-notes/measured-283/measure.py`,
+results in `.agent-notes/measured-283/results.txt`): 50 calls after 5 warm ones, the time from the start of the process to
+its exit: median 6.5 ms, p95 9.8 ms, min 5.8 ms, max 14.9 ms; every call exited with 0. The binary links libxkbcommon, libgcc_s,
+libm and libc (`ldd`); `LD_DEBUG=files` shows five objects initialised at the start. `call_command` reads the socket
+directory and talks to the sockets, so it never reaches the renderer or the compiler (point 6 of the work order); the
+measurement was taken on the release build before the guide and the goldens of this commit, which change no code path.
+
+### Decided (proposed by Claude, for review)
+- `kachel call --list` prints a function without parameters without parentheses (`launcher toggle`), as the example of this
+  ADR; with parameters `NAME(PARAM: TYPE, ...)`, and `: RESULT` for everything but `()`.
+- A `null` result prints nothing only when `call.list` names its result `()`; otherwise `null` is printed (a non-finite
+  float). If the list does not answer in 500 ms, it is printed.
+- `--shell PATH` matches a shell whose program is that path, or whose project is the directory (a file's project is its
+  directory, as `kachel run` reads it). No match is E0011 with the running shells; two matches are E0012 naming `--pid`.
+- The probes of `--shell` and of the E0012 listing wait 500 ms per shell; a shell that does not answer is listed by its pid.
+- The answer of `call` waits 5 s; after that E0049 (`the function ... did not answer within 5 s: it may still be running`).
+- Usage errors are exit code 2 with E0024, as the other commands.
+- A caller that half-closes its writing side is gone (the request is not run); `kachel call` does not half-close.
+
+### Demo
+`examples/bar` offers `bar date`: it shows or hides the date on every bar, with a state of its own (`date_pinned`), so that a
+click on a clock still opens the calendar on that bar only.
+
+### A key of niri in the test
+`tests/nested_niri.rs` binds Escape to `kachel call` and presses it twice. The key goes to sway, where niri is the focused window: a
+virtual keyboard on niri itself passes its bindings by. Only Escape works, as niri reads the first key code of `wtype` with its own
+keymap, and `wtype` needs a pause before and after the key.

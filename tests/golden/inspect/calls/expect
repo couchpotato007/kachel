@@ -40,7 +40,7 @@ step:echo . result = "text"
 step:no_target . error.data.code = "E0046"
 step:no_target . error.data.message = "no target `nope`; the targets are `kachel`"
 step:no_name . error.data.code = "E0046"
-step:no_name . error.data.message = "no function `nope` at target `kachel`; its functions are `sum`, `greet`, `scale`, `check`, `reset`, `divide`, `echo`, `made`"
+step:no_name . error.data.message = "no function `nope` at target `kachel`; its functions are `sum`, `greet`, `scale`, `check`, `reset`, `divide`, `echo`, `made`, `nan`, `overflow`"
 # A wrong number of arguments, or an argument that is not its type, is E0047 with the signature.
 step:too_few . error.data.code = "E0047"
 step:too_few . error.data.message = "`kachel.sum` takes 2 arguments, 1 given; its signature is fn(int, int) -> int"
@@ -53,3 +53,10 @@ step:sign_only . error.data.message = "argument 1 of `kachel.sum` is int, but \"
 step:inf . error.data.message = "argument 1 of `kachel.scale` is float, but \"inf\" was given; its signature is fn(float, bool) -> float"
 step:bad_bool . error.data.message = "argument 2 of `kachel.scale` is bool, but \"yes\" was given; its signature is fn(float, bool) -> float"
 step:string_json . error.data.message = "argument 1 of `kachel.greet` is string, but 1 was given; its signature is fn(string) -> string"
+# A float text out of range (`1e999`) is no finite float: it is refused as E0047, not sent on (the shell goes on).
+step:inf_text . error.data.code = "E0047"
+step:inf_text . error.data.message = "argument 1 of `kachel.scale` is float, but \"1e999\" was given; its signature is fn(float, bool) -> float"
+step:after_inf . result = 2
+# A float result that is not finite is written by `json.encode` as null, so the caller gets a null result.
+step:nan . result = null
+step:overflow . result = null

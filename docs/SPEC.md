@@ -761,6 +761,28 @@ stale tree is refused (ideas from the rune framework, `.scratch/recherche.md`). 
 - `kachel inspect` shows the package state and sets it with `state.set`; `record` and `wait` wait for the pictures of the frame.
 - Growth: the stripped release binary grows from 33,137,032 bytes to 34,326,712 bytes at the end of M10 (+3.6 %).
 
+### 11.9 Functions of a running shell (ADR 0111, #283, normative)
+- A program offers a function with `calls.offer(target, name, f)` from `kachel/calls`: an action, called directly, E0510 in a
+  binding. The parameters of `f` are `string`, `int`, `float` or `bool`; its result is `()`, one of these, or `Result[r, string]`
+  with `r` one of these five. Another type is E0349, `calls.offer` as a value E0350. A target or name that is empty, has white
+  space or starts with `-` panics with E0517; a second offer of the same target and name panics with E0516.
+- The offers belong to the generation of the program: a reload replaces them, and a request that waits during a reload is
+  answered by the new generation. The offers are kept by the scheduler, and a change to compiled code carries them.
+- The inspector methods are `call {target, name, args}`, with `args` strings as typed or JSON values of the type, and
+  `call.list`, which answers `{"pid", "shell", "functions"}` (the absolute path of the program given to `kachel run`, and each
+  offer's parameters with their names, null when unnamed, and result type). E0046 (no target or function), E0047 (the
+  arguments), E0048 (the function answered `Err`). A panic is a panic error. A `call` whose caller has closed its connection,
+  or has half-closed its writing side, is not run.
+- `kachel call TARGET FUNCTION [ARGS...]` and `kachel call --list` are the client (`crates/kachel-cli/src/call.rs`). Options
+  `--json`, `--shell PATH`, `--pid PID`, `--socket PATH` (the last three exclude each other). The shell is the only running one;
+  with several, `--shell` (a program's path, or the directory of its project as `kachel run DIR` reads it) or `--pid` names one:
+  E0011 when none runs or none matches, E0012 when several do. The answer waits 5 s; after that E0049.
+- Its exit codes: 0 for an answer, 1 for an error, 2 for a usage error. A result `()` prints nothing; a string is printed as it
+  is; other values as Kachel prints them, each with a line end. `--json` prints `{"result": VALUE}` or `{"error": {"code",
+  "message"}}`.
+- `kachel call` does not load the renderer or start the compiler: its start is the process of the command with the sockets of
+  the shell (ADR 0111, "Measured").
+
 ## 12. Shell domain after M2 (provisional)
 
 - Surfaces: layer-shell (bars, panels, OSD, notifications, desktop widgets, wallpaper), session-lock, popups with

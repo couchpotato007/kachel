@@ -1499,3 +1499,80 @@ fn the_sample_bar_shows_media_on_a_nested_niri() {
     wait_for("the media to go from the bar", || find_id(&surfaces(&socket), "media-button").is_none());
     assert!(find_id(&surfaces(&socket), "media-card").is_none(), "the card goes with the player");
 }
+
+/// The program of the call test: a state that `bump` changes, shown by the bar (ADR 0111).
+const BUMP_BAR: &str = r#"import "kachel/shell"
+import "kachel/calls"
+
+state count = 0
+
+fn bump(): int
+  count += 1
+  count
+end
+
+component Bar({output})
+  Text { id = "count", text = "count {count}" }
+end
+
+pub fn main()
+  calls.offer("kachel", "bump", bump)
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 60px}, Bar {output = o.name}) end)
+end
+"#;
+
+/// A key binding of niri runs `kachel call` in the nested niri and changes the state of a shell (ADR 0111): the bar shows the
+/// count after each press. The key goes to sway, where niri is the focused window, so that niri gets it as from a keyboard: a
+/// virtual keyboard on niri itself passes its bindings by.
+#[test]
+fn a_key_binding_of_niri_calls_a_function_of_the_shell() {
+    if !tools_present() {
+        return;
+    }
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let base = test_dir("call");
+    let app = base.join("app");
+    let source = base.join("source");
+    let config = base.with_extension("kdl");
+    let socket = app.join("inspect.sock");
+    let bind = format!(
+        "binds {{\n    Escape {{ spawn {KACHEL:?} \"call\" \"--socket\" {:?} \"kachel\" \"bump\"; }}\n}}\n",
+        socket.display().to_string()
+    );
+    fs::write(&config, bind).expect("the binding is written");
+    let setup = NestedNiri::try_start(&base, Some(&config)).unwrap_or_else(|why| panic!("no setup: {why}"));
+    let output = the_output(&setup);
+    fs::create_dir_all(&app).expect("the directory of the app is created");
+    fs::create_dir_all(&source).expect("the directory of the program is created");
+    fs::write(source.join("main.kl"), BUMP_BAR).expect("the program is written");
+    let (socket, bar) = run_program(&setup, &app, &source, &output);
+    let count = || {
+        try_surfaces(&socket).and_then(|tree| {
+            find_id(&tree, "count").and_then(|node| node["props"]["text"].as_str().map(str::to_string))
+        })
+    };
+    wait_for("the bar to show count 0", || count().as_deref() == Some("count 0"));
+    for expected in ["count 1", "count 2"] {
+        press_escape_on_sway(&setup);
+        wait_for("the key to run bump, and the bar to show it", || count().as_deref() == Some(expected));
+    }
+    drop(bar);
+    drop(setup);
+    let _ = fs::remove_file(&config);
+    remove_test_dir(&base);
+}
+
+/// Presses Escape on the sway around the nested niri, whose focused window is niri: for niri it is a key of a keyboard. Only
+/// Escape works: `wtype` sends the first key code with a keymap of its own, and niri reads the code with its own keymap, where
+/// the first one is Escape. The pauses give sway and niri the time to see the new keyboard.
+fn press_escape_on_sway(setup: &NestedNiri) {
+    let niri = setup.var("WAYLAND_DISPLAY");
+    let sway = fs::read_dir(setup.runtime_dir())
+        .expect("the runtime directory is read")
+        .filter_map(|entry| entry.expect("the entry is read").file_name().into_string().ok())
+        .find(|name| name.starts_with("wayland-") && !name.ends_with(".lock") && name != niri)
+        .expect("sway has a display");
+    let keys = ["-s", "300", "-k", "Escape", "-s", "300"];
+    let out = setup.command("wtype").args(keys).env("WAYLAND_DISPLAY", sway).output().expect("wtype runs");
+    assert!(out.status.success(), "wtype works on sway: {}", String::from_utf8_lossy(&out.stderr));
+}

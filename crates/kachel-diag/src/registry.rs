@@ -222,6 +222,18 @@ Corrected: start the shell, then inspect it.
 
     kachel run --headless --fake time=clock.json shell.kl &
     kachel inspect tree
+
+`kachel call` (ADR 0111) takes the same socket. It names no shell when exactly one runs, and then E0011 means that none does
+or that `--shell PATH` or `--pid PID` names no running shell; the message lists the running shells.
+
+Wrong: `kachel call --shell ./bar` names a program that no running shell has.
+
+    kachel call --shell ./bar kachel sum 1 2
+
+Corrected: name the program of a running shell, or start it.
+
+    kachel run --headless bar &
+    kachel call --shell ./bar kachel sum 1 2
 ",
     },
     CodeInfo {
@@ -240,6 +252,39 @@ Wrong: two shells run, and the client does not know which one to ask.
 Corrected: name the process of the shell.
 
     kachel inspect --pid 4242 tree
+
+`kachel call` (ADR 0111) with several running shells names one of them by its program with `--shell PATH` (a directory
+matches the program of that project, as `kachel run DIR` reads it) or by its process id with `--pid PID`. The message
+lists the process id and the program of each shell. If several shells run the same program, `--shell` is E0012 too:
+name the process with `--pid`.
+
+Wrong: two shells run, both of the program `bar`, and the call names it with `--shell`.
+
+    kachel call --shell ./bar kachel sum 1 2
+
+Corrected: name the process of the shell.
+
+    kachel call --pid 4242 kachel sum 1 2
+",
+    },
+    CodeInfo {
+        code: "E0049",
+        title: "a call of calls did not answer in time",
+        explain: "\
+E0049: the function did not answer within 5 s
+
+`kachel call` waits 5 s for the answer of the function it calls (ADR 0111). The function may still be running in the
+shell: a loop that does not end, or a call that waits for something the shell does not do. The command gives up and
+exits with code 1; the shell is not stopped, and a later call waits in the same way while the function runs.
+
+Wrong: the function `spin` loops for ever, and the call waits for it.
+
+    kachel call kachel spin
+
+Corrected: give the function an end. A loop must stop; the function then answers at once, and the state it changes
+is what the bar shows after the call.
+
+    kachel call kachel reset
 ",
     },
     CodeInfo {
