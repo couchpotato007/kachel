@@ -28,6 +28,7 @@ pub enum Native {
     Calls(CallsOp),
     Apps(AppsOp),
     Audio(AudioOp),
+    Brightness(BrightnessOp),
 }
 
 impl Native {
@@ -205,6 +206,18 @@ pub enum AudioOp {
     /// `set_raw(what, id, value): string`: what to set (0 a volume, 1 a mute with 1.0 or 0.0, 2 the default with 0.0), the id
     /// and the value; the result is `""` or the error.
     Set,
+}
+
+/// The operations of `kachel/brightness` (ADR 0114, #291). `Listing` is a source: the displays, sorted, with their value and
+/// maximum. `Begin` and `Done` are the two halves of a set: a set asks for a level and ends when its answer comes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum BrightnessOp {
+    /// `listing_raw(): [(string, float, int)]`: the displays, as name, value and maximum level.
+    Listing,
+    /// `begin_raw(name, value): (int, string, int)`: tag 0 refused with the text, 1 ask logind for the level, 2 done already (the fake).
+    Begin,
+    /// `done_raw(name)`: an answer of logind for `name`, whatever it was; the last one reads the displays again.
+    Done,
 }
 
 /// The operations of `std/fs` (ADR 0093). The Kachel functions of the package give them their public types.
@@ -521,6 +534,10 @@ pub const PACKAGES: &[StdPackage] = &[
     StdPackage { path: "kachel/apps", files: &[("apps.kl", include_str!("../kachel/apps/apps.kl"))] },
     StdPackage { path: "kachel/audio", files: &[("audio.kl", include_str!("../kachel/audio/audio.kl"))] },
     StdPackage {
+        path: "kachel/brightness",
+        files: &[("brightness.kl", include_str!("../kachel/brightness/brightness.kl"))],
+    },
+    StdPackage {
         path: "kachel/notifications",
         files: &[("notifications.kl", include_str!("../kachel/notifications/notifications.kl"))],
     },
@@ -650,6 +667,30 @@ pub const INTRINSICS: &[Intrinsic] = &[
         native: Native::Audio(AudioOp::Set),
         public: false,
         doc: "Sends one set to PipeWire: `what` 0 a volume, 1 a mute (`value` 1.0 or 0.0), 2 the default (`value` 0.0); `id` is the device or stream. The result is `\"\"` or the error text; the package checks the action context.",
+    },
+    Intrinsic {
+        package: "kachel/brightness",
+        name: "listing_raw",
+        signature: "fn() -> [(string, float, int)]",
+        native: Native::Brightness(BrightnessOp::Listing),
+        public: false,
+        doc: "The source of `displays` and `display`: the displays of the backlight, as name, value and maximum level, sorted (firmware, platform, raw, any other; then by name). Empty without a backlight.",
+    },
+    Intrinsic {
+        package: "kachel/brightness",
+        name: "begin_raw",
+        signature: "fn(string, float) -> (int, string, int)",
+        native: Native::Brightness(BrightnessOp::Begin),
+        public: false,
+        doc: "The start of `set`: tag 0 is refused with the text, 1 asks logind for the level (the third value), 2 is done already (the fake). Not allowed in a binding or `derived` value (E0510).",
+    },
+    Intrinsic {
+        package: "kachel/brightness",
+        name: "done_raw",
+        signature: "fn(string) -> ()",
+        native: Native::Brightness(BrightnessOp::Done),
+        public: false,
+        doc: "The end of one answered set of the display `name`: the last one reads the displays again.",
     },
     Intrinsic {
         package: "kachel/apps",

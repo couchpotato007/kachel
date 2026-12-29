@@ -38,3 +38,21 @@ Status of the points below: proposed (decided by Claude, for review).
 
 - `time.after` cannot be cancelled: a counter tells the newest timer from the older ones.
 - `shell.on_change` gives the new value only, so the program keeps the last one itself.
+
+## Built (#291): `kachel/brightness`, and the brightness in the sample bar
+
+Status of the points below: proposed (decided by Claude, for review).
+
+- **The package** has `displays()`, `display()` and `set(name, value, callback)`. `set` has a callback, unlike the actions of `kachel/audio`, since only
+  logind's answer tells whether it was allowed. All errors reach the callback; none is a panic.
+- **One panel can be listed twice.** The order is firmware, platform, raw, as the kernel's documentation prefers them, and `display()` is the first.
+- **Changes are followed** over a netlink socket of the kernel's uevents in the event loop: no thread, no timer. A socket that cannot open is W0027; the
+  values are then read at the first use and after each set.
+- **A reading right after `set` gives the value asked for,** so a held key adds up. While sets are open, events do not overwrite it; the last answer reads
+  the kernel's value again, which also takes a refused value back.
+- **`levels` is part of a display,** because some have only a few. The sample bar moves at least one level per call and never goes below one level or 1 %,
+  whichever is higher.
+- **The call answers before logind does.** So a refusal is a line of the program log and not the answer of `kachel call`.
+- **While the audio panel is open** the brightness shows no OSD either, as for the other two kinds.
+- **Tested with stand-ins:** a directory in place of `/sys/class/backlight` (`KACHEL_BACKLIGHT_DIR`), a socket pair for the events, and a small logind on a
+  private bus. The server has no backlight: the real events and the real logind are on the user's list.

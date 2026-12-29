@@ -839,6 +839,7 @@ fn fakes_of(run: &ShellRun) -> Result<Fakes, Box<Diagnostic>> {
     if !run.headless && matches!(run.snapshot, Snapshot::None) && run.fake_args.is_empty() {
         fakes.services.real_dbus = true;
         fakes.services.real_audio = true;
+        fakes.services.real_brightness = true;
     }
     Ok(fakes)
 }
@@ -1540,6 +1541,8 @@ fn fake_options(
     let mut dbus_file = None;
     let mut audio = None;
     let mut audio_file = None;
+    let mut brightness = None;
+    let mut brightness_file = None;
     for fake in fakes {
         let Some((service, file)) = fake.split_once('=') else {
             return Err(Box::new(driver_error("E0010", format!("`--fake` takes SERVICE=FILE, found `{fake}`"), fake)));
@@ -1582,6 +1585,15 @@ fn fake_options(
                 audio = Some(kachel_ir::audio::FakeAudio::new(parsed));
                 audio_file = Some(file);
             }
+            "brightness" => {
+                let text = std::fs::read_to_string(file).map_err(|e| {
+                    Box::new(driver_error("E0513", format!("cannot read the fake brightness file: {e}"), file))
+                })?;
+                let parsed = kachel_ir::brightness::parse_fake_brightness(&text)
+                    .map_err(|message| Box::new(driver_error("E0513", message, file)))?;
+                brightness = Some(kachel_ir::brightness::FakeBrightness::new(parsed));
+                brightness_file = Some(file);
+            }
             "fs" => {
                 let dir = PathBuf::from(file);
                 if !dir.is_dir() {
@@ -1601,12 +1613,15 @@ fn fake_options(
     }
     let mut real_dbus = false;
     let mut real_audio = false;
+    let mut real_brightness = false;
     for service in real {
         match service.as_str() {
             "dbus" => real_dbus = true,
             "audio" => real_audio = true,
+            "brightness" => real_brightness = true,
             other => {
-                let message = format!("there is no real service `{other}`: `--real` takes `dbus` or `audio`");
+                let message =
+                    format!("there is no real service `{other}`: `--real` takes `dbus`, `audio` or `brightness`");
                 return Err(Box::new(driver_error("E0010", message, other)));
             }
         }
@@ -1619,11 +1634,14 @@ fn fake_options(
         let message = "`--real audio` and `--fake audio=FILE` cannot be given together".to_string();
         return Err(Box::new(driver_error("E0010", message, file)));
     }
+    if let (true, Some(file)) = (real_brightness, brightness_file) {
+        let message = "`--real brightness` and `--fake brightness=FILE` cannot be given together".to_string();
+        return Err(Box::new(driver_error("E0010", message, file)));
+    }
     if let Some(log) = log {
-        if niri.is_none() && fs.is_none() && dbus.is_none() && audio.is_none() {
-            let message =
-                "`--fake-log` needs `--fake niri=FILE`, `--fake fs=DIR`, `--fake dbus=FILE` or `--fake audio=FILE`"
-                    .into();
+        if niri.is_none() && fs.is_none() && dbus.is_none() && audio.is_none() && brightness.is_none() {
+            let message = "`--fake-log` needs `--fake niri=FILE`, `--fake fs=DIR`, `--fake dbus=FILE`, `--fake audio=FILE` or `--fake brightness=FILE`"
+                .into();
             return Err(Box::new(driver_error("E0010", message, log)));
         }
         if let Some(fake) = &mut niri {
@@ -1636,6 +1654,9 @@ fn fake_options(
             fake.log = Some(PathBuf::from(log));
         }
         if let Some(fake) = &mut audio {
+            fake.log_file = Some(PathBuf::from(log));
+        }
+        if let Some(fake) = &mut brightness {
             fake.log_file = Some(PathBuf::from(log));
         }
     }
@@ -1656,6 +1677,8 @@ fn fake_options(
             apps: Default::default(),
             audio: audio.map_or(kachel_ir::audio::Backend::None, kachel_ir::audio::Backend::Fake),
             real_audio,
+            brightness: brightness.map_or(kachel_ir::brightness::Backend::None, kachel_ir::brightness::Backend::Fake),
+            real_brightness,
         },
     })
 }

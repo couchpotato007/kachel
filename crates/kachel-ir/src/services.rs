@@ -4,6 +4,7 @@
 //! here once.
 
 use crate::audio::Setting;
+use crate::brightness::service::Begin;
 use crate::dbus::value::Value;
 use crate::dbus::{self, watch::Target, watch::Watched};
 use crate::event::{Action, DbusDraft, DbusHandler, Offer, ProcKind};
@@ -19,7 +20,7 @@ use crate::{nodes, proc as process, EnumDef, FnId, Panic, Program, Ty};
 use kachel_diag::Span;
 use kachel_rt::{self as rt, Owned};
 use kachel_std::{
-    AppsOp, AudioOp, CallsOp, CoverOp, DbusOp, FsOp, IconsOp, NiriOp, PictureOp, ProcOp, ShellOp, TimeOp,
+    AppsOp, AudioOp, BrightnessOp, CallsOp, CoverOp, DbusOp, FsOp, IconsOp, NiriOp, PictureOp, ProcOp, ShellOp, TimeOp,
 };
 use niri_ipc::{Action as NiriAction, WorkspaceReferenceArg};
 
@@ -1061,6 +1062,96 @@ pub fn audio_op<H: ServiceHost>(
                 }
             }
             Ok(words::owned_str(&result.err().unwrap_or_default()))
+        }
+    }
+}
+
+/// The value of the listing of `kachel/brightness`: an array of (name, value, maximum level), as `listing_raw` gives them
+/// (ADR 0114). The values are floats, as their bits.
+pub fn brightness_value(displays: &[crate::brightness::Display]) -> Owned {
+    let display_ty = Ty::Tuple(vec![Ty::Str, Ty::Float, Ty::Int]);
+    let items: Vec<Vec<u64>> = displays
+        .iter()
+        .map(|d| {
+            rt::build::tuple(
+                rt::type_info(&display_ty),
+                vec![vec![rt::str_new(&d.name)], vec![d.value().to_bits()], vec![d.max as u64]],
+            )
+        })
+        .collect();
+    let list_ty = Ty::Array(Box::new(display_ty));
+    let info = rt::type_info(&list_ty);
+    Owned::new(rt::build::array(info, items), info)
+}
+
+/// The operations of `kachel/brightness` (ADR 0114, #291). `Listing` is a source: the cell of the displays is written when
+/// the listing changes, and its first value is the listing as it is now. `Begin` checks the action context (E0510) and asks
+/// for a level; `Done` ends one answered set.
+pub fn brightness_op<H: ServiceHost>(
+    h: &mut H,
+    caller: Caller<'_>,
+    op: BrightnessOp,
+    args: Vec<Owned>,
+    span: Span,
+) -> Result<Owned, Panic> {
+    match op {
+        BrightnessOp::Listing => {
+            let cell = match open_source(h, caller, &args, span) {
+                Some(cell) => cell,
+                None => {
+                    let listing = {
+                        let mut sched = h.state().sched.borrow_mut();
+                        sched.brightness_start();
+                        sched.brightness.listing()
+                    };
+                    let cell = h.state().signals.clone().cell(brightness_value(&listing));
+                    h.state().sched.borrow_mut().brightness.subscribe(cell);
+                    record_source(h, caller, args, span, "source brightness.listing()".to_string(), cell);
+                    cell
+                }
+            };
+            read_source(h, cell)
+        }
+        BrightnessOp::Begin => {
+            if let Some(panic) = action_in_computation(caller, "brightness.set", span) {
+                return Err(panic);
+            }
+            let name = text(&args[0]).to_string();
+            let value = f64::from_bits(args[1].words()[0]);
+            let (outcome, changed) = {
+                let mut sched = h.state().sched.borrow_mut();
+                sched.brightness_start();
+                let outcome = sched.brightness.begin(&name, value);
+                let changed = sched.brightness.refresh().map(|listing| (listing, sched.brightness.cells().to_vec()));
+                (outcome, changed)
+            };
+            write_brightness(h, changed);
+            let (tag, message, level) = match outcome {
+                Begin::Refused(message) => (0, message, 0),
+                Begin::Ask(level) => (1, String::new(), level),
+                Begin::Done => (2, String::new(), 0),
+            };
+            let info = rt::type_info(&Ty::Tuple(vec![Ty::Int, Ty::Str, Ty::Int]));
+            Ok(Owned::new(vec![tag as u64, rt::str_new(&message), level as u64], info))
+        }
+        BrightnessOp::Done => {
+            let name = text(&args[0]).to_string();
+            let changed = {
+                let mut sched = h.state().sched.borrow_mut();
+                sched.brightness.done(&name);
+                sched.brightness.refresh().map(|listing| (listing, sched.brightness.cells().to_vec()))
+            };
+            write_brightness(h, changed);
+            Ok(words::owned_unit())
+        }
+    }
+}
+
+/// Writes the listing of `kachel/brightness` to its cells, when it changed (`changed` is the listing and the cells).
+fn write_brightness<H: ServiceHost>(h: &mut H, changed: Option<(Vec<crate::brightness::Display>, Vec<NodeId>)>) {
+    if let Some((listing, cells)) = changed {
+        for cell in cells {
+            h.state().signals.clone().write(cell, brightness_value(&listing));
         }
     }
 }

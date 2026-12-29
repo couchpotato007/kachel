@@ -1,0 +1,24 @@
+# The start: the firmware display comes first, whatever its name, then the raw one.
+start: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+click_set: inspect --socket {socket} click surface=bar-HEADLESS-1 node=#set
+tree_set: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+click_round: inspect --socket {socket} click surface=bar-HEADLESS-1 node=#round
+tree_round: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+click_low: inspect --socket {socket} click surface=bar-HEADLESS-1 node=#low
+tree_low: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+click_high: inspect --socket {socket} click surface=bar-HEADLESS-1 node=#high
+tree_high: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+click_missing: inspect --socket {socket} click surface=bar-HEADLESS-1 node=#missing
+tree_missing: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+click_nan: inspect --socket {socket} click surface=bar-HEADLESS-1 node=#nan
+tree_nan: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+to_350: advance 350ms
+after_350: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+to_550: advance 200ms
+click_refused: inspect --socket {socket} click surface=bar-HEADLESS-1 node=#refused
+tree_refused: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+to_750: advance 200ms
+click_again: inspect --socket {socket} click surface=bar-HEADLESS-1 node=#again
+tree_again: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+# The fake log: the accepted sets in order; the refused and failed ones are not in it.
+log: inspect --socket {socket} --json fake.log service=brightness

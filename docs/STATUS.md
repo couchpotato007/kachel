@@ -340,7 +340,11 @@ the bar against the private PipeWire.
 `Panel`; the volume keys of niri with `wpctl` in `docs/guides/audio.md`). ADR 0114, "Built (#290)"; golden `inspect/bar_osd` and `inspect/panels`; two
 nested niri tests.
 
-Next: #291.
+#291 built (`kachel/brightness`: the kernel's backlights, followed over uevents, set through logind; `--fake brightness=FILE`, `--real brightness`, W0027; in
+the sample bar `kachel call brightness change N` and the OSD's third kind; the niri keys in `docs/guides/brightness.md`). ADR 0114, "Built (#291)"; golden
+`inspect/brightness` and `inspect/bar_osd`; `tests/brightness.rs` with a small logind. For the user: a real backlight, by key and changed from outside.
+
+Next: #292.
 
 ## M1 and M2 done
 M2 "First bar" (spec issue #16, tickets #17–#32) is done and merged into `main` (PR #33, integration branch `m2-first-bar`;

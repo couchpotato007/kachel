@@ -13,7 +13,9 @@ use crate::{
 use kachel_diag::Span;
 use kachel_rt::subst::{self, Subst};
 use kachel_rt::{self as rt, value_ops, NativeFn, OutOfBounds, Owned, RtCtx, Step, TypeInfo, OK, PANIC};
-use kachel_std::{AppsOp, AudioOp, CallsOp, CoverOp, DbusOp, FsOp, NiriOp, PictureOp, ProcOp, ShellOp, TimeOp};
+use kachel_std::{
+    AppsOp, AudioOp, BrightnessOp, CallsOp, CoverOp, DbusOp, FsOp, NiriOp, PictureOp, ProcOp, ShellOp, TimeOp,
+};
 use serde::Serialize;
 use std::borrow::Cow;
 use std::cell::RefCell;
@@ -1388,6 +1390,7 @@ impl<'a> Machine<'a> {
                 Native::Icons(op) => services::icons_op(*op, &words),
                 Native::Apps(op) => self.apps_op(*op, words, e.span)?,
                 Native::Audio(op) => self.audio_op(*op, words, e.span)?,
+                Native::Brightness(op) => self.brightness_op(*op, words, e.span)?,
             };
             owned
         })
@@ -1908,6 +1911,11 @@ impl<'a> Machine<'a> {
     fn audio_op(&mut self, op: AudioOp, args: Vec<Owned>, span: Span) -> Result<Owned, Flow> {
         let caller = self.caller();
         services::audio_op(self, caller, op, args, span).map_err(panic_flow)
+    }
+
+    fn brightness_op(&mut self, op: BrightnessOp, args: Vec<Owned>, span: Span) -> Result<Owned, Flow> {
+        let caller = self.caller();
+        services::brightness_op(self, caller, op, args, span).map_err(panic_flow)
     }
 
     fn proc_op(&mut self, op: ProcOp, args: Vec<Owned>, span: Span) -> Result<Owned, Flow> {

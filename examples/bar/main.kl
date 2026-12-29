@@ -30,6 +30,8 @@ pub fn main()
   calls.offer("audio", "mute", sound_call_mute)
   calls.offer("audio", "mute_microphone", sound_call_mute_microphone)
   calls.offer("audio", "set", sound_set)
+  -- `kachel call brightness change +5|-5` steps the backlight by 5 % (#291, `brightness.kl`).
+  calls.offer("brightness", "change", brightness_change)
   -- The OSD follows the volume and the microphone, whoever changes them (#290, `osd.kl`).
   osd_start()
   shell.window(Editor {})

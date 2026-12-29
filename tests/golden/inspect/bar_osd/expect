@@ -79,3 +79,97 @@ step:closed2 . surfaces.panel-6 = absent
 step:closed2 . surfaces.panel-8 = absent
 step:rest_tree . surfaces.panel-8 = absent
 step:rest_wait . waited = 0
+
+# Brightness (#291, ADR 0114): the backlight of `brightness.json` is 40 % at the start, and its OSD is the third kind, "brightness".
+# An absent check names the panel number a wrong surface would get, since the surfaces are numbered in opening order.
+step:b_quiet . surfaces.panel-8 = absent
+step:b_event_all . surfaces.panel-8.output = "DP-1"
+step:b_event_panel #osd-label props.text = "70%"
+step:b_event_panel #osd-brightness bounds.w = 302
+step:b_event_panel #osd-fill bounds.w = 140
+step:b_hold_panel #osd-label props.text = "70%"
+step:b_gone . surfaces.panel-8 = absent
+# A call of +5 answers the value after the call, and its OSD shows 75 % on the same kind of row.
+step:b_up . result = "75%"
+step:b_up_panel #osd-label props.text = "75%"
+step:b_up_panel #osd-fill bounds.w = 150
+# A call of -5 on the shown OSD: the same surface, 70 %.
+step:b_down . result = "70%"
+step:b_down_panel #osd-label props.text = "70%"
+step:b_down_panel #osd-fill bounds.w = 140
+step:b_down_gone . surfaces.panel-9 = absent
+# Two calls add up (75 %, then 80 %): one OSD of 80 % on panel-10.
+step:b_two_1 . result = "75%"
+step:b_two_2 . result = "80%"
+step:b_two_panel #osd-label props.text = "80%"
+step:b_two_panel #osd-fill bounds.w = 160
+step:b_two_gone . surfaces.panel-10 = absent
+# Never below 1 %: the event shows 2 %, and the call of -5 stops at 1 % (10 of 1000), which is the floor.
+step:b_low_event #osd-label props.text = "2%"
+step:b_low_event #osd-fill bounds.w = 4
+step:b_floor . result = "1%"
+step:b_floor_panel #osd-label props.text = "1%"
+step:b_floor_panel #osd-fill bounds.w = 2
+step:b_floor_gone . surfaces.panel-11 = absent
+step:b_floor_none_call . result = "1%"
+step:b_floor_none . surfaces.panel-12 = absent
+# The limit: 100 % fills the track, and a call of +5 at the limit shows no OSD.
+step:b_top_panel #osd-label props.text = "100%"
+step:b_top_panel #osd-fill bounds.w = 200
+step:b_top_gone . surfaces.panel-12 = absent
+step:b_top_call . result = "100%"
+step:b_top_none . surfaces.panel-13 = absent
+# The audio panel is open on DP-1 (panel-13): a call gives 95 % and shows nothing, and nothing comes when the panel closes.
+step:b_open_tree . surfaces.panel-13.output = "DP-1"
+step:b_open_call . result = "95%"
+step:b_open_change . surfaces.panel-14 = absent
+step:b_closed . surfaces.panel-14 = absent
+# After the panel closed, a call shows 90 % on panel-14 again.
+step:b_after_call . result = "90%"
+step:b_after_panel #osd-label props.text = "90%"
+step:b_after_panel #osd-fill bounds.w = 180
+# A volume change reuses the surface, and the brightness change after it too: 35 % (volume, from 30.4 %), then 85 % (brightness).
+step:v_call . result = "35%"
+step:v_panel #osd-label props.text = "35%"
+step:v_panel #osd-volume bounds.w = 302
+step:b_reuse_call . result = "85%"
+step:b_reuse_panel #osd-label props.text = "85%"
+step:b_reuse_panel #osd-brightness bounds.w = 302
+step:b_reuse_panel #osd-fill bounds.w = 170
+step:b_reuse_gone . surfaces.panel-14 = absent
+# A display with 7 levels: 1 of 7 is 14 %, and its OSD is panel-15. At the floor of one level a call of -5 moves nothing.
+step:l7_panel #osd-label props.text = "14%"
+step:l7_panel #osd-fill bounds.w = 29
+step:l7_hidden . surfaces.panel-15 = absent
+step:l7_floor_call . result = "14%"
+step:l7_floor_none . surfaces.panel-16 = absent
+# One level up is 2 of 7 (29 %), one level down is back to 14 %, on panel-16.
+step:l7_up_call . result = "29%"
+step:l7_up_panel #osd-label props.text = "29%"
+step:l7_up_panel #osd-fill bounds.w = 57
+step:l7_down_call . result = "14%"
+step:l7_down_panel #osd-label props.text = "14%"
+step:l7_down_panel #osd-fill bounds.w = 29
+step:l7_gone . surfaces.panel-16 = absent
+# Another display's name, no display, and the first one back: no OSD for any of them.
+step:other_tree . surfaces.panel-17 = absent
+step:gone_tree . surfaces.panel-17 = absent
+step:back_tree . surfaces.panel-17 = absent
+# 0 % is below the floor: the OSD shows the empty track, a call of -5 leaves it, and a call of +5 goes up to 5 %.
+step:b0_panel #osd-label props.text = "0%"
+step:b0_panel #osd-fill bounds.w = 0
+step:b0_gone . surfaces.panel-17 = absent
+step:b0_down . result = "0%"
+step:b0_down_none . surfaces.panel-18 = absent
+step:b0_up . result = "5%"
+step:b0_up_panel #osd-label props.text = "5%"
+step:b0_up_panel #osd-fill bounds.w = 10
+step:b0_end . surfaces.panel-18 = absent
+# The accepted sets in order: 750, 700, 750, 800, 10, 950, 900, 850, level 2 and 1 of 7, and 50. No call that moved nothing is in it.
+step:log . . = [{"Brightness":{"name":"intel_backlight","level":750}},{"Brightness":{"name":"intel_backlight","level":700}},{"Brightness":{"name":"intel_backlight","level":750}},{"Brightness":{"name":"intel_backlight","level":800}},{"Brightness":{"name":"intel_backlight","level":10}},{"Brightness":{"name":"intel_backlight","level":950}},{"Brightness":{"name":"intel_backlight","level":900}},{"Brightness":{"name":"intel_backlight","level":850}},{"Brightness":{"name":"intel_backlight","level":2}},{"Brightness":{"name":"intel_backlight","level":1}},{"Brightness":{"name":"intel_backlight","level":50}}]
+step:rest_tree . surfaces.panel-18 = absent
+step:rest_tree . surfaces.panel-19 = absent
+# A set that logind refuses: the value stays, no OSD comes (panel-19 would be wrong), and the program log has the reason.
+step:b_refused . result = "5%"
+step:b_refused_none . surfaces.panel-19 = absent
+step:b_refused_logs . entries[0].text = "brightness: logind refused: Access denied"

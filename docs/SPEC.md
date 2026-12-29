@@ -604,6 +604,11 @@ ADR 0102 to 0106, with the details in each; spec issue #259.
   "Built (#287)"). Setting (#288): `set_volume(id, volume)` (0 to 1.5, limited without an error), `set_muted(id, muted)` and
   `set_default(id)` are actions (E0510 in a binding), each `Result[(), string]`; a reading after one gives the new value. The
   guide is `kachel doc guide audio`.
+- **Backlight (ADR 0114).** `kachel/brightness` lists the displays of `/sys/class/backlight` (`displays`, `display`, with their value from
+  0.0 to 1.0 and their maximum level) and sets a level with `set(name, value, callback)` through logind (`SetBrightness` on the system
+  bus). The reading follows the kernel's backlight events (a netlink socket, no polling); its socket that cannot open is W0027. `set` is an
+  action (E0510 in a binding), and its callback runs once. `--fake brightness=FILE` gives the fake (E0513 for a file that is not valid), and
+  `--real brightness` connects a run to the kernel. External monitors (DDC/CI) are not part of it. The guide is `kachel doc guide brightness`.
 - The services are written in Kachel where possible and contain nothing that is seen (ADR 0089). `examples/bar` shows it.
 - **Acceptance.** Tickets are accepted in the container: by goldens with fakes, against a private bus, and in a niri that runs nested in a
   headless sway. The user checks once, at the end, what needs a real GPU and real programs.

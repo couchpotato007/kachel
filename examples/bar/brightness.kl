@@ -1,0 +1,61 @@
+import "kachel/brightness"
+import "std/array"
+import "std/math"
+
+-- The brightness of the sample bar (#291, ADR 0114): `kachel call brightness change N` moves the backlight of the first display
+-- by N percent (`+5`, `-5`), and by at least one of its levels. The floor is one level or 1 %, whichever is higher, and the top is
+-- 100 %. A display below the floor goes up normally, and a step down leaves it. The OSD of `osd.kl` shows the new value; this file
+-- only sets it.
+
+--- The value of a level step, as the call moves it: `n` percent or one level of the display, whichever is larger. A `0` does nothing.
+fn bri_target(value: float, levels: int, n: int): float
+  let level = 1.0 / float(levels)
+  let floor = max(0.01, level)
+  let step = max(math.fabs(float(n)) / 100.0, level)
+  if n > 0 then
+    min(value + step, 1.0)
+  elseif n < 0 and value >= floor then
+    max(value - step, floor)
+  else
+    value
+  end
+end
+
+--- A value as the call answers it: whole percent.
+fn bri_percent(v: float): int
+  int(v * 100.0 + 0.5)
+end
+
+--- The value of the display `name` as it reads now; 0.0 when it is gone.
+fn bri_now(name: string): float
+  match array.find(brightness.displays(), fn(x) x.name == name end)
+    Some(x) => x.value
+    None => 0.0
+  end
+end
+
+--- `kachel call brightness change N`: the first display moves by N percent and the answer is its value after the call, in percent.
+--- Without a display the answer is an error. The answer does not wait for logind, so a refusal goes to the program log.
+fn brightness_change(n: int): Result[string, string]
+  match brightness.display()
+    Some(d) => bri_move(d, n)
+    None => Err("no backlight")
+  end
+end
+
+--- The answer of a set: a refusal of logind is one line of the program log.
+fn bri_answered(r: Result[(), string])
+  match r
+    Ok(_) => ()
+    Err(reason) => print("brightness: {reason}")
+  end
+end
+
+--- Sets the display one step: a set only when the target differs from the value, so a call that moves nothing sends nothing.
+fn bri_move(d: brightness.Display, n: int): Result[string, string]
+  let target = bri_target(d.value, d.levels, n)
+  if target != d.value then
+    brightness.set(d.name, target, bri_answered)
+  end
+  Ok("{bri_percent(bri_now(d.name))}%")
+end

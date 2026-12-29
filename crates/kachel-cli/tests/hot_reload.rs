@@ -2248,6 +2248,83 @@ fn a_change_after_a_reload_runs_the_new_handler_once(backend: &str) {
     assert_eq!(shell.state("main", "calls"), json!(2), "one call of the new handler, none of the old one");
 }
 
+/// The fake brightness of the test (ADR 0114): the intel display is at 400 of 1000, and a scripted event at 2000 ms sets it to
+/// 700 (the event waits across the reload).
+const BRIGHTNESS_FAKE: &str = r#"{
+  "displays": [{"name": "intel_backlight", "brightness": 400, "max": 1000}],
+  "events": [{"after_ms": 2000, "displays": [{"name": "intel_backlight", "brightness": 700, "max": 1000}]}]
+}"#;
+
+/// A bar of `kachel/brightness` sets (ADR 0114): a click sets the intel display to 0.45, and the text shows the level that is
+/// read right after it, and the answer of the set.
+const BRIGHTNESS_BAR: &str = r#"import "kachel/shell"
+import "kachel/brightness"
+
+component Bar()
+  state last = "-"
+  Column {
+    Box {
+      id = "up", width = 300px, height = 30px,
+      on_click = fn()
+        brightness.set("intel_backlight", 0.45, fn(r) last = answer(r) end)
+      end,
+      Text { id = "up_label", text = "up {last}" },
+    },
+    Text { text = level_text() },
+  }
+end
+
+fn answer(r: Result[(), string]): string
+  match r
+    Ok(_) => "ok"
+    Err(reason) => reason
+  end
+end
+
+fn level_text(): string
+  match brightness.display()
+    Some(d) => "level {d.value}"
+    None => "none"
+  end
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 60px}, Bar {})
+end
+"#;
+
+/// The state of `kachel/brightness` goes on across a reload (ADR 0114, ADR 0053): a level that a click set is kept by the new
+/// generation, the event that waited at the reload arrives in it, and the fake log keeps the accepted set.
+fn scripted_brightness_and_a_set_go_on_across_a_reload(backend: &str) {
+    let dir = scratch("brightness_across", backend);
+    fs::write(dir.join("brightness.json"), BRIGHTNESS_FAKE).expect("the fake brightness file is written");
+    let shell = Shell::start_with(
+        &dir,
+        BRIGHTNESS_BAR,
+        backend,
+        &["--fake", "brightness=brightness.json", "--fake-log", "brightness.log"],
+    );
+    assert_eq!(shell.texts(), vec!["up -".to_string(), "level 0.4".to_string()], "the level starts at 0.4");
+
+    click_id(&shell, "bar-HEADLESS-1", "up");
+    shell.wait_for(|| shell.texts()[1] == "level 0.45", "the set shows its level at once");
+    assert_eq!(shell.texts()[0], "up ok", "{backend}: the set is answered ok");
+
+    shell.reload_after(&format!("{BRIGHTNESS_BAR}-- an edit\n"));
+    assert_eq!(shell.status()["generation"], 2, "the reload ran");
+    assert_eq!(shell.texts()[1], "level 0.45", "{backend}: the new generation keeps the level");
+
+    shell.call("clock.advance", json!({"by": 2500}));
+    shell.wait_for(|| shell.texts()[1] == "level 0.7", "the event that waited at the reload arrived");
+
+    let log = shell.call("fake.log", json!({"service": "brightness"}));
+    assert_eq!(
+        log,
+        json!([{"Brightness": {"name": "intel_backlight", "level": 450}}]),
+        "{backend}: the set is in the fake log: {log}"
+    );
+}
+
 on_both_backends!(
     an_edit_of_a_text_shows_in_the_next_tree,
     apps_follow_the_directories_and_keep_the_list_over_a_reload,
@@ -2286,6 +2363,7 @@ on_both_backends!(
     scripted_niri_events_and_the_fake_log_go_on_across_a_reload,
     scripted_audio_events_go_on_across_a_reload,
     a_volume_set_by_a_click_and_the_audio_log_go_on_across_a_reload,
+    scripted_brightness_and_a_set_go_on_across_a_reload,
     a_write_before_a_reload_is_read_after_it,
     a_save_between_the_compile_and_the_watch_is_reloaded,
     a_reload_compiles_only_what_the_edit_changes,
