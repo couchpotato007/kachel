@@ -25,5 +25,37 @@ Claude, for review).
   content that a program copies into its own state is settled in the ticket and recorded here; what cannot be covered is named in the guide.
 - This is the last feature of M14, and the first one to leave it if the milestone grows too large.
 
+## Settled in #292 (proposed by Claude, for review)
+1. **"Uses the package" is a property of the program, not of a call:** a program into which an operation of `kachel/clipboard` is compiled records from its
+   start. A history that began when its panel is first opened would miss everything before. After a hot reload to a program without it, the history ends.
+2. **A program gets the first 1000 characters of a text** (`Entry.text`), its size in bytes, and of a picture its size in pixels and a preview (at most
+   256 pixels a side). `put(id)` puts the whole content on the clipboard. There is no way to read the whole of a long text: nothing needs it yet, a listing
+   of 32 MB would be copied with every change, and the inspector rule has less to cover.
+3. **A thread of its own with its own Wayland connection** reads the offers and answers the pastes. It needs nothing of the surfaces, and a paste of a large
+   picture does not hold up a frame. Previews are made one at a time on a second thread; the entry is listed before its preview is there.
+4. **A new copy ends the reading of the one before.** The 2 s are without a byte arriving, not for the whole transfer. What is on the clipboard when the shell
+   starts is recorded too. An empty text is not.
+5. **The shell's own copy is recognised by an extra type** that it offers with a number of this process, so its content is not read back.
+6. **`remove` and `clear` change the history only,** not what is on the clipboard at that moment.
+7. **Limits return to their defaults at a hot reload,** but nothing is dropped until the next recording or `set_limits`, so a program that sets larger ones
+   at its start loses nothing.
+8. **The inspector finds content by comparing text,** because the language does not follow where a value came from. While the real clipboard is recorded, each
+   text in an answer of the inspector is compared, without regard to case and white space, with the entries as the program sees them:
+   - it is hidden when it has 4 or more characters and is part of an entry (an ellipsis at its end does not count), when it shares 12 characters in a row with an
+     entry, when it contains a whole entry of 4 or more characters, or when it equals a shorter one. A hidden text is `<clipboard content>`.
+   - Only the fields that Kachel fills from fixed words (such as the type of a node) are left out of the comparison.
+   - `tree`, `state.get`, `record`, `logs` and every other answer go through this one place. `find` by `text` does not match a hidden text.
+   - A line of the log that holds content is hidden for good before its entry leaves the history.
+   - A screenshot, also one of `record`, is refused with E0050 while its surface has a hidden text or shows a preview of an entry.
+   - The answer of `call` is not changed: there the program itself decided to give something out.
+   - Too much can be hidden (a label "Close" while an entry contains that word). That is the safe side.
+   This protects against content that ends up in an agent's context by accident. It is no wall against a program on the same machine that wants the clipboard: that
+   one can run `wl-paste`.
+9. **Not covered, and named in the guide:** content that the program changed (split into single words under 4 characters, turned into a number, encoded), content it
+   still holds after the entry has left the history, content drawn by a shader or a picture it made itself, and what it prints to its own standard output or to a file.
+10. **The inspector gets `clipboard.history`:** number, kind and size of the entries, and headless their content.
+
 ## Alternatives
 - **A file on disk:** survives a restart, but leaves private text there.
+- **Refuse `tree` and `state.get` as a whole while the history is not empty:** covers everything, but then no agent can inspect a shell with a clipboard history.
+- **Mark values that come from the clipboard, and follow the mark through the program:** exact, but a cost for every text operation of the language.
