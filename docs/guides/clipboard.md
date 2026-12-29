@@ -4,8 +4,8 @@
 The history ends with the shell (ADR 0115, #292). A program can list it, put an entry back on the clipboard, delete entries, and set
 the limits. Choosing an entry puts it on the clipboard; the user pastes it. No key press is simulated.
 
-Part A (this guide) has the history, its limits, the actions and the fake. The read of the Wayland clipboard follows in part B, so
-until then a display records nothing: the history is listed by a run with `--fake clipboard=FILE` only.
+On a display the history is read from the Wayland clipboard; see "The Wayland clipboard" below. A run with `--fake clipboard=FILE`
+has the fake's entries instead.
 
 ## Recording
 
@@ -76,11 +76,32 @@ nothing.
 `--fake-log FILE` writes the accepted actions as JSON lines: `{"Clipboard":{"op":"put","id":0,"kind":"text"}}`,
 `{"Clipboard":{"op":"remove","id":1}}` and `{"Clipboard":{"op":"clear"}}`. An unknown id is not logged.
 
+## The Wayland clipboard
+
+On a display a program that uses the package starts a thread of its own (`kachel-clipboard`) with its own connection to
+`WAYLAND_DISPLAY`. It reads the selection of the compositor. The protocol is `ext-data-control-v1`, else
+`wlr-data-control-unstable-v1`; niri and sway offer both. A run that uses the package and has no protocol, no seat or no display
+gives the warning W0028 once for each start, and records nothing (`kachel explain W0028`).
+
+- A text is read in its first text type (`text/plain;charset=utf-8`, `UTF8_STRING`, `text/plain`, `TEXT`, `STRING`). Not valid
+  UTF-8 is not recorded. A copy with a text and a picture is recorded as the text.
+- A picture is read as `image/png`, `image/jpeg` or `image/webp`, in the bytes it came in.
+- A secret is never read: an offer with the type `x-kde-passwordManagerHint` is dropped from its types alone, before anything is
+  read from it.
+- The primary selection is never read, and neither is a copy of the shell itself (`put` offers a marker type of its own).
+- A read that comes to more than the entry limit is closed at once. A read without a byte for 2 s is closed. A new selection
+  closes the read before it.
+- `put` offers the whole entry to the compositor. A paste that does not take the bytes within 2 s without progress is given up.
+- A run that stops using the package stops the thread; a hot reload keeps it, with the history.
+
+The variable `KACHEL_CLIPBOARD_PROTOCOL` chooses the protocol for tests: `wlr`, `ext`, or `none` (which gives W0028). Nothing else
+in the run reads it.
+
 ## The inspector
 
 `clipboard.history` answers `{"recording": bool, "total": bytes, "entries": [...]}`. Each entry has `id`, `kind` (`"text"` or
-`"picture"`), `size`, `text`, `width` and `height`. `recording` is false when the program does not use the package or no fake answers;
-then `entries` is empty. `kachel inspect clipboard.history` prints one line per entry: its id, kind, size, and its text as a JSON
+`"picture"`), `size`, `text`, `width` and `height`. `recording` is false when the program does not use the package, when no fake or display answers, or when the
+thread failed (W0028); then `entries` is empty. `kachel inspect clipboard.history` prints one line per entry: its id, kind, size, and its text as a JSON
 string, or its size in pixels for a picture. An empty history prints nothing, so use `--json` to tell it from a run that does not
 record.
 
@@ -96,5 +117,5 @@ names them:
 - content drawn by a shader, or a picture the program made itself;
 - what it prints to its standard output or to a file.
 
-The inspector's own answers are not yet filtered for copied content: that is part C of #292, and until it is done an agent sees the
-texts of the history in `tree`, `state.get` and the logs of a headless run.
+The inspector's own answers show the texts of the history as they are: `tree`, `state.get` and the logs can carry a copied text
+to an agent.

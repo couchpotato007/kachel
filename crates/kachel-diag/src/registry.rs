@@ -3990,6 +3990,23 @@ key changes it.
 Corrected: run the shell where the uevent socket can be opened (a normal session can; a container may not allow it).
 ",
     },
+    CodeInfo {
+        code: "W0028",
+        title: "kachel/clipboard cannot record the clipboard",
+        explain: "\
+W0028: kachel/clipboard cannot record the clipboard
+
+`kachel/clipboard` records the copies of the display's clipboard (ADR 0115) through the Wayland data-control protocol that the
+compositor offers: `ext-data-control-v1`, else `wlr-data-control-unstable-v1` (niri and sway offer both). When the display cannot be
+connected, when neither protocol is offered, or when the display has no seat, the warning gives the reason, once for each start of
+the clipboard's thread. The history stays empty, the run goes on, and the exit code is not changed.
+
+Wrong: a compositor that offers no data-control protocol, or a sandbox that hides the display, and a panel that shows the clipboard
+history, which stays empty.
+
+Corrected: run the shell in a session whose compositor offers `ext-data-control-v1` or `wlr-data-control-unstable-v1`.
+",
+    },
 ];
 
 /// The registry entry for `code`, if the code is defined.

@@ -186,6 +186,8 @@ pub(crate) enum Action {
     ClipboardFake { event: crate::clipboard::FakeEvent },
     /// The preview of a picture of `kachel/clipboard` is made by its thread (ADR 0115). It is not a timer.
     ClipboardPreview { id: u64, preview: crate::clipboard::Preview },
+    /// A report of the real clipboard's thread: a copy read from the display, or the reason why nothing is recorded.
+    ClipboardReport { report: crate::clipboard::Report },
     /// An event of the niri service: a scripted one of the fake, or one that an action makes niri report (ADR 0027), or
     /// one read from the niri socket (ADR 0029).
     Niri(niri_ipc::Event),
@@ -385,6 +387,15 @@ impl Sched {
                 }
             })
             .expect("the event loop accepts the channel of the clipboard previews");
+        let (clipboard_reports, made_reports) = channel::channel::<crate::clipboard::Report>();
+        let posted = Rc::clone(&queue);
+        handle
+            .insert_source(made_reports, move |event, _, _| {
+                if let channel::Event::Msg(report) = event {
+                    posted.borrow_mut().push_back((None, Action::ClipboardReport { report }));
+                }
+            })
+            .expect("the event loop accepts the channel of the clipboard reports");
         let (colors, chosen) = channel::channel::<(u64, PictureOutcome)>();
         let posted = Rc::clone(&queue);
         handle
@@ -502,7 +513,7 @@ impl Sched {
             },
             audio: crate::audio::Service::new(audio_listings, crate::icons::headless()),
             brightness: crate::brightness::Service::new(),
-            clipboard: crate::clipboard::Service::new(clipboard_previews),
+            clipboard: crate::clipboard::Service::new(clipboard_previews, clipboard_reports),
             dbus_ready: false,
             dbus_held: VecDeque::new(),
             reply,
@@ -1025,6 +1036,8 @@ pub struct ServiceFakes {
     pub real_brightness: bool,
     /// The backend of `kachel/clipboard` (ADR 0115, #292): the fake of `--fake clipboard=FILE`, or none.
     pub clipboard: crate::clipboard::Backend,
+    /// The real clipboard of the display (ADR 0115, #292 part B): its thread runs while a program uses the package.
+    pub real_clipboard: bool,
     /// The history that the run before a hot reload had (ADR 0115): the next generation takes it over.
     pub clipboard_history: crate::clipboard::History,
 }
@@ -1147,11 +1160,14 @@ impl<'a> Runtime<'a> {
         // recorded in their order when the run starts, and its events are scheduled.
         let uses_clipboard = program.uses_clipboard();
         let mut clipboard = fakes.clipboard;
+        if matches!(clipboard, crate::clipboard::Backend::None) && fakes.real_clipboard {
+            clipboard = crate::clipboard::Backend::Real(crate::clipboard::Real::new());
+        }
         let (clipboard_entries, clipboard_events) = match &mut clipboard {
             crate::clipboard::Backend::Fake(fake) => {
                 (std::mem::take(&mut fake.entries), std::mem::take(&mut fake.events))
             }
-            crate::clipboard::Backend::None => (Vec::new(), Vec::new()),
+            crate::clipboard::Backend::None | crate::clipboard::Backend::Real(_) => (Vec::new(), Vec::new()),
         };
         sched.clipboard.set_backend(clipboard);
         sched.clipboard.start(uses_clipboard, fakes.clipboard_history);
@@ -1448,7 +1464,7 @@ impl<'a> Runtime<'a> {
     /// fake clock starts at the virtual time reached (a real clock stays real); the fake niri has its state now, the scripted
     /// events still waiting (due at the same time, relative to now), and its log; the fake files have the writes so far.
     pub fn take_fakes(&mut self) -> (Clock, ServiceFakes) {
-        let sched = self.sched.borrow();
+        let mut sched = self.sched.borrow_mut();
         let now = sched.now_ms();
         let clock = match &sched.fake {
             Some(fake) => Clock::Fake(Fake { start: now, until: fake.until, zone: fake.zone }),
@@ -1562,6 +1578,7 @@ impl<'a> Runtime<'a> {
                 brightness,
                 real_brightness: false,
                 clipboard,
+                real_clipboard: false,
                 clipboard_history,
             },
         )
@@ -1947,6 +1964,12 @@ impl<'a> Runtime<'a> {
                 }
                 Action::ClipboardPreview { id, preview } => {
                     let changed = self.sched.borrow_mut().clipboard.preview(id, preview);
+                    if changed {
+                        self.clipboard_answer();
+                    }
+                }
+                Action::ClipboardReport { report } => {
+                    let changed = self.sched.borrow_mut().clipboard.report(report);
                     if changed {
                         self.clipboard_answer();
                     }

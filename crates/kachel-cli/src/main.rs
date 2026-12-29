@@ -840,6 +840,7 @@ fn fakes_of(run: &ShellRun) -> Result<Fakes, Box<Diagnostic>> {
         fakes.services.real_dbus = true;
         fakes.services.real_audio = true;
         fakes.services.real_brightness = true;
+        fakes.services.real_clipboard = true;
     }
     Ok(fakes)
 }
@@ -1701,6 +1702,7 @@ fn fake_options(
             real_brightness,
             clipboard: clipboard.map_or(kachel_ir::clipboard::Backend::None, kachel_ir::clipboard::Backend::Fake),
             clipboard_history: Default::default(),
+            real_clipboard: false,
         },
     })
 }

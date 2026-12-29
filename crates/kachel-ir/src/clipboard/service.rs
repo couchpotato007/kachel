@@ -10,13 +10,16 @@ use serde_json::{json, Value as Json};
 use super::fake::{FakeClipboard, FakeCopy, FakeEvent};
 use super::history::{Content, History, Item, Kind, Limits, Preview};
 use super::preview::Previews;
+use super::wayland::{Real, Report};
 use crate::signal::NodeId;
 
 /// Which backend answers the package in a run. Without one the listing is empty and the actions do nothing.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Default)]
 pub enum Backend {
     #[default]
     None,
+    /// The real clipboard of the display: its thread runs while a program uses the package.
+    Real(Real),
     Fake(FakeClipboard),
 }
 
@@ -28,17 +31,24 @@ pub struct Service {
     uses: bool,
     previews: Previews,
     cells: Vec<NodeId>,
+    /// Where the real clipboard's thread sends its reports: the copies it reads and the reason why it cannot record.
+    reports: Sender<Report>,
+    /// Whether the real clipboard's thread failed in this run (W0028): nothing is recorded then.
+    failed: bool,
 }
 
 impl Service {
-    /// A service with no backend and an empty history. The previews that the thread makes are sent to `done`.
-    pub fn new(done: Sender<(u64, Preview)>) -> Service {
+    /// A service with no backend and an empty history. The previews that the thread makes are sent to `done`, and the
+    /// reports of the real clipboard to `reports`.
+    pub fn new(done: Sender<(u64, Preview)>, reports: Sender<Report>) -> Service {
         Service {
             backend: Backend::None,
             history: History::new(),
             uses: false,
             previews: Previews::new(done),
             cells: Vec::new(),
+            reports,
+            failed: false,
         }
     }
 
@@ -57,6 +67,15 @@ impl Service {
         }
         self.history = carried;
         self.uses = uses;
+        self.failed = false;
+        let entry = self.history.limits().entry;
+        if let Backend::Real(real) = &mut self.backend {
+            if uses {
+                real.start(self.reports.clone(), entry);
+            } else {
+                real.stop();
+            }
+        }
         if self.recording() {
             let pending: Vec<(u64, Arc<[u8]>)> = self
                 .history
@@ -75,7 +94,7 @@ impl Service {
 
     /// Whether copies are recorded now: the program uses the package and a backend answers.
     pub fn recording(&self) -> bool {
-        self.uses && !matches!(self.backend, Backend::None)
+        self.uses && !self.failed && !matches!(self.backend, Backend::None)
     }
 
     /// A copy of the clipboard (a fake's entry or one of its events). Nothing is recorded when the run does not record, and a
@@ -107,6 +126,11 @@ impl Service {
         let Some(kind) = self.history.put(id) else {
             return false;
         };
+        if let Backend::Real(real) = &self.backend {
+            if let Some(item) = self.history.item(id) {
+                real.put(item.content.clone());
+            }
+        }
         self.log(format!(r#"{{"Clipboard":{{"op":"put","id":{id},"kind":"{}"}}}}"#, kind_name(kind)));
         true
     }
@@ -133,7 +157,23 @@ impl Service {
     /// The action `set_limits`: the limits, trimmed at once. Returns true, as the listing may have changed.
     pub fn set_limits(&mut self, limits: Limits) -> bool {
         self.history.set_limits(limits);
+        if let Backend::Real(real) = &self.backend {
+            real.limit(self.history.limits().entry);
+        }
         true
+    }
+
+    /// A report of the real clipboard's thread: a copy is recorded like a fake's; a failure is the warning W0028, which a run
+    /// gives once for each start of the thread. Returns true when the listing changed.
+    pub fn report(&mut self, report: Report) -> bool {
+        match report {
+            Report::Copy(content) => self.copy(FakeCopy { content, secret: false }),
+            Report::Failed(reason) => {
+                self.failed = true;
+                crate::logged_eprintln!("warning[W0028]: kachel/clipboard cannot record the clipboard: {reason}");
+                false
+            }
+        }
     }
 
     /// A preview that the thread made for the entry `id`. Returns true when the listing changed; an answer for an entry that
@@ -165,9 +205,13 @@ impl Service {
     }
 
     /// The backend for the next run, with the waiting events of the fake's script; the fake's state and log go on.
-    pub fn carry(&self, waiting: Vec<FakeEvent>) -> Backend {
+    pub fn carry(&mut self, waiting: Vec<FakeEvent>) -> Backend {
+        if matches!(self.backend, Backend::Real(_)) {
+            // The thread goes on in the next run: it is moved, and this service has none any more.
+            return std::mem::take(&mut self.backend);
+        }
         match &self.backend {
-            Backend::None => Backend::None,
+            Backend::None | Backend::Real(_) => Backend::None,
             Backend::Fake(fake) => Backend::Fake(FakeClipboard {
                 entries: Vec::new(),
                 events: waiting,
@@ -181,7 +225,7 @@ impl Service {
     pub fn fake_log(&self) -> Option<Vec<String>> {
         match &self.backend {
             Backend::Fake(fake) => Some(fake.log.clone()),
-            Backend::None => None,
+            Backend::None | Backend::Real(_) => None,
         }
     }
 
@@ -254,7 +298,8 @@ mod tests {
 
     fn service(uses: bool, fake: bool) -> Service {
         let (tx, _rx) = calloop::channel::channel::<(u64, Preview)>();
-        let mut service = Service::new(tx);
+        let (reports, _received) = calloop::channel::channel::<Report>();
+        let mut service = Service::new(tx, reports);
         if fake {
             service.set_backend(Backend::Fake(FakeClipboard::default()));
         }
@@ -314,16 +359,17 @@ mod tests {
     #[test]
     fn a_program_without_the_package_starts_empty_but_keeps_the_ids() {
         let (tx, _rx) = calloop::channel::channel::<(u64, Preview)>();
-        let mut first = Service::new(tx.clone());
+        let (reports, _received) = calloop::channel::channel::<Report>();
+        let mut first = Service::new(tx.clone(), reports.clone());
         first.set_backend(Backend::Fake(FakeClipboard::default()));
         first.start(true, History::new());
         first.copy(text("a"));
         let carried = first.carried_history();
-        let mut without = Service::new(tx.clone());
+        let mut without = Service::new(tx.clone(), reports.clone());
         without.set_backend(Backend::Fake(FakeClipboard::default()));
         without.start(false, carried.clone());
         assert!(without.entries().is_empty());
-        let mut back = Service::new(tx);
+        let mut back = Service::new(tx, reports);
         back.set_backend(Backend::Fake(FakeClipboard::default()));
         back.start(true, without.carried_history());
         assert!(back.entries().is_empty(), "a reload to a program without the package and back starts empty");
