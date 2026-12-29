@@ -216,8 +216,88 @@ the program waits in the same way: give the second run a name of its own, or wai
 
 Without any code of the program, the shell answers `org.freedesktop.DBus.Introspectable.Introspect` (the XML of the
 served interfaces and of the standard ones, and of the objects below the path's parents),
-`org.freedesktop.DBus.Peer.Ping` and `GetMachineId`, and `org.freedesktop.DBus.Properties` `Get` and `GetAll`. Serving
-works on the session bus only.
+`org.freedesktop.DBus.Peer.Ping` and `GetMachineId`, and `org.freedesktop.DBus.Properties` `Get` and `GetAll`. These
+answers are the same on the system bus for an object served there.
+
+### On the system bus
+
+`dbus.serve_on(bus, path, interface, later)` serves the object on `dbus.Session` or on `dbus.System` (`dbus.serve` is
+`serve_on(dbus.Session, path, interface, [])`). `dbus.set_property_on` and `dbus.emit_on` take the bus too. An object on the
+system bus has no name: the shell does not own a name there, so no policy of the system is needed. Other programs reach the
+object by the unique name of the shell, such as `:1.42`. The other program learns that name from the sender of the call with
+which the shell registers the object, as with a `Register` call of a service, and then calls back the object by that name. Who may call the object is
+decided by the policy of the system bus. The connection to the system bus is made when the object is served. A system bus that
+cannot be reached is W0021, once for the run; the object stays served, and its calls come once a call or a watch makes
+the connection.
+
+A lost connection gives the shell a new unique name, and the old one is gone. The shell makes its connection again at its
+next call or watch on the system bus, not at the object's own request. The
+service must register the object again when it comes back.
+
+### Answering later
+
+A method that is listed in `later` of `serve_on` answers when its handler says so, not when the handler returns. The handler
+gets the call and `answer`, a function that answers the call once, with `Ok(values)` or `Err({name, message})`. It may call
+`answer` at once, or keep `answer` in a `state` and call it later, from a click or a timer:
+
+```kachel check
+import "kachel/dbus"
+import "std/time"
+
+-- Asks before it answers: the answer is kept, and a timer sends it 200 ms later.
+fn confirm(call: dbus.Call, answer: fn(Result[[dbus.Value], dbus.Error]) -> ()): ()
+  print("asked by {call.sender}")
+  time.after(200ms, fn() answer(Ok([dbus.Bool(true)])) end)
+end
+
+-- Answers at once.
+fn ping(call: dbus.Call, answer: fn(Result[[dbus.Value], dbus.Error]) -> ()): ()
+  answer(Ok([dbus.Bool(false)]))
+end
+
+pub fn main()
+  dbus.own("org.example.Agent")
+  dbus.serve_on(dbus.Session, "/org/example/Agent", {name = "org.example.Agent", methods = [], properties = [], signals = []},
+    [{name = "Confirm", takes = [], gives = [("ok", "b")], handle = confirm},
+     {name = "Ping", takes = [], gives = [("ok", "b")], handle = ping}])
+end
+```
+
+The example runs with the fake D-Bus. Its file has two calls: `Confirm`, which is answered 200 ms after it is made, and
+`Ping`, which is answered at once. The log has one line for each thing the shell sends, in order:
+
+```json
+{"services": {},
+ "events": [
+  {"after_ms": 100, "call": {"service": "org.example.Agent", "path": "/org/example/Agent", "interface": "org.example.Agent", "method": "Confirm"}},
+  {"after_ms": 150, "call": {"service": "org.example.Agent", "path": "/org/example/Agent", "interface": "org.example.Agent", "method": "Ping"}}
+ ]}
+```
+
+```sh
+kachel run agent.kl --fake time=clock.json --fake dbus=dbus.json --fake-log log.txt
+```
+
+```text
+{"DbusOwn":{"name":"org.example.Agent","state":"owned"}}
+{"DbusServe":{"path":"/org/example/Agent","interface":"org.example.Agent"}}
+{"DbusOpen":{"sender":":1.100","path":"/org/example/Agent","interface":"org.example.Agent","method":"Confirm"}}
+{"DbusReply":{"sender":":1.100","path":"/org/example/Agent","interface":"org.example.Agent","method":"Ping","values":[{"Bool":false}]}}
+{"DbusReply":{"sender":":1.100","path":"/org/example/Agent","interface":"org.example.Agent","method":"Confirm","values":[{"Bool":true}]}}
+```
+
+`DbusOpen` is written when the handler of a later method returns without having answered: the call waits. The answer
+that comes later is an ordinary `DbusReply`. The rules are these:
+
+- A second answer of a call is ignored, with W0023 (`a second answer of a call is ignored`); the first one was sent.
+- When a handler panics before it answers, its caller gets `org.freedesktop.DBus.Error.Failed`, as any panicking handler does. A panic
+  after the answer changes nothing.
+- A call that is never answered stays open. A bus holds at most 1000 open calls: a call over that limit gets
+  `org.freedesktop.DBus.Error.LimitsExceeded`.
+- A caller that has gone gets nothing: the answer is sent and the bus drops it. The run goes on without a warning.
+- A reload of the edited source answers each open call with `org.freedesktop.DBus.Error.Failed` and the message `the shell
+  was reloaded before it answered`, before the new program starts. The new program does not get that call. A change to
+  compiled code (ADR 0110) keeps the open calls, and an `answer` kept in a `state` goes on working.
 
 On a hot reload the names that the new program owns again are kept, and the others are released. A call that arrives
 during the reload is held and answered once, by the new program. The callbacks of calls that are still open at a hot reload of an
@@ -228,7 +308,9 @@ with `DbusEmit` (`PropertiesChanged` too), and each name that is released with `
 
 The fake's `"call"` event is a call of another program to the shell: `{"after_ms": N, "call": {service, path, method,
 ...}}`, with `interface` and `args` optional and `sender` `:1.100` by default. The shell answers it when it owns
-`service`, and otherwise with `org.freedesktop.DBus.Error.ServiceUnknown`.
+`service`, and otherwise with `org.freedesktop.DBus.Error.ServiceUnknown`. With `"bus": "system"` the call names no
+`service` and reaches the object that the shell serves on the system bus; a `service` given there is `ServiceUnknown`.
+The log lines of the system bus start with `"bus":"System"`, and the lines of the session bus are the same as before.
 
 ## Serving an interface from its description (`kachel dbus --serve`)
 

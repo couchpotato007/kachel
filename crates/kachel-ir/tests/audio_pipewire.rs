@@ -447,6 +447,15 @@ fn playback_stream() -> KillOnDrop {
     )
 }
 
+/// Whether `pw-dump` shows the node `id` as running: its format is agreed and it is linked.
+fn node_runs(id: u32) -> bool {
+    let out = Command::new("pw-dump").arg(id.to_string()).output().expect("pw-dump runs");
+    let objects: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap_or_default();
+    objects.as_array().is_some_and(|all| {
+        all.iter().any(|o| o["id"].as_u64() == Some(u64::from(id)) && o["info"]["state"].as_str() == Some("running"))
+    })
+}
+
 /// A null sink made by `pw-cli` (a node belongs to its client, so the client is kept open until the guard is dropped).
 fn make_sink(name: &str, class: &str) -> KillOnDrop {
     let mut maker = KillOnDrop(
@@ -503,6 +512,9 @@ fn a_set_volume_of_a_playback_stream_reaches_pipewire() {
     listing_where(&audio, "the three devices", |l| l.connected && l.devices.len() == 3);
     let player = playback_stream();
     let stream = listing_where(&audio, "the playback stream of pw-cat", |l| !l.streams.is_empty()).streams[0].id;
+
+    // While the stream is set up (its format, the volume WirePlumber gives it), the last writer of the volume wins.
+    wait_until("the stream to run", || node_runs(stream));
 
     audio.set_volume(stream, 0.3).expect("the volume of the stream is set");
     wait_wpctl(stream, "wpctl to show 0.30 for the stream", |v, _| close_wpctl(v, 0.3));

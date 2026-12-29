@@ -5,8 +5,14 @@
 -- that another program owns is waited for (W0022); the shell takes it over when that program stops.
 import "kachel/dbus"
 import "kachel/shell"
+import "std/time"
+
+fn nothing(r: Result[[dbus.Value], dbus.Error]): ()
+end
 
 state count = 0
+-- The answer that `Hold` keeps until the click on the bar answers it (a method that answers later, #297).
+state held = nothing
 
 derived owned = dbus.owns("org.example.Taken")
 derived bus_names = dbus.names(dbus.Session)
@@ -48,6 +54,22 @@ fn inner(r: Result[[dbus.Value], dbus.Error])
   end
 end
 
+-- Answers 100 ms later, by `time.after`: a method that answers later (#297).
+fn wait_later(call: dbus.Call, answer: fn(Result[[dbus.Value], dbus.Error]) -> ()): ()
+  time.after(100ms, fn() answer(Ok([dbus.Str("waited")])) end)
+end
+
+-- Answers twice at once: the caller gets the first answer, and the second one is ignored with W0023.
+fn twice(call: dbus.Call, answer: fn(Result[[dbus.Value], dbus.Error]) -> ()): ()
+  answer(Ok([dbus.Str("first")]))
+  answer(Ok([dbus.Str("second")]))
+end
+
+-- Keeps its answer until the click on the bar.
+fn hold_answer(call: dbus.Call, answer: fn(Result[[dbus.Value], dbus.Error]) -> ()): ()
+  held = answer
+end
+
 -- Prints whether the shell owns the name that another program owns, and the names on the session bus.
 fn status(call: dbus.Call): Result[[dbus.Value], dbus.Error]
   print("status owned {owned}")
@@ -66,17 +88,27 @@ pub fn main()
   dbus.own("org.example.Notes")
   dbus.own("org.example.Taken")
   dbus.serve("/org/example/Notes", {name = "org.example.Notes", methods = [
-      {name = "Mix", takes = [("x", "i"), ("y", "s")], gives = [("sum", "i"), ("text", "s")], handle = mix},
-      {name = "Fail", takes = [], gives = [], handle = fail},
-      {name = "Count", takes = [], gives = [("n", "i")], handle = tick},
-      {name = "Relay", takes = [], gives = [("answer", "s")], handle = relay},
-      {name = "Status", takes = [], gives = [], handle = status}],
+    {name = "Mix", takes = [("x", "i"), ("y", "s")], gives = [("sum", "i"), ("text", "s")], handle = mix},
+    {name = "Fail", takes = [], gives = [], handle = fail},
+    {name = "Count", takes = [], gives = [("n", "i")], handle = tick},
+    {name = "Relay", takes = [], gives = [("answer", "s")], handle = relay},
+    {name = "Status", takes = [], gives = [], handle = status}],
     properties = [{name = "Version", value = dbus.Str("1")}],
     signals = [{name = "Changed", args = [("value", "i")]}]})
   -- The second set changes nothing: the value is the one held already.
   dbus.set_property("/org/example/Notes", "org.example.Notes", "Version", dbus.Str("2"))
   dbus.set_property("/org/example/Notes", "org.example.Notes", "Version", dbus.Str("2"))
   dbus.emit("/org/example/Notes", "org.example.Notes", "Changed", [dbus.Int32(5)])
-  -- A bar keeps the headless run alive for the inspector; its text is not part of the log.
-  shell.bar({output = "HEADLESS-1", anchor = Top, height = 30px}, Column {Text {id = "bar", text = "bar"}})
+  -- On the system bus the object has no name: other programs call it by the unique name of the shell (#297).
+  dbus.serve_on(dbus.System, "/org/example/Sys", {name = "org.example.Sys", methods = [], properties = [], signals = []},
+    [{name = "Wait", takes = [], gives = [("answer", "s")], handle = wait_later},
+      {name = "Twice", takes = [], gives = [("answer", "s")], handle = twice},
+      {name = "Hold", takes = [], gives = [("answer", "s")], handle = hold_answer}])
+  -- A bar keeps the headless run alive for the inspector; its text is not part of the log. The click on `release` answers `Hold`.
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 80px}, Column {
+    Text { id = "bar", text = "bar" },
+    Box { id = "release", width = 200px, height = 40px, paint = [Fill(#334155ff)],
+      on_click = fn() held(Ok([dbus.Str("released")])) end,
+      Text { id = "release_label", text = "release" } },
+  })
 end

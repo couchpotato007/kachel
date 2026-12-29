@@ -31,9 +31,7 @@ use super::serve::Call as Incoming;
 use super::state::{BusState, Step, OPEN_CALLS};
 use super::value::{self, Value};
 use super::watch::{Update, Watch};
-use super::{
-    Backend, Outcome, Reply, Request, DISCONNECTED, INCONSISTENT_MESSAGE, INVALID_ARGS, LIMITS_EXCEEDED, UNKNOWN_OBJECT,
-};
+use super::{Backend, Outcome, Reply, Request, DISCONNECTED, INCONSISTENT_MESSAGE, INVALID_ARGS, LIMITS_EXCEEDED};
 
 const BUS: &str = "org.freedesktop.DBus";
 const BUS_PATH: &str = "/org/freedesktop/DBus";
@@ -48,8 +46,10 @@ pub enum News {
         bus: u64,
         message: String,
     },
-    /// A method call of another program, under its token: the loop answers it with `Backend::reply` (#265, part B).
+    /// A method call of another program, under its token of the bus `bus` (0 session, 1 system): the loop answers it with
+    /// `Backend::reply` (#265, part B; #297).
     Called {
+        bus: u64,
         token: u64,
         call: Incoming,
     },
@@ -96,6 +96,7 @@ impl RealBus {
     pub fn new(news: Sender<News>) -> RealBus {
         let generation = GENERATIONS.fetch_add(1, Ordering::Relaxed) + 1;
         push_quiet(0, Command::Attach { generation, news: news.clone() });
+        push_quiet(1, Command::Attach { generation, news: news.clone() });
         RealBus { news, buses: BTreeMap::new(), generation }
     }
 }
@@ -131,18 +132,24 @@ impl Backend for RealBus {
         Vec::new()
     }
 
-    fn reply(&mut self, token: u64, reply: Reply) {
-        push(0, Command::Reply { generation: self.generation, token, reply });
+    fn reply(&mut self, bus: u64, token: u64, reply: Reply) {
+        push(usize::from(bus != 0), Command::Reply { generation: self.generation, token, reply });
     }
 
-    fn emit(&mut self, path: &str, interface: &str, name: &str, args: &[Value]) {
+    fn emit(&mut self, bus: u64, path: &str, interface: &str, name: &str, args: &[Value]) {
         let command = Command::Emit {
             path: path.to_string(),
             interface: interface.to_string(),
             name: name.to_string(),
             args: args.to_vec(),
         };
-        push_quiet(0, command);
+        push_quiet(usize::from(bus != 0), command);
+    }
+
+    fn serve_on(&mut self, bus: u64) {
+        if bus != 0 {
+            push(1, Command::Connect { news: self.news.clone() });
+        }
     }
 
     fn owns_name(&self, name: &str) -> bool {
@@ -151,6 +158,7 @@ impl Backend for RealBus {
 
     fn ready(&mut self) -> Vec<(u64, Update)> {
         push_quiet(0, Command::Ready(self.generation));
+        push_quiet(1, Command::Ready(self.generation));
         Vec::new()
     }
 
@@ -170,6 +178,7 @@ impl Drop for RealBus {
         }
         // The calls that this generation has no answer for are held again by the thread, for the next one.
         push_quiet(0, Command::Detach(self.generation));
+        push_quiet(1, Command::Detach(self.generation));
     }
 }
 
@@ -198,6 +207,10 @@ enum Command {
     Ready(u64),
     /// The generation ends (a hot reload, or the end of the run).
     Detach(u64),
+    /// The connection of the bus is made for its served objects (`serve_on`, #297); a failure is news (W0021).
+    Connect {
+        news: Sender<News>,
+    },
     /// The shell asks for a name (`own`); the news of the generation that asked go with it.
     Own {
         name: String,
@@ -292,7 +305,7 @@ struct Link {
 struct Serve {
     bus: usize,
     follow: Follow,
-    /// The calls and names of the shell, with the generations that they belong to (session bus only).
+    /// The calls and names of the shell, with the generations that they belong to (one state per bus thread, #297).
     state: BusState,
     /// The calls that have no answer yet, by token, with the message to answer and the call as the loop gets it.
     messages: BTreeMap<u64, (Message, Incoming)>,
@@ -450,6 +463,11 @@ impl Serve {
                 self.state.detach(generation);
                 self.generations.remove(&generation);
             }
+            Command::Connect { news } => {
+                if let Err(message) = self.ensure().await {
+                    let _ = news.send(News::Unreachable { bus: self.bus as u64, message });
+                }
+            }
             Command::Own { name, news } => {
                 // Requested at once when there is a connection; else when the connection is made (`ensure`).
                 let steps = self.state.own(&name);
@@ -526,21 +544,12 @@ impl Serve {
         }
     }
 
-    /// A method call of another program. On the system bus, or with a body that cannot be read, it is answered here; on
-    /// the session bus it gets a token and goes to the loop when a generation is ready for it (`state.rs`). A call with
-    /// `NoReplyExpected` gets no answer.
+    /// A method call of another program. A body that cannot be read is answered here; any other call gets a token of its
+    /// bus and goes to the loop when a generation is ready for it (`state.rs`). A call with `NoReplyExpected` gets no
+    /// answer.
     fn incoming(&mut self, message: &Message) {
         let header = message.header();
         let no_reply = header.primary().flags().contains(zbus::message::Flags::NO_REPLY_EXPECTED);
-        if self.bus != 0 {
-            if !no_reply {
-                self.reply_on_link(
-                    message.clone(),
-                    Reply::error(UNKNOWN_OBJECT, "the shell serves the session bus only"),
-                );
-            }
-            return;
-        }
         let values = match values_of(message) {
             Ok(values) => values,
             Err(why) => {
@@ -693,7 +702,7 @@ impl Serve {
                 Step::Give { token, generation } => {
                     let call = self.messages.get(&token).map(|(_, call)| call.clone());
                     if let (Some(call), Some(news)) = (call, self.generations.get(&generation)) {
-                        let _ = news.send(News::Called { token, call });
+                        let _ = news.send(News::Called { bus: self.bus as u64, token, call });
                     }
                 }
                 Step::Request(name) => self.request_name(name),

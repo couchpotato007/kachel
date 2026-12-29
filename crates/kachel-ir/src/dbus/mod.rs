@@ -113,12 +113,15 @@ pub trait Backend {
     fn own(&mut self, _name: &str) -> Vec<(u64, Update)> {
         Vec::new()
     }
-    /// Sends the answer `reply` to the call `token` that the backend passed on as `Action::DbusCalled` (#265). Each
-    /// token is answered once.
-    fn reply(&mut self, _token: u64, _reply: Reply) {}
-    /// Sends the signal `name` of the served object `path` and `interface` with `args`, for `emit` and for the
-    /// `PropertiesChanged` of `set_property` (#265).
-    fn emit(&mut self, _path: &str, _interface: &str, _name: &str, _args: &[Value]) {}
+    /// Sends the answer `reply` to the call `token` of the bus `bus` (0 session, 1 system) that the backend passed on as
+    /// `Action::DbusCalled` (#265). Each token is answered once; a token means something only with its bus (#297).
+    fn reply(&mut self, _bus: u64, _token: u64, _reply: Reply) {}
+    /// Sends the signal `name` of the served object `path` and `interface` with `args` on the bus `bus`, for `emit` and
+    /// for the `PropertiesChanged` of `set_property` (#265, #297).
+    fn emit(&mut self, _bus: u64, _path: &str, _interface: &str, _name: &str, _args: &[Value]) {}
+    /// Makes the connection of the bus `bus` for the objects it serves, so that its calls arrive (#297). Only the system
+    /// bus needs it here: the session bus connects with its names, as before.
+    fn serve_on(&mut self, _bus: u64) {}
     /// Whether the shell owns the well-known name `name` now (#265): a call of another program to a name it does not
     /// own is answered `ServiceUnknown` by the fake.
     fn owns_name(&self, _name: &str) -> bool {
@@ -206,14 +209,19 @@ impl Calls {
         self.backend.own(name)
     }
 
-    /// Sends the answer of the call `token` (see `Backend::reply`).
-    pub fn reply(&mut self, token: u64, reply: Reply) {
-        self.backend.reply(token, reply);
+    /// Sends the answer of the call `token` of the bus `bus` (see `Backend::reply`).
+    pub fn reply(&mut self, bus: u64, token: u64, reply: Reply) {
+        self.backend.reply(bus, token, reply);
     }
 
-    /// Sends a signal of a served object (see `Backend::emit`).
-    pub fn emit(&mut self, path: &str, interface: &str, name: &str, args: &[Value]) {
-        self.backend.emit(path, interface, name, args);
+    /// Sends a signal of a served object of the bus `bus` (see `Backend::emit`).
+    pub fn emit(&mut self, bus: u64, path: &str, interface: &str, name: &str, args: &[Value]) {
+        self.backend.emit(bus, path, interface, name, args);
+    }
+
+    /// Makes the connection of the bus `bus` for its served objects (see `Backend::serve_on`).
+    pub fn serve_on(&mut self, bus: u64) {
+        self.backend.serve_on(bus);
     }
 
     /// Whether the shell owns the name `name` now (see `Backend::owns_name`).
