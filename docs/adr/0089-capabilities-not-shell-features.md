@@ -1,7 +1,8 @@
 # 0089: Kachel ships capabilities, not finished shell features
 
 Date: 2026-12-24 · Status: accepted (decided by the user in the M10 grilling session). Amended on 2026-12-26 by
-the user in the M13 grilling session ("Amended for M13"): point 1 was too strict.
+the user in the M13 grilling session ("Amended for M13"): point 1 was too strict. Amended on 2026-12-29 by the user in the M15 grilling
+session ("Amended for M15").
 
 ## Context
 M10 was planned as "Theming": palettes from the wallpaper as a reactive source, and theme templates. The first draft had a theme
@@ -24,6 +25,16 @@ no longer a reason to leave it out. The line is now:
   them.
 
 Points 2 to 4 stay as they are.
+
+## Amended for M15
+- **A service that a program can write over `kachel/dbus` starts as a package of the example.** NetworkManager, BlueZ, UPower and the power profiles are
+  packages in `examples/bar`, not `kachel/network`, `kachel/bluetooth` and `kachel/power`. A package moves into Kachel when a second shell
+  would have to copy it. Notifications, media and the tray stay built in.
+- **What the services need and the language cannot do becomes a general capability** (point 2): ADR 0116, 0117 and 0118.
+- **No plugin system.** A shell is code; a foreign widget is a package that is imported, and a hot reload brings it in. The registry of entry
+  kinds that SPEC 12 planned is dropped.
+- **No settings system.** The planned TOML file with a second file of overrides is dropped. A program keeps a `serde` record as JSON with
+  `std/fs`; `examples/bar` shows it with a window.
 
 ## Consequences
 - The theme service became package state (ADR 0090), the remembered choice became `std/fs` (ADR 0093).

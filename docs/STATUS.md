@@ -285,7 +285,7 @@ under 100 ms) is missed. Fixed: at most 1000 open calls per bus, the icon answer
 in an argument name; the fake bus answers `Get` and `GetAll` from the declared properties. Known gaps, for later tickets: a plain click
 on the progress line of the media card does not seek, a menu of more than 18 rows does not follow the keys, `dbus.on_signal` has no end,
 50 new icon names take 6 to 7 ms in a test build (goal 5 ms).
-M13 is built, reviewed and measured; the user's acceptance on niri is open. Next: M14, see below.
+M13 is built, reviewed, measured and accepted by the user (2026-12-29).
 
 ## M14 specified
 M14 "Launcher and audio" was settled with the user in a grilling session (2026-12-27), spec issue #279. Decisions: the start on the
@@ -361,7 +361,15 @@ mute), cycles of linked directories in `kachel/apps`, W0028 when the clipboard c
 fuzzy search reads at most 1000 characters of a text, dead audio listeners go, launcher actions with the same title. One headless run showed the
 whole bar with the fakes of all services (by hand, not a test). Known gaps: a copy in the moment of a reload can be missing (ADR 0115),
 callbacks of open calls are lost at a source reload, W0028 is printed again at each reload, clippy 1.100 reports about 60 places (not cleaned up).
-M14 is built, reviewed and measured; the user's acceptance of M13 and M14 on niri is open.
+M14 is built, reviewed, measured and accepted by the user (2026-12-29). Next: M15, see below.
+
+## M15 specified
+M15 "Complete shell" was settled with the user in a grilling session (2026-12-29), spec issue #296. Decisions: objects on the system bus, later
+answers and held descriptors in `kachel/dbus` (ADR 0116), `kachel lock` as a process of its own that only PAM opens (ADR 0117), `kachel/idle` (ADR
+0118). Network, Bluetooth, power, the control center and the settings window are Kachel code in `examples/bar`; the plugin system and the
+TOML settings are dropped (ADR 0089, "Amended for M15"). Everything automatic (idle stages, lock before a suspend) is off by default. The "Details"
+of ADR 0116 to 0118 are proposed by Claude, for review. Integration branch `m15-complete-shell`, strictly one ticket after another. The
+tickets are not made yet. The validation shell (SPEC 14) comes after M15.
 
 ## M1 and M2 done
 M2 "First bar" (spec issue #16, tickets #17–#32) is done and merged into `main` (PR #33, integration branch `m2-first-bar`;
