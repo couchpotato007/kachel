@@ -64,6 +64,8 @@ pub struct PanelDesc {
     pub margin: f32,
     pub keyboard: Keyboard,
     pub exclusive_zone: f32,
+    /// The pointer passes the panel to what is below it (ADR 0114): its surface takes no pointer input.
+    pub click_through: bool,
     pub width: Option<f32>,
     pub height: Option<f32>,
 }

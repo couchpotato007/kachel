@@ -531,6 +531,7 @@ fn surface_kind(map: &mut Map<String, Json>, surface: &Shown, all: &[Shown]) {
             if let Some(panel) = &surface.desc.panel {
                 map.insert("keyboard".into(), json!(keyboard_name(panel.keyboard)));
                 map.insert("exclusive_zone".into(), json!(panel.exclusive_zone));
+                map.insert("click_through".into(), json!(panel.click_through));
             }
         }
         SurfaceKind::Window { parent, .. } => {

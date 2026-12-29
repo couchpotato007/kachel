@@ -2235,3 +2235,71 @@ fn the_sample_bar_sets_the_volume_on_a_nested_niri() {
     assert!(set.success(), "wpctl set-volume 1.3 succeeds");
     wait_for_text(&socket, "sound-label", |text| text == "130%");
 }
+
+/// A program for the click-through test (ADR 0114): a panel over the whole output counts the clicks in its area, and a
+/// panel in its middle lets the pointer through (`click_through`), so a click there reaches the count.
+const CLICK_THROUGH_BAR: &str = r#"import "kachel/shell"
+
+component Bar({output})
+  state count = 0
+  Box { height = 1px,
+    Panel { id = "background", position = TopLeft, width = 1280px, height = 800px, keyboard = Never,
+      Box { id = "background-area", width = 1280px, height = 800px, paint = [Fill(#1e293bff)],
+        on_click = fn() count = count + 1 end,
+        Text { id = "count", text = "{count}" },
+      },
+    },
+    Panel { id = "over", position = Middle, width = 400px, height = 200px, keyboard = Never, click_through = true,
+      Box { id = "over-area", width = 400px, height = 200px, paint = [Fill(#f59e0bff)] },
+    },
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 1px}, Bar {output = o.name}) end)
+end
+"#;
+
+/// The text of the node `count` of the panel that has it, when a panel is open that shows it.
+fn count_text(socket: &Path) -> Option<String> {
+    let tree = try_surfaces(socket)?;
+    panels(&tree)
+        .iter()
+        .find_map(|name| find_id(&tree[name.as_str()], "count"))
+        .and_then(|node| node["props"]["text"].as_str().map(str::to_string))
+}
+
+/// A `click_through` panel lets the click in its middle reach the panel under it (ADR 0114, Part A): the count of the
+/// background goes up, where a panel without the prop would take the click. The centre of the output is the middle of
+/// the `Middle` panel.
+#[test]
+fn a_click_through_panel_lets_the_click_reach_the_background() {
+    if !tools_present() {
+        return;
+    }
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let base = test_dir("click-through");
+    let setup = NestedNiri::start(&base);
+    let output = the_output(&setup);
+    let app = base.join("app");
+    let source = base.join("source");
+    fs::create_dir_all(&app).expect("the directory of the app is created");
+    fs::create_dir_all(&source).expect("the directory of the program is created");
+    fs::write(source.join("main.kl"), CLICK_THROUGH_BAR).expect("the program is written");
+    let (socket, bar) = run_program(&setup, &app, &source, &output);
+    wait_for("the background to show the count 0", || count_text(&socket).as_deref() == Some("0"));
+
+    let mut pointer = VirtualPointer::connect(&setup.runtime_dir(), setup.var("WAYLAND_DISPLAY"));
+    pointer.move_to(OUTPUT_SIZE.0 / 2, OUTPUT_SIZE.1 / 2, OUTPUT_SIZE);
+    sleep(Duration::from_millis(300));
+    pointer.press();
+    pointer.release();
+    wait_for("the click in the middle of the click-through panel to reach the background", || {
+        count_text(&socket).as_deref() == Some("1")
+    });
+
+    drop(pointer);
+    drop(bar);
+    drop(setup);
+    remove_test_dir(&base);
+}

@@ -420,11 +420,12 @@ static POPUP_PROPS: [PropSpec; 42] = [
 /// distance to the output edge, not the spacing family. Its children are its content. A panel is open while it is
 /// rendered,
 /// on the output of the surface that holds it.
-static PANEL_PROPS: [PropSpec; 43] = [
+static PANEL_PROPS: [PropSpec; 44] = [
     PropSpec { name: "position", ty: PropTy::Enum("Position"), fill: PropFill::Variant("TopCenter") },
     PropSpec { name: "margin", ty: PropTy::Length, fill: PropFill::Pixels(0.0) },
     PropSpec { name: "keyboard", ty: PropTy::Enum("Keyboard"), fill: PropFill::Variant("OnDemand") },
     PropSpec { name: "exclusive_zone", ty: PropTy::Length, fill: PropFill::Pixels(0.0) },
+    PropSpec { name: "click_through", ty: PropTy::Bool, fill: PropFill::Optional },
     PropSpec { name: "on_dismiss", ty: PropTy::Handler, fill: PropFill::Optional },
     PropSpec { name: "on_hover", ty: PropTy::HoverHandler, fill: PropFill::Optional },
     PropSpec { name: "on_drag", ty: PropTy::DragHandler, fill: PropFill::Optional },

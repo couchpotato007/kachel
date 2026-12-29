@@ -1399,7 +1399,7 @@ pub(crate) struct Pointer {
 /// so the last match is the topmost one (ADR 0031). The handler is the program's: the caller takes it from the facts of
 /// the node (#142).
 pub(crate) fn hit(node: &Node, path: &str, x: f32, y: f32, found: &mut Option<String>) {
-    if node.exiting || is_popup_below_root(node, path) {
+    if node.exiting || is_popup_below_root(node, path) || is_click_through_root(node, path) {
         return;
     }
     if node.data.handlers.click && contains(node.painted, x, y) {
@@ -1452,9 +1452,15 @@ pub(crate) fn is_popup_below_root(node: &Node, path: &str) -> bool {
     path != "0" && node.data.kind.is_own_surface()
 }
 
+/// Whether `node` is the root of a `Panel` with `click_through` (ADR 0114): its surface takes no pointer input, so no node
+/// of it is hit, and a point of the panel is a point of what lies below it.
+pub(crate) fn is_click_through_root(node: &Node, path: &str) -> bool {
+    path == "0" && matches!(node.data.kind, Kind::Panel { click_through: true, .. })
+}
+
 /// The topmost node at (x, y), of any kind, as its index path: the last one in paint order (pre-order), as `hit` walks.
 pub(crate) fn topmost(node: &Node, path: &str, x: f32, y: f32, found: &mut Option<String>) {
-    if node.exiting || is_popup_below_root(node, path) {
+    if node.exiting || is_popup_below_root(node, path) || is_click_through_root(node, path) {
         return;
     }
     if contains(node.painted, x, y) {

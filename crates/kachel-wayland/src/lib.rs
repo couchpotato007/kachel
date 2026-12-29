@@ -60,6 +60,8 @@ struct Layout {
     size: (u32, u32),
     exclusive_zone: i32,
     keyboard: KeyboardInteractivity,
+    /// Whether the surface takes no pointer input: an empty input region (ADR 0114).
+    click_through: bool,
 }
 
 /// The layout of a surface from its desc: a bar is the full width of its output, at the height of the bar, with its space
@@ -74,6 +76,7 @@ fn layout_of(desc: &SurfaceDesc) -> Layout {
             size: (0, 0),
             exclusive_zone: -1,
             keyboard: KeyboardInteractivity::None,
+            click_through: false,
         },
         None => {
             let edge = if desc.anchor == Anchor::Top { EdgeAnchor::TOP } else { EdgeAnchor::BOTTOM };
@@ -83,6 +86,7 @@ fn layout_of(desc: &SurfaceDesc) -> Layout {
                 size: (0, desc.height.round().max(0.0) as u32),
                 exclusive_zone: desc.height.round() as i32,
                 keyboard: KeyboardInteractivity::None,
+                click_through: false,
             }
         }
         Some(panel) => {
@@ -99,6 +103,7 @@ fn layout_of(desc: &SurfaceDesc) -> Layout {
                     Keyboard::OnDemand => KeyboardInteractivity::OnDemand,
                     Keyboard::Exclusive => KeyboardInteractivity::Exclusive,
                 },
+                click_through: panel.click_through,
             }
         }
     }
@@ -128,14 +133,23 @@ fn panel_anchor(position: Position) -> EdgeAnchor {
     }
 }
 
-/// Sets the layer-shell requests of `layout` on `layer`; the caller commits.
-fn apply(layer: &LayerSurface, layout: &Layout) {
+/// Sets the layer-shell requests of `layout` on `layer`; the caller commits. A click-through surface gets an empty input
+/// region, so that the pointer passes it (ADR 0114); any other gets the whole surface. If the region cannot be made, the
+/// input region stays as it is.
+fn apply(layer: &LayerSurface, compositor: &CompositorState, layout: &Layout) {
     let (top, right, bottom, left) = layout.margin;
     layer.set_anchor(layout.anchor);
     layer.set_margin(top, right, bottom, left);
     layer.set_size(layout.size.0, layout.size.1);
     layer.set_exclusive_zone(layout.exclusive_zone);
     layer.set_keyboard_interactivity(layout.keyboard);
+    if layout.click_through {
+        if let Ok(region) = Region::new(compositor) {
+            layer.wl_surface().set_input_region(Some(region.wl_region()));
+        }
+    } else {
+        layer.wl_surface().set_input_region(None);
+    }
 }
 
 /// The longest that a popup that grabs waits for the keyboard focus of its parent: niri gives it within about 10 ms.
@@ -358,7 +372,7 @@ impl SurfaceBackend for WaylandBackend {
             (Layer::Top, NAMESPACE)
         };
         let layer = client.app.layer_shell.create_layer_surface(&qh, surface, layer, Some(namespace), Some(&output));
-        apply(&layer, &layout_of(desc));
+        apply(&layer, &client.app.compositor, &layout_of(desc));
         // The first commit has no buffer: the compositor answers with the configure that allows the first frame.
         layer.commit();
         client.next += 1;
@@ -404,7 +418,7 @@ impl SurfaceBackend for WaylandBackend {
             return false;
         };
         let layout = layout_of(desc);
-        apply(layer, &layout);
+        apply(layer, &client.app.compositor, &layout);
         layer.commit();
         // After the commit, so that it is sent with the next frame, as above.
         layer.wl_surface().set_buffer_scale(buffer_scale(desc.scale));

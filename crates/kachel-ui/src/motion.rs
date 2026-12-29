@@ -3529,6 +3529,7 @@ mod advance_tests {
                 margin: 0.0,
                 keyboard: Keyboard::Never,
                 exclusive_zone: 0.0,
+                click_through: false,
             };
             let panel = element("0/1", kind, look(Vec::new(), motions, Vec::new()), c, Vec::new(), Vec::new());
             let bar_child = element("0/0", Kind::Box, Look::default(), style::NONE, Vec::new(), Vec::new());

@@ -22,3 +22,11 @@ toggle_click: inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/15
 toggle_open: inspect --socket {socket} --json tree
 toggle_close: inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/15/0
 toggle_closed: inspect --socket {socket} --json tree
+# The click-through panel (ADR 0114): a click on its box reaches nothing; the toggle in the top line (the last Text of the
+# `tap` row, path 0/0/16/2 after the dismissed panels) makes the panel take clicks, and then the same click counts.
+through_click: inspect --socket {socket} click surface=panel-20 x=10 y=10
+through_tree: inspect --socket {socket} --json tree
+through_toggle: inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/16/2
+through_off_tree: inspect --socket {socket} --json tree
+through_again: inspect --socket {socket} click surface=panel-20 x=10 y=10
+through_done: inspect --socket {socket} --json tree
