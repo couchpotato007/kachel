@@ -4547,6 +4547,7 @@ fn native_compiled(native: Native, session: bool) -> bool {
             | Native::Array(_)
             | Native::Map(_)
             | Native::Re(_)
+            | Native::Fuzzy(_)
             | Native::Json(_)
             | Native::Time(_)
     )

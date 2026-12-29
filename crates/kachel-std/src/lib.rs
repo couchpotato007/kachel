@@ -16,6 +16,7 @@ pub enum Native {
     Map(MapOp),
     Json(JsonOp),
     Re(ReOp),
+    Fuzzy(FuzzyOp),
     Time(TimeOp),
     Proc(ProcOp),
     Fs(FsOp),
@@ -259,6 +260,14 @@ pub enum ReOp {
     Split,
 }
 
+/// The operations of `std/fuzzy` (#284, ADR 0112). `rank` is the matching and ranking of `search`, which is Kachel code.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum FuzzyOp {
+    /// `rank(query: string, texts: [[string]]): [(int, int, [[int]])]`: the entries that match, as (index, score,
+    /// positions per text), best score first.
+    Rank,
+}
+
 /// The operations of `std/json` (M2 ticket #22). `decode` is never run as a function: the checker records the
 /// type of each call, and the call is lowered to a decoding that knows that type (ADR 0020).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -472,6 +481,7 @@ pub const PACKAGES: &[StdPackage] = &[
     StdPackage { path: "std/result", files: &[("result.kl", include_str!("../std/result/result.kl"))] },
     StdPackage { path: "std/json", files: &[("json.kl", include_str!("../std/json/json.kl"))] },
     StdPackage { path: "std/re", files: &[("re.kl", include_str!("../std/re/re.kl"))] },
+    StdPackage { path: "std/fuzzy", files: &[("fuzzy.kl", include_str!("../std/fuzzy/fuzzy.kl"))] },
     StdPackage { path: "std/time", files: &[("time.kl", include_str!("../std/time/time.kl"))] },
     StdPackage { path: "std/proc", files: &[("proc.kl", include_str!("../std/proc/proc.kl"))] },
     StdPackage { path: "std/fs", files: &[("fs.kl", include_str!("../std/fs/fs.kl"))] },
@@ -1026,6 +1036,14 @@ pub const INTRINSICS: &[Intrinsic] = &[
         native: Native::Re(ReOp::Split),
         public: true,
         doc: "The parts of `s` between the matches.",
+    },
+    Intrinsic {
+        package: "std/fuzzy",
+        name: "rank",
+        signature: "fn(string, [[string]]) -> [(int, int, [[int]])]",
+        native: Native::Fuzzy(FuzzyOp::Rank),
+        public: false,
+        doc: "The entries of `texts` that match `query`, as (index, score, positions per text), best first; used by `search`.",
     },
     Intrinsic {
         package: "std/math",

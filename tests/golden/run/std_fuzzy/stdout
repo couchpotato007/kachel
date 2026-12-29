@@ -1,0 +1,20 @@
+apps fm: File Manager 50 [[0, 5]]
+apps fm: Confirm 28 [[3, 6]]
+case and whole text: fire 112 [[0, 1, 2, 3]]
+case and whole text: FIRE it 104 [[0, 1, 2, 3]]
+accent uber: Über [[0, 1, 2, 3]]
+sharp s: Straße [[0, 1, 2, 3, 4, 5]]
+sharp s query: strasse [[0, 1, 2, 3, 4, 5, 6]]
+ring and umlaut: Ångström [[0, 1, 2, 3, 4, 5, 6, 7]]
+scalars: 😀 file [[2, 3, 4, 5]]
+scalars x: é x [[2]]
+texts clock time: Clock 214 [[0, 1, 2, 3, 4], [10, 11, 12, 13]]
+texts time: Timer 104 [[0, 1, 2, 3], []]
+texts time: Clock 78 [[], [10, 11, 12, 13]]
+equal scores: first
+equal scores: second
+empty query: Terminal 0 [[]]
+empty query: File Manager 0 [[]]
+empty query: Confirm 0 [[]]
+empty query: fire 0 [[]]
+no match: 0

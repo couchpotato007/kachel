@@ -11,6 +11,8 @@ out.json #panel children[2].props.text = "item 4"
 out.json #panel children[3].props.text = "item 5"
 # The "+" text binds on_click.
 out.json #panel children[4].props.on_click = true
+# The search over the derived `matches` (state `count` is 4, so `even` is true and the query is "ev") finds one entry.
+out.json #found props.text = "found 1"
 # The package `theme` is set on the command line: `dark` is false, so its derived `name` is "light"; the root package's
 # `level` is 3.
 out.json #theme props.text = "light 3"

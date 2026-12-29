@@ -31,3 +31,60 @@ in, and what is a matter of taste is program code. The user asked where that lin
 ## Alternatives
 - **A finished launcher service with providers:** less code for the user, but a framework that decides what a launcher is.
 - **All of it in Kachel:** the parser would be possible, the search on each key press over all programs too slow on the interpreter.
+
+## Built (#284)
+`std/fuzzy` is built: `search(list, query, texts)` is Kachel code over the native `rank` (`crates/kachel-rt/src/fuzzy.rs`, the
+matching and the ranking without runtime types; `natives/fuzzy.rs` converts; `crates/kachel-std/std/fuzzy/fuzzy.kl`). Its guide is
+`kachel doc guide fuzzy` (`docs/guides/fuzzy.md`); the reference line is in `docs/LANGUAGE.md`.
+
+### Rules of the match (Decided, proposed by Claude, for review)
+1. Folding of query and texts, the same for both: NFKD, marks dropped, lowercase, again without marks, then `ß` → `ss`, `æ` → `ae`,
+   `œ` → `oe`, `ø` → `o`, `ł` → `l`, `đ` → `d`, `ı` → `i`. A character may give several folded characters, each with the scalar index
+   of its original. Only the first folded character of an original can start a word, and a mark does not make the next letter start one.
+   ASCII texts take a fast path.
+2. The query is split at white space. Every word must match one of the texts of an entry; each word takes the text where it scores best
+   (the first on a tie). The entry's score is the sum of its words.
+3. A word matches when its characters occur in order. The best alignment counts (dynamic programming; a tie keeps the earliest positions):
+   16 per character; the start of a word gives 8, doubled to 16 for the first character of the word; a character right after the previous
+   one gives 8; a character takes the larger of the two; a gap costs 3 for its first skipped character and 1 for each further one, between
+   matches only; 8 when the word is the whole text.
+4. A text other than the first gives the word 3/4 of its score (integer division). A matching word scores at least 1.
+5. Equal alignments keep the earliest positions; two words may mark the same characters, and their positions are merged.
+Sorting: best score first, equal scores in the order of the list (stable). An empty query, or only white space, gives every entry score 0
+and empty positions. No new diagnostic code.
+
+### Tests
+- Unit tests in `fuzzy.rs` (22): a mark inside a word; left-out letters; case; accents both ways; `strasse`/`Straße`; word start beats the middle (`fm` prefers
+  `File Manager` to `Confirm`); camelCase; the best alignment and not the first one; a run beats scattered characters; several words in
+  different texts; two words in one text; a word that matches nowhere; the 3/4 rule (64 and 48); the whole-text bonus (112); positions
+  after an emoji and an accent; empty and white-space query; query longer than the text; empty texts, no texts, empty list; stable order;
+  10,000 characters without overflow.
+- Golden `tests/golden/run/std_fuzzy` (strings, records with several texts, accents, positions, the empty query, equal scores, no match;
+  on both backends, with the leak check). The expectation in a UI case: `tests/golden/render/state` has `derived matches = fuzzy.search(...)`
+  that follows the state `count` (`#found props.text = "found 1"`). `doc/list`, `doc/list_format`, `doc/guides`, `doc/guides_format` and the
+  two `unknown_guide` cases list the new package and guide. `crates/kachel-cli/tests/leak_check.rs` has a fuzzy run on both backends.
+
+### Measured (#284)
+Release build (`cargo build --release -p kachel-cli`), 2 cores, 4 GB container. The program `measured-284/prog/template.kl` makes 1,000
+entries (names of 10 to 25 characters, comments of 30 to 60, some with accents) and runs 50 searches in one process, timed in milliseconds
+inside the program. 60 processes per query and backend; each sample is the time of one search (a batch of 50, divided by 50). `measure.sh`
+and `summarize.py` give `measured-284/results.md`.
+
+| query | backend | median per search | p95 per search | matches |
+|---|---|---|---|---|
+| `f` | JIT | 1.84 ms | 2.06 ms | 1000 |
+| `fire` | JIT | 1.88 ms | 2.30 ms | 650 |
+| `text ed` | JIT | 1.26 ms | 1.50 ms | 150 |
+| `zzz` | JIT | 1.00 ms | 1.20 ms | 0 |
+| `f` | interpreter | 6.85 ms | 8.44 ms | 1000 |
+| `fire` | interpreter | 5.52 ms | 6.74 ms | 650 |
+| `text ed` | interpreter | 2.80 ms | 3.50 ms | 150 |
+| `zzz` | interpreter | 1.88 ms | 2.24 ms | 0 |
+
+The goal (under 2 ms on the JIT) is met by the median of every query; the p95 of `f` (2.06 ms) and `fire` (2.30 ms) is over it.
+
+An ASCII text is folded only when it has the characters of the word in order (`may_match`), and the buffers of the matches are used
+again. Before that, `fire` took 2.24 ms (p95 2.84 ms); the other queries did not get faster beyond the noise of the measurement. In a Rust
+timing before that change (`measured-284/native.txt`) the native `rank` was 1.17 ms of the 2.24 ms. The rest is the Kachel side: the texts
+of each entry, the conversion of the arrays and the records of the result, estimated as the difference. Caching the folded texts of a list
+between searches is not done.
