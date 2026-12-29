@@ -236,3 +236,26 @@ With both fixes 4 KB per reload stay allocated (before: 240 KB), all of it these
 0.14 MB per reload (126 MB after 10 reloads, 138 after 60, 159 after 200): that is fragmentation in the allocator, not memory that is
 held. With one arena (`MALLOC_ARENA_MAX=1`) it is 119 MB after 10 reloads and 128 MB after 100. The setting is not taken over: its
 cost for the frames is not measured (open for the review of M14, #294).
+
+## Measured in #294
+The end of M14 (d162478d) against the end of M13 (ecdf6004), release builds, the same server without a GPU (lavapipe), with nothing else
+running. The bar of M14 does not run on the M13 binary, so there are three rows: M13 with its own bar, M14 with the bar of M13 (the
+language and the runtime alone), and M14 with its own bar (with the launcher, sound, OSD, brightness and clipboard). Medians with
+ranges; raw data and scripts in `.agent-notes/measured-294/`.
+
+| | M13, own bar | M14, bar of M13 | M14, own bar |
+|---|---|---|---|
+| first frame, nested niri, 10 runs, ms | 1361 (1235 to 1577) | 441 (412 to 564) | 511 (485 to 859) |
+| reload of a bar line to the first frame, headless, 10 reloads, ms | 179 (173 to 189) | 97 (93 to 113) | 148 (133 to 164) |
+| reload of a theme line to the first frame, ms | 183 (177 to 199) | 120 (105 to 142) | 140 (135 to 152) |
+| reload of a bar line to the compiled code, ms | – | 187 (179 to 209) | 279 (244 to 305) |
+| VmRSS at rest, 3 runs, MB | 140 (139 to 143) | 142 (141 to 146) | 160 (159 to 162) |
+| RssAnon at rest, MB | 94 (93 to 94) | 95 (95 to 95) | 112 (112 to 112) |
+| CPU in 30 s at rest, ms | 20 (0 to 50) | 40 (0 to 50) | 40 (0 to 50) |
+
+The three shells rested side by side for the memory and the CPU; the times were measured one at a time. The stripped binary grows from
+40.7 MB to 42.4 MB.
+
+The start is 2.7 times as fast although the bar does more. The goal of a reload under 100 ms is not met by the bar of M14 (140 to 148 ms);
+it grew with the bar: the same binary needs 97 to 120 ms for the bar of M13. The 18 MB more at rest also come with the new bar, not with
+the runtime; which part of the bar needs them was not looked at.
