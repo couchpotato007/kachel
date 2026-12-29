@@ -178,6 +178,10 @@ pub(crate) enum Action {
     /// carries no value (#288): the handler reads `audio.latest()`, so an older listing that waits in the channel cannot
     /// bring an old value back.
     Audio,
+    /// A scripted event of the fake brightness happens (`events` of its file, ADR 0114): the listing it leaves is written.
+    BrightnessFake { event: crate::brightness::FakeEvent },
+    /// The kernel's socket of `kachel/brightness` has something to read (a backlight event, ADR 0114). It is not a timer.
+    Brightness,
     /// An event of the niri service: a scripted one of the fake, or one that an action makes niri report (ADR 0027), or
     /// one read from the niri socket (ADR 0029).
     Niri(niri_ipc::Event),
@@ -261,6 +265,8 @@ pub(crate) struct Sched {
     pub(crate) apps: crate::apps::thread::Apps,
     /// The service of `kachel/audio` (ADR 0113, #287): its backend, and the cells that show the listing.
     pub(crate) audio: crate::audio::Service,
+    /// The service of `kachel/brightness` (ADR 0114, #291): its backend, the open sets, and the cells that show the listing.
+    pub(crate) brightness: crate::brightness::Service,
     /// The virtual time of a fake clock, in ms; it is the start until the clock moves.
     now: i64,
     /// When the scheduler was made: the origin of `frame_time_ms` on a real clock (ADR 0032).
@@ -480,6 +486,7 @@ impl Sched {
                 )
             },
             audio: crate::audio::Service::new(audio_listings, crate::icons::headless()),
+            brightness: crate::brightness::Service::new(),
             dbus_ready: false,
             dbus_held: VecDeque::new(),
             reply,
@@ -511,6 +518,28 @@ impl Sched {
         let delay = event.after_ms;
         let id = self.schedule(delay, Action::AudioFake { event });
         self.scripted_due.insert(id, due);
+    }
+
+    /// Schedules an event of the fake brightness's script, and remembers its due time (see `scripted_due`).
+    pub(crate) fn schedule_brightness(&mut self, event: crate::brightness::FakeEvent) {
+        let due = self.now_ms().saturating_add(event.after_ms.max(0));
+        let delay = event.after_ms;
+        let id = self.schedule(delay, Action::BrightnessFake { event });
+        self.scripted_due.insert(id, due);
+    }
+
+    /// Starts `kachel/brightness` at its first use (ADR 0114): the displays are read, and the kernel's socket is watched by the
+    /// loop. Its readable events queue `Action::Brightness`, which reads the socket. Nothing is started again.
+    pub(crate) fn brightness_start(&mut self) {
+        let Some(fd) = self.brightness.ensure_started() else {
+            return;
+        };
+        let queue = Rc::clone(&self.queue);
+        let source = calloop::generic::Generic::new(fd, calloop::Interest::READ, calloop::Mode::Level);
+        let _ = self.handle.insert_source(source, move |_, _, _| {
+            queue.borrow_mut().push_back((None, Action::Brightness));
+            Ok(calloop::PostAction::Continue)
+        });
     }
 
     /// Schedules a scripted event of the fake niri, and remembers its due time (see `scripted_due`).
@@ -837,6 +866,7 @@ impl Sched {
         self.covers.release(cells);
         self.apps.release(cells);
         self.audio.release(cells);
+        self.brightness.release(cells);
         for id in self.dbus_watches.release_cells(cells) {
             self.dbus.unwatch(id);
         }
@@ -963,6 +993,10 @@ pub struct ServiceFakes {
     pub audio: crate::audio::Backend,
     /// `--real audio`, or a run that connects to the real services: the thread starts at the first use of the package.
     pub real_audio: bool,
+    /// The backend of `kachel/brightness` (ADR 0114, #291): the fake of `--fake brightness=FILE`, or none.
+    pub brightness: crate::brightness::Backend,
+    /// `--real brightness`, or a run that connects to the real services: the displays are read at the first use of the package.
+    pub real_brightness: bool,
 }
 
 impl From<Option<FakeNiri>> for ServiceFakes {
@@ -1070,6 +1104,15 @@ impl<'a> Runtime<'a> {
             _ => Vec::new(),
         };
         sched.audio.set_backend(audio);
+        let mut brightness = fakes.brightness;
+        if matches!(brightness, crate::brightness::Backend::None) && fakes.real_brightness {
+            brightness = crate::brightness::Backend::Real(crate::brightness::Real::new());
+        }
+        let brightness_events = match &mut brightness {
+            crate::brightness::Backend::Fake(fake) => std::mem::take(&mut fake.events),
+            _ => Vec::new(),
+        };
+        sched.brightness.set_backend(brightness);
         sched.dbus = crate::dbus::Calls::new(dbus);
         sched.real_dbus = fakes.real_dbus;
         sched.niri_backend = Some(backend);
@@ -1081,6 +1124,9 @@ impl<'a> Runtime<'a> {
         }
         for event in audio_events {
             sched.schedule_audio(event);
+        }
+        for event in brightness_events {
+            sched.schedule_brightness(event);
         }
         crate::log::set_time(sched.now_ms());
         let sched = Rc::new(RefCell::new(sched));
@@ -1417,6 +1463,24 @@ impl<'a> Runtime<'a> {
             })
             .collect();
         let audio = sched.audio.carry(events);
+        let mut waiting: Vec<(i64, crate::brightness::FakeEvent)> = sched
+            .scripted_due
+            .iter()
+            .filter(|(id, _)| sched.pending.contains_key(id))
+            .filter_map(|(id, due)| match &sched.pending[id].action {
+                Action::BrightnessFake { event } => Some((*due, event.clone())),
+                _ => None,
+            })
+            .collect();
+        waiting.sort_by_key(|(due, _)| *due);
+        let brightness_events = waiting
+            .into_iter()
+            .map(|(due, mut event)| {
+                event.after_ms = (due - now).max(0);
+                event
+            })
+            .collect();
+        let brightness = sched.brightness.carry(brightness_events);
         (
             clock,
             ServiceFakes {
@@ -1428,6 +1492,8 @@ impl<'a> Runtime<'a> {
                 apps,
                 audio,
                 real_audio: false,
+                brightness,
+                real_brightness: false,
             },
         )
     }
@@ -1441,6 +1507,7 @@ impl<'a> Runtime<'a> {
             "fs" => Some(sched.files.fake()?.recorded.clone()),
             "dbus" => sched.dbus.fake_log(),
             "audio" => sched.audio.fake_log(),
+            "brightness" => sched.brightness.fake_log(),
             _ => None,
         }
     }
@@ -1785,6 +1852,18 @@ impl<'a> Runtime<'a> {
                     let latest = self.sched.borrow().audio.latest();
                     self.audio_answer(latest);
                 }
+                Action::BrightnessFake { event } => {
+                    let changed = self.sched.borrow_mut().brightness.fake_event(&event);
+                    if let Some(listing) = changed {
+                        self.brightness_answer(listing);
+                    }
+                }
+                Action::Brightness => {
+                    let changed = self.sched.borrow_mut().brightness.on_wake();
+                    if let Some(listing) = changed {
+                        self.brightness_answer(listing);
+                    }
+                }
                 Action::Picture { id, outcome } => self.picture_event(id, outcome),
                 Action::Niri(event) => self.niri_event(event),
                 Action::NiriPlug(plug) => self.niri_plug(plug),
@@ -1913,6 +1992,14 @@ impl<'a> Runtime<'a> {
         let cells = self.sched.borrow().audio.cells().to_vec();
         for cell in cells {
             self.session.write(cell, crate::services::audio_value(&listing));
+        }
+    }
+
+    /// A new listing of `kachel/brightness`: every cell that shows the displays gets it (ADR 0114).
+    fn brightness_answer(&mut self, displays: Vec<crate::brightness::Display>) {
+        let cells = self.sched.borrow().brightness.cells().to_vec();
+        for cell in cells {
+            self.session.write(cell, crate::services::brightness_value(&displays));
         }
     }
 

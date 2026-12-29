@@ -192,9 +192,9 @@ E0010: there is no fake for the service `pipewire`
 
 `--fake SERVICE=FILE` gives the fake of a built-in service, which runs from a file instead of the real system
 (ADR 0025, ADR 0027). The fakes are `time`, `niri`, `fs` (ADR 0093), where `fs=DIR` names a directory that stands for
-`/`, `dbus` (ADR 0102), and `audio` (ADR 0113). The option must have the form SERVICE=FILE, and `--fake-log` needs
-`--fake niri=FILE`, `--fake fs=DIR`, `--fake dbus=FILE` or `--fake audio=FILE`. `--real SERVICE` takes `dbus` or `audio`, and not together with
-the fake of the same service.
+`/`, `dbus` (ADR 0102), `audio` (ADR 0113), and `brightness` (ADR 0114). The option must have the form SERVICE=FILE, and `--fake-log` needs
+`--fake niri=FILE`, `--fake fs=DIR`, `--fake dbus=FILE`, `--fake audio=FILE` or `--fake brightness=FILE`. `--real SERVICE` takes `dbus`,
+`audio` or `brightness`, and not together with the fake of the same service.
 
 Wrong: `pipewire` has no fake.
 
@@ -2988,7 +2988,7 @@ E0513: the fake niri file is not valid
 `--fake niri=FILE` runs the niri service from a JSON file (ADR 0027): `outputs` (by name), `workspaces`, `windows`, and
 `events`, a list of `{\"after_ms\": N, \"event\": ...}`. The shapes are niri's own IPC types. A file that cannot be read,
 is not JSON, or has a field that is not one of these gives this error, with the place of the first problem. The files of
-`--fake dbus=FILE` (`kachel doc guide dbus`) and `--fake audio=FILE` (`kachel doc guide audio`) are checked the same way.
+`--fake dbus=FILE` (`kachel doc guide dbus`), `--fake audio=FILE` (`kachel doc guide audio`) and `--fake brightness=FILE` (`kachel doc guide brightness`) are checked the same way.
 
 Wrong: the field is called `workspace`, not `workspaces`.
 
@@ -3971,6 +3971,23 @@ PipeWire that is not running is no warning: the service waits until its socket a
 Wrong: a shell on a system without the PipeWire library, which expects the volume of the default output to show.
 
 Corrected: install the PipeWire library, or run the shell in the devshell of the flake, which has it on its run path.
+",
+    },
+    CodeInfo {
+        code: "W0027",
+        title: "kachel/brightness cannot follow the backlight",
+        explain: "\
+W0027: kachel/brightness cannot follow the backlight
+
+`kachel/brightness` follows the kernel's backlight events on a netlink socket (ADR 0114): the displays are read again when the
+kernel reports a change, with no polling. When the socket cannot be opened, the warning gives the system's message, once. The
+displays are then read at the first use and after each set, so a change made by another program is not shown until the next
+set. The run goes on, and the exit code is not changed.
+
+Wrong: a sandbox that does not allow the kernel's uevent socket, and a bar that shows the brightness, which is not updated when a
+key changes it.
+
+Corrected: run the shell where the uevent socket can be opened (a normal session can; a container may not allow it).
 ",
     },
 ];

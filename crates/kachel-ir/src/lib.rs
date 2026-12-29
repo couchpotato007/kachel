@@ -2,6 +2,7 @@
 
 mod apps;
 pub mod audio;
+pub mod brightness;
 mod covers;
 pub(crate) mod dbus;
 mod event;

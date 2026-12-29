@@ -1,0 +1,19 @@
+-- kachel/brightness without a backlight (ADR 0114): a run that is headless and has no fake has no display. The list is empty,
+-- and a set is answered at once with the error that names the display.
+import "kachel/brightness"
+
+pub fn main()
+  print("displays {len(brightness.displays())}")
+  match brightness.display()
+    Some(d) => print("first {d.name}")
+    None => print("no display")
+  end
+  brightness.set("intel_backlight", 0.5, fn(r) show(r) end)
+end
+
+fn show(r: Result[(), string])
+  match r
+    Ok(_) => print("ok")
+    Err(reason) => print(reason)
+  end
+end

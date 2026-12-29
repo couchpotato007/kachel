@@ -1,0 +1,1 @@
+brightness.json:1:1: error[E0010]: `--real brightness` and `--fake brightness=FILE` cannot be given together

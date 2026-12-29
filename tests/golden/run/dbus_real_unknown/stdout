@@ -1,1 +1,1 @@
-niri:1:1: error[E0010]: there is no real service `niri`: `--real` takes `dbus` or `audio`
+niri:1:1: error[E0010]: there is no real service `niri`: `--real` takes `dbus`, `audio` or `brightness`

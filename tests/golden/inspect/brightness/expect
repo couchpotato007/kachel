@@ -1,0 +1,24 @@
+# The start: the firmware display is first, the raw one follows; the value is level over maximum.
+step:start #displays props.text = "amdgpu_bl1 0.5 of 10 | intel_backlight 0.4 of 1000"
+# A set reads its new value at once, in the same handler.
+step:tree_set #set_label props.text = "set ok 0.45"
+# A value rounds to the nearest level of the display: 0.4554 is 455 of 1000.
+step:tree_round #round_label props.text = "round ok 0.455"
+# A value below zero is clamped to zero (the light off), without an error.
+step:tree_low #low_label props.text = "low ok 0.0"
+# A value above one is clamped to one.
+step:tree_high #high_label props.text = "high ok 1.0"
+# A display that does not exist is named in the error.
+step:tree_missing #missing_label props.text = "missing there is no display with the name \"nothing\""
+# A value that is not a number is an error, and the value stays.
+step:tree_nan #nan_label props.text = "nan the brightness is not a number"
+step:tree_nan #displays props.text = "amdgpu_bl1 0.5 of 10 | intel_backlight 1.0 of 1000"
+# At 300 ms another program changes the display: the listing shows it at once.
+step:after_350 #displays props.text = "amdgpu_bl1 0.5 of 10 | intel_backlight 0.7 of 1000"
+# At 500 ms logind refuses: the text is the answer, and the value is the kernel's (0.7).
+step:tree_refused #refused_label props.text = "refused logind refused: busy 0.7"
+# At 700 ms the refusal is gone: the same set is ok.
+step:tree_again #again_label props.text = "again ok 0.6"
+step:tree_again #displays props.text = "amdgpu_bl1 0.5 of 10 | intel_backlight 0.6 of 1000"
+# The log has the accepted sets in order, with the levels; the refused and failed ones are not in it.
+step:log . . = [{"Brightness":{"name":"intel_backlight","level":450}},{"Brightness":{"name":"intel_backlight","level":455}},{"Brightness":{"name":"intel_backlight","level":0}},{"Brightness":{"name":"intel_backlight","level":1000}},{"Brightness":{"name":"intel_backlight","level":600}}]

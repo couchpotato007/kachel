@@ -31,6 +31,8 @@ fn every_registered_code_has_explain_text_and_a_golden_test() {
 /// Codes that only the environment can trigger (e.g. an OS limit), so no checked-in golden can show them. Each is
 /// emitted in the named source file and covered by a Rust test there; its explain text is still required.
 const ENVIRONMENT_ONLY: &[(&str, &str)] = &[
+    // The kernel's uevent socket cannot be opened (a container that forbids it); the sandbox of the tests has it, so no golden shows it.
+    ("W0027", "crates/kachel-ir/src/brightness/service.rs"),
     // inotify cannot watch a directory (watch limit, permissions); git cannot store a mode-000 directory.
     ("W0010", "crates/kachel-ir/src/watch.rs"),
     // A directory that exists but cannot be listed; git cannot store its permissions.

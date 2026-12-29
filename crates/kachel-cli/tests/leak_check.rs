@@ -136,3 +136,41 @@ fn a_listing_of_the_audio_that_changes_leaves_no_object_alive_on_either_backend(
         assert_eq!(String::from_utf8_lossy(&output.stdout), "Speakers,hdmi\nSpeakers\n0\nok\nok\n", "{backend}");
     }
 }
+
+/// The same check for `kachel/brightness` (ADR 0114): the listing, the display and the answers of a set are built as values and
+/// must be freed on both backends, with the fake and with no backlight.
+#[test]
+fn a_brightness_listing_and_its_sets_leave_no_object_alive_on_either_backend() {
+    let dir = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("leak_check_brightness");
+    fs::create_dir_all(&dir).expect("the test directory can be created");
+    let program = "import \"kachel/brightness\"\n\nfn show(r: Result[(), string])\n  match r\n    Ok(_) => print(\"ok\")\n    Err(reason) => print(reason)\n  end\nend\n\npub fn main()\n  print(\"displays {len(brightness.displays())}\")\n  match brightness.display()\n    Some(d) => print(\"first {d.name} {d.value}\")\n    None => print(\"none\")\n  end\n  brightness.set(\"intel_backlight\", 0.25, show)\n  brightness.set(\"nothing\", 0.25, show)\nend\n";
+    fs::write(dir.join("main.kl"), program).expect("the program can be written");
+    fs::write(
+        dir.join("brightness.json"),
+        r#"{"displays": [{"name": "intel_backlight", "brightness": 400, "max": 1000}]}"#,
+    )
+    .expect("the fake brightness file can be written");
+
+    for backend in ["--backend=interp", "--backend=jit"] {
+        let output = Command::new(env!("CARGO_BIN_EXE_kachel"))
+            .env("VK_ICD_FILENAMES", common::lavapipe_icd())
+            .args(["run", backend, "--headless", "--fake", "brightness=brightness.json", "main.kl"])
+            .env("KACHEL_LEAK_CHECK", "1")
+            .env_remove("NIRI_SOCKET")
+            .env_remove("WAYLAND_DISPLAY")
+            .current_dir(&dir)
+            .output()
+            .expect("kachel runs");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            output.status.success(),
+            "{backend}: kachel failed: {stderr} {}",
+            String::from_utf8_lossy(&output.stdout)
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            "displays 1\nfirst intel_backlight 0.4\nok\nthere is no display with the name \"nothing\"\n",
+            "{backend}"
+        );
+    }
+}

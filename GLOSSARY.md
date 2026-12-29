@@ -7,6 +7,7 @@
 - **App**: an installed program as its `.desktop` file describes it, with name, icon and actions. Not a *window*, which is what a running one
   shows.
 - **Background**: the surface behind all windows of an output. The wallpaper is a picture that may be shown there.
+- **Backlight**: the light of a built-in display panel, which the kernel lists in `/sys/class/backlight`, with its level and maximum. `kachel/brightness` sets it through logind. Not an *external monitor* brightness (DDC/CI), which the package does not reach.
 - **Binding**: a property expression in an element that reads state, a derived value or a source; re-evaluated when
   a dependency changes. Only this meaning: the connection to a system component is a *service*, not a binding.
 - **Bytes**: the opaque type of a payload that is an array of bytes from a service (`ay` on the bus), with its length and no text
