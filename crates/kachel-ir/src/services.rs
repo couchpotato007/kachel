@@ -3,9 +3,11 @@
 //! the frame that runs (`Caller`) and the evaluator that runs the closures and thunks (`ServiceHost`), so the semantics live
 //! here once.
 
+use crate::audio::Setting;
+use crate::brightness::service::Begin;
 use crate::dbus::value::Value;
 use crate::dbus::{self, watch::Target, watch::Watched};
-use crate::event::{Action, DbusDraft, DbusHandler, ProcKind};
+use crate::event::{Action, DbusDraft, DbusHandler, Offer, ProcKind};
 use crate::follow::What;
 use crate::fs::UserDir;
 use crate::icons;
@@ -17,7 +19,10 @@ use crate::words;
 use crate::{nodes, proc as process, EnumDef, FnId, Panic, Program, Ty};
 use kachel_diag::Span;
 use kachel_rt::{self as rt, Owned};
-use kachel_std::{CoverOp, DbusOp, FsOp, IconsOp, NiriOp, PictureOp, ProcOp, ShellOp, TimeOp};
+use kachel_std::{
+    AppsOp, AudioOp, BrightnessOp, CallsOp, ClipboardOp, CoverOp, DbusOp, FsOp, IconsOp, NiriOp, PictureOp, ProcOp,
+    ShellOp, TimeOp,
+};
 use niri_ipc::{Action as NiriAction, WorkspaceReferenceArg};
 
 /// What a service needs from the evaluator that runs it (ADR 0049): the state of the session, the closures it calls, and
@@ -383,6 +388,58 @@ pub fn fs_op<H: ServiceHost>(
             let dir = UserDir::from_tag(args[0].words()[0] as i64);
             let path = h.state().sched.borrow().files.dir(dir);
             Ok(string(&path))
+        }
+    }
+}
+
+/// The panic of a target or name of an offer that is empty, has white space or starts with `-` (E0517), if it is one.
+fn offer_name_problem(caller: Caller<'_>, what: &str, value: &str, span: Span) -> Option<Panic> {
+    if !value.is_empty() && !value.starts_with('-') && !value.contains(char::is_whitespace) {
+        return None;
+    }
+    let message = format!("calls.offer: the {what} `{value}` must not be empty, contain white space or start with `-`");
+    Some(fail(caller, "E0517", &message, span))
+}
+
+/// The operations of `kachel/calls` (ADR 0111, #283). An offer is an action: it is kept in the scheduler, with the
+/// adapter that the inspector calls. `args` are the target, the name, the types of the parameters, their names (none
+/// when the function is not a named one), the type of the result, and the adapter.
+pub fn calls_op<H: ServiceHost>(
+    h: &mut H,
+    caller: Caller<'_>,
+    op: CallsOp,
+    mut args: Vec<Owned>,
+    span: Span,
+) -> Result<Owned, Panic> {
+    match op {
+        CallsOp::Offer => {
+            if let Some(panic) = action_in_computation(caller, "calls.offer", span) {
+                return Err(panic);
+            }
+            let adapter = args.pop().expect("six arguments");
+            let target = text(&args[0]).to_string();
+            let name = text(&args[1]).to_string();
+            if let Some(panic) = offer_name_problem(caller, "target", &target, span)
+                .or_else(|| offer_name_problem(caller, "name", &name, span))
+            {
+                return Err(panic);
+            }
+            let offered = h.state().sched.borrow().offers.iter().any(|o| o.target == target && o.name == name);
+            if offered {
+                let message = format!("calls.offer: `{name}` is already offered at `{target}` in this run");
+                return Err(fail(caller, "E0516", &message, span));
+            }
+            let offer = Offer {
+                target,
+                name,
+                params: strings(&args[2]),
+                names: strings(&args[3]),
+                result: text(&args[4]).to_string(),
+                adapter,
+                span,
+            };
+            h.state().sched.borrow_mut().offers.push(offer);
+            Ok(words::owned_unit())
         }
     }
 }
@@ -812,6 +869,451 @@ pub fn cover_op<H: ServiceHost>(
         }
     };
     read_source(h, cell)
+}
+
+/// The value of the list of `kachel/apps`: an array of tuples, as `list_raw` gives them (ADR 0112).
+pub fn apps_value(list: &[crate::apps::Desktop]) -> Owned {
+    let strs_ty = Ty::Array(Box::new(Ty::Str));
+    let action_ty = Ty::Tuple(vec![Ty::Str, Ty::Str, Ty::Str]);
+    let actions_ty = Ty::Array(Box::new(action_ty.clone()));
+    let app_ty = Ty::Tuple(vec![
+        Ty::Str,
+        Ty::Str,
+        Ty::Str,
+        Ty::Str,
+        strs_ty.clone(),
+        strs_ty.clone(),
+        Ty::Str,
+        Ty::Bool,
+        Ty::Str,
+        actions_ty.clone(),
+    ]);
+    let strs = |items: &[String]| {
+        rt::build::array(rt::type_info(&strs_ty), items.iter().map(|s| vec![rt::str_new(s)]).collect())
+    };
+    let apps: Vec<Vec<u64>> = list
+        .iter()
+        .map(|d| {
+            let actions = d
+                .actions
+                .iter()
+                .map(|a| {
+                    rt::build::tuple(
+                        rt::type_info(&action_ty),
+                        vec![vec![rt::str_new(&a.id)], vec![rt::str_new(&a.name)], vec![rt::str_new(&a.icon)]],
+                    )
+                })
+                .collect();
+            rt::build::tuple(
+                rt::type_info(&app_ty),
+                vec![
+                    vec![rt::str_new(&d.id)],
+                    vec![rt::str_new(&d.name)],
+                    vec![rt::str_new(&d.generic_name)],
+                    vec![rt::str_new(&d.comment)],
+                    strs(&d.keywords),
+                    strs(&d.categories),
+                    vec![rt::str_new(&d.icon)],
+                    vec![u64::from(d.terminal)],
+                    vec![rt::str_new(&d.wm_class)],
+                    rt::build::array(rt::type_info(&actions_ty), actions),
+                ],
+            )
+        })
+        .collect();
+    let whole = Ty::Array(Box::new(app_ty.clone()));
+    let info = rt::type_info(&whole);
+    Owned::new(rt::build::array(info, apps), info)
+}
+
+/// The result of `plan_raw`: the kind, the text and the list (ADR 0112).
+fn plan_owned(kind: u64, text: &str, list: &[String]) -> Owned {
+    let list_ty = Ty::Array(Box::new(Ty::Str));
+    let ty = Ty::Tuple(vec![Ty::Int, Ty::Str, list_ty.clone()]);
+    let info = rt::type_info(&ty);
+    let items = list.iter().map(|s| vec![rt::str_new(s)]).collect();
+    Owned::new(
+        rt::build::tuple(
+            info,
+            vec![vec![kind], vec![rt::str_new(text)], rt::build::array(rt::type_info(&list_ty), items)],
+        ),
+        info,
+    )
+}
+
+/// The D-Bus object path of a program: its id with `/` for `.` and `_` for `-` (ADR 0112).
+fn object_path(id: &str) -> String {
+    let body: String = id
+        .chars()
+        .map(|c| match c {
+            '.' => '/',
+            '-' => '_',
+            other => other,
+        })
+        .collect();
+    format!("/{body}")
+}
+
+/// The value of the listing of `kachel/audio`: a tuple of whether PipeWire answers, the devices and the streams, as
+/// `listing_raw` gives them (ADR 0113). The volumes are floats, as their bits.
+pub fn audio_value(listing: &crate::audio::Listing) -> Owned {
+    let device_ty = Ty::Tuple(vec![Ty::Int, Ty::Str, Ty::Str, Ty::Bool, Ty::Float, Ty::Bool, Ty::Bool]);
+    let stream_ty =
+        Ty::Tuple(vec![Ty::Int, Ty::Str, Ty::Str, Ty::Str, Ty::Str, Ty::Float, Ty::Bool, Ty::Bool, Ty::Bool]);
+    let devices: Vec<Vec<u64>> = listing
+        .devices
+        .iter()
+        .map(|d| {
+            rt::build::tuple(
+                rt::type_info(&device_ty),
+                vec![
+                    vec![u64::from(d.id)],
+                    vec![rt::str_new(&d.name)],
+                    vec![rt::str_new(&d.title)],
+                    vec![u64::from(d.input)],
+                    vec![d.volume.to_bits()],
+                    vec![u64::from(d.muted)],
+                    vec![u64::from(d.default)],
+                ],
+            )
+        })
+        .collect();
+    let streams: Vec<Vec<u64>> = listing
+        .streams
+        .iter()
+        .map(|s| {
+            rt::build::tuple(
+                rt::type_info(&stream_ty),
+                vec![
+                    vec![u64::from(s.id)],
+                    vec![rt::str_new(&s.app)],
+                    vec![rt::str_new(&s.title)],
+                    vec![rt::str_new(&s.binary)],
+                    vec![rt::str_new(&s.icon)],
+                    vec![s.volume.to_bits()],
+                    vec![u64::from(s.muted)],
+                    vec![u64::from(s.recording)],
+                    vec![u64::from(s.listens)],
+                ],
+            )
+        })
+        .collect();
+    let devices_ty = Ty::Array(Box::new(device_ty.clone()));
+    let streams_ty = Ty::Array(Box::new(stream_ty.clone()));
+    let whole = Ty::Tuple(vec![Ty::Bool, devices_ty.clone(), streams_ty.clone()]);
+    let info = rt::type_info(&whole);
+    let devices = rt::build::array(rt::type_info(&devices_ty), devices);
+    let streams = rt::build::array(rt::type_info(&streams_ty), streams);
+    Owned::new(rt::build::tuple(info, vec![vec![u64::from(listing.connected)], devices, streams]), info)
+}
+
+/// The operations of `kachel/audio` (ADR 0113, #287). `Listing` is a source: the cell of the listing is written when a
+/// listing changes, and its first value is the listing as it is now (empty and not connected until PipeWire answers).
+pub fn audio_op<H: ServiceHost>(
+    h: &mut H,
+    caller: Caller<'_>,
+    op: AudioOp,
+    args: Vec<Owned>,
+    span: Span,
+) -> Result<Owned, Panic> {
+    match op {
+        AudioOp::Listing => {
+            let cell = match open_source(h, caller, &args, span) {
+                Some(cell) => cell,
+                None => {
+                    let latest = {
+                        let mut sched = h.state().sched.borrow_mut();
+                        sched.audio.ensure_started();
+                        sched.audio.latest()
+                    };
+                    let cell = h.state().signals.clone().cell(audio_value(&latest));
+                    h.state().sched.borrow_mut().audio.subscribe(cell);
+                    record_source(h, caller, args, span, "source audio.listing()".to_string(), cell);
+                    cell
+                }
+            };
+            read_source(h, cell)
+        }
+        AudioOp::Set => {
+            // The actions of the package, as `apps.start`: the name of the public action decides the check (E0510).
+            let (name, setting) = match args[0].words()[0] as i64 {
+                0 => ("audio.set_volume", Setting::Volume),
+                1 => ("audio.set_muted", Setting::Mute),
+                _ => ("audio.set_default", Setting::Default),
+            };
+            if let Some(panic) = action_in_computation(caller, name, span) {
+                return Err(panic);
+            }
+            let id = args[1].words()[0] as i64;
+            let value = f64::from_bits(args[2].words()[0]);
+            let result = {
+                let mut sched = h.state().sched.borrow_mut();
+                sched.audio.ensure_started();
+                sched.audio.set(setting, id, value)
+            };
+            if result.is_ok() {
+                // A reading later in this handler gives the new value, so the cells are written now, as the thread's
+                // listings write them (no borrow of the scheduler is held while they are written).
+                let (latest, cells) = {
+                    let sched = h.state().sched.borrow();
+                    (sched.audio.latest(), sched.audio.cells().to_vec())
+                };
+                for cell in cells {
+                    h.state().signals.clone().write(cell, audio_value(&latest));
+                }
+            }
+            Ok(words::owned_str(&result.err().unwrap_or_default()))
+        }
+    }
+}
+
+/// The value of the listing of `kachel/brightness`: an array of (name, value, maximum level), as `listing_raw` gives them
+/// (ADR 0114). The values are floats, as their bits.
+pub fn brightness_value(displays: &[crate::brightness::Display]) -> Owned {
+    let display_ty = Ty::Tuple(vec![Ty::Str, Ty::Float, Ty::Int]);
+    let items: Vec<Vec<u64>> = displays
+        .iter()
+        .map(|d| {
+            rt::build::tuple(
+                rt::type_info(&display_ty),
+                vec![vec![rt::str_new(&d.name)], vec![d.value().to_bits()], vec![d.max as u64]],
+            )
+        })
+        .collect();
+    let list_ty = Ty::Array(Box::new(display_ty));
+    let info = rt::type_info(&list_ty);
+    Owned::new(rt::build::array(info, items), info)
+}
+
+/// The operations of `kachel/brightness` (ADR 0114, #291). `Listing` is a source: the cell of the displays is written when
+/// the listing changes, and its first value is the listing as it is now. `Begin` checks the action context (E0510) and asks
+/// for a level; `Done` ends one answered set.
+pub fn brightness_op<H: ServiceHost>(
+    h: &mut H,
+    caller: Caller<'_>,
+    op: BrightnessOp,
+    args: Vec<Owned>,
+    span: Span,
+) -> Result<Owned, Panic> {
+    match op {
+        BrightnessOp::Listing => {
+            let cell = match open_source(h, caller, &args, span) {
+                Some(cell) => cell,
+                None => {
+                    let listing = {
+                        let mut sched = h.state().sched.borrow_mut();
+                        sched.brightness_start();
+                        sched.brightness.listing()
+                    };
+                    let cell = h.state().signals.clone().cell(brightness_value(&listing));
+                    h.state().sched.borrow_mut().brightness.subscribe(cell);
+                    record_source(h, caller, args, span, "source brightness.listing()".to_string(), cell);
+                    cell
+                }
+            };
+            read_source(h, cell)
+        }
+        BrightnessOp::Begin => {
+            if let Some(panic) = action_in_computation(caller, "brightness.set", span) {
+                return Err(panic);
+            }
+            let name = text(&args[0]).to_string();
+            let value = f64::from_bits(args[1].words()[0]);
+            let (outcome, changed) = {
+                let mut sched = h.state().sched.borrow_mut();
+                sched.brightness_start();
+                let outcome = sched.brightness.begin(&name, value);
+                let changed = sched.brightness.refresh().map(|listing| (listing, sched.brightness.cells().to_vec()));
+                (outcome, changed)
+            };
+            write_brightness(h, changed);
+            let (tag, message, level) = match outcome {
+                Begin::Refused(message) => (0, message, 0),
+                Begin::Ask(level) => (1, String::new(), level),
+                Begin::Done => (2, String::new(), 0),
+            };
+            let info = rt::type_info(&Ty::Tuple(vec![Ty::Int, Ty::Str, Ty::Int]));
+            Ok(Owned::new(vec![tag as u64, rt::str_new(&message), level as u64], info))
+        }
+        BrightnessOp::Done => {
+            let name = text(&args[0]).to_string();
+            let changed = {
+                let mut sched = h.state().sched.borrow_mut();
+                sched.brightness.done(&name);
+                sched.brightness.refresh().map(|listing| (listing, sched.brightness.cells().to_vec()))
+            };
+            write_brightness(h, changed);
+            Ok(words::owned_unit())
+        }
+    }
+}
+
+/// Writes the listing of `kachel/brightness` to its cells, when it changed (`changed` is the listing and the cells).
+fn write_brightness<H: ServiceHost>(h: &mut H, changed: Option<(Vec<crate::brightness::Display>, Vec<NodeId>)>) {
+    if let Some((listing, cells)) = changed {
+        for cell in cells {
+            h.state().signals.clone().write(cell, brightness_value(&listing));
+        }
+    }
+}
+
+/// The value of the history of `kachel/clipboard` (ADR 0115, #292): an array of tuples (id, kind, size, text, width, height,
+/// whether a preview is there, and the preview, empty when there is none), as `entries_raw` gives them.
+pub fn clipboard_value(items: &[&crate::clipboard::Item]) -> Owned {
+    let entry_ty = Ty::Tuple(vec![Ty::Int, Ty::Int, Ty::Int, Ty::Str, Ty::Int, Ty::Int, Ty::Bool, Ty::Bytes]);
+    let entries: Vec<Vec<u64>> = items
+        .iter()
+        .map(|item| {
+            let (width, height) = item.pixels();
+            let kind = match item.content.kind() {
+                crate::clipboard::Kind::Text => 0u64,
+                crate::clipboard::Kind::Picture => 1,
+            };
+            let (has, preview) = match &item.preview {
+                Some(preview) => (1u64, rt::bytes_new(&preview.value)),
+                None => (0, rt::bytes_new(&[])),
+            };
+            rt::build::tuple(
+                rt::type_info(&entry_ty),
+                vec![
+                    vec![item.id],
+                    vec![kind],
+                    vec![item.content.size() as u64],
+                    vec![rt::str_new(&item.text())],
+                    vec![u64::from(width)],
+                    vec![u64::from(height)],
+                    vec![has],
+                    vec![preview],
+                ],
+            )
+        })
+        .collect();
+    let list_ty = Ty::Array(Box::new(entry_ty));
+    let info = rt::type_info(&list_ty);
+    Owned::new(rt::build::array(info, entries), info)
+}
+
+/// Writes the history to the cells that show it (`kachel/clipboard`), each with the listing as it is now.
+pub fn write_clipboard<H: ServiceHost>(h: &mut H) {
+    let cells = h.state().sched.borrow().clipboard.cells().to_vec();
+    for cell in cells {
+        let value = {
+            let sched = h.state().sched.borrow();
+            clipboard_value(&sched.clipboard.entries())
+        };
+        h.state().signals.clone().write(cell, value);
+    }
+}
+
+/// The operations of `kachel/clipboard` (ADR 0115, #292). `Entries` is a source: the cell of the history is written when it
+/// changes, and its first value is the history as it is now. The actions check the action context (E0510) and then change
+/// the history only; a change is written to the cells at once, so a reading later in the handler sees it.
+pub fn clipboard_op<H: ServiceHost>(
+    h: &mut H,
+    caller: Caller<'_>,
+    op: ClipboardOp,
+    args: Vec<Owned>,
+    span: Span,
+) -> Result<Owned, Panic> {
+    if op == ClipboardOp::Entries {
+        let cell = match open_source(h, caller, &args, span) {
+            Some(cell) => cell,
+            None => {
+                let value = {
+                    let sched = h.state().sched.borrow();
+                    clipboard_value(&sched.clipboard.entries())
+                };
+                let cell = h.state().signals.clone().cell(value);
+                h.state().sched.borrow_mut().clipboard.subscribe(cell);
+                record_source(h, caller, args, span, "source clipboard.entries()".to_string(), cell);
+                cell
+            }
+        };
+        return read_source(h, cell);
+    }
+    let name = match op {
+        ClipboardOp::Put => "clipboard.put",
+        ClipboardOp::Remove => "clipboard.remove",
+        ClipboardOp::Clear => "clipboard.clear",
+        _ => "clipboard.set_limits",
+    };
+    if let Some(panic) = action_in_computation(caller, name, span) {
+        return Err(panic);
+    }
+    let number = |i: usize| args[i].words()[0] as i64;
+    let changed = {
+        let mut sched = h.state().sched.borrow_mut();
+        match op {
+            ClipboardOp::Put => sched.clipboard.put(number(0) as u64),
+            ClipboardOp::Remove => sched.clipboard.remove(number(0) as u64),
+            ClipboardOp::Clear => sched.clipboard.clear(),
+            _ => {
+                let limits = crate::clipboard::Limits::from_ints(number(0), number(1), number(2));
+                sched.clipboard.set_limits(limits)
+            }
+        }
+    };
+    if changed {
+        write_clipboard(h);
+    }
+    Ok(words::owned_unit())
+}
+
+/// The operations of `kachel/apps` (ADR 0112, #285). `List` is a source: the cell of the list is written when a reading
+/// ends, and its first value is the list as it is now (empty until the first reading). `Plan` reads the list as it is
+/// now, and opens the source when none is open. `Report` writes its text to the program log.
+pub fn apps_op<H: ServiceHost>(
+    h: &mut H,
+    caller: Caller<'_>,
+    op: AppsOp,
+    args: Vec<Owned>,
+    span: Span,
+) -> Result<Owned, Panic> {
+    match op {
+        AppsOp::List => {
+            let cell = match open_source(h, caller, &args, span) {
+                Some(cell) => cell,
+                None => {
+                    let latest = {
+                        let mut sched = h.state().sched.borrow_mut();
+                        sched.apps.ensure_started();
+                        sched.apps.latest()
+                    };
+                    let cell = h.state().signals.clone().cell(apps_value(&latest));
+                    h.state().sched.borrow_mut().apps.subscribe(cell);
+                    record_source(h, caller, args, span, "source apps.list()".to_string(), cell);
+                    cell
+                }
+            };
+            read_source(h, cell)
+        }
+        AppsOp::Plan => {
+            // Checked here, so that a start that is refused is no quiet `Err` in a binding.
+            if let Some(panic) = action_in_computation(caller, "apps.start", span) {
+                return Err(panic);
+            }
+            let id = text(&args[0]).to_string();
+            let action = text(&args[1]).to_string();
+            let terminal = strings(&args[2]);
+            let latest = {
+                let mut sched = h.state().sched.borrow_mut();
+                sched.apps.ensure_started();
+                sched.apps.latest()
+            };
+            let is_dir = |path: &str| std::path::Path::new(path).is_dir();
+            let planned = crate::apps::plan_for(&latest, &id, &action, &terminal, &is_dir);
+            Ok(match planned {
+                Ok(crate::apps::Plan::Argv(argv)) => plan_owned(1, "", &argv),
+                Ok(crate::apps::Plan::DBus { action }) => plan_owned(2, &object_path(&id), &[id.clone(), action]),
+                Err(error) => plan_owned(0, &error, &[]),
+            })
+        }
+        AppsOp::Report => {
+            // The error of a D-Bus start of `kachel/apps` (ADR 0112): a D-Bus warning, as the other D-Bus failures are.
+            crate::logged_eprintln!("warning[W0021]: dbus: {}", text(&args[0]));
+            Ok(words::owned_unit())
+        }
+    }
 }
 
 /// The operations of `std/proc` (SPEC 9.3, ADR 0026). `run_raw` and `lines_raw` are sources, identified like `time.now`;

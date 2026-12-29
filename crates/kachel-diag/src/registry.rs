@@ -192,8 +192,9 @@ E0010: there is no fake for the service `pipewire`
 
 `--fake SERVICE=FILE` gives the fake of a built-in service, which runs from a file instead of the real system
 (ADR 0025, ADR 0027). The fakes are `time`, `niri`, `fs` (ADR 0093), where `fs=DIR` names a directory that stands for
-`/`, and `dbus` (ADR 0102). The option must have the form SERVICE=FILE, and `--fake-log` needs `--fake niri=FILE`,
-`--fake fs=DIR` or `--fake dbus=FILE`.
+`/`, `dbus` (ADR 0102), `audio` (ADR 0113), `brightness` (ADR 0114), and `clipboard` (ADR 0115). The option must have the form SERVICE=FILE, and `--fake-log` needs
+`--fake niri=FILE`, `--fake fs=DIR`, `--fake dbus=FILE`, `--fake audio=FILE`, `--fake brightness=FILE` or `--fake clipboard=FILE`. `--real SERVICE` takes `dbus`,
+`audio` or `brightness`, and not together with the fake of the same service.
 
 Wrong: `pipewire` has no fake.
 
@@ -222,6 +223,18 @@ Corrected: start the shell, then inspect it.
 
     kachel run --headless --fake time=clock.json shell.kl &
     kachel inspect tree
+
+`kachel call` (ADR 0111) takes the same socket. It names no shell when exactly one runs, and then E0011 means that none does
+or that `--shell PATH` or `--pid PID` names no running shell; the message lists the running shells.
+
+Wrong: `kachel call --shell ./bar` names a program that no running shell has.
+
+    kachel call --shell ./bar kachel sum 1 2
+
+Corrected: name the program of a running shell, or start it.
+
+    kachel run --headless bar &
+    kachel call --shell ./bar kachel sum 1 2
 ",
     },
     CodeInfo {
@@ -240,6 +253,39 @@ Wrong: two shells run, and the client does not know which one to ask.
 Corrected: name the process of the shell.
 
     kachel inspect --pid 4242 tree
+
+`kachel call` (ADR 0111) with several running shells names one of them by its program with `--shell PATH` (a directory
+matches the program of that project, as `kachel run DIR` reads it) or by its process id with `--pid PID`. The message
+lists the process id and the program of each shell. If several shells run the same program, `--shell` is E0012 too:
+name the process with `--pid`.
+
+Wrong: two shells run, both of the program `bar`, and the call names it with `--shell`.
+
+    kachel call --shell ./bar kachel sum 1 2
+
+Corrected: name the process of the shell.
+
+    kachel call --pid 4242 kachel sum 1 2
+",
+    },
+    CodeInfo {
+        code: "E0049",
+        title: "a call of calls did not answer in time",
+        explain: "\
+E0049: the function did not answer within 5 s
+
+`kachel call` waits 5 s for the answer of the function it calls (ADR 0111). The function may still be running in the
+shell: a loop that does not end, or a call that waits for something the shell does not do. The command gives up and
+exits with code 1; the shell is not stopped, and a later call waits in the same way while the function runs.
+
+Wrong: the function `spin` loops for ever, and the call waits for it.
+
+    kachel call kachel spin
+
+Corrected: give the function an end. A loop must stop; the function then answers at once, and the state it changes
+is what the bar shows after the call.
+
+    kachel call kachel reset
 ",
     },
     CodeInfo {
@@ -1319,7 +1365,7 @@ E0334: an entry cannot change in a modifier
 
 A modifier block holds look and layout properties. The handlers (`on_click`, `on_right_click`, `on_middle_click`,
 `on_wheel`, `on_key`, `on_hover`, `on_drag`, `on_load`, `on_change`, `on_submit`, `on_dismiss`, `on_close`), `id`,
-`focusable`, `text`, `placeholder`, `autofocus`, `title`, `app_id`, `place` and the modifiers themselves (`hover`,
+`focusable`, `in_view`, `text`, `placeholder`, `autofocus`, `title`, `app_id`, `place` and the modifiers themselves (`hover`,
 `focused`, `pressed`) are not allowed in a block, and the label shows the name. A handler belongs on the element itself.
 
 Wrong: a handler in a block.
@@ -2761,14 +2807,188 @@ Corrected: call it where the type is known.
 ",
     },
     CodeInfo {
-        code: "E0513",
-        title: "the fake niri file cannot be read or parsed",
+        code: "E0349",
+        title: "a function offered by calls.offer has a type that a call cannot carry",
         explain: "\
-E0513: the fake niri file is not valid
+E0349: a function offered by calls.offer has a type that a call cannot carry
+
+`calls.offer` offers a function to other programs, which send their arguments as text and read the answer as text (ADR
+0111). So each parameter must be `string`, `int`, `float` or `bool`, and the result `()`, one of those four, or
+`Result[r, string]` with such an `r`. The type of the function must also be known at the call without an annotation
+of its own.
+
+Wrong: a parameter is a list, which a call cannot carry.
+
+    import \"kachel/calls\"
+
+    pub fn main()
+      calls.offer(\"kachel\", \"list\", fn(xs: [int]) print(xs) end)
+    end
+
+Corrected: take the values one by one.
+
+    import \"kachel/calls\"
+
+    pub fn main()
+      calls.offer(\"kachel\", \"add\", fn(a: int, b: int) print(a + b) end)
+    end
+",
+    },
+    CodeInfo {
+        code: "E0350",
+        title: "calls.offer is used as a value",
+        explain: "\
+E0350: calls.offer is used as a value
+
+`calls.offer` is not a function value. Its call is checked with the type of the function it is given (ADR 0111), so
+the name must stand in a call: `calls.offer(target, name, f)`. A reference to it as a value has no type of its own.
+
+Wrong: `calls.offer` is passed on without a call.
+
+    import \"kachel/calls\"
+
+    pub fn main()
+      let f = calls.offer
+      print(f)
+    end
+
+Corrected: call it where the function is known.
+
+    import \"kachel/calls\"
+
+    pub fn main()
+      calls.offer(\"kachel\", \"ping\", fn() print(\"pong\") end)
+    end
+",
+    },
+    CodeInfo {
+        code: "E0516",
+        title: "calls.offer offers a name that is already offered",
+        explain: "\
+E0516: calls.offer offers a name that is already offered
+
+A run offers each function once: a target and a name identify an offer (ADR 0111). The second `calls.offer` with the same
+target and name panics where it is called, and the offer of the first one stays.
+
+Wrong: `\"ping\"` is offered at `\"kachel\"` twice.
+
+    import \"kachel/calls\"
+
+    pub fn main()
+      calls.offer(\"kachel\", \"ping\", fn() print(\"pong\") end)
+      calls.offer(\"kachel\", \"ping\", fn() print(\"again\") end)
+    end
+
+Corrected: give the second function a name of its own.
+
+    import \"kachel/calls\"
+
+    pub fn main()
+      calls.offer(\"kachel\", \"ping\", fn() print(\"pong\") end)
+      calls.offer(\"kachel\", \"pong\", fn() print(\"again\") end)
+    end
+",
+    },
+    CodeInfo {
+        code: "E0517",
+        title: "calls.offer has a target or a name that is not a name",
+        explain: "\
+E0517: calls.offer has a target or a name that is not a name
+
+The target and the name of an offer are words that other programs type in a shell: they must not be empty, must not
+contain white space and must not start with `-`, which a command line reads as an option (ADR 0111). The call panics
+where it is called.
+
+Wrong: the name has a space in it.
+
+    import \"kachel/calls\"
+
+    pub fn main()
+      calls.offer(\"kachel\", \"say hello\", fn() print(\"hello\") end)
+    end
+
+Corrected: write the name as one word.
+
+    import \"kachel/calls\"
+
+    pub fn main()
+      calls.offer(\"kachel\", \"say-hello\", fn() print(\"hello\") end)
+    end
+",
+    },
+    CodeInfo {
+        code: "E0046",
+        title: "no such target or function of calls",
+        explain: "\
+E0046: no such target or function of calls
+
+The inspector's `call` names a target and a function that the run offers with `calls.offer` (ADR 0111). The message
+lists what exists: the targets when the target is unknown, the functions of the target when only the name is. `inspect
+call.list` shows every offer.
+
+Wrong: the target `kachel` offers `ping`, and the call asks for `pong`.
+
+    kachel inspect call target=kachel name=pong
+
+Corrected: call a function that is listed.
+
+    kachel inspect call target=kachel name=ping
+",
+    },
+    CodeInfo {
+        code: "E0047",
+        title: "call has the wrong number or type of arguments",
+        explain: "\
+E0047: call has the wrong number or type of arguments
+
+The arguments of `call` are the parameters of the offered function, in order (ADR 0111). Each is a string as typed in a
+shell, read as the parameter's type (`int`: an optional sign and digits, `float`: also a fraction and an exponent, but
+no `inf` or `nan`, `bool`: `true` or `false`), or a JSON value of that type. The message names the argument, its type, the
+value given and the signature of the function.
+
+Wrong: `add` takes two ints, and the call gives one argument and a word.
+
+    kachel inspect call target=kachel name=add args=[\"two\"]
+
+Corrected: give each argument of its type.
+
+    kachel inspect call target=kachel name=add args=[\"2\",\"3\"]
+",
+    },
+    CodeInfo {
+        code: "E0048",
+        title: "a call of calls answered an error",
+        explain: "\
+E0048: a call of calls answered an error
+
+The offered function returns `Result[r, string]` and answered `Err(text)` (ADR 0111). The text of the `Err` is the
+message of the error; the function did not panic. The shell goes on.
+
+Wrong: the function answers `Err` for a negative number.
+
+    import \"kachel/calls\"
+
+    pub fn main()
+      calls.offer(\"kachel\", \"root\", fn(n: int) if n >= 0 then Ok(n) else Err(\"negative\") end end)
+    end
+
+Here `kachel inspect call target=kachel name=root args=[\"-1\"]` fails with E0048 and the text `negative`.
+
+Corrected: give the function an argument that it answers with `Ok`.
+
+    kachel inspect call target=kachel name=root args=[\"4\"]
+",
+    },
+    CodeInfo {
+        code: "E0513",
+        title: "the file of a fake service is not valid",
+        explain: "\
+E0513: the file of a fake service is not valid
 
 `--fake niri=FILE` runs the niri service from a JSON file (ADR 0027): `outputs` (by name), `workspaces`, `windows`, and
 `events`, a list of `{\"after_ms\": N, \"event\": ...}`. The shapes are niri's own IPC types. A file that cannot be read,
-is not JSON, or has a field that is not one of these gives this error, with the place of the first problem.
+is not JSON, or has a field that is not one of these gives this error, with the place of the first problem. The files of
+`--fake dbus=FILE` (`kachel doc guide dbus`), `--fake audio=FILE` (`kachel doc guide audio`), `--fake brightness=FILE` (`kachel doc guide brightness`) and `--fake clipboard=FILE` (`kachel doc guide clipboard`) are checked the same way.
 
 Wrong: the field is called `workspace`, not `workspaces`.
 
@@ -2924,6 +3144,10 @@ for each directory. The run goes on, but a change in that directory is not seen,
 not changed. The project root of a shell run is watched the same way: when the root cannot be watched, the warning names
 it, and a change to the program is not seen until the shell is restarted. The sources `fs.watch` and `fs.list` (ADR 0093)
 give the warning for a directory that they follow: they keep the value they have.
+
+`kachel/apps` (ADR 0112) gives W0010 too. When its thread cannot start, no program is read and the list stays empty. When the
+directories of the programs cannot be watched, the warning names the cause; the list is read once and then stays as it was
+read, so a new program needs a restart.
 
 Wrong: a subdirectory of the project cannot be read by the user who runs `kachel run`.
 
@@ -3178,6 +3402,24 @@ Corrected: resize it in the compositor, or run the shell headless.
 
     kachel run --headless --inspect-socket s.sock shell.kl
     kachel inspect --socket s.sock window surface=window-1 action=resize width=400 height=300
+",
+    },
+    CodeInfo {
+        code: "E0050",
+        title: "the picture shows content of the clipboard",
+        explain: "\
+E0050: `SURFACE` shows content of the clipboard
+
+A picture (`screenshot`, and `record` with pictures) is not made while the surface shows content of the real clipboard: a text
+of the scene that is part of an entry of `kachel/clipboard` or contains one, or an image that is a preview of an entry (ADR 0115,
+point 8). The inspector hides that content from every answer; a picture would show it. Once no entry shows on the surface, or
+the history is cleared, the picture is made again. Headless, the clipboard is the run's own and every picture is made.
+
+Wrong: take a screenshot while the list shows a copy of the user's.
+
+    kachel inspect --socket s.sock screenshot surface=window-1
+
+Corrected: clear the history (`clipboard.clear`), then take the screenshot.
 ",
     },
     CodeInfo {
@@ -3710,6 +3952,81 @@ Wrong: a player whose cover is an `http` address.
 Corrected: the same picture at an `https` address.
 
     mpris:artUrl = \"https://example.org/cover.png\"
+",
+    },
+    CodeInfo {
+        code: "W0025",
+        title: "the shell stays on the interpreter: a change that the check refused",
+        explain: "\
+W0025: the shell stays on the interpreter: a change that the check refused
+
+A shell that runs without a `--backend` flag starts on the interpreter and changes to compiled code when its compile, which runs in
+the background, is ready (ADR 0110). The change matches every value of the interpreter with the compiled program: its closures,
+its globals and its component instances. A value without a compiled counterpart refuses the change. The shell then stays on the
+interpreter, and no state is lost: only speed is lost, and the output of the run is the interpreter's. The warning names the
+value, the function it belongs to, and its file and line. A compile that is cancelled, because the shell was reloaded or ended
+first, prints nothing.
+
+To see whether the JIT can run the program from the start, run it with `--backend=jit`: a construct that the JIT refuses is E0017
+there, and then the program stays on the interpreter for good.
+
+Wrong: a function value that the compiled program does not have, which the shell holds when the change comes.
+
+    // the shell holds a closure of `tick`, and the compiled program has no entry for it: W0025 at `tick`
+
+Corrected: the same program with no value that stays unmatched. Run `kachel run --backend=jit` to see the construct the JIT refuses.
+
+    kachel run --backend=jit main.kl
+",
+    },
+    CodeInfo {
+        code: "W0026",
+        title: "kachel/audio cannot load libpipewire",
+        explain: "\
+W0026: kachel/audio cannot load libpipewire
+
+`kachel/audio` opens libpipewire-0.3 at its first use, not at the start of the program (ADR 0113): the binary does not need the
+library to run. When the library cannot be opened, the warning gives the loader's message, once. The audio service then stays
+empty and not connected for the rest of the run, and it does not try again. The run goes on, and the exit code is not changed.
+PipeWire that is not running is no warning: the service waits until its socket appears.
+
+Wrong: a shell on a system without the PipeWire library, which expects the volume of the default output to show.
+
+Corrected: install the PipeWire library, or run the shell in the devshell of the flake, which has it on its run path.
+",
+    },
+    CodeInfo {
+        code: "W0027",
+        title: "kachel/brightness cannot follow the backlight",
+        explain: "\
+W0027: kachel/brightness cannot follow the backlight
+
+`kachel/brightness` follows the kernel's backlight events on a netlink socket (ADR 0114): the displays are read again when the
+kernel reports a change, with no polling. When the socket cannot be opened, the warning gives the system's message, once. The
+displays are then read at the first use and after each set, so a change made by another program is not shown until the next
+set. The run goes on, and the exit code is not changed.
+
+Wrong: a sandbox that does not allow the kernel's uevent socket, and a bar that shows the brightness, which is not updated when a
+key changes it.
+
+Corrected: run the shell where the uevent socket can be opened (a normal session can; a container may not allow it).
+",
+    },
+    CodeInfo {
+        code: "W0028",
+        title: "kachel/clipboard cannot record the clipboard",
+        explain: "\
+W0028: kachel/clipboard cannot record the clipboard
+
+`kachel/clipboard` records the copies of the display's clipboard (ADR 0115) through the Wayland data-control protocol that the
+compositor offers: `ext-data-control-v1`, else `wlr-data-control-unstable-v1` (niri and sway offer both). When the display cannot be
+connected, when neither protocol is offered, or when the display has no seat, the warning gives the reason, once for each start of
+the clipboard's thread. The history stays empty, the run goes on, and the exit code is not changed.
+
+Wrong: a compositor that offers no data-control protocol, or a sandbox that hides the display, and a panel that shows the clipboard
+history, which stays empty.
+
+Corrected: run the shell in a session whose compositor offers `ext-data-control-v1` or `wlr-data-control-unstable-v1`.
 ",
     },
 ];

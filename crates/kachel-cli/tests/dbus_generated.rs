@@ -7,7 +7,7 @@
 #[path = "common/mod.rs"]
 mod common;
 
-use common::{flag, BACKENDS};
+use common::{WithBackend, PROGRAM_BACKENDS};
 use serde_json::{json, Value};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -131,13 +131,14 @@ fn interface_chooses_one_of_several() {
 /// after a change, and the signals with and without an argument. Each backend (ADR 0049).
 #[test]
 fn the_serve_case_answers_each_call_and_sends_each_signal_in_the_fake_log() {
-    for backend in BACKENDS {
+    // The serve case has no shell (no bar, no `kachel/shell`): it does not change, so it keeps the two flags.
+    for backend in PROGRAM_BACKENDS {
         let log = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("dbus_generated_serve_{backend}.jsonl"));
         let _ = fs::remove_file(&log);
         let output = common::kachel()
             .current_dir(SERVE_CASE)
             .arg("run")
-            .arg(flag(backend))
+            .with_backend(backend)
             .args(["--fake", "time=clock.json", "--fake", "dbus=dbus.json", "--fake-log"])
             .arg(&log)
             .arg("main.kl")

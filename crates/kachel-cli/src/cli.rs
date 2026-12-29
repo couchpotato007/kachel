@@ -48,6 +48,8 @@ pub enum Command {
     Doc(DocArgs),
     /// Calls a method of a running shell's inspector and prints its answer.
     Inspect(InspectArgs),
+    /// Runs a function that a running shell offers with `calls.offer`, or lists them with `--list`.
+    Call(CallArgs),
     /// Serves the inspector to an agent over MCP, on stdin and stdout.
     Mcp(McpArgs),
     /// Serves the language protocol (LSP) to an editor, on stdin and stdout (ADR 0086).
@@ -126,7 +128,7 @@ pub struct RunArgs {
     /// Writes the calls of the fakes to FILE.
     #[arg(long, value_name = "FILE", value_hint = ValueHint::FilePath)]
     pub fake_log: Option<String>,
-    /// Connects the service SERVICE to the real one (repeatable; `dbus` is the only one: the session and system buses).
+    /// Connects the service SERVICE to the real one (repeatable: `dbus` is the session and system buses, `audio` is PipeWire, `brightness` is the backlight).
     #[arg(long = "real", value_name = "SERVICE")]
     pub real: Vec<String>,
     /// The program to run.
@@ -170,7 +172,7 @@ pub struct RenderArgs {
     /// Writes the calls of the fakes to FILE.
     #[arg(long, value_name = "FILE", value_hint = ValueHint::FilePath)]
     pub fake_log: Option<String>,
-    /// Connects the service SERVICE to the real one (repeatable; `dbus` is the only one: the session and system buses).
+    /// Connects the service SERVICE to the real one (repeatable: `dbus` is the session and system buses, `audio` is PipeWire, `brightness` is the backlight).
     #[arg(long = "real", value_name = "SERVICE")]
     pub real: Vec<String>,
     /// Advances the fake clock by MS milliseconds before the picture.
@@ -365,6 +367,29 @@ pub struct InspectArgs {
     pub out: Option<PathBuf>,
     /// The method, once, and the parameters as key=value, in any order.
     #[arg(value_name = "METHOD key=value")]
+    pub words: Vec<String>,
+}
+
+#[derive(clap::Args)]
+#[command(args_override_self = true)]
+pub struct CallArgs {
+    /// Prints the answer as JSON: `{"result": VALUE}`, or `{"error": {"code", "message"}}` (ADR 0111).
+    #[arg(long)]
+    pub json: bool,
+    /// Lists the functions the shell offers, one line each; with `--json` the answer of `call.list`.
+    #[arg(long)]
+    pub list: bool,
+    /// The shell whose program is at PATH, or whose project is the directory PATH (as `kachel run` reads it).
+    #[arg(long, value_name = "PATH", value_hint = ValueHint::AnyPath, conflicts_with_all = ["pid", "socket"])]
+    pub shell: Option<PathBuf>,
+    /// The process id of the shell; its socket is found by the id.
+    #[arg(long, value_name = "PID", value_parser = pid_argument, conflicts_with = "socket")]
+    pub pid: Option<u32>,
+    /// The socket of the shell's inspector.
+    #[arg(long, value_name = "PATH", value_hint = ValueHint::FilePath)]
+    pub socket: Option<PathBuf>,
+    /// The TARGET and the FUNCTION, then the arguments as typed. A text that starts with `-` comes after `--`.
+    #[arg(value_name = "WORDS", allow_negative_numbers = true)]
     pub words: Vec<String>,
 }
 

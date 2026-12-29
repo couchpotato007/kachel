@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::process::{Child, Command, Output, Stdio};
 use std::sync::atomic::Ordering;
-use std::sync::{mpsc, Mutex};
+use std::sync::mpsc;
 use std::thread::{self, sleep};
 use std::time::{Duration, Instant};
 
@@ -24,170 +24,11 @@ use common::wayland::{
     pixel, read_ppm, surfaces, try_surfaces, wait_for, Process, Toplevels, VirtualPointer, BTN_LEFT, BTN_MIDDLE,
     BTN_RIGHT, KACHEL, TIMEOUT,
 };
-use common::{flag, lavapipe_icd};
+use common::{lavapipe_icd, WithBackend};
 use serde_json::Value as Json;
 use zbus::export::futures_core::Stream;
 
-/// The one implementation of the setup (`scripts/nested-niri.sh`); the tests start it, as an agent does by hand.
-const SCRIPT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../scripts/nested-niri.sh");
-
-/// The sample bar, which every test copies into the setup's directory.
-const BAR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/bar");
-
-/// The size of the output of the setup (`scripts/nested-niri.sh`: one output that fills the sway output of 1280 by
-/// 800).
-const OUTPUT_SIZE: (u32, u32) = (1280, 800);
-
-/// The longest the setup may take to be ready: the script's limit of 20 s for each server, and the two servers in turn.
-const READY: Duration = Duration::from_secs(60);
-
-/// The tests run one at a time.
-static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
-
-/// Whether every tool of the setup is on PATH; prints the first one that is not (the test is then skipped).
-fn tools_present() -> bool {
-    for tool in ["sway", "grim", "timeout", "niri", "wtype", "setpriv", "dbus-daemon", "dbus-send", "notify-send"] {
-        if !on_path(tool) {
-            eprintln!("skipped: `{tool}` is not on PATH; the nested niri runs in the devshell (`nix develop`)");
-            return false;
-        }
-    }
-    true
-}
-
-/// Whether `name` is an executable on PATH.
-fn on_path(name: &str) -> bool {
-    std::env::var_os("PATH").is_some_and(|path| std::env::split_paths(&path).any(|dir| dir.join(name).is_file()))
-}
-
-/// A directory of the test, short enough for the sockets of the setup (a unix socket path has at most 107 bytes).
-fn test_dir(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("kn{}-{name}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
-    dir
-}
-
-/// Removes the directory of a test and the stderr file of its setup.
-fn remove_test_dir(dir: &Path) {
-    let _ = fs::remove_dir_all(dir);
-    let _ = fs::remove_file(dir.with_extension("err"));
-}
-
-/// The setup of `scripts/nested-niri.sh` in `dir`, ready (its `env` file is there). Dropping it ends the setup with
-/// SIGTERM, and kills it after ten seconds if it has not ended.
-struct NestedNiri {
-    child: Child,
-    dir: PathBuf,
-    env: Vec<(String, String)>,
-}
-
-impl NestedNiri {
-    /// The setup in `dir`, which must be new or empty; panics when it does not start.
-    fn start(dir: &Path) -> NestedNiri {
-        NestedNiri::try_start(dir, None).unwrap_or_else(|why| panic!("the setup does not start: {why}"))
-    }
-
-    /// The setup in `dir`, with `config` as `NESTED_NIRI_CONFIG` when given. Err with the reason when the script ends
-    /// before the setup is ready; its stderr is in the file next to `dir`, named `DIR.err`.
-    fn try_start(dir: &Path, config: Option<&Path>) -> Result<NestedNiri, String> {
-        let _ = fs::remove_dir_all(dir);
-        fs::create_dir_all(dir).expect("the directory of the setup is created");
-        let err = dir.with_extension("err");
-        let mut command = Command::new("setpriv");
-        command.args(["--pdeathsig", "TERM", SCRIPT]).arg(dir).env_remove("NESTED_NIRI_CONFIG").stdin(Stdio::null());
-        if let Some(config) = config {
-            command.env("NESTED_NIRI_CONFIG", config);
-        }
-        let child = command
-            .stdout(Stdio::null())
-            .stderr(fs::File::create(&err).expect("the stderr of the setup is created"))
-            .spawn()
-            .expect("the setup script starts");
-        let mut setup = NestedNiri { child, dir: dir.to_path_buf(), env: Vec::new() };
-        let deadline = Instant::now() + READY;
-        loop {
-            if let Ok(text) = fs::read_to_string(dir.join("env")) {
-                setup.env = parse_env(&text);
-                return Ok(setup);
-            }
-            if let Ok(Some(status)) = setup.child.try_wait() {
-                return Err(format!("the script ended with {status}: {}", tail(&err)));
-            }
-            if Instant::now() >= deadline {
-                return Err(format!("not ready within {READY:?}: {}", tail(&err)));
-            }
-            sleep(Duration::from_millis(100));
-        }
-    }
-
-    /// The value of a variable of the setup's `env` file.
-    fn var(&self, name: &str) -> &str {
-        &self.env.iter().find(|(key, _)| key == name).unwrap_or_else(|| panic!("the setup has no {name}")).1
-    }
-
-    /// A command in the setup's environment.
-    fn command(&self, program: &str) -> Command {
-        let mut command = Command::new(program);
-        // The setup has no display or sway socket of its own; the ones of the caller are not used (as the script does).
-        command.env_remove("DISPLAY").env_remove("SWAYSOCK");
-        for (name, value) in &self.env {
-            command.env(name, value);
-        }
-        command
-    }
-
-    /// `niri msg -j ARGS`, parsed.
-    fn niri_json(&self, args: &[&str]) -> Json {
-        let out = self.command("niri").args(["msg", "-j"]).args(args).output().expect("niri msg runs");
-        assert!(out.status.success(), "niri msg {args:?} failed: {}", String::from_utf8_lossy(&out.stderr));
-        serde_json::from_slice(&out.stdout).expect("niri msg prints JSON")
-    }
-
-    /// `niri msg action ARGS`.
-    fn niri_action(&self, args: &[&str]) {
-        let out = self.command("niri").args(["msg", "action"]).args(args).output().expect("niri msg runs");
-        assert!(out.status.success(), "niri msg action {args:?} failed: {}", String::from_utf8_lossy(&out.stderr));
-    }
-
-    /// The directory of the setup's runtime files (`XDG_RUNTIME_DIR`).
-    fn runtime_dir(&self) -> PathBuf {
-        self.dir.join("run")
-    }
-}
-
-impl Drop for NestedNiri {
-    fn drop(&mut self) {
-        // SIGTERM: the script ends niri, sway and the bus in that order, and waits for them.
-        unsafe { libc::kill(self.child.id() as libc::pid_t, libc::SIGTERM) };
-        let deadline = Instant::now() + Duration::from_secs(10);
-        while Instant::now() < deadline {
-            if matches!(self.child.try_wait(), Ok(Some(_))) {
-                return;
-            }
-            sleep(Duration::from_millis(100));
-        }
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-    }
-}
-
-/// The `export NAME='value'` lines of the `env` file of the setup.
-fn parse_env(text: &str) -> Vec<(String, String)> {
-    text.lines()
-        .filter_map(|line| line.strip_prefix("export "))
-        .filter_map(|line| {
-            let (name, value) = line.split_once('=')?;
-            Some((name.to_string(), value.trim_matches('\'').to_string()))
-        })
-        .collect()
-}
-
-/// The last lines of a log, for a message.
-fn tail(log: &Path) -> String {
-    let text = fs::read_to_string(log).unwrap_or_default();
-    let lines: Vec<&str> = text.lines().collect();
-    lines[lines.len().saturating_sub(30)..].join(" | ")
-}
+use common::nested::*;
 
 /// Copies the directory `from` to `to`, recursively.
 fn copy_dir(from: &Path, to: &Path) {
@@ -284,7 +125,7 @@ fn run_program(setup: &NestedNiri, app: &Path, source: &Path, output: &str) -> (
     let child = setup
         .command(KACHEL)
         .arg("run")
-        .arg(flag("jit"))
+        .with_backend("jit")
         .arg("--inspect-socket")
         .arg(&socket)
         .arg(app.join("bar"))
@@ -1395,7 +1236,7 @@ fn a_menu_gets_the_keys_on_a_nested_niri() {
         setup
             .command(KACHEL)
             .arg("run")
-            .arg(flag("jit"))
+            .with_backend("jit")
             .arg("--inspect-socket")
             .arg(&socket)
             .arg(app.join("bar"))
@@ -1498,4 +1339,977 @@ fn the_sample_bar_shows_media_on_a_nested_niri() {
     drop(player);
     wait_for("the media to go from the bar", || find_id(&surfaces(&socket), "media-button").is_none());
     assert!(find_id(&surfaces(&socket), "media-card").is_none(), "the card goes with the player");
+}
+
+/// The program of the call test: a state that `bump` changes, shown by the bar (ADR 0111).
+const BUMP_BAR: &str = r#"import "kachel/shell"
+import "kachel/calls"
+
+state count = 0
+
+fn bump(): int
+  count += 1
+  count
+end
+
+component Bar({output})
+  Text { id = "count", text = "count {count}" }
+end
+
+pub fn main()
+  calls.offer("kachel", "bump", bump)
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 60px}, Bar {output = o.name}) end)
+end
+"#;
+
+/// A key binding of niri runs `kachel call` in the nested niri and changes the state of a shell (ADR 0111): the bar shows the
+/// count after each press. The key goes to sway, where niri is the focused window, so that niri gets it as from a keyboard: a
+/// virtual keyboard on niri itself passes its bindings by.
+#[test]
+fn a_key_binding_of_niri_calls_a_function_of_the_shell() {
+    if !tools_present() {
+        return;
+    }
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let base = test_dir("call");
+    let app = base.join("app");
+    let source = base.join("source");
+    let config = base.with_extension("kdl");
+    let socket = app.join("inspect.sock");
+    let bind = format!(
+        "binds {{\n    Escape {{ spawn {KACHEL:?} \"call\" \"--socket\" {:?} \"kachel\" \"bump\"; }}\n}}\n",
+        socket.display().to_string()
+    );
+    fs::write(&config, bind).expect("the binding is written");
+    let setup = NestedNiri::try_start(&base, Some(&config)).unwrap_or_else(|why| panic!("no setup: {why}"));
+    let output = the_output(&setup);
+    fs::create_dir_all(&app).expect("the directory of the app is created");
+    fs::create_dir_all(&source).expect("the directory of the program is created");
+    fs::write(source.join("main.kl"), BUMP_BAR).expect("the program is written");
+    let (socket, bar) = run_program(&setup, &app, &source, &output);
+    let count = || {
+        try_surfaces(&socket).and_then(|tree| {
+            find_id(&tree, "count").and_then(|node| node["props"]["text"].as_str().map(str::to_string))
+        })
+    };
+    wait_for("the bar to show count 0", || count().as_deref() == Some("count 0"));
+    for expected in ["count 1", "count 2"] {
+        press_escape_on_sway(&setup);
+        wait_for("the key to run bump, and the bar to show it", || count().as_deref() == Some(expected));
+    }
+    drop(bar);
+    drop(setup);
+    let _ = fs::remove_file(&config);
+    remove_test_dir(&base);
+}
+
+/// Presses Escape on the sway around the nested niri, whose focused window is niri: for niri it is a key of a keyboard. Only
+/// Escape works: `wtype` sends the first key code with a keymap of its own, and niri reads the code with its own keymap, where
+/// the first one is Escape. The pauses give sway and niri the time to see the new keyboard.
+fn press_escape_on_sway(setup: &NestedNiri) {
+    let niri = setup.var("WAYLAND_DISPLAY");
+    let sway = fs::read_dir(setup.runtime_dir())
+        .expect("the runtime directory is read")
+        .filter_map(|entry| entry.expect("the entry is read").file_name().into_string().ok())
+        .find(|name| name.starts_with("wayland-") && !name.ends_with(".lock") && name != niri)
+        .expect("sway has a display");
+    let keys = ["-s", "300", "-k", "Escape", "-s", "300"];
+    let out = setup.command("wtype").args(keys).env("WAYLAND_DISPLAY", sway).output().expect("wtype runs");
+    assert!(out.status.success(), "wtype works on sway: {}", String::from_utf8_lossy(&out.stderr));
+}
+
+/// The bar of the apps test: a button starts the program `kwin-test` of the variable's directory, and its label shows the
+/// answer of `apps.start`.
+const APPS_BAR: &str = r#"import "kachel/shell"
+import "kachel/apps"
+import "std/array"
+
+derived shown: [apps.App] = apps.list()
+
+fn show(r: Result[(), string]): string
+  match r
+    Ok(_) => "started"
+    Err(reason) => reason
+  end
+end
+
+component Bar({output})
+  state last = "-"
+  Row { height = 60px,
+    Box {
+      id = "start", width = 200px, height = 40px, padding = 8px, paint = [Fill(#334155ff)],
+      on_click = fn() last = show(apps.start("kwin-test", [])) end,
+      Text { id = "start-label", text = "start" },
+    },
+    Text { id = "last", text = last },
+    -- The list is empty until the first reading of the directories ends: a start before that is refused.
+    Text { id = "count", text = "count {array.fold(shown, 0, fn(n, a) n + 1 end)}" },
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 60px}, Bar {output = o.name}) end)
+end
+"#;
+
+/// The program that `kwin-test.desktop` starts: a window with the app id `kachel.test.apps`.
+const APPS_WINDOW: &str = r#"import "kachel/shell"
+
+component Host()
+  Column {
+    Window { title = "started", app_id = "kachel.test.apps", width = 200px, height = 100px, on_close = fn() end,
+      Text { text = "started" } },
+  }
+end
+
+pub fn main()
+  shell.window(Host {})
+end
+"#;
+
+/// A program of `kachel/apps` on a nested niri (#285, ADR 0112): `apps.start` of a program of the desktop files makes its window
+/// appear, and the window stays when the shell that started it is stopped (the program is a child of niri, ADR 0082).
+#[test]
+fn apps_start_opens_a_window_that_outlives_the_shell_on_a_nested_niri() {
+    if !tools_present() {
+        return;
+    }
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let base = test_dir("apps-start");
+    let setup = NestedNiri::start(&base);
+    let output = the_output(&setup);
+    let app = base.join("app");
+    let source = base.join("source");
+    let window = base.join("window");
+    let apps = base.join("apps");
+    for dir in [&app, &source, &window, &apps] {
+        fs::create_dir_all(dir).expect("a directory of the test is created");
+    }
+    fs::write(source.join("main.kl"), APPS_BAR).expect("the bar is written");
+    fs::write(window.join("main.kl"), APPS_WINDOW).expect("the window program is written");
+    // The program starts the window program through `env`, which sets the software Vulkan driver of the devshell.
+    fs::write(
+        apps.join("kwin-test.desktop"),
+        format!(
+            "[Desktop Entry]\nType=Application\nName=Test Window\nExec=env VK_ICD_FILENAMES={} \"{KACHEL}\" run \"{}\"\n",
+            lavapipe_icd(),
+            window.display()
+        ),
+    )
+    .expect("the desktop file is written");
+
+    copy_dir(&source, &app.join("bar"));
+    let socket = app.join("inspect.sock");
+    let child = setup
+        .command(KACHEL)
+        .arg("run")
+        .with_backend("jit")
+        .arg("--inspect-socket")
+        .arg(&socket)
+        .arg(app.join("bar"))
+        .env("VK_ICD_FILENAMES", lavapipe_icd())
+        .env("KACHEL_APP_DIRS", &apps)
+        .stdout(Stdio::null())
+        .stderr(fs::File::create(app.join("kachel.err")).expect("the stderr log is created"))
+        .spawn()
+        .expect("kachel runs");
+    let bar = Process(child);
+    let bar_name = format!("bar-{output}");
+    wait_for("the bar to be drawn on the nested niri", || {
+        try_surfaces(&socket).is_some_and(|s| s.get(&bar_name).is_some_and(|bar| bar.get("root").is_some()))
+    });
+
+    // The first reading of the directories ends on its own thread: the click waits until the list has its program.
+    wait_for("the list of the programs to have the program", || {
+        find_id(&surfaces(&socket), "count")
+            .and_then(|n| n["props"]["text"].as_str().map(str::to_string))
+            .is_some_and(|text| text == "count 1")
+    });
+    let mut pointer = VirtualPointer::connect(&setup.runtime_dir(), setup.var("WAYLAND_DISPLAY"));
+    click_node(&mut pointer, &socket, "start");
+    sleep(Duration::from_millis(500));
+    let label = find_id(&surfaces(&socket), "last").and_then(|n| n["props"]["text"].as_str().map(str::to_string));
+    assert_eq!(label.as_deref(), Some("started"), "apps.start answers ok");
+    wait_for("the window of the program to appear on niri", || window_id(&setup, "kachel.test.apps").is_some());
+
+    // The shell is stopped: the window that it started is still there.
+    drop(pointer);
+    drop(bar);
+    sleep(Duration::from_secs(2));
+    assert!(window_id(&setup, "kachel.test.apps").is_some(), "the window outlives the shell");
+
+    drop(setup);
+    remove_test_dir(&base);
+}
+
+/// The launcher of the sample bar on a nested niri (#286): a key of niri opens it (`kachel call launcher toggle`), its
+/// field has the focus without a click, `wtype` types part of the name of a program, Return starts it, and its window
+/// appears. The key is Escape, the one key that `wtype` sends reliably to niri here (`press_escape_on_sway`).
+#[test]
+fn a_launcher_opens_on_a_nested_niri() {
+    if !tools_present() {
+        return;
+    }
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let base = test_dir("launcher");
+    let app = base.join("app");
+    let window = base.join("window");
+    let apps = base.join("apps");
+    let config = base.with_extension("kdl");
+    let socket = app.join("inspect.sock");
+    let bind = format!(
+        "binds {{\n    Escape {{ spawn {KACHEL:?} \"call\" \"--socket\" {:?} \"launcher\" \"toggle\"; }}\n}}\n",
+        socket.display().to_string()
+    );
+    fs::write(&config, bind).expect("the binding is written");
+    let setup = NestedNiri::try_start(&base, Some(&config)).unwrap_or_else(|why| panic!("no setup: {why}"));
+    let output = the_output(&setup);
+    // Written after the setup starts: it clears its directory.
+    for dir in [&app, &window, &apps] {
+        fs::create_dir_all(dir).expect("a directory of the test is created");
+    }
+    fs::write(window.join("main.kl"), APPS_WINDOW).expect("the window program is written");
+    fs::write(
+        apps.join("kwin-test.desktop"),
+        format!(
+            "[Desktop Entry]\nType=Application\nName=Test Window\nExec=env VK_ICD_FILENAMES={} \"{KACHEL}\" run \"{}\"\n",
+            lavapipe_icd(),
+            window.display()
+        ),
+    )
+    .expect("the desktop file is written");
+
+    copy_dir(Path::new(BAR), &app.join("bar"));
+    let child = setup
+        .command(KACHEL)
+        .arg("run")
+        .with_backend("jit")
+        .arg("--inspect-socket")
+        .arg(&socket)
+        .arg(app.join("bar"))
+        .env("VK_ICD_FILENAMES", lavapipe_icd())
+        .env("KACHEL_APP_DIRS", &apps)
+        .stdout(Stdio::null())
+        .stderr(fs::File::create(app.join("kachel.err")).expect("the stderr log is created"))
+        .spawn()
+        .expect("kachel runs");
+    let bar = Process(child);
+    let bar_name = format!("bar-{output}");
+    wait_for("the bar to be drawn on the nested niri", || {
+        try_surfaces(&socket).is_some_and(|s| s.get(&bar_name).is_some_and(|bar| bar.get("root").is_some()))
+    });
+
+    // The key opens the launcher; its field has the focus, so the name goes into it without a click.
+    press_escape_on_sway(&setup);
+    wait_for("the launcher to list the program", || find_id(&surfaces(&socket), "launch-app:kwin-test").is_some());
+    type_text(&setup, "Test Win");
+    wait_for("the field to show the typed name", || {
+        find_id(&surfaces(&socket), "launcher-search").is_some_and(|node| node["field"]["text"] == "Test Win")
+    });
+
+    // Return starts the chosen entry: the program's window appears on niri.
+    press_key(&setup, "Return");
+    wait_for("the window of the program to appear on niri", || window_id(&setup, "kachel.test.apps").is_some());
+
+    drop(bar);
+    drop(setup);
+    let _ = fs::remove_file(&config);
+    remove_test_dir(&base);
+}
+
+/// The rows of the clipboard history in `tree`, in tree order (newest first): the ids `clip-N`, not `clip-N-text` and the like.
+/// The bar's own surface holds the panel too, so each row is found twice: the first of each id is kept.
+fn clip_rows(tree: &Json) -> Vec<String> {
+    let mut ids = Vec::new();
+    ids_with(tree, "clip-", &mut ids);
+    let mut rows: Vec<String> = Vec::new();
+    for id in ids.into_iter().filter(|id| !id["clip-".len()..].contains('-')) {
+        if !rows.contains(&id) {
+            rows.push(id);
+        }
+    }
+    rows
+}
+
+#[test]
+fn a_clipboard_history_puts_the_older_copy_back_on_the_nested_niri() {
+    if !tools_present() {
+        return;
+    }
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let base = test_dir("clipboard-history");
+    let app = base.join("app");
+    let socket = app.join("inspect.sock");
+    let config = base.with_extension("kdl");
+    let bind = format!(
+        "binds {{\n    Escape {{ spawn {KACHEL:?} \"call\" \"--socket\" {:?} \"clipboard\" \"toggle\"; }}\n}}\n",
+        socket.display().to_string()
+    );
+    fs::write(&config, bind).expect("the binding is written");
+    let setup = NestedNiri::try_start(&base, Some(&config)).unwrap_or_else(|why| panic!("no setup: {why}"));
+    let output = the_output(&setup);
+    // Written after the setup starts: it clears its directory.
+    fs::create_dir_all(&app).expect("a directory of the test is created");
+
+    copy_dir(Path::new(BAR), &app.join("bar"));
+    let child = setup
+        .command(KACHEL)
+        .arg("run")
+        .with_backend("jit")
+        .arg("--inspect-socket")
+        .arg(&socket)
+        .arg(app.join("bar"))
+        .env("VK_ICD_FILENAMES", lavapipe_icd())
+        .stdout(Stdio::null())
+        .stderr(fs::File::create(app.join("kachel.err")).expect("the stderr log is created"))
+        .spawn()
+        .expect("kachel runs");
+    let bar = Process(child);
+    let bar_name = format!("bar-{output}");
+    wait_for("the bar to be drawn on the nested niri", || {
+        try_surfaces(&socket).is_some_and(|s| s.get(&bar_name).is_some_and(|bar| bar.get("root").is_some()))
+    });
+
+    // The bar records what is copied while it runs. A copy ends the reading of the one before it (ADR 0115, point 4), so the
+    // first text is listed before the second copy is made: the key opens the history, and it closes again by the same key.
+    wl_copy(&setup, &[], b"first text");
+    press_escape_on_sway(&setup);
+    wait_for("the first copy to be listed", || clip_rows(&surfaces(&socket)).len() == 1);
+    press_escape_on_sway(&setup);
+    wait_for("the history to close", || find_id(&surfaces(&socket), "clipboard-search").is_none());
+    wl_copy(&setup, &[], b"second text");
+    // The key opens the history again; its rows are the copies, the newest on top.
+    press_escape_on_sway(&setup);
+    let mut rows = Vec::new();
+    wait_for("the history to list both copies", || {
+        rows = clip_rows(&surfaces(&socket));
+        rows.len() == 2
+    });
+    let (newest, older) = (rows[0].clone(), rows[1].clone());
+    // On a display the inspector shows no content: the texts are the placeholder.
+    wait_for_text(&socket, &format!("{newest}-text"), |text| text == "<clipboard content>");
+    wait_for_text(&socket, &format!("{older}-text"), |text| text == "<clipboard content>");
+    // The first row is chosen; Down chooses the older copy, whose row shows its `x`.
+    wait_for("the newest copy to be chosen", || find_id(&surfaces(&socket), &format!("{newest}-delete")).is_some());
+    press_key(&setup, "Down");
+    wait_for("the older copy to be chosen", || find_id(&surfaces(&socket), &format!("{older}-delete")).is_some());
+    // Return puts the older copy on the clipboard and closes the history.
+    press_key(&setup, "Return");
+    wait_for("the history to close", || find_id(&surfaces(&socket), "clipboard-search").is_none());
+    wait_for("the older copy to be on the clipboard", || wl_paste(&setup, &["-n"]) == b"first text");
+
+    drop(bar);
+    drop(setup);
+    let _ = fs::remove_file(&config);
+    remove_test_dir(&base);
+}
+
+// kachel/audio on a private PipeWire (ADR 0113, #287): `scripts/private-pipewire.sh` starts a private bus, PipeWire and
+// WirePlumber with three virtual devices, and no compositor is needed.
+
+/// The setup of `scripts/private-pipewire.sh` (ADR 0113, #287), ready when its `env` file is there. Dropping it ends the
+/// setup with SIGTERM, and kills it after ten seconds if it has not ended.
+const PIPEWIRE_SCRIPT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../scripts/private-pipewire.sh");
+
+/// The bar of the audio tests: the outputs and the microphones, with their titles and volumes.
+const AUDIO_BAR: &str = "import \"kachel/shell\"\nimport \"kachel/audio\"\nimport \"std/array\"\n\n\
+fn names(xs: [audio.Device]): string\n  array.fold(xs, \"\", fn(acc, d) if acc == \"\" then \"{d.title} {d.volume}\" else \"{acc} | {d.title} {d.volume}\" end end)\nend\n\n\
+pub fn main()\n  shell.bar({output = \"HEADLESS-1\", anchor = Top, height = 30px}, Panel {})\nend\n\n\
+component Panel()\n  Column { gap = 2px,\n    Text { id = \"outputs\", text = names(audio.outputs()) },\n    Text { id = \"microphones\", text = names(audio.microphones()) },\n  }\nend\n";
+
+/// A bar that does not use `kachel/audio`.
+const PLAIN_BAR: &str = "import \"kachel/shell\"\n\npub fn main()\n  shell.bar({output = \"HEADLESS-1\", anchor = Top, height = 30px}, Panel {})\nend\n\ncomponent Panel()\n  Text { id = \"plain\", text = \"plain\" }\nend\n";
+
+/// The tools of the private PipeWire, which are on PATH in the devshell only; prints the first one that is not.
+fn pipewire_tools_present() -> bool {
+    for tool in ["pipewire", "wireplumber", "wpctl", "dbus-daemon", "setpriv"] {
+        if !on_path(tool) {
+            eprintln!("skipped: `{tool}` is not on PATH; the private PipeWire runs in the devshell (`nix develop`)");
+            return false;
+        }
+    }
+    true
+}
+
+struct PrivatePipewire {
+    child: Child,
+    env: Vec<(String, String)>,
+}
+
+impl PrivatePipewire {
+    /// The setup in `dir`, which must be new; panics when it does not get ready.
+    fn start(dir: &Path) -> PrivatePipewire {
+        let _ = fs::remove_dir_all(dir);
+        fs::create_dir_all(dir).expect("the directory of the setup is created");
+        let err = dir.with_extension("err");
+        let child = Command::new("setpriv")
+            .args(["--pdeathsig", "TERM", PIPEWIRE_SCRIPT])
+            .arg(dir)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(fs::File::create(&err).expect("the stderr of the setup is created"))
+            .spawn()
+            .expect("the setup script starts");
+        let mut setup = PrivatePipewire { child, env: Vec::new() };
+        let deadline = Instant::now() + READY;
+        loop {
+            if let Ok(text) = fs::read_to_string(dir.join("env")) {
+                setup.env = parse_env(&text);
+                return setup;
+            }
+            if let Ok(Some(status)) = setup.child.try_wait() {
+                panic!("the private PipeWire ends with {status}: {}", tail(&err));
+            }
+            if Instant::now() >= deadline {
+                panic!("the private PipeWire is not ready within {READY:?}: {}", tail(&err));
+            }
+            sleep(Duration::from_millis(100));
+        }
+    }
+
+    /// A command in the setup's environment.
+    fn command(&self, program: &str) -> Command {
+        let mut command = Command::new(program);
+        command.env_remove("DISPLAY").env_remove("SWAYSOCK");
+        for (name, value) in &self.env {
+            command.env(name, value);
+        }
+        command
+    }
+
+    /// `kachel run --headless ARGS` on `main.kl` in `app`, with its inspector socket in `app`; the bar is not waited for.
+    fn run(&self, app: &Path, args: &[&str]) -> (PathBuf, Process) {
+        let socket = app.join("inspect.sock");
+        let child = self
+            .command(KACHEL)
+            .arg("run")
+            .arg("--headless")
+            .args(args)
+            .arg("--inspect-socket")
+            .arg(&socket)
+            .arg(app.join("main.kl"))
+            .env("VK_ICD_FILENAMES", lavapipe_icd())
+            .stdout(Stdio::null())
+            .stderr(fs::File::create(app.join("kachel.err")).expect("the stderr log is created"))
+            .spawn()
+            .expect("kachel runs");
+        (socket, Process(child))
+    }
+}
+
+impl Drop for PrivatePipewire {
+    fn drop(&mut self) {
+        // SIGTERM: the script ends WirePlumber, PipeWire and the bus, and waits for them.
+        unsafe { libc::kill(self.child.id() as libc::pid_t, libc::SIGTERM) };
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while Instant::now() < deadline {
+            if matches!(self.child.try_wait(), Ok(Some(_))) {
+                return;
+            }
+            sleep(Duration::from_millis(100));
+        }
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+/// Writes `main.kl` with `source` into a new `app` directory of `dir`, and returns the directory.
+fn audio_app(dir: &Path, source: &str) -> PathBuf {
+    let app = dir.join("app");
+    fs::create_dir_all(&app).expect("the app directory is created");
+    fs::write(app.join("main.kl"), source).expect("the program is written");
+    app
+}
+
+/// The text of the node `id` of the bar, once it satisfies `accept`.
+fn wait_for_text(socket: &Path, id: &str, accept: impl Fn(&str) -> bool) -> String {
+    let mut found = String::new();
+    wait_for(&format!("the node {id} to show the expected text"), || {
+        let text =
+            try_surfaces(socket).and_then(|tree| find_id(&tree, id)?["props"]["text"].as_str().map(str::to_string));
+        match text {
+            Some(text) if accept(&text) => {
+                found = text;
+                true
+            }
+            _ => false,
+        }
+    });
+    found
+}
+
+/// The maps of the process `pid` name `libpipewire` (its library is loaded by the program's thread, ADR 0113).
+fn maps_name_libpipewire(pid: u32) -> bool {
+    fs::read_to_string(format!("/proc/{pid}/maps")).is_ok_and(|maps| maps.contains("libpipewire-0.3"))
+}
+
+#[test]
+fn kachel_audio_on_the_private_pipewire_shows_its_devices_and_a_volume_set_from_outside() {
+    if !pipewire_tools_present() {
+        return;
+    }
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let dir = test_dir("pipewire");
+    let setup = PrivatePipewire::start(&dir);
+    let app = audio_app(&dir, AUDIO_BAR);
+    let (socket, _run) = setup.run(&app, &["--real", "audio"]);
+
+    let outputs = wait_for_text(&socket, "outputs", |text| text.contains("Speakers") && text.contains("Headphones"));
+    assert!(!outputs.contains("Mic"), "the microphone is not an output: {outputs}");
+    let microphones = wait_for_text(&socket, "microphones", |text| text.contains("Mic"));
+    assert!(microphones.starts_with("Mic"), "the microphone is listed: {microphones}");
+
+    // A volume set from outside (wpctl, as the user does) changes the text the next time the list is read.
+    let set = setup.command("wpctl").args(["set-volume", "@DEFAULT_AUDIO_SINK@", "0.5"]).status().expect("wpctl runs");
+    assert!(set.success(), "wpctl set-volume succeeds");
+    let changed = wait_for_text(&socket, "outputs", |text| text.contains(" 0.5"));
+    assert!(changed.contains(" 0.5"), "the volume set from outside is shown: {changed}");
+}
+
+/// A bar of `kachel/audio` sets (#288): a click on `set` sets the volume of the default output to 0.45, and `result` shows
+/// what the set answered.
+const AUDIO_SET_BAR: &str = r#"import "kachel/shell"
+import "kachel/audio"
+
+fn set_output(): string
+  match audio.output()
+    Some(d) => match audio.set_volume(d.id, 0.45) Ok(_) => "ok" Err(reason) => reason end
+    None => "no output"
+  end
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 60px}, Panel {})
+end
+
+component Panel()
+  state last = "-"
+  Column { gap = 2px,
+    Box {
+      id = "set", width = 200px, height = 30px,
+      on_click = fn() last = set_output() end,
+      Text { id = "set_label", text = "set" },
+    },
+    Text { id = "result", text = last },
+  }
+end
+"#;
+
+/// A volume that `kachel/audio` sets with a click (#288) is the volume that PipeWire keeps: `wpctl get-volume` of the
+/// default output reads 0.45 after the set, from outside the shell.
+#[test]
+fn kachel_audio_sets_a_volume_that_wpctl_reads_on_the_private_pipewire() {
+    if !pipewire_tools_present() {
+        return;
+    }
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let dir = test_dir("pipewire_set");
+    let setup = PrivatePipewire::start(&dir);
+    let app = audio_app(&dir, AUDIO_SET_BAR);
+    let (socket, _run) = setup.run(&app, &["--real", "audio"]);
+    wait_for_text(&socket, "result", |text| text == "-");
+
+    let click = Command::new(KACHEL)
+        .arg("inspect")
+        .arg("--socket")
+        .arg(&socket)
+        .args(["click", "surface=bar-HEADLESS-1", "node=#set"])
+        .output()
+        .expect("kachel inspect runs");
+    assert!(click.status.success(), "the click is answered: {}", String::from_utf8_lossy(&click.stderr));
+    wait_for_text(&socket, "result", |text| text == "ok");
+
+    let mut volume = String::new();
+    wait_for("wpctl to read the volume that kachel set", || {
+        let out = setup.command("wpctl").args(["get-volume", "@DEFAULT_AUDIO_SINK@"]).output().expect("wpctl runs");
+        volume = String::from_utf8_lossy(&out.stdout).to_string();
+        volume.contains("0.45")
+    });
+    assert!(volume.contains("0.45"), "wpctl shows the volume that kachel set: {volume}");
+}
+
+#[test]
+fn libpipewire_is_loaded_only_by_a_run_that_uses_the_package_with_real_audio() {
+    if !pipewire_tools_present() {
+        return;
+    }
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let dir = test_dir("pipewire_maps");
+    let setup = PrivatePipewire::start(&dir);
+
+    // A: the package with `--real audio` connects, so the library is loaded.
+    let with = audio_app(&dir.join("with"), AUDIO_BAR);
+    let (socket, run) = setup.run(&with, &["--real", "audio"]);
+    wait_for_text(&socket, "outputs", |text| text.contains("Speakers"));
+    assert!(maps_name_libpipewire(run.0.id()), "a run with `--real audio` that uses the package loads libpipewire");
+
+    // B: the same program headless without `--real audio`: no connection, no library.
+    let without = audio_app(&dir.join("without"), AUDIO_BAR);
+    let (socket, run) = setup.run(&without, &[]);
+    wait_for_text(&socket, "outputs", |text| text.is_empty());
+    assert!(!maps_name_libpipewire(run.0.id()), "without `--real audio` no library is loaded");
+
+    // C: `--real audio` with a program that does not use the package: the thread starts at the first use, so none is loaded.
+    let unused = audio_app(&dir.join("unused"), PLAIN_BAR);
+    let (socket, run) = setup.run(&unused, &["--real", "audio"]);
+    wait_for_text(&socket, "plain", |text| text == "plain");
+    assert!(!maps_name_libpipewire(run.0.id()), "a program that does not use the package loads no library");
+}
+
+#[test]
+fn without_the_library_the_run_warns_once_and_shows_no_connection_and_ends_with_zero() {
+    if !pipewire_tools_present() {
+        return;
+    }
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let dir = test_dir("pipewire_nolib");
+    let setup = PrivatePipewire::start(&dir);
+    let app = audio_app(
+        &dir,
+        "import \"kachel/audio\"\n\npub fn main()\n  print(\"connected {audio.connected()}\")\n  print(\"outputs {len(audio.outputs())}\")\nend\n",
+    );
+    let output = setup
+        .command(KACHEL)
+        .args(["run", "--headless", "--real", "audio"])
+        .arg(app.join("main.kl"))
+        .env("VK_ICD_FILENAMES", lavapipe_icd())
+        .env("LD_LIBRARY_PATH", "")
+        .output()
+        .expect("kachel runs");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "the run ends with zero: {stderr}");
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "connected false\noutputs 0\n");
+    assert_eq!(stderr.matches("warning[W0026]").count(), 1, "one warning that the library is missing: {stderr}");
+}
+
+// The sound of the sample bar (#289, ADR 0113): the bar's button and its panel, on a nested niri with a private PipeWire.
+
+/// The volume of the default output in percent, as `wpctl get-volume` gives it (`Volume: 0.50`, with ` [MUTED]` when muted).
+fn sink_percent(setup: &NestedNiri) -> u32 {
+    let out = setup.command("wpctl").args(["get-volume", "@DEFAULT_AUDIO_SINK@"]).output().expect("wpctl runs");
+    let text = String::from_utf8_lossy(&out.stdout).to_string();
+    let volume: f64 = text.split_whitespace().nth(1).expect("wpctl prints the volume").parse().expect("a number");
+    (volume * 100.0).round() as u32
+}
+
+/// Whether `wpctl get-volume` of the default output says it is muted.
+fn sink_muted(setup: &NestedNiri) -> bool {
+    let out = setup.command("wpctl").args(["get-volume", "@DEFAULT_AUDIO_SINK@"]).output().expect("wpctl runs");
+    String::from_utf8_lossy(&out.stdout).contains("[MUTED]")
+}
+
+/// The surface of the sound panel: a panel or a popup whose tree has the node `sound-panel` (a `Panel` of the bar, ADR 0113).
+fn sound_surface(tree: &Json) -> Option<String> {
+    let map = tree.as_object()?;
+    map.keys()
+        .find(|name| {
+            (name.starts_with("panel-") || name.starts_with("popup-"))
+                && find_id(&tree[name.as_str()], "sound-panel").is_some()
+        })
+        .cloned()
+}
+
+/// The surface of the sound panel, when one is open.
+fn sound_surface_of(socket: &Path) -> Option<String> {
+    sound_surface(&try_surfaces(socket)?)
+}
+
+/// The id of the focused node (`"focused": true`) in the JSON `value`, depth first.
+fn focused_node_id(value: &Json) -> Option<String> {
+    if value.get("focused") == Some(&Json::Bool(true)) {
+        if let Some(id) = value.get("id").and_then(Json::as_str) {
+            return Some(id.to_string());
+        }
+    }
+    match value {
+        Json::Object(map) => map.values().find_map(focused_node_id),
+        Json::Array(items) => items.iter().find_map(focused_node_id),
+        _ => None,
+    }
+}
+
+/// The id of the focused node of the sound panel, when one is open and something in it has the focus.
+fn focused_in_sound(socket: &Path) -> Option<String> {
+    let tree = try_surfaces(socket)?;
+    let name = sound_surface(&tree)?;
+    focused_node_id(&tree[name.as_str()])
+}
+
+/// The place of the node `id` of the sound panel, in the output: its left end, its middle line, and its width.
+fn sound_node_box(socket: &Path, id: &str) -> (f64, f64, f64) {
+    let mut found = (0.0, 0.0, 0.0);
+    wait_for(&format!("the node {id} of the sound panel to be laid out"), || {
+        let Some(tree) = try_surfaces(socket) else { return false };
+        let Some(name) = sound_surface(&tree) else { return false };
+        let surface = &tree[name.as_str()];
+        let (Some(px), Some(py)) = (surface["position"]["x"].as_f64(), surface["position"]["y"].as_f64()) else {
+            return false;
+        };
+        let Some(node) = find_id(surface, id) else { return false };
+        let b = &node["bounds"];
+        let (Some(x), Some(y), Some(w), Some(h)) = (b["x"].as_f64(), b["y"].as_f64(), b["w"].as_f64(), b["h"].as_f64())
+        else {
+            return false;
+        };
+        found = (px + x, py + y + h / 2.0, w);
+        true
+    });
+    found
+}
+
+/// The bar of the sample bar on a nested niri with a private PipeWire: the bar shows the volume of the default output, a wheel
+/// over its button steps it, a click opens its panel, a drag along the line of the output ends at the volume that `wpctl`
+/// gives, `kachel call audio mute` mutes it, and a volume that `wpctl` sets from outside shows in the bar (ADR 0113, #289).
+#[test]
+fn the_sample_bar_sets_the_volume_on_a_nested_niri() {
+    if !tools_present() || !pipewire_tools_present() {
+        return;
+    }
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let base = test_dir("sound");
+    let setup = NestedNiri::start_with_audio(&base);
+    let output = the_output(&setup);
+    let app = base.join("app");
+    fs::create_dir_all(&app).expect("the directory of the app is created");
+
+    // The default output at 50 %, set from outside as the user does; the bar shows it.
+    let set = setup.command("wpctl").args(["set-volume", "@DEFAULT_AUDIO_SINK@", "0.5"]).status().expect("wpctl runs");
+    assert!(set.success(), "wpctl set-volume succeeds");
+    let (socket, _bar) = run_bar(&setup, &app, &output);
+    wait_for_text(&socket, "sound-label", |text| text == "50%");
+
+    // A wheel down over the button steps the output to 45 %, and a wheel up back to 50 %.
+    let mut pointer = VirtualPointer::connect(&setup.runtime_dir(), setup.var("WAYLAND_DISPLAY"));
+    point_at(&mut pointer, &socket, "sound-button");
+    pointer.scroll_y(15.0);
+    wait_for("the wheel down to step the output to 45 %", || sink_percent(&setup) == 45);
+    wait_for_text(&socket, "sound-label", |text| text == "45%");
+    point_at(&mut pointer, &socket, "sound-button");
+    pointer.scroll_y(-15.0);
+    wait_for("the wheel up to step the output back to 50 %", || sink_percent(&setup) == 50);
+
+    // `kachel call audio mute` mutes the output (wpctl shows it), and a second call unmutes it.
+    let call = |function: &str| {
+        setup
+            .command(KACHEL)
+            .args(["call", "--socket"])
+            .arg(&socket)
+            .args(["audio", function])
+            .status()
+            .expect("kachel call runs")
+    };
+    assert!(call("mute").success(), "kachel call audio mute answers");
+    wait_for("the call to mute the output", || sink_muted(&setup));
+    assert!(call("mute").success(), "the second kachel call audio mute answers");
+    wait_for("the second call to unmute the output", || !sink_muted(&setup));
+
+    // A click on the button opens the panel. Without a click into it, Tab reaches the line of the output and Right steps
+    // the output by 5 % (the panel is a keyboard surface of its own, ADR 0113, #289); Escape closes the panel.
+    click_node(&mut pointer, &socket, "sound-button");
+    wait_for("the sound panel to open", || sound_surface_of(&socket).is_some());
+    let before = sink_percent(&setup);
+    for _ in 0..8 {
+        if focused_in_sound(&socket).as_deref() == Some("sound-line-output") {
+            break;
+        }
+        press_key(&setup, "Tab");
+        sleep(Duration::from_millis(300));
+    }
+    assert_eq!(
+        focused_in_sound(&socket).as_deref(),
+        Some("sound-line-output"),
+        "Tab reaches the line of the output without a click into the panel"
+    );
+    press_key(&setup, "Right");
+    wait_for("Right to step the output by 5 %", || sink_percent(&setup) == before + 5);
+    press_key(&setup, "Escape");
+    wait_for("Escape to close the sound panel", || sound_surface_of(&socket).is_none());
+
+    // A drag along the line of the output from 20 % to 60 % ends at the volume that wpctl gives.
+    click_node(&mut pointer, &socket, "sound-button");
+    wait_for("the sound panel to open again", || sound_surface_of(&socket).is_some());
+    let (left, mid, w) = sound_node_box(&socket, "sound-line-output");
+    let start = ((left + w * 0.2) as u32, mid as u32);
+    let end = ((left + w * 0.6) as u32, mid as u32);
+    pointer.move_to(start.0, start.1, OUTPUT_SIZE);
+    sleep(Duration::from_millis(300));
+    pointer.press();
+    pointer.move_to(end.0 - 10, end.1, OUTPUT_SIZE);
+    pointer.move_to(end.0, end.1, OUTPUT_SIZE);
+    sleep(Duration::from_millis(100));
+    pointer.release();
+    let percent = sink_percent(&setup);
+    assert!((58..=62).contains(&percent), "the drag ends at about 60 % on wpctl, not {percent} %");
+    wait_for_text(&socket, "sound-label", move |text| text == format!("{percent}%"));
+
+    // A volume that wpctl sets from outside is shown by the bar: 130 %.
+    let set = setup.command("wpctl").args(["set-volume", "@DEFAULT_AUDIO_SINK@", "1.3"]).status().expect("wpctl runs");
+    assert!(set.success(), "wpctl set-volume 1.3 succeeds");
+    wait_for_text(&socket, "sound-label", |text| text == "130%");
+}
+
+/// A program for the click-through test (ADR 0114): a panel over the whole output counts the clicks in its area, and a
+/// panel in its middle lets the pointer through (`click_through`), so a click there reaches the count.
+const CLICK_THROUGH_BAR: &str = r#"import "kachel/shell"
+
+component Bar({output})
+  state count = 0
+  state over_count = 0
+  Box { height = 1px,
+    Panel { id = "background", position = TopLeft, width = 1280px, height = 800px, keyboard = Never,
+      Box { id = "background-area", width = 1280px, height = 800px, paint = [Fill(#1e293bff)],
+        on_click = fn() count = count + 1 end,
+        Text { id = "count", text = "{count}" },
+      },
+    },
+    Panel { id = "over", position = Middle, width = 400px, height = 200px, keyboard = Never, click_through = count == 0,
+      Box { id = "over-area", width = 400px, height = 200px, paint = [Fill(#f59e0bff)],
+        on_click = fn() over_count = over_count + 1 end,
+        Text { id = "over-count", text = "{over_count}" },
+      },
+    },
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 1px}, Bar {output = o.name}) end)
+end
+"#;
+
+/// The text of the node `id` of the panel that has it, when a panel is open that shows it.
+fn node_text(socket: &Path, id: &str) -> Option<String> {
+    let tree = try_surfaces(socket)?;
+    panels(&tree)
+        .iter()
+        .find_map(|name| find_id(&tree[name.as_str()], id))
+        .and_then(|node| node["props"]["text"].as_str().map(str::to_string))
+}
+
+/// The text of the background's count.
+fn count_text(socket: &Path) -> Option<String> {
+    node_text(socket, "count")
+}
+
+/// A `click_through` panel lets the click in its middle reach the panel under it (ADR 0114, Part A): the count of the
+/// background goes up, where a panel without the prop would take the click. The centre of the output is the middle of
+/// the `Middle` panel.
+#[test]
+fn a_click_through_panel_lets_the_click_reach_the_background() {
+    if !tools_present() {
+        return;
+    }
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let base = test_dir("click-through");
+    let setup = NestedNiri::start(&base);
+    let output = the_output(&setup);
+    let app = base.join("app");
+    let source = base.join("source");
+    fs::create_dir_all(&app).expect("the directory of the app is created");
+    fs::create_dir_all(&source).expect("the directory of the program is created");
+    fs::write(source.join("main.kl"), CLICK_THROUGH_BAR).expect("the program is written");
+    let (socket, bar) = run_program(&setup, &app, &source, &output);
+    wait_for("the background to show the count 0", || count_text(&socket).as_deref() == Some("0"));
+
+    let mut pointer = VirtualPointer::connect(&setup.runtime_dir(), setup.var("WAYLAND_DISPLAY"));
+    pointer.move_to(OUTPUT_SIZE.0 / 2, OUTPUT_SIZE.1 / 2, OUTPUT_SIZE);
+    sleep(Duration::from_millis(300));
+    pointer.press();
+    pointer.release();
+    wait_for("the click in the middle of the click-through panel to reach the background", || {
+        count_text(&socket).as_deref() == Some("1")
+    });
+    // `over` counted none. The second click below is the control: it proves that `over` lies above the background.
+    assert_eq!(node_text(&socket, "over-count").as_deref(), Some("0"), "the click-through panel took no click");
+
+    // The prop turns false in place, because the background counted (`click_through = count == 0`). The same point now
+    // reaches `over`, and the background does not count it.
+    sleep(Duration::from_millis(300));
+    pointer.press();
+    pointer.release();
+    wait_for("the second click to reach the panel, which is no longer click-through", || {
+        node_text(&socket, "over-count").as_deref() == Some("1")
+    });
+    assert_eq!(
+        count_text(&socket).as_deref(),
+        Some("1"),
+        "the background does not count the click that the panel took"
+    );
+
+    drop(pointer);
+    drop(bar);
+    drop(setup);
+    remove_test_dir(&base);
+}
+
+/// The text of the OSD label of the sample bar on `output`, when the OSD shows (ADR 0114, #290).
+fn osd_text(socket: &Path, output: &str) -> Option<String> {
+    let tree = try_surfaces(socket)?;
+    let bar = tree.get(format!("bar-{output}").as_str())?;
+    find_id(bar, "osd-label")?["props"]["text"].as_str().map(str::to_string)
+}
+
+/// The id of the sink named `name` in `wpctl status` (its line is `41. Headphones [vol: ...]`).
+fn sink_id(setup: &NestedNiri, name: &str) -> Option<u32> {
+    let out = setup.command("wpctl").args(["status"]).output().expect("wpctl runs");
+    let text = String::from_utf8_lossy(&out.stdout).to_string();
+    let line = text.lines().find(|line| line.contains(name))?;
+    line.split_whitespace().find_map(|word| word.strip_suffix('.')?.parse().ok())
+}
+
+/// The OSD of the sample bar on a nested niri with a private PipeWire (ADR 0114, #290): none at the start; a volume that
+/// `wpctl` sets from outside shows with its label; it goes by itself; a mute says "Muted"; and the default output moved to
+/// the headphones shows none.
+#[test]
+fn the_osd_shows_a_change_of_the_sound_on_a_nested_niri() {
+    if !tools_present() || !pipewire_tools_present() {
+        return;
+    }
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let base = test_dir("osd");
+    let setup = NestedNiri::start_with_audio(&base);
+    let output = the_output(&setup);
+    let app = base.join("app");
+    fs::create_dir_all(&app).expect("the directory of the app is created");
+    let wpctl = |args: &[&str]| {
+        let status = setup.command("wpctl").args(args).status().expect("wpctl runs");
+        assert!(status.success(), "wpctl {args:?} succeeds");
+    };
+
+    // The default output at 50 % before the bar starts: no OSD for a value that is there at the start.
+    wpctl(&["set-volume", "@DEFAULT_AUDIO_SINK@", "0.5"]);
+    let (socket, _bar) = run_bar(&setup, &app, &output);
+    wait_for_text(&socket, "sound-label", |text| text == "50%");
+    sleep(Duration::from_millis(500));
+    assert_eq!(osd_text(&socket, &output), None, "no OSD at the start");
+
+    // A volume that `wpctl` sets from outside shows the OSD with the new value.
+    wpctl(&["set-volume", "@DEFAULT_AUDIO_SINK@", "0.3"]);
+    wait_for("the OSD to show 30 %", || osd_text(&socket, &output).as_deref() == Some("30%"));
+    // It goes by itself, 1.5 s after the last change.
+    wait_for("the OSD to go by itself", || osd_text(&socket, &output).is_none());
+
+    // A mute from outside says "Muted" in the OSD.
+    wpctl(&["set-mute", "@DEFAULT_AUDIO_SINK@", "1"]);
+    wait_for("the OSD to say Muted", || osd_text(&socket, &output).as_deref() == Some("Muted"));
+    wait_for("the OSD to go by itself after the mute", || osd_text(&socket, &output).is_none());
+    wpctl(&["set-mute", "@DEFAULT_AUDIO_SINK@", "0"]);
+    wait_for("the OSD to show the unmuted volume", || osd_text(&socket, &output).as_deref() == Some("30%"));
+    wait_for("the OSD to go by itself after the unmute", || osd_text(&socket, &output).is_none());
+
+    // The default output moves to the headphones, whose volume differs: no OSD at any moment, not only at the end.
+    let headphones = sink_id(&setup, "Headphones").expect("wpctl status lists the headphones");
+    wpctl(&["set-default", &headphones.to_string()]);
+    for _ in 0..20 {
+        assert_eq!(osd_text(&socket, &output), None, "a new default output shows no OSD");
+        sleep(Duration::from_millis(100));
+    }
+    wait_for("the bar to show the volume of the headphones", || {
+        let tree = try_surfaces(&socket).unwrap_or_default();
+        let label = tree.get(format!("bar-{output}").as_str()).and_then(|bar| find_id(bar, "sound-label"));
+        label.is_some_and(|node| node["props"]["text"] != "30%")
+    });
+
+    drop(_bar);
+    drop(setup);
+    remove_test_dir(&base);
 }

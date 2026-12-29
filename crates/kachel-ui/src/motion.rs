@@ -1177,8 +1177,11 @@ type NodeProps = Vec<(Field, Prop)>;
 /// `step` puts back into the tree until its glide is done. The leaving nodes are read from the last tree (`step`).
 #[derive(Debug, Default)]
 pub struct Motion {
-    nodes: HashMap<String, NodeProps>,
-    stacks: HashMap<String, StackProp>,
+    nodes: HashMap<Arc<str>, NodeProps>,
+    /// The paint stacks.
+    stacks: HashMap<Arc<str>, StackProp>,
+    /// The `effect`s (#174), each a stack of its own.
+    effects: HashMap<Arc<str>, StackProp>,
     ghosts: Vec<Ghost>,
     /// The nodes that show their `starting` values until their picture is there (ADR 0091), by identity.
     waiting: HashSet<String>,
@@ -1248,13 +1251,16 @@ pub(crate) struct LeavingRuns {
 
 /// The state of one frame of a surface, which `visit` reads and writes.
 struct Pass<'a> {
-    prev: &'a HashMap<String, NodeProps>,
-    prev_stacks: &'a HashMap<String, StackProp>,
+    /// The state of the frame before. `visit` takes the fields of a node out of `prev`.
+    prev: HashMap<Arc<str>, NodeProps>,
+    prev_stacks: &'a HashMap<Arc<str>, StackProp>,
+    prev_effects: &'a HashMap<Arc<str>, StackProp>,
     prev_waiting: &'a HashSet<String>,
     next_waiting: HashSet<String>,
     now: i64,
-    next: HashMap<String, NodeProps>,
-    next_stacks: HashMap<String, StackProp>,
+    next: HashMap<Arc<str>, NodeProps>,
+    next_stacks: HashMap<Arc<str>, StackProp>,
+    next_effects: HashMap<Arc<str>, StackProp>,
     running: bool,
     child_runs: bool,
     reduced: bool,
@@ -1303,12 +1309,13 @@ impl Motion {
     /// Takes the runs with which the root `ident` of this surface leaves. The ghost is in the tree of the parent, so without
     /// them a popup that returns while it leaves would jump to its values at rest (ADR 0077).
     pub(crate) fn leave(&mut self, ident: &str, runs: LeavingRuns) {
-        self.nodes.insert(ident.to_string(), runs.props);
+        let ident: Arc<str> = Arc::from(ident);
+        self.nodes.insert(Arc::clone(&ident), runs.props);
         if let Some(stack) = runs.stack {
-            self.stacks.insert(ident.to_string(), stack);
+            self.stacks.insert(Arc::clone(&ident), stack);
         }
         if let Some(effect) = runs.effect {
-            self.stacks.insert(effect_ident(ident), effect);
+            self.effects.insert(ident, effect);
         }
     }
 
@@ -1336,40 +1343,43 @@ impl Motion {
             let (back, gone): (Vec<Ghost>, Vec<Ghost>) =
                 std::mem::take(&mut self.ghosts).into_iter().partition(|ghost| idents.contains(&*ghost.node.ident));
             for ghost in back {
+                // The runs are the element's, also when the ghost is the component that builds it.
+                let ident = Arc::clone(&element_root(&ghost.node).ident);
                 // The stack of the ghost goes back with it, so that `visit` sees it leave the ghost (M6-08).
                 if let Some(effect) = ghost.effect {
-                    self.stacks.insert(effect_ident(&element_root(&ghost.node).ident), effect);
+                    self.effects.insert(Arc::clone(&ident), effect);
                 }
                 if let Some(stack) = ghost.stack {
-                    self.stacks.insert(element_root(&ghost.node).ident.to_string(), stack);
+                    self.stacks.insert(Arc::clone(&ident), stack);
                 }
-                // The runs are the element's, also when the ghost is the component that builds it.
-                self.nodes.insert(element_root(&ghost.node).ident.to_string(), ghost.props);
+                self.nodes.insert(ident, ghost.props);
             }
             self.ghosts = gone;
         }
         let mut pass = Pass {
-            prev: &self.nodes,
+            next: HashMap::with_capacity(self.nodes.len()),
+            next_stacks: HashMap::with_capacity(self.stacks.len()),
+            next_effects: HashMap::with_capacity(self.effects.len()),
+            prev: std::mem::take(&mut self.nodes),
             prev_stacks: &self.stacks,
+            prev_effects: &self.effects,
             prev_waiting: &self.waiting,
             next_waiting: HashSet::new(),
             now: now_ms,
-            next: HashMap::new(),
-            next_stacks: HashMap::new(),
             running: false,
             child_runs: false,
             reduced: self.reduced,
         };
         visit(&mut pass, root, None, style::Inherit::default(), true);
-        let Pass { next, next_stacks, next_waiting, mut running, mut child_runs, .. } = pass;
+        let Pass { next, next_stacks, next_effects, next_waiting, mut running, mut child_runs, .. } = pass;
         // The nodes of the last tree that are gone now, whose parent is still there, become ghosts (in tree order).
         let mut left = Vec::new();
         if let Some(last) = last {
             leaving(last, true, style::Inherit::default(), &next, &mut left);
         }
         for last in left {
-            let key = element_root(&last.node).ident.to_string();
-            let last_effect = self.stacks.get(&effect_ident(&key));
+            let key = Arc::clone(&element_root(&last.node).ident);
+            let last_effect = self.effects.get(&key);
             if let Some(ghost) = ghost_of(last, now_ms, self.reduced, self.stacks.get(&key), last_effect) {
                 self.ghosts.push(ghost);
             }
@@ -1393,6 +1403,7 @@ impl Motion {
         }
         self.nodes = next;
         self.stacks = next_stacks;
+        self.effects = next_effects;
         self.waiting = next_waiting;
         self.ghosts = ghosts;
         self.running = running;
@@ -1407,6 +1418,7 @@ impl Motion {
         let mut walk = Walk {
             nodes: &mut self.nodes,
             stacks: &mut self.stacks,
+            effects: &mut self.effects,
             ghosts: &mut self.ghosts,
             now: now_ms,
             running: false,
@@ -1423,8 +1435,9 @@ impl Motion {
 
 /// The state of one `Motion::advance` walk: the runs of the surface, moved to `now`, and what the walk finds.
 struct Walk<'a> {
-    nodes: &'a mut HashMap<String, NodeProps>,
-    stacks: &'a mut HashMap<String, StackProp>,
+    nodes: &'a mut HashMap<Arc<str>, NodeProps>,
+    stacks: &'a mut HashMap<Arc<str>, StackProp>,
+    effects: &'a mut HashMap<Arc<str>, StackProp>,
     ghosts: &'a mut Vec<Ghost>,
     now: i64,
     running: bool,
@@ -1474,8 +1487,7 @@ impl Walk<'_> {
                     }
                 }
             }
-            let effect_key = effect_ident(&ident);
-            if let Some(stack) = self.stacks.get_mut(&effect_key) {
+            if let Some(stack) = self.effects.get_mut(&*ident) {
                 if stack.run.as_ref().is_some_and(|run| run.done(self.now)) {
                     stack.run = None;
                 }
@@ -1490,7 +1502,7 @@ impl Walk<'_> {
             node.animations = animations;
             let props_run = self.nodes.get(&*ident).is_some_and(|props| props.iter().any(|(_, p)| p.run.is_some()));
             let stack_run = self.stacks.get(&*ident).is_some_and(|stack| stack.run.is_some());
-            let effect_run = self.stacks.get(&effect_key).is_some_and(|stack| stack.run.is_some());
+            let effect_run = self.effects.get(&*ident).is_some_and(|stack| stack.run.is_some());
             node.moving = props_run || stack_run || effect_run;
         }
         if own_surface {
@@ -1592,7 +1604,7 @@ fn leaving(
     node: &Node,
     is_root: bool,
     inherit: style::Inherit,
-    next: &HashMap<String, NodeProps>,
+    next: &HashMap<Arc<str>, NodeProps>,
     out: &mut Vec<LastNode>,
 ) {
     if node.exiting || (node.data.kind.is_own_surface() && !is_root) {
@@ -1901,6 +1913,23 @@ fn field_named(name: &str) -> Option<Field> {
     Field::ALL.into_iter().find(|field| field.name() == name)
 }
 
+/// Whether the fields of a node that was there in the frame before are at rest (#286): no run in `previous`, and the style
+/// asks for the values it has. `visit` would then give `previous` again. An inherited colour is the parent's shown one.
+fn at_rest(previous: &NodeProps, computed: &Computed, parent_color: Option<[u8; 4]>, inherits_color: bool) -> bool {
+    let mut kept = previous.iter();
+    for field in Field::ALL {
+        let Some(mut value) = field.get(computed) else { continue };
+        if let (true, Field::Color, Some(color)) = (inherits_color, field, parent_color) {
+            value = Value::Color(color);
+        }
+        match kept.next() {
+            Some((f, prop)) if *f == field && prop.run.is_none() && prop.target == value => {}
+            _ => return false,
+        }
+    }
+    kept.next().is_none()
+}
+
 /// One node of a frame and its children (see `Motion::step`): the runs of its fields are recorded in `pass`, and the
 /// node is
 /// kept as an exit when it has an `exiting` modifier (#112).
@@ -1921,12 +1950,12 @@ fn visit(
     parent_inherit: style::Inherit,
     is_root: bool,
 ) {
-    let prev = pass.prev;
     let now = pass.now;
     let ident = Arc::clone(&node.ident);
     // A node that waited for its picture is seen as if for the first time, until its `starting` glide begins (ADR 0091).
-    let first_sight = !prev.contains_key(&*ident) || pass.prev_waiting.contains(&*ident);
-    let previous: &[(Field, Prop)] = prev.get(&*ident).filter(|_| !first_sight).map_or(&[], Vec::as_slice);
+    let previous = pass.prev.remove(&*ident).filter(|_| !pass.prev_waiting.contains(&*ident));
+    let first_sight = previous.is_none();
+    let previous: NodeProps = previous.unwrap_or_default();
     let drives = field_drivers(node);
     // The content of a popup or a panel that is not the root is drawn by its own surface (#128).
     let own_surface = node.data.kind.is_own_surface() && !is_root;
@@ -1953,8 +1982,7 @@ fn visit(
         let prev = pass.prev_stacks.get(&*ident).filter(|_| !first_sight);
         node_stack(prev, node, target, &arg_drivers, now, reduced, StackKind::Paint)
     });
-    // The `effect` of the node (#174) is a stack of its own, under its own key.
-    let effect_key = effect_ident(&ident);
+    // The `effect` of the node (#174) is a stack of its own, kept apart from the paint's.
     let effect_args = effect_arg_drivers(node);
     let effect = node.folded.is_some().then(|| {
         let state = State::of(node);
@@ -1962,7 +1990,7 @@ fn visit(
         if waits {
             return waiting_stack(node, target, StackKind::Effect);
         }
-        let prev = pass.prev_stacks.get(&effect_key).filter(|_| !first_sight);
+        let prev = pass.prev_effects.get(&*ident).filter(|_| !first_sight);
         node_stack(prev, node, target, &effect_args, now, reduced, StackKind::Effect)
     });
     node.paint_shown = None;
@@ -1988,9 +2016,19 @@ fn visit(
     } else {
         Vec::new()
     };
-    if let Some(folded) = node.folded.as_mut() {
+    let inherits_color = node.folded.as_ref().is_some_and(|folded| folded.inherited.contains(&"color"));
+    let rests =
+        node.folded.as_ref().is_some_and(|folded| at_rest(&previous, &folded.computed, parent_color, inherits_color));
+    if let (true, Some(folded)) = (rests, node.folded.as_mut()) {
+        // Nothing of the node changed and nothing runs, as for most nodes of most frames: its state is kept as it is.
+        if let (true, Some(color)) = (inherits_color, parent_color) {
+            folded.computed.color = color;
+        }
+        child_color = Some(folded.computed.color);
+        child_inherit = folded.inherit;
+        props = previous;
+    } else if let Some(folded) = node.folded.as_mut() {
         let c: &mut Computed = &mut folded.computed;
-        let inherits_color = folded.inherited.contains(&"color");
         // The values as the style asks for them, before the motion writes the shown ones.
         let fresh: Vec<(Field, Option<Value>)> = Field::ALL.iter().map(|&field| (field, field.get(c))).collect();
         // Reduce Motion (#124): a node that enters with a change of geometry fades its opacity in instead, unless its
@@ -2003,6 +2041,7 @@ fn visit(
                 });
                 jumps && Field::Opacity.get(values) == Field::Opacity.get(c)
             });
+        props.reserve_exact(Field::ALL.len());
         for (field, fresh) in fresh {
             let Some(fresh) = fresh else { continue };
             let inherited = inherits_color && field == Field::Color;
@@ -2076,7 +2115,7 @@ fn visit(
             show_run(node, run, now);
             animations.extend(run.arg_animations(now));
         }
-        pass.next_stacks.insert(ident.to_string(), stack);
+        pass.next_stacks.insert(Arc::clone(&ident), stack);
     }
     if let Some(stack) = effect {
         if !own_surface && stack.run.is_some() {
@@ -2086,24 +2125,19 @@ fn visit(
             node.effect_shown = effect_shown(run, now, node_effect_margin(node));
             animations.extend(run.arg_animations(now));
         }
-        pass.next_stacks.insert(effect_key, stack);
+        pass.next_effects.insert(Arc::clone(&ident), stack);
     }
     node.animations = animations;
     node.moving = moving;
     if own_surface {
         pass.child_runs |= moving;
-        pass.next.insert(ident.to_string(), props);
+        pass.next.insert(ident, props);
         return;
     }
     for child in node.children.iter_mut() {
         visit(pass, child, child_color, child_inherit, false);
     }
-    pass.next.insert(ident.to_string(), props);
-}
-
-/// The key of the effect's stack of a node in the stacks of a surface (#174): the node's identity with `#effect`.
-fn effect_ident(ident: &str) -> String {
-    format!("{ident}#effect")
+    pass.next.insert(ident, props);
 }
 
 /// The effect a run shows at `now` (#174): its one shader layer, with the margin of the node's effective effect (a
@@ -2330,10 +2364,10 @@ pub(crate) mod test_values {
     use kachel_ir::{Owned, Ty};
     use kachel_rt::build::variant;
     use kachel_rt::typeinfo::{install_enums, type_info, EnumDecl};
-    use std::rc::Rc;
+    use std::sync::Arc;
 
-    pub(crate) fn label(name: &str) -> Rc<str> {
-        Rc::from(name)
+    pub(crate) fn label(name: &str) -> Arc<str> {
+        Arc::from(name)
     }
 
     /// A record of floats, such as `{ opacity = 0.5 }`: the value of a `starting` or `exiting` block.
@@ -2409,14 +2443,14 @@ mod tests {
     use crate::style;
     use crate::Kind;
     use kachel_ir::Owned;
-    use std::rc::Rc;
+    use std::sync::Arc;
 
     const RED: [u8; 4] = [0xff, 0, 0, 0xff];
     const BLUE: [u8; 4] = [0, 0, 0xff, 0xff];
     const GREEN: [u8; 4] = [0, 0xff, 0, 0xff];
 
     /// A box whose colour is `color`, with the props `props` (its motion), and no children.
-    fn node(color: [u8; 4], props: Vec<(Rc<str>, Owned)>) -> Node {
+    fn node(color: [u8; 4], props: Vec<(Arc<str>, Owned)>) -> Node {
         let look = Look::of(&props, &Default::default());
         let computed = Computed { color, ..style::NONE };
         let folded = style::Folded { computed, inherited: Vec::new(), inherit: style::Inherit::default() };
@@ -2520,7 +2554,7 @@ mod tests {
     }
 
     /// A box with the computed values `c` and the props `props` (its motion).
-    fn with_computed(c: Computed, props: Vec<(Rc<str>, Owned)>) -> Node {
+    fn with_computed(c: Computed, props: Vec<(Arc<str>, Owned)>) -> Node {
         let mut n = node(c.color, props);
         n.folded.as_mut().expect("a built-in node").computed = c;
         n
@@ -2801,7 +2835,7 @@ mod driver_tests {
     use super::test_values::{curve, label, spring_motion};
     use super::*;
     use kachel_ir::Owned;
-    use std::rc::Rc;
+    use std::sync::Arc;
 
     /// Reduce Motion (#124): a width driven by a spring jumps to its target, and no spring runs (the control runs one).
     #[test]
@@ -2841,7 +2875,7 @@ mod driver_tests {
     }
 
     /// A box with the props `props`, hovered and pressed as given. It has no style and no children.
-    fn boxed(props: Vec<(Rc<str>, Owned)>, hovered: bool, pressed: bool) -> Node {
+    fn boxed(props: Vec<(Arc<str>, Owned)>, hovered: bool, pressed: bool) -> Node {
         let look = Look::of(&props, &Default::default());
         let data = crate::NodeData { kind: crate::Kind::Box, look, id: None, handlers: crate::Handlers::default() };
         let mut node = Node::new(Arc::from("0"), Arc::new(data), Vec::new());
@@ -3495,6 +3529,7 @@ mod advance_tests {
                 margin: 0.0,
                 keyboard: Keyboard::Never,
                 exclusive_zone: 0.0,
+                click_through: false,
             };
             let panel = element("0/1", kind, look(Vec::new(), motions, Vec::new()), c, Vec::new(), Vec::new());
             let bar_child = element("0/0", Kind::Box, Look::default(), style::NONE, Vec::new(), Vec::new());

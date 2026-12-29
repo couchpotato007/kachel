@@ -1,0 +1,3 @@
+$ call --socket {socket} kachel spin
+error[E0049]: the function `kachel.spin` did not answer within 5 s: it may still be running
+exit 1

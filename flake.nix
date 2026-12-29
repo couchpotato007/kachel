@@ -20,7 +20,8 @@
         }));
       # The run-time libraries: wgpu dlopens libvulkan, and wayland-sys dlopens libwayland-client at run time. The devshell
       # sets LD_LIBRARY_PATH to this list, and the `kachel` package puts it on the binary's run path (ADR 0065).
-      runtimeLibraries = pkgs: pkgs.lib.makeLibraryPath [ pkgs.vulkan-loader pkgs.wayland pkgs.libxkbcommon ];
+      # libpipewire-0.3 is dlopened by `kachel/audio` at its first use (ADR 0113), so it is not a needed library of the binary.
+      runtimeLibraries = pkgs: pkgs.lib.makeLibraryPath [ pkgs.vulkan-loader pkgs.wayland pkgs.libxkbcommon pkgs.pipewire ];
       # The pinned toolchain, for the devshell and the package.
       toolchain = pkgs: pkgs.rust-bin.stable.latest.default;
       # The `kachel` binary (`nix build .#kachel`). A run path lets it find the run-time libraries outside the devshell,
@@ -116,6 +117,10 @@
             pkgs.libnotify
             # setpriv: the nested setup ends its children with the script (--pdeathsig).
             pkgs.util-linux
+            # The private PipeWire and WirePlumber of the audio tests (ADR 0113, #287): scripts/private-pipewire.sh starts them with
+            # virtual devices, and wpctl and pw-cat drive them. The library itself is found at run time (runtimeLibraries).
+            pkgs.pipewire
+            pkgs.wireplumber
           ];
           # wgpu dlopens libvulkan and libwayland at run time.
           LD_LIBRARY_PATH = runtimeLibraries pkgs;

@@ -7,7 +7,6 @@
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::rc::Rc;
 use std::sync::Arc;
 
 use kachel_image::{Fit, Images, Key, State};
@@ -345,7 +344,7 @@ fn shown_of<'a>(value: &Owned, shown: &'a [Shown]) -> Option<&'a Shown> {
 /// The pictures of the `Image` paints in the values of a node's props, as the loader gives them (#175, M13). A picture that
 /// several paints show is read once, and the pixels of a `Bytes` are hashed and decoded here, once per node pass: the paints
 /// keep the result (`paint_one`). Nothing is read for a value that is not an `Image`.
-pub(crate) fn image_states(props: &[(Rc<str>, Owned)], assets: &Assets) -> Vec<Shown> {
+pub(crate) fn image_states(props: &[(Arc<str>, Owned)], assets: &Assets) -> Vec<Shown> {
     let mut out = Vec::new();
     for (_, value) in props {
         image_paints(value, assets, &mut out);
@@ -386,7 +385,7 @@ fn image_paints(value: &Owned, assets: &Assets, out: &mut Vec<Shown>) {
 
 /// The keys of the pictures that props show, as `image_states` finds them, but with no read and no decode: a value of
 /// pixels is hashed, and nothing else is done with it (the release of pictures reads them, M13).
-pub(crate) fn shown_keys(props: &[(Rc<str>, Owned)]) -> Vec<Key> {
+pub(crate) fn shown_keys(props: &[(Arc<str>, Owned)]) -> Vec<Key> {
     let mut out = Vec::new();
     for (_, value) in props {
         key_paints(value, &mut out);

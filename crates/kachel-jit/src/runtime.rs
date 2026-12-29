@@ -16,13 +16,13 @@ use kachel_rt::subst::Subst;
 use kachel_rt::{value_ops, Owned, RtCtx, Step, TypeInfo};
 
 use std::io::Write;
-use std::rc::Rc;
+use std::sync::Arc;
 
 /// The site of a call of a dynamic function (`ExprKind::InterpCall`, ADR 0050, Amendment): the program it runs on, the
 /// function and its substitution, the layout of the arguments and of the result, and the words of the globals that the
 /// interpreter reads (`None` for a source, or a global without an initializer).
 pub(crate) struct InterpSite {
-    pub program: Rc<Program>,
+    pub program: Arc<Program>,
     pub function: FnId,
     pub subst: Subst,
     pub args: Vec<&'static TypeInfo>,
@@ -125,7 +125,7 @@ pub(crate) struct JsonSite {
 /// binding of each prop, then the words of each child (see `ChildSite`).
 pub(crate) struct ElementSite {
     pub kind: Option<ElementKind>,
-    pub labels: Vec<Rc<str>>,
+    pub labels: Vec<Arc<str>>,
     pub children: Vec<ChildSite>,
 }
 
@@ -907,7 +907,7 @@ pub(crate) extern "C" fn kachel_jit_element(ctx: *mut u8, site: u32, words: *con
     let table = &ctx.tables().elements[site as usize];
     // SAFETY: the code stored the words of the site for this call in a stack slot.
     let mut next = unsafe { words_of(words, table.words()) }.iter().copied();
-    let props: Vec<(Rc<str>, Owned)> =
+    let props: Vec<(Arc<str>, Owned)> =
         table.labels.iter().map(|label| (label.clone(), owned_signal(NodeId::from_word(word(&mut next))))).collect();
     let children = build_children(&table.children, &mut next);
     let kind = table.kind.expect("an element has a kind");
@@ -961,8 +961,13 @@ pub(crate) extern "C" fn kachel_jit_service(ctx: *mut u8, site: u32, args: *cons
             Native::Niri(op) => services::niri_native(&mut host, caller, op, owned, span),
             Native::Shell(op) => services::shell_op(&mut host, caller, op, owned, span),
             Native::Dbus(op) => services::dbus_op(&mut host, caller, op, owned, span),
+            Native::Calls(op) => services::calls_op(&mut host, caller, op, owned, span),
             Native::Cover(op) => services::cover_op(&mut host, caller, op, owned, span),
             Native::Icons(op) => Ok(services::icons_op(op, &owned)),
+            Native::Apps(op) => services::apps_op(&mut host, caller, op, owned, span),
+            Native::Audio(op) => services::audio_op(&mut host, caller, op, owned, span),
+            Native::Brightness(op) => services::brightness_op(&mut host, caller, op, owned, span),
+            Native::Clipboard(op) => services::clipboard_op(&mut host, caller, op, owned, span),
             other => unreachable!("the JIT calls a service through this helper, not {other:?}"),
         }
     };

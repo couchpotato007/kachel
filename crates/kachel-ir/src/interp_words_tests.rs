@@ -83,13 +83,13 @@ fn concatenation_gives_a_new_string() {
 fn a_literal_pattern_compares_the_words_of_an_int_bool_or_string() {
     use super::literal_words_match;
     use crate::Literal;
-    use std::rc::Rc;
+    use std::sync::Arc;
     let bool_of = |b: bool| Owned::new(vec![u64::from(b)], rt::type_info(&Ty::Bool));
     assert!(literal_words_match(&Literal::Int(4), &int(4)));
     assert!(!literal_words_match(&Literal::Int(4), &int(5)));
     assert!(literal_words_match(&Literal::Int(-1), &int(-1)));
     assert!(literal_words_match(&Literal::Bool(true), &bool_of(true)));
     assert!(!literal_words_match(&Literal::Bool(true), &bool_of(false)));
-    assert!(literal_words_match(&Literal::Str(Rc::from("a")), &string("a")));
-    assert!(!literal_words_match(&Literal::Str(Rc::from("a")), &string("b")));
+    assert!(literal_words_match(&Literal::Str(Arc::from("a")), &string("a")));
+    assert!(!literal_words_match(&Literal::Str(Arc::from("a")), &string("b")));
 }

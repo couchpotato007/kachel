@@ -185,10 +185,12 @@ fn decode_png_unhashed(bytes: &[u8]) -> Result<Picture, String> {
         return Err(broken("the image has no pixels".to_string()));
     }
     let pixels = match info.color_type {
-        png::ColorType::Rgba => buf.chunks_exact(4).flat_map(|p| premultiply(p[0], p[1], p[2], p[3])).collect(),
-        png::ColorType::Rgb => buf.chunks_exact(3).flat_map(|p| premultiply(p[0], p[1], p[2], 255)).collect(),
+        png::ColorType::Rgba => {
+            buf.as_chunks::<4>().0.iter().flat_map(|p| premultiply(p[0], p[1], p[2], p[3])).collect()
+        }
+        png::ColorType::Rgb => buf.as_chunks::<3>().0.iter().flat_map(|p| premultiply(p[0], p[1], p[2], 255)).collect(),
         png::ColorType::GrayscaleAlpha => {
-            buf.chunks_exact(2).flat_map(|p| premultiply(p[0], p[0], p[0], p[1])).collect()
+            buf.as_chunks::<2>().0.iter().flat_map(|p| premultiply(p[0], p[0], p[0], p[1])).collect()
         }
         png::ColorType::Grayscale => buf.iter().flat_map(|&g| premultiply(g, g, g, 255)).collect(),
         png::ColorType::Indexed => return Err(broken("the palette was not expanded".to_string())),

@@ -1,10 +1,12 @@
 //! Type information for the natives (ADR 0036, "Natives (M3-05)"): a concrete type with its layout, interned per type.
 //!
 //! The enums of the program are installed per thread before anything runs (`install_enums`): a layout needs to know
-//! whether an enum has a payload, and `show` needs the names of the variants. Installing clears the interned types.
+//! whether an enum has a payload, and `show` needs the names of the variants. Installing clears the types this thread found;
+//! the entries themselves are kept for the whole process (`KEPT`).
 
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::sync::{LazyLock, Mutex, PoisonError};
 
 use kachel_sema::Ty;
 
@@ -59,6 +61,22 @@ struct Table {
 
 thread_local! {
     static TABLE: RefCell<Table> = RefCell::new(Table::default());
+}
+
+/// Every entry made so far, of all threads and programs, by type; a type has one entry per layout, as an enum of the same
+/// id can gain or lose its payload in the next program. A reload and each compile thread install the enums again and
+/// would leak every type once more without it (ADR 0110, "Reloads (#282)").
+static KEPT: LazyLock<Mutex<HashMap<Ty, Vec<&'static TypeInfo>>>> = LazyLock::new(Mutex::default);
+
+/// The entry of `ty` with `layout`: the one kept, or a new one.
+fn keep(ty: &Ty, layout: Layout) -> &'static TypeInfo {
+    let mut kept = KEPT.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(found) = kept.get(ty).and_then(|all| all.iter().find(|info| info.layout == layout)) {
+        return found;
+    }
+    let info: &'static TypeInfo = Box::leak(Box::new(TypeInfo { ty: ty.clone(), layout }));
+    kept.entry(ty.clone()).or_default().push(info);
+    info
 }
 
 /// Installs the enums of the program for this thread and forgets the types interned so far.
@@ -209,7 +227,7 @@ pub fn type_info_with(ty: &Ty, decls: &dyn Decls) -> &'static TypeInfo {
     if let Some(found) = TABLE.with(|t| t.borrow().types.get(ty).copied()) {
         return found;
     }
-    let info: &'static TypeInfo = Box::leak(Box::new(TypeInfo { ty: ty.clone(), layout: Layout::of(ty, decls) }));
+    let info = keep(ty, Layout::of(ty, decls));
     TABLE.with(|t| t.borrow_mut().types.insert(ty.clone(), info));
     info
 }

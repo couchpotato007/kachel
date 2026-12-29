@@ -1,0 +1,1 @@
+{"diagnostics": [{"code": "W0025", "severity": "warning", "message": "the shell stays on the interpreter: the test fault `unmatched_change` refuses the change (in `main`)", "file": "main.kl", "span": {"start": {"line": 13, "col": 1}, "end": {"line": 13, "col": 1}}, "labels": [], "notes": [], "fixes": []}], "files_checked": 0}

@@ -1,0 +1,3 @@
+# The set in the text binding is refused at once: the bar shows the error node, with its code and the name of the action.
+step:tree . surfaces.bar-HEADLESS-1.root.children[0].props.code = "E0510"
+step:tree . surfaces.bar-HEADLESS-1.root.children[0].props.message = "`brightness.set` is called in a binding or derived value, computed at 7:3"

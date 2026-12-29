@@ -31,6 +31,14 @@ fn every_registered_code_has_explain_text_and_a_golden_test() {
 /// Codes that only the environment can trigger (e.g. an OS limit), so no checked-in golden can show them. Each is
 /// emitted in the named source file and covered by a Rust test there; its explain text is still required.
 const ENVIRONMENT_ONLY: &[(&str, &str)] = &[
+    // The kernel's uevent socket cannot be opened (a container that forbids it); the sandbox of the tests has it, so no golden shows it.
+    ("W0027", "crates/kachel-ir/src/brightness/service.rs"),
+    // The compositor offers no data-control protocol and no display can be opened in the golden runs; the nested niri tests of
+    // tests/clipboard.rs show the warning (KACHEL_CLIPBOARD_PROTOCOL=none) and are the covering tests.
+    ("W0028", "crates/kachel-ir/src/clipboard/service.rs"),
+    // A picture of a surface that shows the real clipboard: only a display has one. The nested niri test
+    // `the_real_clipboard_content_is_in_no_answer_of_the_inspector_but_call` (tests/clipboard.rs) shows the refusal.
+    ("E0050", "crates/kachel-ui/src/inspect.rs"),
     // inotify cannot watch a directory (watch limit, permissions); git cannot store a mode-000 directory.
     ("W0010", "crates/kachel-ir/src/watch.rs"),
     // A directory that exists but cannot be listed; git cannot store its permissions.
@@ -39,6 +47,9 @@ const ENVIRONMENT_ONLY: &[(&str, &str)] = &[
     ("E0026", "crates/kachel-cli/src/leak.rs"),
     // The cross check runs only with `KACHEL_JIT_CROSS_CHECK` and fails only when aarch64 code generation breaks.
     ("W0012", "crates/kachel-jit/src/lower.rs"),
+    // The library is missing: no checked-in golden can show it (the devshell has PipeWire). The covering test is
+    // `a_missing_library_leaves_the_listing_empty` in crates/kachel-ir/tests/audio_pipewire.rs (ADR 0113, #287).
+    ("W0026", "crates/kachel-ir/src/audio/thread.rs"),
     // The perf map cannot be written when `/tmp` is not writable or the disk is full.
     ("W0013", "crates/kachel-jit/src/lower.rs"),
     // Only a shell on a display refuses to resize a window (ADR 0099): the headless backend resizes them all.
@@ -92,6 +103,13 @@ const CODED_ELSEWHERE: &[(&str, &str)] = &[
     // The inspector prints the code the server or the client gave (`failure.code`, or the code in `error.data.code`).
     ("crates/kachel-cli/src/inspect.rs", "failure.code"),
     ("crates/kachel-cli/src/inspect.rs", "error[{code}]"),
+    // `kachel call` prints the code of its failure, which every constructor of `Failure` gives (`fail`, or the code of the shell).
+    ("crates/kachel-cli/src/call.rs", "failure.code"),
+    // A report prints the diagnostics that carry their codes: the stderr of a change (`eprint_report`).
+    ("crates/kachel-cli/src/main.rs", "logged_eprintln!(\"{}\", report_to_json(report))"),
+    ("crates/kachel-cli/src/main.rs", "logged_eprint!(\"{}\", report_to_text(report))"),
+    // The test signal of a change (`KACHEL_CHANGE_LOG` is set): not a diagnostic, printed to no one but the tests of the change.
+    ("crates/kachel-cli/src/main.rs", "logged_eprintln!(\"{CHANGED_SIGNAL}\")"),
 ];
 
 fn rust_sources(dir: &Path, out: &mut Vec<std::path::PathBuf>) {

@@ -1,0 +1,32 @@
+-- kachel/apps start (#285, ADR 0112): a start goes through `niri.spawn` (the argv that niri gets is in the fake log) or,
+-- for a D-Bus program, a call of `Activate`. The starts at the start of the shell are the spawns of the log, in order;
+-- the buttons show the outcome of their start: "ok", or the reason it was refused.
+import "kachel/shell"
+import "kachel/apps"
+
+fn outcome(r: Result[(), string]): string
+  match r
+    Ok(_) => "ok"
+    Err(reason) => reason
+  end
+end
+
+pub fn main()
+  apps.start("calc", [])
+  apps.start_action("firefox", "new-window", [])
+  apps.start_action("firefox", "new-private", [])
+  apps.start("quoted", [])
+  apps.start("htop", ["foot"])
+  shell.bar({output = "DP-1", anchor = Top, height = 200px}, Panel {})
+end
+
+component Panel()
+  state last = "-"
+  Column { gap = 2px,
+    Text { id = "htop_none", text = "htop without a terminal", on_click = fn() last = outcome(apps.start("htop", [])) end },
+    Text { id = "unknown", text = "unknown id", on_click = fn() last = outcome(apps.start("nope", [])) end },
+    Text { id = "bad_action", text = "unknown action", on_click = fn() last = outcome(apps.start_action("firefox", "nope", [])) end },
+    Text { id = "mail", text = "mail", on_click = fn() last = outcome(apps.start("org.example.Mail", [])) end },
+    Text { id = "last", text = "last {last}" },
+  }
+end

@@ -160,7 +160,7 @@ fn measure_here(path: &str, backend: Backend, runs: usize, compile_only: bool) -
     let Some(main) = program.main else {
         return Err(vec![missing_main(path)]);
     };
-    if !program.components.is_empty() && !compile_only {
+    if program.is_shell() && !compile_only {
         let message = "`kachel bench` does not run a program with a shell; use `--compile-only` to measure its compile"
             .to_string();
         return Err(vec![driver_error("E0010", message, path)]);
@@ -170,8 +170,7 @@ fn measure_here(path: &str, backend: Backend, runs: usize, compile_only: bool) -
         Backend::Jit => {
             let entries: Vec<FnId> = std::iter::once(main).chain(component_entries(&program)).collect();
             let mono = kachel_ir::monomorphize(&program, &entries);
-            let result =
-                if program.components.is_empty() { Compiled::compile(&mono) } else { Compiled::compile_session(&mono) };
+            let result = if !program.is_shell() { Compiled::compile(&mono) } else { Compiled::compile_session(&mono) };
             Some(result.map_err(|unsupported| vec![jit_unsupported(unsupported)])?)
         }
         Backend::Interp | Backend::Both => None,

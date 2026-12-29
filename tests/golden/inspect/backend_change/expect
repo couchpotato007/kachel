@@ -1,0 +1,19 @@
+# A shell that changes when the inspector asks (ADR 0110, KACHEL_CHANGE_AT=ask): `backend` reports the interpreter and no
+# change before the ask, and the compiled code with the change done at the next request after it.
+step:before . running = "interpreter"
+step:before . change = "none"
+step:before . instances = null
+step:before . reason = null
+# The click before the change counts on the interpreter.
+step:before_tree #count props.text = "clicks 1"
+# `backend.change` answers the state as it is at once: nothing has changed yet.
+step:ask . change = "none"
+# The loop changed at the start of its next iteration: the next request sees the change done on the compiled code.
+step:asked . running = "jit"
+step:asked . change = "done"
+step:asked . instances = 15
+step:asked . reason = null
+# The click after the change counts on the compiled code.
+step:after_tree #count props.text = "clicks 2"
+step:after . running = "jit"
+step:after . change = "done"

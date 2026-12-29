@@ -1,5 +1,9 @@
 //! The typed IR: lowering from the checked model (`lower`) and a tree-walking interpreter (`run`).
 
+mod apps;
+pub mod audio;
+pub mod brightness;
+pub mod clipboard;
 mod covers;
 pub(crate) mod dbus;
 mod event;
@@ -30,24 +34,35 @@ pub mod wgsl;
 mod words;
 
 #[cfg(test)]
+mod change_tests;
+#[cfg(test)]
+mod event_change_tests;
+#[cfg(test)]
 mod leak_tests;
 #[cfg(test)]
 mod lower_tests;
 #[cfg(test)]
 mod mono_tests;
 #[cfg(test)]
+mod offer_tests;
+#[cfg(test)]
+mod shell_tests;
+#[cfg(test)]
+mod thread_tests;
+#[cfg(test)]
 mod verify_tests;
 
-use std::rc::Rc;
+use std::sync::Arc;
 
 pub use dbus::fake::{parse_fake_dbus, resolve_fake_dbus_paths, FakeCover, FakeDbus};
 pub use dbus::real::introspect;
-pub use event::{parse_fake_time, run_program, Clock, DetachedSession, Fake, Runtime, ServiceFakes};
+pub use event::{parse_fake_time, run_program, Clock, DetachedSession, Fake, PendingChange, Runtime, ServiceFakes};
 pub use fs::FakeFs;
 pub use hash::hash_function;
 pub use icons::set_headless as set_icons_headless;
 pub use interp::{
-    call_from_compiled, run, Declared, ElementValue, Evaluator, Frame, Panic, Region, Session, SessionState, ROOT_OWNER,
+    call_from_compiled, run, ChangeError, Declared, ElementValue, Evaluator, Frame, Panic, Parts, Region, Session,
+    SessionState, ROOT_OWNER,
 };
 pub use json::{decode_props, decode_value, decode_with, to_json_value, DecodeEnums};
 pub use kachel_rt::{fingerprint, reach, Owned, Reach};
@@ -56,7 +71,10 @@ pub use kachel_std::Native;
 pub use kachel_syntax::ast::BinOp;
 pub use lower::lower;
 pub use memory::release_startup_memory;
-pub use mono::{body_lines, body_lines_with, monomorphize, referenced_instances, Instance, MonoProgram, RefusalKind};
+pub use mono::{
+    body_lines, body_lines_with, closed_type_args, monomorphize, monomorphize_all_lets, referenced_instances, Instance,
+    MonoProgram, RefusalKind, MONO_COMPONENT_BASE,
+};
 pub use niri::{parse_fake_niri, FakeFile, FakeNiri, Happening, Scripted};
 pub use shell::{Anchor, SurfaceEvent, SurfaceRequest};
 pub use signal::NodeId;
@@ -65,7 +83,7 @@ pub use watch::FileWatch;
 pub use wgsl::{
     attach_shader_functions, generate as generate_wgsl, lower_with_shaders, CheckedShaders, Refusal, ShaderFunction,
 };
-pub use words::install_enum_defs;
+pub use words::{builtin_of_word, install_enum_defs};
 pub use words::{
     bytes_of, drag_argument, element_or_region, function_of, load_argument, owned_bool, owned_int, owned_record,
     owned_signal, owned_str, owned_unit, signal_of, text_of, wheel_argument, ElementOrRegion,
@@ -120,9 +138,45 @@ pub struct Program {
 }
 
 impl Program {
+    /// Whether the program uses `kachel/clipboard`: an operation of the package is compiled into it, so the run records its
+    /// copies from its start (ADR 0115). Static: no body of the program is run to find out.
+    pub fn uses_clipboard(&self) -> bool {
+        self.functions
+            .iter()
+            .any(|function| matches!(&function.body.kind, ExprKind::Native { native: Native::Clipboard(_), .. }))
+    }
+
     /// The native read of the source that global `global` is, if it is one.
     pub fn source_of(&self, global: usize) -> Option<Native> {
         self.sources.iter().find(|(g, _)| *g == global).map(|(_, native)| *native)
+    }
+
+    /// Whether the program is a shell (ADR 0110): it has a component, or an element is built in a function that `main` or
+    /// an initializer reaches. Reached means statically: calls, function values, lambdas and interpreted calls are followed.
+    /// A plain script, with no element in the functions it reaches, is no shell.
+    pub fn is_shell(&self) -> bool {
+        if !self.components.is_empty() {
+            return true;
+        }
+        let mut seen = std::collections::BTreeSet::new();
+        let mut todo: Vec<FnId> = self.main.into_iter().chain(self.inits.iter().map(|(_, f)| *f)).collect();
+        while let Some(function) = todo.pop() {
+            if !seen.insert(function) {
+                continue;
+            }
+            let mut stack: Vec<&Expr> = vec![&self.functions[function].body];
+            while let Some(e) = stack.pop() {
+                match &e.kind {
+                    ExprKind::Element { .. } => return true,
+                    ExprKind::Function(callee)
+                    | ExprKind::Lambda { func: callee, .. }
+                    | ExprKind::InterpCall { function: callee, .. } => todo.push(*callee),
+                    _ => {}
+                }
+                stack.extend(mono::children(e));
+            }
+        }
+        false
     }
 }
 
@@ -143,7 +197,7 @@ pub struct Component {
 /// type is the only place a generic prop's variables show (70-D): mono matches them against the use site's prop.
 #[derive(Debug, Clone)]
 pub struct Prop {
-    pub name: Rc<str>,
+    pub name: Arc<str>,
     pub default: Option<FnId>,
     pub ty: Ty,
 }
@@ -331,16 +385,16 @@ pub enum ExprKind {
         body: Box<Expr>,
     },
     /// A record: its fields in source order (evaluated in that order, stored sorted by label).
-    Record(Vec<(Rc<str>, Expr)>),
+    Record(Vec<(Arc<str>, Expr)>),
     /// A copy of `base` with the fields replaced. The fields exist in `base` (sema checks it).
     RecordUpdate {
         base: Box<Expr>,
-        fields: Vec<(Rc<str>, Expr)>,
+        fields: Vec<(Arc<str>, Expr)>,
     },
     /// The field `label` of a record.
     Field {
         base: Box<Expr>,
-        label: Rc<str>,
+        label: Arc<str>,
     },
     /// The item `index` of a tuple (used by destructuring).
     TupleItem {
@@ -385,7 +439,7 @@ pub enum ExprKind {
     /// false. `text` is the source text of the condition.
     Assert {
         cond: Box<Expr>,
-        text: Rc<str>,
+        text: Arc<str>,
     },
     /// `json.decode(arg)` for the type `schema` describes: `Ok(value)` or `Err(message)` (ADR 0020).
     JsonDecode {
@@ -403,7 +457,7 @@ pub enum ExprKind {
     /// props are the ones given, sorted by label; the others take their defaults when the instance is built (ADR 0023).
     Element {
         kind: ElementKind,
-        props: Vec<(Rc<str>, Expr)>,
+        props: Vec<(Arc<str>, Expr)>,
         children: Vec<Child>,
     },
     /// The children of a branch or item, as an array of element or region values (see `Child`).
@@ -415,14 +469,14 @@ pub enum ExprKind {
     /// is the JSON shape of its type, if it has one (ADR 0024); `ty` is the type as the checker prints it (ADR 0034).
     NewState {
         value: Box<Expr>,
-        name: Rc<str>,
+        name: Arc<str>,
         schema: Option<JsonSchema>,
         ty: Option<String>,
     },
     /// `derived x = value`: a memo of the closure `thunk` (no parameters), with the value's equality as the cut-off.
     NewDerived {
         thunk: Box<Expr>,
-        name: Rc<str>,
+        name: Arc<str>,
     },
 }
 
@@ -448,28 +502,28 @@ pub enum MatchPat {
     },
     Tuple(Vec<MatchPat>),
     /// The labels the record pattern names, with their patterns.
-    Record(Vec<(Rc<str>, MatchPat)>),
+    Record(Vec<(Arc<str>, MatchPat)>),
 }
 
 /// A literal constant of a pattern. The interpreter turns it into words when it matches.
 #[derive(Debug, Clone, PartialEq, Hash)]
 pub enum Literal {
     Int(i64),
-    Str(Rc<str>),
+    Str(Arc<str>),
     Bool(bool),
 }
 
 /// A piece of a string: fixed text, or an expression whose text is shown in place.
 #[derive(Debug, Clone)]
 pub enum StrPart {
-    Text(Rc<str>),
+    Text(Arc<str>),
     Expr(Expr),
 }
 
 /// One step of a place below a variable: a field, or an element whose index is in a slot.
 #[derive(Debug, Clone, Hash)]
 pub enum PathStep {
-    Field(Rc<str>),
+    Field(Arc<str>),
     Index(usize),
 }
 
@@ -488,7 +542,7 @@ pub enum Stmt {
     WriteState {
         slot: usize,
         value: Expr,
-        name: Rc<str>,
+        name: Arc<str>,
         span: Span,
     },
     /// Replaces the part of the value of a `var` slot that `path` names by `value`. The variable then holds an

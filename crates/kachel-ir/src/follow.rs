@@ -28,7 +28,7 @@ pub(crate) const REST: Duration = Duration::from_millis(100);
 const MAX_LINKS: usize = 40;
 
 /// What tells that an entry of a directory is new, written, gone or has other permissions.
-const ENTRY_EVENTS: u32 = libc::IN_CLOSE_WRITE
+pub(crate) const ENTRY_EVENTS: u32 = libc::IN_CLOSE_WRITE
     | libc::IN_CREATE
     | libc::IN_DELETE
     | libc::IN_MOVED_FROM
@@ -36,7 +36,7 @@ const ENTRY_EVENTS: u32 = libc::IN_CLOSE_WRITE
     | libc::IN_ATTRIB;
 
 /// What tells that a directory itself is gone from its place.
-const SELF_EVENTS: u32 = libc::IN_DELETE_SELF | libc::IN_MOVE_SELF;
+pub(crate) const SELF_EVENTS: u32 = libc::IN_DELETE_SELF | libc::IN_MOVE_SELF;
 
 /// What a source of `std/fs` shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -49,14 +49,14 @@ pub(crate) enum What {
 
 /// What matters in a directory on the way to a path: the entry of a name, every entry, or only that the directory stays.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-enum Matters {
+pub(crate) enum Matters {
     Entry(OsString),
     All,
     Stays,
 }
 
 /// The directories to watch for a path, without links in them, and what matters in each.
-type Interests = BTreeSet<(PathBuf, Matters)>;
+pub(crate) type Interests = BTreeSet<(PathBuf, Matters)>;
 
 /// An open source: its cell (None while it opens), and what it showed last.
 struct Target {
@@ -97,7 +97,7 @@ impl Follow {
     ) -> (NodeId, bool) {
         let mut made = false;
         if files.fake().is_none() && self.inotify.is_none() {
-            match Inotify::new() {
+            match Inotify::new("std/fs") {
                 Ok(inotify) => {
                     self.inotify = Some(inotify);
                     made = true;
@@ -248,7 +248,17 @@ fn is_complete(path: &Path) -> bool {
 
 /// What to watch for `path`: each directory on the way must stay, and the entries that decide where the way goes (a link, a
 /// piece that is missing, and the end of the way) matter by their name. For a list, all entries of its directory matter.
-fn interests(path: &Path, what: What) -> Interests {
+pub(crate) fn interests(path: &Path, what: What) -> Interests {
+    interests_with(path, what, &mut |p| std::fs::symlink_metadata(p).ok().map(|m| m.file_type()))
+}
+
+/// As `interests`, with the kind of each piece of the way given by `look` (`None` for a piece that is missing), so
+/// that a caller can keep the answers of one reading (`kachel/apps` looks at each piece once).
+pub(crate) fn interests_with(
+    path: &Path,
+    what: What,
+    look: &mut dyn FnMut(&Path) -> Option<std::fs::FileType>,
+) -> Interests {
     let pieces = |path: &Path| -> Vec<OsString> {
         path.components()
             .filter_map(|c| match c {
@@ -268,12 +278,12 @@ fn interests(path: &Path, what: What) -> Interests {
             continue;
         }
         let next = at.join(&name);
-        match std::fs::symlink_metadata(&next) {
-            Ok(meta) if meta.is_dir() => {
+        match look(&next) {
+            Some(kind) if kind.is_dir() => {
                 at = next;
                 out.insert((at.clone(), Matters::Stays));
             }
-            Ok(meta) if meta.is_symlink() && links < MAX_LINKS => {
+            Some(kind) if kind.is_symlink() && links < MAX_LINKS => {
                 links += 1;
                 out.insert((at.clone(), Matters::Entry(name)));
                 let Ok(to) = std::fs::read_link(&next) else {
@@ -328,21 +338,28 @@ fn value(what: What, path: &str, files: &Files) -> Owned {
 }
 
 /// An inotify and its watches by directory. Dropping it ends them.
-struct Inotify {
+pub(crate) struct Inotify {
+    who: &'static str,
     fd: Arc<InotifyFd>,
     /// The directory of each watch.
-    dirs: HashMap<i32, PathBuf>,
+    pub(crate) dirs: HashMap<i32, PathBuf>,
     /// The watch of each directory, and the events it asks for.
     watches: HashMap<PathBuf, (i32, u32)>,
 }
 
 impl Inotify {
-    fn new() -> io::Result<Inotify> {
-        Ok(Inotify { fd: InotifyFd::new()?, dirs: HashMap::new(), watches: HashMap::new() })
+    /// `who` watches: the package that a warning names.
+    pub(crate) fn new(who: &'static str) -> io::Result<Inotify> {
+        Ok(Inotify { who, fd: InotifyFd::new()?, dirs: HashMap::new(), watches: HashMap::new() })
+    }
+
+    /// The descriptor, to wait on it.
+    pub(crate) fn raw_fd(&self) -> std::os::fd::RawFd {
+        self.fd.as_raw_fd()
     }
 
     /// The records that are waiting; never blocks.
-    fn read(&mut self) -> Vec<Record> {
+    pub(crate) fn read(&mut self) -> Vec<Record> {
         let mut out = Vec::new();
         let mut buf = [0u8; 4096];
         loop {
@@ -356,7 +373,7 @@ impl Inotify {
     }
 
     /// Watches exactly the directories `wanted`, each for its events.
-    fn set(&mut self, wanted: &BTreeMap<&Path, u32>, reported: &mut HashSet<PathBuf>) {
+    pub(crate) fn set(&mut self, wanted: &BTreeMap<&Path, u32>, reported: &mut HashSet<PathBuf>) {
         let unwanted = |dir: &PathBuf, mask: u32| wanted.get(dir.as_path()) != Some(&mask);
         let stale: Vec<PathBuf> =
             self.watches.iter().filter(|(dir, (_, mask))| unwanted(dir, *mask)).map(|(dir, _)| dir.clone()).collect();
@@ -384,7 +401,7 @@ impl Inotify {
             // A directory on the way may be closed to the user (only its going away is missed), or be gone already.
             let silent = error.kind() == io::ErrorKind::NotFound || mask & ENTRY_EVENTS == 0;
             if !silent && reported.insert(dir.to_path_buf()) {
-                crate::logged_eprintln!("warning[W0010]: std/fs cannot watch {}: {error}", dir.display());
+                crate::logged_eprintln!("warning[W0010]: {} cannot watch {}: {error}", self.who, dir.display());
             }
         }
     }
@@ -398,7 +415,7 @@ impl Inotify {
     }
 
     /// Forgets the watches of `dir` and of what is below it: the directory is no longer at this path.
-    fn forget_below(&mut self, dir: &Path) {
+    pub(crate) fn forget_below(&mut self, dir: &Path) {
         let below: Vec<PathBuf> = self.watches.keys().filter(|d| d.starts_with(dir)).cloned().collect();
         for dir in below {
             self.forget(&dir);

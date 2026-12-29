@@ -13,13 +13,17 @@ use crate::{
 use kachel_diag::Span;
 use kachel_rt::subst::{self, Subst};
 use kachel_rt::{self as rt, value_ops, NativeFn, OutOfBounds, Owned, RtCtx, Step, TypeInfo, OK, PANIC};
-use kachel_std::{CoverOp, DbusOp, FsOp, NiriOp, PictureOp, ProcOp, ShellOp, TimeOp};
+use kachel_std::{
+    AppsOp, AudioOp, BrightnessOp, CallsOp, ClipboardOp, CoverOp, DbusOp, FsOp, NiriOp, PictureOp, ProcOp, ShellOp,
+    TimeOp,
+};
 use serde::Serialize;
 use std::borrow::Cow;
 use std::cell::RefCell;
 
 use std::io::Write;
 use std::rc::Rc;
+use std::sync::Arc;
 
 /// A control-flow region: the binding that says which branch or items are taken, and the closures that build them.
 #[derive(Debug, Clone, PartialEq)]
@@ -34,7 +38,7 @@ pub enum Region {
 /// is a `derived` value (else a `state`), and the JSON shape of a `state`'s type (what `--state` decodes into).
 #[derive(Debug, Clone)]
 pub struct Declared {
-    pub name: Rc<str>,
+    pub name: Arc<str>,
     pub derived: bool,
     pub schema: Option<crate::JsonSchema>,
     /// The type of a `state`, as the checker prints it (ADR 0034).
@@ -48,7 +52,7 @@ use crate::nodes::{self, element_words, region_words};
 pub struct ElementValue {
     pub kind: ElementKind,
     /// Each prop is a signal handle (a binding of the element).
-    pub props: Vec<(Rc<str>, Owned)>,
+    pub props: Vec<(Arc<str>, Owned)>,
     /// Each child is an element or a region, as words (see `words::element_or_region`).
     pub children: Vec<Owned>,
 }
@@ -361,7 +365,7 @@ impl SessionState {
 
 /// What a session needs from program code (ADR 0049). The interpreter implements it here; the JIT implements it in
 /// `kachel-jit`, and both keep the state of the session in `state`.
-pub trait Evaluator: ServiceHost {
+pub trait Evaluator<'a>: ServiceHost {
     /// Sets the top-level lets, in initialisation order (a source is read at each use, not set once, ADR 0027).
     fn run_initializers(&mut self) -> Result<(), Panic>;
     /// Calls function `func` with `args` (the words of its parameters).
@@ -384,6 +388,28 @@ pub trait Evaluator: ServiceHost {
     fn can_adopt(&self, value: &Owned) -> bool {
         !crate::reach(value.info().ty()).closure
     }
+    /// The globals, in the words of the layout, if this evaluator can be changed in place (ADR 0110, #277); `None` if not.
+    fn globals_view(&self) -> Option<&[Option<Owned>]>;
+    /// Gives up the state, the globals and the output, for an evaluator that replaces this one (`Session::change`). An
+    /// evaluator that cannot give them up (a state it borrows, frames on its stack) gives itself back.
+    fn into_parts(self: Box<Self>) -> Result<Parts<'a>, Box<dyn Evaluator<'a> + 'a>>;
+}
+
+/// What an evaluator gives up when it is changed in place (`Evaluator::into_parts`): the program it runs, its output, the
+/// state of the session and the globals.
+pub struct Parts<'a> {
+    pub program: &'a Program,
+    pub out: &'a mut dyn Write,
+    pub state: SessionState,
+    pub globals: Vec<Option<Owned>>,
+}
+
+impl<'a> Parts<'a> {
+    /// The interpreter as the evaluator of these parts: the state, the globals and the output go on.
+    pub fn into_interpreter(self) -> Box<dyn Evaluator<'a> + 'a> {
+        let Parts { program, out, state, globals } = self;
+        Box::new(Machine { program, out, globals, stack: Vec::new(), st: SessionSlot::Owned(state), depth: 0 })
+    }
 }
 
 /// The owner of the signals of `main` and of the handlers: the program itself, which lives until the run ends.
@@ -403,7 +429,7 @@ impl<'a> ServiceHost for Machine<'a> {
     }
 }
 
-impl<'a> Evaluator for Machine<'a> {
+impl<'a> Evaluator<'a> for Machine<'a> {
     fn run_initializers(&mut self) -> Result<(), Panic> {
         for &(global, init) in &self.program.inits {
             // A source is read at each use, not set once (ADR 0027).
@@ -427,6 +453,18 @@ impl<'a> Evaluator for Machine<'a> {
 
     fn flush_output(&mut self) {
         let _ = self.out.flush();
+    }
+
+    fn globals_view(&self) -> Option<&[Option<Owned>]> {
+        Some(&self.globals)
+    }
+
+    fn into_parts(self: Box<Self>) -> Result<Parts<'a>, Box<dyn Evaluator<'a> + 'a>> {
+        let Machine { program, out, globals, stack, st, depth } = *self;
+        match st {
+            SessionSlot::Owned(state) if stack.is_empty() => Ok(Parts { program, out, state, globals }),
+            st => Err(Box::new(Machine { program, out, globals, stack, st, depth })),
+        }
     }
 }
 
@@ -481,37 +519,92 @@ pub fn call_from_compiled<'a>(
 /// evaluator (ADR 0049): the interpreter here, or the JIT.
 pub struct Session<'a> {
     program: &'a Program,
-    evaluator: Box<dyn Evaluator + 'a>,
+    /// `None` only inside `change`, while the evaluator is handed over.
+    evaluator: Option<Box<dyn Evaluator<'a> + 'a>>,
+}
+
+/// Why `Session::change` did not change the evaluator. Nothing was touched in either case.
+#[derive(Debug)]
+pub enum ChangeError<E> {
+    /// The check refused the change, with its error.
+    Refused(E),
+    /// The evaluator cannot give up its state, or cannot be changed (`Evaluator::globals_view`, `into_parts`).
+    NotOwned,
 }
 
 impl<'a> Session<'a> {
     /// Hands on what the program printed so far (see `Evaluator::flush_output`).
     pub fn flush_output(&mut self) {
-        self.evaluator.flush_output();
+        self.ev_mut().flush_output();
     }
 
     /// A session whose top-level lets are set by `evaluator` (ADR 0049).
-    pub fn with_evaluator(program: &'a Program, mut evaluator: Box<dyn Evaluator + 'a>) -> Result<Session<'a>, Panic> {
+    pub fn with_evaluator(
+        program: &'a Program,
+        mut evaluator: Box<dyn Evaluator<'a> + 'a>,
+    ) -> Result<Session<'a>, Panic> {
         evaluator.run_initializers()?;
-        Ok(Session { program, evaluator })
+        Ok(Session { program, evaluator: Some(evaluator) })
+    }
+
+    /// Changes the evaluator of the session in place (ADR 0110, #277). `check` runs first, on the program and the globals as
+    /// they are, and changes nothing. If it accepts, the evaluator gives up its state (`into_parts`), and `build` makes the new
+    /// evaluator from the parts and the value `check` made; `build` cannot fail. If the evaluator cannot give up its state,
+    /// nothing changes either, and the error is `NotOwned`.
+    pub fn change<T, E>(
+        &mut self,
+        check: impl FnOnce(&Program, &[Option<Owned>]) -> Result<T, E>,
+        build: impl FnOnce(Parts<'a>, T) -> Box<dyn Evaluator<'a> + 'a>,
+    ) -> Result<(), ChangeError<E>> {
+        let Some(evaluator) = self.evaluator.take() else { return Err(ChangeError::NotOwned) };
+        let checked = evaluator.globals_view().map(|globals| check(self.program, globals));
+        let token = match checked {
+            None => {
+                self.evaluator = Some(evaluator);
+                return Err(ChangeError::NotOwned);
+            }
+            Some(Err(error)) => {
+                self.evaluator = Some(evaluator);
+                return Err(ChangeError::Refused(error));
+            }
+            Some(Ok(token)) => token,
+        };
+        match evaluator.into_parts() {
+            Ok(parts) => {
+                self.evaluator = Some(build(parts, token));
+                Ok(())
+            }
+            Err(back) => {
+                self.evaluator = Some(back);
+                Err(ChangeError::NotOwned)
+            }
+        }
+    }
+
+    fn ev(&self) -> &(dyn Evaluator<'a> + 'a) {
+        self.evaluator.as_deref().expect("the evaluator is taken only inside `change`")
+    }
+
+    fn ev_mut(&mut self) -> &mut (dyn Evaluator<'a> + 'a) {
+        self.evaluator.as_deref_mut().expect("the evaluator is taken only inside `change`")
     }
 
     /// Keeps the code of the closures that `value` reaches, for the next generation (ADR 0053, point 7).
     pub fn hold_code(&self, value: &Owned) {
-        self.evaluator.hold_code(value)
+        self.ev().hold_code(value)
     }
 
     /// Whether the program of this session can adopt `value`, a state of the previous generation (ADR 0053, point 8).
     pub fn can_adopt(&self, value: &Owned) -> bool {
-        self.evaluator.can_adopt(value)
+        self.ev().can_adopt(value)
     }
 
     /// Calls function `func` with `args`, as a computation of `owner` (a component's body, or `ROOT_OWNER`).
     pub fn call(&mut self, owner: usize, func: FnId, args: Vec<Owned>) -> Result<Owned, Panic> {
         // The arguments are words: a props record keeps the signal of each prop in its fields (ADR 0036, G6).
-        let saved = std::mem::replace(&mut self.evaluator.state_mut().owner, owner);
-        let result = self.evaluator.call_function(func, args);
-        self.evaluator.state_mut().owner = saved;
+        let saved = std::mem::replace(&mut self.ev_mut().state_mut().owner, owner);
+        let result = self.ev_mut().call_function(func, args);
+        self.ev_mut().state_mut().owner = saved;
         result
     }
 
@@ -527,25 +620,25 @@ impl<'a> Session<'a> {
         let Some(instance) = instance else {
             return self.call(owner, function, args);
         };
-        let saved = std::mem::replace(&mut self.evaluator.state_mut().owner, owner);
-        let result = self.evaluator.call_instance(instance, args);
-        self.evaluator.state_mut().owner = saved;
+        let saved = std::mem::replace(&mut self.ev_mut().state_mut().owner, owner);
+        let result = self.ev_mut().call_instance(instance, args);
+        self.ev_mut().state_mut().owner = saved;
         result
     }
 
     /// Calls a closure value of the program (the thunk of a binding, or a branch or item of a region) with `args`, as a
     /// computation of `owner`. `span` is where the UI calls it, for the stack of a panic.
     pub fn call_closure(&mut self, owner: usize, f: &Owned, args: Vec<Owned>, span: Span) -> Result<Owned, Panic> {
-        let saved = std::mem::replace(&mut self.evaluator.state_mut().owner, owner);
-        let result = self.evaluator.call_closure(f, args, span);
-        self.evaluator.state_mut().owner = saved;
+        let saved = std::mem::replace(&mut self.ev_mut().state_mut().owner, owner);
+        let result = self.ev_mut().call_closure(f, args, span);
+        self.ev_mut().state_mut().owner = saved;
         result
     }
 
     /// Destroys the sources that `owner` opened: their timers are cancelled and their cells released (a scope that is
     /// gone takes its sources with it, SPEC 9.1).
     pub fn release_owner(&mut self, owner: usize) {
-        let state = self.evaluator.state_mut();
+        let state = self.ev_mut().state_mut();
         let cells: Vec<NodeId> = state.sources.iter().filter(|s| s.owner == owner).map(|s| s.cell).collect();
         if cells.is_empty() {
             return;
@@ -557,51 +650,51 @@ impl<'a> Session<'a> {
 
     /// The number of timers that are scheduled and not yet handled (the loop waits for them, SPEC 7).
     pub fn pending_timers(&self) -> usize {
-        self.evaluator.state().sched.borrow().pending_count()
+        self.ev().state().sched.borrow().pending_count()
     }
 
     /// The number of open processes (SPEC 9.3): one-shot runs and callbacks until they finish, and `lines` sources until
     /// their owner is released.
     pub fn open_procs(&self) -> usize {
-        self.evaluator.state().sched.borrow().open_proc_count()
+        self.ev().state().sched.borrow().open_proc_count()
     }
 
     /// The open sources: their cell, the owner, and the name the scene shows (`time.now(1s)`, with `source` before it).
     pub fn sources(&self) -> Vec<(NodeId, usize, String)> {
-        self.evaluator.state().sources.iter().map(|s| (s.cell, s.owner, s.name.clone())).collect()
+        self.ev().state().sources.iter().map(|s| (s.cell, s.owner, s.name.clone())).collect()
     }
 
     /// Calls the `each_output` callbacks for the outputs that appeared, and closes the surfaces of those that went (ADR 0030).
     pub(crate) fn check_outputs(&mut self) {
-        check_outputs(&mut *self.evaluator);
+        check_outputs(self.ev_mut());
     }
 
     /// Writes the niri sources that are open again, after an event of the service changed its state (ADR 0027).
     pub(crate) fn refresh_niri(&mut self) {
         let cells: Vec<(NodeId, NiriOp)> =
-            self.evaluator.state().sources.iter().filter_map(|s| s.niri.map(|op| (s.cell, op))).collect();
+            self.ev_mut().state().sources.iter().filter_map(|s| s.niri.map(|op| (s.cell, op))).collect();
         for (cell, op) in cells {
-            let value = niri_value(self.evaluator.state(), self.program, op);
-            self.evaluator.state().signals.write(cell, value);
+            let value = niri_value(self.ev().state(), self.program, op);
+            self.ev_mut().state().signals.write(cell, value);
         }
     }
 
     /// The outcome a signal holds now, without refreshing it: its value, or the panic of its computation.
     pub fn peek(&self, id: NodeId) -> Result<Owned, Panic> {
-        self.evaluator.state().signals.peek(id)
+        self.ev().state().signals.peek(id)
     }
 
     /// The value of a signal, refreshed if it is stale, without becoming a dependency of anything (ADR 0049). The
     /// computations it runs go through the evaluator, so the JIT runs its own code here.
     pub fn read_untracked(&mut self, id: NodeId) -> Result<Owned, Panic> {
-        let signals = self.evaluator.state().signals();
-        nodes::read_untracked(&signals, &mut *self.evaluator, id)
+        let signals = self.ev_mut().state().signals();
+        nodes::read_untracked(&signals, self.ev_mut(), id)
     }
 
     /// A new cell holding `value`, made by the UI (the prop of a component instance). It is logged like the cells of the
     /// program, so that the instance that owns it can release it.
     pub fn new_cell(&mut self, value: Owned) -> NodeId {
-        let state = self.evaluator.state_mut();
+        let state = self.ev_mut().state_mut();
         let id = state.signals.cell(value);
         state.made.push((id, None));
         id
@@ -609,61 +702,61 @@ impl<'a> Session<'a> {
 
     /// Stores a value in a cell (a prop, or a `state` written by the UI). Its readers run at the next `flush`.
     pub fn write(&self, id: NodeId, value: Owned) {
-        self.evaluator.state().signals.write(id, value)
+        self.ev().state().signals.write(id, value)
     }
 
     /// Starts a transaction of writes (ADR 0031): until `commit_writes` or `rollback_writes`, the writes are logged.
     pub fn begin_writes(&mut self) {
-        self.evaluator.state().signals.begin_journal();
+        self.ev_mut().state().signals.begin_journal();
     }
 
     /// Ends the transaction: its writes stay.
     pub fn commit_writes(&mut self) {
-        self.evaluator.state().signals.commit_journal();
+        self.ev_mut().state().signals.commit_journal();
     }
 
     /// Ends the transaction and undoes its writes (a handler that panics changes nothing, ADR 0009).
     pub fn rollback_writes(&mut self) {
-        self.evaluator.state().signals.rollback_journal();
+        self.ev_mut().state().signals.rollback_journal();
     }
 
     /// Refreshes the signals that changed, and gives the bindings whose outcome changed, in the order they ran. The callbacks
     /// of `shell.on_change` are queued: they run as handlers in the next iteration of the loop (ADR 0098).
     pub fn flush(&mut self) -> Vec<NodeId> {
-        let sig = self.evaluator.state().signals.clone();
-        let mut changed = sig.flush(&mut *self.evaluator);
-        self.evaluator.state().sched.borrow_mut().queue_changes(&mut changed, |id| sig.peek(id));
+        let sig = self.ev_mut().state().signals.clone();
+        let mut changed = sig.flush(self.ev_mut());
+        self.ev_mut().state().sched.borrow_mut().queue_changes(&mut changed, |id| sig.peek(id));
         changed
     }
 
     /// Destroys signals that are no longer needed, e.g. the ones of a scope that is gone.
     pub fn release(&mut self, ids: &[NodeId]) {
-        self.evaluator.state().signals.release(ids)
+        self.ev_mut().state().signals.release(ids)
     }
 
     /// Whether a signal is still alive.
     pub fn is_live(&self, id: NodeId) -> bool {
-        self.evaluator.state().signals.is_live(id)
+        self.ev().state().signals.is_live(id)
     }
 
     /// The dependencies a binding or memo read on its last run.
     pub fn deps(&self, id: NodeId) -> Vec<NodeId> {
-        self.evaluator.state().signals.deps(id)
+        self.ev().state().signals.deps(id)
     }
 
     /// The length of the log of made signals: a mark for `made_since`.
     pub fn made_mark(&self) -> usize {
-        self.evaluator.state().made.len()
+        self.ev().state().made.len()
     }
 
     /// The signals made since `mark`, in order, with their declaration if they are a `state` or `derived` value.
     pub fn made_since(&self, mark: usize) -> Vec<(NodeId, Option<Declared>)> {
-        self.evaluator.state().made[mark..].to_vec()
+        self.ev().state().made[mark..].to_vec()
     }
 
     /// Forgets the signals made since `mark`: they were released, or everything that was built has its owner.
     pub fn forget_made(&mut self, mark: usize) {
-        self.evaluator.state_mut().made.truncate(mark);
+        self.ev_mut().state_mut().made.truncate(mark);
     }
 
     /// The items of an array, a range or a map (its pairs), in order: what a `for` region iterates over.
@@ -679,13 +772,13 @@ impl<'a> Session<'a> {
     /// The span of the body of a function value (a closure or a function of the program), found through this session's
     /// evaluator, so it holds on each backend (ADR 0049). `None` for a value that is not a function of the program.
     pub fn body_span(&self, f: &Owned) -> Option<Span> {
-        let function = self.evaluator.function_of(f)?;
+        let function = self.ev().function_of(f)?;
         Some(self.program.functions[function].body.span)
     }
 
     /// The panic of a `for` whose items share a key (E0508): at the key closure's span, from its function.
     pub fn duplicate_key(&self, key: &Owned, span: Span) -> Panic {
-        let Some(function) = self.evaluator.function_of(key) else { unreachable!("a key is a closure") };
+        let Some(function) = self.ev().function_of(key) else { unreachable!("a key is a closure") };
         let f = &self.program.functions[function];
         Panic {
             code: "E0508",
@@ -810,7 +903,7 @@ fn into_panic(flow: Flow) -> Panic {
 
 impl<'a> Machine<'a> {
     /// The interpreter as the evaluator of a session with `state`, with program output going to `out`.
-    pub(crate) fn boxed(program: &'a Program, out: &'a mut dyn Write, st: SessionState) -> Box<dyn Evaluator + 'a> {
+    pub(crate) fn boxed(program: &'a Program, out: &'a mut dyn Write, st: SessionState) -> Box<dyn Evaluator<'a> + 'a> {
         Box::new(Machine {
             program,
             out,
@@ -1011,14 +1104,14 @@ impl<'a> Machine<'a> {
 
     /// The use of the generic component `function` with `props` in the current frame: the types of the props select the
     /// instance, so that its body knows the types of its values, as in a monomorphized program.
-    fn component_instance(&self, function: FnId, props: &[(Rc<str>, Expr)]) -> ElementKind {
+    fn component_instance(&self, function: FnId, props: &[(Arc<str>, Expr)]) -> ElementKind {
         let tys: Vec<Ty> = props.iter().map(|(_, x)| concrete_in(self.frame(), &x.ty)).collect();
         let labels = props.iter().map(|(label, _)| &**label);
         let mut s = crate::mono::component_subst(self.program, function, labels.zip(&tys));
         for ty in s.values_mut() {
             *ty = subst::close(ty, &Subst::new());
         }
-        ElementKind::ComponentInstance { function, instance: subst::instance(function, &s) as usize }
+        ElementKind::ComponentInstance { function, instance: subst::element_instance(function, &s) as usize }
     }
 
     /// Makes a binding of the closure `thunk`: its value is the closure's, and it is recomputed when what it read changes.
@@ -1281,7 +1374,8 @@ impl<'a> Machine<'a> {
                 | Native::Material(_)
                 | Native::Array(_)
                 | Native::Map(_)
-                | Native::Re(_) => {
+                | Native::Re(_)
+                | Native::Fuzzy(_) => {
                     unreachable!("kachel-rt runs {native:?}")
                 }
                 Native::Json(_) => unreachable!("kachel-rt runs json.encode; json.decode is lowered with its type"),
@@ -1292,8 +1386,13 @@ impl<'a> Machine<'a> {
                 Native::Niri(op) => self.niri_native(*op, words, e.span)?,
                 Native::Shell(op) => self.shell_op(*op, words, e.span)?,
                 Native::Dbus(op) => self.dbus_op(*op, words, e.span)?,
+                Native::Calls(op) => self.calls_op(*op, words, e.span)?,
                 Native::Cover(op) => self.cover_op(*op, words, e.span)?,
                 Native::Icons(op) => services::icons_op(*op, &words),
+                Native::Apps(op) => self.apps_op(*op, words, e.span)?,
+                Native::Audio(op) => self.audio_op(*op, words, e.span)?,
+                Native::Brightness(op) => self.brightness_op(*op, words, e.span)?,
+                Native::Clipboard(op) => self.clipboard_op(*op, words, e.span)?,
             };
             owned
         })
@@ -1776,6 +1875,12 @@ impl<'a> Machine<'a> {
         services::shell_op(self, caller, op, args, span).map_err(panic_flow)
     }
 
+    /// The operations of `kachel/calls` (ADR 0111), called by `eval_native` (`services::calls_op`).
+    fn calls_op(&mut self, op: CallsOp, args: Vec<Owned>, span: Span) -> Result<Owned, Flow> {
+        let caller = self.caller();
+        services::calls_op(self, caller, op, args, span).map_err(panic_flow)
+    }
+
     /// The operations of `kachel/dbus` (ADR 0102), called by `eval_native` (`services::dbus_op`).
     fn dbus_op(&mut self, op: DbusOp, args: Vec<Owned>, span: Span) -> Result<Owned, Flow> {
         let caller = self.caller();
@@ -1798,6 +1903,26 @@ impl<'a> Machine<'a> {
     fn cover_op(&mut self, op: CoverOp, args: Vec<Owned>, span: Span) -> Result<Owned, Flow> {
         let caller = self.caller();
         services::cover_op(self, caller, op, args, span).map_err(panic_flow)
+    }
+
+    fn apps_op(&mut self, op: AppsOp, args: Vec<Owned>, span: Span) -> Result<Owned, Flow> {
+        let caller = self.caller();
+        services::apps_op(self, caller, op, args, span).map_err(panic_flow)
+    }
+
+    fn audio_op(&mut self, op: AudioOp, args: Vec<Owned>, span: Span) -> Result<Owned, Flow> {
+        let caller = self.caller();
+        services::audio_op(self, caller, op, args, span).map_err(panic_flow)
+    }
+
+    fn brightness_op(&mut self, op: BrightnessOp, args: Vec<Owned>, span: Span) -> Result<Owned, Flow> {
+        let caller = self.caller();
+        services::brightness_op(self, caller, op, args, span).map_err(panic_flow)
+    }
+
+    fn clipboard_op(&mut self, op: ClipboardOp, args: Vec<Owned>, span: Span) -> Result<Owned, Flow> {
+        let caller = self.caller();
+        services::clipboard_op(self, caller, op, args, span).map_err(panic_flow)
     }
 
     fn proc_op(&mut self, op: ProcOp, args: Vec<Owned>, span: Span) -> Result<Owned, Flow> {

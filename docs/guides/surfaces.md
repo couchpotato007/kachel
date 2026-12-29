@@ -323,6 +323,22 @@ end
   it. A handler that takes the key, or panics, leaves the place as it is.
 - A focus that Tab moves is scrolled into view: each `Scroll` above it moves by the least way that shows the whole
   element, innermost first. An element longer than the visible part is shown from its start. A click does not scroll.
+- `in_view = true` does the same for an element that is new as such: it was not `in_view` in the frame before, it did not
+  exist, or its place in the content of its innermost `Scroll` or its size changed. The focus stays where it is, so a
+  launcher can keep the focus in its text field and move the chosen entry with the arrows. A `Scroll` that the user moved
+  by hand is not pulled back by a frame in which the element does not change its place. Without a `Scroll` above it, it
+  scrolls nothing.
+
+```kachel check
+component Choices()
+  state chosen = 0
+  Scroll { max_height = 120px, paint = [Fill(#1e293bff)],
+    for i in range(0, 6) key i do
+      Text { text = "item {i}", in_view = chosen == i },
+    end,
+  }
+end
+```
 
 ## Popups
 
@@ -387,7 +403,8 @@ end
 - An outside click on another client's surface dismisses a grabbing popup, as the compositor reports it: its `on_dismiss`
   runs as a press outside does. A press on the bar outside the popup dismisses it too, and that press is consumed.
 - The keys of a grabbing popup: sway gives no keyboard focus to a popup of a layer surface, so the backend's keys of a
-  surface go to its most recently opened grabbing popup (its `on_key` first, then Escape dismisses it). The inspector's
+  surface go to its most recently opened grabbing popup (its `on_key` first, then Escape dismisses it). niri gives the
+  popup the keys itself (seen in #289, nested). The inspector's
   `key` names its surface and is not routed.
 - A popup on a compositor without `xdg_wm_base` is refused with W0014, and the run goes on without it. The headless backend
   shows popups in full.
@@ -404,7 +421,11 @@ and removing it closes it. A `Panel` takes no room in its parent's flow, like a 
   `TopCenter`, `TopRight`, `MiddleLeft`, `Middle`, `MiddleRight`, `BottomLeft`, `BottomCenter`, `BottomRight`). `margin` is
   `0px`, the gap to the edges the panel sits on. `keyboard` is `OnDemand`, the prelude enum `Keyboard`: `Never`, `OnDemand`
   (the panel takes the keyboard when it is clicked) or `Exclusive` (always, while open). `exclusive_zone` is `0px`: the
-  space the panel reserves at its edge, none by default, so no window is moved. `width` and `height` set the size; without
+  space the panel reserves at its edge, none by default, so no window is moved. `click_through` is `false`: `true` lets the
+  pointer pass the panel to what lies below it (ADR 0114). The surface of such a panel takes no pointer input (on Wayland an
+  empty input region, committed with the surface), so a click, a press, a drag, a hover or a wheel at a point of it reaches
+  the window below, and headless no node of the panel is hit; the prop may change while the panel is open. It is for an
+  overlay that shows and takes no input, such as the sample bar's OSD (`examples/bar/osd.kl`). `width` and `height` set the size; without
   them the panel is as large as its content (max-content), and at least 1 x 1 px: an empty panel is never a 0 x 0 surface. `on_dismiss` (`fn()`, optional) runs once when the panel is
   dismissed: a press on another surface of the shell, an `Escape` that no `on_key` handled, or the keyboard focus leaving
   the panel for a surface that is not the panel or one of its descendants (#125, ADR 0073). A panel without it stays open
@@ -417,7 +438,7 @@ and removing it closes it. A `Panel` takes no room in its parent's flow, like a 
   (a bar's height at its edge, and the zone of a panel at a centred edge or side, ADR 0073 "Changed in #181"); on Wayland
   the compositor places the layer surface with the same anchors and the same free area. A changed position, size,
   margin, zone or keyboard mode moves the panel in place on Wayland, and headless too: it keeps its surface name, its hover
-  and its drag (#269).
+  and its drag (#269). The input region of a `click_through` panel changes in place in the same way.
 - Keyboard: the mode is set on the layer surface. Keys reach a panel on Wayland once the keyboard focus is delivered (#116);
   headless, `kachel inspect key` sends them as for a bar. On Wayland the keyboard enter and leave tell the shell which
   surface has the focus (#125), which is how `on_dismiss` sees a focus loss.
@@ -427,7 +448,7 @@ and removing it closes it. A `Panel` takes no room in its parent's flow, like a 
   clear padding and put the card with the background and the shadow inside it, as `examples/bar/calendar.kl` does.
 - A `Popup` inside a panel is a surface of the panel (`popup-N`, parented to it).
 - Each panel is named `panel-N`, counted from 1 per run. Its scene has `kind` `panel`, `parent`, `output`, `position` (the
-  top left corner on its output), `keyboard` and `exclusive_zone`.
+  top left corner on its output), `keyboard`, `exclusive_zone` and `click_through`.
 
 ```kachel check
 component Calendar()
@@ -519,8 +540,8 @@ close with the output.
 - `width` and `height` are its **first** size, read when it opens; without one the window is as large as its content. After that
   the compositor decides, and the children are laid out in the size it gives: use `grow` and `align_self = Stretch` on them.
   `min_width` and `min_height` are the smallest size asked of the compositor, which may still give a smaller one.
-- The other props are those of a `Panel` without `position`, `margin`, `keyboard`, `exclusive_zone`, `on_dismiss`, `max_width`
-  and `max_height`. The children stack as in a `Box`. A window without a `paint` is see-through.
+- The other props are those of a `Panel` without `position`, `margin`, `keyboard`, `exclusive_zone`, `click_through`, `on_dismiss`,
+  `max_width` and `max_height`. The children stack as in a `Box`. A window without a `paint` is see-through.
 - A window is never dismissed: a press outside does nothing to it, and neither does Escape, unless an `on_key` handles it.
 - A `Popup` in a window works as in a bar. Kachel draws no title bar, and there are no modal windows.
 - A window is part of the shell's program: a panic in a handler is undone and reported as everywhere, but a handler that never

@@ -16,11 +16,11 @@ use kachel_syntax::ast::{
 };
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
-use std::rc::Rc;
+use std::sync::Arc;
 
 /// The props of each component by global item id, in declaration order: the label, and the function and type of the
 /// default if the prop has one (SPEC 10.1).
-type PropTable = HashMap<usize, Vec<(Rc<str>, Option<(FnId, Ty)>)>>;
+type PropTable = HashMap<usize, Vec<(Arc<str>, Option<(FnId, Ty)>)>>;
 
 /// The global of a top-level `let`, `state` or `derived`.
 #[derive(Clone, Copy)]
@@ -33,6 +33,13 @@ struct Global {
 /// Lowers the checked packages into one program. Functions are numbered by global item id: the items
 /// of the packages in order, then one function per intrinsic. Lambdas follow.
 pub fn lower(analysis: &Analysis) -> Program {
+    let json_encode = analysis
+        .packages
+        .iter()
+        .filter(|pkg| pkg.name == "std/json")
+        .flat_map(|pkg| pkg.intrinsics.iter())
+        .find(|intrinsic| intrinsic.name == "encode")
+        .map_or(0, |intrinsic| intrinsic.global);
     let mut program = Program {
         functions: Vec::new(),
         global_count: 0,
@@ -59,6 +66,19 @@ pub fn lower(analysis: &Analysis) -> Program {
     };
     for _ in 0..analysis.item_count {
         program.functions.push(placeholder(""));
+    }
+    // The parameter names of each named function, by global item id (ADR 0111): an offer takes them for its function.
+    let mut item_names: Vec<Vec<String>> = vec![Vec::new(); analysis.item_count];
+    for pkg in analysis.packages.iter() {
+        let mut g = pkg.item_base;
+        for file in &pkg.files {
+            for item in &file.file.items {
+                if let Item::Fn(f) = item {
+                    item_names[g] = f.params.iter().map(|p| p.name.name.clone()).collect();
+                }
+                g += 1;
+            }
+        }
     }
     let enums = build_enums(analysis, &mut program);
 
@@ -122,7 +142,7 @@ pub fn lower(analysis: &Analysis) -> Program {
     }
 
     for (index, pkg) in analysis.packages.iter().enumerate() {
-        lower_package(pkg, &global_of, &enums, &props, &mut program);
+        lower_package(pkg, &global_of, &enums, &props, json_encode, &item_names, &mut program);
         if Some(index) == analysis.root {
             program.main = find_main(pkg);
         }
@@ -196,13 +216,13 @@ fn field_type(all: &[(String, Ty)], label: &str) -> Ty {
 }
 
 /// A record label in the IR.
-fn label(name: &str) -> Rc<str> {
+fn label(name: &str) -> Arc<str> {
     name.into()
 }
 
 /// The name of the package state `name` in its signal (ADR 0090): `PACKAGE.NAME`, with `main` for the root package. The dot
 /// tells it from the state of a component.
-fn state_label(package: &str, name: &str) -> Rc<str> {
+fn state_label(package: &str, name: &str) -> Arc<str> {
     format!("{}.{name}", if package.is_empty() { "main" } else { package }).into()
 }
 
@@ -309,6 +329,8 @@ fn lower_package(
     global_of: &[Option<Global>],
     enums: &EnumTable,
     props: &PropTable,
+    json_encode: usize,
+    item_names: &[Vec<String>],
     program: &mut Program,
 ) {
     let mut g = pkg.item_base;
@@ -325,6 +347,8 @@ fn lower_package(
                 text: &file.text,
                 lines: &lines,
                 model: &pkg.model,
+                json_encode,
+                item_names,
                 global_of,
                 enums,
                 props,
@@ -351,6 +375,8 @@ fn lower_package(
                             text: &file.text,
                             lines: &lines,
                             model: &pkg.model,
+                            json_encode,
+                            item_names,
                             global_of,
                             enums,
                             props,
@@ -381,6 +407,8 @@ fn lower_package(
                 text: &file.text,
                 lines: &lines,
                 model: &pkg.model,
+                json_encode,
+                item_names,
                 global_of,
                 enums,
                 props,
@@ -493,6 +521,11 @@ struct Lowerer<'a> {
     lines: &'a Lines<'a>,
     /// The checked model of the item's package: types and resolutions by package-wide node id.
     model: &'a Model,
+    /// The function of the intrinsic `json.encode` (ADR 0111): an offer's adapter calls it, so that it is instantiated
+    /// for the type of the answer, as a call of `json.encode` is.
+    json_encode: usize,
+    /// The parameter names of each named function, by global item id (ADR 0111).
+    item_names: &'a [Vec<String>],
     /// The global of each top-level let, by global item id.
     global_of: &'a [Option<Global>],
     /// The enums of the program and their constructors.
@@ -620,7 +653,7 @@ impl<'a> Lowerer<'a> {
     }
 
     /// The signal of a `state` (a cell) or a `derived` value (a memo) with the value `value`.
-    fn new_signal(&mut self, kind: ReactiveKind, name: Rc<str>, id: NodeId, value: &AExpr, at: Span) -> ExprKind {
+    fn new_signal(&mut self, kind: ReactiveKind, name: Arc<str>, id: NodeId, value: &AExpr, at: Span) -> ExprKind {
         match kind {
             ReactiveKind::State => ExprKind::NewState {
                 value: Box::new(self.expr(value)),
@@ -800,7 +833,7 @@ impl<'a> Lowerer<'a> {
             None => {
                 let defaults = elements::options_of("Paint", "Image").expect("Image has options");
                 let mut fields: Vec<(String, Ty)> = Vec::new();
-                let mut values: Vec<(Rc<str>, Expr)> = Vec::new();
+                let mut values: Vec<(Arc<str>, Expr)> = Vec::new();
                 for (name, default) in defaults {
                     let value = self.option_default(default, span.clone());
                     fields.push((name.to_string(), value.ty.clone()));
@@ -968,7 +1001,7 @@ impl<'a> Lowerer<'a> {
 
     /// The state that a place below a name is in (`pos.x` of a `state pos`): its cell's slot, its type and its name.
     /// `None` for a place that is not below a state.
-    fn state_of_place(&mut self, target: &AExpr, stmts: &mut Vec<Stmt>) -> Option<(usize, Ty, Rc<str>)> {
+    fn state_of_place(&mut self, target: &AExpr, stmts: &mut Vec<Stmt>) -> Option<(usize, Ty, Arc<str>)> {
         let mut e = target;
         loop {
             match &e.kind {
@@ -1337,6 +1370,136 @@ impl<'a> Lowerer<'a> {
         Arm { pat, guard, body }
     }
 
+    /// `calls.offer(target, name, f)` (ADR 0111): an offer of `f` with an adapter that gets the text of the arguments
+    /// and answers the text of the result (`json.encode` of the value, or of the `Result`). `f` is evaluated once, here,
+    /// and the adapter captures it; the target and the name follow.
+    fn offer(&mut self, e: &AExpr, args: &[AExpr]) -> ExprKind {
+        let span = self.span(&e.span);
+        let schema = self.model.offers[&e.id].clone();
+        let f = &args[2];
+        let Ty::Fn(params, result) = self.ty(f.id) else {
+            unreachable!("sema checks that calls.offer takes a function")
+        };
+        // The parameter names: a lambda's own, or those of a named function of the program; none otherwise.
+        let names: Vec<String> = match &f.kind {
+            AKind::Lambda { params, .. } => params.iter().map(|p| p.name.name.clone()).collect(),
+            AKind::Name(_) | AKind::Member { .. } => match self.model.res[f.id.0 as usize].clone() {
+                Some(Res::Item(g)) if self.global_of[g].is_none() => self.item_names[g].clone(),
+                _ => Vec::new(),
+            },
+            _ => Vec::new(),
+        };
+        // The arguments are evaluated in their order, target, name, then f, which is evaluated once, here.
+        let target_slot = self.new_slot();
+        let name_slot = self.new_slot();
+        let target_value = self.expr(&args[0]);
+        let name_value = self.expr(&args[1]);
+        let f_slot = self.bind(f.id);
+        let f_value = self.expr(f);
+        let adapter =
+            self.closure_of(vec![Ty::Str], span, |lw| lw.offer_adapter(f.id, &params, &result, &schema.args, &span));
+        let local = |slot: usize| Expr { ty: Ty::Str, span, kind: ExprKind::Local(slot) };
+        let texts = |xs: &[String]| Expr {
+            ty: Ty::Array(Box::new(Ty::Str)),
+            span,
+            kind: ExprKind::Array(xs.iter().map(|x| str_text(x, &span)).collect()),
+        };
+        let native_args = vec![
+            local(target_slot),
+            local(name_slot),
+            texts(&schema.param_texts),
+            texts(&names),
+            str_text(&schema.result_text, &span),
+            adapter,
+        ];
+        let call = Expr {
+            ty: Ty::Unit,
+            span,
+            kind: ExprKind::Native {
+                native: Native::Calls(kachel_std::CallsOp::Offer),
+                args: native_args,
+                tys: Vec::new(),
+            },
+        };
+        let stmts = vec![
+            Stmt::Let { slot: target_slot, value: target_value },
+            Stmt::Let { slot: name_slot, value: name_value },
+            Stmt::Let { slot: f_slot, value: f_value },
+        ];
+        ExprKind::Block { stmts, tail: Some(Box::new(call)) }
+    }
+
+    /// The adapter of an offer (ADR 0111): its text (parameter 0) is the arguments as JSON, decoded to the parameters'
+    /// types; the function `f` is called with them, and the answer is `json.encode` of its result. Text that does not
+    /// decode gives "" (the host checks the arguments before a call, so this does not happen).
+    fn offer_adapter(
+        &mut self,
+        f: NodeId,
+        params: &[Ty],
+        result: &Ty,
+        args: &kachel_sema::JsonSchema,
+        span: &Span,
+    ) -> Expr {
+        let f_slot = self.local_slot(f, self.top());
+        let callee =
+            Expr { ty: Ty::Fn(params.to_vec(), Box::new(result.clone())), span: *span, kind: ExprKind::Local(f_slot) };
+        let json_encode = self.json_encode;
+        let encode = |value: Expr| Expr {
+            ty: Ty::Str,
+            span: *span,
+            kind: ExprKind::Call {
+                callee: Box::new(Expr {
+                    ty: Ty::Fn(vec![value.ty.clone()], Box::new(Ty::Str)),
+                    span: *span,
+                    kind: ExprKind::Function(json_encode),
+                }),
+                args: vec![value],
+                tail: false,
+            },
+        };
+        if params.is_empty() {
+            let answer = Expr {
+                ty: result.clone(),
+                span: *span,
+                kind: ExprKind::Call { callee: Box::new(callee), args: Vec::new(), tail: false },
+            };
+            return encode(answer);
+        }
+        let arg_ty = if params.len() == 1 { params[0].clone() } else { Ty::Tuple(params.to_vec()) };
+        let (result_index, result_global) = self.enums.prelude_enum("Result");
+        let decoded_ty = Ty::Enum { id: result_global, name: "Result".into(), args: vec![arg_ty.clone(), Ty::Str] };
+        let ok_tag =
+            self.enums.names[result_index].iter().position(|n| n == "Ok").expect("the prelude's Result has Ok");
+        let slots: Vec<usize> = params.iter().map(|_| self.new_slot()).collect();
+        let call_args: Vec<Expr> = slots
+            .iter()
+            .zip(params)
+            .map(|(slot, ty)| Expr { ty: ty.clone(), span: *span, kind: ExprKind::Local(*slot) })
+            .collect();
+        let mut pats: Vec<MatchPat> = slots.iter().map(|slot| MatchPat::Bind(*slot)).collect();
+        let pat = if pats.len() == 1 { pats.remove(0) } else { MatchPat::Tuple(pats) };
+        let answer = Expr {
+            ty: result.clone(),
+            span: *span,
+            kind: ExprKind::Call { callee: Box::new(callee), args: call_args, tail: false },
+        };
+        let text = Expr { ty: Ty::Str, span: *span, kind: ExprKind::Local(0) };
+        let decode = Expr {
+            ty: decoded_ty,
+            span: *span,
+            kind: ExprKind::JsonDecode { schema: args.clone(), arg: Box::new(text) },
+        };
+        let arms = vec![
+            Arm {
+                pat: MatchPat::Variant { enum_id: result_index, tag: ok_tag, args: vec![pat] },
+                guard: None,
+                body: encode(answer),
+            },
+            Arm { pat: MatchPat::Wild, guard: None, body: str_text("", span) },
+        ];
+        Expr { ty: Ty::Str, span: *span, kind: ExprKind::Match { scrutinee: Box::new(decode), arms } }
+    }
+
     /// A closure of `params` parameters whose body is lowered in a frame of its own (SPEC 10.2): a binding or a region
     /// reads the bindings it needs through the captures of a lambda, so it is built from the scope it is written in.
     fn closure(&mut self, params: usize, span: Span, body: impl FnOnce(&mut Self) -> Expr) -> Expr {
@@ -1486,7 +1649,7 @@ impl<'a> Lowerer<'a> {
             }
             _ => Vec::new(),
         };
-        let mut given: Vec<(Rc<str>, Src)> = Vec::new();
+        let mut given: Vec<(Arc<str>, Src)> = Vec::new();
         let mut children = Vec::new();
         for entry in entries {
             match entry {
@@ -1560,7 +1723,7 @@ impl<'a> Lowerer<'a> {
     /// The motions of the gliding arguments of the paints of a `paint` value (M6-07c, ADR 0077): for item K of the list
     /// literal (or of its inner value under a `~`), an argument ARG that is a `~` of a call of a `Paint` variant gives
     /// `$motion:{prefix}paint[K].ARG` with its motion. `prefix` is `hover:` or `pressed:` inside a modifier block.
-    fn paint_arg_props<'e>(&self, prefix: &str, e: &'e AExpr) -> Vec<(Rc<str>, &'e AExpr)> {
+    fn paint_arg_props<'e>(&self, prefix: &str, e: &'e AExpr) -> Vec<(Arc<str>, &'e AExpr)> {
         let list = match &e.kind {
             AKind::Motion { value, .. } => &**value,
             _ => e,
@@ -1617,7 +1780,7 @@ impl<'a> Lowerer<'a> {
     /// The animation props of a built-in prop given by `e` (a `~` on the value, on a modifier block's field or on a
     /// paint's
     /// argument).
-    fn animated_props<'e>(&self, name: &str, e: &'e AExpr) -> Vec<(Rc<str>, &'e AExpr)> {
+    fn animated_props<'e>(&self, name: &str, e: &'e AExpr) -> Vec<(Arc<str>, &'e AExpr)> {
         let mut out = self.animated_prop_of(name, e);
         // A `~` on a gliding argument of a paint (M6-07c, ADR 0077): `$motion:paint[K].ARG`.
         if name == "paint" {
@@ -1632,7 +1795,7 @@ impl<'a> Lowerer<'a> {
 
     /// The `~` arguments of a `Shader(PATH, PARAMS, ...)` effect (#174): `$motion:{prefix}effect.NAME` for each
     /// parameter.
-    fn effect_arg_props<'e>(&self, prefix: &str, e: &'e AExpr) -> Vec<(Rc<str>, &'e AExpr)> {
+    fn effect_arg_props<'e>(&self, prefix: &str, e: &'e AExpr) -> Vec<(Arc<str>, &'e AExpr)> {
         if !self.model.shader_calls.contains_key(&e.id) {
             return Vec::new();
         }
@@ -1650,7 +1813,7 @@ impl<'a> Lowerer<'a> {
     }
 
     /// The motion props of `e` as the value of the prop `name`, without the paint arguments (`animated_props`).
-    fn animated_prop_of<'e>(&self, name: &str, e: &'e AExpr) -> Vec<(Rc<str>, &'e AExpr)> {
+    fn animated_prop_of<'e>(&self, name: &str, e: &'e AExpr) -> Vec<(Arc<str>, &'e AExpr)> {
         // `value ~ motion` (M6, ADR 0077): the motion is the prop `$motion:NAME`; the value is the prop itself.
         if let AKind::Motion { motion, .. } = &e.kind {
             return vec![(label(&format!("$motion:{name}")), &**motion)];
@@ -1909,7 +2072,7 @@ impl<'a> Lowerer<'a> {
             }
             AKind::Element { entries, .. } => self.element(e, entries),
             AKind::Record(fields) => {
-                let mut written: Vec<(Rc<str>, Expr)> =
+                let mut written: Vec<(Arc<str>, Expr)> =
                     fields.iter().map(|f| (label(&f.name.name), self.expr(&f.value))).collect();
                 // The options a literal leaves out take their defaults (M6, ADR 0076); the record's type has them all.
                 if let Some(filled) = self.model.filled.get(&e.id) {
@@ -1994,6 +2157,8 @@ impl<'a> Lowerer<'a> {
                 _ if self.model.json.contains_key(&e.id) => {
                     ExprKind::JsonDecode { schema: self.model.json[&e.id].clone(), arg: Box::new(self.expr(&args[0])) }
                 }
+                // `calls.offer` is lowered with the types of the function it offers (ADR 0111); sema recorded them.
+                _ if self.model.offers.contains_key(&e.id) => self.offer(e, args),
                 _ => ExprKind::Call {
                     callee: Box::new(self.expr(callee)),
                     args: args.iter().map(|a| self.expr(a)).collect(),
@@ -2100,7 +2265,7 @@ enum Src<'b> {
     Lit(Ty, ExprKind),
 }
 
-fn take_prop<'b>(given: &mut Vec<(Rc<str>, Src<'b>)>, name: &str) -> Option<Src<'b>> {
+fn take_prop<'b>(given: &mut Vec<(Arc<str>, Src<'b>)>, name: &str) -> Option<Src<'b>> {
     let at = given.iter().position(|(label, _)| &**label == name)?;
     Some(given.remove(at).1)
 }
@@ -2119,7 +2284,7 @@ fn props_signal_ty(ty: &Ty) -> Ty {
 /// The type of each prop of a component, as its body binds it: the body's first `let` is the record of the props (SPEC
 /// 10.2),
 /// and each field's binding has the type sema gave it, with the component's type variables (70-D).
-fn prop_types(first: Option<&AStmt>, types: &[Ty]) -> Vec<(Rc<str>, Ty)> {
+fn prop_types(first: Option<&AStmt>, types: &[Ty]) -> Vec<(Arc<str>, Ty)> {
     let Some(AStmt::Let { pattern: Pattern::Record { fields, .. }, .. }) = first else {
         return Vec::new();
     };
@@ -2167,4 +2332,9 @@ fn record_binds(pattern: &Pattern) -> Vec<NodeId> {
             .collect(),
         _ => Vec::new(),
     }
+}
+
+/// A string constant of the text `text`.
+fn str_text(text: &str, span: &Span) -> Expr {
+    Expr { ty: Ty::Str, span: span.clone(), kind: ExprKind::Str(vec![crate::StrPart::Text(text.into())]) }
 }

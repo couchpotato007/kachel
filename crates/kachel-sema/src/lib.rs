@@ -24,7 +24,7 @@ use images::ImageFiles;
 use kachel_diag::{span_of, Diagnostic, Label, Severity};
 /// Which system fonts a run may look at (M7-14); see `analyze_with`.
 pub use kachel_font::system::Policy;
-use kachel_std::{JsonOp, Native};
+use kachel_std::{CallsOp, JsonOp, Native};
 use kachel_syntax::ast::{File, NodeId};
 use shaders::ShaderFiles;
 use std::cell::RefCell;
@@ -201,6 +201,8 @@ pub struct Model {
     pub texts: Texts,
     /// Per `json.decode` call (its node id): the schema of the type the call expects (ADR 0020).
     pub json: HashMap<NodeId, JsonSchema>,
+    /// Per `calls.offer` call (its node id): the types of the function it offers (ADR 0111).
+    pub offers: HashMap<NodeId, OfferSchema>,
     /// Per component of the package (its global item id): the schema of its props record, if every prop satisfies
     /// `serde` (SPEC 10.1, ADR 0020).
     pub components: HashMap<usize, JsonSchema>,
@@ -240,6 +242,17 @@ pub struct TypeUse {
 pub struct JsonSchema {
     pub root: JsonShape,
     pub enums: Vec<JsonEnum>,
+}
+
+/// What `calls.offer` needs (ADR 0111): the types of the offered function's parameters and result, as the checker
+/// prints them, and the schema of its arguments: the one parameter's shape, or the tuple of them.
+#[derive(Debug, Clone, PartialEq)]
+pub struct OfferSchema {
+    pub params: Vec<types::Ty>,
+    pub result: types::Ty,
+    pub args: JsonSchema,
+    pub param_texts: Vec<String>,
+    pub result_text: String,
 }
 
 /// The JSON shape of a type that satisfies `serde` (ADR 0020). `Option` is its own shape: `None` is `null`
@@ -563,6 +576,7 @@ fn analyze_roots(
                     global: item_base + item_count + k,
                     public: intr.public,
                     decode: matches!(intr.native, Native::Json(JsonOp::Decode)),
+                    offer: matches!(intr.native, Native::Calls(CallsOp::Offer)),
                 }
             })
             .collect();

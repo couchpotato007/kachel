@@ -1739,13 +1739,14 @@ fn place_child(
             let margin = popup_margin(&data.look);
             (at, Place::Popup { grab, anchor, placement, align, offset, margin })
         }
-        Kind::Panel { position, margin, keyboard, exclusive_zone } => {
+        Kind::Panel { position, margin, keyboard, exclusive_zone, click_through } => {
             let at = positioner::place_panel(position, margin, (width, height), areas.1);
             let panel = PanelDesc {
                 position,
                 margin,
                 keyboard,
                 exclusive_zone,
+                click_through,
                 width: data.look.length("width"),
                 height: data.look.length("height"),
             };

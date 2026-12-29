@@ -1,0 +1,4 @@
+# Tab adds the two actions below Firefox: the list is 132 px high (three rows).
+step:tab_tree #launcher-list bounds.h = 132
+# The click on the second row spawns the second action (its own `Exec`), and not the first one.
+step:log . . = [{"Spawn":{"command":["firefox","--second-window"]}}]

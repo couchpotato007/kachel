@@ -23,7 +23,7 @@ use crate::perf_map;
 use crate::rc::{self, RcPlan, Read};
 use crate::runtime::{self, ChildSite, ClosureSite, ElementSite, FrameSite, JitCtx, PanicSite, SignalSite, Tables};
 use crate::unit::CodeUnit;
-use crate::{JitCache, JitError};
+use crate::{ClosureEntry, EntryKey, JitCache, JitError};
 use cranelift_codegen::ir::condcodes::{FloatCC, IntCC};
 use cranelift_codegen::ir::{
     types, AbiParam, Block, BlockArg, FuncRef, InstBuilder, MemFlagsData, SigRef, Signature, StackSlot, StackSlotData,
@@ -80,6 +80,8 @@ pub(crate) struct Product {
     pub compiled: Vec<(u64, usize, Signature, Vec<bool>)>,
     /// The addresses of the closure entries and adapters the module defines.
     pub closures: Vec<usize>,
+    /// The closure entries of this compilation, when the compile asked for them (`table`, see `closure_table`).
+    pub closure_table: Vec<ClosureEntry>,
     /// The units of the cached code this module calls (ADR 0053, point 6).
     pub deps: Vec<Arc<CodeUnit>>,
     /// Whether the module calls the interpreter (an interpreter call site, ADR 0050), its own or a dependency's.
@@ -189,6 +191,8 @@ struct Unit<'p, M: Module = JITModule> {
     pending_closures: Vec<(FuncId, ClosureJob)>,
     /// The closure code of each function value that the program makes (one per key).
     closures: HashMap<ClosureKey, ClosureCode>,
+    /// The environment parts of each lambda instance, as its first creation site made them (for the closure table).
+    lambda_env: HashMap<usize, Vec<Part>>,
     /// The Kachel name and the CLIF text of each compiled function, in compile order (see `Product::clif`).
     clif: Vec<(String, String)>,
     /// Whether `clif` gets the text: only a compilation that asks for it (`dump_clif`) builds it.
@@ -280,6 +284,7 @@ pub(crate) fn compile(
     *cache.tables.borrow_mut() = std::mem::take(&mut unit.tables);
     let (inits, shims, instance_shims, compiled) = outcome?;
     let closures = unit.closure_ids.iter().map(|id| unit.module.get_finalized_function(*id) as usize).collect();
+    let closure_table = closure_table(&unit, mono, &keys);
     if std::env::var_os(CROSS_CHECK).is_some() {
         if let Err(e) = cross_check(mono, &roots, &globals, session) {
             kachel_ir::logged_eprintln!("warning[W0012]: the aarch64 cross check failed: {e}");
@@ -290,6 +295,7 @@ pub(crate) fn compile(
         keys,
         compiled,
         closures,
+        closure_table,
         deps: unit.deps,
         interp: unit.interp,
         inits,
@@ -559,6 +565,7 @@ impl<'p, M: Module> Unit<'p, M> {
             pending: Vec::new(),
             pending_closures: Vec::new(),
             closures: HashMap::new(),
+            lambda_env: HashMap::new(),
             clif: Vec::new(),
             want_clif: false,
             code_sizes: HashMap::new(),
@@ -682,6 +689,10 @@ impl<'p, M: Module> Unit<'p, M> {
     /// Compiles the declared functions and closure entries until none is left: compiling one may declare more.
     fn compile_pending(&mut self) -> Result<(), JitError> {
         loop {
+            // A cancelled compile (a reload during its compile, ADR 0110) stops between two functions.
+            if crate::pending::cancelled() {
+                return Err(JitError::Cancelled);
+            }
             if let Some(fid) = self.pending.pop() {
                 self.compile_function(fid)?;
             } else if let Some((id, job)) = self.pending_closures.pop() {
@@ -1452,6 +1463,39 @@ enum Tail {
 /// The function word of a closure of a built-in (`builtin_value`): no function of the program has this key.
 const BUILTIN_FUNCTION: u64 = u64::MAX;
 
+/// The closure entries of a compilation (ADR 0110, #277): the code and the adapter of each closure code the compilation
+/// declared, with the words and the environment parts that a closure object of it has. A running shell matches the closure
+/// objects of the interpreter against them.
+fn closure_table(unit: &Unit<'_, JITModule>, mono: &MonoProgram, keys: &[u64]) -> Vec<ClosureEntry> {
+    unit.closures
+        .iter()
+        .map(|(key, code)| {
+            let entry = unit.module.get_finalized_function(code.entry) as usize;
+            let adapter = unit.module.get_finalized_function(code.adapter) as usize;
+            match key {
+                ClosureKey::Lambda(i) | ClosureKey::Item(i) => {
+                    let lambda = matches!(key, ClosureKey::Lambda(_));
+                    let inst = &mono.instances[*i];
+                    ClosureEntry {
+                        key: EntryKey::Instance { function: inst.function, type_args: inst.type_args.clone(), lambda },
+                        function_word: closure_word(keys[*i]),
+                        code: entry,
+                        adapter,
+                        env: if lambda { unit.lambda_env.get(i).cloned().unwrap_or_default() } else { Vec::new() },
+                    }
+                }
+                ClosureKey::Builtin(text) => ClosureEntry {
+                    key: EntryKey::Builtin(text.clone()),
+                    function_word: BUILTIN_FUNCTION,
+                    code: entry,
+                    adapter,
+                    env: Vec::new(),
+                },
+            }
+        })
+        .collect()
+}
+
 /// A value that the expressions being compiled hold until they are consumed (`FnCompiler::pending`).
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Pending {
@@ -2131,6 +2175,7 @@ impl<'c, 'p, 'f, M: Module> FnCompiler<'c, 'p, 'f, M> {
             }
             env.push((ty.clone(), leaves.iter().map(|l| l.counted).collect()));
         }
+        self.unit.lambda_env.entry(instance).or_insert_with(|| env.clone());
         let object = self.closure_new(closure_word(self.unit.keys[instance]), env, &words, code)?;
         Ok(Out::Value(vec![object]))
     }
@@ -3139,7 +3184,7 @@ impl<'c, 'p, 'f, M: Module> FnCompiler<'c, 'p, 'f, M> {
         self.unit.interp = true;
         let site = self.unit.tables.interps.len() as u32;
         self.unit.tables.interps.push(runtime::InterpSite {
-            program: Rc::clone(self.unit.mono.program.as_ref().expect("a program with a dynamic function is kept")),
+            program: Arc::clone(self.unit.mono.program.as_ref().expect("a program with a dynamic function is kept")),
             function,
             subst: subst.clone(),
             args: arg_infos,
@@ -3833,7 +3878,7 @@ impl<'c, 'p, 'f, M: Module> FnCompiler<'c, 'p, 'f, M> {
     }
 
     /// A record literal: its fields are evaluated in source order, and the aggregate takes them in label order.
-    fn record(&mut self, e: &Expr, fields: &[(Rc<str>, Expr)]) -> Result<Out, JitError> {
+    fn record(&mut self, e: &Expr, fields: &[(Arc<str>, Expr)]) -> Result<Out, JitError> {
         let mark = self.pending.len();
         let mut given: Vec<(String, Vec<Value>)> = Vec::with_capacity(fields.len());
         for (label, item) in fields {
@@ -3868,7 +3913,7 @@ impl<'c, 'p, 'f, M: Module> FnCompiler<'c, 'p, 'f, M> {
 
     /// `{base with fields}`: a copy of `base` with the given fields replaced. The base is evaluated first, then the new
     /// fields in source order. The unchanged fields are retained for the copy, and the base is released.
-    fn update(&mut self, e: &Expr, base: &Expr, fields: &[(Rc<str>, Expr)]) -> Result<Out, JitError> {
+    fn update(&mut self, e: &Expr, base: &Expr, fields: &[(Arc<str>, Expr)]) -> Result<Out, JitError> {
         let mark = self.pending.len();
         // A local base that no field assigns is read after the fields (ADR 0054, point 4): its read is then the last use,
         // so it can move. Otherwise the base is read first.
@@ -4202,7 +4247,7 @@ impl<'c, 'p, 'f, M: Module> FnCompiler<'c, 'p, 'f, M> {
 
     /// `ExprKind::Element` (ADR 0036, "Signals and UI"): each prop is a binding of its closure, made in order, and then the
     /// children in order. The helper builds the description from the words, which the call moves into it.
-    fn element(&mut self, kind: ElementKind, props: &[(Rc<str>, Expr)], children: &[Child]) -> Result<Out, JitError> {
+    fn element(&mut self, kind: ElementKind, props: &[(Arc<str>, Expr)], children: &[Child]) -> Result<Out, JitError> {
         let mut words = Vec::with_capacity(props.len());
         let mut labels = Vec::with_capacity(props.len());
         for (label, x) in props {
@@ -4285,7 +4330,7 @@ impl<'c, 'p, 'f, M: Module> FnCompiler<'c, 'p, 'f, M> {
     }
 
     /// The site of an element or of the children of a branch, in the tables: the index the helpers take.
-    fn element_site(&mut self, kind: Option<ElementKind>, labels: Vec<Rc<str>>, children: Vec<ChildSite>) -> Value {
+    fn element_site(&mut self, kind: Option<ElementKind>, labels: Vec<Arc<str>>, children: Vec<ChildSite>) -> Value {
         let site = self.unit.tables.elements.len() as u32;
         self.unit.tables.elements.push(ElementSite { kind, labels, children });
         self.b.ins().iconst(types::I32, i64::from(site))
@@ -4502,6 +4547,7 @@ fn native_compiled(native: Native, session: bool) -> bool {
             | Native::Array(_)
             | Native::Map(_)
             | Native::Re(_)
+            | Native::Fuzzy(_)
             | Native::Json(_)
             | Native::Time(_)
     )
@@ -4519,7 +4565,12 @@ fn is_service(native: Native) -> bool {
         | Native::Niri(_)
         | Native::Shell(_)
         | Native::Dbus(_)
+        | Native::Calls(_)
         | Native::Cover(_)
+        | Native::Apps(_)
+        | Native::Audio(_)
+        | Native::Brightness(_)
+        | Native::Clipboard(_)
         | Native::Icons(_) => true,
         _ => false,
     }

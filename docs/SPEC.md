@@ -35,7 +35,9 @@ other than Linux and Wayland, a package ecosystem, calling C.
 The project is built as a **vertical slice** (ADR 0003): every milestone runs end to end, and later milestones widen
 and deepen it. Execution started with an interpreter; from M3 on the Cranelift JIT is the only backend of the product
 (ADR 0035), and the interpreter stays as the oracle of differential tests (ADR 0003, amended). There is no AOT
-compilation. Both backends share one runtime value layout (`kachel-rt`, ADR 0036).
+compilation. Both backends share one runtime value layout (`kachel-rt`, ADR 0036). From M14 on (M14, normative, ADR 0110) a shell
+started without `--backend` starts on the interpreter and changes to compiled code in place once the compilation is ready;
+`--backend=jit` or `--backend=interp` fix one backend from the first frame.
 
 ```
 source ──lex/parse──▶ AST (spans) ──resolve──▶ resolved AST ──infer──▶ typed AST ──lower──▶ typed IR
@@ -305,7 +307,8 @@ There are no user-defined type classes, traits, instances or overloads. A type v
   the operand of `try` are not in tail position. A frame left by a tail call does not appear in a stack trace.
 - **Backends (M3, normative):** the JIT and the interpreter produce the same output, the same panics (code, message,
   location, stack trace) and the same exit codes for every program. `int` overflow checks are on in every backend;
-  there is no mode without them.
+  there is no mode without them. (M14, normative) Without `--backend` a shell starts on the interpreter and changes to compiled code
+  in place, as ADR 0110 describes; `--backend` fixes one backend.
 - **`try e`** returns early from the enclosing function with the `None` / `Err(x)` of `e`; the function's return type
   must be an `Option` resp. a `Result` with the same error type.
 - **Threads:** program code runs on one thread. The runtime owns worker threads (process I/O, image decoding) and
@@ -322,6 +325,8 @@ tickets and documented in `docs/LANGUAGE.md`.
 
 M2 (normative): `std/json` (encode and decode for `serde` types), `std/re` (regular expressions), `std/time`,
 `std/proc` (section 9.3), `std/fs` (ADR 0093): `read` and `write` as functions and actions, `watch` and `list` as sources.
+
+M14 (normative): `std/fuzzy` (ADR 0112, #284): `search(list, query, texts)` ranks any list by a fuzzy match of the texts of its entries; the matching is native.
 
 M10 (normative): `kachel/material` (`from_color`, ADR 0092) and `std/color` (`mix`, `opacity`, `lighter`, `darker` and `parse`, ADR 0092).
 
@@ -550,6 +555,8 @@ ADR 0099 to 0101, with the details in each; spec issue #246.
   The arrows (48 px), Page Up and Page Down (90 % of the visible part), Home and End scroll the innermost `Scroll` of the
   focus that can still move that way, when no `on_key` took the key and no Ctrl, Alt, Super or Shift is down. The
   inspector `key` replies `scrolled` as `scroll` does. A focus that Tab moves is scrolled into view; a click is not.
+  An element with `in_view = true` that is new as such (ADR 0100, settled in #286) is scrolled into view the same way,
+  in the frame in which it became new; the focus does not move.
 - **Text (ADR 0101, #254).** `TextField` is one line of text the user edits. Its text belongs to the program: `text` is shown, and
   each edit comes out through `on_change` with the whole new text; the cursor and the offset are the render side's. A focused
   field takes its keys before any `on_key` (letters, BackSpace, Delete, the arrows, Home, End, and Return with `on_submit`). A
@@ -588,6 +595,27 @@ ADR 0102 to 0106, with the details in each; spec issue #259.
 - **Icons (ADR 0106).** `kachel/icons` finds the file of an icon name by the freedesktop rules, in the theme of the GTK
   settings; `set_theme` and `find_in` as the guide `icons` says. Built in #266 (ADR 0106, "Built (#266)"). `Image` also
   takes pixels that a service received: built in #268 (ADR 0106).
+- **Apps (ADR 0112).** `kachel/apps` lists the installed programs (`list`, a source: name in the user's language, icon,
+  actions, the terminal flag) from the desktop files of the user and the system, or of `KACHEL_APP_DIRS` (a headless run
+  reads only these); the list follows the directories while the shell runs. `start(id, terminal)` and
+  `start_action(id, action, terminal)` start a program through `niri.spawn` (ADR 0082) or over D-Bus, and are actions (E0510
+  in a binding). Built in #285 (ADR 0112, "Built (#285)"); the guide is `kachel doc guide apps`.
+- **Audio (ADR 0113).** `kachel/audio` lists the outputs and microphones of PipeWire (`outputs`, `microphones`, `output`,
+  `microphone`, with their volume as `wpctl` shows it and their default), and the streams of the applications (`streams`, with
+  a flag for the ones that only listen); all sources, read on a thread of its own. `--fake audio=FILE` gives a fake with a
+  script of events (E0513 for a file that is not valid), and `--real audio` connects a run to PipeWire. Built in #287 (ADR 0113,
+  "Built (#287)"). Setting (#288): `set_volume(id, volume)` (0 to 1.5, limited without an error), `set_muted(id, muted)` and
+  `set_default(id)` are actions (E0510 in a binding), each `Result[(), string]`; a reading after one gives the new value. The
+  guide is `kachel doc guide audio`.
+- **Backlight (ADR 0114).** `kachel/brightness` lists the displays of `/sys/class/backlight` (`displays`, `display`, with their value from
+  0.0 to 1.0 and their maximum level) and sets a level with `set(name, value, callback)` through logind (`SetBrightness` on the system
+  bus). The reading follows the kernel's backlight events (a netlink socket, no polling); its socket that cannot open is W0027. `set` is an
+  action (E0510 in a binding), and its callback runs once. `--fake brightness=FILE` gives the fake (E0513 for a file that is not valid), and
+  `--real brightness` connects a run to the kernel. External monitors (DDC/CI) are not part of it. The guide is `kachel doc guide brightness`.
+- **Clipboard history (ADR 0115, #292).** `kachel/clipboard` keeps the texts and pictures copied while the shell runs, in memory: `entries()` is the
+  source (newest first; a text's first 1000 characters, a picture's size and a preview of at most 256 pixels a side), and `put`, `remove`, `clear` and
+  `set_limits` are actions (E0510 in a binding). Only a program that uses the package records, and a secret copy never. `--fake clipboard=FILE` gives the
+  copies (E0513 for a file that is not valid); the inspector's `clipboard.history` answers the history; on a display it hides the content (no `text`, `width`, `height`), and the inspector hides a copied text from every other answer (ADR 0115, point 8; E0050 refuses pictures that show it). On a display it speaks `ext-data-control-v1`, else `wlr-data-control-unstable-v1`; without either W0028 and an empty history. The guide is `kachel doc guide clipboard`.
 - The services are written in Kachel where possible and contain nothing that is seen (ADR 0089). `examples/bar` shows it.
 - **Acceptance.** Tickets are accepted in the container: by goldens with fakes, against a private bus, and in a niri that runs nested in a
   headless sway. The user checks once, at the end, what needs a real GPU and real programs.
@@ -692,9 +720,12 @@ and a golden test.
 - M5 (#114): the scene node's `computed` shows `align_self` when set, and a container shows `"wrap": true` when it wraps.
 - M5 (#127): `fake.log {service}` replies with the actions the fake of that service recorded so far (E0010 for a service
   without a fake); `reload.status` replies `{generation, pending, ok, diagnostics, ms, compiled}` for the last reload.
+- M14 (#277, ADR 0110): `backend` replies `{running, change, instances, reason}` for the engine of the shell;
+  `backend.change` asks for the change to compiled code when the run is `KACHEL_CHANGE_AT=ask`.
 
 ### 11.3 M3 (normative)
-- `--backend=jit|interp|both` on `run`, `test`, `render` and headless runs; `jit` is the default. `interp` is the
+- `--backend=jit|interp|both` on `run`, `test`, `render` and headless runs; `jit` is the default (from M14 on a shell without the
+  option starts on the interpreter and changes to compiled code, ADR 0110). `interp` is the
   oracle for differential tests and not documented as a user feature in `docs/LANGUAGE.md`. `both` runs the program
   on both and reports the first difference (output, panic or exit code) as a diagnostic with a stable code and an
   `explain` text, showing both sides.
@@ -759,6 +790,28 @@ stale tree is refused (ideas from the rune framework, `.scratch/recherche.md`). 
 - `kachel inspect` shows the package state and sets it with `state.set`; `record` and `wait` wait for the pictures of the frame.
 - Growth: the stripped release binary grows from 33,137,032 bytes to 34,326,712 bytes at the end of M10 (+3.6 %).
 
+### 11.9 Functions of a running shell (ADR 0111, #283, normative)
+- A program offers a function with `calls.offer(target, name, f)` from `kachel/calls`: an action, called directly, E0510 in a
+  binding. The parameters of `f` are `string`, `int`, `float` or `bool`; its result is `()`, one of these, or `Result[r, string]`
+  with `r` one of these five. Another type is E0349, `calls.offer` as a value E0350. A target or name that is empty, has white
+  space or starts with `-` panics with E0517; a second offer of the same target and name panics with E0516.
+- The offers belong to the generation of the program: a reload replaces them, and a request that waits during a reload is
+  answered by the new generation. The offers are kept by the scheduler, and a change to compiled code carries them.
+- The inspector methods are `call {target, name, args}`, with `args` strings as typed or JSON values of the type, and
+  `call.list`, which answers `{"pid", "shell", "functions"}` (the absolute path of the program given to `kachel run`, and each
+  offer's parameters with their names, null when unnamed, and result type). E0046 (no target or function), E0047 (the
+  arguments), E0048 (the function answered `Err`). A panic is a panic error. A `call` whose caller has closed its connection,
+  or has half-closed its writing side, is not run.
+- `kachel call TARGET FUNCTION [ARGS...]` and `kachel call --list` are the client (`crates/kachel-cli/src/call.rs`). Options
+  `--json`, `--shell PATH`, `--pid PID`, `--socket PATH` (the last three exclude each other). The shell is the only running one;
+  with several, `--shell` (a program's path, or the directory of its project as `kachel run DIR` reads it) or `--pid` names one:
+  E0011 when none runs or none matches, E0012 when several do. The answer waits 5 s; after that E0049.
+- Its exit codes: 0 for an answer, 1 for an error, 2 for a usage error. A result `()` prints nothing; a string is printed as it
+  is; other values as Kachel prints them, each with a line end. `--json` prints `{"result": VALUE}` or `{"error": {"code",
+  "message"}}`.
+- `kachel call` does not load the renderer or start the compiler: its start is the process of the command with the sockets of
+  the shell (ADR 0111, "Measured").
+
 ## 12. Shell domain after M2 (provisional)
 
 - Surfaces: layer-shell (bars, panels, OSD, notifications, desktop widgets, wallpaper), session-lock, popups with
@@ -791,7 +844,7 @@ stale tree is refused (ideas from the rune framework, `.scratch/recherche.md`). 
 | M11 | Monitor management | `niri.monitors` and its action (ADR 0094), files that niri includes (ADR 0095), `on_drag` (ADR 0096), a reload of `examples/bar` under 100 ms (#233); in `examples/bar` the user arranges monitors with the mouse, an unconfirmed change goes back, a known set of monitors gets its arrangement back, and niri's border colors follow the theme, all in Kachel code |
 | M12 | Windows | ordinary windows (ADR 0099), `Scroll` (ADR 0100), `TextField`, focus by Tab and the text clipboard (ADR 0101); in `examples/bar` the monitor editor is a window that outlives an unplugged monitor, and the wallpaper picker is a window with a search field and a scrolling list; with its windows closed the bar costs no more than before |
 | M13 | D-Bus | `kachel/dbus` as client and server with generated types (ADR 0102), notifications (ADR 0103), media players (ADR 0104), the tray with menus (ADR 0105), icon names and pictures from pixels (ADR 0106); in `examples/bar` toasts, a history, the tray and the current title; accepted in the container against a real bus and a nested niri, then once by the user |
-| M14 | Launcher and audio | launcher with `.desktop` files, PipeWire, OSD, clipboard history |
+| M14 | Launcher and audio | the first frame of `examples/bar` on the interpreter with the change to the JIT in place (ADR 0110), `kachel call` (ADR 0111), `kachel/apps` and a fuzzy search for any list (ADR 0112), `kachel/audio` over PipeWire (ADR 0113), `kachel/brightness` and an OSD (ADR 0114), `kachel/clipboard` (ADR 0115); in `examples/bar` a launcher opened by a niri key, an audio panel, the OSD and the clipboard history; accepted headless on the server, then once by the user |
 | M15 | Complete shell | lock screen, settings UI, control center (network, bluetooth, power), plugins |
 
 The order was reviewed with the user after M2 (2026-12-19); M4 of the first plan was split into M4 and M5. Before M5
@@ -803,6 +856,7 @@ later milestones moved by one. Before M9 (2026-12-23) "Editor and theming" was s
 In the M12 session (2026-12-25) "Windows" became M12, and "Daily shell" and "Complete shell" moved by one; isolated parts left the plan
 (ADR 0099, section 14).
 In the M13 session (2026-12-26) "Daily shell" was split into M13 "D-Bus" and M14 "Launcher and audio"; "Complete shell" became M15.
+In the M14 session (2026-12-27) the start on the interpreter (#277) and `kachel call` joined M14.
 
 ## 14. Open questions
 - A built-in display that was turned off at the dock stays dark when the dock is taken away while the shell does not run (M11, ADR 0095).

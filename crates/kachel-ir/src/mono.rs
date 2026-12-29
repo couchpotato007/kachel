@@ -14,7 +14,7 @@ use crate::{
 use kachel_diag::Span;
 use kachel_rt::subst::{self, Subst};
 use std::collections::{BTreeSet, HashMap};
-use std::rc::Rc;
+use std::sync::Arc;
 
 /// The deepest nesting of a type argument. A polymorphic recursion whose types grow at each call would make infinitely
 /// many instances; past this depth the program is refused instead (`Refused`).
@@ -57,6 +57,11 @@ pub struct Instance {
     pub func: Function,
 }
 
+/// Added to the mono index of a component instance that a compiled program names in an element
+/// (`ElementKind::ComponentInstance`). The interpreter names its instances by their interned id (`kachel_rt::subst`), which
+/// is small; an index at or above this base is a compiled one, so the two never collide after a change (#277).
+pub const MONO_COMPONENT_BASE: usize = 1 << 40;
+
 /// The monomorphized program: the instances reached from the initializers and the entries given to `monomorphize`.
 #[derive(Debug, Clone)]
 pub struct MonoProgram {
@@ -88,7 +93,7 @@ pub struct MonoProgram {
     pub polymorphic_recursion: Option<Refused>,
     /// The program the instances were made from, when it has dynamic functions: a call of one (`ExprKind::InterpCall`)
     /// runs on it. `None` otherwise, so that a program is copied only for them.
-    pub program: Option<Rc<Program>>,
+    pub program: Option<Arc<Program>>,
 }
 
 impl MonoProgram {
@@ -106,7 +111,27 @@ impl MonoProgram {
 /// Monomorphizes what is reached from the initializers (without the sources), the components and `entries`.
 pub fn monomorphize(program: &Program, entries: &[FnId]) -> MonoProgram {
     let typed: Vec<(FnId, Option<Ty>)> = entries.iter().map(|function| (*function, None)).collect();
-    monomorphize_from(program, &typed, true, dynamic_functions(program))
+    monomorphize_from(program, &typed, true, dynamic_functions(program), false)
+}
+
+/// As `monomorphize`, but every initializer of an embedded let (`std/` and `kachel/`) is made, whether a made body reads its
+/// global or not. The interpreter runs every initializer, so the compiled code of a running shell (ADR 0110, #277) has the
+/// closures of those lambdas too, and the globals keep the same layout.
+pub fn monomorphize_all_lets(program: &Program, entries: &[FnId]) -> MonoProgram {
+    let typed: Vec<(FnId, Option<Ty>)> = entries.iter().map(|function| (*function, None)).collect();
+    monomorphize_from(program, &typed, true, dynamic_functions(program), true)
+}
+
+/// The type arguments that mono keys the instance of `function` under the substitution `s` with (`Instance::type_args`): the
+/// same rule as the keys of `monomorphize`, the variables of the function closed, in ascending order. The JIT uses it to
+/// match an interpreter instance with a compiled one (ADR 0110, #277).
+pub fn closed_type_args(program: &Program, function: FnId, s: &Subst) -> Vec<Ty> {
+    let vars = Vars::of(program, function);
+    let own = vars.props.iter().map(|var| (*var, s.get(var)));
+    let inner = vars.body.iter().filter_map(|var| Some((*var, Some(s.get(var)?))));
+    let closed: Subst =
+        own.chain(inner).map(|(var, t)| (var, t.map_or(Ty::Unit, |t| subst::close(t, &Subst::new())))).collect();
+    closed.values().cloned().collect()
 }
 
 /// Monomorphizes what one shader function reaches, at the type `callee` of its call (its type variables are matched
@@ -114,7 +139,7 @@ pub fn monomorphize(program: &Program, entries: &[FnId]) -> MonoProgram {
 /// initializer only when a made body reads its global: a shader does not pay for the rest of the program (#198).
 /// `dynamic` are the dynamic functions of the program, the same for each of its shaders.
 pub(crate) fn monomorphize_shader(program: &Program, function: FnId, callee: &Ty, dynamic: Dynamic) -> MonoProgram {
-    monomorphize_from(program, &[(function, Some(callee.clone()))], false, dynamic)
+    monomorphize_from(program, &[(function, Some(callee.clone()))], false, dynamic, false)
 }
 
 /// The shared part: `whole` asks for the initializers and the components too, whether an entry reaches them or not.
@@ -123,9 +148,10 @@ fn monomorphize_from(
     entries: &[(FnId, Option<Ty>)],
     whole: bool,
     (dynamic, polymorphic_recursion): Dynamic,
+    all_lets: bool,
 ) -> MonoProgram {
     let read_globals = globals_of_dynamic(program, &dynamic);
-    let copied = (!dynamic.is_empty()).then(|| Rc::new(program.clone()));
+    let copied = (!dynamic.is_empty()).then(|| Arc::new(program.clone()));
     let mut mono = Mono {
         program,
         instances: Vec::new(),
@@ -147,7 +173,7 @@ fn monomorphize_from(
     };
     // The initializers that are not sources, in order. An embedded let (see `is_embedded_let`) is made only when a made
     // body reads its global, so a program that does not use it pays nothing for it. For a shader every let is made so.
-    let on_read = |function: FnId| !whole || is_embedded_let(program, function);
+    let on_read = |function: FnId| !whole || (is_embedded_let(program, function) && !all_lets);
     let lets: Vec<(usize, FnId)> =
         program.inits.iter().filter(|(global, _)| program.source_of(*global).is_none()).copied().collect();
     let mut made: Vec<Option<usize>> =
@@ -719,7 +745,10 @@ impl<'p> Mono<'p> {
                 let props = self.fields(props, s);
                 let instance = self.component_instance(*function, &props, e.span);
                 ExprKind::Element {
-                    kind: ElementKind::ComponentInstance { function: *function, instance },
+                    kind: ElementKind::ComponentInstance {
+                        function: *function,
+                        instance: MONO_COMPONENT_BASE + instance,
+                    },
                     props,
                     children: children.iter().map(|c| self.child(c, s)).collect(),
                 }
@@ -730,7 +759,7 @@ impl<'p> Mono<'p> {
     }
 
     /// The instance of component `function` used with `props` (already rewritten, so their types are concrete).
-    fn component_instance(&mut self, function: FnId, props: &[(Rc<str>, Expr)], at: Span) -> usize {
+    fn component_instance(&mut self, function: FnId, props: &[(Arc<str>, Expr)], at: Span) -> usize {
         let s = component_subst(self.program, function, props.iter().map(|(label, x)| (&**label, &x.ty)));
         self.instance(function, &s, at)
     }
@@ -833,7 +862,7 @@ impl<'p> Mono<'p> {
         Box::new(self.rewrite(x, s))
     }
 
-    fn fields(&mut self, fields: &[(std::rc::Rc<str>, Expr)], s: &Subst) -> Vec<(std::rc::Rc<str>, Expr)> {
+    fn fields(&mut self, fields: &[(std::sync::Arc<str>, Expr)], s: &Subst) -> Vec<(std::sync::Arc<str>, Expr)> {
         fields.iter().map(|(label, x)| (label.clone(), self.rewrite(x, s))).collect()
     }
 
@@ -1174,7 +1203,7 @@ fn head(kind: &ExprKind) -> String {
     }
 }
 
-fn labels<'a>(labels: impl Iterator<Item = &'a std::rc::Rc<str>>) -> String {
+fn labels<'a>(labels: impl Iterator<Item = &'a std::sync::Arc<str>>) -> String {
     let names: Vec<&str> = labels.map(|l| &**l).collect();
     format!("{{{}}}", names.join(", "))
 }
@@ -1276,7 +1305,7 @@ fn kind_lines(kind: &ExprKind, depth: usize, out: &mut Vec<String>, note: &dyn F
 }
 
 fn fields_lines(
-    fields: &[(std::rc::Rc<str>, Expr)],
+    fields: &[(std::sync::Arc<str>, Expr)],
     depth: usize,
     out: &mut Vec<String>,
     note: &dyn Fn(&Expr) -> Option<String>,

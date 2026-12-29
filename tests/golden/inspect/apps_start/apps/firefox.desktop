@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Name=Firefox
+Icon=firefox
+Exec=firefox %u
+Actions=new-window;new-private;
+
+[Desktop Action new-window]
+Name=New Window
+Exec=firefox --new-window %u
+
+[Desktop Action new-private]
+Name=New Private Window
+Exec=firefox --private-window

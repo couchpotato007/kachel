@@ -1,3 +1,4 @@
+import "kachel/calls"
 import "kachel/notifications"
 import "kachel/shell"
 import "kachel/media"
@@ -18,6 +19,23 @@ pub fn main()
   shell.on_change(fn() array.map(visible(notifications.shown()), fn(n) n.id end) end,
     fn(ids) release_if_gone(ids) end)
   follow_theme()
+  -- `kachel call bar date` shows or hides the date on every bar, from a terminal or a key binding of niri (ADR 0111).
+  calls.offer("bar", "date", toggle_date)
+  -- `kachel call launcher toggle` opens the launcher on the focused output (#286).
+  read_programs()
+  calls.offer("launcher", "toggle", toggle_launcher)
+  -- `kachel call clipboard toggle` opens the copies of the history on the focused output (#293, `clip.kl`).
+  calls.offer("clipboard", "toggle", clip_toggle)
+  -- `kachel call audio raise|lower|mute|mute_microphone|set PERCENT` steps, mutes or sets the sound (#289, `sound.kl`).
+  calls.offer("audio", "raise", sound_raise)
+  calls.offer("audio", "lower", sound_lower)
+  calls.offer("audio", "mute", sound_call_mute)
+  calls.offer("audio", "mute_microphone", sound_call_mute_microphone)
+  calls.offer("audio", "set", sound_set)
+  -- `kachel call brightness change +5|-5` steps the backlight by 5 % (#291, `brightness.kl`).
+  calls.offer("brightness", "change", brightness_change)
+  -- The OSD follows the volume and the microphone, whoever changes them (#290, `osd.kl`).
+  osd_start()
   shell.window(Editor {})
   shell.window(Picker {})
   shell.each_output(fn(o)

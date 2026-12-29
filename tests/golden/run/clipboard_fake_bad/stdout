@@ -1,0 +1,1 @@
+clipboard.json:1:1: error[E0513]: the fake clipboard file: entries[1] needs exactly one of `text` and `picture`

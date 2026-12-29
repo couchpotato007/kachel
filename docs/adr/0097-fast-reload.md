@@ -78,3 +78,8 @@ Medians of ten reloads each (release, JIT, headless, two cores), in ms:
 - Check single functions again: finer, but the checker infers types over groups of functions, and most of the time was elsewhere.
 - Check packages in parallel: the container and small machines have few cores, and the work itself was unnecessary.
 - Another memory allocator: a dependency that would hide the copies instead of removing them.
+
+## Pointer (#282): the reload time
+The reload of a default shell is measured to the first frame of the new program (`reload.status` `ms`, ADR 0031): a median of 108 to
+126 ms for the reload itself, and 114 to 135 ms from the write of the edit, against 190 to 252 ms and 229 to 296 ms before (JIT reload,
+part-A binary). The goal of 100 ms is not met (ADR 0110, "Reloads (#282)").

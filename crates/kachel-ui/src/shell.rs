@@ -7,6 +7,7 @@ use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Component, Path, PathBuf};
 use std::rc::Rc;
+use std::sync::Arc;
 
 use kachel_ir::{
     drag_argument, load_argument, owned_bool, owned_record, owned_str, wheel_argument, FileEvent, FnId, Owned, Panic,
@@ -16,6 +17,7 @@ use kachel_render::{Frame, RenderError};
 use serde_json::{json, Value as Json};
 
 use crate::backend::{Button, SurfaceBackend};
+use crate::engine::Engine;
 use crate::facts::Facts;
 use crate::inspect::{CarriedWait, Inspector};
 use crate::link::{Render, RenderSettings};
@@ -66,6 +68,8 @@ pub struct Shell<'s, 'a, B: SurfaceBackend> {
     facts: HashMap<BarId, Facts>,
     /// The socket the inspector opens at the first surface, until it is open, and whether it holds the fake clock (ADR 0031).
     pub(crate) inspect_path: Option<(PathBuf, bool)>,
+    /// The absolute path of the program that runs, as `kachel run` was given it: `call.list` names it (ADR 0111).
+    pub(crate) program: Option<PathBuf>,
     /// The inspector, once its socket is open.
     pub(crate) inspector: Option<Inspector>,
     /// The `wait`s of the inspector that wait for the shell to become idle, on a real clock (#122).
@@ -79,6 +83,8 @@ pub struct Shell<'s, 'a, B: SurfaceBackend> {
     refused: usize,
     /// The hot reload of the shell (ADR 0034).
     pub(crate) reload: Reload,
+    /// The engine of this generation as `backend` reports it (ADR 0110). The command that runs the shell sets it.
+    pub(crate) engine: Engine,
     /// Set by the frame clock (ADR 0067) when the frame that the render side asked for is due.
     pub(crate) frame_due: Rc<Cell<bool>>,
     /// The memory release (ADR 0058): called when `run` has started `main`, and after the first frame that is presented.
@@ -114,12 +120,12 @@ pub(crate) struct Delivered {
 /// The record a key handler takes (#115): its labels are sorted, as the record type of `on_key` is.
 fn key_record(press: &KeyPress) -> Owned {
     owned_record(vec![
-        (Rc::from("alt"), owned_bool(press.alt)),
-        (Rc::from("ctrl"), owned_bool(press.ctrl)),
-        (Rc::from("name"), owned_str(&press.name)),
-        (Rc::from("shift"), owned_bool(press.shift)),
-        (Rc::from("super"), owned_bool(press.logo)),
-        (Rc::from("text"), owned_str(&press.text)),
+        (Arc::from("alt"), owned_bool(press.alt)),
+        (Arc::from("ctrl"), owned_bool(press.ctrl)),
+        (Arc::from("name"), owned_str(&press.name)),
+        (Arc::from("shift"), owned_bool(press.shift)),
+        (Arc::from("super"), owned_bool(press.logo)),
+        (Arc::from("text"), owned_str(&press.text)),
     ])
 }
 
@@ -153,6 +159,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             outputs: BTreeMap::new(),
             facts: HashMap::new(),
             inspect_path: None,
+            program: None,
             inspector: None,
             parked: Vec::new(),
             awaits_first_frame: false,
@@ -166,12 +173,18 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             render_error: None,
             revision: 1,
             revision_seen: None,
+            engine: Engine::default(),
         }
     }
 
     /// The first error of the renderer, if a frame could not be drawn: the surfaces then show no frame.
     pub fn render_error(&self) -> Option<&RenderError> {
         self.render_error.as_ref()
+    }
+
+    /// Sets the engine that `backend` reports for this generation (ADR 0110), filled by the command that runs the shell.
+    pub fn set_engine(&mut self, engine: Engine) {
+        self.engine = engine;
     }
 
     /// Makes the shell hot-reloadable (ADR 0034): its project directory is watched from the first surface on, and `check`
@@ -242,6 +255,11 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         self.refused
     }
 
+    /// The absolute path of the program that runs, which `call.list` names (ADR 0111).
+    pub fn set_program(&mut self, path: PathBuf) {
+        self.program = Some(path);
+    }
+
     /// Opens the inspector socket at `path` when the program opens its first surface (ADR 0031). The socket is removed when
     /// the shell is dropped. With `hold_clock`, a fake clock moves only with `clock.advance`.
     pub fn inspect_at(&mut self, path: PathBuf, hold_clock: bool) {
@@ -259,6 +277,13 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         self.release_memory = Some(Box::new(f));
     }
 
+    /// Ends the time of the reload that runs (`reload.status`, `ms`): from its start to now.
+    fn end_reload_time(&mut self) {
+        if let Some(started) = self.reload.started.take() {
+            self.reload.ms = Some(u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX));
+        }
+    }
+
     /// Runs `main` and then the loop until nothing is pending (SPEC 7): the events are handled, the trees of the surfaces are
     /// settled, and the surfaces with changes are rendered, in each iteration (SPEC 10.4). Returns the panics of the callbacks
     /// and of the components, in order. A panic of `main` ends the run, and so does the first frame the GPU cannot draw
@@ -270,8 +295,10 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         if self.reload.started.is_none() {
             self.release_memory();
         }
-        if let Some(started) = self.reload.started.take() {
-            self.reload.ms = Some(u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX));
+        // The time of a reload ends with its first frame (`Presented`, #282, point 4); a shell without a bar has no frame, and
+        // its time ends here, at the start of the generation.
+        if self.bars.is_empty() {
+            self.end_reload_time();
         }
         loop {
             self.handle_input();
@@ -632,7 +659,10 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
                 }
             }
             ToProgram::AllShown => self.all_shown = true,
-            ToProgram::Presented => self.release_memory(),
+            ToProgram::Presented => {
+                self.release_memory();
+                self.end_reload_time();
+            }
             ToProgram::Failed(error) => self.render_error = Some(error),
             ToProgram::NextFrame => {
                 let due = Rc::clone(&self.frame_due);

@@ -20,7 +20,7 @@ pub(crate) struct Failure {
     pub(crate) message: String,
 }
 
-fn fail(code: &str, message: String) -> Failure {
+pub(crate) fn fail(code: &str, message: String) -> Failure {
     Failure { code: code.to_string(), message }
 }
 
@@ -41,6 +41,10 @@ pub fn inspect_command(args: InspectArgs) -> ExitCode {
                     raw_text = Some(value.to_string());
                 }
                 params.insert(key.to_string(), parse_value(value));
+            }
+            // `inspect backend change` is the method `backend.change` (ADR 0110).
+            None if method.as_deref() == Some("backend") && word == "change" => {
+                method = Some("backend.change".to_string())
             }
             None if method.is_none() => method = Some(word.to_string()),
             None => {
@@ -153,7 +157,7 @@ pub(crate) fn resolve_socket(socket: Option<PathBuf>, pid: Option<u32>) -> Resul
 /// The sockets of the directory `dir` whose shell is still running (ADR 0032). A shell that was killed leaves its socket
 /// behind; such a socket is named by a pid that no process has, and it is skipped, so that it does not make the choice
 /// ambiguous (E0012). Sorted by name.
-fn live_sockets(dir: &Path) -> Vec<PathBuf> {
+pub(crate) fn live_sockets(dir: &Path) -> Vec<PathBuf> {
     let mut found: Vec<PathBuf> = fs::read_dir(dir)
         .map(|entries| {
             entries
@@ -246,6 +250,9 @@ fn show(method: &str, result: &Json, out: Option<&Path>) -> Result<String, Failu
             None => "no text\n".to_string(),
         },
         "clipboard.set" => "set\n".to_string(),
+        "clipboard.history" => clipboard_text(result),
+        "backend" | "backend.change" => backend_text(result),
+        "reload" | "reload.status" => reload_text(result),
         "fake.log" => result.as_array().into_iter().flatten().map(|action| format!("{action}\n")).collect(),
         // One line per entry: `out` or `err`, then the text (#122). `--json` also gives `seq`, `time` and `next`.
         "logs" => result["entries"]
@@ -258,6 +265,59 @@ fn show(method: &str, result: &Json, out: Option<&Path>) -> Result<String, Failu
             .collect(),
         _ => format!("{result}\n"),
     })
+}
+
+/// The text of `reload.status` (ADR 0031, #282, point 4): the generation, the state of the change, the instances it compiled
+/// (`-` while none is known) and the time of the reload.
+/// `clipboard.history` as text: one line per entry, its id, kind and size, then its text (a text, as a JSON string, so that
+/// a line stays one line) or its size in pixels (a picture). No entries give no line.
+fn clipboard_text(result: &Json) -> String {
+    result["entries"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|entry| {
+            let what = match entry["kind"].as_str() {
+                Some("text") => entry["text"].to_string(),
+                _ => format!("{}x{}", entry["width"], entry["height"]),
+            };
+            format!("{} {} {} bytes {}\n", entry["id"], entry["kind"].as_str().unwrap_or(""), entry["size"], what)
+        })
+        .collect()
+}
+
+fn reload_text(result: &Json) -> String {
+    let compiled = match &result["compiled"] {
+        Json::Null => "-".to_string(),
+        value => value.to_string(),
+    };
+    let mut line = format!(
+        "generation {}, change {}, compiled {compiled}",
+        result["generation"],
+        result["change"].as_str().unwrap_or("none")
+    );
+    if let Some(ms) = result["ms"].as_u64() {
+        line.push_str(&format!(", {ms} ms"));
+    }
+    if result["pending"] == true {
+        line.push_str(", changes wait");
+    }
+    line.push('\n');
+    line
+}
+
+/// The text of `backend` (ADR 0110): the engine the code runs on, the state of the change, the instances it compiled, and the
+/// diagnostic of a change that was refused or failed.
+fn backend_text(result: &Json) -> String {
+    let mut line =
+        format!("{} {}", result["running"].as_str().unwrap_or("?"), result["change"].as_str().unwrap_or("?"));
+    if let Some(instances) = result["instances"].as_u64() {
+        line.push_str(&format!(", {instances} instances"));
+    }
+    if let Some(code) = result["reason"]["code"].as_str() {
+        line.push_str(&format!(" ({code}: {})", result["reason"]["message"].as_str().unwrap_or("")));
+    }
+    format!("{line}\n")
 }
 
 /// The text of a `record` (ADR 0085): the film strip is written to `out`, and one line tells its duration, frame times and

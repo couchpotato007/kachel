@@ -1,0 +1,24 @@
+{
+ "devices": [
+  {"id": 40, "name": "speakers", "title": "Speakers", "volume": 0.4, "default": true},
+  {"id": 41, "name": "hdmi", "title": "HDMI", "volume": 0.7},
+  {"id": 50, "name": "mic", "title": "Microphone", "input": true, "volume": 0.8, "default": true}
+ ],
+ "streams": [
+  {"id": 70, "app": "Firefox", "binary": "firefox", "icon": "firefox", "volume": 0.5},
+  {"id": 71, "app": "cava", "binary": "cava", "listens": true, "volume": 1.0},
+  {"id": 72, "app": "Recorder", "binary": "rec", "recording": true, "volume": 1.0}
+ ],
+ "events": [
+  {"after_ms": 6000, "devices": [
+    {"id": 40, "name": "speakers", "title": "Speakers", "volume": 0.1, "default": true},
+    {"id": 41, "name": "hdmi", "title": "HDMI", "volume": 0.7},
+    {"id": 50, "name": "mic", "title": "Microphone", "input": true, "volume": 0.8, "default": true}]},
+  {"after_ms": 9000, "devices": [
+    {"id": 40, "name": "speakers", "title": "Speakers", "volume": 1.4, "default": true},
+    {"id": 41, "name": "hdmi", "title": "HDMI", "volume": 0.7},
+    {"id": 50, "name": "mic", "title": "Microphone", "input": true, "volume": 0.8, "default": true}]},
+  {"after_ms": 12000, "connected": false},
+  {"after_ms": 13000, "connected": true}
+ ]
+}

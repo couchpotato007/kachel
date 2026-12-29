@@ -1,6 +1,6 @@
 # Status
 
-Last update: 2026-12-27
+Last update: 2026-12-29
 
 ## Where we are
 M1 to M6 are done and merged into `main` (M6 "Look and motion", #130, PR #148). The test overhaul (#150, tickets
@@ -285,8 +285,83 @@ under 100 ms) is missed. Fixed: at most 1000 open calls per bus, the icon answer
 in an argument name; the fake bus answers `Get` and `GetAll` from the declared properties. Known gaps, for later tickets: a plain click
 on the progress line of the media card does not seek, a menu of more than 18 rows does not follow the keys, `dbus.on_signal` has no end,
 50 new icon names take 6 to 7 ms in a test build (goal 5 ms).
-M13 is built, reviewed and measured; the user's acceptance on niri is open. Next: #277 (start on the interpreter and change to the JIT in
-the background, so that the first picture comes early).
+M13 is built, reviewed and measured; the user's acceptance on niri is open. Next: M14, see below.
+
+## M14 specified
+M14 "Launcher and audio" was settled with the user in a grilling session (2026-12-27), spec issue #279. Decisions: the start on the
+interpreter with a change to the JIT in place (ADR 0110, #277), `kachel call` (ADR 0111), `kachel/apps` and a fuzzy search for any list (ADR
+0112), `kachel/audio` over libpipewire (ADR 0113), `kachel/brightness` and the OSD (ADR 0114), the clipboard history (ADR 0115). The
+"Details" of these ADRs are proposed by Claude, for review. The GPU check for #277 was done on the user's niri on 2026-12-27: the unknown
+cause of the slow start there is the icon lookup (ADR 0106, "Measured for M14"), and it becomes the first ticket. All further work runs
+headless on the server without a GPU; the user checks once at the end. Tickets #280 to #294 and #277 (M14-01 to M14-16, #277 is
+M14-03; milestone M14, native "blocked by" dependencies), integration branch `m14-launcher-and-audio`, strictly one after another. If the
+prototype #281 says that the change in place is not possible, #277 and #282 wait for the user and the work goes on with #283.
+#280 (M14-01) is built: a theme is listed instead of probed, a base without the theme costs 4 calls, and the time to the first frame of
+`examples/bar` in the nested niri went from a median of 3099 ms to 539 ms (ADR 0106, "Built (#280)"; the server and the dev profile only).
+#281: the prototype says yes, a running shell can change to compiled code in place (ADR 0110, "Answer of the prototype"). Next: #277.
+#277 (M14-03) is built: a shell without `--backend` starts on the interpreter and changes to compiled code in place while it runs
+(ADR 0110, "Built (#277)"). In the nested niri, on the release builds, `examples/bar` shows its first frame after a median of 475 ms
+(the JIT alone: 1336 ms, m13: 1377 ms) and the change after 1992 ms.
+#282 (parts A and B) is built: a reload of a default shell starts on the interpreter and changes in place, except when a kept
+state reaches a closure (ADR 0110, "Reloads (#282)"). The refused change after a reload is fixed (the cached code's closures were
+missing from the table). On release builds, `examples/bar` shows the first frame of a reload after a median of 114 to 135 ms (the
+JIT reload before: 229 to 296 ms) and the change after 222 to 318 ms; the goal of 100 ms is not met. Next: #283.
+#283 (parts A and B) is built: a program offers functions with `calls.offer` (`kachel/calls`), the inspector has `call` and
+`call.list`, and `kachel call TARGET FUNCTION [ARGS]` (with `--list`, `--json`, `--shell`, `--pid`, `--socket`) runs them
+(ADR 0111, "Built (#283)"; guide `calls`; SPEC 11.9; tests `crates/kachel-cli/tests/call.rs` and the goldens `inspect/calls`,
+`inspect/call_hangs`, `usage/call_*`, `explain/e0049`). A headless `kachel call` takes a median of 6.5 ms (p95 9.8 ms). The demo is
+`kachel call bar date` in `examples/bar`. A key
+binding of the nested niri calls a function in `tests/nested_niri.rs`.
+#284 built (`std/fuzzy`: `search(list, query, texts)` ranks any list by a fuzzy match of its texts, positions per text, the matching
+native in `kachel-rt/src/fuzzy.rs`; ADR 0112, "Built (#284)"; guide `fuzzy`; goldens `run/std_fuzzy` and `render/state`). A search of
+1,000 entries takes a median of 1.0 to 1.9 ms on the JIT (goal: under 2 ms; the p95 of `fire` is 2.3 ms).
+#285 built (`kachel/apps`: the installed programs from the desktop files, read on a thread of their own and kept up to date with
+inotify, `KACHEL_APP_DIRS` for a headless run; `list()` a source, `start` and `start_action` actions through `niri.spawn` or D-Bus;
+the reading and the Exec rules are pure in `kachel-ir/src/apps`; ADR 0112, "Built (#285)"; guide `apps`; goldens `inspect/apps`,
+`inspect/apps_start` and `inspect/icons_headless_none`; `hot_reload` `apps_follow_the_directories_and_keep_the_list_over_a_reload`; the nested niri
+`apps_start_opens_a_window_that_outlives_the_shell_on_a_nested_niri`).
+#286 built (the launcher of `examples/bar`, `launcher.kl` and `uses/uses.kl`: the installed programs and the open windows,
+ranked by the fuzzy match and the uses, opened by `kachel call launcher toggle` from a niri key; ADR 0112, "Built (#286)";
+guide `apps`, "A launcher"; golden `inspect/bar_launcher`; the nested niri `a_launcher_opens_on_a_nested_niri`). For it, `in_view`
+scrolls an element into view without the focus, also in a panel, and nodes at rest cost less per frame (ADR 0100, "Settled in #286").
+#287 built (`kachel/audio`, reading only: outputs, microphones and streams of PipeWire with their volumes and defaults, over
+libpipewire on a thread of its own, loaded at the first use; `--fake audio=FILE` with a script, `--real audio`, W0026; ADR 0113,
+"Built (#287)"; guide `audio`; goldens `inspect/audio`, `run/audio_fake_bad` and `run/audio_real_fake`; a private PipeWire with virtual
+devices for the tests, `scripts/private-pipewire.sh`: `kachel-ir/tests/audio_pipewire.rs` and three tests in `nested_niri.rs`).
+#288 built (`kachel/audio` sets volumes, mutes and the default devices; a set value is read back at once, fast sets are joined, and the balance is
+kept; the fake logs the actions). ADR 0113, "Built (#288)"; guide `audio`; golden `inspect/audio_actions`. Not testable here: the volume of a real
+sound card, which goes over its Route.
+
+#289 built (`examples/bar/sound.kl`: the speaker in the bar, the panel with sliders, devices and programs, the calls `audio raise|lower|mute|
+mute_microphone|set`). ADR 0113, "Built (#289)", with what the example had to work around; golden `inspect/bar_sound`; the nested niri test runs
+the bar against the private PipeWire.
+
+#290 built (`examples/bar/osd.kl`: volume and microphone, on the focused output, for 1.5 s after a change by anyone; the new prop `click_through` of
+`Panel`; the volume keys of niri with `wpctl` in `docs/guides/audio.md`). ADR 0114, "Built (#290)"; golden `inspect/bar_osd` and `inspect/panels`; two
+nested niri tests.
+
+#291 built (`kachel/brightness`: the kernel's backlights, followed over uevents, set through logind; `--fake brightness=FILE`, `--real brightness`, W0027; in
+the sample bar `kachel call brightness change N` and the OSD's third kind; the niri keys in `docs/guides/brightness.md`). ADR 0114, "Built (#291)"; golden
+`inspect/brightness` and `inspect/bar_osd`; `tests/brightness.rs` with a small logind. For the user: a real backlight, by key and changed from outside.
+
+#292 built (`kachel/clipboard`: texts and pictures in memory, over ext or wlr data control, never a password manager's secret; `put`, `remove`, `clear`,
+`set_limits`; `--fake clipboard=FILE`, W0028; on a display the inspector hides the content from every answer but that of `call`, and refuses pictures that show it,
+E0050). ADR 0115, "Built (#292)"; guide `clipboard`; golden `inspect/clipboard_history`; `tests/clipboard.rs` in the nested niri. For the user: a real password
+manager and the clipboard of the real display.
+
+#293 built (the clipboard history of the sample bar: `examples/bar/clip.kl`, opened by `kachel call clipboard toggle`; newest first, a search over the words of
+the texts and the sizes of the pictures, Enter or a click puts the chosen entry on the clipboard, Ctrl+D and Ctrl+Shift+D delete; the choice is kept by the entry's
+id). ADR 0115, "Built (#293)" (with what the example had to work around); guide `clipboard`, section "A history to choose from"; golden `inspect/bar_clipboard`;
+the nested niri test `a_clipboard_history_puts_the_older_copy_back_on_the_nested_niri`. For the user: a niri key opens the copies, and the one chosen is pasted.
+
+#294: reviewed against the spec #279 and measured (ADR 0110, "Measured in #294"): the first frame of the bar comes after 511 ms instead of 1361 ms, a
+reload needs 140 to 148 ms instead of 179 to 183 ms (the goal of 100 ms is missed), the bar at rest needs 160 MB instead of 140 MB, and the
+binary grows by 1.7 MB to 42.4 MB. Fixed: a real sound card always showed 100 % (reported by the user: a second Props object of the node wiped volume and
+mute), cycles of linked directories in `kachel/apps`, W0028 when the clipboard connection ends, previews count in the history's total, the
+fuzzy search reads at most 1000 characters of a text, dead audio listeners go, launcher actions with the same title. One headless run showed the
+whole bar with the fakes of all services (by hand, not a test). Known gaps: a copy in the moment of a reload can be missing (ADR 0115),
+callbacks of open calls are lost at a source reload, W0028 is printed again at each reload, clippy 1.100 reports about 60 places (not cleaned up).
+M14 is built, reviewed and measured; the user's acceptance of M13 and M14 on niri is open.
 
 ## M1 and M2 done
 M2 "First bar" (spec issue #16, tickets #17–#32) is done and merged into `main` (PR #33, integration branch `m2-first-bar`;

@@ -47,7 +47,7 @@ fn str_part() -> Part {
 }
 
 /// The unaliased type `ty`, without its alias wrapper.
-fn unalias(ty: &Ty) -> &Ty {
+pub(crate) fn unalias(ty: &Ty) -> &Ty {
     match ty {
         Ty::Alias { ty, .. } => unalias(ty),
         other => other,
@@ -56,7 +56,7 @@ fn unalias(ty: &Ty) -> &Ty {
 
 /// The type inside an option, an array or a map type: the first argument of an enum, the element of an array, the
 /// key of a map.
-fn inside(ty: &Ty) -> &Ty {
+pub(crate) fn inside(ty: &Ty) -> &Ty {
     match unalias(ty) {
         Ty::Enum { args, .. } => &args[0],
         Ty::Array(item) | Ty::Map(item, _) => item,

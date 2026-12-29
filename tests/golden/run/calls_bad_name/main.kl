@@ -1,0 +1,7 @@
+import "kachel/calls"
+
+-- E0517: a name with white space is not a name that a shell can type; the call panics
+pub fn main()
+  calls.offer("kachel", "say hello", fn() print("hello") end)
+  print("never")
+end

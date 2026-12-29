@@ -1,0 +1,214 @@
+import "kachel/audio"
+import "kachel/brightness"
+import "kachel/niri"
+import "kachel/shell"
+import "std/array"
+import "std/color"
+import "std/math"
+import "std/option"
+import "std/time"
+import "theme"
+
+-- The OSD of the sample bar (#290, ADR 0114): a card at the bottom centre of the focused output that shows the volume of the
+-- default output, the microphone or the backlight for 1.5 s after the last change, however the change was made (`wpctl`, another mixer, the
+-- bar). It takes no click and no focus: its panel is click-through. Nothing is kept while it is hidden: no surface, no timer.
+
+-- How long the OSD stays after the last change, and the fade in and out.
+let osd_hold = 1500ms
+-- The track is 200 px long and 6 px high; its label is 44 px wide, so that "130%" and "Muted" do not move the track.
+let osd_track_w = 200
+let osd_track_h = 6
+let osd_label_w = 44
+
+-- The symbols are 18 px boxes, drawn with the shapes of `sound.kl` (the speaker) and below (the microphone).
+let osd_symbol_px = 18
+
+-- The kind shown: "volume", "microphone" or "brightness" while the OSD shows, None while it is hidden.
+state osd_shown: Option[string] = None
+-- The number of the newest change: a timer hides the OSD only when its own number is still the newest one.
+state osd_n: int = 0
+-- The last value of each kind (the id as text, the percent and the mute of its device; the backlight has its name as id and no
+-- mute), None when there was none.
+state osd_prev_out: Option[(string, int, bool)] = None
+state osd_prev_mic: Option[(string, int, bool)] = None
+state osd_prev_bri: Option[(string, int, bool)] = None
+
+--- The value of a device as the OSD compares it: its id as text, its volume in percent and its mute; None without a device.
+fn osd_value(d: Option[audio.Device]): Option[(string, int, bool)]
+  option.map(d, fn(x)("{x.id}", sound_percent(x.volume), x.muted) end)
+end
+
+--- The value of the backlight as the OSD compares it: the name of the first display, its percent and no mute; None without a display.
+fn osd_bri_value(): Option[(string, int, bool)]
+  option.map(brightness.display(), fn(d)(d.name, sound_percent(d.value), false) end)
+end
+
+--- Whether two values of one device differ in their percent or their mute, and are the same device.
+fn osd_differs(a: (string, int, bool), b: (string, int, bool)): bool
+  let (ia, pa, ma) = a
+  let (ib, pb, mb) = b
+  ia == ib and (pa != pb or ma != mb)
+end
+
+--- Whether a change from `old` to `new` shows the OSD: both are values, of the same device, and the percent or the mute
+--- differs. A new default device, a device that comes back and a value that is not known before show nothing.
+fn osd_is_change(old: Option[(string, int, bool)], new: Option[(string, int, bool)]): bool
+  match old
+    Some(a) => match new
+      Some(b) => osd_differs(a, b)
+      None => false
+    end
+    None => false
+  end
+end
+
+--- The fill of the track, in px, for a volume: held to the track, so 100 % and more fill it.
+fn osd_fill_px(v: float): int
+  int(math.clamp(v, 0.0, 1.0) * float(osd_track_w) + 0.5)
+end
+
+--- Whether the OSD shows `kind` now.
+fn osd_showing(kind: string): bool
+  option.unwrap_or(option.map(osd_shown, fn(k) k == kind end), false)
+end
+
+--- Whether the audio panel is open on an output that exists.
+fn osd_panel_open(): bool
+  option.unwrap_or(option.map(sound_open_on, fn(o) option.is_some(array.find(niri.monitors, fn(m) m.name == o end)) end), false)
+end
+
+--- Shows `kind`: the counter goes up, and a timer of 1.5 s hides the OSD only when no later change came.
+fn osd_show(kind: string)
+  osd_n = osd_n + 1
+  let n = osd_n
+  osd_shown = Some(kind)
+  time.after(osd_hold, fn()
+    if osd_n == n then osd_shown = None end
+  end)
+end
+
+--- Hides the OSD now, and makes any timer that is still pending stale.
+fn osd_hide()
+  osd_shown = None
+  osd_n = osd_n + 1
+end
+
+--- A change of `kind` from `old` to `new`. It shows the OSD when `osd_is_change` says so and the audio panel is not open; else
+--- it hides the OSD when it shows this kind. The value is kept by the caller.
+fn osd_changed(kind: string, old: Option[(string, int, bool)], new: Option[(string, int, bool)])
+  if osd_is_change(old, new) and not osd_panel_open() then
+    osd_show(kind)
+  elseif osd_showing(kind) then
+    osd_hide()
+  end
+end
+
+--- Starts the OSD (`main`). The values present now are the first ones, so no OSD comes for them; a later change of the default
+--- output, the default microphone or the audio panel is read with `shell.on_change`, which does not call for the start value.
+pub fn osd_start()
+  osd_prev_out = osd_value(audio.output())
+  osd_prev_mic = osd_value(audio.microphone())
+  osd_prev_bri = osd_bri_value()
+  shell.on_change(fn() osd_value(audio.output()) end, fn(v)
+    let old = osd_prev_out
+    osd_prev_out = v
+    osd_changed("volume", old, v)
+  end)
+  shell.on_change(fn() osd_value(audio.microphone()) end, fn(v)
+    let old = osd_prev_mic
+    osd_prev_mic = v
+    osd_changed("microphone", old, v)
+  end)
+  shell.on_change(fn() osd_bri_value() end, fn(v)
+    let old = osd_prev_bri
+    osd_prev_bri = v
+    osd_changed("brightness", old, v)
+  end)
+  shell.on_change(fn() osd_panel_open() end, fn(is_open)
+    if is_open then osd_hide() end
+  end)
+end
+
+--- Whether the OSD shows on `output`: it is the focused output, and the OSD shows a value.
+pub fn osd_on(output: string): bool
+  option.is_some(osd_shown) and option.unwrap_or(option.map(focused, fn(o) o == output end), false)
+end
+
+-- The sun of the brightness, drawn as the microphone is: a disc of 3.5 px and eight rays from 5.5 to 8 px from its centre, 1.2 px
+-- wide. The rays are the two axes and the two diagonals, each taken both ways (`|x|`, `|u|`, `|v|`).
+fn osd_sun_shape(input, p: {color: Vec4}): Vec4
+  let q = input.pos - input.size / 2.0
+  let disc = math.length(q) - 3.5
+  let axis_x = max(math.fabs(math.fabs(q.x) - 6.75) - 1.25, math.fabs(q.y) - 0.6)
+  let axis_y = max(math.fabs(math.fabs(q.y) - 6.75) - 1.25, math.fabs(q.x) - 0.6)
+  let u = (q.x + q.y) * 0.7071
+  let v = (q.x - q.y) * 0.7071
+  let diag_u = max(math.fabs(math.fabs(u) - 6.75) - 1.25, math.fabs(v) - 0.6)
+  let diag_v = max(math.fabs(math.fabs(v) - 6.75) - 1.25, math.fabs(u) - 0.6)
+  let d = min(min(disc, min(axis_x, axis_y)), min(diag_u, diag_v))
+  p.color * math.clamp(0.5 - d, 0.0, 1.0)
+end
+
+-- The microphone, drawn with distance fields (ADR 0089) in an 18 px box: a capsule, a bow below it, a stem and a foot. `crossed`
+-- above 0.5 adds the stroke through the box, as the speaker has it. The strokes are 1.2 px wide.
+fn osd_mic_shape(input, p: {color: Vec4, crossed: float}): Vec4
+  let q = input.pos - input.size / 2.0
+  let body = math.length(q - vec2(0.0, math.clamp(q.y, -2.0, 2.0))) - 3.0
+  let bow = max(math.fabs(math.length(q) - 6.0) - 0.6, 0.0 - q.y)
+  let stem = max(math.fabs(q.x) - 0.6, math.fabs(q.y - 7.0) - 1.0)
+  let foot = max(math.fabs(q.y - 8.0) - 0.6, math.fabs(q.x) - 3.0)
+  let stroke = max(math.fabs(q.x + q.y) * 0.7071 - 0.6, max(math.fabs(q.x) - 7.0, math.fabs(q.y) - 7.0))
+  let s = if p.crossed > 0.5 then stroke else 1000.0 end
+  let d = min(min(min(body, bow), min(stem, foot)), s)
+  p.color * math.clamp(0.5 - d, 0.0, 1.0)
+end
+
+--- The OSD: a card at the bottom centre, 48 px above the edge. Its row is the kind ("osd-volume", "osd-microphone" or
+--- "osd-brightness"), then the symbol, the track with its fill, and the label. Every value is read live from the audio or the backlight.
+component Osd()
+  derived kind = option.unwrap_or(osd_shown, "volume")
+  derived mic = kind == "microphone"
+  derived bri = kind == "brightness"
+  derived dev = if mic then audio.microphone() else audio.output() end
+  derived backlight = if bri then brightness.display() else None end
+  derived muted = if bri then false else option.unwrap_or(option.map(dev, fn(d) d.muted end), false) end
+  derived pct = if bri then option.unwrap_or(option.map(backlight, fn(d) sound_percent(d.value) end), 0)
+  else option.unwrap_or(option.map(dev, fn(d) sound_percent(d.volume) end), 0) end
+  derived vol = if bri then option.unwrap_or(option.map(backlight, fn(d) d.value end), 0.0)
+  else option.unwrap_or(option.map(dev, fn(d) d.volume end), 0.0) end
+  derived fill = if muted then color.opacity(theme.colors.text, 0.4) elseif vol > 1.0 then theme.colors.urgent else theme.colors.accent end
+  derived label = if muted then "Muted" else "{pct}%" end
+  Panel {
+    id = "osd", position = BottomCenter, margin = 48px, keyboard = Never, click_through = true,
+    padding = 24px,
+    opacity = 1.0 ~ Ease(150ms),
+    starting = { opacity = 0.0 },
+    exiting = { opacity = 0.0 ~ Ease(150ms) },
+    Row {
+      id = "osd-{kind}", padding = 10px, gap = 10px, align = Center, radius = 8px,
+      paint = [
+        Shadow({x = 0px, y = 8px, blur = 10px, spread = -6px, color = #0000001a}),
+        Shadow({x = 0px, y = 20px, blur = 25px, spread = -5px, color = #0000001a}),
+        Gradient(Down, [theme.colors.card, theme.colors.card_end]),
+      ] ~ theme.glide,
+      Box { id = "osd-symbol", width = pix(osd_symbol_px), height = pix(osd_symbol_px),
+        opacity = if muted then 0.5 else 1.0 end,
+        paint = if bri then
+          [Shader(osd_sun_shape, {color = theme.colors.text})]
+        elseif mic then
+          [Shader(osd_mic_shape, {color = theme.colors.text, crossed = if muted then 1.0 else 0.0 end})]
+        else
+          [Shader(sound_shape, {color = theme.colors.text,
+            waves = sound_waves(pct), crossed = if muted or pct == 0 then 1.0 else 0.0 end})]
+        end },
+      Box { id = "osd-track", width = pix(osd_track_w), height = pix(osd_track_h), radius = 3px,
+        paint = [Fill(theme.colors.button)] ~ theme.glide,
+        Box { id = "osd-fill", width = pix(osd_fill_px(vol)) ~ Ease(100ms), height = pix(osd_track_h), radius = 3px,
+          paint = [Fill(fill)] ~ theme.glide,
+          opacity = if muted then 0.4 else 1.0 end },
+      },
+      Text { id = "osd-label", text = label, size = 12px, min_width = pix(osd_label_w), max_width = pix(osd_label_w),
+        color = theme.colors.text ~ theme.glide, opacity = if muted then 0.5 else 1.0 end },
+    },
+  }
+end

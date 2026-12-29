@@ -16,6 +16,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Stdio};
 use std::time::{Duration, Instant};
 
+use common::WithBackend;
 use serde_json::{json, Value as Json};
 
 const CLOCK: &str = r#"{"start": "2026-12-19T10:00:00Z", "until": "2026-12-19T10:00:05Z"}"#;
@@ -151,7 +152,7 @@ impl Shell {
             command.args(["--fake", "time=clock.json"]);
         }
         if backend != "default" {
-            command.arg(common::flag(backend));
+            command.with_backend(backend);
         }
         let child = command
             .args(extra)
@@ -219,6 +220,11 @@ impl Shell {
     fn reload_after(&self, program: &str) -> Json {
         self.edit(program);
         self.reload()
+    }
+
+    /// The `change` of the `backend` answer: the state of the change to compiled code of the current generation.
+    fn backend_change(&self) -> String {
+        self.call("backend", json!({}))["change"].as_str().expect("the change is a text").to_string()
     }
 
     /// The value of the `state` `name` of the component at `path`, as JSON (`state.get`).
@@ -1023,9 +1029,47 @@ fn a_closure_in_state_is_carried_on_the_jit_only(backend: &str) {
     let dir = scratch("state_closure", backend);
     let shell = Shell::start(&dir, &closure_bar("old"), backend);
     assert_eq!(shell.texts(), vec!["old".to_string()], "the closure is the initializer");
+    // A `change` shell changes to the JIT at its second turn, which its first request has already reached: the reload then
+    // runs on the JIT, and the old generation's state is carried as the JIT carries it.
+    if backend == "change" {
+        assert_eq!(shell.backend_change(), "done", "the shell is on the JIT before the reload");
+    }
     shell.reload_after(&closure_bar("new"));
-    let expected = if backend == "jit" { "old" } else { "new" };
+    let expected = if backend == "interp" { "new" } else { "old" };
     assert_eq!(shell.texts(), vec![expected.to_string()], "the state of the old generation is kept on the JIT only");
+}
+
+/// A closure that a state holds, made by compiled code on the default shell (which changes to the JIT at its start), survives a
+/// reload that the state keeps: the closure after the reload is the OLD one, and the answer of `backend` is the JIT. The
+/// reload takes today's way, as the interpreter cannot adopt a state with a closure (ADR 0053, point 8; ADR 0110, #282 point 2).
+#[test]
+fn a_closure_made_by_compiled_code_is_kept_across_a_reload_of_the_default_shell() {
+    let dir = scratch("default_closure", "default");
+    let shell = Shell::start(&dir, &closure_bar("old"), "default");
+    shell.wait_for(|| shell.backend_change() == "done", "the shell changed to compiled code");
+    assert_eq!(shell.texts(), vec!["old".to_string()], "the closure is the initializer");
+    shell.reload_after(&closure_bar("new"));
+    assert_eq!(shell.texts(), vec!["old".to_string()], "the closure of the old generation is kept");
+    assert_eq!(shell.call("backend", json!({}))["running"], "jit", "the reload is on the JIT");
+}
+
+/// The status of a reload of a default shell (ADR 0031, ADR 0110 "Reloads (#282)", point 4): `change` is the state of `backend`,
+/// `ms` is set once the new generation has drawn its first frame, and `compiled` is the count of the change that the reload made.
+#[test]
+fn reload_status_gives_the_change_and_the_time_of_the_first_frame() {
+    let dir = scratch("status_change", "default");
+    let shell = Shell::start(&dir, &text_bar("one"), "default");
+    shell.wait_for(|| shell.backend_change() == "done", "the first change is applied");
+    shell.reload_after(&text_bar("two"));
+    shell.wait_for(|| shell.status()["ms"].is_u64(), "the time of the reload is set at the first frame");
+    shell.wait_for(|| shell.backend_change() == "done", "the change of the reload is applied");
+    let status = shell.status();
+    assert_eq!(status["change"], "done", "reload.status gives the change of the generation: {status}");
+    assert_eq!(
+        status["compiled"],
+        shell.call("backend", json!({}))["instances"],
+        "the count is the change's: {status}"
+    );
 }
 
 /// A closure in state still runs after a reload that changes only the text elsewhere, on both backends (ADR 0053, point 7).
@@ -1145,6 +1189,17 @@ fn a_reload_of_one_file_of_the_example_bar_is_fast(backend: &str) {
 /// The JIT keeps its compiled code across reloads (ADR 0053, point 5): `reload.status` gives the instances the reload
 /// compiled. An edit that changes no instance compiles none, and a one-line edit of the sample bar compiles a few. On the
 /// interpreter there is no compilation, so `compiled` stays null. The counts are printed (run with `--nocapture`).
+/// The status after a reload. A `change` shell (ADR 0110, #282) compiles in the background after its reload: its count is
+/// read once the change is applied.
+fn reloaded_status(shell: &Shell, backend: &str) -> Json {
+    let status = shell.reload();
+    if backend == "change" {
+        shell.wait_for(|| shell.backend_change() == "done", "the change of the reload is applied");
+        return shell.status();
+    }
+    status
+}
+
 fn a_reload_compiles_only_what_the_edit_changes(backend: &str) {
     let dir = scratch("compiled", backend);
     fs::write(dir.join("bar.kl"), EXAMPLE_BAR).expect("bar.kl is written");
@@ -1157,7 +1212,7 @@ fn a_reload_compiles_only_what_the_edit_changes(backend: &str) {
     assert_eq!(shell.status()["compiled"], Json::Null, "no reload has run yet");
     // A comment after the code changes no instance.
     fs::write(dir.join("bar.kl"), format!("{EXAMPLE_BAR}-- an edit\n")).expect("the edit is written");
-    let status = shell.reload();
+    let status = reloaded_status(&shell, backend);
     if backend == "interp" {
         assert_eq!(status["compiled"], Json::Null, "the interpreter compiles nothing: {status}");
         return;
@@ -1167,7 +1222,7 @@ fn a_reload_compiles_only_what_the_edit_changes(backend: &str) {
     assert_eq!(unchanged, 0, "no instance changed: {status}");
     let edited = EXAMPLE_BAR.replace("\"%H:%M\"", "\"%H:%M:%S\"");
     fs::write(dir.join("bar.kl"), edited).expect("the edit is written");
-    let status = shell.reload();
+    let status = reloaded_status(&shell, backend);
     let small = status["compiled"].as_u64().unwrap_or_else(|| panic!("the reload has a count: {status}"));
     println!("reload of examples/bar/bar.kl after a one-line edit on jit: {small} instances compiled");
     // The first compilation of the bar compiled 45 instances at the time of 71-C, and the sample bar grows with the M5 demos;
@@ -1230,6 +1285,117 @@ fn scripted_niri_events_and_the_fake_log_go_on_across_a_reload(backend: &str) {
             {"FocusWorkspace": {"reference": {"Id": 3}}}
         ]),
         "the log of the first generation goes on with the actions of the second"
+    );
+}
+
+/// The fake audio of the scripted test (#287): the speakers are the default; a scripted event makes HDMI the default at
+/// 500 ms, and another gives the default back to the speakers at 3 s on the fake clock.
+const AUDIO_FAKE: &str = r#"{
+  "devices": [
+    {"id": 40, "name": "speakers", "title": "Speakers", "default": true},
+    {"id": 41, "name": "hdmi", "title": "HDMI"}],
+  "events": [
+    {"after_ms": 500, "devices": [
+      {"id": 40, "name": "speakers", "title": "Speakers"},
+      {"id": 41, "name": "hdmi", "title": "HDMI", "default": true}]},
+    {"after_ms": 3000, "devices": [
+      {"id": 40, "name": "speakers", "title": "Speakers", "default": true},
+      {"id": 41, "name": "hdmi", "title": "HDMI"}]}
+  ]
+}"#;
+
+/// A bar that shows the title of the default output of `kachel/audio`.
+const AUDIO_BAR: &str = r#"import "kachel/shell"
+import "kachel/audio"
+
+component Bar()
+  Text { text = default_title() }
+end
+
+fn default_title(): string
+  match audio.output()
+    Some(d) => d.title
+    None => "none"
+  end
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 30px}, Bar {})
+end
+"#;
+
+/// The state of `kachel/audio` goes on across a reload (ADR 0113, ADR 0053, point 1): the event that came before the reload
+/// is kept by the new generation, and the event that was still waiting arrives in it.
+fn scripted_audio_events_go_on_across_a_reload(backend: &str) {
+    let dir = scratch("audio_across", backend);
+    fs::write(dir.join("audio.json"), AUDIO_FAKE).expect("the fake audio file is written");
+    let shell = Shell::start_with(&dir, AUDIO_BAR, backend, &["--fake", "audio=audio.json"]);
+    assert_eq!(shell.texts(), vec!["Speakers".to_string()], "the speakers are the default at the start");
+
+    shell.call("clock.advance", json!({"by": 1000}));
+    shell.wait_for(|| shell.texts() == vec!["HDMI".to_string()], "the event at 500 ms made HDMI the default");
+
+    shell.reload_after(&format!("{AUDIO_BAR}-- an edit\n"));
+    assert_eq!(shell.status()["generation"], 2, "the reload ran");
+    assert_eq!(shell.texts(), vec!["HDMI".to_string()], "the new generation keeps the state of the old one");
+
+    shell.call("clock.advance", json!({"by": 2500}));
+    shell
+        .wait_for(|| shell.texts() == vec!["Speakers".to_string()], "the event that was waiting at the reload arrived");
+}
+
+/// A bar of `kachel/audio` sets (#288): a click sets the volume of the output 40 to 0.45, and the text shows the volume of the
+/// default output as it is read.
+const AUDIO_SET_BAR: &str = r#"import "kachel/shell"
+import "kachel/audio"
+
+component Bar()
+  state last = "-"
+  Column {
+    Box {
+      id = "up", width = 300px, height = 30px,
+      on_click = fn()
+        last = match audio.set_volume(40, 0.45) Ok(_) => "ok" Err(reason) => reason end
+      end,
+      Text { id = "up_label", text = "up {last}" },
+    },
+    Text { text = volume_text() },
+  }
+end
+
+fn volume_text(): string
+  match audio.output()
+    Some(d) => "vol {d.volume}"
+    None => "none"
+  end
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 60px}, Bar {})
+end
+"#;
+
+/// A volume that a click sets (#288) goes on across a reload: the new generation reads it, and the fake log keeps the set.
+fn a_volume_set_by_a_click_and_the_audio_log_go_on_across_a_reload(backend: &str) {
+    let dir = scratch("audio_set_across", backend);
+    fs::write(dir.join("audio.json"), AUDIO_FAKE).expect("the fake audio file is written");
+    let shell =
+        Shell::start_with(&dir, AUDIO_SET_BAR, backend, &["--fake", "audio=audio.json", "--fake-log", "audio.log"]);
+    assert_eq!(shell.texts(), vec!["up -".to_string(), "vol 1.0".to_string()], "the speakers start at 1.0");
+
+    click_id(&shell, "bar-HEADLESS-1", "up");
+    shell.wait_for(|| shell.texts()[1] == "vol 0.45", "the click sets the volume, and the reading after it shows 0.45");
+    assert_eq!(shell.texts()[0], "up ok", "{backend}: the set is answered ok");
+
+    shell.reload_after(&format!("{AUDIO_SET_BAR}-- an edit\n"));
+    assert_eq!(shell.status()["generation"], 2, "the reload ran");
+    assert_eq!(shell.texts()[1], "vol 0.45", "{backend}: the new generation keeps the volume");
+
+    let log = shell.call("fake.log", json!({"service": "audio"}));
+    assert_eq!(
+        log,
+        json!([{"AudioVolume": {"id": 40, "volume": 0.45}}]),
+        "{backend}: the set is in the fake log: {log}"
     );
 }
 
@@ -1311,6 +1477,8 @@ fn a_reload_from_the_jit_to_the_interpreter_keeps_the_state() {
 
     assert_eq!(shell.texts(), vec!["counter".to_string(), "two".to_string()], "the edit is shown");
     assert_eq!(shell.state("Bar/Counter", "count"), json!(2), "the state is kept across the switch to the interpreter");
+    // The change to the JIT is asked for in the background (ADR 0110, #282): its refusal, W0011, is printed when it fails.
+    shell.wait_for(|| shell.backend_change() == "failed", "the change of the refused generation fails");
     assert_eq!(shell.w0011_count(), 1, "the interpreter runs the refused generation");
 }
 
@@ -1399,6 +1567,54 @@ fn requests_behind_a_reload_are_answered_by_the_new_generation(backend: &str) {
         collect_texts(&tree["result"]["surfaces"]["bar-HEADLESS-1"]["root"], &mut texts);
         assert_eq!(texts, ["two"], "{backend}: {tree}");
     }
+}
+
+/// A shell that offers `bump` (ADR 0111): it adds to its count and answers the count with `label`. The count is a state of
+/// the program, so a reload that does not change its type keeps it.
+fn offer_program(label: &str) -> String {
+    let source = "import \"kachel/shell\"\nimport \"kachel/calls\"\n\nstate count = 0\n\nfn bump(): string\n  count += 1\n  \"LABEL {count}\"\nend\n\ncomponent Bar()\n  Text { id = \"count\", text = \"count {count}\" }\nend\n\npub fn main()\n  calls.offer(\"kachel\", \"bump\", bump)\n  shell.bar({output = \"HEADLESS-1\", anchor = Top, height = 40px}, Bar {})\nend\n";
+    source.replace("LABEL", label)
+}
+
+/// A request on a new connection, sent at once: the connection is returned, to read the answer from.
+fn send_request(socket: &Path, method: &str, params: Json) -> UnixStream {
+    let mut stream = UnixStream::connect(socket).expect("the socket is open");
+    stream.set_read_timeout(Some(Duration::from_secs(20))).expect("a read timeout");
+    writeln!(stream, "{}", json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}))
+        .expect("the request is sent");
+    stream
+}
+
+/// The answer that the shell sends on a connection, as JSON.
+fn answer_of(stream: UnixStream) -> Json {
+    let mut line = String::new();
+    BufReader::new(stream).read_line(&mut line).expect("the shell answers");
+    serde_json::from_str(&line).expect("the answer is JSON")
+}
+
+/// A `call` sent behind a reload is answered by the new generation, with the function of the new program (ADR 0111, #122).
+fn a_call_behind_a_reload_is_answered_by_the_new_generation(backend: &str) {
+    let dir = scratch("call-reload", backend);
+    let shell = Shell::start(&dir, &offer_program("one"), backend);
+    shell.edit(&offer_program("two"));
+    let reload = send_request(&shell.socket, "reload", json!({}));
+    let call = send_request(&shell.socket, "call", json!({"target": "kachel", "name": "bump", "args": []}));
+    assert_eq!(answer_of(reload)["result"]["generation"], 2, "{backend}");
+    let answered = answer_of(call);
+    assert_eq!(answered["result"]["result"], json!("two 1"), "{backend}: the new function answers: {answered}");
+}
+
+/// A `call` whose caller has closed its connection is not run, also when it waits behind a reload: the count of the new
+/// generation is the one of the old one (ADR 0111).
+fn a_call_whose_caller_has_closed_is_not_run_after_a_reload(backend: &str) {
+    let dir = scratch("call-closed", backend);
+    let shell = Shell::start(&dir, &offer_program("one"), backend);
+    shell.edit(&offer_program("two"));
+    let reload = send_request(&shell.socket, "reload", json!({}));
+    drop(send_request(&shell.socket, "call", json!({"target": "kachel", "name": "bump", "args": []})));
+    assert_eq!(answer_of(reload)["result"]["generation"], 2, "{backend}");
+    let found = shell.call("find", json!({"surface": "bar-HEADLESS-1", "id": "count"}));
+    assert_eq!(found["matches"][0]["text"], json!("count 0"), "{backend}: the call of a closed caller did not run");
 }
 
 /// A run that ends in the generation after a reload (its `main` panics) removes the socket file it took over (#122).
@@ -1565,7 +1781,70 @@ fn a_call_open_at_a_reload_is_never_answered_by_the_old_generation(backend: &str
     assert!(texts.iter().all(|t| !t.starts_with("old")), "{backend}: the old callback ran: {texts:?}");
 }
 
-/// Each test runs on both backends (ADR 0049), as `interp::NAME` and `jit::NAME`.
+/// The program of the programs test: a text with the names of `kachel/apps` (#285), sorted as the list is.
+fn apps_names_bar(comment: &str) -> String {
+    format!(
+        "{comment}import \"kachel/shell\"\nimport \"kachel/apps\"\nimport \"std/array\"\n\n\
+         fn names(xs: [apps.App]): string\n  array.fold(xs, \"\", fn(acc, a) if acc == \"\" then a.name else \"{{acc}},{{a.name}}\" end end)\nend\n\n\
+         derived shown: [apps.App] = apps.list()\n\n\
+         component Bar()\n  Text {{ text = names(shown) }}\nend\n\n\
+         pub fn main()\n  shell.bar({{output = \"HEADLESS-1\", anchor = Top, height = 30px}}, Bar {{}})\nend\n"
+    )
+}
+
+/// The programs follow their directories while the shell runs (#285, ADR 0112, point 4): a file that is added, changed, renamed
+/// over and removed, a directory that appears later, and a link that points elsewhere are each shown; a reload keeps the list.
+fn apps_follow_the_directories_and_keep_the_list_over_a_reload(backend: &str) {
+    let dir = scratch("apps", backend);
+    let app_dir = |sub: &str, name: &str, text: &str| {
+        let path = dir.join(sub);
+        fs::create_dir_all(&path).expect("a directory of programs");
+        fs::write(path.join(name), format!("[Desktop Entry]\nType=Application\nName={text}\nExec=run-{text}\n"))
+            .expect("a desktop file");
+    };
+    app_dir("apps", "one.desktop", "One");
+    app_dir("versions/v1", "linked.desktop", "Linked");
+    std::os::unix::fs::symlink(dir.join("versions/v1"), dir.join("current")).expect("a link to the first version");
+    let dirs = format!(
+        "{}:{}:{}",
+        dir.join("apps").display(),
+        dir.join("late/applications").display(),
+        dir.join("current").display()
+    );
+    let shell = Shell::start_env(&dir, &apps_names_bar(""), backend, &[], true, &[("KACHEL_APP_DIRS", &dirs)]);
+    shell.wait_for(|| shell.texts() == vec!["Linked,One".to_string()], "the first list is shown");
+
+    app_dir("apps", "two.desktop", "Two");
+    shell.wait_for(|| shell.texts() == vec!["Linked,One,Two".to_string()], "an added file is shown");
+
+    app_dir("apps", "one.desktop", "Uno");
+    shell.wait_for(|| shell.texts() == vec!["Linked,Two,Uno".to_string()], "a changed file is shown");
+
+    // A new file written under another name, then renamed over `two.desktop`: the rename is what counts.
+    fs::write(dir.join("apps/tmp.part"), "[Desktop Entry]\nType=Application\nName=Dos\nExec=dos\n")
+        .expect("a temporary file");
+    fs::rename(dir.join("apps/tmp.part"), dir.join("apps/two.desktop")).expect("the rename over the file");
+    shell.wait_for(|| shell.texts() == vec!["Dos,Linked,Uno".to_string()], "a file renamed over another is shown");
+
+    fs::remove_file(dir.join("apps/two.desktop")).expect("the file is removed");
+    shell.wait_for(|| shell.texts() == vec!["Linked,Uno".to_string()], "a removed file is gone");
+
+    // A directory of the variable that did not exist when the shell started.
+    app_dir("late/applications", "late.desktop", "Late");
+    shell.wait_for(|| shell.texts() == vec!["Late,Linked,Uno".to_string()], "a directory that appears later is read");
+
+    // The link now points to another version: its programs are the list, and the first version's are gone.
+    fs::remove_file(dir.join("current")).expect("the link is removed");
+    app_dir("versions/v2", "second.desktop", "Second");
+    std::os::unix::fs::symlink(dir.join("versions/v2"), dir.join("current")).expect("the link to the second version");
+    shell.wait_for(|| shell.texts() == vec!["Late,Second,Uno".to_string()], "a changed link is followed");
+
+    // A reload keeps the list: the new generation has it before its own reading ends, and the text is still there.
+    shell.reload_after(&apps_names_bar("-- an edit that only adds a comment\n"));
+    assert_eq!(shell.texts(), vec!["Late,Second,Uno".to_string()], "{backend}: the list is kept over the reload");
+}
+
+/// Each test runs on every mode of `BACKENDS` (ADR 0049), as `interp::NAME`, `jit::NAME` and `change::NAME`.
 macro_rules! on_both_backends {
     ($($test:ident),* $(,)?) => {
         mod interp {
@@ -1573,6 +1852,9 @@ macro_rules! on_both_backends {
         }
         mod jit {
             $( #[test] fn $test() { super::$test("jit") } )*
+        }
+        mod change {
+            $( #[test] fn $test() { super::$test("change") } )*
         }
     };
 }
@@ -1966,8 +2248,156 @@ fn a_change_after_a_reload_runs_the_new_handler_once(backend: &str) {
     assert_eq!(shell.state("main", "calls"), json!(2), "one call of the new handler, none of the old one");
 }
 
+/// The fake brightness of the test (ADR 0114): the intel display is at 400 of 1000, and a scripted event at 2000 ms sets it to
+/// 700 (the event waits across the reload).
+const BRIGHTNESS_FAKE: &str = r#"{
+  "displays": [{"name": "intel_backlight", "brightness": 400, "max": 1000}],
+  "events": [{"after_ms": 2000, "displays": [{"name": "intel_backlight", "brightness": 700, "max": 1000}]}]
+}"#;
+
+/// A bar of `kachel/brightness` sets (ADR 0114): a click sets the intel display to 0.45, and the text shows the level that is
+/// read right after it, and the answer of the set.
+const BRIGHTNESS_BAR: &str = r#"import "kachel/shell"
+import "kachel/brightness"
+
+component Bar()
+  state last = "-"
+  Column {
+    Box {
+      id = "up", width = 300px, height = 30px,
+      on_click = fn()
+        brightness.set("intel_backlight", 0.45, fn(r) last = answer(r) end)
+      end,
+      Text { id = "up_label", text = "up {last}" },
+    },
+    Text { text = level_text() },
+  }
+end
+
+fn answer(r: Result[(), string]): string
+  match r
+    Ok(_) => "ok"
+    Err(reason) => reason
+  end
+end
+
+fn level_text(): string
+  match brightness.display()
+    Some(d) => "level {d.value}"
+    None => "none"
+  end
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 60px}, Bar {})
+end
+"#;
+
+/// The state of `kachel/brightness` goes on across a reload (ADR 0114, ADR 0053): a level that a click set is kept by the new
+/// generation, the event that waited at the reload arrives in it, and the fake log keeps the accepted set.
+fn scripted_brightness_and_a_set_go_on_across_a_reload(backend: &str) {
+    let dir = scratch("brightness_across", backend);
+    fs::write(dir.join("brightness.json"), BRIGHTNESS_FAKE).expect("the fake brightness file is written");
+    let shell = Shell::start_with(
+        &dir,
+        BRIGHTNESS_BAR,
+        backend,
+        &["--fake", "brightness=brightness.json", "--fake-log", "brightness.log"],
+    );
+    assert_eq!(shell.texts(), vec!["up -".to_string(), "level 0.4".to_string()], "the level starts at 0.4");
+
+    click_id(&shell, "bar-HEADLESS-1", "up");
+    shell.wait_for(|| shell.texts()[1] == "level 0.45", "the set shows its level at once");
+    assert_eq!(shell.texts()[0], "up ok", "{backend}: the set is answered ok");
+
+    shell.reload_after(&format!("{BRIGHTNESS_BAR}-- an edit\n"));
+    assert_eq!(shell.status()["generation"], 2, "the reload ran");
+    assert_eq!(shell.texts()[1], "level 0.45", "{backend}: the new generation keeps the level");
+
+    shell.call("clock.advance", json!({"by": 2500}));
+    shell.wait_for(|| shell.texts()[1] == "level 0.7", "the event that waited at the reload arrived");
+
+    let log = shell.call("fake.log", json!({"service": "brightness"}));
+    assert_eq!(
+        log,
+        json!([{"Brightness": {"name": "intel_backlight", "level": 450}}]),
+        "{backend}: the set is in the fake log: {log}"
+    );
+}
+
+/// The fake clipboard of the test (ADR 0115, #292): two copies at the start, `first` (id 0) and `second` (id 1), and a copy of
+/// `waited` at 2000 ms, which waits across the reload.
+const CLIPBOARD_FAKE: &str = r#"{
+  "entries": [{"text": "first"}, {"text": "second"}],
+  "events": [{"after_ms": 2000, "copy": {"text": "waited"}}]
+}"#;
+
+/// A bar of `kachel/clipboard`: the list as `id text`, newest first, and a button that removes the entry 1.
+const CLIPBOARD_BAR: &str = r#"import "kachel/shell"
+import "kachel/clipboard"
+import "std/array"
+
+component Bar()
+  Column {
+    Box {
+      id = "remove", width = 300px, height = 30px,
+      on_click = fn() clipboard.remove(1) end,
+      Text { id = "remove_label", text = "remove" },
+    },
+    Text { text = listing() },
+  }
+end
+
+fn listing(): string
+  array.fold(array.map(clipboard.entries(), fn(e) "{e.id} {e.text}" end), "", fn(acc, x) if acc == "" then x else "{acc} | {x}" end end)
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 60px}, Bar {})
+end
+"#;
+
+/// A bar that does not use `kachel/clipboard`: a reload to it ends the history, and a reload back starts it empty.
+const NO_CLIPBOARD_BAR: &str = r#"import "kachel/shell"
+
+component Bar()
+  Text { text = "no clipboard" }
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 60px}, Bar {})
+end
+"#;
+
+/// The history of `kachel/clipboard` goes on across a reload (ADR 0115, point 1 and point 7): the entries and the ids stay, the
+/// copy that waited at the reload arrives with a new id (an id is never given twice), and a reload to a program without the
+/// package ends the history, so that a reload back starts it empty.
+fn a_clipboard_history_and_its_ids_go_on_across_a_reload(backend: &str) {
+    let dir = scratch("clipboard_across", backend);
+    fs::write(dir.join("clipboard.json"), CLIPBOARD_FAKE).expect("the fake clipboard file is written");
+    let shell = Shell::start_with(&dir, CLIPBOARD_BAR, backend, &["--fake", "clipboard=clipboard.json"]);
+    assert_eq!(shell.texts()[1], "1 second | 0 first", "the copies of the file, newest first");
+
+    click_id(&shell, "bar-HEADLESS-1", "remove");
+    shell.wait_for(|| shell.texts()[1] == "0 first", "the remove shows at once");
+
+    shell.reload_after(&format!("{CLIPBOARD_BAR}-- an edit\n"));
+    assert_eq!(shell.status()["generation"], 2, "the reload ran");
+    assert_eq!(shell.texts()[1], "0 first", "{backend}: the new generation keeps the history");
+
+    shell.call("clock.advance", json!({"by": 2500}));
+    shell.wait_for(|| shell.texts()[1] == "2 waited | 0 first", "the copy that waited arrived with a new id");
+
+    shell.reload_after(NO_CLIPBOARD_BAR);
+    assert_eq!(shell.status()["generation"], 3, "the reload to the program without the package ran");
+    shell.reload_after(&format!("{CLIPBOARD_BAR}-- back\n"));
+    assert_eq!(shell.status()["generation"], 4, "the reload back ran");
+    shell.wait_for(|| shell.texts()[1].is_empty(), &format!("{backend}: a reload back starts the history empty"));
+}
+
 on_both_backends!(
     an_edit_of_a_text_shows_in_the_next_tree,
+    apps_follow_the_directories_and_keep_the_list_over_a_reload,
     a_change_after_a_reload_runs_the_new_handler_once,
     a_click_that_writes_a_state_runs_the_change_handler_once,
     reload_runs_at_once_without_the_debounce,
@@ -1976,6 +2406,8 @@ on_both_backends!(
     reload_then_tree_answers_across_the_gap,
     a_parked_wait_answers_in_the_generation_after_a_reload,
     requests_behind_a_reload_are_answered_by_the_new_generation,
+    a_call_behind_a_reload_is_answered_by_the_new_generation,
+    a_call_whose_caller_has_closed_is_not_run_after_a_reload,
     the_socket_file_is_removed_when_the_run_ends_after_a_reload,
     a_reload_to_no_surface_keeps_the_socket,
     no_reload_keeps_the_running_version,
@@ -1999,6 +2431,10 @@ on_both_backends!(
     virtual_time_goes_on_across_a_reload,
     a_reload_of_one_file_of_the_example_bar_is_fast,
     scripted_niri_events_and_the_fake_log_go_on_across_a_reload,
+    scripted_audio_events_go_on_across_a_reload,
+    a_volume_set_by_a_click_and_the_audio_log_go_on_across_a_reload,
+    scripted_brightness_and_a_set_go_on_across_a_reload,
+    a_clipboard_history_and_its_ids_go_on_across_a_reload,
     a_write_before_a_reload_is_read_after_it,
     a_save_between_the_compile_and_the_watch_is_reloaded,
     a_reload_compiles_only_what_the_edit_changes,
@@ -2441,7 +2877,9 @@ fn shell_with_stdout(
     command
         .envs(env.iter().copied())
         .current_dir(dir)
-        .args(["run", "--headless", "--backend", backend, "."])
+        .args(["run", "--headless"])
+        .with_backend(backend)
+        .arg(".")
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
     let mut child = command.spawn().expect("the shell starts");

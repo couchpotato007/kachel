@@ -8,7 +8,7 @@ use kachel_rt::build::{record, tuple, variant};
 use kachel_rt::{array_new, map_new, str_new, type_info, MapEntry, Owned, Part};
 use kachel_sema::Ty;
 use serde_json::Value as Json;
-use std::rc::Rc;
+use std::sync::Arc;
 
 /// `to_json_value` is the JSON value of a value of a `serde` type, as `encode` prints it (the scene JSON of `kachel
 /// render`). A signal or a region is `null`.
@@ -127,7 +127,7 @@ impl DecodeEnums {
 }
 
 /// The props decoded by `decode_props`: each name with its value, or `None` for a default the caller computes.
-type PropValues = Vec<(Rc<str>, Option<Owned>)>;
+type PropValues = Vec<(Arc<str>, Option<Owned>)>;
 
 /// The message of invalid JSON text: serde_json ends its message with the position; the position is written here in the
 /// same way.

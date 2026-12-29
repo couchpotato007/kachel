@@ -14,7 +14,7 @@ use std::process::{Child, Command, ExitStatus, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use common::bus::{run_streaming, PrivateBus, Running};
+use common::bus::{run_streaming, run_streaming_mode, PrivateBus, Running};
 use common::NO_BUS;
 use zbus::Connection;
 use zbus::Variant as Value;
@@ -221,11 +221,22 @@ fn id_of(client: &Connection, title: &str) -> u32 {
 
 /// Starts the program with `options` on `bus` (with `--headless` when `bar` is set), waits until its control answers,
 /// and returns the program, the test's connection and the directory of the program.
-fn service(bus: &PrivateBus, name: &str, options: &str, edition: u32, bar: bool) -> (Running, Connection, PathBuf) {
-    let dir = scratch(name);
+/// `mode` is the mode of `BACKENDS` the shell runs in (`with_backend`), or None for the default run of a program without a shell.
+fn service(
+    bus: &PrivateBus,
+    name: &str,
+    options: &str,
+    edition: u32,
+    bar: bool,
+    mode: Option<&str>,
+) -> (Running, Connection, PathBuf) {
+    let dir = scratch(&format!("{name}_{}", mode.unwrap_or("plain")));
     fs::write(dir.join("main.kl"), program(options, edition, bar)).expect("the program is written");
     let args: &[&str] = if bar { &["--headless"] } else { &[] };
-    let (running, _lines) = run_streaming(&dir, &bus.address, args);
+    let (running, _lines) = match mode {
+        Some(mode) => run_streaming_mode(&dir, &bus.address, NO_BUS, mode, args),
+        None => run_streaming(&dir, &bus.address, args),
+    };
     let client = bus_client(&bus.address);
     wait_within("the service answers its control", || control(&client, "Describe", &()).is_ok());
     (running, client, dir)
@@ -300,7 +311,7 @@ fn close_notification(client: &Connection, id: u32) {
 #[test]
 fn a_notification_gets_an_id_and_is_shown() {
     let bus = PrivateBus::start();
-    let (_program, client, _dir) = service(&bus, "plain", LONG, 1, false);
+    let (_program, client, _dir) = service(&bus, "plain", LONG, 1, false, None);
     let mut sent = notify_send(&bus, &["-p", "hello", "world"]);
     let (status, out) = finish(&mut sent, LIMIT).expect("notify-send ends after it sent the notification");
     assert!(status.success(), "notify-send exits with {status}");
@@ -314,7 +325,7 @@ fn a_notification_gets_an_id_and_is_shown() {
 #[test]
 fn capabilities_and_server_information_are_answered_as_the_specification_says() {
     let bus = PrivateBus::start();
-    let (_program, client, _dir) = service(&bus, "info", LONG, 1, false);
+    let (_program, client, _dir) = service(&bus, "info", LONG, 1, false, None);
     let reply = zbus::block_on(client.call_method(Some(SERVICE), OBJECT, Some(SERVICE), "GetCapabilities", &()))
         .expect("GetCapabilities is answered");
     let caps: Vec<String> = reply.body().deserialize().expect("the list is read");
@@ -328,7 +339,7 @@ fn capabilities_and_server_information_are_answered_as_the_specification_says() 
 #[test]
 fn an_action_is_printed_when_the_program_invokes_it_and_the_notification_leaves() {
     let bus = PrivateBus::start();
-    let (_program, client, _dir) = service(&bus, "action", LONG, 1, false);
+    let (_program, client, _dir) = service(&bus, "action", LONG, 1, false, None);
     let mut sent = notify_send(&bus, &["-w", "-A", "go=Go", "act", "body"]);
     let id = id_of(&client, "act");
     control(&client, "Invoke", &(id, "go")).expect("Invoke is answered");
@@ -344,7 +355,7 @@ fn an_action_is_printed_when_the_program_invokes_it_and_the_notification_leaves(
 fn a_critical_one_stays_while_a_normal_one_expires_at_the_default_time() {
     let bus = PrivateBus::start();
     let options = "{time = 300ms, critical_time = 0ms, history = 100, rule = decide}";
-    let (_program, client, _dir) = service(&bus, "critical", options, 1, false);
+    let (_program, client, _dir) = service(&bus, "critical", options, 1, false, None);
     let mut critical = notify_send(&bus, &["-w", "-u", "critical", "crit", "stays"]);
     let critical_id = id_of(&client, "crit");
     // The normal one comes after the critical one: were the critical one given the default time, it would have ended
@@ -363,7 +374,7 @@ fn a_critical_one_stays_while_a_normal_one_expires_at_the_default_time() {
 fn an_expiring_one_ends_its_wait_and_stays_in_the_history() {
     let bus = PrivateBus::start();
     let options = "{time = 300ms, critical_time = 0ms, history = 100, rule = decide}";
-    let (_program, client, _dir) = service(&bus, "expiry", options, 1, false);
+    let (_program, client, _dir) = service(&bus, "expiry", options, 1, false, None);
     let mut sent = notify_send(&bus, &["-w", "expires", "soon"]);
     let (status, _) = finish(&mut sent, LIMIT).expect("notify-send ends when the notification expires");
     assert!(status.success());
@@ -376,7 +387,7 @@ fn an_expiring_one_ends_its_wait_and_stays_in_the_history() {
 fn a_held_one_keeps_its_time_until_it_is_released() {
     let bus = PrivateBus::start();
     let options = "{time = 1s, critical_time = 0ms, history = 100, rule = decide}";
-    let (_program, client, _dir) = service(&bus, "hold", options, 1, false);
+    let (_program, client, _dir) = service(&bus, "hold", options, 1, false, None);
     let mut sent = notify_send(&bus, &["-w", "held", "one"]);
     let id = id_of(&client, "held");
     control(&client, "Hold", &(id,)).expect("Hold is answered");
@@ -392,7 +403,7 @@ fn a_held_one_keeps_its_time_until_it_is_released() {
 #[test]
 fn closing_by_the_program_ends_the_wait_and_removes_the_notification() {
     let bus = PrivateBus::start();
-    let (_program, client, _dir) = service(&bus, "close", LONG, 1, false);
+    let (_program, client, _dir) = service(&bus, "close", LONG, 1, false, None);
     let mut sent = notify_send(&bus, &["-w", "closed", "by the program"]);
     let id = id_of(&client, "closed");
     close_notification(&client, id);
@@ -407,7 +418,7 @@ fn closing_by_the_program_ends_the_wait_and_removes_the_notification() {
 #[test]
 fn a_replaced_notification_keeps_its_id_and_its_place() {
     let bus = PrivateBus::start();
-    let (_program, client, _dir) = service(&bus, "replace", LONG, 1, false);
+    let (_program, client, _dir) = service(&bus, "replace", LONG, 1, false, None);
     let mut first = notify_send(&bus, &["-p", "first", "a"]);
     let (_, out) = finish(&mut first, LIMIT).expect("the first one is sent");
     let id: u32 = out.trim().parse().expect("the id is printed");
@@ -423,7 +434,7 @@ fn a_replaced_notification_keeps_its_id_and_its_place() {
 #[test]
 fn a_rule_that_drops_ends_the_wait_after_the_id_is_answered() {
     let bus = PrivateBus::start();
-    let (_program, client, _dir) = service(&bus, "drop", LONG, 1, false);
+    let (_program, client, _dir) = service(&bus, "drop", LONG, 1, false, None);
     let mut sent = notify_send(&bus, &["-w", "drop me", "now"]);
     let (status, _) = finish(&mut sent, LIMIT).expect("a dropped one is closed at once");
     assert!(status.success());
@@ -456,7 +467,7 @@ fn shape(xml: &str) -> Vec<String> {
 #[test]
 fn the_served_interface_has_the_methods_arguments_and_signals_of_the_golden_xml() {
     let bus = PrivateBus::start();
-    let (_program, client, _dir) = service(&bus, "introspect", LONG, 1, false);
+    let (_program, client, _dir) = service(&bus, "introspect", LONG, 1, false, None);
     let reply = zbus::block_on(client.call_method(
         Some(SERVICE),
         OBJECT,
@@ -475,7 +486,7 @@ fn the_served_interface_has_the_methods_arguments_and_signals_of_the_golden_xml(
 #[test]
 fn hostile_input_is_answered_and_the_shell_lives() {
     let bus = PrivateBus::start();
-    let (_program, client, _dir) = service(&bus, "hostile", LONG, 1, false);
+    let (_program, client, _dir) = service(&bus, "hostile", LONG, 1, false, None);
     let mut worst = Duration::ZERO;
     let mut timed = |label: &str, call: &mut dyn FnMut() -> u32| -> u32 {
         let start = Instant::now();
@@ -521,7 +532,7 @@ fn image_data(width: i32, height: i32, data: Vec<u8>) -> Value<'static> {
 #[test]
 fn pixels_as_rex_rune_sends_them_are_answered_and_the_shell_lives() {
     let bus = PrivateBus::start();
-    let (_program, client, _dir) = service(&bus, "pixels", LONG, 1, false);
+    let (_program, client, _dir) = service(&bus, "pixels", LONG, 1, false, None);
     // A 256 x 256 RGBA picture, urgency critical, a `default` action: the first call.
     let actions = vec!["default".to_string(), "Open".to_string()];
     let mut hints = HashMap::new();
@@ -554,7 +565,7 @@ fn pixels_as_rex_rune_sends_them_are_answered_and_the_shell_lives() {
 #[test]
 fn a_thousand_notifications_in_a_row_keep_both_limits() {
     let bus = PrivateBus::start();
-    let (_program, client, _dir) = service(&bus, "thousand", LONG, 1, false);
+    let (_program, client, _dir) = service(&bus, "thousand", LONG, 1, false, None);
     let start = Instant::now();
     let mut worst = Duration::ZERO;
     for i in 0..1000 {
@@ -575,7 +586,7 @@ fn a_thousand_notifications_in_a_row_keep_both_limits() {
 #[test]
 fn a_hundred_thousand_strings_of_actions_in_one_call_are_answered() {
     let bus = PrivateBus::start();
-    let (_program, client, _dir) = service(&bus, "strings", LONG, 1, false);
+    let (_program, client, _dir) = service(&bus, "strings", LONG, 1, false, None);
     let actions: Vec<String> = (0..100_000).map(|i| format!("k{i}")).collect();
     let start = Instant::now();
     let id = notify(&client, "wide", 0, "wide", "", &actions, HashMap::new(), -1);
@@ -588,63 +599,89 @@ fn a_hundred_thousand_strings_of_actions_in_one_call_are_answered() {
 
 #[test]
 fn a_reload_keeps_the_shown_and_the_kept_ones_and_a_held_one_goes_on() {
-    let bus = PrivateBus::start();
-    let options = "{time = 3s, critical_time = 0ms, history = 100, rule = decide}";
-    let (_program, client, dir) = service(&bus, "reload", options, 1, true);
-    let held = notify(&client, "r", 0, "held", "", &[], HashMap::new(), -1);
-    control(&client, "Hold", &(held,)).expect("Hold is answered");
-    control(&client, "Dnd", &(true,)).expect("Dnd is answered");
-    notify(&client, "r", 0, "kept", "", &[], HashMap::new(), -1);
-    let before = describe(&client);
-    assert!(before.contains(" kept | ") && before.contains(" held | "), "{before}");
-    fs::write(dir.join("main.kl"), program(options, 2, true)).expect("the edit is written");
-    wait_within("the reload runs the second edition", || head_value(&describe(&client), "edition=") == "2");
-    let after = describe(&client);
-    assert_eq!(shown_ids(&after), vec![held], "the held one is still on the screen: {after}");
-    assert_eq!(head_value(&after, "dnd="), "true", "do not disturb survives the reload: {after}");
-    assert_eq!(ids_titled(&after, "kept"), vec![ids_titled(&before, "kept")[0]], "the kept one survives: {after}");
-    // Its held time was given back: with what was left (3 s), it ends after the reload.
-    wait_within("the held one ends with the time that was left", || shown_ids(&describe(&client)).is_empty());
-    assert_eq!(ids_titled(&describe(&client), "held"), vec![held], "an ended one stays in the history");
+    for backend in common::BACKENDS {
+        let bus = PrivateBus::start();
+        let options = "{time = 3s, critical_time = 0ms, history = 100, rule = decide}";
+        let (_program, client, dir) = service(&bus, "reload", options, 1, true, Some(backend));
+        let held = notify(&client, "r", 0, "held", "", &[], HashMap::new(), -1);
+        control(&client, "Hold", &(held,)).expect("Hold is answered");
+        control(&client, "Dnd", &(true,)).expect("Dnd is answered");
+        notify(&client, "r", 0, "kept", "", &[], HashMap::new(), -1);
+        let before = describe(&client);
+        assert!(before.contains(" kept | ") && before.contains(" held | "), "{before}");
+        fs::write(dir.join("main.kl"), program(options, 2, true)).expect("the edit is written");
+        wait_within("the reload runs the second edition", || head_value(&describe(&client), "edition=") == "2");
+        let after = describe(&client);
+        assert_eq!(shown_ids(&after), vec![held], "the held one is still on the screen: {after}");
+        assert_eq!(head_value(&after, "dnd="), "true", "do not disturb survives the reload: {after}");
+        assert_eq!(ids_titled(&after, "kept"), vec![ids_titled(&before, "kept")[0]], "the kept one survives: {after}");
+        // Its held time was given back: with what was left (3 s), it ends after the reload.
+        wait_within("the held one ends with the time that was left", || shown_ids(&describe(&client)).is_empty());
+        assert_eq!(ids_titled(&describe(&client), "held"), vec![held], "an ended one stays in the history");
+    }
 }
 
 #[test]
 fn a_reload_keeps_a_shown_notification_with_a_picture() {
-    let bus = PrivateBus::start();
-    let options = "{time = 3s, critical_time = 0ms, history = 100, rule = decide}";
-    let (_program, client, dir) = service(&bus, "reload_picture", options, 1, true);
-    // A critical notification with a picture is shown: its picture is pixels, a `Bytes` in the record.
-    let mut hints = HashMap::new();
-    hints.insert("image-data", image_data(4, 4, vec![5u8; 64]));
-    hints.insert("urgency", Value::from(2u8));
-    let id = notify(&client, "r", 0, "pictured", "", &[], hints, -1);
-    let before = describe(&client);
-    assert_eq!(shown_ids(&before), vec![id], "{before}");
-    let bytes = picture_bytes(&before, id);
-    assert!(bytes.is_some_and(|n| n > 0), "the picture is kept before the reload: {before}");
-    fs::write(dir.join("main.kl"), program(options, 2, true)).expect("the edit is written");
-    wait_within("the reload runs the second edition", || head_value(&describe(&client), "edition=") == "2");
-    let after = describe(&client);
-    assert_eq!(shown_ids(&after), vec![id], "the shown picture survives the reload: {after}");
-    assert_eq!(ids_titled(&after, "pictured"), vec![id], "{after}");
-    assert_eq!(picture_bytes(&after, id), bytes, "the picture has the same length after the reload: {after}");
+    for backend in common::BACKENDS {
+        let bus = PrivateBus::start();
+        let options = "{time = 3s, critical_time = 0ms, history = 100, rule = decide}";
+        let (_program, client, dir) = service(&bus, "reload_picture", options, 1, true, Some(backend));
+        // A critical notification with a picture is shown: its picture is pixels, a `Bytes` in the record.
+        let mut hints = HashMap::new();
+        hints.insert("image-data", image_data(4, 4, vec![5u8; 64]));
+        hints.insert("urgency", Value::from(2u8));
+        let id = notify(&client, "r", 0, "pictured", "", &[], hints, -1);
+        let before = describe(&client);
+        assert_eq!(shown_ids(&before), vec![id], "{before}");
+        let bytes = picture_bytes(&before, id);
+        assert!(bytes.is_some_and(|n| n > 0), "the picture is kept before the reload: {before}");
+        fs::write(dir.join("main.kl"), program(options, 2, true)).expect("the edit is written");
+        wait_within("the reload runs the second edition", || head_value(&describe(&client), "edition=") == "2");
+        let after = describe(&client);
+        assert_eq!(shown_ids(&after), vec![id], "the shown picture survives the reload: {after}");
+        assert_eq!(ids_titled(&after, "pictured"), vec![id], "{after}");
+        assert_eq!(picture_bytes(&after, id), bytes, "the picture has the same length after the reload: {after}");
+    }
 }
 
 #[test]
 fn a_reload_with_a_smaller_history_trims_the_history() {
+    for backend in common::BACKENDS {
+        let bus = PrivateBus::start();
+        let (_program, client, dir) = service(&bus, "trim", LONG, 1, true, Some(backend));
+        control(&client, "Dnd", &(true,)).expect("Dnd is answered");
+        let first = notify(&client, "t", 0, "one", "", &[], HashMap::new(), -1);
+        let second = notify(&client, "t", 0, "two", "", &[], HashMap::new(), -1);
+        let third = notify(&client, "t", 0, "three", "", &[], HashMap::new(), -1);
+        assert!(shown_ids(&describe(&client)).is_empty(), "do not disturb keeps them off the screen");
+        let smaller = "{time = 60s, critical_time = 0ms, history = 2, rule = decide}";
+        fs::write(dir.join("main.kl"), program(smaller, 2, true)).expect("the edit is written");
+        wait_within("the reload runs the second edition", || head_value(&describe(&client), "edition=") == "2");
+        let text = describe(&client);
+        assert_eq!(text.lines().count(), 3, "the head and the two newest: {text}");
+        assert!(ids_titled(&text, "one").is_empty(), "the oldest one is trimmed (id {first}): {text}");
+        assert_eq!(ids_titled(&text, "two"), vec![second], "{text}");
+        assert_eq!(ids_titled(&text, "three"), vec![third], "{text}");
+    }
+}
+
+/// (c): a notification with an action is shown before the change, and its action is pressed after it: the sender gets the key
+/// back, and the notification leaves (ADR 0110, #277, part C2).
+#[test]
+fn a_notification_shown_before_the_change_has_its_action_pressed_after_it() {
     let bus = PrivateBus::start();
-    let (_program, client, dir) = service(&bus, "trim", LONG, 1, true);
-    control(&client, "Dnd", &(true,)).expect("Dnd is answered");
-    let first = notify(&client, "t", 0, "one", "", &[], HashMap::new(), -1);
-    let second = notify(&client, "t", 0, "two", "", &[], HashMap::new(), -1);
-    let third = notify(&client, "t", 0, "three", "", &[], HashMap::new(), -1);
-    assert!(shown_ids(&describe(&client)).is_empty(), "do not disturb keeps them off the screen");
-    let smaller = "{time = 60s, critical_time = 0ms, history = 2, rule = decide}";
-    fs::write(dir.join("main.kl"), program(smaller, 2, true)).expect("the edit is written");
-    wait_within("the reload runs the second edition", || head_value(&describe(&client), "edition=") == "2");
+    let dir = scratch("action_change");
+    let live = common::live::Live::start_on_bus(&dir, &program(LONG, 1, true), Some("ask"), &bus.address);
+    let client = bus_client(&bus.address);
+    wait_within("the service answers its control", || control(&client, "Describe", &()).is_ok());
+    let mut sent = notify_send(&bus, &["-w", "-A", "go=Go", "act", "body"]);
+    let id = id_of(&client, "act");
+    live.change_now();
+    control(&client, "Invoke", &(id, "go")).expect("Invoke is answered");
+    let (status, out) = finish(&mut sent, LIMIT).expect("notify-send ends after the action");
+    assert!(status.success(), "notify-send exits with {status}");
+    assert_eq!(out.trim(), "go", "the action key comes back to the sender");
     let text = describe(&client);
-    assert_eq!(text.lines().count(), 3, "the head and the two newest: {text}");
-    assert!(ids_titled(&text, "one").is_empty(), "the oldest one is trimmed (id {first}): {text}");
-    assert_eq!(ids_titled(&text, "two"), vec![second], "{text}");
-    assert_eq!(ids_titled(&text, "three"), vec![third], "{text}");
+    assert!(ids_titled(&text, "act").is_empty(), "an invoked notification is closed: {text}");
 }

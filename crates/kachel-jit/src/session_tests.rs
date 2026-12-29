@@ -45,7 +45,7 @@ end
 ";
 
 /// Compiles `source` (a `main.kl` of the program) without running it.
-fn compile(name: &str, source: &str) -> Program {
+pub(crate) fn compile(name: &str, source: &str) -> Program {
     let dir = std::env::temp_dir().join(format!("kachel-jit-session-{}-{name}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("a scratch directory");
     let path = dir.join("main.kl");
@@ -60,7 +60,7 @@ fn compile(name: &str, source: &str) -> Program {
     lower(&analysis)
 }
 
-fn index(program: &Program, name: &str) -> FnId {
+pub(crate) fn index(program: &Program, name: &str) -> FnId {
     program
         .functions
         .iter()
@@ -164,7 +164,7 @@ fn an_initializer_that_panics_gives_the_same_panic() {
 // runs them on both backends. Components with signals are the component tests at the end of this file.
 
 use kachel_ir::{BinOp, Builtin, Expr, ExprKind, Function, NodeId, Stmt, StrPart, Ty};
-use std::rc::Rc;
+use std::sync::Arc;
 
 fn sig_span() -> Span {
     span_of("", 0..0)
@@ -230,7 +230,7 @@ fn sig_thunk(name: &str, ret: Ty, body: Expr) -> Function {
 /// `fn make(s: signal): signal` that makes `derived x = <lambda func>` over `s` and gives its handle.
 fn sig_make_derived(name: &str, func: usize, ret: Ty) -> Function {
     let thunk = sig_expr(Ty::Fn(Vec::new(), Box::new(ret)), ExprKind::Lambda { func, captures: vec![0] });
-    let make = ExprKind::NewDerived { thunk: Box::new(thunk), name: Rc::from(name) };
+    let make = ExprKind::NewDerived { thunk: Box::new(thunk), name: Arc::from(name) };
     let body = sig_block(
         vec![Stmt::Let { slot: 1, value: sig_expr(Ty::Signal, make) }],
         Some(sig_local(1, Ty::Signal)),
@@ -241,8 +241,12 @@ fn sig_make_derived(name: &str, func: usize, ret: Ty) -> Function {
 
 /// `fn make(start: t): signal` that makes `state x = start` and gives its handle.
 fn sig_make_state(name: &str, ty: Ty, label: &str) -> Function {
-    let make =
-        ExprKind::NewState { value: Box::new(sig_local(0, ty.clone())), name: Rc::from(label), schema: None, ty: None };
+    let make = ExprKind::NewState {
+        value: Box::new(sig_local(0, ty.clone())),
+        name: Arc::from(label),
+        schema: None,
+        ty: None,
+    };
     let body = sig_block(
         vec![Stmt::Let { slot: 1, value: sig_expr(Ty::Signal, make) }],
         Some(sig_local(1, Ty::Signal)),
@@ -253,7 +257,7 @@ fn sig_make_state(name: &str, ty: Ty, label: &str) -> Function {
 
 /// `fn write(s: signal, v: t)`: a write of the state, outside any computation.
 fn sig_write(name: &str, ty: Ty, label: &str) -> Function {
-    let write = Stmt::WriteState { slot: 0, value: sig_local(1, ty.clone()), name: Rc::from(label), span: sig_span() };
+    let write = Stmt::WriteState { slot: 0, value: sig_local(1, ty.clone()), name: Arc::from(label), span: sig_span() };
     sig_function(
         name,
         vec![Ty::Signal, ty],
@@ -275,11 +279,11 @@ fn sig_read(name: &str, ty: Ty) -> Function {
 /// in a computation, E0510). Its entries are the functions a session calls.
 fn signal_program() -> Program {
     let twice = || sig_binary(BinOp::Mul, sig_signal(0, Ty::Int), sig_int(2));
-    let bad_write = Stmt::WriteState { slot: 0, value: sig_int(1), name: Rc::from("count"), span: sig_span() };
+    let bad_write = Stmt::WriteState { slot: 0, value: sig_int(1), name: Arc::from("count"), span: sig_span() };
     let bad_text_write = Stmt::WriteState {
         slot: 0,
-        value: sig_expr(Ty::Str, ExprKind::Str(vec![StrPart::Text(Rc::from("written"))])),
-        name: Rc::from("text"),
+        value: sig_expr(Ty::Str, ExprKind::Str(vec![StrPart::Text(Arc::from("written"))])),
+        name: Arc::from("text"),
         span: sig_span(),
     };
     let functions = vec![
@@ -520,7 +524,7 @@ fn component_named<'p>(program: &'p Program, name: &str) -> &'p kachel_ir::Compo
 }
 
 /// The values of named signals, as text: each value as `show` gives it (a `Debug` of an object would show its address).
-fn named_text(named: &[(std::rc::Rc<str>, Owned)]) -> String {
+fn named_text(named: &[(std::sync::Arc<str>, Owned)]) -> String {
     let items: Vec<String> = named
         .iter()
         .map(|(name, value)| format!("{name}={}", value_ops::show(value.info().ty(), value.words())))

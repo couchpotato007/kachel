@@ -98,3 +98,9 @@ step:i_tree2 . surfaces.bar-HEADLESS-1.root.state.wheels = "0px,60px "
 step:j_wheel . scrolled = null
 step:j_tree . surfaces.bar-HEADLESS-1.root.state.wheels = "0px,60px -20px,0px "
 step:j_tree #wheels props.text = "wheels 0px,60px -20px,0px "
+
+# Band K: the offset follows the chosen box (#286): 0 px, then 30 px, then 60 px; `sk_4` is at 210 px (180 + 90 - 60).
+step:k_tree1 #sk scroll.offset = 0
+step:k_tree2 #sk scroll.offset = 30
+step:k_tree3 #sk scroll.offset = 60
+step:k_tree3 #sk_4 painted.y = 210

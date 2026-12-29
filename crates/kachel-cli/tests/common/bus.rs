@@ -12,6 +12,8 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
+use super::WithBackend;
+
 /// The directories of the buses of this process: each test has one of its own.
 static NEXT_BUS: AtomicUsize = AtomicUsize::new(0);
 
@@ -120,9 +122,35 @@ pub fn run_streaming(dir: &Path, bus: &str, args: &[&str]) -> (Running, mpsc::Re
 
 /// As `run_streaming`, with the system bus at `system` too: a program that names `dbus.System` reaches that bus.
 pub fn run_streaming_on(dir: &Path, bus: &str, system: &str, args: &[&str]) -> (Running, mpsc::Receiver<String>) {
+    spawn_streaming(dir, bus, system, None, args)
+}
+
+/// As `run_streaming_on`, in the mode `mode` of `BACKENDS` (`with_backend`): the flag, or for `change` the variable that
+/// changes the shell at turn 2.
+pub fn run_streaming_mode(
+    dir: &Path,
+    bus: &str,
+    system: &str,
+    mode: &str,
+    args: &[&str],
+) -> (Running, mpsc::Receiver<String>) {
+    spawn_streaming(dir, bus, system, Some(mode), args)
+}
+
+fn spawn_streaming(
+    dir: &Path,
+    bus: &str,
+    system: &str,
+    mode: Option<&str>,
+    args: &[&str],
+) -> (Running, mpsc::Receiver<String>) {
     let errors = fs::File::create(dir.join("stderr.txt")).expect("the stderr file is made");
-    let mut child = super::kachel()
-        .args(["run", "--real", "dbus"])
+    let mut command = super::kachel();
+    command.args(["run", "--real", "dbus"]);
+    if let Some(mode) = mode {
+        command.with_backend(mode);
+    }
+    let mut child = command
         .args(args)
         .arg("main.kl")
         .env("DBUS_SESSION_BUS_ADDRESS", bus)

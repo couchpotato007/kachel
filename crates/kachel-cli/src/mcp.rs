@@ -241,7 +241,7 @@ fn clipboard_props() -> Json {
 
 fn fake_log_props() -> Json {
     json!({
-        "service": prop("string", "The service of the fake, such as `niri`."),
+        "service": prop("string", "The service of the fake: `niri`, `fs`, `dbus`, `audio`, `brightness` or `clipboard`."),
         "match": prop("string", "Only the entries whose JSON line contains this text (case-sensitive); all when absent."),
     })
 }
@@ -332,6 +332,12 @@ const TOOLS: &[Tool] = &[
         required: &["text"],
     },
     Tool {
+        method: "clipboard.history",
+        description: "The history of `kachel/clipboard` in the run: `recording` is false when the program does not use the package or no `--fake clipboard=FILE` answers; `total` is the bytes in all; `entries` are newest first, with `id`, `kind` (`text` or `picture`), `size` in bytes, `text`, and `width` and `height` in pixels.",
+        properties: no_props,
+        required: &[],
+    },
+    Tool {
         method: "window",
         description: "Does to a `Window` what the compositor does: asks it to close, or resizes it. `asked` is false for a window that is closing already. `resize` works headless only (E0042).",
         properties: window_props,
@@ -363,13 +369,25 @@ const TOOLS: &[Tool] = &[
     },
     Tool {
         method: "reload.status",
-        description: "The reload status: the generation, whether changes wait, whether the last reload was ok, its diagnostics and its timing.",
+        description: "The reload status: the generation, whether changes wait, whether the last reload was ok, its diagnostics and its timing (`ms`, from the start of the reload to the first frame of the new program). `change` is the state of the change to compiled code, as `backend` gives it, and `compiled` the instances that change compiled (null while it runs, and before the first reload).",
+        properties: no_props,
+        required: &[],
+    },
+    Tool {
+        method: "backend",
+        description: "The engine the code runs on (`running`: `interpreter` or `jit`) and the state of the change to compiled code (`change`: `none`, `compiling`, `done`, `refused` or `failed`). `instances` is the number the change compiled, and `reason` the diagnostic of a refused or failed change, or null.",
+        properties: no_props,
+        required: &[],
+    },
+    Tool {
+        method: "backend.change",
+        description: "Asks for the change to compiled code now, when the shell starts on the interpreter and waits for the ask (`KACHEL_CHANGE_AT=ask`). Answers the state as it is at once, as `backend` does; without `ask` nothing happens.",
         properties: no_props,
         required: &[],
     },
     Tool {
         method: "fake.log",
-        description: "The actions that the fake of `service` recorded so far, or with `match` those containing its text. E0010 when the run has no fake of that service.",
+        description: "The actions that the fake of `service` (`niri`, `fs`, `dbus`, `audio`, `brightness` or `clipboard`) recorded so far, or with `match` those containing its text. E0010 when the run has no fake of that service.",
         properties: fake_log_props,
         required: &["service"],
     },

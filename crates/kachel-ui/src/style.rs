@@ -689,7 +689,7 @@ mod effective_tests {
     use super::*;
     use kachel_ir::{Owned, Ty};
     use kachel_rt::typeinfo::type_info;
-    use std::rc::Rc;
+    use std::sync::Arc;
 
     /// A `Length` value of `px` pixels.
     fn length(px: f32) -> Owned {
@@ -722,7 +722,7 @@ mod effective_tests {
     fn a_hover_block_gives_the_bar_only_while_hovered() {
         const RED: [u8; 4] = [0xff, 0, 0, 0xff];
         const BLUE: [u8; 4] = [0, 0, 0xff, 0xff];
-        let props: Vec<(Rc<str>, Owned)> = vec![
+        let props: Vec<(Arc<str>, Owned)> = vec![
             ("bar_width".into(), length(4.0)),
             ("bar_color".into(), Owned::new(vec![u64::from(u32::from_le_bytes(RED))], type_info(&Ty::Color))),
             ("hover".into(), bar_block(8.0, BLUE)),
@@ -739,7 +739,7 @@ mod effective_tests {
     /// `hover = {padding = 6px}` over `padding = 4px`: idle gives 4, hovered gives 6.
     #[test]
     fn a_hover_block_lays_its_fields_over_the_props_while_hovered() {
-        let props: Vec<(Rc<str>, Owned)> =
+        let props: Vec<(Arc<str>, Owned)> =
             vec![("padding".into(), length(4.0)), ("hover".into(), block(&[("padding", 6.0)]))];
         assert_eq!(
             padding_of(&effective_props(&Look::of(&props, &Default::default()), state(false, false))),
@@ -751,7 +751,7 @@ mod effective_tests {
     /// With both blocks setting `padding` (6 and 8), hovered and pressed gives 8: `pressed` wins over `hover`.
     #[test]
     fn a_pressed_block_wins_over_a_hover_block() {
-        let props: Vec<(Rc<str>, Owned)> = vec![
+        let props: Vec<(Arc<str>, Owned)> = vec![
             ("padding".into(), length(4.0)),
             ("hover".into(), block(&[("padding", 6.0)])),
             ("pressed".into(), block(&[("padding", 8.0)])),
@@ -764,7 +764,7 @@ mod effective_tests {
     /// exiting).
     #[test]
     fn focused_wins_over_hover_and_pressed_over_focused() {
-        let props: Vec<(Rc<str>, Owned)> = vec![
+        let props: Vec<(Arc<str>, Owned)> = vec![
             ("hover".into(), block(&[("padding", 6.0)])),
             ("focused".into(), block(&[("padding", 7.0)])),
             ("pressed".into(), block(&[("padding", 8.0)])),
@@ -781,7 +781,7 @@ mod effective_tests {
     /// A field the node does not have is pushed; a node without an active block borrows its props.
     #[test]
     fn a_field_the_node_lacks_is_added_and_no_block_means_no_copy() {
-        let props: Vec<(Rc<str>, Owned)> = vec![("hover".into(), block(&[("gap", 3.0)]))];
+        let props: Vec<(Arc<str>, Owned)> = vec![("hover".into(), block(&[("gap", 3.0)]))];
         let look = Look::of(&props, &Default::default());
         let laid = effective_props(&look, state(true, false));
         assert_eq!(opt_length(&laid, "gap"), Some(3.0));
@@ -810,7 +810,7 @@ mod effective_tests {
     /// `starting` (order: hover, pressed, starting, exiting).
     #[test]
     fn lifecycle_blocks_apply_in_their_states() {
-        let props: Vec<(Rc<str>, Owned)> = vec![
+        let props: Vec<(Arc<str>, Owned)> = vec![
             ("opacity".into(), float(1.0)),
             ("hover".into(), float_block(&[("opacity", 0.8)])),
             ("starting".into(), float_block(&[("opacity", 0.0)])),

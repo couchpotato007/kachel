@@ -1,6 +1,7 @@
 # Tools
 
-The developer tools: `kachel render`, `kachel dump`, `kachel query`, `kachel bench` and hot reload.
+The developer tools: `kachel render`, `kachel dump`, `kachel query`, `kachel bench` and hot reload. `kachel call` runs a
+function that a running shell offers, and `kachel inspect` (the guide `inspector`) talks to it: `kachel doc guide calls`.
 
 ## Rendering (`kachel render`)
 
@@ -29,6 +30,20 @@ W0018 on stderr once per name. A file in `fonts/` that is not a font is `warning
 fonts") is found only on the machine that runs `check`: the same program on another machine may give W0018 for it. A
 font file that changes is a reload when the program uses `font`, and `--no-reload` turns it off (`styles.md` "Fonts").
 
+## Backends (`kachel run --backend`)
+
+Without `--backend`, a shell starts on the interpreter, so its first frame does not wait for the compiler. Another thread
+compiles the program, and the running shell changes to the compiled code between two handlers; no state is lost (ADR 0110). A
+program without a surface runs on the JIT from the start. `--backend=interp` and `--backend=jit` keep one backend from the
+first frame on: use them for measurements. A shell that cannot change stays on the interpreter and warns (W0011, W0025, E0026).
+
+A reload of a default shell takes the same way: its new generation starts on the interpreter and changes to compiled code in
+place. A reload that keeps a state with a closure goes on the JIT from the start, as the interpreter cannot take such a state over
+(ADR 0110, "Reloads (#282)"). `--backend=jit` and `--backend=interp` reload as before.
+
+`kachel inspect backend` shows which backend runs and how far the change is. `KACHEL_CHANGE_AT` holds the moment in a test:
+`turn:N` changes at turn N of the event loop, `ask` when `kachel inspect backend change` asks, `never` not at all.
+
 ## Hot reload
 
 A shell reloads when its project changes (SPEC 10.6, ADR 0034). From its first surface on, `kachel run` watches the
@@ -52,17 +67,20 @@ running look stays (ADR 0079).
   the running version and go to stderr.
 - Package state (ADR 0090) is kept by its package path (`theme`, `main` for the root package), its name and its
   type, by the same rules; a `derived` value is computed again from the kept state.
-- The JIT keeps its compiled code across reloads: a reload compiles only the functions whose keys are new or changed
-  (`reload.status` `"compiled"`).
+- The JIT keeps its compiled code across reloads: a reload compiles only the functions whose keys are new or changed.
+  A default shell's reload compiles in the background after it starts on the interpreter, and `reload.status` `"compiled"`
+  gives the count once that change is applied.
 - The fake clock and the fake niri (`--fake`) go on across a reload: the virtual time and the scripted events continue.
 - The fake files (`--fake fs=DIR`) go on across a reload too: a write before the reload is read after it.
 - The connection to the D-Bus bus (`kachel/dbus`) goes on across a reload, and a call of the old program is never answered
   to the new one. A fake D-Bus (`--fake dbus=FILE`) goes on too, with its log; see `kachel doc guide dbus`. A run without a flag
   connects to the bus by itself; `--real dbus` gives the bus to a headless run, `render` and `test`.
 - The pictures that are read or failed are kept across a reload; a picture being read is read again.
-- `kachel inspect ... reload.status` gives `{"generation", "pending", "ok", "diagnostics", "ms", "compiled"}`: `ms` is
-  the time of the last reload (from the debounce to the start of the new `main`), `compiled` the instances it compiled
-  on the JIT (`null` on the interpreter); both are `null` before the first reload. `--no-reload` turns the reload off.
+- `kachel inspect ... reload.status` gives `{"generation", "pending", "ok", "diagnostics", "ms", "compiled", "change"}`: `ms` is
+  the time of the last reload, from the start of the reload to the first frame of the new program (`null` until then, and for a
+  shell without a bar it ends at the start of `main`); `change` is the state of the change to compiled code, as `backend` gives it;
+  `compiled` the instances the last compile made (`null` while a compile runs and before the first reload). `--no-reload` turns the
+  reload off.
 
 ## The fake D-Bus: calls of other programs (`--fake dbus=FILE`)
 

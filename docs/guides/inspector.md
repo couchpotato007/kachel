@@ -64,8 +64,9 @@ of `examples/bar`: its `cmd` starts the shell, its `steps` file runs one request
   dismisses it when no handler took the key; its reply gets `dismissed` with the one name. A panel with `on_dismiss` is
   dismissed the same way by a press outside it and by an unhandled `Escape` (#125). The inspector does not simulate a loss
   of keyboard focus: that comes from the compositor on Wayland only.
-- Panels are surfaces too (ADR 0073): `panel-N` with `kind` `panel`, `parent`, `output`, `position`, `keyboard` and
-  `exclusive_zone` in the tree. A `click` on a panel's button or a `key` reaches it like any surface.
+- Panels are surfaces too (ADR 0073): `panel-N` with `kind` `panel`, `parent`, `output`, `position`, `keyboard`,
+  `exclusive_zone` and `click_through` in the tree. A `click` on a panel's button or a `key` reaches it like any surface; a
+  `click_through` panel takes no click, hover, wheel or drag: a `click` at a point of it reaches nothing (ADR 0114).
 - Windows are surfaces too (ADR 0099): `window-N` with `kind` `window`, `parent`, `output`, `title`, `app_id` and `min_size` in the
   tree. `window surface=NAME action=close` asks it to close, as the compositor does: its `on_close` runs, and the answer is
   `{"asked": true}`, or `false` for a window that is leaving already. Look at `tree` to see whether it closed.
@@ -95,10 +96,27 @@ of `examples/bar`: its `cmd` starts the shell, its `steps` file runs one request
   and `next`: pass `next` as `since` next time to get only the new entries.
 - `reload`: checks the project now and installs the new generation when it has no errors, without waiting for the file
   watcher's debounce. The answer is `reload.status` after the reload; its
-  `ms` and `compiled` are null, as they are measured when the new generation has started: ask `reload.status` for them. With `--no-reload` the shell refuses it.
+  `ms` is null until the new generation has drawn its first frame, and `compiled` is as the reload left it: ask `reload.status` for them. With `--no-reload` the shell refuses it.
   The socket stays open across a reload: a request sent meanwhile is answered by the new generation, and a parked `wait`
   goes on there.
+- `backend`: the engine the code runs on (`running`: `interpreter` or `jit`) and the state of the change to compiled code
+  (`change`: `none`, `compiling`, `done`, `refused` or `failed`). `instances` is the number the change compiled, and `reason`
+  is the diagnostic of a change that was refused (W0025) or failed (W0011 for a refused construct, E0026 for a panic of the
+  compile), or null. A shell that starts on the interpreter
+  changes by itself (ADR 0110); with `KACHEL_CHANGE_AT=ask` it changes only when `backend.change` asks for it.
+- `backend.change`: asks for the change now. The loop changes at the start of its next iteration, and the answer is the
+  state as it is at once: the next request sees the result. Without `ask` there is nothing to change, and nothing happens.
+  On the command line the method is `kachel inspect backend change`.
 
+- `call target=T name=N args=[...]`: runs a function that the program offered with `calls.offer` (the guide `calls`,
+  ADR 0111). Each argument is a string as typed in a shell, read as the parameter's type, or a JSON value of that type. The
+  function runs as a handler does on a click: its state writes are applied and its events processed when the answer is
+  sent. The answer is `{"result": VALUE}`, null for `()`; a `Result` answers its `Ok` value. Errors: E0046 (no such target
+  or function), E0047 (the number or the type of the arguments), E0048 (the function answered `Err`), and a panic of the
+  function as a panic error with its code, after which the shell goes on. `call.list` answers `{"pid", "shell", "functions"}`:
+  the program's absolute path and each offer's target, name, parameters (`name`, null when unnamed, and `type`) and result.
+- A request for `call` is not run when its caller has closed the connection, so a key pressed while the shell was frozen
+  does not act later. A caller that half-closes its writing side counts as gone (decided, ADR 0111): the request is not run.
 - A request waits for a running handler. An answer shows one state: the nodes, props and state of the same moment.
 - `frames` in `tree` counts the frames presented.
 
@@ -197,8 +215,8 @@ On a refused click (E0034), call `find` again and retry with the revision it rep
 `kachel mcp` serves the inspector to an MCP client over stdio. Each inspector method is a tool of the same name, with the
 same arguments; a `.` in a method's name is a `_` in its tool name: `state_get`, `clock_advance`, `reload_status`,
 `fake_log`. The tools are `tree`, `find`, `state_get`, `state_set`, `screenshot`, `click`, `pointer`, `window`,
-`scroll`, `key`, `type`, `clipboard_get`, `clipboard_set`, `clock_advance`, `wait`, `logs`, `reload`, `reload_status`
-and `fake_log`. A `screenshot` comes back as a PNG image.
+`scroll`, `key`, `type`, `clipboard_get`, `clipboard_set`, `clock_advance`, `wait`, `logs`, `reload`, `reload_status`,
+`fake_log`. A `screenshot` comes back as a PNG image.
 
 Two modes:
 

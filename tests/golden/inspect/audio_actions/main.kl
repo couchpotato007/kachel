@@ -1,0 +1,153 @@
+-- kachel/audio sets (#288, ADR 0113): each button runs one action of the package on the fake PipeWire in `audio.json`, and
+-- its label shows the result (`ok` or the error) and the volume it reads right after. The lists below show the state after
+-- each click. The fake log keeps the accepted actions, in order.
+import "kachel/shell"
+import "kachel/audio"
+import "std/array"
+import "std/option"
+
+fn result_text(r: Result[(), string]): string
+  match r
+    Ok(_) => "ok"
+    Err(reason) => reason
+  end
+end
+
+-- The volume of an output or a stream as it is read now; -1.0 when there is no such id.
+fn volume_of(id: int): float
+  match array.find(audio.outputs(), fn(d) d.id == id end)
+    Some(d) => d.volume
+    None => match array.find(audio.streams(), fn(s) s.id == id end)
+      Some(s) => s.volume
+      None => -1.0
+    end
+  end
+end
+
+fn joined(xs: [string]): string
+  array.fold(xs, "", fn(acc, x) if acc == "" then x else "{acc} | {x}" end end)
+end
+
+fn live(muted: bool): string
+  if muted then "muted" else "live" end
+end
+
+fn defaulted(default: bool): string
+  if default then "default" else "-" end
+end
+
+fn device_text(d: audio.Device): string
+  "{d.title} {d.id} vol {d.volume} {live(d.muted)} {defaulted(d.default)}"
+end
+
+fn stream_text(s: audio.Stream): string
+  "{s.id} {s.app} vol {s.volume} {live(s.muted)}"
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 660px}, Panel {})
+end
+
+component Panel()
+  state louder = "-"
+  state loud = "-"
+  state muted = "-"
+  state chosen = "-"
+  state stream_volume = "-"
+  state gone = "-"
+  state stream_default = "-"
+  state nan = "-"
+  Column { align = Stretch, gap = 0px,
+    -- Two steps in one handler: the second reads the volume that the first set (0.4 -> 0.45 -> 0.5).
+    Row { height = 60px,
+      Box {
+        id = "louder", width = 300px, height = 40px, padding = 8px, paint = [Fill(#334155ff)],
+        on_click = fn()
+          let first = result_text(audio.set_volume(40, volume_of(40) + 0.05))
+          let second = result_text(audio.set_volume(40, volume_of(40) + 0.05))
+          louder = "{first} {second} {volume_of(40)}"
+        end,
+        Text { id = "louder_label", text = "louder {louder}" },
+      },
+    },
+    -- A volume of 2.0 is limited to 1.5, and the answer is ok.
+    Row { height = 60px,
+      Box {
+        id = "loud", width = 300px, height = 40px, padding = 8px, paint = [Fill(#334155ff)],
+        on_click = fn()
+          loud = "{result_text(audio.set_volume(41, 2.0))} {volume_of(41)}"
+        end,
+        Text { id = "loud_label", text = "loud {loud}" },
+      },
+    },
+    -- A mute keeps the volume of the output (0.5).
+    Row { height = 60px,
+      Box {
+        id = "mute", width = 300px, height = 40px, padding = 8px, paint = [Fill(#334155ff)],
+        on_click = fn()
+          muted = "{result_text(audio.set_muted(40, true))} {volume_of(40)}"
+        end,
+        Text { id = "mute_label", text = "mute {muted}" },
+      },
+    },
+    -- The new default output: HDMI takes the flag from Speakers.
+    Row { height = 60px,
+      Box {
+        id = "choose", width = 300px, height = 40px, padding = 8px, paint = [Fill(#334155ff)],
+        on_click = fn()
+          chosen = result_text(audio.set_default(41))
+        end,
+        Text { id = "choose_label", text = "choose {chosen}" },
+      },
+    },
+    -- The volume of the stream of Firefox.
+    Row { height = 60px,
+      Box {
+        id = "stream_volume", width = 300px, height = 40px, padding = 8px, paint = [Fill(#334155ff)],
+        on_click = fn()
+          stream_volume = "{result_text(audio.set_volume(70, 0.3))} {volume_of(70)}"
+        end,
+        Text { id = "stream_volume_label", text = "stream {stream_volume}" },
+      },
+    },
+    -- An id that is gone: the error text, and nothing is logged.
+    Row { height = 60px,
+      Box {
+        id = "gone", width = 300px, height = 40px, padding = 8px, paint = [Fill(#334155ff)],
+        on_click = fn()
+          gone = result_text(audio.set_volume(99, 0.5))
+        end,
+        Text { id = "gone_label", text = "gone {gone}" },
+      },
+    },
+    -- A stream cannot be the default device: the error text.
+    Row { height = 60px,
+      Box {
+        id = "stream_default", width = 300px, height = 40px, padding = 8px, paint = [Fill(#334155ff)],
+        on_click = fn()
+          stream_default = result_text(audio.set_default(70))
+        end,
+        Text { id = "stream_default_label", text = "stream default {stream_default}" },
+      },
+    },
+    -- A volume that is not a number: the error text, and nothing changes.
+    Row { height = 60px,
+      Box {
+        id = "nan", width = 300px, height = 40px, padding = 8px, paint = [Fill(#334155ff)],
+        on_click = fn()
+          nan = result_text(audio.set_volume(40, 0.0 / 0.0))
+        end,
+        Text { id = "nan_label", text = "nan {nan}" },
+      },
+    },
+    Row { height = 60px,
+      Text { id = "outputs", text = joined(array.map(audio.outputs(), device_text)) },
+    },
+    Row { height = 60px,
+      Text { id = "streams", text = joined(array.map(audio.streams(), stream_text)) },
+    },
+    Row { height = 60px,
+      Text { id = "output", text = match audio.output() Some(d) => "default {d.title}" None => "no default" end },
+    },
+  }
+end

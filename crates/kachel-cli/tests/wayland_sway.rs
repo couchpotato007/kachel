@@ -18,7 +18,7 @@ use common::wayland::{
     find_node, names_in, pixel, read_ppm, surfaces, try_inspect, try_surfaces, wait_for, Process, VirtualPointer,
     KACHEL,
 };
-use common::{flag, lavapipe_icd, BACKENDS};
+use common::{lavapipe_icd, WithBackend, BACKENDS};
 use serde_json::Value as Json;
 
 /// The size of the first output (`SWAY_CONFIG`).
@@ -299,7 +299,7 @@ fn spawn_kachel_in(
     let mut command = Command::new(KACHEL);
     command
         .arg("run")
-        .arg(flag(backend))
+        .with_backend(backend)
         .arg("--inspect-socket")
         .arg(base.join("inspect.sock"))
         .arg(shell)
@@ -1937,7 +1937,7 @@ fn spawn_debug_kachel(sway: &Sway, base: &Path, backend: &str, shell: &Path) -> 
     let mut command = Command::new(KACHEL);
     command
         .arg("run")
-        .arg(flag(backend))
+        .with_backend(backend)
         .arg("--inspect-socket")
         .arg(base.join("inspect.sock"))
         .arg(shell)

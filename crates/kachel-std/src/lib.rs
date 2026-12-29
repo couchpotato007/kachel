@@ -16,6 +16,7 @@ pub enum Native {
     Map(MapOp),
     Json(JsonOp),
     Re(ReOp),
+    Fuzzy(FuzzyOp),
     Time(TimeOp),
     Proc(ProcOp),
     Fs(FsOp),
@@ -24,6 +25,11 @@ pub enum Native {
     Dbus(DbusOp),
     Icons(IconsOp),
     Cover(CoverOp),
+    Calls(CallsOp),
+    Apps(AppsOp),
+    Audio(AudioOp),
+    Brightness(BrightnessOp),
+    Clipboard(ClipboardOp),
 }
 
 impl Native {
@@ -108,6 +114,14 @@ pub enum CoverOp {
     Load,
 }
 
+/// The operations of `kachel/calls` (ADR 0111, #283). `offer` is checked by the checker: its function's types are
+/// recorded, and the call is lowered to the offer with an adapter that decodes the arguments and encodes the answer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum CallsOp {
+    /// `offer(target, name, f)`: the function `f` is offered under `name` at `target`, to be called from outside.
+    Offer,
+}
+
 /// The operations of `kachel/dbus` (ADR 0102, #262, #263). `call_raw` is an action that calls a method and answers later as
 /// a handler; `bytes_len` reads the length of a `Bytes` value. The sources are `property_raw` and `names_raw`, and
 /// `on_signal_raw` is an action whose handler gets each signal that matches.
@@ -167,6 +181,61 @@ pub enum IconsOp {
     Png,
     /// `broken_raw(reason): Bytes`: a broken picture with the reason of the program (ADR 0106, #268); the reason is cut.
     Broken,
+}
+
+/// The operations of `kachel/apps` (ADR 0112, #285). `List` is a source (the list of the programs, empty until the first
+/// reading); `Plan` is a function (the argv or the D-Bus call of a start, or the error); `Report` is an action that writes
+/// its text to the program log (the error of a D-Bus call).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum AppsOp {
+    /// `list_raw(): [(...)]`: the programs that are shown, one tuple each (see `kachel/apps`).
+    List,
+    /// `plan_raw(id, action, terminal): (int, string, [string])`: kind 0 an error (the text), 1 an argv (the list), 2 a
+    /// D-Bus call (the object path, and the id and the action in the list).
+    Plan,
+    /// `report_raw(text)`: writes the text to the program log as a D-Bus warning (W0021).
+    Report,
+}
+
+/// The operations of `kachel/audio` (ADR 0113, #287, #288). `Listing` is a source: the listing of the devices and streams, empty and
+/// not connected while PipeWire is away. `Set` is an action of the package's setters: it is a function that returns the error
+/// text, or `""` when the set was sent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum AudioOp {
+    /// `listing_raw(): (bool, [...], [...])`: whether PipeWire answers, the devices and the streams, one tuple each.
+    Listing,
+    /// `set_raw(what, id, value): string`: what to set (0 a volume, 1 a mute with 1.0 or 0.0, 2 the default with 0.0), the id
+    /// and the value; the result is `""` or the error.
+    Set,
+}
+
+/// The operations of `kachel/brightness` (ADR 0114, #291). `Listing` is a source: the displays, sorted, with their value and
+/// maximum. `Begin` and `Done` are the two halves of a set: a set asks for a level and ends when its answer comes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum BrightnessOp {
+    /// `listing_raw(): [(string, float, int)]`: the displays, as name, value and maximum level.
+    Listing,
+    /// `begin_raw(name, value): (int, string, int)`: tag 0 refused with the text, 1 ask logind for the level, 2 done already (the fake).
+    Begin,
+    /// `done_raw(name)`: an answer of logind for `name`, whatever it was; the last one reads the displays again.
+    Done,
+}
+
+/// The operations of `kachel/clipboard` (ADR 0115, #292). `Entries` is a source: the history, newest first, as tuples of id, kind
+/// (0 text, 1 picture), size, text, width, height, whether a preview is there, and the preview. `Put`, `Remove`, `Clear` and
+/// `SetLimits` are actions: each is an error inside a binding (E0510).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ClipboardOp {
+    /// `entries_raw(): [(int, int, int, string, int, int, bool, Bytes)]`: the entries, newest first.
+    Entries,
+    /// `put_raw(id)`: an action that puts the entry on the clipboard, and moves it to the top.
+    Put,
+    /// `remove_raw(id)`: an action that deletes the entry from the history.
+    Remove,
+    /// `clear_raw()`: an action that deletes every entry from the history.
+    Clear,
+    /// `set_limits_raw(entries, total, entry)`: an action that sets the limits and trims the history at once.
+    SetLimits,
 }
 
 /// The operations of `std/fs` (ADR 0093). The Kachel functions of the package give them their public types.
@@ -248,6 +317,14 @@ pub enum ReOp {
     Replace,
     /// `split(r: Regex, s: string): [string]`
     Split,
+}
+
+/// The operations of `std/fuzzy` (#284, ADR 0112). `rank` is the matching and ranking of `search`, which is Kachel code.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum FuzzyOp {
+    /// `rank(query: string, texts: [[string]]): [(int, int, [[int]])]`: the entries that match, as (index, score,
+    /// positions per text), best score first.
+    Rank,
 }
 
 /// The operations of `std/json` (M2 ticket #22). `decode` is never run as a function: the checker records the
@@ -448,6 +525,9 @@ pub const PRELUDE_PATH: &str = "std/prelude";
 /// The import path of `kachel/palette` (M6-09, ADR 0076): the palette as `Color` constants.
 pub const PALETTE_PATH: &str = "kachel/palette";
 
+/// The import path of `kachel/calls` (ADR 0111, #283): the functions of the shell that other programs call.
+pub const CALLS_PATH: &str = "kachel/calls";
+
 /// The standard packages. The prelude is loaded with every program (see `kachel-sema`).
 pub const PACKAGES: &[StdPackage] = &[
     StdPackage { path: PRELUDE_PATH, files: &[("prelude.kl", include_str!("../std/prelude/prelude.kl"))] },
@@ -460,6 +540,7 @@ pub const PACKAGES: &[StdPackage] = &[
     StdPackage { path: "std/result", files: &[("result.kl", include_str!("../std/result/result.kl"))] },
     StdPackage { path: "std/json", files: &[("json.kl", include_str!("../std/json/json.kl"))] },
     StdPackage { path: "std/re", files: &[("re.kl", include_str!("../std/re/re.kl"))] },
+    StdPackage { path: "std/fuzzy", files: &[("fuzzy.kl", include_str!("../std/fuzzy/fuzzy.kl"))] },
     StdPackage { path: "std/time", files: &[("time.kl", include_str!("../std/time/time.kl"))] },
     StdPackage { path: "std/proc", files: &[("proc.kl", include_str!("../std/proc/proc.kl"))] },
     StdPackage { path: "std/fs", files: &[("fs.kl", include_str!("../std/fs/fs.kl"))] },
@@ -468,6 +549,16 @@ pub const PACKAGES: &[StdPackage] = &[
     StdPackage { path: "kachel/shell", files: &[("shell.kl", include_str!("../kachel/shell/shell.kl"))] },
     StdPackage { path: "kachel/dbus", files: &[("dbus.kl", include_str!("../kachel/dbus/dbus.kl"))] },
     StdPackage { path: "kachel/icons", files: &[("icons.kl", include_str!("../kachel/icons/icons.kl"))] },
+    StdPackage { path: "kachel/apps", files: &[("apps.kl", include_str!("../kachel/apps/apps.kl"))] },
+    StdPackage { path: "kachel/audio", files: &[("audio.kl", include_str!("../kachel/audio/audio.kl"))] },
+    StdPackage {
+        path: "kachel/clipboard",
+        files: &[("clipboard.kl", include_str!("../kachel/clipboard/clipboard.kl"))],
+    },
+    StdPackage {
+        path: "kachel/brightness",
+        files: &[("brightness.kl", include_str!("../kachel/brightness/brightness.kl"))],
+    },
     StdPackage {
         path: "kachel/notifications",
         files: &[("notifications.kl", include_str!("../kachel/notifications/notifications.kl"))],
@@ -482,6 +573,7 @@ pub const PACKAGES: &[StdPackage] = &[
     StdPackage { path: "kachel/media", files: &[("media.kl", include_str!("../kachel/media/media.kl"))] },
     StdPackage { path: "kachel/markup", files: &[("markup.kl", include_str!("../kachel/markup/markup.kl"))] },
     StdPackage { path: PALETTE_PATH, files: &[("palette.kl", include_str!("../kachel/palette/palette.kl"))] },
+    StdPackage { path: CALLS_PATH, files: &[("calls.kl", include_str!("../kachel/calls/calls.kl"))] },
 ];
 
 /// The intrinsics of all standard packages.
@@ -565,6 +657,118 @@ pub const INTRINSICS: &[Intrinsic] = &[
         native: Native::Icons(IconsOp::Broken),
         public: false,
         doc: "The value of a broken picture with the reason `reason`, which is shown as failed (W0017).",
+    },
+    Intrinsic {
+        package: "kachel/apps",
+        name: "list_raw",
+        signature: "fn() -> [(string, string, string, string, [string], [string], string, bool, string, [(string, string, string)])]",
+        native: Native::Apps(AppsOp::List),
+        public: false,
+        doc: "The source of `list`: the programs that are shown, sorted by lowercase name then id, as tuples of the id, name, generic name, comment, keywords, categories, icon, terminal flag, WM class, and the actions (id, name, icon). Empty until the first reading.",
+    },
+    Intrinsic {
+        package: "kachel/apps",
+        name: "plan_raw",
+        signature: "fn(string, string, [string]) -> (int, string, [string])",
+        native: Native::Apps(AppsOp::Plan),
+        public: false,
+        doc: "The plan of a start of the listed program `id` (or its action, `\"\"` for none) with the terminal argv `terminal`: kind 0 an error, 1 the argv, 2 a D-Bus call with the object path and the list `[id, action]`.",
+    },
+    Intrinsic {
+        package: "kachel/audio",
+        name: "listing_raw",
+        signature: "fn() -> (bool, [(int, string, string, bool, float, bool, bool)], [(int, string, string, string, string, float, bool, bool, bool)])",
+        native: Native::Audio(AudioOp::Listing),
+        public: false,
+        doc: "The source of `connected`, `outputs`, `microphones`, `output`, `microphone` and `streams`: whether PipeWire answers, the devices (id, name, title, input flag, volume, muted, default) by title then id, and the streams (id, app, title, binary, icon, volume, muted, recording, listens) by id. Empty and false while PipeWire is away.",
+    },
+    Intrinsic {
+        package: "kachel/audio",
+        name: "set_raw",
+        signature: "fn(int, int, float) -> string",
+        native: Native::Audio(AudioOp::Set),
+        public: false,
+        doc: "Sends one set to PipeWire: `what` 0 a volume, 1 a mute (`value` 1.0 or 0.0), 2 the default (`value` 0.0); `id` is the device or stream. The result is `\"\"` or the error text; the package checks the action context.",
+    },
+    Intrinsic {
+        package: "kachel/clipboard",
+        name: "entries_raw",
+        signature: "fn() -> [(int, int, int, string, int, int, bool, Bytes)]",
+        native: Native::Clipboard(ClipboardOp::Entries),
+        public: false,
+        doc: "The source of `entries`: the history, newest first, as id, kind (0 text, 1 picture), size, text, width, height, whether a preview is there, and the preview (empty when there is none). Empty when the run does not record.",
+    },
+    Intrinsic {
+        package: "kachel/clipboard",
+        name: "put_raw",
+        signature: "fn(int) -> ()",
+        native: Native::Clipboard(ClipboardOp::Put),
+        public: false,
+        doc: "The action of `put`: puts the entry `id` on the clipboard and moves it to the top. An unknown id does nothing. Not allowed in a binding or `derived` value (E0510).",
+    },
+    Intrinsic {
+        package: "kachel/clipboard",
+        name: "remove_raw",
+        signature: "fn(int) -> ()",
+        native: Native::Clipboard(ClipboardOp::Remove),
+        public: false,
+        doc: "The action of `remove`: deletes the entry `id` from the history, not from the clipboard. An unknown id does nothing. Not allowed in a binding or `derived` value (E0510).",
+    },
+    Intrinsic {
+        package: "kachel/clipboard",
+        name: "clear_raw",
+        signature: "fn() -> ()",
+        native: Native::Clipboard(ClipboardOp::Clear),
+        public: false,
+        doc: "The action of `clear`: deletes every entry from the history, not from the clipboard. Not allowed in a binding or `derived` value (E0510).",
+    },
+    Intrinsic {
+        package: "kachel/clipboard",
+        name: "set_limits_raw",
+        signature: "fn(int, int, int) -> ()",
+        native: Native::Clipboard(ClipboardOp::SetLimits),
+        public: false,
+        doc: "The action of `set_limits`: the limits of entries, of the bytes in all, and of one entry; a negative number counts as zero. The history is trimmed at once. Not allowed in a binding or `derived` value (E0510).",
+    },
+    Intrinsic {
+        package: "kachel/brightness",
+        name: "listing_raw",
+        signature: "fn() -> [(string, float, int)]",
+        native: Native::Brightness(BrightnessOp::Listing),
+        public: false,
+        doc: "The source of `displays` and `display`: the displays of the backlight, as name, value and maximum level, sorted (firmware, platform, raw, any other; then by name). Empty without a backlight.",
+    },
+    Intrinsic {
+        package: "kachel/brightness",
+        name: "begin_raw",
+        signature: "fn(string, float) -> (int, string, int)",
+        native: Native::Brightness(BrightnessOp::Begin),
+        public: false,
+        doc: "The start of `set`: tag 0 is refused with the text, 1 asks logind for the level (the third value), 2 is done already (the fake). Not allowed in a binding or `derived` value (E0510).",
+    },
+    Intrinsic {
+        package: "kachel/brightness",
+        name: "done_raw",
+        signature: "fn(string) -> ()",
+        native: Native::Brightness(BrightnessOp::Done),
+        public: false,
+        doc: "The end of one answered set of the display `name`: the last one reads the displays again.",
+    },
+    Intrinsic {
+        package: "kachel/apps",
+        name: "report_raw",
+        signature: "fn(string) -> ()",
+        native: Native::Apps(AppsOp::Report),
+        public: false,
+        doc: "An action: writes the text to the program log as a D-Bus warning (W0021), the error of a D-Bus start.",
+    },
+    Intrinsic {
+        package: "kachel/calls",
+        name: "offer",
+        signature: "fn(string, string, a) -> ()",
+        native: Native::Calls(CallsOp::Offer),
+        public: true,
+        doc: "An action: offers the function `f` under `name` at `target`, so that other programs can call it through the inspector. Its parameters are string, int, float or bool; its result is (), one of those four, or `Result[r, string]`. Not allowed in a binding or `derived` value (E0510).",
     },
     Intrinsic {
         package: "kachel/dbus",
@@ -1005,6 +1209,14 @@ pub const INTRINSICS: &[Intrinsic] = &[
         native: Native::Re(ReOp::Split),
         public: true,
         doc: "The parts of `s` between the matches.",
+    },
+    Intrinsic {
+        package: "std/fuzzy",
+        name: "rank",
+        signature: "fn(string, [[string]]) -> [(int, int, [[int]])]",
+        native: Native::Fuzzy(FuzzyOp::Rank),
+        public: false,
+        doc: "The entries of `texts` that match `query`, as (index, score, positions per text), best first; used by `search`.",
     },
     Intrinsic {
         package: "std/math",

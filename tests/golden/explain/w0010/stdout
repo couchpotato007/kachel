@@ -7,6 +7,10 @@ not changed. The project root of a shell run is watched the same way: when the r
 it, and a change to the program is not seen until the shell is restarted. The sources `fs.watch` and `fs.list` (ADR 0093)
 give the warning for a directory that they follow: they keep the value they have.
 
+`kachel/apps` (ADR 0112) gives W0010 too. When its thread cannot start, no program is read and the list stays empty. When the
+directories of the programs cannot be watched, the warning names the cause; the list is read once and then stays as it was
+read, so a new program needs a restart.
+
 Wrong: a subdirectory of the project cannot be read by the user who runs `kachel run`.
 
     chmod 000 src/old

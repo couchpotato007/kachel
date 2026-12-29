@@ -8,12 +8,14 @@ use std::fs;
 use std::hash::{Hash, Hasher};
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::os::unix::io::AsRawFd;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
 
 use kachel_diag::report_to_json;
+use kachel_ir::clipboard::hide::{Hide, CONCEALED};
 use kachel_ir::{Panic, Runtime};
 use kachel_render::{DrawList, Frame, RenderError};
 use serde_json::{json, Map, Value as Json};
@@ -35,6 +37,7 @@ const METHOD_NOT_FOUND: i64 = -32601;
 const INVALID_PARAMS: i64 = -32602;
 /// The code of an error the shell reports with a diagnostic in `data` (the state errors, a panic, E0014).
 const APP_ERROR: i64 = -32000;
+const INTERNAL_ERROR: i64 = -32603;
 /// The `timeout` of `wait` when it has none, in ms (#122).
 const WAIT_DEFAULT_MS: i64 = 5_000;
 /// The frames of `record` when it has no `frames`, and the range it takes (ADR 0085).
@@ -77,6 +80,8 @@ struct Criteria<'c> {
     kind: Option<&'c str>,
     text: Option<&'c str>,
     id: Option<&'c str>,
+    /// What is hidden while the real clipboard is recorded: a node whose text is hidden never matches (ADR 0115, point 8).
+    hide: Option<&'c Hide>,
 }
 
 impl Criteria<'_> {
@@ -85,7 +90,9 @@ impl Criteria<'_> {
         let (kind, _) = kind_of(node);
         let id = node_id(node);
         let text = node_text(node, facts);
-        let matches = self.kind.is_none_or(|wanted| wanted == kind)
+        let hidden = text.as_deref().is_some_and(|t| self.hide.is_some_and(|hide| hide.hides(t)));
+        let matches = !hidden
+            && self.kind.is_none_or(|wanted| wanted == kind)
             && self.text.is_none_or(|part| text.as_deref().is_some_and(|t| t.contains(part)))
             && self.id.is_none_or(|wanted| id.as_deref() == Some(wanted));
         if matches {
@@ -315,6 +322,82 @@ pub(crate) struct RpcError {
     pub(crate) data: Option<Json>,
 }
 
+/// The keys whose string values Kachel fills from fixed words (a node's kind, a layout name, a colour): they are not
+/// compared (ADR 0115, point 8). A program's own names, under `state` and `derived`, are compared, at any depth.
+const FIXED_KEYS: &[&str] = &[
+    "code",
+    "color",
+    "bar_color",
+    "cursor_color",
+    "placeholder_color",
+    "selection_color",
+    "direction",
+    "font",
+    "font_fallback",
+    "font_weight",
+    "fit",
+    "items",
+    "justify",
+    "keyboard",
+    "kind",
+    "layout",
+    "mode",
+    "method",
+    "button",
+    "place",
+    "state",
+    "translate",
+    "type",
+    "jsonrpc",
+];
+
+/// Replaces, in an answer, each text that `hide` hides by `<clipboard content>`. `named` is set below the program's own names
+/// (its state and derived values): there no key is fixed, and the keys are compared too, as those of a map are the program's.
+/// Elsewhere the keys are Kachel's own field names and stay: a copied text with the word `children` must not break the tree.
+pub(crate) fn conceal(hide: &Hide, value: Json, named: bool) -> Json {
+    match value {
+        Json::String(text) if hide.hides(&text) => Json::String(CONCEALED.to_string()),
+        Json::Array(items) => Json::Array(items.into_iter().map(|item| conceal(hide, item, named)).collect()),
+        Json::Object(map) => Json::Object(
+            map.into_iter()
+                .map(|(key, item)| {
+                    let fixed = !named && FIXED_KEYS.contains(&key.as_str());
+                    if fixed && item.is_string() {
+                        return (key, item);
+                    }
+                    let shown_key = if named && hide.hides(&key) { CONCEALED.to_string() } else { key.clone() };
+                    let below = named || matches!(key.as_str(), "state" | "derived");
+                    (shown_key, conceal(hide, item, below))
+                })
+                .collect(),
+        ),
+        other => other,
+    }
+}
+
+/// An error with its message and its data hidden the same way (ADR 0115, point 8).
+fn conceal_error(hide: &Hide, error: RpcError) -> RpcError {
+    let message = if hide.hides(&error.message) { CONCEALED.to_string() } else { error.message };
+    RpcError { code: error.code, message, data: error.data.map(|data| conceal(hide, data, false)) }
+}
+
+/// Whether the scene of a surface shows content of the real clipboard: a text that `hide` hides, or an image whose
+/// `pixels` key is the key of a preview of an entry (ADR 0115, point 8).
+fn shows_entry(hide: &Hide, keys: &[String], scene: &Json) -> bool {
+    conceal(hide, scene.clone(), false) != *scene || has_image_key(scene, keys)
+}
+
+fn has_image_key(value: &Json, keys: &[String]) -> bool {
+    match value {
+        Json::Object(map) => map.iter().any(|(key, item)| {
+            (key == "pixels" && item.as_str().is_some_and(|wanted| keys.iter().any(|k| k == wanted)))
+                || has_image_key(item, keys)
+        }),
+        Json::Array(items) => items.iter().any(|item| has_image_key(item, keys)),
+        _ => false,
+    }
+}
+
 fn invalid(message: impl Into<String>) -> RpcError {
     RpcError { code: INVALID_PARAMS, message: message.into(), data: None }
 }
@@ -322,6 +405,98 @@ fn invalid(message: impl Into<String>) -> RpcError {
 /// An error that carries a diagnostic code (E0006, E0007, E0008, E0010, E0014).
 fn diagnostic(code: &str, message: String) -> RpcError {
     RpcError { code: APP_ERROR, data: Some(json!({"code": code, "message": message})), message }
+}
+
+/// The text of a `call` argument as its parameter type `ty` takes it (ADR 0111): a string is typed text (`int` takes an
+/// optional sign and digits, `float` a fraction and an exponent, `bool` `true` or `false`), or a JSON value of the type
+/// itself. None when it does not fit the type, or the int is out of range.
+fn argument(arg: &Json, ty: &str) -> Option<Json> {
+    match (arg, ty) {
+        (Json::String(text), "string") => Some(Json::String(text.clone())),
+        (Json::String(text), "int") => text.parse::<i64>().ok().filter(|_| is_int_text(text)).map(|n| json!(n)),
+        (Json::String(text), "float") => {
+            if is_float_text(text) {
+                // Only a finite float: a text out of range (`1e999`) parses to infinity, which JSON cannot carry (E0047).
+                text.parse::<f64>().ok().filter(|f| f.is_finite()).map(|f| json!(f))
+            } else {
+                None
+            }
+        }
+        (Json::String(text), "bool") => match text.as_str() {
+            "true" => Some(json!(true)),
+            "false" => Some(json!(false)),
+            _ => None,
+        },
+        (Json::Number(n), "int") => n.as_i64().map(|n| json!(n)),
+        (Json::Number(n), "float") => n.as_f64().map(|f| json!(f)),
+        (Json::Bool(b), "bool") => Some(json!(b)),
+        _ => None,
+    }
+}
+
+/// An optional sign and one or more digits.
+fn is_int_text(text: &str) -> bool {
+    let digits = text.strip_prefix(['+', '-']).unwrap_or(text);
+    !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())
+}
+
+/// An optional sign, digits, an optional fraction and an optional exponent: no `inf` and no `nan`.
+fn is_float_text(text: &str) -> bool {
+    let rest = text.strip_prefix(['+', '-']).unwrap_or(text);
+    let (mantissa, exponent) = match rest.find(['e', 'E']) {
+        Some(at) => (&rest[..at], Some(&rest[at + 1..])),
+        None => (rest, None),
+    };
+    let (whole, fraction) = match mantissa.split_once('.') {
+        Some((whole, fraction)) => (whole, Some(fraction)),
+        None => (mantissa, None),
+    };
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    digits(whole) && fraction.is_none_or(digits) && exponent.is_none_or(is_int_text)
+}
+
+/// The signature of a function of `call`, as the checker prints it: `fn(string, int) -> int`, `()` for no result.
+fn signature_of(params: &[String], result: &str) -> String {
+    format!("fn({}) -> {result}", params.join(", "))
+}
+
+/// The items of a list, separated by commas, or `none` for an empty one.
+fn list(items: &[&str]) -> String {
+    if items.is_empty() {
+        return String::from("none");
+    }
+    items.iter().map(|item| format!("`{item}`")).collect::<Vec<_>>().join(", ")
+}
+
+/// The items of `items` without repeats, in their order.
+fn dedup<'x>(items: &[&'x str]) -> Vec<&'x str> {
+    let mut out: Vec<&str> = Vec::new();
+    for &item in items {
+        if !out.contains(&item) {
+            out.push(item);
+        }
+    }
+    out
+}
+
+/// Whether the caller of a `call` has closed its connection (ADR 0111): the request is not run then, as nobody reads its
+/// answer. The check does not block: it looks at the stream once, and the data it might find stays in the stream.
+fn caller_gone(stream: &UnixStream, line: &str) -> bool {
+    let is_call = serde_json::from_str::<Json>(line).ok().and_then(|request| request.get("method").cloned());
+    if is_call.as_ref().and_then(Json::as_str) != Some("call") {
+        return false;
+    }
+    peer_closed(stream)
+}
+
+/// Whether the peer of `stream` has shut its end: an end of file is seen by a peek that does not block and takes no data.
+fn peer_closed(stream: &UnixStream) -> bool {
+    let mut byte = [0u8; 1];
+    // SAFETY: the buffer holds one byte, and the descriptor is the stream's own, open while `stream` lives. MSG_PEEK leaves
+    // the data in the socket and MSG_DONTWAIT does not block.
+    let seen =
+        unsafe { libc::recv(stream.as_raw_fd(), byte.as_mut_ptr().cast(), 1, libc::MSG_PEEK | libc::MSG_DONTWAIT) };
+    seen == 0
 }
 
 /// The `timeout` of a `wait` in ms: `WAIT_DEFAULT_MS` when it is absent, never negative (#122).
@@ -437,6 +612,7 @@ fn surface_kind(map: &mut Map<String, Json>, surface: &Shown, all: &[Shown]) {
             if let Some(panel) = &surface.desc.panel {
                 map.insert("keyboard".into(), json!(keyboard_name(panel.keyboard)));
                 map.insert("exclusive_zone".into(), json!(panel.exclusive_zone));
+                map.insert("click_through".into(), json!(panel.click_through));
             }
         }
         SurfaceKind::Window { parent, .. } => {
@@ -822,6 +998,9 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         };
         let mut requests = requests.into_iter();
         for Request { stream, line } in requests.by_ref() {
+            if caller_gone(&stream, &line) {
+                continue;
+            }
             match self.begin(&line) {
                 Begun::Answer(answer) => self.answer_on(stream, &answer),
                 Begun::Park { id, timeout } => {
@@ -945,7 +1124,21 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         Err(RpcError { code: APP_ERROR, message, data: Some(data) })
     }
 
+    /// Every method's answer and error go through the hiding of the real clipboard (ADR 0115, point 8). The answer of `call`
+    /// is not changed: the program gave it out itself. Its errors are hidden.
     pub(crate) fn call(&mut self, method: &str, params: &Json) -> Result<Json, RpcError> {
+        let answer = self.answer(method, params);
+        let Some((hide, _)) = self.tree.runtime().clipboard_guard() else {
+            return answer;
+        };
+        match answer {
+            Ok(json) if method == "call" => Ok(json),
+            Ok(json) => Ok(conceal(&hide, json, false)),
+            Err(error) => Err(conceal_error(&hide, error)),
+        }
+    }
+
+    fn answer(&mut self, method: &str, params: &Json) -> Result<Json, RpcError> {
         match method {
             "tree" => self.tree_of(params),
             "state.get" => self.state_get(params),
@@ -957,6 +1150,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             "type" => self.type_text(params),
             "clipboard.get" => self.clipboard_get(),
             "clipboard.set" => self.clipboard_set(params),
+            "clipboard.history" => Ok(self.tree.runtime().clipboard_history()),
             "pointer" => self.pointer(params),
             "scroll" => self.scroll(params),
             "window" => self.window(params),
@@ -967,8 +1161,106 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             "logs" => self.logs(params),
             "reload" => self.reload_now(),
             "reload.status" => Ok(self.reload_status()),
+            "backend" => Ok(self.engine.backend_json()),
+            "backend.change" => Ok(self.engine.request_change()),
+            "call.list" => Ok(self.call_list()),
+            "call" => self.call_offer(params),
             _ => Err(RpcError { code: METHOD_NOT_FOUND, message: format!("no method `{method}`"), data: None }),
         }
+    }
+
+    /// `call.list`: the functions the run offers with `calls.offer` (ADR 0111), in the order of the offers: each with its
+    /// target, name, parameters (name and type; the name is null when the function has none) and result type. `shell` is the
+    /// absolute path of the program given to `kachel run`.
+    fn call_list(&mut self) -> Json {
+        let offers = self.tree.runtime().offers();
+        let functions: Vec<Json> = offers
+            .iter()
+            .map(|offer| {
+                let params: Vec<Json> = offer
+                    .params
+                    .iter()
+                    .enumerate()
+                    .map(|(i, ty)| json!({"name": offer.names.get(i), "type": ty}))
+                    .collect();
+                json!({"target": offer.target, "name": offer.name, "params": params, "result": offer.result})
+            })
+            .collect();
+        json!({"pid": std::process::id(), "shell": self.program, "functions": functions})
+    }
+
+    /// `call {target, name, args}` (ADR 0111): runs the function that `calls.offer` offered under `name` at `target`, as a
+    /// handler: its state writes are applied and its events processed when the answer is sent, as after a click. Each of
+    /// `args` is a string as typed in a shell (parsed as the parameter's type) or a JSON value of that type. The answer is
+    /// `{"result": VALUE}`, null for `()`; `Ok(v)` answers v and `Err(text)` is an error with E0048.
+    fn call_offer(&mut self, params: &Json) -> Result<Json, RpcError> {
+        let target = str_param(params, "target")?;
+        let name = str_param(params, "name")?;
+        let offers = self.tree.runtime().offers();
+        let Some(index) = offers.iter().position(|offer| offer.target == target && offer.name == name) else {
+            let targets: Vec<&str> = offers.iter().map(|offer| offer.target.as_str()).collect();
+            let message = if targets.contains(&target) {
+                let names: Vec<&str> =
+                    offers.iter().filter(|offer| offer.target == target).map(|offer| offer.name.as_str()).collect();
+                format!("no function `{name}` at target `{target}`; its functions are {}", list(&names))
+            } else {
+                format!("no target `{target}`; the targets are {}", list(&dedup(&targets)))
+            };
+            return Err(diagnostic("E0046", message));
+        };
+        let offer = &offers[index];
+        let signature = signature_of(&offer.params, &offer.result);
+        let given: Vec<Json> = match params.get("args") {
+            None => Vec::new(),
+            Some(args) => args.as_array().cloned().ok_or_else(|| invalid("`args` must be an array"))?,
+        };
+        if given.len() != offer.params.len() {
+            let message = format!(
+                "`{target}.{name}` takes {} argument{}, {} given; its signature is {signature}",
+                offer.params.len(),
+                if offer.params.len() == 1 { "" } else { "s" },
+                given.len()
+            );
+            return Err(diagnostic("E0047", message));
+        }
+        let mut values = Vec::with_capacity(given.len());
+        for (i, (arg, ty)) in given.iter().zip(&offer.params).enumerate() {
+            match argument(arg, ty) {
+                Some(value) => values.push(value),
+                None => {
+                    let message = format!(
+                        "argument {} of `{target}.{name}` is {ty}, but {arg} was given; its signature is {signature}",
+                        i + 1
+                    );
+                    return Err(diagnostic("E0047", message));
+                }
+            }
+        }
+        // One parameter is its value alone, more are the array of them, none is not decoded (the adapter takes no text).
+        let text = match values.len() {
+            0 => String::from("null"),
+            1 => values[0].to_string(),
+            _ => Json::Array(values).to_string(),
+        };
+        let answer = match self.tree.runtime().run_offer(index, &text) {
+            Some(Ok(answer)) => answer,
+            Some(Err(panic)) => return Err(panic_error(&panic)),
+            None => unreachable!("the offer was found above"),
+        };
+        // The adapter answers JSON; a text that is not JSON is a fault of the program, not a reason to end the shell.
+        let value: Json = serde_json::from_str(&answer).map_err(|_| RpcError {
+            code: INTERNAL_ERROR,
+            message: format!("the adapter of `{target}.{name}` answered no JSON"),
+            data: None,
+        })?;
+        if offer.result.starts_with("Result[") {
+            if let Some(ok) = value.get("Ok") {
+                return Ok(json!({"result": ok}));
+            }
+            let text = value.get("Err").and_then(Json::as_str).unwrap_or_default();
+            return Err(diagnostic("E0048", text.to_string()));
+        }
+        Ok(json!({"result": value}))
     }
 
     /// `tree {surface?}`: the scene of each open surface, or of the one named (ADR 0031).
@@ -1020,7 +1312,8 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
                 return Err(invalid(format!("no open surface `{only}`")));
             }
         }
-        let criteria = Criteria { kind, text, id };
+        let hide = self.tree.runtime().clipboard_guard().map(|(hide, _)| hide);
+        let criteria = Criteria { kind, text, id, hide: hide.as_ref() };
         let mut matches = Vec::new();
         for surface in shown.iter().filter(|surface| only.is_none_or(|only| only == surface.name)) {
             criteria.search(&surface.root, self.facts_of(surface.bar), "0", &surface.name, &mut matches);
@@ -1041,13 +1334,23 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
                     .unwrap_or_else(|| json!([]))
             },
         );
+        // The change and the instances of the engine, as `backend` answers them (#282, point 4): after a reload, `compiled` is the
+        // number of the compile that is done, null while a compile runs. The first generation is no reload: its compile is not
+        // counted here.
+        let engine = self.engine.backend_json();
+        let compiled = if self.reload.generation > 1 && engine["change"] == "done" {
+            engine["instances"].clone()
+        } else {
+            json!(self.reload.compiled)
+        };
         json!({
             "generation": self.reload.generation,
             "pending": self.reload.pending.get(),
             "ok": self.reload.failed.is_none(),
             "diagnostics": diagnostics,
             "ms": self.reload.ms,
-            "compiled": self.reload.compiled,
+            "compiled": compiled,
+            "change": engine["change"],
         })
     }
 
@@ -1070,12 +1373,36 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         Ok(json!({}))
     }
 
+    /// E0050 (ADR 0115, point 8): a picture of a surface that shows content of the real clipboard is not made.
+    fn refuse_shown(&mut self, surface: &str) -> Result<(), RpcError> {
+        let Some((hide, keys)) = self.tree.runtime().clipboard_guard() else {
+            return Ok(());
+        };
+        let scene = self.tree_of(&json!({"surface": surface}))?;
+        if shows_entry(&hide, &keys, &scene) {
+            return Err(diagnostic("E0050", format!("`{surface}` shows content of the clipboard")));
+        }
+        Ok(())
+    }
+
+    /// E0050 for any surface that is shown, as a film strip has them all.
+    fn refuse_any_shown(&mut self) -> Result<(), RpcError> {
+        if self.tree.runtime().clipboard_guard().is_none() {
+            return Ok(());
+        }
+        for surface in self.shown(false).map_err(|error| render_error(&error))? {
+            self.refuse_shown(&surface.name)?;
+        }
+        Ok(())
+    }
+
     /// `screenshot {surface, node?}`: the frame of the surface, or the part of it that the node covers (ADR 0031).
     fn screenshot(&mut self, params: &Json) -> Result<Json, RpcError> {
         if let Some(error) = self.render_error() {
             return Err(render_error(error));
         }
         let surface = str_param(params, "surface")?.to_string();
+        self.refuse_shown(&surface)?;
         let node = match params.get("node") {
             Some(path) => Some(path.as_str().ok_or_else(|| invalid("`node` must be a string"))?.to_string()),
             None => None,
@@ -1453,6 +1780,9 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         let action = record_action(params)?;
         let for_ms = record_for(params)?;
         let png = record_png(params)?;
+        if png {
+            self.refuse_any_shown()?;
+        }
         if !self.tree.runtime().is_fake() {
             return Err(diagnostic("E0036", "`record` needs a fake clock: run with `--fake time=FILE`".into()));
         }
@@ -1473,12 +1803,18 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         let time = self.tree.runtime().now_ms() - start;
         let after = self.sample(time)?;
         samples.push(after);
+        if png {
+            self.refuse_any_shown()?;
+        }
         let mut on_step = |shell: &mut Self| -> Result<(), RpcError> {
             samples.steps += 1;
             if samples.steps % samples.every == 0 {
                 let time = shell.tree.runtime().now_ms() - start;
                 let sample = shell.sample(time)?;
                 samples.push(sample);
+                if png {
+                    shell.refuse_any_shown()?;
+                }
             }
             Ok(())
         };
@@ -1493,6 +1829,9 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         if samples.kept.last().is_none_or(|last| last.time != rest) {
             let sample = self.sample(rest)?;
             samples.push(sample);
+            if png {
+                self.refuse_any_shown()?;
+            }
         }
         let times: Vec<i64> = samples.kept.iter().map(|sample| sample.time).collect();
         let chosen = strip::choose(&times, frames);
@@ -1716,6 +2055,72 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
 }
 
 #[cfg(test)]
+mod conceal_tests {
+    use super::*;
+
+    fn hide() -> Hide {
+        Hide::new(["the secret word"])
+    }
+
+    /// A text that is part of the entry is replaced; a key of the program's is replaced as well (ADR 0115, point 8).
+    #[test]
+    fn a_hidden_text_and_a_hidden_key_of_the_program_are_replaced() {
+        let shown = conceal(&hide(), json!({"text": "secret word", "state": {"m": {"secret word": 1}}}), false);
+        assert_eq!(shown, json!({"text": CONCEALED, "state": {"m": {CONCEALED: 1}}}));
+    }
+
+    /// A copied text that has Kachel's own field names in it (JSON, code) breaks no answer and refuses no picture.
+    #[test]
+    fn the_field_names_of_an_answer_stay() {
+        let hide = Hide::new(["children bounds text"]);
+        let scene = json!({"bounds": {"x": 1}, "children": [{"text": "other"}]});
+        assert_eq!(conceal(&hide, scene.clone(), false), scene);
+        assert!(!shows_entry(&hide, &[], &scene));
+    }
+
+    /// The keys that Kachel fills from fixed words are not compared: a node's kind is not hidden by a text of the same word.
+    #[test]
+    fn a_fixed_key_keeps_its_string() {
+        let hide = Hide::new(["window"]);
+        let shown = conceal(&hide, json!({"kind": "window", "text": "window"}), false);
+        assert_eq!(shown, json!({"kind": "window", "text": CONCEALED}));
+    }
+
+    /// The program's names under `state` and `derived` are compared, at any depth, also where a fixed key would be.
+    #[test]
+    fn the_program_names_of_a_state_are_compared() {
+        let hide = Hide::new(["window"]);
+        let value = json!({"state": {"kind": "window", "x": {"kind": "window"}}});
+        let shown = conceal(&hide, value, false);
+        assert_eq!(shown, json!({"state": {"kind": CONCEALED, "x": {"kind": CONCEALED}}}));
+    }
+
+    /// An error's message and its data are hidden the same way; a code stays.
+    #[test]
+    fn an_error_is_hidden_too() {
+        let error = RpcError {
+            code: -1,
+            message: "the secret word".into(),
+            data: Some(json!({"code": "E0001", "text": "secret word"})),
+        };
+        let shown = conceal_error(&hide(), error);
+        assert_eq!(shown.message, CONCEALED);
+        assert_eq!(shown.data, Some(json!({"code": "E0001", "text": CONCEALED})));
+    }
+
+    /// A surface shows content when a text of its scene is hidden, or an image has the key of a preview.
+    #[test]
+    fn a_scene_shows_content_by_its_text_or_its_image_key() {
+        let scene = json!({"props": {"text": "secret word"}});
+        assert!(shows_entry(&hide(), &[], &scene));
+        let picture = json!({"paint": [{"Image": {"pixels": "00000000000000ab", "state": "ready"}}]});
+        assert!(shows_entry(&hide(), &["00000000000000ab".to_string()], &picture));
+        assert!(!shows_entry(&hide(), &["00000000000000cd".to_string()], &picture));
+        assert!(!shows_entry(&hide(), &[], &json!({"props": {"text": "other"}})));
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use std::sync::mpsc;
@@ -1789,5 +2194,47 @@ mod tests {
         assert_eq!(method, "type");
         assert_eq!(action, json!({"surface": "s", "text": "ab"}), "the text arrives with the action");
         assert_eq!(RECORD_ACTIONS, ["click", "key", "pointer", "scroll", "state.set", "type", "window"], "sorted");
+    }
+
+    #[test]
+    fn a_call_argument_is_its_type_as_typed_or_as_json() {
+        assert_eq!(argument(&json!("+5"), "int"), Some(json!(5)), "an int text takes a sign");
+        assert_eq!(argument(&json!("-7"), "int"), Some(json!(-7)));
+        assert_eq!(argument(&json!("5.0"), "int"), None, "a fraction is not an int");
+        assert_eq!(argument(&json!("9223372036854775808"), "int"), None, "an int out of range is an error");
+        assert_eq!(
+            argument(&json!("2.5e3"), "float"),
+            Some(json!(2500.0)),
+            "a float text takes a fraction and exponent"
+        );
+        assert_eq!(argument(&json!("5"), "float"), Some(json!(5.0)), "an int text is a float");
+        assert_eq!(argument(&json!("inf"), "float"), None, "no inf");
+        assert_eq!(argument(&json!("NaN"), "float"), None, "no nan");
+        assert_eq!(argument(&json!("true"), "bool"), Some(json!(true)));
+        assert_eq!(argument(&json!("yes"), "bool"), None);
+        assert_eq!(argument(&json!("text"), "string"), Some(json!("text")));
+        assert_eq!(argument(&json!(3), "int"), Some(json!(3)), "a JSON int is an int");
+        assert_eq!(argument(&json!(2.5), "int"), None, "a JSON float is not an int");
+        assert_eq!(argument(&json!(4), "float"), Some(json!(4.0)), "a JSON int is a float");
+        assert_eq!(argument(&json!(false), "bool"), Some(json!(false)));
+        assert_eq!(argument(&json!(1), "string"), None, "a JSON number is not a string");
+    }
+
+    #[test]
+    fn a_closed_caller_is_seen_without_blocking() {
+        let (shell_end, mut caller) = UnixStream::pair().expect("a socket pair");
+        assert!(!peer_closed(&shell_end), "a caller that is connected is not closed");
+        caller.write_all(b"{}\n").expect("the caller writes");
+        assert!(!peer_closed(&shell_end), "data waiting is not a close");
+        // The shell has read the request line (as `read_request` does): then only the end of the caller is left to see.
+        let mut line = [0u8; 3];
+        (&shell_end).read_exact(&mut line).expect("the request line is read");
+        drop(caller);
+        assert!(peer_closed(&shell_end), "a caller that has closed is seen");
+        assert!(caller_gone(&shell_end, r#"{"method":"call"}"#));
+        assert!(
+            !caller_gone(&shell_end, r#"{"method":"state.get"}"#),
+            "only a call is not run once its caller is gone"
+        );
     }
 }

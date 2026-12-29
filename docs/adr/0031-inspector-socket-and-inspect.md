@@ -118,8 +118,8 @@ pointer. Scene nodes carry `hovered` and `pressed`.
    `next`: the last `seq` answered, or `since` itself when none came (the `next` to pass next time; 0 at the start).
 4. **`reload`** runs a hot reload now, as the watcher does after its debounce, even when no file changed. The project is
    checked; on success the new generation is installed and the loop stops after the answer, so the driver runs the new
-   program. The answer is `reload.status` after the reload, with `ms` and `compiled` null, as they are measured only
-   when the new generation has started (`ok` false with the diagnostics when the reload failed, and the
+   program. The answer is `reload.status` after the reload, with `ms` null, as it is measured only when the new generation
+   has drawn its first frame (ADR 0110, "Reloads (#282)"), and `compiled` as the reload left it (`ok` false with the diagnostics when the reload failed, and the
    running version stays). A shell that does not reload (`--no-reload`) answers an invalid request.
 5. **The inspector lives across a reload.** The socket, the connections waiting in its backlog, the requests not yet
    answered and the parked waits (with the time they waited so far) go on to the new generation: the socket file is never
@@ -130,3 +130,13 @@ pointer. Scene nodes carry `hovered` and `pressed`.
 Status: proposed (decided by Claude, for review). Wherever a request takes a node path (`click`, `pointer`, `screenshot`), `#ID` names the
 one node of the surface with this `id`. No node or several nodes with the id are an error (`E0025`); a node that plays its exit does
 not count. An index path changes with every element that is added before the node, an id does not.
+
+## Addition (2026-12-28, #277, part B2, decided by Claude, for review): the engine of a shell
+
+The inspector reports the engine of the shell (ADR 0110). `backend` answers `{running, change, instances, reason}`:
+`running` is `interpreter` or `jit`, `change` is `none` (no change made or asked for), `compiling`, `done`, `refused` or
+`failed`, `instances` is the number the change compiled, and `reason` is the W0025, W0011 or E0026 diagnostic as JSON, or null.
+`backend.change` asks for the change: the loop changes at the start of its next iteration, and the answer is the state as
+it is at once. It acts only with `KACHEL_CHANGE_AT=ask`, and only while `change` is `none`. The kachel-ui side is plain
+data (`Engine`): the command that runs the shell fills the state and reads the request. `kachel inspect backend change` is
+the CLI form. The MCP server has both methods as tools.

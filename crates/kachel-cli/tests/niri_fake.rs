@@ -6,7 +6,7 @@ mod common;
 use std::fs;
 use std::path::PathBuf;
 
-use common::{flag, BACKENDS};
+use common::{WithBackend, BACKENDS, PROGRAM_BACKENDS};
 
 const PROGRAM: &str = r#"import "kachel/niri"
 import "std/time"
@@ -30,7 +30,7 @@ const FAKE: &str = r#"{
 
 #[test]
 fn a_spawn_is_recorded_by_the_fake_with_its_argv() {
-    for backend in BACKENDS {
+    for backend in PROGRAM_BACKENDS {
         let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("niri_fake_spawn_{backend}"));
         fs::create_dir_all(&dir).expect("a directory");
         fs::write(dir.join("main.kl"), "import \"kachel/niri\"\n\npub fn main()\n  niri.spawn([\"foot\"])\nend\n")
@@ -40,7 +40,9 @@ fn a_spawn_is_recorded_by_the_fake_with_its_argv() {
         // The log is appended to, so each test run starts from an empty one.
         let _ = fs::remove_file(&log);
         let output = common::kachel()
-            .args(["run", &flag(backend), "--fake", "niri=fake.json", "--fake-log", "actions.jsonl", "main.kl"])
+            .args(["run"])
+            .with_backend(backend)
+            .args(["--fake", "niri=fake.json", "--fake-log", "actions.jsonl", "main.kl"])
             .current_dir(&dir)
             .output()
             .expect("kachel runs");
@@ -52,7 +54,7 @@ fn a_spawn_is_recorded_by_the_fake_with_its_argv() {
 
 #[test]
 fn an_action_called_from_a_handler_is_recorded_by_the_fake() {
-    for backend in BACKENDS {
+    for backend in PROGRAM_BACKENDS {
         let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("niri_fake_log_{backend}"));
         fs::create_dir_all(&dir).expect("a directory");
         fs::write(dir.join("main.kl"), PROGRAM).expect("the program is written");
@@ -61,7 +63,9 @@ fn an_action_called_from_a_handler_is_recorded_by_the_fake() {
         // The log is appended to, so each test run starts from an empty one.
         let _ = fs::remove_file(&log);
         let output = common::kachel()
-            .args(["run", &flag(backend), "--fake", "niri=fake.json", "--fake-log", "actions.jsonl", "main.kl"])
+            .args(["run"])
+            .with_backend(backend)
+            .args(["--fake", "niri=fake.json", "--fake-log", "actions.jsonl", "main.kl"])
             .current_dir(&dir)
             .output()
             .expect("kachel runs");
@@ -82,7 +86,7 @@ fn a_script_entry_needs_exactly_one_of_event_plug_and_unplug() {
         ("none", r#"{"after_ms": 10}"#),
         ("two", r#"{"after_ms": 10, "event": {"WindowClosed": {"id": 1}}, "unplug": "DP-1"}"#),
     ];
-    for backend in BACKENDS {
+    for backend in PROGRAM_BACKENDS {
         for (name, entry) in entries {
             let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("niri_fake_entry_{name}_{backend}"));
             fs::create_dir_all(&dir).expect("a directory");
@@ -97,7 +101,9 @@ fn a_script_entry_needs_exactly_one_of_event_plug_and_unplug() {
             )
             .expect("the fake is written");
             let output = common::kachel()
-                .args(["run", &flag(backend), "--fake", "niri=fake.json", "main.kl"])
+                .args(["run"])
+                .with_backend(backend)
+                .args(["--fake", "niri=fake.json", "main.kl"])
                 .current_dir(&dir)
                 .output()
                 .expect("kachel runs");
@@ -155,7 +161,7 @@ end
 
 #[test]
 fn a_change_of_a_monitor_is_logged_once_per_accepted_change_and_not_when_refused() {
-    for backend in BACKENDS {
+    for backend in PROGRAM_BACKENDS {
         let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("niri_fake_change_{backend}"));
         fs::create_dir_all(&dir).expect("a directory");
         fs::write(dir.join("main.kl"), CHANGES).expect("the program is written");
@@ -164,7 +170,9 @@ fn a_change_of_a_monitor_is_logged_once_per_accepted_change_and_not_when_refused
         // The log is appended to, so each test run starts from an empty one.
         let _ = fs::remove_file(&log);
         let output = common::kachel()
-            .args(["run", &flag(backend), "--fake", "niri=fake.json", "--fake-log", "actions.jsonl", "main.kl"])
+            .args(["run"])
+            .with_backend(backend)
+            .args(["--fake", "niri=fake.json", "--fake-log", "actions.jsonl", "main.kl"])
             .current_dir(&dir)
             .output()
             .expect("kachel runs");
@@ -214,7 +222,7 @@ fn a_refused_monitor_answers_with_its_reason_and_another_monitor_still_changes()
     // are not.
     let file = MONITORS.replacen("\"workspaces\": [],", "\"refuse\": {\"DP-2\": \"no\"},\n  \"workspaces\": [],", 1);
     assert!(file.contains("\"refuse\""), "the file has the refusal");
-    for backend in BACKENDS {
+    for backend in PROGRAM_BACKENDS {
         let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("niri_fake_refused_{backend}"));
         fs::create_dir_all(&dir).expect("a directory");
         fs::write(dir.join("main.kl"), REFUSED).expect("the program is written");
@@ -223,7 +231,9 @@ fn a_refused_monitor_answers_with_its_reason_and_another_monitor_still_changes()
         // The log is appended to, so each test run starts from an empty one.
         let _ = fs::remove_file(&log);
         let output = common::kachel()
-            .args(["run", &flag(backend), "--fake", "niri=fake.json", "--fake-log", "actions.jsonl", "main.kl"])
+            .args(["run"])
+            .with_backend(backend)
+            .args(["--fake", "niri=fake.json", "--fake-log", "actions.jsonl", "main.kl"])
             .current_dir(&dir)
             .output()
             .expect("kachel runs");
@@ -264,7 +274,9 @@ fn an_activation_token_answer_outside_input_is_a_null_line_of_the_log() {
         // The log is appended to, so each test run starts from an empty one.
         let _ = fs::remove_file(&log);
         let output = common::kachel()
-            .args(["run", &flag(backend), "--fake", "niri=fake.json", "--fake-log", "actions.jsonl", "main.kl"])
+            .args(["run"])
+            .with_backend(backend)
+            .args(["--fake", "niri=fake.json", "--fake-log", "actions.jsonl", "main.kl"])
             .current_dir(&dir)
             .output()
             .expect("kachel runs");

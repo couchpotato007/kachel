@@ -53,3 +53,11 @@ After the optimisation rounds of #73 and #83 (ADR 0057) the JIT runs the array l
 loosened point 11 for M3: n-body and the array loops must not be above 6× of C `-O2`, fib not above 2× of C `-O1`
 (its `-O2` ratio is reported). The 2× goal for n-body and arrays is kept as later work (#85); the profile of ADR 0057 (spills around calls, the array header reloaded at each access)
 is its starting point. The compile, reload and memory goals are unchanged.
+
+## Amendment (#277): the default shell starts on the interpreter
+Point 1 ("no mixed execution") holds for a program run with `--backend=jit` or `--backend=interp`. Without a flag, a shell starts on
+the interpreter and changes to compiled code in place once the compile is ready (ADR 0110). A program that is no shell keeps the JIT.
+
+## Pointer (#282): reloads of the default shell
+A reload of a default shell now starts on the interpreter and changes to the JIT in place, except when a kept state reaches a
+closure (ADR 0110, "Reloads (#282)"). Its first frame comes at 114 to 135 ms in the median (the JIT-only reload before: 229 to 296 ms).

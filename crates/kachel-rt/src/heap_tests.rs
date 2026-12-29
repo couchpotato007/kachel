@@ -1,6 +1,6 @@
 //! Heap objects: reference counts, release, the live-object counter, and the owned wrapper.
 
-use crate::heap::{release, retain, str_get, str_new};
+use crate::heap::{give_up_live, release, retain, str_get, str_new, take_over_live};
 use crate::typeinfo::type_info;
 use crate::{allocations, live_objects, live_objects_total, Owned};
 use kachel_sema::Ty;
@@ -217,4 +217,22 @@ fn live_objects_total_sees_objects_of_other_threads() {
     assert!(live_objects_total() >= 3, "the worker's objects are counted globally");
     held_tx.send(()).expect("the worker waits for the signal");
     worker.join().expect("the worker finishes");
+}
+
+#[test]
+fn objects_a_thread_gives_up_are_counted_by_the_thread_that_takes_them_over() {
+    let start = live_objects();
+    let (p, given) = std::thread::spawn(|| {
+        let p = str_new("made on another thread");
+        (p, give_up_live())
+    })
+    .join()
+    .expect("the thread finishes");
+    assert_eq!(given, 1, "the thread gives up its one object");
+    assert_eq!(live_objects(), start, "the count of this thread does not see it");
+    take_over_live(given);
+    assert_eq!(live_objects(), start + 1, "the thread that takes it over counts it");
+    // SAFETY: `p` is a string object of this runtime, owned by us and released once.
+    unsafe { release(p) };
+    assert_eq!(live_objects(), start, "freeing it here takes the count away again");
 }

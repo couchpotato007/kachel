@@ -26,9 +26,11 @@ use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Instant;
 
 mod bench;
+mod call;
 mod cli;
 mod dbus_cmd;
 mod dbus_gen;
@@ -70,6 +72,7 @@ fn dispatch() -> ExitCode {
         Command::Query(args) => query_command(args),
         Command::Doc(args) => doc_command(args),
         Command::Inspect(args) => inspect::inspect_command(args),
+        Command::Call(args) => call::call_command(args),
         Command::Mcp(args) => mcp::mcp_command(args),
         Command::Lsp(_) => lsp::lsp_command(),
         Command::Dbus(args) => dbus_cmd::dbus_command(args),
@@ -284,7 +287,7 @@ fn run_command(args: RunArgs) -> ExitCode {
         let program = lower(&analysis);
         let main = program.main?;
         if backend == Backend::Both {
-            if !program.components.is_empty() {
+            if program.is_shell() {
                 return Some(run_shell_both(&run.project, &run.fake_args, &run.real, run.json));
             }
             if shell_flags {
@@ -297,21 +300,18 @@ fn run_command(args: RunArgs) -> ExitCode {
         // A shell runs until it is stopped, often by a signal: its output is written line by line, or `print` would be seen
         // late or never (#230). Any other program may print a lot: its output is buffered, and written when the program
         // waits for an event and at its end.
-        let mut out: Box<dyn Write> = if program.components.is_empty() {
-            Box::new(BufWriter::new(stdout.lock()))
-        } else {
-            Box::new(stdout.lock())
-        };
+        let mut out: Box<dyn Write> =
+            if !program.is_shell() { Box::new(BufWriter::new(stdout.lock())) } else { Box::new(stdout.lock()) };
         let end = if headless {
-            run_shell(program, &mut out, &run, Render::here(Headless::default(), &render_settings()), backend)
+            run_shell(Arc::new(program), &mut out, &run, Render::here(Headless::default(), &render_settings()), backend)
         } else if display {
             match Render::thread(render_settings(), WaylandBackend::connect) {
-                Ok(render) => run_shell(program, &mut out, &run, render, backend),
+                Ok(render) => run_shell(Arc::new(program), &mut out, &run, render, backend),
                 Err(BackendError::Display(message)) => RunEnd::Display(message),
                 Err(BackendError::Library(message)) => RunEnd::Library(message),
             }
         } else {
-            run_shell(program, &mut out, &run, Render::here(NoDisplay, &render_settings()), backend)
+            run_shell(Arc::new(program), &mut out, &run, Render::here(NoDisplay, &render_settings()), backend)
         };
         let _ = out.flush();
         Some(end)
@@ -410,12 +410,7 @@ fn default_backend(flag: Option<Backend>) -> (Backend, bool) {
 /// The warning W0011 of a run that falls back to the interpreter (ADR 0059, point 2): the construct the JIT refused, at its
 /// location. It goes to stderr, as text or as a JSON line with `--json`, so that the stdout of the program stays as it is.
 fn fallback_warning(error: kachel_jit::JitError, json: bool) {
-    let report = fallback_report(error);
-    if json {
-        kachel_ir::logged_eprintln!("{}", report_to_json(&report));
-    } else {
-        kachel_ir::logged_eprint!("{}", report_to_text(&report));
-    }
+    eprint_report(&fallback_report(error), json);
 }
 
 /// The report of a run that falls back: W0011 for the construct the JIT refused, or E0026 when the JIT panicked instead.
@@ -432,12 +427,27 @@ fn fallback_report(error: kachel_jit::JitError) -> Report {
             fixes: vec![],
         },
         kachel_jit::JitError::Panic(panic) => unexpected_jit_panic(panic),
+        kachel_jit::JitError::Cancelled => unexpected_jit_cancel(),
     };
     Report { diagnostics: vec![diagnostic], files_checked: 0 }
 }
 
 /// The E0026 diagnostic for a JIT panic where only a refusal was expected (ADR 0059): a bug in kachel. The location is
 /// the panic's.
+/// The diagnostic for a cancelled JIT compile. Only a running shell cancels a compile (ADR 0110), so this is an internal error.
+fn unexpected_jit_cancel() -> Diagnostic {
+    Diagnostic {
+        code: "E0026".into(),
+        severity: Severity::Error,
+        message: "internal error: the JIT compile was cancelled where no compile is cancelled".into(),
+        file: String::new(),
+        span: kachel_diag::span_of("", 0..0),
+        labels: vec![],
+        notes: vec![],
+        fixes: vec![],
+    }
+}
+
 fn unexpected_jit_panic(panic: Panic) -> Diagnostic {
     Diagnostic {
         code: "E0026".into(),
@@ -468,6 +478,7 @@ fn jit_unsupported(error: kachel_jit::JitError) -> Diagnostic {
             fixes: vec![],
         },
         kachel_jit::JitError::Panic(panic) => unexpected_jit_panic(panic),
+        kachel_jit::JitError::Cancelled => unexpected_jit_cancel(),
     }
 }
 
@@ -690,7 +701,13 @@ fn shell_side(path: &str, fake_args: &[String], real: &[String], json: bool, bac
     on_stack(render_stack(backend), move || {
         let program = lower_path(&path, Policy::Headless).map_err(RunEnd::Driver)?;
         let mut out = Vec::new();
-        let end = run_shell(program, &mut out, &run, Render::here(Headless::default(), &render_settings()), backend);
+        let end = run_shell(
+            Arc::new(program),
+            &mut out,
+            &run,
+            Render::here(Headless::default(), &render_settings()),
+            backend,
+        );
         let captured = shell_captured(end, out, json)?;
         Ok(Side { captured, files: run.taken_snapshot() })
     })
@@ -816,10 +833,14 @@ fn fakes_of(run: &ShellRun) -> Result<Fakes, Box<Diagnostic>> {
     if run.headless && fakes.services.niri.is_none() && std::env::var_os("NIRI_SOCKET").is_none() {
         fakes.services.niri = Some(headless_outputs());
     }
-    // A run connects to the real bus at its first call (ADR 0102, point 6), unless it is headless, writes a snapshot or
-    // has a fake: such a run connects only with `--real dbus`.
+    // A run connects to the real bus at its first call (ADR 0102, point 6), and to PipeWire at the first use of
+    // `kachel/audio` (ADR 0113), unless it is headless, writes a snapshot or has a fake: such a run connects only with
+    // `--real dbus` and `--real audio`.
     if !run.headless && matches!(run.snapshot, Snapshot::None) && run.fake_args.is_empty() {
         fakes.services.real_dbus = true;
+        fakes.services.real_audio = true;
+        fakes.services.real_brightness = true;
+        fakes.services.real_clipboard = true;
     }
     Ok(fakes)
 }
@@ -886,7 +907,7 @@ fn render_settings() -> RenderSettings {
 /// starts a new generation of the program on the same render side, with what the last one kept, and its fakes: the fakes are
 /// built once for the run, and the next generation takes them from the last one (ADR 0053, point 1).
 fn run_shell<B: SurfaceBackend>(
-    program: Program,
+    program: Arc<Program>,
     out: &mut dyn Write,
     run: &ShellRun,
     render: Render<B>,
@@ -897,6 +918,9 @@ fn run_shell<B: SurfaceBackend>(
         Err(diagnostic) => return RunEnd::Driver(diagnostic),
     };
     let mut program = program;
+    // The first generation of a default shell starts on the interpreter and changes to compiled code (ADR 0110).
+    // A program without a shell runs as before (ADR 0110): it has no loop for the change to wait for.
+    let mut plan = if !program.is_shell() { Plan::Regular } else { first_plan(run, engine) };
     let mut render = render;
     let mut carry = None;
     // The program of the generation before: it is freed after the first frame of the new one (#244).
@@ -910,7 +934,21 @@ fn run_shell<B: SurfaceBackend>(
     loop {
         let main = program.main.expect("a checked program has a main");
         let old = replaced.take();
-        match run_generation(&program, main, out, run, carry.take(), fakes, render, engine, &mut cache, &checked, old) {
+        let this = std::mem::replace(&mut plan, Plan::Regular);
+        match run_generation(
+            &program,
+            main,
+            out,
+            run,
+            carry.take(),
+            fakes,
+            render,
+            engine,
+            &mut cache,
+            &checked,
+            old,
+            this,
+        ) {
             Generation::Done(RunEnd::Done(last, count)) => {
                 panics.extend(last);
                 return RunEnd::Done(panics, refused + count);
@@ -927,6 +965,7 @@ fn run_shell<B: SurfaceBackend>(
                 panics.extend(done);
                 refused += count;
                 replaced = Some(std::mem::replace(&mut program, next));
+                plan = reload_plan(&program, &next_carry, run, engine);
                 render = next_render;
                 carry = Some(*next_carry);
                 fakes = *next_fakes;
@@ -940,7 +979,7 @@ fn run_shell<B: SurfaceBackend>(
 enum Generation<B: SurfaceBackend> {
     Done(RunEnd),
     Reloaded {
-        program: Program,
+        program: Arc<Program>,
         render: Render<B>,
         carry: Box<Carry>,
         fakes: Box<Fakes>,
@@ -949,12 +988,277 @@ enum Generation<B: SurfaceBackend> {
     },
 }
 
+/// When the change of a shell that starts on the interpreter happens (ADR 0110). `KACHEL_CHANGE_AT` is a test switch:
+/// `turn:N` starts the compile and changes at the start of iteration N, waiting for the compile there; `never` runs no
+/// compile and no change; unset, or any other value (also `turn:0` or a number that is not one), changes as soon as the
+/// compile is ready. `ask` changes only when the inspector asks (`backend.change`).
+#[derive(Clone, Copy)]
+enum ChangeAt {
+    Turn(usize),
+    Ready,
+    /// The change happens when `backend.change` asks for it (ADR 0110).
+    Ask,
+}
+
+/// How a generation runs (ADR 0110): `Regular` as today (the JIT compiles before `main`), `Change` on the interpreter with the
+/// compile on a thread, or `Never` on the interpreter alone (the test switch). Only the first generation of a default shell
+/// is `Change` or `Never`; the later generations are `Regular`.
+#[derive(Clone, Copy)]
+enum Plan {
+    Regular,
+    Change(ChangeAt),
+    Never,
+}
+
+/// The plan of the first generation: a shell on the default backend (no `--backend`) changes, unless `KACHEL_CHANGE_AT` says
+/// otherwise. A flag keeps its backend from the first frame on.
+fn first_plan(run: &ShellRun, engine: Backend) -> Plan {
+    if !(run.fallback && engine == Backend::Jit) {
+        return Plan::Regular;
+    }
+    match std::env::var("KACHEL_CHANGE_AT").as_deref() {
+        Ok("never") => Plan::Never,
+        Ok("ask") => Plan::Change(ChangeAt::Ask),
+        Ok(text) => match text.strip_prefix("turn:").and_then(|n| n.parse::<usize>().ok()) {
+            Some(turn) if turn >= 1 => Plan::Change(ChangeAt::Turn(turn)),
+            _ => Plan::Change(ChangeAt::Ready),
+        },
+        Err(_) => Plan::Change(ChangeAt::Ready),
+    }
+}
+
+/// The plan of a reload (ADR 0110, #282, point 2): a default shell starts the new generation on the interpreter and changes in
+/// place, as the first generation does. A state that the reload keeps and that reaches a closure takes today's way instead,
+/// with the JIT from the start: the interpreter cannot adopt such a state (ADR 0053, point 8), so the state would be lost.
+fn reload_plan(program: &Program, carry: &Carry, run: &ShellRun, engine: Backend) -> Plan {
+    let keeps_closure = carry.states.iter().any(|state| kachel_ir::reach(state.value.info().ty()).closure);
+    if keeps_closure || !program.is_shell() {
+        return Plan::Regular;
+    }
+    first_plan(run, engine)
+}
+
+/// The stderr line of a change that was applied, printed only when `KACHEL_CHANGE_LOG` is set (a test signal).
+const CHANGED_SIGNAL: &str = "kachel: the shell changed to compiled code";
+
+/// The compile of a generation that changes in place (ADR 0110): its pending compile, and the cache of the JIT, which is
+/// with the compile while it runs and comes back when the compile ends.
+#[derive(Default)]
+struct Changing {
+    pending: Rc<RefCell<Option<kachel_jit::pending::Pending>>>,
+    cache: Rc<RefCell<Option<kachel_jit::JitCache>>>,
+}
+
+impl Changing {
+    /// Ends the generation's compile however the generation ended: a compile that still runs is cancelled and joined (its
+    /// result is dropped), and the cache comes back to `cache`. A change releases the startup memory of the compiler here too.
+    fn finish(self, cache: &mut kachel_jit::JitCache, changes: bool) {
+        let pending = self.pending.borrow_mut().take();
+        if let Some(pending) = pending {
+            pending.cancel();
+            let finished = pending.take();
+            *self.cache.borrow_mut() = Some(finished.cache);
+        }
+        if let Some(back) = self.cache.borrow_mut().take() {
+            *cache = back;
+        }
+        if changes {
+            kachel_rt::closures::track(false);
+            kachel_ir::release_startup_memory();
+        }
+    }
+}
+
+/// Sets the change of `runtime` (ADR 0110, #277): the compile starts on a thread with the entries of the session, and the loop
+/// applies the change when it is ready. Returns the start of the compile, which the caller calls (with the first frame, or at
+/// the turn of a `ChangeAt::Turn`, which starts and waits for it itself).
+fn set_change(
+    runtime: &mut kachel_ir::Runtime<'_>,
+    program: &Arc<Program>,
+    entries: Vec<FnId>,
+    at: ChangeAt,
+    changing: &Changing,
+    engine: &kachel_ui::Engine,
+    json: bool,
+) -> std::io::Result<Rc<dyn Fn()>> {
+    let wake: Box<dyn Fn() + Send> = Box::new(runtime.change_waker()?);
+    let wake = Rc::new(RefCell::new(Some(wake)));
+    let signal = std::env::var_os("KACHEL_CHANGE_LOG").is_some();
+    let program = Arc::clone(program);
+    let fault_program = Arc::clone(&program);
+    let start: Rc<dyn Fn()> = {
+        let pending = Rc::clone(&changing.pending);
+        let home = Rc::clone(&changing.cache);
+        let started = engine.clone();
+        Rc::new(move || {
+            if pending.borrow().is_some() {
+                return;
+            }
+            let Some(wake) = wake.borrow_mut().take() else { return };
+            let cache = home.borrow_mut().take().unwrap_or_default();
+            *pending.borrow_mut() =
+                Some(kachel_jit::pending::Pending::start(Arc::clone(&program), entries.clone(), cache, wake));
+            started.update(|state| state.change = "compiling");
+        })
+    };
+    let asked = engine.clone();
+    let seen = std::cell::Cell::new(0usize);
+    let ready_pending = Rc::clone(&changing.pending);
+    let ready_start = Rc::clone(&start);
+    let ready = move || {
+        let turn = seen.get() + 1;
+        seen.set(turn);
+        let is_ready = || ready_pending.borrow().as_ref().is_some_and(|p| p.ready());
+        match at {
+            ChangeAt::Turn(n) if turn == n => {
+                ready_start();
+                while !is_ready() {
+                    std::thread::sleep(std::time::Duration::from_millis(1));
+                }
+                true
+            }
+            ChangeAt::Turn(_) => false,
+            ChangeAt::Ready => is_ready(),
+            // `backend.change` asked: the compile starts now, and the loop waits for it here (ADR 0110).
+            ChangeAt::Ask => {
+                if !asked.asked() {
+                    return false;
+                }
+                ready_start();
+                while !is_ready() {
+                    std::thread::sleep(std::time::Duration::from_millis(1));
+                }
+                true
+            }
+        }
+    };
+    let apply_pending = Rc::clone(&changing.pending);
+    let apply_home = Rc::clone(&changing.cache);
+    let apply_engine = engine.clone();
+    let unmatched_fault = std::env::var("KACHEL_JIT_FAULT").is_ok_and(|fault| fault == "unmatched_change");
+    let apply = move |session: &mut kachel_ir::Session<'_>| {
+        let Some(pending) = apply_pending.borrow_mut().take() else { return };
+        let finished = pending.take();
+        *apply_home.borrow_mut() = Some(finished.cache);
+        match finished.outcome {
+            kachel_jit::pending::Outcome::Compiled(_) if unmatched_fault => {
+                change_refused(fault_unmatched(&fault_program), json, &apply_engine);
+            }
+            kachel_jit::pending::Outcome::Compiled(compiled) => {
+                let instances = compiled.compiled_instances();
+                match kachel_jit::change_session(session, compiled) {
+                    Ok(()) => {
+                        apply_engine.update(|state| {
+                            state.running = "jit";
+                            state.change = "done";
+                            state.instances = Some(instances);
+                            state.reason = None;
+                        });
+                        if signal {
+                            kachel_ir::logged_eprintln!("{CHANGED_SIGNAL}");
+                        }
+                    }
+                    Err(kachel_ir::ChangeError::Refused(unmatched)) => change_refused(unmatched, json, &apply_engine),
+                    Err(kachel_ir::ChangeError::NotOwned) => change_refused(
+                        kachel_jit::Unmatched {
+                            what: "the state of the shell cannot be taken over".to_string(),
+                            function: String::new(),
+                            file: String::new(),
+                            line: 0,
+                        },
+                        json,
+                        &apply_engine,
+                    ),
+                }
+            }
+            // A cancelled compile prints nothing (ADR 0110): the shell was reloaded or ended first.
+            kachel_jit::pending::Outcome::Cancelled => {}
+            kachel_jit::pending::Outcome::Failed(error) => {
+                let report = fallback_report(error);
+                apply_engine.update(|state| {
+                    state.change = "failed";
+                    state.reason = Some(first_diagnostic(&report));
+                });
+                eprint_report(&report, json);
+            }
+        }
+        kachel_rt::closures::track(false);
+        kachel_ir::release_startup_memory();
+    };
+    runtime.set_change(kachel_ir::PendingChange { ready: Box::new(ready), apply: Box::new(apply) });
+    Ok(start)
+}
+
+/// The value that the `unmatched_change` fault (a test switch of `KACHEL_JIT_FAULT`) refuses: the function `main`, as if it had
+/// no compiled counterpart.
+fn fault_unmatched(program: &Program) -> kachel_jit::Unmatched {
+    let main = program.main.and_then(|main| program.functions.get(main));
+    match main {
+        Some(main) => kachel_jit::Unmatched {
+            what: "the test fault `unmatched_change` refuses the change".to_string(),
+            function: main.name.clone(),
+            file: main.file.clone(),
+            line: main.body.span.start.line,
+        },
+        None => kachel_jit::Unmatched {
+            what: "the test fault `unmatched_change` refuses the change".to_string(),
+            function: String::new(),
+            file: String::new(),
+            line: 0,
+        },
+    }
+}
+
+/// The warning W0025 of a change that the check refused: the shell stays on the interpreter (ADR 0110). It names the value
+/// that has no compiled counterpart, and its function and location, as text or as a JSON line with `--json`.
+fn change_refused(unmatched: kachel_jit::Unmatched, json: bool, engine: &kachel_ui::Engine) {
+    let function =
+        if unmatched.function.is_empty() { String::new() } else { format!(" (in `{}`)", unmatched.function) };
+    let pos = kachel_diag::Pos { line: unmatched.line.max(1), col: 1 };
+    let diagnostic = Diagnostic {
+        code: "W0025".into(),
+        severity: Severity::Warning,
+        message: format!("the shell stays on the interpreter: {}{function}", unmatched.what),
+        file: unmatched.file,
+        span: kachel_diag::Span { start: pos, end: pos },
+        labels: vec![],
+        notes: vec![],
+        fixes: vec![],
+    };
+    let report = Report { diagnostics: vec![diagnostic], files_checked: 0 };
+    engine.update(|state| {
+        state.change = "refused";
+        state.reason = Some(first_diagnostic(&report));
+    });
+    eprint_report(&report, json);
+}
+
+/// The first diagnostic of a report as a JSON object (the `reason` of `backend`, ADR 0110).
+fn first_diagnostic(report: &Report) -> serde_json::Value {
+    serde_json::from_str::<serde_json::Value>(&report_to_json(report))
+        .ok()
+        .and_then(|value| value.get("diagnostics").and_then(|list| list.get(0)).cloned())
+        .unwrap_or(serde_json::Value::Null)
+}
+
+/// Prints a report on stderr, as JSON with `json` and as text otherwise.
+fn eprint_report(report: &Report, json: bool) {
+    if json {
+        kachel_ir::logged_eprintln!("{}", report_to_json(report));
+    } else {
+        kachel_ir::logged_eprint!("{}", report_to_text(report));
+    }
+}
+
 /// Runs one generation of the program: its runtime and shell, from `main` until the loop ends or the project is reloaded.
 /// The runtime of the old generation is dropped before the new one starts, so its timers and processes end first (ADR 0034).
 /// The fakes are the run's, as the last generation leaves them (ADR 0053, point 1).
+/// It ends the generation's compile however it ends (ADR 0110): a compile that still runs is cancelled and joined, and the
+/// cache of the JIT comes back to `cache`. The runtime of the generation is dropped before this, so the closures of the
+/// change are gone too.
 #[allow(clippy::too_many_arguments)]
 fn run_generation<B: SurfaceBackend>(
-    program: &Program,
+    program: &Arc<Program>,
     main: FnId,
     out: &mut dyn Write,
     run: &ShellRun,
@@ -964,18 +1268,53 @@ fn run_generation<B: SurfaceBackend>(
     engine: Backend,
     cache: &mut kachel_jit::JitCache,
     checked: &Rc<RefCell<Checked>>,
-    replaced: Option<Program>,
+    replaced: Option<Arc<Program>>,
+    plan: Plan,
+) -> Generation<B> {
+    let changing = Changing::default();
+    let changes = matches!(plan, Plan::Change(_));
+    if changes {
+        *changing.cache.borrow_mut() = Some(std::mem::take(cache));
+    }
+    let generation = run_generation_in(
+        program, main, out, run, carry, fakes, render, engine, cache, checked, replaced, plan, &changing,
+    );
+    changing.finish(cache, changes);
+    generation
+}
+
+/// The body of `run_generation`: one generation of the program, from `main` until the loop ends or the project is reloaded.
+#[allow(clippy::too_many_arguments)]
+fn run_generation_in<B: SurfaceBackend>(
+    program: &Arc<Program>,
+    main: FnId,
+    out: &mut dyn Write,
+    run: &ShellRun,
+    carry: Option<Carry>,
+    fakes: Fakes,
+    render: Render<B>,
+    engine: Backend,
+    cache: &mut kachel_jit::JitCache,
+    checked: &Rc<RefCell<Checked>>,
+    replaced: Option<Arc<Program>>,
+    plan: Plan,
+    changing: &Changing,
 ) -> Generation<B> {
     // The code of the session runs on the engine of `--backend` (ADR 0049): the JIT compiles `main` and the components,
     // which are the entries of the session (its event handlers are closures of these functions).
     // A generation the JIT refuses runs on the interpreter when the run may fall back (ADR 0059, point 2). The next generation
     // decides again, so a reload that removes the construct goes back to the JIT.
     let mut compiled_count = None;
-    let mut garbage: (Option<Program>, Option<kachel_ir::MonoProgram>) = (replaced, None);
+    let mut garbage: (Option<Arc<Program>>, Option<kachel_ir::MonoProgram>) = (replaced, None);
     let compiled = match engine {
-        Backend::Jit => {
+        Backend::Jit if matches!(plan, Plan::Regular) => {
             let entries: Vec<FnId> = std::iter::once(main).chain(component_entries(program)).collect();
-            let mono = kachel_ir::monomorphize(program, &entries);
+            // A default run keeps the layout of every initializer (ADR 0110, point 3): its cached code and kept closures need it.
+            let mono = if run.fallback && program.is_shell() {
+                kachel_ir::monomorphize_all_lets(program, &entries)
+            } else {
+                kachel_ir::monomorphize(program, &entries)
+            };
             let compiled = kachel_jit::Compiled::compile_session_with(&mono, cache);
             garbage.1 = Some(mono);
             match compiled {
@@ -987,8 +1326,12 @@ fn run_generation<B: SurfaceBackend>(
                 Err(unsupported) => return Generation::Done(RunEnd::Driver(Box::new(jit_unsupported(unsupported)))),
             }
         }
-        Backend::Interp | Backend::Both => None,
+        _ => None,
     };
+    // The closures of the session are tracked from before any program code runs, so that a change can rewrite them (ADR 0110).
+    if matches!(plan, Plan::Change(_)) {
+        kachel_rt::closures::track(true);
+    }
     let runtime = match compiled {
         Some(compiled) => {
             compiled_count = Some(compiled.compiled_instances());
@@ -1002,7 +1345,38 @@ fn run_generation<B: SurfaceBackend>(
         Ok(runtime) => runtime,
         Err(panic) => return Generation::Done(RunEnd::Panic(panic)),
     };
+    // The engine that `backend` reports (ADR 0110): the engine of the code, and the change of this generation.
+    let engine = kachel_ui::Engine::new(
+        kachel_ui::EngineState {
+            running: if compiled_count.is_some() { "jit" } else { "interpreter" },
+            ..Default::default()
+        },
+        matches!(plan, Plan::Change(ChangeAt::Ask)),
+    );
+    let mut change_start = None;
+    if let Plan::Change(at) = plan {
+        let entries: Vec<FnId> = std::iter::once(main).chain(component_entries(program)).collect();
+        match set_change(&mut runtime, program, entries, at, changing, &engine, run.json) {
+            Ok(start) => change_start = Some((start, at)),
+            Err(error) => {
+                let message = format!("the compile of a shell could not start: {error}");
+                return Generation::Done(RunEnd::Driver(Box::new(driver_error("E0026", message, &run.project))));
+            }
+        }
+    }
     let mut shell = Shell::on(&mut runtime, program, render);
+    shell.set_engine(engine.clone());
+    if let Some((start, ChangeAt::Ready)) = change_start {
+        // The compile starts with the first call of the hook, once `main` has started (ADR 0058): a headless shell reports no
+        // presented frame, so a start after the first frame would never come there. A turn starts it itself (`set_change`).
+        let mut calls = 0;
+        shell.after_main_starts(move || {
+            calls += 1;
+            if calls == 1 {
+                start();
+            }
+        });
+    }
     if compiled_count.is_some() {
         // ADR 0058, points 1 and 2: the compiler's text pages and heap are given back once `main` has started, on this
         // thread. What the compiler is done with is freed then too: before the first frame of a reload it would cost the user
@@ -1019,6 +1393,7 @@ fn run_generation<B: SurfaceBackend>(
     }
     if let Some((path, explicit)) = run.inspect.clone() {
         shell.inspect_at(path, explicit);
+        shell.set_program(std::path::absolute(&run.project).unwrap_or_else(|_| PathBuf::from(&run.project)));
     }
     let json = run.json;
     shell.report_panics(move |panic| print_panic(panic, json));
@@ -1046,7 +1421,7 @@ fn run_generation<B: SurfaceBackend>(
         let (render, carry) = shell.into_parts();
         let (clock, services) = runtime.take_fakes();
         return Generation::Reloaded {
-            program: next,
+            program: Arc::new(next),
             render,
             carry: Box::new(carry),
             fakes: Box::new(Fakes { clock, services }),
@@ -1149,11 +1524,11 @@ struct Fakes {
 }
 
 /// The fakes of the `--fake SERVICE=FILE` options, with `--fake-log FILE` (the actions of the fake niri, the calls of
-/// the fake D-Bus, and the answers of the activation tokens, ADR 0103) and `--advance MS` (the run ends MS after the
-/// start of the clock; without a `time` fake the clock starts at 0). `--real SERVICE` connects a service to the real
-/// one: only `dbus` for now (ADR 0102, point 6). A `time` file that cannot be read or parsed is E0009; a niri or D-Bus
-/// file is E0513. A service with no fake, a malformed option, a log without a fake, and `--real dbus` with `--fake
-/// dbus=FILE` are E0010.
+/// the fake D-Bus, the accepted sets of the fake audio (#288), and the answers of the activation tokens, ADR 0103) and
+/// `--advance MS` (the run ends MS after the start of the clock; without a `time` fake the clock starts at 0). `--real SERVICE` connects a service to the real
+/// one: `dbus` (ADR 0102, point 6) or `audio` (ADR 0113). A `time` file that cannot be read or parsed is E0009; a niri, D-Bus
+/// or audio file is E0513. A service with no fake, a malformed option, a log without a fake, and `--real dbus` with `--fake
+/// dbus=FILE` or `--real audio` with `--fake audio=FILE` are E0010.
 fn fake_options(
     fakes: &[String],
     real: &[String],
@@ -1165,6 +1540,11 @@ fn fake_options(
     let mut fs = None;
     let mut dbus = None;
     let mut dbus_file = None;
+    let mut audio = None;
+    let mut audio_file = None;
+    let mut brightness = None;
+    let mut brightness_file = None;
+    let mut clipboard = None;
     for fake in fakes {
         let Some((service, file)) = fake.split_once('=') else {
             return Err(Box::new(driver_error("E0010", format!("`--fake` takes SERVICE=FILE, found `{fake}`"), fake)));
@@ -1198,6 +1578,34 @@ fn fake_options(
                 dbus = Some(FakeDbus { file: parsed, log: None, recorded: Vec::new(), names: Default::default() });
                 dbus_file = Some(file);
             }
+            "audio" => {
+                let text = std::fs::read_to_string(file).map_err(|e| {
+                    Box::new(driver_error("E0513", format!("cannot read the fake audio file: {e}"), file))
+                })?;
+                let parsed = kachel_ir::audio::parse_fake_audio(&text)
+                    .map_err(|message| Box::new(driver_error("E0513", message, file)))?;
+                audio = Some(kachel_ir::audio::FakeAudio::new(parsed));
+                audio_file = Some(file);
+            }
+            "brightness" => {
+                let text = std::fs::read_to_string(file).map_err(|e| {
+                    Box::new(driver_error("E0513", format!("cannot read the fake brightness file: {e}"), file))
+                })?;
+                let parsed = kachel_ir::brightness::parse_fake_brightness(&text)
+                    .map_err(|message| Box::new(driver_error("E0513", message, file)))?;
+                brightness = Some(kachel_ir::brightness::FakeBrightness::new(parsed));
+                brightness_file = Some(file);
+            }
+            "clipboard" => {
+                let text = std::fs::read_to_string(file).map_err(|e| {
+                    Box::new(driver_error("E0513", format!("cannot read the fake clipboard file: {e}"), file))
+                })?;
+                let parent = std::path::Path::new(file).parent().filter(|p| !p.as_os_str().is_empty());
+                let parsed =
+                    kachel_ir::clipboard::parse_fake_clipboard(&text, parent.unwrap_or(std::path::Path::new(".")))
+                        .map_err(|message| Box::new(driver_error("E0513", message, file)))?;
+                clipboard = Some(kachel_ir::clipboard::FakeClipboard::new(parsed));
+            }
             "fs" => {
                 let dir = PathBuf::from(file);
                 if !dir.is_dir() {
@@ -1216,11 +1624,16 @@ fn fake_options(
         }
     }
     let mut real_dbus = false;
+    let mut real_audio = false;
+    let mut real_brightness = false;
     for service in real {
         match service.as_str() {
             "dbus" => real_dbus = true,
+            "audio" => real_audio = true,
+            "brightness" => real_brightness = true,
             other => {
-                let message = format!("there is no real service `{other}`: `--real` takes `dbus`");
+                let message =
+                    format!("there is no real service `{other}`: `--real` takes `dbus`, `audio` or `brightness`");
                 return Err(Box::new(driver_error("E0010", message, other)));
             }
         }
@@ -1229,9 +1642,24 @@ fn fake_options(
         let message = "`--real dbus` and `--fake dbus=FILE` cannot be given together".to_string();
         return Err(Box::new(driver_error("E0010", message, file)));
     }
+    if let (true, Some(file)) = (real_audio, audio_file) {
+        let message = "`--real audio` and `--fake audio=FILE` cannot be given together".to_string();
+        return Err(Box::new(driver_error("E0010", message, file)));
+    }
+    if let (true, Some(file)) = (real_brightness, brightness_file) {
+        let message = "`--real brightness` and `--fake brightness=FILE` cannot be given together".to_string();
+        return Err(Box::new(driver_error("E0010", message, file)));
+    }
     if let Some(log) = log {
-        if niri.is_none() && fs.is_none() && dbus.is_none() {
-            let message = "`--fake-log` needs `--fake niri=FILE`, `--fake fs=DIR` or `--fake dbus=FILE`".into();
+        if niri.is_none()
+            && fs.is_none()
+            && dbus.is_none()
+            && audio.is_none()
+            && brightness.is_none()
+            && clipboard.is_none()
+        {
+            let message = "`--fake-log` needs `--fake niri=FILE`, `--fake fs=DIR`, `--fake dbus=FILE`, `--fake audio=FILE`, `--fake brightness=FILE` or `--fake clipboard=FILE`"
+                .into();
             return Err(Box::new(driver_error("E0010", message, log)));
         }
         if let Some(fake) = &mut niri {
@@ -1243,6 +1671,15 @@ fn fake_options(
         if let Some(fake) = &mut dbus {
             fake.log = Some(PathBuf::from(log));
         }
+        if let Some(fake) = &mut audio {
+            fake.log_file = Some(PathBuf::from(log));
+        }
+        if let Some(fake) = &mut brightness {
+            fake.log_file = Some(PathBuf::from(log));
+        }
+        if let Some(fake) = &mut clipboard {
+            fake.log_file = Some(PathBuf::from(log));
+        }
     }
     if let Some(ms) = advance {
         clock = match clock {
@@ -1250,7 +1687,24 @@ fn fake_options(
             Clock::Real => Clock::Fake(Fake { start: 0, until: ms, zone: None }),
         };
     }
-    Ok(Fakes { clock, services: ServiceFakes { niri, fs, dbus, real_dbus, covers: Default::default() } })
+    Ok(Fakes {
+        clock,
+        services: ServiceFakes {
+            niri,
+            fs,
+            dbus,
+            real_dbus,
+            covers: Default::default(),
+            apps: Default::default(),
+            audio: audio.map_or(kachel_ir::audio::Backend::None, kachel_ir::audio::Backend::Fake),
+            real_audio,
+            brightness: brightness.map_or(kachel_ir::brightness::Backend::None, kachel_ir::brightness::Backend::Fake),
+            real_brightness,
+            clipboard: clipboard.map_or(kachel_ir::clipboard::Backend::None, kachel_ir::clipboard::Backend::Fake),
+            clipboard_history: Default::default(),
+            real_clipboard: false,
+        },
+    })
 }
 
 /// `kachel render PATH --component Name [--backend=jit|interp|both] [--props JSON] [--state PATH.NAME=JSON]... --size WxH
@@ -1497,7 +1951,8 @@ fn compile_render(
         kachel_jit::JitError::Unsupported { what, file: request.path.clone(), span }
     })?;
     let code = kachel_jit::Compiled::compile_session(&mono)?;
-    Ok((code, instance))
+    // The tree names the instance as the compiled program does: the mono index plus `MONO_COMPONENT_BASE` (ADR 0110).
+    Ok((code, kachel_ir::MONO_COMPONENT_BASE + instance))
 }
 
 /// What a render gave: driver diagnostics (a `--state` that cannot be set), a panic of the program's initialisation, or the
