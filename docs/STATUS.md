@@ -1,6 +1,6 @@
 # Status
 
-Last update: 2026-12-28
+Last update: 2026-12-29
 
 ## Where we are
 M1 to M6 are done and merged into `main` (M6 "Look and motion", #130, PR #148). The test overhaul (#150, tickets
@@ -320,7 +320,11 @@ inotify, `KACHEL_APP_DIRS` for a headless run; `list()` a source, `start` and `s
 the reading and the Exec rules are pure in `kachel-ir/src/apps`; ADR 0112, "Built (#285)"; guide `apps`; goldens `inspect/apps`,
 `inspect/apps_start` and `inspect/icons_headless_none`; `hot_reload` `apps_follow_the_directories_and_keep_the_list_over_a_reload`; the nested niri
 `apps_start_opens_a_window_that_outlives_the_shell_on_a_nested_niri`).
-Next: #286.
+#286 built (the launcher of `examples/bar`, `launcher.kl` and `uses/uses.kl`: the installed programs and the open windows,
+ranked by the fuzzy match and the uses, opened by `kachel call launcher toggle` from a niri key; ADR 0112, "Built (#286)";
+guide `apps`, "A launcher"; golden `inspect/bar_launcher`; the nested niri `a_launcher_opens_on_a_nested_niri`). For it, `in_view`
+scrolls an element into view without the focus, also in a panel, and nodes at rest cost less per frame (ADR 0100, "Settled in #286").
+Next: #287.
 
 ## M1 and M2 done
 M2 "First bar" (spec issue #16, tickets #17–#32) is done and merged into `main` (PR #33, integration branch `m2-first-bar`;

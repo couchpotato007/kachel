@@ -1700,3 +1700,78 @@ fn apps_start_opens_a_window_that_outlives_the_shell_on_a_nested_niri() {
     drop(setup);
     remove_test_dir(&base);
 }
+
+/// The launcher of the sample bar on a nested niri (#286): a key of niri opens it (`kachel call launcher toggle`), its
+/// field has the focus without a click, `wtype` types part of the name of a program, Return starts it, and its window
+/// appears. The key is Escape, the one key that `wtype` sends reliably to niri here (`press_escape_on_sway`).
+#[test]
+fn a_launcher_opens_on_a_nested_niri() {
+    if !tools_present() {
+        return;
+    }
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let base = test_dir("launcher");
+    let app = base.join("app");
+    let window = base.join("window");
+    let apps = base.join("apps");
+    let config = base.with_extension("kdl");
+    let socket = app.join("inspect.sock");
+    let bind = format!(
+        "binds {{\n    Escape {{ spawn {KACHEL:?} \"call\" \"--socket\" {:?} \"launcher\" \"toggle\"; }}\n}}\n",
+        socket.display().to_string()
+    );
+    fs::write(&config, bind).expect("the binding is written");
+    let setup = NestedNiri::try_start(&base, Some(&config)).unwrap_or_else(|why| panic!("no setup: {why}"));
+    let output = the_output(&setup);
+    // Written after the setup starts: it clears its directory.
+    for dir in [&app, &window, &apps] {
+        fs::create_dir_all(dir).expect("a directory of the test is created");
+    }
+    fs::write(window.join("main.kl"), APPS_WINDOW).expect("the window program is written");
+    fs::write(
+        apps.join("kwin-test.desktop"),
+        format!(
+            "[Desktop Entry]\nType=Application\nName=Test Window\nExec=env VK_ICD_FILENAMES={} \"{KACHEL}\" run \"{}\"\n",
+            lavapipe_icd(),
+            window.display()
+        ),
+    )
+    .expect("the desktop file is written");
+
+    copy_dir(Path::new(BAR), &app.join("bar"));
+    let child = setup
+        .command(KACHEL)
+        .arg("run")
+        .with_backend("jit")
+        .arg("--inspect-socket")
+        .arg(&socket)
+        .arg(app.join("bar"))
+        .env("VK_ICD_FILENAMES", lavapipe_icd())
+        .env("KACHEL_APP_DIRS", &apps)
+        .stdout(Stdio::null())
+        .stderr(fs::File::create(app.join("kachel.err")).expect("the stderr log is created"))
+        .spawn()
+        .expect("kachel runs");
+    let bar = Process(child);
+    let bar_name = format!("bar-{output}");
+    wait_for("the bar to be drawn on the nested niri", || {
+        try_surfaces(&socket).is_some_and(|s| s.get(&bar_name).is_some_and(|bar| bar.get("root").is_some()))
+    });
+
+    // The key opens the launcher; its field has the focus, so the name goes into it without a click.
+    press_escape_on_sway(&setup);
+    wait_for("the launcher to list the program", || find_id(&surfaces(&socket), "launch-app:kwin-test").is_some());
+    type_text(&setup, "Test Win");
+    wait_for("the field to show the typed name", || {
+        find_id(&surfaces(&socket), "launcher-search").is_some_and(|node| node["field"]["text"] == "Test Win")
+    });
+
+    // Return starts the chosen entry: the program's window appears on niri.
+    press_key(&setup, "Return");
+    wait_for("the window of the program to appear on niri", || window_id(&setup, "kachel.test.apps").is_some());
+
+    drop(bar);
+    drop(setup);
+    let _ = fs::remove_file(&config);
+    remove_test_dir(&base);
+}

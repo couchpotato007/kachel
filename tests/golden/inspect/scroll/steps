@@ -67,3 +67,12 @@ i_tree2: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
 j_move: inspect --socket {socket} pointer surface=bar-HEADLESS-1 x=300 y=95 action=move
 j_wheel: inspect --socket {socket} scroll surface=bar-HEADLESS-1 x=300 y=95 dx=-20
 j_tree: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+# Band K: three clicks on `sk_next` move the choice to the fourth box (ADR 0100, settled in #286). Each click is answered by
+# the program; the chosen box is shown when it becomes new: the second box is in view already (0 px), the third ends at 90 px
+# (30 px), the fourth at 120 px (60 px, the end).
+k_click1: inspect --socket {socket} click surface=bar-HEADLESS-1 x=390 y=200
+k_tree1: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+k_click2: inspect --socket {socket} click surface=bar-HEADLESS-1 x=390 y=200
+k_tree2: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+k_click3: inspect --socket {socket} click surface=bar-HEADLESS-1 x=390 y=200
+k_tree3: inspect --socket {socket} --json tree surface=bar-HEADLESS-1

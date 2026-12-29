@@ -366,6 +366,9 @@ pub(crate) struct Handlers {
     /// `on_click`.
     /// Only `element_handlers` sets it; a component never is a stop.
     pub(crate) stop: bool,
+    /// The `in_view` prop of a built-in element (#286): the element is scrolled into view when it is new as such
+    /// (ADR 0100, settled in #286). Set by `element_handlers`; a component is never in view.
+    pub(crate) in_view: bool,
 }
 
 /// The handlers of an element or a component with the props `props`.
@@ -383,6 +386,7 @@ pub(crate) fn handlers_of(props: &[(Arc<str>, Owned)]) -> Handlers {
         close: is_function("on_close"),
         submit: is_function("on_submit"),
         stop: false,
+        in_view: false,
     }
 }
 
@@ -395,6 +399,7 @@ pub(crate) fn element_handlers(kind: ElementKind, props: &[(Arc<str>, Owned)]) -
         Some(value) => value.words()[0] != 0,
         None => handlers.click || kind == ElementKind::TextField,
     };
+    handlers.in_view = prop(props, "in_view").is_some_and(|value| value.words()[0] != 0);
     handlers
 }
 

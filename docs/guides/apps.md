@@ -93,6 +93,20 @@ end
 - A start before the first reading has ended is refused, because the program is not listed yet. A shell that starts a
   program at once waits until `list()` has it.
 
+## A launcher
+
+`examples/bar/launcher.kl` is the launcher of the sample bar (#286, ADR 0112): a panel with a search field over the programs
+of `apps.list()` and the open windows of niri. The ranking is the fuzzy search of `std/fuzzy` with the points of each entry
+(`examples/bar/uses/uses.kl` counts how often an entry was chosen, and the counts are kept in a file). Enter starts the chosen
+entry, Tab shows its actions, Escape closes it. A niri key opens and closes it, with the binding in the niri config:
+
+```
+Mod+D { spawn "kachel" "call" "launcher" "toggle"; }
+```
+
+With several shells, add `"--shell" "/home/me/shell/bar"` after `"call"` (see `kachel doc guide calls`, "Choosing the shell").
+The header of `launcher.kl` names the binding too. A third source of entries is a list of its own, added in `entries()`.
+
 ## Headless runs and tests
 
 A headless run reads the directories named by `KACHEL_APP_DIRS` only, a list separated by `:`, each entry one directory of

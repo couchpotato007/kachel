@@ -72,3 +72,8 @@ component FocusedUnknown()
   -- an unknown property in `focused` is an error, as in `hover`
   Box { focused = { no_such_prop = 1 } }
 end
+
+component InViewInBlock()
+  -- E0334: `in_view` is a prop of the element, and not allowed in `focused`
+  Box { focused = { in_view = true } }
+end

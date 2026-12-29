@@ -262,5 +262,7 @@ component Bar({output})
     if open_on(output) then Toasts { output = output } end,
     -- The history of the notifications, opened by the bell (#270); it takes the corner of the toasts.
     if history_shown_on(output) then History { output = output } end,
+    -- The launcher, opened by `kachel call launcher toggle` (#286, `launcher.kl`).
+    if launching_on(output) then Launcher { output = output } end,
   }
 end

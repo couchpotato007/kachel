@@ -58,6 +58,9 @@ pub(crate) struct RenderTree {
     /// The layer of the panel drawn last, kept while the panel moves as a texture (M7-05). `None` for a frame that is
     /// not drawn as a texture.
     layer: Option<Arc<Layer>>,
+    /// Where the shown tree of a popup or a panel had its `in_view` elements when `begin_child` took it, for
+    /// `finish_child` (#286).
+    child_in_view: InViewPlaces,
     /// How the last frame shown drew its panel as a texture (M7-05).
     texture: TextureUse,
     /// Reduce Motion (#124): the shaders get the time 0 and do not keep the surface drawing.
@@ -169,6 +172,7 @@ impl RenderTree {
             pass: LayoutPass::Full,
             stale: false,
             layer: None,
+            child_in_view: HashMap::new(),
             texture: TextureUse::None,
             reduced,
             origin: None,
@@ -426,7 +430,8 @@ impl RenderTree {
         self.unshown = None;
         self.stale = false;
         self.set_time(now);
-        self.paint_frame(node, size, 0.0, fonts, measure, background).ok()
+        let before = in_view_places(self.root.as_ref());
+        self.paint_frame(node, size, 0.0, fonts, measure, background, Some(before)).ok()
     }
 
     /// The time the shaders of the frame at `now` read (M7-07, ADR 0079): the seconds since the first frame of this
@@ -458,7 +463,9 @@ impl RenderTree {
 
     /// The second half of every frame (`frame`, `own_frame`, `finish_child`): the node is laid out at `size` (its last
     /// layout is reused when it holds) and painted on a surface of `background`. Gives the node back when the surface
-    /// is empty after scaling (E0029), so that the caller can keep it.
+    /// is empty after scaling (E0029), so that the caller can keep it. `before` is where the shown tree has its `in_view`
+    /// elements, for the `in_view` step (#286); None for a popup or a panel that leaves, which has no such step.
+    #[allow(clippy::too_many_arguments)]
     fn paint_frame(
         &self,
         mut node: Node,
@@ -467,10 +474,19 @@ impl RenderTree {
         fonts: &mut FontSystem,
         measure: &mut Measure,
         background: [u8; 4],
+        before: Option<InViewPlaces>,
     ) -> Result<Drawn, Node> {
         let (width, height, scale) = size;
         let (pass, laid) = lay_out(&mut node, size, fonts, measure, &self.laid, &self.offsets);
         self.place_fields(&mut node, laid.as_ref(), fonts);
+        // The `in_view` step (ADR 0100, settled in #286): after the layout, before the painting.
+        if let Some(before) = before {
+            if let Some(path) = in_view_target(&node, &before) {
+                if !show_in(&mut node, &path).is_empty() {
+                    set_painted(&mut node, (1.0, 0.0, 0.0));
+                }
+            }
+        }
         if !is_texture_motion(&node) {
             // The surface is the content with `margin` on each side (ADR 0083, point 3); the content is painted at the
             // margin.
@@ -547,8 +563,12 @@ impl RenderTree {
         background: [u8; 4],
     ) -> Option<Drawn> {
         self.set_time(now);
+        // Read first: a motion takes the shown nodes out and moves them in place (`advance_nodes`).
+        let before = in_view_places(self.root.as_ref());
         let node = self.own_nodes(reason, now)?;
-        self.paint_frame(node, size, 0.0, fonts, measure, background).map_err(|node| self.not_shown(node)).ok()
+        self.paint_frame(node, size, 0.0, fonts, measure, background, Some(before))
+            .map_err(|node| self.not_shown(node))
+            .ok()
     }
 
     /// Lays out the nodes of a surface that is not drawn, which has a run in a popup or a panel of it (#143): the run
@@ -588,6 +608,7 @@ impl RenderTree {
     /// the child or a node above it leaves: its last tree then leaves with the values of `exit`. None when there are no
     /// nodes to draw from; the program hands them over again.
     pub(crate) fn begin_child(&mut self, node: Option<Node>, exit: Option<Exit>, now: i64) -> Option<Node> {
+        self.child_in_view = in_view_places(self.root.as_ref());
         if let Some(exit) = exit {
             if let Some(mut shown) = self.root.take() {
                 if let Some(runs) = exit.runs {
@@ -633,7 +654,10 @@ impl RenderTree {
         fonts: &mut FontSystem,
         measure: &mut Measure,
     ) -> Option<Drawn> {
-        match self.paint_frame(node, size, margin, fonts, measure, [0, 0, 0, 0]) {
+        // A child that leaves keeps what it shows.
+        let before = std::mem::take(&mut self.child_in_view);
+        let before = (!node.exiting).then_some(before);
+        match self.paint_frame(node, size, margin, fonts, measure, [0, 0, 0, 0], before) {
             Ok(drawn) => Some(drawn),
             Err(node) => {
                 self.not_shown(node);
@@ -898,56 +922,22 @@ impl RenderTree {
     }
 
     /// Scrolls the `Scroll`s above the node at `path` so that its box is shown (ADR 0100, point 8, #253): innermost
-    /// first, each by the least way on its axis. A box longer than the visible part is shown from its start. The
-    /// places are those the node has after the inner `Scroll`s moved, and the limits are those of `set_offset`. Gives
-    /// the `Scroll`s that moved, innermost first, with their new offsets.
+    /// first, each by the least way on its axis (`show_in`). Gives the `Scroll`s that moved, innermost first, with their
+    /// new offsets.
     pub(crate) fn scroll_into_view(&mut self, path: &str) -> Vec<(String, f32)> {
-        let mut moved = Vec::new();
-        let Some(root) = self.root.as_ref() else {
-            return moved;
+        let Some(root) = self.root.as_mut() else {
+            return Vec::new();
         };
-        let above: Vec<String> = chain(path).into_iter().filter(|p| p != path).rev().collect();
-        let scrolls: Vec<(String, Arc<str>, bool)> = above
-            .iter()
-            .filter_map(|p| {
-                let node = node_at(root, p).filter(|node| !node.exiting)?;
-                match (&node.data.kind, node.scroll) {
-                    (Kind::Scroll { horizontal }, Some(_)) => Some((p.clone(), Arc::clone(&node.ident), *horizontal)),
-                    _ => None,
-                }
-            })
-            .collect();
-        for (scroll_path, ident, horizontal) in scrolls {
-            let Some(root) = self.root.as_ref() else {
-                break;
-            };
-            let (Some(scroll), Some(target)) =
-                (node_at(root, &scroll_path).and_then(|n| n.scroll), node_at(root, path))
-            else {
-                break;
-            };
-            let window = shown_start(root, &scroll_path, horizontal);
-            let start = shown_start(root, path, horizontal);
-            let len = along(target.bounds, horizontal);
-            let end = window + scroll.visible;
-            let delta = if len > scroll.visible || start < window {
-                start - window
-            } else if start + len > end {
-                start + len - end
-            } else {
-                0.0
-            };
-            if delta == 0.0 {
-                continue;
-            }
-            let before = scroll.offset;
-            self.set_offset(&ident, before + delta);
-            let after = self.offsets.get(&ident).copied().unwrap_or(before);
-            if after != before {
-                moved.push((scroll_path, after));
-            }
+        let moved = show_in(root, path);
+        if moved.is_empty() {
+            return Vec::new();
         }
-        moved
+        set_painted(root, (1.0, 0.0, 0.0));
+        for (_, ident, after) in &moved {
+            self.offsets.insert(Arc::clone(ident), *after);
+        }
+        self.mark_stale();
+        moved.into_iter().map(|(path, _, after)| (path, after)).collect()
     }
 
     /// Rebuilds the offsets from the shown tree (ADR 0100, point 2): the limited offset of each `Scroll` that is there,
@@ -1008,6 +998,127 @@ fn set_scroll(node: &mut Node, ident: &str, offset: f32) -> Option<f32> {
         return Some(limited);
     }
     node.children.iter_mut().find_map(|child| set_scroll(child, ident, offset))
+}
+
+/// Moves the `Scroll`s above the node at `path` in `root` so that its box is shown (ADR 0100, point 8, #253): innermost
+/// first, each by the least way on its axis. A box longer than the visible part is shown from its start. The places are
+/// those the node has after the inner `Scroll`s moved, and the limits are those of `set_scroll`. Gives the path, the
+/// identity and the new offset of each `Scroll` that moved, innermost first.
+fn show_in(root: &mut Node, path: &str) -> Vec<(String, Arc<str>, f32)> {
+    let mut moved = Vec::new();
+    for (scroll_path, ident, horizontal) in scrolls_above(root, path) {
+        let (Some(scroll), Some(target)) = (node_at(root, &scroll_path).and_then(|n| n.scroll), node_at(root, path))
+        else {
+            break;
+        };
+        let window = shown_start(root, &scroll_path, horizontal);
+        let start = shown_start(root, path, horizontal);
+        let len = along(target.bounds, horizontal);
+        let end = window + scroll.visible;
+        let before = scroll.offset;
+        let delta = if len > scroll.visible || start < window {
+            start - window
+        } else if start + len > end {
+            start + len - end
+        } else {
+            0.0
+        };
+        if delta == 0.0 {
+            continue;
+        }
+        let after = set_scroll(root, &ident, before + delta).unwrap_or(before);
+        if after != before {
+            moved.push((scroll_path, ident, after));
+        }
+    }
+    moved
+}
+
+/// The `Scroll`s above the node at `path` that are not leaving, innermost first, with their identity and axis.
+fn scrolls_above(root: &Node, path: &str) -> Vec<(String, Arc<str>, bool)> {
+    chain(path)
+        .into_iter()
+        .filter(|p| p != path)
+        .rev()
+        .filter_map(|p| {
+            let node = node_at(root, &p).filter(|node| !node.exiting)?;
+            match (&node.data.kind, node.scroll) {
+                (Kind::Scroll { horizontal }, Some(_)) => Some((p, Arc::clone(&node.ident), *horizontal)),
+                _ => None,
+            }
+        })
+        .collect()
+}
+
+/// The place of an `in_view` element in the content of its innermost `Scroll` (#286): its layout box less the origin of
+/// that `Scroll`, with its size. The offset of the `Scroll` is not part of it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Place {
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+}
+
+/// Calls `visit` with the path, the node and the place (None without a `Scroll` above) of each node with `in_view` that
+/// is not leaving, in tree order (#286). `origin` is the layout origin of the innermost `Scroll` above `node`.
+fn each_in_view(
+    node: &Node,
+    path: &mut String,
+    origin: Option<(f32, f32)>,
+    visit: &mut impl FnMut(&str, &Node, Option<Place>),
+) {
+    if node.exiting {
+        return;
+    }
+    if node.data.handlers.in_view {
+        let place = origin.map(|(x, y)| Place {
+            x: node.bounds.x - x,
+            y: node.bounds.y - y,
+            w: node.bounds.w,
+            h: node.bounds.h,
+        });
+        visit(path, node, place);
+    }
+    let inner = match (&node.data.kind, node.scroll) {
+        (Kind::Scroll { .. }, Some(_)) => Some((node.bounds.x, node.bounds.y)),
+        _ => origin,
+    };
+    for (i, child) in node.children.iter().enumerate() {
+        let len = path.len();
+        path.push('/');
+        path.push_str(&i.to_string());
+        each_in_view(child, path, inner, visit);
+        path.truncate(len);
+    }
+}
+
+/// The places of the `in_view` elements of a tree, by identity (#286): None for one without a `Scroll` above it.
+type InViewPlaces = HashMap<Arc<str>, Option<Place>>;
+
+/// The places of the `in_view` elements of the shown tree `root` (#286), none when no tree is shown.
+fn in_view_places(root: Option<&Node>) -> InViewPlaces {
+    let mut places = HashMap::new();
+    if let Some(root) = root {
+        each_in_view(root, &mut "0".to_string(), None, &mut |_, node, place| {
+            places.insert(Arc::clone(&node.ident), place);
+        });
+    }
+    places
+}
+
+/// The path of the `in_view` element that a frame scrolls into view (ADR 0100, settled in #286), if any: the first in tree
+/// order of those that are new as such. An element is new when it was not `in_view` in the shown tree, whose places are
+/// `before`, when it did not exist there, or when its place in the content of its innermost `Scroll` or its size changed.
+/// Elements without a `Scroll` above them are never new. A leaving element does not count.
+fn in_view_target(node: &Node, before: &InViewPlaces) -> Option<String> {
+    let mut target = None;
+    each_in_view(node, &mut "0".to_string(), None, &mut |path, node, place| {
+        if target.is_none() && place.is_some() && before.get(&node.ident) != Some(&place) {
+            target = Some(path.to_string());
+        }
+    });
+    target
 }
 
 /// Whether an offset `start`, in 0..=`max`, moves by `along` (ADR 0100, point 6): only towards the part that is not

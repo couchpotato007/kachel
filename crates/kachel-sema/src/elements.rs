@@ -73,7 +73,7 @@ pub struct PropSpec {
 /// `justify`, `align` or `wrap`, since it has no children. Every built-in element takes `id` last: an optional string
 /// that names
 /// the node for the inspector (#121); it changes neither layout nor paint.
-static TEXT_PROPS: [PropSpec; 53] = [
+static TEXT_PROPS: [PropSpec; 54] = [
     PropSpec { name: "text", ty: PropTy::Str, fill: PropFill::Required },
     PropSpec { name: "width", ty: PropTy::Length, fill: PropFill::Optional },
     PropSpec { name: "height", ty: PropTy::Length, fill: PropFill::Optional },
@@ -126,13 +126,14 @@ static TEXT_PROPS: [PropSpec; 53] = [
     PropSpec { name: "starting", ty: PropTy::Modifier, fill: PropFill::Optional },
     PropSpec { name: "exiting", ty: PropTy::Modifier, fill: PropFill::Optional },
     PropSpec { name: "focusable", ty: PropTy::Bool, fill: PropFill::Optional },
+    PropSpec { name: "in_view", ty: PropTy::Bool, fill: PropFill::Optional },
     PropSpec { name: "id", ty: PropTy::Str, fill: PropFill::Optional },
 ];
 
 /// The props of `TextField` (ADR 0101, #254), in declaration order: its own props first, then exactly the props of
 /// `Text` except `text`, `on_click` and `on_drag` (a press belongs to the cursor, and to the selection in #255). A unit
 /// test keeps the rest equal to `TEXT_PROPS`.
-static TEXT_FIELD_PROPS: [PropSpec; 55] = [
+static TEXT_FIELD_PROPS: [PropSpec; 56] = [
     PropSpec { name: "text", ty: PropTy::Str, fill: PropFill::Required },
     PropSpec { name: "on_change", ty: PropTy::TextHandler, fill: PropFill::Required },
     PropSpec { name: "on_submit", ty: PropTy::TextHandler, fill: PropFill::Optional },
@@ -187,6 +188,7 @@ static TEXT_FIELD_PROPS: [PropSpec; 55] = [
     PropSpec { name: "starting", ty: PropTy::Modifier, fill: PropFill::Optional },
     PropSpec { name: "exiting", ty: PropTy::Modifier, fill: PropFill::Optional },
     PropSpec { name: "focusable", ty: PropTy::Bool, fill: PropFill::Optional },
+    PropSpec { name: "in_view", ty: PropTy::Bool, fill: PropFill::Optional },
     PropSpec { name: "id", ty: PropTy::Str, fill: PropFill::Optional },
 ];
 
@@ -229,13 +231,14 @@ pub const NOT_IN_BLOCK: &[&str] = &[
     "starting",
     "exiting",
     "focusable",
+    "in_view",
 ];
 
 /// The props of `Row`, `Column` and `Box`, in declaration order. The named properties of M6 (ADR 0076) are `on_click`,
 /// the
 /// spacing props (`padding` and its sides and axes, `margin` and its family, `gap`), the size limits, the flex props,
 /// `radius`, `paint`, and the placement `place`, `x`, `y`.
-static CONTAINER_PROPS: [PropSpec; 56] = [
+static CONTAINER_PROPS: [PropSpec; 57] = [
     PropSpec { name: "on_key", ty: PropTy::KeyHandler, fill: PropFill::Optional },
     PropSpec { name: "on_hover", ty: PropTy::HoverHandler, fill: PropFill::Optional },
     PropSpec { name: "on_drag", ty: PropTy::DragHandler, fill: PropFill::Optional },
@@ -291,13 +294,14 @@ static CONTAINER_PROPS: [PropSpec; 56] = [
     PropSpec { name: "starting", ty: PropTy::Modifier, fill: PropFill::Optional },
     PropSpec { name: "exiting", ty: PropTy::Modifier, fill: PropFill::Optional },
     PropSpec { name: "focusable", ty: PropTy::Bool, fill: PropFill::Optional },
+    PropSpec { name: "in_view", ty: PropTy::Bool, fill: PropFill::Optional },
     PropSpec { name: "id", ty: PropTy::Str, fill: PropFill::Optional },
 ];
 
 /// The props of `Scroll` (ADR 0100, #253), in declaration order: `horizontal`, `bar_width` and `bar_color`, then
 /// exactly the props of a container (`Row`, `Column`, `Box`). A unit test keeps the two tables equal, so they cannot
 /// drift apart.
-static SCROLL_PROPS: [PropSpec; 58] = [
+static SCROLL_PROPS: [PropSpec; 59] = [
     PropSpec { name: "horizontal", ty: PropTy::Bool, fill: PropFill::Optional },
     PropSpec { name: "bar_width", ty: PropTy::Length, fill: PropFill::Optional },
     PropSpec { name: "bar_color", ty: PropTy::Color, fill: PropFill::Optional },
@@ -355,6 +359,7 @@ static SCROLL_PROPS: [PropSpec; 58] = [
     PropSpec { name: "starting", ty: PropTy::Modifier, fill: PropFill::Optional },
     PropSpec { name: "exiting", ty: PropTy::Modifier, fill: PropFill::Optional },
     PropSpec { name: "focusable", ty: PropTy::Bool, fill: PropFill::Optional },
+    PropSpec { name: "in_view", ty: PropTy::Bool, fill: PropFill::Optional },
     PropSpec { name: "id", ty: PropTy::Str, fill: PropFill::Optional },
 ];
 
@@ -363,7 +368,7 @@ static SCROLL_PROPS: [PropSpec; 58] = [
 /// (`padding` and its sides and axes, `gap`), the size limits (`min_width` and the rest), `radius` and `paint`; a popup
 /// has no
 /// margin or flex props (its `align` is the placement align), and is no flex child. Its children are its content.
-static POPUP_PROPS: [PropSpec; 41] = [
+static POPUP_PROPS: [PropSpec; 42] = [
     PropSpec { name: "placement", ty: PropTy::Enum("Placement"), fill: PropFill::Variant("Below") },
     PropSpec { name: "align", ty: PropTy::Enum("Align"), fill: PropFill::Variant("Center") },
     PropSpec { name: "offset", ty: PropTy::Length, fill: PropFill::Pixels(0.0) },
@@ -404,6 +409,7 @@ static POPUP_PROPS: [PropSpec; 41] = [
     PropSpec { name: "starting", ty: PropTy::Modifier, fill: PropFill::Optional },
     PropSpec { name: "exiting", ty: PropTy::Modifier, fill: PropFill::Optional },
     PropSpec { name: "focusable", ty: PropTy::Bool, fill: PropFill::Optional },
+    PropSpec { name: "in_view", ty: PropTy::Bool, fill: PropFill::Optional },
     PropSpec { name: "id", ty: PropTy::Str, fill: PropFill::Optional },
 ];
 
@@ -414,7 +420,7 @@ static POPUP_PROPS: [PropSpec; 41] = [
 /// distance to the output edge, not the spacing family. Its children are its content. A panel is open while it is
 /// rendered,
 /// on the output of the surface that holds it.
-static PANEL_PROPS: [PropSpec; 42] = [
+static PANEL_PROPS: [PropSpec; 43] = [
     PropSpec { name: "position", ty: PropTy::Enum("Position"), fill: PropFill::Variant("TopCenter") },
     PropSpec { name: "margin", ty: PropTy::Length, fill: PropFill::Pixels(0.0) },
     PropSpec { name: "keyboard", ty: PropTy::Enum("Keyboard"), fill: PropFill::Variant("OnDemand") },
@@ -456,13 +462,14 @@ static PANEL_PROPS: [PropSpec; 42] = [
     PropSpec { name: "starting", ty: PropTy::Modifier, fill: PropFill::Optional },
     PropSpec { name: "exiting", ty: PropTy::Modifier, fill: PropFill::Optional },
     PropSpec { name: "focusable", ty: PropTy::Bool, fill: PropFill::Optional },
+    PropSpec { name: "in_view", ty: PropTy::Bool, fill: PropFill::Optional },
     PropSpec { name: "id", ty: PropTy::Str, fill: PropFill::Optional },
 ];
 
 /// The props of `Window`, in declaration order (ADR 0099): its title and app id, the required `on_close`, and the props of a
 /// `Panel` that do not place it. `width` and `height` are its first size, `min_width` and `min_height` its smallest one: the
 /// compositor decides the size after that. A window is open while it is rendered.
-static WINDOW_PROPS: [PropSpec; 38] = [
+static WINDOW_PROPS: [PropSpec; 39] = [
     PropSpec { name: "title", ty: PropTy::Str, fill: PropFill::Optional },
     PropSpec { name: "app_id", ty: PropTy::Str, fill: PropFill::Optional },
     PropSpec { name: "on_close", ty: PropTy::Handler, fill: PropFill::Required },
@@ -500,6 +507,7 @@ static WINDOW_PROPS: [PropSpec; 38] = [
     PropSpec { name: "starting", ty: PropTy::Modifier, fill: PropFill::Optional },
     PropSpec { name: "exiting", ty: PropTy::Modifier, fill: PropFill::Optional },
     PropSpec { name: "focusable", ty: PropTy::Bool, fill: PropFill::Optional },
+    PropSpec { name: "in_view", ty: PropTy::Bool, fill: PropFill::Optional },
     PropSpec { name: "id", ty: PropTy::Str, fill: PropFill::Optional },
 ];
 

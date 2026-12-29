@@ -1,0 +1,122 @@
+import "std/array"
+import "std/fs"
+import "std/json"
+import "std/option"
+
+-- How often each entry of the launcher was chosen (#286, ADR 0112): the order of the launcher puts the often used first.
+-- The counts are kept in a file, as the theme is, so a choice is remembered over the restarts of the shell.
+
+--- How often the entry `id` was chosen. An id is `app:ID` for a program and `window:APP_ID` for a window.
+pub type Count = {id: string, count: int}
+
+--- The most entries that are kept; when there are more, the least used go.
+pub let max_keys = 500
+
+--- The file of the counts.
+pub let file = "{fs.state_dir()}/kachel-bar/launcher.json"
+
+-- Read before the first frame, so the first opening already ranks by the remembered counts.
+let remembered = recall(fs.read(file))
+
+--- The counts of every entry that was chosen, the list of `Count` in the order they were first chosen.
+pub state counts: [Count] = remembered
+
+--- How often the entry `id` was chosen; 0 for one that was never chosen.
+pub fn of(id: string): int
+  option.unwrap_or(option.map(array.find(counts, fn(c) c.id == id end), fn(c) c.count end), 0)
+end
+
+--- Counts one more choice of the entry `id`, and writes the counts to the file.
+pub fn add(id: string)
+  counts = bump(counts, id)
+  remember()
+end
+
+--- The counts with one more choice of the entry `id`: a new one is added at the end.
+pub fn bump(list: [Count], id: string): [Count]
+  if array.any(list, fn(c) c.id == id end) then
+    limit(array.map(list, fn(c) if c.id == id then {id = c.id, count = c.count + 1} else c end end))
+  else
+    limit(array.concat(list, [{id = id, count = 1}]))
+  end
+end
+
+--- The first `max_keys` of the most used, in the order they had before for equal counts.
+pub fn limit(list: [Count]): [Count]
+  if len(list) <= max_keys then list else array.take(array.sort_by(list, fn(a, b) a.count > b.count end), max_keys) end
+end
+
+--- The counts of a text of the file. A missing or broken text gives no counts; a broken one is printed.
+pub fn recall(text: Result[string, string]): [Count]
+  match text
+    Ok(text) => decoded(text)
+    Err(_) => []
+  end
+end
+
+fn decoded(text: string): [Count]
+  let list: Result[[Count], string] = json.decode(text)
+  match list
+    Ok(list) => list
+    Err(why) => forget(why)
+  end
+end
+
+fn forget(why: string): [Count]
+  print("launcher: the counts file is not used: {why}")
+  []
+end
+
+--- Writes the counts to the file.
+fn remember()
+  fs.write(file, json.encode(counts), written)
+end
+
+fn written(r: Result[(), string])
+  match r
+    Ok(_) => ()
+    Err(why) => print("launcher: the counts are not remembered: {why}")
+  end
+end
+
+test "an entry that was never chosen has 0 uses"
+  assert(of("app:never") == 0)
+end
+
+test "a choice adds one, and a new entry comes at the end"
+  let once = bump([], "app:foot")
+  assert(once == [{id = "app:foot", count = 1}])
+  let twice = bump(once, "app:foot")
+  assert(twice == [{id = "app:foot", count = 2}])
+  let other = bump(twice, "window:Firefox")
+  assert(other == [{id = "app:foot", count = 2}, {id = "window:Firefox", count = 1}])
+end
+
+-- The counts of `n` entries, entry i used i times.
+fn counts_up_to(n: int): [Count]
+  var list: [Count] = []
+  for i in range(0, n) do
+    list = array.concat(list, [{id = "app:{i}", count = i}])
+  end
+  list
+end
+
+test "more than 500 entries keep the most used"
+  let kept = limit(counts_up_to(501))
+  assert(len(kept) == 500)
+  assert(kept[0].id == "app:500")
+  assert(array.any(kept, fn(c) c.id == "app:0" end) == false)
+end
+
+test "a missing file gives no counts"
+  assert(recall(Err("no such file")) == [])
+end
+
+test "a broken text gives no counts"
+  assert(recall(Ok("this is not json")) == [])
+end
+
+test "a text of counts is read back"
+  let text = json.encode([{id = "app:foot", count = 4}])
+  assert(recall(Ok(text)) == [{id = "app:foot", count = 4}])
+end
