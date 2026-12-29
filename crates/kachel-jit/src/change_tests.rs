@@ -649,3 +649,71 @@ fn a_compile_with_cached_code_lists_the_closures_of_that_code() {
     assert_eq!(lambdas.len(), 1, "the lambda of make_adder has its entry although its code is cached");
     assert_eq!(lambdas[0].env.len(), 1, "the entry has the environment of the lambda: n");
 }
+
+/// The offers of `kachel/calls` (ADR 0111, #283) in `main`: every kind of parameter and result, and a panic.
+const OFFER_SRC: &str = r#"import "kachel/calls"
+
+pub fn main()
+  calls.offer("kachel", "zero", fn() 42 end)
+  calls.offer("kachel", "one", fn(s: string) "hi " .. s end)
+  calls.offer("kachel", "three", fn(a: int, b: float, c: bool) a end)
+  calls.offer("kachel", "nothing", fn(n: int) print(n) end)
+  calls.offer("kachel", "float", fn(x: float) x end)
+  calls.offer("kachel", "bool", fn(b: bool) not b end)
+  calls.offer("kachel", "res", fn(n: int) if n > 0 then Ok(n) else Err("negative") end end)
+  calls.offer("kachel", "divide", fn(n: int) 10 / n end)
+end
+"#;
+
+/// The answers of the offers of `OFFER_SRC` after `main` ran: the interpreter's, or those after the change to compiled
+/// code. Returns the answers and the live objects left after the run.
+fn offer_answers(name: &str, change: bool) -> (Vec<Result<String, String>>, usize) {
+    let program = Arc::new(compile(name, OFFER_SRC));
+    let main = program.main.expect("main");
+    kachel_rt::closures::track(change);
+    let mut out = Vec::new();
+    let mut answers = Vec::new();
+    {
+        let mut runtime = Runtime::new(&program, &mut out, Clock::Real).expect("a runtime");
+        runtime.start_main(main).expect("main returns");
+        if change {
+            let pending = Pending::start(Arc::clone(&program), vec![main], JitCache::default(), Box::new(|| {}));
+            let compiled = match pending.take().outcome {
+                Outcome::Compiled(compiled) => compiled,
+                other => panic!("the program compiles, got {}", outcome_name(&other)),
+            };
+            if let Err(error) = change_session(runtime.session(), compiled) {
+                panic!("the change is made: {error:?}");
+            }
+        }
+        let calls = [
+            ("zero", "[]"),
+            ("one", "\"Ana\""),
+            ("three", "[7,2.5,true]"),
+            ("nothing", "3"),
+            ("float", "2.5"),
+            ("bool", "false"),
+            ("res", "5"),
+            ("res", "-1"),
+            ("divide", "0"),
+            ("divide", "5"),
+        ];
+        for (name, args) in calls {
+            let index = runtime.offers().iter().position(|o| o.name == name).expect("the function is offered");
+            let answer = runtime.run_offer(index, args).expect("the offer exists");
+            answers.push(answer.map_err(|panic| panic.message));
+        }
+        runtime.session().flush_output();
+    }
+    (answers, kachel_rt::live_objects())
+}
+
+#[test]
+fn offers_answer_the_same_after_the_change_to_compiled_code() {
+    let (baseline, _) = offer_answers("offers-interp", false);
+    let (changed, live) = offer_answers("offers-jit", true);
+    assert_eq!(changed, baseline, "the offers after the change answer as on the interpreter");
+    assert_eq!(changed[0], Ok("42".to_string()), "the change keeps the answers");
+    assert!(changed[8].is_err(), "a panic in the compiled code is an error of the answer");
+    assert_eq!(live, 0, "no live object is left after the offers are gone");
+}

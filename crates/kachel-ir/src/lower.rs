@@ -33,6 +33,13 @@ struct Global {
 /// Lowers the checked packages into one program. Functions are numbered by global item id: the items
 /// of the packages in order, then one function per intrinsic. Lambdas follow.
 pub fn lower(analysis: &Analysis) -> Program {
+    let json_encode = analysis
+        .packages
+        .iter()
+        .filter(|pkg| pkg.name == "std/json")
+        .flat_map(|pkg| pkg.intrinsics.iter())
+        .find(|intrinsic| intrinsic.name == "encode")
+        .map_or(0, |intrinsic| intrinsic.global);
     let mut program = Program {
         functions: Vec::new(),
         global_count: 0,
@@ -59,6 +66,19 @@ pub fn lower(analysis: &Analysis) -> Program {
     };
     for _ in 0..analysis.item_count {
         program.functions.push(placeholder(""));
+    }
+    // The parameter names of each named function, by global item id (ADR 0111): an offer takes them for its function.
+    let mut item_names: Vec<Vec<String>> = vec![Vec::new(); analysis.item_count];
+    for pkg in analysis.packages.iter() {
+        let mut g = pkg.item_base;
+        for file in &pkg.files {
+            for item in &file.file.items {
+                if let Item::Fn(f) = item {
+                    item_names[g] = f.params.iter().map(|p| p.name.name.clone()).collect();
+                }
+                g += 1;
+            }
+        }
     }
     let enums = build_enums(analysis, &mut program);
 
@@ -122,7 +142,7 @@ pub fn lower(analysis: &Analysis) -> Program {
     }
 
     for (index, pkg) in analysis.packages.iter().enumerate() {
-        lower_package(pkg, &global_of, &enums, &props, &mut program);
+        lower_package(pkg, &global_of, &enums, &props, json_encode, &item_names, &mut program);
         if Some(index) == analysis.root {
             program.main = find_main(pkg);
         }
@@ -309,6 +329,8 @@ fn lower_package(
     global_of: &[Option<Global>],
     enums: &EnumTable,
     props: &PropTable,
+    json_encode: usize,
+    item_names: &[Vec<String>],
     program: &mut Program,
 ) {
     let mut g = pkg.item_base;
@@ -325,6 +347,8 @@ fn lower_package(
                 text: &file.text,
                 lines: &lines,
                 model: &pkg.model,
+                json_encode,
+                item_names,
                 global_of,
                 enums,
                 props,
@@ -351,6 +375,8 @@ fn lower_package(
                             text: &file.text,
                             lines: &lines,
                             model: &pkg.model,
+                            json_encode,
+                            item_names,
                             global_of,
                             enums,
                             props,
@@ -381,6 +407,8 @@ fn lower_package(
                 text: &file.text,
                 lines: &lines,
                 model: &pkg.model,
+                json_encode,
+                item_names,
                 global_of,
                 enums,
                 props,
@@ -493,6 +521,11 @@ struct Lowerer<'a> {
     lines: &'a Lines<'a>,
     /// The checked model of the item's package: types and resolutions by package-wide node id.
     model: &'a Model,
+    /// The function of the intrinsic `json.encode` (ADR 0111): an offer's adapter calls it, so that it is instantiated
+    /// for the type of the answer, as a call of `json.encode` is.
+    json_encode: usize,
+    /// The parameter names of each named function, by global item id (ADR 0111).
+    item_names: &'a [Vec<String>],
     /// The global of each top-level let, by global item id.
     global_of: &'a [Option<Global>],
     /// The enums of the program and their constructors.
@@ -1337,6 +1370,136 @@ impl<'a> Lowerer<'a> {
         Arm { pat, guard, body }
     }
 
+    /// `calls.offer(target, name, f)` (ADR 0111): an offer of `f` with an adapter that gets the text of the arguments
+    /// and answers the text of the result (`json.encode` of the value, or of the `Result`). `f` is evaluated once, here,
+    /// and the adapter captures it; the target and the name follow.
+    fn offer(&mut self, e: &AExpr, args: &[AExpr]) -> ExprKind {
+        let span = self.span(&e.span);
+        let schema = self.model.offers[&e.id].clone();
+        let f = &args[2];
+        let Ty::Fn(params, result) = self.ty(f.id) else {
+            unreachable!("sema checks that calls.offer takes a function")
+        };
+        // The parameter names: a lambda's own, or those of a named function of the program; none otherwise.
+        let names: Vec<String> = match &f.kind {
+            AKind::Lambda { params, .. } => params.iter().map(|p| p.name.name.clone()).collect(),
+            AKind::Name(_) | AKind::Member { .. } => match self.model.res[f.id.0 as usize].clone() {
+                Some(Res::Item(g)) if self.global_of[g].is_none() => self.item_names[g].clone(),
+                _ => Vec::new(),
+            },
+            _ => Vec::new(),
+        };
+        // The arguments are evaluated in their order, target, name, then f, which is evaluated once, here.
+        let target_slot = self.new_slot();
+        let name_slot = self.new_slot();
+        let target_value = self.expr(&args[0]);
+        let name_value = self.expr(&args[1]);
+        let f_slot = self.bind(f.id);
+        let f_value = self.expr(f);
+        let adapter =
+            self.closure_of(vec![Ty::Str], span, |lw| lw.offer_adapter(f.id, &params, &result, &schema.args, &span));
+        let local = |slot: usize| Expr { ty: Ty::Str, span, kind: ExprKind::Local(slot) };
+        let texts = |xs: &[String]| Expr {
+            ty: Ty::Array(Box::new(Ty::Str)),
+            span,
+            kind: ExprKind::Array(xs.iter().map(|x| str_text(x, &span)).collect()),
+        };
+        let native_args = vec![
+            local(target_slot),
+            local(name_slot),
+            texts(&schema.param_texts),
+            texts(&names),
+            str_text(&schema.result_text, &span),
+            adapter,
+        ];
+        let call = Expr {
+            ty: Ty::Unit,
+            span,
+            kind: ExprKind::Native {
+                native: Native::Calls(kachel_std::CallsOp::Offer),
+                args: native_args,
+                tys: Vec::new(),
+            },
+        };
+        let stmts = vec![
+            Stmt::Let { slot: target_slot, value: target_value },
+            Stmt::Let { slot: name_slot, value: name_value },
+            Stmt::Let { slot: f_slot, value: f_value },
+        ];
+        ExprKind::Block { stmts, tail: Some(Box::new(call)) }
+    }
+
+    /// The adapter of an offer (ADR 0111): its text (parameter 0) is the arguments as JSON, decoded to the parameters'
+    /// types; the function `f` is called with them, and the answer is `json.encode` of its result. Text that does not
+    /// decode gives "" (the host checks the arguments before a call, so this does not happen).
+    fn offer_adapter(
+        &mut self,
+        f: NodeId,
+        params: &[Ty],
+        result: &Ty,
+        args: &kachel_sema::JsonSchema,
+        span: &Span,
+    ) -> Expr {
+        let f_slot = self.local_slot(f, self.top());
+        let callee =
+            Expr { ty: Ty::Fn(params.to_vec(), Box::new(result.clone())), span: *span, kind: ExprKind::Local(f_slot) };
+        let json_encode = self.json_encode;
+        let encode = |value: Expr| Expr {
+            ty: Ty::Str,
+            span: *span,
+            kind: ExprKind::Call {
+                callee: Box::new(Expr {
+                    ty: Ty::Fn(vec![value.ty.clone()], Box::new(Ty::Str)),
+                    span: *span,
+                    kind: ExprKind::Function(json_encode),
+                }),
+                args: vec![value],
+                tail: false,
+            },
+        };
+        if params.is_empty() {
+            let answer = Expr {
+                ty: result.clone(),
+                span: *span,
+                kind: ExprKind::Call { callee: Box::new(callee), args: Vec::new(), tail: false },
+            };
+            return encode(answer);
+        }
+        let arg_ty = if params.len() == 1 { params[0].clone() } else { Ty::Tuple(params.to_vec()) };
+        let (result_index, result_global) = self.enums.prelude_enum("Result");
+        let decoded_ty = Ty::Enum { id: result_global, name: "Result".into(), args: vec![arg_ty.clone(), Ty::Str] };
+        let ok_tag =
+            self.enums.names[result_index].iter().position(|n| n == "Ok").expect("the prelude's Result has Ok");
+        let slots: Vec<usize> = params.iter().map(|_| self.new_slot()).collect();
+        let call_args: Vec<Expr> = slots
+            .iter()
+            .zip(params)
+            .map(|(slot, ty)| Expr { ty: ty.clone(), span: *span, kind: ExprKind::Local(*slot) })
+            .collect();
+        let mut pats: Vec<MatchPat> = slots.iter().map(|slot| MatchPat::Bind(*slot)).collect();
+        let pat = if pats.len() == 1 { pats.remove(0) } else { MatchPat::Tuple(pats) };
+        let answer = Expr {
+            ty: result.clone(),
+            span: *span,
+            kind: ExprKind::Call { callee: Box::new(callee), args: call_args, tail: false },
+        };
+        let text = Expr { ty: Ty::Str, span: *span, kind: ExprKind::Local(0) };
+        let decode = Expr {
+            ty: decoded_ty,
+            span: *span,
+            kind: ExprKind::JsonDecode { schema: args.clone(), arg: Box::new(text) },
+        };
+        let arms = vec![
+            Arm {
+                pat: MatchPat::Variant { enum_id: result_index, tag: ok_tag, args: vec![pat] },
+                guard: None,
+                body: encode(answer),
+            },
+            Arm { pat: MatchPat::Wild, guard: None, body: str_text("", span) },
+        ];
+        Expr { ty: Ty::Str, span: *span, kind: ExprKind::Match { scrutinee: Box::new(decode), arms } }
+    }
+
     /// A closure of `params` parameters whose body is lowered in a frame of its own (SPEC 10.2): a binding or a region
     /// reads the bindings it needs through the captures of a lambda, so it is built from the scope it is written in.
     fn closure(&mut self, params: usize, span: Span, body: impl FnOnce(&mut Self) -> Expr) -> Expr {
@@ -1994,6 +2157,8 @@ impl<'a> Lowerer<'a> {
                 _ if self.model.json.contains_key(&e.id) => {
                     ExprKind::JsonDecode { schema: self.model.json[&e.id].clone(), arg: Box::new(self.expr(&args[0])) }
                 }
+                // `calls.offer` is lowered with the types of the function it offers (ADR 0111); sema recorded them.
+                _ if self.model.offers.contains_key(&e.id) => self.offer(e, args),
                 _ => ExprKind::Call {
                     callee: Box::new(self.expr(callee)),
                     args: args.iter().map(|a| self.expr(a)).collect(),
@@ -2167,4 +2332,9 @@ fn record_binds(pattern: &Pattern) -> Vec<NodeId> {
             .collect(),
         _ => Vec::new(),
     }
+}
+
+/// A string constant of the text `text`.
+fn str_text(text: &str, span: &Span) -> Expr {
+    Expr { ty: Ty::Str, span: span.clone(), kind: ExprKind::Str(vec![crate::StrPart::Text(text.into())]) }
 }

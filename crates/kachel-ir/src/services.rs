@@ -5,7 +5,7 @@
 
 use crate::dbus::value::Value;
 use crate::dbus::{self, watch::Target, watch::Watched};
-use crate::event::{Action, DbusDraft, DbusHandler, ProcKind};
+use crate::event::{Action, DbusDraft, DbusHandler, Offer, ProcKind};
 use crate::follow::What;
 use crate::fs::UserDir;
 use crate::icons;
@@ -17,7 +17,7 @@ use crate::words;
 use crate::{nodes, proc as process, EnumDef, FnId, Panic, Program, Ty};
 use kachel_diag::Span;
 use kachel_rt::{self as rt, Owned};
-use kachel_std::{CoverOp, DbusOp, FsOp, IconsOp, NiriOp, PictureOp, ProcOp, ShellOp, TimeOp};
+use kachel_std::{CallsOp, CoverOp, DbusOp, FsOp, IconsOp, NiriOp, PictureOp, ProcOp, ShellOp, TimeOp};
 use niri_ipc::{Action as NiriAction, WorkspaceReferenceArg};
 
 /// What a service needs from the evaluator that runs it (ADR 0049): the state of the session, the closures it calls, and
@@ -383,6 +383,58 @@ pub fn fs_op<H: ServiceHost>(
             let dir = UserDir::from_tag(args[0].words()[0] as i64);
             let path = h.state().sched.borrow().files.dir(dir);
             Ok(string(&path))
+        }
+    }
+}
+
+/// The panic of a target or name of an offer that is empty, has white space or starts with `-` (E0517), if it is one.
+fn offer_name_problem(caller: Caller<'_>, what: &str, value: &str, span: Span) -> Option<Panic> {
+    if !value.is_empty() && !value.starts_with('-') && !value.contains(char::is_whitespace) {
+        return None;
+    }
+    let message = format!("calls.offer: the {what} `{value}` must not be empty, contain white space or start with `-`");
+    Some(fail(caller, "E0517", &message, span))
+}
+
+/// The operations of `kachel/calls` (ADR 0111, #283). An offer is an action: it is kept in the scheduler, with the
+/// adapter that the inspector calls. `args` are the target, the name, the types of the parameters, their names (none
+/// when the function is not a named one), the type of the result, and the adapter.
+pub fn calls_op<H: ServiceHost>(
+    h: &mut H,
+    caller: Caller<'_>,
+    op: CallsOp,
+    mut args: Vec<Owned>,
+    span: Span,
+) -> Result<Owned, Panic> {
+    match op {
+        CallsOp::Offer => {
+            if let Some(panic) = action_in_computation(caller, "calls.offer", span) {
+                return Err(panic);
+            }
+            let adapter = args.pop().expect("six arguments");
+            let target = text(&args[0]).to_string();
+            let name = text(&args[1]).to_string();
+            if let Some(panic) = offer_name_problem(caller, "target", &target, span)
+                .or_else(|| offer_name_problem(caller, "name", &name, span))
+            {
+                return Err(panic);
+            }
+            let offered = h.state().sched.borrow().offers.iter().any(|o| o.target == target && o.name == name);
+            if offered {
+                let message = format!("calls.offer: `{name}` is already offered at `{target}` in this run");
+                return Err(fail(caller, "E0516", &message, span));
+            }
+            let offer = Offer {
+                target,
+                name,
+                params: strings(&args[2]),
+                names: strings(&args[3]),
+                result: text(&args[4]).to_string(),
+                adapter,
+                span,
+            };
+            h.state().sched.borrow_mut().offers.push(offer);
+            Ok(words::owned_unit())
         }
     }
 }

@@ -107,6 +107,15 @@ of `examples/bar`: its `cmd` starts the shell, its `steps` file runs one request
   state as it is at once: the next request sees the result. Without `ask` there is nothing to change, and nothing happens.
   On the command line the method is `kachel inspect backend change`.
 
+- `call target=T name=N args=[...]`: runs a function that the program offered with `calls.offer` (the guide `calls`,
+  ADR 0111). Each argument is a string as typed in a shell, read as the parameter's type, or a JSON value of that type. The
+  function runs as a handler does on a click: its state writes are applied and its events processed when the answer is
+  sent. The answer is `{"result": VALUE}`, null for `()`; a `Result` answers its `Ok` value. Errors: E0046 (no such target
+  or function), E0047 (the number or the type of the arguments), E0048 (the function answered `Err`), and a panic of the
+  function as a panic error with its code, after which the shell goes on. `call.list` answers `{"pid", "shell", "functions"}`:
+  the program's absolute path and each offer's target, name, parameters (`name`, null when unnamed, and `type`) and result.
+- A request for `call` is not run when its caller has closed the connection, so a key pressed while the shell was frozen
+  does not act later. A caller that half-closes its writing side counts as gone (decided, ADR 0111): the request is not run.
 - A request waits for a running handler. An answer shows one state: the nodes, props and state of the same moment.
 - `frames` in `tree` counts the frames presented.
 

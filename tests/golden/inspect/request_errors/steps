@@ -14,3 +14,12 @@
 # The click adds an element (the revision moves from 1 to 2); a click that still names revision 1 is refused (E0034).
 inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/0 revision=1
 ! inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/0 revision=1
+# A call of a target or a name that is not offered is E0046, and the message lists what exists (ADR 0111).
+! inspect --socket {socket} call target=nope name=sum args=[]
+! inspect --socket {socket} call target=kachel name=nope args=[]
+# A call with the wrong number of arguments, or one that is not its type, is E0047 with the signature.
+! inspect --socket {socket} call target=kachel name=sum args=["2"]
+! inspect --socket {socket} call target=kachel name=sum args=["2.5","3"]
+# A function that answers `Err` is E0048, with its text as the message; the shell goes on.
+! inspect --socket {socket} call target=kachel name=check args=["-1"]
+inspect --socket {socket} call target=kachel name=check args=["4"]

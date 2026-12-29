@@ -92,6 +92,8 @@ const CODED_ELSEWHERE: &[(&str, &str)] = &[
     // The inspector prints the code the server or the client gave (`failure.code`, or the code in `error.data.code`).
     ("crates/kachel-cli/src/inspect.rs", "failure.code"),
     ("crates/kachel-cli/src/inspect.rs", "error[{code}]"),
+    // `kachel call` prints the code of its failure, which every constructor of `Failure` gives (`fail`, or the code of the shell).
+    ("crates/kachel-cli/src/call.rs", "failure.code"),
     // A report prints the diagnostics that carry their codes: the stderr of a change (`eprint_report`).
     ("crates/kachel-cli/src/main.rs", "logged_eprintln!(\"{}\", report_to_json(report))"),
     ("crates/kachel-cli/src/main.rs", "logged_eprint!(\"{}\", report_to_text(report))"),

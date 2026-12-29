@@ -1,3 +1,4 @@
+kachel/calls          The functions of this shell that other programs can call, through the inspector.
 kachel/dbus           Methods of D-Bus services on the session bus and the system bus: the values of D-Bus, and the calls with their answers.
 kachel/icons          Icons by name: the file of an icon at a size, for example `find("firefox", 24, 1.0)`.
 kachel/markup         The plain text of a body or a tooltip with markup: the known tags are removed (`br` is a line break), and the entities are decoded.

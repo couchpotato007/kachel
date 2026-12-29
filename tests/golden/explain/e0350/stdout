@@ -1,0 +1,21 @@
+E0350: calls.offer is used as a value
+
+`calls.offer` is not a function value. Its call is checked with the type of the function it is given (ADR 0111), so
+the name must stand in a call: `calls.offer(target, name, f)`. A reference to it as a value has no type of its own.
+
+Wrong: `calls.offer` is passed on without a call.
+
+    import "kachel/calls"
+
+    pub fn main()
+      let f = calls.offer
+      print(f)
+    end
+
+Corrected: call it where the function is known.
+
+    import "kachel/calls"
+
+    pub fn main()
+      calls.offer("kachel", "ping", fn() print("pong") end)
+    end

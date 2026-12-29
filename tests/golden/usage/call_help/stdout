@@ -1,0 +1,14 @@
+Runs a function that a running shell offers with `calls.offer`, or lists them with `--list`
+
+Usage: kachel call [OPTIONS] [WORDS]...
+
+Arguments:
+  [WORDS]...  The TARGET and the FUNCTION, then the arguments as typed. A text that starts with `-` comes after `--`
+
+Options:
+      --json           Prints the answer as JSON: `{"result": VALUE}`, or `{"error": {"code", "message"}}` (ADR 0111)
+      --list           Lists the functions the shell offers, one line each; with `--json` the answer of `call.list`
+      --shell <PATH>   The shell whose program is at PATH, or whose project is the directory PATH (as `kachel run` reads it)
+      --pid <PID>      The process id of the shell; its socket is found by the id
+      --socket <PATH>  The socket of the shell's inspector
+  -h, --help           Print help

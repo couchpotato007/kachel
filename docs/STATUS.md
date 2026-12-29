@@ -306,6 +306,12 @@ prototype #281 says that the change in place is not possible, #277 and #282 wait
 state reaches a closure (ADR 0110, "Reloads (#282)"). The refused change after a reload is fixed (the cached code's closures were
 missing from the table). On release builds, `examples/bar` shows the first frame of a reload after a median of 114 to 135 ms (the
 JIT reload before: 229 to 296 ms) and the change after 222 to 318 ms; the goal of 100 ms is not met. Next: #283.
+#283 (parts A and B) is built: a program offers functions with `calls.offer` (`kachel/calls`), the inspector has `call` and
+`call.list`, and `kachel call TARGET FUNCTION [ARGS]` (with `--list`, `--json`, `--shell`, `--pid`, `--socket`) runs them
+(ADR 0111, "Built (#283)"; guide `calls`; SPEC 11.9; tests `crates/kachel-cli/tests/call.rs` and the goldens `inspect/calls`,
+`inspect/call_hangs`, `usage/call_*`, `explain/e0049`). A headless `kachel call` takes a median of 6.5 ms (p95 9.8 ms). The demo is
+`kachel call bar date` in `examples/bar`. A key
+binding of the nested niri calls a function in `tests/nested_niri.rs`. Next: #284.
 
 ## M1 and M2 done
 M2 "First bar" (spec issue #16, tickets #17–#32) is done and merged into `main` (PR #33, integration branch `m2-first-bar`;

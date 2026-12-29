@@ -32,6 +32,8 @@ The output of niri is `winit`; the bar is `bar-winit` in the inspector (`kachel 
 - Click and type: the test `tests/nested_niri.rs` uses the virtual pointer of niri (`zwlr_virtual_pointer_manager_v1`) on
   `WAYLAND_DISPLAY` of `env`, and `wtype TEXT` for the keys, without a delay between them: a letter of a fast sequence
   must not be lost (fixed in #260, see ADR 0032).
+- A key binding of niri: press Escape on sway's display (the other `wayland-*` in `run/`) with `wtype -s 300 -k Escape -s 300`; a
+  virtual keyboard on niri itself does not reach the bindings, and niri reads every first key of `wtype` as Escape.
 - Keys go to the focused window: wait until `niri msg -j windows` reports `is_focused` for the window.
 
 ## The bus

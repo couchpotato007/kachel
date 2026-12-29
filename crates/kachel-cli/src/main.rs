@@ -30,6 +30,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 mod bench;
+mod call;
 mod cli;
 mod dbus_cmd;
 mod dbus_gen;
@@ -71,6 +72,7 @@ fn dispatch() -> ExitCode {
         Command::Query(args) => query_command(args),
         Command::Doc(args) => doc_command(args),
         Command::Inspect(args) => inspect::inspect_command(args),
+        Command::Call(args) => call::call_command(args),
         Command::Mcp(args) => mcp::mcp_command(args),
         Command::Lsp(_) => lsp::lsp_command(),
         Command::Dbus(args) => dbus_cmd::dbus_command(args),
@@ -1387,6 +1389,7 @@ fn run_generation_in<B: SurfaceBackend>(
     }
     if let Some((path, explicit)) = run.inspect.clone() {
         shell.inspect_at(path, explicit);
+        shell.set_program(std::path::absolute(&run.project).unwrap_or_else(|_| PathBuf::from(&run.project)));
     }
     let json = run.json;
     shell.report_panics(move |panic| print_panic(panic, json));

@@ -1,6 +1,7 @@
 # Tools
 
-The developer tools: `kachel render`, `kachel dump`, `kachel query`, `kachel bench` and hot reload.
+The developer tools: `kachel render`, `kachel dump`, `kachel query`, `kachel bench` and hot reload. `kachel call` runs a
+function that a running shell offers, and `kachel inspect` (the guide `inspector`) talks to it: `kachel doc guide calls`.
 
 ## Rendering (`kachel render`)
 

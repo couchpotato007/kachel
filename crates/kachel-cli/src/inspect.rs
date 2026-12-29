@@ -20,7 +20,7 @@ pub(crate) struct Failure {
     pub(crate) message: String,
 }
 
-fn fail(code: &str, message: String) -> Failure {
+pub(crate) fn fail(code: &str, message: String) -> Failure {
     Failure { code: code.to_string(), message }
 }
 
@@ -157,7 +157,7 @@ pub(crate) fn resolve_socket(socket: Option<PathBuf>, pid: Option<u32>) -> Resul
 /// The sockets of the directory `dir` whose shell is still running (ADR 0032). A shell that was killed leaves its socket
 /// behind; such a socket is named by a pid that no process has, and it is skipped, so that it does not make the choice
 /// ambiguous (E0012). Sorted by name.
-fn live_sockets(dir: &Path) -> Vec<PathBuf> {
+pub(crate) fn live_sockets(dir: &Path) -> Vec<PathBuf> {
     let mut found: Vec<PathBuf> = fs::read_dir(dir)
         .map(|entries| {
             entries

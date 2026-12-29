@@ -222,6 +222,18 @@ Corrected: start the shell, then inspect it.
 
     kachel run --headless --fake time=clock.json shell.kl &
     kachel inspect tree
+
+`kachel call` (ADR 0111) takes the same socket. It names no shell when exactly one runs, and then E0011 means that none does
+or that `--shell PATH` or `--pid PID` names no running shell; the message lists the running shells.
+
+Wrong: `kachel call --shell ./bar` names a program that no running shell has.
+
+    kachel call --shell ./bar kachel sum 1 2
+
+Corrected: name the program of a running shell, or start it.
+
+    kachel run --headless bar &
+    kachel call --shell ./bar kachel sum 1 2
 ",
     },
     CodeInfo {
@@ -240,6 +252,39 @@ Wrong: two shells run, and the client does not know which one to ask.
 Corrected: name the process of the shell.
 
     kachel inspect --pid 4242 tree
+
+`kachel call` (ADR 0111) with several running shells names one of them by its program with `--shell PATH` (a directory
+matches the program of that project, as `kachel run DIR` reads it) or by its process id with `--pid PID`. The message
+lists the process id and the program of each shell. If several shells run the same program, `--shell` is E0012 too:
+name the process with `--pid`.
+
+Wrong: two shells run, both of the program `bar`, and the call names it with `--shell`.
+
+    kachel call --shell ./bar kachel sum 1 2
+
+Corrected: name the process of the shell.
+
+    kachel call --pid 4242 kachel sum 1 2
+",
+    },
+    CodeInfo {
+        code: "E0049",
+        title: "a call of calls did not answer in time",
+        explain: "\
+E0049: the function did not answer within 5 s
+
+`kachel call` waits 5 s for the answer of the function it calls (ADR 0111). The function may still be running in the
+shell: a loop that does not end, or a call that waits for something the shell does not do. The command gives up and
+exits with code 1; the shell is not stopped, and a later call waits in the same way while the function runs.
+
+Wrong: the function `spin` loops for ever, and the call waits for it.
+
+    kachel call kachel spin
+
+Corrected: give the function an end. A loop must stop; the function then answers at once, and the state it changes
+is what the bar shows after the call.
+
+    kachel call kachel reset
 ",
     },
     CodeInfo {
@@ -2758,6 +2803,179 @@ Corrected: call it where the type is known.
       let r: Result[int, string] = json.decode(\"1\")
       print(r)
     end
+",
+    },
+    CodeInfo {
+        code: "E0349",
+        title: "a function offered by calls.offer has a type that a call cannot carry",
+        explain: "\
+E0349: a function offered by calls.offer has a type that a call cannot carry
+
+`calls.offer` offers a function to other programs, which send their arguments as text and read the answer as text (ADR
+0111). So each parameter must be `string`, `int`, `float` or `bool`, and the result `()`, one of those four, or
+`Result[r, string]` with such an `r`. The type of the function must also be known at the call without an annotation
+of its own.
+
+Wrong: a parameter is a list, which a call cannot carry.
+
+    import \"kachel/calls\"
+
+    pub fn main()
+      calls.offer(\"kachel\", \"list\", fn(xs: [int]) print(xs) end)
+    end
+
+Corrected: take the values one by one.
+
+    import \"kachel/calls\"
+
+    pub fn main()
+      calls.offer(\"kachel\", \"add\", fn(a: int, b: int) print(a + b) end)
+    end
+",
+    },
+    CodeInfo {
+        code: "E0350",
+        title: "calls.offer is used as a value",
+        explain: "\
+E0350: calls.offer is used as a value
+
+`calls.offer` is not a function value. Its call is checked with the type of the function it is given (ADR 0111), so
+the name must stand in a call: `calls.offer(target, name, f)`. A reference to it as a value has no type of its own.
+
+Wrong: `calls.offer` is passed on without a call.
+
+    import \"kachel/calls\"
+
+    pub fn main()
+      let f = calls.offer
+      print(f)
+    end
+
+Corrected: call it where the function is known.
+
+    import \"kachel/calls\"
+
+    pub fn main()
+      calls.offer(\"kachel\", \"ping\", fn() print(\"pong\") end)
+    end
+",
+    },
+    CodeInfo {
+        code: "E0516",
+        title: "calls.offer offers a name that is already offered",
+        explain: "\
+E0516: calls.offer offers a name that is already offered
+
+A run offers each function once: a target and a name identify an offer (ADR 0111). The second `calls.offer` with the same
+target and name panics where it is called, and the offer of the first one stays.
+
+Wrong: `\"ping\"` is offered at `\"kachel\"` twice.
+
+    import \"kachel/calls\"
+
+    pub fn main()
+      calls.offer(\"kachel\", \"ping\", fn() print(\"pong\") end)
+      calls.offer(\"kachel\", \"ping\", fn() print(\"again\") end)
+    end
+
+Corrected: give the second function a name of its own.
+
+    import \"kachel/calls\"
+
+    pub fn main()
+      calls.offer(\"kachel\", \"ping\", fn() print(\"pong\") end)
+      calls.offer(\"kachel\", \"pong\", fn() print(\"again\") end)
+    end
+",
+    },
+    CodeInfo {
+        code: "E0517",
+        title: "calls.offer has a target or a name that is not a name",
+        explain: "\
+E0517: calls.offer has a target or a name that is not a name
+
+The target and the name of an offer are words that other programs type in a shell: they must not be empty, must not
+contain white space and must not start with `-`, which a command line reads as an option (ADR 0111). The call panics
+where it is called.
+
+Wrong: the name has a space in it.
+
+    import \"kachel/calls\"
+
+    pub fn main()
+      calls.offer(\"kachel\", \"say hello\", fn() print(\"hello\") end)
+    end
+
+Corrected: write the name as one word.
+
+    import \"kachel/calls\"
+
+    pub fn main()
+      calls.offer(\"kachel\", \"say-hello\", fn() print(\"hello\") end)
+    end
+",
+    },
+    CodeInfo {
+        code: "E0046",
+        title: "no such target or function of calls",
+        explain: "\
+E0046: no such target or function of calls
+
+The inspector's `call` names a target and a function that the run offers with `calls.offer` (ADR 0111). The message
+lists what exists: the targets when the target is unknown, the functions of the target when only the name is. `inspect
+call.list` shows every offer.
+
+Wrong: the target `kachel` offers `ping`, and the call asks for `pong`.
+
+    kachel inspect call target=kachel name=pong
+
+Corrected: call a function that is listed.
+
+    kachel inspect call target=kachel name=ping
+",
+    },
+    CodeInfo {
+        code: "E0047",
+        title: "call has the wrong number or type of arguments",
+        explain: "\
+E0047: call has the wrong number or type of arguments
+
+The arguments of `call` are the parameters of the offered function, in order (ADR 0111). Each is a string as typed in a
+shell, read as the parameter's type (`int`: an optional sign and digits, `float`: also a fraction and an exponent, but
+no `inf` or `nan`, `bool`: `true` or `false`), or a JSON value of that type. The message names the argument, its type, the
+value given and the signature of the function.
+
+Wrong: `add` takes two ints, and the call gives one argument and a word.
+
+    kachel inspect call target=kachel name=add args=[\"two\"]
+
+Corrected: give each argument of its type.
+
+    kachel inspect call target=kachel name=add args=[\"2\",\"3\"]
+",
+    },
+    CodeInfo {
+        code: "E0048",
+        title: "a call of calls answered an error",
+        explain: "\
+E0048: a call of calls answered an error
+
+The offered function returns `Result[r, string]` and answered `Err(text)` (ADR 0111). The text of the `Err` is the
+message of the error; the function did not panic. The shell goes on.
+
+Wrong: the function answers `Err` for a negative number.
+
+    import \"kachel/calls\"
+
+    pub fn main()
+      calls.offer(\"kachel\", \"root\", fn(n: int) if n >= 0 then Ok(n) else Err(\"negative\") end end)
+    end
+
+Here `kachel inspect call target=kachel name=root args=[\"-1\"]` fails with E0048 and the text `negative`.
+
+Corrected: give the function an argument that it answers with `Ok`.
+
+    kachel inspect call target=kachel name=root args=[\"4\"]
 ",
     },
     CodeInfo {

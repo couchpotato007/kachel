@@ -8,6 +8,7 @@ use std::fs;
 use std::hash::{Hash, Hasher};
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::os::unix::io::AsRawFd;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -35,6 +36,7 @@ const METHOD_NOT_FOUND: i64 = -32601;
 const INVALID_PARAMS: i64 = -32602;
 /// The code of an error the shell reports with a diagnostic in `data` (the state errors, a panic, E0014).
 const APP_ERROR: i64 = -32000;
+const INTERNAL_ERROR: i64 = -32603;
 /// The `timeout` of `wait` when it has none, in ms (#122).
 const WAIT_DEFAULT_MS: i64 = 5_000;
 /// The frames of `record` when it has no `frames`, and the range it takes (ADR 0085).
@@ -322,6 +324,98 @@ fn invalid(message: impl Into<String>) -> RpcError {
 /// An error that carries a diagnostic code (E0006, E0007, E0008, E0010, E0014).
 fn diagnostic(code: &str, message: String) -> RpcError {
     RpcError { code: APP_ERROR, data: Some(json!({"code": code, "message": message})), message }
+}
+
+/// The text of a `call` argument as its parameter type `ty` takes it (ADR 0111): a string is typed text (`int` takes an
+/// optional sign and digits, `float` a fraction and an exponent, `bool` `true` or `false`), or a JSON value of the type
+/// itself. None when it does not fit the type, or the int is out of range.
+fn argument(arg: &Json, ty: &str) -> Option<Json> {
+    match (arg, ty) {
+        (Json::String(text), "string") => Some(Json::String(text.clone())),
+        (Json::String(text), "int") => text.parse::<i64>().ok().filter(|_| is_int_text(text)).map(|n| json!(n)),
+        (Json::String(text), "float") => {
+            if is_float_text(text) {
+                // Only a finite float: a text out of range (`1e999`) parses to infinity, which JSON cannot carry (E0047).
+                text.parse::<f64>().ok().filter(|f| f.is_finite()).map(|f| json!(f))
+            } else {
+                None
+            }
+        }
+        (Json::String(text), "bool") => match text.as_str() {
+            "true" => Some(json!(true)),
+            "false" => Some(json!(false)),
+            _ => None,
+        },
+        (Json::Number(n), "int") => n.as_i64().map(|n| json!(n)),
+        (Json::Number(n), "float") => n.as_f64().map(|f| json!(f)),
+        (Json::Bool(b), "bool") => Some(json!(b)),
+        _ => None,
+    }
+}
+
+/// An optional sign and one or more digits.
+fn is_int_text(text: &str) -> bool {
+    let digits = text.strip_prefix(['+', '-']).unwrap_or(text);
+    !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())
+}
+
+/// An optional sign, digits, an optional fraction and an optional exponent: no `inf` and no `nan`.
+fn is_float_text(text: &str) -> bool {
+    let rest = text.strip_prefix(['+', '-']).unwrap_or(text);
+    let (mantissa, exponent) = match rest.find(['e', 'E']) {
+        Some(at) => (&rest[..at], Some(&rest[at + 1..])),
+        None => (rest, None),
+    };
+    let (whole, fraction) = match mantissa.split_once('.') {
+        Some((whole, fraction)) => (whole, Some(fraction)),
+        None => (mantissa, None),
+    };
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    digits(whole) && fraction.is_none_or(digits) && exponent.is_none_or(is_int_text)
+}
+
+/// The signature of a function of `call`, as the checker prints it: `fn(string, int) -> int`, `()` for no result.
+fn signature_of(params: &[String], result: &str) -> String {
+    format!("fn({}) -> {result}", params.join(", "))
+}
+
+/// The items of a list, separated by commas, or `none` for an empty one.
+fn list(items: &[&str]) -> String {
+    if items.is_empty() {
+        return String::from("none");
+    }
+    items.iter().map(|item| format!("`{item}`")).collect::<Vec<_>>().join(", ")
+}
+
+/// The items of `items` without repeats, in their order.
+fn dedup<'x>(items: &[&'x str]) -> Vec<&'x str> {
+    let mut out: Vec<&str> = Vec::new();
+    for &item in items {
+        if !out.contains(&item) {
+            out.push(item);
+        }
+    }
+    out
+}
+
+/// Whether the caller of a `call` has closed its connection (ADR 0111): the request is not run then, as nobody reads its
+/// answer. The check does not block: it looks at the stream once, and the data it might find stays in the stream.
+fn caller_gone(stream: &UnixStream, line: &str) -> bool {
+    let is_call = serde_json::from_str::<Json>(line).ok().and_then(|request| request.get("method").cloned());
+    if is_call.as_ref().and_then(Json::as_str) != Some("call") {
+        return false;
+    }
+    peer_closed(stream)
+}
+
+/// Whether the peer of `stream` has shut its end: an end of file is seen by a peek that does not block and takes no data.
+fn peer_closed(stream: &UnixStream) -> bool {
+    let mut byte = [0u8; 1];
+    // SAFETY: the buffer holds one byte, and the descriptor is the stream's own, open while `stream` lives. MSG_PEEK leaves
+    // the data in the socket and MSG_DONTWAIT does not block.
+    let seen =
+        unsafe { libc::recv(stream.as_raw_fd(), byte.as_mut_ptr().cast(), 1, libc::MSG_PEEK | libc::MSG_DONTWAIT) };
+    seen == 0
 }
 
 /// The `timeout` of a `wait` in ms: `WAIT_DEFAULT_MS` when it is absent, never negative (#122).
@@ -822,6 +916,9 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         };
         let mut requests = requests.into_iter();
         for Request { stream, line } in requests.by_ref() {
+            if caller_gone(&stream, &line) {
+                continue;
+            }
             match self.begin(&line) {
                 Begun::Answer(answer) => self.answer_on(stream, &answer),
                 Begun::Park { id, timeout } => {
@@ -969,8 +1066,104 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             "reload.status" => Ok(self.reload_status()),
             "backend" => Ok(self.engine.backend_json()),
             "backend.change" => Ok(self.engine.request_change()),
+            "call.list" => Ok(self.call_list()),
+            "call" => self.call_offer(params),
             _ => Err(RpcError { code: METHOD_NOT_FOUND, message: format!("no method `{method}`"), data: None }),
         }
+    }
+
+    /// `call.list`: the functions the run offers with `calls.offer` (ADR 0111), in the order of the offers: each with its
+    /// target, name, parameters (name and type; the name is null when the function has none) and result type. `shell` is the
+    /// absolute path of the program given to `kachel run`.
+    fn call_list(&mut self) -> Json {
+        let offers = self.tree.runtime().offers();
+        let functions: Vec<Json> = offers
+            .iter()
+            .map(|offer| {
+                let params: Vec<Json> = offer
+                    .params
+                    .iter()
+                    .enumerate()
+                    .map(|(i, ty)| json!({"name": offer.names.get(i), "type": ty}))
+                    .collect();
+                json!({"target": offer.target, "name": offer.name, "params": params, "result": offer.result})
+            })
+            .collect();
+        json!({"pid": std::process::id(), "shell": self.program, "functions": functions})
+    }
+
+    /// `call {target, name, args}` (ADR 0111): runs the function that `calls.offer` offered under `name` at `target`, as a
+    /// handler: its state writes are applied and its events processed when the answer is sent, as after a click. Each of
+    /// `args` is a string as typed in a shell (parsed as the parameter's type) or a JSON value of that type. The answer is
+    /// `{"result": VALUE}`, null for `()`; `Ok(v)` answers v and `Err(text)` is an error with E0048.
+    fn call_offer(&mut self, params: &Json) -> Result<Json, RpcError> {
+        let target = str_param(params, "target")?;
+        let name = str_param(params, "name")?;
+        let offers = self.tree.runtime().offers();
+        let Some(index) = offers.iter().position(|offer| offer.target == target && offer.name == name) else {
+            let targets: Vec<&str> = offers.iter().map(|offer| offer.target.as_str()).collect();
+            let message = if targets.contains(&target) {
+                let names: Vec<&str> =
+                    offers.iter().filter(|offer| offer.target == target).map(|offer| offer.name.as_str()).collect();
+                format!("no function `{name}` at target `{target}`; its functions are {}", list(&names))
+            } else {
+                format!("no target `{target}`; the targets are {}", list(&dedup(&targets)))
+            };
+            return Err(diagnostic("E0046", message));
+        };
+        let offer = &offers[index];
+        let signature = signature_of(&offer.params, &offer.result);
+        let given: Vec<Json> = match params.get("args") {
+            None => Vec::new(),
+            Some(args) => args.as_array().cloned().ok_or_else(|| invalid("`args` must be an array"))?,
+        };
+        if given.len() != offer.params.len() {
+            let message = format!(
+                "`{target}.{name}` takes {} argument{}, {} given; its signature is {signature}",
+                offer.params.len(),
+                if offer.params.len() == 1 { "" } else { "s" },
+                given.len()
+            );
+            return Err(diagnostic("E0047", message));
+        }
+        let mut values = Vec::with_capacity(given.len());
+        for (i, (arg, ty)) in given.iter().zip(&offer.params).enumerate() {
+            match argument(arg, ty) {
+                Some(value) => values.push(value),
+                None => {
+                    let message = format!(
+                        "argument {} of `{target}.{name}` is {ty}, but {arg} was given; its signature is {signature}",
+                        i + 1
+                    );
+                    return Err(diagnostic("E0047", message));
+                }
+            }
+        }
+        // One parameter is its value alone, more are the array of them, none is not decoded (the adapter takes no text).
+        let text = match values.len() {
+            0 => String::from("null"),
+            1 => values[0].to_string(),
+            _ => Json::Array(values).to_string(),
+        };
+        let answer = match self.tree.runtime().run_offer(index, &text) {
+            Some(Ok(answer)) => answer,
+            Some(Err(panic)) => return Err(panic_error(&panic)),
+            None => unreachable!("the offer was found above"),
+        };
+        // The adapter answers JSON; a text that is not JSON is a fault of the program, not a reason to end the shell.
+        let value: Json = serde_json::from_str(&answer).map_err(|_| RpcError {
+            code: INTERNAL_ERROR,
+            message: format!("the adapter of `{target}.{name}` answered no JSON"),
+            data: None,
+        })?;
+        if offer.result.starts_with("Result[") {
+            if let Some(ok) = value.get("Ok") {
+                return Ok(json!({"result": ok}));
+            }
+            let text = value.get("Err").and_then(Json::as_str).unwrap_or_default();
+            return Err(diagnostic("E0048", text.to_string()));
+        }
+        Ok(json!({"result": value}))
     }
 
     /// `tree {surface?}`: the scene of each open surface, or of the one named (ADR 0031).
@@ -1801,5 +1994,47 @@ mod tests {
         assert_eq!(method, "type");
         assert_eq!(action, json!({"surface": "s", "text": "ab"}), "the text arrives with the action");
         assert_eq!(RECORD_ACTIONS, ["click", "key", "pointer", "scroll", "state.set", "type", "window"], "sorted");
+    }
+
+    #[test]
+    fn a_call_argument_is_its_type_as_typed_or_as_json() {
+        assert_eq!(argument(&json!("+5"), "int"), Some(json!(5)), "an int text takes a sign");
+        assert_eq!(argument(&json!("-7"), "int"), Some(json!(-7)));
+        assert_eq!(argument(&json!("5.0"), "int"), None, "a fraction is not an int");
+        assert_eq!(argument(&json!("9223372036854775808"), "int"), None, "an int out of range is an error");
+        assert_eq!(
+            argument(&json!("2.5e3"), "float"),
+            Some(json!(2500.0)),
+            "a float text takes a fraction and exponent"
+        );
+        assert_eq!(argument(&json!("5"), "float"), Some(json!(5.0)), "an int text is a float");
+        assert_eq!(argument(&json!("inf"), "float"), None, "no inf");
+        assert_eq!(argument(&json!("NaN"), "float"), None, "no nan");
+        assert_eq!(argument(&json!("true"), "bool"), Some(json!(true)));
+        assert_eq!(argument(&json!("yes"), "bool"), None);
+        assert_eq!(argument(&json!("text"), "string"), Some(json!("text")));
+        assert_eq!(argument(&json!(3), "int"), Some(json!(3)), "a JSON int is an int");
+        assert_eq!(argument(&json!(2.5), "int"), None, "a JSON float is not an int");
+        assert_eq!(argument(&json!(4), "float"), Some(json!(4.0)), "a JSON int is a float");
+        assert_eq!(argument(&json!(false), "bool"), Some(json!(false)));
+        assert_eq!(argument(&json!(1), "string"), None, "a JSON number is not a string");
+    }
+
+    #[test]
+    fn a_closed_caller_is_seen_without_blocking() {
+        let (shell_end, mut caller) = UnixStream::pair().expect("a socket pair");
+        assert!(!peer_closed(&shell_end), "a caller that is connected is not closed");
+        caller.write_all(b"{}\n").expect("the caller writes");
+        assert!(!peer_closed(&shell_end), "data waiting is not a close");
+        // The shell has read the request line (as `read_request` does): then only the end of the caller is left to see.
+        let mut line = [0u8; 3];
+        (&shell_end).read_exact(&mut line).expect("the request line is read");
+        drop(caller);
+        assert!(peer_closed(&shell_end), "a caller that has closed is seen");
+        assert!(caller_gone(&shell_end, r#"{"method":"call"}"#));
+        assert!(
+            !caller_gone(&shell_end, r#"{"method":"state.get"}"#),
+            "only a call is not run once its caller is gone"
+        );
     }
 }

@@ -40,6 +40,8 @@ mod lower_tests;
 #[cfg(test)]
 mod mono_tests;
 #[cfg(test)]
+mod offer_tests;
+#[cfg(test)]
 mod shell_tests;
 #[cfg(test)]
 mod thread_tests;

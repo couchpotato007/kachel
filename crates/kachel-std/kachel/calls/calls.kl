@@ -1,0 +1,7 @@
+-- kachel/calls (ADR 0111, #283): the functions of this shell that other programs call through the inspector. The one
+-- function, `offer`, is an intrinsic: the checker reads the types of the function it is given (see `kachel-sema`).
+
+--- The functions of this shell that other programs can call, through the inspector. `offer` is the only one.
+
+import "std/json"
+
