@@ -142,3 +142,5 @@ step:name_tree #demo-greeting props.text = "Hello, Jörg!"
 step:win_close . asked = true
 step:win_gone_tree . surfaces.window-1 = absent
 step:win_gone_tree . surfaces.bar-DP-1.kind = "bar"
+# No battery: the bar has no battery symbol (the row is not there at all).
+step:bat_tree #battery-symbol . = absent

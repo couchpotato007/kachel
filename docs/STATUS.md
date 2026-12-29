@@ -381,6 +381,11 @@ A held descriptor is close-on-exec, a reload or the end of the process closes it
 gives an `Fd` of its file a fake descriptor and logs `DbusHoldFd` and `DbusReleaseFd`. The tests run a logind of their own on the
 private bus, and the golden case `inspect/dbus_click` holds, releases and logs (ADR 0116, "Built (#298)").
 
+Done: #299 (branch `m15-299`): the sample bar shows the battery (`examples/bar/battery.kl`) and the package `power` (UPower,
+the power profiles, logind, and `log_out` through `niri msg action quit`). It warns of a low battery with notifications; the rules
+are pure `test`s, the golden cases are `inspect/bar_power` and `test/bar_power`, and `log_out` is a Rust test with a stand-in
+`niri`. The guide is `docs/guides/power.md`.
+
 ## M1 and M2 done
 M2 "First bar" (spec issue #16, tickets #17–#32) is done and merged into `main` (PR #33, integration branch `m2-first-bar`;
 M3 works on the integration branch `m3-speed`, based on `main`): units and colors, `std/json` with `serde`, `std/re`, components and
