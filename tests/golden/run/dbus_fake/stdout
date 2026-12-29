@@ -16,7 +16,7 @@ kinds 14: Bytes(bytes(3))
 kinds 15: Dict("s", "v", [(Str("title"), Variant(Str("song")))])
 kinds 16: Struct([Int32(1), Str("x")])
 kinds 17: Variant(Int64(9))
-kinds 18: Fd(0)
+kinds 18: Fd(1)
 empty 1: Array("i", [])
 empty 2: Dict("s", "i", [])
 arguments 1: Bool(true)
@@ -36,7 +36,7 @@ arguments 14: Bytes(bytes(3))
 arguments 15: Dict("s", "v", [(Str("title"), Variant(Str("song")))])
 arguments 16: Struct([Int32(1), Str("x")])
 arguments 17: Variant(Int64(9))
-arguments 18: Fd(0)
+arguments 18: Fd(2)
 record 3 count 2 array 2 3
 match 3
 fail org.example.Error.Busy: try later
@@ -65,7 +65,7 @@ bytes argument 14: Bytes(bytes(3))
 bytes argument 15: Dict("s", "v", [(Str("title"), Variant(Str("song")))])
 bytes argument 16: Struct([Int32(1), Str("x")])
 bytes argument 17: Variant(Int64(9))
-bytes argument 18: Fd(0)
+bytes argument 18: Fd(3)
 slow 1: Str("slow")
 late org.freedesktop.DBus.Error.NoReply: the call did not answer within its limit
 hang org.freedesktop.DBus.Error.NoReply: the call did not answer within its limit

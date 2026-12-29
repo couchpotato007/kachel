@@ -12,10 +12,11 @@
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::future::{poll_fn, Future};
+use std::os::fd::OwnedFd;
 use std::pin::Pin;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll, Waker};
 use std::thread;
 
@@ -31,6 +32,7 @@ use super::serve::Call as Incoming;
 use super::state::{BusState, Step, OPEN_CALLS};
 use super::value::{self, Value};
 use super::watch::{Update, Watch};
+use super::Descriptor;
 use super::{Backend, Outcome, Reply, Request, DISCONNECTED, INCONSISTENT_MESSAGE, INVALID_ARGS, LIMITS_EXCEEDED};
 
 const BUS: &str = "org.freedesktop.DBus";
@@ -896,8 +898,10 @@ async fn perform(connection: &Connection, request: &Request) -> (Reply, bool) {
         send(connection, request, &Args(&request.args)).await
     };
     match sent {
-        Ok(message) => match values_of(&message) {
-            Ok(values) => (Reply { name: String::new(), message: String::new(), values }, false),
+        Ok(message) => match values_and_descriptors(&message, true) {
+            Ok((values, descriptors)) => {
+                (Reply { name: String::new(), message: String::new(), values, descriptors }, false)
+            }
             Err(why) => (Reply::error(INCONSISTENT_MESSAGE, &format!("the answer is not well formed: {why}")), false),
         },
         Err(error) => {
@@ -941,13 +945,17 @@ fn is_transport(error: &zbus::Error) -> bool {
 fn error_reply(error: zbus::Error) -> Reply {
     use zbus::DBusError as _;
     match error {
-        zbus::Error::MethodError(name, detail, _) => {
-            Reply { name: name.to_string(), message: detail.unwrap_or_default(), values: Vec::new() }
-        }
+        zbus::Error::MethodError(name, detail, _) => Reply {
+            name: name.to_string(),
+            message: detail.unwrap_or_default(),
+            values: Vec::new(),
+            descriptors: Vec::new(),
+        },
         zbus::Error::FDO(error) => Reply {
             name: error.name().to_string(),
             message: error.description().unwrap_or("").to_string(),
             values: Vec::new(),
+            descriptors: Vec::new(),
         },
         other if is_transport(&other) => {
             Reply::error(DISCONNECTED, &format!("the connection to the bus failed: {other}"))
@@ -1049,17 +1057,28 @@ impl Serialize for Wire<'_> {
 /// The values of the reply `message`, read by its signature. A file descriptor that comes in is closed with the
 /// message.
 fn values_of(message: &Message) -> Result<Vec<Value>, String> {
+    Ok(values_and_descriptors(message, false)?.0)
+}
+
+/// The values of the reply `message`, and with `descriptors` the descriptors that it brings: each is a duplicate that the
+/// answer owns, close-on-exec (ADR 0116). Without them, a descriptor is `Fd(0)`.
+fn values_and_descriptors(message: &Message, descriptors: bool) -> Result<(Vec<Value>, Vec<Descriptor>), String> {
     let body = message.body();
     if body.signature() == &Signature::Unit || body.signature().to_string().is_empty() {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), Vec::new()));
     }
     let fields: Structure<'_> = body.deserialize().map_err(|e| e.to_string())?;
-    fields.fields().iter().map(value_of).collect()
+    let mut list = Vec::new();
+    let mut values = Vec::new();
+    for field in fields.fields() {
+        values.push(value_of(field, descriptors.then_some(&mut list))?);
+    }
+    Ok((values, list))
 }
 
 /// The `Value` of a variant that was read from the wire. An unsigned 64-bit integer above the largest `int` is the
 /// largest `int` (ADR 0102); an array of bytes is `Bytes`, never an `Array`.
-fn value_of(variant: &Variant<'_>) -> Result<Value, String> {
+fn value_of(variant: &Variant<'_>, fds: Option<&mut Vec<Descriptor>>) -> Result<Value, String> {
     Ok(match variant {
         Variant::Bool(b) => Value::Bool(*b),
         Variant::U8(n) => Value::Byte(i64::from(*n)),
@@ -1073,21 +1092,36 @@ fn value_of(variant: &Variant<'_>) -> Result<Value, String> {
         Variant::Str(text) => Value::Str(text.to_string()),
         Variant::Signature(signature) => Value::Signature(signature.to_string()),
         Variant::ObjectPath(path) => Value::Path(path.to_string()),
-        Variant::Variant(inner) => Value::Variant(Box::new(value_of(inner)?)),
-        Variant::Array(array) => array_of(array)?,
-        Variant::Dict(dict) => dict_of(dict)?,
+        Variant::Variant(inner) => Value::Variant(Box::new(value_of(inner, fds)?)),
+        Variant::Array(array) => array_of(array, fds)?,
+        Variant::Dict(dict) => dict_of(dict, fds)?,
         Variant::Structure(structure) => {
-            Value::Struct(structure.fields().iter().map(value_of).collect::<Result<_, _>>()?)
+            let mut fields = Vec::new();
+            let mut fds = fds;
+            for field in structure.fields() {
+                fields.push(value_of(field, fds.as_deref_mut())?);
+            }
+            Value::Struct(fields)
         }
-        // The number of the descriptor means nothing in this process (`value.rs`): the program gets `Fd(0)`.
-        Variant::Fd(_) => Value::Fd(0),
+        // The number of the descriptor means nothing in this process (`value.rs`): the program gets the number of the
+        // duplicate that the answer holds, or `Fd(0)` where no answer holds one.
+        Variant::Fd(fd) => match fds {
+            Some(list) => match fd.try_to_owned().ok().and_then(|owned| OwnedFd::try_from(owned).ok()) {
+                Some(owned) => {
+                    list.push(Descriptor::Real(Arc::new(owned)));
+                    Value::Fd(list.len() as i64)
+                }
+                None => Value::Fd(0),
+            },
+            None => Value::Fd(0),
+        },
         #[allow(unreachable_patterns)]
         other => return Err(format!("a value of the wire has no kachel type: {other:?}")),
     })
 }
 
 /// An array as a `Value`: `Bytes` for `ay`, else `Array` with the signature of its elements (kept for an empty one).
-fn array_of(array: &Array<'_>) -> Result<Value, String> {
+fn array_of(array: &Array<'_>, fds: Option<&mut Vec<Descriptor>>) -> Result<Value, String> {
     let element = array.element_signature().to_string();
     if element == "y" {
         let bytes = array
@@ -1100,17 +1134,27 @@ fn array_of(array: &Array<'_>) -> Result<Value, String> {
             .collect::<Result<Vec<u8>, String>>()?;
         return Ok(Value::Bytes(bytes));
     }
-    let items = array.inner().iter().map(value_of).collect::<Result<Vec<_>, _>>()?;
+    let mut items = Vec::new();
+    let mut fds = fds;
+    for item in array.inner() {
+        items.push(value_of(item, fds.as_deref_mut())?);
+    }
     Ok(Value::Array(element, items))
 }
 
 /// A dict as a `Value`: the signatures of its key and value, and its entries in order.
-fn dict_of(dict: &Dict<'_, '_>) -> Result<Value, String> {
+fn dict_of(dict: &Dict<'_, '_>, fds: Option<&mut Vec<Descriptor>>) -> Result<Value, String> {
     let (key, value) = match dict.signature() {
         Signature::Dict { key, value } => (key.to_string(), value.to_string()),
         other => return Err(format!("a dict has the signature {other}")),
     };
-    let entries = dict.iter().map(|(k, v)| Ok((value_of(k)?, value_of(v)?))).collect::<Result<Vec<_>, String>>()?;
+    let mut entries = Vec::new();
+    let mut fds = fds;
+    for (k, v) in dict.iter() {
+        let key = value_of(k, fds.as_deref_mut())?;
+        let item = value_of(v, fds.as_deref_mut())?;
+        entries.push((key, item));
+    }
     Ok(Value::Dict(key, value, entries))
 }
 
@@ -1167,10 +1211,24 @@ mod tests {
     }
 
     #[test]
-    fn a_received_descriptor_is_fd_zero_because_its_number_means_nothing() {
+    fn a_received_descriptor_is_fd_zero_where_no_answer_holds_it() {
         let (end, _other) = std::os::unix::net::UnixStream::pair().unwrap();
         let fd = Variant::Fd(zbus::Fd::from(std::os::fd::OwnedFd::from(end)));
-        assert_eq!(value_of(&fd), Ok(Value::Fd(0)), "the number of the descriptor is not sent to the program");
+        assert_eq!(value_of(&fd, None), Ok(Value::Fd(0)), "the number of the descriptor is not sent to the program");
+    }
+
+    #[test]
+    fn an_answers_descriptor_is_a_close_on_exec_duplicate_with_its_number_in_the_list() {
+        use std::os::fd::AsRawFd;
+        let (end, _other) = std::os::unix::net::UnixStream::pair().unwrap();
+        let raw = end.as_raw_fd();
+        let fd = Variant::Fd(zbus::Fd::from(std::os::fd::OwnedFd::from(end)));
+        let mut list = Vec::new();
+        assert_eq!(value_of(&fd, Some(&mut list)), Ok(Value::Fd(1)), "the value names the first descriptor");
+        let Descriptor::Real(owned) = &list[0] else { panic!("a real descriptor") };
+        assert_ne!(owned.as_raw_fd(), raw, "the answer holds a duplicate, not the descriptor of the message");
+        let flags = unsafe { libc::fcntl(owned.as_raw_fd(), libc::F_GETFD) };
+        assert_ne!(flags & libc::FD_CLOEXEC, 0, "the duplicate is close-on-exec");
     }
 
     #[test]

@@ -158,6 +158,10 @@ pub enum DbusOp {
     /// `answer_raw(id, name, message, values)`: an action that answers the open call `id` of a method served with
     /// `serve_later_raw`, once (#297).
     Answer,
+    /// `hold_raw(value)`: holds the descriptor of the value, true when it is held now (ADR 0116).
+    Hold,
+    /// `release_raw(value)`: closes the held descriptor of the value; anything else does nothing (ADR 0116).
+    Release,
     /// `serve_property_raw(name, value)`: adds a property with its value (#265).
     ServeProperty,
     /// `serve_signal_raw(name, arg_names, arg_signatures)`: adds a signal (#265).
@@ -863,6 +867,22 @@ pub const INTRINSICS: &[Intrinsic] = &[
         native: Native::Dbus(DbusOp::Answer),
         public: false,
         doc: "The action of `answer`: answers the open call `id` once, with the error name (empty for none), its message and the values. Not allowed in a binding or `derived` value (E0510).",
+    },
+    Intrinsic {
+        package: "kachel/dbus",
+        name: "hold_raw",
+        signature: "fn(a) -> bool",
+        native: Native::Dbus(DbusOp::Hold),
+        public: false,
+        doc: "The action of `hold`: holds the descriptor that the value `dbus.Value` names, and says whether it is held now. Not allowed in a binding or `derived` value (E0510).",
+    },
+    Intrinsic {
+        package: "kachel/dbus",
+        name: "release_raw",
+        signature: "fn(a) -> ()",
+        native: Native::Dbus(DbusOp::Release),
+        public: false,
+        doc: "The action of `release`: closes the held descriptor that the value `dbus.Value` names; anything else does nothing. Not allowed in a binding or `derived` value (E0510).",
     },
     Intrinsic {
         package: "kachel/dbus",

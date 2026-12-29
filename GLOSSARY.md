@@ -23,7 +23,9 @@
 - **Cover**: the picture of a media track, which its player names by an `https` address (`mpris:artUrl`); it is loaded into a cache and
   shown in the media card (ADR 0104). Not an *icon*, which is a name in a theme.
 - **D-Bus**: the message bus of the desktop. The *session bus* is the one of the user's session, the *system bus* the one of the
-  machine; a program is a client of both and a server on the session bus only (ADR 0102).
+  machine; a program is a client of both and serves objects on both, on the system bus without a name (ADR 0102, ADR 0116).
+- **Held descriptor**: a file descriptor that a call's answer brought (logind's `Inhibit` gives one). A program holds it with `dbus.hold`
+  and closes it with `dbus.release`; it cannot read, write or send it (ADR 0116).
 - **Derived value**: a named value computed from state and sources, recomputed when they change.
 - **Do not disturb**: the switch that sends new notifications to the history only; critical ones still show a toast (ADR 0103).
 - **Effect**: a shader set with the property `effect`, which changes the painted picture of an element together with its children. Not a

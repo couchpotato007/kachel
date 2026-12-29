@@ -47,6 +47,22 @@ The control center of M15 is Kachel code over `kachel/dbus` (ADR 0089, "Amended 
   `a_call_on_the_system_bus_after_a_lost_connection_reaches_the_new_bus` ends the system bus, starts it again at its address,
   and checks that the program's next call on it reaches the registrar of the new bus.
 
+## Built (#298)
+- The interface is: `hold(value): bool` and `release(value)`, two actions of `kachel/dbus` (natives `hold_raw` and
+  `release_raw`, E0510 in a binding or derived value). The opaque value is `dbus.Value` itself: `Fd(n)`, also inside
+  `Variant`s. `n` is a number of the runtime, never the number of the descriptor in the process, and never given twice in a
+  process, so an `Fd` kept in a `state` over a reload names nothing.
+- A received descriptor is a duplicate made with `try_to_owned` of zbus, which is close-on-exec: a child of `std/proc` does
+  not inherit it. The test `a_held_descriptor_is_close_on_exec` reads the flags in `/proc/PID/fdinfo`. A duplicate that
+  fails gives `Fd(0)`.
+- The descriptors of an answer are valid while its callback runs. `hold` in the callback keeps one; the others are closed
+  when the callback has ended, also after a panic. A late answer closes its descriptors by being dropped (unit test).
+- A hot reload of the edited source closes the held descriptors (each logged as `DbusReleaseFd`); a change to compiled code
+  (ADR 0110) keeps them. The end of the process closes them.
+- `--fake dbus`: an `Fd` in an answer of the file is a fake descriptor, and the log has `DbusHoldFd` and `DbusReleaseFd` (`DbusRelease` is the release of a name) with
+  the call that answered it.
+- Holding does not keep the run alive: a run with a held descriptor and no timer ends as before.
+
 ## Alternatives
 - **`bluetoothctl` and `systemd-inhibit` as processes:** a pairing dialogue over the text of a CLI tool is fragile, and `std/proc` cannot end
   a process, so the delay could not be released.

@@ -596,6 +596,22 @@ pub fn dbus_op<H: ServiceHost>(
             crate::event::answer_open(&mut sched, id, &name, &message, &args[3]);
             Ok(words::owned_unit())
         }
+        DbusOp::Hold => {
+            if let Some(panic) = action_in_computation(caller, "dbus.hold", span) {
+                return Err(panic);
+            }
+            let number = descriptor_number(caller, &args[0]);
+            let held = h.state().sched.borrow_mut().hold_descriptor(number);
+            Ok(words::owned_bool(held))
+        }
+        DbusOp::Release => {
+            if let Some(panic) = action_in_computation(caller, "dbus.release", span) {
+                return Err(panic);
+            }
+            let number = descriptor_number(caller, &args[0]);
+            h.state().sched.borrow_mut().release_descriptor(number);
+            Ok(words::owned_unit())
+        }
         DbusOp::ServeProperty => {
             let def = dbus_value_def(caller).clone();
             let read = dbus::value::read(&args[1], &def);
@@ -714,14 +730,15 @@ pub fn dbus_op<H: ServiceHost>(
                     Err(why) => Some(why.clone()),
                 }
             };
+            let head = dbus::Request { bus, service, path, interface, method, args: Vec::new() };
             if let Some(why) = refused {
-                let id = sched.dbus.open(callback, span, def);
+                let id = sched.dbus.open(callback, span, def, head);
                 sched.dbus_answer(id, dbus::Reply::error(dbus::INVALID_ARGS, &why));
                 return Ok(words::owned_unit());
             }
             let args = parsed.unwrap_or_default();
-            let request = dbus::Request { bus, service, path, interface, method, args };
-            let id = sched.dbus.open(callback, span, def);
+            let request = dbus::Request { args, ..head };
+            let id = sched.dbus.open(callback, span, def, request.clone());
             sched.schedule(limit, Action::DbusLimit { id });
             match sched.dbus.send(id, &request) {
                 dbus::Outcome::Now(reply) => sched.dbus_answer(id, reply),
@@ -747,6 +764,22 @@ fn warn_not_sent(path: &str, interface: &str, member: &str, why: &str) {
 }
 
 /// The declaration of `dbus.Value`, which the values of `kachel/dbus` have (the package is imported when a service is used).
+/// The number of the descriptor that the value `owned` of `dbus.Value` holds, unwrapping variants (ADR 0116). A value
+/// that is no descriptor, or cannot be read, is 0, which no descriptor has.
+fn descriptor_number(caller: Caller<'_>, owned: &Owned) -> u64 {
+    let mut value = match dbus::value::read(owned, dbus_value_def(caller)) {
+        Ok(value) => value,
+        Err(_) => return 0,
+    };
+    while let dbus::value::Value::Variant(inner) = value {
+        value = *inner;
+    }
+    match value {
+        dbus::value::Value::Fd(number) => u64::try_from(number).unwrap_or(0),
+        _ => 0,
+    }
+}
+
 fn dbus_value_def(caller: Caller<'_>) -> &EnumDef {
     caller
         .program

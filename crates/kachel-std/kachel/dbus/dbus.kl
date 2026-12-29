@@ -203,6 +203,23 @@ pub fn as_fields(value: Value): Option[[Value]]
   end
 end
 
+--- Holds the descriptor of the value `value`, a `Fd` also inside `Variant`s (ADR 0116): a call answered with a descriptor
+--- gives one, and the callback of the call may hold it. A held descriptor stays open after the callback has ended, until
+--- `release` closes it, or the program is reloaded, or it ends. A descriptor that is not held is closed when the callback
+--- has ended, also after a panic. The program cannot read, write or send a descriptor; the number of a `Fd` means nothing
+--- to the program. Returns true when the descriptor is held now: false for any other value, for a descriptor that is
+--- closed already, and for `Fd(0)`, which properties, signals and the calls of other programs carry. Holding it twice
+--- holds it once. Not allowed in a binding or `derived` value (E0510).
+pub fn hold(value: Value): bool
+  hold_raw(value)
+end
+
+--- Closes the descriptor of the value `value` if it is held; for any other value nothing happens. Not allowed in a
+--- binding or `derived` value (E0510).
+pub fn release(value: Value): ()
+  release_raw(value)
+end
+
 --- Serving: the shell answers the calls of other programs on the session bus, as an object with interfaces (ADR 0102,
 --- #265). A call goes to a handler of the program, which runs in the order the calls arrive.
 

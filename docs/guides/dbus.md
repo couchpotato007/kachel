@@ -26,11 +26,11 @@ A call is an action: it cannot be made in a binding or in a `derived` value (E05
 
 ## Values
 
-`dbus.Value` is the D-Bus type of an argument or an answer, as a recursive enum: `Bool`, `Byte`, `Int16`, `UInt16`, `Int32`,
-`UInt32`, `Int64`, `UInt64`, `Double`, `Str`, `Path`, `Signature`, `Array(signature, values)`, `Bytes`, `Dict(key, value,
-entries)`, `Struct(values)`, `Variant(value)` and `Fd`. The signature of an empty array or dict is given, because it cannot be
-read from its elements. `Value` has no `==`: read it with `get`, `unwrap` and the `as_*` functions, which look through
-`Variant`s.
+`dbus.Value` is the D-Bus type of an argument or an answer, as a recursive enum: `Bool`, `Byte`, `Int16`, `UInt16`,
+`Int32`, `UInt32`, `Int64`, `UInt64`, `Double`, `Str`, `Path`, `Signature`, `Array(signature, values)`, `Bytes`,
+`Dict(key, value, entries)`, `Struct(values)`, `Variant(value)` and `Fd`, the descriptor of an answer (see Holding a
+descriptor). The signature of an empty array or dict is given, because it cannot be read from its elements. `Value` has
+no `==`: read it with `get`, `unwrap` and the `as_*` functions, which look through `Variant`s.
 
 ```kachel run
 import "kachel/dbus"
@@ -300,11 +300,13 @@ that comes later is an ordinary `DbusReply`. The rules are these:
   compiled code (ADR 0110) keeps the open calls, and an `answer` kept in a `state` goes on working.
 
 On a hot reload the names that the new program owns again are kept, and the others are released. A call that arrives
-during the reload is held and answered once, by the new program. The callbacks of calls that are still open at a hot reload of an
-edited source belong to the old program and are not called; a change to compiled code (ADR 0110) keeps them. The fake logs the names with `DbusOwn` (`owned` or
-`waiting`, again when a name is handed over), each served interface with `DbusServe` (once it is accepted), each answer
-with `DbusReply` (its sender, path, interface, method, and its values or its `error`), each signal and property change
-with `DbusEmit` (`PropertiesChanged` too), and each name that is released with `DbusRelease`.
+during the reload is held and answered once, by the new program. The callbacks of calls that are still open at a hot
+reload of an edited source belong to the old program and are not called; a change to compiled code (ADR 0110) keeps
+them. The fake logs the names with `DbusOwn` (`owned` or `waiting`, again when a name is handed over), each served
+interface with `DbusServe` (once it is accepted), each answer with `DbusReply` (its sender, path, interface, method, and
+its values or its `error`), each signal and property change with `DbusEmit` (`PropertiesChanged` too), and each name
+that is released with `DbusRelease`. A descriptor that a program holds is logged as `DbusHoldFd` and `DbusReleaseFd`
+too, with the call that answered it (see Holding a descriptor).
 
 The fake's `"call"` event is a call of another program to the shell: `{"after_ms": N, "call": {service, path, method,
 ...}}`, with `interface` and `args` optional and `sender` `:1.100` by default. The shell answers it when it owns
@@ -356,6 +358,77 @@ end
 A caller of `Add` gets the sum; a caller of `Reset` gets `org.example.Counter.Locked`. The standard errors
 (`UnknownMethod`, `InvalidArgs`, `PropertyReadOnly` and the others above) are answered by the shell, and a handler that
 panics gives `Failed`.
+
+## Holding a descriptor
+
+An answer may carry a file descriptor: logind's `Inhibit` answers one, and the delay lasts as long as the program holds it. The
+program cannot read, write or send the descriptor. The answer gives it an `Fd` value, whose number means nothing to the program,
+and the program can hold the descriptor or release it:
+
+- `dbus.hold(value)` is an action, in a callback or in a function that a callback calls. It holds the descriptor that the value
+  names, also inside `Variant`s, and returns true when it is held now. It returns false for any other value, for a descriptor
+  that is closed already, and for `Fd(0)`, which properties, signals and the calls of other programs carry. Holding twice holds
+  it once.
+- `dbus.release(value)` is an action that closes a held descriptor. For any other value nothing happens, so a second release
+  does nothing.
+
+A descriptor that is not held is closed when its callback has ended, also when the callback panics. A held one stays open after
+the callback, until it is released, until a hot reload of the edited source closes it, or until the process ends. A change to
+compiled code (ADR 0110) keeps it. The shell holds a duplicate that is close-on-exec, so a child of `std/proc` does not inherit
+it, and a release ends a delay that the child would otherwise keep.
+
+```kachel check
+import "kachel/dbus"
+import "std/time"
+
+-- Asks logind to delay a suspend. logind answers with a descriptor: the callback holds it, so the delay lasts until
+-- `release` closes it, here 5 s later.
+state inhibitor = dbus.Fd(0)
+
+fn first(r: Result[[dbus.Value], dbus.Error]): dbus.Value
+  match r
+    Ok(values) => if len(values) > 0 then values[0] else dbus.Fd(0) end
+    Err(error) => dbus.Fd(0)
+  end
+end
+
+fn release(): ()
+  dbus.release(inhibitor)
+  print("released")
+end
+
+pub fn main()
+  dbus.call({bus = dbus.System, service = "org.freedesktop.login1", path = "/org/freedesktop/login1", interface = "org.freedesktop.login1.Manager"},
+    "Inhibit", [dbus.Str("sleep"), dbus.Str("kachel"), dbus.Str("holding"), dbus.Str("delay")],
+    fn(r)
+      inhibitor = first(r)
+      if dbus.hold(inhibitor) then print("delay held") else print("no descriptor") end
+    end)
+  time.after(5000ms, fn() release() end)
+end
+```
+
+The example runs with the fake D-Bus. Its file has one service on the system bus, whose `Inhibit` answers a descriptor (`Fd(0)`, the
+number in the file means nothing): `{"bus": "system", "objects": {"/org/freedesktop/login1": {"org.freedesktop.login1.Manager":
+{"methods": {"Inhibit": {"answer": [{"Fd": 0}]}}}}}}`. Run with the clock of the run and the log:
+
+```sh
+kachel run inhibit.kl --fake time=clock.json --fake dbus=dbus.json --fake-log log.txt
+```
+
+```text
+delay held
+released
+```
+
+The log has the call, the hold and the release, in order. `DbusHoldFd` and `DbusReleaseFd` name the call that answered the
+descriptor, with its bus, service, path, interface and method, as `DbusCall` does without its arguments:
+
+```text
+{"DbusCall":{"bus":"system","service":"org.freedesktop.login1","path":"/org/freedesktop/login1","interface":"org.freedesktop.login1.Manager","method":"Inhibit","args":[{"Str":"sleep"},{"Str":"kachel"},{"Str":"holding"},{"Str":"delay"}]}}
+{"DbusHoldFd":{"bus":"system","service":"org.freedesktop.login1","path":"/org/freedesktop/login1","interface":"org.freedesktop.login1.Manager","method":"Inhibit"}}
+{"DbusReleaseFd":{"bus":"system","service":"org.freedesktop.login1","path":"/org/freedesktop/login1","interface":"org.freedesktop.login1.Manager","method":"Inhibit"}}
+```
 
 ## Fakes and the real bus
 
