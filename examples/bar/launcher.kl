@@ -1,0 +1,471 @@
+import "kachel/apps"
+import "kachel/icons"
+import "kachel/niri"
+import "std/array"
+import "std/color"
+import "std/fuzzy"
+import "std/option"
+import "std/str"
+import "theme"
+import "uses"
+
+-- The launcher of the example bar (#286, ADR 0112): a panel with a search field over the installed programs and the open
+-- windows. Enter starts or focuses the chosen entry, Tab shows its actions. `toggle_launcher` opens and closes it; a
+-- niri binding calls it: `Mod+D { spawn "kachel" "call" "launcher" "toggle"; }` (see `docs/guides/apps.md`).
+
+-- One entry of the list. `id` names it in the counts of `uses` (`app:ID` for a program, `window:APP_ID` for a window).
+pub type Launch = {id: string, slot: string, title: string, detail: string, words: [string], icon: string, run: fn() -> (), actions: [Action]}
+
+-- Where the cursor is: the chosen entry, the action of it that is chosen (-1 for the entry itself), and whether the actions
+-- of the chosen entry are shown.
+pub type Cursor = {chosen: int, action: int, unfolded: bool}
+
+-- An action of an entry, such as "New Window": a row under the entry, shown with Tab.
+pub type Action = {title: string, run: fn() -> ()}
+
+-- An entry that matches the query: `marks` are the matched letters of its title, `points` what orders it.
+pub type Hit = {launch: Launch, marks: [int], points: int}
+
+-- A part of a title in one look: the matched letters are marked.
+pub type Run = {text: string, marked: bool, at: int}
+
+-- The terminal of the programs that run in one (`Terminal=true`). Others: `["kitty"]`, `["alacritty", "-e"]`,
+-- `["ghostty", "-e"]`.
+let launch_terminal = ["foot"]
+
+-- The width of the panel, the most rows of the list that are seen at once and the height of a row.
+let launch_w = 560
+let launch_rows = 8
+let launch_row_h = 44
+
+-- How many entries are built at first, the best ones. Every row costs time in each frame, also below the visible part:
+-- 600 of them make a key press take 0.1 s. The list grows by as many when the choice comes near its end.
+let launch_step = 40
+
+-- What the uses add to the points of a match: `launch_factor` for each of the first `launch_uses`, so that a much better
+-- match still comes first.
+let launch_uses = 10
+let launch_factor = 4
+
+-- Whether the launcher is open, and on which output.
+pub state launching: Option[string] = None
+
+-- The message of the last start that was refused, shown in the launcher until the next choice.
+pub state problem = ""
+
+--- Starts the reading of the programs, which goes on beside the shell, so that the first opening already lists them.
+pub fn read_programs()
+  let _ = apps.list()
+end
+
+--- The entries of the programs. An open launcher follows the list, so a program that is installed later is listed without a
+--- restart.
+pub fn programs_now(): [Launch]
+  array.map(apps.list(), program_entry)
+end
+
+--- The entries of the open windows, in the order of niri, now.
+pub fn windows_now(): [Launch]
+  array.map(niri.windows, window_entry)
+end
+
+--- The entries of the launcher: the programs, then the windows. A third source is a fixed list of entries, the same way:
+--- write `pub fn lock_now(): [Launch]` returning `[{id = "lock", title = "Lock the screen", detail = "", words = [], icon = "",
+--- slot = "lock", run = lock_screen, actions = []}]`, and add it here with `array.concat`.
+pub fn entries(): [Launch]
+  array.concat(programs_now(), windows_now())
+end
+
+--- The entries ranked by the query: with an empty query by the count of uses, else by the points of the match and the uses.
+pub fn rank(list: [Launch], query: string, uses_of: fn(string) -> int): [Hit]
+  let q = str.trim(query)
+  let hits = if q == "" then
+    array.map(list, fn(l) {launch = l, marks = [], points = uses_of(l.id)} end)
+  else
+    array.map(fuzzy.search(list, q, fn(l) array.concat([l.title], l.words) end),
+      fn(m) {launch = m.item, marks = m.positions[0], points = m.score + uses_points(uses_of(m.item.id))} end)
+  end
+  array.sort_by(hits, fn(a, b) a.points > b.points end)
+end
+
+-- The points that the uses of an entry add to its match.
+fn uses_points(n: int): int
+  launch_factor * (if n > launch_uses then launch_uses else n end)
+end
+
+--- The look of a title: its matched letters are marked, neighbours of the same kind form one run.
+pub fn runs(title: string, marks: [int]): [Run]
+  var out: [Run] = []
+  for i in range(0, str.len(title)) do
+    let c = str.slice(title, i, i + 1)
+    let marked = array.contains(marks, i)
+    let n = len(out)
+    if n > 0 and out[n - 1].marked == marked then
+      out = array.set(out, n - 1, {text = "{out[n - 1].text}{c}", marked = marked, at = out[n - 1].at})
+    else
+      out = array.concat(out, [{text = c, marked = marked, at = i}])
+    end
+  end
+  out
+end
+
+--- Whether a key moves the cursor of the launcher; the others are left to the text field and to the other handlers.
+pub fn takes(name: string): bool
+  name == "Up" or name == "Down" or name == "Page_Up" or name == "Page_Down" or name == "Tab"
+end
+
+--- The cursor after a key: the arrows go through the actions of an unfolded entry, then to the next entry, and Tab shows
+--- or folds the actions of the chosen one. The chosen entry is kept within the list.
+pub fn navigate(name: string, hits: [Hit], c: Cursor): Cursor
+  let n = len(hits)
+  let chosen = moved(c.chosen, n, 0)
+  let actions = if chosen < n then len(hits[chosen].launch.actions) else 0 end
+  if name == "Down" then
+    if c.unfolded and c.action + 1 < actions then
+      {chosen = chosen, action = c.action + 1, unfolded = true}
+    else
+      {chosen = moved(chosen, n, 1), action = -1, unfolded = false}
+    end
+  else if name == "Up" then
+    if c.unfolded and c.action >= 0 then
+      {chosen = chosen, action = c.action - 1, unfolded = true}
+    else
+      {chosen = moved(chosen, n, -1), action = -1, unfolded = false}
+    end
+  else if name == "Page_Down" then
+    {chosen = moved(chosen, n, launch_rows), action = -1, unfolded = false}
+  else if name == "Page_Up" then
+    {chosen = moved(chosen, n, -launch_rows), action = -1, unfolded = false}
+  else if name == "Tab" then
+    {chosen = chosen, action = -1, unfolded = actions > 0 and not c.unfolded}
+  else
+    {chosen = chosen, action = c.action, unfolded = c.unfolded}
+  end end end end end
+end
+
+--- The index of the entry with `slot` in `hits` (0 when there is none).
+pub fn index_of_slot(hits: [Hit], slot: string): int
+  option.unwrap_or(array.index_of(array.map(hits, fn(h) h.launch.slot end), slot), 0)
+end
+
+--- The index of the action called `title` (0 when there is none).
+pub fn index_of_action(actions: [Action], title: string): int
+  option.unwrap_or(array.index_of(array.map(actions, fn(a) a.title end), title), 0)
+end
+
+--- How many of `n` entries the list holds when the entry `chosen` is chosen: steps of `launch_step`, always a page ahead.
+pub fn listed(n: int, chosen: int): int
+  let most = ((chosen + launch_rows) / launch_step + 1) * launch_step
+  if most < n then most else n end
+end
+
+-- The index of the chosen row after a move of `delta` rows, kept in the list of `rows` rows. It stops at both ends.
+pub fn moved(chosen: int, rows: int, delta: int): int
+  let i = chosen + delta
+  if rows <= 0 or i < 0 then 0 else if i >= rows then rows - 1 else i end end
+end
+
+--- Whether the launcher is open on `output`.
+pub fn launching_on(output: string): bool
+  option.unwrap_or(option.map(launching, fn(o) o == output end), false)
+end
+
+--- Opens the launcher on the focused output, closes it when it is open. With no focused output, the first output of niri.
+pub fn toggle_launcher()
+  match launching
+    Some(_) => close_launcher()
+    None => open_launcher(option.unwrap_or(option.or_else(focused, fn() option.map(array.first(niri.outputs), fn(o) o.name end) end), ""))
+  end
+end
+
+fn open_launcher(output: string)
+  if output != "" then
+    problem = ""
+    launching = Some(output)
+  end
+end
+
+fn close_launcher()
+  launching = None
+end
+
+--- The margin of the panel from the top of its output: a fifth of the output's height, in logical pixels.
+fn margin_of(output: string): int
+  option.unwrap_or(option.map(array.find(niri.outputs, fn(o) o.name == output end), fn(o) int(float(o.height) / o.scale / 5.0) end), 0)
+end
+
+--- Chooses an entry, or its action, when the cursor is on it: the use is counted, the entry runs, and the launcher closes
+--- unless the start was refused (then the reason shows in it).
+fn run_at(hits: [Hit], c: Cursor)
+  let i = moved(c.chosen, len(hits), 0)
+  if i < len(hits) then
+    let launch = hits[i].launch
+    uses.add(launch.id)
+    problem = ""
+    if c.action < 0 then
+      let run = launch.run
+      run()
+    else
+      let act = launch.actions[c.action]
+      let run = act.run
+      run()
+    end
+    if problem == "" then close_launcher() end
+  end
+end
+
+--- The icon of an entry as an image, or none: a file, or a name of the icon theme at 28 pixels.
+fn icon_of(icon: string, scale: float): Option[string]
+  if icon == "" then None else if str.starts_with(icon, "/") then Some(icon) else icons.find(icon, 28, scale) end end
+end
+
+--- The letter that stands for an entry without an icon: its first character in a round box.
+component Letter({title})
+  Box {
+    width = 28px, height = 28px, radius = 14px, justify = Center, align = Center,
+    paint = [Fill(theme.colors.button)] ~ theme.glide,
+    Text { text = str.slice(title, 0, 1), size = 13px, weight = 700, color = theme.colors.text ~ theme.glide },
+  }
+end
+
+--- The title of an entry: the matched letters in the accent and bold, the rest as it is.
+component Title({slot, title, marks})
+  Row {
+    min_width = 0px, shrink = 1,
+    for r in runs(title, marks) key r.at do
+      Text {
+        id = "run-{slot}-{r.at}", text = r.text, size = 14px, weight = if r.marked then 700 else 400 end,
+        color = if r.marked then theme.colors.accent else theme.colors.text end ~ theme.glide,
+      },
+    end,
+  }
+end
+
+--- A row of the list: an entry, or one of its actions under it. The chosen one has a bar at its left and the hover look.
+component Line({slot, icon, under, title, marks, detail, chosen, hint, scale, on_press})
+  Row {
+    id = "launch-{slot}", width = pix(launch_w - 24), height = pix(launch_row_h), radius = 6px,
+    padding_left = 4px, padding_right = 10px, gap = 10px, align = Center, align_self = Stretch,
+    paint = [Fill(if chosen then theme.colors.hover else theme.colors.card end)] ~ theme.glide,
+    hover = { paint = [Fill(theme.colors.hover)] },
+    in_view = chosen,
+    on_click = on_press,
+    -- Always there, so that the title does not move when its row is chosen.
+    Box { width = 3px, height = 24px, radius = 2px, paint = [Fill(color.opacity(theme.colors.accent, if chosen then 1.0 else 0.0 end))] },
+    -- An action has the room of an icon only, so it is seen to belong to the entry above it.
+    if under then
+      Box { width = 28px, height = 28px }
+    else
+      match icon_of(icon, scale)
+        Some(path) => Box { width = 28px, height = 28px, paint = [Image(path, {fit = Contain})] }
+        None => Letter { title = title }
+      end
+    end,
+    Column {
+      min_width = 0px, shrink = 1, grow = 1, gap = 0px, justify = Center,
+      Title { slot = slot, title = title, marks = marks },
+      if detail != "" then Text { text = detail, size = 12px, color = theme.colors.quiet ~ theme.glide, min_width = 0px, shrink = 1 } end,
+    },
+    if hint then Text { text = "Tab", size = 11px, color = theme.colors.quiet ~ theme.glide } end,
+  }
+end
+
+--- The launcher of `output`: a panel at the top centre with a search field over the programs and the windows (see the header).
+component Launcher({output})
+  state query = ""
+  state cursor = {chosen = 0, action = -1, unfolded = false}
+  derived all = entries()
+  derived hits = rank(all, query, uses.of)
+  derived scale = scale_of(output)
+  derived c = navigate("", hits, cursor)
+  Panel {
+    id = "launcher", position = TopCenter, margin = pix(margin_of(output)), keyboard = Exclusive,
+    on_dismiss = close_launcher,
+    opacity = 1.0 ~ Ease(200ms),
+    starting = { opacity = 0.0 }, exiting = { opacity = 0.0 },
+    Column {
+      width = pix(launch_w), gap = 8px, padding = 12px, radius = 8px,
+      paint = [
+        Shadow({x = 0px, y = 8px, blur = 10px, spread = -6px, color = #0000001a}),
+        Gradient(Down, [theme.colors.card, theme.colors.card_end]),
+      ] ~ theme.glide,
+      on_key = fn(k)
+        if k.name == "Escape" then
+          close_launcher()
+          true
+        else
+          if takes(k.name) then
+            cursor = navigate(k.name, hits, cursor)
+            true
+          else
+            false
+          end
+        end
+      end,
+      TextField {
+        id = "launcher-search", autofocus = true, placeholder = "Search programs and windows",
+        text = query, align_self = Stretch, padding = 8px, radius = 6px,
+        on_change = fn(t)
+          query = t
+          cursor = {chosen = 0, action = -1, unfolded = false}
+        end,
+        on_submit = fn(t) run_at(hits, cursor) end,
+        color = theme.colors.text, cursor_color = theme.colors.accent,
+        selection_color = color.opacity(theme.colors.accent, 0.35),
+        paint = [Fill(theme.colors.button)] ~ theme.glide,
+        focused = { paint = [Fill(color.lighter(theme.colors.button, 0.12))] },
+      },
+      Scroll {
+        id = "launcher-list", align_self = Stretch, max_height = pix(launch_rows * launch_row_h), min_height = 0px,
+        bar_width = 4px ~ theme.glide, bar_color = theme.colors.accent ~ theme.glide,
+        Column {
+          align_self = Stretch, gap = 0px,
+          for h in array.take(hits, listed(len(hits), c.chosen)) key h.launch.slot do
+            Column {
+              align_self = Stretch,
+              Line {
+                slot = h.launch.slot, icon = h.launch.icon, under = false, title = h.launch.title, marks = h.marks,
+                detail = h.launch.detail, chosen = h.launch.slot == hits[c.chosen].launch.slot and c.action < 0,
+                hint = h.launch.slot == hits[c.chosen].launch.slot and len(h.launch.actions) > 0, scale = scale,
+                on_press = fn() run_at(hits, {chosen = index_of_slot(hits, h.launch.slot), action = -1, unfolded = false}) end,
+              },
+              if c.unfolded and h.launch.slot == hits[c.chosen].launch.slot then
+                for a in h.launch.actions key a.title do
+                  Line {
+                    slot = "{h.launch.slot}/{a.title}", icon = "", under = true, title = a.title, marks = [], detail = "",
+                    chosen = c.action == index_of_action(h.launch.actions, a.title), hint = false, scale = scale,
+                    on_press = fn() run_at(hits, {chosen = index_of_slot(hits, h.launch.slot), action = index_of_action(h.launch.actions, a.title), unfolded = true}) end,
+                  },
+                end
+              end,
+            }
+          end,
+        },
+      },
+      if len(all) == 0 then
+        Text { text = "Reading the programs ...", size = 12px, color = theme.colors.quiet ~ theme.glide }
+      else if len(hits) == 0 then
+        Text { id = "launcher-none", text = "Nothing matches \"{query}\".", size = 12px, color = theme.colors.quiet ~ theme.glide, min_width = 0px, shrink = 1 }
+      else if listed(len(hits), c.chosen) < len(hits) then
+        Text { id = "launcher-more", text = "{len(hits) - listed(len(hits), c.chosen)} more", size = 12px, color = theme.colors.quiet ~ theme.glide }
+      end end end,
+      if problem != "" then
+        Text { text = problem, size = 12px, color = theme.colors.urgent ~ theme.glide, min_width = 0px, shrink = 1 }
+      end,
+    },
+  }
+end
+
+-- An entry of a program: it starts the program, and its actions (such as "New Window") start them.
+fn program_entry(a: apps.App): Launch
+  { id = "app:{a.id}", slot = "app:{a.id}", title = a.name,
+    detail = if a.generic_name != "" then a.generic_name else a.comment end,
+    words = array.concat([a.generic_name, a.comment], a.keywords), icon = a.icon,
+    run = fn() start_program(a.id) end,
+    actions = array.map(a.actions, fn(x) action_of(a.id, x) end) }
+end
+
+fn action_of(id: string, x: apps.Action): Action
+  { title = x.name, run = fn() start_program_action(id, x.id) end }
+end
+
+--- Shows why a start was refused, in the launcher.
+fn show_refusal(why: string)
+  problem = why
+end
+
+--- Starts a program. A refused start leaves its reason in `problem`, which the launcher shows.
+fn start_program(id: string)
+  problem = ""
+  match apps.start(id, launch_terminal)
+    Ok(_) => ()
+    Err(why) => show_refusal(why)
+  end
+end
+
+--- Starts an action of a program, with the same reason of a refused start.
+fn start_program_action(id: string, action: string)
+  problem = ""
+  match apps.start_action(id, action, launch_terminal)
+    Ok(_) => ()
+    Err(why) => show_refusal(why)
+  end
+end
+
+-- An entry of an open window: it focuses the window, and its icon is the one of its program when it is listed.
+fn window_entry(w: niri.Window): Launch
+  let app_id = option.unwrap_or(w.app_id, "")
+  let program = array.find(apps.list(), fn(a) a.id == app_id or a.wm_class == app_id end)
+  {id = "window:{app_id}", slot = "win:{w.id}", title = option.unwrap_or(w.title, app_id),
+    detail = option.unwrap_or(option.map(program, fn(a) a.name end), app_id), words = [],
+    icon = option.unwrap_or(option.map(program, fn(a) a.icon end), ""),
+    run = fn() niri.focus_window(w.id) end, actions = []}
+end
+
+test "with an empty query the most used come first, equal ones keep their order"
+  let list = [plain("a", "Alpha"), plain("b", "Beta"), plain("c", "Gamma")]
+  let hits = rank(list, "", fn(id) if id == "c" then 3 else 0 end end)
+  assert(array.map(hits, fn(h) h.launch.id end) == ["c", "a", "b"])
+  -- Without a query the count is not limited: 30 uses come before 12.
+  let often = rank(list, "", fn(id) if id == "c" then 30 else if id == "b" then 12 else 0 end end end)
+  assert(array.map(often, fn(h) h.launch.id end) == ["c", "b", "a"])
+end
+
+test "a much better match beats the count"
+  let list = [plain("a", "Alpha"), plain("b", "Calendar Applet")]
+  -- The matches score 80 and 47 (`std/fuzzy`): 3 uses add 12 points, not enough to pass 80. Ten uses add 40 and would pass it.
+  let hits = rank(list, "alp", fn(id) if id == "b" then 3 else 0 end end)
+  assert(array.map(hits, fn(h) h.launch.id end) == ["a", "b"])
+end
+
+test "a query that matches nothing gives no entry"
+  assert(len(rank([plain("a", "Alpha")], "zzq", fn(id) 0 end)) == 0)
+end
+
+test "the title runs mark the matched letters"
+  assert(runs("File Manager", [0, 5]) == [{text = "F", marked = true, at = 0}, {text = "ile ", marked = false, at = 1}, {text = "M", marked = true, at = 5}, {text = "anager", marked = false, at = 6}])
+  assert(runs("abc", []) == [{text = "abc", marked = false, at = 0}])
+end
+
+test "the choice moves by rows and stops at both ends"
+  assert(moved(0, 3, -1) == 0)
+  assert(moved(2, 3, 1) == 2)
+  assert(moved(0, 20, 8) == 8)
+  assert(moved(15, 20, 8) == 19)
+  assert(moved(0, 0, 1) == 0)
+end
+
+test "the list holds the best entries and grows ahead of the choice"
+  assert(listed(3, 0) == 3)
+  assert(listed(600, 0) == 40)
+  assert(listed(600, 31) == 40)
+  assert(listed(600, 32) == 80)
+  assert(listed(600, 599) == 600)
+end
+
+test "the arrows go through the actions of an unfolded entry, then on to the next entry"
+  let hits = [{launch = with_actions("a", "Alpha", 2), marks = [], points = 0}, {launch = plain("b", "Beta"), marks = [], points = 0}]
+  let open = navigate("Tab", hits, {chosen = 0, action = -1, unfolded = false})
+  assert(open == {chosen = 0, action = -1, unfolded = true})
+  let one = navigate("Down", hits, open)
+  assert(one == {chosen = 0, action = 0, unfolded = true})
+  let two = navigate("Down", hits, one)
+  assert(two == {chosen = 0, action = 1, unfolded = true})
+  let next = navigate("Down", hits, two)
+  assert(next == {chosen = 1, action = -1, unfolded = false})
+  let back = navigate("Up", hits, next)
+  assert(back == {chosen = 0, action = -1, unfolded = false})
+  assert(navigate("Tab", hits, open) == {chosen = 0, action = -1, unfolded = false})
+  assert(navigate("Up", hits, {chosen = 0, action = -1, unfolded = false}) == {chosen = 0, action = -1, unfolded = false})
+end
+
+-- An entry without actions, for the tests.
+fn plain(id: string, title: string): Launch
+  { id = id, slot = id, title = title, detail = "", words = [], icon = "", run = fn() end, actions = [] }
+end
+
+-- An entry with `n` actions, for the tests.
+fn with_actions(id: string, title: string, n: int): Launch
+  { id = id, slot = id, title = title, detail = "", words = [], icon = "", run = fn() end,
+    actions = array.map(array.take(["one", "two", "three"], n), fn(t) {title = t, run = fn() end} end) }
+end

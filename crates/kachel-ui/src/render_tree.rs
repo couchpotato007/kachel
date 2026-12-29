@@ -58,6 +58,9 @@ pub(crate) struct RenderTree {
     /// The layer of the panel drawn last, kept while the panel moves as a texture (M7-05). `None` for a frame that is
     /// not drawn as a texture.
     layer: Option<Arc<Layer>>,
+    /// Where the shown tree of a popup or a panel had its `in_view` elements when `begin_child` took it, for
+    /// `finish_child` (#286).
+    child_in_view: InViewPlaces,
     /// How the last frame shown drew its panel as a texture (M7-05).
     texture: TextureUse,
     /// Reduce Motion (#124): the shaders get the time 0 and do not keep the surface drawing.
@@ -169,6 +172,7 @@ impl RenderTree {
             pass: LayoutPass::Full,
             stale: false,
             layer: None,
+            child_in_view: HashMap::new(),
             texture: TextureUse::None,
             reduced,
             origin: None,
@@ -460,7 +464,7 @@ impl RenderTree {
     /// The second half of every frame (`frame`, `own_frame`, `finish_child`): the node is laid out at `size` (its last
     /// layout is reused when it holds) and painted on a surface of `background`. Gives the node back when the surface
     /// is empty after scaling (E0029), so that the caller can keep it. `before` is where the shown tree has its `in_view`
-    /// elements, for the `in_view` step of a surface's frame (#286); None for a child tree, which has no such step.
+    /// elements, for the `in_view` step (#286); None for a popup or a panel that leaves, which has no such step.
     #[allow(clippy::too_many_arguments)]
     fn paint_frame(
         &self,
@@ -475,7 +479,7 @@ impl RenderTree {
         let (width, height, scale) = size;
         let (pass, laid) = lay_out(&mut node, size, fonts, measure, &self.laid, &self.offsets);
         self.place_fields(&mut node, laid.as_ref(), fonts);
-        // The `in_view` step of a surface's frame (ADR 0100, settled in #286): after the layout, before the painting.
+        // The `in_view` step (ADR 0100, settled in #286): after the layout, before the painting.
         if let Some(before) = before {
             if let Some(path) = in_view_target(&node, &before) {
                 if !show_in(&mut node, &path).is_empty() {
@@ -604,6 +608,7 @@ impl RenderTree {
     /// the child or a node above it leaves: its last tree then leaves with the values of `exit`. None when there are no
     /// nodes to draw from; the program hands them over again.
     pub(crate) fn begin_child(&mut self, node: Option<Node>, exit: Option<Exit>, now: i64) -> Option<Node> {
+        self.child_in_view = in_view_places(self.root.as_ref());
         if let Some(exit) = exit {
             if let Some(mut shown) = self.root.take() {
                 if let Some(runs) = exit.runs {
@@ -649,7 +654,10 @@ impl RenderTree {
         fonts: &mut FontSystem,
         measure: &mut Measure,
     ) -> Option<Drawn> {
-        match self.paint_frame(node, size, margin, fonts, measure, [0, 0, 0, 0], None) {
+        // A child that leaves keeps what it shows.
+        let before = std::mem::take(&mut self.child_in_view);
+        let before = (!node.exiting).then_some(before);
+        match self.paint_frame(node, size, margin, fonts, measure, [0, 0, 0, 0], before) {
             Ok(drawn) => Some(drawn),
             Err(node) => {
                 self.not_shown(node);

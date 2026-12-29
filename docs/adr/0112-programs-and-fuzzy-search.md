@@ -119,3 +119,54 @@ Status of the points below: proposed (decided by Claude, for review).
 - Tests: the parser and the reading as unit tests in `kachel-ir`; the thread with real inotify in temporary directories; the
   goldens `inspect/apps`, `inspect/apps_start` and `inspect/icons_headless_none`; `hot_reload`, `leak_check` and the nested niri
   test `apps_start_opens_a_window_that_outlives_the_shell_on_a_nested_niri`.
+
+## Built (#286)
+
+Status of the points below: proposed (decided by Claude, for review). The launcher is program code in `examples/bar`
+(`launcher.kl`, `uses/uses.kl`); the runtime got `in_view` for it (ADR 0100, "Settled in #286").
+
+- The launcher is a `Panel`, `TopCenter`, `keyboard = Exclusive`, 560 px wide, a margin of a fifth of the output's height;
+  `on_dismiss` closes it. `launching` is the output whose launcher is open; `toggle_launcher` (offered as `launcher toggle`)
+  opens it on the focused output, else on the first of niri's outputs.
+- The entries are `Launch` records (`id` for the counts, `slot` for the unique `for` key) of two functions, `programs_now` and
+  `windows_now`. A third source is one more list in `entries()`. `main` calls `read_programs()`, which starts the reading at the
+  start of the shell, so that the first opening is not empty.
+- Ranking (`rank`): without a query by the count of uses; with one by `fuzzy.search` over the title and the words, with the
+  points `score + 4 * min(uses, 10)`. The order is stable, so equal ones stay programs by name, then windows. Ten uses add 40
+  points, so a match that is up to 40 points worse can come first.
+- Choosing an entry or an action counts one use, runs it and closes the launcher. A refused start counts too, and the launcher
+  stays open and shows the reason.
+- The list is a `Scroll` of at most eight visible rows of 44 px; the chosen entry is `in_view`. Up and Down go through the
+  shown actions (Tab) and then to the next entry, Page Up and Page Down move eight rows. Hovering changes only the look; a click
+  runs the clicked row.
+- **It builds the best 40 entries, not all.** Every built row costs time in each frame (see below, and ADR 0100). When the choice
+  comes within eight rows of the end, the list grows by 40; a line under it says how many more there are. The wheel alone does not
+  make it grow.
+- The counts (`uses.kl`) are read from `{state_dir}/kachel-bar/launcher.json` before the first frame and written after each
+  choice. A missing file is empty, a broken one is printed and empty, a write error is printed; at most 500 entries are kept.
+- A window's icon is that of its program (`app_id` or `wm_class`), else its first letter.
+- Tests: the functions of `launcher.kl` and `uses.kl` (`kachel test examples/bar`), the golden case `inspect/bar_launcher`, the
+  nested niri test `a_launcher_opens_on_a_nested_niri`.
+
+### Measured (#286)
+
+Release build, headless, 600 desktop files in `KACHEL_APP_DIRS`, the fakes of the golden case, five rounds of opening, twelve
+wheel steps, twelve Downs and `tool` typed. `cpu_us` of `KACHEL_FRAME_LOG`, the most costly frame of each action, median (max), ms.
+
+| Action | All 600 rows built | 40 rows built |
+|--------|-------------------:|--------------:|
+| Opening | 105.3 (155.6) | 5.1 (9.4) |
+| A letter in the query | 44.1 (146.3) | 7.5 (10.0) |
+| Down | 119.8 (153.5) | 5.6 (7.1) |
+| A wheel step | 46.0 (54.9) | 1.8 (6.2) |
+
+CPU at rest over 5 s with the launcher closed: 0.0 %. The frame of a key is over the 2 ms of ADR 0075 for a panel, and under the
+16.7 ms of a 60 Hz frame. Script and raw files: `.agent-notes/measured-286/` (`measure.py`, `scroll600.json`, `step40.json`).
+
+### What the example had to work around
+
+- A list of many hundred entries cannot be built whole (see the table), and nothing tells the program how far a `Scroll` was
+  moved. So the launcher limits the rows itself, and the wheel cannot make the list grow.
+- `Text` has one look, so the marked letters of a title are a `Row` of one `Text` per run.
+- An arm of a `match` cannot assign to a state; a small function does it.
+- All files of `examples/bar` are one package, so the constants of the launcher have the prefix `launch_`.

@@ -86,7 +86,7 @@ search results need scrolling.
    not `in_view` in the shown tree before, when it did not exist there, or when its place in the content of its innermost
    `Scroll` (its layout box less the origin of that `Scroll`, without the offset) or its size changed. Otherwise nothing
    moves, so a wheel that moved a `Scroll` away is not undone by an unrelated frame, nor by the frames of a run elsewhere. A leaving element does not count, and
-   an element with no `Scroll` above it is never new.
+   an element with no `Scroll` above it is never new. The rule holds in panels and popups too; one that leaves keeps what it shows.
 3. It happens in the frame that lays the tree out, before the painting, with the offsets limited by that layout. It does
    not change the focus. The offsets are kept with the surface as for any `Scroll`; the hover is found again on `show`.
 4. Why a property and not a function call: `in_view` is a state of the tree, as `focusable` is, not an event. The program

@@ -4390,6 +4390,43 @@ fn an_in_view_element_that_moves_in_the_list_is_scrolled_into_view_again() {
     });
 }
 
+/// `in_view` scrolls in a panel too, whose surface is drawn as a child of the bar; a `Scroll` moved by hand there stays, also
+/// while the panel has a run (#286).
+#[test]
+fn an_in_view_element_in_a_panel_is_scrolled_into_view() {
+    let boxes = scroll_of(&(0..4).map(|i| view_box_when(&format!("sel == {i}"))).collect::<String>());
+    let content = format!(
+        "Panel {{ position = TopRight, width = 200px, height = 60px, \
+         opacity = (if grow then 0.5 else 1.0 end) ~ Linear(200ms),\n{boxes} }},\n"
+    );
+    with_tab_program(&in_view_program(&content), |shell| {
+        let offset = |shell: &Shell<'_, '_, Headless>| {
+            *shell.render.open[1].view.offsets().values().next().expect("the Scroll of the panel")
+        };
+        for _ in 0..3 {
+            turn(shell);
+        }
+        assert_eq!(shell.render.open.len(), 2, "the bar and its panel");
+        for expected in [20.0, 50.0] {
+            press_key(shell, "Down");
+            for _ in 0..3 {
+                turn(shell);
+            }
+            assert_eq!(offset(shell), expected, "the box that became in view is shown");
+        }
+        press_key(shell, "Right");
+        for _ in 0..2 {
+            turn(shell);
+        }
+        let ident = shell.render.open[1].view.offsets().keys().next().expect("the Scroll").clone();
+        shell.render.open[1].view.set_offset(&ident, 0.0);
+        for _ in 0..3 {
+            advance_and_draw(shell, 20);
+            assert_eq!(offset(shell), 0.0, "nothing moves it back");
+        }
+    });
+}
+
 /// Two `in_view` elements that become new in one frame: the first in tree order is shown, the other is not (#286).
 #[test]
 fn of_two_new_in_view_elements_the_first_in_tree_order_is_shown() {
