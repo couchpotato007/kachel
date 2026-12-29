@@ -181,6 +181,7 @@ end
 fn open_launcher(output: string)
   if output != "" then
     problem = ""
+    clip_open = None
     launching = Some(output)
   end
 end

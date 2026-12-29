@@ -349,7 +349,12 @@ the sample bar `kachel call brightness change N` and the OSD's third kind; the n
 E0050). ADR 0115, "Built (#292)"; guide `clipboard`; golden `inspect/clipboard_history`; `tests/clipboard.rs` in the nested niri. For the user: a real password
 manager and the clipboard of the real display.
 
-Next: #293.
+#293 built (the clipboard history of the sample bar: `examples/bar/clip.kl`, opened by `kachel call clipboard toggle`; newest first, a search over the words of
+the texts and the sizes of the pictures, Enter or a click puts the chosen entry on the clipboard, Ctrl+D and Ctrl+Shift+D delete; the choice is kept by the entry's
+id). ADR 0115, "Built (#293)" (with what the example had to work around); guide `clipboard`, section "A history to choose from"; golden `inspect/bar_clipboard`;
+the nested niri test `a_clipboard_history_puts_the_older_copy_back_on_the_nested_niri`. For the user: a niri key opens the copies, and the one chosen is pasted.
+
+Next: #294.
 
 ## M1 and M2 done
 M2 "First bar" (spec issue #16, tickets #17–#32) is done and merged into `main` (PR #33, integration branch `m2-first-bar`;

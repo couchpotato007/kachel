@@ -1,0 +1,13 @@
+{
+ "entries": [
+  {"text": "first copy"},
+  {"picture": "photo.png"},
+  {"text": "   \n  \t "},
+  {"text": "lines here\n\n   second line\nthird"},
+  {"text": "beta gamma"}
+ ],
+ "events": [
+  {"after_ms": 3000, "copy": {"text": "delta alpha"}},
+  {"after_ms": 5000, "copy": {"text": "closed copy"}}
+ ]
+}

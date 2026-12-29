@@ -1617,6 +1617,93 @@ fn a_launcher_opens_on_a_nested_niri() {
     remove_test_dir(&base);
 }
 
+/// The rows of the clipboard history in `tree`, in tree order (newest first): the ids `clip-N`, not `clip-N-text` and the like.
+/// The bar's own surface holds the panel too, so each row is found twice: the first of each id is kept.
+fn clip_rows(tree: &Json) -> Vec<String> {
+    let mut ids = Vec::new();
+    ids_with(tree, "clip-", &mut ids);
+    let mut rows: Vec<String> = Vec::new();
+    for id in ids.into_iter().filter(|id| !id["clip-".len()..].contains('-')) {
+        if !rows.contains(&id) {
+            rows.push(id);
+        }
+    }
+    rows
+}
+
+#[test]
+fn a_clipboard_history_puts_the_older_copy_back_on_the_nested_niri() {
+    if !tools_present() {
+        return;
+    }
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let base = test_dir("clipboard-history");
+    let app = base.join("app");
+    let socket = app.join("inspect.sock");
+    let config = base.with_extension("kdl");
+    let bind = format!(
+        "binds {{\n    Escape {{ spawn {KACHEL:?} \"call\" \"--socket\" {:?} \"clipboard\" \"toggle\"; }}\n}}\n",
+        socket.display().to_string()
+    );
+    fs::write(&config, bind).expect("the binding is written");
+    let setup = NestedNiri::try_start(&base, Some(&config)).unwrap_or_else(|why| panic!("no setup: {why}"));
+    let output = the_output(&setup);
+    // Written after the setup starts: it clears its directory.
+    fs::create_dir_all(&app).expect("a directory of the test is created");
+
+    copy_dir(Path::new(BAR), &app.join("bar"));
+    let child = setup
+        .command(KACHEL)
+        .arg("run")
+        .with_backend("jit")
+        .arg("--inspect-socket")
+        .arg(&socket)
+        .arg(app.join("bar"))
+        .env("VK_ICD_FILENAMES", lavapipe_icd())
+        .stdout(Stdio::null())
+        .stderr(fs::File::create(app.join("kachel.err")).expect("the stderr log is created"))
+        .spawn()
+        .expect("kachel runs");
+    let bar = Process(child);
+    let bar_name = format!("bar-{output}");
+    wait_for("the bar to be drawn on the nested niri", || {
+        try_surfaces(&socket).is_some_and(|s| s.get(&bar_name).is_some_and(|bar| bar.get("root").is_some()))
+    });
+
+    // The bar records what is copied while it runs. A copy ends the reading of the one before it (ADR 0115, point 4), so the
+    // first text is listed before the second copy is made: the key opens the history, and it closes again by the same key.
+    wl_copy(&setup, &[], b"first text");
+    press_escape_on_sway(&setup);
+    wait_for("the first copy to be listed", || clip_rows(&surfaces(&socket)).len() == 1);
+    press_escape_on_sway(&setup);
+    wait_for("the history to close", || find_id(&surfaces(&socket), "clipboard-search").is_none());
+    wl_copy(&setup, &[], b"second text");
+    // The key opens the history again; its rows are the copies, the newest on top.
+    press_escape_on_sway(&setup);
+    let mut rows = Vec::new();
+    wait_for("the history to list both copies", || {
+        rows = clip_rows(&surfaces(&socket));
+        rows.len() == 2
+    });
+    let (newest, older) = (rows[0].clone(), rows[1].clone());
+    // On a display the inspector shows no content: the texts are the placeholder.
+    wait_for_text(&socket, &format!("{newest}-text"), |text| text == "<clipboard content>");
+    wait_for_text(&socket, &format!("{older}-text"), |text| text == "<clipboard content>");
+    // The first row is chosen; Down chooses the older copy, whose row shows its `x`.
+    wait_for("the newest copy to be chosen", || find_id(&surfaces(&socket), &format!("{newest}-delete")).is_some());
+    press_key(&setup, "Down");
+    wait_for("the older copy to be chosen", || find_id(&surfaces(&socket), &format!("{older}-delete")).is_some());
+    // Return puts the older copy on the clipboard and closes the history.
+    press_key(&setup, "Return");
+    wait_for("the history to close", || find_id(&surfaces(&socket), "clipboard-search").is_none());
+    wait_for("the older copy to be on the clipboard", || wl_paste(&setup, &["-n"]) == b"first text");
+
+    drop(bar);
+    drop(setup);
+    let _ = fs::remove_file(&config);
+    remove_test_dir(&base);
+}
+
 // kachel/audio on a private PipeWire (ADR 0113, #287): `scripts/private-pipewire.sh` starts a private bus, PipeWire and
 // WirePlumber with three virtual devices, and no compositor is needed.
 
