@@ -1,0 +1,28 @@
+# The start: the outputs by title then id (a device without a title is shown by its name), the default output, the
+# microphones, and the streams by id. A volume is shown as it is (1.4 stays 1.4), a muted device is `muted`, and the
+# stream that listens (cava) is marked.
+step:start #connected props.text = "connected true"
+step:start #outputs props.text = "HDMI 41 hdmi vol 1.4 muted - | Speakers 40 speakers vol 0.4 live default | usb 42 usb vol 1.0 live -"
+step:start #microphones props.text = "Microphone 50 mic vol 0.8 live default"
+step:start #output props.text = "default Speakers"
+step:start #microphone props.text = "default Microphone"
+step:start #streams props.text = "70 Firefox firefox vol 1.0 plays | 71 cava cava vol 1.0 listens"
+# At 100 ms the default output moves to HDMI: the default is one device at a time, and the other devices keep their state.
+step:after_150 #outputs props.text = "HDMI 41 hdmi vol 1.4 muted default | Speakers 40 speakers vol 0.4 live - | usb 42 usb vol 1.0 live -"
+step:after_150 #output props.text = "default HDMI"
+step:after_150 #microphone props.text = "default Microphone"
+# At 200 ms Firefox is gone from the streams; the listening stream stays.
+step:after_250 #streams props.text = "71 cava cava vol 1.0 listens"
+step:after_250 #output props.text = "default HDMI"
+# At 300 ms PipeWire is away: every list is empty and there is no default.
+step:after_350 #connected props.text = "connected false"
+step:after_350 #outputs props.text = ""
+step:after_350 #microphones props.text = ""
+step:after_350 #output props.text = "no default"
+step:after_350 #microphone props.text = "no default"
+step:after_350 #streams props.text = ""
+# At 400 ms the connection is back, and the lists are those the script left before it (the HDMI default, the cava stream).
+step:after_450 #connected props.text = "connected true"
+step:after_450 #outputs props.text = "HDMI 41 hdmi vol 1.4 muted default | Speakers 40 speakers vol 0.4 live - | usb 42 usb vol 1.0 live -"
+step:after_450 #output props.text = "default HDMI"
+step:after_450 #streams props.text = "71 cava cava vol 1.0 listens"

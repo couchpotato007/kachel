@@ -53,6 +53,8 @@
   running shell, and not a *service*.
 - **Menu** (of a tray item): the entries that a program offers for its tray icon, with submenus, checks and radio buttons; the program
   draws it, and the service reports the chosen entry (ADR 0105).
+- **Microphone**: a device that programs record sound from (a PipeWire source), with its volume and whether it is the default. `kachel/audio`
+  lists them. Not a *sound output*.
 - **Monitor**: a connected display device with its maker, model, serial number and modes, also while it is turned off. Not an *output*,
   which is the area an active monitor shows.
 - **Monitor profile**: the arrangement (which monitors are on, their modes, scales, transforms and positions) that a shell remembers for one
@@ -109,6 +111,8 @@
   shader function or as a WGSL file.
 - **Shader function**: a Kachel function that a `Shader` call names. It is an ordinary function that also stays inside the subset the
   GPU can run; there is no separate kind of declaration.
+- **Sound output**: a device that plays sound, such as the speakers or an HDMI output (a PipeWire sink), with its volume, its mute and whether it is
+  the default. `kachel/audio` lists them. Not an *output*, which is the area of a monitor.
 - **Source**: a reactive value or event stream offered by a service (for example the list of niri workspaces); real or
   fake, recordable.
 - **State**: a reactive mutable cell owned by a scope.

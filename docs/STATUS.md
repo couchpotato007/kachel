@@ -324,7 +324,11 @@ the reading and the Exec rules are pure in `kachel-ir/src/apps`; ADR 0112, "Buil
 ranked by the fuzzy match and the uses, opened by `kachel call launcher toggle` from a niri key; ADR 0112, "Built (#286)";
 guide `apps`, "A launcher"; golden `inspect/bar_launcher`; the nested niri `a_launcher_opens_on_a_nested_niri`). For it, `in_view`
 scrolls an element into view without the focus, also in a panel, and nodes at rest cost less per frame (ADR 0100, "Settled in #286").
-Next: #287.
+#287 built (`kachel/audio`, reading only: outputs, microphones and streams of PipeWire with their volumes and defaults, over
+libpipewire on a thread of its own, loaded at the first use; `--fake audio=FILE` with a script, `--real audio`, W0026; ADR 0113,
+"Built (#287)"; guide `audio`; goldens `inspect/audio`, `run/audio_fake_bad` and `run/audio_real_fake`; a private PipeWire with virtual
+devices for the tests, `scripts/private-pipewire.sh`: `kachel-ir/tests/audio_pipewire.rs` and three tests in `nested_niri.rs`).
+Next: #288.
 
 ## M1 and M2 done
 M2 "First bar" (spec issue #16, tickets #17–#32) is done and merged into `main` (PR #33, integration branch `m2-first-bar`;

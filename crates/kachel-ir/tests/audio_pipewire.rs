@@ -156,11 +156,14 @@ fn devices_and_controls_follow_the_private_pipewire() {
     let _serial = serial();
     let dir = scenario_dir("pw-controls");
     let _setup = Setup::start(&dir);
-    let mut audio = Audio::new().expect("the service");
+    let audio = Audio::new().expect("the service");
     audio.ensure_started().expect("the thread");
 
-    let listing = listing_where(&audio, "the three virtual devices", |l| {
-        l.connected && ["speakers", "headphones", "mic"].iter().all(|n| l.devices.iter().any(|d| d.name == *n))
+    // WirePlumber names the defaults a moment after the devices.
+    let listing = listing_where(&audio, "the three virtual devices and the defaults", |l| {
+        l.connected
+            && ["speakers", "headphones", "mic"].iter().all(|n| l.devices.iter().any(|d| d.name == *n))
+            && [false, true].iter().all(|input| l.devices.iter().any(|d| d.input == *input && d.default))
     });
     let speakers = device(&listing, "speakers").clone();
     let headphones = device(&listing, "headphones").clone();
@@ -191,7 +194,9 @@ fn devices_and_controls_follow_the_private_pipewire() {
     // A playback stream that comes and goes.
     let player = KillOnDrop(
         Command::new("pw-cat")
-            .args(["-p", "--raw", "/dev/zero"])
+            .args(["-p", "--raw", "-P"])
+            .arg(r#"{ media.name="A song" application.name="Player" application.icon-name="player-icon" }"#)
+            .arg("/dev/zero")
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -200,8 +205,33 @@ fn devices_and_controls_follow_the_private_pipewire() {
     );
     let stream = listing_where(&audio, "the playback stream of pw-cat", |l| !l.streams.is_empty()).streams[0].clone();
     assert!(!stream.recording && !stream.listens, "{stream:?}");
+    // The texts come from the node's info: the registry gives only a part of the properties.
+    let named = listing_where(&audio, "the title and the binary of pw-cat", |l| {
+        l.streams.iter().any(|s| s.id == stream.id && s.title == "A song" && !s.binary.is_empty())
+    });
+    let named = named.streams.iter().find(|s| s.id == stream.id).expect("the stream");
+    assert_eq!((named.app.as_str(), named.icon.as_str()), ("Player", "player-icon"), "{named:?}");
     drop(player);
     listing_where(&audio, "the playback stream to go", |l| l.streams.iter().all(|s: &Stream| s.id != stream.id));
+
+    // A recording of what an output plays only listens; a recording of the microphone does not.
+    for (properties, listens) in [("{ stream.capture.sink=true }", true), ("{ }", false)] {
+        let recorder = KillOnDrop(
+            Command::new("pw-cat")
+                .args(["-r", "--raw", "-P", properties, "/dev/null"])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .expect("pw-cat runs"),
+        );
+        let what = format!("the recording with {properties}");
+        listing_where(&audio, &what, |l| {
+            l.streams.iter().any(|s| s.recording && s.listens == listens && !s.binary.is_empty())
+        });
+        drop(recorder);
+        listing_where(&audio, "the recording to go", |l| l.streams.is_empty());
+    }
 
     // A null sink that is made while the service watches, and gone when the client that made it ends: a node belongs to its
     // client, so `pw-cli` is kept open on a pipe and killed to remove the node.
@@ -232,7 +262,7 @@ fn killed_pipewire_empties_the_listing_and_a_new_one_brings_it_back() {
     let _serial = serial();
     let dir = scenario_dir("pw-killed");
     let setup = Setup::start(&dir);
-    let mut audio = Audio::new().expect("the service");
+    let audio = Audio::new().expect("the service");
     audio.ensure_started().expect("the thread");
     listing_where(&audio, "the devices before the kill", |l| l.connected && l.devices.len() == 3);
 
@@ -263,7 +293,7 @@ fn a_service_started_before_pipewire_waits_for_it() {
     for name in ["pipewire-0", "pipewire-0.lock"] {
         let _ = std::fs::remove_file(dir.join("run").join(name));
     }
-    let mut audio = Audio::new().expect("the service");
+    let audio = Audio::new().expect("the service");
     audio.ensure_started().expect("the thread");
     thread::sleep(Duration::from_millis(500));
     let before = audio.listing();
@@ -315,7 +345,7 @@ fn a_lost_connection_is_made_again_when_the_socket_stays() {
     std::fs::create_dir(&front).expect("the directory of the lasting socket");
     let socket = LastingSocket::listen(&front.join("pipewire-0"), dir.join("run/pipewire-0"));
     std::env::set_var("PIPEWIRE_RUNTIME_DIR", &front);
-    let mut audio = Audio::new().expect("the service");
+    let audio = Audio::new().expect("the service");
     audio.ensure_started().expect("the thread");
     for round in ["at first", "after the first cut", "after the second cut"] {
         listing_where(&audio, &format!("the three devices {round}"), |l| l.connected && l.devices.len() == 3);
@@ -329,7 +359,7 @@ fn a_lost_connection_is_made_again_when_the_socket_stays() {
 #[test]
 fn a_missing_library_leaves_the_listing_empty() {
     let _serial = serial();
-    let mut audio = Audio::with_library("libpipewire-that-does-not-exist-0.so").expect("the service");
+    let audio = Audio::with_library("libpipewire-that-does-not-exist-0.so").expect("the service");
     audio.ensure_started().expect("the thread");
     wait_until("the open error of the library", || audio.open_error().is_some());
     let error = audio.open_error().expect("the error");

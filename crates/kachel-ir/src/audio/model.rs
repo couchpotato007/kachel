@@ -40,7 +40,7 @@ pub struct Device {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Stream {
     pub id: u32,
-    /// `application.name`, else `node.name`.
+    /// `application.name` (of the stream, else of its client, as for `binary` and `icon`), else `node.name`.
     pub app: String,
     /// `media.name`.
     pub title: String,
@@ -63,6 +63,11 @@ pub enum Event {
     Disconnected,
     /// A node of the registry, with the properties of its global.
     Node { id: u32, props: Vec<(String, String)> },
+    /// All properties of a node, from its info. The registry leaves out what a stream plays, its binary, its icon and whether
+    /// it listens; PipeWire sends the info again when a property changes (a new song).
+    Info { id: u32, props: Vec<(String, String)> },
+    /// The properties of the client of a stream: they stand in for the ones that the stream does not have itself.
+    Client { id: u32, props: Vec<(String, String)> },
     /// A node's `Props` parameter, as the POD bytes that PipeWire gives.
     Props { id: u32, pod: Vec<u8> },
     /// A node went away.
@@ -92,6 +97,7 @@ struct Node {
 pub struct Model {
     connected: bool,
     nodes: BTreeMap<u32, Node>,
+    clients: BTreeMap<u32, BTreeMap<String, String>>,
     default_sink: Option<String>,
     default_source: Option<String>,
 }
@@ -110,6 +116,12 @@ impl Model {
             Event::Node { id, props } => {
                 self.nodes.entry(id).or_default().props = Some(props.into_iter().collect());
             }
+            Event::Info { id, props } => {
+                self.nodes.entry(id).or_default().props.get_or_insert_default().extend(props);
+            }
+            Event::Client { id, props } => {
+                self.clients.insert(id, props.into_iter().collect());
+            }
             Event::Props { id, pod } => {
                 if let Some(params) = parse_params(&pod) {
                     self.nodes.entry(id).or_default().params = Some(params);
@@ -117,6 +129,7 @@ impl Model {
             }
             Event::Removed { id } => {
                 self.nodes.remove(&id);
+                self.clients.remove(&id);
             }
             Event::Default { key, value } => {
                 let name = value.as_deref().and_then(default_name);
@@ -159,13 +172,16 @@ impl Model {
                     });
                 }
                 Some(class @ ("Stream/Output/Audio" | "Stream/Input/Audio")) => {
+                    let client = props.get("client.id").and_then(|id| self.clients.get(&id.parse().ok()?));
+                    let own =
+                        |key: &str| get(key).or_else(|| client?.get(key).filter(|value| !value.is_empty()).cloned());
                     let flag = |key: &str| props.get(key).is_some_and(|value| value == "true");
                     streams.push(Stream {
                         id,
-                        app: get("application.name").or_else(|| get("node.name")).unwrap_or_default(),
+                        app: own("application.name").or_else(|| get("node.name")).unwrap_or_default(),
                         title: get("media.name").unwrap_or_default(),
-                        binary: get("application.process.binary").unwrap_or_default(),
-                        icon: get("application.icon-name").unwrap_or_default(),
+                        binary: own("application.process.binary").unwrap_or_default(),
+                        icon: own("application.icon-name").unwrap_or_default(),
                         volume,
                         muted,
                         recording: class == "Stream/Input/Audio",
@@ -526,6 +542,26 @@ mod tests {
             props_event(50, Some(1.0), None, None),
         ]);
         assert_eq!(model.listing().streams[0].app, "pw-cat");
+    }
+
+    #[test]
+    fn the_info_completes_the_properties_and_the_client_stands_in_for_missing_ones() {
+        let owned = |props: &[(&str, &str)]| props.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+        let mut model = connected_with(vec![
+            node(50, STREAM_OUT, &[("application.name", "mpv"), ("client.id", "40")]),
+            props_event(50, Some(1.0), None, None),
+            Event::Client {
+                id: 40,
+                props: owned(&[("application.name", "other"), ("application.process.binary", "mpv-bin")]),
+            },
+            Event::Info { id: 50, props: owned(&[("media.name", "First")]) },
+        ]);
+        let stream = model.listing().streams[0].clone();
+        assert_eq!((&*stream.app, &*stream.title, &*stream.binary, &*stream.icon), ("mpv", "First", "mpv-bin", ""));
+        model.apply(Event::Info { id: 50, props: owned(&[("media.name", "Second")]) });
+        assert_eq!(model.listing().streams[0].title, "Second");
+        model.apply(Event::Removed { id: 40 });
+        assert_eq!(model.listing().streams[0].binary, "");
     }
 
     #[test]

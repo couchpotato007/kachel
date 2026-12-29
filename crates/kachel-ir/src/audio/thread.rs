@@ -19,7 +19,12 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use super::ffi::{self, CoreEvents, Library, MetadataEvents, NodeEvents, RegistryEvents, SpaDict, SpaHook, SpaPod};
+use calloop::channel::Sender;
+
+use super::ffi::{
+    self, ClientEvents, ClientInfo, CoreEvents, Library, MetadataEvents, NodeEvents, NodeInfo, RegistryEvents, SpaDict,
+    SpaHook, SpaPod,
+};
 use super::model::{Event, Listing, Model};
 
 /// The thread's name, and the name of the thread loop.
@@ -78,6 +83,8 @@ pub(crate) struct Shared {
     pending: Mutex<Vec<Pending>>,
     /// The listing as the owner reads it; written only when it changed.
     published: Mutex<Listing>,
+    /// The owners that listen (`listen`): each change is sent to all of them, and one whose receiver is gone is dropped.
+    listeners: Mutex<Vec<Sender<Listing>>>,
     /// Set by a core error that ends the connection; the thread takes it.
     lost: AtomicBool,
     /// The sequence number that the core returned for the first sync (PipeWire chooses it); its `done` marks the connection up.
@@ -91,9 +98,19 @@ pub(crate) struct Shared {
 /// Work that a callback queues for the thread.
 #[derive(Debug, Clone, PartialEq)]
 enum Pending {
-    Node { id: u32 },
-    Metadata { id: u32 },
-    Removed { id: u32 },
+    Node {
+        id: u32,
+    },
+    /// The client of a stream: native programs give their binary only there.
+    Client {
+        id: u32,
+    },
+    Metadata {
+        id: u32,
+    },
+    Removed {
+        id: u32,
+    },
 }
 
 impl Shared {
@@ -109,6 +126,7 @@ impl Shared {
             model: Mutex::new(Model::new()),
             pending: Mutex::new(Vec::new()),
             published: Mutex::new(Listing::default()),
+            listeners: Mutex::new(Vec::new()),
             lost: AtomicBool::new(false),
             sync_seq: AtomicI32::new(0),
             open_error: Mutex::new(None),
@@ -160,7 +178,10 @@ static CORE_EVENTS: Table<CoreEvents> = Table(CoreEvents {
 });
 static REGISTRY_EVENTS: Table<RegistryEvents> =
     Table(RegistryEvents { version: 0, global: Some(registry_global), global_remove: Some(registry_global_remove) });
-static NODE_EVENTS: Table<NodeEvents> = Table(NodeEvents { version: 0, info: null(), param: Some(node_param) });
+static NODE_EVENTS: Table<NodeEvents> =
+    Table(NodeEvents { version: 0, info: Some(node_info), param: Some(node_param) });
+static CLIENT_EVENTS: Table<ClientEvents> =
+    Table(ClientEvents { version: 0, info: Some(client_info), permissions: null() });
 static METADATA_EVENTS: Table<MetadataEvents> = Table(MetadataEvents { version: 0, property: Some(metadata_property) });
 
 /// Runs a callback's body; a panic stops there and does not unwind into the C library.
@@ -213,6 +234,11 @@ unsafe extern "C" fn registry_global(
                 if is_audio_class(get("media.class").unwrap_or("")) {
                     shared.queue(Pending::Node { id });
                 }
+                if get("media.class").is_some_and(|class| class.starts_with("Stream/") && is_audio_class(class)) {
+                    if let Some(client) = get("client.id").and_then(|client| client.parse().ok()) {
+                        shared.queue(Pending::Client { id: client });
+                    }
+                }
             }
             "PipeWire:Interface:Metadata" if get("metadata.name") == Some("default") => {
                 shared.queue(Pending::Metadata { id });
@@ -228,6 +254,30 @@ unsafe extern "C" fn registry_global_remove(data: *mut c_void, id: u32) {
         let shared = shared_of(data);
         shared.apply(Event::Removed { id });
         shared.queue(Pending::Removed { id });
+        shared.wake();
+    });
+}
+
+unsafe extern "C" fn node_info(data: *mut c_void, info: *const NodeInfo) {
+    guarded(|| {
+        if info.is_null() || (*info).props.is_null() {
+            return;
+        }
+        let ctx = &*(data as *const NodeCtx);
+        let shared = &*ctx.shared;
+        shared.apply(Event::Info { id: ctx.id, props: dict_props((*info).props) });
+        shared.wake();
+    });
+}
+
+unsafe extern "C" fn client_info(data: *mut c_void, info: *const ClientInfo) {
+    guarded(|| {
+        if info.is_null() || (*info).props.is_null() {
+            return;
+        }
+        let ctx = &*(data as *const NodeCtx);
+        let shared = &*ctx.shared;
+        shared.apply(Event::Client { id: ctx.id, props: dict_props((*info).props) });
         shared.wake();
     });
 }
@@ -314,7 +364,7 @@ unsafe fn dict_props(dict: *const SpaDict) -> Vec<(String, String)> {
     out
 }
 
-/// The callback data of a node proxy: which node it is, and the shared state.
+/// The callback data of a node or client proxy: which object it is, and the shared state.
 struct NodeCtx {
     shared: *const Shared,
     id: u32,
@@ -344,6 +394,7 @@ struct Session {
     _core_hook: Box<SpaHook>,
     _registry_hook: Box<SpaHook>,
     nodes: HashMap<u32, Proxy>,
+    clients: HashMap<u32, Proxy>,
     metadata: Option<(u32, Proxy)>,
 }
 
@@ -384,6 +435,7 @@ impl Session {
             _core_hook: core_hook,
             _registry_hook: registry_hook,
             nodes: HashMap::new(),
+            clients: HashMap::new(),
             metadata: None,
         })
     }
@@ -411,6 +463,21 @@ impl Session {
                 ffi::node_subscribe_params(object, ids.as_mut_ptr(), 1);
                 self.nodes.insert(id, Proxy { object, _hook: hook, _ctx: Some(ctx) });
             }
+            Pending::Client { id } => {
+                if self.clients.contains_key(&id) {
+                    return;
+                }
+                let object =
+                    ffi::registry_bind(self.registry, id, c"PipeWire:Interface:Client".as_ptr(), ffi::VERSION_CLIENT);
+                if object.is_null() {
+                    return;
+                }
+                let ctx = Box::new(NodeCtx { shared: shared as *const Shared, id });
+                let mut hook = new_hook();
+                let ctx_ptr = &*ctx as *const NodeCtx as *mut c_void;
+                ffi::client_add_listener(object, &mut *hook, &CLIENT_EVENTS.0, ctx_ptr);
+                self.clients.insert(id, Proxy { object, _hook: hook, _ctx: Some(ctx) });
+            }
             Pending::Metadata { id } => {
                 if self.metadata.is_some() {
                     return;
@@ -434,7 +501,7 @@ impl Session {
                 self.metadata = Some((id, Proxy { object, _hook: hook, _ctx: None }));
             }
             Pending::Removed { id } => {
-                if let Some(proxy) = self.nodes.remove(&id) {
+                if let Some(proxy) = self.nodes.remove(&id).or_else(|| self.clients.remove(&id)) {
                     (lib.proxy_destroy)(proxy.object);
                 }
                 if self.metadata.as_ref().is_some_and(|(meta_id, _)| *meta_id == id) {
@@ -452,8 +519,8 @@ impl Session {
 /// # Safety
 /// As [`Session::connect`]; the session is not used afterwards.
 unsafe fn teardown(lib: &Library, session: Session) {
-    let Session { context, core, registry, _core_hook, _registry_hook, nodes, metadata } = session;
-    for (_, proxy) in nodes {
+    let Session { context, core, registry, _core_hook, _registry_hook, nodes, clients, metadata } = session;
+    for (_, proxy) in nodes.into_iter().chain(clients) {
         (lib.proxy_destroy)(proxy.object);
     }
     if let Some((_, proxy)) = metadata {
@@ -521,7 +588,9 @@ fn publish(shared: &Shared, published: &mut Listing) {
     let listing = shared.model().listing();
     if listing != *published {
         *published = listing.clone();
-        *shared.published.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = listing;
+        *shared.published.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = listing.clone();
+        let mut listeners = shared.listeners.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        listeners.retain(|listener| listener.send(listing.clone()).is_ok());
     }
 }
 
@@ -562,6 +631,8 @@ fn run(library: String, shared: Arc<Shared>, stop: c_int) {
                     (lib.thread_loop_unlock)(thread_loop);
                 }
                 shared.apply(Event::Disconnected);
+                // The ids of the lost connection mean nothing in the next one.
+                shared.pending.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clear();
                 let now = Instant::now();
                 if now.duration_since(connected_at) >= HELD {
                     tries = Tries::round(now);
@@ -631,7 +702,7 @@ fn run(library: String, shared: Arc<Shared>, stop: c_int) {
 pub struct Audio {
     library: String,
     shared: Arc<Shared>,
-    running: Option<Running>,
+    running: Mutex<Option<Running>>,
 }
 
 struct Running {
@@ -647,12 +718,13 @@ impl Audio {
 
     /// The service for the library called `library`; the tests give a name that does not exist.
     pub fn with_library(library: &str) -> std::io::Result<Audio> {
-        Ok(Audio { library: library.to_owned(), shared: Arc::new(Shared::new()?), running: None })
+        Ok(Audio { library: library.to_owned(), shared: Arc::new(Shared::new()?), running: Mutex::new(None) })
     }
 
     /// Starts the thread, once. Nothing happens on later calls.
-    pub fn ensure_started(&mut self) -> std::io::Result<()> {
-        if self.running.is_some() {
+    pub fn ensure_started(&self) -> std::io::Result<()> {
+        let mut running = self.running.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        if running.is_some() {
             return Ok(());
         }
         // SAFETY: eventfd takes two flags and an initial value; a negative result is an error, returned below.
@@ -665,8 +737,16 @@ impl Audio {
         let (library, shared, stop_raw) = (self.library.clone(), self.shared.clone(), stop.as_raw_fd());
         let handle =
             std::thread::Builder::new().name(THREAD_NAME.into()).spawn(move || run(library, shared, stop_raw))?;
-        self.running = Some(Running { handle, stop });
+        *running = Some(Running { handle, stop });
         Ok(())
+    }
+
+    /// Adds a listener: it gets the listing as it is now at once, and each later change until its receiver is gone.
+    pub fn listen(&self, sender: Sender<Listing>) {
+        // The lock comes first: a change that `publish` sends after the read below reaches this listener.
+        let mut listeners = self.shared.listeners.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let _ = sender.send(self.listing());
+        listeners.push(sender);
     }
 
     /// The listing as it is now: empty and not connected until PipeWire has answered.
@@ -682,7 +762,8 @@ impl Audio {
 
 impl Drop for Audio {
     fn drop(&mut self) {
-        if let Some(running) = self.running.take() {
+        let running = self.running.get_mut().unwrap_or_else(|poisoned| poisoned.into_inner()).take();
+        if let Some(running) = running {
             let one: u64 = 1;
             // SAFETY: the buffer is eight bytes; the descriptor is ours and stays open until the join below.
             unsafe { libc::write(running.stop.as_raw_fd(), (&one as *const u64).cast(), 8) };
@@ -718,5 +799,46 @@ mod tests {
         let mut tries = Tries::round(now);
         assert!(tries.take(now));
         assert!(!tries.take(now));
+    }
+
+    /// The listings that a channel holds after one dispatch of an event loop (a channel buffers them until then).
+    fn received(channel: calloop::channel::Channel<Listing>) -> Vec<Listing> {
+        let mut event_loop: calloop::EventLoop<Vec<Listing>> = calloop::EventLoop::try_new().unwrap();
+        event_loop
+            .handle()
+            .insert_source(channel, |event, _, out| {
+                if let calloop::channel::Event::Msg(listing) = event {
+                    out.push(listing);
+                }
+            })
+            .unwrap();
+        let mut out = Vec::new();
+        event_loop.dispatch(Some(Duration::from_millis(20)), &mut out).unwrap();
+        out
+    }
+
+    #[test]
+    fn a_listener_gets_the_current_listing_at_once() {
+        let audio = Audio::with_library("no-such-library-kachel").unwrap();
+        let (sender, channel) = calloop::channel::channel::<Listing>();
+        audio.listen(sender);
+        assert_eq!(received(channel), vec![Listing::default()]);
+    }
+
+    #[test]
+    fn a_change_goes_to_every_listener_and_a_listener_that_is_gone_is_dropped() {
+        let shared = Shared::new().unwrap();
+        let (kept, kept_channel) = calloop::channel::channel::<Listing>();
+        let (gone, gone_channel) = calloop::channel::channel::<Listing>();
+        shared.listeners.lock().unwrap().push(kept);
+        shared.listeners.lock().unwrap().push(gone);
+        drop(gone_channel);
+        shared.apply(Event::Connected);
+        let mut published = Listing::default();
+        publish(&shared, &mut published);
+        assert_eq!(shared.listeners.lock().unwrap().len(), 1, "the listener whose receiver is gone is forgotten");
+        let got = received(kept_channel);
+        assert_eq!(got.len(), 1);
+        assert!(got[0].connected);
     }
 }

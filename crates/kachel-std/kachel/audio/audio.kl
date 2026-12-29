@@ -1,0 +1,78 @@
+--- The sound of the session (ADR 0113, #287): the outputs and the microphones of PipeWire, their defaults, and the streams of
+--- the applications. The reading is native and runs on a thread of its own (`kachel-ir/src/audio`); it follows PipeWire while
+--- the shell runs, and it is empty and not connected while PipeWire is away. This package only reads: setting a volume or a
+--- default comes with #288.
+
+import "std/array"
+import "std/option"
+
+--- An output or a microphone: the id (valid only while the device exists), the name (`node.name`, which `wpctl set-default`
+--- takes; it stays the same after a restart), the title the user sees, the volume (the number `wpctl` shows: 1.0 is 100 %,
+--- and a higher value is given as it is), whether it is muted, and whether it is the default of its kind. A missing title
+--- is the name.
+pub type Device = {id: int, name: string, title: string, volume: float, muted: bool, default: bool}
+
+--- A stream of an application: the id (valid only while the stream exists), the name of the application, the title of its
+--- window or track, its binary and its icon name (each "" when it has none), its volume (as a device's), whether it is
+--- muted, whether it records (a microphone in use), and whether it `listens`: it only records what an output plays, such
+--- as a level meter or cava. A listening stream is in the list too; leave it out with a filter when you show the sound of
+--- the applications.
+pub type Stream = {id: int, app: string, title: string, binary: string, icon: string, volume: float, muted: bool,
+                   recording: bool, listens: bool}
+
+--- Whether PipeWire answers. It is false before the first answer and while PipeWire is away, and then the lists are empty.
+pub fn connected(): bool
+  let (now, _, _) = listing_raw()
+  now
+end
+
+--- The outputs (sinks), by title, then id. Empty while not connected.
+pub fn outputs(): [Device]
+  let (_, devices, _) = listing_raw()
+  devices |> array.filter(is_output) |> array.map(device_of)
+end
+
+--- The microphones (sources), by title, then id. Empty while not connected.
+pub fn microphones(): [Device]
+  let (_, devices, _) = listing_raw()
+  devices |> array.filter(is_input) |> array.map(device_of)
+end
+
+--- The default output, or None when there is none (while not connected, or when PipeWire names no default).
+pub fn output(): Option[Device]
+  outputs() |> array.find(is_default)
+end
+
+--- The default microphone, or None when there is none (while not connected, or when PipeWire names no default).
+pub fn microphone(): Option[Device]
+  microphones() |> array.find(is_default)
+end
+
+--- The streams of the applications, by id. Empty while not connected.
+pub fn streams(): [Stream]
+  let (_, _, raw) = listing_raw()
+  raw |> array.map(stream_of)
+end
+
+fn is_input(raw: (int, string, string, bool, float, bool, bool)): bool
+  let (_, _, _, input, _, _, _) = raw
+  input
+end
+
+fn is_output(raw: (int, string, string, bool, float, bool, bool)): bool
+  not is_input(raw)
+end
+
+fn is_default(d: Device): bool
+  d.default
+end
+
+fn device_of(raw: (int, string, string, bool, float, bool, bool)): Device
+  let (id, name, title, _, volume, muted, default) = raw
+  {id, name, title, volume, muted, default}
+end
+
+fn stream_of(raw: (int, string, string, string, string, float, bool, bool, bool)): Stream
+  let (id, app, title, binary, icon, volume, muted, recording, listens) = raw
+  {id, app, title, binary, icon, volume, muted, recording, listens}
+end

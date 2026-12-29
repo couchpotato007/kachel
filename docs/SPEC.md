@@ -597,6 +597,11 @@ ADR 0102 to 0106, with the details in each; spec issue #259.
   reads only these); the list follows the directories while the shell runs. `start(id, terminal)` and
   `start_action(id, action, terminal)` start a program through `niri.spawn` (ADR 0082) or over D-Bus, and are actions (E0510
   in a binding). Built in #285 (ADR 0112, "Built (#285)"); the guide is `kachel doc guide apps`.
+- **Audio (ADR 0113).** `kachel/audio` lists the outputs and microphones of PipeWire (`outputs`, `microphones`, `output`,
+  `microphone`, with their volume as `wpctl` shows it and their default), and the streams of the applications (`streams`, with
+  a flag for the ones that only listen); all sources, read on a thread of its own. `--fake audio=FILE` gives a fake with a
+  script of events (E0513 for a file that is not valid), and `--real audio` connects a run to PipeWire. Built in #287 (ADR 0113,
+  "Built (#287)"); reading only, setting comes with #288. The guide is `kachel doc guide audio`.
 - The services are written in Kachel where possible and contain nothing that is seen (ADR 0089). `examples/bar` shows it.
 - **Acceptance.** Tickets are accepted in the container: by goldens with fakes, against a private bus, and in a niri that runs nested in a
   headless sway. The user checks once, at the end, what needs a real GPU and real programs.

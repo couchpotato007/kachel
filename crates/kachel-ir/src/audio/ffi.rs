@@ -91,11 +91,27 @@ pub struct RegistryEvents {
     pub global_remove: Option<unsafe extern "C" fn(*mut c_void, u32)>,
 }
 
+/// `struct pw_node_info` (`pipewire/node.h`): the state of a node, with all of its properties.
+#[repr(C)]
+pub struct NodeInfo {
+    pub id: u32,
+    pub max_input_ports: u32,
+    pub max_output_ports: u32,
+    pub change_mask: u64,
+    pub n_input_ports: u32,
+    pub n_output_ports: u32,
+    pub state: c_int,
+    pub error: *const c_char,
+    pub props: *const SpaDict,
+    pub params: *const c_void,
+    pub n_params: u32,
+}
+
 /// `struct pw_node_events`.
 #[repr(C)]
 pub struct NodeEvents {
     pub version: u32,
-    pub info: *const c_void,
+    pub info: Option<unsafe extern "C" fn(*mut c_void, *const NodeInfo)>,
     pub param: Option<unsafe extern "C" fn(*mut c_void, c_int, u32, u32, u32, *const SpaPod)>,
 }
 
@@ -127,6 +143,29 @@ pub struct RegistryMethods {
     pub add_listener: unsafe extern "C" fn(*mut c_void, *mut SpaHook, *const RegistryEvents, *mut c_void) -> c_int,
     pub bind: unsafe extern "C" fn(*mut c_void, u32, *const c_char, u32, usize) -> *mut c_void,
     pub destroy: *const c_void,
+}
+
+/// `struct pw_client_info` (`pipewire/client.h`).
+#[repr(C)]
+pub struct ClientInfo {
+    pub id: u32,
+    pub change_mask: u64,
+    pub props: *const SpaDict,
+}
+
+/// `struct pw_client_events`.
+#[repr(C)]
+pub struct ClientEvents {
+    pub version: u32,
+    pub info: Option<unsafe extern "C" fn(*mut c_void, *const ClientInfo)>,
+    pub permissions: *const c_void,
+}
+
+/// The start of `struct pw_client_methods`: the only method that is called.
+#[repr(C)]
+pub struct ClientMethods {
+    pub version: u32,
+    pub add_listener: unsafe extern "C" fn(*mut c_void, *mut SpaHook, *const ClientEvents, *mut c_void) -> c_int,
 }
 
 /// `struct pw_node_methods`.
@@ -169,6 +208,14 @@ const _: () = {
     assert!(size_of::<RegistryEvents>() == 24);
     assert!(offset_of!(RegistryEvents, global) == 8);
     assert!(offset_of!(RegistryEvents, global_remove) == 16);
+    assert!(size_of::<NodeInfo>() == 72);
+    assert!(offset_of!(NodeInfo, change_mask) == 16);
+    assert!(offset_of!(NodeInfo, props) == 48);
+    assert!(size_of::<ClientInfo>() == 24);
+    assert!(offset_of!(ClientInfo, props) == 16);
+    assert!(size_of::<ClientEvents>() == 24);
+    assert!(offset_of!(ClientEvents, info) == 8);
+    assert!(offset_of!(ClientMethods, add_listener) == 8);
     assert!(size_of::<NodeEvents>() == 24);
     assert!(offset_of!(NodeEvents, param) == 16);
     assert!(size_of::<MetadataEvents>() == 16);
@@ -199,6 +246,8 @@ pub const VERSION_REGISTRY: u32 = 3;
 pub const VERSION_CORE_EVENTS: u32 = 1;
 /// `PW_VERSION_NODE` (`pipewire/node.h`).
 pub const VERSION_NODE: u32 = 3;
+/// `PW_VERSION_CLIENT`.
+pub const VERSION_CLIENT: u32 = 3;
 /// `PW_VERSION_METADATA` (`pipewire/extensions/metadata.h`).
 pub const VERSION_METADATA: u32 = 3;
 
@@ -352,6 +401,17 @@ pub unsafe fn registry_bind(object: *mut c_void, id: u32, kind: *const c_char, v
 /// `pw_node_add_listener`.
 ///
 /// # Safety
+/// As [`core_add_listener`], for a client proxy.
+pub unsafe fn client_add_listener(
+    object: *mut c_void,
+    hook: *mut SpaHook,
+    events: *const ClientEvents,
+    data: *mut c_void,
+) -> c_int {
+    let (object, funcs) = interface(object);
+    ((*(funcs as *const ClientMethods)).add_listener)(object, hook, events, data)
+}
+
 /// As [`core_add_listener`], for a node proxy.
 pub unsafe fn node_add_listener(
     object: *mut c_void,

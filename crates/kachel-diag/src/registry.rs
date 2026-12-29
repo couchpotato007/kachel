@@ -192,8 +192,9 @@ E0010: there is no fake for the service `pipewire`
 
 `--fake SERVICE=FILE` gives the fake of a built-in service, which runs from a file instead of the real system
 (ADR 0025, ADR 0027). The fakes are `time`, `niri`, `fs` (ADR 0093), where `fs=DIR` names a directory that stands for
-`/`, and `dbus` (ADR 0102). The option must have the form SERVICE=FILE, and `--fake-log` needs `--fake niri=FILE`,
-`--fake fs=DIR` or `--fake dbus=FILE`.
+`/`, `dbus` (ADR 0102), and `audio` (ADR 0113). The option must have the form SERVICE=FILE, and `--fake-log` needs
+`--fake niri=FILE`, `--fake fs=DIR` or `--fake dbus=FILE`. `--real SERVICE` takes `dbus` or `audio`, and not together with
+the fake of the same service.
 
 Wrong: `pipewire` has no fake.
 
@@ -2980,13 +2981,14 @@ Corrected: give the function an argument that it answers with `Ok`.
     },
     CodeInfo {
         code: "E0513",
-        title: "the fake niri file cannot be read or parsed",
+        title: "the file of a fake service cannot be read or parsed",
         explain: "\
 E0513: the fake niri file is not valid
 
 `--fake niri=FILE` runs the niri service from a JSON file (ADR 0027): `outputs` (by name), `workspaces`, `windows`, and
 `events`, a list of `{\"after_ms\": N, \"event\": ...}`. The shapes are niri's own IPC types. A file that cannot be read,
-is not JSON, or has a field that is not one of these gives this error, with the place of the first problem.
+is not JSON, or has a field that is not one of these gives this error, with the place of the first problem. The files of
+`--fake dbus=FILE` (`kachel doc guide dbus`) and `--fake audio=FILE` (`kachel doc guide audio`) are checked the same way.
 
 Wrong: the field is called `workspace`, not `workspaces`.
 
