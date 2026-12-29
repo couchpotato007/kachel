@@ -30,6 +30,8 @@ end
 - `search` returns a `Match[a]` per matching entry: `item` (the entry), `score` (higher is better) and `positions`.
 - The order: best score first. Equal scores keep the order of the list. Entries that do not match are left out.
 - An empty query, or one with only white space, returns every entry in its order with score 0 and no positions.
+- A text is searched in its first 1000 characters only. A query word longer than 1000 characters matches nothing. The positions
+  still count the characters of the whole text.
 
 ## Marking the matched characters
 

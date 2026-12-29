@@ -50,6 +50,8 @@ matching and the ranking without runtime types; `natives/fuzzy.rs` converts; `cr
    matches only; 8 when the word is the whole text.
 4. A text other than the first gives the word 3/4 of its score (integer division). A matching word scores at least 1.
 5. Equal alignments keep the earliest positions; two words may mark the same characters, and their positions are merged.
+6. A text is searched in its first 1000 scalars (`MAX_TEXT` in `fuzzy.rs`), in the folding and in the quick check alike; a query word
+   over 1000 folded characters matches nothing. The positions are those of the whole text. This bounds the time per text (M14 review, #294).
 Sorting: best score first, equal scores in the order of the list (stable). An empty query, or only white space, gives every entry score 0
 and empty positions. No new diagnostic code.
 

@@ -37,6 +37,8 @@ pub trait Disk {
     fn read_file(&mut self, path: &Path) -> Option<Vec<u8>>;
     /// Whether a path is a regular file that can be executed.
     fn is_executable(&mut self, path: &Path) -> bool;
+    /// The real path of a directory, with every link followed; `None` when it does not exist.
+    fn canonical(&mut self, path: &Path) -> Option<PathBuf>;
 }
 
 /// The real file system. A file is opened without blocking, so that a pipe that a link names is not waited for.
@@ -84,6 +86,10 @@ impl Disk for RealDisk {
     fn is_executable(&mut self, path: &Path) -> bool {
         use std::os::unix::fs::PermissionsExt;
         std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+    }
+
+    fn canonical(&mut self, path: &Path) -> Option<PathBuf> {
+        std::fs::canonicalize(path).ok()
     }
 }
 
@@ -143,8 +149,9 @@ pub fn read(disk: &mut dyn Disk, config: &Config) -> Reading {
     let mut found = Vec::new();
     let mut ids = HashSet::new();
     let mut dirs = Vec::new();
+    let mut chain = Vec::new();
     for dir in &config.dirs {
-        walk(disk, dir, "", 0, &mut found, &mut ids, &mut dirs, &config.locale);
+        walk(disk, dir, "", 0, &mut found, &mut ids, &mut dirs, &mut chain, &config.locale);
     }
     let mut cache = HashMap::new();
     let mut listed: Vec<Desktop> = found
@@ -162,8 +169,9 @@ pub fn winners(disk: &mut dyn Disk, config: &Config) -> Vec<Desktop> {
     let mut found = Vec::new();
     let mut ids = HashSet::new();
     let mut dirs = Vec::new();
+    let mut chain = Vec::new();
     for dir in &config.dirs {
-        walk(disk, dir, "", 0, &mut found, &mut ids, &mut dirs, &config.locale);
+        walk(disk, dir, "", 0, &mut found, &mut ids, &mut dirs, &mut chain, &config.locale);
     }
     found
 }
@@ -177,12 +185,21 @@ fn walk(
     found: &mut Vec<Desktop>,
     ids: &mut HashSet<String>,
     dirs: &mut Vec<PathBuf>,
+    chain: &mut Vec<PathBuf>,
     locale: &Locale,
 ) {
+    // A directory is read once per chain of directories: a link to one of its ancestors (a cycle) is not followed.
     let Some(mut entries) = disk.read_dir(dir) else {
         return;
     };
+    let Some(real) = disk.canonical(dir) else {
+        return;
+    };
+    if chain.contains(&real) {
+        return;
+    }
     dirs.push(dir.to_path_buf());
+    chain.push(real);
     entries.sort_by(|a, b| a.0.cmp(&b.0));
     for (name, kind) in entries {
         let text = name.to_string_lossy().into_owned();
@@ -210,9 +227,10 @@ fn walk(
             _ => false,
         };
         if is_dir && depth < MAX_DEPTH {
-            walk(disk, &path, &format!("{prefix}{text}-"), depth + 1, found, ids, dirs, locale);
+            walk(disk, &path, &format!("{prefix}{text}-"), depth + 1, found, ids, dirs, chain, locale);
         }
     }
+    chain.pop();
 }
 
 /// Whether a program of the search path or an absolute `TryExec` is found. Each name is looked up once per reading:
@@ -263,6 +281,8 @@ mod tests {
         files: BTreeMap<PathBuf, Vec<u8>>,
         executables: BTreeSet<PathBuf>,
         links_to_dirs: BTreeSet<PathBuf>,
+        /// A link (a directory or a file) and its target: every path under the link is read under the target.
+        links: BTreeMap<PathBuf, PathBuf>,
         calls: Calls,
     }
 
@@ -282,24 +302,50 @@ mod tests {
         fn file(&mut self, path: &str, text: &str) {
             self.files.insert(PathBuf::from(path), text.as_bytes().to_vec());
         }
+        /// A directory link: `path` is read as `target`, and it is a directory for `is_dir`.
+        fn link(&mut self, path: &str, target: &str) {
+            self.links.insert(PathBuf::from(path), PathBuf::from(target));
+            self.links_to_dirs.insert(PathBuf::from(path));
+        }
+        /// The path with every link on it followed (a link to a link too, up to a bound).
+        fn resolve(&self, path: &Path) -> PathBuf {
+            let mut path = path.to_path_buf();
+            for _ in 0..32 {
+                let next = self
+                    .links
+                    .iter()
+                    .filter(|(link, _)| path.starts_with(link))
+                    .max_by_key(|(link, _)| link.components().count())
+                    .map(|(link, target)| target.join(path.strip_prefix(link).unwrap()));
+                match next {
+                    Some(next) => path = next,
+                    None => break,
+                }
+            }
+            path
+        }
     }
 
     impl Disk for FakeDisk {
         fn read_dir(&mut self, dir: &Path) -> Option<Vec<(OsString, Kind)>> {
             self.calls.read_dir += 1;
-            self.dirs.get(dir).cloned()
+            self.dirs.get(&self.resolve(dir)).cloned()
         }
         fn is_dir(&mut self, path: &Path) -> bool {
             self.calls.is_dir += 1;
-            self.dirs.contains_key(path) || self.links_to_dirs.contains(path)
+            self.dirs.contains_key(&self.resolve(path)) || self.links_to_dirs.contains(path)
         }
         fn read_file(&mut self, path: &Path) -> Option<Vec<u8>> {
             self.calls.read_file += 1;
-            self.files.get(path).cloned()
+            self.files.get(&self.resolve(path)).cloned()
         }
         fn is_executable(&mut self, path: &Path) -> bool {
             self.calls.executable += 1;
             self.executables.contains(path)
+        }
+        fn canonical(&mut self, path: &Path) -> Option<PathBuf> {
+            let real = self.resolve(path);
+            self.dirs.contains_key(&real).then_some(real)
         }
     }
 
@@ -450,6 +496,42 @@ mod tests {
         disk.dir("/d", &[("ln.desktop", Kind::Link)]);
         disk.file("/d/ln.desktop", &app("Linked", ""));
         assert_eq!(ids(&winners(&mut disk, &config(&["/d"]))), ["ln"]);
+    }
+
+    #[test]
+    fn a_link_to_an_ancestor_is_not_followed_so_each_program_is_listed_once() {
+        let mut disk = FakeDisk::default();
+        disk.dir("/a", &[("one.desktop", Kind::File), ("self", Kind::Link)]);
+        disk.file("/a/one.desktop", &app("One", ""));
+        disk.link("/a/self", "/a");
+        let shown = listed(&mut disk, &config(&["/a"]));
+        assert_eq!(shown.iter().map(|d| d.name.as_str()).collect::<Vec<_>>(), ["One"]);
+    }
+
+    #[test]
+    fn directories_that_link_to_each_other_end_and_list_each_program_once() {
+        let mut disk = FakeDisk::default();
+        disk.dir("/a", &[("one.desktop", Kind::File), ("x", Kind::Link)]);
+        disk.file("/a/one.desktop", &app("One", ""));
+        disk.link("/a/x", "/b");
+        disk.dir("/b", &[("two.desktop", Kind::File), ("y", Kind::Link)]);
+        disk.file("/b/two.desktop", &app("Two", ""));
+        disk.link("/b/y", "/a");
+        let shown = listed(&mut disk, &config(&["/a"]));
+        let mut names: Vec<&str> = shown.iter().map(|d| d.name.as_str()).collect();
+        names.sort();
+        assert_eq!(names, ["One", "Two"]);
+    }
+
+    #[test]
+    fn two_links_to_one_directory_side_by_side_are_both_read() {
+        let mut disk = FakeDisk::default();
+        disk.dir("/a", &[("x", Kind::Link), ("z", Kind::Link)]);
+        disk.link("/a/x", "/c");
+        disk.link("/a/z", "/c");
+        disk.dir("/c", &[("c.desktop", Kind::File)]);
+        disk.file("/c/c.desktop", &app("C", ""));
+        assert_eq!(ids(&winners(&mut disk, &config(&["/a"]))), ["x-c", "z-c"]);
     }
 
     // Rule 4: the listing, sorted.

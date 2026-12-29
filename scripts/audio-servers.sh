@@ -34,12 +34,34 @@ CONF
   for ((i = 0; i < 100; i++)); do
     if wpctl status 2>/dev/null | grep -q Speakers && wpctl status 2>/dev/null | grep -q Headphones \
       && wpctl status 2>/dev/null | grep -q Mic; then
-      return 0
+      audio_settle
+      return $?
     fi
     kill -0 "$AUDIO_PW_PID" 2>/dev/null || { echo "audio: pipewire ended before it was ready (log: $dir/pipewire.log)" >&2; return 1; }
     kill -0 "$AUDIO_WP_PID" 2>/dev/null || { echo "audio: wireplumber ended before it was ready (log: $dir/wireplumber.log)" >&2; return 1; }
     sleep 0.2
   done
   echo "audio: the three virtual devices are not ready within 20 s (log: $dir/wireplumber.log)" >&2
+  return 1
+}
+
+# audio_settle: waits until WirePlumber has set up the new devices. It gives a device its volume (1.0) a moment after `wpctl
+# status` lists it, which would overwrite a volume that a test sets in between (#294). Settled is: a default sink and a default
+# source are chosen, and the ports, formats and volumes of the devices stay the same for five readings in a row, 0.2 s apart.
+audio_settle() {
+  local i last= now same=0
+  for ((i = 0; i < 100; i++)); do
+    now=$(pw-dump 2>/dev/null | grep -A2 -E '"(node.name|n-input-ports|n-output-ports|volume|mute|channelVolumes|PortConfig|Format)"' | cksum)
+    if [ "$now" = "$last" ] && wpctl inspect @DEFAULT_AUDIO_SINK@ >/dev/null 2>&1 \
+      && wpctl inspect @DEFAULT_AUDIO_SOURCE@ >/dev/null 2>&1; then
+      same=$((same + 1))
+      [ "$same" -ge 5 ] && return 0
+    else
+      same=0
+    fi
+    last=$now
+    sleep 0.2
+  done
+  echo "audio: the virtual devices did not settle within 100 readings (log: $dir/wireplumber.log)" >&2
   return 1
 }

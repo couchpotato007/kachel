@@ -69,7 +69,7 @@ pub(crate) fn decode_jpeg(bytes: &[u8]) -> Result<Picture, String> {
         }
         let mut pixels = decoder.decode().map_err(|e| e.to_string())?;
         if four {
-            pixels = pixels.chunks_exact(3).flat_map(|p| [p[0], p[1], p[2], 255]).collect();
+            pixels = pixels.as_chunks::<3>().0.iter().flat_map(|p| [p[0], p[1], p[2], 255]).collect();
         }
         let (width, height) = decoder.dimensions().ok_or("the image has no size")?;
         // The decoder keeps the color space of a file whose channels it cannot turn into RGBA.
@@ -172,9 +172,9 @@ pub(crate) fn decode_webp(bytes: &[u8]) -> Result<Picture, String> {
         let mut buf = vec![0; size];
         decoder.read_image(&mut buf).map_err(|e| webp_reason(&e))?;
         let pixels = if decoder.has_alpha() {
-            buf.chunks_exact(4).flat_map(|p| premultiply(p[0], p[1], p[2], p[3])).collect()
+            buf.as_chunks::<4>().0.iter().flat_map(|p| premultiply(p[0], p[1], p[2], p[3])).collect()
         } else {
-            buf.chunks_exact(3).flat_map(|p| [p[0], p[1], p[2], 255]).collect()
+            buf.as_chunks::<3>().0.iter().flat_map(|p| [p[0], p[1], p[2], 255]).collect()
         };
         Ok(unhashed(width, height, pixels))
     });

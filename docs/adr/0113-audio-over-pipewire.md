@@ -23,6 +23,17 @@ Claude, for review).
 - `--fake audio=FILE` gives devices and streams; actions change the fake and are logged. A headless run never touches the real PipeWire by itself.
 - How the library is found on NixOS and what it adds to the binary is recorded here.
 
+- A reloaded program that no longer uses `kachel/audio` does not stop the audio thread: the thread stays until the run ends.
+
+### Several Props objects (#294, part E)
+A node sends several `Props` objects, one after the other: an adapter lists the Props of its converter (`volume`, `mute`,
+`channelVolumes`, `channelMap`, ...) and then those of its follower, such as the ALSA device (`device`, `deviceName`,
+`cardName`, `latencyOffsetNsec`, `iec958Codecs`, `params`), which have no volume or mute. The model took each object as the
+whole state, so the last one wiped the volume: a real sink showed 100 % and a set could not keep its balance. The rule: each
+object replaces only the fields it has (`volume`, `channelVolumes`, `mute`); an object with none of them changes nothing. A
+wanted volume ends only with an object that tells the channels (or a `volume` while no channels are known), a wanted mute
+only with one that has `mute`. The model tests use the shape of the real card's two objects (`pw-cli enum-params ID Props`).
+
 ## Alternatives
 - **`wpctl` and `pw-dump` as processes:** no C library, but a process per change, and their output is not a stable interface.
 - **The PulseAudio interface:** stable and simple, but a C library too, and further away from devices and routes.

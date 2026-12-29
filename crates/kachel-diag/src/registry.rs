@@ -2981,9 +2981,9 @@ Corrected: give the function an argument that it answers with `Ok`.
     },
     CodeInfo {
         code: "E0513",
-        title: "the file of a fake service cannot be read or parsed",
+        title: "the file of a fake service is not valid",
         explain: "\
-E0513: the fake niri file is not valid
+E0513: the file of a fake service is not valid
 
 `--fake niri=FILE` runs the niri service from a JSON file (ADR 0027): `outputs` (by name), `workspaces`, `windows`, and
 `events`, a list of `{\"after_ms\": N, \"event\": ...}`. The shapes are niri's own IPC types. A file that cannot be read,
@@ -3144,6 +3144,10 @@ for each directory. The run goes on, but a change in that directory is not seen,
 not changed. The project root of a shell run is watched the same way: when the root cannot be watched, the warning names
 it, and a change to the program is not seen until the shell is restarted. The sources `fs.watch` and `fs.list` (ADR 0093)
 give the warning for a directory that they follow: they keep the value they have.
+
+`kachel/apps` (ADR 0112) gives W0010 too. When its thread cannot start, no program is read and the list stays empty. When the
+directories of the programs cannot be watched, the warning names the cause; the list is read once and then stays as it was
+read, so a new program needs a restart.
 
 Wrong: a subdirectory of the project cannot be read by the user who runs `kachel run`.
 

@@ -30,6 +30,7 @@ end
 --- root. The callback runs exactly once: `Ok(())`, or `Err` with the reason: `there is no display with the name "x"`,
 --- `the brightness is not a number` (for NaN), or `logind refused: MESSAGE` (the name of the error when its message is empty), also
 --- when there is no logind on the system bus. A reading right after the call gives the new value, so two calls in one handler add up.
+--- A call still open at a hot reload of an edited source belongs to the old program: its callback is not called (a change to compiled code keeps it, ADR 0110).
 --- The value of a set that logind refused is the kernel's value again. Not allowed in a binding or `derived` value (E0510).
 pub fn set(name: string, value: float, callback: fn(Result[(), string]) -> ()): ()
   let (tag, text, level) = begin_raw(name, value)

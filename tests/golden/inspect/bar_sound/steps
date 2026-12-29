@@ -50,6 +50,10 @@ big_down: inspect --socket {socket} --json tree surface=bar-DP-1
 # A wheel over the stream's line steps the stream (0.5 to 0.55).
 stream_wheel: inspect --socket {socket} scroll surface=panel-2 node=#sound-line-stream-70 dy=-120
 stream_tree: inspect --socket {socket} --json tree surface=panel-2
+# Two more wheel turns at once, with no clock advance between them: each steps from the volume now (0.55, then 0.6 and 0.65).
+stream_wheel2: inspect --socket {socket} scroll surface=panel-2 node=#sound-line-stream-70 dy=-120
+stream_wheel3: inspect --socket {socket} scroll surface=panel-2 node=#sound-line-stream-70 dy=-120
+stream_tree2: inspect --socket {socket} --json tree surface=panel-2
 # The mute button of the microphone mutes it.
 mic_click: inspect --socket {socket} click surface=panel-2 node=#sound-mute-microphone
 mic_tree: inspect --socket {socket} --json tree surface=panel-2

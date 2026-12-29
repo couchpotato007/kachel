@@ -35,7 +35,9 @@ other than Linux and Wayland, a package ecosystem, calling C.
 The project is built as a **vertical slice** (ADR 0003): every milestone runs end to end, and later milestones widen
 and deepen it. Execution started with an interpreter; from M3 on the Cranelift JIT is the only backend of the product
 (ADR 0035), and the interpreter stays as the oracle of differential tests (ADR 0003, amended). There is no AOT
-compilation. Both backends share one runtime value layout (`kachel-rt`, ADR 0036).
+compilation. Both backends share one runtime value layout (`kachel-rt`, ADR 0036). From M14 on (M14, normative, ADR 0110) a shell
+started without `--backend` starts on the interpreter and changes to compiled code in place once the compilation is ready;
+`--backend=jit` or `--backend=interp` fix one backend from the first frame.
 
 ```
 source ──lex/parse──▶ AST (spans) ──resolve──▶ resolved AST ──infer──▶ typed AST ──lower──▶ typed IR
@@ -305,7 +307,8 @@ There are no user-defined type classes, traits, instances or overloads. A type v
   the operand of `try` are not in tail position. A frame left by a tail call does not appear in a stack trace.
 - **Backends (M3, normative):** the JIT and the interpreter produce the same output, the same panics (code, message,
   location, stack trace) and the same exit codes for every program. `int` overflow checks are on in every backend;
-  there is no mode without them.
+  there is no mode without them. (M14, normative) Without `--backend` a shell starts on the interpreter and changes to compiled code
+  in place, as ADR 0110 describes; `--backend` fixes one backend.
 - **`try e`** returns early from the enclosing function with the `None` / `Err(x)` of `e`; the function's return type
   must be an `Option` resp. a `Result` with the same error type.
 - **Threads:** program code runs on one thread. The runtime owns worker threads (process I/O, image decoding) and
@@ -721,7 +724,8 @@ and a golden test.
   `backend.change` asks for the change to compiled code when the run is `KACHEL_CHANGE_AT=ask`.
 
 ### 11.3 M3 (normative)
-- `--backend=jit|interp|both` on `run`, `test`, `render` and headless runs; `jit` is the default. `interp` is the
+- `--backend=jit|interp|both` on `run`, `test`, `render` and headless runs; `jit` is the default (from M14 on a shell without the
+  option starts on the interpreter and changes to compiled code, ADR 0110). `interp` is the
   oracle for differential tests and not documented as a user feature in `docs/LANGUAGE.md`. `both` runs the program
   on both and reports the first difference (output, panic or exit code) as a diagnostic with a stable code and an
   `explain` text, showing both sides.

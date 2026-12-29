@@ -133,12 +133,14 @@ pub enum Event {
     Default { key: String, value: Option<String> },
 }
 
-/// The parameters of a node that the listing needs.
+/// The parameters of a node that the listing needs. A node sends several Props objects (its adapter, then its follower), and
+/// each object sets only the fields it has: `Model::apply` merges them, so a field stays until an object gives it again.
 #[derive(Debug, Clone, PartialEq, Default)]
 struct Params {
     volume: Option<f32>,
-    channel_volumes: Vec<f32>,
-    muted: bool,
+    /// Never empty when it is set: an empty array counts as absent.
+    channel_volumes: Option<Vec<f32>>,
+    muted: Option<bool>,
 }
 
 /// A node as far as the events have told it: its properties once its global came, and its parameters once its `Props` came.
@@ -191,20 +193,42 @@ impl Model {
                 self.clients.insert(id, props.into_iter().collect());
             }
             Event::Props { id, pod } => {
-                if let Some(params) = parse_params(&pod) {
-                    if let Some(wanted) = self.volumes.get(&id) {
-                        if wanted.sent.is_some() && (node_volume(&params) - wanted.value).abs() < VOLUME_EPSILON {
+                // An object without any of the fields changes nothing, and does not make the parameters exist.
+                if let Some(incoming) = parse_params(&pod).filter(|p| !p.is_empty()) {
+                    let stored = self.nodes.entry(id).or_default().params.get_or_insert_default();
+                    if incoming.volume.is_some() {
+                        stored.volume = incoming.volume;
+                    }
+                    if incoming.channel_volumes.is_some() {
+                        stored.channel_volumes = incoming.channel_volumes.clone();
+                    }
+                    if incoming.muted.is_some() {
+                        stored.muted = incoming.muted;
+                    }
+                    let merged = stored.clone();
+                    // A wanted volume ends only with an object that tells it: its channels, or a volume while no channels are known.
+                    let reported = match (&incoming.channel_volumes, &merged.channel_volumes, incoming.volume) {
+                        (Some(channels), _, _) => Some(volume_of(channels[0])),
+                        (None, None, Some(volume)) => Some(volume_of(volume)),
+                        _ => None,
+                    };
+                    if let (Some(reported), Some(wanted)) = (reported, self.volumes.get(&id)) {
+                        if wanted.sent.is_some() && (reported - wanted.value).abs() < VOLUME_EPSILON {
                             self.volumes.remove(&id);
                         }
                     }
-                    if self.mutes.get(&id).is_some_and(|wanted| wanted.sent.is_some() && wanted.value == params.muted) {
-                        self.mutes.remove(&id);
+                    if let Some(muted) = incoming.muted {
+                        if self.mutes.get(&id).is_some_and(|wanted| wanted.sent.is_some() && wanted.value == muted) {
+                            self.mutes.remove(&id);
+                        }
                     }
-                    if let Some(&first) = params.channel_volumes.first().filter(|&&first| first > 0.0) {
-                        let factors = params.channel_volumes.iter().map(|&c| f64::from(c) / f64::from(first)).collect();
+                    if let Some(&first) =
+                        incoming.channel_volumes.as_ref().and_then(|c| c.first()).filter(|&&f| f > 0.0)
+                    {
+                        let channels = incoming.channel_volumes.as_deref().unwrap_or_default();
+                        let factors = channels.iter().map(|&c| f64::from(c) / f64::from(first)).collect();
                         self.factors.insert(id, factors);
                     }
-                    self.nodes.entry(id).or_default().params = Some(params);
                 }
             }
             Event::Route { device, index, profile_device } => {
@@ -345,14 +369,14 @@ impl Model {
     /// (each channel times target over the first channel), and each channel is limited to [`MAX_LINEAR`]. At a first channel
     /// of zero the factors of its last non-zero first channel are used, or every channel gets the target.
     pub fn balanced_channels(&self, id: u32, target: f64) -> Option<Vec<f32>> {
-        let params = self.nodes.get(&id)?.params.as_ref()?;
-        let count = params.channel_volumes.len();
+        let channels = self.nodes.get(&id)?.params.as_ref()?.channel_volumes.as_ref()?;
+        let count = channels.len();
         if count == 0 {
             return None;
         }
-        let first = f64::from(params.channel_volumes[0]);
+        let first = f64::from(channels[0]);
         let factors: Vec<f64> = if first > 0.0 {
-            params.channel_volumes.iter().map(|&c| f64::from(c) / first).collect()
+            channels.iter().map(|&c| f64::from(c) / first).collect()
         } else {
             self.factors.get(&id).filter(|f| f.len() == count).cloned().unwrap_or_else(|| vec![1.0; count])
         };
@@ -386,7 +410,7 @@ impl Model {
             };
             let get = |key: &str| props.get(key).filter(|value| !value.is_empty()).cloned();
             let volume = shown_volume(id).unwrap_or_else(|| node_volume(params));
-            let muted = shown_mute(id).unwrap_or(params.muted);
+            let muted = shown_mute(id).unwrap_or(params.muted.unwrap_or(false));
             match props.get("media.class").map(String::as_str) {
                 Some(class @ ("Audio/Sink" | "Audio/Duplex" | "Audio/Source" | "Audio/Source/Virtual")) => {
                     let input = class.starts_with("Audio/Source");
@@ -449,7 +473,7 @@ fn stamp<T>(wanted: &mut Wanted<T>, sent_value: bool, now: Instant) {
 
 /// The volume of a node in the listing's numbers: its first channel, else its `volume`, else 1.
 fn node_volume(params: &Params) -> f64 {
-    match params.channel_volumes.first() {
+    match params.channel_volumes.as_ref().and_then(|c| c.first()) {
         Some(&first) => volume_of(first),
         None => volume_of(params.volume.unwrap_or(1.0)),
     }
@@ -466,12 +490,19 @@ fn parse_params(bytes: &[u8]) -> Option<Params> {
     for prop in &object.props {
         match prop.key {
             pod::PROP_VOLUME => params.volume = pod::float(prop.value),
-            pod::PROP_CHANNEL_VOLUMES => params.channel_volumes = pod::floats(prop.value).unwrap_or_default(),
-            pod::PROP_MUTE => params.muted = pod::bool(prop.value).unwrap_or(false),
+            pod::PROP_CHANNEL_VOLUMES => params.channel_volumes = pod::floats(prop.value).filter(|c| !c.is_empty()),
+            pod::PROP_MUTE => params.muted = pod::bool(prop.value),
             _ => {}
         }
     }
     Some(params)
+}
+
+impl Params {
+    /// Whether the object had none of the fields.
+    fn is_empty(&self) -> bool {
+        self.volume.is_none() && self.channel_volumes.is_none() && self.muted.is_none()
+    }
 }
 
 /// The `name` of a default metadata value (`{"name": ...}`); `None` for anything else.
@@ -1149,5 +1180,90 @@ mod tests {
         let plain =
             connected_with(vec![node(32, SINK, &[("node.name", "speakers")]), props_event(32, Some(1.0), None, None)]);
         assert_eq!(plain.device_of(32), None, "a node without device.id has no device");
+    }
+
+    // Several Props objects of one node (ADR 0113, "Several Props objects"): each object replaces only the fields it has.
+
+    #[test]
+    fn an_object_without_fields_or_without_the_volume_keeps_the_channel_volumes() {
+        let mut model = connected_with(stereo(32, linear(0.4), linear(0.4)));
+        model.apply(props_event(32, None, None, None));
+        model.apply(props_event(32, None, None, Some(false)));
+        assert!(close(model.listing(Instant::now()).devices[0].volume, 0.4), "the channels of the first object stay");
+    }
+
+    #[test]
+    fn an_object_with_only_a_volume_after_channel_volumes_keeps_them() {
+        let mut model = connected_with(stereo(32, linear(0.4), linear(0.4)));
+        model.apply(props_event(32, Some(linear(1.0)), None, None));
+        assert!(close(model.listing(Instant::now()).devices[0].volume, 0.4));
+    }
+
+    #[test]
+    fn an_object_with_only_channel_volumes_keeps_the_mute() {
+        let mut model = connected_with(vec![
+            node(32, SINK, &[("node.name", "speakers")]),
+            props_event(32, None, Some(&[linear(0.4), linear(0.4)]), Some(true)),
+        ]);
+        model.apply(props_event(32, None, Some(&[linear(0.5), linear(0.5)]), None));
+        assert!(model.listing(Instant::now()).devices[0].muted, "a mute that the object does not have stays");
+    }
+
+    #[test]
+    fn the_balance_still_answers_after_a_second_object_with_only_a_volume() {
+        let mut model = connected_with(stereo(32, 0.8, 0.4));
+        model.apply(props_event(32, Some(linear(1.0)), None, None));
+        let channels = model.balanced_channels(32, 0.125).expect("the channels are kept");
+        assert!(close(f64::from(channels[0]), 0.125), "{channels:?}");
+        assert!(close(f64::from(channels[1]), 0.0625), "{channels:?}");
+    }
+
+    #[test]
+    fn a_wanted_volume_is_not_ended_by_an_object_without_channel_volumes() {
+        let now = Instant::now();
+        let mut model = connected_with(stereo(32, linear(0.4), linear(0.4)));
+        model.want(Want::Volume { id: 32, volume: 0.9 });
+        model.mark_sent(&Want::Volume { id: 32, volume: 0.9 }, now);
+        model.apply(props_event(32, Some(linear(0.9)), None, None));
+        assert!(model.wants().contains(&Want::Volume { id: 32, volume: 0.9 }), "only channel volumes end it");
+        model.apply(props_event(32, None, Some(&[linear(0.9), linear(0.9)]), None));
+        assert!(!model.wants().iter().any(|w| matches!(w, Want::Volume { id: 32, .. })), "the channels end it");
+    }
+
+    #[test]
+    fn a_wanted_mute_is_not_ended_by_an_object_without_mute() {
+        let now = Instant::now();
+        let mut model = connected_with(stereo(32, linear(0.4), linear(0.4)));
+        model.want(Want::Mute { id: 32, muted: true });
+        model.mark_sent(&Want::Mute { id: 32, muted: true }, now);
+        model.apply(props_event(32, None, Some(&[linear(0.4), linear(0.4)]), None));
+        assert!(model.wants().contains(&Want::Mute { id: 32, muted: true }), "an object without mute does not end it");
+        model.apply(props_event(32, None, None, Some(true)));
+        assert!(!model.wants().iter().any(|w| matches!(w, Want::Mute { id: 32, .. })), "the mute ends it");
+    }
+
+    /// The second Props object of a real ALSA sink: device, deviceName, cardName, latencyOffsetNsec, iec958Codecs and params,
+    /// and none of the volume fields (`pw-cli enum-params ID Props` lists it so; the values do not matter here).
+    fn follower_pod() -> Vec<u8> {
+        let mut body = Vec::new();
+        body.extend_from_slice(&pod::OBJECT_PROPS.to_le_bytes());
+        body.extend_from_slice(&0u32.to_le_bytes());
+        for key in [257u32, 258, 261, 65550, 65553, 524289] {
+            push_prop(&mut body, key, &scalar(pod::TYPE_INT, &0i32.to_le_bytes()));
+        }
+        scalar(pod::TYPE_OBJECT, &body)
+    }
+
+    #[test]
+    fn the_real_card_shape_keeps_volume_and_mute_after_its_second_object() {
+        let mut model = connected_with(vec![
+            node(32, SINK, &[("node.name", "speakers")]),
+            props_event(32, Some(linear(0.4)), Some(&[linear(0.4), linear(0.4)]), Some(true)),
+        ]);
+        model.apply(Event::Props { id: 32, pod: follower_pod() });
+        let device = &model.listing(Instant::now()).devices[0];
+        assert!(close(device.volume, 0.4), "the volume of the first object stays: {}", device.volume);
+        assert!(device.muted, "the mute of the first object stays");
+        assert!(model.balanced_channels(32, 0.2).is_some(), "the channels stay");
     }
 }
