@@ -29,7 +29,7 @@ Claude, for review).
 
 ## Built (#287)
 
-Status of the points below: proposed (decided by Claude, for review). Reading only; setting comes with #288.
+Status of the points below: proposed (decided by Claude, for review). Reading only; setting is in "Built (#288)" below.
 
 - **The tests have a PipeWire of their own.** PipeWire and WirePlumber run on the server without root, in a runtime directory of
   their own with three virtual devices (`scripts/private-pipewire.sh`, `scripts/nested-niri.sh --audio`). WirePlumber is started
@@ -54,3 +54,24 @@ Status of the points below: proposed (decided by Claude, for review). Reading on
 - **Measured:** the release binary grows from 53,072,992 to 53,367,112 bytes (0.3 MB, 0.55 %) and does not name libpipewire among its needed
   libraries. The Nix package, run without `LD_LIBRARY_PATH` against the private PipeWire, shows the devices.
 - **Open for the user's machine:** real sound cards and real programs; the server has only virtual devices and `pw-cat`.
+
+## Built (#288)
+
+Status of the points below: proposed (decided by Claude, for review).
+
+- **Three actions:** `set_volume(id, volume)`, `set_muted(id, muted)` and `set_default(id)`, each `Result[(), string]`. A volume is limited to
+  0.0 to 1.5 without an error, so that `d.volume + 0.05` works at the end of the scale.
+- **A set value is read back at once,** also later in the same handler: two turns of the wheel in one frame add up. It is shown until PipeWire
+  reports it, or for 500 ms after it was sent; then the listing shows what PipeWire says. Only a value that was sent can be ended by a report:
+  before that, the report is a late one of an older set.
+- **Joined:** one set is under way at a time, ended by the `done` of a sync; values that come in between replace each other, and the last one is
+  sent. The event loop reads the listing as it is now, not the one that waited in the channel.
+- **The balance** is the factor of each channel to the first one. At a first channel of zero the last factors are used.
+- **Where a volume goes:** to the Route of the device with `save`, when the node names a device and a profile device that has one, as WirePlumber's
+  mixer does; else to the Props of the node. The devices of the listed nodes are bound for that.
+- **A default** is `default.configured.audio.sink` or `.source` in the `default` metadata; WirePlumber then moves the running streams.
+- **The fake** changes at once and writes `AudioVolume`, `AudioMute` and `AudioDefault` to `--fake-log` and `fake.log`.
+- **Found:** a virtual device keeps its volume when WirePlumber is started again. That shows nothing about its memory, because the device itself lives on
+  in PipeWire.
+- **Open for the user's machine:** the Route of a real sound card. The virtual devices have none, so only the choice of the Route and its bytes are
+  tested (against `spa_pod_builder` of PipeWire 1.6.12). To check: set a volume, restart the session, and see that it is still there.

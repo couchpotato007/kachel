@@ -5,6 +5,8 @@
 //!
 //! While `connected` is false the program sees an empty listing; the lists come back with it.
 
+use std::path::PathBuf;
+
 use serde::Deserialize;
 
 use super::model::{Device, Listing, Stream};
@@ -140,12 +142,23 @@ pub struct FakeAudio {
     pub devices: Vec<FakeDevice>,
     pub streams: Vec<FakeStream>,
     pub events: Vec<FakeEvent>,
+    /// The accepted actions, one JSON line each (`--fake-log`): `{"AudioVolume":{...}}`, `{"AudioMute":{...}}`, `{"AudioDefault":{...}}`.
+    pub log: Vec<String>,
+    /// The file of `--fake-log`: each accepted action is appended to it as well (`log` keeps the lines too).
+    pub log_file: Option<PathBuf>,
 }
 
 impl FakeAudio {
     /// The state of a checked file, with its whole script waiting.
     pub fn new(file: FakeFile) -> FakeAudio {
-        FakeAudio { connected: file.connected, devices: file.devices, streams: file.streams, events: file.events }
+        FakeAudio {
+            connected: file.connected,
+            devices: file.devices,
+            streams: file.streams,
+            events: file.events,
+            log: Vec::new(),
+            log_file: None,
+        }
     }
 
     /// Applies an event: what it names is replaced, nothing else.
@@ -159,6 +172,69 @@ impl FakeAudio {
         if let Some(streams) = &event.streams {
             self.streams = streams.clone();
         }
+    }
+
+    /// Sets the volume of a device or a stream, limited to 0.0 to 1.5, and logs it. The checks come in this order: the
+    /// connection, the id, the number. A refused action changes nothing and logs nothing.
+    pub fn set_volume(&mut self, id: u32, volume: f64) -> Result<(), String> {
+        self.check_target(id)?;
+        if volume.is_nan() {
+            return Err("the volume is not a number".to_string());
+        }
+        let volume = volume.clamp(0.0, 1.5);
+        if let Some(device) = self.devices.iter_mut().find(|d| d.id == id) {
+            device.volume = volume;
+        } else if let Some(stream) = self.streams.iter_mut().find(|s| s.id == id) {
+            stream.volume = volume;
+        }
+        self.record(serde_json::json!({"AudioVolume": {"id": id, "volume": volume}}));
+        Ok(())
+    }
+
+    /// Mutes or unmutes a device or a stream, and logs it. The volume stays.
+    pub fn set_muted(&mut self, id: u32, muted: bool) -> Result<(), String> {
+        self.check_target(id)?;
+        if let Some(device) = self.devices.iter_mut().find(|d| d.id == id) {
+            device.muted = muted;
+        } else if let Some(stream) = self.streams.iter_mut().find(|s| s.id == id) {
+            stream.muted = muted;
+        }
+        self.record(serde_json::json!({"AudioMute": {"id": id, "muted": muted}}));
+        Ok(())
+    }
+
+    /// Makes a device the default of its kind (an output or a microphone); the others of its kind lose the flag. A stream
+    /// cannot be a default.
+    pub fn set_default(&mut self, id: u32) -> Result<(), String> {
+        self.check_target(id)?;
+        let Some(input) = self.devices.iter().find(|d| d.id == id).map(|d| d.input) else {
+            return Err(format!("the stream {id} cannot be a default device"));
+        };
+        for device in self.devices.iter_mut().filter(|d| d.input == input) {
+            device.default = device.id == id;
+        }
+        self.record(serde_json::json!({"AudioDefault": {"id": id}}));
+        Ok(())
+    }
+
+    /// Logs an accepted action: one line in `log`, and appended to the log file when there is one.
+    fn record(&mut self, line: serde_json::Value) {
+        let line = line.to_string();
+        if let Some(path) = &self.log_file {
+            crate::fs::append_log(path, &line);
+        }
+        self.log.push(line);
+    }
+
+    /// The connection and the id, in this order: the errors of an action on a missing device or stream.
+    fn check_target(&self, id: u32) -> Result<(), String> {
+        if !self.connected {
+            return Err("PipeWire is not connected".to_string());
+        }
+        if !self.devices.iter().any(|d| d.id == id) && !self.streams.iter().any(|s| s.id == id) {
+            return Err(format!("there is no device or stream with the id {id}"));
+        }
+        Ok(())
     }
 
     /// The listing as the program sees it now: empty while not connected; devices by title then id, streams by id.
@@ -310,5 +386,132 @@ mod tests {
     fn a_volume_above_one_is_shown_as_it_is() {
         let listing = FakeAudio::new(file(r#"{"devices": [{"id": 1, "name": "a", "volume": 1.4}]}"#)).listing();
         assert_eq!(listing.devices[0].volume, 1.4);
+    }
+
+    fn device_volume(fake: &FakeAudio, id: u32) -> f64 {
+        fake.listing().devices.iter().find(|d| d.id == id).expect("the device is listed").volume
+    }
+
+    fn fake_with_devices() -> FakeAudio {
+        FakeAudio::new(file(
+            r#"{"devices": [
+                {"id": 40, "name": "speakers", "title": "Speakers", "default": true, "volume": 0.5},
+                {"id": 41, "name": "headphones", "title": "Headphones"},
+                {"id": 42, "name": "mic", "title": "Mic", "input": true, "default": true}],
+              "streams": [{"id": 70, "app": "Firefox", "volume": 0.6}]}"#,
+        ))
+    }
+
+    #[test]
+    fn a_volume_is_applied_and_logged_as_it_is_limited() {
+        let mut fake = fake_with_devices();
+        fake.set_volume(40, 0.45).unwrap();
+        fake.set_volume(70, 1.7).unwrap();
+        assert_eq!(device_volume(&fake, 40), 0.45);
+        assert_eq!(fake.listing().streams[0].volume, 1.5, "a volume is limited to 1.5");
+        assert_eq!(
+            fake.log,
+            vec![r#"{"AudioVolume":{"id":40,"volume":0.45}}"#, r#"{"AudioVolume":{"id":70,"volume":1.5}}"#]
+        );
+    }
+
+    #[test]
+    fn a_mute_is_applied_and_logged_and_keeps_the_volume() {
+        let mut fake = fake_with_devices();
+        fake.set_muted(40, true).unwrap();
+        let speakers = fake.listing().devices.into_iter().find(|d| d.id == 40).unwrap();
+        assert!(speakers.muted);
+        assert_eq!(speakers.volume, 0.5, "a mute does not change the volume");
+        assert_eq!(fake.log, vec![r#"{"AudioMute":{"id":40,"muted":true}}"#]);
+    }
+
+    #[test]
+    fn a_default_output_takes_the_flag_from_the_other_outputs_only() {
+        let mut fake = fake_with_devices();
+        fake.set_default(41).unwrap();
+        let listing = fake.listing();
+        let defaults: Vec<_> = listing.devices.iter().map(|d| (d.id, d.default)).collect();
+        assert_eq!(defaults, vec![(41, true), (42, true), (40, false)], "the microphone keeps its default");
+        assert_eq!(fake.log, vec![r#"{"AudioDefault":{"id":41}}"#]);
+    }
+
+    #[test]
+    fn a_default_microphone_is_chosen_by_its_kind() {
+        let mut fake = fake_with_devices();
+        fake.apply(&FakeEvent {
+            after_ms: 1,
+            connected: None,
+            devices: Some(vec![
+                FakeDevice {
+                    id: 42,
+                    name: "mic".into(),
+                    title: None,
+                    input: true,
+                    volume: 1.0,
+                    muted: false,
+                    default: true,
+                },
+                FakeDevice {
+                    id: 43,
+                    name: "mic2".into(),
+                    title: None,
+                    input: true,
+                    volume: 1.0,
+                    muted: false,
+                    default: false,
+                },
+            ]),
+            streams: None,
+        });
+        fake.set_default(43).unwrap();
+        let defaults: Vec<_> = fake.listing().devices.iter().map(|d| (d.id, d.default)).collect();
+        assert_eq!(defaults, vec![(42, false), (43, true)]);
+    }
+
+    #[test]
+    fn an_action_on_a_gone_id_or_without_a_connection_is_an_error_and_logs_nothing() {
+        let mut fake = fake_with_devices();
+        assert_eq!(fake.set_volume(7, 0.5), Err("there is no device or stream with the id 7".to_string()));
+        assert_eq!(fake.set_muted(7, true), Err("there is no device or stream with the id 7".to_string()));
+        assert_eq!(fake.set_default(7), Err("there is no device or stream with the id 7".to_string()));
+        assert!(fake.log.is_empty());
+        fake.apply(&FakeEvent { after_ms: 1, connected: Some(false), devices: None, streams: None });
+        assert_eq!(
+            fake.set_volume(40, 0.5),
+            Err("PipeWire is not connected".to_string()),
+            "the connection is checked first"
+        );
+        assert!(fake.log.is_empty());
+    }
+
+    #[test]
+    fn an_accepted_action_goes_to_the_log_file_and_a_refused_one_does_not() {
+        let path = std::env::temp_dir().join(format!("kachel-audio-log-test-{}.log", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let mut fake = fake_with_devices();
+        fake.log_file = Some(path.clone());
+        assert_eq!(fake.set_volume(40, 2.0), Ok(()));
+        assert_eq!(fake.set_muted(40, true), Ok(()));
+        assert_eq!(fake.set_default(41), Ok(()));
+        assert!(fake.set_volume(7, 0.5).is_err());
+        let expected = [
+            r#"{"AudioVolume":{"id":40,"volume":1.5}}"#,
+            r#"{"AudioMute":{"id":40,"muted":true}}"#,
+            r#"{"AudioDefault":{"id":41}}"#,
+        ];
+        assert_eq!(fake.log, expected);
+        let written = std::fs::read_to_string(&path).expect("the log file is written");
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(written, format!("{}\n{}\n{}\n", expected[0], expected[1], expected[2]));
+    }
+
+    #[test]
+    fn a_stream_cannot_be_a_default_and_a_volume_that_is_not_a_number_is_refused() {
+        let mut fake = fake_with_devices();
+        assert_eq!(fake.set_default(70), Err("the stream 70 cannot be a default device".to_string()));
+        assert_eq!(fake.set_volume(40, f64::NAN), Err("the volume is not a number".to_string()));
+        assert_eq!(fake.set_volume(40, -1.0), Ok(()));
+        assert_eq!(device_volume(&fake, 40), 0.0, "below zero is zero");
+        assert_eq!(fake.log.len(), 1, "only the accepted action is logged");
     }
 }

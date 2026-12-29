@@ -10,8 +10,62 @@
 //! `pipewire/keys.h`), or a capture of a sink (`stream.capture.sink = true`, the same header). No other property is taken as a sign.
 
 use std::collections::BTreeMap;
+use std::time::{Duration, Instant};
 
 use super::pod;
+
+/// How long a set value is shown after it was sent, when PipeWire has not reported it: 500 ms after the send.
+pub const WANT_TIMEOUT: Duration = Duration::from_millis(500);
+/// A volume that PipeWire reports this close to a set value is that value (it is the value that was set).
+const VOLUME_EPSILON: f64 = 0.001;
+
+/// A value that the program has set and PipeWire has not reported yet (ADR 0113: the listing shows it at once).
+#[derive(Debug, Clone, PartialEq)]
+pub enum Want {
+    Volume {
+        id: u32,
+        volume: f64,
+    },
+    Mute {
+        id: u32,
+        muted: bool,
+    },
+    /// The default output (`input` false) or microphone, by `node.name`.
+    Default {
+        input: bool,
+        name: String,
+    },
+}
+
+/// A wanted value with the time it was sent; `None` while it waits to be sent.
+#[derive(Debug, Clone, PartialEq)]
+struct Wanted<T> {
+    value: T,
+    sent: Option<Instant>,
+}
+
+impl Wanted<String> {
+    /// Whether PipeWire reports this name after it was sent.
+    fn reported(&self, name: Option<&str>) -> bool {
+        self.sent.is_some() && name == Some(self.value.as_str())
+    }
+}
+
+impl<T: Clone> Wanted<T> {
+    /// The value, while it is shown: not yet sent, or sent less than [`WANT_TIMEOUT`] ago.
+    fn shown(&self, now: Instant) -> Option<T> {
+        if self.expired(now) {
+            None
+        } else {
+            Some(self.value.clone())
+        }
+    }
+
+    /// Whether the value was sent [`WANT_TIMEOUT`] ago or more.
+    fn expired(&self, now: Instant) -> bool {
+        self.sent.is_some_and(|sent| now >= sent + WANT_TIMEOUT)
+    }
+}
 
 /// The state of `kachel/audio` as the program sees it. Empty and not connected while PipeWire is away.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -70,7 +124,9 @@ pub enum Event {
     Client { id: u32, props: Vec<(String, String)> },
     /// A node's `Props` parameter, as the POD bytes that PipeWire gives.
     Props { id: u32, pod: Vec<u8> },
-    /// A node went away.
+    /// A Route of a device (`index` is the route's index, `profile_device` the card profile device it belongs to).
+    Route { device: u32, index: u32, profile_device: u32 },
+    /// A node went away (or a device, whose routes go with it).
     Removed { id: u32 },
     /// A key of the `default` metadata: `default.audio.sink` or `default.audio.source`, with the JSON value `{"name": ...}`, or
     /// `None` when the key was removed. Other keys are ignored.
@@ -100,7 +156,18 @@ pub struct Model {
     clients: BTreeMap<u32, BTreeMap<String, String>>,
     default_sink: Option<String>,
     default_source: Option<String>,
+    volumes: BTreeMap<u32, Wanted<f64>>,
+    mutes: BTreeMap<u32, Wanted<bool>>,
+    want_sink: Option<Wanted<String>>,
+    want_source: Option<Wanted<String>>,
+    /// Per node: the channel factors (channel / first channel) of its last non-zero first channel, for a balance at zero.
+    factors: BTreeMap<u32, Vec<f64>>,
+    /// Per device (its `device.id`) and profile device: the index of its Route, for the set of a volume.
+    routes: BTreeMap<(u32, u32), u32>,
 }
+
+/// The largest linear value of one channel: a volume of 1.5 cubed.
+pub const MAX_LINEAR: f64 = 1.5 * 1.5 * 1.5;
 
 impl Model {
     /// An empty model, not connected.
@@ -108,7 +175,8 @@ impl Model {
         Model::default()
     }
 
-    /// Applies one event.
+    /// Applies one event. A wanted value ends when PipeWire reports it, or when its object goes. A report ends only a value
+    /// that was sent: before that it is a late one of an older set.
     pub fn apply(&mut self, event: Event) {
         match event {
             Event::Connected => self.connected = true,
@@ -124,43 +192,211 @@ impl Model {
             }
             Event::Props { id, pod } => {
                 if let Some(params) = parse_params(&pod) {
+                    if let Some(wanted) = self.volumes.get(&id) {
+                        if wanted.sent.is_some() && (node_volume(&params) - wanted.value).abs() < VOLUME_EPSILON {
+                            self.volumes.remove(&id);
+                        }
+                    }
+                    if self.mutes.get(&id).is_some_and(|wanted| wanted.sent.is_some() && wanted.value == params.muted) {
+                        self.mutes.remove(&id);
+                    }
+                    if let Some(&first) = params.channel_volumes.first().filter(|&&first| first > 0.0) {
+                        let factors = params.channel_volumes.iter().map(|&c| f64::from(c) / f64::from(first)).collect();
+                        self.factors.insert(id, factors);
+                    }
                     self.nodes.entry(id).or_default().params = Some(params);
                 }
+            }
+            Event::Route { device, index, profile_device } => {
+                self.routes.insert((device, profile_device), index);
             }
             Event::Removed { id } => {
                 self.nodes.remove(&id);
                 self.clients.remove(&id);
+                self.volumes.remove(&id);
+                self.mutes.remove(&id);
+                self.factors.remove(&id);
+                self.routes.retain(|&(device, _), _| device != id);
             }
             Event::Default { key, value } => {
                 let name = value.as_deref().and_then(default_name);
                 match key.as_str() {
-                    "default.audio.sink" => self.default_sink = name,
-                    "default.audio.source" => self.default_source = name,
+                    "default.audio.sink" => {
+                        self.default_sink = name.clone();
+                        if self.want_sink.as_ref().is_some_and(|wanted| wanted.reported(name.as_deref())) {
+                            self.want_sink = None;
+                        }
+                    }
+                    "default.audio.source" => {
+                        self.default_source = name.clone();
+                        if self.want_source.as_ref().is_some_and(|wanted| wanted.reported(name.as_deref())) {
+                            self.want_source = None;
+                        }
+                    }
                     _ => {}
                 }
             }
         }
     }
 
-    /// The listing as it is now.
-    pub fn listing(&self) -> Listing {
+    /// Records a value that the program has set. A newer value replaces a waiting one; it is not sent yet.
+    pub fn want(&mut self, want: Want) {
+        match want {
+            Want::Volume { id, volume } => {
+                self.volumes.insert(id, Wanted { value: volume, sent: None });
+            }
+            Want::Mute { id, muted } => {
+                self.mutes.insert(id, Wanted { value: muted, sent: None });
+            }
+            Want::Default { input, name } => {
+                let slot = if input { &mut self.want_source } else { &mut self.want_sink };
+                *slot = Some(Wanted { value: name, sent: None });
+            }
+        }
+    }
+
+    /// The wanted values, sent or not (the tests read them; the thread sends [`Model::unsent`]).
+    #[cfg(test)]
+    pub fn wants(&self) -> Vec<Want> {
+        let mut out = Vec::new();
+        out.extend(self.volumes.iter().map(|(&id, w)| Want::Volume { id, volume: w.value }));
+        out.extend(self.mutes.iter().map(|(&id, w)| Want::Mute { id, muted: w.value }));
+        out.extend(self.want_sink.iter().map(|w| Want::Default { input: false, name: w.value.clone() }));
+        out.extend(self.want_source.iter().map(|w| Want::Default { input: true, name: w.value.clone() }));
+        out
+    }
+
+    /// The wanted values that have not been sent yet.
+    pub fn unsent(&self) -> Vec<Want> {
+        let mut out = Vec::new();
+        out.extend(
+            self.volumes.iter().filter(|(_, w)| w.sent.is_none()).map(|(&id, w)| Want::Volume { id, volume: w.value }),
+        );
+        out.extend(
+            self.mutes.iter().filter(|(_, w)| w.sent.is_none()).map(|(&id, w)| Want::Mute { id, muted: w.value }),
+        );
+        out.extend(
+            self.want_sink
+                .iter()
+                .filter(|w| w.sent.is_none())
+                .map(|w| Want::Default { input: false, name: w.value.clone() }),
+        );
+        out.extend(
+            self.want_source
+                .iter()
+                .filter(|w| w.sent.is_none())
+                .map(|w| Want::Default { input: true, name: w.value.clone() }),
+        );
+        out
+    }
+
+    /// Marks a wanted value as sent at `now`. A value that is not the wanted one any more is not marked.
+    pub fn mark_sent(&mut self, want: &Want, now: Instant) {
+        match want {
+            Want::Volume { id, volume } => {
+                if let Some(w) = self.volumes.get_mut(id) {
+                    stamp(w, w.value == *volume, now);
+                }
+            }
+            Want::Mute { id, muted } => {
+                if let Some(w) = self.mutes.get_mut(id) {
+                    stamp(w, w.value == *muted, now);
+                }
+            }
+            Want::Default { input, name } => {
+                let slot = if *input { &mut self.want_source } else { &mut self.want_sink };
+                if let Some(w) = slot {
+                    stamp(w, w.value == *name, now);
+                }
+            }
+        }
+    }
+
+    /// Drops the wanted values that were sent [`WANT_TIMEOUT`] ago or more: the listing shows what PipeWire reports again.
+    pub fn expire(&mut self, now: Instant) {
+        self.volumes.retain(|_, w| !w.expired(now));
+        self.mutes.retain(|_, w| !w.expired(now));
+        if self.want_sink.as_ref().is_some_and(|w| w.expired(now)) {
+            self.want_sink = None;
+        }
+        if self.want_source.as_ref().is_some_and(|w| w.expired(now)) {
+            self.want_source = None;
+        }
+    }
+
+    /// When the first of the sent wanted values expires; `None` when no wanted value was sent.
+    pub fn next_deadline(&self) -> Option<Instant> {
+        let sent = self
+            .volumes
+            .values()
+            .map(|w| w.sent)
+            .chain(self.mutes.values().map(|w| w.sent))
+            .chain([self.want_sink.as_ref().and_then(|w| w.sent), self.want_source.as_ref().and_then(|w| w.sent)]);
+        sent.flatten().map(|sent| sent + WANT_TIMEOUT).min()
+    }
+
+    /// The `device.id` of a node: the device that its Route belongs to. `None` for a node without one.
+    pub fn device_of(&self, id: u32) -> Option<u32> {
+        let props = self.nodes.get(&id)?.props.as_ref()?;
+        props.get("device.id")?.parse().ok()
+    }
+
+    /// The linear channel values that give a volume of `target` (linear) for a node: the balance of its channels is kept
+    /// (each channel times target over the first channel), and each channel is limited to [`MAX_LINEAR`]. At a first channel
+    /// of zero the factors of its last non-zero first channel are used, or every channel gets the target.
+    pub fn balanced_channels(&self, id: u32, target: f64) -> Option<Vec<f32>> {
+        let params = self.nodes.get(&id)?.params.as_ref()?;
+        let count = params.channel_volumes.len();
+        if count == 0 {
+            return None;
+        }
+        let first = f64::from(params.channel_volumes[0]);
+        let factors: Vec<f64> = if first > 0.0 {
+            params.channel_volumes.iter().map(|&c| f64::from(c) / first).collect()
+        } else {
+            self.factors.get(&id).filter(|f| f.len() == count).cloned().unwrap_or_else(|| vec![1.0; count])
+        };
+        Some(factors.iter().map(|f| (target * f).clamp(0.0, MAX_LINEAR) as f32).collect())
+    }
+
+    /// The card profile device of a node (its `card.profile.device`), which is the device index of its Route.
+    pub fn profile_device_of(&self, id: u32) -> Option<u32> {
+        let props = self.nodes.get(&id)?.props.as_ref()?;
+        props.get("card.profile.device")?.parse().ok()
+    }
+
+    /// The Route that a node's volume is set on, as `(device, index)`: the node's device and its route for the node's card
+    /// profile device. `None` when the node has no device or no Route for its profile device.
+    pub fn route_of(&self, id: u32) -> Option<(u32, u32)> {
+        let device = self.device_of(id)?;
+        let props = self.nodes.get(&id)?.props.as_ref()?;
+        let profile: u32 = props.get("card.profile.device")?.parse().ok()?;
+        self.routes.get(&(device, profile)).map(|&index| (device, index))
+    }
+
+    /// The listing as it is at `now`: a wanted value that is still shown replaces the one that PipeWire reports.
+    pub fn listing(&self, now: Instant) -> Listing {
         let mut devices = Vec::new();
         let mut streams = Vec::new();
+        let shown_volume = |id: u32| self.volumes.get(&id).and_then(|w| w.shown(now));
+        let shown_mute = |id: u32| self.mutes.get(&id).and_then(|w| w.shown(now));
         for (&id, node) in &self.nodes {
             let (Some(props), Some(params)) = (&node.props, &node.params) else {
                 continue;
             };
             let get = |key: &str| props.get(key).filter(|value| !value.is_empty()).cloned();
-            let volume = match params.channel_volumes.first() {
-                Some(&first) => volume_of(first),
-                None => volume_of(params.volume.unwrap_or(1.0)),
-            };
-            let muted = params.muted;
+            let volume = shown_volume(id).unwrap_or_else(|| node_volume(params));
+            let muted = shown_mute(id).unwrap_or(params.muted);
             match props.get("media.class").map(String::as_str) {
                 Some(class @ ("Audio/Sink" | "Audio/Duplex" | "Audio/Source" | "Audio/Source/Virtual")) => {
                     let input = class.starts_with("Audio/Source");
                     let name = props.get("node.name").cloned().unwrap_or_default();
-                    let default_name = if input { &self.default_source } else { &self.default_sink };
+                    let wanted_default = if input { &self.want_source } else { &self.want_sink };
+                    let default_name = match wanted_default.as_ref().and_then(|w| w.shown(now)) {
+                        Some(name) => Some(name),
+                        None if input => self.default_source.clone(),
+                        None => self.default_sink.clone(),
+                    };
                     devices.push(Device {
                         id,
                         title: get("node.description").or_else(|| get("node.nick")).unwrap_or_else(|| name.clone()),
@@ -204,6 +440,21 @@ pub fn volume_of(linear: f32) -> f64 {
     f64::from(linear).cbrt()
 }
 
+/// Stamps a wanted value as sent when it is the value that was sent.
+fn stamp<T>(wanted: &mut Wanted<T>, sent_value: bool, now: Instant) {
+    if sent_value {
+        wanted.sent = Some(now);
+    }
+}
+
+/// The volume of a node in the listing's numbers: its first channel, else its `volume`, else 1.
+fn node_volume(params: &Params) -> f64 {
+    match params.channel_volumes.first() {
+        Some(&first) => volume_of(first),
+        None => volume_of(params.volume.unwrap_or(1.0)),
+    }
+}
+
 /// The parameters of a node from its `Props` POD; `None` when the bytes are not a Props object.
 fn parse_params(bytes: &[u8]) -> Option<Params> {
     let (value, _) = pod::split(bytes)?;
@@ -232,6 +483,7 @@ fn default_name(value: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::{Duration, Instant};
 
     const SINK: &str = "Audio/Sink";
     const SOURCE: &str = "Audio/Source";
@@ -316,7 +568,7 @@ mod tests {
             node(32, SINK, &[("node.name", "speakers"), ("node.description", "Speakers")]),
             props_event(32, None, Some(&[linear(0.4), linear(0.4)]), Some(true)),
         ]);
-        let listing = model.listing();
+        let listing = model.listing(Instant::now());
         assert!(listing.connected);
         assert_eq!(listing.devices.len(), 1);
         let device = &listing.devices[0];
@@ -332,16 +584,16 @@ mod tests {
     #[test]
     fn a_node_is_not_listed_before_its_props_come() {
         let mut model = connected_with(vec![node(32, SINK, &[("node.name", "speakers")])]);
-        assert!(model.listing().devices.is_empty());
+        assert!(model.listing(Instant::now()).devices.is_empty());
         model.apply(props_event(32, Some(linear(0.5)), None, None));
-        assert_eq!(model.listing().devices.len(), 1);
+        assert_eq!(model.listing(Instant::now()).devices.len(), 1);
     }
 
     #[test]
     fn props_without_a_node_are_not_listed() {
         let model = connected_with(vec![props_event(32, Some(0.5), None, None)]);
-        assert!(model.listing().devices.is_empty());
-        assert!(model.listing().streams.is_empty());
+        assert!(model.listing(Instant::now()).devices.is_empty());
+        assert!(model.listing(Instant::now()).streams.is_empty());
     }
 
     #[test]
@@ -350,7 +602,7 @@ mod tests {
             node(32, SINK, &[("node.name", "speakers")]),
             Event::Props { id: 32, pod: vec![0xff, 0xff, 0xff, 0xff, 6, 0, 0, 0] },
         ]);
-        assert!(model.listing().devices.is_empty());
+        assert!(model.listing(Instant::now()).devices.is_empty());
     }
 
     #[test]
@@ -359,7 +611,7 @@ mod tests {
         bytes[4..8].copy_from_slice(&pod::TYPE_FLOAT.to_le_bytes()); // a float, not an object
         let model =
             connected_with(vec![node(32, SINK, &[("node.name", "speakers")]), Event::Props { id: 32, pod: bytes }]);
-        assert!(model.listing().devices.is_empty());
+        assert!(model.listing(Instant::now()).devices.is_empty());
     }
 
     #[test]
@@ -372,7 +624,7 @@ mod tests {
             props_event(2, Some(1.0), None, None),
             props_event(3, Some(1.0), None, None),
         ]);
-        let titles: Vec<_> = model.listing().devices.iter().map(|d| d.title.clone()).collect();
+        let titles: Vec<_> = model.listing(Instant::now()).devices.iter().map(|d| d.title.clone()).collect();
         assert_eq!(titles, vec!["Described", "Nicked", "c"]);
     }
 
@@ -382,7 +634,7 @@ mod tests {
             node(32, SINK, &[("node.name", "speakers")]),
             props_event(32, None, Some(&[linear(0.8), linear(0.1)]), None),
         ]);
-        assert!(close(model.listing().devices[0].volume, 0.8));
+        assert!(close(model.listing(Instant::now()).devices[0].volume, 0.8));
     }
 
     #[test]
@@ -391,7 +643,7 @@ mod tests {
             node(32, SINK, &[("node.name", "speakers")]),
             props_event(32, None, Some(&[linear(1.4), linear(1.4)]), None),
         ]);
-        assert!(close(model.listing().devices[0].volume, 1.4));
+        assert!(close(model.listing(Instant::now()).devices[0].volume, 1.4));
     }
 
     #[test]
@@ -400,14 +652,14 @@ mod tests {
             node(32, SINK, &[("node.name", "speakers")]),
             props_event(32, Some(0.125), None, None),
         ]);
-        assert!(close(model.listing().devices[0].volume, 0.5));
+        assert!(close(model.listing(Instant::now()).devices[0].volume, 0.5));
     }
 
     #[test]
     fn without_any_volume_the_device_is_at_one_and_its_mute_is_read() {
         let model =
             connected_with(vec![node(32, SINK, &[("node.name", "speakers")]), props_event(32, None, None, Some(true))]);
-        let device = &model.listing().devices[0];
+        let device = &model.listing(Instant::now()).devices[0];
         assert!(close(device.volume, 1.0));
         assert!(device.muted);
     }
@@ -429,7 +681,7 @@ mod tests {
             node(32, SINK, &[("node.name", "speakers")]),
             props_event(32, Some(1.0), None, None),
         ]);
-        let listing = model.listing();
+        let listing = model.listing(Instant::now());
         let defaults: Vec<_> = listing.devices.iter().map(|d| (d.name.as_str(), d.default)).collect();
         assert_eq!(defaults, vec![("headphones", true), ("speakers", false)]);
     }
@@ -441,9 +693,9 @@ mod tests {
             props_event(32, Some(1.0), None, None),
             Event::Default { key: "default.audio.sink".into(), value: Some(r#"{"name": "speakers"}"#.into()) },
         ]);
-        assert!(model.listing().devices[0].default);
+        assert!(model.listing(Instant::now()).devices[0].default);
         model.apply(Event::Default { key: "default.audio.sink".into(), value: None });
-        assert!(!model.listing().devices[0].default);
+        assert!(!model.listing(Instant::now()).devices[0].default);
     }
 
     #[test]
@@ -454,7 +706,7 @@ mod tests {
             Event::Default { key: "default.audio.source".into(), value: Some(r#"{"name": "mic"}"#.into()) },
             Event::Default { key: "default.configured.audio.sink".into(), value: Some(r#"{"name": "mic"}"#.into()) },
         ]);
-        let mic = &model.listing().devices[0];
+        let mic = &model.listing(Instant::now()).devices[0];
         assert!(mic.input);
         assert!(mic.default);
     }
@@ -466,16 +718,16 @@ mod tests {
             props_event(32, Some(1.0), None, None),
             Event::Default { key: "default.audio.sink".into(), value: Some("speakers".into()) },
         ]);
-        assert!(!model.listing().devices[0].default);
+        assert!(!model.listing(Instant::now()).devices[0].default);
     }
 
     #[test]
     fn a_removed_node_disappears() {
         let mut model =
             connected_with(vec![node(32, SINK, &[("node.name", "speakers")]), props_event(32, Some(1.0), None, None)]);
-        assert_eq!(model.listing().devices.len(), 1);
+        assert_eq!(model.listing(Instant::now()).devices.len(), 1);
         model.apply(Event::Removed { id: 32 });
-        assert!(model.listing().devices.is_empty());
+        assert!(model.listing(Instant::now()).devices.is_empty());
     }
 
     #[test]
@@ -488,7 +740,7 @@ mod tests {
             props_event(2, Some(1.0), None, None),
             props_event(3, Some(1.0), None, None),
         ]);
-        let listing = model.listing();
+        let listing = model.listing(Instant::now());
         let devices: Vec<_> = listing.devices.iter().map(|d| (d.name.as_str(), d.input)).collect();
         assert_eq!(devices, vec![("duplex", false), ("virtual", true)]);
         assert!(listing.streams.is_empty());
@@ -504,7 +756,7 @@ mod tests {
             props_event(4, Some(1.0), None, None),
             props_event(7, Some(1.0), None, None),
         ]);
-        let ids: Vec<_> = model.listing().devices.iter().map(|d| d.id).collect();
+        let ids: Vec<_> = model.listing(Instant::now()).devices.iter().map(|d| d.id).collect();
         assert_eq!(ids, vec![7, 4, 9]);
     }
 
@@ -523,7 +775,7 @@ mod tests {
             ),
             props_event(50, Some(linear(0.6)), None, Some(false)),
         ]);
-        let stream = &model.listing().streams[0];
+        let stream = &model.listing(Instant::now()).streams[0];
         assert_eq!(stream.id, 50);
         assert_eq!(stream.app, "Firefox");
         assert_eq!(stream.title, "Video");
@@ -541,7 +793,7 @@ mod tests {
             node(50, STREAM_OUT, &[("node.name", "pw-cat")]),
             props_event(50, Some(1.0), None, None),
         ]);
-        assert_eq!(model.listing().streams[0].app, "pw-cat");
+        assert_eq!(model.listing(Instant::now()).streams[0].app, "pw-cat");
     }
 
     #[test]
@@ -556,12 +808,12 @@ mod tests {
             },
             Event::Info { id: 50, props: owned(&[("media.name", "First")]) },
         ]);
-        let stream = model.listing().streams[0].clone();
+        let stream = model.listing(Instant::now()).streams[0].clone();
         assert_eq!((&*stream.app, &*stream.title, &*stream.binary, &*stream.icon), ("mpv", "First", "mpv-bin", ""));
         model.apply(Event::Info { id: 50, props: owned(&[("media.name", "Second")]) });
-        assert_eq!(model.listing().streams[0].title, "Second");
+        assert_eq!(model.listing(Instant::now()).streams[0].title, "Second");
         model.apply(Event::Removed { id: 40 });
-        assert_eq!(model.listing().streams[0].binary, "");
+        assert_eq!(model.listing(Instant::now()).streams[0].binary, "");
     }
 
     #[test]
@@ -570,7 +822,7 @@ mod tests {
             node(51, STREAM_IN, &[("application.name", "Mumble")]),
             props_event(51, Some(1.0), None, None),
         ]);
-        assert!(model.listing().streams[0].recording);
+        assert!(model.listing(Instant::now()).streams[0].recording);
     }
 
     #[test]
@@ -583,7 +835,7 @@ mod tests {
             props_event(61, Some(1.0), None, None),
             props_event(62, Some(1.0), None, None),
         ]);
-        let listens: Vec<_> = model.listing().streams.iter().map(|s| (s.id, s.listens)).collect();
+        let listens: Vec<_> = model.listing(Instant::now()).streams.iter().map(|s| (s.id, s.listens)).collect();
         assert_eq!(listens, vec![(60, true), (61, true), (62, false)]);
     }
 
@@ -595,7 +847,7 @@ mod tests {
             props_event(70, Some(1.0), None, None),
             props_event(20, Some(1.0), None, None),
         ]);
-        let ids: Vec<_> = model.listing().streams.iter().map(|s| s.id).collect();
+        let ids: Vec<_> = model.listing(Instant::now()).streams.iter().map(|s| s.id).collect();
         assert_eq!(ids, vec![20, 70]);
     }
 
@@ -607,17 +859,295 @@ mod tests {
             Event::Default { key: "default.audio.sink".into(), value: Some(r#"{"name": "speakers"}"#.into()) },
         ]);
         model.apply(Event::Disconnected);
-        assert_eq!(model.listing(), Listing::default());
+        assert_eq!(model.listing(Instant::now()), Listing::default());
         model.apply(Event::Connected);
-        assert!(model.listing().connected);
-        assert!(model.listing().devices.is_empty());
+        assert!(model.listing(Instant::now()).connected);
+        assert!(model.listing(Instant::now()).devices.is_empty());
         model.apply(node(32, SINK, &[("node.name", "speakers")]));
         model.apply(props_event(32, Some(1.0), None, None));
-        assert!(!model.listing().devices[0].default, "the old default is not kept");
+        assert!(!model.listing(Instant::now()).devices[0].default, "the old default is not kept");
     }
 
     #[test]
     fn a_new_model_is_empty_and_not_connected() {
-        assert_eq!(Model::new().listing(), Listing { connected: false, devices: vec![], streams: vec![] });
+        assert_eq!(
+            Model::new().listing(Instant::now()),
+            Listing { connected: false, devices: vec![], streams: vec![] }
+        );
+    }
+
+    fn wanted_model() -> (Model, Instant) {
+        let model = connected_with(vec![
+            node(32, SINK, &[("node.name", "speakers")]),
+            props_event(32, Some(linear(0.4)), None, Some(false)),
+            node(33, SINK, &[("node.name", "headphones"), ("node.description", "Headphones")]),
+            props_event(33, Some(1.0), None, None),
+            Event::Default { key: "default.audio.sink".into(), value: Some(r#"{"name": "speakers"}"#.into()) },
+        ]);
+        (model, Instant::now())
+    }
+
+    fn device(listing: &Listing, id: u32) -> Device {
+        listing.devices.iter().find(|d| d.id == id).cloned().expect("the device is listed")
+    }
+
+    #[test]
+    fn a_set_volume_is_shown_at_once() {
+        let (mut model, now) = wanted_model();
+        model.want(Want::Volume { id: 32, volume: 0.45 });
+        assert!(close(device(&model.listing(now), 32).volume, 0.45));
+    }
+
+    #[test]
+    fn a_wanted_volume_ends_when_pipewire_reports_it() {
+        let (mut model, now) = wanted_model();
+        model.want(Want::Volume { id: 32, volume: 0.45 });
+        model.mark_sent(&Want::Volume { id: 32, volume: 0.45 }, now);
+        model.apply(props_event(32, Some(linear(0.9)), None, None));
+        assert!(close(device(&model.listing(now), 32).volume, 0.45), "PipeWire has not reported the value yet");
+        model.apply(props_event(32, Some(linear(0.45)), None, None));
+        assert!(model.wants().is_empty());
+        model.apply(props_event(32, Some(linear(0.6)), None, None));
+        assert!(close(device(&model.listing(now), 32).volume, 0.6), "the ended value does not come back");
+    }
+
+    #[test]
+    fn a_late_report_of_the_same_value_does_not_end_a_wanted_value_that_still_waits() {
+        // From A to B and back to A at once: B is under way, and a report of the old A comes in between.
+        let (mut model, now) = wanted_model();
+        model.want(Want::Volume { id: 32, volume: 0.6 });
+        model.mark_sent(&Want::Volume { id: 32, volume: 0.6 }, now);
+        model.want(Want::Volume { id: 32, volume: 0.4 });
+        model.want(Want::Mute { id: 32, muted: false });
+        model.want(Want::Default { input: false, name: "speakers".into() });
+        model.apply(props_event(32, Some(linear(0.4)), None, Some(false)));
+        model.apply(Event::Default { key: "default.audio.sink".into(), value: Some(r#"{"name": "speakers"}"#.into()) });
+        assert_eq!(model.unsent().len(), 3, "all three still have to be sent, else B stays");
+    }
+
+    #[test]
+    fn a_wanted_value_ends_at_its_deadline_500_ms_after_it_was_sent() {
+        let (mut model, now) = wanted_model();
+        model.want(Want::Volume { id: 32, volume: 0.45 });
+        model.mark_sent(&Want::Volume { id: 32, volume: 0.45 }, now);
+        let ms = |n| now + Duration::from_millis(n);
+        assert!(close(device(&model.listing(ms(499)), 32).volume, 0.45));
+        assert!(close(device(&model.listing(ms(500)), 32).volume, 0.4), "PipeWire's value after the deadline");
+    }
+
+    #[test]
+    fn a_value_waiting_to_be_sent_has_no_deadline_yet() {
+        let (mut model, now) = wanted_model();
+        model.want(Want::Volume { id: 32, volume: 0.45 });
+        let later = now + Duration::from_secs(10);
+        assert!(close(device(&model.listing(later), 32).volume, 0.45));
+        assert_eq!(model.unsent(), vec![Want::Volume { id: 32, volume: 0.45 }]);
+    }
+
+    #[test]
+    fn a_second_set_replaces_the_waiting_one() {
+        let (mut model, now) = wanted_model();
+        model.want(Want::Volume { id: 32, volume: 0.3 });
+        model.want(Want::Volume { id: 32, volume: 0.45 });
+        assert_eq!(model.wants(), vec![Want::Volume { id: 32, volume: 0.45 }]);
+        assert!(close(device(&model.listing(now), 32).volume, 0.45));
+    }
+
+    #[test]
+    fn marking_an_older_value_as_sent_does_not_stamp_the_newer_one() {
+        let (mut model, now) = wanted_model();
+        model.want(Want::Volume { id: 32, volume: 0.3 });
+        model.want(Want::Volume { id: 32, volume: 0.45 });
+        model.mark_sent(&Want::Volume { id: 32, volume: 0.3 }, now);
+        assert_eq!(model.unsent(), vec![Want::Volume { id: 32, volume: 0.45 }]);
+    }
+
+    #[test]
+    fn a_wanted_value_ends_when_its_object_goes_or_the_connection_ends() {
+        let (mut model, now) = wanted_model();
+        model.want(Want::Volume { id: 32, volume: 0.45 });
+        model.want(Want::Mute { id: 33, muted: true });
+        model.apply(Event::Removed { id: 32 });
+        assert_eq!(model.wants(), vec![Want::Mute { id: 33, muted: true }]);
+        model.apply(Event::Disconnected);
+        assert!(model.wants().is_empty());
+        assert_eq!(model.listing(now), Listing::default());
+    }
+
+    #[test]
+    fn a_set_mute_is_shown_and_ends_when_pipewire_reports_it() {
+        let (mut model, now) = wanted_model();
+        model.want(Want::Mute { id: 32, muted: true });
+        assert!(device(&model.listing(now), 32).muted);
+        model.mark_sent(&Want::Mute { id: 32, muted: true }, now);
+        model.apply(props_event(32, None, None, Some(true)));
+        assert!(model.wants().is_empty());
+    }
+
+    #[test]
+    fn a_set_mute_does_not_change_the_volume() {
+        let (mut model, now) = wanted_model();
+        model.want(Want::Mute { id: 32, muted: true });
+        assert!(close(device(&model.listing(now), 32).volume, 0.4));
+    }
+
+    #[test]
+    fn a_set_default_is_shown_and_ends_when_pipewire_names_it() {
+        let (mut model, now) = wanted_model();
+        model.want(Want::Default { input: false, name: "headphones".into() });
+        let listing = model.listing(now);
+        assert!(device(&listing, 33).default);
+        assert!(!device(&listing, 32).default);
+        model.mark_sent(&Want::Default { input: false, name: "headphones".into() }, now);
+        model.apply(Event::Default {
+            key: "default.audio.sink".into(),
+            value: Some(r#"{"name": "headphones"}"#.into()),
+        });
+        assert!(model.wants().is_empty());
+    }
+
+    fn stereo(id: u32, first: f32, second: f32) -> Vec<Event> {
+        vec![node(id, SINK, &[("node.name", "speakers")]), props_event(id, None, Some(&[first, second]), None)]
+    }
+
+    #[test]
+    fn a_volume_keeps_the_balance_of_the_channels() {
+        let model = connected_with(stereo(32, 0.8, 0.4));
+        let channels = model.balanced_channels(32, 0.125).expect("the node has channels");
+        assert!(close(f64::from(channels[0]), 0.125), "{channels:?}");
+        assert!(close(f64::from(channels[1]), 0.0625), "{channels:?}");
+    }
+
+    #[test]
+    fn the_balance_comes_back_after_a_zero_first_channel() {
+        let mut model = connected_with(stereo(32, 0.8, 0.4));
+        model.apply(props_event(32, None, Some(&[0.0, 0.0]), None));
+        let channels = model.balanced_channels(32, 0.125).expect("the node has channels");
+        assert!(close(f64::from(channels[0]), 0.125), "{channels:?}");
+        assert!(close(f64::from(channels[1]), 0.0625), "the remembered factors are used: {channels:?}");
+    }
+
+    #[test]
+    fn at_zero_without_a_remembered_balance_every_channel_gets_the_target() {
+        let model = connected_with(stereo(32, 0.0, 0.0));
+        assert_eq!(model.balanced_channels(32, 0.125), Some(vec![0.125, 0.125]));
+    }
+
+    #[test]
+    fn each_channel_is_limited_to_one_and_a_half_cubed() {
+        let model = connected_with(stereo(32, 1.0, 0.5));
+        let channels = model.balanced_channels(32, 5.0).expect("the node has channels");
+        assert!(close(f64::from(channels[0]), MAX_LINEAR), "{channels:?}");
+        assert!(close(f64::from(channels[1]), 2.5), "{channels:?}");
+    }
+
+    #[test]
+    fn a_node_without_channel_volumes_has_no_balance() {
+        let model =
+            connected_with(vec![node(32, SINK, &[("node.name", "speakers")]), props_event(32, Some(0.5), None, None)]);
+        assert_eq!(model.balanced_channels(32, 0.125), None);
+    }
+
+    fn routed() -> Model {
+        connected_with(vec![
+            node(32, SINK, &[("node.name", "speakers"), ("device.id", "7"), ("card.profile.device", "3")]),
+            props_event(32, Some(1.0), None, None),
+            Event::Route { device: 7, index: 5, profile_device: 3 },
+        ])
+    }
+
+    #[test]
+    fn a_node_sets_its_volume_on_the_route_of_its_profile_device() {
+        assert_eq!(routed().route_of(32), Some((7, 5)));
+    }
+
+    #[test]
+    fn a_later_route_for_the_same_profile_device_replaces_the_index() {
+        let mut model = routed();
+        model.apply(Event::Route { device: 7, index: 9, profile_device: 3 });
+        assert_eq!(model.route_of(32), Some((7, 9)));
+    }
+
+    #[test]
+    fn no_route_for_the_profile_device_means_no_route() {
+        let mut model = routed();
+        model.apply(Event::Route { device: 7, index: 5, profile_device: 4 });
+        model.apply(Event::Route { device: 7, index: 5, profile_device: 3 });
+        let model2 = connected_with(vec![
+            node(32, SINK, &[("node.name", "speakers"), ("device.id", "7"), ("card.profile.device", "8")]),
+            props_event(32, Some(1.0), None, None),
+            Event::Route { device: 7, index: 5, profile_device: 3 },
+        ]);
+        assert_eq!(model2.route_of(32), None);
+        assert_eq!(model.route_of(32), Some((7, 5)));
+    }
+
+    #[test]
+    fn a_removed_device_forgets_its_routes() {
+        let mut model = routed();
+        model.apply(Event::Removed { id: 7 });
+        assert_eq!(model.route_of(32), None);
+    }
+
+    #[test]
+    fn a_node_without_a_device_has_no_route() {
+        let model = connected_with(vec![
+            node(32, SINK, &[("node.name", "speakers")]),
+            props_event(32, Some(1.0), None, None),
+            Event::Route { device: 7, index: 5, profile_device: 3 },
+        ]);
+        assert_eq!(model.route_of(32), None);
+    }
+
+    #[test]
+    fn a_sent_value_is_expired_500_ms_after_it_was_sent() {
+        let (mut model, now) = wanted_model();
+        model.want(Want::Volume { id: 32, volume: 0.45 });
+        model.mark_sent(&Want::Volume { id: 32, volume: 0.45 }, now);
+        model.expire(now + Duration::from_millis(499));
+        assert_eq!(model.wants().len(), 1, "still shown 499 ms after the send");
+        model.expire(now + WANT_TIMEOUT);
+        assert!(model.wants().is_empty(), "dropped at 500 ms after the send");
+        assert!(close(device(&model.listing(now + WANT_TIMEOUT), 32).volume, 0.4), "the listing is PipeWire's again");
+    }
+
+    #[test]
+    fn a_value_that_waits_to_be_sent_is_not_expired() {
+        let (mut model, now) = wanted_model();
+        model.want(Want::Mute { id: 32, muted: true });
+        model.expire(now + Duration::from_secs(60));
+        assert_eq!(model.wants(), vec![Want::Mute { id: 32, muted: true }]);
+    }
+
+    #[test]
+    fn the_next_deadline_is_the_earliest_send_plus_500_ms() {
+        let (mut model, now) = wanted_model();
+        assert_eq!(model.next_deadline(), None, "nothing sent yet");
+        model.want(Want::Volume { id: 32, volume: 0.45 });
+        model.want(Want::Mute { id: 33, muted: true });
+        model.mark_sent(&Want::Volume { id: 32, volume: 0.45 }, now);
+        assert_eq!(model.next_deadline(), Some(now + WANT_TIMEOUT));
+        model.mark_sent(&Want::Mute { id: 33, muted: true }, now + Duration::from_millis(100));
+        assert_eq!(model.next_deadline(), Some(now + WANT_TIMEOUT), "the earliest of the sent values");
+        model.expire(now + WANT_TIMEOUT);
+        assert_eq!(model.next_deadline(), Some(now + Duration::from_millis(600)), "the rest keeps its own deadline");
+    }
+
+    #[test]
+    fn profile_device_of_is_the_card_profile_device_of_a_node() {
+        assert_eq!(routed().profile_device_of(32), Some(3));
+        let plain =
+            connected_with(vec![node(32, SINK, &[("node.name", "speakers")]), props_event(32, Some(1.0), None, None)]);
+        assert_eq!(plain.profile_device_of(32), None);
+    }
+
+    #[test]
+    fn device_of_is_the_device_id_of_a_node() {
+        let model = routed();
+        assert_eq!(model.device_of(32), Some(7));
+        assert_eq!(model.device_of(33), None, "an unknown node has no device");
+        let plain =
+            connected_with(vec![node(32, SINK, &[("node.name", "speakers")]), props_event(32, Some(1.0), None, None)]);
+        assert_eq!(plain.device_of(32), None, "a node without device.id has no device");
     }
 }

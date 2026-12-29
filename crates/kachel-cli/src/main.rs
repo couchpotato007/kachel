@@ -1522,8 +1522,8 @@ struct Fakes {
 }
 
 /// The fakes of the `--fake SERVICE=FILE` options, with `--fake-log FILE` (the actions of the fake niri, the calls of
-/// the fake D-Bus, and the answers of the activation tokens, ADR 0103) and `--advance MS` (the run ends MS after the
-/// start of the clock; without a `time` fake the clock starts at 0). `--real SERVICE` connects a service to the real
+/// the fake D-Bus, the accepted sets of the fake audio (#288), and the answers of the activation tokens, ADR 0103) and
+/// `--advance MS` (the run ends MS after the start of the clock; without a `time` fake the clock starts at 0). `--real SERVICE` connects a service to the real
 /// one: `dbus` (ADR 0102, point 6) or `audio` (ADR 0113). A `time` file that cannot be read or parsed is E0009; a niri, D-Bus
 /// or audio file is E0513. A service with no fake, a malformed option, a log without a fake, and `--real dbus` with `--fake
 /// dbus=FILE` or `--real audio` with `--fake audio=FILE` are E0010.
@@ -1620,8 +1620,10 @@ fn fake_options(
         return Err(Box::new(driver_error("E0010", message, file)));
     }
     if let Some(log) = log {
-        if niri.is_none() && fs.is_none() && dbus.is_none() {
-            let message = "`--fake-log` needs `--fake niri=FILE`, `--fake fs=DIR` or `--fake dbus=FILE`".into();
+        if niri.is_none() && fs.is_none() && dbus.is_none() && audio.is_none() {
+            let message =
+                "`--fake-log` needs `--fake niri=FILE`, `--fake fs=DIR`, `--fake dbus=FILE` or `--fake audio=FILE`"
+                    .into();
             return Err(Box::new(driver_error("E0010", message, log)));
         }
         if let Some(fake) = &mut niri {
@@ -1632,6 +1634,9 @@ fn fake_options(
         }
         if let Some(fake) = &mut dbus {
             fake.log = Some(PathBuf::from(log));
+        }
+        if let Some(fake) = &mut audio {
+            fake.log_file = Some(PathBuf::from(log));
         }
     }
     if let Some(ms) = advance {

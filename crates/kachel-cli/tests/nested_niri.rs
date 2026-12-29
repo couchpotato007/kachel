@@ -1938,6 +1938,68 @@ fn kachel_audio_on_the_private_pipewire_shows_its_devices_and_a_volume_set_from_
     assert!(changed.contains(" 0.5"), "the volume set from outside is shown: {changed}");
 }
 
+/// A bar of `kachel/audio` sets (#288): a click on `set` sets the volume of the default output to 0.45, and `result` shows
+/// what the set answered.
+const AUDIO_SET_BAR: &str = r#"import "kachel/shell"
+import "kachel/audio"
+
+fn set_output(): string
+  match audio.output()
+    Some(d) => match audio.set_volume(d.id, 0.45) Ok(_) => "ok" Err(reason) => reason end
+    None => "no output"
+  end
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 60px}, Panel {})
+end
+
+component Panel()
+  state last = "-"
+  Column { gap = 2px,
+    Box {
+      id = "set", width = 200px, height = 30px,
+      on_click = fn() last = set_output() end,
+      Text { id = "set_label", text = "set" },
+    },
+    Text { id = "result", text = last },
+  }
+end
+"#;
+
+/// A volume that `kachel/audio` sets with a click (#288) is the volume that PipeWire keeps: `wpctl get-volume` of the
+/// default output reads 0.45 after the set, from outside the shell.
+#[test]
+fn kachel_audio_sets_a_volume_that_wpctl_reads_on_the_private_pipewire() {
+    if !pipewire_tools_present() {
+        return;
+    }
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let dir = test_dir("pipewire_set");
+    let setup = PrivatePipewire::start(&dir);
+    let app = audio_app(&dir, AUDIO_SET_BAR);
+    let (socket, _run) = setup.run(&app, &["--real", "audio"]);
+    wait_for_text(&socket, "result", |text| text == "-");
+
+    let click = Command::new(KACHEL)
+        .arg("inspect")
+        .arg("--socket")
+        .arg(&socket)
+        .args(["click", "surface=bar-HEADLESS-1", "node=#set"])
+        .output()
+        .expect("kachel inspect runs");
+    assert!(click.status.success(), "the click is answered: {}", String::from_utf8_lossy(&click.stderr));
+    wait_for_text(&socket, "result", |text| text == "ok");
+
+    let mut volume = String::new();
+    wait_for("wpctl to read the volume that kachel set", || {
+        let out = setup.command("wpctl").args(["get-volume", "@DEFAULT_AUDIO_SINK@"]).output().expect("wpctl runs");
+        volume = String::from_utf8_lossy(&out.stdout).to_string();
+        volume.contains("0.45")
+    });
+    assert!(volume.contains("0.45"), "wpctl shows the volume that kachel set: {volume}");
+}
+
 #[test]
 fn libpipewire_is_loaded_only_by_a_run_that_uses_the_package_with_real_audio() {
     if !pipewire_tools_present() {

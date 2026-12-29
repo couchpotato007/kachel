@@ -115,6 +115,14 @@ pub struct NodeEvents {
     pub param: Option<unsafe extern "C" fn(*mut c_void, c_int, u32, u32, u32, *const SpaPod)>,
 }
 
+/// `struct pw_device_events` (`pipewire/device.h`): the device's info and its params, as `param` events.
+#[repr(C)]
+pub struct DeviceEvents {
+    pub version: u32,
+    pub info: *const c_void,
+    pub param: Option<unsafe extern "C" fn(*mut c_void, c_int, u32, u32, u32, *const SpaPod)>,
+}
+
 /// `struct pw_metadata_events`.
 #[repr(C)]
 pub struct MetadataEvents {
@@ -175,8 +183,18 @@ pub struct NodeMethods {
     pub add_listener: unsafe extern "C" fn(*mut c_void, *mut SpaHook, *const NodeEvents, *mut c_void) -> c_int,
     pub subscribe_params: unsafe extern "C" fn(*mut c_void, *mut u32, u32) -> c_int,
     pub enum_params: *const c_void,
-    pub set_param: *const c_void,
+    pub set_param: unsafe extern "C" fn(*mut c_void, u32, u32, *const SpaPod) -> c_int,
     pub send_command: *const c_void,
+}
+
+/// `struct pw_device_methods` (`pipewire/device.h`): the start, then `subscribe_params`, `enum_params`, `set_param`.
+#[repr(C)]
+pub struct DeviceMethods {
+    pub version: u32,
+    pub add_listener: unsafe extern "C" fn(*mut c_void, *mut SpaHook, *const DeviceEvents, *mut c_void) -> c_int,
+    pub subscribe_params: unsafe extern "C" fn(*mut c_void, *mut u32, u32) -> c_int,
+    pub enum_params: *const c_void,
+    pub set_param: unsafe extern "C" fn(*mut c_void, u32, u32, *const SpaPod) -> c_int,
 }
 
 /// `struct pw_metadata_methods`.
@@ -184,7 +202,7 @@ pub struct NodeMethods {
 pub struct MetadataMethods {
     pub version: u32,
     pub add_listener: unsafe extern "C" fn(*mut c_void, *mut SpaHook, *const MetadataEvents, *mut c_void) -> c_int,
-    pub set_property: *const c_void,
+    pub set_property: unsafe extern "C" fn(*mut c_void, u32, *const c_char, *const c_char, *const c_char) -> c_int,
     pub clear: *const c_void,
 }
 
@@ -230,7 +248,17 @@ const _: () = {
     assert!(size_of::<NodeMethods>() == 48);
     assert!(offset_of!(NodeMethods, add_listener) == 8);
     assert!(offset_of!(NodeMethods, subscribe_params) == 16);
+    assert!(size_of::<DeviceEvents>() == 24);
+    assert!(offset_of!(DeviceEvents, info) == 8);
+    assert!(offset_of!(DeviceEvents, param) == 16);
+    assert!(size_of::<DeviceMethods>() == 40);
+    assert!(offset_of!(DeviceMethods, add_listener) == 8);
+    assert!(offset_of!(DeviceMethods, subscribe_params) == 16);
+    assert!(offset_of!(DeviceMethods, enum_params) == 24);
+    assert!(offset_of!(DeviceMethods, set_param) == 32);
+    assert!(offset_of!(NodeMethods, set_param) == 32);
     assert!(size_of::<MetadataMethods>() == 32);
+    assert!(offset_of!(MetadataMethods, set_property) == 16);
     assert!(offset_of!(MetadataMethods, add_listener) == 8);
 };
 
@@ -250,6 +278,10 @@ pub const VERSION_NODE: u32 = 3;
 pub const VERSION_CLIENT: u32 = 3;
 /// `PW_VERSION_METADATA` (`pipewire/extensions/metadata.h`).
 pub const VERSION_METADATA: u32 = 3;
+/// `PW_VERSION_DEVICE` (`pipewire/device.h`).
+pub const VERSION_DEVICE: u32 = 3;
+/// `SPA_PARAM_Route` (`spa/param/param.h`): the routes of a device, as `SPA_TYPE_OBJECT_ParamRoute`.
+pub const PARAM_ROUTE: u32 = 13;
 
 type ThreadLoopNew = unsafe extern "C" fn(*const c_char, *const SpaDict) -> *mut c_void;
 type ThreadLoopOp = unsafe extern "C" fn(*mut c_void);
@@ -430,6 +462,62 @@ pub unsafe fn node_add_listener(
 pub unsafe fn node_subscribe_params(object: *mut c_void, ids: *mut u32, n: u32) -> c_int {
     let (object, funcs) = interface(object);
     ((*(funcs as *const NodeMethods)).subscribe_params)(object, ids, n)
+}
+
+/// `pw_device_add_listener`.
+///
+/// # Safety
+/// As [`core_add_listener`], for a device proxy.
+pub unsafe fn device_add_listener(
+    object: *mut c_void,
+    hook: *mut SpaHook,
+    events: *const DeviceEvents,
+    data: *mut c_void,
+) -> c_int {
+    let (object, funcs) = interface(object);
+    ((*(funcs as *const DeviceMethods)).add_listener)(object, hook, events, data)
+}
+
+/// `pw_device_subscribe_params`: the device sends the params of `ids` (here [`PARAM_ROUTE`]) as param events.
+///
+/// # Safety
+/// As [`node_subscribe_params`], for a device proxy.
+pub unsafe fn device_subscribe_params(object: *mut c_void, ids: *mut u32, n: u32) -> c_int {
+    let (object, funcs) = interface(object);
+    ((*(funcs as *const DeviceMethods)).subscribe_params)(object, ids, n)
+}
+
+/// `pw_device_set_param`: sets a param of a device (the route, [`PARAM_ROUTE`]); `flags` is passed on as given.
+///
+/// # Safety
+/// As [`interface`]; `param` points to a complete POD that stays valid during the call.
+pub unsafe fn device_set_param(object: *mut c_void, id: u32, flags: u32, param: *const SpaPod) -> c_int {
+    let (object, funcs) = interface(object);
+    ((*(funcs as *const DeviceMethods)).set_param)(object, id, flags, param)
+}
+
+/// `pw_node_set_param`: sets a param of a node (the `Props` of volume and mute).
+///
+/// # Safety
+/// As [`device_set_param`], for a node proxy.
+pub unsafe fn node_set_param(object: *mut c_void, id: u32, flags: u32, param: *const SpaPod) -> c_int {
+    let (object, funcs) = interface(object);
+    ((*(funcs as *const NodeMethods)).set_param)(object, id, flags, param)
+}
+
+/// `pw_metadata_set_property`: sets `key` of `subject` (0 is the global subject) to `value` of `type`.
+///
+/// # Safety
+/// As [`core_add_listener`], for a metadata proxy; the strings are valid NUL-terminated strings for the call.
+pub unsafe fn metadata_set_property(
+    object: *mut c_void,
+    subject: u32,
+    key: *const c_char,
+    kind: *const c_char,
+    value: *const c_char,
+) -> c_int {
+    let (object, funcs) = interface(object);
+    ((*(funcs as *const MetadataMethods)).set_property)(object, subject, key, kind, value)
 }
 
 /// `pw_metadata_add_listener`.

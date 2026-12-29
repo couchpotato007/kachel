@@ -174,8 +174,10 @@ pub(crate) enum Action {
     Cover(covers::Answer),
     /// A new list of the programs of `kachel/apps` (ADR 0112): the cells of the list are written.
     Apps(crate::apps::thread::Listing),
-    /// A new listing of `kachel/audio` (ADR 0113): the cells that show it are written.
-    Audio(crate::audio::Listing),
+    /// A new listing of `kachel/audio` (ADR 0113): the cells that show it are written with the listing as it is now. It
+    /// carries no value (#288): the handler reads `audio.latest()`, so an older listing that waits in the channel cannot
+    /// bring an old value back.
+    Audio,
     /// An event of the niri service: a scripted one of the fake, or one that an action makes niri report (ADR 0027), or
     /// one read from the niri socket (ADR 0029).
     Niri(niri_ipc::Event),
@@ -393,8 +395,8 @@ impl Sched {
         let posted = Rc::clone(&queue);
         handle
             .insert_source(answered_audio, move |event, _, _| {
-                if let channel::Event::Msg(listing) = event {
-                    posted.borrow_mut().push_back((None, Action::Audio(listing)));
+                if let channel::Event::Msg(_) = event {
+                    posted.borrow_mut().push_back((None, Action::Audio));
                 }
             })
             .expect("the event loop accepts the channel of the audio");
@@ -1438,6 +1440,7 @@ impl<'a> Runtime<'a> {
             "niri" => sched.niri_backend.as_ref()?.recorded(),
             "fs" => Some(sched.files.fake()?.recorded.clone()),
             "dbus" => sched.dbus.fake_log(),
+            "audio" => sched.audio.fake_log(),
             _ => None,
         }
     }
@@ -1776,7 +1779,12 @@ impl<'a> Runtime<'a> {
                 Action::Proc { proc, event } => self.proc_event(proc, event),
                 Action::Cover(answer) => self.cover_answer(answer),
                 Action::Apps(listing) => self.apps_answer(listing),
-                Action::Audio(listing) => self.audio_answer(listing),
+                // The listing is read as it is now, not taken from the channel: an older one that waits there cannot bring an
+                // old value back (#288).
+                Action::Audio => {
+                    let latest = self.sched.borrow().audio.latest();
+                    self.audio_answer(latest);
+                }
                 Action::Picture { id, outcome } => self.picture_event(id, outcome),
                 Action::Niri(event) => self.niri_event(event),
                 Action::NiriPlug(plug) => self.niri_plug(plug),

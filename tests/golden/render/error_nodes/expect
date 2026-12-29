@@ -5,16 +5,19 @@ out.json #boom children[2].props.text = "right"
 out.json #boom children[2].bounds.x = 119
 out.json #boom children[1].children[0].props.code = "E0502"
 out.json #boom children[1].children[0].props.message = "division by zero"
-out.json #boom children[1].children[0].props.at = "main.kl:10:19"
+out.json #boom children[1].children[0].props.at = "main.kl:11:19"
 # Two items of a `for` with the same key: the Column is replaced by the Error of Dup.
 out.json #dup children[0].children[0].props.code = "E0508"
-out.json #dup children[0].children[0].props.at = "main.kl:16:29"
+out.json #dup children[0].children[0].props.at = "main.kl:17:29"
 # time.after in a binding: the Error of Timed, with its code.
 out.json #timed children[0].children[0].props.code = "E0510"
 out.json #timed children[0].children[0].props.component = "Timed"
 # `shell.activation_token` in a binding (ADR 0103, point 5): the Error of Asks, with its code, as `time.after` gives.
 out.json #asks children[0].children[0].props.code = "E0510"
 out.json #asks children[0].children[0].props.component = "Asks"
+# `audio.set_volume` in a binding (#288): the Error of Sets, with its code, before the set is sent.
+out.json #sets children[0].children[0].props.code = "E0510"
+out.json #sets children[0].children[0].props.component = "Sets"
 # `apps.start` in a binding (ADR 0112): the Error of Starts, also for a start that would be refused.
 out.json #starts children[0].children[0].props.code = "E0510"
 out.json #starts children[0].children[0].props.component = "Starts"
@@ -23,8 +26,8 @@ out.json #starts children[0].children[0].props.component = "Starts"
 # as those of Main, so Main also listed the state `n`.
 out.json #writes children[0].props.text = "before"
 out.json #writes children[1].children[0].props.code = "E0510"
-out.json #writes children[1].children[0].props.message = "state `n` is written in a binding or derived value, computed at 36:3"
-out.json #writes children[1].children[0].props.at = "main.kl:35:19"
+out.json #writes children[1].children[0].props.message = "state `n` is written in a binding or derived value, computed at 37:3"
+out.json #writes children[1].children[0].props.at = "main.kl:36:19"
 out.json #writes children[2].props.text = "after"
 out.json . root.state = {}
 out.json . root.derived = {}

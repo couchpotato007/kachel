@@ -8,7 +8,7 @@
 //! so does a lost connection, because the socket of systemd's `pipewire.socket` stays when PipeWire is restarted. A round
 //! has a few tries with growing pauses ([`Tries`]) and then ends: without PipeWire the thread does not wake either.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::ffi::{c_char, c_int, c_void, CStr, CString};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -22,10 +22,11 @@ use std::time::{Duration, Instant};
 use calloop::channel::Sender;
 
 use super::ffi::{
-    self, ClientEvents, ClientInfo, CoreEvents, Library, MetadataEvents, NodeEvents, NodeInfo, RegistryEvents, SpaDict,
-    SpaHook, SpaPod,
+    self, ClientEvents, ClientInfo, CoreEvents, DeviceEvents, Library, MetadataEvents, NodeEvents, NodeInfo,
+    RegistryEvents, SpaDict, SpaHook, SpaPod,
 };
-use super::model::{Event, Listing, Model};
+use super::model::{Event, Listing, Model, Want};
+use super::pod;
 
 /// The thread's name, and the name of the thread loop.
 const THREAD_NAME: &str = "kachel-audio";
@@ -71,7 +72,21 @@ impl Tries {
 
     /// The timeout for `poll` in milliseconds, rounded up; -1 when no try is planned.
     fn timeout(&self, now: Instant) -> c_int {
-        self.due.map_or(-1, |due| due.saturating_duration_since(now).as_millis() as c_int + 1)
+        self.due.map_or(-1, |due| until(due, now))
+    }
+}
+
+/// The milliseconds from `now` to `due`, rounded up; zero when it is due.
+fn until(due: Instant, now: Instant) -> c_int {
+    due.saturating_duration_since(now).as_millis() as c_int + 1
+}
+
+/// The smaller of two `poll` timeouts, where -1 means none.
+fn shorter(a: c_int, b: c_int) -> c_int {
+    match (a, b) {
+        (-1, b) => b,
+        (a, -1) => a,
+        (a, b) => a.min(b),
     }
 }
 
@@ -89,6 +104,12 @@ pub(crate) struct Shared {
     lost: AtomicBool,
     /// The sequence number that the core returned for the first sync (PipeWire chooses it); its `done` marks the connection up.
     sync_seq: AtomicI32,
+    /// The sequence number of the sync after the last sets; its `done` clears `under_way`.
+    set_seq: AtomicI32,
+    /// Set while the sets of the last round are not answered yet: the thread sends nothing new until then.
+    under_way: AtomicBool,
+    /// Whether the `default` metadata is bound: the defaults can only be set then.
+    has_metadata: AtomicBool,
     /// Why the library could not be opened (kept for the owner and its tests).
     open_error: Mutex<Option<String>>,
     /// An eventfd that the callbacks write to wake the thread.
@@ -106,6 +127,10 @@ enum Pending {
         id: u32,
     },
     Metadata {
+        id: u32,
+    },
+    /// The device of a node (its `device.id`): its routes are bound, so that a volume can be set on them.
+    Device {
         id: u32,
     },
     Removed {
@@ -129,6 +154,9 @@ impl Shared {
             listeners: Mutex::new(Vec::new()),
             lost: AtomicBool::new(false),
             sync_seq: AtomicI32::new(0),
+            set_seq: AtomicI32::new(0),
+            under_way: AtomicBool::new(false),
+            has_metadata: AtomicBool::new(false),
             open_error: Mutex::new(None),
             wake,
         })
@@ -183,6 +211,7 @@ static NODE_EVENTS: Table<NodeEvents> =
 static CLIENT_EVENTS: Table<ClientEvents> =
     Table(ClientEvents { version: 0, info: Some(client_info), permissions: null() });
 static METADATA_EVENTS: Table<MetadataEvents> = Table(MetadataEvents { version: 0, property: Some(metadata_property) });
+static DEVICE_EVENTS: Table<DeviceEvents> = Table(DeviceEvents { version: 0, info: null(), param: Some(device_param) });
 
 /// Runs a callback's body; a panic stops there and does not unwind into the C library.
 fn guarded(body: impl FnOnce()) {
@@ -201,6 +230,9 @@ unsafe extern "C" fn core_done(data: *mut c_void, _id: u32, seq: c_int) {
     guarded(|| {
         if seq != 0 && seq == shared_of(data).sync_seq.load(Ordering::SeqCst) {
             shared_of(data).apply(Event::Connected);
+            shared_of(data).wake();
+        } else if seq != 0 && seq == shared_of(data).set_seq.load(Ordering::SeqCst) {
+            shared_of(data).under_way.store(false, Ordering::SeqCst);
             shared_of(data).wake();
         }
     });
@@ -265,7 +297,12 @@ unsafe extern "C" fn node_info(data: *mut c_void, info: *const NodeInfo) {
         }
         let ctx = &*(data as *const NodeCtx);
         let shared = &*ctx.shared;
-        shared.apply(Event::Info { id: ctx.id, props: dict_props((*info).props) });
+        let props = dict_props((*info).props);
+        if let Some(device) = props.iter().find(|(key, _)| key == "device.id").and_then(|(_, value)| value.parse().ok())
+        {
+            shared.queue(Pending::Device { id: device });
+        }
+        shared.apply(Event::Info { id: ctx.id, props });
         shared.wake();
     });
 }
@@ -304,6 +341,59 @@ unsafe extern "C" fn node_param(
         shared.apply(Event::Props { id: ctx.id, pod: bytes });
         shared.wake();
     });
+}
+
+unsafe extern "C" fn device_param(
+    data: *mut c_void,
+    _seq: c_int,
+    param_id: u32,
+    _index: u32,
+    _next: u32,
+    param: *const SpaPod,
+) {
+    guarded(|| {
+        if param_id != ffi::PARAM_ROUTE || param.is_null() {
+            return;
+        }
+        let ctx = &*(data as *const NodeCtx);
+        let size = (*param).size as usize;
+        if size > MAX_POD {
+            return;
+        }
+        let bytes = std::slice::from_raw_parts(param.cast::<u8>(), 8 + size);
+        let Some(route) = parse_route(bytes) else {
+            return;
+        };
+        let shared = &*ctx.shared;
+        shared.apply(Event::Route { device: ctx.id, index: route.index, profile_device: route.profile_device });
+        shared.wake();
+    });
+}
+
+/// A Route param as the events give it: its index, and the card profile device it belongs to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct RouteParam {
+    index: u32,
+    profile_device: u32,
+}
+
+/// The index and the profile device of a Route param (`SPA_TYPE_OBJECT_ParamRoute`); `None` for anything else, or for a
+/// value that is not a non-negative Int.
+fn parse_route(bytes: &[u8]) -> Option<RouteParam> {
+    let (value, _) = pod::split(bytes)?;
+    let object = pod::object(value)?;
+    if object.kind != pod::OBJECT_PARAM_ROUTE {
+        return None;
+    }
+    let int = |key: u32| -> Option<u32> {
+        let prop = object.props.iter().find(|prop| prop.key == key)?;
+        if prop.value.kind != pod::TYPE_INT {
+            return None;
+        }
+        let raw = i32::from_le_bytes(prop.value.body.get(0..4)?.try_into().ok()?);
+        u32::try_from(raw).ok()
+    };
+    Some(RouteParam { index: int(pod::ROUTE_INDEX)?, profile_device: int(pod::ROUTE_DEVICE)? })
 }
 
 unsafe extern "C" fn metadata_property(
@@ -395,6 +485,7 @@ struct Session {
     _registry_hook: Box<SpaHook>,
     nodes: HashMap<u32, Proxy>,
     clients: HashMap<u32, Proxy>,
+    devices: HashMap<u32, Proxy>,
     metadata: Option<(u32, Proxy)>,
 }
 
@@ -436,6 +527,7 @@ impl Session {
             _registry_hook: registry_hook,
             nodes: HashMap::new(),
             clients: HashMap::new(),
+            devices: HashMap::new(),
             metadata: None,
         })
     }
@@ -478,6 +570,23 @@ impl Session {
                 ffi::client_add_listener(object, &mut *hook, &CLIENT_EVENTS.0, ctx_ptr);
                 self.clients.insert(id, Proxy { object, _hook: hook, _ctx: Some(ctx) });
             }
+            Pending::Device { id } => {
+                if self.devices.contains_key(&id) {
+                    return;
+                }
+                let object =
+                    ffi::registry_bind(self.registry, id, c"PipeWire:Interface:Device".as_ptr(), ffi::VERSION_DEVICE);
+                if object.is_null() {
+                    return;
+                }
+                let ctx = Box::new(NodeCtx { shared: shared as *const Shared, id });
+                let mut hook = new_hook();
+                let ctx_ptr = &*ctx as *const NodeCtx as *mut c_void;
+                ffi::device_add_listener(object, &mut *hook, &DEVICE_EVENTS.0, ctx_ptr);
+                let mut ids = [ffi::PARAM_ROUTE];
+                ffi::device_subscribe_params(object, ids.as_mut_ptr(), 1);
+                self.devices.insert(id, Proxy { object, _hook: hook, _ctx: Some(ctx) });
+            }
             Pending::Metadata { id } => {
                 if self.metadata.is_some() {
                     return;
@@ -499,15 +608,19 @@ impl Session {
                     shared as *const Shared as *mut c_void,
                 );
                 self.metadata = Some((id, Proxy { object, _hook: hook, _ctx: None }));
+                shared.has_metadata.store(true, Ordering::SeqCst);
             }
             Pending::Removed { id } => {
-                if let Some(proxy) = self.nodes.remove(&id).or_else(|| self.clients.remove(&id)) {
+                let gone =
+                    self.nodes.remove(&id).or_else(|| self.clients.remove(&id)).or_else(|| self.devices.remove(&id));
+                if let Some(proxy) = gone {
                     (lib.proxy_destroy)(proxy.object);
                 }
                 if self.metadata.as_ref().is_some_and(|(meta_id, _)| *meta_id == id) {
                     if let Some((_, proxy)) = self.metadata.take() {
                         (lib.proxy_destroy)(proxy.object);
                     }
+                    shared.has_metadata.store(false, Ordering::SeqCst);
                 }
             }
         }
@@ -519,8 +632,8 @@ impl Session {
 /// # Safety
 /// As [`Session::connect`]; the session is not used afterwards.
 unsafe fn teardown(lib: &Library, session: Session) {
-    let Session { context, core, registry, _core_hook, _registry_hook, nodes, clients, metadata } = session;
-    for (_, proxy) in nodes.into_iter().chain(clients) {
+    let Session { context, core, registry, _core_hook, _registry_hook, nodes, clients, devices, metadata } = session;
+    for (_, proxy) in nodes.into_iter().chain(clients).chain(devices) {
         (lib.proxy_destroy)(proxy.object);
     }
     if let Some((_, proxy)) = metadata {
@@ -583,15 +696,140 @@ fn socket_exists() -> bool {
     socket_path().is_some_and(|path| path.exists())
 }
 
-/// Publishes the listing when it changed since the last publication.
-fn publish(shared: &Shared, published: &mut Listing) {
-    let listing = shared.model().listing();
+/// Publishes the listing when it changed since the last publication. The listeners' lock is taken first and held to the end, so
+/// that a call of `listen` and this thread cannot overtake each other. The order of the locks is always the same: listeners,
+/// then the model, then the published listing; a callback takes only the model.
+fn publish(shared: &Shared) {
+    let mut listeners = shared.listeners.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let listing = shared.model().listing(Instant::now());
+    let mut published = shared.published.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     if listing != *published {
         *published = listing.clone();
-        *shared.published.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = listing.clone();
-        let mut listeners = shared.listeners.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         listeners.retain(|listener| listener.send(listing.clone()).is_ok());
     }
+}
+
+/// The sets that the unsent wanted values make, as PipeWire takes them. The volume and the mute of one node are one Props
+/// object. A node whose route is on a device that is bound is set through that route; any other node is set on itself. The
+/// defaults are properties of the metadata.
+fn plan(model: &Model, unsent: &[Want], device_bound: impl Fn(u32) -> bool) -> Vec<Send> {
+    let mut sends = Vec::new();
+    let mut nodes: BTreeMap<u32, NodeSet> = BTreeMap::new();
+    for want in unsent {
+        match want {
+            Want::Volume { id, volume } => {
+                let target = volume * volume * volume;
+                let entry = nodes.entry(*id).or_default();
+                entry.wants.push(want.clone());
+                match model.balanced_channels(*id, target) {
+                    Some(channels) => entry.props.push((pod::PROP_CHANNEL_VOLUMES, pod::build_float_array(&channels))),
+                    None => entry.props.push((pod::PROP_VOLUME, pod::build_float(target as f32))),
+                }
+            }
+            Want::Mute { id, muted } => {
+                let entry = nodes.entry(*id).or_default();
+                entry.wants.push(want.clone());
+                entry.props.push((pod::PROP_MUTE, pod::build_bool(*muted)));
+            }
+            Want::Default { input, name } => {
+                let key = if *input { "default.configured.audio.source" } else { "default.configured.audio.sink" };
+                let value = serde_json::json!({ "name": name }).to_string();
+                sends.push(Send { wants: vec![want.clone()], destination: Destination::Property { key, value } });
+            }
+        }
+    }
+    for (id, NodeSet { wants, props }) in nodes {
+        let object = pod::build_object(pod::OBJECT_PROPS, 2, &props);
+        let destination = match (model.route_of(id), model.profile_device_of(id)) {
+            (Some((device, index)), Some(profile)) if device_bound(device) => {
+                Destination::Route { device, pod: pod::build_route(index as i32, profile as i32, object, true) }
+            }
+            _ => Destination::Node { id, pod: object },
+        };
+        sends.push(Send { wants, destination });
+    }
+    sends
+}
+
+/// The wanted values of one node, and the Props that they make.
+#[derive(Default)]
+struct NodeSet {
+    wants: Vec<Want>,
+    props: Vec<(u32, Vec<u8>)>,
+}
+
+/// One call to PipeWire: the wanted values that it sends, and where it goes.
+#[derive(Debug, Clone, PartialEq)]
+struct Send {
+    wants: Vec<Want>,
+    destination: Destination,
+}
+
+/// Where a send goes, with its POD bytes (or the strings of a property).
+#[derive(Debug, Clone, PartialEq)]
+enum Destination {
+    /// The Props of a node, set on the node's proxy.
+    Node { id: u32, pod: Vec<u8> },
+    /// The Route of a device, set on the device's proxy.
+    Route { device: u32, pod: Vec<u8> },
+    /// A key of the `default` metadata, set on the metadata's proxy.
+    Property { key: &'static str, value: String },
+}
+
+/// The bytes of a POD in a buffer of 8-byte words, so that the pointer is aligned for a `SpaPod`.
+fn aligned_words(bytes: &[u8]) -> Vec<u64> {
+    let mut words = vec![0u64; bytes.len().div_ceil(8)];
+    // SAFETY: `words` has room for `bytes.len()` bytes; the two ranges do not overlap.
+    unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), words.as_mut_ptr().cast::<u8>(), bytes.len()) };
+    words
+}
+
+/// Sends the unsent wanted values and marks each one as sent at `now`, then syncs the core: the `done` of that sync ends the
+/// wait ([`Shared::under_way`]). The thread loop must be locked.
+///
+/// # Safety
+/// As [`Session::connect`].
+unsafe fn send_unsent(session: &Session, shared: &Shared, now: Instant) {
+    let sends = {
+        let model = shared.model();
+        plan(&model, &model.unsent(), |device| session.devices.contains_key(&device))
+    };
+    for send in sends {
+        match &send.destination {
+            Destination::Node { id, pod } => {
+                if let Some(proxy) = session.nodes.get(id) {
+                    let words = aligned_words(pod);
+                    ffi::node_set_param(proxy.object, ffi::PARAM_PROPS, 0, words.as_ptr().cast::<SpaPod>());
+                }
+            }
+            Destination::Route { device, pod } => {
+                if let Some(proxy) = session.devices.get(device) {
+                    let words = aligned_words(pod);
+                    ffi::device_set_param(proxy.object, ffi::PARAM_ROUTE, 0, words.as_ptr().cast::<SpaPod>());
+                }
+            }
+            Destination::Property { key, value } => {
+                if let (Some((_, proxy)), Ok(key), Ok(value)) =
+                    (&session.metadata, CString::new(*key), CString::new(value.as_str()))
+                {
+                    ffi::metadata_set_property(
+                        proxy.object,
+                        0,
+                        key.as_ptr(),
+                        c"Spa:String:JSON".as_ptr(),
+                        value.as_ptr(),
+                    );
+                }
+            }
+        }
+        let mut model = shared.model();
+        for want in &send.wants {
+            model.mark_sent(want, now);
+        }
+    }
+    let seq = ffi::core_sync(session.core, ffi::ID_CORE, 0);
+    shared.set_seq.store(seq, Ordering::SeqCst);
+    shared.under_way.store(true, Ordering::SeqCst);
 }
 
 /// The thread's body. Ends when `stop` becomes readable.
@@ -621,7 +859,6 @@ fn run(library: String, shared: Arc<Shared>, stop: c_int) {
         let mut session: Option<Session> = None;
         let mut connected_at = Instant::now();
         let mut tries = Tries::round(connected_at);
-        let mut published = Listing::default();
         loop {
             // Before the connecting: a change of the directory that came before the loss is then not forgotten.
             if shared.lost.swap(false, Ordering::SeqCst) {
@@ -631,6 +868,8 @@ fn run(library: String, shared: Arc<Shared>, stop: c_int) {
                     (lib.thread_loop_unlock)(thread_loop);
                 }
                 shared.apply(Event::Disconnected);
+                shared.under_way.store(false, Ordering::SeqCst);
+                shared.has_metadata.store(false, Ordering::SeqCst);
                 // The ids of the lost connection mean nothing in the next one.
                 shared.pending.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clear();
                 let now = Instant::now();
@@ -661,7 +900,15 @@ fn run(library: String, shared: Arc<Shared>, stop: c_int) {
                     (lib.thread_loop_unlock)(thread_loop);
                 }
             }
-            publish(&shared, &mut published);
+            if let Some(current) = session.as_ref() {
+                if !shared.under_way.load(Ordering::SeqCst) && !shared.model().unsent().is_empty() {
+                    (lib.thread_loop_lock)(thread_loop);
+                    send_unsent(current, &shared, Instant::now());
+                    (lib.thread_loop_unlock)(thread_loop);
+                }
+            }
+            shared.model().expire(Instant::now());
+            publish(&shared);
 
             let mut fds = vec![
                 libc::pollfd { fd: stop, events: libc::POLLIN, revents: 0 },
@@ -670,7 +917,10 @@ fn run(library: String, shared: Arc<Shared>, stop: c_int) {
             if let Some(fd) = &inotify {
                 fds.push(libc::pollfd { fd: fd.as_raw_fd(), events: libc::POLLIN, revents: 0 });
             }
-            let timeout = if session.is_none() { tries.timeout(Instant::now()) } else { -1 };
+            let now = Instant::now();
+            let tries_timeout = if session.is_none() { tries.timeout(now) } else { -1 };
+            let deadline_timeout = shared.model().next_deadline().map_or(-1, |due| until(due, now));
+            let timeout = shorter(tries_timeout, deadline_timeout);
             // SAFETY: `fds` is a valid array of pollfd; -1 waits without a timeout.
             let ready = libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, timeout);
             if ready < 0 {
@@ -698,6 +948,17 @@ fn run(library: String, shared: Arc<Shared>, stop: c_int) {
     }
 }
 
+/// The connection and the id, in this order: the errors of a set on a missing device or stream.
+fn target(listing: &Listing, id: u32) -> Result<(), String> {
+    if !listing.connected {
+        return Err("PipeWire is not connected".to_string());
+    }
+    if !listing.devices.iter().any(|d| d.id == id) && !listing.streams.iter().any(|s| s.id == id) {
+        return Err(format!("there is no device or stream with the id {id}"));
+    }
+    Ok(())
+}
+
 /// The audio service of one run: opened at the first use (`ensure_started`), read with `listing`, ended by dropping it.
 pub struct Audio {
     library: String,
@@ -711,6 +972,52 @@ struct Running {
 }
 
 impl Audio {
+    /// Sets the volume of a device or a stream (the number that `wpctl` shows, limited to 0 to 1.5), shown at once and sent to PipeWire.
+    pub fn set_volume(&self, id: u32, volume: f64) -> Result<(), String> {
+        self.want(|listing| {
+            target(listing, id)?;
+            if volume.is_nan() {
+                return Err("the volume is not a number".to_string());
+            }
+            Ok(Want::Volume { id, volume: volume.clamp(0.0, 1.5) })
+        })
+    }
+
+    /// Mutes or unmutes a device or a stream; shown at once and sent to PipeWire. The volume stays.
+    pub fn set_muted(&self, id: u32, muted: bool) -> Result<(), String> {
+        self.want(|listing| {
+            target(listing, id)?;
+            Ok(Want::Mute { id, muted })
+        })
+    }
+
+    /// Makes a device the default of its kind (an output or a microphone); a stream cannot be one.
+    pub fn set_default(&self, id: u32) -> Result<(), String> {
+        self.want(|listing| {
+            target(listing, id)?;
+            let Some(device) = listing.devices.iter().find(|d| d.id == id) else {
+                return Err(format!("the stream {id} cannot be a default device"));
+            };
+            if !self.shared.has_metadata.load(Ordering::SeqCst) {
+                return Err("PipeWire has no default devices".to_string());
+            }
+            Ok(Want::Default { input: device.input, name: device.name.clone() })
+        })
+    }
+
+    /// Checks a set against the listing as it is now, records the wanted value under the model's lock, then publishes the
+    /// listing and wakes the thread, which sends it.
+    fn want(&self, check: impl FnOnce(&Listing) -> Result<Want, String>) -> Result<(), String> {
+        {
+            let mut model = self.shared.model();
+            let want = check(&model.listing(Instant::now()))?;
+            model.want(want);
+        }
+        publish(&self.shared);
+        self.shared.wake();
+        Ok(())
+    }
+
     /// The service for libpipewire-0.3 (not started yet).
     pub fn new() -> std::io::Result<Audio> {
         Audio::with_library(ffi::LIBRARY)
@@ -774,6 +1081,7 @@ impl Drop for Audio {
 
 #[cfg(test)]
 mod tests {
+    use super::super::pod;
     use super::*;
 
     #[test]
@@ -834,11 +1142,146 @@ mod tests {
         shared.listeners.lock().unwrap().push(gone);
         drop(gone_channel);
         shared.apply(Event::Connected);
-        let mut published = Listing::default();
-        publish(&shared, &mut published);
+        publish(&shared);
         assert_eq!(shared.listeners.lock().unwrap().len(), 1, "the listener whose receiver is gone is forgotten");
         let got = received(kept_channel);
         assert_eq!(got.len(), 1);
         assert!(got[0].connected);
+    }
+
+    #[test]
+    fn a_route_param_gives_its_index_and_its_profile_device() {
+        let props = super::super::pod::build_object(
+            super::super::pod::OBJECT_PROPS,
+            2,
+            &[(super::super::pod::PROP_VOLUME, super::super::pod::build_float(0.75))],
+        );
+        let bytes = super::super::pod::build_route(5, 3, props, true);
+        assert_eq!(parse_route(&bytes), Some(RouteParam { index: 5, profile_device: 3 }));
+    }
+
+    #[test]
+    fn a_route_param_that_is_not_a_route_is_refused() {
+        let bytes = super::super::pod::build_int(5);
+        assert_eq!(parse_route(&bytes), None);
+    }
+
+    /// A model with node 32 (a sink on device 7, profile device 3) that has its Props at volume 1.0.
+    fn model_of_node(routed: bool) -> Model {
+        let mut model = Model::new();
+        model.apply(Event::Connected);
+        let props = [
+            ("media.class", "Audio/Sink"),
+            ("node.name", "speakers"),
+            ("device.id", "7"),
+            ("card.profile.device", "3"),
+        ];
+        model.apply(Event::Node { id: 32, props: props.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect() });
+        model.apply(Event::Props {
+            id: 32,
+            pod: pod::build_object(pod::OBJECT_PROPS, 2, &[(pod::PROP_VOLUME, pod::build_float(1.0))]),
+        });
+        if routed {
+            model.apply(Event::Route { device: 7, index: 5, profile_device: 3 });
+        }
+        model
+    }
+
+    /// The keys of the properties of an object POD.
+    fn keys_of(bytes: &[u8]) -> Vec<u32> {
+        let (value, _) = pod::split(bytes).expect("a POD");
+        pod::object(value).expect("an object").props.iter().map(|p| p.key).collect()
+    }
+
+    #[test]
+    fn a_volume_and_a_mute_of_one_node_go_in_one_props_object() {
+        let mut model = model_of_node(false);
+        model.want(Want::Volume { id: 32, volume: 0.5 });
+        model.want(Want::Mute { id: 32, muted: true });
+        let sends = plan(&model, &model.unsent(), |_| true);
+        assert_eq!(sends.len(), 1, "one send for both values");
+        assert_eq!(sends[0].wants.len(), 2);
+        match &sends[0].destination {
+            Destination::Node { id, pod } => {
+                assert_eq!(*id, 32);
+                assert_eq!(keys_of(pod), vec![pod::PROP_VOLUME, pod::PROP_MUTE]);
+            }
+            other => panic!("expected a node send, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_volume_is_sent_as_its_cube() {
+        let mut model = model_of_node(false);
+        model.want(Want::Volume { id: 32, volume: 0.5 });
+        let sends = plan(&model, &model.unsent(), |_| true);
+        let Destination::Node { pod, .. } = &sends[0].destination else { panic!("expected a node send") };
+        let (value, _) = pod::split(pod).expect("a POD");
+        let object = pod::object(value).expect("an object");
+        assert_eq!(pod::float(object.props[0].value), Some(0.125));
+    }
+
+    #[test]
+    fn a_volume_of_a_routed_node_goes_to_its_route_on_the_device() {
+        let mut model = model_of_node(true);
+        model.want(Want::Volume { id: 32, volume: 0.5 });
+        let sends = plan(&model, &model.unsent(), |device| device == 7);
+        assert_eq!(sends.len(), 1);
+        match &sends[0].destination {
+            Destination::Route { device, pod } => {
+                assert_eq!(*device, 7);
+                assert_eq!(parse_route(pod), Some(RouteParam { index: 5, profile_device: 3 }));
+            }
+            other => panic!("expected a route send, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_routed_node_whose_device_is_not_bound_is_set_on_the_node() {
+        let mut model = model_of_node(true);
+        model.want(Want::Volume { id: 32, volume: 0.5 });
+        let sends = plan(&model, &model.unsent(), |_| false);
+        assert!(matches!(sends[0].destination, Destination::Node { id: 32, .. }));
+    }
+
+    #[test]
+    fn a_node_without_a_route_is_set_on_the_node() {
+        let mut model = model_of_node(false);
+        model.want(Want::Mute { id: 32, muted: false });
+        let sends = plan(&model, &model.unsent(), |_| true);
+        assert!(matches!(sends[0].destination, Destination::Node { id: 32, .. }));
+    }
+
+    #[test]
+    fn a_default_is_a_configured_property_with_its_name_as_json() {
+        let model = model_of_node(false);
+        let sends = plan(
+            &model,
+            &[
+                Want::Default { input: false, name: "speakers".into() },
+                Want::Default { input: true, name: "mic".into() },
+            ],
+            |_| true,
+        );
+        let properties: Vec<(&str, String)> = sends
+            .iter()
+            .map(|send| match &send.destination {
+                Destination::Property { key, value } => (*key, value.clone()),
+                other => panic!("expected a property, got {other:?}"),
+            })
+            .collect();
+        assert_eq!(properties[0].0, "default.configured.audio.sink");
+        assert_eq!(properties[1].0, "default.configured.audio.source");
+        let json: serde_json::Value = serde_json::from_str(&properties[0].1).expect("JSON");
+        assert_eq!(json["name"], "speakers");
+    }
+
+    #[test]
+    fn a_set_on_an_audio_that_is_not_connected_is_refused() {
+        let audio = Audio::with_library("no-such-library-kachel").unwrap();
+        assert_eq!(audio.set_volume(32, 0.5), Err("PipeWire is not connected".to_string()));
+        assert_eq!(audio.set_muted(32, true), Err("PipeWire is not connected".to_string()));
+        assert_eq!(audio.set_default(32), Err("PipeWire is not connected".to_string()));
+        assert_eq!(audio.listing(), Listing::default(), "a refused set leaves nothing wanted");
     }
 }

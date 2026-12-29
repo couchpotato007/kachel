@@ -328,7 +328,11 @@ scrolls an element into view without the focus, also in a panel, and nodes at re
 libpipewire on a thread of its own, loaded at the first use; `--fake audio=FILE` with a script, `--real audio`, W0026; ADR 0113,
 "Built (#287)"; guide `audio`; goldens `inspect/audio`, `run/audio_fake_bad` and `run/audio_real_fake`; a private PipeWire with virtual
 devices for the tests, `scripts/private-pipewire.sh`: `kachel-ir/tests/audio_pipewire.rs` and three tests in `nested_niri.rs`).
-Next: #288.
+#288 built (`kachel/audio` sets volumes, mutes and the default devices; a set value is read back at once, fast sets are joined, and the balance is
+kept; the fake logs the actions). ADR 0113, "Built (#288)"; guide `audio`; golden `inspect/audio_actions`. Not testable here: the volume of a real
+sound card, which goes over its Route.
+
+Next: #289.
 
 ## M1 and M2 done
 M2 "First bar" (spec issue #16, tickets #17–#32) is done and merged into `main` (PR #33, integration branch `m2-first-bar`;

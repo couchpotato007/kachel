@@ -1,0 +1,20 @@
+# Each button is clicked by its id; the tree after it shows the label (the result, and the volume read right after) and the lists.
+# Louder: two steps in one handler, the second reads the volume that the first one set.
+click_louder: inspect --socket {socket} click surface=bar-HEADLESS-1 node=#louder
+tree_louder: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+click_loud: inspect --socket {socket} click surface=bar-HEADLESS-1 node=#loud
+tree_loud: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+click_mute: inspect --socket {socket} click surface=bar-HEADLESS-1 node=#mute
+tree_mute: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+click_choose: inspect --socket {socket} click surface=bar-HEADLESS-1 node=#choose
+tree_choose: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+click_stream_volume: inspect --socket {socket} click surface=bar-HEADLESS-1 node=#stream_volume
+tree_stream_volume: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+click_gone: inspect --socket {socket} click surface=bar-HEADLESS-1 node=#gone
+tree_gone: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+click_stream_default: inspect --socket {socket} click surface=bar-HEADLESS-1 node=#stream_default
+tree_stream_default: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+click_nan: inspect --socket {socket} click surface=bar-HEADLESS-1 node=#nan
+tree_nan: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+# The fake log: the six accepted actions in order; the refused ones (gone, a stream default, NaN) are not in it.
+log: inspect --socket {socket} --json fake.log service=audio
