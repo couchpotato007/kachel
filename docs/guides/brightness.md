@@ -95,3 +95,27 @@ an error. The kernel's directory can be replaced for tests with `KACHEL_BACKLIGH
 
 If the kernel's uevent socket cannot be opened, the warning W0027 is given once, and the values are read at the first use and after
 each set (`kachel explain W0027`).
+
+## The sample bar (`examples/bar`, #291)
+
+`kachel call brightness change N` moves the backlight of the first display by N percent (`+5`, `-5`), in
+`examples/bar/brightness.kl`. A step is at least one level of the display, so a display with 7 levels moves one level per call.
+The value is held between the floor, which is one level or 1 % (whichever is higher), and 100 %. A display below the floor
+goes up normally, and a step down leaves it. `0` changes nothing. The answer is the value after the call, in percent
+(`"75%"`); with no display the answer is an error. A call that moves nothing sends no set.
+
+The OSD of the bar (`audio.md`, ADR 0114) shows the brightness as its third kind: a sun, the track and the label ("40%"),
+for 1.5 s after the last change. It follows the value, not the key, so an event of the kernel shows it too. A change while the
+audio panel is open shows nothing. A set that logind refuses is one line of the program log
+(`brightness: logind refused: ...`), and the value stays.
+
+The niri keys call the bar; a held key repeats:
+
+```
+binds {
+    XF86MonBrightnessUp allow-when-locked=true { spawn "kachel" "call" "brightness" "change" "+5"; }
+    XF86MonBrightnessDown allow-when-locked=true { spawn "kachel" "call" "brightness" "change" "-5"; }
+}
+```
+
+The bar must run for the call to answer (`kachel call` needs the running shell, see `calls.md`).

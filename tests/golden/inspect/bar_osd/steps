@@ -76,6 +76,130 @@ open2_hidden: inspect --socket {socket} --json tree
 close2: inspect --socket {socket} click surface=bar-DP-1 node=#sound-button
 adv_closed2: inspect --socket {socket} clock.advance by=1600
 closed2: inspect --socket {socket} --json tree
+# Brightness (#291, ADR 0114): `brightness.json` is the backlight of this run, 40 % at the start. Its events and the calls
+# `kachel call brightness change N` show the OSD of their own kind, on the same panel when it shows, and never for no change.
+adv_b_quiet: inspect --socket {socket} clock.advance by=2000
+b_quiet: inspect --socket {socket} --json tree
+# The event of 21.5 s: the backlight is 70 %, and the OSD shows the brightness row, its label and its track.
+adv_b_event: inspect --socket {socket} clock.advance by=500
+b_event_all: inspect --socket {socket} --json tree
+b_event_panel: inspect --socket {socket} --json tree surface=panel-8
+adv_b_hold: inspect --socket {socket} clock.advance by=1300
+b_hold_panel: inspect --socket {socket} --json tree surface=panel-8
+adv_b_gone: inspect --socket {socket} clock.advance by=300
+b_gone: inspect --socket {socket} --json tree
+# A call of +5 at 23.2 s: 75 %, a new OSD (panel-9). The answer is the value after the call.
+b_up: call --socket {socket} --json brightness change +5
+adv_b_up: inspect --socket {socket} clock.advance by=100
+b_up_panel: inspect --socket {socket} --json tree surface=panel-9
+adv_b_mid: inspect --socket {socket} clock.advance by=1000
+# A call of -5 at 24.3 s, while it shows: 70 %, on the same panel (the timer is prolonged).
+b_down: call --socket {socket} --json brightness change -5
+adv_b_down: inspect --socket {socket} clock.advance by=100
+b_down_panel: inspect --socket {socket} --json tree surface=panel-9
+adv_b_down_gone: inspect --socket {socket} clock.advance by=1900
+b_down_gone: inspect --socket {socket} --json tree
+# Two calls in one go add up: 75 %, then 80 %, and one OSD shows the sum.
+b_two_1: call --socket {socket} --json brightness change +5
+b_two_2: call --socket {socket} --json brightness change +5
+adv_b_two: inspect --socket {socket} clock.advance by=100
+b_two_panel: inspect --socket {socket} --json tree surface=panel-10
+adv_b_two_gone: inspect --socket {socket} clock.advance by=1900
+b_two_gone: inspect --socket {socket} --json tree
+# The event of 28.5 s: 2 %. A call of -5 stops at the floor of 1 % (10 of 1000 levels), and the OSD shows 1 %.
+adv_b_low: inspect --socket {socket} clock.advance by=300
+b_low_event: inspect --socket {socket} --json tree surface=panel-11
+b_floor: call --socket {socket} --json brightness change -5
+adv_b_floor: inspect --socket {socket} clock.advance by=100
+b_floor_panel: inspect --socket {socket} --json tree surface=panel-11
+adv_b_floor_gone: inspect --socket {socket} clock.advance by=1600
+b_floor_gone: inspect --socket {socket} --json tree
+# At the floor a call of -5 moves nothing: its answer is 1 %, and no OSD comes (panel-12 would be the wrong surface).
+b_floor_none_call: call --socket {socket} --json brightness change -5
+adv_b_floor_none: inspect --socket {socket} clock.advance by=100
+b_floor_none: inspect --socket {socket} --json tree
+# The event of 30.5 s: 100 %, the track is full.
+adv_b_top: inspect --socket {socket} clock.advance by=200
+b_top_panel: inspect --socket {socket} --json tree surface=panel-12
+adv_b_top_gone: inspect --socket {socket} clock.advance by=1700
+b_top_gone: inspect --socket {socket} --json tree
+# At the limit a call of +5 moves nothing: no OSD (panel-13 would be the wrong surface).
+b_top_call: call --socket {socket} --json brightness change +5
+adv_b_top_none: inspect --socket {socket} clock.advance by=100
+b_top_none: inspect --socket {socket} --json tree
+# The audio panel is open (panel-13): a call of -5 gives 95 % and shows no OSD, and none comes when the panel closes.
+b_open: inspect --socket {socket} click surface=bar-DP-1 node=#sound-button
+adv_b_open: inspect --socket {socket} clock.advance by=300
+b_open_tree: inspect --socket {socket} --json tree surface=panel-13
+b_open_call: call --socket {socket} --json brightness change -5
+adv_b_open_change: inspect --socket {socket} clock.advance by=1200
+b_open_change: inspect --socket {socket} --json tree
+b_close: inspect --socket {socket} click surface=bar-DP-1 node=#sound-button
+adv_b_closed: inspect --socket {socket} clock.advance by=300
+b_closed: inspect --socket {socket} --json tree
+# After the panel closed, a call of -5 shows the OSD again: 90 % on panel-14.
+b_after_call: call --socket {socket} --json brightness change -5
+adv_b_after: inspect --socket {socket} clock.advance by=100
+b_after_panel: inspect --socket {socket} --json tree surface=panel-14
+# A volume change while the brightness OSD shows reuses its surface (panel-14), and so does a brightness change after it.
+adv_v_pre: inspect --socket {socket} clock.advance by=400
+v_call: call --socket {socket} --json audio raise
+adv_v: inspect --socket {socket} clock.advance by=100
+v_panel: inspect --socket {socket} --json tree surface=panel-14
+adv_v_mid: inspect --socket {socket} clock.advance by=500
+b_reuse_call: call --socket {socket} --json brightness change -5
+adv_b_reuse: inspect --socket {socket} clock.advance by=100
+b_reuse_panel: inspect --socket {socket} --json tree surface=panel-14
+adv_b_reuse_gone: inspect --socket {socket} clock.advance by=1700
+b_reuse_gone: inspect --socket {socket} --json tree
+# The event of 37.5 s: the first display has 7 levels and is at 1 of 7 (14 %). Its OSD is panel-15, gone 150 ms after its 1.5 s.
+adv_l7: inspect --socket {socket} clock.advance by=500
+l7_panel: inspect --socket {socket} --json tree surface=panel-15
+adv_l7_hide: inspect --socket {socket} clock.advance by=1700
+l7_hidden: inspect --socket {socket} --json tree
+# At the floor of one level a call of -5 moves nothing (its answer is 14 %, no OSD: panel-16 would be the wrong surface).
+l7_floor_call: call --socket {socket} --json brightness change -5
+adv_l7_floor: inspect --socket {socket} clock.advance by=100
+l7_floor_none: inspect --socket {socket} --json tree
+# A call of +5 moves one level, to 2 of 7 (29 %), and a call of -5 moves back to 1 of 7 (14 %), on panel-16.
+l7_up_call: call --socket {socket} --json brightness change +5
+adv_l7_up: inspect --socket {socket} clock.advance by=100
+l7_up_panel: inspect --socket {socket} --json tree surface=panel-16
+l7_down_call: call --socket {socket} --json brightness change -5
+adv_l7_down: inspect --socket {socket} clock.advance by=100
+l7_down_panel: inspect --socket {socket} --json tree surface=panel-16
+adv_l7_gone: inspect --socket {socket} clock.advance by=1700
+l7_gone: inspect --socket {socket} --json tree
+# A display with another name (41.5 s), no display (41.8 s) and the first one back (42.1 s) show no OSD (panel-17 would be wrong).
+adv_other: inspect --socket {socket} clock.advance by=300
+other_tree: inspect --socket {socket} --json tree
+adv_gone: inspect --socket {socket} clock.advance by=300
+gone_tree: inspect --socket {socket} --json tree
+adv_back: inspect --socket {socket} clock.advance by=300
+back_tree: inspect --socket {socket} --json tree
+# The event of 42.5 s: 0 %, below the floor. The track is empty and the OSD is panel-17.
+adv_b0: inspect --socket {socket} clock.advance by=400
+b0_panel: inspect --socket {socket} --json tree surface=panel-17
+adv_b0_gone: inspect --socket {socket} clock.advance by=1700
+b0_gone: inspect --socket {socket} --json tree
+# Below the floor a call of -5 leaves the value (its answer is 0 %, and no OSD: panel-18 would be wrong).
+b0_down: call --socket {socket} --json brightness change -5
+adv_b0_down: inspect --socket {socket} clock.advance by=100
+b0_down_none: inspect --socket {socket} --json tree
+# A call of +5 from below the floor goes up normally: 5 %, on panel-18.
+b0_up: call --socket {socket} --json brightness change +5
+adv_b0_up: inspect --socket {socket} clock.advance by=100
+b0_up_panel: inspect --socket {socket} --json tree surface=panel-18
+adv_b0_end: inspect --socket {socket} clock.advance by=1700
+b0_end: inspect --socket {socket} --json tree
+# From 47 s logind refuses: a call of +5 answers the value that stays (5 %), shows no OSD, and the reason is in the program log.
+adv_refuse: inspect --socket {socket} clock.advance by=1500
+b_refused: call --socket {socket} --json brightness change +5
+adv_refused: inspect --socket {socket} clock.advance by=100
+b_refused_none: inspect --socket {socket} --json tree
+b_refused_logs: inspect --socket {socket} --json logs
+# The fake log: the accepted sets in order. The calls that moved nothing, and the sets at the limit, are not in it.
+log: inspect --socket {socket} --json fake.log service=brightness
 # Nothing is shown at rest: the OSD is gone, and the shell is idle (no timer, no motion, no frame).
 rest_tree: inspect --socket {socket} --json tree
 rest_wait: inspect --socket {socket} --json wait

@@ -201,3 +201,24 @@ fn a_run_without_a_backlight_has_no_display_and_the_set_names_it() {
     assert_eq!(out, "start none\nanswer there is no display with the name \"intel_backlight\" none\n");
     bus.stop();
 }
+
+#[test]
+fn the_log_file_of_the_fake_has_the_accepted_set() {
+    let (dir, _) = setup("fake_log", None);
+    fs::write(dir.join("fake.json"), r#"{"displays": [{"name": "intel_backlight", "brightness": 400, "max": 1000}]}"#)
+        .expect("the fake is written");
+    let output = Command::new(env!("CARGO_BIN_EXE_kachel"))
+        .args(["run", "--headless", "--fake", "brightness=fake.json", "--fake-log", "sets.log", "main.kl"])
+        .env("DBUS_SYSTEM_BUS_ADDRESS", NO_BUS)
+        .env("DBUS_SESSION_BUS_ADDRESS", NO_BUS)
+        .env_remove("NIRI_SOCKET")
+        .env_remove("WAYLAND_DISPLAY")
+        .current_dir(&dir)
+        .output()
+        .expect("kachel runs");
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "start 0.4\nanswer ok 0.5\n");
+    assert_eq!(
+        fs::read_to_string(dir.join("sets.log")).expect("the log is there"),
+        "{\"Brightness\":{\"name\":\"intel_backlight\",\"level\":500}}\n"
+    );
+}
