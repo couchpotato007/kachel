@@ -30,6 +30,8 @@ pub fn main()
   calls.offer("audio", "mute", sound_call_mute)
   calls.offer("audio", "mute_microphone", sound_call_mute_microphone)
   calls.offer("audio", "set", sound_set)
+  -- The OSD follows the volume and the microphone, whoever changes them (#290, `osd.kl`).
+  osd_start()
   shell.window(Editor {})
   shell.window(Picker {})
   shell.each_output(fn(o)

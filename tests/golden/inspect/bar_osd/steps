@@ -1,0 +1,81 @@
+# The sample bar's OSD (#290, ADR 0114) on a fake PipeWire, with two outputs (DP-1, focused, and HDMI-A-1). The fake clock
+# moves only by `clock.advance`; the changes come from audio.json at their times (after_ms): the speakers at 1.0 s (50 %),
+# 3.35 s (60 %), 4.55 s (70 %), the microphone at 4.95 s (30 %, while the speakers' OSD shows), muted at 8.25 s, the speakers
+# at 10.3 s (130 %), the default output moves to HDMI at 12.05 s, PipeWire goes at 13.05 s and returns at 14.05 s, the HDMI
+# output changes at 15.55 s (while the audio panel is open) and 17.05 s, and at 19.05 s by less than 1 %.
+
+start: inspect --socket {socket} --json tree
+adv_quiet: inspect --socket {socket} clock.advance by=500
+quiet: inspect --socket {socket} --json tree
+# The first change, 1.0 s: the speakers' volume shows, on the focused output, with its label and its track.
+adv_vol1: inspect --socket {socket} clock.advance by=1000
+vol1_all: inspect --socket {socket} --json tree
+vol1_panel: inspect --socket {socket} --json tree surface=panel-1
+# 1.4 s after it, the OSD is still there; 1.5 s after it, and the fade, it is gone.
+adv_vol1_hold: inspect --socket {socket} clock.advance by=900
+vol1_hold_panel: inspect --socket {socket} --json tree surface=panel-1
+adv_vol1_gone: inspect --socket {socket} clock.advance by=400
+vol1_gone: inspect --socket {socket} --json tree
+adv_pre_vol2: inspect --socket {socket} clock.advance by=500
+pre_vol2: inspect --socket {socket} --json tree
+adv_vol2: inspect --socket {socket} clock.advance by=200
+vol2_panel: inspect --socket {socket} --json tree surface=panel-2
+# A second change within the time: the timer is prolonged, the OSD stays on the same surface.
+adv_pre_vol3: inspect --socket {socket} clock.advance by=1000
+pre_vol3_panel: inspect --socket {socket} --json tree surface=panel-2
+adv_vol3: inspect --socket {socket} clock.advance by=100
+# A microphone change while the speakers' OSD shows replaces its content and keeps its surface.
+adv_pre_mic: inspect --socket {socket} clock.advance by=300
+pre_mic_panel: inspect --socket {socket} --json tree surface=panel-2
+adv_mic_replace: inspect --socket {socket} clock.advance by=100
+mic_replace_all: inspect --socket {socket} --json tree
+mic_replace_panel: inspect --socket {socket} --json tree surface=panel-2
+adv_mic_hold: inspect --socket {socket} clock.advance by=1300
+mic_hold_panel: inspect --socket {socket} --json tree surface=panel-2
+adv_mic_gone: inspect --socket {socket} clock.advance by=300
+mic_gone: inspect --socket {socket} --json tree
+# The microphone muted: a crossed symbol, the label says "Muted", the track is dimmed.
+adv_pre_mute: inspect --socket {socket} clock.advance by=1500
+pre_mute: inspect --socket {socket} --json tree
+adv_mic_muted: inspect --socket {socket} clock.advance by=300
+mic_muted_all: inspect --socket {socket} --json tree
+mic_muted_panel: inspect --socket {socket} --json tree surface=panel-3
+adv_pre_volume: inspect --socket {socket} clock.advance by=1800
+pre_volume: inspect --socket {socket} --json tree
+# The speakers at 130 %: the label says "130%" and the track is full.
+adv_vol130: inspect --socket {socket} clock.advance by=300
+vol130_panel: inspect --socket {socket} --json tree surface=panel-4
+adv_vol130_hold: inspect --socket {socket} clock.advance by=1000
+vol130_hold_panel: inspect --socket {socket} --json tree surface=panel-4
+# The default output moves to HDMI, whose volume differs: no OSD (a new default device).
+adv_dev_change: inspect --socket {socket} clock.advance by=600
+dev_change: inspect --socket {socket} --json tree
+# PipeWire goes away (no OSD) and comes back (no OSD: the values were not known before).
+adv_pw_gone: inspect --socket {socket} clock.advance by=1000
+pw_gone: inspect --socket {socket} --json tree
+adv_pw_back: inspect --socket {socket} clock.advance by=1000
+pw_back: inspect --socket {socket} --json tree
+# The audio panel opens on the focused output: no OSD while it is open, and a change then shows none.
+open1: inspect --socket {socket} click surface=bar-DP-1 node=#sound-button
+adv_open1: inspect --socket {socket} clock.advance by=300
+open1_tree: inspect --socket {socket} --json tree
+adv_open_change: inspect --socket {socket} clock.advance by=1200
+open_change: inspect --socket {socket} --json tree
+close1: inspect --socket {socket} click surface=bar-DP-1 node=#sound-button
+adv_closed1: inspect --socket {socket} clock.advance by=300
+closed1: inspect --socket {socket} --json tree
+# After the panel closed, a change shows the OSD again.
+adv_vol30: inspect --socket {socket} clock.advance by=1200
+adv_vol30_settle: inspect --socket {socket} clock.advance by=200
+vol30_all: inspect --socket {socket} --json tree
+vol30_panel: inspect --socket {socket} --json tree surface=panel-6
+# Opening the panel hides a shown OSD for good: it does not come back when the panel closes.
+open2: inspect --socket {socket} click surface=bar-DP-1 node=#sound-button
+adv_open2: inspect --socket {socket} clock.advance by=200
+open2_hidden: inspect --socket {socket} --json tree
+close2: inspect --socket {socket} click surface=bar-DP-1 node=#sound-button
+adv_closed2: inspect --socket {socket} clock.advance by=1600
+closed2: inspect --socket {socket} --json tree
+# Nothing is shown at rest: the OSD is gone, and the shell is idle (no timer, no motion, no frame).
+rest_tree: inspect --socket {socket} --json tree
+rest_wait: inspect --socket {socket} --json wait

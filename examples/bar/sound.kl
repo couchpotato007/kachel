@@ -25,6 +25,8 @@ let sound_panel_w = 300
 let sound_label_w = 34
 -- What the panel shows of an error of the last action (empty when there is none). Emptied when the panel closes.
 state sound_problem: string = ""
+-- The output whose sound panel is open (None when none is): one panel at a time, and the OSD of `osd.kl` reads it (ADR 0114).
+state sound_open_on: Option[string] = None
 
 --- The volume in percent, rounded to the nearest whole number.
 fn sound_percent(v: float): int
@@ -298,8 +300,8 @@ end
 
 --- The sound of the bar: a button with a speaker and the volume of the default output, left of the bell. It is always there.
 --- A click opens the panel; a middle click mutes; a wheel steps the volume (`docs/guides/audio.md`).
-component Sound()
-  state open = false
+component Sound({output})
+  derived open = option.unwrap_or(option.map(sound_open_on, fn(o) o == output end), false)
   derived out = audio.output()
   derived live = audio.connected()
   derived has_out = option.is_some(out)
@@ -313,7 +315,7 @@ component Sound()
     id = "sound-button", padding_x = 6px, height = 22px, radius = 4px, justify = Center, align = Center,
     paint = [Fill(theme.colors.button)] ~ theme.glide,
     hover = { paint = [Fill(color.lighter(theme.colors.button, 0.12))] },
-    on_click = fn() open = not open end,
+    on_click = fn() sound_open_on = if open then None else Some(output) end end,
     on_middle_click = fn() sound_toggle_mute() end,
     on_wheel = fn(w) sound_wheel(w.dy) end,
     Row { gap = 6px, align = Center,
@@ -326,7 +328,7 @@ component Sound()
     },
     if open then
       SoundPanel { close = fn()
-        open = false
+        sound_open_on = None
         sound_problem = ""
       end }
     end,

@@ -161,3 +161,28 @@ reason of an error. A binding of niri calls them as the launcher is called:
 ```
 Mod+M { spawn "kachel" "call" "audio" "mute"; }
 ```
+
+## The OSD (`examples/bar/osd.kl`, #290)
+
+The sample bar shows an OSD when the volume of the default output or of the default microphone changes, whoever makes the
+change: `wpctl`, another mixer, a key, or the bar itself. It is a card at the bottom centre of the focused output: the
+symbol (a speaker or a microphone, crossed out when muted), a track with its fill, and the label ("50%", "130%" or "Muted").
+It goes 1.5 s after the last change, and a second change within that time prolongs it; a change of the other kind (the
+microphone while the volume shows) replaces the content on the same surface. The OSD takes no click and no focus: its panel
+is `click_through` (`surfaces.md`, ADR 0114).
+
+It shows nothing for a value that is there when the bar starts, for a new default device, for PipeWire that goes and comes
+back, for a change below 1 %, and for a change made while the audio panel is open; opening the panel hides a shown OSD. Nothing
+is kept while it is hidden: no surface and no timer.
+
+The volume keys of niri can call `wpctl` directly, which works without a shell, and the OSD follows the change. At the limit
+(a volume at 100 % with `-l 1.0`) a key changes nothing, so no OSD comes:
+
+```
+binds {
+    XF86AudioRaiseVolume allow-when-locked=true { spawn "wpctl" "set-volume" "-l" "1.0" "@DEFAULT_AUDIO_SINK@" "5%+"; }
+    XF86AudioLowerVolume allow-when-locked=true { spawn "wpctl" "set-volume" "@DEFAULT_AUDIO_SINK@" "5%-"; }
+    XF86AudioMute allow-when-locked=true { spawn "wpctl" "set-mute" "@DEFAULT_AUDIO_SINK@" "toggle"; }
+    XF86AudioMicMute allow-when-locked=true { spawn "wpctl" "set-mute" "@DEFAULT_AUDIO_SOURCE@" "toggle"; }
+}
+```
