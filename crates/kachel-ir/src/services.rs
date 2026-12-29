@@ -3,6 +3,7 @@
 //! the frame that runs (`Caller`) and the evaluator that runs the closures and thunks (`ServiceHost`), so the semantics live
 //! here once.
 
+use crate::audio::Setting;
 use crate::dbus::value::Value;
 use crate::dbus::{self, watch::Target, watch::Watched};
 use crate::event::{Action, DbusDraft, DbusHandler, Offer, ProcKind};
@@ -1030,6 +1031,36 @@ pub fn audio_op<H: ServiceHost>(
                 }
             };
             read_source(h, cell)
+        }
+        AudioOp::Set => {
+            // The actions of the package, as `apps.start`: the name of the public action decides the check (E0510).
+            let (name, setting) = match args[0].words()[0] as i64 {
+                0 => ("audio.set_volume", Setting::Volume),
+                1 => ("audio.set_muted", Setting::Mute),
+                _ => ("audio.set_default", Setting::Default),
+            };
+            if let Some(panic) = action_in_computation(caller, name, span) {
+                return Err(panic);
+            }
+            let id = args[1].words()[0] as i64;
+            let value = f64::from_bits(args[2].words()[0]);
+            let result = {
+                let mut sched = h.state().sched.borrow_mut();
+                sched.audio.ensure_started();
+                sched.audio.set(setting, id, value)
+            };
+            if result.is_ok() {
+                // A reading later in this handler gives the new value, so the cells are written now, as the thread's
+                // listings write them (no borrow of the scheduler is held while they are written).
+                let (latest, cells) = {
+                    let sched = h.state().sched.borrow();
+                    (sched.audio.latest(), sched.audio.cells().to_vec())
+                };
+                for cell in cells {
+                    h.state().signals.clone().write(cell, audio_value(&latest));
+                }
+            }
+            Ok(words::owned_str(&result.err().unwrap_or_default()))
         }
     }
 }

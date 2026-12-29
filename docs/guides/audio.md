@@ -1,9 +1,9 @@
 # Sound (`kachel/audio`)
 
 `kachel/audio` lists the outputs and the microphones of PipeWire, their defaults and volumes, and the streams of the
-applications (ADR 0113, #287). The reading is native and runs on a thread of its own; the list follows PipeWire while the
-shell runs. While PipeWire is away the lists are empty and `connected()` is `false`. This package only reads: setting a
-volume or a default comes with #288.
+applications (ADR 0113, #287), and sets their volumes, mutes and defaults (#288). The reading is native and runs on a thread
+of its own; the list follows PipeWire while the shell runs. While PipeWire is away the lists are empty and `connected()` is
+`false`.
 
 ## The devices
 
@@ -36,6 +36,76 @@ pub fn main()
   print("{len(playing)} playing")
 end
 ```
+
+## Setting
+
+`set_volume(id, volume)`, `set_muted(id, muted)` and `set_default(id)` change a device or a stream, and each answers `Ok(())` or
+an `Err` with the reason. They are actions: they are called in a handler, and in a binding they are E0510, as `apps.start`.
+The volume is the number `wpctl` shows (1.0 is 100 %). A volume above 1.5 is set to 1.5 and one below 0.0 to 0.0, without an
+error, so a step can be added to the volume that the program reads. A mute keeps the volume, and a volume keeps the mute.
+`set_default` takes an output or a microphone; a stream is an `Err`.
+
+A reading right after an action gives the new value, also later in the same handler, so two steps in one handler add up. The
+errors, in the order the checks come:
+
+- `PipeWire is not connected`
+- `there is no device or stream with the id 7`
+- `the volume is not a number` (for NaN)
+- `the stream 7 cannot be a default device`
+- `PipeWire has no default devices`, when PipeWire has no metadata to write the default to
+
+A wheel over an output changes the volume by 0.05 a step (a wheel up is `dy < 0px`), and a middle click mutes it:
+
+```kachel check
+import "kachel/audio"
+
+fn set(d: audio.Device, volume: float): string
+  match audio.set_volume(d.id, volume)
+    Ok(_) => ""
+    Err(reason) => reason
+  end
+end
+
+-- One step of the volume of the default output: up or down.
+fn step(up: bool): string
+  match audio.output()
+    Some(d) => if up then set(d, d.volume + 0.05) else set(d, d.volume - 0.05) end
+    None => "no output"
+  end
+end
+
+-- Mutes the default output, or unmutes it; the volume stays.
+fn toggle(): string
+  match audio.output()
+    Some(d) => match audio.set_muted(d.id, not d.muted) Ok(_) => "" Err(reason) => reason end
+    None => "no output"
+  end
+end
+
+component Volume()
+  state error = ""
+  Box {
+    id = "volume", width = 200px, height = 24px,
+    on_wheel = fn(w) error = step(w.dy < 0px) end,
+    on_middle_click = fn() error = toggle() end,
+    Text { text = "volume {error}" },
+  }
+end
+```
+
+PipeWire keeps what is set while it runs. WirePlumber remembers it: a volume through the route of the device, and the default. The
+program does not store either of them itself.
+
+`--fake-log FILE` (with `--fake audio=FILE`) writes each accepted action as one line, and the actions that are refused are not
+in it. A volume is the limited one:
+
+```
+{"AudioVolume":{"id":40,"volume":0.45}}
+{"AudioMute":{"id":40,"muted":true}}
+{"AudioDefault":{"id":41}}
+```
+
+The inspector reads the same lines with `fake.log service=audio`.
 
 ## Headless runs and tests
 
@@ -72,6 +142,3 @@ is E0010. A run that is not headless and has no fake connects to PipeWire by its
 its existence means "ready"; the tests of `kachel-cli` (`nested_niri`) run against it. A program that runs against it
 with `--real audio` shows the three devices, and a volume set with `wpctl` shows in the next reading.
 
-## What is not there
-
-Setting a volume, a mute or a default, and the `--fake-log` of the audio calls, come with #288.

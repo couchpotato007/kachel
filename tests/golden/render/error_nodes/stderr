@@ -1,23 +1,27 @@
 panic[E0502]: division by zero
-  at <closure> (main.kl:10:19)
-  at Boom (main.kl:10:3)
+  at <closure> (main.kl:11:19)
+  at Boom (main.kl:11:3)
 panic[E0508]: two items of a `for` in an element have the same key
-  at <closure> (main.kl:16:29)
-panic[E0510]: `time.after` is called in a binding or derived value, computed at 29:3
-  at sneaky (main.kl:24:3)
-  at <closure> (main.kl:29:17)
-  at Timed (main.kl:29:3)
-panic[E0510]: `shell.activation_token` is called in a binding or derived value, computed at 67:3
+  at <closure> (main.kl:17:29)
+panic[E0510]: `time.after` is called in a binding or derived value, computed at 30:3
+  at sneaky (main.kl:25:3)
+  at <closure> (main.kl:30:17)
+  at Timed (main.kl:30:3)
+panic[E0510]: `shell.activation_token` is called in a binding or derived value, computed at 70:3
   at kachel/shell.activation_token (kachel/shell/shell.kl:62:3)
-  at asks (main.kl:62:3)
-  at <closure> (main.kl:67:17)
-  at Asks (main.kl:67:3)
-panic[E0510]: `apps.start` is called in a binding or derived value, computed at 72:3
+  at asks (main.kl:65:3)
+  at <closure> (main.kl:70:17)
+  at Asks (main.kl:70:3)
+panic[E0510]: `apps.start` is called in a binding or derived value, computed at 80:3
   at kachel/apps.start_plan (kachel/apps/apps.kl:51:29)
-  at <closure> (main.kl:72:23)
-  at Starts (main.kl:72:3)
-panic[E0510]: state `n` is written in a binding or derived value, computed at 36:3
-  at <lambda> (main.kl:35:19)
-  at <closure> (main.kl:36:15)
-  at Writes (main.kl:36:3)
+  at <closure> (main.kl:80:23)
+  at Starts (main.kl:80:3)
+panic[E0510]: `audio.set_volume` is called in a binding or derived value, computed at 75:3
+  at kachel/audio.set_volume (kachel/audio/audio.kl:63:14)
+  at <closure> (main.kl:75:23)
+  at Sets (main.kl:75:3)
+panic[E0510]: state `n` is written in a binding or derived value, computed at 37:3
+  at <lambda> (main.kl:36:19)
+  at <closure> (main.kl:37:15)
   at Writes (main.kl:37:3)
+  at Writes (main.kl:38:3)

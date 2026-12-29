@@ -1,8 +1,9 @@
 -- Errors inside components: a runtime panic in a component becomes an Error node in its place, and the siblings still lay
--- out. Each section is one placed child of the root. Six kinds of panic: a division by zero, a duplicate key of a `for`,
--- `time.after` called in a binding, a state written in a binding, `shell.activation_token` and `apps.start` in a binding.
+-- out. Each section is one placed child of the root. Seven kinds of panic: a division by zero, a duplicate key of a `for`,
+-- `time.after` in a binding, a state written in one, `shell.activation_token`, `apps.start`, `audio.set_volume` in a binding.
 import "kachel/shell"
 import "kachel/apps"
+import "kachel/audio"
 import "std/time"
 
 -- A division by zero in a Text: the Text becomes an Error node, and the Texts beside it are drawn.
@@ -49,6 +50,8 @@ pub component Main()
     Row { id = "timed", place = TopLeft, x = 200px, y = 100px, Timed {} },
     Row { id = "asks", place = TopLeft, x = 200px, y = 170px, Asks {} },
     Row { id = "starts", place = TopLeft, x = 200px, y = 130px, Starts {} },
+    -- Below the picture (the canvas is 200 px high): its panic is checked, and the picture stays as it was.
+    Row { id = "sets", place = TopLeft, x = 0px, y = 300px, Sets {} },
     Row { id = "writes", place = TopLeft, x = 0px, y = 150px, gap = 8px,
       Text { text = "before" },
       Writes {},
@@ -65,6 +68,11 @@ end
 
 component Asks()
   Text { text = asks() }
+end
+
+-- `audio.set_volume` called in a binding (#288): a panic, and not a quiet `Err`, before PipeWire is asked.
+component Sets()
+  Text { text = match audio.set_volume(40, 0.5) Ok(_) => "ok" Err(reason) => reason end }
 end
 
 -- `apps.start` called in a binding, with an id that is not listed: a panic, and not a quiet `Err`.

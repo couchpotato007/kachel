@@ -98,7 +98,8 @@ fn a_list_of_the_programs_leaves_no_object_alive_on_either_backend() {
 }
 
 /// The same check for `kachel/audio` (#287, ADR 0113): the listing is built from tuples, arrays and records, and a scripted
-/// event changes it while the program runs, so each run must free what the first reading and the event leave behind.
+/// event changes it while the program runs, so each run must free what the first reading and the event leave behind. The
+/// program also sets a volume and a mute (#288), whose listing and result values must be freed too.
 /// The run is headless with the fakes, and its fake clock ends the run at 300 ms.
 #[test]
 fn a_listing_of_the_audio_that_changes_leaves_no_object_alive_on_either_backend() {
@@ -113,7 +114,7 @@ fn a_listing_of_the_audio_that_changes_leaves_no_object_alive_on_either_backend(
     .expect("the fake audio file can be written");
     fs::write(dir.join("clock.json"), r#"{"start": "2026-12-19T10:00:00Z", "until": "2026-12-19T10:00:00.300Z"}"#)
         .expect("the fake clock can be written");
-    let program = "import \"kachel/audio\"\nimport \"std/time\"\nimport \"std/array\"\n\nfn names(xs: [audio.Device]): string\n  array.fold(xs, \"\", fn(acc, d) if acc == \"\" then d.title else \"{acc},{d.title}\" end end)\nend\n\npub fn main()\n  print(names(audio.outputs()))\n  time.after(150ms, fn()\n    print(names(audio.outputs()))\n    print(len(audio.streams()))\n  end)\nend\n";
+    let program = "import \"kachel/audio\"\nimport \"std/time\"\nimport \"std/array\"\n\nfn names(xs: [audio.Device]): string\n  array.fold(xs, \"\", fn(acc, d) if acc == \"\" then d.title else \"{acc},{d.title}\" end end)\nend\n\nfn result(r: Result[(), string]): string\n  match r\n    Ok(_) => \"ok\"\n    Err(reason) => reason\n  end\nend\n\npub fn main()\n  print(names(audio.outputs()))\n  time.after(150ms, fn()\n    print(names(audio.outputs()))\n    print(len(audio.streams()))\n    print(result(audio.set_volume(40, 0.5)))\n    print(result(audio.set_muted(40, true)))\n  end)\nend\n";
     fs::write(dir.join("main.kl"), program).expect("the program can be written");
 
     for backend in ["--backend=interp", "--backend=jit"] {
@@ -132,6 +133,6 @@ fn a_listing_of_the_audio_that_changes_leaves_no_object_alive_on_either_backend(
             "{backend}: kachel failed: {stderr} {}",
             String::from_utf8_lossy(&output.stdout)
         );
-        assert_eq!(String::from_utf8_lossy(&output.stdout), "Speakers,hdmi\nSpeakers\n0\n", "{backend}");
+        assert_eq!(String::from_utf8_lossy(&output.stdout), "Speakers,hdmi\nSpeakers\n0\nok\nok\n", "{backend}");
     }
 }

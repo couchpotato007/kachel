@@ -5,6 +5,8 @@
 //!
 //! While `connected` is false the program sees an empty listing; the lists come back with it.
 
+use std::path::PathBuf;
+
 use serde::Deserialize;
 
 use super::model::{Device, Listing, Stream};
@@ -142,6 +144,8 @@ pub struct FakeAudio {
     pub events: Vec<FakeEvent>,
     /// The accepted actions, one JSON line each (`--fake-log`): `{"AudioVolume":{...}}`, `{"AudioMute":{...}}`, `{"AudioDefault":{...}}`.
     pub log: Vec<String>,
+    /// The file of `--fake-log`: each accepted action is appended to it as well (`log` keeps the lines too).
+    pub log_file: Option<PathBuf>,
 }
 
 impl FakeAudio {
@@ -153,6 +157,7 @@ impl FakeAudio {
             streams: file.streams,
             events: file.events,
             log: Vec::new(),
+            log_file: None,
         }
     }
 
@@ -182,7 +187,7 @@ impl FakeAudio {
         } else if let Some(stream) = self.streams.iter_mut().find(|s| s.id == id) {
             stream.volume = volume;
         }
-        self.log.push(serde_json::json!({"AudioVolume": {"id": id, "volume": volume}}).to_string());
+        self.record(serde_json::json!({"AudioVolume": {"id": id, "volume": volume}}));
         Ok(())
     }
 
@@ -194,7 +199,7 @@ impl FakeAudio {
         } else if let Some(stream) = self.streams.iter_mut().find(|s| s.id == id) {
             stream.muted = muted;
         }
-        self.log.push(serde_json::json!({"AudioMute": {"id": id, "muted": muted}}).to_string());
+        self.record(serde_json::json!({"AudioMute": {"id": id, "muted": muted}}));
         Ok(())
     }
 
@@ -208,8 +213,17 @@ impl FakeAudio {
         for device in self.devices.iter_mut().filter(|d| d.input == input) {
             device.default = device.id == id;
         }
-        self.log.push(serde_json::json!({"AudioDefault": {"id": id}}).to_string());
+        self.record(serde_json::json!({"AudioDefault": {"id": id}}));
         Ok(())
+    }
+
+    /// Logs an accepted action: one line in `log`, and appended to the log file when there is one.
+    fn record(&mut self, line: serde_json::Value) {
+        let line = line.to_string();
+        if let Some(path) = &self.log_file {
+            crate::fs::append_log(path, &line);
+        }
+        self.log.push(line);
     }
 
     /// The connection and the id, in this order: the errors of an action on a missing device or stream.
@@ -468,6 +482,27 @@ mod tests {
             "the connection is checked first"
         );
         assert!(fake.log.is_empty());
+    }
+
+    #[test]
+    fn an_accepted_action_goes_to_the_log_file_and_a_refused_one_does_not() {
+        let path = std::env::temp_dir().join(format!("kachel-audio-log-test-{}.log", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let mut fake = fake_with_devices();
+        fake.log_file = Some(path.clone());
+        assert_eq!(fake.set_volume(40, 2.0), Ok(()));
+        assert_eq!(fake.set_muted(40, true), Ok(()));
+        assert_eq!(fake.set_default(41), Ok(()));
+        assert!(fake.set_volume(7, 0.5).is_err());
+        let expected = [
+            r#"{"AudioVolume":{"id":40,"volume":1.5}}"#,
+            r#"{"AudioMute":{"id":40,"muted":true}}"#,
+            r#"{"AudioDefault":{"id":41}}"#,
+        ];
+        assert_eq!(fake.log, expected);
+        let written = std::fs::read_to_string(&path).expect("the log file is written");
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(written, format!("{}\n{}\n{}\n", expected[0], expected[1], expected[2]));
     }
 
     #[test]

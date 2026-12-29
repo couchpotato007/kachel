@@ -1344,6 +1344,61 @@ fn scripted_audio_events_go_on_across_a_reload(backend: &str) {
         .wait_for(|| shell.texts() == vec!["Speakers".to_string()], "the event that was waiting at the reload arrived");
 }
 
+/// A bar of `kachel/audio` sets (#288): a click sets the volume of the output 40 to 0.45, and the text shows the volume of the
+/// default output as it is read.
+const AUDIO_SET_BAR: &str = r#"import "kachel/shell"
+import "kachel/audio"
+
+component Bar()
+  state last = "-"
+  Column {
+    Box {
+      id = "up", width = 300px, height = 30px,
+      on_click = fn()
+        last = match audio.set_volume(40, 0.45) Ok(_) => "ok" Err(reason) => reason end
+      end,
+      Text { id = "up_label", text = "up {last}" },
+    },
+    Text { text = volume_text() },
+  }
+end
+
+fn volume_text(): string
+  match audio.output()
+    Some(d) => "vol {d.volume}"
+    None => "none"
+  end
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 60px}, Bar {})
+end
+"#;
+
+/// A volume that a click sets (#288) goes on across a reload: the new generation reads it, and the fake log keeps the set.
+fn a_volume_set_by_a_click_and_the_audio_log_go_on_across_a_reload(backend: &str) {
+    let dir = scratch("audio_set_across", backend);
+    fs::write(dir.join("audio.json"), AUDIO_FAKE).expect("the fake audio file is written");
+    let shell =
+        Shell::start_with(&dir, AUDIO_SET_BAR, backend, &["--fake", "audio=audio.json", "--fake-log", "audio.log"]);
+    assert_eq!(shell.texts(), vec!["up -".to_string(), "vol 1.0".to_string()], "the speakers start at 1.0");
+
+    click_id(&shell, "bar-HEADLESS-1", "up");
+    shell.wait_for(|| shell.texts()[1] == "vol 0.45", "the click sets the volume, and the reading after it shows 0.45");
+    assert_eq!(shell.texts()[0], "up ok", "{backend}: the set is answered ok");
+
+    shell.reload_after(&format!("{AUDIO_SET_BAR}-- an edit\n"));
+    assert_eq!(shell.status()["generation"], 2, "the reload ran");
+    assert_eq!(shell.texts()[1], "vol 0.45", "{backend}: the new generation keeps the volume");
+
+    let log = shell.call("fake.log", json!({"service": "audio"}));
+    assert_eq!(
+        log,
+        json!([{"AudioVolume": {"id": 40, "volume": 0.45}}]),
+        "{backend}: the set is in the fake log: {log}"
+    );
+}
+
 /// A program of `--fake fs=DIR` (ADR 0093): each generation prints what it reads first, then writes `one` to a note.
 const FS_NOTE: &str = r#"import "kachel/shell"
 import "std/fs"
@@ -2230,6 +2285,7 @@ on_both_backends!(
     a_reload_of_one_file_of_the_example_bar_is_fast,
     scripted_niri_events_and_the_fake_log_go_on_across_a_reload,
     scripted_audio_events_go_on_across_a_reload,
+    a_volume_set_by_a_click_and_the_audio_log_go_on_across_a_reload,
     a_write_before_a_reload_is_read_after_it,
     a_save_between_the_compile_and_the_watch_is_reloaded,
     a_reload_compiles_only_what_the_edit_changes,

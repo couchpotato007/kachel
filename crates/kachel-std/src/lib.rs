@@ -195,12 +195,16 @@ pub enum AppsOp {
     Report,
 }
 
-/// The operations of `kachel/audio` (ADR 0113, #287). `Listing` is a source: the listing of the devices and streams, empty and
-/// not connected while PipeWire is away.
+/// The operations of `kachel/audio` (ADR 0113, #287, #288). `Listing` is a source: the listing of the devices and streams, empty and
+/// not connected while PipeWire is away. `Set` is an action of the package's setters: it is a function that returns the error
+/// text, or `""` when the set was sent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum AudioOp {
     /// `listing_raw(): (bool, [...], [...])`: whether PipeWire answers, the devices and the streams, one tuple each.
     Listing,
+    /// `set_raw(what, id, value): string`: what to set (0 a volume, 1 a mute with 1.0 or 0.0, 2 the default with 0.0), the id
+    /// and the value; the result is `""` or the error.
+    Set,
 }
 
 /// The operations of `std/fs` (ADR 0093). The Kachel functions of the package give them their public types.
@@ -638,6 +642,14 @@ pub const INTRINSICS: &[Intrinsic] = &[
         native: Native::Audio(AudioOp::Listing),
         public: false,
         doc: "The source of `connected`, `outputs`, `microphones`, `output`, `microphone` and `streams`: whether PipeWire answers, the devices (id, name, title, input flag, volume, muted, default) by title then id, and the streams (id, app, title, binary, icon, volume, muted, recording, listens) by id. Empty and false while PipeWire is away.",
+    },
+    Intrinsic {
+        package: "kachel/audio",
+        name: "set_raw",
+        signature: "fn(int, int, float) -> string",
+        native: Native::Audio(AudioOp::Set),
+        public: false,
+        doc: "Sends one set to PipeWire: `what` 0 a volume, 1 a mute (`value` 1.0 or 0.0), 2 the default (`value` 0.0); `id` is the device or stream. The result is `\"\"` or the error text; the package checks the action context.",
     },
     Intrinsic {
         package: "kachel/apps",

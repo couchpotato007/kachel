@@ -12,6 +12,17 @@ use super::fake::{FakeAudio, FakeEvent};
 use super::{Audio, Listing};
 use crate::signal::NodeId;
 
+/// What a set changes (`set_raw`): a volume, a mute, or the default of the kind of the id.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Setting {
+    Volume,
+    Mute,
+    Default,
+}
+
+/// The error of a set while PipeWire is away (or no backend answers).
+const NOT_CONNECTED: &str = "PipeWire is not connected";
+
 /// How long a headless run waits for the first connection before it shows the listing as it is (the wait is for a
 /// deterministic first frame). A missing library ends the wait at once, with its warning; a PipeWire that does not
 /// answer uses the whole time.
@@ -90,6 +101,42 @@ impl Service {
         Some(fake.listing())
     }
 
+    /// Sends one set to the backend, and returns its error. The checks come in the order of the backends: the connection,
+    /// then the id (an id outside u32 is no device or stream), then the value. A mute is muted for a `value` other than 0.0.
+    pub fn set(&mut self, setting: Setting, id: i64, value: f64) -> Result<(), String> {
+        let id = match u32::try_from(id) {
+            Ok(id) => id,
+            Err(_) => {
+                return Err(if self.latest().connected {
+                    format!("there is no device or stream with the id {id}")
+                } else {
+                    NOT_CONNECTED.to_string()
+                });
+            }
+        };
+        match &mut self.backend {
+            Backend::None => Err(NOT_CONNECTED.to_string()),
+            Backend::Real(audio) => match setting {
+                Setting::Volume => audio.set_volume(id, value),
+                Setting::Mute => audio.set_muted(id, value != 0.0),
+                Setting::Default => audio.set_default(id),
+            },
+            Backend::Fake(fake) => match setting {
+                Setting::Volume => fake.set_volume(id, value),
+                Setting::Mute => fake.set_muted(id, value != 0.0),
+                Setting::Default => fake.set_default(id),
+            },
+        }
+    }
+
+    /// The lines of the fake's log (`fake.log service=audio`), or None when no fake answers.
+    pub fn fake_log(&self) -> Option<Vec<String>> {
+        match &self.backend {
+            Backend::Fake(fake) => Some(fake.log.clone()),
+            _ => None,
+        }
+    }
+
     /// Remembers a source cell that shows the list: a new list is written to it.
     pub fn subscribe(&mut self, cell: NodeId) {
         if !self.cells.contains(&cell) {
@@ -114,5 +161,81 @@ impl Service {
             Backend::Real(audio) => Backend::Real(audio.clone()),
             Backend::Fake(fake) => Backend::Fake(FakeAudio { events: waiting, ..fake.clone() }),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::audio::fake::parse_fake_audio;
+
+    fn fake(text: &str) -> Service {
+        let (sender, _) = calloop::channel::channel::<Listing>();
+        let mut service = Service::new(sender, true);
+        let file = parse_fake_audio(text).expect("a valid file");
+        service.set_backend(Backend::Fake(FakeAudio::new(file)));
+        service
+    }
+
+    const SCRIPT: &str = r#"{"connected": true,
+        "devices": [{"id": 40, "name": "speakers", "volume": 0.8}, {"id": 41, "name": "mic", "input": true}],
+        "streams": [{"id": 70, "app": "Firefox"}]}"#;
+
+    #[test]
+    fn no_backend_is_not_connected_for_any_id() {
+        let (sender, _) = calloop::channel::channel::<Listing>();
+        let mut service = Service::new(sender, true);
+        assert_eq!(service.set(Setting::Volume, 40, 0.5), Err(NOT_CONNECTED.to_string()));
+        assert_eq!(service.set(Setting::Volume, 1 << 40, 0.5), Err(NOT_CONNECTED.to_string()));
+    }
+
+    #[test]
+    fn a_volume_is_set_and_the_listing_shows_it() {
+        let mut service = fake(SCRIPT);
+        assert_eq!(service.set(Setting::Volume, 40, 0.45), Ok(()));
+        assert_eq!(service.latest().devices.iter().find(|d| d.id == 40).map(|d| d.volume), Some(0.45));
+    }
+
+    #[test]
+    fn a_mute_keeps_the_volume() {
+        let mut service = fake(SCRIPT);
+        assert_eq!(service.set(Setting::Mute, 40, 1.0), Ok(()));
+        let device = service.latest().devices.into_iter().find(|d| d.id == 40).expect("the output");
+        assert_eq!((device.muted, device.volume), (true, 0.8));
+        assert_eq!(service.set(Setting::Mute, 40, 0.0), Ok(()));
+    }
+
+    #[test]
+    fn a_default_is_set_for_a_device_and_refused_for_a_stream() {
+        let mut service = fake(SCRIPT);
+        assert_eq!(service.set(Setting::Default, 41, 0.0), Ok(()));
+        assert_eq!(service.set(Setting::Default, 70, 0.0), Err("the stream 70 cannot be a default device".to_string()));
+    }
+
+    #[test]
+    fn a_missing_id_is_refused_and_an_id_outside_u32_too() {
+        let mut service = fake(SCRIPT);
+        assert_eq!(service.set(Setting::Volume, 7, 0.5), Err("there is no device or stream with the id 7".to_string()));
+        assert_eq!(
+            service.set(Setting::Volume, 1 << 40, 0.5),
+            Err(format!("there is no device or stream with the id {}", 1i64 << 40))
+        );
+        assert_eq!(
+            service.set(Setting::Volume, -1, 0.5),
+            Err("there is no device or stream with the id -1".to_string())
+        );
+    }
+
+    #[test]
+    fn the_connection_is_checked_before_the_id() {
+        let mut service = fake(r#"{"connected": false, "devices": [{"id": 40, "name": "speakers"}]}"#);
+        assert_eq!(service.set(Setting::Volume, 7, 0.5), Err(NOT_CONNECTED.to_string()));
+        assert_eq!(service.set(Setting::Volume, 1 << 40, 0.5), Err(NOT_CONNECTED.to_string()));
+    }
+
+    #[test]
+    fn a_nan_volume_is_refused() {
+        let mut service = fake(SCRIPT);
+        assert_eq!(service.set(Setting::Volume, 40, f64::NAN), Err("the volume is not a number".to_string()));
     }
 }
