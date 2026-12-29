@@ -4,6 +4,7 @@ import "kachel/shell"
 import "kachel/media"
 import "kachel/tray"
 import "monitors"
+import "power"
 import "std/array"
 import "wallpaper"
 
@@ -13,6 +14,7 @@ pub fn main()
   notifications.start(notifications.defaults())
   tray.start()
   media.start()
+  power.start()
   -- A toast is held while the pointer is on it. The focus moving to another output, or a toast leaving the five, takes it
   -- away without a leave, so the hold is given back here (#269).
   shell.on_change(fn() focused end, fn(o) release_held() end)
@@ -34,6 +36,12 @@ pub fn main()
   calls.offer("audio", "set", sound_set)
   -- `kachel call brightness change +5|-5` steps the backlight by 5 % (#291, `brightness.kl`).
   calls.offer("brightness", "change", brightness_change)
+  -- `kachel call power profile NAME|suspend|restart|power_off|log_out` acts on the power (#299, `battery.kl`).
+  calls.offer("power", "profile", power_profile)
+  calls.offer("power", "suspend", power_suspend)
+  calls.offer("power", "restart", power_restart)
+  calls.offer("power", "power_off", power_off)
+  calls.offer("power", "log_out", power_log_out)
   -- The OSD follows the volume and the microphone, whoever changes them (#290, `osd.kl`).
   osd_start()
   shell.window(Editor {})

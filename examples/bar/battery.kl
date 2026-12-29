@@ -1,0 +1,90 @@
+import "power"
+import "std/color"
+import "std/math"
+import "std/option"
+import "theme"
+
+-- The battery of the sample bar (#299, `power/power.kl`): a symbol with the charge, the percentage and, when UPower knows it,
+-- the time left. It is in the row only while there is a battery. At or below `power.low` while discharging the symbol is
+-- urgent. A click has no action yet: the control center comes with its own ticket.
+
+-- The battery symbol is 20 x 14 px: a body of 18 x 10 px with an outline of 1 px, and the terminal at its right end. The edges are
+-- on whole pixels, so they are sharp.
+let battery_width_px = 20
+let battery_height_px = 14
+
+--- The battery symbol: an outline, the charge filled from the left, and a bolt while the battery charges. `fill` is 0.0 to 1.0,
+--- `bolt` above 0.5 shows the bolt, with a gap around it so that it is seen on any charge. Distance fields as the speaker of
+--- `sound.kl` (ADR 0089).
+fn battery_shape(input, p: {color: Vec4, fill: float, bolt: float}): Vec4
+  let q = input.pos - input.size / 2.0
+  let outer = max(math.fabs(q.x + 1.0) - 9.0, math.fabs(q.y) - 5.0)
+  let inner = max(math.fabs(q.x + 1.0) - 8.0, math.fabs(q.y) - 4.0)
+  let case = min(max(outer, -inner), max(math.fabs(q.x - 9.0) - 1.0, math.fabs(q.y) - 2.0))
+  let right = -8.0 + 14.0 * math.clamp(p.fill, 0.0, 1.0)
+  let charge = max(max(-8.0 - q.x, q.x - right), math.fabs(q.y) - 3.0)
+  let side = if q.y > 0.0 then 0.9 else -0.9 end
+  let slant = max(math.fabs(q.x + 1.0 + q.y * 0.5 - side) - 1.2, math.fabs(q.y) - 4.0)
+  let bolt = if p.bolt > 0.5 then slant else 1000.0 end
+  let d = min(min(case, max(charge, 1.5 - bolt)), bolt)
+  p.color * math.clamp(0.5 - d, 0.0, 1.0)
+end
+
+--- The time left as the bar shows it: hours and minutes, "2:05".
+fn battery_left(b: power.Battery): string
+  option.unwrap_or(option.map(b.left, fn(d) power.hm(d) end), "")
+end
+
+component Battery({})
+  derived b = power.battery()
+  derived shown_pct = option.unwrap_or(option.map(b, fn(x) x.percent end), 0)
+  derived fill = option.unwrap_or(option.map(b, fn(x) float(x.percent) / 100.0 end), 0.0)
+  derived charging = option.unwrap_or(option.map(b, fn(x) power.is_charging(x) end), false)
+  derived urgent = option.unwrap_or(option.map(b, fn(x) power.is_low(x) end), false)
+  derived left = option.unwrap_or(option.map(b, battery_left), "")
+  Row {
+    id = "battery", gap = 6px, align = Center,
+    Box {
+      id = "battery-symbol", width = pix(battery_width_px), height = pix(battery_height_px),
+      paint = [Shader(battery_shape, {color = if urgent then theme.colors.urgent else theme.colors.text end,
+        fill = fill, bolt = if charging then 1.0 else 0.0 end})] ~ theme.glide,
+    },
+    Text { id = "battery-label", text = "{shown_pct}%", size = 12px, min_width = pix(34),
+      color = theme.colors.text ~ theme.glide },
+    if left != "" then
+      Text { id = "battery-left", text = left, size = 12px, color = theme.colors.quiet ~ theme.glide }
+    end,
+  }
+end
+
+--- `kachel call power profile NAME`: sets the power profile. The answer does not wait for the service: a refusal, or no
+--- service at all, is one line in the program log.
+fn power_profile(name: string): Result[string, string]
+  power.set_profile(name, power_answered)
+  Ok(name)
+end
+
+--- The answer of a power action: a refusal is one line of the program log.
+fn power_answered(r: Result[(), string])
+  match r
+    Ok(_) => ()
+    Err(reason) => print("power: {reason}")
+  end
+end
+
+--- `kachel call power suspend|restart|power_off|log_out`: the action of logind, or the end of the session.
+fn power_suspend()
+  power.suspend(power_answered)
+end
+
+fn power_restart()
+  power.restart(power_answered)
+end
+
+fn power_off()
+  power.power_off(power_answered)
+end
+
+fn power_log_out()
+  power.log_out(power_answered)
+end

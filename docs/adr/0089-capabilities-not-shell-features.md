@@ -56,3 +56,17 @@ Points 2 to 4 stay as they are.
   file that cannot be used gives the default theme or no picture, with a note on stdout.
 - Cases: `inspect/bar_remembered`, `_gone` and `_broken`; the Rust tests `the_remembered_choice_survives_a_restart` and
   `the_remembered_files_that_cannot_be_used_are_named`, and `a_running_shell_prints_its_lines_at_once` (#230).
+
+## Built (#299)
+- The package `examples/bar/power` reads UPower and the power profiles over `kachel/dbus` and acts through logind; `battery.kl` shows
+  the battery. Nothing was added to Kachel. Cases: `inspect/bar_power`, `test/bar_power`, the Rust tests in
+  `crates/kachel-cli/tests/power.rs`; the guide is `docs/guides/power.md`.
+- What the example had to work around:
+  - Reading a property does not start its service, so `power.start` sends each service a `Ping`, which does.
+  - `kachel/niri` has no action to end the session: `log_out` runs `niri msg action quit` with `std/proc`. There is no fake for processes, so
+    this is tested with a stand-in `niri` on `PATH`.
+  - A program has no function to show a notification of its own: the warning is a `Notify` call that the shell answers itself. The fake
+    D-Bus does not deliver such a call.
+  - The fake D-Bus applies each `set` of a property as a change of its own, where a service announces several at once. Its file has the
+    property that decides (the state of the battery) last.
+- Decided by Claude, for review: the warnings come at 20 % and 10 %, and the calls `kachel call power ...` act without a question.

@@ -81,3 +81,5 @@ name_tree: inspect --socket {socket} --json tree surface=window-1
 win_close: inspect --socket {socket} --json window surface=window-1 action=close
 win_gone: settle
 win_gone_tree: inspect --socket {socket} --json tree
+# No battery on this machine (the fake has no UPower): the bar has no battery, so no battery symbol is in its tree.
+bat_tree: inspect --socket {socket} --json tree surface=bar-DP-1

@@ -1,0 +1,36 @@
+# The sample bar's power (#299) on a fake bus: UPower has a battery at 84 % discharging with 2:05 left, the profiles service
+# is up, and logind answers. The clock moves only by `clock.advance`; the fake's events run at their `after_ms`.
+t0: inspect --socket {socket} --json tree surface=bar-DP-1
+start: inspect --socket {socket} clock.advance by=1100
+t1: inspect --socket {socket} --json tree surface=bar-DP-1
+a2: inspect --socket {socket} clock.advance by=1000
+t2: inspect --socket {socket} --json tree surface=bar-DP-1
+a3: inspect --socket {socket} clock.advance by=1000
+t3: inspect --socket {socket} --json tree surface=bar-DP-1
+a4: inspect --socket {socket} clock.advance by=500
+t4: inspect --socket {socket} --json tree surface=bar-DP-1
+a5: inspect --socket {socket} clock.advance by=500
+t5: inspect --socket {socket} --json tree surface=bar-DP-1
+a6: inspect --socket {socket} clock.advance by=500
+t6: inspect --socket {socket} --json tree surface=bar-DP-1
+a7: inspect --socket {socket} clock.advance by=500
+t7: inspect --socket {socket} --json tree surface=bar-DP-1
+a8: inspect --socket {socket} clock.advance by=500
+t8: inspect --socket {socket} --json tree surface=bar-DP-1
+a9: inspect --socket {socket} clock.advance by=500
+t9: inspect --socket {socket} --json tree surface=bar-DP-1
+a10: inspect --socket {socket} clock.advance by=1000
+t10: inspect --socket {socket} --json tree surface=bar-DP-1
+a11: inspect --socket {socket} clock.advance by=1000
+t11: inspect --socket {socket} --json tree surface=bar-DP-1
+a9b: inspect --socket {socket} clock.advance by=1000
+log_warnings: inspect --socket {socket} --json fake.log service=dbus match=Notify"
+call_profile: inspect --socket {socket} --json call target=power name=profile args=["performance"]
+call_suspend: inspect --socket {socket} --json call target=power name=suspend
+call_restart: inspect --socket {socket} --json call target=power name=restart
+call_power_off: inspect --socket {socket} --json call target=power name=power_off
+log_profile: inspect --socket {socket} --json fake.log service=dbus match=ActiveProfile"},
+log_logind: inspect --socket {socket} --json fake.log service=dbus match=login1.Manager
+# The profiles service has stopped at 9 s: a call to set a profile is sent, and the service does not answer (its error is a line in the program log).
+call_stopped: inspect --socket {socket} --json call target=power name=profile args=["balanced"]
+log_stopped: inspect --socket {socket} --json fake.log service=dbus match=ActiveProfile"},

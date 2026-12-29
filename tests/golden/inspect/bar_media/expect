@@ -29,10 +29,10 @@ step:card #media-other-org-mpris-MediaPlayer2-beta bounds.h = 24
 step:during #media-position props.text = "2:30"
 step:during #media-played bounds.w = 192
 # The release seeks once: SetPosition on the track of alpha, with 150 s in µs.
-step:log2 . [22].DbusCall.service = "org.mpris.MediaPlayer2.alpha"
-step:log2 . [22].DbusCall.method = "SetPosition"
-step:log2 . [22].DbusCall.args[0].Path = "/org/mpris/MediaPlayer2/Track/1"
-step:log2 . [22].DbusCall.args[1].Int64 = 150000000
+step:log2 . [0].DbusCall.service = "org.mpris.MediaPlayer2.alpha"
+step:log2 . [0].DbusCall.method = "SetPosition"
+step:log2 . [0].DbusCall.args[0].Path = "/org/mpris/MediaPlayer2/Track/1"
+step:log2 . [0].DbusCall.args[1].Int64 = 150000000
 # Beta has no title, so its card shows its name; it has no position, so there is no time line and no progress line.
 step:card_beta #media-title props.text = "Beta Player"
 step:card_beta #media-artist props.text = "Artist C"
@@ -56,22 +56,22 @@ step:c_during #media-played bounds.w = 192
 step:c_changed #media-title props.text = "Track Two: another title of such a length that the bar has to end it in an ellipsis"
 step:c_changed #media-length props.text = "3:00"
 step:c_changed #media-position props.text = "0:30"
-# The release adds no seek: the fake log has no SetPosition at its 29th entry, the first one after the change.
-step:c_log . [29] = absent
+# The release adds no seek: the log has only the SetPosition of the first drag.
+step:c_log . [1] = absent
 # A drag of the new track seeks in it, once: 135 s (192 px of its 180 s), in the new track.
-step:c_log2 . [29].DbusCall.service = "org.mpris.MediaPlayer2.alpha"
-step:c_log2 . [29].DbusCall.method = "SetPosition"
-step:c_log2 . [29].DbusCall.args[0].Path = "/org/mpris/MediaPlayer2/Track/2"
-step:c_log2 . [29].DbusCall.args[1].Int64 = 135000000
-step:c_log2 . [30] = absent
+step:c_log2 . [1].DbusCall.service = "org.mpris.MediaPlayer2.alpha"
+step:c_log2 . [1].DbusCall.method = "SetPosition"
+step:c_log2 . [1].DbusCall.args[0].Path = "/org/mpris/MediaPlayer2/Track/2"
+step:c_log2 . [1].DbusCall.args[1].Int64 = 135000000
+step:c_log2 . [2] = absent
 # Alpha stopped at 4 s: no player is left, and the media has gone from the bar.
 step:gone #media . = absent
 # Zeta, a new player, shows its button alone: no card, since the card of alpha was closed with alpha (the choice too).
 step:zeta #media-name props.text = "Zeta Track"
 step:zeta_all #media-card . = absent
 # The middle click toggles the current player, alpha: its PlayPause is the call of the log.
-step:log1 . [21].DbusCall.service = "org.mpris.MediaPlayer2.alpha"
-step:log1 . [21].DbusCall.method = "PlayPause"
+step:log1 . [0].DbusCall.service = "org.mpris.MediaPlayer2.alpha"
+step:log1 . [0].DbusCall.method = "PlayPause"
 # The cover of the track (#274): a box of 64 x 64 px at the left of the texts, with the picture in it, 64 x 64 px. The
 # picture fades in over 150 ms: 0 at the first frame, and 1 once it has been shown for 300 ms. The texts start 86 px in
 # from the card's edge (12 px of padding, the box of 64 px, a gap of 10 px) and keep 182 px of the content line, so the
