@@ -15,3 +15,4 @@ tools          The developer tools: `kachel render`, `kachel dump`, `kachel quer
 vectors        `Vec2`, `Vec3` and `Vec4` are built-in types: vectors of `float` components (ADR 0084).
 editor         The Neovim plugin of Kachel: highlighting, indentation, folds and text objects from the tree-sitter grammar, and diagnostics, completion, rename and formatting from `kachel lsp` (ADR 0086).
 fuzzy          `search` finds the entries of any list that match a query, best match first (ADR 0112, #284).
+apps           `kachel/apps` lists the programs that are installed, from their desktop files, and starts them (ADR 0112, #285).

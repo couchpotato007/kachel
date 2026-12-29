@@ -2,3 +2,5 @@
 # icon that the other case finds is none.
 step:tree #theme props.text = "hicolor"
 step:tree #exact props.text = "none"
+# A headless run without `KACHEL_APP_DIRS` lists no program (#285, ADR 0112).
+step:tree #apps props.text = "apps 0"

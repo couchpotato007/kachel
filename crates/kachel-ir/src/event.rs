@@ -170,6 +170,8 @@ pub(crate) enum Action {
     Proc { proc: u64, event: ProcEvent },
     /// The answer of the cover thread for one address (#274), or of a late picture of the fake file.
     Cover(covers::Answer),
+    /// A new list of the programs of `kachel/apps` (ADR 0112): the cells of the list are written.
+    Apps(crate::apps::thread::Listing),
     /// An event of the niri service: a scripted one of the fake, or one that an action makes niri report (ADR 0027), or
     /// one read from the niri socket (ADR 0029).
     Niri(niri_ipc::Event),
@@ -249,6 +251,8 @@ pub(crate) struct Sched {
     fake: Option<Fake>,
     /// The covers of `kachel/media` (#274): the thread that loads them, and the cells that wait for each address.
     pub(crate) covers: Covers,
+    /// The programs of `kachel/apps` (ADR 0112): the thread that reads them, and the cells that show the list.
+    pub(crate) apps: crate::apps::thread::Apps,
     /// The virtual time of a fake clock, in ms; it is the start until the clock moves.
     now: i64,
     /// When the scheduler was made: the origin of `frame_time_ms` on a real clock (ADR 0032).
@@ -370,6 +374,15 @@ impl Sched {
                 }
             })
             .expect("the event loop accepts the channel of niri");
+        let (app_listings, answered_apps) = channel::channel::<crate::apps::thread::Listing>();
+        let posted = Rc::clone(&queue);
+        handle
+            .insert_source(answered_apps, move |event, _, _| {
+                if let channel::Event::Msg(listing) = event {
+                    posted.borrow_mut().push_back((None, Action::Apps(listing)));
+                }
+            })
+            .expect("the event loop accepts the channel of the programs");
         let (cover_answers, answered_covers) = channel::channel::<covers::Answer>();
         let posted = Rc::clone(&queue);
         handle
@@ -436,6 +449,19 @@ impl Sched {
             dbus_draft: None,
             offers: Vec::new(),
             covers: Covers::new(cover_answers),
+            apps: {
+                let config = crate::apps::Config::from_vars(
+                    |name| std::env::var(name).ok(),
+                    std::env::var_os("HOME").map(std::path::PathBuf::from),
+                    crate::icons::headless(),
+                );
+                crate::apps::thread::Apps::new(
+                    app_listings,
+                    config,
+                    crate::apps::thread::real_reader(),
+                    crate::icons::headless(),
+                )
+            },
             dbus_ready: false,
             dbus_held: VecDeque::new(),
             reply,
@@ -783,6 +809,7 @@ impl Sched {
     /// Destroys the sources of `cells` (SPEC 9.1): their timers are cancelled, and their processes killed (SPEC 9.3).
     pub(crate) fn release_cells(&mut self, cells: &[NodeId]) {
         self.covers.release(cells);
+        self.apps.release(cells);
         for id in self.dbus_watches.release_cells(cells) {
             self.dbus.unwatch(id);
         }
@@ -903,6 +930,8 @@ pub struct ServiceFakes {
     pub real_dbus: bool,
     /// The covers that the run before a hot reload loaded (#274b): the next generation keeps them.
     pub covers: crate::covers::Carry,
+    /// The list of the programs that the run before a hot reload had (ADR 0112): the next generation keeps it until its own.
+    pub apps: crate::apps::thread::Carry,
 }
 
 impl From<Option<FakeNiri>> for ServiceFakes {
@@ -997,6 +1026,7 @@ impl<'a> Runtime<'a> {
         };
         sched.covers.fake = dbus_fake_covers;
         sched.covers.carry_in(fakes.covers);
+        sched.apps.carry_in(fakes.apps);
         sched.dbus = crate::dbus::Calls::new(dbus);
         sched.real_dbus = fakes.real_dbus;
         sched.niri_backend = Some(backend);
@@ -1322,7 +1352,8 @@ impl<'a> Runtime<'a> {
             fake.file.events = events;
         }
         let covers = sched.covers.carry();
-        (clock, ServiceFakes { niri, fs: sched.files.fake().cloned(), dbus, real_dbus: sched.real_dbus, covers })
+        let apps = sched.apps.carry();
+        (clock, ServiceFakes { niri, fs: sched.files.fake().cloned(), dbus, real_dbus: sched.real_dbus, covers, apps })
     }
 
     /// The actions that the fake of `service` recorded so far, as JSON lines (`fake.log`, ADR 0031). None for a service
@@ -1664,6 +1695,7 @@ impl<'a> Runtime<'a> {
                 Action::Restart { proc } => self.sched.borrow_mut().launch(proc),
                 Action::Proc { proc, event } => self.proc_event(proc, event),
                 Action::Cover(answer) => self.cover_answer(answer),
+                Action::Apps(listing) => self.apps_answer(listing),
                 Action::Picture { id, outcome } => self.picture_event(id, outcome),
                 Action::Niri(event) => self.niri_event(event),
                 Action::NiriPlug(plug) => self.niri_plug(plug),
@@ -1784,6 +1816,14 @@ impl<'a> Runtime<'a> {
                     self.sched.borrow_mut().panics.push(panic);
                 }
             }
+        }
+    }
+
+    /// A new list of the programs: every cell that shows the list gets it.
+    fn apps_answer(&mut self, listing: crate::apps::thread::Listing) {
+        let cells = self.sched.borrow().apps.cells().to_vec();
+        for cell in cells {
+            self.session.write(cell, crate::services::apps_value(&listing));
         }
     }
 

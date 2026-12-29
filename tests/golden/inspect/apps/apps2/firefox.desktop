@@ -1,0 +1,5 @@
+# Shadowed by the same id in `apps`: this file is not read.
+[Desktop Entry]
+Type=Application
+Name=Old Firefox
+Exec=old-firefox

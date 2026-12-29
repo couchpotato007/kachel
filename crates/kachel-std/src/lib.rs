@@ -26,6 +26,7 @@ pub enum Native {
     Icons(IconsOp),
     Cover(CoverOp),
     Calls(CallsOp),
+    Apps(AppsOp),
 }
 
 impl Native {
@@ -177,6 +178,20 @@ pub enum IconsOp {
     Png,
     /// `broken_raw(reason): Bytes`: a broken picture with the reason of the program (ADR 0106, #268); the reason is cut.
     Broken,
+}
+
+/// The operations of `kachel/apps` (ADR 0112, #285). `List` is a source (the list of the programs, empty until the first
+/// reading); `Plan` is a function (the argv or the D-Bus call of a start, or the error); `Report` is an action that writes
+/// its text to the program log (the error of a D-Bus call).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum AppsOp {
+    /// `list_raw(): [(...)]`: the programs that are shown, one tuple each (see `kachel/apps`).
+    List,
+    /// `plan_raw(id, action, terminal): (int, string, [string])`: kind 0 an error (the text), 1 an argv (the list), 2 a
+    /// D-Bus call (the object path, and the id and the action in the list).
+    Plan,
+    /// `report_raw(text)`: writes the text to the program log as a D-Bus warning (W0021).
+    Report,
 }
 
 /// The operations of `std/fs` (ADR 0093). The Kachel functions of the package give them their public types.
@@ -490,6 +505,7 @@ pub const PACKAGES: &[StdPackage] = &[
     StdPackage { path: "kachel/shell", files: &[("shell.kl", include_str!("../kachel/shell/shell.kl"))] },
     StdPackage { path: "kachel/dbus", files: &[("dbus.kl", include_str!("../kachel/dbus/dbus.kl"))] },
     StdPackage { path: "kachel/icons", files: &[("icons.kl", include_str!("../kachel/icons/icons.kl"))] },
+    StdPackage { path: "kachel/apps", files: &[("apps.kl", include_str!("../kachel/apps/apps.kl"))] },
     StdPackage {
         path: "kachel/notifications",
         files: &[("notifications.kl", include_str!("../kachel/notifications/notifications.kl"))],
@@ -588,6 +604,30 @@ pub const INTRINSICS: &[Intrinsic] = &[
         native: Native::Icons(IconsOp::Broken),
         public: false,
         doc: "The value of a broken picture with the reason `reason`, which is shown as failed (W0017).",
+    },
+    Intrinsic {
+        package: "kachel/apps",
+        name: "list_raw",
+        signature: "fn() -> [(string, string, string, string, [string], [string], string, bool, string, [(string, string, string)])]",
+        native: Native::Apps(AppsOp::List),
+        public: false,
+        doc: "The source of `list`: the programs that are shown, sorted by lowercase name then id, as tuples of the id, name, generic name, comment, keywords, categories, icon, terminal flag, WM class, and the actions (id, name, icon). Empty until the first reading.",
+    },
+    Intrinsic {
+        package: "kachel/apps",
+        name: "plan_raw",
+        signature: "fn(string, string, [string]) -> (int, string, [string])",
+        native: Native::Apps(AppsOp::Plan),
+        public: false,
+        doc: "The plan of a start of the listed program `id` (or its action, `\"\"` for none) with the terminal argv `terminal`: kind 0 an error, 1 the argv, 2 a D-Bus call with the object path and the list `[id, action]`.",
+    },
+    Intrinsic {
+        package: "kachel/apps",
+        name: "report_raw",
+        signature: "fn(string) -> ()",
+        native: Native::Apps(AppsOp::Report),
+        public: false,
+        doc: "An action: writes the text to the program log as a D-Bus warning (W0021), the error of a D-Bus start.",
     },
     Intrinsic {
         package: "kachel/calls",

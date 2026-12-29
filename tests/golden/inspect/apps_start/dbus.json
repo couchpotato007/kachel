@@ -1,0 +1,20 @@
+{
+ "services": {
+  "org.example.Mail": {
+   "objects": {
+    "/org/example/Mail": {
+     "org.freedesktop.Application": {
+      "methods": {
+       "Activate": {
+        "answer": []
+       },
+       "ActivateAction": {
+        "answer": []
+       }
+      }
+     }
+    }
+   }
+  }
+ }
+}

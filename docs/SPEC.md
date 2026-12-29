@@ -590,6 +590,11 @@ ADR 0102 to 0106, with the details in each; spec issue #259.
 - **Icons (ADR 0106).** `kachel/icons` finds the file of an icon name by the freedesktop rules, in the theme of the GTK
   settings; `set_theme` and `find_in` as the guide `icons` says. Built in #266 (ADR 0106, "Built (#266)"). `Image` also
   takes pixels that a service received: built in #268 (ADR 0106).
+- **Apps (ADR 0112).** `kachel/apps` lists the installed programs (`list`, a source: name in the user's language, icon,
+  actions, the terminal flag) from the desktop files of the user and the system, or of `KACHEL_APP_DIRS` (a headless run
+  reads only these); the list follows the directories while the shell runs. `start(id, terminal)` and
+  `start_action(id, action, terminal)` start a program through `niri.spawn` (ADR 0082) or over D-Bus, and are actions (E0510
+  in a binding). Built in #285 (ADR 0112, "Built (#285)"); the guide is `kachel doc guide apps`.
 - The services are written in Kachel where possible and contain nothing that is seen (ADR 0089). `examples/bar` shows it.
 - **Acceptance.** Tickets are accepted in the container: by goldens with fakes, against a private bus, and in a niri that runs nested in a
   headless sway. The user checks once, at the end, what needs a real GPU and real programs.

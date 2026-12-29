@@ -4567,6 +4567,7 @@ fn is_service(native: Native) -> bool {
         | Native::Dbus(_)
         | Native::Calls(_)
         | Native::Cover(_)
+        | Native::Apps(_)
         | Native::Icons(_) => true,
         _ => false,
     }

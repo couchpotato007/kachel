@@ -1,0 +1,5 @@
+# Activated over D-Bus: no `Exec` at all, and the name is listed.
+[Desktop Entry]
+Type=Application
+Name=Mail Client
+DBusActivatable=true

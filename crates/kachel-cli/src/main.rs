@@ -1621,7 +1621,10 @@ fn fake_options(
             Clock::Real => Clock::Fake(Fake { start: 0, until: ms, zone: None }),
         };
     }
-    Ok(Fakes { clock, services: ServiceFakes { niri, fs, dbus, real_dbus, covers: Default::default() } })
+    Ok(Fakes {
+        clock,
+        services: ServiceFakes { niri, fs, dbus, real_dbus, covers: Default::default(), apps: Default::default() },
+    })
 }
 
 /// `kachel render PATH --component Name [--backend=jit|interp|both] [--props JSON] [--state PATH.NAME=JSON]... --size WxH

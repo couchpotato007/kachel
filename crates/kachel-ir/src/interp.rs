@@ -13,7 +13,7 @@ use crate::{
 use kachel_diag::Span;
 use kachel_rt::subst::{self, Subst};
 use kachel_rt::{self as rt, value_ops, NativeFn, OutOfBounds, Owned, RtCtx, Step, TypeInfo, OK, PANIC};
-use kachel_std::{CallsOp, CoverOp, DbusOp, FsOp, NiriOp, PictureOp, ProcOp, ShellOp, TimeOp};
+use kachel_std::{AppsOp, CallsOp, CoverOp, DbusOp, FsOp, NiriOp, PictureOp, ProcOp, ShellOp, TimeOp};
 use serde::Serialize;
 use std::borrow::Cow;
 use std::cell::RefCell;
@@ -1386,6 +1386,7 @@ impl<'a> Machine<'a> {
                 Native::Calls(op) => self.calls_op(*op, words, e.span)?,
                 Native::Cover(op) => self.cover_op(*op, words, e.span)?,
                 Native::Icons(op) => services::icons_op(*op, &words),
+                Native::Apps(op) => self.apps_op(*op, words, e.span)?,
             };
             owned
         })
@@ -1896,6 +1897,11 @@ impl<'a> Machine<'a> {
     fn cover_op(&mut self, op: CoverOp, args: Vec<Owned>, span: Span) -> Result<Owned, Flow> {
         let caller = self.caller();
         services::cover_op(self, caller, op, args, span).map_err(panic_flow)
+    }
+
+    fn apps_op(&mut self, op: AppsOp, args: Vec<Owned>, span: Span) -> Result<Owned, Flow> {
+        let caller = self.caller();
+        services::apps_op(self, caller, op, args, span).map_err(panic_flow)
     }
 
     fn proc_op(&mut self, op: ProcOp, args: Vec<Owned>, span: Span) -> Result<Owned, Flow> {

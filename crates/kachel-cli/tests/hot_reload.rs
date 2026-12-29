@@ -1670,6 +1670,69 @@ fn a_call_open_at_a_reload_is_never_answered_by_the_old_generation(backend: &str
     assert!(texts.iter().all(|t| !t.starts_with("old")), "{backend}: the old callback ran: {texts:?}");
 }
 
+/// The program of the programs test: a text with the names of `kachel/apps` (#285), sorted as the list is.
+fn apps_names_bar(comment: &str) -> String {
+    format!(
+        "{comment}import \"kachel/shell\"\nimport \"kachel/apps\"\nimport \"std/array\"\n\n\
+         fn names(xs: [apps.App]): string\n  array.fold(xs, \"\", fn(acc, a) if acc == \"\" then a.name else \"{{acc}},{{a.name}}\" end end)\nend\n\n\
+         derived shown: [apps.App] = apps.list()\n\n\
+         component Bar()\n  Text {{ text = names(shown) }}\nend\n\n\
+         pub fn main()\n  shell.bar({{output = \"HEADLESS-1\", anchor = Top, height = 30px}}, Bar {{}})\nend\n"
+    )
+}
+
+/// The programs follow their directories while the shell runs (#285, ADR 0112, point 4): a file that is added, changed, renamed
+/// over and removed, a directory that appears later, and a link that points elsewhere are each shown; a reload keeps the list.
+fn apps_follow_the_directories_and_keep_the_list_over_a_reload(backend: &str) {
+    let dir = scratch("apps", backend);
+    let app_dir = |sub: &str, name: &str, text: &str| {
+        let path = dir.join(sub);
+        fs::create_dir_all(&path).expect("a directory of programs");
+        fs::write(path.join(name), format!("[Desktop Entry]\nType=Application\nName={text}\nExec=run-{text}\n"))
+            .expect("a desktop file");
+    };
+    app_dir("apps", "one.desktop", "One");
+    app_dir("versions/v1", "linked.desktop", "Linked");
+    std::os::unix::fs::symlink(dir.join("versions/v1"), dir.join("current")).expect("a link to the first version");
+    let dirs = format!(
+        "{}:{}:{}",
+        dir.join("apps").display(),
+        dir.join("late/applications").display(),
+        dir.join("current").display()
+    );
+    let shell = Shell::start_env(&dir, &apps_names_bar(""), backend, &[], true, &[("KACHEL_APP_DIRS", &dirs)]);
+    shell.wait_for(|| shell.texts() == vec!["Linked,One".to_string()], "the first list is shown");
+
+    app_dir("apps", "two.desktop", "Two");
+    shell.wait_for(|| shell.texts() == vec!["Linked,One,Two".to_string()], "an added file is shown");
+
+    app_dir("apps", "one.desktop", "Uno");
+    shell.wait_for(|| shell.texts() == vec!["Linked,Two,Uno".to_string()], "a changed file is shown");
+
+    // A new file written under another name, then renamed over `two.desktop`: the rename is what counts.
+    fs::write(dir.join("apps/tmp.part"), "[Desktop Entry]\nType=Application\nName=Dos\nExec=dos\n")
+        .expect("a temporary file");
+    fs::rename(dir.join("apps/tmp.part"), dir.join("apps/two.desktop")).expect("the rename over the file");
+    shell.wait_for(|| shell.texts() == vec!["Dos,Linked,Uno".to_string()], "a file renamed over another is shown");
+
+    fs::remove_file(dir.join("apps/two.desktop")).expect("the file is removed");
+    shell.wait_for(|| shell.texts() == vec!["Linked,Uno".to_string()], "a removed file is gone");
+
+    // A directory of the variable that did not exist when the shell started.
+    app_dir("late/applications", "late.desktop", "Late");
+    shell.wait_for(|| shell.texts() == vec!["Late,Linked,Uno".to_string()], "a directory that appears later is read");
+
+    // The link now points to another version: its programs are the list, and the first version's are gone.
+    fs::remove_file(dir.join("current")).expect("the link is removed");
+    app_dir("versions/v2", "second.desktop", "Second");
+    std::os::unix::fs::symlink(dir.join("versions/v2"), dir.join("current")).expect("the link to the second version");
+    shell.wait_for(|| shell.texts() == vec!["Late,Second,Uno".to_string()], "a changed link is followed");
+
+    // A reload keeps the list: the new generation has it before its own reading ends, and the text is still there.
+    shell.reload_after(&apps_names_bar("-- an edit that only adds a comment\n"));
+    assert_eq!(shell.texts(), vec!["Late,Second,Uno".to_string()], "{backend}: the list is kept over the reload");
+}
+
 /// Each test runs on every mode of `BACKENDS` (ADR 0049), as `interp::NAME`, `jit::NAME` and `change::NAME`.
 macro_rules! on_both_backends {
     ($($test:ident),* $(,)?) => {
@@ -2076,6 +2139,7 @@ fn a_change_after_a_reload_runs_the_new_handler_once(backend: &str) {
 
 on_both_backends!(
     an_edit_of_a_text_shows_in_the_next_tree,
+    apps_follow_the_directories_and_keep_the_list_over_a_reload,
     a_change_after_a_reload_runs_the_new_handler_once,
     a_click_that_writes_a_state_runs_the_change_handler_once,
     reload_runs_at_once_without_the_debounce,
