@@ -17,6 +17,16 @@ the setup and end the setup with it:
 The exit code is the one of COMMAND. Logs are `DIR/sway.log`, `DIR/niri.log` and `DIR/dbus.log`. If a server is not
 ready within 20 s, or niri's configuration is not valid (`niri validate`), the script names the log on stderr and exits 1.
 
+## Audio
+
+    nix develop -c scripts/nested-niri.sh --audio DIR [-- COMMAND...]
+
+`--audio` (before `DIR`) starts PipeWire and WirePlumber after the bus, in the same `run/`, with three virtual devices:
+`speakers` ("Speakers"), `headphones` ("Headphones") and `mic` ("Mic", a source). Their logs are `DIR/pipewire.log` and
+`DIR/wireplumber.log`; the setup is ready when `wpctl status` shows the three. Without `--audio` nothing changes. The
+audio tests run without a compositor: `scripts/private-pipewire.sh DIR [-- COMMAND...]` starts the bus, PipeWire and
+WirePlumber alone (the shared start is `scripts/audio-servers.sh`). Inside the setup, `wpctl` and `pw-cat` drive the devices.
+
 ## Start the bar
 
     set -a; . DIR/env; set +a

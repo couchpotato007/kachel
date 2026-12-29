@@ -17,7 +17,9 @@ use crate::words;
 use crate::{nodes, proc as process, EnumDef, FnId, Panic, Program, Ty};
 use kachel_diag::Span;
 use kachel_rt::{self as rt, Owned};
-use kachel_std::{AppsOp, CallsOp, CoverOp, DbusOp, FsOp, IconsOp, NiriOp, PictureOp, ProcOp, ShellOp, TimeOp};
+use kachel_std::{
+    AppsOp, AudioOp, CallsOp, CoverOp, DbusOp, FsOp, IconsOp, NiriOp, PictureOp, ProcOp, ShellOp, TimeOp,
+};
 use niri_ipc::{Action as NiriAction, WorkspaceReferenceArg};
 
 /// What a service needs from the evaluator that runs it (ADR 0049): the state of the session, the closures it calls, and
@@ -947,6 +949,89 @@ fn object_path(id: &str) -> String {
         })
         .collect();
     format!("/{body}")
+}
+
+/// The value of the listing of `kachel/audio`: a tuple of whether PipeWire answers, the devices and the streams, as
+/// `listing_raw` gives them (ADR 0113). The volumes are floats, as their bits.
+pub fn audio_value(listing: &crate::audio::Listing) -> Owned {
+    let device_ty = Ty::Tuple(vec![Ty::Int, Ty::Str, Ty::Str, Ty::Bool, Ty::Float, Ty::Bool, Ty::Bool]);
+    let stream_ty =
+        Ty::Tuple(vec![Ty::Int, Ty::Str, Ty::Str, Ty::Str, Ty::Str, Ty::Float, Ty::Bool, Ty::Bool, Ty::Bool]);
+    let devices: Vec<Vec<u64>> = listing
+        .devices
+        .iter()
+        .map(|d| {
+            rt::build::tuple(
+                rt::type_info(&device_ty),
+                vec![
+                    vec![u64::from(d.id)],
+                    vec![rt::str_new(&d.name)],
+                    vec![rt::str_new(&d.title)],
+                    vec![u64::from(d.input)],
+                    vec![d.volume.to_bits()],
+                    vec![u64::from(d.muted)],
+                    vec![u64::from(d.default)],
+                ],
+            )
+        })
+        .collect();
+    let streams: Vec<Vec<u64>> = listing
+        .streams
+        .iter()
+        .map(|s| {
+            rt::build::tuple(
+                rt::type_info(&stream_ty),
+                vec![
+                    vec![u64::from(s.id)],
+                    vec![rt::str_new(&s.app)],
+                    vec![rt::str_new(&s.title)],
+                    vec![rt::str_new(&s.binary)],
+                    vec![rt::str_new(&s.icon)],
+                    vec![s.volume.to_bits()],
+                    vec![u64::from(s.muted)],
+                    vec![u64::from(s.recording)],
+                    vec![u64::from(s.listens)],
+                ],
+            )
+        })
+        .collect();
+    let devices_ty = Ty::Array(Box::new(device_ty.clone()));
+    let streams_ty = Ty::Array(Box::new(stream_ty.clone()));
+    let whole = Ty::Tuple(vec![Ty::Bool, devices_ty.clone(), streams_ty.clone()]);
+    let info = rt::type_info(&whole);
+    let devices = rt::build::array(rt::type_info(&devices_ty), devices);
+    let streams = rt::build::array(rt::type_info(&streams_ty), streams);
+    Owned::new(rt::build::tuple(info, vec![vec![u64::from(listing.connected)], devices, streams]), info)
+}
+
+/// The operations of `kachel/audio` (ADR 0113, #287). `Listing` is a source: the cell of the listing is written when a
+/// listing changes, and its first value is the listing as it is now (empty and not connected until PipeWire answers).
+pub fn audio_op<H: ServiceHost>(
+    h: &mut H,
+    caller: Caller<'_>,
+    op: AudioOp,
+    args: Vec<Owned>,
+    span: Span,
+) -> Result<Owned, Panic> {
+    match op {
+        AudioOp::Listing => {
+            let cell = match open_source(h, caller, &args, span) {
+                Some(cell) => cell,
+                None => {
+                    let latest = {
+                        let mut sched = h.state().sched.borrow_mut();
+                        sched.audio.ensure_started();
+                        sched.audio.latest()
+                    };
+                    let cell = h.state().signals.clone().cell(audio_value(&latest));
+                    h.state().sched.borrow_mut().audio.subscribe(cell);
+                    record_source(h, caller, args, span, "source audio.listing()".to_string(), cell);
+                    cell
+                }
+            };
+            read_source(h, cell)
+        }
+    }
 }
 
 /// The operations of `kachel/apps` (ADR 0112, #285). `List` is a source: the cell of the list is written when a reading

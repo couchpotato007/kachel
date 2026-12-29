@@ -1775,3 +1775,219 @@ fn a_launcher_opens_on_a_nested_niri() {
     let _ = fs::remove_file(&config);
     remove_test_dir(&base);
 }
+
+// kachel/audio on a private PipeWire (ADR 0113, #287): `scripts/private-pipewire.sh` starts a private bus, PipeWire and
+// WirePlumber with three virtual devices, and no compositor is needed.
+
+/// The setup of `scripts/private-pipewire.sh` (ADR 0113, #287), ready when its `env` file is there. Dropping it ends the
+/// setup with SIGTERM, and kills it after ten seconds if it has not ended.
+const PIPEWIRE_SCRIPT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../scripts/private-pipewire.sh");
+
+/// The bar of the audio tests: the outputs and the microphones, with their titles and volumes.
+const AUDIO_BAR: &str = "import \"kachel/shell\"\nimport \"kachel/audio\"\nimport \"std/array\"\n\n\
+fn names(xs: [audio.Device]): string\n  array.fold(xs, \"\", fn(acc, d) if acc == \"\" then \"{d.title} {d.volume}\" else \"{acc} | {d.title} {d.volume}\" end end)\nend\n\n\
+pub fn main()\n  shell.bar({output = \"HEADLESS-1\", anchor = Top, height = 30px}, Panel {})\nend\n\n\
+component Panel()\n  Column { gap = 2px,\n    Text { id = \"outputs\", text = names(audio.outputs()) },\n    Text { id = \"microphones\", text = names(audio.microphones()) },\n  }\nend\n";
+
+/// A bar that does not use `kachel/audio`.
+const PLAIN_BAR: &str = "import \"kachel/shell\"\n\npub fn main()\n  shell.bar({output = \"HEADLESS-1\", anchor = Top, height = 30px}, Panel {})\nend\n\ncomponent Panel()\n  Text { id = \"plain\", text = \"plain\" }\nend\n";
+
+/// The tools of the private PipeWire, which are on PATH in the devshell only; prints the first one that is not.
+fn pipewire_tools_present() -> bool {
+    for tool in ["pipewire", "wireplumber", "wpctl", "dbus-daemon", "setpriv"] {
+        if !on_path(tool) {
+            eprintln!("skipped: `{tool}` is not on PATH; the private PipeWire runs in the devshell (`nix develop`)");
+            return false;
+        }
+    }
+    true
+}
+
+struct PrivatePipewire {
+    child: Child,
+    env: Vec<(String, String)>,
+}
+
+impl PrivatePipewire {
+    /// The setup in `dir`, which must be new; panics when it does not get ready.
+    fn start(dir: &Path) -> PrivatePipewire {
+        let _ = fs::remove_dir_all(dir);
+        fs::create_dir_all(dir).expect("the directory of the setup is created");
+        let err = dir.with_extension("err");
+        let child = Command::new("setpriv")
+            .args(["--pdeathsig", "TERM", PIPEWIRE_SCRIPT])
+            .arg(dir)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(fs::File::create(&err).expect("the stderr of the setup is created"))
+            .spawn()
+            .expect("the setup script starts");
+        let mut setup = PrivatePipewire { child, env: Vec::new() };
+        let deadline = Instant::now() + READY;
+        loop {
+            if let Ok(text) = fs::read_to_string(dir.join("env")) {
+                setup.env = parse_env(&text);
+                return setup;
+            }
+            if let Ok(Some(status)) = setup.child.try_wait() {
+                panic!("the private PipeWire ends with {status}: {}", tail(&err));
+            }
+            if Instant::now() >= deadline {
+                panic!("the private PipeWire is not ready within {READY:?}: {}", tail(&err));
+            }
+            sleep(Duration::from_millis(100));
+        }
+    }
+
+    /// A command in the setup's environment.
+    fn command(&self, program: &str) -> Command {
+        let mut command = Command::new(program);
+        command.env_remove("DISPLAY").env_remove("SWAYSOCK");
+        for (name, value) in &self.env {
+            command.env(name, value);
+        }
+        command
+    }
+
+    /// `kachel run --headless ARGS` on `main.kl` in `app`, with its inspector socket in `app`; the bar is not waited for.
+    fn run(&self, app: &Path, args: &[&str]) -> (PathBuf, Process) {
+        let socket = app.join("inspect.sock");
+        let child = self
+            .command(KACHEL)
+            .arg("run")
+            .arg("--headless")
+            .args(args)
+            .arg("--inspect-socket")
+            .arg(&socket)
+            .arg(app.join("main.kl"))
+            .env("VK_ICD_FILENAMES", lavapipe_icd())
+            .stdout(Stdio::null())
+            .stderr(fs::File::create(app.join("kachel.err")).expect("the stderr log is created"))
+            .spawn()
+            .expect("kachel runs");
+        (socket, Process(child))
+    }
+}
+
+impl Drop for PrivatePipewire {
+    fn drop(&mut self) {
+        // SIGTERM: the script ends WirePlumber, PipeWire and the bus, and waits for them.
+        unsafe { libc::kill(self.child.id() as libc::pid_t, libc::SIGTERM) };
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while Instant::now() < deadline {
+            if matches!(self.child.try_wait(), Ok(Some(_))) {
+                return;
+            }
+            sleep(Duration::from_millis(100));
+        }
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+/// Writes `main.kl` with `source` into a new `app` directory of `dir`, and returns the directory.
+fn audio_app(dir: &Path, source: &str) -> PathBuf {
+    let app = dir.join("app");
+    fs::create_dir_all(&app).expect("the app directory is created");
+    fs::write(app.join("main.kl"), source).expect("the program is written");
+    app
+}
+
+/// The text of the node `id` of the bar, once it satisfies `accept`.
+fn wait_for_text(socket: &Path, id: &str, accept: impl Fn(&str) -> bool) -> String {
+    let mut found = String::new();
+    wait_for(&format!("the node {id} to show the expected text"), || {
+        let text =
+            try_surfaces(socket).and_then(|tree| find_id(&tree, id)?["props"]["text"].as_str().map(str::to_string));
+        match text {
+            Some(text) if accept(&text) => {
+                found = text;
+                true
+            }
+            _ => false,
+        }
+    });
+    found
+}
+
+/// The maps of the process `pid` name `libpipewire` (its library is loaded by the program's thread, ADR 0113).
+fn maps_name_libpipewire(pid: u32) -> bool {
+    fs::read_to_string(format!("/proc/{pid}/maps")).is_ok_and(|maps| maps.contains("libpipewire-0.3"))
+}
+
+#[test]
+fn kachel_audio_on_the_private_pipewire_shows_its_devices_and_a_volume_set_from_outside() {
+    if !pipewire_tools_present() {
+        return;
+    }
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let dir = test_dir("pipewire");
+    let setup = PrivatePipewire::start(&dir);
+    let app = audio_app(&dir, AUDIO_BAR);
+    let (socket, _run) = setup.run(&app, &["--real", "audio"]);
+
+    let outputs = wait_for_text(&socket, "outputs", |text| text.contains("Speakers") && text.contains("Headphones"));
+    assert!(!outputs.contains("Mic"), "the microphone is not an output: {outputs}");
+    let microphones = wait_for_text(&socket, "microphones", |text| text.contains("Mic"));
+    assert!(microphones.starts_with("Mic"), "the microphone is listed: {microphones}");
+
+    // A volume set from outside (wpctl, as the user does) changes the text the next time the list is read.
+    let set = setup.command("wpctl").args(["set-volume", "@DEFAULT_AUDIO_SINK@", "0.5"]).status().expect("wpctl runs");
+    assert!(set.success(), "wpctl set-volume succeeds");
+    let changed = wait_for_text(&socket, "outputs", |text| text.contains(" 0.5"));
+    assert!(changed.contains(" 0.5"), "the volume set from outside is shown: {changed}");
+}
+
+#[test]
+fn libpipewire_is_loaded_only_by_a_run_that_uses_the_package_with_real_audio() {
+    if !pipewire_tools_present() {
+        return;
+    }
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let dir = test_dir("pipewire_maps");
+    let setup = PrivatePipewire::start(&dir);
+
+    // A: the package with `--real audio` connects, so the library is loaded.
+    let with = audio_app(&dir.join("with"), AUDIO_BAR);
+    let (socket, run) = setup.run(&with, &["--real", "audio"]);
+    wait_for_text(&socket, "outputs", |text| text.contains("Speakers"));
+    assert!(maps_name_libpipewire(run.0.id()), "a run with `--real audio` that uses the package loads libpipewire");
+
+    // B: the same program headless without `--real audio`: no connection, no library.
+    let without = audio_app(&dir.join("without"), AUDIO_BAR);
+    let (socket, run) = setup.run(&without, &[]);
+    wait_for_text(&socket, "outputs", |text| text.is_empty());
+    assert!(!maps_name_libpipewire(run.0.id()), "without `--real audio` no library is loaded");
+
+    // C: `--real audio` with a program that does not use the package: the thread starts at the first use, so none is loaded.
+    let unused = audio_app(&dir.join("unused"), PLAIN_BAR);
+    let (socket, run) = setup.run(&unused, &["--real", "audio"]);
+    wait_for_text(&socket, "plain", |text| text == "plain");
+    assert!(!maps_name_libpipewire(run.0.id()), "a program that does not use the package loads no library");
+}
+
+#[test]
+fn without_the_library_the_run_warns_once_and_shows_no_connection_and_ends_with_zero() {
+    if !pipewire_tools_present() {
+        return;
+    }
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let dir = test_dir("pipewire_nolib");
+    let setup = PrivatePipewire::start(&dir);
+    let app = audio_app(
+        &dir,
+        "import \"kachel/audio\"\n\npub fn main()\n  print(\"connected {audio.connected()}\")\n  print(\"outputs {len(audio.outputs())}\")\nend\n",
+    );
+    let output = setup
+        .command(KACHEL)
+        .args(["run", "--headless", "--real", "audio"])
+        .arg(app.join("main.kl"))
+        .env("VK_ICD_FILENAMES", lavapipe_icd())
+        .env("LD_LIBRARY_PATH", "")
+        .output()
+        .expect("kachel runs");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "the run ends with zero: {stderr}");
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "connected false\noutputs 0\n");
+    assert_eq!(stderr.matches("warning[W0026]").count(), 1, "one warning that the library is missing: {stderr}");
+}

@@ -1288,6 +1288,62 @@ fn scripted_niri_events_and_the_fake_log_go_on_across_a_reload(backend: &str) {
     );
 }
 
+/// The fake audio of the scripted test (#287): the speakers are the default; a scripted event makes HDMI the default at
+/// 500 ms, and another gives the default back to the speakers at 3 s on the fake clock.
+const AUDIO_FAKE: &str = r#"{
+  "devices": [
+    {"id": 40, "name": "speakers", "title": "Speakers", "default": true},
+    {"id": 41, "name": "hdmi", "title": "HDMI"}],
+  "events": [
+    {"after_ms": 500, "devices": [
+      {"id": 40, "name": "speakers", "title": "Speakers"},
+      {"id": 41, "name": "hdmi", "title": "HDMI", "default": true}]},
+    {"after_ms": 3000, "devices": [
+      {"id": 40, "name": "speakers", "title": "Speakers", "default": true},
+      {"id": 41, "name": "hdmi", "title": "HDMI"}]}
+  ]
+}"#;
+
+/// A bar that shows the title of the default output of `kachel/audio`.
+const AUDIO_BAR: &str = r#"import "kachel/shell"
+import "kachel/audio"
+
+component Bar()
+  Text { text = default_title() }
+end
+
+fn default_title(): string
+  match audio.output()
+    Some(d) => d.title
+    None => "none"
+  end
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 30px}, Bar {})
+end
+"#;
+
+/// The state of `kachel/audio` goes on across a reload (ADR 0113, ADR 0053, point 1): the event that came before the reload
+/// is kept by the new generation, and the event that was still waiting arrives in it.
+fn scripted_audio_events_go_on_across_a_reload(backend: &str) {
+    let dir = scratch("audio_across", backend);
+    fs::write(dir.join("audio.json"), AUDIO_FAKE).expect("the fake audio file is written");
+    let shell = Shell::start_with(&dir, AUDIO_BAR, backend, &["--fake", "audio=audio.json"]);
+    assert_eq!(shell.texts(), vec!["Speakers".to_string()], "the speakers are the default at the start");
+
+    shell.call("clock.advance", json!({"by": 1000}));
+    shell.wait_for(|| shell.texts() == vec!["HDMI".to_string()], "the event at 500 ms made HDMI the default");
+
+    shell.reload_after(&format!("{AUDIO_BAR}-- an edit\n"));
+    assert_eq!(shell.status()["generation"], 2, "the reload ran");
+    assert_eq!(shell.texts(), vec!["HDMI".to_string()], "the new generation keeps the state of the old one");
+
+    shell.call("clock.advance", json!({"by": 2500}));
+    shell
+        .wait_for(|| shell.texts() == vec!["Speakers".to_string()], "the event that was waiting at the reload arrived");
+}
+
 /// A program of `--fake fs=DIR` (ADR 0093): each generation prints what it reads first, then writes `one` to a note.
 const FS_NOTE: &str = r#"import "kachel/shell"
 import "std/fs"
@@ -2173,6 +2229,7 @@ on_both_backends!(
     virtual_time_goes_on_across_a_reload,
     a_reload_of_one_file_of_the_example_bar_is_fast,
     scripted_niri_events_and_the_fake_log_go_on_across_a_reload,
+    scripted_audio_events_go_on_across_a_reload,
     a_write_before_a_reload_is_read_after_it,
     a_save_between_the_compile_and_the_watch_is_reloaded,
     a_reload_compiles_only_what_the_edit_changes,

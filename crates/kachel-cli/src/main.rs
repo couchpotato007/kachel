@@ -833,10 +833,12 @@ fn fakes_of(run: &ShellRun) -> Result<Fakes, Box<Diagnostic>> {
     if run.headless && fakes.services.niri.is_none() && std::env::var_os("NIRI_SOCKET").is_none() {
         fakes.services.niri = Some(headless_outputs());
     }
-    // A run connects to the real bus at its first call (ADR 0102, point 6), unless it is headless, writes a snapshot or
-    // has a fake: such a run connects only with `--real dbus`.
+    // A run connects to the real bus at its first call (ADR 0102, point 6), and to PipeWire at the first use of
+    // `kachel/audio` (ADR 0113), unless it is headless, writes a snapshot or has a fake: such a run connects only with
+    // `--real dbus` and `--real audio`.
     if !run.headless && matches!(run.snapshot, Snapshot::None) && run.fake_args.is_empty() {
         fakes.services.real_dbus = true;
+        fakes.services.real_audio = true;
     }
     Ok(fakes)
 }
@@ -1522,9 +1524,9 @@ struct Fakes {
 /// The fakes of the `--fake SERVICE=FILE` options, with `--fake-log FILE` (the actions of the fake niri, the calls of
 /// the fake D-Bus, and the answers of the activation tokens, ADR 0103) and `--advance MS` (the run ends MS after the
 /// start of the clock; without a `time` fake the clock starts at 0). `--real SERVICE` connects a service to the real
-/// one: only `dbus` for now (ADR 0102, point 6). A `time` file that cannot be read or parsed is E0009; a niri or D-Bus
-/// file is E0513. A service with no fake, a malformed option, a log without a fake, and `--real dbus` with `--fake
-/// dbus=FILE` are E0010.
+/// one: `dbus` (ADR 0102, point 6) or `audio` (ADR 0113). A `time` file that cannot be read or parsed is E0009; a niri, D-Bus
+/// or audio file is E0513. A service with no fake, a malformed option, a log without a fake, and `--real dbus` with `--fake
+/// dbus=FILE` or `--real audio` with `--fake audio=FILE` are E0010.
 fn fake_options(
     fakes: &[String],
     real: &[String],
@@ -1536,6 +1538,8 @@ fn fake_options(
     let mut fs = None;
     let mut dbus = None;
     let mut dbus_file = None;
+    let mut audio = None;
+    let mut audio_file = None;
     for fake in fakes {
         let Some((service, file)) = fake.split_once('=') else {
             return Err(Box::new(driver_error("E0010", format!("`--fake` takes SERVICE=FILE, found `{fake}`"), fake)));
@@ -1569,6 +1573,15 @@ fn fake_options(
                 dbus = Some(FakeDbus { file: parsed, log: None, recorded: Vec::new(), names: Default::default() });
                 dbus_file = Some(file);
             }
+            "audio" => {
+                let text = std::fs::read_to_string(file).map_err(|e| {
+                    Box::new(driver_error("E0513", format!("cannot read the fake audio file: {e}"), file))
+                })?;
+                let parsed = kachel_ir::audio::parse_fake_audio(&text)
+                    .map_err(|message| Box::new(driver_error("E0513", message, file)))?;
+                audio = Some(kachel_ir::audio::FakeAudio::new(parsed));
+                audio_file = Some(file);
+            }
             "fs" => {
                 let dir = PathBuf::from(file);
                 if !dir.is_dir() {
@@ -1587,17 +1600,23 @@ fn fake_options(
         }
     }
     let mut real_dbus = false;
+    let mut real_audio = false;
     for service in real {
         match service.as_str() {
             "dbus" => real_dbus = true,
+            "audio" => real_audio = true,
             other => {
-                let message = format!("there is no real service `{other}`: `--real` takes `dbus`");
+                let message = format!("there is no real service `{other}`: `--real` takes `dbus` or `audio`");
                 return Err(Box::new(driver_error("E0010", message, other)));
             }
         }
     }
     if let (true, Some(file)) = (real_dbus, dbus_file) {
         let message = "`--real dbus` and `--fake dbus=FILE` cannot be given together".to_string();
+        return Err(Box::new(driver_error("E0010", message, file)));
+    }
+    if let (true, Some(file)) = (real_audio, audio_file) {
+        let message = "`--real audio` and `--fake audio=FILE` cannot be given together".to_string();
         return Err(Box::new(driver_error("E0010", message, file)));
     }
     if let Some(log) = log {
@@ -1623,7 +1642,16 @@ fn fake_options(
     }
     Ok(Fakes {
         clock,
-        services: ServiceFakes { niri, fs, dbus, real_dbus, covers: Default::default(), apps: Default::default() },
+        services: ServiceFakes {
+            niri,
+            fs,
+            dbus,
+            real_dbus,
+            covers: Default::default(),
+            apps: Default::default(),
+            audio: audio.map_or(kachel_ir::audio::Backend::None, kachel_ir::audio::Backend::Fake),
+            real_audio,
+        },
     })
 }
 

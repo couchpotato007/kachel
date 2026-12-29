@@ -26,3 +26,31 @@ Claude, for review).
 ## Alternatives
 - **`wpctl` and `pw-dump` as processes:** no C library, but a process per change, and their output is not a stable interface.
 - **The PulseAudio interface:** stable and simple, but a C library too, and further away from devices and routes.
+
+## Built (#287)
+
+Status of the points below: proposed (decided by Claude, for review). Reading only; setting comes with #288.
+
+- **The tests have a PipeWire of their own.** PipeWire and WirePlumber run on the server without root, in a runtime directory of
+  their own with three virtual devices (`scripts/private-pipewire.sh`, `scripts/nested-niri.sh --audio`). WirePlumber is started
+  when the socket is there; it ends at once otherwise.
+- **One source, `listing_raw`,** gives the connection, the devices and the streams; the functions of `audio.kl` filter it.
+- **A volume** is the cube root of the first channel's linear volume, as WirePlumber's mixer gives it to `wpctl`. It is not limited.
+- **The id and the name:** `id` is PipeWire's and lives as long as the object; `name` (`node.name`) is the one to keep in a file.
+- **The properties of a stream** come from the info of its node: the registry leaves out the title, the binary, the icon and the marks
+  of a listening stream. The application's name, the binary and the icon fall back to the stream's client, where native PipeWire programs
+  give them. Only the clients of streams are bound.
+- **`listens`** is true for `stream.monitor` and `stream.capture.sink`. Such a stream stays in the list; the program leaves it out.
+- **Following PipeWire:** a round of seven tries with growing pauses (the last after 6.3 s) starts at the first use, when the runtime
+  directory changes, and when a connection that held for ten seconds is lost. The last one is needed because the socket of systemd's
+  `pipewire.socket` stays when PipeWire restarts. After a round the thread does not wake by itself.
+- **The thread is kept over a hot reload;** the new run only adds its listener, so its first value is the current listing.
+- **Which backend:** `--fake audio=FILE`; or the real one with `--real audio`, and by itself in a run that is not headless, writes no
+  snapshot and has no fake; or none (empty and not connected). A headless run with `--real audio` waits up to 3 s for the first
+  connection, so that its first frame has the devices.
+- **The library** is opened with `dlopen` by its name, `libpipewire-0.3.so.0`, through the run path of the binary in the Nix package and through
+  `LD_LIBRARY_PATH` in the devshell. A library that is missing gives W0026 once, and the shell runs. The interface is declared by hand
+  (`audio/ffi.rs`), with its layouts checked at compile time against PipeWire 1.6.12; so the build needs no headers and no bindgen.
+- **Measured:** the release binary grows from 53,072,992 to 53,367,112 bytes (0.3 MB, 0.55 %) and does not name libpipewire among its needed
+  libraries. The Nix package, run without `LD_LIBRARY_PATH` against the private PipeWire, shows the devices.
+- **Open for the user's machine:** real sound cards and real programs; the server has only virtual devices and `pw-cat`.

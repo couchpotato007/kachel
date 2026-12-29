@@ -27,6 +27,7 @@ pub enum Native {
     Cover(CoverOp),
     Calls(CallsOp),
     Apps(AppsOp),
+    Audio(AudioOp),
 }
 
 impl Native {
@@ -192,6 +193,14 @@ pub enum AppsOp {
     Plan,
     /// `report_raw(text)`: writes the text to the program log as a D-Bus warning (W0021).
     Report,
+}
+
+/// The operations of `kachel/audio` (ADR 0113, #287). `Listing` is a source: the listing of the devices and streams, empty and
+/// not connected while PipeWire is away.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum AudioOp {
+    /// `listing_raw(): (bool, [...], [...])`: whether PipeWire answers, the devices and the streams, one tuple each.
+    Listing,
 }
 
 /// The operations of `std/fs` (ADR 0093). The Kachel functions of the package give them their public types.
@@ -506,6 +515,7 @@ pub const PACKAGES: &[StdPackage] = &[
     StdPackage { path: "kachel/dbus", files: &[("dbus.kl", include_str!("../kachel/dbus/dbus.kl"))] },
     StdPackage { path: "kachel/icons", files: &[("icons.kl", include_str!("../kachel/icons/icons.kl"))] },
     StdPackage { path: "kachel/apps", files: &[("apps.kl", include_str!("../kachel/apps/apps.kl"))] },
+    StdPackage { path: "kachel/audio", files: &[("audio.kl", include_str!("../kachel/audio/audio.kl"))] },
     StdPackage {
         path: "kachel/notifications",
         files: &[("notifications.kl", include_str!("../kachel/notifications/notifications.kl"))],
@@ -620,6 +630,14 @@ pub const INTRINSICS: &[Intrinsic] = &[
         native: Native::Apps(AppsOp::Plan),
         public: false,
         doc: "The plan of a start of the listed program `id` (or its action, `\"\"` for none) with the terminal argv `terminal`: kind 0 an error, 1 the argv, 2 a D-Bus call with the object path and the list `[id, action]`.",
+    },
+    Intrinsic {
+        package: "kachel/audio",
+        name: "listing_raw",
+        signature: "fn() -> (bool, [(int, string, string, bool, float, bool, bool)], [(int, string, string, string, string, float, bool, bool, bool)])",
+        native: Native::Audio(AudioOp::Listing),
+        public: false,
+        doc: "The source of `connected`, `outputs`, `microphones`, `output`, `microphone` and `streams`: whether PipeWire answers, the devices (id, name, title, input flag, volume, muted, default) by title then id, and the streams (id, app, title, binary, icon, volume, muted, recording, listens) by id. Empty and false while PipeWire is away.",
     },
     Intrinsic {
         package: "kachel/apps",

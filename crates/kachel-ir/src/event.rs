@@ -152,6 +152,8 @@ pub(crate) enum Action {
     DbusAnswer { id: u64, reply: crate::dbus::Reply },
     /// A scripted event of the fake D-Bus happens (`events` of its file, #263): the updates it causes are queued.
     DbusFake { event: crate::dbus::FakeEvent },
+    /// A scripted event of the fake audio happens (`events` of its file, #287): the listing it leaves is sent to the cells.
+    AudioFake { event: crate::audio::FakeEvent },
     /// An update of the watch `id` of `kachel/dbus` (#263): a source's cell is written, or the handler of `on_signal` is
     /// called. It is not a timer.
     DbusUpdate { id: u64, update: crate::dbus::Update },
@@ -172,6 +174,8 @@ pub(crate) enum Action {
     Cover(covers::Answer),
     /// A new list of the programs of `kachel/apps` (ADR 0112): the cells of the list are written.
     Apps(crate::apps::thread::Listing),
+    /// A new listing of `kachel/audio` (ADR 0113): the cells that show it are written.
+    Audio(crate::audio::Listing),
     /// An event of the niri service: a scripted one of the fake, or one that an action makes niri report (ADR 0027), or
     /// one read from the niri socket (ADR 0029).
     Niri(niri_ipc::Event),
@@ -253,6 +257,8 @@ pub(crate) struct Sched {
     pub(crate) covers: Covers,
     /// The programs of `kachel/apps` (ADR 0112): the thread that reads them, and the cells that show the list.
     pub(crate) apps: crate::apps::thread::Apps,
+    /// The service of `kachel/audio` (ADR 0113, #287): its backend, and the cells that show the listing.
+    pub(crate) audio: crate::audio::Service,
     /// The virtual time of a fake clock, in ms; it is the start until the clock moves.
     now: i64,
     /// When the scheduler was made: the origin of `frame_time_ms` on a real clock (ADR 0032).
@@ -383,6 +389,15 @@ impl Sched {
                 }
             })
             .expect("the event loop accepts the channel of the programs");
+        let (audio_listings, answered_audio) = channel::channel::<crate::audio::Listing>();
+        let posted = Rc::clone(&queue);
+        handle
+            .insert_source(answered_audio, move |event, _, _| {
+                if let channel::Event::Msg(listing) = event {
+                    posted.borrow_mut().push_back((None, Action::Audio(listing)));
+                }
+            })
+            .expect("the event loop accepts the channel of the audio");
         let (cover_answers, answered_covers) = channel::channel::<covers::Answer>();
         let posted = Rc::clone(&queue);
         handle
@@ -462,6 +477,7 @@ impl Sched {
                     crate::icons::headless(),
                 )
             },
+            audio: crate::audio::Service::new(audio_listings, crate::icons::headless()),
             dbus_ready: false,
             dbus_held: VecDeque::new(),
             reply,
@@ -484,6 +500,14 @@ impl Sched {
         let due = self.now_ms().saturating_add(event.after_ms.max(0));
         let delay = event.after_ms;
         let id = self.schedule(delay, Action::DbusFake { event });
+        self.scripted_due.insert(id, due);
+    }
+
+    /// Schedules an event of the fake audio's script, and remembers its due time (see `scripted_due`).
+    pub(crate) fn schedule_audio(&mut self, event: crate::audio::FakeEvent) {
+        let due = self.now_ms().saturating_add(event.after_ms.max(0));
+        let delay = event.after_ms;
+        let id = self.schedule(delay, Action::AudioFake { event });
         self.scripted_due.insert(id, due);
     }
 
@@ -810,6 +834,7 @@ impl Sched {
     pub(crate) fn release_cells(&mut self, cells: &[NodeId]) {
         self.covers.release(cells);
         self.apps.release(cells);
+        self.audio.release(cells);
         for id in self.dbus_watches.release_cells(cells) {
             self.dbus.unwatch(id);
         }
@@ -932,6 +957,10 @@ pub struct ServiceFakes {
     pub covers: crate::covers::Carry,
     /// The list of the programs that the run before a hot reload had (ADR 0112): the next generation keeps it until its own.
     pub apps: crate::apps::thread::Carry,
+    /// The backend of `kachel/audio` (ADR 0113, #287): the fake of `--fake audio=FILE`, or the thread that a hot reload keeps.
+    pub audio: crate::audio::Backend,
+    /// `--real audio`, or a run that connects to the real services: the thread starts at the first use of the package.
+    pub real_audio: bool,
 }
 
 impl From<Option<FakeNiri>> for ServiceFakes {
@@ -1027,6 +1056,18 @@ impl<'a> Runtime<'a> {
         sched.covers.fake = dbus_fake_covers;
         sched.covers.carry_in(fakes.covers);
         sched.apps.carry_in(fakes.apps);
+        let mut audio = fakes.audio;
+        if matches!(audio, crate::audio::Backend::None) && fakes.real_audio {
+            match crate::audio::Audio::new() {
+                Ok(service) => audio = crate::audio::Backend::Real(std::sync::Arc::new(service)),
+                Err(error) => crate::logged_eprintln!("warning[W0026]: kachel/audio cannot start its thread: {error}"),
+            }
+        }
+        let audio_events = match &mut audio {
+            crate::audio::Backend::Fake(fake) => std::mem::take(&mut fake.events),
+            _ => Vec::new(),
+        };
+        sched.audio.set_backend(audio);
         sched.dbus = crate::dbus::Calls::new(dbus);
         sched.real_dbus = fakes.real_dbus;
         sched.niri_backend = Some(backend);
@@ -1035,6 +1076,9 @@ impl<'a> Runtime<'a> {
         }
         for event in dbus_events {
             sched.schedule_dbus(event);
+        }
+        for event in audio_events {
+            sched.schedule_audio(event);
         }
         crate::log::set_time(sched.now_ms());
         let sched = Rc::new(RefCell::new(sched));
@@ -1353,7 +1397,37 @@ impl<'a> Runtime<'a> {
         }
         let covers = sched.covers.carry();
         let apps = sched.apps.carry();
-        (clock, ServiceFakes { niri, fs: sched.files.fake().cloned(), dbus, real_dbus: sched.real_dbus, covers, apps })
+        let mut waiting: Vec<(i64, crate::audio::FakeEvent)> = sched
+            .scripted_due
+            .iter()
+            .filter(|(id, _)| sched.pending.contains_key(id))
+            .filter_map(|(id, due)| match &sched.pending[id].action {
+                Action::AudioFake { event } => Some((*due, event.clone())),
+                _ => None,
+            })
+            .collect();
+        waiting.sort_by_key(|(due, _)| *due);
+        let events = waiting
+            .into_iter()
+            .map(|(due, mut event)| {
+                event.after_ms = (due - now).max(0);
+                event
+            })
+            .collect();
+        let audio = sched.audio.carry(events);
+        (
+            clock,
+            ServiceFakes {
+                niri,
+                fs: sched.files.fake().cloned(),
+                dbus,
+                real_dbus: sched.real_dbus,
+                covers,
+                apps,
+                audio,
+                real_audio: false,
+            },
+        )
     }
 
     /// The actions that the fake of `service` recorded so far, as JSON lines (`fake.log`, ADR 0031). None for a service
@@ -1673,6 +1747,12 @@ impl<'a> Runtime<'a> {
                 }
                 Action::DbusAnswer { id, reply } => self.sched.borrow_mut().dbus_answer(id, reply),
                 Action::DbusFake { event } => self.dbus_fake(event),
+                Action::AudioFake { event } => {
+                    let listing = self.sched.borrow_mut().audio.fake_event(&event);
+                    if let Some(listing) = listing {
+                        self.audio_answer(listing);
+                    }
+                }
                 Action::DbusUpdate { id, update } => self.dbus_update(id, update),
                 Action::DbusCalled { token, call } => self.dbus_called(token, call),
                 Action::DbusUnreachable { bus, message } => {
@@ -1696,6 +1776,7 @@ impl<'a> Runtime<'a> {
                 Action::Proc { proc, event } => self.proc_event(proc, event),
                 Action::Cover(answer) => self.cover_answer(answer),
                 Action::Apps(listing) => self.apps_answer(listing),
+                Action::Audio(listing) => self.audio_answer(listing),
                 Action::Picture { id, outcome } => self.picture_event(id, outcome),
                 Action::Niri(event) => self.niri_event(event),
                 Action::NiriPlug(plug) => self.niri_plug(plug),
@@ -1816,6 +1897,14 @@ impl<'a> Runtime<'a> {
                     self.sched.borrow_mut().panics.push(panic);
                 }
             }
+        }
+    }
+
+    /// A new listing of `kachel/audio`: every cell that shows the listing gets it.
+    fn audio_answer(&mut self, listing: crate::audio::Listing) {
+        let cells = self.sched.borrow().audio.cells().to_vec();
+        for cell in cells {
+            self.session.write(cell, crate::services::audio_value(&listing));
         }
     }
 

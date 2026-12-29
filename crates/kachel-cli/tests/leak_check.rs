@@ -96,3 +96,42 @@ fn a_list_of_the_programs_leaves_no_object_alive_on_either_backend() {
         assert_eq!(String::from_utf8_lossy(&output.stdout), "1\nDemo\n1\n", "{backend}");
     }
 }
+
+/// The same check for `kachel/audio` (#287, ADR 0113): the listing is built from tuples, arrays and records, and a scripted
+/// event changes it while the program runs, so each run must free what the first reading and the event leave behind.
+/// The run is headless with the fakes, and its fake clock ends the run at 300 ms.
+#[test]
+fn a_listing_of_the_audio_that_changes_leaves_no_object_alive_on_either_backend() {
+    let dir = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("leak_check_audio");
+    fs::create_dir_all(&dir).expect("the test directory can be created");
+    fs::write(
+        dir.join("audio.json"),
+        r#"{"devices": [{"id": 40, "name": "speakers", "title": "Speakers", "default": true}, {"id": 41, "name": "hdmi"}],
+            "streams": [],
+            "events": [{"after_ms": 100, "devices": [{"id": 40, "name": "speakers", "title": "Speakers", "default": true}]}]}"#,
+    )
+    .expect("the fake audio file can be written");
+    fs::write(dir.join("clock.json"), r#"{"start": "2026-12-19T10:00:00Z", "until": "2026-12-19T10:00:00.300Z"}"#)
+        .expect("the fake clock can be written");
+    let program = "import \"kachel/audio\"\nimport \"std/time\"\nimport \"std/array\"\n\nfn names(xs: [audio.Device]): string\n  array.fold(xs, \"\", fn(acc, d) if acc == \"\" then d.title else \"{acc},{d.title}\" end end)\nend\n\npub fn main()\n  print(names(audio.outputs()))\n  time.after(150ms, fn()\n    print(names(audio.outputs()))\n    print(len(audio.streams()))\n  end)\nend\n";
+    fs::write(dir.join("main.kl"), program).expect("the program can be written");
+
+    for backend in ["--backend=interp", "--backend=jit"] {
+        let output = Command::new(env!("CARGO_BIN_EXE_kachel"))
+            .env("VK_ICD_FILENAMES", common::lavapipe_icd())
+            .args(["run", "--headless", "--fake", "time=clock.json", "--fake", "audio=audio.json", backend, "main.kl"])
+            .env("KACHEL_LEAK_CHECK", "1")
+            .env_remove("NIRI_SOCKET")
+            .env_remove("WAYLAND_DISPLAY")
+            .current_dir(&dir)
+            .output()
+            .expect("kachel runs");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            output.status.success(),
+            "{backend}: kachel failed: {stderr} {}",
+            String::from_utf8_lossy(&output.stdout)
+        );
+        assert_eq!(String::from_utf8_lossy(&output.stdout), "Speakers,hdmi\nSpeakers\n0\n", "{backend}");
+    }
+}

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Starts niri nested in a headless sway, with its own session bus, in the directory DIR (ADR 0032 amendment, #260).
 #   scripts/nested-niri.sh DIR            stays in the foreground until SIGTERM or SIGINT, or until one of the three servers ends
+#   scripts/nested-niri.sh --audio DIR    as above, plus PipeWire and WirePlumber with three virtual devices (ADR 0113, #287)
 #   scripts/nested-niri.sh DIR -- CMD...  runs CMD in the setup and ends the setup with it (CMD's exit code)
 # DIR must be new or empty. It gets run/ (XDG_RUNTIME_DIR), home/ (HOME and the XDG_ directories), the configs, the logs
 # (sway.log, niri.log, dbus.log) and `env`: the `export` lines of the setup, written last, so that the file's existence
@@ -11,7 +12,10 @@
 # setpriv, and KACHEL_LAVAPIPE_ICD and KACHEL_MESA_EGL).
 set -uo pipefail
 
-usage() { echo "usage: nested-niri.sh DIR [-- COMMAND...]" >&2; exit 2; }
+usage() { echo "usage: nested-niri.sh [--audio] DIR [-- COMMAND...]" >&2; exit 2; }
+# --audio: PipeWire and WirePlumber with three virtual devices start after the bus, in run/ (ADR 0113, #287).
+audio=
+if [ "${1:-}" = "--audio" ]; then audio=1; shift; fi
 [ $# -ge 1 ] || usage
 dir=$1; shift
 command=()
@@ -23,7 +27,7 @@ if [ $# -gt 0 ]; then
 fi
 
 # The variables of the caller that name a display or a bus are never passed on.
-unset WAYLAND_DISPLAY DISPLAY NIRI_SOCKET SWAYSOCK DBUS_SESSION_BUS_ADDRESS
+unset WAYLAND_DISPLAY DISPLAY NIRI_SOCKET SWAYSOCK DBUS_SESSION_BUS_ADDRESS PIPEWIRE_REMOTE PIPEWIRE_RUNTIME_DIR
 
 mkdir -p "$dir" || exit 1
 if [ -n "$(ls -A "$dir")" ]; then echo "nested-niri: $dir is not empty" >&2; exit 2; fi
@@ -40,6 +44,8 @@ chmod 700 "$run"
 export HOME="$home" XDG_CONFIG_HOME="$home/config" XDG_CACHE_HOME="$home/cache" XDG_DATA_HOME="$home/data" XDG_STATE_HOME="$home/state"
 export XDG_RUNTIME_DIR="$run"
 system_bus="$run/system-bus-nothing-listens"
+# shellcheck source=audio-servers.sh
+. "$(dirname "${BASH_SOURCE[0]}")/audio-servers.sh"
 
 BUS_PID=; SWAY_PID=; NIRI_PID=
 CURRENT_LOG=
@@ -60,6 +66,8 @@ cleanup() {
   stop "$CMD_PID"; CMD_PID=
   stop "$NIRI_PID"; NIRI_PID=
   stop "$SWAY_PID"; SWAY_PID=
+  stop "${AUDIO_WP_PID:-}"; AUDIO_WP_PID=
+  stop "${AUDIO_PW_PID:-}"; AUDIO_PW_PID=
   stop "$BUS_PID"; BUS_PID=
 }
 trap 'cleanup; exit 0' TERM INT
@@ -136,6 +144,11 @@ BUS_PID=$!
 wait_until "the bus" "$BUS_PID" test -S "$run/bus"
 export DBUS_SESSION_BUS_ADDRESS="unix:path=$run/bus"
 
+if [ -n "$audio" ]; then
+  CURRENT_LOG="$dir/pipewire.log"
+  audio_start "$dir" "$run" || fail "audio is not ready"
+fi
+
 CURRENT_LOG="$dir/sway.log"
 WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_LIBINPUT_NO_DEVICES=1 LIBSEAT_BACKEND=noop \
   setpriv --pdeathsig KILL sway -c "$dir/sway.conf" >"$dir/sway.log" 2>&1 &
@@ -194,7 +207,7 @@ fi
 
 # In the foreground: the servers are watched; one that ends ends the setup.
 while :; do
-  for pair in "niri:$NIRI_PID" "sway:$SWAY_PID" "bus:$BUS_PID"; do
+  for pair in "niri:$NIRI_PID" "sway:$SWAY_PID" "bus:$BUS_PID" ${audio:+"pipewire:$AUDIO_PW_PID" "wireplumber:$AUDIO_WP_PID"}; do
     if ! kill -0 "${pair#*:}" 2>/dev/null; then
       CURRENT_LOG="$dir/${pair%%:*}.log"
       fail "${pair%%:*} ended"
