@@ -205,8 +205,18 @@ pub enum FakeWhat {
     Start(String),
     /// A service leaves the bus; its property values stay for its return.
     Stop(String),
-    /// Another program calls the shell: the shell answers if it owns `service`, else `ServiceUnknown` (#265).
-    Call { service: String, path: String, interface: String, method: String, args: Vec<Value>, sender: String },
+    /// Another program calls the shell: the shell answers if it owns `service`, else `ServiceUnknown` (#265). On the
+    /// system bus (#297) the call names no service and reaches the served object of that bus; a service given there is
+    /// `ServiceUnknown` too. `service` is empty when the call names none.
+    Call {
+        bus: Bus,
+        service: String,
+        path: String,
+        interface: String,
+        method: String,
+        args: Vec<Value>,
+        sender: String,
+    },
     /// The picture of `url` arrives now, as the file `file` (#274): a cover that is late, after its title changed.
     Cover { url: String, file: PathBuf },
 }
@@ -219,6 +229,9 @@ fn default_sender() -> String {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct CallEntry {
+    #[serde(default)]
+    bus: Bus,
+    #[serde(default)]
     service: String,
     path: String,
     #[serde(default)]
@@ -309,6 +322,7 @@ impl TryFrom<EventEntry> for FakeEvent {
             (None, None, Some(service), None, None) => FakeWhat::Start(service),
             (None, None, None, Some(service), None) => FakeWhat::Stop(service),
             (None, None, None, None, Some(c)) => FakeWhat::Call {
+                bus: c.bus,
                 service: c.service,
                 path: c.path,
                 interface: c.interface,
@@ -322,6 +336,11 @@ impl TryFrom<EventEntry> for FakeEvent {
                     .to_string())
             }
         };
+        if let FakeWhat::Call { bus: Bus::Session, service, method, .. } = &what {
+            if service.is_empty() {
+                return Err(format!("the call of `{method}` names no `service`: a call on the session bus needs one"));
+            }
+        }
         if entry.after_ms < 0 {
             return Err(format!("`after_ms` is {}: it is not negative", entry.after_ms));
         }
@@ -410,9 +429,11 @@ fn check_event(file: &FakeFile, event: &FakeEvent) -> Result<(), String> {
         }
         FakeWhat::Start(service) | FakeWhat::Stop(service) => known(service),
         FakeWhat::Cover { .. } => Ok(()),
-        FakeWhat::Call { service, path, interface, method, args, sender } => {
+        FakeWhat::Call { bus, service, path, interface, method, args, sender } => {
             let fail = |why: String| format!("the fake D-Bus file: the call of `{method}`: {why}");
-            value::check_bus_name(service).map_err(fail)?;
+            if *bus == Bus::Session || !service.is_empty() {
+                value::check_bus_name(service).map_err(fail)?;
+            }
             value::check_path(path).map_err(fail)?;
             if !interface.is_empty() {
                 value::check_interface_name(interface).map_err(fail)?;
@@ -573,9 +594,10 @@ impl Backend for FakeBus {
         updates
     }
 
-    fn emit(&mut self, path: &str, interface: &str, name: &str, args: &[Value]) {
-        let line = json!({"DbusEmit": {"path": path, "interface": interface, "name": name, "args": args}});
-        self.record_line(&line.to_string());
+    fn emit(&mut self, bus: u64, path: &str, interface: &str, name: &str, args: &[Value]) {
+        let mut body = json!({"path": path, "interface": interface, "name": name, "args": args});
+        insert_bus(&mut body, bus);
+        self.record_line(&json!({"DbusEmit": body}).to_string());
     }
 }
 
@@ -826,21 +848,61 @@ fn own_line(name: &str, state: NameState) -> String {
     json!({"DbusOwn": {"name": name, "state": state}}).to_string()
 }
 
-/// The line of `--fake-log` for a served interface that was accepted (#265): `{"DbusServe": {"path", "interface"}}`.
-pub fn serve_line(path: &str, interface: &str) -> String {
-    json!({"DbusServe": {"path": path, "interface": interface}}).to_string()
+/// The line of `--fake-log` for a served interface at `path` on the bus `bus` (0 session, 1 system): a line of the system bus
+/// starts with `"bus":"System"` (#297).
+pub fn serve_line_on(bus: u64, path: &str, interface: &str) -> String {
+    let mut body = json!({"path": path, "interface": interface});
+    insert_bus(&mut body, bus);
+    json!({"DbusServe": body}).to_string()
+}
+
+/// The field `"bus":"System"` first in a log body, for a line of the system bus (#297); the session bus has none.
+fn insert_bus(body: &mut serde_json::Value, bus: u64) {
+    if bus == 0 {
+        return;
+    }
+    let mut with_bus = serde_json::Map::new();
+    with_bus.insert("bus".to_string(), json!("System"));
+    for (key, value) in body.as_object().cloned().unwrap_or_default() {
+        with_bus.insert(key, value);
+    }
+    *body = serde_json::Value::Object(with_bus);
 }
 
 /// The line of `--fake-log` for the reply that the shell sends to a call of another program (#265): its sender, object,
 /// interface and method, and the values of the answer or its error.
+#[cfg(test)]
 pub fn reply_line(sender: &str, path: &str, interface: &str, method: &str, reply: &Reply) -> String {
+    reply_line_on(0, "DbusReply", sender, path, interface, method, reply)
+}
+
+/// As `reply_line`, for the bus `bus` (#297), and with the tag `tag`: `DbusReply` for the answer, or `DbusOpen` for a call
+/// that a handler left open (the same fields, and no values or error).
+pub fn reply_line_on(
+    bus: u64,
+    tag: &str,
+    sender: &str,
+    path: &str,
+    interface: &str,
+    method: &str,
+    reply: &Reply,
+) -> String {
     let mut body = json!({"sender": sender, "path": path, "interface": interface, "method": method});
     if reply.name.is_empty() {
         body["values"] = json!(reply.values);
     } else {
         body["error"] = json!({"name": reply.name, "message": reply.message});
     }
-    json!({"DbusReply": body}).to_string()
+    insert_bus(&mut body, bus);
+    json!({tag: body}).to_string()
+}
+
+/// The line of `--fake-log` for a call that a handler of a later answer left open (#297): the same fields as `DbusReply`,
+/// without the answer.
+pub fn open_line_on(bus: u64, sender: &str, path: &str, interface: &str, method: &str) -> String {
+    let mut body = json!({"sender": sender, "path": path, "interface": interface, "method": method});
+    insert_bus(&mut body, bus);
+    json!({"DbusOpen": body}).to_string()
 }
 
 /// The line of `--fake-log` for a watch that begins (`tag` `DbusWatch`) or ends (`DbusUnwatch`): `{"DbusWatch": {"kind":
@@ -1194,6 +1256,36 @@ mod tests {
         assert_eq!(updates, vec![(1, Update::Owns(false))], "A is not owned again: it is released");
         assert!(bus.recorded.borrow().iter().any(|l| l == r#"{"DbusRelease":{"name":"org.example.A"}}"#));
         assert!(bus.owns_name("org.example.B"), "a name owned again is kept");
+    }
+
+    #[test]
+    fn a_call_on_the_system_bus_names_no_service_and_its_lines_say_so() {
+        let file = parse_fake_dbus(
+            r#"{"services": {}, "events": [
+                {"after_ms": 5, "call": {"bus": "system", "path": "/org/example/Agent",
+                    "interface": "org.example.Agent", "method": "Confirm", "args": [{"Str": "x"}]}},
+                {"after_ms": 6, "call": {"bus": "system", "service": "org.example.A", "path": "/a", "method": "M"}}]}"#,
+        )
+        .expect("a call on the system bus may name no service");
+        let FakeWhat::Call { bus, service, .. } = &file.events[0].what else { panic!("a call event") };
+        assert_eq!((*bus, service.as_str()), (Bus::System, ""), "the call reaches the shell's system bus");
+        let FakeWhat::Call { bus, service, .. } = &file.events[1].what else { panic!("a call event") };
+        assert_eq!((*bus, service.as_str()), (Bus::System, "org.example.A"), "a service given there is kept");
+        let line = reply_line_on(1, "DbusOpen", ":1.100", "/a", "", "M", &Reply::error(SERVICE_UNKNOWN, "no owner"));
+        assert!(line.starts_with(r#"{"DbusOpen":{"bus":"System","sender":":1.100","path":"/a""#), "{line}");
+        let served = serve_line_on(1, "/a", "org.example.Iface");
+        assert_eq!(served, r#"{"DbusServe":{"bus":"System","path":"/a","interface":"org.example.Iface"}}"#);
+        assert_eq!(
+            serve_line_on(0, "/a", "org.example.Iface"),
+            r#"{"DbusServe":{"path":"/a","interface":"org.example.Iface"}}"#
+        );
+    }
+
+    #[test]
+    fn a_call_on_the_session_bus_names_its_service() {
+        let text = r#"{"services": {}, "events": [{"after_ms": 5, "call": {"path": "/a", "method": "M"}}]}"#;
+        let error = parse_fake_dbus(text).expect_err("a session call needs its service");
+        assert!(error.contains("names no `service`"), "{error}");
     }
 
     #[test]

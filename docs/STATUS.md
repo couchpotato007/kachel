@@ -371,6 +371,11 @@ TOML settings are dropped (ADR 0089, "Amended for M15"). Everything automatic (i
 of ADR 0116 to 0118 are proposed by Claude, for review. Tickets #297 to #314 (M15-01 to M15-18, milestone M15, native
 "blocked by" dependencies), integration branch `m15-complete-shell`, strictly one after another. Next: #297. The validation shell (SPEC 14) comes after M15.
 
+Done: #297 (branch `m15-297`): `kachel/dbus` serves on the system bus (`serve_on`, `set_property_on`, `emit_on`) and a method
+answers later (`LaterMethod`, `answer`, `later` of `serve_on`). Second answers are W0023, a reload answers the open calls
+with `Failed`, a fake `call` may go to the system bus without a service. The tests run on private buses and in the fake, and
+the golden case `inspect/dbus_serve` covers the system bus, a later answer, a click and a second answer (ADR 0116, "Built (#297)").
+
 ## M1 and M2 done
 M2 "First bar" (spec issue #16, tickets #17–#32) is done and merged into `main` (PR #33, integration branch `m2-first-bar`;
 M3 works on the integration branch `m3-speed`, based on `main`): units and colors, `std/json` with `serde`, `std/re`, components and

@@ -17,7 +17,7 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use common::bus::{line_starting, run_streaming, run_streaming_mode, wait_until, PrivateBus};
+use common::bus::{line_starting, run_streaming, run_streaming_mode, run_streaming_on, wait_until, PrivateBus};
 use common::{WithBackend, NO_BUS};
 use zbus::export::futures_core::Stream;
 use zbus::wire::{Array, Dict, Signature, Structure, Variant};
@@ -2114,4 +2114,453 @@ fn an_open_call_answered_after_the_change_runs_its_callback_once() {
     thread::sleep(Duration::from_millis(300));
     let answers: Vec<String> = live.lines().into_iter().filter(|l| l.starts_with("answer")).collect();
     assert_eq!(answers, vec!["answer ok".to_string()], "the callback runs once, with the answer");
+}
+
+// Serving on the system bus, and methods that answer later (#297).
+
+/// The name and the path of the registrar of the test on the system bus, and the agent's interface it calls back.
+const REGISTRAR: &str = "org.example.Reg";
+const AGENT_IFACE: &str = "org.example.Agent";
+
+/// The program of the system-bus test: it serves the agent on the system bus, with no name of its own, and gives its path to
+/// the registrar. `Confirm` answers 300 ms later, by `time.after`; `Quick` answers at once.
+const AGENT: &str = r#"import "kachel/dbus"
+import "std/time"
+
+fn confirm(call: dbus.Call, answer: fn(Result[[dbus.Value], dbus.Error]) -> ()): ()
+  time.after(300ms, fn() answer(Ok([dbus.Str("confirmed")])) end)
+end
+
+fn quick(call: dbus.Call, answer: fn(Result[[dbus.Value], dbus.Error]) -> ()): ()
+  answer(Ok([dbus.Str("quick")]))
+end
+
+pub fn main()
+  dbus.serve_on(dbus.System, "/org/example/Agent", {name = "org.example.Agent", methods = [], properties = [], signals = []},
+    [{name = "Confirm", takes = [("what", "s")], gives = [("answer", "s")], handle = confirm},
+     {name = "Quick", takes = [], gives = [("answer", "s")], handle = quick}])
+  dbus.call({bus = dbus.System, service = "org.example.Reg", path = "/org/example/Reg", interface = "org.example.Reg"},
+    "Register", [dbus.Str("/org/example/Agent")], fn(r) print("registered") end)
+end
+"#;
+
+/// The text of a reply of the registrar's call: its string, or the name of its error.
+fn reply_text(reply: zbus::Result<zbus::Message>) -> String {
+    match reply {
+        Ok(message) => message.body().deserialize::<String>().unwrap_or_else(|why| format!("unreadable {why}")),
+        Err(error) => error_name(error),
+    }
+}
+
+/// The registrar of the test on `address`: it owns `org.example.Reg`. On `Register` it calls the sender back at the path it
+/// gave, `Confirm` and `Quick` at once, and sends each answer on `results` as it comes.
+fn start_registrar(address: String, results: mpsc::Sender<(&'static str, String)>) {
+    let (ready, started) = mpsc::channel();
+    thread::spawn(move || {
+        zbus::block_on(async move {
+            let connection =
+                zbus::connection::Builder::address(address.as_str()).build().await.expect("the registrar connects");
+            connection
+                .call_method(
+                    Some("org.freedesktop.DBus"),
+                    "/org/freedesktop/DBus",
+                    Some("org.freedesktop.DBus"),
+                    "RequestName",
+                    &(REGISTRAR, 0u32),
+                )
+                .await
+                .expect("the registrar owns its name");
+            let mut stream = MessageStream::from(&connection);
+            ready.send(()).expect("the test waits for the registrar");
+            loop {
+                let Some(Ok(message)) = poll_fn(|cx| Pin::new(&mut stream).poll_next(cx)).await else {
+                    break;
+                };
+                if message.header().member().is_none_or(|member| member.as_str() != "Register") {
+                    continue;
+                }
+                let path: String = message.body().deserialize().expect("the path is a string");
+                let sender = message.header().sender().expect("the call has a sender").to_string();
+                connection.reply(&message.header(), &()).await.expect("Register is answered");
+                let (calling, results_later) = (connection.clone(), results.clone());
+                let (sender_later, path_later) = (sender.clone(), path.clone());
+                thread::spawn(move || {
+                    zbus::block_on(async move {
+                        let reply = calling
+                            .call_method(
+                                Some(sender_later.as_str()),
+                                path_later.as_str(),
+                                Some(AGENT_IFACE),
+                                "Confirm",
+                                &("x",),
+                            )
+                            .await;
+                        let _ = results_later.send(("confirm", reply_text(reply)));
+                    })
+                });
+                let quick =
+                    connection.call_method(Some(sender.as_str()), path.as_str(), Some(AGENT_IFACE), "Quick", &()).await;
+                let _ = results.send(("quick", reply_text(quick)));
+            }
+        });
+    });
+    started.recv_timeout(Duration::from_secs(2)).expect("the registrar is ready within 2 s");
+}
+
+/// A program serves an object on the system bus without a name, the caller learns its unique name from the
+/// call that registers it, and a method that answers later by `time.after` answers after a call that is answered at once.
+#[test]
+fn a_later_answer_on_the_system_bus_reaches_its_caller_after_an_answer_at_once() {
+    let system = PrivateBus::start();
+    let (results_tx, results) = mpsc::channel();
+    start_registrar(system.address.clone(), results_tx);
+    let dir = scratch("system_later", AGENT);
+    let (mut child, _lines) = run_streaming_on(&dir, NO_BUS, &system.address, &[]);
+    let first = results.recv_timeout(Duration::from_secs(10)).expect("the registrar hears the quick answer");
+    let second = results.recv_timeout(Duration::from_secs(10)).expect("the registrar hears the later answer");
+    let _ = child.kill();
+    let _ = child.wait();
+    assert_eq!(first, ("quick", "quick".to_string()), "the call answered at once comes first");
+    assert_eq!(second, ("confirm", "confirmed".to_string()), "the call answered later comes with its answer");
+}
+
+/// The program of the reload test: it serves `Wait` on the session bus, which answers after 5 s. Its edition is in its first line.
+fn late_program(edition: u32) -> String {
+    format!(
+        r#"-- edition {edition}
+import "kachel/dbus"
+import "kachel/shell"
+import "std/time"
+
+fn later(call: dbus.Call, answer: fn(Result[[dbus.Value], dbus.Error]) -> ()): ()
+  time.after(5s, fn() answer(Ok([dbus.Str("late")])) end)
+end
+
+component Bar()
+  Text {{ text = "bar" }}
+end
+
+pub fn main()
+  print("edition {edition}")
+  dbus.own("org.example.Late")
+  dbus.serve_on(dbus.Session, "/org/example/Late", {{name = "org.example.Late", methods = [], properties = [], signals = []}},
+    [{{name = "Wait", takes = [], gives = [("answer", "s")], handle = later}}])
+  shell.bar({{output = "HEADLESS-1", anchor = Top, height = 40px}}, Bar {{}})
+end
+"#
+    )
+}
+
+/// A call that a method answers later has open at a reload of the edited source is answered with an error, once; the
+/// new program does not see the call (#297, point 5).
+#[test]
+fn a_later_call_open_at_a_reload_is_answered_with_an_error_and_the_new_program_does_not_get_it() {
+    let bus = PrivateBus::start();
+    let client = bus_client(&bus.address);
+    let dir = scratch("later_reload", &late_program(1));
+    let (mut child, lines) = run_streaming(&dir, &bus.address, &["--headless"]);
+    wait_until(|| owner_of(&client, "org.example.Late").is_some(), "the program owns its name");
+    let caller = bus_client(&bus.address);
+    let asked = thread::spawn(move || {
+        zbus::block_on(caller.call_method(
+            Some("org.example.Late"),
+            "/org/example/Late",
+            Some("org.example.Late"),
+            "Wait",
+            &(),
+        ))
+        .map(|_| ())
+        .map_err(error_name)
+    });
+    thread::sleep(Duration::from_millis(500));
+    fs::write(dir.join("main.kl"), late_program(2)).expect("the edit is written");
+    line_starting(&lines, "edition 2");
+    let answer = asked.join().expect("the caller returns");
+    let _ = child.kill();
+    let _ = child.wait();
+    assert_eq!(answer, Err("org.freedesktop.DBus.Error.Failed".to_string()), "the open call gets the reload's error");
+    assert!(!lines.try_iter().any(|line| line == "late"), "the old handler does not answer after the reload");
+}
+
+/// Sends `member` of `path` on `service` from `client`, and collects the replies to that call: the first one within 10 s,
+/// then every one that comes within `window` after it. An answer is `Ok` with its text, an error is `Err` with its text.
+fn replies_to(
+    client: &Connection,
+    service: &str,
+    path: &str,
+    interface: &str,
+    member: &str,
+    window: Duration,
+) -> Vec<Result<String, String>> {
+    let mut stream = MessageStream::from(client);
+    // A thread polls the stream once, which makes it active, and then hands each message over: the call is sent after that.
+    let (ready, started) = mpsc::channel();
+    let (handed, messages) = mpsc::channel();
+    thread::spawn(move || {
+        zbus::block_on(async move {
+            poll_fn(|cx| {
+                let _ = Pin::new(&mut stream).poll_next(cx);
+                std::task::Poll::Ready(())
+            })
+            .await;
+            let _ = ready.send(());
+            loop {
+                match poll_fn(|cx| Pin::new(&mut stream).poll_next(cx)).await {
+                    Some(Ok(message)) => {
+                        if handed.send(message).is_err() {
+                            return;
+                        }
+                    }
+                    _ => return,
+                }
+            }
+        });
+    });
+    started.recv_timeout(Duration::from_secs(10)).expect("the stream is active within 10 s");
+    let call = zbus::Message::method_call(path, member)
+        .destination(service)
+        .interface(interface)
+        .build(&())
+        .expect("the call is built");
+    let serial = call.primary_header().serial_num();
+    zbus::block_on(client.send(&call)).expect("the call is sent");
+    let mut replies = Vec::new();
+    loop {
+        let timeout = if replies.is_empty() { Duration::from_secs(10) } else { window };
+        let Ok(message) = messages.recv_timeout(timeout) else { break };
+        if message.header().reply_serial() != Some(serial) {
+            continue;
+        }
+        let text: String = message.body().deserialize().unwrap_or_default();
+        replies.push(if message.message_type() == zbus::message::Type::Error { Err(text) } else { Ok(text) });
+    }
+    assert!(!replies.is_empty(), "the call {member} got no reply within 10 s");
+    replies
+}
+
+/// The program of the later-answer tests on the session bus: `Twice` answers twice at once, `Once` answers once at once, and
+/// `Hold` answers 300 ms later from `time.after`, after it has printed `held`.
+const LATER_SERVED: &str = "org.example.Later";
+const LATER_PATH: &str = "/org/example/Later";
+
+fn twice_program() -> String {
+    format!(
+        r#"import "kachel/dbus"
+import "kachel/shell"
+
+fn twice(call: dbus.Call, answer: fn(Result[[dbus.Value], dbus.Error]) -> ()): ()
+  answer(Ok([dbus.Str("first")]))
+  answer(Ok([dbus.Str("second")]))
+end
+
+fn once(call: dbus.Call, answer: fn(Result[[dbus.Value], dbus.Error]) -> ()): ()
+  answer(Ok([dbus.Str("once")]))
+end
+
+component Bar()
+  Text {{ text = "bar" }}
+end
+
+pub fn main()
+  dbus.own("{LATER_SERVED}")
+  dbus.serve_on(dbus.Session, "{LATER_PATH}", {{name = "{LATER_SERVED}", methods = [], properties = [], signals = []}},
+    [{{name = "Twice", takes = [], gives = [("answer", "s")], handle = twice}},
+     {{name = "Once", takes = [], gives = [("answer", "s")], handle = once}}])
+  shell.bar({{output = "HEADLESS-1", anchor = Top, height = 40px}}, Bar {{}})
+end
+"#
+    )
+}
+
+/// A method answered twice gives its caller one reply, the second answer is ignored with one warning, and the run goes on.
+#[test]
+fn a_second_answer_is_ignored_with_one_warning_and_the_run_goes_on() {
+    let bus = PrivateBus::start();
+    let client = bus_client(&bus.address);
+    let dir = scratch("second_answer", &twice_program());
+    let (_program, _lines) = run_streaming(&dir, &bus.address, &["--headless"]);
+    wait_until(|| owner_of(&client, LATER_SERVED).is_some(), "the program owns its name");
+    let twice = replies_to(&client, LATER_SERVED, LATER_PATH, LATER_SERVED, "Twice", Duration::from_millis(500));
+    assert_eq!(twice, vec![Ok("first".to_string())], "the caller gets the first answer and no second reply");
+    let once = replies_to(&client, LATER_SERVED, LATER_PATH, LATER_SERVED, "Once", Duration::from_millis(100));
+    assert_eq!(once, vec![Ok("once".to_string())], "the run goes on: the next call is answered");
+    let stderr = fs::read_to_string(dir.join("stderr.txt")).unwrap_or_default();
+    let warnings: Vec<&str> = stderr.lines().filter(|line| line.contains("W0023")).collect();
+    assert_eq!(warnings.len(), 1, "one warning for the second answer: {stderr}");
+    assert!(warnings[0].contains("a second answer of a call is ignored"), "the warning names it: {stderr}");
+}
+
+/// The program of the caller test: `Hold` prints `held`, and answers 300 ms later, printing `answered` after the answer is sent.
+fn hold_program() -> String {
+    format!(
+        r#"import "kachel/dbus"
+import "kachel/shell"
+import "std/time"
+
+fn hold(call: dbus.Call, answer: fn(Result[[dbus.Value], dbus.Error]) -> ()): ()
+  print("held")
+  time.after(300ms, fn()
+    answer(Ok([dbus.Str("late")]))
+    print("answered")
+  end)
+end
+
+fn once(call: dbus.Call, answer: fn(Result[[dbus.Value], dbus.Error]) -> ()): ()
+  answer(Ok([dbus.Str("once")]))
+end
+
+component Bar()
+  Text {{ text = "bar" }}
+end
+
+pub fn main()
+  dbus.own("{LATER_SERVED}")
+  dbus.serve_on(dbus.Session, "{LATER_PATH}", {{name = "{LATER_SERVED}", methods = [], properties = [], signals = []}},
+    [{{name = "Hold", takes = [], gives = [("answer", "s")], handle = hold}},
+     {{name = "Once", takes = [], gives = [("answer", "s")], handle = once}}])
+  shell.bar({{output = "HEADLESS-1", anchor = Top, height = 40px}}, Bar {{}})
+end
+"#
+    )
+}
+
+/// The caller of a method that answers later disconnects before the answer. The answer is sent to nobody: no warning,
+/// the run goes on, and the next call of another client is answered.
+#[test]
+fn a_caller_that_is_gone_before_the_answer_gives_no_warning_and_the_next_call_is_answered() {
+    let bus = PrivateBus::start();
+    let client = bus_client(&bus.address);
+    let dir = scratch("caller_gone", &hold_program());
+    let (_program, lines) = run_streaming(&dir, &bus.address, &["--headless"]);
+    wait_until(|| owner_of(&client, LATER_SERVED).is_some(), "the program owns its name");
+    let caller = bus_client(&bus.address);
+    let call = zbus::Message::method_call(LATER_PATH, "Hold")
+        .destination(LATER_SERVED)
+        .interface(LATER_SERVED)
+        .build(&())
+        .expect("the call is built");
+    zbus::block_on(caller.send(&call)).expect("the call is sent");
+    line_starting(&lines, "held");
+    drop(caller);
+    line_starting(&lines, "answered");
+    let once = replies_to(&client, LATER_SERVED, LATER_PATH, LATER_SERVED, "Once", Duration::from_millis(100));
+    assert_eq!(once, vec![Ok("once".to_string())], "the next call of another client is answered");
+    let stderr = fs::read_to_string(dir.join("stderr.txt")).unwrap_or_default();
+    assert!(!stderr.contains("W0023"), "no warning for an answer to a caller that is gone: {stderr}");
+}
+
+/// The program of the kept-answer test: `Hold` keeps its answer in a `state`, and `Release` answers it later. The change to compiled code
+/// (ADR 0110) keeps the state and the open call.
+const KEPT_PROGRAM: &str = r#"import "kachel/dbus"
+import "kachel/shell"
+
+fn nothing(r: Result[[dbus.Value], dbus.Error]): ()
+end
+
+state pending = nothing
+
+fn hold(call: dbus.Call, answer: fn(Result[[dbus.Value], dbus.Error]) -> ()): ()
+  print("held")
+  pending = answer
+end
+
+fn release(call: dbus.Call): Result[[dbus.Value], dbus.Error]
+  pending(Ok([dbus.Str("released")]))
+  Ok([])
+end
+
+component Bar()
+  Text { text = "bar" }
+end
+
+pub fn main()
+  dbus.own("org.example.Later")
+  dbus.serve_on(dbus.Session, "/org/example/Later", {name = "org.example.Later", methods = [], properties = [], signals = []},
+    [{name = "Hold", takes = [], gives = [("answer", "s")], handle = hold}])
+  dbus.serve("/org/example/Later/Release", {name = "org.example.Later.Release", methods = [
+    {name = "Release", takes = [], gives = [], handle = release}], properties = [], signals = []})
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 40px}, Bar {})
+end
+"#;
+
+/// A call that a method keeps open in a `state` is answered once after a change to compiled code (ADR 0110).
+#[test]
+fn an_answer_kept_in_a_state_survives_the_change_to_compiled_code_and_is_sent_once() {
+    let bus = PrivateBus::start();
+    let client = bus_client(&bus.address);
+    let dir = scratch("kept_state", KEPT_PROGRAM);
+    let live = common::live::Live::start_on_bus(&dir, KEPT_PROGRAM, Some("ask"), &bus.address);
+    wait_until(|| owner_of(&client, LATER_SERVED).is_some(), "the program owns its name");
+    let caller = bus_client(&bus.address);
+    let asked = thread::spawn(move || {
+        replies_to(&caller, LATER_SERVED, LATER_PATH, LATER_SERVED, "Hold", Duration::from_millis(500))
+    });
+    live.wait_for(|| live.lines().iter().any(|l| l == "held"), "the handler keeps the call");
+    live.change_now();
+    assert!(!asked.is_finished(), "the call is open after the change");
+    zbus::block_on(client.call_method(
+        Some(LATER_SERVED),
+        "/org/example/Later/Release",
+        Some("org.example.Later.Release"),
+        "Release",
+        &(),
+    ))
+    .expect("Release is answered");
+    let replies = asked.join().expect("the caller returns");
+    assert_eq!(replies, vec![Ok("released".to_string())], "the caller gets the kept answer once");
+}
+
+/// The program of the lost-connection test: it serves `Agent` on the system bus, registers it with the registrar, and registers it again 3 s
+/// later, when the system bus has been ended and started again at the same address (the test does that in between).
+const AGENT_AGAIN: &str = r#"import "kachel/dbus"
+import "std/time"
+
+fn quick(call: dbus.Call, answer: fn(Result[[dbus.Value], dbus.Error]) -> ()): ()
+  answer(Ok([dbus.Str("quick")]))
+end
+
+fn register(): ()
+  dbus.call({bus = dbus.System, service = "org.example.Reg", path = "/org/example/Reg", interface = "org.example.Reg"},
+    "Register", [dbus.Str("/org/example/Agent")], fn(r) print("registered") end)
+end
+
+pub fn main()
+  dbus.serve_on(dbus.System, "/org/example/Agent", {name = "org.example.Agent", methods = [], properties = [], signals = []},
+    [{name = "Quick", takes = [], gives = [("answer", "s")], handle = quick}])
+  register()
+  time.after(3s, fn() register() end)
+end
+"#;
+
+/// The system bus ends and starts again at its address. A call that the program makes on it after that reaches the
+/// registrar of the new bus, and the registrar calls the object back under the program's new unique name.
+#[test]
+fn a_call_on_the_system_bus_after_a_lost_connection_reaches_the_new_bus() {
+    let mut system = PrivateBus::start();
+    let (results_tx, results) = mpsc::channel();
+    start_registrar(system.address.clone(), results_tx.clone());
+    let dir = scratch("system_lost", AGENT_AGAIN);
+    let (mut child, _lines) = run_streaming_on(&dir, NO_BUS, &system.address, &[]);
+    let first = next_quick(&results, Duration::from_secs(10));
+    assert_eq!(first, "quick", "the first registration is answered");
+    system.stop();
+    system.restart();
+    start_registrar(system.address.clone(), results_tx);
+    let second = next_quick(&results, Duration::from_secs(15));
+    let _ = child.kill();
+    let _ = child.wait();
+    assert_eq!(second, "quick", "the call after the lost connection is answered on the new bus");
+}
+
+/// The text of the next answer of `Quick` that the registrar hears within `within`. The registrar also calls `Confirm`,
+/// which the program of the lost-connection test does not serve: its error is skipped.
+fn next_quick(results: &mpsc::Receiver<(&'static str, String)>, within: Duration) -> String {
+    let deadline = Instant::now() + within;
+    loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        let (tag, text) = results.recv_timeout(left).expect("the registrar hears the answer within the time");
+        if tag == "quick" {
+            return text;
+        }
+    }
 }

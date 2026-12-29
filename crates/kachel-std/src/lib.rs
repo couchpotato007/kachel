@@ -144,23 +144,29 @@ pub enum DbusOp {
     Own,
     /// `owns_raw(name): bool`: a source, whether this shell owns the name now (#265).
     Owns,
-    /// `serve_raw(path, interface)`: an action that starts the object `path` with the interface `interface`; the
-    /// methods, properties and signals of the interface are added by the next natives, and `serve_end_raw` puts the
-    /// object in place (#265).
+    /// `serve_raw(bus, path, interface)`: an action that starts the object `path` with the interface `interface` on the bus
+    /// `bus` (0 session, 1 system); the methods, properties and signals of the interface are added by the next natives,
+    /// and `serve_end_raw` puts the object in place (#265, #297).
     Serve,
     /// `serve_method_raw(name, take_names, take_signatures, give_names, give_signatures, handler)`: adds a method to the
     /// interface that `serve_raw` started. The handler gets the sender and the arguments, and answers the error name
     /// (empty for none), its message and the values (#265).
     ServeMethod,
+    /// `serve_later_raw(name, take_names, take_signatures, give_names, give_signatures, handler)`: adds a method whose
+    /// handler gets the number of the open call, the sender and the arguments, and answers later with `answer_raw` (#297).
+    ServeLater,
+    /// `answer_raw(id, name, message, values)`: an action that answers the open call `id` of a method served with
+    /// `serve_later_raw`, once (#297).
+    Answer,
     /// `serve_property_raw(name, value)`: adds a property with its value (#265).
     ServeProperty,
     /// `serve_signal_raw(name, arg_names, arg_signatures)`: adds a signal (#265).
     ServeSignal,
     /// `serve_end_raw()`: puts the object that `serve_raw` started in place, or refuses it with a warning (#265).
     ServeEnd,
-    /// `set_property_raw(path, interface, name, value)`: an action that sets a property of a served object (#265).
+    /// `set_property_raw(bus, path, interface, name, value)`: an action that sets a property of a served object (#265, #297).
     SetProperty,
-    /// `emit_raw(path, interface, name, args)`: an action that sends a signal of a served object (#265).
+    /// `emit_raw(bus, path, interface, name, args)`: an action that sends a signal of a served object (#265, #297).
     Emit,
 }
 
@@ -829,10 +835,10 @@ pub const INTRINSICS: &[Intrinsic] = &[
     Intrinsic {
         package: "kachel/dbus",
         name: "serve_raw",
-        signature: "fn(string, string) -> ()",
+        signature: "fn(int, string, string) -> ()",
         native: Native::Dbus(DbusOp::Serve),
         public: false,
-        doc: "The start of `serve`: the object and its interface. Not allowed in a binding or `derived` value (E0510).",
+        doc: "The start of `serve_on`: the bus (0 session, 1 system), the object and its interface. Not allowed in a binding or `derived` value (E0510).",
     },
     Intrinsic {
         package: "kachel/dbus",
@@ -841,6 +847,22 @@ pub const INTRINSICS: &[Intrinsic] = &[
         native: Native::Dbus(DbusOp::ServeMethod),
         public: false,
         doc: "Adds a method to the interface that `serve_raw` started: the names and signatures of its arguments and of its answer, and the handler.",
+    },
+    Intrinsic {
+        package: "kachel/dbus",
+        name: "serve_later_raw",
+        signature: "fn(string, [string], [string], [string], [string], fn(int, string, [a]) -> ()) -> ()",
+        native: Native::Dbus(DbusOp::ServeLater),
+        public: false,
+        doc: "Adds a method to the interface that `serve_raw` started, whose handler gets the number of the open call, the sender and the arguments, and answers later with `answer_raw`.",
+    },
+    Intrinsic {
+        package: "kachel/dbus",
+        name: "answer_raw",
+        signature: "fn(int, string, string, [a]) -> ()",
+        native: Native::Dbus(DbusOp::Answer),
+        public: false,
+        doc: "The action of `answer`: answers the open call `id` once, with the error name (empty for none), its message and the values. Not allowed in a binding or `derived` value (E0510).",
     },
     Intrinsic {
         package: "kachel/dbus",
@@ -869,7 +891,7 @@ pub const INTRINSICS: &[Intrinsic] = &[
     Intrinsic {
         package: "kachel/dbus",
         name: "set_property_raw",
-        signature: "fn(string, string, string, a) -> ()",
+        signature: "fn(int, string, string, string, a) -> ()",
         native: Native::Dbus(DbusOp::SetProperty),
         public: false,
         doc: "The action of `set_property`. Not allowed in a binding or `derived` value (E0510).",
@@ -877,7 +899,7 @@ pub const INTRINSICS: &[Intrinsic] = &[
     Intrinsic {
         package: "kachel/dbus",
         name: "emit_raw",
-        signature: "fn(string, string, string, [a]) -> ()",
+        signature: "fn(int, string, string, string, [a]) -> ()",
         native: Native::Dbus(DbusOp::Emit),
         public: false,
         doc: "The action of `emit`. Not allowed in a binding or `derived` value (E0510).",

@@ -48,21 +48,20 @@ impl PrivateBus {
             services.display()
         );
         fs::write(&config, text).expect("the configuration is written");
-        let daemon = Command::new("dbus-daemon")
-            .arg("--nofork")
-            .arg(format!("--config-file={}", config.display()))
-            .env_remove("DBUS_SESSION_BUS_ADDRESS")
-            .env("DBUS_SYSTEM_BUS_ADDRESS", super::NO_BUS)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .expect("dbus-daemon of the devshell starts");
-        let mut bus = PrivateBus { dir, address, daemon: Some(daemon) };
+        let daemon = spawn_daemon(&config);
+        let bus = PrivateBus { dir, address, daemon: Some(daemon) };
         // The file of the socket exists before the daemon listens on it: the bus is up when a connection is accepted.
         wait_until(|| std::os::unix::net::UnixStream::connect(&socket).is_ok(), "the private bus listens");
-        bus.daemon.as_mut().expect("the daemon runs");
         bus
+    }
+
+    /// Starts the daemon again on the configuration of the test, so at the address it had: a bus that is back after `stop`.
+    pub fn restart(&mut self) {
+        self.stop();
+        let socket = self.dir.join("bus");
+        let _ = fs::remove_file(&socket);
+        self.daemon = Some(spawn_daemon(&self.dir.join("bus.conf")));
+        wait_until(|| std::os::unix::net::UnixStream::connect(&socket).is_ok(), "the private bus listens again");
     }
 
     /// Ends the daemon: the connections of the bus end, and the bus is not there any more.
@@ -79,6 +78,20 @@ impl Drop for PrivateBus {
         self.stop();
         let _ = fs::remove_dir_all(&self.dir);
     }
+}
+
+/// Starts the `dbus-daemon` of the devshell on the configuration `config`, with no session or system bus of its own.
+fn spawn_daemon(config: &Path) -> Child {
+    Command::new("dbus-daemon")
+        .arg("--nofork")
+        .arg(format!("--config-file={}", config.display()))
+        .env_remove("DBUS_SESSION_BUS_ADDRESS")
+        .env("DBUS_SYSTEM_BUS_ADDRESS", super::NO_BUS)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("dbus-daemon of the devshell starts")
 }
 
 /// Waits until `condition` holds, for at most 2 s on the real clock. Panics with `what` when the time is up.
