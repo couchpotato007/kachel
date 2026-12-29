@@ -368,8 +368,8 @@ M15 "Complete shell" was settled with the user in a grilling session (2026-12-29
 answers and held descriptors in `kachel/dbus` (ADR 0116), `kachel lock` as a process of its own that only PAM opens (ADR 0117), `kachel/idle` (ADR
 0118). Network, Bluetooth, power, the control center and the settings window are Kachel code in `examples/bar`; the plugin system and the
 TOML settings are dropped (ADR 0089, "Amended for M15"). Everything automatic (idle stages, lock before a suspend) is off by default. The "Details"
-of ADR 0116 to 0118 are proposed by Claude, for review. Integration branch `m15-complete-shell`, strictly one ticket after another. The
-tickets are not made yet. The validation shell (SPEC 14) comes after M15.
+of ADR 0116 to 0118 are proposed by Claude, for review. Tickets #297 to #314 (M15-01 to M15-18, milestone M15, native
+"blocked by" dependencies), integration branch `m15-complete-shell`, strictly one after another. Next: #297. The validation shell (SPEC 14) comes after M15.
 
 ## M1 and M2 done
 M2 "First bar" (spec issue #16, tickets #17–#32) is done and merged into `main` (PR #33, integration branch `m2-first-bar`;
