@@ -336,7 +336,11 @@ sound card, which goes over its Route.
 mute_microphone|set`). ADR 0113, "Built (#289)", with what the example had to work around; golden `inspect/bar_sound`; the nested niri test runs
 the bar against the private PipeWire.
 
-Next: #290.
+#290 built (`examples/bar/osd.kl`: volume and microphone, on the focused output, for 1.5 s after a change by anyone; the new prop `click_through` of
+`Panel`; the volume keys of niri with `wpctl` in `docs/guides/audio.md`). ADR 0114, "Built (#290)"; golden `inspect/bar_osd` and `inspect/panels`; two
+nested niri tests.
+
+Next: #291.
 
 ## M1 and M2 done
 M2 "First bar" (spec issue #16, tickets #17–#32) is done and merged into `main` (PR #33, integration branch `m2-first-bar`;

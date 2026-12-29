@@ -255,7 +255,7 @@ component Bar({output})
       ThemeButton { id = "theme-dark", label = if theme.dark then "Dark" else "Light" end, on_press = theme.toggle_dark },
       if media_on then Media { output = output } end,
       if tray_on then Tray { output = output } end,
-      Sound {},
+      Sound { output = output },
       Bell { output = output },
       Clock {},
     },
@@ -265,5 +265,7 @@ component Bar({output})
     if history_shown_on(output) then History { output = output } end,
     -- The launcher, opened by `kachel call launcher toggle` (#286, `launcher.kl`).
     if launching_on(output) then Launcher { output = output } end,
+    -- The OSD of the volume and the microphone, on the focused output only; it takes no click (#290, `osd.kl`).
+    if osd_on(output) then Osd {} end,
   }
 end

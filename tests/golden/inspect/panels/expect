@@ -57,7 +57,17 @@ step:start . surfaces.panel-19.size = {"w": 1, "h": 1}
 step:start . surfaces.panel-19.position = {"x": 0, "y": 60}
 
 # The toggled panel: a top-right panel of 85 x 50 (padding 16 around 53 x 18 of text, margin 4): at x 1831 (1920 - 4 - 85).
-# It is panel-20: the empty panel is opened before it.
-step:toggle_open . surfaces.panel-20.position = {"x": 1831, "y": 64}
-step:toggle_open . surfaces.panel-20.size = {"w": 85, "h": 50}
-step:toggle_closed . surfaces.panel-20 = absent
+# It is panel-21: the empty panel and the click-through panel (panel-20) are opened before it.
+step:toggle_open . surfaces.panel-21.position = {"x": 1831, "y": 64}
+step:toggle_open . surfaces.panel-21.size = {"w": 85, "h": 50}
+step:toggle_closed . surfaces.panel-21 = absent
+
+# The click-through panel (ADR 0114, panel-20) is the box at (0, 60), 40 x 20, and it is click-through from the start: a
+# click at (10, 10) of it reaches no node, so `through_taps` stays 0 (the headless click takes the same hit as a pointer).
+step:start . surfaces.panel-20.position = {"x": 0, "y": 60}
+step:start . surfaces.panel-20.size = {"w": 40, "h": 20}
+step:start . surfaces.panel-20.click_through = true
+step:through_tree . surfaces.bar-HEADLESS-1.root.state.through_taps = 0
+# The toggle sets `through` to false: the panel is an ordinary panel now, and the same click counts once.
+step:through_off_tree . surfaces.panel-20.click_through = false
+step:through_done . surfaces.bar-HEADLESS-1.root.state.through_taps = 1

@@ -2235,3 +2235,169 @@ fn the_sample_bar_sets_the_volume_on_a_nested_niri() {
     assert!(set.success(), "wpctl set-volume 1.3 succeeds");
     wait_for_text(&socket, "sound-label", |text| text == "130%");
 }
+
+/// A program for the click-through test (ADR 0114): a panel over the whole output counts the clicks in its area, and a
+/// panel in its middle lets the pointer through (`click_through`), so a click there reaches the count.
+const CLICK_THROUGH_BAR: &str = r#"import "kachel/shell"
+
+component Bar({output})
+  state count = 0
+  state over_count = 0
+  Box { height = 1px,
+    Panel { id = "background", position = TopLeft, width = 1280px, height = 800px, keyboard = Never,
+      Box { id = "background-area", width = 1280px, height = 800px, paint = [Fill(#1e293bff)],
+        on_click = fn() count = count + 1 end,
+        Text { id = "count", text = "{count}" },
+      },
+    },
+    Panel { id = "over", position = Middle, width = 400px, height = 200px, keyboard = Never, click_through = count == 0,
+      Box { id = "over-area", width = 400px, height = 200px, paint = [Fill(#f59e0bff)],
+        on_click = fn() over_count = over_count + 1 end,
+        Text { id = "over-count", text = "{over_count}" },
+      },
+    },
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 1px}, Bar {output = o.name}) end)
+end
+"#;
+
+/// The text of the node `id` of the panel that has it, when a panel is open that shows it.
+fn node_text(socket: &Path, id: &str) -> Option<String> {
+    let tree = try_surfaces(socket)?;
+    panels(&tree)
+        .iter()
+        .find_map(|name| find_id(&tree[name.as_str()], id))
+        .and_then(|node| node["props"]["text"].as_str().map(str::to_string))
+}
+
+/// The text of the background's count.
+fn count_text(socket: &Path) -> Option<String> {
+    node_text(socket, "count")
+}
+
+/// A `click_through` panel lets the click in its middle reach the panel under it (ADR 0114, Part A): the count of the
+/// background goes up, where a panel without the prop would take the click. The centre of the output is the middle of
+/// the `Middle` panel.
+#[test]
+fn a_click_through_panel_lets_the_click_reach_the_background() {
+    if !tools_present() {
+        return;
+    }
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let base = test_dir("click-through");
+    let setup = NestedNiri::start(&base);
+    let output = the_output(&setup);
+    let app = base.join("app");
+    let source = base.join("source");
+    fs::create_dir_all(&app).expect("the directory of the app is created");
+    fs::create_dir_all(&source).expect("the directory of the program is created");
+    fs::write(source.join("main.kl"), CLICK_THROUGH_BAR).expect("the program is written");
+    let (socket, bar) = run_program(&setup, &app, &source, &output);
+    wait_for("the background to show the count 0", || count_text(&socket).as_deref() == Some("0"));
+
+    let mut pointer = VirtualPointer::connect(&setup.runtime_dir(), setup.var("WAYLAND_DISPLAY"));
+    pointer.move_to(OUTPUT_SIZE.0 / 2, OUTPUT_SIZE.1 / 2, OUTPUT_SIZE);
+    sleep(Duration::from_millis(300));
+    pointer.press();
+    pointer.release();
+    wait_for("the click in the middle of the click-through panel to reach the background", || {
+        count_text(&socket).as_deref() == Some("1")
+    });
+    // `over` counted none. The second click below is the control: it proves that `over` lies above the background.
+    assert_eq!(node_text(&socket, "over-count").as_deref(), Some("0"), "the click-through panel took no click");
+
+    // The prop turns false in place, because the background counted (`click_through = count == 0`). The same point now
+    // reaches `over`, and the background does not count it.
+    sleep(Duration::from_millis(300));
+    pointer.press();
+    pointer.release();
+    wait_for("the second click to reach the panel, which is no longer click-through", || {
+        node_text(&socket, "over-count").as_deref() == Some("1")
+    });
+    assert_eq!(
+        count_text(&socket).as_deref(),
+        Some("1"),
+        "the background does not count the click that the panel took"
+    );
+
+    drop(pointer);
+    drop(bar);
+    drop(setup);
+    remove_test_dir(&base);
+}
+
+/// The text of the OSD label of the sample bar on `output`, when the OSD shows (ADR 0114, #290).
+fn osd_text(socket: &Path, output: &str) -> Option<String> {
+    let tree = try_surfaces(socket)?;
+    let bar = tree.get(format!("bar-{output}").as_str())?;
+    find_id(bar, "osd-label")?["props"]["text"].as_str().map(str::to_string)
+}
+
+/// The id of the sink named `name` in `wpctl status` (its line is `41. Headphones [vol: ...]`).
+fn sink_id(setup: &NestedNiri, name: &str) -> Option<u32> {
+    let out = setup.command("wpctl").args(["status"]).output().expect("wpctl runs");
+    let text = String::from_utf8_lossy(&out.stdout).to_string();
+    let line = text.lines().find(|line| line.contains(name))?;
+    line.split_whitespace().find_map(|word| word.strip_suffix('.')?.parse().ok())
+}
+
+/// The OSD of the sample bar on a nested niri with a private PipeWire (ADR 0114, #290): none at the start; a volume that
+/// `wpctl` sets from outside shows with its label; it goes by itself; a mute says "Muted"; and the default output moved to
+/// the headphones shows none.
+#[test]
+fn the_osd_shows_a_change_of_the_sound_on_a_nested_niri() {
+    if !tools_present() || !pipewire_tools_present() {
+        return;
+    }
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let base = test_dir("osd");
+    let setup = NestedNiri::start_with_audio(&base);
+    let output = the_output(&setup);
+    let app = base.join("app");
+    fs::create_dir_all(&app).expect("the directory of the app is created");
+    let wpctl = |args: &[&str]| {
+        let status = setup.command("wpctl").args(args).status().expect("wpctl runs");
+        assert!(status.success(), "wpctl {args:?} succeeds");
+    };
+
+    // The default output at 50 % before the bar starts: no OSD for a value that is there at the start.
+    wpctl(&["set-volume", "@DEFAULT_AUDIO_SINK@", "0.5"]);
+    let (socket, _bar) = run_bar(&setup, &app, &output);
+    wait_for_text(&socket, "sound-label", |text| text == "50%");
+    sleep(Duration::from_millis(500));
+    assert_eq!(osd_text(&socket, &output), None, "no OSD at the start");
+
+    // A volume that `wpctl` sets from outside shows the OSD with the new value.
+    wpctl(&["set-volume", "@DEFAULT_AUDIO_SINK@", "0.3"]);
+    wait_for("the OSD to show 30 %", || osd_text(&socket, &output).as_deref() == Some("30%"));
+    // It goes by itself, 1.5 s after the last change.
+    wait_for("the OSD to go by itself", || osd_text(&socket, &output).is_none());
+
+    // A mute from outside says "Muted" in the OSD.
+    wpctl(&["set-mute", "@DEFAULT_AUDIO_SINK@", "1"]);
+    wait_for("the OSD to say Muted", || osd_text(&socket, &output).as_deref() == Some("Muted"));
+    wait_for("the OSD to go by itself after the mute", || osd_text(&socket, &output).is_none());
+    wpctl(&["set-mute", "@DEFAULT_AUDIO_SINK@", "0"]);
+    wait_for("the OSD to show the unmuted volume", || osd_text(&socket, &output).as_deref() == Some("30%"));
+    wait_for("the OSD to go by itself after the unmute", || osd_text(&socket, &output).is_none());
+
+    // The default output moves to the headphones, whose volume differs: no OSD at any moment, not only at the end.
+    let headphones = sink_id(&setup, "Headphones").expect("wpctl status lists the headphones");
+    wpctl(&["set-default", &headphones.to_string()]);
+    for _ in 0..20 {
+        assert_eq!(osd_text(&socket, &output), None, "a new default output shows no OSD");
+        sleep(Duration::from_millis(100));
+    }
+    wait_for("the bar to show the volume of the headphones", || {
+        let tree = try_surfaces(&socket).unwrap_or_default();
+        let label = tree.get(format!("bar-{output}").as_str()).and_then(|bar| find_id(bar, "sound-label"));
+        label.is_some_and(|node| node["props"]["text"] != "30%")
+    });
+
+    drop(_bar);
+    drop(setup);
+    remove_test_dir(&base);
+}

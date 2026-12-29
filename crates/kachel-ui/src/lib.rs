@@ -131,8 +131,9 @@ pub enum Kind {
     /// `Popup` (#118): anchored to its parent element, with its children as its content. `offset` is in logical pixels.
     Popup { placement: Placement, align: Align, offset: f32 },
     /// `Panel` (#120): a surface of its own, placed on its output. `margin` is the gap to the anchored edges and
-    /// `exclusive_zone` the space it reserves, in logical pixels.
-    Panel { position: Position, margin: f32, keyboard: Keyboard, exclusive_zone: f32 },
+    /// `exclusive_zone` the space it reserves, in logical pixels. `click_through` (ADR 0114) lets the pointer pass the panel
+    /// to what is below it: its surface takes no pointer input.
+    Panel { position: Position, margin: f32, keyboard: Keyboard, exclusive_zone: f32, click_through: bool },
     /// `Window` (ADR 0099): an ordinary window of the compositor, which decides its size. `min` is the smallest size, in
     /// logical pixels (0 where none is set).
     Window { title: String, app_id: String, min: (f32, f32) },
@@ -415,7 +416,7 @@ const WHITE: [u8; 4] = [0xff, 0xff, 0xff, 0xff];
 #[cfg(test)]
 const TEXT_LABELS: &[&str] = &["text"];
 #[cfg(test)]
-const PANEL_LABELS: &[&str] = &["position", "margin", "keyboard", "exclusive_zone"];
+const PANEL_LABELS: &[&str] = &["position", "margin", "keyboard", "exclusive_zone", "click_through"];
 #[cfg(test)]
 const WINDOW_LABELS: &[&str] = &["title", "app_id", "min_width", "min_height"];
 
@@ -446,6 +447,7 @@ fn builtin_kind(kind: ElementKind, props: &[(Arc<str>, Owned)]) -> Kind {
             margin: opt_length(props, "margin").unwrap_or(0.0),
             keyboard: keyboard_prop(props),
             exclusive_zone: opt_length(props, "exclusive_zone").unwrap_or(0.0),
+            click_through: prop(props, "click_through").is_some_and(|value| value.words()[0] != 0),
         },
         ElementKind::Window => Kind::Window {
             title: text_prop(props, "title"),

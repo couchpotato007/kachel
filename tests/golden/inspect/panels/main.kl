@@ -12,6 +12,8 @@ component Bar({output})
   state taps = 0
   state counts = 0
   state shown = false
+  state through = true
+  state through_taps = 0
   Column { padding = 4px,
     -- Positions, one panel each, all open at once.
     Text { text = "bar" },
@@ -67,9 +69,11 @@ component Bar({output})
       },
     end,
     -- A click outside a panel with `on_dismiss` closes it and is consumed: `taps` does not count.
+    -- The last Text of this row sets `through` of the click-through panel below (ADR 0114); it is in the bar's top line.
     Row { padding = 4px,
       Text { text = "tap", on_click = fn() taps = taps + 1 end },
       Text { text = "{taps}" },
+      Text { id = "through-toggle", text = "through", on_click = fn() through = not through end },
     },
     if open then
       Panel { position = TopRight, keyboard = OnDemand,
@@ -87,6 +91,11 @@ component Bar({output})
     },
     -- An empty panel (no children, no size) is a surface of 1 x 1, not 0 x 0: a layer surface of 0 x 0 is a protocol error.
     Panel { position = TopLeft, id = "empty" },
+    -- A click-through panel (ADR 0114): while `through` is true, a click on its box reaches nothing, so `through_taps` does
+    -- not count; the toggle in the top line sets `through` to false, and then the same click counts.
+    Panel { position = TopLeft, id = "through", click_through = through,
+      Box { id = "through-box", width = 40px, height = 20px, on_click = fn() through_taps = through_taps + 1 end },
+    },
   }
 end
 

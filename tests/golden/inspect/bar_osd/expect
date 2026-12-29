@@ -1,0 +1,81 @@
+# Nothing at the start, and at rest: the OSD is a panel of the bar only while it shows (no surface, no timer, no frame). Its
+# surfaces are numbered in the order they open: the OSD of a change is panel-1, 2, 3, 4 and 6, the audio panel is panel-5 and 7.
+# So an OSD that comes where none may come shifts the numbers after it, and the expectations there fail.
+step:start . surfaces.panel-1 = absent
+step:quiet . surfaces.panel-1 = absent
+
+# The speakers' volume, 1.0 s: the OSD is a bottom panel on the focused output (DP-1) only. It shows the speaker row (302 px
+# with its padding), the label "50%" and the track filled to 100 px of its 200 px (a volume of 0.5).
+step:vol1_panel #osd props.position = "BottomCenter"
+step:vol1_all . surfaces.panel-1.output = "DP-1"
+# It takes no click and no key.
+step:vol1_all . surfaces.panel-1.click_through = true
+step:vol1_all . surfaces.panel-1.keyboard = "never"
+step:vol1_panel #osd-label props.text = "50%"
+step:vol1_panel #osd-volume bounds.w = 302
+step:vol1_panel #osd-fill bounds.w = 100
+
+# 1.4 s after the change it is still there; 1.5 s after it, and the fade, it is gone.
+step:vol1_hold_panel #osd-label props.text = "50%"
+step:vol1_gone . surfaces.panel-1 = absent
+step:pre_vol2 . surfaces.panel-1 = absent
+
+# The speakers at 0.6: a new OSD (panel-2), 60 % and 120 px.
+step:vol2_panel #osd-label props.text = "60%"
+step:vol2_panel #osd-fill bounds.w = 120
+
+# The speakers at 0.7, 1.2 s after the one before: the timer is prolonged, and the label gives the new value.
+step:pre_vol3_panel #osd-label props.text = "60%"
+step:pre_vol3_panel #osd-fill bounds.w = 120
+step:pre_mic_panel #osd-label props.text = "70%"
+step:pre_mic_panel #osd-fill bounds.w = 140
+
+# The microphone at 0.3 while the speakers' OSD shows: the same surface (panel-2, its content is replaced), the microphone's
+# row, and the label "30%". The track glides from 140 px to 60 px and is at rest 1.35 s after the change.
+step:mic_replace_all . surfaces.panel-2.output = "DP-1"
+step:mic_replace_panel #osd-label props.text = "30%"
+step:mic_replace_panel #osd-microphone bounds.w = 302
+step:mic_hold_panel #osd-label props.text = "30%"
+step:mic_hold_panel #osd-fill bounds.w = 60
+step:mic_gone . surfaces.panel-2 = absent
+
+# The microphone muted (a new OSD, panel-3): the label says "Muted", and the track is dimmed (its opacity 0.4).
+step:pre_mute . surfaces.panel-2 = absent
+step:mic_muted_all . surfaces.panel-3.output = "DP-1"
+step:mic_muted_panel #osd-label props.text = "Muted"
+step:mic_muted_panel #osd-fill props.opacity = 0.4
+step:mic_muted_panel #osd-microphone bounds.w = 302
+step:pre_volume . surfaces.panel-3 = absent
+
+# The speakers at 1.3 (panel-4): the label says "130%", and the track is full at 200 px (100 % and more).
+step:vol130_panel #osd-label props.text = "130%"
+step:vol130_panel #osd-fill bounds.w = 200
+step:vol130_panel #osd-volume bounds.w = 302
+step:vol130_hold_panel #osd-label props.text = "130%"
+
+# The default output moves to HDMI (0.9, a volume that differs): no OSD. PipeWire goes: no OSD. It comes back: no OSD.
+step:dev_change . surfaces.panel-4 = absent
+step:pw_gone . surfaces.panel-4 = absent
+step:pw_back . surfaces.panel-4 = absent
+
+# The audio panel is open on DP-1 (panel-5): a change of the HDMI output while it is open shows none, and none after it closes
+# (it would be panel-6, the number that the next right one takes).
+step:open1_tree . surfaces.panel-5.output = "DP-1"
+step:open1_tree . surfaces.panel-4 = absent
+step:open_change . surfaces.panel-6 = absent
+step:closed1 . surfaces.panel-6 = absent
+
+# After the panel closed, a change shows the OSD on the focused output: HDMI (the default) at 0.3, 30 % (panel-6).
+step:vol30_all . surfaces.panel-6.output = "DP-1"
+step:vol30_panel #osd-label props.text = "30%"
+step:vol30_panel #osd-fill bounds.w = 60
+
+# Opening the panel hides the shown OSD for good: it does not show again when the panel closes.
+step:open2_hidden . surfaces.panel-6 = absent
+step:closed2 . surfaces.panel-6 = absent
+
+# A change below one percent (30 % to 30 %, at 19.05 s) shows nothing; at rest nothing is shown, and the shell is idle.
+# The last panel was the audio panel (panel-7), so an OSD that is shown wrongly would be panel-8.
+step:closed2 . surfaces.panel-8 = absent
+step:rest_tree . surfaces.panel-8 = absent
+step:rest_wait . waited = 0

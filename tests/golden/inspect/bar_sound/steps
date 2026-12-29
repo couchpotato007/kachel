@@ -19,68 +19,68 @@ t_unmute: inspect --socket {socket} --json tree surface=bar-DP-1
 # A click opens the panel below the button; it fades in.
 open: inspect --socket {socket} click surface=bar-DP-1 node=#sound-button
 a_open: inspect --socket {socket} clock.advance by=300
-panel: inspect --socket {socket} --json tree surface=panel-1
+panel: inspect --socket {socket} --json tree surface=panel-2
 # The output's line is at x 68 to 248 and y 43 to 59 of the panel (the middle is y 51). A press at 72 px of it (0.4, the
 # volume now) and a move to 90 px (0.5). The clock moves on while the button is held: at 6 s PipeWire brings the speakers
 # to 0.1. The line keeps the pointer's place (the held value), and the label too, until the release, which sets 0.5.
 a_wait1: inspect --socket {socket} clock.advance by=1500
-drag_down: inspect --socket {socket} pointer surface=panel-1 x=140 y=51 action=down
-drag_move: inspect --socket {socket} pointer surface=panel-1 x=158 y=51 action=move
-during: inspect --socket {socket} --json tree surface=panel-1
+drag_down: inspect --socket {socket} pointer surface=panel-2 x=140 y=51 action=down
+drag_move: inspect --socket {socket} pointer surface=panel-2 x=158 y=51 action=move
+during: inspect --socket {socket} --json tree surface=panel-2
 a_event: inspect --socket {socket} clock.advance by=4000
-held_event: inspect --socket {socket} --json tree surface=panel-1
+held_event: inspect --socket {socket} --json tree surface=panel-2
 held_bar: inspect --socket {socket} --json tree surface=bar-DP-1
-drag_up: inspect --socket {socket} pointer surface=panel-1 x=158 y=51 action=up
-after_drag: inspect --socket {socket} --json tree surface=panel-1
+drag_up: inspect --socket {socket} pointer surface=panel-2 x=158 y=51 action=up
+after_drag: inspect --socket {socket} --json tree surface=panel-2
 # A drag past the right end of the line is 100 %: the press at 0.5 and the move to 200 px beyond the line's start.
-end_down: inspect --socket {socket} pointer surface=panel-1 x=158 y=51 action=down
-end_move: inspect --socket {socket} pointer surface=panel-1 x=268 y=51 action=move
-end_up: inspect --socket {socket} pointer surface=panel-1 x=268 y=51 action=up
-after_end: inspect --socket {socket} --json tree surface=panel-1
+end_down: inspect --socket {socket} pointer surface=panel-2 x=158 y=51 action=down
+end_move: inspect --socket {socket} pointer surface=panel-2 x=268 y=51 action=move
+end_up: inspect --socket {socket} pointer surface=panel-2 x=268 y=51 action=up
+after_end: inspect --socket {socket} --json tree surface=panel-2
 after_end_bar: inspect --socket {socket} --json tree surface=bar-DP-1
 # At 9 s the speakers are at 1.4 (the line is full, the text says 140 %). A wheel up does not go above what the output has;
 # a wheel down steps it to 135 %.
 a_big: inspect --socket {socket} clock.advance by=3000
 big: inspect --socket {socket} --json tree surface=bar-DP-1
-big_panel: inspect --socket {socket} --json tree surface=panel-1
+big_panel: inspect --socket {socket} --json tree surface=panel-2
 wheel_big_up: inspect --socket {socket} scroll surface=bar-DP-1 node=#sound-button dy=-120
 big_up: inspect --socket {socket} --json tree surface=bar-DP-1
 wheel_big_down: inspect --socket {socket} scroll surface=bar-DP-1 node=#sound-button dy=120
 big_down: inspect --socket {socket} --json tree surface=bar-DP-1
 # A wheel over the stream's line steps the stream (0.5 to 0.55).
-stream_wheel: inspect --socket {socket} scroll surface=panel-1 node=#sound-line-stream-70 dy=-120
-stream_tree: inspect --socket {socket} --json tree surface=panel-1
+stream_wheel: inspect --socket {socket} scroll surface=panel-2 node=#sound-line-stream-70 dy=-120
+stream_tree: inspect --socket {socket} --json tree surface=panel-2
 # The mute button of the microphone mutes it.
-mic_click: inspect --socket {socket} click surface=panel-1 node=#sound-mute-microphone
-mic_tree: inspect --socket {socket} --json tree surface=panel-1
+mic_click: inspect --socket {socket} click surface=panel-2 node=#sound-mute-microphone
+mic_tree: inspect --socket {socket} --json tree surface=panel-2
 # At 12 s PipeWire goes away: the button says "No audio", the open panel says so, and a call answers the error. A popup
 # has the size of its content and is a new surface when that size changes: the panel is `popup-2` while it says so.
 a_gone: inspect --socket {socket} clock.advance by=3000
 gone_bar: inspect --socket {socket} --json tree surface=bar-DP-1
-gone_panel: inspect --socket {socket} --json tree surface=panel-1
+gone_panel: inspect --socket {socket} --json tree surface=panel-2
 gone_call: ! call --socket {socket} --json audio raise
 # At 13 s it comes back: the lists come back with it, and the panel is a new surface again (`popup-3`).
 a_back: inspect --socket {socket} clock.advance by=1500
 back_bar: inspect --socket {socket} --json tree surface=bar-DP-1
-back_panel: inspect --socket {socket} --json tree surface=panel-1
+back_panel: inspect --socket {socket} --json tree surface=panel-2
 # The row of HDMI is the default now: the slider belongs to it (0.7: 126 px, 70 %), and the button shows it.
-row41: inspect --socket {socket} click surface=panel-1 node=#sound-output-41
+row41: inspect --socket {socket} click surface=panel-2 node=#sound-output-41
 row41_bar: inspect --socket {socket} --json tree surface=bar-DP-1
-row41_panel: inspect --socket {socket} --json tree surface=panel-1
+row41_panel: inspect --socket {socket} --json tree surface=panel-2
 # By keyboard, in the panel: Tab from the row of HDMI goes on through the stops of the panel (the mute button of the
 # microphone, then its line). Right steps the line up (0.8 to 0.85), End sets 100 %, and `m` unmutes it (it was muted by
 # the click). Tab then reaches the row of the microphone; Return makes it the default (it is, already).
-tab1: inspect --socket {socket} --json key surface=panel-1 key=Tab
-tab2: inspect --socket {socket} --json key surface=panel-1 key=Tab
-tab3: inspect --socket {socket} --json key surface=panel-1 key=Tab
-right: inspect --socket {socket} --json key surface=panel-1 key=Right
-right_tree: inspect --socket {socket} --json tree surface=panel-1
-end: inspect --socket {socket} --json key surface=panel-1 key=End
-end_tree: inspect --socket {socket} --json tree surface=panel-1
-key_m: inspect --socket {socket} --json key surface=panel-1 key=m
-m_tree: inspect --socket {socket} --json tree surface=panel-1
-tab4: inspect --socket {socket} --json key surface=panel-1 key=Tab
-enter: inspect --socket {socket} --json key surface=panel-1 key=Return
+tab1: inspect --socket {socket} --json key surface=panel-2 key=Tab
+tab2: inspect --socket {socket} --json key surface=panel-2 key=Tab
+tab3: inspect --socket {socket} --json key surface=panel-2 key=Tab
+right: inspect --socket {socket} --json key surface=panel-2 key=Right
+right_tree: inspect --socket {socket} --json tree surface=panel-2
+end: inspect --socket {socket} --json key surface=panel-2 key=End
+end_tree: inspect --socket {socket} --json tree surface=panel-2
+key_m: inspect --socket {socket} --json key surface=panel-2 key=m
+m_tree: inspect --socket {socket} --json tree surface=panel-2
+tab4: inspect --socket {socket} --json key surface=panel-2 key=Tab
+enter: inspect --socket {socket} --json key surface=panel-2 key=Return
 # The calls (the output is HDMI, at 70 %): raise, lower, mute, mute again, set 30; the microphone's mute toggles.
 call_raise: call --socket {socket} --json audio raise
 call_lower: call --socket {socket} --json audio lower
@@ -89,8 +89,8 @@ call_unmute: call --socket {socket} --json audio mute
 call_mic: call --socket {socket} --json audio mute_microphone
 call_set: call --socket {socket} --json audio set 30
 # Escape closes the panel.
-esc: inspect --socket {socket} key surface=panel-1 key=Escape
+esc: inspect --socket {socket} key surface=panel-2 key=Escape
 # The panel fades out over 200 ms (its exit), so the time goes on before the check.
 esc_wait: inspect --socket {socket} clock.advance by=300
-closed: ! inspect --socket {socket} --json tree surface=panel-1
+closed: ! inspect --socket {socket} --json tree surface=panel-2
 log: inspect --socket {socket} --json fake.log service=audio

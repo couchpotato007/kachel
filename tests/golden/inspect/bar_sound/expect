@@ -63,7 +63,7 @@ step:gone_panel #sound-line-output . = absent
 # A call while PipeWire is away fails with its reason.
 # At 13 s the button says the volume again, and the panel (`popup-3`) has its sliders back: 135 %, the line full.
 step:back_bar #sound-label props.text = "135%"
-# The panel is the same surface after the reconnect (`panel-1`, resized in place): its node is there at its width.
+# The panel is the same surface after the reconnect (`panel-2`, resized in place; `panel-1` is the OSD of the wheel steps before it, ADR 0114): its node is there at its width.
 step:back_panel #sound-away . = absent
 step:back_panel #sound-panel bounds.w = 300
 step:back_panel #sound-fill-output bounds.w = 180

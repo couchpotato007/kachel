@@ -64,8 +64,9 @@ of `examples/bar`: its `cmd` starts the shell, its `steps` file runs one request
   dismisses it when no handler took the key; its reply gets `dismissed` with the one name. A panel with `on_dismiss` is
   dismissed the same way by a press outside it and by an unhandled `Escape` (#125). The inspector does not simulate a loss
   of keyboard focus: that comes from the compositor on Wayland only.
-- Panels are surfaces too (ADR 0073): `panel-N` with `kind` `panel`, `parent`, `output`, `position`, `keyboard` and
-  `exclusive_zone` in the tree. A `click` on a panel's button or a `key` reaches it like any surface.
+- Panels are surfaces too (ADR 0073): `panel-N` with `kind` `panel`, `parent`, `output`, `position`, `keyboard`,
+  `exclusive_zone` and `click_through` in the tree. A `click` on a panel's button or a `key` reaches it like any surface; a
+  `click_through` panel takes no click, hover, wheel or drag: a `click` at a point of it reaches nothing (ADR 0114).
 - Windows are surfaces too (ADR 0099): `window-N` with `kind` `window`, `parent`, `output`, `title`, `app_id` and `min_size` in the
   tree. `window surface=NAME action=close` asks it to close, as the compositor does: its `on_close` runs, and the answer is
   `{"asked": true}`, or `false` for a window that is leaving already. Look at `tree` to see whether it closed.
