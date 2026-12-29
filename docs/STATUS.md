@@ -354,7 +354,14 @@ the texts and the sizes of the pictures, Enter or a click puts the chosen entry 
 id). ADR 0115, "Built (#293)" (with what the example had to work around); guide `clipboard`, section "A history to choose from"; golden `inspect/bar_clipboard`;
 the nested niri test `a_clipboard_history_puts_the_older_copy_back_on_the_nested_niri`. For the user: a niri key opens the copies, and the one chosen is pasted.
 
-Next: #294.
+#294: reviewed against the spec #279 and measured (ADR 0110, "Measured in #294"): the first frame of the bar comes after 511 ms instead of 1361 ms, a
+reload needs 140 to 148 ms instead of 179 to 183 ms (the goal of 100 ms is missed), the bar at rest needs 160 MB instead of 140 MB, and the
+binary grows by 1.7 MB to 42.4 MB. Fixed: a real sound card always showed 100 % (reported by the user: a second Props object of the node wiped volume and
+mute), cycles of linked directories in `kachel/apps`, W0028 when the clipboard connection ends, previews count in the history's total, the
+fuzzy search reads at most 1000 characters of a text, dead audio listeners go, launcher actions with the same title. One headless run showed the
+whole bar with the fakes of all services (by hand, not a test). Known gaps: a copy in the moment of a reload can be missing (ADR 0115),
+callbacks of open calls are lost at a source reload, W0028 is printed again at each reload, clippy 1.100 reports about 60 places (not cleaned up).
+M14 is built, reviewed and measured; the user's acceptance of M13 and M14 on niri is open.
 
 ## M1 and M2 done
 M2 "First bar" (spec issue #16, tickets #17–#32) is done and merged into `main` (PR #33, integration branch `m2-first-bar`;
