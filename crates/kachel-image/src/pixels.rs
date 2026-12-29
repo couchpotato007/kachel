@@ -3,6 +3,7 @@
 //! Pixels that do not match their size are a broken picture, which is a value too: `decode` gives its reason.
 
 use crate::{hash_of, premultiply, Picture};
+use std::sync::Arc;
 
 /// The first bytes of every value that `pixels` makes.
 pub const MAGIC: &[u8; 4] = b"KPIX";
@@ -581,5 +582,130 @@ mod tests {
         let bytes = vec![0u8; 4 * 1024 * 1024 + 1];
         let reason = decode(&png(&bytes, 16)).unwrap_err();
         assert_eq!(reason, "the PNG has 4194305 bytes, over 4 MiB");
+    }
+}
+
+/// The largest picture of a clipboard entry, in pixels: a larger one is broken, not decoded (ADR 0115, #292).
+pub const PREVIEW_PIXELS: u64 = 40_000_000;
+
+/// The side of a clipboard preview, in pixels: a picture is shown at most this large on its longest side.
+pub const PREVIEW_SIDE: i64 = 256;
+
+/// The preview of a clipboard picture (ADR 0115, #292): `data` is a PNG, a JPEG or a WebP, and the value is the picture
+/// scaled to at most `side` pixels on its longest side, as `pixels` encodes it for `Image`. The two numbers are the size of
+/// the picture itself, in pixels. Anything else, a picture that cannot be decoded, and one with over `PREVIEW_PIXELS`
+/// pixels, is a broken picture with its reason, and has the size 0 x 0. Nothing here panics.
+pub fn preview(data: &[u8], side: i64) -> (Vec<u8>, u32, u32) {
+    match preview_picture(data, side) {
+        Ok(picture) => {
+            let (width, height) = picture.full;
+            (encode(&picture), width, height)
+        }
+        Err(reason) => (broken(&reason), 0, 0),
+    }
+}
+
+/// The picture of a clipboard preview, or the reason it is broken.
+fn preview_picture(data: &[u8], side: i64) -> Result<Picture, String> {
+    const FORMATS: &str = "not a PNG, JPEG or WebP image";
+    let over = |w: u64, h: u64| format!("the picture has {w} x {h} pixels, over 40 million");
+    if let Some((width, height)) = crate::header_size(data) {
+        if u64::from(width) * u64::from(height) > PREVIEW_PIXELS {
+            return Err(over(u64::from(width), u64::from(height)));
+        }
+    }
+    if !(data.starts_with(PNG_SIGNATURE_BYTES) || crate::formats::is_jpeg(data) || crate::formats::is_webp(data)) {
+        return Err(FORMATS.to_string());
+    }
+    let picture = match crate::decode_unhashed(data)? {
+        crate::Source::Raster(picture) => Arc::try_unwrap(picture).unwrap_or_else(|shared| (*shared).clone()),
+        crate::Source::Vector(_) => return Err(FORMATS.to_string()),
+    };
+    let (width, height) = (u64::from(picture.full.0), u64::from(picture.full.1));
+    if width * height > PREVIEW_PIXELS {
+        return Err(over(width, height));
+    }
+    let (kept_w, kept_h) =
+        kept_size(i128::from(picture.width), i128::from(picture.height), i128::from(side.max(1).min(PREVIEW_SIDE)));
+    let pixels =
+        scaled(picture.pixels, picture.width as usize, picture.height as usize, kept_w as usize, kept_h as usize);
+    Ok(Picture { width: kept_w as u32, height: kept_h as u32, full: picture.full, pixels, hash: 0, mips: Vec::new() })
+}
+
+const PNG_SIGNATURE_BYTES: &[u8] = &[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
+
+#[cfg(test)]
+mod preview_tests {
+    use super::*;
+
+    fn png_of(width: u32, height: u32) -> Vec<u8> {
+        let mut out = Vec::new();
+        {
+            let mut encoder = png::Encoder::new(&mut out, width, height);
+            encoder.set_color(png::ColorType::Rgba);
+            encoder.set_depth(png::BitDepth::Eight);
+            let mut writer = encoder.write_header().expect("the header is written");
+            let data: Vec<u8> = (0..width * height).flat_map(|_| [200u8, 30, 30, 255]).collect();
+            writer.write_image_data(&data).expect("the pixels are written");
+        }
+        out
+    }
+
+    #[test]
+    fn a_png_is_shown_at_most_256_pixels_a_side_and_its_size_is_the_picture_s_own() {
+        let (value, width, height) = preview(&png_of(600, 300), PREVIEW_SIDE);
+        assert_eq!((width, height), (600, 300), "the size is the picture's own");
+        let picture = decode(&value).expect("the value is a picture");
+        assert_eq!((picture.width, picture.height), (256, 128), "scaled to 256 on the longest side");
+        assert_eq!(picture.full, (600, 300));
+    }
+
+    #[test]
+    fn a_small_picture_is_not_scaled_up() {
+        let (value, width, height) = preview(&png_of(3, 2), PREVIEW_SIDE);
+        assert_eq!((width, height), (3, 2));
+        assert_eq!(decode(&value).map(|p| (p.width, p.height)), Ok((3, 2)));
+    }
+
+    #[test]
+    fn a_jpeg_and_a_webp_are_previews_too() {
+        let jpeg = include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/files/baseline.jpg"));
+        let (value, width, height) = preview(jpeg, PREVIEW_SIDE);
+        assert!(width > 0 && height > 0, "a JPEG has a size");
+        assert!(decode(&value).is_ok(), "the value is a picture");
+        let webp = include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/files/lossy.webp"));
+        let (value, width, height) = preview(webp, PREVIEW_SIDE);
+        assert!(width > 0 && height > 0, "a WebP has a size");
+        assert!(decode(&value).is_ok(), "the value is a picture");
+    }
+
+    #[test]
+    fn bytes_that_are_no_picture_are_broken_with_their_reason_and_have_no_size() {
+        let (value, width, height) = preview(b"hello", PREVIEW_SIDE);
+        assert_eq!((width, height), (0, 0));
+        assert_eq!(decode(&value).unwrap_err(), "not a PNG, JPEG or WebP image");
+    }
+
+    #[test]
+    fn an_svg_is_not_a_clipboard_picture() {
+        let (value, width, height) =
+            preview(b"<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"4\" height=\"4\"/>", 256);
+        assert_eq!((width, height), (0, 0));
+        assert_eq!(decode(&value).unwrap_err(), "not a PNG, JPEG or WebP image");
+    }
+
+    #[test]
+    fn a_png_with_over_40_million_pixels_is_broken_before_it_is_decoded() {
+        // A signature and an IHDR chunk of 7000 x 6000 pixels: the header alone is read.
+        let mut data = PNG_SIGNATURE_BYTES.to_vec();
+        data.extend_from_slice(&13u32.to_be_bytes());
+        data.extend_from_slice(b"IHDR");
+        data.extend_from_slice(&7000u32.to_be_bytes());
+        data.extend_from_slice(&6000u32.to_be_bytes());
+        data.extend_from_slice(&[8, 6, 0, 0, 0]);
+        data.extend_from_slice(&[0, 0, 0, 0]);
+        let (value, width, height) = preview(&data, PREVIEW_SIDE);
+        assert_eq!((width, height), (0, 0));
+        assert_eq!(decode(&value).unwrap_err(), "the picture has 7000 x 6000 pixels, over 40 million");
     }
 }

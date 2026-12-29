@@ -4570,6 +4570,7 @@ fn is_service(native: Native) -> bool {
         | Native::Apps(_)
         | Native::Audio(_)
         | Native::Brightness(_)
+        | Native::Clipboard(_)
         | Native::Icons(_) => true,
         _ => false,
     }

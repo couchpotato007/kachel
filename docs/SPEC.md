@@ -609,6 +609,10 @@ ADR 0102 to 0106, with the details in each; spec issue #259.
   bus). The reading follows the kernel's backlight events (a netlink socket, no polling); its socket that cannot open is W0027. `set` is an
   action (E0510 in a binding), and its callback runs once. `--fake brightness=FILE` gives the fake (E0513 for a file that is not valid), and
   `--real brightness` connects a run to the kernel. External monitors (DDC/CI) are not part of it. The guide is `kachel doc guide brightness`.
+- **Clipboard history (ADR 0115, #292 part A).** `kachel/clipboard` keeps the texts and pictures copied while the shell runs, in memory: `entries()` is the
+  source (newest first; a text's first 1000 characters, a picture's size and a preview of at most 256 pixels a side), and `put`, `remove`, `clear` and
+  `set_limits` are actions (E0510 in a binding). Only a program that uses the package records, and a secret copy never. `--fake clipboard=FILE` gives the
+  copies (E0513 for a file that is not valid); the inspector's `clipboard.history` answers the history. The Wayland side is part B. The guide is `kachel doc guide clipboard`.
 - The services are written in Kachel where possible and contain nothing that is seen (ADR 0089). `examples/bar` shows it.
 - **Acceptance.** Tickets are accepted in the container: by goldens with fakes, against a private bus, and in a niri that runs nested in a
   headless sway. The user checks once, at the end, what needs a real GPU and real programs.

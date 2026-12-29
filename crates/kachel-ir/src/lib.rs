@@ -3,6 +3,7 @@
 mod apps;
 pub mod audio;
 pub mod brightness;
+pub mod clipboard;
 mod covers;
 pub(crate) mod dbus;
 mod event;
@@ -137,6 +138,14 @@ pub struct Program {
 }
 
 impl Program {
+    /// Whether the program uses `kachel/clipboard`: an operation of the package is compiled into it, so the run records its
+    /// copies from its start (ADR 0115). Static: no body of the program is run to find out.
+    pub fn uses_clipboard(&self) -> bool {
+        self.functions
+            .iter()
+            .any(|function| matches!(&function.body.kind, ExprKind::Native { native: Native::Clipboard(_), .. }))
+    }
+
     /// The native read of the source that global `global` is, if it is one.
     pub fn source_of(&self, global: usize) -> Option<Native> {
         self.sources.iter().find(|(g, _)| *g == global).map(|(_, native)| *native)

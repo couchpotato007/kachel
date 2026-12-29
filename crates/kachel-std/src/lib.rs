@@ -29,6 +29,7 @@ pub enum Native {
     Apps(AppsOp),
     Audio(AudioOp),
     Brightness(BrightnessOp),
+    Clipboard(ClipboardOp),
 }
 
 impl Native {
@@ -218,6 +219,23 @@ pub enum BrightnessOp {
     Begin,
     /// `done_raw(name)`: an answer of logind for `name`, whatever it was; the last one reads the displays again.
     Done,
+}
+
+/// The operations of `kachel/clipboard` (ADR 0115, #292). `Entries` is a source: the history, newest first, as tuples of id, kind
+/// (0 text, 1 picture), size, text, width, height, whether a preview is there, and the preview. `Put`, `Remove`, `Clear` and
+/// `SetLimits` are actions: each is an error inside a binding (E0510).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ClipboardOp {
+    /// `entries_raw(): [(int, int, int, string, int, int, bool, Bytes)]`: the entries, newest first.
+    Entries,
+    /// `put_raw(id)`: an action that puts the entry on the clipboard, and moves it to the top.
+    Put,
+    /// `remove_raw(id)`: an action that deletes the entry from the history.
+    Remove,
+    /// `clear_raw()`: an action that deletes every entry from the history.
+    Clear,
+    /// `set_limits_raw(entries, total, entry)`: an action that sets the limits and trims the history at once.
+    SetLimits,
 }
 
 /// The operations of `std/fs` (ADR 0093). The Kachel functions of the package give them their public types.
@@ -534,6 +552,10 @@ pub const PACKAGES: &[StdPackage] = &[
     StdPackage { path: "kachel/apps", files: &[("apps.kl", include_str!("../kachel/apps/apps.kl"))] },
     StdPackage { path: "kachel/audio", files: &[("audio.kl", include_str!("../kachel/audio/audio.kl"))] },
     StdPackage {
+        path: "kachel/clipboard",
+        files: &[("clipboard.kl", include_str!("../kachel/clipboard/clipboard.kl"))],
+    },
+    StdPackage {
         path: "kachel/brightness",
         files: &[("brightness.kl", include_str!("../kachel/brightness/brightness.kl"))],
     },
@@ -667,6 +689,46 @@ pub const INTRINSICS: &[Intrinsic] = &[
         native: Native::Audio(AudioOp::Set),
         public: false,
         doc: "Sends one set to PipeWire: `what` 0 a volume, 1 a mute (`value` 1.0 or 0.0), 2 the default (`value` 0.0); `id` is the device or stream. The result is `\"\"` or the error text; the package checks the action context.",
+    },
+    Intrinsic {
+        package: "kachel/clipboard",
+        name: "entries_raw",
+        signature: "fn() -> [(int, int, int, string, int, int, bool, Bytes)]",
+        native: Native::Clipboard(ClipboardOp::Entries),
+        public: false,
+        doc: "The source of `entries`: the history, newest first, as id, kind (0 text, 1 picture), size, text, width, height, whether a preview is there, and the preview (empty when there is none). Empty when the run does not record.",
+    },
+    Intrinsic {
+        package: "kachel/clipboard",
+        name: "put_raw",
+        signature: "fn(int) -> ()",
+        native: Native::Clipboard(ClipboardOp::Put),
+        public: false,
+        doc: "The action of `put`: puts the entry `id` on the clipboard and moves it to the top. An unknown id does nothing. Not allowed in a binding or `derived` value (E0510).",
+    },
+    Intrinsic {
+        package: "kachel/clipboard",
+        name: "remove_raw",
+        signature: "fn(int) -> ()",
+        native: Native::Clipboard(ClipboardOp::Remove),
+        public: false,
+        doc: "The action of `remove`: deletes the entry `id` from the history, not from the clipboard. An unknown id does nothing. Not allowed in a binding or `derived` value (E0510).",
+    },
+    Intrinsic {
+        package: "kachel/clipboard",
+        name: "clear_raw",
+        signature: "fn() -> ()",
+        native: Native::Clipboard(ClipboardOp::Clear),
+        public: false,
+        doc: "The action of `clear`: deletes every entry from the history, not from the clipboard. Not allowed in a binding or `derived` value (E0510).",
+    },
+    Intrinsic {
+        package: "kachel/clipboard",
+        name: "set_limits_raw",
+        signature: "fn(int, int, int) -> ()",
+        native: Native::Clipboard(ClipboardOp::SetLimits),
+        public: false,
+        doc: "The action of `set_limits`: the limits of entries, of the bytes in all, and of one entry; a negative number counts as zero. The history is trimmed at once. Not allowed in a binding or `derived` value (E0510).",
     },
     Intrinsic {
         package: "kachel/brightness",

@@ -1,0 +1,1 @@
+run --fake clipboard=clipboard.json main.kl

@@ -2325,6 +2325,76 @@ fn scripted_brightness_and_a_set_go_on_across_a_reload(backend: &str) {
     );
 }
 
+/// The fake clipboard of the test (ADR 0115, #292): two copies at the start, `first` (id 0) and `second` (id 1), and a copy of
+/// `waited` at 2000 ms, which waits across the reload.
+const CLIPBOARD_FAKE: &str = r#"{
+  "entries": [{"text": "first"}, {"text": "second"}],
+  "events": [{"after_ms": 2000, "copy": {"text": "waited"}}]
+}"#;
+
+/// A bar of `kachel/clipboard`: the list as `id text`, newest first, and a button that removes the entry 1.
+const CLIPBOARD_BAR: &str = r#"import "kachel/shell"
+import "kachel/clipboard"
+import "std/array"
+
+component Bar()
+  Column {
+    Box {
+      id = "remove", width = 300px, height = 30px,
+      on_click = fn() clipboard.remove(1) end,
+      Text { id = "remove_label", text = "remove" },
+    },
+    Text { text = listing() },
+  }
+end
+
+fn listing(): string
+  array.fold(array.map(clipboard.entries(), fn(e) "{e.id} {e.text}" end), "", fn(acc, x) if acc == "" then x else "{acc} | {x}" end end)
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 60px}, Bar {})
+end
+"#;
+
+/// A bar that does not use `kachel/clipboard`: a reload to it ends the history, and a reload back starts it empty.
+const NO_CLIPBOARD_BAR: &str = r#"import "kachel/shell"
+
+component Bar()
+  Text { text = "no clipboard" }
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 60px}, Bar {})
+end
+"#;
+
+/// The history of `kachel/clipboard` goes on across a reload (ADR 0115, point 1 and point 7): the entries and the ids stay, the
+/// copy that waited at the reload arrives with a new id (an id is never given twice), and a reload to a program without the
+/// package ends the history, so that a reload back starts it empty.
+fn a_clipboard_history_and_its_ids_go_on_across_a_reload(backend: &str) {
+    let dir = scratch("clipboard_across", backend);
+    fs::write(dir.join("clipboard.json"), CLIPBOARD_FAKE).expect("the fake clipboard file is written");
+    let shell = Shell::start_with(&dir, CLIPBOARD_BAR, backend, &["--fake", "clipboard=clipboard.json"]);
+    assert_eq!(shell.texts()[1], "1 second | 0 first", "the copies of the file, newest first");
+
+    click_id(&shell, "bar-HEADLESS-1", "remove");
+    shell.wait_for(|| shell.texts()[1] == "0 first", "the remove shows at once");
+
+    shell.reload_after(&format!("{CLIPBOARD_BAR}-- an edit\n"));
+    assert_eq!(shell.status()["generation"], 2, "the reload ran");
+    assert_eq!(shell.texts()[1], "0 first", "{backend}: the new generation keeps the history");
+
+    shell.call("clock.advance", json!({"by": 2500}));
+    shell.wait_for(|| shell.texts()[1] == "2 waited | 0 first", "the copy that waited arrived with a new id");
+
+    shell.reload_after(NO_CLIPBOARD_BAR);
+    assert_eq!(shell.status()["generation"], 3, "the reload to the program without the package ran");
+    shell.reload_after(&format!("{CLIPBOARD_BAR}-- back\n"));
+    assert_eq!(shell.status()["generation"], 4, "the reload back ran");
+    shell.wait_for(|| shell.texts()[1].is_empty(), &format!("{backend}: a reload back starts the history empty"));
+}
+
 on_both_backends!(
     an_edit_of_a_text_shows_in_the_next_tree,
     apps_follow_the_directories_and_keep_the_list_over_a_reload,
@@ -2364,6 +2434,7 @@ on_both_backends!(
     scripted_audio_events_go_on_across_a_reload,
     a_volume_set_by_a_click_and_the_audio_log_go_on_across_a_reload,
     scripted_brightness_and_a_set_go_on_across_a_reload,
+    a_clipboard_history_and_its_ids_go_on_across_a_reload,
     a_write_before_a_reload_is_read_after_it,
     a_save_between_the_compile_and_the_watch_is_reloaded,
     a_reload_compiles_only_what_the_edit_changes,

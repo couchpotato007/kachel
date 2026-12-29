@@ -1,0 +1,35 @@
+# The start: the copies are listed newest first. The long text is 1500 characters; the list shows `(long)` for it, and its
+# characters are counted: 1000 are kept (the cut is after the multi-byte character, so the text is not broken inside it).
+step:start #history props.text = "2 text 1501 (long) | 1 picture 96 12x12 | 0 text 5 first"
+step:start #long props.text = "long ä yes z no"
+# The picture with id 1 shows its preview as an Image, ready at its own size of 12 x 12 pixels.
+step:start #photo props.paint[0].Image.state = "ready"
+step:start #photo props.paint[0].Image.size = [12, 12]
+# At 300 ms `second` is copied: a new id on the top.
+step:after_300 #history props.text = "3 text 6 second | 2 text 1501 (long) | 1 picture 96 12x12 | 0 text 5 first"
+# At 500 ms `first` is copied again: it moves to the top and keeps its id 0; the list has no second `first`.
+step:after_500 #history props.text = "0 text 5 first | 3 text 6 second | 2 text 1501 (long) | 1 picture 96 12x12"
+# At 700 ms a file that is not an image is copied: it is listed at once with a size of 0 x 0 pixels, and its preview is broken.
+step:after_700 #history props.text = "4 picture 12 0x0 | 0 text 5 first | 3 text 6 second | 2 text 1501 (long) | 1 picture 96 12x12"
+step:after_700 #broken props.paint[0].Image.state = "failed"
+step:after_700 #broken props.paint[0].Image.size = absent
+# At 900 ms a secret copy is made: it is not recorded, and the list does not change.
+step:after_900 #history props.text = "4 picture 12 0x0 | 0 text 5 first | 3 text 6 second | 2 text 1501 (long) | 1 picture 96 12x12"
+# `put 0` moves the entry `first` to the top; the list keeps every id.
+step:after_put #history props.text = "0 text 5 first | 4 picture 12 0x0 | 3 text 6 second | 2 text 1501 (long) | 1 picture 96 12x12"
+# `remove 1` deletes the picture: it is gone from the list, and its box shows the fallback, which fails.
+step:after_remove #history props.text = "0 text 5 first | 4 picture 12 0x0 | 3 text 6 second | 2 text 1501 (long)"
+step:after_remove #photo props.paint[0].Image.state = "failed"
+# An unknown id does nothing: the list is the same.
+step:after_unknown #history props.text = "0 text 5 first | 4 picture 12 0x0 | 3 text 6 second | 2 text 1501 (long)"
+# The limits of three entries trim the oldest at once: the long text goes.
+step:after_limits #history props.text = "0 text 5 first | 4 picture 12 0x0 | 3 text 6 second"
+step:after_limits #long props.text = "long gone"
+# `clear` empties the list, and what is on the clipboard is not touched (the history is all there is).
+step:after_clear #history props.text = ""
+# The inspector's answer: the run records, the total is 0 and there are no entries.
+step:history . recording = true
+step:history . total = 0
+step:history . entries = []
+# The fake log has the accepted actions in order; the unknown id and the limits are not in it.
+step:log . . = [{"Clipboard":{"op":"put","id":0,"kind":"text"}},{"Clipboard":{"op":"remove","id":1}},{"Clipboard":{"op":"clear"}}]

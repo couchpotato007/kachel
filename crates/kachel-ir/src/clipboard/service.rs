@@ -1,0 +1,359 @@
+//! The run's side of `kachel/clipboard` (ADR 0115, #292 part A): which backend answers (the fake of `--fake clipboard=FILE`,
+//! or none), the history, whether the program records (it uses the package and a backend answers), the actions, and the
+//! cells that show the listing. A reloaded run takes the history over; the previews of its pictures are asked for again.
+
+use std::sync::Arc;
+
+use calloop::channel::Sender;
+use serde_json::{json, Value as Json};
+
+use super::fake::{FakeClipboard, FakeCopy, FakeEvent};
+use super::history::{Content, History, Item, Kind, Limits, Preview};
+use super::preview::Previews;
+use crate::signal::NodeId;
+
+/// Which backend answers the package in a run. Without one the listing is empty and the actions do nothing.
+#[derive(Debug, Clone, Default)]
+pub enum Backend {
+    #[default]
+    None,
+    Fake(FakeClipboard),
+}
+
+/// The package's service of one run: the backend, the history, the previews, and the cells that show the listing.
+pub struct Service {
+    backend: Backend,
+    history: History,
+    /// Whether the program uses the package (an operation of it is compiled into the program), set at the start of the run.
+    uses: bool,
+    previews: Previews,
+    cells: Vec<NodeId>,
+}
+
+impl Service {
+    /// A service with no backend and an empty history. The previews that the thread makes are sent to `done`.
+    pub fn new(done: Sender<(u64, Preview)>) -> Service {
+        Service {
+            backend: Backend::None,
+            history: History::new(),
+            uses: false,
+            previews: Previews::new(done),
+            cells: Vec::new(),
+        }
+    }
+
+    /// Chooses the backend of the run.
+    pub fn set_backend(&mut self, backend: Backend) {
+        self.backend = backend;
+    }
+
+    /// Starts the run (ADR 0115, point 1): `uses` says whether the program uses the package, and `carried` is the history of the
+    /// last run. The limits go back to their defaults, and a program without the package drops the entries (the next id
+    /// stays). The previews that a carried picture lacks are asked for again.
+    pub fn start(&mut self, uses: bool, mut carried: History) {
+        carried.reloaded();
+        if !uses {
+            carried.drop_entries();
+        }
+        self.history = carried;
+        self.uses = uses;
+        if self.recording() {
+            let pending: Vec<(u64, Arc<[u8]>)> = self
+                .history
+                .items()
+                .filter(|item| item.preview.is_none())
+                .filter_map(|item| match &item.content {
+                    Content::Picture { bytes, .. } => Some((item.id, Arc::clone(bytes))),
+                    Content::Text(_) => None,
+                })
+                .collect();
+            for (id, bytes) in pending {
+                self.previews.ask(id, bytes);
+            }
+        }
+    }
+
+    /// Whether copies are recorded now: the program uses the package and a backend answers.
+    pub fn recording(&self) -> bool {
+        self.uses && !matches!(self.backend, Backend::None)
+    }
+
+    /// A copy of the clipboard (a fake's entry or one of its events). Nothing is recorded when the run does not record, and a
+    /// secret copy is never recorded. Returns true when the listing changed.
+    pub fn copy(&mut self, copy: FakeCopy) -> bool {
+        if !self.recording() || copy.secret {
+            return false;
+        }
+        let bytes = match &copy.content {
+            Content::Picture { bytes, .. } => Some(Arc::clone(bytes)),
+            Content::Text(_) => None,
+        };
+        let Some(id) = self.history.record(copy.content) else {
+            return false;
+        };
+        if let Some(bytes) = bytes {
+            if self.history.item(id).is_some_and(|item| item.preview.is_none()) {
+                self.previews.ask(id, bytes);
+            }
+        }
+        true
+    }
+
+    /// The action `put`: the entry `id` goes to the top and is put on the clipboard. Returns true when the listing changed.
+    pub fn put(&mut self, id: u64) -> bool {
+        if matches!(self.backend, Backend::None) {
+            return false;
+        }
+        let Some(kind) = self.history.put(id) else {
+            return false;
+        };
+        self.log(format!(r#"{{"Clipboard":{{"op":"put","id":{id},"kind":"{}"}}}}"#, kind_name(kind)));
+        true
+    }
+
+    /// The action `remove`: the entry `id` is deleted from the history. Returns true when it was there.
+    pub fn remove(&mut self, id: u64) -> bool {
+        if matches!(self.backend, Backend::None) || !self.history.remove(id) {
+            return false;
+        }
+        self.log(format!(r#"{{"Clipboard":{{"op":"remove","id":{id}}}}}"#));
+        true
+    }
+
+    /// The action `clear`: every entry is deleted from the history.
+    pub fn clear(&mut self) -> bool {
+        if matches!(self.backend, Backend::None) {
+            return false;
+        }
+        self.history.clear();
+        self.log(r#"{"Clipboard":{"op":"clear"}}"#.to_string());
+        true
+    }
+
+    /// The action `set_limits`: the limits, trimmed at once. Returns true, as the listing may have changed.
+    pub fn set_limits(&mut self, limits: Limits) -> bool {
+        self.history.set_limits(limits);
+        true
+    }
+
+    /// A preview that the thread made for the entry `id`. Returns true when the listing changed; an answer for an entry that
+    /// has left the history is dropped.
+    pub fn preview(&mut self, id: u64, preview: Preview) -> bool {
+        if !self.previews.answered(id) {
+            return false;
+        }
+        self.history.set_preview(id, preview)
+    }
+
+    /// Whether a preview is still to come.
+    pub fn busy(&self) -> bool {
+        self.previews.busy()
+    }
+
+    /// The entries that the listing shows, newest first: none when the run does not record.
+    pub fn entries(&self) -> Vec<&Item> {
+        if self.recording() {
+            self.history.items().collect()
+        } else {
+            Vec::new()
+        }
+    }
+
+    /// The history, as the next run takes it over (see `start`).
+    pub fn carried_history(&self) -> History {
+        self.history.clone()
+    }
+
+    /// The backend for the next run, with the waiting events of the fake's script; the fake's state and log go on.
+    pub fn carry(&self, waiting: Vec<FakeEvent>) -> Backend {
+        match &self.backend {
+            Backend::None => Backend::None,
+            Backend::Fake(fake) => Backend::Fake(FakeClipboard {
+                entries: Vec::new(),
+                events: waiting,
+                log: fake.log.clone(),
+                log_file: fake.log_file.clone(),
+            }),
+        }
+    }
+
+    /// The lines of the fake's log (`fake.log service=clipboard`), or None when no fake answers.
+    pub fn fake_log(&self) -> Option<Vec<String>> {
+        match &self.backend {
+            Backend::Fake(fake) => Some(fake.log.clone()),
+            Backend::None => None,
+        }
+    }
+
+    /// The answer of `clipboard.history`: whether the run records, the bytes of the entries, and the entries, newest first.
+    /// The text and the size are those a program sees; a text is in the answer only as the program sees it.
+    pub fn inspect(&self) -> Json {
+        let recording = self.recording();
+        let entries: Vec<Json> = self
+            .entries()
+            .into_iter()
+            .map(|item| {
+                let (width, height) = item.pixels();
+                let kind = match item.content.kind() {
+                    Kind::Text => "text",
+                    Kind::Picture => "picture",
+                };
+                json!({
+                    "id": item.id,
+                    "kind": kind,
+                    "size": item.content.size(),
+                    "text": item.text(),
+                    "width": width,
+                    "height": height,
+                })
+            })
+            .collect();
+        let total = if recording { self.history.total() } else { 0 };
+        json!({"recording": recording, "total": total, "entries": entries})
+    }
+
+    /// Remembers a source cell that shows the listing.
+    pub fn subscribe(&mut self, cell: NodeId) {
+        if !self.cells.contains(&cell) {
+            self.cells.push(cell);
+        }
+    }
+
+    /// The cells that show the listing.
+    pub fn cells(&self) -> &[NodeId] {
+        &self.cells
+    }
+
+    /// Forgets the cells that were released.
+    pub fn release(&mut self, cells: &[NodeId]) {
+        self.cells.retain(|cell| !cells.contains(cell));
+    }
+
+    /// Appends a line to the fake's log, and to its file when `--fake-log` gave one.
+    fn log(&mut self, line: String) {
+        if let Backend::Fake(fake) = &mut self.backend {
+            if let Some(path) = &fake.log_file {
+                crate::fs::append_log(path, &line);
+            }
+            fake.log.push(line);
+        }
+    }
+}
+
+/// The name of a kind in the log and the inspector.
+fn kind_name(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Text => "text",
+        Kind::Picture => "picture",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn service(uses: bool, fake: bool) -> Service {
+        let (tx, _rx) = calloop::channel::channel::<(u64, Preview)>();
+        let mut service = Service::new(tx);
+        if fake {
+            service.set_backend(Backend::Fake(FakeClipboard::default()));
+        }
+        service.start(uses, History::new());
+        service
+    }
+
+    fn text(s: &str) -> FakeCopy {
+        FakeCopy { content: Content::Text(Arc::from(s)), secret: false }
+    }
+
+    fn texts(service: &Service) -> Vec<String> {
+        service.entries().iter().map(|item| item.text()).collect()
+    }
+
+    #[test]
+    fn nothing_is_recorded_without_the_package_or_without_a_backend() {
+        let mut without_package = service(false, true);
+        assert!(!without_package.copy(text("a")));
+        assert!(!without_package.recording());
+        let mut without_backend = service(true, false);
+        assert!(!without_backend.copy(text("a")));
+        assert!(without_backend.entries().is_empty());
+        assert_eq!(without_backend.fake_log(), None, "no fake answers");
+    }
+
+    #[test]
+    fn copies_are_listed_newest_first_and_a_secret_one_is_not_recorded() {
+        let mut run = service(true, true);
+        assert!(run.copy(text("one")));
+        assert!(!run.copy(FakeCopy { content: Content::Text(Arc::from("pw")), secret: true }));
+        assert!(run.copy(text("two")));
+        assert_eq!(texts(&run), vec!["two", "one"]);
+    }
+
+    #[test]
+    fn put_remove_and_clear_are_logged_and_an_unknown_id_logs_nothing() {
+        let mut service = service(true, true);
+        service.copy(text("a"));
+        service.copy(text("b"));
+        let a = service.entries()[1].id;
+        assert!(service.put(a));
+        assert!(!service.put(999));
+        assert!(service.remove(a));
+        assert!(!service.remove(a), "a second remove finds nothing");
+        assert!(service.clear());
+        assert_eq!(
+            service.fake_log(),
+            Some(vec![
+                r#"{"Clipboard":{"op":"put","id":0,"kind":"text"}}"#.to_string(),
+                r#"{"Clipboard":{"op":"remove","id":0}}"#.to_string(),
+                r#"{"Clipboard":{"op":"clear"}}"#.to_string(),
+            ])
+        );
+    }
+
+    #[test]
+    fn a_program_without_the_package_starts_empty_but_keeps_the_ids() {
+        let (tx, _rx) = calloop::channel::channel::<(u64, Preview)>();
+        let mut first = Service::new(tx.clone());
+        first.set_backend(Backend::Fake(FakeClipboard::default()));
+        first.start(true, History::new());
+        first.copy(text("a"));
+        let carried = first.carried_history();
+        let mut without = Service::new(tx.clone());
+        without.set_backend(Backend::Fake(FakeClipboard::default()));
+        without.start(false, carried.clone());
+        assert!(without.entries().is_empty());
+        let mut back = Service::new(tx);
+        back.set_backend(Backend::Fake(FakeClipboard::default()));
+        back.start(true, without.carried_history());
+        assert!(back.entries().is_empty(), "a reload to a program without the package and back starts empty");
+        back.copy(text("b"));
+        let b = back.entries()[0].id;
+        assert!(b > carried.items().next().expect("a").id, "the id is not given again");
+    }
+
+    #[test]
+    fn the_fake_log_and_the_waiting_events_go_on_in_the_next_run() {
+        let mut run = service(true, true);
+        run.copy(text("a"));
+        run.clear();
+        let waiting = vec![FakeEvent { after_ms: 10, copy: text("later") }];
+        let next = run.carry(waiting.clone());
+        let Backend::Fake(fake) = next else { panic!("the fake goes on") };
+        assert_eq!(fake.events, waiting);
+        assert_eq!(fake.log.len(), 1, "the log goes on");
+    }
+
+    #[test]
+    fn inspect_says_whether_the_run_records_and_lists_the_entries() {
+        let mut run = service(true, true);
+        run.copy(text("hello"));
+        let answer = run.inspect();
+        assert_eq!(answer["recording"], json!(true));
+        assert_eq!(answer["total"], json!(5));
+        assert_eq!(answer["entries"][0]["kind"], json!("text"));
+        assert_eq!(answer["entries"][0]["text"], json!("hello"));
+        let without = service(false, true).inspect();
+        assert_eq!(without, json!({"recording": false, "total": 0, "entries": []}));
+    }
+}

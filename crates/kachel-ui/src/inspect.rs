@@ -1055,6 +1055,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             "type" => self.type_text(params),
             "clipboard.get" => self.clipboard_get(),
             "clipboard.set" => self.clipboard_set(params),
+            "clipboard.history" => Ok(self.tree.runtime().clipboard_history()),
             "pointer" => self.pointer(params),
             "scroll" => self.scroll(params),
             "window" => self.window(params),
