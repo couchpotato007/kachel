@@ -3,6 +3,7 @@
 //! `nested_niri.rs` and `clipboard.rs`.
 
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
@@ -186,4 +187,26 @@ pub fn tail(log: &Path) -> String {
     let text = fs::read_to_string(log).unwrap_or_default();
     let lines: Vec<&str> = text.lines().collect();
     lines[lines.len().saturating_sub(30)..].join(" | ")
+}
+
+/// Copies `input` with `wl-copy` (extra arguments first, such as `--primary` or `-t image/png`).
+pub fn wl_copy(setup: &NestedNiri, args: &[&str], input: &[u8]) {
+    let mut child = setup
+        .command("wl-copy")
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("wl-copy runs");
+    child.stdin.take().expect("the stdin of wl-copy").write_all(input).expect("wl-copy takes the input");
+    let status = child.wait().expect("wl-copy ends");
+    assert!(status.success(), "wl-copy {args:?} ends with {status}");
+}
+
+/// The clipboard as `wl-paste` gives it, with `args` (for example `-t image/png` or `-n`).
+pub fn wl_paste(setup: &NestedNiri, args: &[&str]) -> Vec<u8> {
+    let out = setup.command("wl-paste").args(args).output().expect("wl-paste runs");
+    assert!(out.status.success(), "wl-paste {args:?} ends with {}", out.status);
+    out.stdout
 }

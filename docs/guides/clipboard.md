@@ -108,6 +108,29 @@ record.
 
 The same answer is the MCP tool `clipboard_history`. `fake.log service=clipboard` lists the accepted actions, as above.
 
+## A history to choose from
+
+The sample bar (`examples/bar`, `clip.kl`) shows the history as a panel: `kachel call clipboard toggle` opens it on the focused
+output and closes it again. A niri binding does the same:
+
+```
+binds {
+    Mod+V { spawn "kachel" "call" "clipboard" "toggle"; }
+}
+```
+
+- Typing searches. The query is split at white space, and an entry matches when every word occurs in its text, case folded. A
+  picture matches by the words of `picture WIDTHxHEIGHT`. The newest entry is first, always.
+- Up, Down, Page_Up and Page_Down move the choice. The choice is kept by the entry's id, so a copy that arrives while the panel is
+  open does not move it.
+- Enter, or a click, puts the chosen entry on the clipboard and closes the panel. Escape closes it.
+- Ctrl+D deletes the chosen entry. Ctrl+Shift+D asks, and Enter then deletes all entries; any
+  other key takes the question back. The pointer has an `x` on the row and `Delete all` below the list, which asks by a second click.
+- Opening the history closes the launcher, and opening the launcher closes the history.
+
+The bar records what is copied while it runs, because `clip.kl` uses the package. Taking out `clip.kl`, its mount in `bar.kl` and
+its call in `main.kl` ends the recording.
+
 ## What is not covered
 
 The history holds what the program sees; it does not follow content that the program changes or keeps. Not covered, as ADR 0115

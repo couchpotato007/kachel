@@ -66,6 +66,31 @@ Claude, for review).
   Reading the selection again after each reload would close this, but would bring back an entry that was just deleted.
 - Tested in the nested niri, mostly over `ext-data-control-v1`, which niri offers and the shell prefers, and also over the wlr protocol.
 
+### Built (#293)
+- The panel is `examples/bar/clip.kl`, opened by `kachel call clipboard toggle`; it is the only reader of `clipboard.entries()`, and it is mounted only while open.
+- Point 4, the order and the search: newest first, always. The query is split at white space and case folded; an entry matches when every word occurs in
+  its text (no fuzzy ranking). A picture matches by the words of `picture WIDTHxHEIGHT`. The searched text is the 1000 characters of `entries()`.
+- Point 6, the choice: kept by the entry's id, so a copy that arrives while the panel is open does not move it. The panel opens on the first row, and a
+  change of the query chooses the first row again.
+- Point 7, the keys: Ctrl+D deletes the chosen entry and the choice goes to the row that takes its place (the last one at the end). Ctrl+Shift+D asks, and Enter
+  deletes all; any other key takes the question back. The pointer has an `x` on the chosen or the hovered row and a `Delete all` in the footer, which asks by a
+  second click. The field takes Delete itself, so Ctrl+D is the key.
+- What the example had to work around in the language or the UI:
+  - **`on_key` does not tell a repeat from a press.** A held Ctrl+Shift+D would answer its own question, so Enter answers it, and Ctrl+Shift+D again only asks.
+    A pressed modifier is a key of its own as well (`Control_L`), so a second press of the same chord would have taken the question back first.
+  - A derived value follows a write to its source at once, also inside a handler: the entry to delete is read into a local before the choice moves.
+  - **A component parameter cannot be annotated** (`component X({entry: T})` is a parse error), and an untyped parameter takes its type from the first use.
+    `Image(bytes)` on `entry.preview` made the field `Option[string]`, which then failed with E0301 at the call site. A typed helper
+    (`fn clip_preview(e: clipboard.Entry): Option[Bytes]`) carries the type.
+  - **A golden step cannot type a space.** The steps split their line at white space, so a two-word query cannot be typed in a case. The two-word rule is a
+    `test` in `clip.kl`; the golden case searches a picture and a single word.
+  - **The fake clock moves to the next timer, not only by `clock.advance`.** The bar's start-up animations run the fake clock past 300 ms, so a copy that is due
+    at 300 ms arrives before the test opens the view. The case's copies are due at 3000 ms and 5000 ms.
+  - The text of a long first line is cut at 80 characters with an ellipsis; the number of lines counts the lines that are not blank.
+- Closed, the panel costs nothing: the frame count of the bar is the same before and after a copy.
+- The nested niri test `a_clipboard_history_puts_the_older_copy_back_on_the_nested_niri` copies two texts, opens by a key of niri, chooses the older one and
+  puts it back; `wl_copy` and `wl_paste` moved to `tests/common/nested.rs`.
+
 ## Alternatives
 - **A file on disk:** survives a restart, but leaves private text there.
 - **Refuse `tree` and `state.get` as a whole while the history is not empty:** covers everything, but then no agent can inspect a shell with a clipboard history.

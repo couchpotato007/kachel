@@ -265,6 +265,8 @@ component Bar({output})
     if history_shown_on(output) then History { output = output } end,
     -- The launcher, opened by `kachel call launcher toggle` (#286, `launcher.kl`).
     if launching_on(output) then Launcher { output = output } end,
+    -- The clipboard history, opened by `kachel call clipboard toggle` (#293, `clip.kl`).
+    if clip_on(output) then ClipHistory { output = output } end,
     -- The OSD of the volume and the microphone, on the focused output only; it takes no click (#290, `osd.kl`).
     if osd_on(output) then Osd {} end,
   }
