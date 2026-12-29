@@ -255,6 +255,7 @@ component Bar({output})
       ThemeButton { id = "theme-dark", label = if theme.dark then "Dark" else "Light" end, on_press = theme.toggle_dark },
       if media_on then Media { output = output } end,
       if tray_on then Tray { output = output } end,
+      Sound {},
       Bell { output = output },
       Clock {},
     },

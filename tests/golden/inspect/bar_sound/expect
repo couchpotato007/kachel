@@ -1,0 +1,136 @@
+step:t0 #sound-label props.text = "40%"
+step:t_up #sound-label props.text = "45%"
+step:t_down #sound-label props.text = "40%"
+step:t_mute #sound-label props.text = "40%"
+step:t_mute #sound-label props.opacity = 0.5
+step:t_unmute #sound-label props.opacity = 1.0
+# The panel: 300 px wide. The output's slider shows the default output, the speakers at 0.4: 72 of the line's 180 px, and
+# 40 %. Each output has a row; the microphone's slider shows its 0.8 (144 px). The stream of Firefox has its slider at 0.5
+# (90 px); cava (it listens) and Recorder (it records) are left out.
+step:panel #sound-panel bounds.w = 300
+step:panel #sound-fill-output bounds.w = 72
+step:panel #sound-value-output props.text = "40%"
+step:panel #sound-output-40 bounds.h = 24
+step:panel #sound-output-41 bounds.h = 24
+step:panel #sound-fill-microphone bounds.w = 144
+step:panel #sound-fill-stream-70 bounds.w = 90
+step:panel #sound-line-stream-71 . = absent
+step:panel #sound-line-stream-72 . = absent
+step:panel #sound-away . = absent
+# While the button is held the line and its text show the place of the pointer (0.5: 90 px, 50 %), not the 0.1 that the
+# fake brings at 6 s during the drag.
+step:during #sound-fill-output bounds.w = 90
+step:during #sound-value-output props.text = "50%"
+step:held_event #sound-fill-output bounds.w = 90
+step:held_event #sound-value-output props.text = "50%"
+# The fake brought the speakers to 0.1 during the hold (6 s): the bar shows the device's 10 %, while the line of the panel
+# keeps the place of the pointer (90 px, 50 %). So the foreign value did arrive during the drag.
+step:held_bar #sound-label props.text = "10%"
+step:held_event #sound-fill-output bounds.w = 90
+# The release sets the place of the end (0.5): the line and the text keep it.
+step:after_drag #sound-fill-output bounds.w = 90
+step:after_drag #sound-value-output props.text = "50%"
+# A drag past the right end: the line is full and the text says 100 %.
+step:after_end #sound-fill-output bounds.w = 180
+step:after_end #sound-value-output props.text = "100%"
+# The label of the button is as wide at 100 % as at 40 %: the bar does not move at each step (min_width).
+step:after_end_bar #sound-label props.text = "100%"
+step:after_end_bar #sound-label bounds.w = 34
+# The line is 180 px long: its left end is 68 px in from the surface's edge (the panel's 24 px margin and 8 px of its top
+# right, the card's 12 px padding, the mute button of 24 px and a gap of 8 px). Its hit area is 16 px high.
+step:panel #sound-line-output bounds.x = 68
+step:panel #sound-line-output bounds.w = 180
+step:panel #sound-line-output bounds.h = 16
+# The wheel up over the button at 1.4 keeps 140 % (a volume above 100 % is not pulled down by a step up); a wheel down
+# steps it to 135 %.
+step:big #sound-label props.text = "140%"
+step:big #sound-label bounds.w = 34
+step:big_panel #sound-fill-output bounds.w = 180
+step:big_panel #sound-value-output props.text = "140%"
+step:big_up #sound-label props.text = "140%"
+step:big_down #sound-label props.text = "135%"
+# The stream's line: 0.55 (99 px, 55 %). The microphone's line is 144 px until it is changed below.
+step:stream_tree #sound-fill-stream-70 bounds.w = 99
+step:stream_tree #sound-value-stream-70 props.text = "55%"
+# The mute button of the microphone: its value dims while muted.
+step:mic_tree #sound-value-microphone props.opacity = 0.5
+# At 12 s the button says "No audio" and dims; the panel is a new surface (`popup-2`) that says PipeWire is not connected.
+step:gone_bar #sound-label props.text = "No audio"
+step:gone_bar #sound-label props.opacity = 0.5
+step:gone_bar #sound-symbol props.opacity = 0.5
+step:gone_panel #sound-away props.text = "PipeWire is not connected"
+step:gone_panel #sound-line-output . = absent
+# A call while PipeWire is away fails with its reason.
+# At 13 s the button says the volume again, and the panel (`popup-3`) has its sliders back: 135 %, the line full.
+step:back_bar #sound-label props.text = "135%"
+# The panel is the same surface after the reconnect (`panel-1`, resized in place): its node is there at its width.
+step:back_panel #sound-away . = absent
+step:back_panel #sound-panel bounds.w = 300
+step:back_panel #sound-fill-output bounds.w = 180
+step:back_panel #sound-value-output props.text = "135%"
+step:back_panel #sound-problem . = absent
+# The row of HDMI makes it the default: the slider is HDMI's now (0.7: 126 px, 70 %), and the button shows 70 %.
+step:row41_bar #sound-label props.text = "70%"
+step:row41_panel #sound-fill-output bounds.w = 126
+step:row41_panel #sound-value-output props.text = "70%"
+# Tab from the row of HDMI reaches the mute button of the microphone, then its line. Right sets 0.85; End sets 100 %; `m`
+# unmutes it (the mute of the click is lifted, and the dim goes with it).
+step:right_tree #sound-value-microphone props.text = "85%"
+step:end_tree #sound-value-microphone props.text = "100%"
+step:m_tree #sound-value-microphone props.opacity = 1.0
+# The calls, in order: raise (75 %), lower (70 %), mute (muted), mute again (70 %), the microphone's mute (muted), set 30.
+step:call_raise . result = "75%"
+step:call_lower . result = "70%"
+step:call_mute . result = "muted"
+step:call_unmute . result = "70%"
+step:call_mic . result = "muted"
+step:call_set . result = "30%"
+# The fake log: the accepted actions in order. A press without a move sets nothing (the drag starts at the first move),
+# so the press at 72 px and the press at 134 px add nothing; the set of a drag is at each move and at its release. The
+# call while PipeWire is away is refused, and it is not in the log.
+step:log . [0].AudioVolume.id = 40
+step:log . [0].AudioVolume.volume = 0.45
+step:log . [1].AudioVolume.id = 40
+step:log . [1].AudioVolume.volume = 0.4
+step:log . [2].AudioMute.id = 40
+step:log . [2].AudioMute.muted = true
+step:log . [3].AudioMute.id = 40
+step:log . [3].AudioMute.muted = false
+step:log . [4].AudioVolume.id = 40
+step:log . [4].AudioVolume.volume = 0.5
+step:log . [5].AudioVolume.id = 40
+step:log . [5].AudioVolume.volume = 0.5
+step:log . [6].AudioVolume.id = 40
+step:log . [6].AudioVolume.volume = 1.0
+step:log . [7].AudioVolume.id = 40
+step:log . [7].AudioVolume.volume = 1.0
+step:log . [8].AudioVolume.id = 40
+step:log . [8].AudioVolume.volume = 1.4
+step:log . [9].AudioVolume.id = 40
+step:log . [9].AudioVolume.volume = 1.35
+step:log . [10].AudioVolume.id = 70
+step:log . [10].AudioVolume.volume = 0.55
+step:log . [11].AudioMute.id = 50
+step:log . [11].AudioMute.muted = true
+step:log . [12].AudioDefault.id = 41
+step:log . [13].AudioVolume.id = 50
+step:log . [13].AudioVolume.volume = 0.85
+step:log . [14].AudioVolume.id = 50
+step:log . [14].AudioVolume.volume = 1.0
+step:log . [15].AudioMute.id = 50
+step:log . [15].AudioMute.muted = false
+step:log . [16].AudioDefault.id = 50
+step:log . [17].AudioVolume.id = 41
+step:log . [17].AudioVolume.volume = 0.75
+step:log . [18].AudioVolume.id = 41
+step:log . [18].AudioVolume.volume = 0.7
+step:log . [19].AudioMute.id = 41
+step:log . [19].AudioMute.muted = true
+step:log . [20].AudioMute.id = 41
+step:log . [20].AudioMute.muted = false
+step:log . [21].AudioMute.id = 50
+step:log . [21].AudioMute.muted = true
+step:log . [22].AudioVolume.id = 41
+step:log . [22].AudioVolume.volume = 0.3
+step:log . [23] = absent
+step:gone_call . error.message = "PipeWire is not connected"

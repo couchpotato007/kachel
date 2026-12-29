@@ -75,3 +75,22 @@ Status of the points below: proposed (decided by Claude, for review).
   in PipeWire.
 - **Open for the user's machine:** the Route of a real sound card. The virtual devices have none, so only the choice of the Route and its bytes are
   tested (against `spa_pod_builder` of PipeWire 1.6.12). To check: set a volume, restart the session, and see that it is still there.
+
+## Built (#289): the sound of the sample bar
+
+Status of the points below: proposed (decided by Claude, for review).
+
+- **`examples/bar/sound.kl`:** a speaker with the volume left of the bell, and a panel with the sliders, the devices and the programs that play.
+  A step is 5 %. Wheel, keys, sliders and calls end at 100 %; a higher value is shown as it is, and a step up does not pull it down.
+- **A slider holds the place of the pointer** while it is dragged; what PipeWire reports meanwhile is shown in the bar, not on the line.
+- **The panel is a `Panel`,** as the calendar is, not a `Popup` of the bar: it keeps its surface when PipeWire goes and comes, and it takes the
+  keys on every compositor. In the nested niri a grabbing popup of a bar got the keys without a click too; on sway it does not.
+- **The calls** `audio raise`, `lower`, `mute`, `mute_microphone` and `set PERCENT` answer the new value or the reason of an error.
+- **Not tested:** the line with the error of an action in the panel. The fake refuses nothing that the panel offers.
+
+### What the example had to work around
+
+- A click has no position, and a drag starts 4 px after the press. So a press on the line of a slider sets nothing; only a drag, the wheel or a key does.
+- There is no slider element: line, drag, keys and focus ring are about 60 lines of the example.
+- `focused` and `hover` replace the whole `paint`, so a symbol that is painted by a shader is repeated in each of them.
+- `Text` has no `width`; a fixed width is `min_width` and `max_width`.
