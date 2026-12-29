@@ -344,7 +344,12 @@ nested niri tests.
 the sample bar `kachel call brightness change N` and the OSD's third kind; the niri keys in `docs/guides/brightness.md`). ADR 0114, "Built (#291)"; golden
 `inspect/brightness` and `inspect/bar_osd`; `tests/brightness.rs` with a small logind. For the user: a real backlight, by key and changed from outside.
 
-Next: #292.
+#292 built (`kachel/clipboard`: texts and pictures in memory, over ext or wlr data control, never a password manager's secret; `put`, `remove`, `clear`,
+`set_limits`; `--fake clipboard=FILE`, W0028; on a display the inspector hides the content from every answer but that of `call`, and refuses pictures that show it,
+E0050). ADR 0115, "Built (#292)"; guide `clipboard`; golden `inspect/clipboard_history`; `tests/clipboard.rs` in the nested niri. For the user: a real password
+manager and the clipboard of the real display.
+
+Next: #293.
 
 ## M1 and M2 done
 M2 "First bar" (spec issue #16, tickets #17–#32) is done and merged into `main` (PR #33, integration branch `m2-first-bar`;

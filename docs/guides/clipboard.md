@@ -100,7 +100,8 @@ in the run reads it.
 ## The inspector
 
 `clipboard.history` answers `{"recording": bool, "total": bytes, "entries": [...]}`. Each entry has `id`, `kind` (`"text"` or
-`"picture"`), `size`, `text`, `width` and `height`. `recording` is false when the program does not use the package, when no fake or display answers, or when the
+`"picture"`), `size`, and headless also `text`, `width` and `height`. On a display (the real clipboard) the answer has no `text`,
+`width` or `height`: the content belongs to the user, and an agent sees only the number, kind and size of the entries. `recording` is false when the program does not use the package, when no fake or display answers, or when the
 thread failed (W0028); then `entries` is empty. `kachel inspect clipboard.history` prints one line per entry: its id, kind, size, and its text as a JSON
 string, or its size in pixels for a picture. An empty history prints nothing, so use `--json` to tell it from a run that does not
 record.
@@ -117,5 +118,16 @@ names them:
 - content drawn by a shader, or a picture the program made itself;
 - what it prints to its standard output or to a file.
 
-The inspector's own answers show the texts of the history as they are: `tree`, `state.get` and the logs can carry a copied text
-to an agent.
+On a display, the inspector hides the content of the real clipboard from every answer (ADR 0115, point 8), so that no copied text
+reaches an agent by accident: `tree`, `state.get`, `logs`, `find`, every error and every other method. A text is hidden when it is
+part of an entry (4 characters or more, case and white space not counted, a trailing `…` ignored), when it shares 12 characters in a
+row with an entry, when it contains a whole entry of 4 characters or more, or when it equals an entry shorter than 4 characters.
+A hidden text is `<clipboard content>`. The keys that Kachel fills from fixed words (a node's kind, a colour, a layout name) are
+not compared, but a program's own names (its state and its maps) are. Too much can be hidden, e.g. a label `Close` while an entry
+contains that word; that is the safe side.
+
+What stays visible: the answer of `call`, since the program gave it out itself. `find` by a hidden text matches nothing, and the
+count does not include it. A `screenshot`, or a `record` with pictures, is refused with E0050 while the surface shows a hidden text
+or a preview of an entry; once the history is empty, pictures are made again. A line of the log that holds an entry's content is
+replaced by `<clipboard content>` for good when the entry leaves the history (limit, `remove`, `clear`, a reload that ends the
+package). Headless, the inspector shows everything: the clipboard of the run is the program's own.

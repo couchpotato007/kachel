@@ -4,6 +4,7 @@
 
 pub mod choice;
 pub mod fake;
+pub mod hide;
 pub mod history;
 pub mod pipe;
 pub mod preview;

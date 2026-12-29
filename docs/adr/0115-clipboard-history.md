@@ -55,6 +55,17 @@ Claude, for review).
    still holds after the entry has left the history, content drawn by a shader or a picture it made itself, and what it prints to its own standard output or to a file.
 10. **The inspector gets `clipboard.history`:** number, kind and size of the entries, and headless their content.
 
+### Built (#292)
+- `clipboard/wayland.rs` is the thread, `choice.rs` the decision by the offered types, `pipe.rs` the transfers, `hide.rs` the comparison. Without a protocol the run warns
+  with W0028, again after each hot reload, as each run tries again.
+- Only the keys below `state` and `derived` are compared, as those of a map are the program's. All other keys are Kachel's field names: a copied text with the word
+  `children` must not break the tree.
+- `record` with pictures checks every frame it takes, as an entry can appear while it records.
+- The log is also hidden when a reload ends the use of the package and drops the entries.
+- A copy made in the moment in which a hot reload changes over can be missing from the history: its report was on the way to the old run. The clipboard itself is not touched.
+  Reading the selection again after each reload would close this, but would bring back an entry that was just deleted.
+- Tested in the nested niri, mostly over `ext-data-control-v1`, which niri offers and the shell prefers, and also over the wlr protocol.
+
 ## Alternatives
 - **A file on disk:** survives a restart, but leaves private text there.
 - **Refuse `tree` and `state.get` as a whole while the history is not empty:** covers everything, but then no agent can inspect a shell with a clipboard history.

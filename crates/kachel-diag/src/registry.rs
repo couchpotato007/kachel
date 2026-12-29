@@ -3401,6 +3401,24 @@ Corrected: resize it in the compositor, or run the shell headless.
 ",
     },
     CodeInfo {
+        code: "E0050",
+        title: "the picture shows content of the clipboard",
+        explain: "\
+E0050: `SURFACE` shows content of the clipboard
+
+A picture (`screenshot`, and `record` with pictures) is not made while the surface shows content of the real clipboard: a text
+of the scene that is part of an entry of `kachel/clipboard` or contains one, or an image that is a preview of an entry (ADR 0115,
+point 8). The inspector hides that content from every answer; a picture would show it. Once no entry shows on the surface, or
+the history is cleared, the picture is made again. Headless, the clipboard is the run's own and every picture is made.
+
+Wrong: take a screenshot while the list shows a copy of the user's.
+
+    kachel inspect --socket s.sock screenshot surface=window-1
+
+Corrected: clear the history (`clipboard.clear`), then take the screenshot.
+",
+    },
+    CodeInfo {
         code: "E0043",
         title: "the clipboard belongs to the user on a display",
         explain: "\

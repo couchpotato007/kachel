@@ -8,6 +8,7 @@ use calloop::channel::Sender;
 use serde_json::{json, Value as Json};
 
 use super::fake::{FakeClipboard, FakeCopy, FakeEvent};
+use super::hide::Hide;
 use super::history::{Content, History, Item, Kind, Limits, Preview};
 use super::preview::Previews;
 use super::wayland::{Real, Report};
@@ -62,10 +63,12 @@ impl Service {
     /// stays). The previews that a carried picture lacks are asked for again.
     pub fn start(&mut self, uses: bool, mut carried: History) {
         carried.reloaded();
-        if !uses {
-            carried.drop_entries();
-        }
         self.history = carried;
+        if !uses {
+            let before = self.snapshot();
+            self.history.drop_entries();
+            self.forget(before);
+        }
         self.uses = uses;
         self.failed = false;
         let entry = self.history.limits().entry;
@@ -100,6 +103,13 @@ impl Service {
     /// A copy of the clipboard (a fake's entry or one of its events). Nothing is recorded when the run does not record, and a
     /// secret copy is never recorded. Returns true when the listing changed.
     pub fn copy(&mut self, copy: FakeCopy) -> bool {
+        let before = self.snapshot();
+        let changed = self.record_copy(copy);
+        self.forget(before);
+        changed
+    }
+
+    fn record_copy(&mut self, copy: FakeCopy) -> bool {
         if !self.recording() || copy.secret {
             return false;
         }
@@ -137,6 +147,13 @@ impl Service {
 
     /// The action `remove`: the entry `id` is deleted from the history. Returns true when it was there.
     pub fn remove(&mut self, id: u64) -> bool {
+        let before = self.snapshot();
+        let changed = self.remove_entry(id);
+        self.forget(before);
+        changed
+    }
+
+    fn remove_entry(&mut self, id: u64) -> bool {
         if matches!(self.backend, Backend::None) || !self.history.remove(id) {
             return false;
         }
@@ -146,17 +163,21 @@ impl Service {
 
     /// The action `clear`: every entry is deleted from the history.
     pub fn clear(&mut self) -> bool {
-        if matches!(self.backend, Backend::None) {
-            return false;
+        let before = self.snapshot();
+        let changed = !matches!(self.backend, Backend::None);
+        if changed {
+            self.history.clear();
+            self.log(r#"{"Clipboard":{"op":"clear"}}"#.to_string());
         }
-        self.history.clear();
-        self.log(r#"{"Clipboard":{"op":"clear"}}"#.to_string());
-        true
+        self.forget(before);
+        changed
     }
 
     /// The action `set_limits`: the limits, trimmed at once. Returns true, as the listing may have changed.
     pub fn set_limits(&mut self, limits: Limits) -> bool {
+        let before = self.snapshot();
         self.history.set_limits(limits);
+        self.forget(before);
         if let Backend::Real(real) = &self.backend {
             real.limit(self.history.limits().entry);
         }
@@ -233,6 +254,7 @@ impl Service {
     /// The text and the size are those a program sees; a text is in the answer only as the program sees it.
     pub fn inspect(&self) -> Json {
         let recording = self.recording();
+        let real = matches!(self.backend, Backend::Real(_));
         let entries: Vec<Json> = self
             .entries()
             .into_iter()
@@ -242,18 +264,63 @@ impl Service {
                     Kind::Text => "text",
                     Kind::Picture => "picture",
                 };
-                json!({
-                    "id": item.id,
-                    "kind": kind,
-                    "size": item.content.size(),
-                    "text": item.text(),
-                    "width": width,
-                    "height": height,
-                })
+                let mut entry = json!({"id": item.id, "kind": kind, "size": item.content.size()});
+                // On a display the content is the user's: only the number, kind and size are answered (ADR 0115, point 7).
+                if !real {
+                    entry["text"] = json!(item.text());
+                    entry["width"] = json!(width);
+                    entry["height"] = json!(height);
+                }
+                entry
             })
             .collect();
         let total = if recording { self.history.total() } else { 0 };
         json!({"recording": recording, "total": total, "entries": entries})
+    }
+
+    /// What the inspector hides while the history of the real clipboard is not empty (ADR 0115, point 8): the comparison of
+    /// the texts, and the content keys of the previews of the pictures (`Image` pixels, as the scene writes them).
+    pub fn guard(&self) -> Option<(Hide, Vec<String>)> {
+        // Also when the recording has failed: the history is kept, and the log may hold its texts.
+        if !matches!(self.backend, Backend::Real(_)) {
+            return None;
+        }
+        let items: Vec<&Item> = self.history.items().collect();
+        if items.is_empty() {
+            return None;
+        }
+        let texts: Vec<String> =
+            items.iter().filter(|item| item.content.kind() == Kind::Text).map(|item| item.text()).collect();
+        let keys: Vec<String> = items
+            .iter()
+            .filter_map(|item| item.preview.as_ref())
+            .map(|preview| format!("{:016x}", kachel_image::content_key(&preview.value)))
+            .collect();
+        Some((Hide::new(texts.iter().map(String::as_str)), keys))
+    }
+
+    /// The texts of the real clipboard's entries, with their ids, before an operation that may take entries out.
+    fn snapshot(&self) -> Vec<(u64, String)> {
+        if !matches!(self.backend, Backend::Real(_)) {
+            return Vec::new();
+        }
+        self.history
+            .items()
+            .filter(|item| item.content.kind() == Kind::Text)
+            .map(|item| (item.id, item.text()))
+            .collect()
+    }
+
+    /// Replaces, for good, the lines of the log that hold the text of an entry that left the history since `before` (ADR 0115,
+    /// point 8).
+    fn forget(&self, before: Vec<(u64, String)>) {
+        let kept: Vec<u64> = self.history.items().map(|item| item.id).collect();
+        let gone: Vec<&str> =
+            before.iter().filter(|(id, _)| !kept.contains(id)).map(|(_, text)| text.as_str()).collect();
+        let hide = Hide::new(gone);
+        if !hide.is_empty() {
+            crate::log::conceal(&hide);
+        }
     }
 
     /// Remembers a source cell that shows the listing.
@@ -376,6 +443,22 @@ mod tests {
         back.copy(text("b"));
         let b = back.entries()[0].id;
         assert!(b > carried.items().next().expect("a").id, "the id is not given again");
+    }
+
+    /// A reload to a program without the package drops the entries of the real clipboard: the log lines that hold their texts are
+    /// hidden for good, as after `remove` and `clear` (ADR 0115, point 8).
+    #[test]
+    fn a_reload_that_ends_the_package_hides_the_log_lines_of_the_dropped_entries() {
+        let mut first = service(true, true);
+        first.copy(text("dropped-by-the-reload-5521"));
+        crate::log::stdout_line(&mut std::io::sink(), "printed dropped-by-the-reload-5521");
+        let (tx, _rx) = calloop::channel::channel::<(u64, Preview)>();
+        let (reports, _received) = calloop::channel::channel::<Report>();
+        let mut without = Service::new(tx, reports);
+        without.set_backend(Backend::Real(Real::new()));
+        without.start(false, first.carried_history());
+        assert!(without.guard().is_none(), "the history is empty");
+        assert!(crate::log::entries_since(0).iter().all(|entry| !entry.text.contains("dropped-by-the-reload-5521")));
     }
 
     #[test]

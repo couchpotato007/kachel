@@ -1604,6 +1604,11 @@ impl<'a> Runtime<'a> {
         self.sched.borrow().clipboard.inspect()
     }
 
+    /// What the inspector hides of the real clipboard (ADR 0115, point 8): see `Service::guard`.
+    pub fn clipboard_guard(&self) -> Option<(crate::clipboard::hide::Hide, Vec<String>)> {
+        self.sched.borrow().clipboard.guard()
+    }
+
     /// The loop until nothing is pending (see `step`).
     fn run_loop(&mut self) {
         while self.step() {}
