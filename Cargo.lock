@@ -1171,6 +1171,7 @@ dependencies = [
  "kachel-std",
  "kachel-syntax",
  "libc",
+ "libloading",
  "niri-ipc",
  "regex",
  "serde",

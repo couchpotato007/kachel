@@ -3955,6 +3955,22 @@ Corrected: the same program with no value that stays unmatched. Run `kachel run 
     kachel run --backend=jit main.kl
 ",
     },
+    CodeInfo {
+        code: "W0026",
+        title: "kachel/audio cannot load libpipewire",
+        explain: "\
+W0026: kachel/audio cannot load libpipewire
+
+`kachel/audio` opens libpipewire-0.3 at its first use, not at the start of the program (ADR 0113): the binary does not need the
+library to run. When the library cannot be opened, the warning gives the loader's message, once. The audio service then stays
+empty and not connected for the rest of the run, and it does not try again. The run goes on, and the exit code is not changed.
+PipeWire that is not running is no warning: the service waits until its socket appears.
+
+Wrong: a shell on a system without the PipeWire library, which expects the volume of the default output to show.
+
+Corrected: install the PipeWire library, or run the shell in the devshell of the flake, which has it on its run path.
+",
+    },
 ];
 
 /// The registry entry for `code`, if the code is defined.

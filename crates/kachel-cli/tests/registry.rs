@@ -39,6 +39,9 @@ const ENVIRONMENT_ONLY: &[(&str, &str)] = &[
     ("E0026", "crates/kachel-cli/src/leak.rs"),
     // The cross check runs only with `KACHEL_JIT_CROSS_CHECK` and fails only when aarch64 code generation breaks.
     ("W0012", "crates/kachel-jit/src/lower.rs"),
+    // The library is missing: no checked-in golden can show it (the devshell has PipeWire). The covering test is
+    // `a_missing_library_leaves_the_listing_empty` in crates/kachel-ir/tests/audio_pipewire.rs (ADR 0113, #287).
+    ("W0026", "crates/kachel-ir/src/audio/thread.rs"),
     // The perf map cannot be written when `/tmp` is not writable or the disk is full.
     ("W0013", "crates/kachel-jit/src/lower.rs"),
     // Only a shell on a display refuses to resize a window (ADR 0099): the headless backend resizes them all.
