@@ -90,11 +90,27 @@ impl NestedNiri {
     /// The setup in `dir`, with `config` as `NESTED_NIRI_CONFIG` when given. Err with the reason when the script ends
     /// before the setup is ready; its stderr is in the file next to `dir`, named `DIR.err`.
     fn try_start(dir: &Path, config: Option<&Path>) -> Result<NestedNiri, String> {
+        NestedNiri::try_start_with(dir, config, false)
+    }
+
+    /// The setup in `dir` with a private PipeWire and WirePlumber (`scripts/nested-niri.sh --audio`, ADR 0113, #289); panics
+    /// when it does not start.
+    fn start_with_audio(dir: &Path) -> NestedNiri {
+        NestedNiri::try_start_with(dir, None, true)
+            .unwrap_or_else(|why| panic!("the setup with audio does not start: {why}"))
+    }
+
+    /// `try_start`, with the audio of the setup when `audio` is set.
+    fn try_start_with(dir: &Path, config: Option<&Path>, audio: bool) -> Result<NestedNiri, String> {
         let _ = fs::remove_dir_all(dir);
         fs::create_dir_all(dir).expect("the directory of the setup is created");
         let err = dir.with_extension("err");
         let mut command = Command::new("setpriv");
-        command.args(["--pdeathsig", "TERM", SCRIPT]).arg(dir).env_remove("NESTED_NIRI_CONFIG").stdin(Stdio::null());
+        command.args(["--pdeathsig", "TERM", SCRIPT]);
+        if audio {
+            command.arg("--audio");
+        }
+        command.arg(dir).env_remove("NESTED_NIRI_CONFIG").stdin(Stdio::null());
         if let Some(config) = config {
             command.env("NESTED_NIRI_CONFIG", config);
         }
@@ -2052,4 +2068,170 @@ fn without_the_library_the_run_warns_once_and_shows_no_connection_and_ends_with_
     assert!(output.status.success(), "the run ends with zero: {stderr}");
     assert_eq!(String::from_utf8_lossy(&output.stdout), "connected false\noutputs 0\n");
     assert_eq!(stderr.matches("warning[W0026]").count(), 1, "one warning that the library is missing: {stderr}");
+}
+
+// The sound of the sample bar (#289, ADR 0113): the bar's button and its panel, on a nested niri with a private PipeWire.
+
+/// The volume of the default output in percent, as `wpctl get-volume` gives it (`Volume: 0.50`, with ` [MUTED]` when muted).
+fn sink_percent(setup: &NestedNiri) -> u32 {
+    let out = setup.command("wpctl").args(["get-volume", "@DEFAULT_AUDIO_SINK@"]).output().expect("wpctl runs");
+    let text = String::from_utf8_lossy(&out.stdout).to_string();
+    let volume: f64 = text.split_whitespace().nth(1).expect("wpctl prints the volume").parse().expect("a number");
+    (volume * 100.0).round() as u32
+}
+
+/// Whether `wpctl get-volume` of the default output says it is muted.
+fn sink_muted(setup: &NestedNiri) -> bool {
+    let out = setup.command("wpctl").args(["get-volume", "@DEFAULT_AUDIO_SINK@"]).output().expect("wpctl runs");
+    String::from_utf8_lossy(&out.stdout).contains("[MUTED]")
+}
+
+/// The surface of the sound panel: a panel or a popup whose tree has the node `sound-panel` (a `Panel` of the bar, ADR 0113).
+fn sound_surface(tree: &Json) -> Option<String> {
+    let map = tree.as_object()?;
+    map.keys()
+        .find(|name| {
+            (name.starts_with("panel-") || name.starts_with("popup-"))
+                && find_id(&tree[name.as_str()], "sound-panel").is_some()
+        })
+        .cloned()
+}
+
+/// The surface of the sound panel, when one is open.
+fn sound_surface_of(socket: &Path) -> Option<String> {
+    sound_surface(&try_surfaces(socket)?)
+}
+
+/// The id of the focused node (`"focused": true`) in the JSON `value`, depth first.
+fn focused_node_id(value: &Json) -> Option<String> {
+    if value.get("focused") == Some(&Json::Bool(true)) {
+        if let Some(id) = value.get("id").and_then(Json::as_str) {
+            return Some(id.to_string());
+        }
+    }
+    match value {
+        Json::Object(map) => map.values().find_map(focused_node_id),
+        Json::Array(items) => items.iter().find_map(focused_node_id),
+        _ => None,
+    }
+}
+
+/// The id of the focused node of the sound panel, when one is open and something in it has the focus.
+fn focused_in_sound(socket: &Path) -> Option<String> {
+    let tree = try_surfaces(socket)?;
+    let name = sound_surface(&tree)?;
+    focused_node_id(&tree[name.as_str()])
+}
+
+/// The place of the node `id` of the sound panel, in the output: its left end, its middle line, and its width.
+fn sound_node_box(socket: &Path, id: &str) -> (f64, f64, f64) {
+    let mut found = (0.0, 0.0, 0.0);
+    wait_for(&format!("the node {id} of the sound panel to be laid out"), || {
+        let Some(tree) = try_surfaces(socket) else { return false };
+        let Some(name) = sound_surface(&tree) else { return false };
+        let surface = &tree[name.as_str()];
+        let (Some(px), Some(py)) = (surface["position"]["x"].as_f64(), surface["position"]["y"].as_f64()) else {
+            return false;
+        };
+        let Some(node) = find_id(surface, id) else { return false };
+        let b = &node["bounds"];
+        let (Some(x), Some(y), Some(w), Some(h)) = (b["x"].as_f64(), b["y"].as_f64(), b["w"].as_f64(), b["h"].as_f64())
+        else {
+            return false;
+        };
+        found = (px + x, py + y + h / 2.0, w);
+        true
+    });
+    found
+}
+
+/// The bar of the sample bar on a nested niri with a private PipeWire: the bar shows the volume of the default output, a wheel
+/// over its button steps it, a click opens its panel, a drag along the line of the output ends at the volume that `wpctl`
+/// gives, `kachel call audio mute` mutes it, and a volume that `wpctl` sets from outside shows in the bar (ADR 0113, #289).
+#[test]
+fn the_sample_bar_sets_the_volume_on_a_nested_niri() {
+    if !tools_present() || !pipewire_tools_present() {
+        return;
+    }
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let base = test_dir("sound");
+    let setup = NestedNiri::start_with_audio(&base);
+    let output = the_output(&setup);
+    let app = base.join("app");
+    fs::create_dir_all(&app).expect("the directory of the app is created");
+
+    // The default output at 50 %, set from outside as the user does; the bar shows it.
+    let set = setup.command("wpctl").args(["set-volume", "@DEFAULT_AUDIO_SINK@", "0.5"]).status().expect("wpctl runs");
+    assert!(set.success(), "wpctl set-volume succeeds");
+    let (socket, _bar) = run_bar(&setup, &app, &output);
+    wait_for_text(&socket, "sound-label", |text| text == "50%");
+
+    // A wheel down over the button steps the output to 45 %, and a wheel up back to 50 %.
+    let mut pointer = VirtualPointer::connect(&setup.runtime_dir(), setup.var("WAYLAND_DISPLAY"));
+    point_at(&mut pointer, &socket, "sound-button");
+    pointer.scroll_y(15.0);
+    wait_for("the wheel down to step the output to 45 %", || sink_percent(&setup) == 45);
+    wait_for_text(&socket, "sound-label", |text| text == "45%");
+    point_at(&mut pointer, &socket, "sound-button");
+    pointer.scroll_y(-15.0);
+    wait_for("the wheel up to step the output back to 50 %", || sink_percent(&setup) == 50);
+
+    // `kachel call audio mute` mutes the output (wpctl shows it), and a second call unmutes it.
+    let call = |function: &str| {
+        setup
+            .command(KACHEL)
+            .args(["call", "--socket"])
+            .arg(&socket)
+            .args(["audio", function])
+            .status()
+            .expect("kachel call runs")
+    };
+    assert!(call("mute").success(), "kachel call audio mute answers");
+    wait_for("the call to mute the output", || sink_muted(&setup));
+    assert!(call("mute").success(), "the second kachel call audio mute answers");
+    wait_for("the second call to unmute the output", || !sink_muted(&setup));
+
+    // A click on the button opens the panel. Without a click into it, Tab reaches the line of the output and Right steps
+    // the output by 5 % (the panel is a keyboard surface of its own, ADR 0113, #289); Escape closes the panel.
+    click_node(&mut pointer, &socket, "sound-button");
+    wait_for("the sound panel to open", || sound_surface_of(&socket).is_some());
+    let before = sink_percent(&setup);
+    for _ in 0..8 {
+        if focused_in_sound(&socket).as_deref() == Some("sound-line-output") {
+            break;
+        }
+        press_key(&setup, "Tab");
+        sleep(Duration::from_millis(300));
+    }
+    assert_eq!(
+        focused_in_sound(&socket).as_deref(),
+        Some("sound-line-output"),
+        "Tab reaches the line of the output without a click into the panel"
+    );
+    press_key(&setup, "Right");
+    wait_for("Right to step the output by 5 %", || sink_percent(&setup) == before + 5);
+    press_key(&setup, "Escape");
+    wait_for("Escape to close the sound panel", || sound_surface_of(&socket).is_none());
+
+    // A drag along the line of the output from 20 % to 60 % ends at the volume that wpctl gives.
+    click_node(&mut pointer, &socket, "sound-button");
+    wait_for("the sound panel to open again", || sound_surface_of(&socket).is_some());
+    let (left, mid, w) = sound_node_box(&socket, "sound-line-output");
+    let start = ((left + w * 0.2) as u32, mid as u32);
+    let end = ((left + w * 0.6) as u32, mid as u32);
+    pointer.move_to(start.0, start.1, OUTPUT_SIZE);
+    sleep(Duration::from_millis(300));
+    pointer.press();
+    pointer.move_to(end.0 - 10, end.1, OUTPUT_SIZE);
+    pointer.move_to(end.0, end.1, OUTPUT_SIZE);
+    sleep(Duration::from_millis(100));
+    pointer.release();
+    let percent = sink_percent(&setup);
+    assert!((58..=62).contains(&percent), "the drag ends at about 60 % on wpctl, not {percent} %");
+    wait_for_text(&socket, "sound-label", move |text| text == format!("{percent}%"));
+
+    // A volume that wpctl sets from outside is shown by the bar: 130 %.
+    let set = setup.command("wpctl").args(["set-volume", "@DEFAULT_AUDIO_SINK@", "1.3"]).status().expect("wpctl runs");
+    assert!(set.success(), "wpctl set-volume 1.3 succeeds");
+    wait_for_text(&socket, "sound-label", |text| text == "130%");
 }

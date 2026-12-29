@@ -1,0 +1,394 @@
+import "kachel/audio"
+import "std/array"
+import "std/color"
+import "std/math"
+import "std/option"
+import "theme"
+
+-- The sound of the example bar (#289, ADR 0113): the button of the default output, left of the bell, and its panel. The
+-- button shows a speaker and the volume in percent; a wheel steps the volume, a middle click mutes it, and a click opens a
+-- panel with the sliders of the default output and microphone, the list of the devices, and the streams of the programs.
+-- The package `kachel/audio` reads and sets everything; this file draws it. The calls `kachel call audio ...` are at the end.
+
+-- The line of a slider is 180 px long; the track is 4 px high, in a hit area of 16 px.
+let sound_line_w = 180
+let sound_track_h = 4
+let sound_hit_h = 16
+-- The speaker of the button and of the mute buttons is 14 px; a row of a device is 24 px high.
+let sound_symbol_px = 14
+let sound_row_h = 24
+
+-- The panel is 300 px wide, with a padding of 12 px.
+let sound_panel_w = 300
+
+-- The label of the button is at least this wide, so that "100%" and "140%" do not move the bar at each step.
+let sound_label_w = 34
+-- What the panel shows of an error of the last action (empty when there is none). Emptied when the panel closes.
+state sound_problem: string = ""
+
+--- The volume in percent, rounded to the nearest whole number.
+fn sound_percent(v: float): int
+  int(v * 100.0 + 0.5)
+end
+
+--- One step of the volume, up or down by 5 %. Up stops at 100 %, but a volume that is already above it stays; down stops at 0 %.
+fn sound_step(v: float, up: bool): float
+  if up then
+    if v > 1.0 then v else min(v + 0.05, 1.0) end
+  else
+    max(v - 0.05, 0.0)
+  end
+end
+
+--- The place on the line of `x` px, as a volume: held within 0.0 to 1.0.
+fn sound_at(x: Length): float
+  math.clamp(float(x) / float(sound_line_w), 0.0, 1.0)
+end
+
+--- The width of the filled part of the line, in px: the volume held to the line.
+fn sound_fill_px(v: float): int
+  int(math.clamp(v, 0.0, 1.0) * float(sound_line_w) + 0.5)
+end
+
+--- Writes the error of an action to `sound_problem`; a success empties it.
+fn sound_result(r: Result[(), string])
+  sound_problem = match r
+    Ok(_) => ""
+    Err(reason) => reason
+  end
+end
+
+--- The streams that neither listen nor record: the programs whose sound is played on an output.
+fn sound_playing(): [audio.Stream]
+  array.filter(audio.streams(), fn(s) not s.listens and not s.recording end)
+end
+
+--- The name of a stream: its application, with its title when it has one that is not the application's; without an
+--- application, its binary; else "Program" and its id.
+fn sound_name(s: audio.Stream): string
+  if s.app != "" then
+    if s.title != "" and s.title != s.app then "{s.app}: {s.title}" else s.app end
+  elseif s.binary != "" then
+    s.binary
+  else
+    "Program {s.id}"
+  end
+end
+
+-- The speaker with its waves and its cross, drawn with distance fields (ADR 0089, `vectors.md`), in the 14 px box. `waves` is
+-- 0, 1 or 2 arcs; `crossed` above 0.5 adds a stroke through the box. The body is a box at the left, the cone widens from it
+-- to the right and ends at x -0.5; the arcs are round its mouth and start at x 1.0, so one arc and two arcs stand clear of
+-- the cone and of each other (the arc of radius 3.5 and the one of radius 6.0). Each stroke is 1.2 px wide.
+fn sound_shape(input, p: {color: Vec4, waves: float, crossed: float}): Vec4
+  let q = input.pos - input.size / 2.0
+  let body = max(math.fabs(q.x + 4.5) - 1.5, math.fabs(q.y) - 2.0)
+  let cone = max(max(-3.0 - q.x, q.x + 0.5), math.fabs(q.y) - (2.0 + (q.x + 3.0) * 0.6))
+  let speaker = min(body, cone)
+  let mouth = vec2(-0.5, 0.0)
+  let clip = 1.0 - q.x
+  let wave1 = max(math.fabs(math.length(q - mouth) - 3.5) - 0.6, clip)
+  let wave2 = max(math.fabs(math.length(q - mouth) - 6.0) - 0.6, clip)
+  let w1 = if p.waves >= 1.0 then wave1 else 1000.0 end
+  let w2 = if p.waves >= 2.0 then wave2 else 1000.0 end
+  let stroke = max(math.fabs(q.x + q.y) * 0.7071 - 0.6, max(math.fabs(q.x) - 6.5, math.fabs(q.y) - 6.5))
+  let s = if p.crossed > 0.5 then stroke else 1000.0 end
+  let d = min(min(speaker, w1), min(w2, s))
+  p.color * math.clamp(0.5 - d, 0.0, 1.0)
+end
+
+--- The volume as the speaker shows it: the waves by the share, and the cross when there is no sound.
+fn sound_waves(pct: int): float
+  if pct == 0 then 0.0 elseif pct < 50 then 1.0 else 2.0 end
+end
+
+--- The name of what is missing: "PipeWire is not connected" while it is away, else "no" and the kind.
+fn sound_missing(kind: string): string
+  if audio.connected() then "no {kind}" else "PipeWire is not connected" end
+end
+
+--- Makes the device `id` the default of its kind (a row of the panel).
+fn sound_set_default(id: int)
+  sound_result(audio.set_default(id))
+end
+
+--- A wheel step of the default output: up for `dy < 0px`, down for `dy > 0px`, nothing for 0.
+fn sound_wheel(dy: Length)
+  match audio.output()
+    Some(d) => if dy < 0px then sound_result(audio.set_volume(d.id, sound_step(d.volume, true)))
+    elseif dy > 0px then sound_result(audio.set_volume(d.id, sound_step(d.volume, false)))
+    else () end
+    None => ()
+  end
+end
+
+--- A middle click: the mute of the default output flips; the volume stays.
+fn sound_toggle_mute()
+  match audio.output()
+    Some(d) => sound_result(audio.set_muted(d.id, not d.muted))
+    None => ()
+  end
+end
+
+--- One slider of a device or a stream: a mute button, the line, and the percentage. It keeps the place of a drag while the
+--- pointer holds it; the device is the id it is keyed by, so a drag that began on another device sets nothing new.
+component SoundSlider({part, id, volume, muted})
+  state held: Option[float] = None
+  derived shown = option.unwrap_or(held, volume)
+  derived pct = sound_percent(shown)
+  derived fill = if muted then color.opacity(theme.colors.text, 0.4) elseif shown > 1.0 then theme.colors.urgent else theme.colors.accent end
+  Row {
+    id = "sound-slider-{part}", gap = 8px, align = Center,
+    Box {
+      id = "sound-mute-{part}", width = pix(24), height = pix(sound_row_h), radius = 4px, justify = Center, align = Center,
+      paint = [Fill(theme.colors.button), Shader(sound_shape, {color = theme.colors.text,
+        waves = sound_waves(pct), crossed = if muted or pct == 0 then 1.0 else 0.0 end})] ~ theme.glide,
+      hover = { paint = [Fill(color.lighter(theme.colors.button, 0.12)),
+        Shader(sound_shape, {color = theme.colors.text, waves = sound_waves(pct), crossed = if muted or pct == 0 then 1.0 else 0.0 end})] },
+      focused = { paint = [Fill(theme.colors.button), Shader(sound_shape, {color = theme.colors.text,
+        waves = sound_waves(pct), crossed = if muted or pct == 0 then 1.0 else 0.0 end}), Border(2px, theme.colors.text)] ~ theme.glide },
+      on_click = fn() sound_result(audio.set_muted(id, not muted)) end,
+    },
+    Box {
+      id = "sound-line-{part}", width = pix(sound_line_w), height = pix(sound_hit_h), justify = Center,
+      focusable = true,
+      focused = { paint = [Border(2px, theme.colors.text)] },
+      on_drag = fn(d)
+        if d.phase == DragCancel then
+          held = None
+        elseif d.phase == DragEnd then
+          sound_result(audio.set_volume(id, sound_at(d.x + d.dx)))
+          held = None
+        else
+          let at = sound_at(d.x + d.dx)
+          held = Some(at)
+          sound_result(audio.set_volume(id, at))
+        end
+      end,
+      on_wheel = fn(w)
+        if w.dy < 0px then sound_result(audio.set_volume(id, sound_step(volume, true)))
+        elseif w.dy > 0px then sound_result(audio.set_volume(id, sound_step(volume, false)))
+        else () end
+      end,
+      on_key = fn(k)
+        let hit = k.name == "Left" or k.name == "Down" or k.name == "Right" or k.name == "Up" or k.name == "Home" or k.name == "End" or k.name == "m"
+        if k.name == "Left" or k.name == "Down" then
+          sound_result(audio.set_volume(id, sound_step(volume, false)))
+        elseif k.name == "Right" or k.name == "Up" then
+          sound_result(audio.set_volume(id, sound_step(volume, true)))
+        elseif k.name == "Home" then
+          sound_result(audio.set_volume(id, 0.0))
+        elseif k.name == "End" then
+          sound_result(audio.set_volume(id, 1.0))
+        elseif k.name == "m" then
+          sound_result(audio.set_muted(id, not muted))
+        else () end
+        hit
+      end,
+      Box {
+        width = pix(sound_line_w), height = pix(sound_track_h), radius = 2px,
+        paint = [Fill(theme.colors.button)] ~ theme.glide,
+        Box {
+          id = "sound-fill-{part}", width = pix(sound_fill_px(shown)), height = pix(sound_track_h), radius = 2px,
+          paint = [Fill(fill)] ~ theme.glide,
+        },
+      },
+    },
+    Text {
+      id = "sound-value-{part}", text = "{pct}%", size = 12px,
+      min_width = pix(40), max_width = pix(40), color = theme.colors.text ~ theme.glide, opacity = if muted then 0.5 else 1.0 end,
+    },
+  }
+end
+
+--- A heading of a section of the panel.
+component SoundHeading({text})
+  Text { text = text, size = 12px, weight = 700, color = theme.colors.quiet ~ theme.glide }
+end
+
+--- A device of the panel as a row: its title, bold and accent when it is the default; a click makes it the default.
+component SoundRow({prefix, d})
+  Row {
+    id = "sound-{prefix}-{d.id}", height = pix(sound_row_h), align = Center, align_self = Stretch, padding_x = 8px, radius = 4px,
+    hover = { paint = [Fill(color.lighter(theme.colors.button, 0.12))] },
+    focused = { paint = [Border(2px, theme.colors.text)] },
+    on_click = fn() sound_set_default(d.id) end,
+    Text { text = d.title, size = 12px, weight = if d.default then 700 else 400 end,
+      color = if d.default then theme.colors.accent else theme.colors.text end ~ theme.glide,
+      max_width = pix(sound_panel_w - 40), min_width = 0px, shrink = 1 },
+  }
+end
+
+--- The panel below the button: the default output with its slider and the list of the outputs; the same for the microphone;
+--- the programs with a slider each, when some play; and the last error. Without PipeWire it says so and nothing else.
+component SoundPanel({close})
+  derived live = audio.connected()
+  derived outs = audio.outputs()
+  derived mics = audio.microphones()
+  derived playing = sound_playing()
+  -- A panel under the top right corner, as the calendar is (#125): a keyboard surface of its own (OnDemand), so Tab and the
+  -- arrows reach its sliders without a click into it. It is a clear margin around the card, wide enough for the card's shadow
+  -- and its slide; it stays one surface while PipeWire goes and comes (it is resized in place).
+  Panel {
+    position = TopRight, keyboard = OnDemand, on_dismiss = close,
+    padding_top = 8px, padding_right = 8px, padding_bottom = 40px, padding_left = 24px,
+    opacity = 1.0 ~ Ease(200ms), translate_y = 0px ~ Ease(200ms),
+    starting = { opacity = 0.0, translate_y = -8px },
+    exiting = { opacity = 0.0, translate_y = -8px },
+    Column {
+      id = "sound-panel", width = pix(sound_panel_w), padding = 12px, gap = 8px, radius = 8px,
+      paint = [
+        Shadow({x = 0px, y = 8px, blur = 10px, spread = -6px, color = #0000001a}),
+        Shadow({x = 0px, y = 20px, blur = 25px, spread = -5px, color = #0000001a}),
+        Gradient(Down, [theme.colors.card, theme.colors.card_end]),
+      ] ~ theme.glide,
+      if not live then
+        Text { id = "sound-away", text = "PipeWire is not connected", size = 12px, color = theme.colors.text ~ theme.glide }
+      else
+        Column { gap = 4px, align_self = Stretch,
+          SoundHeading { text = "Output" },
+          for d in array.filter(outs, fn(x) x.default end) key d.id do
+            SoundSlider { part = "output", id = d.id, volume = d.volume, muted = d.muted },
+          end,
+          if len(outs) == 0 then
+            Text { id = "sound-no-output", text = "No output", size = 12px, color = theme.colors.quiet ~ theme.glide }
+          end,
+          for d in outs key d.id do
+            SoundRow { prefix = "output", d = d },
+          end,
+        },
+        Column { gap = 4px, align_self = Stretch,
+          SoundHeading { text = "Microphone" },
+          for d in array.filter(mics, fn(x) x.default end) key d.id do
+            SoundSlider { part = "microphone", id = d.id, volume = d.volume, muted = d.muted },
+          end,
+          if len(mics) == 0 then
+            Text { id = "sound-no-microphone", text = "No microphone", size = 12px, color = theme.colors.quiet ~ theme.glide }
+          end,
+          for d in mics key d.id do
+            SoundRow { prefix = "microphone", d = d },
+          end,
+        },
+        if len(playing) > 0 then
+          Column { gap = 4px, align_self = Stretch,
+            SoundHeading { text = "Programs" },
+            Scroll {
+              id = "sound-programs", max_height = pix(200), align_self = Stretch,
+              bar_width = 4px ~ theme.glide,
+              bar_color = theme.colors.accent ~ theme.glide,
+              Column { gap = 8px, align_self = Stretch,
+                for s in playing key s.id do
+                  Column { gap = 2px, align_self = Stretch,
+                    Text { id = "sound-stream-{s.id}", text = sound_name(s), size = 12px, color = theme.colors.text ~ theme.glide,
+                      max_width = pix(sound_panel_w - 24), min_width = 0px, shrink = 1 },
+                    SoundSlider { part = "stream-{s.id}", id = s.id, volume = s.volume, muted = s.muted },
+                  },
+                end,
+              },
+            },
+          },
+        end,
+        if sound_problem != "" then
+          Text { id = "sound-problem", text = sound_problem, size = 12px, color = theme.colors.urgent ~ theme.glide,
+            max_width = pix(sound_panel_w - 24), min_width = 0px, shrink = 1 }
+        end,
+      end,
+    },
+  }
+end
+
+--- The sound of the bar: a button with a speaker and the volume of the default output, left of the bell. It is always there.
+--- A click opens the panel; a middle click mutes; a wheel steps the volume (`docs/guides/audio.md`).
+component Sound()
+  state open = false
+  derived out = audio.output()
+  derived live = audio.connected()
+  derived has_out = option.is_some(out)
+  derived vol = option.unwrap_or(option.map(out, fn(d) d.volume end), 0.0)
+  derived muted = option.unwrap_or(option.map(out, fn(d) d.muted end), false)
+  derived pct = sound_percent(vol)
+  derived away = not live or not has_out
+  derived dim = away or muted
+  derived label = if not live then "No audio" elseif not has_out then "No output" else "{pct}%" end
+  Box {
+    id = "sound-button", padding_x = 6px, height = 22px, radius = 4px, justify = Center, align = Center,
+    paint = [Fill(theme.colors.button)] ~ theme.glide,
+    hover = { paint = [Fill(color.lighter(theme.colors.button, 0.12))] },
+    on_click = fn() open = not open end,
+    on_middle_click = fn() sound_toggle_mute() end,
+    on_wheel = fn(w) sound_wheel(w.dy) end,
+    Row { gap = 6px, align = Center,
+      Box { id = "sound-symbol", width = pix(sound_symbol_px), height = pix(sound_symbol_px),
+        opacity = if away then 0.5 else 1.0 end,
+        paint = [Shader(sound_shape, {color = theme.colors.text,
+          waves = sound_waves(pct), crossed = if muted or pct == 0 or away then 1.0 else 0.0 end})] },
+      Text { id = "sound-label", text = label, size = 12px, min_width = pix(sound_label_w), color = theme.colors.text ~ theme.glide,
+        opacity = if dim then 0.5 else 1.0 end },
+    },
+    if open then
+      SoundPanel { close = fn()
+        open = false
+        sound_problem = ""
+      end }
+    end,
+  }
+end
+
+--- The calls of the audio target. Each answers the volume it reads after the action, "muted" while the output is muted.
+fn sound_answer(r: Result[(), string]): Result[string, string]
+  match r
+    Err(reason) => Err(reason)
+    Ok(_) => match audio.output()
+      Some(d) => if d.muted then Ok("muted") else Ok("{sound_percent(d.volume)}%") end
+      None => Err(sound_missing("output"))
+    end
+  end
+end
+
+--- A call of the output's volume: `raise` and `lower` step it, `set` sets it.
+fn sound_call_step(up: bool): Result[string, string]
+  match audio.output()
+    Some(d) => sound_answer(audio.set_volume(d.id, sound_step(d.volume, up)))
+    None => Err(sound_missing("output"))
+  end
+end
+
+--- `kachel call audio raise`: the output one step up.
+fn sound_raise(): Result[string, string]
+  sound_call_step(true)
+end
+
+--- `kachel call audio lower`: the output one step down.
+fn sound_lower(): Result[string, string]
+  sound_call_step(false)
+end
+
+--- `kachel call audio mute`: the output's mute flips.
+fn sound_call_mute(): Result[string, string]
+  match audio.output()
+    Some(d) => sound_answer(audio.set_muted(d.id, not d.muted))
+    None => Err(sound_missing("output"))
+  end
+end
+
+--- `kachel call audio mute_microphone`: the microphone's mute flips.
+fn sound_call_mute_microphone(): Result[string, string]
+  match audio.microphone()
+    Some(d) => match audio.set_muted(d.id, not d.muted)
+      Ok(_) => match audio.microphone()
+        Some(m) => if m.muted then Ok("muted") else Ok("{sound_percent(m.volume)}%") end
+        None => Err(sound_missing("microphone"))
+      end
+      Err(reason) => Err(reason)
+    end
+    None => Err(sound_missing("microphone"))
+  end
+end
+
+--- `kachel call audio set PERCENT`: the output's volume in percent, held to 0 to 100.
+fn sound_set(percent: int): Result[string, string]
+  let held = if percent < 0 then 0 elseif percent > 100 then 100 else percent end
+  match audio.output()
+    Some(d) => sound_answer(audio.set_volume(d.id, float(held) / 100.0))
+    None => Err(sound_missing("output"))
+  end
+end

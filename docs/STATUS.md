@@ -332,7 +332,11 @@ devices for the tests, `scripts/private-pipewire.sh`: `kachel-ir/tests/audio_pip
 kept; the fake logs the actions). ADR 0113, "Built (#288)"; guide `audio`; golden `inspect/audio_actions`. Not testable here: the volume of a real
 sound card, which goes over its Route.
 
-Next: #289.
+#289 built (`examples/bar/sound.kl`: the speaker in the bar, the panel with sliders, devices and programs, the calls `audio raise|lower|mute|
+mute_microphone|set`). ADR 0113, "Built (#289)", with what the example had to work around; golden `inspect/bar_sound`; the nested niri test runs
+the bar against the private PipeWire.
+
+Next: #290.
 
 ## M1 and M2 done
 M2 "First bar" (spec issue #16, tickets #17–#32) is done and merged into `main` (PR #33, integration branch `m2-first-bar`;

@@ -403,7 +403,8 @@ end
 - An outside click on another client's surface dismisses a grabbing popup, as the compositor reports it: its `on_dismiss`
   runs as a press outside does. A press on the bar outside the popup dismisses it too, and that press is consumed.
 - The keys of a grabbing popup: sway gives no keyboard focus to a popup of a layer surface, so the backend's keys of a
-  surface go to its most recently opened grabbing popup (its `on_key` first, then Escape dismisses it). The inspector's
+  surface go to its most recently opened grabbing popup (its `on_key` first, then Escape dismisses it). niri gives the
+  popup the keys itself (seen in #289, nested). The inspector's
   `key` names its surface and is not routed.
 - A popup on a compositor without `xdg_wm_base` is refused with W0014, and the run goes on without it. The headless backend
   shows popups in full.

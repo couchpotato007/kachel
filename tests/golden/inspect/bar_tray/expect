@@ -4,7 +4,7 @@
 
 # No item: no tray and no gap.
 step:start #tray . = absent
-step:start #wallpaper bounds.x = 1618
+step:start #wallpaper bounds.x = 1527
 step:start #bell bounds.x = 1828
 
 # 1000 ms: alpha is shown with its letter, the passive beta is not, pix is shown with its picture and its attention dot;
@@ -17,12 +17,12 @@ step:t1 #tray-icon--1-3--Pix bounds.w = 18
 step:t1 #tray-dot--1-3--Pix bounds.w = 6
 
 # 1600 ms: delta (D) has come too, all three are settled: 30 + 6 + 30 + 6 + 30 = 102 px, anchored at the bell.
-step:t2 #tray--1-1--StatusNotifierItem bounds.x = 1720
-step:t2 #tray--1-3--Pix bounds.x = 1756
-step:t2 #tray--1-4--Delta bounds.x = 1792
+step:t2 #tray--1-1--StatusNotifierItem bounds.x = 1628
+step:t2 #tray--1-3--Pix bounds.x = 1664
+step:t2 #tray--1-4--Delta bounds.x = 1700
 step:t2 #tray bounds.w = 102
 step:t2 #tray-letter--1-4--Delta props.text = "D"
-step:t2 #wallpaper bounds.x = 1510
+step:t2 #wallpaper bounds.x = 1419
 
 # alpha's tooltip: its tooltip title ("Alpha tip") and its text (the markup taken away) in two lines, 95 by 48 px. A click
 # on alpha closes it.
@@ -48,17 +48,17 @@ step:tip_delta #tray-tip--1-4--Delta children[4].props.text = "all, and then mor
 # its attention dot is still in its frozen copy; delta, after it, does not move.
 step:mid_pix #tray--1-3--Pix bounds.w = 15
 step:mid_pix #tray-dot--1-3--Pix bounds.w = 6
-step:mid_pix #tray--1-1--StatusNotifierItem bounds.x = 1735
-step:mid_pix #tray--1-4--Delta bounds.x = 1792
+step:mid_pix #tray--1-1--StatusNotifierItem bounds.x = 1643
+step:mid_pix #tray--1-4--Delta bounds.x = 1700
 step:mid_pix #tray bounds.w = 87
 
 # 3400 ms: pix is gone with its dot; alpha and delta are where the 66 px of the row put them, the group is 16 px wider.
 step:end_pix #tray--1-3--Pix . = absent
 step:end_pix #tray-dot--1-3--Pix . = absent
-step:end_pix #tray--1-1--StatusNotifierItem bounds.x = 1756
-step:end_pix #tray--1-4--Delta bounds.x = 1792
+step:end_pix #tray--1-1--StatusNotifierItem bounds.x = 1664
+step:end_pix #tray--1-4--Delta bounds.x = 1700
 step:end_pix #tray bounds.w = 66
-step:end_pix #wallpaper bounds.x = 1546
+step:end_pix #wallpaper bounds.x = 1455
 
 # The theme is Latte's text colour for the letters, on the bar; the HDMI bar has the same two items.
 step:theme_tree #tray-letter--1-1--StatusNotifierItem computed.color = "#4c4f69ff"
@@ -67,15 +67,15 @@ step:t_hdmi #tray bounds.w = 66
 
 # 5100 ms: delta is leaving: alpha has moved right, the row is 51 px.
 step:mid_delta #tray--1-4--Delta bounds.w = 15
-step:mid_delta #tray--1-1--StatusNotifierItem bounds.x = 1771
+step:mid_delta #tray--1-1--StatusNotifierItem bounds.x = 1679
 step:mid_delta #tray bounds.w = 51
 
 # 5400 ms: alpha alone, 30 px, at the bell's gap; the group is 36 px narrower than with the two.
 step:end_delta #tray--1-4--Delta . = absent
-step:end_delta #tray--1-1--StatusNotifierItem bounds.x = 1792
+step:end_delta #tray--1-1--StatusNotifierItem bounds.x = 1700
 step:end_delta #tray bounds.w = 30
-step:end_delta #theme-dark bounds.w = 42
-step:end_delta #wallpaper bounds.x = 1580
+step:end_delta #theme-dark bounds.w = 41
+step:end_delta #wallpaper bounds.x = 1489
 
 # 7100 ms: alpha, the last item, has left: the row fades out (opacity from 1 to 0 in 200 ms) and keeps its place, so the
 # bell does not move. Its item is in the frozen copy until the fade is done.
@@ -85,7 +85,7 @@ step:mid_last #bell bounds.x = 1828
 
 # 7400 ms: no item, no tray, and no gap again.
 step:end_last #tray . = absent
-step:end_last #wallpaper bounds.x = 1616
+step:end_last #wallpaper bounds.x = 1525
 step:end_last #bell bounds.x = 1828
 
 # The calls: a token before each Activate, SecondaryActivate and ContextMenu, and the Scroll of the wheel (-240 for 120 px

@@ -142,3 +142,22 @@ is E0010. A run that is not headless and has no fake connects to PipeWire by its
 its existence means "ready"; the tests of `kachel-cli` (`nested_niri`) run against it. A program that runs against it
 with `--real audio` shows the three devices, and a volume set with `wpctl` shows in the next reading.
 
+## In the sample bar
+
+The sample bar (`examples/bar/sound.kl`, #289) shows the volume of the default output left of the bell: a speaker (one wave
+from 1 %, two from 50 %, crossed out when muted or at 0 %) and the percentage. A wheel over it steps the output by 5 %, a
+middle click mutes it, and a click opens a panel with a slider for the default output and for the default microphone, a row
+for each device (a click makes it the default), and a slider for each program that plays; a program that only listens or
+records is left out. Without PipeWire the button says "No audio", without an output "No output".
+
+The panel is a keyboard surface of its own, so the keys work without a click into it: Tab moves over the mute buttons,
+the lines and the rows; on a line Left and Down step the volume down, Right and Up step it up, Home sets 0 % and End 100 %,
+and `m` toggles its mute; Return on a row makes that device the default; Escape closes the panel.
+
+The panel's calls are the same as the bar's: `kachel call audio raise`, `lower` (a step of the default output), `mute`,
+`mute_microphone` (each a toggle) and `set PERCENT` (0 to 100). Each answers the volume after the action, or `muted`, or the
+reason of an error. A binding of niri calls them as the launcher is called:
+
+```
+Mod+M { spawn "kachel" "call" "audio" "mute"; }
+```

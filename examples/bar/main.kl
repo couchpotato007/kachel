@@ -24,6 +24,12 @@ pub fn main()
   -- `kachel call launcher toggle` opens the launcher on the focused output (#286).
   read_programs()
   calls.offer("launcher", "toggle", toggle_launcher)
+  -- `kachel call audio raise|lower|mute|mute_microphone|set PERCENT` steps, mutes or sets the sound (#289, `sound.kl`).
+  calls.offer("audio", "raise", sound_raise)
+  calls.offer("audio", "lower", sound_lower)
+  calls.offer("audio", "mute", sound_call_mute)
+  calls.offer("audio", "mute_microphone", sound_call_mute_microphone)
+  calls.offer("audio", "set", sound_set)
   shell.window(Editor {})
   shell.window(Picker {})
   shell.each_output(fn(o)
