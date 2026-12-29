@@ -1371,7 +1371,8 @@ impl<'a> Machine<'a> {
                 | Native::Material(_)
                 | Native::Array(_)
                 | Native::Map(_)
-                | Native::Re(_) => {
+                | Native::Re(_)
+                | Native::Fuzzy(_) => {
                     unreachable!("kachel-rt runs {native:?}")
                 }
                 Native::Json(_) => unreachable!("kachel-rt runs json.encode; json.decode is lowered with its type"),

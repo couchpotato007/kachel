@@ -32,3 +32,31 @@ fn a_program_with_strings_and_arrays_leaves_no_object_alive_on_either_backend() 
         assert_eq!(String::from_utf8_lossy(&output.stdout), "3\nitems\n", "{backend}");
     }
 }
+
+/// The same check for `std/fuzzy` (#284): the native builds its positions as arrays of arrays, so each run must free them.
+#[test]
+fn a_fuzzy_search_leaves_no_object_alive_on_either_backend() {
+    let dir = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("leak_check_fuzzy");
+    fs::create_dir_all(&dir).expect("the test directory can be created");
+    let program = "import \"std/fuzzy\"\n\npub fn main()\n  let names = [\"File Manager\", \"Confirm\", \"fire\"]\n  let hits = fuzzy.search(names, \"fm\", fn(n) [n] end)\n  print(len(hits))\n  print(hits[0].item)\nend\n";
+    fs::write(dir.join("main.kl"), program).expect("the program can be written");
+
+    for backend in ["--backend=interp", "--backend=jit"] {
+        let output = Command::new(env!("CARGO_BIN_EXE_kachel"))
+            .env("VK_ICD_FILENAMES", common::lavapipe_icd())
+            .args(["run", backend, "main.kl"])
+            .env("KACHEL_LEAK_CHECK", "1")
+            .env_remove("NIRI_SOCKET")
+            .env_remove("WAYLAND_DISPLAY")
+            .current_dir(&dir)
+            .output()
+            .expect("kachel runs");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            output.status.success(),
+            "{backend}: kachel failed: {stderr} {}",
+            String::from_utf8_lossy(&output.stdout)
+        );
+        assert_eq!(String::from_utf8_lossy(&output.stdout), "2\nFile Manager\n", "{backend}");
+    }
+}

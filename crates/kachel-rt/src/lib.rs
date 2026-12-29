@@ -6,6 +6,7 @@
 pub mod build;
 mod bytes;
 mod ctx;
+mod fuzzy;
 mod heap;
 mod layout;
 pub mod natives;

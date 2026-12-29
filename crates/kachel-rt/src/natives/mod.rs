@@ -5,6 +5,7 @@
 mod array;
 mod builtins;
 mod color;
+mod fuzzy;
 pub mod json;
 mod map;
 pub mod material;
@@ -40,6 +41,7 @@ pub fn native_fn(native: Native) -> Option<NativeFn> {
         Native::Array(op) => Some(array::array_fn(op)),
         Native::Map(op) => Some(map::map_fn(op)),
         Native::Re(op) => Some(re::re_fn(op)),
+        Native::Fuzzy(op) => Some(fuzzy::fuzzy_fn(op)),
         Native::Json(op) => json::json_fn(op),
         Native::Time(op) => time::time_fn(op),
         _ => None,

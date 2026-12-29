@@ -311,7 +311,11 @@ JIT reload before: 229 to 296 ms) and the change after 222 to 318 ms; the goal o
 (ADR 0111, "Built (#283)"; guide `calls`; SPEC 11.9; tests `crates/kachel-cli/tests/call.rs` and the goldens `inspect/calls`,
 `inspect/call_hangs`, `usage/call_*`, `explain/e0049`). A headless `kachel call` takes a median of 6.5 ms (p95 9.8 ms). The demo is
 `kachel call bar date` in `examples/bar`. A key
-binding of the nested niri calls a function in `tests/nested_niri.rs`. Next: #284.
+binding of the nested niri calls a function in `tests/nested_niri.rs`.
+#284 built (`std/fuzzy`: `search(list, query, texts)` ranks any list by a fuzzy match of its texts, positions per text, the matching
+native in `kachel-rt/src/fuzzy.rs`; ADR 0112, "Built (#284)"; guide `fuzzy`; goldens `run/std_fuzzy` and `render/state`). A search of
+1,000 entries takes a median of 1.0 to 1.9 ms on the JIT (goal: under 2 ms; the p95 of `fire` is 2.3 ms).
+Next: #285.
 
 ## M1 and M2 done
 M2 "First bar" (spec issue #16, tickets #17–#32) is done and merged into `main` (PR #33, integration branch `m2-first-bar`;

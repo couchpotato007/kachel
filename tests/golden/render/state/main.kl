@@ -4,6 +4,7 @@
 -- the root, so no section moves another. The last section shows package state: `theme` (its file is theme/theme.kl) and
 -- `state level` of this root package, set by `--state theme.dark=false --state main.level=3`.
 import "theme"
+import "std/fuzzy"
 
 state level = 0
 
@@ -28,6 +29,8 @@ component Panel({start = 1})
   state count = start
   derived even = count % 2 == 0
   derived shown = [count, count + 1]
+  -- A fuzzy search over a derived value that follows the state: `even` picks the query, so `even` is the one match.
+  derived matches = fuzzy.search(["count", "even", "odd"], if even then "ev" else "od" end, fn(w) [w] end)
   Column { id = "panel", gap = 4px,
     Badge { label = "count", n = count },
     if even then
@@ -42,6 +45,7 @@ component Panel({start = 1})
       text = "+", on_click = fn() count = count + 1 end, padding = 4px, radius = 4px, color = #ffffff,
       paint = [Fill(#333333)],
     },
+    Text { id = "found", text = "found {len(matches)}" },
   }
 end
 
