@@ -12,6 +12,7 @@ use crate::follow::What;
 use crate::fs::UserDir;
 use crate::icons;
 use crate::interp::{show_nested_of, show_of, word_of, SessionState, ROOT_OWNER};
+use crate::lock::Started;
 use crate::picture::{Outcome, Waiting};
 use crate::shell::{Anchor, Change, Watcher};
 use crate::signal::{self, Host, NodeId};
@@ -1387,10 +1388,11 @@ pub fn lock_op<H: ServiceHost>(
             let started = h.state().sched.borrow_mut().lock.start(password);
             let mut sched = h.state().sched.borrow_mut();
             match started {
-                Some(delay) => {
+                Started::Event(delay) => {
                     sched.schedule(delay, Action::LockAnswer { callback, span });
                 }
-                None => {
+                Started::Waits => sched.lock.keep(callback, span),
+                Started::Busy => {
                     let args = vec![words::owned_bool(false), words::owned_str("a check is running")];
                     sched.schedule(0, Action::Reply { callback, args, span, lent: None });
                 }

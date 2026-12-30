@@ -1,1 +1,1 @@
-lock:1:1: error[E0010]: `kachel lock` cannot lock a display yet: use `--headless` with `--fake lock=FILE`
+lock:1:1: error[E0010]: `--fake lock=FILE` needs `--headless`: a lock on a display takes no fake

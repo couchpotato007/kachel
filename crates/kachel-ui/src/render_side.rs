@@ -530,6 +530,11 @@ impl<B: SurfaceBackend> RenderSide<B> {
         &mut self.backend
     }
 
+    /// The backend, which the render side gives up (the unlock of `kachel lock` takes it).
+    pub(crate) fn into_backend(self) -> B {
+        self.backend
+    }
+
     /// The messages for the program side since the last call, in order.
     pub(crate) fn take(&mut self) -> Vec<ToProgram> {
         // The texture size is told once, when the device's GPU exists (M7-12).

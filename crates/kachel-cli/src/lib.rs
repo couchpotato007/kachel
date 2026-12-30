@@ -19,6 +19,7 @@ use kachel_sema::rename::RenameEdit;
 use kachel_sema::{analyze_again, analyze_std, analyze_with, Analysis, Arg, Overlay, Policy};
 use kachel_ui::{Carry, Check, Headless, NoDisplay, Render, RenderSettings, Shell, SurfaceBackend, SurfaceView};
 use kachel_wayland::{BackendError, WaylandBackend};
+pub use lock_cmd::lock_on_display;
 use serde::Serialize;
 use std::cell::RefCell;
 use std::fs;
@@ -272,6 +273,7 @@ fn run_command(args: RunArgs) -> ExitCode {
         project: path.to_string(),
         reload,
         lock: false,
+        lock_make: RefCell::new(None),
     };
     execute_run(analysis, report, run, backend, snapshot_dir)
 }
@@ -335,6 +337,17 @@ fn execute_run(
         let _ = out.flush();
         Some(end)
     });
+    end_run(outcome, report, json, path, snapshot_dir)
+}
+
+/// Reports how a run of the program `path` ended, and returns its exit code. None is a program without a `main`.
+fn end_run(
+    outcome: Option<RunEnd>,
+    mut report: Report,
+    json: bool,
+    path: &str,
+    snapshot_dir: Option<String>,
+) -> ExitCode {
     let (earlier, outcome) = match outcome {
         Some(RunEnd::Earlier(panics, end)) => (panics, Some(*end)),
         other => (Vec::new(), other),
@@ -372,6 +385,11 @@ fn execute_run(
         }
         Some(RunEnd::Display(message)) => {
             report.diagnostics.push(driver_error("E0016", message, path));
+            print_report(&report, json);
+            ExitCode::from(1)
+        }
+        Some(RunEnd::Lock(message)) => {
+            report.diagnostics.push(driver_error("E0520", message, path));
             print_report(&report, json);
             ExitCode::from(1)
         }
@@ -716,6 +734,7 @@ fn shell_side(path: &str, fake_args: &[String], real: &[String], json: bool, bac
         project: path.to_string(),
         reload: false,
         lock: false,
+        lock_make: RefCell::new(None),
     };
     let path = path.to_string();
     on_stack(render_stack(backend), move || {
@@ -790,6 +809,8 @@ enum RunEnd {
     Display(String),
     /// A run-time library that cannot be loaded (E0030): the Wayland client's, when the bars need the display.
     Library(String),
+    /// The session of `kachel lock` cannot be locked, or was not unlocked after its grant (E0520).
+    Lock(String),
     /// A fake of the run could not be set up again for a new generation.
     Driver(Box<Diagnostic>),
     /// The callback panics of earlier generations of a reloaded run, with how the last generation ended (ADR 0034).
@@ -828,6 +849,8 @@ struct ShellRun {
     fallback: bool,
     /// The session lock of `kachel lock` (ADR 0117): `--fake lock=FILE` is allowed, and the run must end unlocked.
     lock: bool,
+    /// The checker of a display lock, made by `lock_on_display` from the wake of its thread: the first generation takes it.
+    lock_make: RefCell<Option<lock_cmd::LockMake>>,
 }
 
 /// Where a headless run keeps its snapshot (ADR 0030): in a directory, or in memory, which `both` compares before it writes
@@ -1371,6 +1394,9 @@ fn run_generation_in<B: SurfaceBackend>(
         Ok(runtime) => runtime,
         Err(panic) => return Generation::Done(RunEnd::Panic(panic)),
     };
+    if let Some(make) = run.lock_make.borrow_mut().take() {
+        runtime.lock_with(make);
+    }
     // The engine that `backend` reports (ADR 0110): the engine of the code, and the change of this generation.
     let engine = kachel_ui::Engine::new(
         kachel_ui::EngineState {
@@ -1438,6 +1464,18 @@ fn run_generation_in<B: SurfaceBackend>(
         Ok(panics) => panics,
         Err(panic) => return Generation::Done(RunEnd::Panic(panic)),
     };
+    // A granted display lock is unlocked at once, before anything else can end the run (ADR 0117): its proof and its render
+    // go to the unlock. A panic of a callback is still reported, and does not keep the session locked.
+    if run.lock && !run.headless {
+        if let Some(granted) = shell.take_lock_granted() {
+            let refused = shell.refused();
+            let (render, _carry) = shell.into_parts();
+            return Generation::Done(match render.unlock(granted) {
+                Ok(()) => RunEnd::Done(panics, refused),
+                Err(message) => keep_panics(panics, RunEnd::Lock(message)),
+            });
+        }
+    }
     if let Some(error) = shell.render_error() {
         let driver = RunEnd::Driver(Box::new(driver_error(error.code(), error.message(), &run.project)));
         return Generation::Done(keep_panics(panics, driver));
@@ -1475,7 +1513,11 @@ fn run_generation_in<B: SurfaceBackend>(
     }
     // A lock that was not unlocked is no success (ADR 0117): its run ends without a granted check.
     if run.lock && !shell.lock_granted() {
-        let message = "`kachel lock` ended without an unlock: no check was granted".to_string();
+        let message = if run.headless {
+            "`kachel lock` ended without an unlock: no check was granted".to_string()
+        } else {
+            "`kachel lock` ended without an unlock: the session stays locked".to_string()
+        };
         return Generation::Done(RunEnd::Driver(Box::new(driver_error("E0010", message, &run.project))));
     }
     Generation::Done(RunEnd::Done(panics, shell.refused()))

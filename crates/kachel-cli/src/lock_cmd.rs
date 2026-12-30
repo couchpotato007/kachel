@@ -1,16 +1,23 @@
-//! `kachel lock` (ADR 0117, #307, part 2a): the session lock. Until the display lock is built, only `--headless` with
-//! `--fake lock=FILE` runs. The lock screen is the fallback program of the binary (`fallback.kl`), analysed from memory and
-//! run like `kachel run`: the same fakes, the same backends and the same exit code, from `execute_run`.
+//! `kachel lock` (ADR 0117, #307): the session lock. `--headless` runs the fallback program of the binary (`fallback.kl`) with
+//! `--fake lock=FILE`, as `kachel run` does. On a display the same fallback runs on the locked session: `lock_on_display` takes
+//! the session first, then analyses and runs the fallback with the render side of the lock.
 
+use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::sync::Arc;
+use std::time::Instant;
 
-use kachel_sema::{analyze_again, Arg, Cache, Overlay};
+use kachel_lock::Checker;
+use kachel_sema::{analyze_again, Analysis, Arg, Cache, Overlay, Policy};
+use kachel_ui::Render;
+use kachel_wayland::{BackendError, LockError, WaylandBackend};
 
 use crate::cli::LockArgs;
 use crate::{
-    default_backend, driver_error, execute_run, fakes_of, finish_report, font_policy, inspect_socket_of, print_report,
-    Backend, Report, ShellRun, Snapshot,
+    default_backend, driver_error, end_run, execute_run, fakes_of, finish_report, font_policy, inspect_socket_of,
+    lower, on_stack, print_report, render_settings, render_stack, run_shell, Backend, Report, RunEnd, ShellRun,
+    Snapshot,
 };
 
 /// The name of the fallback program: its overlay and its diagnostics name it.
@@ -18,13 +25,25 @@ const FALLBACK: &str = "lock-fallback.kl";
 /// The text of the fallback program, analysed from memory in place of a file.
 const FALLBACK_TEXT: &str = include_str!("fallback.kl");
 
-/// `kachel lock`: refuses what part 2a does not build, else runs the fallback as a headless lock.
+/// The checker of a display lock, made from the wake of its thread (`Runtime::lock_with`).
+pub(crate) type LockMake = Box<dyn FnOnce(Arc<dyn Fn() + Send + Sync>) -> Checker + Send>;
+
+/// `kachel lock`: on a display it checks the password first and locks, else it runs the fallback as a headless lock.
 pub(crate) fn lock_command(args: LockArgs) -> ExitCode {
     let LockArgs { json, backend, headless, fake, fake_log, inspect_socket } = args;
     let mut report = Report { diagnostics: Vec::new(), files_checked: 0 };
     if !headless {
-        let message = "`kachel lock` cannot lock a display yet: use `--headless` with `--fake lock=FILE`".to_string();
-        return refused(report, json, message);
+        if let Some(message) = display_refusal(&fake, fake_log.is_some(), inspect_socket.is_some(), backend.is_some()) {
+            return refused(report, json, message);
+        }
+        // Nothing is locked when the password cannot be checked here: `error[E0519]`. This is the only check before the lock.
+        if let Err(refusal) = kachel_lock::ready() {
+            let message = refusal.text().to_string();
+            report.diagnostics.push(driver_error("E0519", message, "lock"));
+            print_report(&report, json);
+            return ExitCode::from(1);
+        }
+        return lock_on_display(json, |wake| Checker::new(move || wake()));
     }
     if !fake.iter().any(|fake| fake.starts_with("lock=")) {
         return refused(report, json, "`kachel lock --headless` needs `--fake lock=FILE`".to_string());
@@ -55,23 +74,17 @@ pub(crate) fn lock_command(args: LockArgs) -> ExitCode {
         reload: false,
         fallback,
         lock: true,
+        lock_make: RefCell::new(None),
     };
     if let Err(diagnostic) = fakes_of(&run) {
         report.diagnostics.push(*diagnostic);
         print_report(&report, json);
         return ExitCode::from(1);
     }
-    let mut overlay = Overlay::default();
-    overlay.insert(Path::new(FALLBACK), FALLBACK_TEXT.to_string());
-    let arg = Arg { display: FALLBACK.to_string(), path: PathBuf::from(FALLBACK) };
-    let mut analysis = match analyze_again(&[arg], fonts, &overlay, &mut Cache::default()) {
+    let analysis = match analyse_fallback(fonts, &mut report) {
         Ok(analysis) => analysis,
-        Err(e) => {
-            eprintln!("error[E0023]: cannot read a project directory: {e}");
-            return ExitCode::from(1);
-        }
+        Err(code) => return code,
     };
-    finish_report(&mut analysis, &mut report);
     if report.has_errors() {
         print_report(&report, json);
         return ExitCode::from(1);
@@ -79,9 +92,136 @@ pub(crate) fn lock_command(args: LockArgs) -> ExitCode {
     execute_run(analysis, report, run, backend, None)
 }
 
+/// `kachel lock` on a display (ADR 0117): the session is locked by `connect_lock` on the render thread, then the fallback runs
+/// on the lock with the checker that `make` gives (`Checker::new` for the command; a fake in the tests of the lock). A granted
+/// check unlocks the session at once, and nothing else unlocks it. `KACHEL_LOCK_LOG=1` prints the time to `locked` on stderr.
+///
+/// The session is locked first, before the program is read: whatever fails after that leaves it locked.
+pub fn lock_on_display(
+    json: bool,
+    make: impl FnOnce(Arc<dyn Fn() + Send + Sync>) -> Checker + Send + 'static,
+) -> ExitCode {
+    let started = Instant::now();
+    kachel_render::choose_vulkan_drivers();
+    let ended = on_stack(render_stack(Backend::Interp), move || {
+        let mut report = Report { diagnostics: Vec::new(), files_checked: 0 };
+        let render = match Render::thread(render_settings(), WaylandBackend::connect_lock) {
+            Ok(render) => render,
+            Err(error) => return Ok((report, Some(lock_error_end(error)))),
+        };
+        if std::env::var_os("KACHEL_LOCK_LOG").is_some_and(|value| value == "1") {
+            eprintln!("lock: locked after {} ms", started.elapsed().as_millis());
+        }
+        let analysis = analyse_fallback(font_policy(false, false, false), &mut report)?;
+        if report.has_errors() {
+            print_report(&report, json);
+            return Err(ExitCode::from(1));
+        }
+        let run = ShellRun {
+            fake_args: Vec::new(),
+            fake_log: None,
+            real: Vec::new(),
+            headless: false,
+            snapshot: Snapshot::None,
+            inspect: None,
+            json,
+            project: FALLBACK.to_string(),
+            reload: false,
+            fallback: false,
+            lock: true,
+            lock_make: RefCell::new(Some(Box::new(make))),
+        };
+        let end = run_shell(Arc::new(lower(&analysis)), &mut std::io::stdout().lock(), &run, render, Backend::Interp);
+        Ok((report, Some(end)))
+    });
+    match ended {
+        Ok((report, outcome)) => end_run(outcome, report, json, FALLBACK, None),
+        Err(code) => code,
+    }
+}
+
+/// Analyses the fallback program from its text in the binary. Its errors are in `report`; a failure to analyse ends the command.
+fn analyse_fallback(fonts: Policy, report: &mut Report) -> Result<Analysis, ExitCode> {
+    let mut overlay = Overlay::default();
+    overlay.insert(Path::new(FALLBACK), FALLBACK_TEXT.to_string());
+    let arg = Arg { display: FALLBACK.to_string(), path: PathBuf::from(FALLBACK) };
+    let mut analysis = analyze_again(&[arg], fonts, &overlay, &mut Cache::default()).map_err(|e| {
+        eprintln!("error[E0023]: cannot read a project directory: {e}");
+        ExitCode::from(1)
+    })?;
+    finish_report(&mut analysis, report);
+    Ok(analysis)
+}
+
+/// The E0010 of an option that only `--headless` takes, on a display: the first one given, or None when there is none.
+pub(crate) fn display_refusal(fake: &[String], fake_log: bool, inspect: bool, backend: bool) -> Option<String> {
+    if fake.iter().any(|fake| fake.starts_with("lock=")) {
+        return Some("`--fake lock=FILE` needs `--headless`: a lock on a display takes no fake".to_string());
+    }
+    if !fake.is_empty() {
+        return Some("`--fake` needs `--headless`: a lock on a display takes no fake".to_string());
+    }
+    if fake_log {
+        return Some("`--fake-log` needs `--headless`: a lock on a display has no fake log".to_string());
+    }
+    if inspect {
+        return Some("`--inspect-socket` needs `--headless`: a lock on a display has no inspector".to_string());
+    }
+    if backend {
+        return Some("`--backend` needs `--headless`: a lock on a display runs the interpreter".to_string());
+    }
+    None
+}
+
+/// How a display that could not be locked ends: the codes E0016 and E0030 of a display or library error, E0520 for a
+/// compositor that does not let the program lock.
+pub(crate) fn lock_error_end(error: LockError) -> RunEnd {
+    match error {
+        LockError::Backend(BackendError::Display(message)) => RunEnd::Display(message),
+        LockError::Backend(BackendError::Library(message)) => RunEnd::Library(message),
+        LockError::Unsupported => RunEnd::Lock(
+            "the compositor has no ext_session_lock_manager_v1: it does not let this program lock".to_string(),
+        ),
+        LockError::Taken => {
+            RunEnd::Lock("another program holds the session lock: it does not let this program lock".to_string())
+        }
+    }
+}
+
 /// Prints one E0010 about the command line, and exits with 1.
 fn refused(mut report: Report, json: bool, message: String) -> ExitCode {
     report.diagnostics.push(driver_error("E0010", message, "lock"));
     print_report(&report, json);
     ExitCode::from(1)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// On a display every option of the headless lock is refused (E0010), the first one given by its name; none is no refusal.
+    #[test]
+    fn a_display_lock_refuses_each_option_of_the_headless_one() {
+        let fake = ["lock=fake.json".to_string()];
+        assert!(display_refusal(&fake, false, false, false).expect("refused").contains("--fake lock=FILE"));
+        let fake = ["niri=niri.json".to_string()];
+        assert!(display_refusal(&fake, false, false, false).expect("refused").contains("`--fake`"));
+        assert!(display_refusal(&[], true, false, false).expect("refused").contains("--fake-log"));
+        assert!(display_refusal(&[], false, true, false).expect("refused").contains("--inspect-socket"));
+        assert!(display_refusal(&[], false, false, true).expect("refused").contains("--backend"));
+        assert_eq!(display_refusal(&[], false, false, false), None);
+    }
+
+    /// Each way a session cannot be locked has its end: a display or library error keeps its code, the rest is E0520.
+    #[test]
+    fn each_lock_error_has_its_end() {
+        let display = LockError::Backend(BackendError::Display("no display".to_string()));
+        assert!(matches!(lock_error_end(display), RunEnd::Display(message) if message == "no display"));
+        let library = LockError::Backend(BackendError::Library("no library".to_string()));
+        assert!(matches!(lock_error_end(library), RunEnd::Library(message) if message == "no library"));
+        assert!(
+            matches!(lock_error_end(LockError::Unsupported), RunEnd::Lock(m) if m.contains("ext_session_lock_manager_v1"))
+        );
+        assert!(matches!(lock_error_end(LockError::Taken), RunEnd::Lock(m) if m.contains("holds the session lock")));
+    }
 }

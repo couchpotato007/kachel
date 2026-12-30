@@ -4,7 +4,6 @@
 
 use crate::app::{App, Bar, Keys, Role};
 use crate::{buffer_scale, fatal, BackendError, Client, WaylandBackend};
-use kachel_lock::Granted;
 use kachel_ui::{SurfaceDesc, SurfaceId};
 use smithay_client_toolkit::session_lock::{
     SessionLock, SessionLockHandler, SessionLockSurface, SessionLockSurfaceConfigure,
@@ -258,17 +257,6 @@ impl WaylandBackend {
         }
         app.events.clear();
         Ok(backend)
-    }
-
-    /// Unlocks the session and ends this connection's lock. Only a `Granted` from `kachel_lock` gets here, and the roundtrip
-    /// sends the unlock before the process ends. This is the only call of `SessionLock::unlock`.
-    pub fn unlock(mut self, _granted: Granted) -> Result<(), String> {
-        let client = &mut self.client;
-        let Some(lock) = client.app.lock.as_ref() else {
-            return Err("the session is not locked".to_string());
-        };
-        lock.session_lock.unlock();
-        client.queue.roundtrip(&mut client.app).map(|_| ()).map_err(|e| format!("the Wayland display failed: {e}"))
     }
 
     /// Opens the lock surface of `desc.output` as a bar (ADR 0117). Nothing is committed here: the first frame of the GPU, or

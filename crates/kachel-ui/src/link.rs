@@ -13,6 +13,7 @@ use calloop::generic::Generic;
 use calloop::ping::{make_ping, Ping};
 use calloop::{channel, EventLoop, Interest, Mode, PostAction};
 use kachel_ir::Runtime;
+use kachel_lock::Granted;
 
 use crate::backend::{Display, SurfaceBackend};
 use crate::message::{Answer, Question, ToProgram, ToRender};
@@ -51,6 +52,15 @@ fn side<B: SurfaceBackend>(backend: B, settings: &RenderSettings) -> RenderSide<
 }
 
 impl<B: SurfaceBackend> Render<B> {
+    /// Unlocks the session with `granted` and ends the render side (ADR 0117). On a render thread the thread gives its display
+    /// to the unlock and ends; a thread that is gone gives an Err, not a hang.
+    pub fn unlock(self, granted: Granted) -> Result<(), String> {
+        match self.0 {
+            Place::Here(side) => side.into_backend().unlock(granted),
+            Place::Thread(mut link) => link.unlock(granted),
+        }
+    }
+
     /// A render side on the thread of the program, on `backend`.
     pub fn here(backend: B, settings: &RenderSettings) -> Render<B> {
         Render(Place::Here(Box::new(side(backend, settings))))
@@ -210,6 +220,8 @@ enum Command {
     Render(ToRender),
     /// The loop of the program to wake for messages: each generation has its own.
     Attach(Ping),
+    /// Unlocks the session with the proof, and answers with the result; the thread ends after it.
+    Unlock(Granted, Sender<Result<(), String>>),
     Stop,
 }
 
@@ -244,6 +256,16 @@ impl Link {
         // The outputs are known before `main` runs, so that `shell.bar` finds them (W0007 otherwise).
         runtime.set_outputs(self.outputs.clone());
         runtime.keep_alive();
+    }
+
+    /// The unlock on the render thread. A thread that is gone, or that panics, answers with an Err.
+    fn unlock(&mut self, granted: Granted) -> Result<(), String> {
+        const GONE: &str = "the render thread ended before the unlock";
+        let (reply, answer) = mpsc::channel();
+        if self.commands.send(Command::Unlock(granted, reply)).is_err() {
+            return Err(GONE.into());
+        }
+        answer.recv().unwrap_or_else(|_| Err(GONE.into()))
     }
 
     fn take(&mut self, generation: u64) -> Vec<ToProgram> {
@@ -369,6 +391,12 @@ fn run<B: Display>(mut side: RenderSide<B>, commands: channel::Channel<Command>,
                     // What was sent while no loop listened is waiting.
                     out.wake();
                 }
+                Command::Unlock(granted, reply) => {
+                    // The display goes to the unlock, and this thread ends with it (ADR 0117).
+                    let result = side.into_backend().unlock(granted);
+                    let _ = reply.send(result);
+                    return;
+                }
                 Command::Stop => return,
             }
         }
@@ -402,20 +430,23 @@ fn draw<B: Display>(side: &mut RenderSide<B>) {
 mod tests {
     use std::io::{pipe, PipeReader, PipeWriter};
     use std::panic::{catch_unwind, AssertUnwindSafe};
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::Arc;
 
+    use kachel_lock::Granted;
     use kachel_render::{DrawList, FontSystem, RenderError};
 
     use super::*;
     use crate::backend::{BackendEvent, Headless, SurfaceDesc, SurfaceId};
 
-    /// A display without outputs. `ended` is set when it is dropped; `broken` makes the next `pump` panic.
+    /// A display without outputs. `ended` is set when it is dropped; `broken` makes the next `pump` panic; `unlocks` counts
+    /// the calls of `unlock`.
     struct Fake {
         inner: Headless,
         connection: (PipeReader, PipeWriter),
         ended: Arc<AtomicBool>,
         broken: Arc<AtomicBool>,
+        unlocks: Arc<AtomicUsize>,
     }
 
     impl Drop for Fake {
@@ -444,6 +475,11 @@ mod tests {
         fn take_events(&mut self) -> Vec<BackendEvent> {
             Vec::new()
         }
+
+        fn unlock(self, _granted: Granted) -> Result<(), String> {
+            self.unlocks.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        }
     }
 
     impl Display for Fake {
@@ -461,11 +497,47 @@ mod tests {
     }
 
     fn start(ended: &Arc<AtomicBool>, broken: &Arc<AtomicBool>) -> Render<Fake> {
-        let (ended, broken) = (Arc::clone(ended), Arc::clone(broken));
+        start_counting(ended, broken, &Arc::default())
+    }
+
+    fn start_counting(ended: &Arc<AtomicBool>, broken: &Arc<AtomicBool>, unlocks: &Arc<AtomicUsize>) -> Render<Fake> {
+        let (ended, broken, unlocks) = (Arc::clone(ended), Arc::clone(broken), Arc::clone(unlocks));
         let connect = move || {
-            Ok::<_, String>(Fake { inner: Headless::default(), connection: pipe().expect("a pipe"), ended, broken })
+            Ok::<_, String>(Fake {
+                inner: Headless::default(),
+                connection: pipe().expect("a pipe"),
+                ended,
+                broken,
+                unlocks,
+            })
         };
         Render::thread(RenderSettings::default(), connect).expect("the display is there")
+    }
+
+    /// The proof of a successful check, made by the fake checker of `kachel_lock`.
+    fn granted() -> kachel_lock::Granted {
+        let mut checker = kachel_lock::Checker::fake("hunter22", || {});
+        checker.check("hunter22".to_string()).expect("a check");
+        checker.try_answer().expect("an answer").expect("granted")
+    }
+
+    /// The unlock over the render thread reaches the backend once, and the display is gone when it returns.
+    #[test]
+    fn an_unlock_over_the_thread_reaches_the_backend_once() {
+        let (ended, broken, unlocks) = (Arc::default(), Arc::default(), Arc::default());
+        let render = start_counting(&ended, &broken, &unlocks);
+        assert_eq!(render.unlock(granted()), Ok(()));
+        assert_eq!(unlocks.load(Ordering::SeqCst), 1, "the backend unlocks once");
+        assert!(ended.load(Ordering::SeqCst), "the display is gone when the unlock returns");
+    }
+
+    /// Dropping the render side without an unlock never unlocks: the display is only dropped.
+    #[test]
+    fn dropping_the_render_side_does_not_unlock() {
+        let (ended, broken, unlocks) = (Arc::default(), Arc::default(), Arc::default());
+        drop(start_counting(&ended, &broken, &unlocks));
+        assert_eq!(unlocks.load(Ordering::SeqCst), 0, "no unlock");
+        assert!(ended.load(Ordering::SeqCst));
     }
 
     #[test]

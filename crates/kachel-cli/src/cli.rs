@@ -63,7 +63,8 @@ pub enum Command {
 }
 
 /// `kachel lock [--headless] [--json] [--backend B] [--fake SERVICE=FILE]... [--fake-log FILE] [--inspect-socket PATH]`: the
-/// session lock. It has no program: the lock screen is the fallback of the binary. Headless, `--fake lock=FILE` gives the password.
+/// session lock. It has no program: the lock screen is the fallback of the binary. Headless, `--fake lock=FILE` gives the password;
+/// on a display the password is checked by PAM, and a refused lock (E0519, E0520) locks nothing.
 #[derive(clap::Args)]
 #[command(args_override_self = true)]
 pub struct LockArgs {
@@ -73,7 +74,7 @@ pub struct LockArgs {
     /// The execution backend: the JIT by default, or the interpreter.
     #[arg(long, value_enum)]
     pub backend: Option<Backend>,
-    /// Runs the lock offscreen, with no display and no PAM: it needs `--fake lock=FILE`.
+    /// Runs the lock offscreen, with no display and no PAM: it needs `--fake lock=FILE`. Without it the session of the display is locked.
     #[arg(long)]
     pub headless: bool,
     /// Answers the service SERVICE with the fake of FILE (repeatable): `lock` is the accepted password, `niri` the outputs.

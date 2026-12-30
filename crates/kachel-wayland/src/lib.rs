@@ -18,6 +18,7 @@ use std::time::{Duration, Instant};
 
 use app::{anchor_rect, positioner_params, App, Bar, GpuSurface, Keys, Role};
 use kachel_ir::Anchor;
+use kachel_lock::Granted;
 use kachel_render::{with_gpu, DrawList, FontSystem, Gpu, RenderError};
 use kachel_ui::{
     BackendEvent, Display, Keyboard, Paste, PopupDesc, Position, SurfaceBackend, SurfaceDesc, SurfaceId, Token,
@@ -376,6 +377,17 @@ impl Display for WaylandBackend {
 impl SurfaceBackend for WaylandBackend {
     fn bar_ground(&self) -> [u8; 4] {
         [0, 0, 0, 0]
+    }
+
+    /// Unlocks the session and ends this connection's lock. Only a `Granted` from `kachel_lock` gets here, and the roundtrip
+    /// sends the unlock before the process ends. This is the only call of `SessionLock::unlock`.
+    fn unlock(mut self, _granted: Granted) -> Result<(), String> {
+        let client = &mut self.client;
+        let Some(lock) = client.app.lock.as_ref() else {
+            return Err("the session is not locked".to_string());
+        };
+        lock.session_lock.unlock();
+        client.queue.roundtrip(&mut client.app).map(|_| ()).map_err(|e| format!("the Wayland display failed: {e}"))
     }
 
     fn render_scale(&self, scale: f32) -> f32 {

@@ -48,6 +48,12 @@ const ENVIRONMENT_ONLY: &[(&str, &str)] = &[
     ("E0023", "crates/kachel-cli/src/lib.rs"),
     // A leak of a heap object: no program that is correct shows it (the leak check unit test in leak.rs).
     ("E0026", "crates/kachel-cli/src/leak.rs"),
+    // `kachel lock` on a display: `ready()` refuses here, and a run that is not refused locks the session, so no golden of the
+    // command can show E0519. Not covered by a test yet: the nested-niri test of the lock (#307, slice 3) is to show it.
+    ("E0519", "crates/kachel-cli/src/lock_cmd.rs"),
+    // The compositor has no session lock or another program holds it: only a compositor of the test shows it. Not covered by
+    // a test yet: the nested-niri test of the lock (#307, slice 3) is to show it.
+    ("E0520", "crates/kachel-wayland/src/lock.rs"),
     // The cross check runs only with `KACHEL_JIT_CROSS_CHECK` and fails only when aarch64 code generation breaks.
     ("W0012", "crates/kachel-jit/src/lower.rs"),
     // The library is missing: no checked-in golden can show it (the devshell has PipeWire). The covering test is
@@ -113,6 +119,8 @@ const CODED_ELSEWHERE: &[(&str, &str)] = &[
     ("crates/kachel-cli/src/lib.rs", "logged_eprint!(\"{}\", report_to_text(report))"),
     // The test signal of a change (`KACHEL_CHANGE_LOG` is set): not a diagnostic, printed to no one but the tests of the change.
     ("crates/kachel-cli/src/lib.rs", "logged_eprintln!(\"{CHANGED_SIGNAL}\")"),
+    // The test signal of a display lock (`KACHEL_LOCK_LOG=1`): the time to `locked`, printed to no one but the tests of the lock.
+    ("crates/kachel-cli/src/lock_cmd.rs", "eprintln!(\"lock: locked after"),
 ];
 
 fn rust_sources(dir: &Path, out: &mut Vec<std::path::PathBuf>) {

@@ -4054,6 +4054,38 @@ Corrected: run the program with `kachel lock`, or leave the check out of a shell
 ",
     },
     CodeInfo {
+        code: "E0519",
+        title: "the password cannot be checked here, so nothing is locked",
+        explain: "\
+E0519: the password cannot be checked here, so nothing is locked
+
+`kachel lock` on a display checks the password with PAM before it locks the session (ADR 0117). When PAM cannot check it here,
+the command refuses and locks nothing: the message says why. On NixOS the libpam of Nix needs the helper
+`/run/wrappers/bin/unix_chkpwd`, and PAM needs the service `kachel` or `login`. Outside NixOS the libpam of Nix refuses every
+password. Nothing is checked and nothing is unlocked.
+
+Wrong: `kachel lock` on a NixOS system that has no PAM service for the lock.
+
+Corrected: add `security.pam.services.kachel = {};` to the NixOS configuration, rebuild, and run `kachel lock` again.
+",
+    },
+    CodeInfo {
+        code: "E0520",
+        title: "the compositor does not let this program lock",
+        explain: "\
+E0520: the compositor does not let this program lock
+
+`kachel lock` takes the session with the protocol `ext_session_lock_manager_v1`. The error comes when the compositor has no such
+protocol, or when another program holds the session lock: this program then locked nothing. It also comes when the compositor
+ends the lock while it holds, or when the unlock after a granted check does not reach it: the session may then stay locked. The
+command exits with 1.
+
+Wrong: `kachel lock` under a compositor without the session lock protocol, or while another locker runs.
+
+Corrected: run it under a compositor that has the protocol (niri has it), and when no other locker holds the session.
+",
+    },
+    CodeInfo {
         code: "W0029",
         title: "lock.screen has a screen already",
         explain: "\

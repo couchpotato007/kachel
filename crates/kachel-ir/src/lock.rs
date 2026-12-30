@@ -4,8 +4,22 @@
 
 use std::path::PathBuf;
 
+use kachel_diag::Span;
 use kachel_lock::{Checker, Granted, Refused};
+use kachel_rt::Owned;
 use serde_json::{json, Value as Json};
+
+/// What `Service::start` did with a check.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Started {
+    /// The answer is there already (the fake): its event comes after this delay (ms).
+    Event(i64),
+    /// The answer comes later, from the checker's thread: the caller keeps the callback with `keep`, and the wake
+    /// that the checker calls takes it with `poll`.
+    Waits,
+    /// No check was started: one is running, or the checker refused to start.
+    Busy,
+}
 
 /// The fake of `--fake lock=FILE`: the checker that accepts the password of the file, the delay of a check in ms, and the
 /// `--fake-log` file that each line of the log goes to too.
@@ -39,8 +53,14 @@ pub(crate) struct Service {
     /// The refusals so far; the text of the last one.
     pub refusals: u64,
     pub last: Option<String>,
-    /// The proof of the granted check; the run ends after its callback.
-    pub granted: Option<Granted>,
+    /// The check was granted; the run ends after its callback.
+    pub granted: bool,
+    /// The proof of the granted check, until `take_proof` gives it to the render thread (ADR 0117).
+    proof: Option<Granted>,
+    /// The checker answers later (`lock_with`): a check returns `Started::Waits`, even when its answer is there already.
+    waits: bool,
+    /// The callback and span of a check that waits, until its answer comes to `poll`.
+    waiting: Option<(Owned, Span)>,
 }
 
 impl Service {
@@ -51,6 +71,12 @@ impl Service {
             self.delay_ms = fake.delay_ms;
             self.log_file = fake.log_file;
         }
+    }
+
+    /// Sets a checker whose answer comes later, from its own thread (`Runtime::lock_with`). Its wake calls `poll`.
+    pub(crate) fn set_waiting_checker(&mut self, checker: Checker) {
+        self.checker = Some(checker);
+        self.waits = true;
     }
 
     /// `fake.log service=lock`: None outside `kachel lock`.
@@ -83,18 +109,52 @@ impl Service {
         !std::mem::replace(&mut self.claimed, true)
     }
 
-    /// Starts a check of `password`. The answer is taken at once (the fake answers at once) and kept for its event, which
-    /// comes after the delay. Returns the delay in ms, or None while the event of an earlier check is still to come.
-    pub(crate) fn start(&mut self, password: String) -> Option<i64> {
+    /// Starts a check of `password`. A checker that waits gives `Waits`: the caller then keeps the callback with `keep`.
+    /// Otherwise the answer is taken at once and kept for its event, which comes after the delay. `Busy` while the event
+    /// of an earlier check is still to come.
+    pub(crate) fn start(&mut self, password: String) -> Started {
         if self.checking {
-            return None;
+            return Started::Busy;
         }
-        let checker = self.checker.as_mut()?;
-        checker.check(password).ok()?;
-        let answer = checker.try_answer()?;
-        self.pending = Some(answer);
+        let Some(checker) = self.checker.as_mut() else {
+            return Started::Busy;
+        };
+        if checker.check(password).is_err() {
+            return Started::Busy;
+        }
         self.checking = true;
-        Some(self.delay_ms)
+        if self.waits {
+            return Started::Waits;
+        }
+        match checker.try_answer() {
+            Some(answer) => {
+                self.pending = Some(answer);
+                Started::Event(self.delay_ms)
+            }
+            None => {
+                self.checking = false;
+                Started::Busy
+            }
+        }
+    }
+
+    /// Keeps the callback and span of a check that waits (`Started::Waits`).
+    pub(crate) fn keep(&mut self, callback: Owned, span: Span) {
+        self.waiting = Some((callback, span));
+    }
+
+    /// The wake of the checker: when the answer of the waiting check has come, it is kept for its event, and the callback
+    /// and span are given back so that the caller can schedule the event. None while nothing is ready.
+    pub(crate) fn poll(&mut self) -> Option<(Owned, Span)> {
+        self.waiting.as_ref()?;
+        let answer = self.checker.as_mut()?.try_answer()?;
+        self.pending = Some(answer);
+        self.waiting.take()
+    }
+
+    /// Whether a check that waits has no answer yet: the loop waits for its wake (a check in progress keeps the run alive).
+    pub(crate) fn waits_for_answer(&self) -> bool {
+        self.checking && self.waiting.is_some()
     }
 
     /// The event of a check: the answer is applied, and the granted flag or the refusal is kept. Returns whether it was granted
@@ -103,7 +163,8 @@ impl Service {
         self.checking = false;
         match self.pending.take() {
             Some(Ok(granted)) => {
-                self.granted = Some(granted);
+                self.granted = true;
+                self.proof = Some(granted);
                 self.record(true);
                 (true, String::new())
             }
@@ -120,7 +181,12 @@ impl Service {
 
     /// Whether a check was granted: the run ends once its callback has run.
     pub(crate) fn is_granted(&self) -> bool {
-        self.granted.is_some()
+        self.granted
+    }
+
+    /// The proof of the grant, given once to the caller that unlocks (`Runtime::take_lock_granted`).
+    pub(crate) fn take_proof(&mut self) -> Option<Granted> {
+        self.proof.take()
     }
 }
 
@@ -128,7 +194,14 @@ impl Service {
 mod tests {
     use serde_json::json;
 
-    use super::{Fake, Service};
+    use super::{Fake, Service, Started};
+    use crate::words;
+    use kachel_diag::{Pos, Span};
+    use kachel_lock::Checker;
+
+    fn test_span() -> Span {
+        Span { start: Pos { line: 1, col: 1 }, end: Pos { line: 1, col: 1 } }
+    }
 
     /// `fake.log service=lock`: one line per answer, the granted flag only; no password and no text of a refusal.
     #[test]
@@ -137,9 +210,9 @@ mod tests {
         assert_eq!(lock.fake_log(), None, "no log outside a lock");
         lock.set_fake(Some(Fake::new("hunter22", 0)));
         assert_eq!(lock.fake_log(), Some(Vec::new()));
-        assert_eq!(lock.start("nope".to_string()), Some(0));
+        assert_eq!(lock.start("nope".to_string()), Started::Event(0));
         lock.answer();
-        assert_eq!(lock.start("hunter22".to_string()), Some(0));
+        assert_eq!(lock.start("hunter22".to_string()), Started::Event(0));
         lock.answer();
         let log = lock.fake_log().expect("a log");
         assert_eq!(
@@ -182,12 +255,12 @@ mod tests {
     fn a_fake_check_is_answered_with_its_event() {
         let mut lock = Service::default();
         lock.set_fake(Some(Fake::new("hunter22", 200)));
-        assert_eq!(lock.start("nope".to_string()), Some(200));
+        assert_eq!(lock.start("nope".to_string()), Started::Event(200));
         assert!(lock.checking);
         assert_eq!(lock.answer(), (false, "wrong password".to_string()));
         assert!(!lock.checking);
         assert_eq!((lock.refusals, lock.last.as_deref()), (1, Some("wrong password")));
-        assert_eq!(lock.start("hunter22".to_string()), Some(200));
+        assert_eq!(lock.start("hunter22".to_string()), Started::Event(200));
         assert_eq!(lock.answer(), (true, String::new()));
         assert!(lock.is_granted());
     }
@@ -197,10 +270,43 @@ mod tests {
     fn a_check_while_one_runs_does_not_replace_its_answer() {
         let mut lock = Service::default();
         lock.set_fake(Some(Fake::new("hunter22", 200)));
-        assert_eq!(lock.start("nope".to_string()), Some(200));
-        assert_eq!(lock.start("hunter22".to_string()), None);
+        assert_eq!(lock.start("nope".to_string()), Started::Event(200));
+        assert_eq!(lock.start("hunter22".to_string()), Started::Busy);
         assert_eq!(lock.answer(), (false, "wrong password".to_string()));
         assert!(!lock.is_granted());
         assert_eq!(lock.refusals, 1);
+    }
+
+    /// A checker that waits (`Runtime::lock_with`): the check gives `Waits`, the callback is kept, and the wake takes the
+    /// answer. A second check while the first waits is `Busy`; a refusal is a refusal, the password is in no answer.
+    #[test]
+    fn a_check_that_waits_is_answered_by_the_wake() {
+        let mut lock = Service::default();
+        lock.set_waiting_checker(Checker::fake("lock-test-7", || {}));
+        assert_eq!(lock.start("nope".to_string()), Started::Waits);
+        lock.keep(words::owned_unit(), test_span());
+        assert!(lock.waits_for_answer(), "the run waits for the wake");
+        assert_eq!(lock.start("lock-test-7".to_string()), Started::Busy, "a second check waits for the first");
+        assert!(lock.poll().is_some(), "the wake finds the answer");
+        assert!(!lock.waits_for_answer());
+        assert_eq!(lock.answer(), (false, "wrong password".to_string()));
+        assert_eq!(lock.start("lock-test-7".to_string()), Started::Waits);
+        lock.keep(words::owned_unit(), test_span());
+        assert!(lock.poll().is_some());
+        assert_eq!(lock.answer(), (true, String::new()));
+        assert!(lock.is_granted());
+        assert!(lock.take_proof().is_some(), "the proof is given once");
+        assert!(lock.take_proof().is_none());
+        assert!(lock.is_granted(), "the grant stays after the proof is taken");
+    }
+
+    /// A wake without a waiting check (or before its answer) takes nothing.
+    #[test]
+    fn a_wake_without_a_waiting_check_takes_nothing() {
+        let mut lock = Service::default();
+        lock.set_waiting_checker(Checker::fake("lock-test-7", || {}));
+        assert!(lock.poll().is_none(), "no check, no answer");
+        assert_eq!(lock.start("lock-test-7".to_string()), Started::Waits);
+        assert!(lock.poll().is_none(), "the callback is not kept yet");
     }
 }
